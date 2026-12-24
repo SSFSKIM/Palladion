@@ -2,6 +2,7 @@
 // the test knows, against the sum of the lamps' own light times them.
 #include <array>
 #include <cmath>
+#include <iostream>
 #include <numbers>
 
 #include "palladion/gpu/testkit.h"
@@ -186,7 +187,7 @@ struct Reader {
     if (ask.margin) wide.push_back(Value::u32(across)), wide.push_back(Value::u32(down)), view.push_back(Value::u32(ask.light));
     const auto found = b.add(ask.margin ? kWideSurfaces : kSurfaces, wide, {formulas});
     if (ask.shares) shares.push_back(Input::of(b.add(kShares, {Value::u32(*ask.shares)}, {{Input::of(found)}})));
-    const auto drawn = ask.lit ? b.add(ask.margin ? kWideLit : kLit, view, {formulas, {Input::of(found)}, shares}) : b.add("engine.view3d", view, {formulas});
+    const auto drawn = ask.lit ? ask.margin ? b.add(kWideLit, view, {formulas, {Input::of(found)}, shares, {}}) : b.add(kLit, view, {formulas, {Input::of(found)}, shares, {}, {}, {}, {}}) : b.add("engine.view3d", view, {formulas});
     b.picture(b.add(ask.margin ? kReadWide : kRead, {}, {{Input::of(drawn)}, {Input::of(found)}}));
     f.built = b.build();
     ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
@@ -231,10 +232,12 @@ struct Reader {
 // What csShares gives the surface at a place of the light texture or of the list, of lamp `lamp`.
 double share(U at, U lamp) { return double((at * (37 + 10 * lamp) + 101 * lamp) % 1024) / 1023; }
 
-const std::array<std::tuple<const char*, Scene, Case>, 9> kCases{{{"opaque", {.back = true}, {}},
+const std::array<std::tuple<const char*, Scene, Case>, 11> kCases{{{"opaque", {.back = true}, {}},
                                                                   {"hills", {.hills = true}, {.width = 250, .height = 141}},
                                                                   {"cut", {.hills = true, .camera = .3f}, {.dispatch_ns = 300'000}},
                                                                   {"formula", {.formula = true}, {}},
+                                                                  {"images", {.formula = true, .images = true}, {}},
+                                                                  {"margin, images", {.formula = true, .images = true}, {.margin = 16}},
                                                                   {"glass", {.translucent = true, .hills = true}, {.width = 200, .height = 112}},
                                                                   {"margin", {.back = true, .fov = .5f}, {.margin = 48}},
                                                                   {"margin, hills, cut", {.hills = true, .camera = .3f}, {.width = 131, .height = 61, .dispatch_ns = 300'000, .margin = 21}},
@@ -266,6 +269,8 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
     EXPECT_EQ(read.ran.count(ask.margin ? "lit.surfaces.wide" : scene.translucent ? "lit.surfaces" : "lit.surfaces.opaque"), 1u);
     ASSERT_EQ(lit.size(), today.size());
     const U across = ask.width + 2 * ask.margin;
+    // Seen from its side a pixel spans several of an image's texels, and the least difference in its place tells.
+    const U few = scene.images ? 8 : 0;
     U compared = 0, wrong = 0, edges = 0, far = 0, depths = 0;
     double most = 0;
     for (std::size_t i = 0; i < lit.size(); ++i) {
@@ -281,7 +286,7 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
         if (whole) {
           ++compared, most = std::max(most, off / size);
           // A sun with a width sets over that width, so where it is about to, a hundredth of its light is left.
-          if (off > .02 * size + .04 && ++wrong <= 6)
+          if (off > .02 * size + .04 && ++wrong > few && wrong <= few + 6)
             ADD_FAILURE() << "pixel " << i % across << "," << i / across << " sample " << j << ": " << b.samples[j][0] << " " << b.samples[j][4] << " " << b.samples[j][5]
                           << " for " << a.samples[j][0] << " " << a.samples[j][4] << " " << a.samples[j][5];
         } else {
@@ -292,11 +297,54 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
       else EXPECT_EQ(b.depth, 0);
     }
     std::printf("[lit] %s: %u samples compared, largest difference %.4f; %u at edges, %u of them far off, %u depths\n", name, compared, most, edges, far, depths);
-    EXPECT_EQ(wrong, 0u);
+    EXPECT_LE(wrong, few);
     EXPECT_GT(compared, ask.width * ask.height);
     EXPECT_GT(edges, 1000u);
     EXPECT_LT(far, edges / 8);
     EXPECT_LT(depths, lit.size() / 50);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A small panel far off is the sun it stands in for: on what is opaque, and on what is transparent over it.
+TEST(LitGpu, APanelFarOffIsASun) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  for (const auto& [name, scene, ask] : kCases) {
+    SCOPED_TRACE(name);
+    const auto suns = describe(meshes, scene, ask.width, ask.height);
+    auto panels = std::make_shared<scene::FrameDescription>(*suns);
+    auto lamps = std::make_shared<scene::Scene3>(*suns->scene3);
+    for (scene::Lamp& l : lamps->lamps) {
+      constexpr double kFar = 3000;
+      const double side = 2 * kFar * std::tan(double(l.angular_size) / 2) * std::sqrt(std::numbers::pi) / 2;  // as large to see
+      l.kind = schema::LightKind::Rectangle, l.width = l.height = float(side), l.angular_size = 0;
+      for (scene::LampValue& v : l.value.values) {
+        const auto& to = v.direction;
+        const double flat = std::hypot(to[0], to[1]);
+        const std::array<double, 3> x = flat > 1e-6 ? std::array{-to[1] / flat, to[0] / flat, 0.} : std::array{1., 0., 0.};
+        const std::array<double, 3> y{to[1] * x[2] - to[2] * x[1], to[2] * x[0] - to[0] * x[2], to[0] * x[1] - to[1] * x[0]};
+        for (U a = 0; a < 3; ++a) v.place[a] = float(x[a]), v.place[4 + a] = float(y[a]), v.place[8 + a] = to[a], v.place[12 + a] = float(to[a] * kFar);
+        v.place[15] = 1;
+        v.strength = float(v.strength * std::numbers::pi * kFar * kFar);
+        v.direction = {};
+      }
+    }
+    panels->scene3 = lamps;
+    std::vector<Pixel> want, got;
+    ASSERT_NO_FATAL_FAILURE(read(suns, meshes, ask, want));
+    ASSERT_NO_FATAL_FAILURE(read(panels, meshes, ask, got));
+    double light = 0, apart = 0;
+    for (std::size_t i = 0; i < got.size(); ++i)
+      for (U j = 0; j < 4; ++j)
+        for (U c = 0; c < 7; ++c) light += want[i].samples[j][c], apart += std::abs(got[i].samples[j][c] - want[i].samples[j][c]);
+    std::printf("[lit] %s: a panel for each sun, %.4f of the light off\n", name, apart / light);
+    // Each kind of lamp fits the highlight in a way of its own (cpp/render/light holds both to the integral), and they part
+    // where a hill sees it flat; a box that has none before the camera shows the rest of the light.
+    EXPECT_LT(apart, (scene.hills || scene.formula || scene.translucent ? .1 : .02) * light);
+    EXPECT_GT(light, 100.);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

@@ -728,6 +728,24 @@ TEST(Lint, AGradientThatMovesIsMotion) {
   EXPECT_EQ(codes(sky(false)), "DEAD_AIR");
 }
 
+TEST(Lint, AnImageThatSlidesOnASurfaceIsMotion) {
+  const auto belt = [](bool moves) {
+    return quiet(9, [&](et::Package& p) {
+      p.camera();
+      const std::uint32_t mesh = p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0)), image = p.image_paint(et::image_data(2, 1, std::vector<std::uint8_t>(8, 200)));
+      auto map = std::make_unique<S::SurfaceMapT>();
+      map->paint = std::make_unique<S::PaintUseT>();
+      map->paint->node = image;
+      p.pkg->composition->nodes[mesh]->kind.AsSurface()->maps.push_back(std::move(map));
+      const std::uint32_t all = p.frames(10 * kSecond), rest = p.elastic(0);
+      p.t().intervals[p.t().root]->children.push_back(p.seq({all, rest}));
+      p.tween(image, P::Translation, all, constant({0, 0, 0}), constant({moves ? 5.0 : 0.0, 0, 0}));
+    });
+  };
+  EXPECT_EQ(codes(belt(true)), "");
+  EXPECT_EQ(codes(belt(false)), "DEAD_AIR");
+}
+
 TEST(Lint, ATextInAGroupFadedAsOneTouchesNothing) {
   const auto under = [](double outer, double inner) {
     et::Package p;

@@ -107,6 +107,62 @@ def author_normals(normals, positions: np.ndarray, tri: np.ndarray) -> np.ndarra
     return n
 
 
+def per_vertex(values, what: str, each: int, vertices: int) -> np.ndarray:
+    a = numbers(values, what, each, "u, v for each position" if each == 2 else "x, y, z and 1 or -1 for each position")
+    if len(a) != vertices:
+        refuse(f"Surface({what}=...) has {len(a)} rows for {vertices} positions: give one for each. A corner that lies in two "
+               "places on an image is a position written twice")
+    return a
+
+
+def with_tangents(mesh, skin, uv_set: int):
+    """`mesh` and its `(uvs, uvs2, tangents)`, flat arrays, with the tangents worked out from the coordinates of `uv_set`:
+    `(positions, indices, normals, uvs, uvs2, tangents)`. The rule is MikkTSpace's, which normal maps are made by
+    (Mikkelsen 2008): at a corner the way in which u grows over its triangle, laid into the plane across the corner's
+    normal; a vertex has the mean over its triangles, by the corners' angles, of those whose image lies the same way
+    round. A vertex between two ways round is written twice, and one of a flat mesh for each triangle."""
+    positions, tri, normals = mesh[0].reshape(-1, 3), mesh[1].reshape(-1, 3).astype(np.int64), mesh[2].reshape(-1, 3)
+    uv = skin[uv_set].reshape(-1, 2)
+    corner = tri.reshape(-1)
+    p, q = positions[tri], uv[tri]
+    e1, e2, d1, d2 = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0], q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
+    area = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]
+    side = np.where(area < 0, -1.0, 1.0)
+    way = _unit((d2[:, 1:] * e1 - d1[:, 1:] * e2) * side[:, None])
+    way[area == 0] = 0
+    across = _unit(np.repeat(_faces(positions, tri), 3, 0)) if not len(normals) else normals[corner]
+
+    def laid(v):
+        return _unit(v - across * np.einsum("ij,ij->i", v, across)[:, None])
+
+    if not len(normals):
+        source, name, turn = corner, np.arange(len(corner)), np.repeat(side, 3)
+        n = across
+    else:
+        # Where the image has no way round at a triangle, the vertex's other triangles say.
+        known = np.repeat(area != 0, 3)
+        minus = np.zeros(len(positions), bool)
+        plus = minus.copy()
+        minus[corner[known & np.repeat(side < 0, 3)]] = True
+        plus[corner[known & np.repeat(side > 0, 3)]] = True
+        other = np.where(known, np.repeat(side < 0, 3), (minus & ~plus)[corner])
+        pairs, name = np.unique(corner * 2 + other, return_inverse=True)
+        source, turn = pairs // 2, np.where(pairs % 2, -1.0, 1.0)
+        n = normals[source]
+    into, out = np.roll(p, 1, 1) - p, np.roll(p, -1, 1) - p
+    into, out = laid(into.reshape(-1, 3)), laid(out.reshape(-1, 3))
+    wide = np.arccos(np.clip(np.einsum("ij,ij->i", into, out), -1, 1))
+    total = np.zeros((len(source), 3))
+    np.add.at(total, name.reshape(-1), laid(np.repeat(way, 3, 0)) * wide[:, None])
+    t = _unit(total)
+    lost = ~t.any(1)  # nothing says a way: any across the normal
+    aside = np.where(np.abs(n[lost, :1]) < 0.9, (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+    t[lost] = _unit(np.cross(np.cross(n[lost], aside), n[lost]))
+    old = [None if a is None else a.reshape(-1, k)[source].reshape(-1) for a, k in ((skin[0], 2), (skin[1], 2))]
+    return (positions[source].reshape(-1), name.astype(np.uint32).reshape(-1), normals[source].reshape(-1) if len(normals) else mesh[2],
+            *old, np.column_stack([t, turn]).reshape(-1))
+
+
 def crease_angle(crease) -> float:
     angle = SMOOTH if crease is None else float(crease)
     if not 0 < angle <= math.pi:

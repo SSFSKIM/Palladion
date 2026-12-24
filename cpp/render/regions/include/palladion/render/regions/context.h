@@ -14,6 +14,8 @@ namespace overlay2d { struct FrameData; }
 namespace exprnodes { struct FrameData; }
 namespace view3d { struct FrameData; struct ShutterData; }
 namespace coverage2d { class FrameData; }
+namespace rays { struct FrameData; }
+namespace package { class FrameData; }
 
 namespace regions {
 
@@ -29,6 +31,8 @@ struct Producers {
   std::shared_ptr<const view3d::FrameData> view;
   std::shared_ptr<const coverage2d::FrameData> coverage{};  // N5's group of the overlay
   std::shared_ptr<const view3d::ShutterData> shutter{};     // of `view`, for engine.shutter
+  std::shared_ptr<const rays::FrameData> rays{};            // of a frame that asks rays of its scene
+  std::shared_ptr<const package::FrameData> shaders{};      // of the package's own
 };
 
 class FrameContext final : public CompositeFrame {

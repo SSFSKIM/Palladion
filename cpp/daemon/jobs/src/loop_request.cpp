@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -124,6 +125,7 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
     o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
   o.pipelineCache = pipelines_folder(cache_root);
+  o.rays = true;  // where it has them
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
   std::string why;
@@ -141,6 +143,22 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   std::thread([&g = g] { rest(g); }).detach();
   return g;
 }
+
+}  // namespace
+
+bool loop_traces_rays([[maybe_unused]] const std::filesystem::path& cache_root) {
+#ifdef __APPLE__
+  return false;
+#else
+  try {
+    return loop_gpu(cache_root).device->facts().rays.enabled;
+  } catch (const JobError&) {  // no device: the present renderer draws, or says why not
+    return false;
+  }
+#endif
+}
+
+namespace {
 
 // The request's 2D function, by its name in make_registry's Parts.
 std::string overlay_of(const W::RenderSettings* s) {
@@ -179,6 +197,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views) {
                    render::coverage2d::kGroup + "\" is N5's, which unset is too, and \"" + ipc::kTodaysOverlay + "\" today's");
   source::Parts parts;
   parts.overlay = overlay;
+  parts.rays = g.device->facts().rays.enabled;
   if (loop_parts_edit()) loop_parts_edit()(parts);
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);
@@ -436,19 +455,33 @@ void open_ahead(const std::filesystem::path& cache_root, std::string_view build_
 
 void LoopRequest::warm() { pipelines(); }
 
-LoopRequest::Making LoopRequest::make(std::shared_ptr<const render::exprnodes::Package> formulas) {
+LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;
   out.pipelines = pipelines().get();  // throws what the compile threw
   lap("pipelines");
   out.registry = drawing.plain, out.preset = preset;
-  if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !formulas->surfaces().empty()) {
+  if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !brought.formulas->surfaces().empty()) {
     const auto start = std::chrono::steady_clock::now();
-    out.registry = source::add_kernels(*drawing.registry, std::move(formulas));
+    out.registry = source::add_kernels(*drawing.registry, brought.formulas);
     out.preset = preset_on(*out.registry);  // the same key: a preset names the kernels' group, whichever scene's
     out.pipelines = source::warm_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
     std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", out.pipelines->created(),
                  seconds_since(start));
     lap("formulas");
+  }
+  out.epoch = render::package::render_epoch(render_epoch, brought.shaders.get());
+  if (brought.shaders) {
+    const auto start = std::chrono::steady_clock::now();
+    out.registry = source::add_shaders(*out.registry, brought.shaders);
+    out.preset = preset_on(*out.registry);
+    out.pipelines = source::warm_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
+    std::fprintf(stderr, "palladiond: the package's shaders' %zu pipelines were ready in %.3f s\n", out.pipelines->created(), seconds_since(start));
+    lap("shaders");
+    std::string names;
+    std::set<std::string> had;
+    for (const auto& s : brought.shaders->shaders())
+      if (had.insert(s.name).second) names += (names.empty() ? "" : ", ") + s.name;
+    std::fprintf(stderr, "palladiond: drawing with the package's shaders %s\n", names.c_str());  // the clients read it (lost_the_gpu)
   }
   if (how.only_3d) out.flat = preset_on(*out.registry, true);
   return out;
@@ -508,7 +541,7 @@ loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobS
   out.registry = by.registry;
   out.preset = by.preset;
   out.pipelines = by.pipelines;
-  out.renderEpoch = render_epoch;
+  out.renderEpoch = by.epoch;
   out.spec.cls = cls;
   out.spec.window = std::min(window(), positions);
   out.spec.streams.push_back({positions, 0});

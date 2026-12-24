@@ -172,6 +172,7 @@ const Feature kFeatures[] = {
     // Read into the manifest; which of these join the class is fixed from what every vulkan_core executor has.
     PLD_FE(vertexPipelineStoresAndAtomics),  // the differential generator's vertex-stage writes
     PLD_FE(fullDrawIndexUint32),  // index values up to kMaxDrawIndexValue (DeviceLimits::maxDrawIndexValue)
+    PLD_FE(samplerAnisotropy),  // SamplerDesc
     PLD_F0(independentBlend, false),
     PLD_F0(sampleRateShading, false),
     PLD_F0(multiDrawIndirect, false),
@@ -180,7 +181,6 @@ const Feature kFeatures[] = {
     PLD_F0(shaderFloat64, false),
     PLD_F0(imageCubeArray, false),
     PLD_F0(depthClamp, false),
-    PLD_F0(samplerAnisotropy, false),
     PLD_F(f11, storageBuffer16BitAccess, false),
     PLD_F(f12, storageBuffer8BitAccess, false),
     PLD_F(f12, shaderInt8, false),
@@ -206,6 +206,7 @@ VkFormat toVk(Format f) {
         case Format::R8Unorm: return VK_FORMAT_R8_UNORM;
         case Format::RG8Unorm: return VK_FORMAT_R8G8_UNORM;
         case Format::RGBA8Unorm: return VK_FORMAT_R8G8B8A8_UNORM;
+        case Format::RGBA8UnormSrgb: return VK_FORMAT_R8G8B8A8_SRGB;
         case Format::BGRA8Unorm: return VK_FORMAT_B8G8R8A8_UNORM;
         case Format::R16Unorm: return VK_FORMAT_R16_UNORM;
         case Format::RG16Unorm: return VK_FORMAT_R16G16_UNORM;
@@ -214,6 +215,7 @@ VkFormat toVk(Format f) {
         case Format::RGBA16Float: return VK_FORMAT_R16G16B16A16_SFLOAT;
         case Format::R32Uint: return VK_FORMAT_R32_UINT;
         case Format::RG32Uint: return VK_FORMAT_R32G32_UINT;
+        case Format::RGBA32Uint: return VK_FORMAT_R32G32B32A32_UINT;
         case Format::R32Float: return VK_FORMAT_R32_SFLOAT;
         case Format::RG32Float: return VK_FORMAT_R32G32_SFLOAT;
         case Format::RGBA32Float: return VK_FORMAT_R32G32B32A32_SFLOAT;
@@ -223,7 +225,7 @@ VkFormat toVk(Format f) {
     return VK_FORMAT_UNDEFINED;
 }
 bool isDepth(Format f) { return f == Format::Depth32Float; }
-bool isUint(Format f) { return f == Format::R32Uint || f == Format::RG32Uint; }
+bool isUint(Format f) { return f == Format::R32Uint || f == Format::RG32Uint || f == Format::RGBA32Uint; }
 
 VkImageUsageFlags imageUsage(const TextureDesc& d) {
     VkImageUsageFlags u = 0;
@@ -515,6 +517,7 @@ public:
     void drawIndexed(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t, uint32_t, uint32_t) override;
     void buildBottom(std::span<const BottomView>) override;
     void buildTop(const TopView&) override;
+    void references(std::span<const StructureView>, std::byte* to) override;
     void compactedSizes(std::span<const StructureView>, const BuildBytes& to) override;
     void compact(const StructureView& from, const StructureView& into) override;
     uint64_t structureHandle(const StructureView&) override;
@@ -704,6 +707,7 @@ public:
     bool tellsBudget = false;  // VK_EXT_memory_budget
     VkDescriptorSetLayout tableLayout = VK_NULL_HANDLE;
     VkDescriptorPool tablePool = VK_NULL_HANDLE;
+    std::array<VkSampler, kSamplers> samplers{};
     VkDescriptorSet tableSet = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipelineCache cache = VK_NULL_HANDLE;
@@ -1378,14 +1382,38 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     pli.pPushConstantRanges = &range;
     if (vkCreatePipelineLayout(dev, &pli, nullptr, &layout) != VK_SUCCESS) return fail("no pipeline layout");
 
+    // The samplers there are, for good, each at its index (samplerIndex).
+    if (samplerCap < kSamplers) return fail(std::string(props.deviceName) + " has too few samplers");
+    for (uint32_t i = 0; i < kSamplers; ++i) {
+        const SamplerDesc d = samplerAt(i);
+        const auto wrap = [](Wrap w) {
+            return w == Wrap::Clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+                                    : w == Wrap::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+        };
+        VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        si.magFilter = d.squares ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        si.minFilter = VK_FILTER_LINEAR;
+        si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        si.addressModeU = wrap(d.u), si.addressModeV = wrap(d.v), si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        si.anisotropyEnable = want.f2.features.samplerAnisotropy;
+        si.maxAnisotropy = si.anisotropyEnable ? std::min(16.0f, props.limits.maxSamplerAnisotropy) : 1.0f;
+        si.maxLod = VK_LOD_CLAMP_NONE;
+        if (vkCreateSampler(dev, &si, nullptr, &samplers[i]) != VK_SUCCESS) return fail("no sampler");
+        const VkDescriptorImageInfo ii{samplers[i], VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w.dstSet = tableSet, w.dstBinding = 0, w.dstArrayElement = i;
+        w.descriptorCount = 1, w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER, w.pImageInfo = &ii;
+        vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
+    }
+
     // The memory types an optimal image of the layer's formats may take (a frame's texture arena is one of them).
     for (Format f : {Format::R8Unorm, Format::RG8Unorm, Format::RGBA8Unorm, Format::RGBA16Float, Format::R32Uint,
-                     Format::R32Float, Format::RGBA32Float, Format::Depth32Float}) {
+                     Format::R32Float, Format::RGBA32Float, Format::Depth32Float, Format::RGBA8UnormSrgb}) {
         TextureDesc d;
         d.format = f, d.width = d.height = 64;
         d.usage = isDepth(f) ? kTexDepthTarget | kTexSampled | kTexCopySrc
                              : kTexSampled | kTexColorTarget | kTexCopySrc | kTexCopyDst |
-                                   (f == Format::R8Unorm || f == Format::RG8Unorm ? 0 : kTexStorage);
+                                   (f == Format::R8Unorm || f == Format::RG8Unorm || f == Format::RGBA8UnormSrgb ? 0 : kTexStorage);
         const VkImageCreateInfo ci = imageInfo(d);
         VkDeviceImageMemoryRequirements q{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
         q.pCreateInfo = &ci;
@@ -1461,6 +1489,7 @@ VkBackend::~VkBackend() {
     vkDestroyPipelineLayout(dev, layout, nullptr);
     vkDestroyDescriptorPool(dev, tablePool, nullptr);
     vkDestroyDescriptorSetLayout(dev, tableLayout, nullptr);
+    for (VkSampler s : samplers) vkDestroySampler(dev, s, nullptr);
     vkDestroyDevice(dev, nullptr);
     if (messenger) {
         auto destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
@@ -1737,10 +1766,18 @@ void VkBackend::recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, 
             if (u.texture) {
                 VkTex* t = tex(u.target.texture);
                 if (!t) continue;
-                VkBufferImageCopy r{};
-                r.imageSubresource = {aspectOf(u.desc.format), 0, 0, std::max(1u, u.desc.layers)};
-                r.imageExtent = {std::max(1u, u.desc.width), std::max(1u, u.desc.height), 1};
-                vkCmdCopyBufferToImage(cb, src, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+                std::vector<VkBufferImageCopy> levels(std::max(1u, u.desc.levels));
+                TextureDesc one = u.desc;  // a level by itself
+                one.levels = 1;
+                VkDeviceSize at = 0;
+                for (uint32_t l = 0; l < levels.size(); ++l) {
+                    one.width = std::max(1u, u.desc.width >> l), one.height = std::max(1u, u.desc.height >> l);
+                    levels[l].bufferOffset = at;
+                    levels[l].imageSubresource = {aspectOf(one.format), l, 0, std::max(1u, one.layers)};
+                    levels[l].imageExtent = {one.width, one.height, 1};
+                    at += textureBytes(one);
+                }
+                vkCmdCopyBufferToImage(cb, src, t->image, VK_IMAGE_LAYOUT_GENERAL, uint32_t(levels.size()), levels.data());
             } else {
                 const VkBufferCopy r{0, u.offset, u.bytes};
                 vkCmdCopyBuffer(cb, src, reinterpret_cast<VkBuffer>(u.target.buffer), 1, &r);
@@ -2563,7 +2600,11 @@ void VkList::buildBottom(std::span<const BottomView> builds) {
 }
 
 void VkList::buildTop(const TopView& v) {
-    static_assert(sizeof(VkAccelerationStructureInstanceKHR) == 64);
+    static_assert(sizeof(VkAccelerationStructureInstanceKHR) == sizeof(InstanceRecord) &&
+                  offsetof(VkAccelerationStructureInstanceKHR, accelerationStructureReference) ==
+                      offsetof(InstanceRecord, structure) &&
+                  VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR == 1 &&
+                  VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR == 4 && VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR == 8);
     const VkStructure* s = nullptr;
     for (size_t i = 0; i < v.instances.size(); ++i) {
         const Instance& in = v.instances[i];
@@ -2572,26 +2613,33 @@ void VkList::buildTop(const TopView& v) {
             !s || x.slot.buffer != y.slot.buffer || x.slot.offset + x.offset != y.slot.offset + y.offset || x.bytes != y.bytes)
             s = structure(x);
         if (!s) return;  // noted
-        VkAccelerationStructureInstanceKHR r{};
-        std::memcpy(&r.transform, in.transform, sizeof r.transform);  // three rows of four, as the layer's
-        r.instanceCustomIndex = in.index;
-        r.mask = in.mask;
-        VkGeometryInstanceFlagsKHR f = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
-        if (in.opacity == Instance::Opacity::Opaque) f |= VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
-        if (in.opacity == Instance::Opacity::NonOpaque) f |= VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
-        r.flags = f & 0xFF;
-        r.accelerationStructureReference = s->address;
+        InstanceRecord r;
+        std::memcpy(r.transform, in.transform, sizeof r.transform);
+        r.index = in.index | uint32_t(in.mask) << 24;
+        r.flags = instanceFlags(in.opacity) << 24;
+        r.structure = s->address;
         std::memcpy(v.recordsCpu + i * sizeof r, &r, sizeof r);
     }
+    if (!v.recordsCpu)
+        for (const StructureView& x : v.structures)
+            if (!structure(x)) return;  // noted; the list keeps each until its submission has ended
     const VkStructure* into = structure(v.into);
     if (!into) return;
     const VkAccelerationStructureGeometryKHR g = instanceGeometry(v.records.address());
     VkAccelerationStructureBuildGeometryInfoKHR info = buildInfo(*v.desc, &g, 1);
     info.dstAccelerationStructure = into->object;
     info.scratchData.deviceAddress = v.scratch.address();
-    const VkAccelerationStructureBuildRangeInfoKHR range{uint32_t(v.instances.size()), 0, 0, 0};
+    const VkAccelerationStructureBuildRangeInfoKHR range{v.count, 0, 0, 0};
     const VkAccelerationStructureBuildRangeInfoKHR* ranges = &range;
     b.ray.build(set.cb, 1, &info, &ranges);
+}
+
+void VkList::references(std::span<const StructureView> from, std::byte* to) {
+    for (const StructureView& v : from) {
+        const VkStructure* s = structure(v);
+        if (!s) return;
+        std::memcpy(to, &s->address, 8), to += 8;
+    }
 }
 
 void VkList::compactedSizes(std::span<const StructureView> from, const BuildBytes& to) {

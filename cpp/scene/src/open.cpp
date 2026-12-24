@@ -14,7 +14,9 @@
 
 #include "palladion/ir/container.h"
 #include "palladion/scene/frame_program.h"
+#include "around.h"
 #include "program.h"
+#include "shaders.h"
 #include "writer.h"
 
 namespace palladion::scene {
@@ -39,6 +41,7 @@ OpenedScene::~OpenedScene() = default;
 const eval::SceneEvaluator& OpenedScene::evaluator() const { return *impl_->evaluator; }
 std::int64_t OpenedScene::duration() const { return impl_->evaluator->duration(); }
 const ir::Hash& OpenedScene::package_hash() const { return impl_->package->container().package_hash; }
+const ir::Container& OpenedScene::container() const { return impl_->package->container(); }
 const OpenStages& OpenedScene::stages() const { return impl_->stages; }
 const OpenCounts& OpenedScene::counts() const { return impl_->counts; }
 // What the arrays counted here point to is about as much again.
@@ -151,6 +154,12 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   if (!e.unbaked.empty()) {  // default options refuse a missing bake at creation; never reached
     diagnostics.add(ir::code("EVAL_UNSUPPORTED"), "a package with a bake missing is not opened by the frame program");
     return nullptr;
+  }
+
+  if (e.effects) {
+    auto plan = detail::shader_plan(e, diagnostics);
+    if (!plan) return nullptr;
+    o.shaders = std::make_shared<const detail::ShaderPlan>(std::move(*plan));
   }
 
   t = Clock::now();
@@ -564,6 +573,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   o.resident_set = std::make_shared<detail::Resident>(count, o.run_starts.empty() ? 0 : o.run_starts.size() - 1);
   o.stages.records_ms = ms_since(t);
 
+  o.around = std::make_shared<const detail::AroundCache>();
   o.counts.nodes = std::uint32_t(count);
   o.counts.steps = std::uint32_t(e.order.size());
   o.counts.varying_steps = std::uint32_t(o.varies->ever().size());

@@ -1,0 +1,80 @@
+// pld-sky-frames: a package's frames with the light from all round, through the frame loop, as raw RGBA.
+//
+//   pld-sky-frames PACKAGE OUT WIDTH HEIGHT STEPS FRAMES [GROUP [WORKERS [WINDOW]]]
+//       FRAMES: first-last or a,b,c. GROUP: one of sky.h's qualities for both kinds, or "exact.<rays>" (tests/exact.h).
+//       Writes the frames one after another to OUT, and a line of JSON for each on standard output: its number, the hash
+//       of its bytes and its key views; then of the whole, how many key views it has and how often one was lit.
+#include <cstdio>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+
+#include "frames.h"
+#include "palladion/ir/container.h"
+
+namespace {
+using namespace palladion;
+using namespace palladion::render;
+using U = std::uint32_t;
+void require(bool ok, const std::string& why) {
+  if (!ok) throw std::runtime_error(why);
+}
+std::vector<std::int64_t> frames_of(const std::string& text) {
+  std::vector<std::int64_t> out;
+  std::stringstream parts(text);
+  for (std::string part; std::getline(parts, part, ',');) {
+    const auto dash = part.find('-');
+    const std::int64_t first = std::stoll(part), last = dash == std::string::npos ? first : std::stoll(part.substr(dash + 1));
+    for (std::int64_t f = first; f <= last; ++f) out.push_back(f);
+  }
+  return out;
+}
+}  // namespace
+
+int main(int argc, char** argv) try {
+  require(argc >= 7, "usage: pld-sky-frames PACKAGE OUT WIDTH HEIGHT STEPS FRAMES [GROUP [WORKERS [WINDOW]]]");
+  ir::Diagnostics diagnostics;
+  const auto scene = scene::OpenedScene::open_file(argv[1], diagnostics);
+  for (const auto& item : diagnostics.items()) std::cerr << item.to_json() << '\n';
+  require(scene != nullptr, "the package does not open");
+  const U width = U(std::stoul(argv[3])), height = U(std::stoul(argv[4])), steps = U(std::stoul(argv[5]));
+  const std::vector<std::int64_t> asked = frames_of(argv[6]);
+  const std::string group = argc > 7 ? argv[7] : sky::group_of(sky::kQualities[0]);
+
+  std::string why;
+  gpu::DeviceOptions options;
+  options.validation = false, options.rays = true;
+  auto device = gpu::Device::create(options, &why);
+  require(device != nullptr, why);
+  require(device->facts().rays.enabled, gpu::rayRefusal(device->facts()));
+  auto workers = std::make_shared<source::SceneWorkers>(scene);
+  const std::string to = argv[2];
+  std::FILE* out = to == "-" ? nullptr : std::fopen(to.c_str(), "wb");
+  require(to == "-" || out, "cannot write " + to);
+  bool written = true;
+  sky::test::FramesAsk ask{width, height, steps, group, argc > 8 ? U(std::stoul(argv[8])) : 0, argc > 9 ? U(std::stoul(argv[9])) : 0, steps > 1, {}};
+  ask.deliver = [&](U, std::span<const std::uint8_t> b) { written = written && (!out || std::fwrite(b.data(), 1, b.size(), out) == b.size()); };
+  const auto made = sky::test::make_frames(*device, workers, asked, ask);
+  require(made.failure.empty(), made.failure);
+  require(written, "cannot write " + to);
+  require(!device->errorCount(), "GPU errors");
+  if (out) std::fclose(out);
+  std::map<std::string, U> keys;
+  for (std::size_t k = 0; k < asked.size(); ++k) {
+    ir::Diagnostics d;
+    const auto desc = workers->describe(asked[k], {}, d);
+    std::string seen;
+    if (desc && desc->around)
+      for (const auto& key : desc->around->keys) seen += (seen.empty() ? "\"" : ",\"") + key.seen->digest.hex().substr(0, 8) + "\"", ++keys[key.seen->digest.hex()];
+    std::printf("{\"frame\":%lld,\"bytes\":\"%s\",\"weight\":%.4f,\"keys\":[%s]}\n", static_cast<long long>(asked[k]), made.bytes[k].hex().substr(0, 16).c_str(),
+                desc && desc->around ? desc->around->weight : 0.f, seen.c_str());
+  }
+  std::printf("{\"frames\":%zu,\"seconds\":%.3f,\"key_views\":%zu,\"lit\":%u,\"room_mb\":%.0f}\n", asked.size(), made.seconds, keys.size(), made.key_lights,
+              double(made.room) / (1 << 20));
+  device->wait(device->mark());
+  return 0;
+} catch (const std::exception& e) {
+  std::cerr << "pld-sky-frames: " << e.what() << '\n';
+  return 1;
+}

@@ -215,6 +215,17 @@ struct ValueColor {
   float share = 1;
 };
 
+/// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
+struct SurfaceMap {
+  schema::SurfaceMapKind kind = schema::SurfaceMapKind::Color;
+  Hash image;
+  Affine2 to_image{};  // u, v to the image's unit square, its first row along y = 0; at the shutter's opening, as a material
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;
+  bool pixelated = false, alpha = false;
+  std::uint8_t uv_set = 0;
+  float strength = 1;
+};
+
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
@@ -224,10 +235,13 @@ struct Draw3 {
   std::vector<Mat4> model;  // per shutter step
   Material material;
   std::optional<ValueColor> color_by;
+  std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
+  float cut = 0;                 // of a Cut's
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
   bool casts_shadows = false;  // it throws a shadow; never a display-referred draw
+  bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
   std::uint32_t entity = 0;
   Hash leaf;
 };
@@ -355,11 +369,78 @@ struct OverlayStep {
   Hash hash;
 };
 
+struct FrameDescription;
+
+/// A view of what stands still about a frame, made for the light from all round: a frame whose only content is the still
+/// scene-referred surfaces as the scene's camera sees them at one instant, with no light, no colour and no exposure.
+/// Frames near one another share it.
+struct KeyView {
+  std::shared_ptr<const FrameDescription> seen;
+  Vec3 origin{};  // where the frame's own origin lies in it
+  bool operator==(const KeyView&) const = default;
+};
+
+/// What a frame that a sky, an environment or a fill lights says of that light beside its colours: how much of it arrives
+/// is found in the key views and carried over. Which they are follows from the whole scene (cpp/scene's around.h), never
+/// from the frames asked for.
+struct Around {
+  /// One; or the one before the frame and the one after, where they differ.
+  std::vector<KeyView> keys;
+  float weight = 0;  // how far the frame stands from the first to the second
+  std::vector<std::uint8_t> still;  // by draw of the 3D section: it is in the key views; what moves is not
+  struct Box {
+    std::uint32_t draw = 0;
+    Vec3 lo{}, hi{};  // in the draw's own space, over the whole shutter
+    float loose = 1;  // towards 0 as the frame nears the one at which it comes to rest or left it: it is in the key views
+                      // on the other side, so what little it takes from things has to be all there on this one
+    bool operator==(const Box&) const = default;
+  };
+  std::vector<Box> moving;  // the scene-referred draws that are not still and have triangles, ascending
+  float reach = 0;  // metres: what stands further off takes nothing of a fill
+  Hash hash;
+};
+
+/// A shader of the package as a frame calls it (package.fbs Shader): its code by name, and what its Params holds.
+struct ShaderCall {
+  schema::ShaderPoint point = schema::ShaderPoint::FrameEffect;
+  /// What its pixels follow of its code (hashes.h shader_program_hash). Never the code itself.
+  Hash program;
+  /// Its random numbers' only source, whatever its values are (hashes.h shader_seed).
+  std::uint32_t seed = 0;
+  /// The fields that hold numbers, in the order of Params, one 32-bit word a number (eval::field_bits), held to the range
+  /// the field states. A colour as the scene gives it, sRGB-encoded.
+  std::vector<std::uint32_t> values;
+  /// The textures and the samplers, likewise. A texture is an image of the package by its resource's hash, or what another
+  /// shader makes.
+  struct Texture {
+    Hash image;  // zero where `made` is there
+    std::shared_ptr<const ShaderCall> made;
+  };
+  struct Sampler {
+    bool smooth = true;
+    schema::TextureWrap u = schema::TextureWrap::Clamp, v = schema::TextureWrap::Clamp;
+  };
+  std::vector<Texture> textures;
+  std::vector<Sampler> samplers;
+  /// A DataTexel's texture.
+  schema::TexelFormat format = schema::TexelFormat::Half;
+  std::uint32_t width = 0, height = 0;
+  /// A FrameFilter's reach, not below 0.
+  schema::ReachUnit reach_unit = schema::ReachUnit::Frame;
+  float reach = 0;
+  std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
+  Hash hash;
+};
+
 struct FrameDescription {
   std::shared_ptr<const View> view;
   std::shared_ptr<const Scene3> scene3;
   /// One, or the preset's shutter steps when their hashes differ.
   std::vector<std::shared_ptr<const OverlayStep>> overlay;
+  /// Null where nothing scene-referred is lit from all round.
+  std::shared_ptr<const Around> around;
+  /// What is done to the whole frame then, in order, at its first instant. One that changes nothing is not here.
+  std::vector<std::shared_ptr<const ShaderCall>> effects;
   /// sections_digest over the above.
   Hash digest;
   /// What the producer pins beyond the sections (the opened scene).
@@ -420,6 +501,8 @@ class DescriptionBuilder {
   /// The next shutter step's overlay, in resolved paint order, with its header.
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,
                     std::optional<Vec3> base = std::nullopt, std::vector<DrawGroup> groups = {});
+  /// The frame's next effect. A call is sealed here, and what it reads before it (seal).
+  void effect(ShaderCall c);
   void pin(std::shared_ptr<const void> p);
 
   /// The description; the builder is left empty.
@@ -429,11 +512,13 @@ class DescriptionBuilder {
   std::shared_ptr<View> view_;
   std::shared_ptr<Scene3> scene3_ = std::make_shared<Scene3>();
   std::vector<std::shared_ptr<const OverlayStep>> overlay_;
+  std::vector<std::shared_ptr<const ShaderCall>> effects_;
   std::vector<std::shared_ptr<const void>> pins_;
 };
 
 /// Sets a record's hash from its values.
 void seal(Draw3& d);
+void seal(ShaderCall& c);
 
 /// An overlay step over `draws` (pointers into `blocks`) with `header`, and its hashes.
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,

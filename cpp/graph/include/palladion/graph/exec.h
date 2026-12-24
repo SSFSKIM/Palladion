@@ -75,13 +75,14 @@ struct Node;  // graph.h
 
 // ---- Forms ------------------------------------------------------------------------------------------------------
 
-/// One component of a form: a texture of a format, or bytes holding whole records of `record_bytes`.
+/// One component of a form: a texture of a format, bytes holding whole records of `record_bytes`, or acceleration
+/// structures (gpu.h, "Rays"), whose bytes Executable::outputs always gives and which are never cut into parts.
 struct Component {
   std::string name;
   gpu::SlotKind kind = gpu::SlotKind::Texture;
   gpu::Format format = gpu::Format::Undefined;  // Texture
   std::uint32_t usage = 0;                      // Texture: the gpu::TextureUsage bits its slots carry
-  std::uint32_t record_bytes = 0;               // Bytes: a slot holds whole records of this size
+  std::uint32_t record_bytes = 0;               // Bytes: a slot holds whole records of this size (Structure: 0)
   gpu::Memory memory = gpu::Memory::Scratch;    // Bytes: Scratch, or Readback for a product the CPU reads (a root)
   /// The component of the same form, by its name, that says where this one is defined ("": it is defined everywhere).
   /// How it says so is the form's: the graph knows only that it does, and assumes no layout and no size of either
@@ -112,15 +113,24 @@ struct Form {
   std::vector<Component> components;
   std::string rounding;   // the rounding function a kernel stores with ("" for none)
   bool surface = false;   // its components are the planes of an encoder surface: a root into a sink (stage 7)
+  /// Its structures name those of its producer's inputs: a top-level structure, whose instances lie in the products
+  /// that its node reads in Structure components, and which holds their addresses and not their content. So:
+  ///   - a pass that asks rays of the product (a Read at kStageCompute) reads those too. The lowering adds the uses, and
+  ///     the kind that asks wires the one product and no other;
+  ///   - the product is stored only over products: where one of those inputs is kept, so is it, and nobody is asked;
+  ///   - a stored one is an answer only while it names the very products those inputs have now (ProductRequest::names);
+  ///   - a retry carries no private one over from the attempt before it, and makes it again.
+  /// Of a form whose every component is a Structure (Registry::add_form).
+  bool names_inputs = false;
   bool operator==(const Form&) const = default;
 };
 
-/// Whether every component of a form is bytes (no texture, no surface plane): the only forms a Records product is
-/// stored in or read from (types.h).
+/// Whether every component of a form is bytes or structures (no texture, no surface plane): the only forms a Records
+/// product is stored in or read from (types.h).
 inline bool bytes_only(const Form& f) {
   if (f.surface || f.components.empty()) return false;
   for (const Component& c : f.components)
-    if (c.kind != gpu::SlotKind::Bytes) return false;
+    if (c.kind == gpu::SlotKind::Texture) return false;
   return true;
 }
 
@@ -215,6 +225,10 @@ struct SlotTemplate {
   /// Only graph-check's per-lifetime fill (InstanceContext::lifetime_fill) checks it, on a GPU; the plan does not. A
   /// declared slot is marked "lifetime-local" in the plan's print, so the flag moves the hash of the plans that use it.
   bool lifetime_local = false;
+  /// A Stream slot that the layer writes for a Build pass while that is recorded (PassEncoder::references, or buildTop
+  /// given instances), and passes read: memory of each recording's own (gpu::SlotDecl::recorded), which CPU work never
+  /// sees. What a record callback itself writes for a kernel is a pass's table instead (PassTemplate::table).
+  bool recorded = false;
   bool operator==(const SlotTemplate&) const = default;
 };
 
@@ -394,6 +408,13 @@ struct PassTemplate {
   /// Native one with no rasterised use) with none is refused by name when lowered; a render pass with none is reported.
   std::optional<Cost> cost;
   std::optional<CutAxis> cut;  // an axis of its own (CutAxis); a regional fragment's passes declare none
+  /// An own Stream slot its record callback writes as it records (RecordContext::table): what the pass's kernel reads
+  /// and a push is too small for, such as the addresses of a list of inputs, which exist only while a pass is recorded.
+  /// Sizes::slots gives the bytes of one row, and every pass the lowering emits of this template, one per repetition,
+  /// rectangle and chunk, gets a row of its own. The pass declares its Read of the slot like any other, at the stages
+  /// its kernel reads it; only passes that name a slot as their table use it, and CPU work never sees it (CpuContext).
+  /// A Compute, Render or Native pass. In the plan's print.
+  std::optional<std::uint32_t> table;
   bool operator==(const PassTemplate&) const = default;
 };
 
@@ -429,6 +450,9 @@ struct Fragment {
   /// The capacities its sizes read and its judge reports, by role. A capacity is learned per (kind, implementation,
   /// role, preset key), so what one frame needed serves the next, whose node has another hash.
   std::vector<std::string> capacities;
+  /// Its capacities are each node's own, by its hash, and not its kind's: what is learned is a fact of the node's content
+  /// (how small a mesh's structure compacts), which says nothing of another node.
+  bool node_capacities = false;
   bool cpu = false;  // it has CPU work (Executable::cpu)
   /// Declares its main product recyclable: private per view, so that where one work reads a list of such products a
   /// few at a time (a shutter's fold), each batch may take the storage of the batch before it once that one has been
@@ -474,6 +498,9 @@ struct SizeContext {
   /// Per capacity, indexed as `learned`: nonzero where this frame's demands (a retry's carried demands, or those a fresh
   /// instance was given, reseeded ones included) hold a value for it. Read through demanded().
   std::span<const std::uint8_t> demands;
+  /// The device the instance is sized for, for what only it can answer (gpu::Device::structureSizes); null for an instance
+  /// made to inspect.
+  const gpu::Device* device = nullptr;
   /// Whether capacity `capacity` has a demand this frame (fresh, carried or reseeded): true iff one exists; when it is
   /// true, `learned` is this frame's demand; history is not consulted. False for history alone, for no value, and for an
   /// index outside the fragment's capacities: a history value never reads true.
@@ -499,7 +526,9 @@ struct Count {
 };
 
 struct Sizes {
-  std::vector<std::uint64_t> slots;    // per own slot: its bytes (a Bytes slot; for one the GPU fills, its capacity)
+  /// Per own slot: its bytes (a Bytes slot; for one the GPU fills, its capacity; for a pass's table, PassTemplate::table,
+  /// those of one row: the instance multiplies them by the passes it emits, once they are cut).
+  std::vector<std::uint64_t> slots;
   /// Per own Stream slot (else 0 or absent): what the frame's reservation holds for it, at least its bytes (more holds
   /// room the frame's later graphs may take without growing; a retry's Stream slot is never written at other bytes
   /// than the region of its key the frame holds, L5.stream). Absent or 0: its bytes. Below its bytes the unit fails
@@ -698,6 +727,21 @@ struct Region {
   bool operator==(const Region&) const = default;
 };
 
+/// The row of its pass's table a record callback writes (PassTemplate::table; RecordContext::table).
+struct TableRow {
+  /// Of Sizes::slots' bytes, starting at a multiple of kTableAlign. Empty where there is none to write: the template
+  /// names no table, or the recording has stopped, which leaves nothing to record.
+  std::span<std::byte> bytes;
+  /// Its first byte as the kernel reads it, to push; 0 where `bytes` is empty. A kernel that reads texture handles from
+  /// a row declares the address in its push as a uint64_t and casts it to a DescriptorHandle<T>* where it reads: Metal
+  /// refuses a pushed pointer to textures, and only when a device compiles the kernel (shaders/graph/table.slang).
+  std::uint64_t address = 0;
+};
+/// Every row starts at a multiple of this, which any block a shader reads by address may start at.
+inline constexpr std::uint64_t kTableAlign = 256;
+/// The distance between two rows of a table of `bytes` a row.
+constexpr std::uint64_t table_stride(std::uint64_t bytes) { return (bytes + kTableAlign - 1) / kTableAlign * kTableAlign; }
+
 /// A range of a pass's own cut axis (CutAxis; RecordContext::chunk).
 struct Chunk {
   std::uint64_t begin = 0, end = 0;
@@ -737,7 +781,8 @@ struct RecordContext {
   /// passes need a halo between them keeps it inside the node, or is not regional (Executable::regional). Its first
   /// Write is partial and preserves other rows. Every rectangle of the node binds the same full-size own slot, as
   /// `sizes` gave it, and nothing passes from one rectangle to the next through it; a Stream slot is written once, by
-  /// the instance's CPU work before any pass, and read whole by every rectangle.
+  /// the instance's CPU work before any pass, and read whole by every rectangle; but of a table each rectangle's pass
+  /// writes and reads its own row (PassTemplate::table).
   Region region{};
   /// A pass with a CutAxis: the range of its axis this dispatch computes, [begin, end), its index among the pass's
   /// `count` chunks. A combine template: begin 0, end the axis's extent and `count` the chunks of the pass it combines.
@@ -766,9 +811,19 @@ struct RecordContext {
   /// It speaks of the main product only (never granted where the work writes ids), and only here: sizes, output layout,
   /// CPU work, estimates and cuts are those of the whole raster.
   Region needed{};
+  std::uint32_t row = 0;  // the pass's row of its table (table())
   /// Opens the pass as declared: a Compute or Native pass; a Render pass with an attachment per target use, a Write
   /// clearing and a ReadWrite or Read loading. Copy, Fill: none (call list.copy / list.fill with `pass`).
   gpu::PassEncoder* open() const;
+  /// The row of its table this pass reads (PassTemplate::table), of the pass `open()` opened, `encoder`. No other pass
+  /// has it, so the lists of a unit may be recorded at once.
+  ///
+  /// The callback writes every byte its kernel will read, at every recording: the memory is this recording's own, and
+  /// holds nothing of an earlier one's (a retry's row is written afresh, while the recording it retries may still be
+  /// read). It is the CPU's to write until the callback returns and never to read: it may be memory the CPU writes
+  /// through without a cache. Under InstanceContext::lifetime_fill it holds a pattern when the pass is opened, which
+  /// shows what a callback left unwritten and its kernel read.
+  TableRow table(const gpu::PassEncoder& encoder) const;
   /// Pins a resident range this pass reads (a mesh, instance data) on the recording being recorded
   /// (gpu::Recording::pin), and returns its address and handle. The range is one the node's parameters name, so its
   /// content is in the node's hash: the pin resolves what is read, it does not decide it. N4 hands a producer ranges
@@ -797,7 +852,8 @@ struct RecordContext {
 struct CpuContext {
   std::span<const Node* const> nodes;
   const Sizes& sizes;
-  std::span<const std::span<std::byte>> stream;  // per own slot: its stream region (empty for any other slot)
+  /// Per own slot: its stream region (empty for any other slot, a pass's table included: that is its recording's).
+  std::span<const std::span<std::byte>> stream;
   const void* frame = nullptr;
   std::uint32_t width = 0, height = 0;  // as SizeContext's
 };
@@ -813,6 +869,11 @@ struct Pointwise {
 struct Executable {
   /// The plan fragment. For a single node `shapes` holds one shape; for a fused form, one per chain link.
   std::function<Fragment(std::span<const NodeShape> shapes, const PlanContext&)> plan;
+  /// Optional: the fragment in place of `plan`'s where the node's main product is published, of a kind stored Shared and
+  /// with no ids demanded. What a production does only for the sake of its later readers goes here, such as learning how
+  /// small a structure can be stored. The product is laid out for it before the resolver is asked, and again for `plan`'s
+  /// where the answer is to keep it. Both write the same product (SizeContext::fragment says which one it is).
+  std::function<Fragment(std::span<const NodeShape> shapes, const PlanContext&)> plan_published;
   /// Once per work the instance records, after the resolver has answered (never for a node under a hit, which a
   /// frame then never fails on). None: every own slot 256 bytes, one band.
   std::function<Sizes(const SizeContext&)> sizes;

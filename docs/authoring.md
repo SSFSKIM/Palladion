@@ -149,7 +149,7 @@ scene.wait(1)
 P.run(scene)
 ```
 
-Rewrite either sentence and every action moves with its word. Watch the scene with `--rehearse --encode` before buying the speech, and again after rewriting a sentence: words get estimated times, to about an eighth of the narration's length, and the video is silent. A sentence already recorded keeps its real times. Without the flag, a scene whose speech is not bound stops before building. Then `palladion-materializer run scene.py` buys the sentences that have no recording yet (of a film, one scene at a time: `run film.py --scene NAME`) and keeps them in `scene.lock/` beside the script; a sentence you leave as it is is never bought twice.
+Rewrite either sentence and every action moves with its word. Watch the scene with `--rehearse --encode` before buying the speech, and again after rewriting a sentence: words get estimated times, to about an eighth of the narration's length, and the video is silent. A sentence already recorded keeps its real times. Without the flag, a scene whose speech is not bound stops before building. Then `palladion-materializer run scene.py` buys the sentences that have no recording yet (of a film's script, those of all its scenes, or with `--scene NAME` of one) and keeps them in `scene.lock/` beside the script; a sentence you leave as it is is never bought twice.
 
 - **Late.** If an earlier action still plays, `.at(cue)` waits for it, up to half a second, and warns at the line that slipped. `late=0` asks for the word exactly, `late=1` allows a second. Nothing goes early.
 - **Between two words.** `x.animate(run_time=(2, 12)).set_value(1).at(cue).until(later_cue)` lasts as long as the voice takes. In a `Sequential`, `.at` waits by itself; an action with only `.until(cue)` needs a `P.Hold()` before it.
@@ -367,6 +367,8 @@ P.run(scene)
 - **2D things lie in the frame, in front.** Titles, formulas and layouts need nothing said. `view.label(words, at=ball)` keeps words beside a thing of the scene, upright and sharp; `view.project(point)` is the place in the frame for an arrow or a brace. `P.InWorld(mob)` puts a flat thing into the scene itself, as a sign on a wall.
 - **Solids:** `Sphere`, `Box(width, depth, height, bevel=.1)`, `Cylinder`, `Cone`, `Torus`, `Dot3D`, `Line3D(a, b)`, `Arrow3D(a, b)`. `P.Extrusion(shape, depth)` draws a flat shape up, its holes too; `P.SolidOfRevolution(profile, axis=P.RIGHT, angle=turned.value)` sweeps one about an axis. They move, turn about any axis (`P.Rotate(gear, P.PI, axis=P.RIGHT)`) and are placed as 2D things are. A radius, a height or an end follows a value: `P.Line3D(a.live.get_center(), b.live.get_center())`.
 - **Curves and surfaces:** `P.Curve3D(lambda t: (X.cos(t), X.sin(t), t/4), t_range=(0, 12))`, or `P.Curve3D(points)` through the points of a simulation; `P.ParametricSurface(f, u_range=, v_range=)`; `P.Mesh(vertices, faces)`; on axes `ax.plot_surface(lambda x, y: x*y)`. `Create` draws curves, lines, axes and formula surfaces on; a closed solid comes with `GrowFromCenter` or `FadeIn`.
+- **An image on a surface:** `P.Sphere(color=P.ImagePaint("earth.jpg"))` wears a picture beside the script, or an array of pixels, once round and upright; so do a `Box` on each face, a `Cylinder`, a `Cone`, a `Torus`, a `ParametricSurface` over its domain and a `Mesh` by its `uvs=`. `repeat=(14, 20)` lays it so many times across and up, `angle=` turns it and `offset=` slides it, 1 a whole picture on, and each may follow a value: `P.ImagePaint("stripes.png", repeat=8, offset=(X.time() / 4, 0))`. Where the picture is not opaque the surface lets light through; with `cut=.5` it has holes there instead, as leaves, a fence or lace need: `P.ImagePaint("leaf.png", cut=.5)`. `roughness=` and `metalness=` take one too, white for 1 and black for 0; `normal=P.ImagePaint("bricks_normal.png")` gives a flat wall its joints in the light, and `occlusion=` darkens what lies deep. Afterwards they are said by the same words, `ball.set(roughness=.2)`, `ball.set_color(P.ImagePaint(...))`, and a roughness or metalness that is a number is animated, `ball.animate.set(roughness=.9)`.
+- **A model from a file:** `robot = P.Model("robot.glb", height=2)` reads a glTF file beside the script, 2 high along z, its front towards you. `print(robot.parts())` lists its parts, and `robot["left arm/hand"]` is one of them, an object like any other: `robot["head"].animate.shift(P.OUT)`, `P.Rotate(robot["lid"], P.PI/2, axis=P.RIGHT)`, which turns about its middle, or about `about_point=`. `robot.made_of("paint").set_color(P.RED)` takes all parts in one material of the file. The images on it come with it. A file that has what is not drawn yet, a coat of lacquer or thick glass, stops the build and says what to write to go without. Its own cameras and lamps are not brought. `scene.play(robot.motion("walk", times=3), robot.animate.shift(4*P.RIGHT))` plays an animation of the file, three times over, while the whole of it moves; `print(robot.motions())` lists them. One that bends a body on a skeleton is refused by name: only parts that move as they are can be animated yet.
 - **Numbers and names of axes** (`numbers=True`, `names=`) face the camera and are never hidden, so leave the numbers off where a surface covers the axes.
 - **Light** is there without a word. `casts_shadows=False` takes the shadow of one thing away, `metalness=` and `roughness=` say how it shines, `P.Scene(look=)` how the picture is developed.
 
@@ -404,6 +406,40 @@ P.run(scene)
 - A linear gradient does not turn into a radial one: lay a second shape over the first and fade it in. Letters take one colour each: `text.set_color_by_gradient(a, b)`.
 - **`blend=`**, or `.set_blend(...)`, says how a thing meets what lies below: `"plus"` and `"screen"` add light, `"multiply"` darkens as a shadow does, `"overlay"` and `"soft-light"` tint. It holds for the whole scene.
 
+## A look of your own
+
+Where gradients and blends stop, write the pixel yourself: about twenty lines of [Slang](https://shader-slang.org) in a file beside the script. [`examples/print`](../examples/print/scene.py) turns a landscape into a two-ink print this way.
+
+```slang
+import palladion.shader;
+
+struct Vignette : IFrameEffect {
+    struct Params {
+        [Range(0, 1)] float amount;
+        [Color] float3 ink;
+    };
+    static float4 eval(Params p, FramePoint at, float4 colour, uint seed) {
+        const float edge = smoothstep(3.0, 9.0, length(at.position));
+        const float grain = random(seed, 0, int3(int2(floor(at.position / 0.02)), 0)) - 0.5;
+        return float4(lerp(colour.rgb, p.ink, p.amount * edge) * (1.0 + 0.1 * grain * edge), colour.a);
+    }
+};
+```
+
+```python
+look = P.ShaderEffect("look.slang", "Vignette", amount=0, ink="#1b1546")
+scene.camera.add_effects(look)
+scene.play(look.animate.set(amount=.8))
+```
+
+- **`IFrameEffect`** changes a pixel from its own colour. **`IFrameFilter`** also reads the pixels round it, `frame.load(int2(dx, dy))`, as far as the `reach=` you give in Python. **`IDataTexel`** makes a texture once (paper, noise, a table): `P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), ...)`, given to a `Tex2D` field of another shader.
+- **`Params` is your own list of values**: numbers, vectors, matrices, `Tex2D` and `Sampler`, in any order. Python gives each by its name, and animates it with `.animate.set(...)`. `[Color]` marks a colour, `[Range(low, high)]` holds a value between two numbers. A `Tex2D` takes a picture's file, too.
+- **Measure in the frame's units, not in pixels**: `at.position` runs from the middle, y up, and `at.step` is a pixel's side. Then a preview and a 4K master look alike. A pattern finer than a pixel fades to its mean with `lerp(mean, pattern, resolved(period, at.step))`.
+- **Colours are linear light.** What should look like ink or paint multiplies the encoded colour: `linear(encoded(colour.rgb) * paper)`.
+- **There is no time.** What moves is a value the scene moves, so a frame that shows the same is drawn once. `random(seed, ...)` holds still from frame to frame; give it a value that moves to make it flicker.
+- **Every loop counts to a limit** with a greatest value: `for (int i = 0; i < 64 && more; ++i)`, or `clamp(p.count, 0, 64)`.
+- A mistake is told with the file and line, in the Slang or in the script.
+
 ## What there is
 
 | To | Write |
@@ -431,6 +467,7 @@ P.run(scene)
 | draw a grid | `P.NumberPlane()` |
 | bend a grid | `plane = P.NumberPlane(...).prepare_for_nonlinear_transform()`, `P.ApplyPointwiseFunction(f, plane)`; back: `P.Transform(plane, flat)` with `flat = plane.copy()` made before |
 | fill or stroke with a gradient, light a scene | `fill_color=P.LinearGradient(a, b)`, `P.RadialGradient(a, (a, 0))`, `blend="screen"`: [above](#paint-with-light) |
+| give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
 | **On screen** | |
 | lay one thing over another | `z_index=1` or `.set_z_index(-1)`; else what comes on later lies on top |
 | show something at once in a play | `P.Add(mob)`; `scene.add` is for before the first play |
@@ -454,7 +491,7 @@ P.run(scene)
 | tell the time | `X.time()`, seconds from the scene's start; `X.maximum(X.time(since=go), 0)`, from the start of the action `go` |
 | let an effect arrive later the farther it goes | `X.ago(x.value, distance / speed)`: what `x` was that long ago |
 
-There is no picture from a file or an array yet, and no magnifier.
+A picture from a file or an array lies on 3D surfaces only as yet (`P.ImagePaint`, "An image on a surface"), not on 2D shapes, and there is no magnifier.
 
 Whole films to read: [a narrated proof](../examples/circle_area/scene.py), [a tangent that follows its curve](../examples/live_tangent/scene.py), [ranks of dice totals that cross](../examples/ranked_dice/scene.py).
 

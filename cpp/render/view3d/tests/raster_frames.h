@@ -11,8 +11,8 @@
 #include <optional>
 #include <set>
 
+#include "meshes.h"
 #include "output_planes.h"
-#include "palladion/eval/expr_graph.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
@@ -23,7 +23,9 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
+#include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/shutter.h"
 #include "scratch.h"
 #include "store.h"
@@ -103,6 +105,9 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   regions::register_composite(r);
   regions::register_composite_views(r);
   register_shutter(r, shutter_fits, under);
+  register_surfaces_kind(r), register_surfaces(r);
+  register_lit_kind(r), register_lit(r);
+  register_shutter_lookup(r, shutter_fits);
   loop::register_output_forms(r);
   loop::test::register_readback_forms(r);
   register_overlay(r, tiled);
@@ -134,78 +139,17 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   return snapshot;
 }
 
-/// The scene's meshes, by hash: a cube of 24 vertices with its faces' normals, a fan of slivers that leaves most
-/// pixels it touches an edge, and hills of 28,800 triangles, several to a pixel at the test's extents.
-struct Meshes {
-  std::map<ir::Hash, std::vector<std::uint8_t>> bytes;
-  ir::Hash cube, fan, hills;
-  // Beside them, a ring given as a formula of u, v and one leaf: its graph, its x, y and z.
-  ir::Hash ring;
-  std::vector<U> ring_outputs;
-  Meshes() {
-    std::vector<double> p, n;
-    std::vector<U> at;
-    for (int axis = 0; axis < 3; ++axis)
-      for (const double side : {-1., 1.}) {
-        const U first = U(p.size() / 3);
-        for (const auto& [a, b] : {std::pair{-1., -1.}, {1., -1.}, {1., 1.}, {-1., 1.}}) {
-          double v[3];
-          v[axis] = side;
-          v[(axis + 1) % 3] = a * side;
-          v[(axis + 2) % 3] = b;
-          for (int k = 0; k < 3; ++k) p.push_back(v[k]), n.push_back(k == axis ? side : 0);
-        }
-        for (U k : {0, 1, 2, 0, 2, 3}) at.push_back(first + k);
-      }
-    cube = add(p, n, at);
-    p.clear(), at.clear();
-    for (U k = 0; k < 40; ++k) {
-      const double a = k * .157, w = .035;
-      for (double x : {0., 0., 0., std::cos(a), std::sin(a), 0., std::cos(a + w), std::sin(a + w), 0.}) p.push_back(x);
-      for (U i = 0; i < 3; ++i) at.push_back(3 * k + i);
-    }
-    fan = add(p, {}, at);
-    p.clear(), at.clear();
-    constexpr U side = 121;
-    for (U y = 0; y < side; ++y)
-      for (U x = 0; x < side; ++x) {
-        const double u = x / 60. - 1, v = y / 60. - 1;
-        for (double q : {u, v, .12 * std::sin(17 * u) * std::cos(13 * v) + .02 * std::sin(91 * u * v)}) p.push_back(q);
-        const U i = y * side + x;
-        if (x + 1 < side && y + 1 < side)
-          for (U q : {i, i + 1, i + side + 1, i, i + side + 1, i + side}) at.push_back(q);
-      }
-    hills = add(p, {}, at);
-    eval::Builder b;
-    const auto u = b.param(0) * 6.283185307179586, v = b.param(1) * 6.283185307179586;
-    const auto wide = 1.0 + 0.15 * eval::sin(b.time()) + 0.35 * eval::cos(v);
-    ring_outputs = {(wide * eval::cos(u)).id, (wide * eval::sin(u)).id, (0.35 * eval::sin(v)).id};
-    const auto graph = eval::serialize(b.graph);
-    ring = ir::blake3(graph);
-    bytes[ring] = graph;
-  }
-  std::span<const std::uint8_t> operator()(const ir::Hash& h) const { return bytes.at(h); }
-
- private:
-  ir::Hash add(const std::vector<double>& p, const std::vector<double>& n, const std::vector<U>& at) {
-    flatbuffers::FlatBufferBuilder fb;
-    fb.Finish(schema::CreateMeshDataDirect(fb, &p, n.empty() ? nullptr : &n, nullptr, &at));
-    const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
-    const auto h = ir::blake3(b);
-    bytes[h].assign(b.begin(), b.end());
-    return h;
-  }
-};
-
 struct Scene {
   bool overlay = false, translucent = false, empty = false, hills = false;
   bool back = false;     // a lit surface with two sides, seen from behind
   bool formula = false;  // three rings, two of them the same surface in two places
+  bool glass = false;    // lit transparent things through the opaque ones, and before them two that no light is asked for
   float camera = 0;  // where the camera is on its way
   U steps = 1;
   float fov = .9f;
   bool lamp_goes = false;           // the first lamp turns, and it and the sky brighten from step to step
   U camera_step = 0, lamp_step = 0;  // what the first step shows
+  bool images = false;  // on the rings, one for each thing that an image says of a surface
   U pile = 0;  // that many transparent cubes about one place, some of which let nothing through
 };
 
@@ -238,7 +182,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   b.light({{1, .2f, -.4f}, {.3f, .5f, 1}, 40});  // far past white
   if (!scene.lamp_goes) b.environment({.05f, .06f, .08f});
   const auto put = [&](const ir::Hash& mesh, float x, float y, float z, float size, float turn, bool lit, scene::Vec4 colour,
-                       float mirror = 1, bool translucent = false) {
+                       float mirror = 1, bool translucent = false, bool glass = false) {
     scene::Draw3 d;
     const float c = std::cos(turn) * size, s = std::sin(turn) * size;
     d.mesh = mesh;
@@ -246,12 +190,12 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     d.domain = lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
     d.material = {colour, lit ? .3f : 0.f, .45f, {}};
     d.double_sided = mesh == meshes.fan;
-    d.translucent = translucent;
+    d.translucent = translucent, d.glass = glass;
     d.entity = U(1 + x * 7 + 50);
     b.draw3(d);
   };
   if (!scene.empty) {
-    put(meshes.cube, -1.8f, .4f, 0, 1.2f, .4f, true, {.8f, .3f, .2f, 1});
+    put(meshes.cube, -1.8f, .4f, 0, 1.2f, .4f, true, {1.3f, .3f, -.2f, 1});  // held to 1 and 0
     put(meshes.cube, 1.1f, -.6f, -.7f, 1.4f, 1.1f, true, {.2f, .7f, .4f, 1}, -1);
     put(meshes.fan, 0, 0, 1.2f, 3.1f, .2f, false, {.95f, .85f, .1f, 1});
     put(meshes.fan, .3f, .2f, .9f, 2.7f, .5f, true, {.4f, .5f, .9f, 1});
@@ -278,10 +222,28 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
       d.domain = schema::RadiometricDomain::SceneReferred;
       d.material = {{.3f, .6f, .8f, 1}, .1f, .4f, {}};
       d.entity = samples;
+      if (scene.images)
+        for (const auto kind : schema::EnumValuesSurfaceMapKind()) {
+          scene::SurfaceMap m;
+          m.kind = kind, m.image = meshes.pattern;
+          m.to_image = {1, 0, 0, -1, 0, 1};
+          m.wrap_u = m.wrap_v = schema::Spread::Repeat;
+          if (kind == schema::SurfaceMapKind::Emission) d.material.emission = {.2f, .1f, .3f};
+          d.material.roughness = 1;  // which the image takes to a quarter: no highlight that a hair's breadth moves
+          if (kind != schema::SurfaceMapKind::Cut) d.maps.push_back(m);
+        }
       scene::seal(d);
       b.draw3(d);
     }
   if (scene.translucent) put(meshes.cube, 0, 0, 2.f, .8f, .3f, true, {.5f, .5f, .5f, .4f}, 1, true);
+  if (scene.glass) {
+    put(meshes.hills, -.1f, .2f, .3f, 3.6f, .9f, true, {.3f, .6f, .8f, .35f}, 1, true);
+    put(meshes.cube, .4f, .5f, 1.1f, 1.3f, .7f, true, {.7f, .4f, .3f, .5f}, -1, true, true);
+    put(meshes.fan, -.6f, -.3f, 1.9f, 2.2f, .4f, true, {.5f, .6f, .3f, 1}, 1, true);
+    put(meshes.cube, -1.4f, -.7f, 1.6f, 1.5f, 1.2f, true, {.3f, .5f, .6f, .2f}, 1, true, true);
+    put(meshes.cube, 0, 0, 3.f, 1.6f, .3f, false, {.5f, .5f, .5f, .4f}, 1, true);  // has its light
+    put(meshes.cube, 0, 0, 3.5f, 1.4f, .3f, true, {.5f, .5f, .5f, 0}, 1, true);    // not to be seen
+  }
   for (U k = 0; k < scene.pile; ++k) {
     // By threes in one place. Their faces cross, and the later ones are smaller, so that pixels hold every count of them.
     const float a = 2.4f * float(k / 3), out = .012f * float(k / 3);
@@ -301,6 +263,8 @@ struct Ask {
   bool fused = true;  // off: every link by itself
   bool ids = false;
   bool two_views = false;  // a moving shutter by engine.shutter (shutter.h)
+  bool wide = false;       // or by engine.shutter.lookup
+  bool lit = false;        // the views are engine.lit3d's, all of the light arriving
   const char* transform = "AgX";
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   std::string view;  // the member of engine.view3d to draw with, or the device's
@@ -366,9 +330,22 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
   const std::string view = ask.view.empty() ? view_implementation(d.deviceClass(), CountLinks::Granted) : ask.view;
   for (const std::string& member : {view, view + ".opaque"})
     capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
+  if (ask.lit) {
+    const A pixels = A(ask.width) * ask.height;
+    for (const char* member : {"lit.surfaces", "lit.surfaces.opaque"}) capacities.learn({kLit, member, "edges", preset.key}, pixels);
+    capacities.learn({kSurfaces, "surfaces.ids", "rest", preset.key}, 3 * pixels);
+  }
+  if (ask.wide) {
+    const A pixels = A(ask.width + 256) * (ask.height + 256);
+    capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, pixels);
+    for (const char* kind : {kWideSurfaces, kWideUnderSurfaces}) capacities.learn({kind, "surfaces.ids", "rest", preset.key}, 3 * pixels);
+    capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, pixels);
+  }
   for (const auto& [name, records] : ask.pools) {
     capacities.learn({"engine.view3d", view, name, preset.key}, records);
     capacities.learn({kShutter, ask.shutter, name, preset.key}, records);
+    capacities.learn({kShutterGlass, "shutter.glass", name, preset.key}, records);
+    capacities.learn({kLit, "lit.surfaces", name, preset.key}, records);
   }
 }
 
@@ -378,12 +355,15 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
                         const Ask& ask, Frame& f) {
   std::shared_ptr<const schema::PresetSettingsT> settings;
   ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, ask, {}, f.preset, &settings));
-  f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids, ask.two_views});
-  ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
   regions::Producers producers;
   producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store);
-  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view);
+  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide);
+  TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
+  roots.lit = ask.lit;
+  if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
+  f.built = build_today(*desc, *reg, roots);
+  ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
   learn_edges(d, ask, *f.preset, f.capacities);

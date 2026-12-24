@@ -896,6 +896,23 @@ const Vec4& SceneEvaluator::Impl::end_of(const TrackEval& tr, const ClipEval& c)
   return c.memo->end;
 }
 
+bool SceneEvaluator::Impl::never_opaque(std::uint32_t node) const {
+  for (std::int32_t i = std::int32_t(node); i >= 0; i = takes_room(nodes[std::size_t(i)].part) ? nodes[std::size_t(i)].parent : -1) {
+    const NodePrep& p = nodes[std::size_t(i)];
+    const auto below = [](double v) { return float(v) < 1; };
+    const ValueSource& base = p.base[std::size_t(S::PropertyId::Opacity)];
+    const std::int32_t track = p.track[std::size_t(S::PropertyId::Opacity)];
+    if (base.program || !below(base.values[0])) continue;
+    if (track < 0) return true;
+    const TrackEval& tr = tracks[std::size_t(track)];
+    if (tr.index.additive.empty() && std::ranges::all_of(tr.clips, [&](const ClipEval& c) {
+          return c.kind != S::ClipContent::ExprClip && below(end_of(tr, c)[0]) && (c.kind != S::ClipContent::Tween || c.from_current || (!c.from.program && below(c.from.values[0])));
+        }))
+      return true;
+  }
+  return false;
+}
+
 const ClipMemo& SceneEvaluator::Impl::captures_of(const TrackEval& tr, const ClipEval& c) const {
   ensure(memo_of(tr, c, Memo::Kind::Capture));
   return *c.memo;

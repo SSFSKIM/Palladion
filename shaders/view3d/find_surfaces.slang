@@ -12,6 +12,7 @@ struct Find {
     BumpCounter* pool;    // of `rest`, in words
     uint4* rest;
     uint2 origin, end;    // px: a multiple of eight, and where the picture or the chunk ends
+    uint from, pad;       // the first triangle's number that it looks for: what a sample sees before that is none
     DescriptorHandle<Texture2DMS<uint>> ids;
     DescriptorHandle<WTexture2D<uint2>> k;
     DescriptorHandle<WTexture2D<uint2>> s;
@@ -67,6 +68,7 @@ void find(int2 p) {
     uint id[4], covered = 0;
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         id[s] = loadMS(g.ids, p, int(s));
+        if (id[s] < g.from) id[s] = 0u;
         if (id[s] != 0u) covered |= 1u << s;
     }
     if (covered == 0u) {
@@ -79,7 +81,7 @@ void find(int2 p) {
     [ForceUnroll] for (uint s = 0; s < 4; ++s) alone = alone && (id[s] == one || id[s] == 0u);
     if (alone) {  // most pixels
         const Seen v = seenOf(one, chunkOf(g.shaded, one));
-        const float3 w = v.t.shares(float2(p) + middle(covered));
+        const float3 w = v.t.shares(float2(p) + middle(covered), pictureSize());
         g.k.Store(p, packK(depthAt(worldPoint(v.d, v.t.point(w))), v.flat, 1u));
         g.s.Store(p, packS(normalOf(v, w), covered, 0u, litDraw(v.d), one));
         return;
@@ -98,7 +100,7 @@ void find(int2 p) {
         t.first = firstbitlow(todo), t.draw = chunk.draw;
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
             if (id[s] == which) {
-                const float3 w = v.t.shares(float2(p) + kSurfaceSamples[s]);
+                const float3 w = v.t.shares(float2(p) + kSurfaceSamples[s], pictureSize());
                 at[s] = worldPoint(v.d, v.t.point(w)), flat[s] = v.flat;
                 t.at += at[s], t.normal += normalOf(v, w), t.flat += v.flat;
                 t.samples |= 1u << s;

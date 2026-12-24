@@ -13,6 +13,7 @@
 #include "palladion/graph/registry.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/package.h"
+#include "palladion/render/package/package.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/regions/composite.h"
 
@@ -22,11 +23,15 @@ namespace palladion::render::source {
 struct Parts {
   // ActiveTiles: the view's storage goes back tile by tile, and the folds read only what is there.
   regions::ViewReads reads = regions::ViewReads::Whole;
-  // The node that a source with TodayRoots::two_views asks for (Vulkan alone).
+  // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's
-  // And those that one with TodayRoots::lit asks for (Vulkan alone).
-  bool lit = false;
+  // And those that one with TodayRoots::lit asks for (Vulkan alone). A source of a registry that has them draws a frame
+  // with a lamp that casts through them by itself (PackageSource).
+  bool lit = true;
+  // Whether the device has rays (gpu::RayFacts::enabled), for the nodes of the lamps' shadows. Without, such a source
+  // refuses a frame with one, by name.
+  bool rays = false;
   // In place of the folds, and of the output kinds with their fused forms.
   std::function<void(graph::Registry&)> folds, outputs;
   // Who draws the overlay: today's nodes, or N5's 2D function where it is asked for by name, "coverage2d". Then its group
@@ -44,7 +49,12 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass, c
 std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::RegistrySnapshot&,
                                                            std::shared_ptr<const exprnodes::Package> formulas);
 
-// The registry with the node that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
+// The registry with a scene's own shaders (SceneWorkers::brought), which every preset draws them by. Their pictures are of
+// another render epoch (package::render_epoch).
+std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot&,
+                                                           std::shared_ptr<const package::Package> shaders);
+
+// The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);
 

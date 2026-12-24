@@ -302,7 +302,9 @@ class Reader {
     const auto translucent = flag(table, S::Tier1Draw::VT_TRANSLUCENT, path + ".translucent");
     const auto double_sided = flag(table, S::Tier1Draw::VT_DOUBLE_SIDED, path + ".double_sided");
     const auto casts_shadows = flag(table, S::Tier1Draw::VT_CASTS_SHADOWS, path + ".casts_shadows");
-    if (!translucent || !double_sided || !casts_shadows) return std::nullopt;
+    const auto glass = flag(table, S::Tier1Draw::VT_GLASS, path + ".glass");
+    if (!translucent || !double_sided || !casts_shadows || !glass) return std::nullopt;
+    r.glass = *glass;
     r.casts_shadows = *casts_shadows;
     r.translucent = *translucent;
     r.domain = d.domain();
@@ -555,6 +557,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         g.domain = vec4f(k.domain);
         draw->geometry.Set(std::move(g));
       }
+      if (!r.maps.empty()) throw std::invalid_argument("a snapshot holds no images on surfaces");
       draw->model = mat4fs(r.model);
       draw->material = std::make_unique<S::MaterialT>();
       draw->material->base_color = vec4f(r.material.base_color);
@@ -574,6 +577,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       draw->domain = r.domain;
       draw->double_sided = r.double_sided;
       draw->casts_shadows = r.casts_shadows;
+      draw->glass = r.glass;
       s.tier1->draws.push_back(std::move(draw));
     }
     for (const Card& c : t->cards) {

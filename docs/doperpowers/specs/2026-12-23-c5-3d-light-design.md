@@ -182,6 +182,16 @@ The key views' side is a value of the preset, half by default: the error grows f
 
 **Acceleration structures**, if rays are chosen: products of the frame graph like any other, built once for what stands still and every frame for what deforms, in a new device capability of `cpp/gpu/` that Phase 2 takes over.
 
+**How a surface answers light, in one place** (2026-12-24). `shaders/common/palladion/mirrored.slang` says how much of an even light one bounce mirrors, as a closed form of the view's angle, the roughness and the colour at normal incidence, and what the later bounces add. Today's shading (`tier1_geometry.slang`), the lit view and glass all call it.
+
+- Light that is equal on all sides is mirrored by that share, not by the colour at normal incidence at every angle, and the matte part gets what the first bounce leaves. A glossy dark thing so has its rim.
+- The matte part gets that same share, `1 - E(v)`, of every lamp's light too (settled with C9, whose exact renderer defines it so), not what Fresnel leaves at each lamp's half vector. It is found once a surface, a white surface stays white under lamps that add up to an even light, and a rectangle's matte part is exact.
+- The bounces after the first multiply the mirrored part of every lamp, the sky and the fill alike. A colour is tinted at each bounce, and a share `sqrt(W)` of what is left leaves the surface each time (`W`: what one bounce of a white metal sends back in all). Turquin's compensation, in which all of it leaves at the second bounce, makes a rough coloured metal up to 0.06 of the light too pale; this one is within 0.008 (rms) of rays that bounce until they leave (`shaders/light/check_bounces.py`).
+- A material's finished numbers at a point are held to their range (agreed with C9): each channel of the colour, metalness, roughness and opacity to 0 .. 1, emission to 0 and up, after the tween or formula and after an image's value is multiplied in (`holdMaterial`, tier1_geometry.slang). A surface whose opacity a tween carries past 1 is opaque.
+- three.js and other renderers for the web compensate their environment alone, not their lamps: there a rough metal under a sun is darker than ours, and than those rays.
+- A bent normal's width is `widthInPixel(width, apart, spread)`: the footprint's normals and what a normal image's smaller copy averaged share one limit of 0.18, and an author's `spread` comes on top. `towardsViewer` turns a bent normal that looks away back to where it is just seen. Lamps are skipped by the flat normal alone.
+- The lit view does not widen by the footprint (2026-12-24). At four samples a pixel the gearbox's frames 300, 308 and 316 lie nearer to the same frames drawn at 4K and averaged as they are than widened, at 97% of the pixels that differ (mean distance 0.5 against 4.1, OKLab x 100), and widening set bright specks along silhouettes. Tried on `c5/surface-light-footprint`; it wants another look with one sample a pixel or a normal image.
+
 ## Parts, and who starts on what
 
 Each part lands on its own. The first two touch none of the others' files.

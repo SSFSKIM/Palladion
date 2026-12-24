@@ -10,7 +10,7 @@
 // 2. Present: the node's own Visible and every ancestor's can be nonzero. That is the evaluator's inherited visibility
 //    (scene.cpp's paint step), so where a node is not present it is hidden, at every instant of every frame not present.
 // 3. What a frame reads directly: every step of a node that is not a Screen 2D node outside cards (3D, lights, cards, the
-//    camera, the view group and its ancestors), at every frame; of a Screen 2D node, what the paint walk reads where it
+//    camera, a shader and its values, the view group and its ancestors), at every frame; of a Screen 2D node, what the paint walk reads where it
 //    is present (its Visible, its paint step's visibility, its ZIndex and PaintRank, its LayerOpacity), and, for one that draws, every step
 //    where it is present. Where a node is not present the walk takes it as hidden without reading its visibility (the
 //    walk's epochs skip an outermost one, and a nested one is asked of present()), and places no mover that is not.
@@ -414,7 +414,8 @@ void Varies::index_presence(const EvaluatedScene& resident) {
     const std::uint32_t n = step.node;
     const eval::NodePrep& p = e_.nodes[n];
     const bool screen = p.embedding == S::Embedding::Screen && p.card < 0 && p.kind != S::NodeKind::Surface &&
-                        p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera && !above[n] &&
+                        p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera &&
+                        !eval::is_shader(p.kind) && !above[n] &&
                         std::int32_t(n) != e_.camera;
     if (!screen) {
       need[j] = all;
@@ -490,13 +491,15 @@ void Varies::index_presence(const EvaluatedScene& resident) {
       case Kind::Content: break;  // the graph's waits, above
       case Kind::Gradient:
         if (p.in_paint_box()) at(geometry_step[n]);
-        for (const auto& use : {p.fill_paint, p.stroke_paint}) {
-          if (!use) continue;
+        p.each_paint([&](const eval::NodePrep::PaintPrep& use) {
           const auto of = [&](std::uint32_t node, P q) { at(prop_step[std::size_t(node) * K + std::size_t(q)]); };
-          for (P q : eval::kGradientProps) of(use->node, q);
-          for (std::uint32_t stop : use->stops)
+          for (P q : eval::kGradientProps)
+            if (!use.image) of(use.node, q);
+          for (P q : eval::kImageProps)
+            if (use.image) of(use.node, q);
+          for (std::uint32_t stop : use.stops)
             for (P q : eval::kStopProps) of(stop, q);
-        }
+        });
         break;
     }
   };

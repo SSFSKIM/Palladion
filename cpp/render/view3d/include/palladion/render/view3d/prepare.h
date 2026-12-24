@@ -1,10 +1,13 @@
 // engine.view3d's CPU output. No recording, mesh lookup or device lifetime is involved.
 #pragma once
-#include <cstddef>
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "palladion/render/exprnodes/groups.h"
@@ -14,14 +17,14 @@
 namespace palladion::render::view3d {
 
 inline constexpr std::uint32_t kMaxLights = 8;
-inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2;
+inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 4;
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {
   float camPos[4];
   float camBack[4];
-  float env[4];
-  float lightDir[kMaxLights][4];
+  float env[4];                   // the light from all round with nothing in its way (ir::OpenLight): its level
+  float lightDir[kMaxLights][4];  // and, in the first three's fourth numbers, its slope
   float lightE[kMaxLights][4];
   float background[4];
   std::uint32_t size[4];
@@ -46,6 +49,12 @@ SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std:
 // The raster's depth at such a depth d: x + y / d in perspective, x + y * d else.
 std::array<float, 2> raster_depth(const scene::CameraStep&);
 
+// The light from all round at a step, pre-exposed: lit.slang's. The fourth of each is 0.
+struct AroundLight {
+  float overhead[4], horizon[4], ground[4], fill[4];
+};
+static_assert(sizeof(AroundLight) == 64);
+
 struct DrawRecord {
   float mvp[16];
   float model[16];
@@ -53,9 +62,12 @@ struct DrawRecord {
   float base[4];
   float emission[4];
   float params[4];
-  std::uint32_t meta[4];  // flags, mirrored, first entity slot, depth plane record (cards)
+  std::uint32_t meta[4];  // flags, the kinds of images from bit 2 on and from bit 8 on their first entry; mirrored, first entity slot, depth plane record (cards)
 };
 static_assert(sizeof(DrawRecord) == 240);
+inline constexpr std::uint32_t kImagesARecord = 5;
+/// The least alpha, 1 to 255, that is no hole where one under `cut` is.
+inline std::uint8_t least_alpha(float cut) { return std::uint8_t(std::clamp(std::ceil(double(cut) * 255 - 1e-4), 1.0, 255.0)); }
 
 struct CardGlyph {
   float xf[4];    // path to plane: a, b, c, d
@@ -73,15 +85,27 @@ struct PreparedView {
   // One a step; and one more, with the mean of the steps' light, where nothing but light changes and it only dims
   // (scene::only_dims): engine.view3d's step selector then takes steps3d as well.
   std::vector<StepUniforms> steps;
+  // As many where the frame says how much light arrives from all round (scene::Around), else none.
+  std::vector<AroundLight> around;
   // Per entry of `steps`: every mesh and card draw, every card's depth plane, each visible glyph's map, then the colours of the
-  // surfaces coloured by value, each list once.
+  // surfaces coloured by value, each list once, and the images on surfaces (abi.h, SurfaceImage), kImagesARecord to a record.
   std::uint32_t record_count = 0;
   std::vector<std::uint32_t> colours;  // per 3D draw, its list's first record, or 0
   std::vector<DrawRecord> records;
 
+  // The draws with images on them, and the first entry of each. What an entry holds of the image itself, and of where the
+  // corners' coordinates lie, only what reads the frame's content on the device knows: FrameData::put_images.
+  struct Images {
+    std::uint32_t draw, first;
+  };
+  std::vector<Images> images;
+
   // Geometry and entity indices never depend on sorting, batching or skipping empty outlines.
   std::vector<ir::Hash> meshes;                // one per 3D draw, including repeated hashes; none (zero) for a surface
   std::vector<std::uint32_t> opaque, translucent;  // original 3D draw indices, those with triangles
+  // Whether an image cuts holes into it, which takes another pipeline. In its place among the others: of two surfaces at
+  // one depth the later one is in front.
+  bool cut(std::uint32_t draw) const { return (records[draw].meta[0] >> 2 >> std::uint32_t(schema::SurfaceMapKind::Cut) & 1u) != 0; }
   // The draws of surfaces given as a formula, but not those with an empty grid: element `group` of the view's list of
   // engine.expr_surface products holds its streams, from `offset` on, as this layout describes. Ascending by draw.
   struct Surface {

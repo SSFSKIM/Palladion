@@ -1009,6 +1009,7 @@ class Realizer {
     }
     d->double_sided = p.double_sided;
     d->casts_shadows = p.casts_shadows && d->domain == S::RadiometricDomain::SceneReferred;
+    d->glass = d->translucent && d->domain == S::RadiometricDomain::SceneReferred && e_.never_opaque(i);
     return d;
   }
 
@@ -1507,6 +1508,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   if (impl_->pictures) {
     diagnostics.add(ir::code("PAINT_UNSUPPORTED"),
                     "a FrameSnapshot holds no SoftPicture and no ImagePaint; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
+  if (impl_->effects) {
+    diagnostics.add(ir::code("SHADER_INVALID"),
+                    "a FrameSnapshot holds no shader; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
   // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).

@@ -26,7 +26,8 @@ TEST(View3dLights, EveryStepsLightIsTierOnes) {
   b.lamp({.value = {{{{0.36f, 0.48f, 0.8f}, {}, {1, 0.9f, 0.7f}, 3000}, {}, {{0.36f, 0.48f, 0.8f}, {}, {1, 0.3f, 0.1f}, 700}}, {0, 1, 2, 0}}});
   b.lamp({.value = {{{{0, 0.6f, 0.8f}, {}, {0.2f, 0.4f, 1}, 41}, {{0, 1, 0}, {}, {0.2f, 0.4f, 1}, 41}}, {0, 0, 1, 1}}});
   b.light({{0, 0, 1}, {1, 1, 1}, 7});  // one that holds still
-  b.sky({{{{1, 2, 3}, {1, 2, 3}, {1, 2, 3}}, {{4, 5, 6}, {4, 5, 6}, {4, 5, 6}}}, {0, 1, 1, 1}});
+  b.sky({{{{1, 2, 3}, {1, 2, 3}, {1, 2, 3}}, {{4, 5, 6}, {1, 2, 3}, {.5f, .6f, .7f}}}, {0, 1, 1, 1}});
+  b.fill({{{.25f, .5f, .75f}, {1, 1, 1}}, {0, 0, 1, 1}});
   scene::Draw3 d;
   d.domain = schema::RadiometricDomain::SceneReferred;  // else no light shows
   d.model = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
@@ -53,6 +54,10 @@ TEST(View3dLights, EveryStepsLightIsTierOnes) {
     EXPECT_EQ(std::memcmp(u.lightDir, w.lightDir, sizeof u.lightDir), 0) << k;
     EXPECT_EQ(std::memcmp(u.lightE, w.lightE, sizeof u.lightE), 0) << k;
     EXPECT_NE(u.lightE[2][0], 0) << k;
+    // Straight up, straight down: the same as ever under a sky that is so, and two thirds of overhead to one of horizon.
+    const double fill = k < 2 ? .25 : 1;
+    EXPECT_NEAR(u.env[0] + u.lightDir[0][3], ((k ? (2 * 4 + 1) / 3. : 1) + fill) * exposure, 1e-6) << k;
+    EXPECT_NEAR(u.env[0] - u.lightDir[0][3], ((k ? .5 : 1) + fill) * exposure, 1e-6) << k;
   }
 }
 

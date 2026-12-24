@@ -1,0 +1,76 @@
+// engine.sky_light by many rays of every surface's own, without a key view: what its other implementations are compared
+// with. Group "exact.<rays>".
+#pragma once
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
+#include "../src/frame.h"
+#include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/surfaces.h"
+#include "palladion/shaders/pld_sky_check_shaders.h"
+
+namespace palladion::render::sky::test {
+
+struct ExactPush {
+  std::uint64_t frame, lists, own, work, turn, others, rest, k, s, more, light, scene, moving, still;
+};
+static_assert(sizeof(ExactPush) == check::push::check::g::size);
+
+inline std::string exact_group(std::uint32_t rays) { return "exact." + std::to_string(rays); }
+
+inline void register_exact(graph::Registry& r, std::uint32_t rays) {
+  using namespace graph;
+  using U = std::uint32_t;
+  using enum gpu::Access;
+  const U turns = std::max(rays / 64, 1u);
+  enum Use : U { Values, K, S, More, Others, Scene, Work, Light, Rest };
+  Implementation i;
+  i.kind = kSkyLight, i.id = exact_group(rays);
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.forms = {view3d::kAroundForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kKeyForm}}};
+  auto& x = i.exec;
+  x.modules = {check::check(), check::check_glass()};
+  for (const auto& m : x.modules) x.pipelines.push_back(gpu::ComputePipelineDesc{m, "csExact", "sky_light.exact"});
+  x.plan = [turns](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    f.cpu = true;
+    f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles"}, {"own"}, {"work"}};
+    for (U t = 0; t < turns; ++t) {
+      PassTemplate p;
+      p.name = "sky_light.exact." + std::to_string(t);
+      const auto use = [&](SlotRef s, gpu::Access a) { p.uses.push_back({s, a, gpu::kStageCompute}); };
+      use(SlotRef::own(0), Read);
+      for (const U c : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) use(SlotRef::input(0, 0, c), Read);
+      use(SlotRef::input(1, 0), Read), use(SlotRef::own(3), t ? ReadWrite : Write);
+      if (t + 1 == turns) use(SlotRef::output(Port::Main, 0), Write), use(SlotRef::output(Port::Main, 1), Write);
+      f.passes.push_back(std::move(p));
+    }
+    return f;
+  };
+  const auto room = [](const SizeContext& c) { return std::uint64_t(c.width) * c.height; };  // of the other surfaces
+  x.outputs = [room](const SizeContext& c) { return std::vector<std::vector<std::uint64_t>>{{0, room(c) * 8}}; };
+  x.sizes = [room](const SizeContext& c) {
+    Sizes s;
+    const auto& view = *regions::FrameContext::from(c.frame).producers.view;
+    s.slots = {sizeof(Frame) + 4 * (view3d::chunk_draws(view).size() + view.source->scene3->draws.size()), 64, 64, 64 * room(c)};
+    return s;
+  };
+  x.cpu = [](const CpuContext& c) { put_frame(c, kQualities[0]); };
+  x.record = [turns](RecordContext& c) {
+    gpu::PassEncoder* e = c.open();
+    if (!e) return;
+    const auto address = [&](U u) { return e->address(c.uses[u].at(0)); };
+    const auto handle = [&](U u) { return e->handle(c.uses[u].at(0)); };
+    ExactPush p{};
+    p.frame = address(Values), p.k = handle(K), p.s = handle(S), p.more = handle(More), p.others = address(Others), p.scene = handle(Scene), p.work = address(Work);
+    p.turn = c.template_index | (turns - 1) << 16;
+    if (c.template_index + 1 == turns) p.light = handle(Light), p.rest = address(Rest);
+    e->dispatch(c.pipelines[c.nodes[0]->params[0].hash != ir::Hash{}], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->end();
+  };
+  std::string error;
+  if (!r.add_implementation(std::move(i), &error)) throw std::logic_error("register_exact: " + error);
+}
+
+}  // namespace palladion::render::sky::test

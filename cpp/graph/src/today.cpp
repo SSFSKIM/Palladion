@@ -1,7 +1,9 @@
 #include "palladion/graph/today.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <functional>
 #include <span>
 
 #include "palladion/graph/preset.h"
@@ -113,6 +115,29 @@ std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
   return out;
 }
 
+const char* package_texel_kind(schema::TexelFormat f) {
+  static const char* const ids[] = {"package.texel.half", "package.texel.half2", "package.texel.half4", "package.texel.float", "package.texel.float2",
+                                    "package.texel.float4", "package.texel.uint", "package.texel.uint2", "package.texel.uint4"};
+  return ids[std::size_t(f)];
+}
+
+bool package_values_in_memory(const scene::ShaderCall& c) {
+  return 4 * (c.values.size() + c.values.size() % 2) + 8 * (c.textures.size() + c.samplers.size()) > 80;
+}
+
+Params package_params(const scene::ShaderCall& c) {
+  Params p{Value::of(c.hash), Value::u32(package_values_in_memory(c))};
+  if (c.point == schema::ShaderPoint::DataTexel) p.push_back(Value::u32(c.width)), p.push_back(Value::u32(c.height));
+  return p;
+}
+
+bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
+  const scene::Scene3& s3 = *d.scene3;
+  if (!roots.two_views || roots.ids || (s3.draws.empty() && s3.cards.empty() && !scene::lit(s3))) return false;
+  const std::size_t steps = scene::scene3_steps(d);
+  return steps >= 4 && steps % 4 == 0 && scene::moving_steps(d) > 1 && (d.overlay.size() <= 1 || (d.overlay.size() == steps && steps <= 8));
+}
+
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
@@ -130,12 +155,54 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const std::size_t steps3 = lamps_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
   const std::vector<Input> surfaces = formula_surfaces(b, s3);
-  const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && (one_overlay || (!still && d.overlay.size() == steps3 && steps3 <= 8));
+  const bool pair = looked_up(d, roots) && (!roots.lit || roots.wide[0]);
+  // What says how much of the light arrives at a view's surfaces. Of a pair's, each lamp is asked at every moment of the
+  // shutter; the light from all round as the view's own step has it.
+  // `taken`: where a pair's first view leaves what its second one takes from.
+  using First = std::optional<TodayRoots::FirstView>;
+  const auto arriving = [&](NodeRef seen, std::uint32_t step, bool whole, float opacity = 1, First* taken = nullptr) {
+    std::pair<std::vector<Input>, std::vector<Input>> out;
+    if (roots.shares) {
+      auto shares = roots.shares(b, seen, step, whole, opacity, taken && *taken ? &**taken : nullptr);
+      for (const NodeRef n : shares) out.first.push_back(Input::of(n));
+      if (taken && !*taken) *taken = {seen, std::move(shares), step};
+    }
+    if (roots.around)
+      if (const auto n = roots.around(b, seen, step, whole && !pair, opacity)) out.second.push_back(Input::of(*n));
+    return out;
+  };
+  // The same of the nearest transparent surfaces of the view `what`, of those that fade and of glass: the products for
+  // engine.lit3d's last three ports.
+  using Fronts = std::array<First, 2>;
+  const auto fronts = [&](const char* kind, const Params& what, std::uint32_t step, bool whole, Fronts* taken = nullptr) {
+    std::array<std::vector<Input>, 3> out;
+    for (const bool glass : {false, true}) {
+      float opacity = 0;
+      for (const scene::Draw3& d : s3.draws)
+        if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, std::min(d.material.base_color[3], 1.f));
+      if (!(opacity > 0)) continue;
+      Params of = what;
+      of.push_back(Value::u32(glass));
+      out[0].push_back(Input::of(b.add(kind, std::move(of), {surfaces})));
+      const auto [shares, around] = arriving(out[0].back().node, step, whole, opacity, taken ? &(*taken)[glass] : nullptr);
+      out[1].insert(out[1].end(), shares.begin(), shares.end());
+      out[2].insert(out[2].end(), around.begin(), around.end());
+    }
+    return out;
+  };
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
-      if (!roots.lit) v3[k] = b.add("engine.view3d", what, {surfaces});
-      else v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(b.add("engine.surfaces", what, {surfaces}))}, {}});
+      if (!roots.lit) {
+        v3[k] = b.add("engine.view3d", what, {surfaces});
+        continue;
+      }
+      const NodeRef seen = b.add("engine.surfaces", what, {surfaces});
+      const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k);
+      auto [shares, around] = arriving(seen, step, lamps_alone);
+      std::array<std::vector<Input>, 3> front;
+      if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", what, step, lamps_alone);
+      v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front[0]), std::move(front[1]), std::move(front[2])});
     }
 
   // The overlay: one node per step with draws (equal hashes become one node).
@@ -165,7 +232,37 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   }
   const Value look = Value::u32(std::uint32_t(view.look));
   NodeRef comp;
-  if (pair) {
+  if (pair && roots.wide[0]) {
+    // The views show the shutter's two halves from their middles (view3d's shutter_step.h, part()); both are lit as in the
+    // middle of the whole, or a thing that takes from both would stand out where a lamp dims.
+    const std::uint32_t steps = std::uint32_t(steps3), first = steps / 4, second = steps / 2 + steps / 4;
+    const auto what = [&](std::uint32_t step) { return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(roots.wide[0]), Value::u32(roots.wide[1])}; };
+    First taken;
+    Fronts taken_fronts;
+    bool shaded = false;
+    const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
+      auto [shares, around] = arriving(seen, step, true, 1, taken);
+      shaded = shaded || !shares.empty() || !around.empty();
+      return Input::of(b.add("engine.lit3d.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)},
+                             {surfaces, {Input::of(seen)}, std::move(shares), std::move(around)}));
+    };
+    const NodeRef one = b.add("engine.surfaces.wide", what(first), {surfaces}), two = b.add("engine.surfaces.wide", what(second), {surfaces});
+    Params all = what(steps);
+    all.push_back(Value::u32(ov.size() > 1 ? steps : 0));
+    const Input motion = Input::of(b.add("engine.shutter.motion", std::move(all), {surfaces, {Input::of(one), Input::of(two)}}));
+    const NodeRef under = b.add("engine.surfaces.under.wide", what(first), {surfaces, {motion}});
+    const Input light = lit(one, first, &taken), later = lit(two, second, &taken), below = lit(under, first);
+    // The transparent layer of each view by itself.
+    std::vector<Input> glass;
+    if (!s3.cards.empty() || std::ranges::any_of(s3.draws, [](const scene::Draw3& draw) { return draw.translucent; }))
+      for (const auto& [at, step] : {std::pair{light, first}, std::pair{later, second}}) {
+        std::array<std::vector<Input>, 3> front;
+        if (shaded) front = fronts("engine.surfaces.front.wide", what(step), step, true, &taken_fronts);
+        glass.push_back(Input::of(b.add("engine.shutter.glass", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, {surfaces, {}, {}, {}, std::move(front[0]), std::move(front[1]), std::move(front[2]), {at}})));
+      }
+    comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
+                 {surfaces, {motion}, {light, later, below}, {Input::of(under)}, ov.size() > 1 ? overlay_in : std::vector<Input>{overlay_in[0]}, std::move(glass)});
+  } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},
                  {surfaces, ov.size() > 1 ? overlay_in : std::vector<Input>{overlay_in[0]}});
@@ -173,11 +270,21 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},
                  {std::move(view_in), std::move(overlay_in)});
   }
-  b.picture(comp);
+  // A texture that a shader makes reads those that others make for it, in the order of its fields.
+  std::function<std::vector<Input>(const scene::ShaderCall&)> made = [&](const scene::ShaderCall& c) {
+    std::vector<Input> all;
+    for (const scene::ShaderCall::Texture& t : c.textures)
+      if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), package_params(*t.made), {made(*t.made)})));
+    return all;
+  };
+  NodeRef shown = comp;
+  for (const auto& e : d.effects)
+    shown = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, package_params(*e), {{Input::of(shown)}, made(*e)});
+  b.picture(shown);
   // One node per output asked for, each reading the picture; the cache write roots the rgba8 node, the frames output's
   // when both are asked (one node: equal hashes merge).
-  for (OutputKind o : roots.outputs) b.root(RootKind::Output, b.add(output_kind_id(o), {}, {{Input::of(comp)}}));
-  if (roots.cache_write) b.root(RootKind::CacheWrite, b.add(output_kind_id(OutputKind::Rgba8), {}, {{Input::of(comp)}}));
+  for (OutputKind o : roots.outputs) b.root(RootKind::Output, b.add(output_kind_id(o), {}, {{Input::of(shown)}}));
+  if (roots.cache_write) b.root(RootKind::CacheWrite, b.add(output_kind_id(OutputKind::Rgba8), {}, {{Input::of(shown)}}));
   if (roots.ids) b.root(RootKind::Ids, comp);
   return b.build();
 }

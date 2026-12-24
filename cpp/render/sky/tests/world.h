@@ -1,0 +1,211 @@
+// A small frame's light from all round through the graph, read back as numbers: its key views, its surfaces and what of a
+// sky and a fill arrives at each pixel's nearest, on a GPU with rays.
+#pragma once
+#include <cmath>
+#include <functional>
+
+#include "palladion/gpu/testkit.h"
+#include "palladion/render/rays/rays.h"
+#include "palladion/render/sky/sky.h"
+#include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/surfaces.h"
+#include "raster_frames.h"
+
+namespace palladion::render::sky::test {
+using namespace graph;
+using view3d::raster_test::A;
+using view3d::raster_test::U;
+
+inline constexpr char kRead[] = "check.read_around", kRow[] = "check.around";
+
+/// What arrives of the light from overhead, from the horizon and from the ground, and of a fill.
+using Arrives = std::array<float, 4>;
+inline float of_half(std::uint16_t h) {
+  const int e = h >> 10 & 31, m = h & 1023;
+  const float v = e ? std::ldexp(float(1024 + m), e - 25) : std::ldexp(float(m), -24);
+  return h >> 15 ? -v : v;
+}
+
+inline void register_reader(Registry& r) {
+  std::string why;
+  NodeKind k;
+  k.id = kRead;
+  k.stage = Stage::Frame;
+  k.conversion = Conversion::Ingest;
+  PortDecl in;
+  in.name = "around";
+  k.inputs = {in};
+  Raster raster;
+  raster.grid = Grid::frame();
+  k.output = fixed({Domain::DisplayLinear, Structure::PerPixel, Coverage::None, raster});
+  ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
+  Component words;
+  words.name = "halves", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 8, words.memory = gpu::Memory::Readback;
+  ASSERT_TRUE(r.add_form({kRow, {words}, ""}, &why)) << why;
+  Implementation i;
+  i.kind = kRead, i.id = "read";
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.forms = {kRow, "", {{view3d::kAroundForm}}};
+  i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    PassTemplate back;
+    back.name = "back", back.kind = gpu::PassKind::Copy;
+    back.uses = {{SlotRef::input(0, 0, 0), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(), gpu::Access::Write, gpu::kStageCopy}};
+    f.passes = {back};
+    return f;
+  };
+  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{A(c.width) * c.height * 8}}; };
+  i.exec.sizes = [](const SizeContext&) { return Sizes{}; };
+  i.exec.record = [](RecordContext& c) { c.list.copy(c.pass, 0, 0, A(c.width) * c.height * 8, 0, c.width * 8); };
+  ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
+  ASSERT_TRUE(r.prefer(kRead, gpu::DeviceClass::VulkanCore, {"read"}, &why)) << why;
+}
+
+/// Runs an instance's units one after another. `out` gets what its last output wrote for the CPU; `again`: something was
+/// larger than its room, which `capacities` has learned. `times`, where the context asks for them: each pass's name and
+/// nanoseconds.
+inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, CapacityTable& capacities, std::vector<std::uint8_t>& out, bool& again,
+                std::vector<std::pair<std::string, A>>* times = nullptr) {
+  std::string why;
+  for (U n = 0; n < inst.units.size() && !again; ++n) {
+    const Unit& unit = inst.units[n];
+    auto a = view3d::testing::serial_admit(d, unit.reservation);
+    ASSERT_TRUE(a.frame) << a.what;
+    ASSERT_TRUE(prepare(inst, n, *a.frame, ctx, &why)) << why;
+    auto rec = d.record(a.frame, unit.graph, unit.bindings, unit.labels);
+    ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
+    ASSERT_TRUE(record(inst, n, *rec, d, ctx, &why)) << why;
+    rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
+      for (const auto& j : unit.judged)
+        if (j.segment == event.segment()) {
+          const auto v = judge(inst, n, event.segment(), *raw);
+          again |= v.retry;
+          for (U k = 0; k < v.count; ++k) capacities.learn(inst.capacities[v.demands[k].first], v.demands[k].second);
+        }
+      for (U s = 0; s < unit.slots.size(); ++s) {
+        if (unit.graph.slots[s].memory != gpu::Memory::Readback || unit.slots[s].role != SlotSite::Role::Product) continue;
+        const auto bytes = raw->readback(s);
+        const auto* at = reinterpret_cast<const std::uint8_t*>(bytes.data());
+        if (!bytes.empty()) out.assign(at, at + bytes.size());
+      }
+    });
+    std::vector<gpu::SegmentRef> segs;
+    for (U s = 0; s < unit.graph.segments.size(); ++s) segs.push_back({rec, s});
+    const auto serial = d.submit(segs);
+    ASSERT_NE(serial, 0u) << rec->refusal();
+    ASSERT_EQ(d.wait(serial).outcome, gpu::Outcome::Completed);
+    std::optional<U> open;
+    std::string name;
+    for (U p = 0; times && p < unit.passes.size(); ++p) {
+      if (unit.passes[p].kind != PassSite::Kind::Timestamp) {
+        if (open && unit.passes[p].kind == PassSite::Kind::Work) name = unit.labels.passes.at(p);
+      } else if (!open) {
+        open = p;
+      } else {
+        const auto from = rec->timestamp(*open), to = rec->timestamp(p);
+        if (from && to && *from != gpu::kTimestampNotYet && *to != gpu::kTimestampNotYet && *from <= *to) times->emplace_back(name, *to - *from);
+        open.reset();
+      }
+    }
+    a.frame->release();
+    d.reclaim();
+  }
+}
+
+struct World {
+  gpu::Device& d;
+  std::string group = group_of(kQualities[0]);
+  std::shared_ptr<const RegistrySnapshot> registry;
+  std::shared_ptr<const Pipelines> pipelines;
+  view3d::TestStore store;
+  LocalCapacityTable capacities;
+  KeptViews kept;
+  U width = 320, height = 180, steps = 1, step = 0;
+  bool whole = false;
+  U room = 0;  // where not 0, what each capacity begins with
+  U attempts = 0;
+
+  explicit World(gpu::Device& device) : d(device), store(device) {
+    Registry r;
+    register_today_kinds(r);
+    exprnodes::register_kind(r);
+    exprnodes::register_tape(r);
+    register_engine_forms(r);
+    register_graph_tuning(r);
+    view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
+    view3d::register_lit_kind(r);
+    rays::register_rays(r);
+    view3d::register_key_surfaces(r);
+    register_sky(r);
+    register_reader(r);
+    std::string why;
+    registry = r.freeze(&why);
+    EXPECT_TRUE(registry) << why;
+    pipelines = Pipelines::warm(*registry, d, nullptr, &why);
+    EXPECT_TRUE(pipelines) << why;
+  }
+
+  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const regions::ResourceFn& resources, std::vector<Arrives>& out) {
+    auto p = builtin_preset("preview", *registry);
+    ASSERT_TRUE(p);
+    p->settings->output_width = width, p->settings->output_height = height;
+    p->settings->shutter_steps = steps, p->settings->samples_3d = 4;
+    for (auto& line : p->class_preferences)
+      if (line->node == kSkyLight || line->node == kKeyLight) line->implementations = {group};
+    std::string why;
+    const auto preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
+    ASSERT_TRUE(preset) << why;
+    const auto settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
+
+    Lit lit = Lit::of(desc, *preset);
+    GraphBuilder b(*registry);
+    const auto surfaces = b.add(view3d::kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(step)}, {{}});
+    const auto light = lit.add(b, surfaces, step, whole);
+    ASSERT_TRUE(light);
+    b.picture(b.add(kRead, {}, {{Input::of(*light)}}));
+    const auto built = b.build();
+    ASSERT_TRUE(built.graph) << built.errors.at(0).message;
+    const Canonical canon = canonical(*built.graph);
+    const Lowered lowered = lower(canon.shape, *preset, *registry);
+    ASSERT_TRUE(lowered.plan) << lowered.error;
+    regions::Producers producers;
+    const auto view = std::make_shared<const view3d::FrameData>(desc, *settings, resources, store);
+    producers.view = view;
+    const regions::FrameContext data(desc, *settings, resources, producers);
+    const auto others = lit.contexts(*built.graph, view, resources, {}, kept);
+    InstanceContext ctx;
+    ctx.graph = &*built.graph, ctx.canonical = &canon, ctx.plan = lowered.plan.get();
+    ctx.registry = registry, ctx.preset = &*preset, ctx.capacities = &capacities;
+    ctx.pipelines = pipelines, ctx.device = &d, ctx.frame = data.context();
+    ctx.node_frame = [&](const ir::Hash& node) -> const void* {
+      const auto it = others.find(node);
+      return it == others.end() ? nullptr : it->second->context();
+    };
+    if (room) {
+      LocalResolver resolver(d, d.derivedBudget());
+      ctx.resolver = &resolver;
+      const Instantiated first = instantiate(ctx);
+      ASSERT_TRUE(first.instance) << first.error;
+      for (const auto& c : first.instance->capacities) capacities.learn(c, room);
+    }
+    for (attempts = 1;; ++attempts) {
+      ASSERT_LT(attempts, 9u);
+      LocalResolver resolver(d, d.derivedBudget());  // what an attempt that fell short made is not kept
+      ctx.resolver = &resolver;
+      Instantiated made = instantiate(ctx);
+      ASSERT_TRUE(made.instance) << made.error;
+      std::vector<std::uint8_t> bytes;
+      bool again = false;
+      ASSERT_NO_FATAL_FAILURE(run(d, *made.instance, ctx, capacities, bytes, again));
+      if (again) continue;
+      ASSERT_EQ(bytes.size(), std::size_t(width) * height * 8);
+      out.resize(std::size_t(width) * height);
+      const auto* h = reinterpret_cast<const std::uint16_t*>(bytes.data());
+      for (std::size_t k = 0; k < 4 * out.size(); ++k) out[k / 4][k % 4] = of_half(h[k]);
+      return;
+    }
+  }
+
+};
+
+}  // namespace palladion::render::sky::test

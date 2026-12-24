@@ -1,0 +1,54 @@
+// What a node's kernels read of the frame: around.slang's records.
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "palladion/graph/exec.h"
+#include "palladion/render/sky/sky.h"
+#include "palladion/render/view3d/prepare.h"
+
+namespace palladion::render::sky {
+
+inline constexpr std::uint32_t kPoints = 256, kBoxes = 64, kMoments = rays::kMoments, kMostKeys = 2;
+inline constexpr std::uint32_t kMoved = 1, kOpen = 2;  // Frame::flags
+
+struct SkyPoint {
+  float way[3], x, y, pad[3];
+};
+static_assert(sizeof(SkyPoint) == 32);
+struct KeyPlace {
+  view3d::SurfaceCamera camera;
+  float from[3], pad;
+  float ahead[4], x[4], y[4];
+};
+static_assert(sizeof(KeyPlace) == 128);
+struct MoverBox {
+  float row[3][4], half[3], felt;
+};
+static_assert(sizeof(MoverBox) == 64);
+struct Frame {
+  view3d::SurfaceCamera camera;
+  std::uint32_t rays, own, mask, room, list, keys, boxes, draws;
+  float reach, weight;
+  std::uint32_t through, flags;
+  KeyPlace key[kMostKeys];
+  MoverBox box[kBoxes];
+  SkyPoint point[kPoints];
+};
+static_assert(sizeof(Frame) == 112 + 256 + 4096 + 8192);
+
+/// The shutter's moments that a view of `step`, of `steps`, shows; or all.
+std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole);
+/// What moves at a step, as boxes in the frame's space, no more than kBoxes: past that, those near one another in one.
+std::vector<MoverBox> boxes_at(const scene::FrameDescription&, std::uint32_t step);
+/// A key view as a frame reads it, `width` by `height`.
+KeyPlace key_place(const scene::KeyView&, std::uint32_t width, std::uint32_t height);
+void put_points(Frame&);
+/// All that a node's kernels read in its first slot, from its context; its third is the list of surfaces that ask alone.
+void put_frame(const graph::CpuContext&, const Quality&);
+/// By draw, what a translucent caster takes of the light that crosses a side of it: 1 << 20 for each half, 1 << 30 for all.
+/// Empty where none is.
+std::vector<std::uint32_t> taken_by(const scene::Scene3&);
+
+}  // namespace palladion::render::sky

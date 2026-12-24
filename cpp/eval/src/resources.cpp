@@ -9,6 +9,7 @@
 #include "palladion/eval/expr_graph.h"
 
 #include "palladion/eval/expr_path.h"
+#include "palladion/eval/shaders.h"
 
 namespace palladion::eval {
 
@@ -96,7 +97,9 @@ std::string mesh_data_problem(std::span<const std::uint8_t> bytes) {
   const std::size_t uvs = mesh->uvs() ? mesh->uvs()->size() : 0;
   bool ok = positions % 3 == 0 && (normals == 0 || normals == positions) && (uvs == 0 || uvs == 2 * vertices);
   const std::size_t values = mesh->values() ? mesh->values()->size() : 0, colors = mesh->colors() ? mesh->colors()->size() : 0;
-  ok = ok && (values == 0 || values == vertices) && (colors == 0 || colors == positions);
+  const std::size_t uvs2 = mesh->uvs2() ? mesh->uvs2()->size() : 0, tangents = mesh->tangents() ? mesh->tangents()->size() : 0;
+  ok = ok && (values == 0 || values == vertices) && (colors == 0 || colors == positions) && (uvs2 == 0 || uvs2 == 2 * vertices) &&
+       (tangents == 0 || tangents == 4 * vertices);
   if (const auto* idx = mesh->indices()) {
     ok = ok && idx->size() % 3 == 0;
     for (std::uint32_t k : *idx) ok = ok && k < vertices;
@@ -233,6 +236,11 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
       check(image->data(), "image", image_data_problem);
+    } else if (const S::Shader* shader = n.kind_as_Shader()) {
+      check(shader->source(), "shader source", shader_source_problem);
+      if (shader->textures())
+        for (const S::ShaderTexture* t : *shader->textures())
+          if (t->image()) check(t->image(), "image", image_data_problem);
     }
   }
   return ok;

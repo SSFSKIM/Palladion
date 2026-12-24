@@ -376,9 +376,26 @@ struct NodePrep {
     S::Spread spread = S::Spread::Pad;
     S::Interpolation interpolation = S::Interpolation::Encoded;
     std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+    S::Spread wrap_u = S::Spread::Pad, wrap_v = S::Spread::Pad;  // an ImagePaint's
   };
   std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
-  bool uses_paint() const { return fill_paint || stroke_paint; }
+  /// A Surface's images (package.fbs SurfaceMap), by kind.
+  struct MapPrep {
+    S::SurfaceMapKind kind = S::SurfaceMapKind::Color;
+    std::shared_ptr<const PaintPrep> paint;
+    std::uint8_t uv_set = 0;
+    bool alpha = false;
+    float strength = 1;
+  };
+  std::vector<MapPrep> maps;
+  float cut = 0;
+  bool uses_paint() const { return fill_paint || stroke_paint || !maps.empty(); }
+  template <class F>
+  void each_paint(F&& f) const {
+    if (fill_paint) f(*fill_paint);
+    if (stroke_paint) f(*stroke_paint);
+    for (const MapPrep& m : maps) f(*m.paint);
+  }
   /// A SoftPicture names it; it is a Source or lies under one, so no frame paints it; it is a path without a source,
   /// filled with a whole SoftPicture.
   bool pictured = false, sourced = false, whole = false;
@@ -421,14 +438,13 @@ struct NodePrep {
 /// properties of what it uses. `any(node, ids)`: whether one of these properties of that node does.
 template <class Any>
 bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
-  for (const auto& use : {p.fill_paint, p.stroke_paint}) {
-    if (!use) continue;
-    if (use->box && geometry) return true;
-    if (any(use->node, std::span<const S::PropertyId>(kGradientProps))) return true;
-    for (std::uint32_t s : use->stops)
-      if (any(s, std::span<const S::PropertyId>(kStopProps))) return true;
-  }
-  return false;
+  bool follows = false;
+  p.each_paint([&](const NodePrep::PaintPrep& use) {
+    follows = follows || (use.box && geometry) ||
+              any(use.node, use.image ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps));
+    for (std::uint32_t s : use.stops) follows = follows || any(s, std::span<const S::PropertyId>(kStopProps));
+  });
+  return follows;
 }
 
 /// What a Content step, or a Gradient step whose node paints with a SoftPicture, waits for: the steps (places in
@@ -734,6 +750,9 @@ struct SceneEvaluator::Impl {
   }
   /// A node paints with a SoftPicture or an ImagePaint, which no FrameSnapshot holds.
   bool pictures = false;
+  /// The scene has effects (Composition.effects), which none holds either.
+  bool effects = false;
+  bool has_snapshots() const { return !pictures && !effects; }
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {
@@ -893,6 +912,9 @@ struct SceneEvaluator::Impl {
   /// A clip's start (from the current value) and end values.
   const Vec4& start_of(const TrackEval& tr, const ClipEval& c) const;
   const Vec4& end_of(const TrackEval& tr, const ClipEval& c) const;
+  /// Whether some opacity that a surface is drawn with, its own or one above it, is below 1 whenever it rests: as it is
+  /// stated, and where each clip on it leaves it. What a formula of time gives is not looked at, and counts as 1.
+  bool never_opaque(std::uint32_t node) const;
   /// A clip's captured read values, parallel to its ClipGraph::Clip::captured.
   const ClipMemo& captures_of(const TrackEval& tr, const ClipEval& c) const;
   /// A clip's captured reads (Composition.reads indices), empty when it has none.

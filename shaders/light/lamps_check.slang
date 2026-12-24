@@ -16,8 +16,8 @@ struct Case {
 struct Result {
     float4 diffuse;   // w: the share of the half-sphere round the normal that a rectangle fills
     float4 mirrored;  // w: the share of the lobe it fills
-    float4 total;     // of csLamps: widthInPixel and the width it was given. Of csTotal: emission, a constant environment and the lamp; and csToday, the same by today's
-    float4 bounces;   // manyBounces; w: Lobe.whole
+    float4 total;     // of csLamps: widthInPixel, the width it was given, the same with an image's and an author's share, and towardsViewer's cosine. Of csTotal: emission, a constant environment and the lamp; and csToday, the same by today's
+    float4 bounces;   // of the lobe, in red: bounces, reflected; what bounces would be for f0 = 1; the mean
 };
 struct CasePush {
     Case* cases;
@@ -45,7 +45,7 @@ void csLamps(uint3 t : SV_DispatchThreadID) {
     const LampLight light = lampLight<kLampAll>(s, lobe, c.lamp);
     r.diffuse = float4(light.diffusePart(), 0.0);
     r.mirrored = float4(light.mirroredPart(), 0.0);
-    r.bounces = float4(manyBounces(s, lobe), lobe.whole);
+    r.bounces = float4(lobe.bounces.x, lobe.reflected.x, manyBounces(mirrorShares(s.nv, s.width), 1.0).x, lobe.mean);
 
     const float3 at = c.lamp.at - s.position, x = c.lamp.x, y = c.lamp.y;
     if (c.lamp.kind == kLampRectangle) {
@@ -56,9 +56,10 @@ void csLamps(uint3 t : SV_DispatchThreadID) {
         r.mirrored.w = fluxAbove(a, b, d, float3(a.z, b.z, d.z), float3(0.0, 0.0, 1.0)).z;
     }
 
-    // The lamp's two axes stand for a change of the normal here; a test of it states an even lamp.
+    // The lamp's two axes stand for a change of the normal here, its place for what an image and an author add; a test of
+    // it states an even lamp.
     const Footprint f = { float3(0.0), float3(0.0), c.lamp.x, c.lamp.y };
-    r.total = float4(widthInPixel(s.width, f), s.width, 0.0, 0.0);
+    r.total = float4(widthInPixel(s.width, f), s.width, widthInPixel(s.width, normalsApart(f) + c.lamp.at.x, c.lamp.at.y), dot(towardsViewer(c.lamp.at, v), v));
     gCases.results[t.x] = r;
 }
 
@@ -73,10 +74,10 @@ void csTotal(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gCases.count) return;
     const Case c = gCases.cases[t.x];
     const Scattering s = metalRough(c.base, c.metal, c.roughness, kEmitted, c.position, normalize(c.normal), normalize(c.eye - c.position));
-    const Lobe none = {};
+    const Lobe lobe = lobeOf(s);
     float3 sum = s.emitted;
-    sum += evenLight(s, kAround).total();
-    sum += lampLight<1u << kLampDirectional>(s, none, c.lamp).total();
+    sum += evenLight(s, lobe, kAround).total();
+    sum += lampLight<1u << kLampDirectional>(s, lobe, c.lamp).total();
     gCases.results[t.x].total = float4(sum, 0.0);
 }
 
@@ -93,6 +94,7 @@ void csToday(uint3 t : SV_DispatchThreadID) {
     gScene.step.camPos = float4(c.eye, 1.0);
     gScene.step.env = float4(kAround, 0.0);
     gScene.step.lightDir[0] = float4(c.lamp.at, 0.0);
+    gScene.step.lightDir[1] = gScene.step.lightDir[2] = float4(0.0);  // even light: no slope by the normal (openLight)
     gScene.step.lightE[0] = float4(c.lamp.light, 0.0);
     gCases.results[t.x].total = float4(sceneRadiance<1>(d, c.position, c.normal, true), 0.0);
 }
@@ -199,9 +201,9 @@ bool seen(float3 eye, float3 way, out Scattering s) {
     return true;
 }
 
-// What GGX and Lambert times 1 - F send to the eye of light of one from l, its cosine included.
+// What GGX and the matte part send to the eye of light of one from l, its cosine included.
 float3 scattered(Scattering s, float3 l) {
-    const LampLight one = directionLight(s, l, float3(1.0));
+    const LampLight one = directionLight(s, lobeOf(s), l, float3(1.0));
     return one.cosine > 0.0 ? one.total() : float3(0.0);
 }
 
@@ -316,7 +318,7 @@ struct CostPush {
 };
 [[vk::push_constant]] ConstantBuffer<CostPush> gCost;
 
-void cost<let KINDS : uint, let LOBE : bool>(uint2 pixel) {
+void cost<let KINDS : uint, let SHAPE : bool>(uint2 pixel) {
     if (any(pixel >= gCost.extent)) return;
     const float2 at = (float2(pixel) + 0.5) / float2(gCost.extent) * 2.0 - 1.0;
     const float2 bent = 0.6 * sin(at * 19.0);
@@ -324,10 +326,10 @@ void cost<let KINDS : uint, let LOBE : bool>(uint2 pixel) {
     const float3 p = float3(at * 3.0, 0.3 * bent.x), v = normalize(float3(0.3, -4.0, 3.0) - p);
     const bool metal = gCost.metal == 1u || (gCost.metal == 2u && (pixel.x / 64u & 1u) != 0u);
     const Scattering s = metalRough(float3(0.7, 0.5, 0.3), metal ? 1.0 : 0.0, 0.1 + 0.8 * abs(at.y), float3(0.0), p, n, v);
-    Lobe lobe = {};
-    if (LOBE) {
+    Lobe lobe = lobeOf(s);
+    if (SHAPE) {
         const LobeTableAt table = { gCost.lobes };
-        lobe = lobeOf(s, table);
+        shapeLobe(lobe, s, table);
     }
     float3 sum = 0.0;
     for (uint j = 0; j < gCost.lampCount; ++j) sum += lampLight<KINDS>(s, lobe, gCost.lamps[j]).total();

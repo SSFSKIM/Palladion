@@ -1,0 +1,180 @@
+// Which draws a frame's scene for rays holds, where and at which moments, and what its nodes' keys follow.
+#include <gtest/gtest.h>
+
+#include <limits>
+
+#include "palladion/gpu/gpu.h"
+#include "palladion/render/rays/rays.h"
+
+namespace palladion::render::rays {
+namespace {
+
+using U = std::uint32_t;
+
+ir::Hash named(std::uint8_t k) {
+  ir::Hash h;
+  h.bytes[0] = k;
+  return h;
+}
+
+scene::Mat4 at(float x, float scale = 1, float z = 1) { return {scale, 0, 0, 0, 0, scale, 0, 0, 0, 0, z, 0, x, 0, 0, 1}; }
+
+scene::Draw3 draw(std::uint8_t mesh, std::vector<scene::Mat4> model) {
+  scene::Draw3 d;
+  d.mesh = named(mesh);
+  d.model = std::move(model);
+  d.domain = schema::RadiometricDomain::SceneReferred;
+  d.material.base_color = {.5f, .5f, .5f, 1};
+  d.casts_shadows = true;
+  return d;
+}
+
+scene::Draw3 surface(std::vector<float> leaves) {
+  scene::Draw3 d = draw(0, {at(0)});
+  d.kind = scene::Draw3::Kind::Kernel;
+  d.kernel = {named(9), {1, 2, 3}, 1, std::move(leaves), 5, 4, {0, 1, 0, 1}};
+  return d;
+}
+
+std::shared_ptr<const scene::FrameDescription> frame(std::vector<scene::Draw3> draws) {
+  auto d = std::make_shared<scene::FrameDescription>();
+  auto s = std::make_shared<scene::Scene3>();
+  s->draws = std::move(draws);
+  d->scene3 = s;
+  return d;
+}
+
+U mask(const Placed& p) { return p.index >> 24; }
+
+TEST(Casters, AreTheLitDrawsThatCastByTheirIndex) {
+  auto ink = draw(1, {at(0)}), none = ink, glass = ink, solid = ink;
+  ink.domain = schema::RadiometricDomain::DisplayReferred, ink.casts_shadows = false;
+  none.casts_shadows = false;
+  glass.translucent = true, glass.material.base_color[3] = .3f;
+  auto other = solid;
+  other.model = {at(1)};
+  const auto c = Casters::of(frame({ink, none, glass, solid, other}), 1);
+  ASSERT_TRUE(c);
+  ASSERT_EQ(c->placed.size(), 3u);
+  for (U k = 0; k < 3; ++k) {
+    EXPECT_EQ(c->placed[k].index & 0xFFFFFF, k + 2);
+    EXPECT_EQ(mask(c->placed[k]), 0xFFu);
+    EXPECT_EQ(c->placed[k].what >> 24, gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt));
+  }
+  // One mesh, once as triangles that light may pass and once for both of the others.
+  ASSERT_EQ(c->parts.size(), 2u);
+  EXPECT_FALSE(c->parts[0].opaque);
+  EXPECT_TRUE(c->parts[1].opaque);
+  EXPECT_EQ(c->placed[1].what, c->placed[2].what);
+  EXPECT_FALSE(Casters::of(frame({ink, none}), 1));
+}
+
+TEST(Casters, WhatMovesIsThereOncePerPlaceItTakes) {
+  std::vector<scene::Mat4> moving, stepping;
+  for (U s = 0; s < 8; ++s) moving.push_back(at(float(s))), stepping.push_back(at(s < 5 ? 0.f : 1.f));
+  const auto c = Casters::of(frame({draw(1, moving), draw(1, stepping), draw(1, std::vector(8, at(3)))}), 8);
+  ASSERT_EQ(c->placed.size(), 8u + 2u + 1u);
+  for (U m = 0; m < 8; ++m) {
+    EXPECT_EQ(mask(c->placed[m]), 1u << m);
+    EXPECT_EQ(c->placed[m].transform[3], float(m));
+  }
+  EXPECT_EQ(mask(c->placed[8]), 0x1Fu);
+  EXPECT_EQ(mask(c->placed[9]), 0xE0u);
+  EXPECT_EQ(mask(c->placed[10]), 0xFFu);
+}
+
+// Opaque meshes under one transform are one structure, which moves as they do and knows which of them is which.
+TEST(Casters, WhatLiesAlikeIsOneStructure) {
+  std::vector<scene::Mat4> moving;
+  for (U s = 0; s < 8; ++s) moving.push_back(at(float(s)));
+  auto glass = draw(3, {at(0)});
+  glass.translucent = true;
+  const auto c = Casters::of(frame({draw(1, {at(0)}), draw(1, moving), glass, draw(2, {at(0)}), draw(2, moving), draw(3, {at(5)}), draw(1, {at(0)})}), 8);
+  ASSERT_EQ(c->parts.size(), 4u);
+  EXPECT_EQ(c->parts[0].more, (std::vector<U>{3, 6}));
+  EXPECT_EQ(c->parts[0].draw_of(2), 6u);
+  EXPECT_EQ(c->parts[1].more, std::vector<U>{4});
+  EXPECT_TRUE(c->parts[2].more.empty() && c->parts[3].more.empty());
+  EXPECT_EQ(c->parts[3].meshes, named(3));
+  ASSERT_EQ(c->placed.size(), 1u + 8u + 1u + 1u);
+  // The same things elsewhere, or beside others, are the same structure; in another order they are not.
+  const auto there = Casters::of(frame({draw(9, {at(1)}), draw(1, {at(7)}), draw(2, {at(7)}), draw(1, {at(7)})}), 1);
+  EXPECT_EQ(there->parts[1].meshes, c->parts[0].meshes);
+  const auto turned = Casters::of(frame({draw(2, {at(7)}), draw(1, {at(7)}), draw(1, {at(7)})}), 1);
+  EXPECT_NE(turned->parts[0].meshes, c->parts[0].meshes);
+}
+
+// A group is about as large as it should be, a large mesh is none's, and what comes or goes changes its own group alone.
+TEST(Casters, GroupsAreCutWhereTheirMeshesSay) {
+  std::vector<scene::Draw3> draws;
+  for (U k = 0; k < 400; ++k) {
+    draws.push_back(draw(1, {at(0)}));
+    draws.back().mesh = ir::blake3({reinterpret_cast<const std::uint8_t*>(&k), 4});
+  }
+  draws[7].mesh = named(77);
+  Casters::Choice choice;
+  choice.bytes = [](const ir::Hash& h) { return h == named(77) ? kTogether / 3 : kTogether / 50; };
+  const auto groups = [&](const std::vector<scene::Draw3>& d) {
+    std::set<ir::Hash> out;
+    for (const auto& p : Casters::of(frame(d), 1, kMoments, choice)->parts) out.insert(p.meshes);
+    return out;
+  };
+  const auto all = groups(draws);
+  EXPECT_GE(all.size(), 5u);
+  EXPECT_LE(all.size(), 16u);
+  EXPECT_TRUE(all.contains(named(77)));
+  draws.erase(draws.begin() + 200);
+  const auto less = groups(draws);
+  std::size_t kept = 0;
+  for (const auto& h : less) kept += all.contains(h);
+  EXPECT_GE(kept + 2, all.size());
+}
+
+TEST(Casters, MomentsShowTheStepTheirMiddleFallsIn) {
+  EXPECT_EQ(moment_steps(1), std::vector<U>{0});
+  EXPECT_EQ(moment_steps(4), (std::vector<U>{0, 1, 2, 3}));
+  EXPECT_EQ(moment_steps(8), (std::vector<U>{0, 1, 2, 3, 4, 5, 6, 7}));
+  EXPECT_EQ(moment_steps(16), (std::vector<U>{1, 3, 5, 7, 9, 11, 13, 15}));
+  EXPECT_EQ(moment_steps(8, 2), (std::vector<U>{2, 6}));
+  EXPECT_EQ(moment_step(0, 5), 0u);
+  EXPECT_EQ(moment_step(7, 5), 4u);
+  std::vector<scene::Mat4> moving;
+  for (U s = 0; s < 8; ++s) moving.push_back(at(float(s)));
+  const auto c = Casters::of(frame({draw(1, moving)}), 8, 2);
+  ASSERT_EQ(c->placed.size(), 2u);
+  EXPECT_EQ(mask(c->placed[0]), 0x0Fu);
+  EXPECT_EQ(mask(c->placed[1]), 0xF0u);
+}
+
+TEST(Casters, ASurfaceHasAStructureForEveryStepShown) {
+  auto bending = surface({0, 1, 2, 3, 4, 5, 6, 7}), still = surface({0});
+  std::vector<scene::Mat4> moving;
+  for (U s = 0; s < 8; ++s) moving.push_back(at(float(s)));
+  still.model = moving;
+  const auto c = Casters::of(frame({draw(1, {at(0)}), bending, still}), 8);
+  ASSERT_EQ(c->parts.size(), 3u);
+  EXPECT_EQ(c->parts[1].structures, 8u);
+  EXPECT_EQ(c->parts[2].structures, 1u);
+  ASSERT_EQ(c->structures.size(), 10u);
+  ASSERT_EQ(c->placed.size(), 1u + 8u + 8u);
+  for (U m = 0; m < 8; ++m) {
+    EXPECT_EQ(c->placed[1 + m].what & 0xFFFFFF, 1 + m);
+    EXPECT_EQ(mask(c->placed[1 + m]), 1u << m);
+    EXPECT_EQ(c->placed[9 + m].what & 0xFFFFFF, 9u);
+  }
+}
+
+TEST(Casters, WhatIsFlattenedCastsAndWhatIsNothingDoesNot) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const auto c = Casters::of(frame({draw(1, {at(0, 1, 0)}), draw(1, {at(0, 0, 0)}), draw(1, {at(0, 0, 1)}), draw(1, {at(nan)}),
+                                    draw(1, {at(0, 1e-9f, 1e-9f)})}), 1);
+  ASSERT_EQ(c->placed.size(), 2u);  // the sheet, and what is only small
+  EXPECT_EQ(c->placed[0].index & 0xFFFFFF, 0u);
+  EXPECT_EQ(c->placed[1].index & 0xFFFFFF, 4u);
+  EXPECT_NEAR(c->placed[0].transform[10], 0, 2e-6f);
+  EXPECT_NE(c->placed[0].transform[10], 0);
+  EXPECT_FALSE(Casters::of(frame({draw(1, {at(0, 0, 0)})}), 1));
+}
+
+}  // namespace
+}  // namespace palladion::render::rays

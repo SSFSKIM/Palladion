@@ -21,6 +21,7 @@
 // domain's length and text first), for the golden tests.
 #pragma once
 #include <algorithm>
+#include <memory>
 #include <optional>
 #include <cstddef>
 #include <cstdint>
@@ -50,7 +51,12 @@ inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
 inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v3";
 inline constexpr std::string_view kDraw2ListDomain = "palladion.scene.draw2-list.v1";
+inline constexpr std::string_view kAroundDomain = "palladion.scene.around.v1";
+inline constexpr std::string_view kLitAroundDomain = "palladion.scene.sections-around.v1";
 inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1";
+inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader-program.v1";
+inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-seed.v1";
+inline constexpr std::string_view kShaderCallDomain = "palladion.scene.shader-call.v1";
 inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group.v1";
 
 /// L2's group: this many leaves by position in the list (16 KiB of leaf hashes, one whole piece
@@ -157,8 +163,29 @@ Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage = nu
 Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage = nullptr,
                        const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {});
 
-/// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film.
+/// H("palladion.scene.shader-program.v1", source, u64-counted type name, module, u64-counted compiler): what decides the
+/// pixels of a shader's code. `source` is its ShaderSource resource's hash, `module` that of palladion.shader as it was
+/// compiled with. Not in it: the code, which differs by target, and what the engine wrote round it (Baked.shader_build).
+Hash shader_program_hash(const Hash& source, std::string_view type_name, const Hash& module, std::string_view compiler,
+                         Bytes* preimage = nullptr);
+/// The first four bytes, little-endian, of H("palladion.scene.shader-seed.v1", source, u64-counted type name): the author's
+/// own files alone, so that no change to the module moves the grain of a film.
+std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes* preimage = nullptr);
+/// H("palladion.scene.shader-call.v1", u8 point, program, vec(u32 value), vec(u8 1 and the call, or u8 0 and the image),
+///   vec(u8 smooth, u8 u, u8 v)); a DataTexel's then u8 format, u32 width, u32 height; a FrameFilter's u8 reach_unit, f32
+///   reach. The seed follows from the program's own parts, and is not in it.
+Hash shader_call_hash(const ShaderCall& c, Bytes* preimage = nullptr);
+
+/// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film or there are effects,
+/// and vec(shader call) where there are.
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps,
-                     Bytes* preimage = nullptr, schema::Look look = schema::Look::Film);
+                     Bytes* preimage = nullptr, schema::Look look = schema::Look::Film,
+                     std::span<const std::shared_ptr<const ShaderCall>> effects = {});
+
+/// H("palladion.scene.around.v1", vec(key view's digest, f32x3 origin), f32 weight, vec(u8 still), f32 reach,
+/// vec(u32 draw, f32x3 lo, f32x3 hi)).
+Hash around_hash(const Around& a, Bytes* preimage = nullptr);
+/// Of a frame with an Around: H("palladion.scene.sections-around.v1", sections_digest, around_hash).
+Hash digest_with(const Hash& sections, const Around& a, Bytes* preimage = nullptr);
 
 }  // namespace palladion::scene

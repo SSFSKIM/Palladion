@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <optional>
 #include <stdexcept>
 
@@ -14,6 +15,7 @@
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/pictures/pictures.h"
 #include "palladion/render/regions/worker.h"
 #include "id_step.h"
 #include "lit_step.h"
@@ -30,7 +32,15 @@
 namespace palladion::render::view3d {
 
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s,
-                     const ResourceFn& resources, loop::ResidentStore& store)
+                     const ResourceFn& resources, loop::ResidentStore& store, std::vector<loop::ResidentRequest> also)
+    : FrameData(std::move(d), s, resources, &store, nullptr, std::move(also)) {}
+FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s, const ResourceFn& resources,
+                     const FrameData& of)
+    : FrameData(std::move(d), s, resources, nullptr, &of, {}) {}
+
+FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s,
+                     const ResourceFn& resources, loop::ResidentStore* store, const FrameData* of,
+                     std::vector<loop::ResidentRequest> also)
     : source(std::move(d)), width(s.output_width), height(s.output_height), steps(s.shutter_steps),
       view3d([&] {
         if (!source || !source->view || !source->scene3) throw std::invalid_argument("view3d: missing frame");
@@ -56,24 +66,113 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
   named.reserve(draws.size());
   for (std::size_t i = 0; i < draws.size(); ++i)
     if (draws[i].kind == scene::Draw3::Kind::Mesh) named.push_back(view3d.meshes[i]);
+  std::ranges::sort(named);
+  named.erase(std::ranges::unique(named).begin(), named.end());
+  first_also_ = named.size();
+  using pictures::Kind;
+  using Read = std::pair<Kind, std::uint8_t>;  // how an image is read, and of a Cut the least alpha
+  const auto read_as = [](const scene::Draw3& d, const scene::SurfaceMap& m) -> Read {
+    using M = schema::SurfaceMapKind;
+    if (m.kind == M::Cut) return {Kind::Cut, least_alpha(d.cut)};
+    return {m.kind == M::Color || m.kind == M::Emission ? Kind::Color : m.kind == M::Normal ? Kind::Normals : Kind::Numbers, std::uint8_t(0)};
+  };
+  struct Shown {
+    std::vector<ir::Hash> images;
+    loop::ResidentRequest request;
+    std::size_t from = 0;
+  };
+  std::map<Read, Shown> shown;
+  for (const auto& on : view3d.images)
+    for (const scene::SurfaceMap& m : draws[on.draw].maps) shown[read_as(draws[on.draw], m)].images.push_back(m.image);
+  std::size_t asked = named.size();
+  for (const auto& r : also) asked += r.contents.size();
+  for (auto& [read, s] : shown) {
+    std::ranges::sort(s.images);
+    s.images.erase(std::ranges::unique(s.images).begin(), s.images.end());
+    s.from = asked, asked += s.images.size();
+    s.request = pictures::request(read.first, s.images, resources, read.second);
+    if (!of) also.push_back(s.request);
+  }
+  if (of && asked) residents_ = of->residents_;
+  // Where a content is in the other's set.
+  const auto place_of = [&](const auto& is, const char* what, const ir::Hash& content) {
+    for (std::uint32_t p = 0; residents_ && p < residents_->size(); ++p)
+      if (is(residents_->key(p))) return p;
+    throw std::invalid_argument(std::string("view3d: ") + what + " " + content.hex() + " is none of the frame's");
+  };
+  if (!of && named.empty() && !also.empty()) residents_ = store->request(also);
   if (!named.empty()) {
-    std::ranges::sort(named);
-    named.erase(std::ranges::unique(named).begin(), named.end());
-    residents_ = resident_meshes(store, named, resources);
+    if (!of) residents_ = resident_meshes(*store, named, resources, std::move(also));
+    std::vector<std::uint32_t> places(named.size());
+    for (std::size_t i = 0; i < named.size(); ++i)
+      places[i] = of ? place_of([&](const loop::ResidentKey& k) { return k.content == named[i]; }, "mesh", named[i]) : residents_->place(i);
     for (std::size_t i = 0; i < draws.size(); ++i) {
       if (draws[i].kind != scene::Draw3::Kind::Mesh) continue;
-      const std::uint32_t place = residents_->place(std::ranges::lower_bound(named, view3d.meshes[i]) - named.begin());
+      const std::uint32_t place = places[std::ranges::lower_bound(named, view3d.meshes[i]) - named.begin()];
       meshes_[i] = {packed_mesh(residents_->layout(place)), place};
     }
   }
+  numbered_ = view3d.opaque;
+  for (const bool glass : {false, true}) {
+    if (glass) glass_ = numbered_.size();
+    for (const std::uint32_t draw : view3d.translucent) {
+      if (draws[draw].glass != glass || draws[draw].domain != schema::RadiometricDomain::SceneReferred) continue;
+      bool seen = false;
+      for (std::size_t k = 0; k < view3d.steps3d && !seen; ++k) seen = view3d.records[k * view3d.record_count + draw].base[3] > 0;
+      if (seen) numbered_.push_back(draw);
+    }
+  }
+  for (const auto& on : view3d.images) {
+    abi::ImageHead head{};
+    if (draws[on.draw].kind == scene::Draw3::Kind::Mesh) {
+      const PackedMesh::Skin& skin = meshes_[on.draw].skin;
+      head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent;
+    } else {
+      head.across = draws[on.draw].kernel.u_samples, head.down = draws[on.draw].kernel.v_samples;
+    }
+    heads_.emplace_back(on.first, head);
+    std::uint32_t entry = on.first;
+    for (const scene::SurfaceMap& m : draws[on.draw].maps) {
+      const Shown& s = shown.at(read_as(draws[on.draw], m));
+      const std::uint32_t place = of ? place_of([&](const loop::ResidentKey& k) { return k == loop::ResidentKey{m.image, s.request.layout, s.request.version, s.request.usage}; }, "image", m.image)
+                                     : residents_->place(s.from + std::size_t(std::ranges::lower_bound(s.images, m.image) - s.images.begin()));
+      const gpu::TextureDesc& t = residents_->layout(place).texture;
+      const auto wrap = [](schema::Spread s) {
+        return s == schema::Spread::Repeat ? gpu::Wrap::Repeat : s == schema::Spread::Reflect ? gpu::Wrap::Mirror : gpu::Wrap::Clamp;
+      };
+      const gpu::SamplerDesc sampler{wrap(m.wrap_u), wrap(m.wrap_v), m.pixelated};
+      std::uint64_t handle = 0;
+      if (of) {
+        const auto like = std::ranges::find(of->images_, sampler, &Image::desc);
+        if (like == of->images_.end()) throw std::invalid_argument("view3d: image " + m.image.hex() + " is read as none of the frame's");
+        handle = like->sampler;
+      } else {
+        handle = store->sampler(sampler);
+      }
+      images_.push_back({++entry, place, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u) | (t.width - 1) << 2 | (t.height - 1) << 16, handle, sampler});
+    }
+  }
   std::vector<std::pair<std::uint32_t, std::uint32_t>> triangles;
-  triangles.reserve(view3d.opaque.size());
-  for (const std::uint32_t draw : view3d.opaque) triangles.emplace_back(draw, index_count(draw) / 3);
+  triangles.reserve(numbered_.size());
+  for (const std::uint32_t draw : numbered_) triangles.emplace_back(draw, index_count(draw) / 3);
   ids_ = number_triangles(triangles, draws.size());
 }
 
+void FrameData::put_images(std::span<std::byte> records) const {
+  for (const auto& [entry, head] : heads_) std::memcpy(records.data() + std::size_t(entry) * sizeof head, &head, sizeof head);
+  for (const Image& m : images_) {
+    auto* to = records.data() + std::size_t(m.entry) * sizeof(abi::SurfaceImage);
+    const std::uint64_t handles[2] = {residents_->handle(m.place), m.sampler};
+    std::memcpy(to + offsetof(abi::SurfaceImage, bits), &m.bits, sizeof m.bits);
+    std::memcpy(to + offsetof(abi::SurfaceImage, image), handles, sizeof handles);
+  }
+}
+
 bool reads_view(std::string_view kind) {
-  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit;
+  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
+         kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
+         kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
+         kind.starts_with(kKeySurfaces);
 }
 
 TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws) {
@@ -94,7 +193,7 @@ TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint3
     }
     return ids;
   }
-  throw std::invalid_argument("view3d: more opaque triangles than 32 bits number");
+  throw std::invalid_argument("view3d: more triangles than 32 bits number");
 }
 
 regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
@@ -256,7 +355,8 @@ constexpr U kGroupTickets = 64 * 2;  // the words of one group's tickets for sho
 
 // The products of the surfaces given as a formula follow a drawing pass's own uses, each product once.
 constexpr U kSurfacePort = 0, kOpaqueUses = 5, kBuildUses = 11, kStepUses = 4;
-void use_surfaces(PassTemplate& pass, const NodeShape& view, U stage = gpu::kStageVertex) {
+// Where a fragment stage draws them it reads the corners too, for the images on them.
+void use_surfaces(PassTemplate& pass, const NodeShape& view, U stage) {
   const auto& surfaces = view.inputs.at(kSurfacePort);
   for (U e = 0; e < surfaces.size(); ++e)
     if (surfaces[e].first_same == e)
@@ -327,7 +427,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     draw.erase(draw.begin() + 2);  // its colour
     f.passes[Build].uses.push_back(own(Shaded, Read, fr));
   }
-  for (const auto pass : {Opaque, Build}) use_surfaces(f.passes[pass], nodes.front());
+  for (const auto pass : {Opaque, Build}) use_surfaces(f.passes[pass], nodes.front(), vf);
   if (nodes.front().ids) {
     auto& uses = f.passes[Resolve].uses;
     uses.push_back(own(Entities, Read, cs));
@@ -374,6 +474,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     use_surfaces(shades, nodes.front(), cs);
     f.passes.insert(f.passes.begin(), id_step::addresses_pass(nodes.front(), {Step, Draws, Shaded}));
     if (lit) lit_step::uses(f.passes[0], nodes.front()), lit_step::uses(f.passes[lists ? Resolve + 1 : 2], nodes.front());
+    if (lit) lit_step::front_uses(f.passes[0], nodes.front(), cs);
+    if (lit && lists) lit_step::front_uses(f.passes[Build + 1], nodes.front(), fr);
   }
   return f;
 }
@@ -434,8 +536,8 @@ bool opaque_fits(const FitContext& c) {
   return c.within(counts);
 }
 
-// The step that lights a view: its own, but for lit.h's kWideLit, which says.
-U light_of(const Node& view) { return view.params[view.kind && view.kind->id == kWideLit ? 3 : 2].u; }
+// The step that lights a view: its own, but for lit.h's kWideLit and what lies over that, which say.
+U light_of(const Node& view) { return view.params[view.kind && (view.kind->id == kWideLit || view.kind->id == kShutterGlass) ? 3 : 2].u; }
 
 // Why the view's node is not the one that this frame's data was prepared for, or "".
 std::string mismatch(const SizeContext& c, const FrameData& f) {
@@ -461,7 +563,7 @@ std::string too_many_addresses(const FrameData& f) {
 void put_chunks(const FrameData& f, U step, std::byte* to) {
   const auto& ids = f.triangle_ids();
   const U meshes = f.residents() ? U(f.residents()->size()) : 0;
-  for (const U draw : f.view3d.opaque) {
+  for (const U draw : f.numbered()) {
     const U triangles = f.index_count(draw) / 3;
     abi::Chunk chunk{draw, 0, 0, 0};
     if (const auto* s = f.view3d.surface(draw)) {
@@ -539,7 +641,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   const auto& f = *data;
   const auto& v = f.view3d;
   s.error = mismatch(c, f);
-  if (s.error.empty() && lit) s.error = lit_step::refusal(c, f);
+  if (s.error.empty()) s.error = lit ? lit_step::refusal(c, f) : lit_step::needed(f);
   if (!s.error.empty()) return s;
   const Bytes pixels = Bytes(c.width) * c.height;
   const Bytes edges = edge_records(c, lists);
@@ -561,7 +663,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
              report, report, report, 0, 0, 0};
   if (!apple) {
     s.slots[Draws] = numbered_records(f), s.slots[Shaded] = address_bytes(f);
-    if (lit) s.slots[Draws] += lit_step::bytes(f), s.slots[Shaded] += lit_step::kHeadWords * sizeof(Bytes);
+    if (lit) s.slots[Draws] += lit_step::bytes(f), s.slots[Shaded] += lit_step::head_words(*c.nodes.front()) * sizeof(Bytes);
     if (s.error = too_many_addresses(f); !s.error.empty()) return s;
   }
   auto finish = [&](U limit) {
@@ -681,7 +783,8 @@ void count_draw(U vertices) {
 }
 // The meshes and the surfaces of `draws`, the surfaces' products being the pass's uses from `first` on (use_surfaces).
 // False where a mesh cannot be pinned: the recording is refused and the pass is not ended.
-bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline, abi::Raster push, const FrameData& f,
+// `cut`: the pipeline of those with holes; null where one draws both.
+bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline, gpu::Pipeline* cut, abi::Raster push, const FrameData& f,
                  std::span<const U> draws, U first, U k) {
   const auto& v = f.view3d;
   const auto use = surface_uses(c, first);
@@ -704,13 +807,15 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
       push.indices = pin.address + mesh.index_offset;
     }
     const U indices = f.index_count(draw);
-    e.draw(pipeline, &push, sizeof push, indices);
+    e.draw(cut && v.cut(draw) ? cut : pipeline, &push, sizeof push, indices);
     count_draw(indices);
   }
   return true;
 }
 
-enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, LimitedResolve, ListedResolve };
+enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, LimitedResolve, ListedResolve, CutMesh, OpaqueCutMesh = 4 };
+// engine.lit3d's resolves once more, for a frame with light from all round: whole, limited, by tiles, before the last.
+constexpr U kAroundResolves = 3;
 
 // The threads of a view's resolve: four a pixel, one a sample, for Apple's opaque member alone, where the other has not
 // been timed.
@@ -755,6 +860,12 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     return;
   }
   auto* counts = regions::CounterScope::current();
+  // Which of the resolves: whole, limited, by tiles.
+  const auto resolver = [&](U which) {
+    if (lit && !v.around.empty()) return c.pipelines[c.pipelines.size() - 1 - kAroundResolves + which];
+    constexpr U with_lists[] = {ResolveLists, LimitedResolve, ListedResolve};
+    return c.pipelines[lists ? with_lists[which] : 1 + which];
+  };
   if (pass == Resolve || pass == Tail) {
     const U counter = lists ? 4 : 2;
     const U output = counter + (lit && !lists ? 2 : 4);
@@ -775,7 +886,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     abi::Resolve push{addr(0), addr(1), lists ? addr(2) : 0, lists ? addr(3) : 0, ids ? addr(output + 1) : 0,
                             addr(counter) + offset, e->address(y[4]), deep ? page.count : U(c.chunk.begin),
                             deep ? ticket : c.width,
-                            shaded ? addr(counter + 1) + lit * lit_step::kHeadWords * sizeof(Bytes) : tex(counter + 1),
+                            shaded ? addr(counter + 1) + (lit ? lit_step::head_words(*c.nodes.front()) * sizeof(Bytes) : 0) : tex(counter + 1),
                             lit ? 0 : tex(counter + 2), lit ? 0 : tex(counter + 3), e->handle(y[0]), e->handle(y[1]),
                             e->handle(y[2]), ids ? tex(output + 2) : 0, e->handle(y[3])};
     if (deep)
@@ -813,7 +924,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
         push.first_row = U(from - tiles.begin());
         push.width = U(c.chunk.begin) | U(c.chunk.end) << 16;
         if (counts) counts->view_resolve_pixels += Bytes(to - from) * 64;
-        e->dispatch(c.pipelines[lists ? U(ListedResolve) : 3u], &push, sizeof push,
+        e->dispatch(resolver(2), &push, sizeof push,
                     (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
                     (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
         e->end();
@@ -821,8 +932,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
       }
       if (counts && !none) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
       if (threads == Threads::Pixels && !limited) push.width = std::min(8 * x1, c.width) | y1 << 16;
-      const U pipeline = lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
-      e->dispatch(c.pipelines[pipeline], &push, sizeof push,
+      e->dispatch(resolver(limited), &push, sizeof push,
                   std::min(x1 - x0, limit), std::min((y1 - y0 + high - 1) / high, limit));
     }
     e->end();
@@ -837,7 +947,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     push.heads = addr(7);
     push.counter = addr(8);
     push.nodes = addr(9);
-    if (shaded) push.shaded = addr(kBuildUses) + lit * lit_step::kHeadWords * sizeof(Bytes);
+    if (shaded) push.shaded = addr(kBuildUses) + (lit ? lit_step::head_words(*c.nodes.front()) * sizeof(Bytes) : 0);
     e->bump({8, 0, U(c.sizes.slots[Nodes] / 4), 8, 0, gpu::BumpForm::Guarded});
   }
   if (counts && opaque) {
@@ -850,7 +960,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     e->end();
     return;
   }
-  if (!draw_meshes(c, *e, c.pipelines[build ? BuildMesh : OpaqueMesh], push, f, build ? v.translucent : v.opaque,
+  if (!draw_meshes(c, *e, c.pipelines[build ? BuildMesh : OpaqueMesh], build ? nullptr : c.pipelines[lists ? CutMesh : OpaqueCutMesh], push, f, build ? v.translucent : v.opaque,
                    build ? kBuildUses + shaded : kOpaqueUses - shaded, c.nodes.front()->params[2].u)) return;
   if (build && !v.glyphs.empty()) {
     push.glyphs = addr(2);
@@ -883,7 +993,7 @@ PassTemplate pass(gpu::DeviceClass c, const NodeShape& view) {
                  {{SlotRef::own(0), Read, vf}, {SlotRef::own(1), Read, vf},
                   {SlotRef::own(kColor), Write, gpu::kStageColorTarget}, {SlotRef::own(3), Write, gpu::kStageDepthTarget}}, {}, {}};
   p.cost = raster_cost(c == gpu::DeviceClass::AppleTile, "opaque");
-  use_surfaces(p, view);
+  use_surfaces(p, view, vf);
   return p;
 }
 
@@ -949,7 +1059,7 @@ void upload(const void* context, U k, const Target& t, std::span<std::byte> unif
   const auto& v = f.view3d;
   std::memcpy(uniforms.data(), &v.steps[k], sizeof(StepUniforms));
   const auto records = std::as_bytes(std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
-  if (!records.empty()) std::memcpy(to.data(), records.data(), records.size());
+  if (!records.empty()) std::memcpy(to.data(), records.data(), records.size()), f.put_images(to);
   if (t.width != f.width || t.height != f.height) {
     // The viewport is the target's: the frame's box in it, `margin` px in from the upper left.
     const float across = float(double(f.width) / t.width), down = float(double(f.height) / t.height);
@@ -976,6 +1086,12 @@ void upload(const void* context, U k, const Target& t, std::span<std::byte> unif
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += sizeof(StepUniforms) + records.size();
 }
 
+gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc p) {
+  p.fragment = p.fragment == "fsId" ? "fsIdCut" : "fsCut";
+  p.label += ".cut";
+  return p;
+}
+
 gpu::RenderPipelineDesc under_pipeline(std::string label) {
   auto p = pipeline(std::move(label));
   p.module = shaders::view_under();
@@ -990,7 +1106,13 @@ gpu::RenderPipelineDesc open_pipeline(std::string label) {
   return p;
 }
 
-static void draw(RecordContext& c, gpu::Pipeline* pipeline, U k, bool keep_depth, const gpu::RenderArea& area,
+// open.slang's.
+struct OpenPush {
+  alignas(16) float background[4];
+  U width, height, across, pad;
+  std::uint64_t tiles;
+};
+static void draw(RecordContext& c, const Pipelines& pipelines, U k, bool keep_depth, const gpu::RenderArea& area,
                  const Under* under = nullptr, const Target& target = {}) {
   const auto& f = frame(c.frame);
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
@@ -999,11 +1121,7 @@ static void draw(RecordContext& c, gpu::Pipeline* pipeline, U k, bool keep_depth
   auto* e = c.list.render(c.pass, targets, area);
   if (!e) return;
   if (under) {
-    struct {
-      alignas(16) float background[4];
-      U width, height, across, pad;
-      std::uint64_t tiles;
-    } open{{}, target.width, target.height, (c.width + 2 * target.margin + 15) / 16, 0, e->address(under->tiles) + 32};
+    OpenPush open{{}, target.width, target.height, (c.width + 2 * target.margin + 15) / 16, 0, e->address(under->tiles) + 32};
     std::ranges::copy(std::span(f.view3d.steps[k].background).first(3), open.background);
     e->drawIndirect(under->open, &open, sizeof open, under->tiles, 0);
   }
@@ -1013,18 +1131,18 @@ static void draw(RecordContext& c, gpu::Pipeline* pipeline, U k, bool keep_depth
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
   if (under) push.opaque_depth = e->handle(under->nearest);
-  if (draw_meshes(c, *e, pipeline, push, f, f.view3d.opaque, kStepUses, k)) e->end();
+  if (draw_meshes(c, *e, pipelines.whole, pipelines.cut, push, f, f.view3d.opaque, kStepUses, k)) e->end();
 }
 
-void record(RecordContext& c, gpu::Pipeline* pipeline) { draw(c, pipeline, c.nodes.front()->params[2].u, false, {}); }
+void record(RecordContext& c, const Pipelines& pipelines) { draw(c, pipelines, c.nodes.front()->params[2].u, false, {}); }
 
-void record(RecordContext& c, gpu::Pipeline* pipeline, U step, const Target& t) {
+void record(RecordContext& c, const Pipelines& pipelines, U step, const Target& t) {
   const U width = c.width + 2 * t.margin, height = c.height + 2 * t.margin;
-  draw(c, pipeline, step, true, width == t.width && height == t.height ? gpu::RenderArea{} : gpu::RenderArea{0, 0, width, height});
+  draw(c, pipelines, step, true, width == t.width && height == t.height ? gpu::RenderArea{} : gpu::RenderArea{0, 0, width, height});
 }
 
-void record_under(RecordContext& c, gpu::Pipeline* pipeline, U step, const Target& t, const Under& under) {
-  draw(c, pipeline, step, true, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin}, &under, t);
+void record_under(RecordContext& c, const Pipelines& pipelines, U step, const Target& t, const Under& under) {
+  draw(c, pipelines, step, true, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin}, &under, t);
 }
 
 }  // namespace raster_step
@@ -1063,6 +1181,17 @@ gpu::RenderPipelineDesc pipeline(std::string label) {
   auto p = raster_step::pipeline(std::move(label));
   p.module = shaders::view_ids(), p.vertex = "vsId", p.fragment = "fsId";
   p.colors = {{gpu::Format::R32Uint}};
+  return p;
+}
+gpu::RenderPipelineDesc under_pipeline(std::string label) {
+  auto p = pipeline(std::move(label));
+  p.module = shaders::view_ids_under();
+  return p;
+}
+gpu::RenderPipelineDesc open_pipeline(std::string label) {
+  auto p = pipeline(std::move(label));
+  p.module = shaders::view_open(), p.vertex = "vsOpenPlace", p.fragment = "fsOpenIds";
+  p.depthCompare = gpu::CompareOp::Always;
   return p;
 }
 gpu::ComputePipelineDesc addresses_pipeline() { return {shaders::addresses(), "csAddresses", "view3d.addresses"}; }
@@ -1111,16 +1240,32 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit) {
   e->end();
 }
 
-void record(RecordContext& c, gpu::Pipeline* pipeline) {
+static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std::span<const U> draws, gpu::Pipeline* open, bool keep_depth = false) {
   const auto& f = frame(c.frame);
-  const gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = false}};
+  gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
+  if (open) targets[1].clearDepth = 1;  // the nearest there is: nothing is drawn but where a tile is opened
   auto* e = c.list.render(c.pass, targets, {});
   if (!e) return;
+  const std::size_t own = c.uses.size() - 2;  // of record_under's two
+  if (open) {
+    const raster_step::OpenPush push{{}, c.width, c.height, 0, 0, e->address(c.uses[own][0]) + kOpenWords * sizeof(U)};
+    e->drawIndirect(open, &push, sizeof push, c.uses[own][0], 0);
+  }
   if (auto* counts = regions::CounterScope::current()) counts->view_raster_pixels += Bytes(c.width) * c.height;
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
-  if (draw_meshes(c, *e, pipeline, push, f, f.view3d.opaque, kStepUses, c.nodes.front()->params[2].u)) e->end();
+  if (open) push.opaque_depth = e->handle(c.uses[own + 1][0]);
+  if (draw_meshes(c, *e, pipelines.whole, pipelines.cut, push, f, draws, kStepUses, c.nodes.front()->params[2].u)) e->end();
+}
+
+void record(RecordContext& c, const raster_step::Pipelines& pipelines, std::span<const U> over, bool keep_depth) {
+  auto draws = frame(c.frame).view3d.opaque;
+  draws.insert(draws.end(), over.begin(), over.end());
+  draw(c, pipelines, draws, nullptr, keep_depth);
+}
+void record_under(RecordContext& c, const raster_step::Pipelines& pipelines, gpu::Pipeline* open) {
+  draw(c, pipelines, frame(c.frame).view3d.opaque, open);
 }
 
 }  // namespace id_step
@@ -1158,7 +1303,8 @@ PassTemplate build(gpu::DeviceClass c, const NodeShape& view, const Own& o) {
                   use(o.depth, Read, fr), use(o.color, Read, fr), use(o(Heads), ReadWrite, fr), use(o(Pools), ReadWrite, fr),
                   use(o(Nodes), Write, fr), use(o(Extent), Write, gpu::kStageDepthTarget)}, {}, {}};
   p.cost = raster_cost(c == gpu::DeviceClass::AppleTile, "transparent");
-  use_surfaces(p, view);
+  if (o.lit != Own::kNot) p.uses.push_back(use(o.lit, Read, fr));
+  use_surfaces(p, view, vf);
   return p;
 }
 PassTemplate arguments(const Own& o) {
@@ -1171,7 +1317,7 @@ PassTemplate resolve(const Own& o) {
   PassTemplate p{"tail", Compute, 0, Axis::Band,
                  {use(o(Indirect), Read, gpu::kStageIndirect), use(o.uniforms, Read, kStageCompute), use(o.records, Read, kStageCompute),
                   use(o(Heads), ReadWrite, kStageCompute), use(o(Nodes), Read, kStageCompute), use(o(Pools), ReadWrite, kStageCompute),
-                  use(o.color, Read, kStageCompute)}, {}, {}};
+                  use(o.lit == Own::kNot ? o.color : o.depth, Read, kStageCompute)}, {}, {}};
   p.cost = Cost{Cost::Fs::fs(1'000 * tail::rates(false).fixed), {}, {{"peak page work ps", Cost::Fs::fs(1'000)}}};
   return p;
 }
@@ -1199,7 +1345,7 @@ bool sizes(const SizeContext& c, U width, U height, U views, const Own& o, Sizes
   return true;
 }
 
-void upload(const CpuContext& c, U views, const Own& o) {
+void upload(const CpuContext& c, U views, const Own& o, U sample_words) {
   const auto& v = frame(c.frame).view3d;
   std::uint64_t written = 0;
   const auto put = [&](Slot s, auto data) {
@@ -1208,8 +1354,8 @@ void upload(const CpuContext& c, U views, const Own& o) {
     std::memcpy(to.data(), data.data(), data.size_bytes());
     written += data.size_bytes();
   };
-  // No pixel keeps its samples: the header's own pool for them stays empty.
-  Header header{{0, U(c.sizes.slots[o(Nodes)] / 4)}, {0, 16}, 0, 0, {}};
+  // Where no pixel keeps its samples the header's own pool for them stays empty.
+  Header header{{0, U(c.sizes.slots[o(Nodes)] / 4)}, {0, sample_words ? sample_words : 16}, 0, 0, {}};
   const auto q = pages(c.sizes);
   for (U i = 0; i < 4; ++i) header.queues[i].capacity = 2 * q.deep.tickets[i];
   header.lists.capacity = 2 * q.lists.tickets;
@@ -1221,28 +1367,32 @@ void upload(const CpuContext& c, U views, const Own& o) {
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += written;
 }
 
-Judgement judge(U views, std::span<const std::byte> report) {
+Judgement judge(U views, std::span<const std::byte> report, bool samples) {
   Judgement all;
   for (U v = 0; v < views; ++v) {
     const auto words = report.size() >= (v + 1) * sizeof(Header) ? report.subspan(v * sizeof(Header), sizeof(Header)) : std::span<const std::byte>{};
     const auto one = judge_pools(false, false, {&words, 1});
     for (U k = 0; k < one.count; ++k) all.overflowed(one.overflows[k].capacity, one.overflows[k].demand);
     for (U k = 0; k < one.needed_count; ++k)
-      if (one.needs[k].capacity != 1) all.needed(one.needs[k].capacity, one.needs[k].demand);  // no pixel keeps its samples
+      if (samples || one.needs[k].capacity != 1) all.needed(one.needs[k].capacity, one.needs[k].demand);  // no pixel keeps its samples
   }
   return all;
 }
 
 // The arguments for tail_fours.slang's groups in the first two classes, as VulkanCore has them.
-std::vector<std::shared_ptr<const gpu::ShaderModule>> modules() {
+std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit) {
+  if (lit)
+    return {shaders::view_lit_build(), shaders::view_lit_card_build(), shaders::tail_args(), shaders::view_given_tail_32(),
+            shaders::view_given_tail_128(), shaders::view_given_tail_512(), shaders::view_given_tail_4096(), shaders::view_given_lists()};
   return {shaders::view_glass_build(), shaders::view_glass_card_build(), shaders::tail_args(), shaders::view_glass_tail_32(),
           shaders::view_glass_tail_128(), shaders::view_glass_tail_512(), shaders::view_glass_tail_4096(), shaders::view_glass_lists()};
 }
-std::vector<ExecPipeline> pipelines() {
-  const auto m = modules();
+std::vector<ExecPipeline> pipelines(bool lit) {
+  const auto m = modules(lit);
+  const std::string name = lit ? "shutter.given.glass" : "shutter.glass";
   std::vector<ExecPipeline> out;
   for (bool card : {false, true}) {
-    auto p = raster_step::pipeline(card ? "shutter.glass.cards" : "shutter.glass");
+    auto p = raster_step::pipeline(card ? name + ".cards" : name);
     p.colors.clear();
     p.module = m[card];
     p.depthCompare = gpu::CompareOp::Always;
@@ -1251,9 +1401,9 @@ std::vector<ExecPipeline> pipelines() {
     p.fragment = card ? "fsCardBuild" : "fsBuild";
     out.push_back(p);
   }
-  out.push_back(gpu::ComputePipelineDesc{m[2], "csFoursArgs", "shutter.glass.arguments"});
-  for (U k = 0; k < 4; ++k) out.push_back(gpu::ComputePipelineDesc{m[3 + k], "csTail", "shutter.glass.tail" + std::to_string(k)});
-  out.push_back(gpu::ComputePipelineDesc{m[7], "csLists", "shutter.glass.lists"});
+  out.push_back(gpu::ComputePipelineDesc{m[2], "csFoursArgs", name + ".arguments"});
+  for (U k = 0; k < 4; ++k) out.push_back(gpu::ComputePipelineDesc{m[3 + k], "csTail", name + ".tail" + std::to_string(k)});
+  out.push_back(gpu::ComputePipelineDesc{m[7], "csLists", name + ".lists"});
   return out;
 }
 
@@ -1261,7 +1411,7 @@ void record_clear(RecordContext& c) { c.list.fill(c.pass, 0, c.sizes.slots[c.tmp
 void record_initialize(RecordContext& c) { c.list.copy(c.pass, 0, 0, c.sizes.slots[c.tmpl.uses[0].slot.index]); }
 void record_report(RecordContext& c) { record_initialize(c); }
 
-void record_build(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U view, U step, const raster_step::Target& t) {
+void record_build(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U view, U step, const raster_step::Target& t, bool lit) {
   const auto& f = frame(c.frame);
   const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
   auto* e = c.list.render(c.pass, {&extent, 1}, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin});
@@ -1271,8 +1421,9 @@ void record_build(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U
   push.step = addr(0), push.draws = addr(1);
   push.opaque_depth = e->handle(c.uses[5][0]), push.opaque_draw = e->handle(c.uses[6][0]);
   push.heads = addr(7), push.counter = addr(8) + view * sizeof(Header), push.nodes = addr(9);
+  if (lit) push.shaded = addr(kGlassUses) + lit_step::head_words(*c.nodes.front()) * sizeof(Bytes);
   e->bump({8, view * sizeof(Header), U(c.sizes.slots[c.tmpl.uses[9].slot.index] / 4), 8, 0, gpu::BumpForm::Guarded});
-  if (!draw_meshes(c, *e, pipelines[0], push, f, f.view3d.translucent, kGlassUses, step)) return;
+  if (!draw_meshes(c, *e, pipelines[0], nullptr, push, f, f.view3d.translucent, kGlassUses + lit, step)) return;
   if (!f.view3d.glyphs.empty()) {
     push.glyphs = addr(2), push.curves = addr(3), push.words = addr(4);
     push.draw = 0;
@@ -1309,12 +1460,13 @@ struct Resolve {
 };
 static_assert(sizeof(Resolve) == shaders::push::view_glass_lists::gScene::size && sizeof(Resolve) <= gpu::kPushBytes);
 
-void record_resolve(RecordContext& c, gpu::PassEncoder& e, std::span<gpu::Pipeline* const> pipelines, U view, Bytes pixels, Bytes layer) {
+void record_resolve(RecordContext& c, gpu::PassEncoder& e, std::span<gpu::Pipeline* const> pipelines, U view, Bytes pixels, Bytes layer, U sample_words) {
   const auto q = pages(c.sizes);
   const auto page = q.page(c.repetition);
   const auto addr = [&](U i) { return e.address(c.uses[i][0]); };
   const Resolve push{addr(1), addr(2), addr(3), addr(4), addr(5) + view * sizeof(Header) + kReport, page.count,
                      page.count ? U(tail::scratch_words(pixels) + 2 * page.first) : 0, layer};
+  if (sample_words) e.bump({5, view * sizeof(Header) + kReport, sample_words, 16, 0, gpu::BumpForm::Guarded});
   e.dispatchIndirect(pipelines[3 + page.bucket], &push, sizeof push, c.uses[0][0], Bytes(c.repetition) * 12);
 }
 
@@ -1357,7 +1509,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   };
   exprnodes::ensure_streams_form(r);
   i.forms = {graph::kY10, graph::kIds, {std::vector<std::string>{exprnodes::kForm}}};
-  if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm}, {kLampSharesForm}});
+  if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}});
   const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded), tail128 = tail128_pipeline(device_tail_sort(cls), shaded);
   auto& x = i.exec;
   x.modules = {shaded ? shaders::view_ids() : shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_count_build(),
@@ -1370,6 +1522,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     x.modules[1] = metal ? shaders::view_requested_build_metal() : shaders::view_requested_build();
     x.modules[2] = metal ? shaders::view_requested_card_build_metal() : shaders::view_requested_card_build();
   }
+  if (lit) x.modules[1] = shaders::view_lit_build(), x.modules[2] = shaders::view_lit_card_build();
   auto p = shaded ? id_step::pipeline("view3d.opaque") : raster_step::pipeline("view3d.opaque");
   if (!shaded) p.colors.push_back({gpu::Format::R32Uint});
   x.pipelines.push_back(p);
@@ -1394,6 +1547,12 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   x.pipelines.push_back(gpu::ComputePipelineDesc{shaded ? x.modules.back() : x.modules[3], "csLists", "view3d.lists"});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csPixelsLimited", "view3d.resolve.limited"});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csTilePixels", "view3d.resolve.tiles"});
+  x.pipelines.push_back(raster_step::cut(std::get<gpu::RenderPipelineDesc>(x.pipelines[OpaqueMesh])));
+  const auto add_around = [](graph::Executable& to, const std::shared_ptr<const gpu::ShaderModule>& module, const std::string& label) {
+    to.modules.push_back(module);
+    for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"}) to.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, label});
+  };
+  if (lit) add_around(x, shaders::view_lit_around(), "view3d.resolve.around");
   if (shaded) {
     x.modules.push_back(shaders::addresses());
     x.pipelines.push_back(id_step::addresses_pipeline());
@@ -1428,7 +1587,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       exec.pipelines = {x.pipelines[OpaqueMesh],
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
-          gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}};
+          gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
+      if (lit) add_around(exec, shaders::view_opaque_lit_around(), "view3d.resolve.opaque.around");
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
     }
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
@@ -1449,6 +1609,7 @@ void register_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) {
   auto wide = *r.implementation(kLit, "lit.surfaces.opaque");
   wide.kind = kWideLit, wide.id = "lit.surfaces.wide", wide.group.clear();
   wide.forms.ids.clear();
+  wide.forms.inputs.resize(lit_step::Front);
   wide.exec.fits = nullptr;
   std::string error;
   if (!r.add_implementation(std::move(wide), &error) || !r.prefer(kWideLit, gpu::DeviceClass::VulkanCore, {"lit.surfaces.wide"}, &error))

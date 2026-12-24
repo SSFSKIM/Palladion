@@ -212,6 +212,8 @@ table Tier1Draw {
   double_sided:bool (id: 7);
   /// Throws a shadow: Surface.casts_shadows, and false for a DisplayReferred draw.
   casts_shadows:bool (id: 8);
+  /// Of a translucent scene-referred one: at no time in the whole scene is it opaque. False for one that only fades now.
+  glass:bool (id: 9);
 }
 
 /// A path resource (PathData) in its local units.

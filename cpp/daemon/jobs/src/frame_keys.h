@@ -1,6 +1,7 @@
 // What the frames of a scene show, by its descriptions (scene/description.h), and what the daemon remembers of a package
 // it has planned. For chunks.cpp on both paths, and for pictures_loop.cpp.
 #pragma once
+#include <functional>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/package.h"
+#include "palladion/render/source/package.h"
 #include "palladion/scene/frame_program.h"
 #include "render_job.h"
 
@@ -40,7 +42,7 @@ struct Shown {
   ir::Hash key;
   bool has_3d = false;  // it draws in the 3D pass
 };
-Shown shown_by(const scene::FrameDescription&);
+Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&);
 
 // Each of `frames`, on as many threads as help. Nothing, with the reason, when one has no description.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>&,
@@ -54,6 +56,7 @@ struct PackageFacts {
   std::array<std::int64_t, 2> rate = {};  // as the package has it (rate_of)
   std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
   std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
+  std::string casts = {};                 // the first lamp that shows less without shadows (lamp_that_casts below); "": none
   bool draws_3d = false;
 };
 PackageFacts facts_of(const dl::PackageFrames&);
@@ -61,14 +64,22 @@ std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the la
 // The first thing in a package that the frame loop draws and the present renderer refuses, as "node 3 ('sky') is painted by a
 // gradient or a picture, which only the frame loop draws"; "" where there is none. It chooses the renderer where nobody named
 // one and refuses nothing: it asks no frame, and the present renderer still draws the frames that show no such thing. What the
-// loop alone learns to draw (a lamp) is added here, and so is what the present renderer would leave out without a word (a
-// shadow, once the loop draws them: Tier 1 never reads who casts one). What the loop refuses of such a package is handed on
-// to the present renderer today, which is right only while that one refuses it too: a shadow has to stop there.
+// loop refuses of such a package is handed on to the present renderer.
 std::string loop_only(const schema::ScenePackage&);
+// The first light of a package with a surface to light, which ink is not, that shows less without rays: a lamp that casts
+// while a surface does too, as "node 3 ('sun') is
+// a lamp that casts shadows", or a sun of a stated width, whose highlight is as wide where shadows are drawn, and a point's
+// elsewhere; or a sky, an environment or a fill, which arrives whole everywhere where nothing can be asked what it blocks.
+std::string lamp_that_casts(const schema::ScenePackage&);
+// Of what a package is the loop's alone here, "" where it is not. The one place that decides it for shadows, which the loop
+// draws only on a device that traces rays, and `traces_rays` is asked only of a package that has some. There the loop draws
+// it by default on every platform, and what it refuses of it stops: the present renderer would leave the shadows out. Any
+// other device draws the package without its shadows, whoever draws it, and the job says so (tell_shadows).
+std::string the_loops_alone(const PackageFacts&, const std::function<bool()>& traces_rays);
 
 struct PlannedFrames {
   std::vector<ir::Hash> keys;  // of every frame (Shown::key)
-  std::shared_ptr<const render::exprnodes::Package> formulas;  // render/source's formulas_of
+  render::source::Brought brought;  // render/source's brought_by
 };
 using PackagePlan = std::shared_ptr<const PlannedFrames>;
 // Remembered for some five hours of frames: they follow from the package and the shutter as it is drawn, so a master run
