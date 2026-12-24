@@ -26,7 +26,7 @@ struct Shot {
   U pile = 0;         // cards over one another in one place, each letting some light through
   bool turned = false;  // in their own plane; those that change are then drawn from their paths
   U width = 192, height = 108;
-  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded, Leaning, Away, Turning, Pane } what = Usual;  // of it alone, below
+  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded, Leaning, Away, Turning, Pane, Plane, Floor, Crossing } what = Usual;  // of it alone, below
   double yaw = 0;      // of the camera, about the scene's middle, and of the cards with it
   bool ortho = false;
   U steps = 1;         // of the shutter, in which every third card stands and the others go
@@ -37,6 +37,7 @@ struct Shot {
   U fine = kFine;
   bool carried = false;  // solid things that go as a card between them does, one before it and one behind
   bool overlay = false;  // another one in each eighth of the shutter
+  double lean = 0, spin = 0;  // degrees: of Plane, away from the picture, and before that about its own middle
 };
 
 scene::Draw2 shape(const std::vector<std::vector<scene::Vec2>>& loops, scene::Vec4 colour, float opacity = 1) {
@@ -183,6 +184,29 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
       b.card({{1, 0, 0, 0, 0, .3f, .954f, 0, 0, -.954f, .3f, 0, 0, 0, -93, 1}}, schema::RadiometricDomain::DisplayReferred, plain(-3, -20, 3, 60, {.7f, .4f, .2f, 1}), 501, true);
       place(content(0), .5f, 0, 0, false);
       break;
+    case Shot::Plane:
+    case Shot::Floor:
+    case Shot::Crossing: {  // a chequered drawing with lines and letters on it, another that lies in its plane, and what stands on it
+      const auto leaning = [&](double lean, double spin, scene::Vec3 at, std::vector<scene::Draw2> draws, U entity) {
+        const double a = lean * std::numbers::pi / 180, t = spin * std::numbers::pi / 180, ca = std::cos(a), sa = std::sin(a), ct = std::cos(t), st = std::sin(t);
+        b.card({{float(ct), float(st * ca), float(-st * sa), 0, float(-st), float(ct * ca), float(-ct * sa), 0, 0, float(sa), float(ca), 0, at[0], at[1], at[2], 1}},
+               schema::RadiometricDomain::DisplayReferred, std::move(draws), entity, true);
+      };
+      const float half = s.what == Shot::Floor ? 12 : 3;
+      std::vector<std::vector<scene::Vec2>> squares;
+      for (int y = 0; y < 16; ++y)
+        for (int x = y % 2; x < 16; x += 2) squares.push_back(box(half * (x / 8.f - 1), half * (y / 8.f - 1), half * ((x + 1) / 8.f - 1), half * ((y + 1) / 8.f - 1)));
+      std::vector<scene::Draw2> draws{shape({box(-half, -half, half, half)}, {.85f, .8f, .7f, 1}), shape(squares, {.25f, .3f, .45f, 1})};
+      for (int k = 0; k < 12; ++k) draws.push_back(shape({box(-half, half * (k / 6.f - .97f), half, half * (k / 6.f - .97f) + .006f + .004f * float(k % 4))}, {.9f, .3f, .1f, 1}));
+      auto letters = content(3);
+      const scene::Vec3 at = s.what == Shot::Floor ? scene::Vec3{0, -1.6f, -6} : scene::Vec3{0, 0, 0};
+      const double lean = s.what == Shot::Floor ? 90 : s.lean;
+      leaning(lean, s.spin, at, std::move(draws), 510);
+      leaning(lean, s.spin, at, std::move(letters), 511);  // in one plane
+      if (s.what == Shot::Crossing) leaning(-s.lean, s.spin + 20, {.4f, 0, .2f}, content(0), 512), leaning(s.lean, 0, {0, 0, -.4f}, content(4), 513);
+      place(content(0), 1.5f, .6f, .5f, true);
+      break;
+    }
     case Shot::OutOfRange:
       for (const float z : {8.95f, 9.5f, -95.f})
         for (const bool still : {false, true}) place(content(still ? 4 : 0), 0, 0, z, still);
@@ -380,10 +404,19 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
                                 {"one plane, a turned camera", {.cards = 0, .what = Shot::OnePlane, .yaw = .6}},
                                 {"one plane, orthographic", {.cards = 0, .what = Shot::OnePlane, .yaw = 2.1, .ortho = true}},
                                 {"leaning, orthographic", {.which = Shot::Drawn, .cards = 0, .surfaces = false, .what = Shot::Leaning, .ortho = true}},
+                                {"leaning 30", {.which = Shot::Kept, .cards = 0, .what = Shot::Plane, .lean = 30}},
+                                {"leaning 60, turned 20", {.which = Shot::Kept, .cards = 0, .what = Shot::Plane, .lean = 60, .spin = 20}},
+                                {"leaning 75, turned 45", {.which = Shot::Kept, .cards = 0, .surfaces = false, .what = Shot::Plane, .lean = 75, .spin = 45}},
+                                {"leaning 85", {.which = Shot::Kept, .cards = 0, .surfaces = false, .what = Shot::Plane, .lean = 85}},
+                                {"from behind", {.which = Shot::Kept, .cards = 3, .what = Shot::Plane, .lean = 140, .spin = 10}},
+                                {"a floor", {.which = Shot::Kept, .cards = 2, .what = Shot::Floor, .spin = 25}},
+                                {"cards that cross", {.which = Shot::Kept, .cards = 3, .what = Shot::Crossing, .lean = 50, .spin = 5}},
+                                {"cards that cross, in glass", {.which = Shot::Kept, .cards = 3, .glass = true, .what = Shot::Crossing, .lean = 50, .spin = 5}},
                                 {"out of range", {.which = Shot::Both, .cards = 4, .what = Shot::OutOfRange}},
                                 {"wide", {.which = Shot::Drawn, .cards = 0, .surfaces = false, .width = 2600, .height = 48, .what = Shot::Wide, .fine = 4}},
                                 {"crowded", {.which = Shot::Kept, .cards = 3, .what = Shot::Crowded}}}) {
     SCOPED_TRACE(name);
+    if (const char* only = std::getenv("PLD_CARDS_ONLY"); only && !std::string_view(name).starts_with(only)) continue;
     const auto desc = describe(meshes, s);
     std::vector<std::uint8_t> fine, paths, pictures, unordered;
     const auto from = std::chrono::steady_clock::now();

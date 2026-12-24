@@ -18,6 +18,7 @@ using Affine = scene::Affine2d;
 constexpr double kNearer = 0x1p-20;  // of a depth: more than the raster's rounding of one
 constexpr double kPlane = 0x1p-17;   // of a depth: cards no further apart lie in one plane, of matrices in floats
 constexpr double kTile = LAYER_TILE;
+constexpr std::array<double, 3> kAcross{0, 1000, 4000};  // px
 
 // Where a card lies in a view.
 struct Placed {
@@ -186,6 +187,26 @@ Extent extent_of(const regions::Box& box, const std::array<U, 2>& steps, U width
   return out;
 }
 
+// Leaning cards in one plane, or about one, have the depth of the one that is met first, to the bit: then their order is the
+// records'. How far from this one's words, back, that one's are.
+struct Leaning {
+  std::array<double, 9> depths;  // at places all over the picture
+  U table = 0;
+};
+int depth_of(std::vector<Leaning>& known, const PlaneView& view, U table) {
+  const PlanePlace& p = view.moments.front();
+  Leaning own{{}, table};
+  for (std::size_t k = 0; k < 9; ++k) own.depths[k] = (p.depth[0] * kAcross[k % 3] + p.depth[1] * kAcross[k / 3] + p.depth[2]) / p.det;
+  const auto same = std::ranges::find_if(known, [&](const Leaning& o) {
+    double most = 0, off = 0;
+    for (std::size_t k = 0; k < 9; ++k) most = std::max(most, std::fabs(o.depths[k])), off = std::max(off, std::fabs(o.depths[k] - own.depths[k]));
+    return off <= kPlane * most;
+  });
+  if (same != known.end()) return int(same->table) - int(table);
+  known.push_back(own);
+  return 0;
+}
+
 using Barred = std::vector<bool>;  // those drawn from their paths whatever they are
 std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
                                          const std::shared_ptr<coverage2d::LayerCells>& cells, coverage2d::bin::PathStore* paths, coverage2d::SoftStore* soft,
@@ -215,7 +236,11 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     }
   }
   std::vector<U> asked = order;
-  if (!ordered) std::ranges::sort(order, std::ranges::greater{});
+  const std::size_t upright = order.size();
+  if (!shutter)
+    for (U c = U(n); c-- > 0;)
+      if (!at[c][0].parallel) order.push_back(c), asked.push_back(c);
+  if (!ordered) std::ranges::sort(order.begin(), order.begin() + std::ptrdiff_t(upright), std::ranges::greater{});
   std::vector<coverage2d::DrawnCard> drawn;
   std::vector<coverage2d::DrawnCards::Input> inputs;
   std::uint64_t room = 16 * std::uint64_t(width) * height;  // cells drawn for the frame; cards past it keep to their paths
@@ -223,6 +248,28 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     if (out->cards.size() == CardPictures::kMost) break;
     const auto& card = d.scene3->cards[c];
     if (card.domain != schema::RadiometricDomain::DisplayReferred || card.content->draws.empty() || (!barred.empty() && barred[c])) continue;
+    if (!at[c][0].parallel) {
+      if (!card.still) continue;
+      auto content = std::make_shared<scene::PictureContent>();
+      content->draws = card.content->draws, content->hash = card.content->hash;
+      const auto box = cells->box(*content, resources);
+      const std::size_t known = out->layers.names.size();
+      std::shared_ptr<const PlaneView> view;
+      if (box) {
+        view = plane_view(content->hash, *box, {plane_place(d, c, width, height, 0)}, width, height, out->layers.names);
+        if (!view) {
+          out->layers.names.resize(known);
+          continue;
+        }
+      }
+      out->pictured[c] = true;
+      if (!view || view->levels.empty()) continue;
+      out->contents.push_back(content);
+      CardPictures::Card o;
+      o.card = c, o.leaning = std::move(view);
+      out->cards.push_back(std::move(o));
+      continue;
+    }
     if (std::ranges::none_of(at[c], &Placed::seen)) {  // behind the camera, nearer or farther than it sees, or without a size
       out->pictured[c] = true;
       continue;
@@ -286,9 +333,17 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
   for (U i = 0; i < order.size(); ++i) place[order[i]] = i;
   std::ranges::sort(out->cards, {}, [&](const CardPictures::Card& o) { return place[o.card]; });
   const auto kept = U(out->layers.names.size());
+  std::vector<Leaning> leaning;
   for (CardPictures::Card& o : out->cards) {
     while (out->words.size() % 4) out->words.push_back(0);  // the place is read by fours
     o.table = U(out->words.size());
+    if (o.leaning) {
+      auto table = o.leaning->words();
+      table[kPlaneDepth] = U(depth_of(leaning, *o.leaning, o.table));
+      out->words.insert(out->words.end(), table.begin(), table.end());
+      continue;
+    }
+    ++out->upright;
     auto table = o.view->table();
     if (o.drawn) {  // the kept ones' products go before theirs
       for (std::size_t k = 0; k < o.view->parts.size(); ++k) table[LAYER_PLACE_WORDS + k * LAYER_PART_WORDS + PART_PRODUCT] += kept;

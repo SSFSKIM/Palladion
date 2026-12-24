@@ -64,9 +64,10 @@ struct CardPicture {
   std::uint32_t products;  // of the addresses after Shaded, the first picture's
   float across[4], from[2];  // cells to pixels
   std::uint32_t rest;      // of the addresses after Shaded, those that follow the pictures': an indirect draw's four words, the bins, their words
-  float depth;             // everywhere on it
+  float depth;             // everywhere on it; or kLeaning: its place is a PlaneCard (plane_read.slang), and it has none of the above but that
 };
 static_assert(sizeof(CardPicture) == 64);
+inline constexpr float kLeaning = -1;
 // sort_cards.slang: some tiles of one part of one card's picture.
 struct SortCards {
   std::uint64_t shaded, bins, runs;

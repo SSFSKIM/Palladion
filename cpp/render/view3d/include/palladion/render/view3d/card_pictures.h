@@ -9,6 +9,7 @@
 #include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/loop/residency.h"
+#include "palladion/render/view3d/plane_view.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::view3d {
@@ -30,16 +31,19 @@ struct CardPictures {
     bool drawn = false;                     // for this frame
     std::uint32_t table = 0;                // the first word of its place (LayerView::table) in `words`
     std::vector<Shown> shown;
+    std::shared_ptr<const PlaneView> leaning;  // one at an angle to the picture, which has none of the above but `card` and `table`
     // For a frame with a shutter: a place in cells to the frame's pixels at each of kMoments moments, the k-th at
     // (k + 0.5) / kMoments of it; and its depth in each of engine.shutter's two views.
     std::array<std::array<double, 6>, 8> moments{};
     std::array<float, 2> depths{};
   };
   static constexpr std::uint32_t kMoments = 8;
-  // At most kMost. Where `ordered` they are in the order of depth at every pixel, the nearest first; else the last of the
-  // scene's comes first. Of two at the same depth the later one is in front, either way.
+  // At most kMost: `upright` of them parallel to the picture, then those that lean. Where `ordered` the first are in the
+  // order of depth at every pixel, the nearest first; else, as the others always, the last of the scene's comes first. Of
+  // two at the same depth the later one is in front, either way.
   static constexpr std::size_t kMost = 32 * 32;
   std::vector<Card> cards;
+  std::size_t upright = 0;
   bool ordered = true;
   bool shutter = false;                     // each at its moments; all else is as at the first view's
   std::vector<std::uint32_t> words;         // the places, one after another
@@ -47,7 +51,8 @@ struct CardPictures {
   std::size_t products() const { return layers.names.size() + (drawn ? drawn->cards().size() : 0); }
   coverage2d::StepLayers layers;            // the names, in the order of the view's list of pictures
   std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // that they are parts of
-  std::uint64_t tiles = 0;                  // of all that is shown
+  std::uint64_t tiles = 0;                  // of all that is shown of the upright ones
+  bool shows() const { return tiles || upright < cards.size(); }
   std::vector<bool> pictured;               // by the scene's cards
   // How much nearer each of the scene's cards is drawn, times its depth: just so much that of cards in one plane, or about
   // one, each is before those under it whatever a raster's rounding is.
@@ -55,7 +60,8 @@ struct CardPictures {
   bool has(std::uint32_t card) const { return pictured.at(card); }
 };
 
-// Those of the frame's cards that lie parallel to the picture and are of display-referred light. Null: none. A card whose
+// Those of the frame's cards that are of display-referred light and lie parallel to the picture, or, in a frame of one step,
+// at any angle to it with a content that stands still. Null: none. A card whose
 // content stands still for long enough (scene::Card::still) is read from kept parts, one that changes is drawn for the
 // frame, or left to its paths where the 2D function's front passes don't take it. `ordered`: false has each pixel put them
 // in order by itself, as cards at an angle to one another need, for a test.
