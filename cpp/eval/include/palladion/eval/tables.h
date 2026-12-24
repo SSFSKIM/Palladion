@@ -67,11 +67,13 @@ class RowTable {
   bool all_there(std::uint32_t k) const { return samples_ == 0 || entry(k).all; }
   bool ever_absent() const;  // a sample lacks a row
   std::span<const std::uint32_t> numbers() const { return numbers_; }  // empty: 0, 1, 2, ...
+  bool sampled(std::uint32_t column) const { return columns_[column].sampled != kNone; }
   std::uint32_t rate(std::uint32_t column) const { return columns_[column].rate; }
   /// Where a Place column's values are counted from in 32 bits: the middle of all that it ever holds, to the nearest 64;
   /// 0 for any other's.
   const std::array<double, 3>& origin(std::uint32_t column) const { return columns_[column].origin; }
   /// The values of a sample of a column, or of its constants, less its origin, a row that is there after another.
+  /// A constant column's one part is that of any `k`.
   std::size_t part_size(std::uint32_t column, std::uint32_t k) const;  // how many numbers
   void part(std::uint32_t column, std::uint32_t k, std::span<float> out) const;
   ir::Hash part_key(std::uint32_t column, std::uint32_t k) const;
@@ -155,6 +157,32 @@ struct RowPlan {
   std::vector<std::uint32_t> wanted;   // by what was asked for
 };
 
+/// What copies need worked out for every row of their table, the same all through the scene (package.fbs Copies).
+struct RowAsk {
+  RowPlan plan;
+  std::uint32_t table = 0;
+  /// Where a copy stands and which child it is: values of the plan, kNone for none. Else what was wanted is kept as it is.
+  struct Placing {
+    std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone;
+    std::uint32_t itself = kNone;     // not a number where the row is not there; none: every row always is
+    std::uint32_t children = 1;
+    std::array<double, 3> origin{};   // what a stored place is counted from in 32 bits: a formula's from 0
+  };
+  std::optional<Placing> placing;
+};
+class RowTables;
+/// What a frame asks of it.
+struct RowWork {
+  std::shared_ptr<const RowAsk> ask;
+  std::shared_ptr<const RowTables> tables;
+  std::uint32_t steps = 1;                  // of the shutter; 1 where nothing changes within it
+  std::vector<std::uint32_t> of;            // the tables that the plan's values are of
+  std::vector<RowTable::Moment> moments;    // step after step, where each of them lies
+  std::vector<float> leaves;                // step after step, the leaves of the plan's formulas in their order
+  ir::Hash hash;                            // of all that decides the result, and nothing else
+  RowTable::Moment moment(std::uint32_t step, std::uint32_t table) const;
+};
+
 /// Every table of a package, with its columns' formulas. What a copied surface has by the copy's row is one more column of
 /// the table, after its own.
 class RowTables {
@@ -183,7 +211,13 @@ class RowTables {
   /// is one for all.
   std::uint32_t own(std::uint32_t node, schema::PropertyId property) const;
   /// `wanted`: tables and columns.
-  RowPlan plan(std::span<const std::pair<std::uint32_t, std::uint32_t>> wanted) const;
+  /// `itself`: beside those, the row itself of this table (Of::Row), the last wanted.
+  RowPlan plan(std::span<const std::pair<std::uint32_t, std::uint32_t>> wanted, std::uint32_t itself = kNone) const;
+  /// What a Copies needs for its places, `children` of its children being content; and to keep some columns of a table.
+  RowAsk placing(const schema::Copies& copies, std::uint32_t children) const;
+  RowAsk keeping(std::uint32_t table, std::span<const std::uint32_t> columns) const;
+  /// `ask` at the instants of a shutter's steps.
+  static RowWork work(std::shared_ptr<const RowTables> tables, std::shared_ptr<const RowAsk> ask, std::span<const Instant> steps);
   schema::ColumnKind kind(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).kinds[column]; }
   std::uint32_t width(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).widths[column]; }
 

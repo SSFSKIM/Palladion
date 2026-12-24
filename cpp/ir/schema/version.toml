@@ -30,4 +30,4 @@
 #     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
 # 49: copies of what a node's children draw, one for each row of a table: Copies.
 version = 49
-fingerprint = "5c582d010dd92892c2f79fedeba89c78a0d40ad5609ec7c1faa0e3aa59e3509a"
+fingerprint = "9250b26173d344e1b3720b913a4d2ef1f073e0bdd3ef04780c88ddc7d967e508"

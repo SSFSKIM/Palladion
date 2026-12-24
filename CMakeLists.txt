@@ -32,6 +32,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/source                                 # N4 job source (C12)
   cpp/render/expr                                   # K8
   cpp/render/exprnodes                              # N4 expression nodes (C12)
+  cpp/render/rows                                   # the values of tables of rows (C5)
   cpp/render/pictures                               # a package's pictures as textures (C12 N6)
   cpp/render/package                                # a package's shaders as nodes (C12 N6)
   cpp/render/delegate                               # K9
@@ -54,6 +55,7 @@ set(PALLADION_DIRECTORIES
   shaders/loop                                      # N4 frame loop (C12)
   shaders/expr                                      # K8
   shaders/exprnodes                                 # N4 expression nodes (C12)
+  shaders/rows                                      # the values of tables of rows (C5)
   tests/reference                                   # K4
   tests/deps tests/gpu tests/sanitize              # K0
   tests/fuzz                                        # C9

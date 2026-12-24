@@ -732,7 +732,7 @@ std::uint32_t RowTables::own(std::uint32_t node, S::PropertyId property) const {
   return found == own_.end() ? kNone : found->second;
 }
 
-RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>> wanted) const {
+RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>> wanted, std::uint32_t itself) const {
   using Of = RowPlan::Value::Of;
   RowPlan out;
   std::map<std::array<std::uint32_t, 3>, std::uint32_t> made;  // by what it is of, table and column
@@ -779,6 +779,73 @@ RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>>
   };
   for (const auto& [table, column] : wanted)
     out.wanted.push_back(value(tables_.at(table).formulas[column] ? Of::Formula : Of::Stored, table, column));
+  if (itself != kNone) out.wanted.push_back(value(Of::Row, itself, 0));
+  return out;
+}
+
+RowAsk RowTables::placing(const S::Copies& c, std::uint32_t children) const {
+  RowAsk out;
+  out.table = c.table();
+  RowAsk::Placing& p = out.placing.emplace();
+  p.children = children;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> wanted;
+  std::vector<std::uint32_t*> to;
+  for (const auto& [column, at] : {std::pair{c.place(), &p.place}, {c.turn(), &p.turn}, {c.size(), &p.size}, {c.shown(), &p.shown}, {c.which(), &p.which}})
+    if (column != kNone) wanted.push_back({c.table(), column}), to.push_back(at);
+  const RowTable& rows = *tables_.at(c.table()).rows;
+  const bool absent = rows.ever_absent();
+  if (absent) to.push_back(&p.itself);
+  out.plan = plan(wanted, absent ? c.table() : kNone);
+  for (std::size_t k = 0; k < to.size(); ++k) *to[k] = out.plan.wanted[k];
+  if (p.place != kNone && out.plan.values[p.place].of == RowPlan::Value::Of::Stored) p.origin = rows.origin(c.place());
+  return out;
+}
+
+RowAsk RowTables::keeping(std::uint32_t table, std::span<const std::uint32_t> columns) const {
+  RowAsk out;
+  out.table = table;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> wanted;
+  for (const std::uint32_t c : columns) wanted.push_back({table, c});
+  out.plan = plan(wanted);
+  return out;
+}
+
+RowTable::Moment RowWork::moment(std::uint32_t step, std::uint32_t table) const {
+  return moments[step * of.size() + std::size_t(std::find(of.begin(), of.end(), table) - of.begin())];
+}
+
+RowWork RowTables::work(std::shared_ptr<const RowTables> tables, std::shared_ptr<const RowAsk> ask, std::span<const Instant> steps) {
+  RowWork out;
+  const RowPlan& plan = ask->plan;
+  std::vector<ir::Hash> keys;
+  for (const Instant& at : steps) {
+    Working w{at, {}, {}, {}};
+    Preimage p("palladion.rows.step");
+    for (const std::uint32_t v : plan.wanted) {
+      const RowPlan::Value& x = plan.values[v];
+      p.hash(x.of == RowPlan::Value::Of::Row ? tables->rows_key(x.table, at) : tables->key(x.table, x.column, w));
+    }
+    keys.push_back(p.done());
+  }
+  const bool held = std::all_of(keys.begin(), keys.end(), [&](const ir::Hash& k) { return k == keys[0]; });
+  out.steps = held ? 1 : std::uint32_t(steps.size());
+  Preimage whole("palladion.rows");
+  whole.u32(out.steps).u32(std::uint32_t(plan.wanted.size()));
+  if (const auto& p = ask->placing) {
+    const auto place = [&](std::uint32_t v) { whole.u32(v == kNone ? kNone : std::uint32_t(std::find(plan.wanted.begin(), plan.wanted.end(), v) - plan.wanted.begin())); };
+    for (const std::uint32_t v : {p->place, p->turn, p->size, p->shown, p->which, p->itself}) place(v);
+    whole.u32(p->children);
+  }
+  for (std::uint32_t s = 0; s < out.steps; ++s) whole.hash(keys[s]);
+  out.hash = whole.done();
+  for (const RowPlan::Value& v : plan.values)
+    if (std::find(out.of.begin(), out.of.end(), v.table) == out.of.end()) out.of.push_back(v.table);
+  for (std::uint32_t s = 0; s < out.steps; ++s) {
+    for (const std::uint32_t t : out.of) out.moments.push_back(tables->moment(t, steps[s]));
+    for (const RowPlan::Value& v : plan.values)
+      for (const std::uint32_t leaf : v.leaves) out.leaves.push_back(float(leaf == kNone ? FrameGrid::seconds(steps[s].flicks) : steps[s].reads[leaf]));
+  }
+  out.ask = std::move(ask), out.tables = std::move(tables);
   return out;
 }
 
