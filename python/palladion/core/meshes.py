@@ -339,6 +339,14 @@ def _mixed(x: np.ndarray) -> np.ndarray:
     return x ^ (x >> np.uint64(31))
 
 
+def _welded(p: np.ndarray, low, size: float) -> np.ndarray:
+    """A number for the place of each point. Places a millionth of `size` apart are one; the grid is set off so that round
+    numbers fall in the middle of a cell."""
+    cell = np.floor((p - low) * (1 / (size * 1.2345678e-6)) + 0.3141592).astype(np.int64).astype(np.uint64)
+    with np.errstate(over="ignore"):
+        return _mixed(_mixed(_mixed(cell[:, 0] + _MIX[0]) + cell[:, 1]) + cell[:, 2])
+
+
 def closed(positions: np.ndarray, corners: np.ndarray) -> bool:
     """Whether along every edge as many triangles run one way as the other, two corners in one place being one: then how
     often the mesh winds round a point is a whole number everywhere. Shells that touch or stand in one another are asked
@@ -351,10 +359,8 @@ def closed(positions: np.ndarray, corners: np.ndarray) -> bool:
     size = float((p.max(0) - low).max())
     if not size > 0:
         return False
-    # Places a millionth of its size apart are one; the grid is set off so that round numbers fall in the middle of a cell.
-    cell = np.floor((p - low) * (1 / (size * 1.2345678e-6)) + 0.3141592).astype(np.int64).astype(np.uint64)
+    at = _welded(p, low, size)
     with np.errstate(over="ignore"):
-        at = _mixed(_mixed(_mixed(cell[:, 0] + _MIX[0]) + cell[:, 1]) + cell[:, 2])
         a, b, c = (at[t[:, k]] for k in range(3))
         total = np.uint64(0)
         for x, y in ((a, b), (b, c), (c, a)):
@@ -370,6 +376,92 @@ def volume(positions: np.ndarray, corners: np.ndarray) -> float:
     six = float((a[:, 0] * (b[:, 1] * c[:, 2] - b[:, 2] * c[:, 1]) + a[:, 1] * (b[:, 2] * c[:, 0] - b[:, 0] * c[:, 2])
                  + a[:, 2] * (b[:, 0] * c[:, 1] - b[:, 1] * c[:, 0])).sum())
     return six / 6 if abs(six) > 1e-14 * float(np.abs(p).max()) ** 3 else 0.0
+
+
+def _rim(at: np.ndarray, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The edges where a mesh is open: a number for each, and how many more of its triangles run one way along it than the
+    other."""
+    a, b = at[t].reshape(-1), at[np.roll(t, -1, 1)].reshape(-1)
+    a, b = a[a != b], b[a != b]
+    up = a < b
+    with np.errstate(over="ignore"):
+        edge, which = np.unique(_mixed(np.where(up, a, b) * _MIX[0] + np.where(up, b, a)), return_inverse=True)
+    more = np.bincount(which.reshape(-1), np.where(up, 1, -1), len(edge)).astype(np.int64)
+    return edge[more != 0], more[more != 0]
+
+
+def bodies(parts: list, turns: bool = False, said: bool = False) -> list[tuple]:
+    """Which of `parts`, meshes in one space as (positions, corners), bound a body together: `(their numbers, the numbers of
+    those to be listed the other way round)` for each body. Those that share an open edge belong together, and are a body
+    where no edge stays open and the volume is above zero. `turns`: a part may be turned round, so that all face outwards.
+    `said`: all of them are one body, whatever stays open."""
+    if not parts:
+        return []
+    low = np.min([p.min(0) for p, _ in parts], 0)
+    size = float((np.max([p.max(0) for p, _ in parts], 0) - low).max())
+    if not size > 0:
+        return []
+    rims = [_rim(_welded(p, low, size), t) for p, t in parts]
+    edge, more = np.concatenate([e for e, _ in rims]), np.concatenate([m for _, m in rims])
+    who = np.repeat(np.arange(len(parts)), [len(e) for e, _ in rims])
+    order = np.lexsort((who, edge))
+    edge, more, who = edge[order], more[order], who[order]
+    same = np.flatnonzero(edge[1:] == edge[:-1])
+    group = np.zeros(len(parts), np.int64) if said else _joined(who[same], who[same + 1], len(parts))
+    out = []
+    by = np.argsort(group, kind="stable")
+    at_edge = np.argsort(group[who], kind="stable")  # which keeps those of one edge together
+    of_edge = group[who][at_edge]
+    for some in np.split(by, np.flatnonzero(np.diff(group[by])) + 1):
+        g = group[some[0]]
+        mine = at_edge[np.searchsorted(of_edge, g):np.searchsorted(of_edge, g, "right")]
+        e, m, w = edge[mine], more[mine], who[mine]
+        way = np.ones(len(parts), np.int64)
+        if turns and not _even(e, m):
+            _turn(e, m, w, way)
+        if not said and not _even(e, m * way[w]):
+            continue
+        counts = np.cumsum([0, *(len(parts[i][0]) for i in some)])
+        found = volume(np.concatenate([parts[i][0] for i in some]),
+                       np.concatenate([(parts[i][1] if way[i] > 0 else parts[i][1][:, ::-1]) + n for i, n in zip(some, counts)]))
+        if found < 0 and turns:
+            found, way = -found, -way
+        if found > 0:
+            out.append((tuple(map(int, some)), tuple(int(i) for i in some if way[i] < 0)))
+    return out
+
+
+def _runs(edge: np.ndarray) -> np.ndarray:
+    return np.r_[0, np.flatnonzero(edge[1:] != edge[:-1]) + 1]
+
+
+def _even(edge: np.ndarray, more: np.ndarray) -> bool:
+    """Whether as much runs one way as the other along every edge, equal ones being beside one another."""
+    return not len(edge) or not np.add.reduceat(more, _runs(edge)).any()
+
+
+def _turn(edge: np.ndarray, more: np.ndarray, who: np.ndarray, way: np.ndarray) -> None:
+    """Turns parts, `way` -1, so that two that share an edge run along it in opposite ways: each by one turned before it.
+    An edge of more than two says nothing."""
+    starts = _runs(edge)
+    beside: dict[int, list] = {}
+    for k in starts[np.diff(np.r_[starts, len(edge)]) == 2].tolist():
+        a, b, way_on = int(who[k]), int(who[k + 1]), 1 if more[k] * more[k + 1] < 0 else -1
+        beside.setdefault(a, []).append((b, way_on))
+        beside.setdefault(b, []).append((a, way_on))
+    seen: set = set()
+    for first in beside:
+        if first in seen:
+            continue
+        seen.add(first)
+        stack = [first]
+        while stack:
+            a = stack.pop()
+            for b, way_on in beside[a]:
+                if b not in seen:
+                    seen.add(b)
+                    way[b] = way[a] * way_on
+                    stack.append(b)
 
 
 class BoundsBody:

@@ -10,6 +10,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import ColorBy, meshes
+from palladion.core.bodies import Skin
 from palladion.expr import call_site
 from palladion.mobject import frame, stepping
 from palladion.mobject.handle import Mobject
@@ -214,14 +215,7 @@ class SurfaceHandle(Mobject):
 
     @closed.setter
     def closed(self, value) -> None:
-        from palladion.mobject.at_line import FilmHolds
-        from palladion.mobject.handle import _guard_edit, is_view
-
-        if is_view(self):
-            raise FilmHolds(f"{self._real!r}: whether it is closed holds for the whole film: say closed= where it is made")
-        if _IN_CALL and (call := stepping.CALL.get()) is not None:
-            call.refuse_edit(self, "whether it is closed")
-        _guard_edit(self)
+        _guard_closed(self)
         say_closed(self.node, type(self).__name__, value)
 
     @property
@@ -279,11 +273,61 @@ class NotClosedWarning(UserWarning):
         return f"{self.code}: {self.text}"
 
 
-def say_closed(node, what: str, value) -> None:
-    """The author says whether `node` bounds a body, and is told where it can't."""
+def _guard_closed(h) -> None:
+    from palladion.mobject.at_line import FilmHolds
+    from palladion.mobject.handle import _guard_edit, is_view
+
+    if is_view(h):
+        raise FilmHolds(f"{h._real!r}: whether it is closed holds for the whole film: say closed= where it is made")
+    if _IN_CALL and (call := stepping.CALL.get()) is not None:
+        call.refuse_edit(h, "whether it is closed")
+    _guard_edit(h)
+
+
+def _yes(what: str, value) -> bool:
     if not isinstance(value, (bool, np.bool_)):
         raise TypeError(f"{what}(closed={value!r}): True where it bounds a body, False where it is a sheet")
-    node.closed = bool(value)
+    return bool(value)
+
+
+def say_all_closed(surfaces: list, value) -> None:
+    """The author says of an object, whose surfaces' handles these are, whether it bounds a body. Those that may bound one
+    together, as the parts of a mesh in several materials, are then one, holes or not, but for those that are one alone."""
+    together: dict = {}
+    for h in surfaces:
+        _guard_closed(h)
+        value = _yes(type(h).__name__, value)
+        if h.node.skin is not None:
+            together.setdefault((id(h.node.parent), id(h.node.skin)), []).append(h)
+    for held in together.values():
+        n = held[0].node
+        if len(held) < len(n.skin.beside(n)):  # a part of them, each for itself
+            continue
+        rest = [h for h in held if not (value and h.node.alone())]
+        if len(rest) < 2 and value:
+            continue
+        said = Skin(n.skin.turns, value)
+        for h in held:
+            h.node.skin = said
+        if value and not said.bodies(n):
+            _warn_not_closed(f"{', '.join(map(repr, rest[:3]))}{' and more' if len(rest) > 3 else ''}, together closed=True",
+                             "together they face inwards or bound no volume, so there is no body where they are cut")
+        done = {id(h) for h in (rest if value else ())}
+        surfaces = [h for h in surfaces if id(h) not in done]
+    for h in surfaces:
+        if not (value and h.node.alone()):
+            say_closed(h.node, type(h).__name__, value)
+
+
+def _warn_not_closed(what: str, why: str) -> None:
+    from palladion.ir.diagnostics import warn_at
+
+    warn_at(NotClosedWarning(f"{what}: {why}"), *call_site())
+
+
+def say_closed(node, what: str, value) -> None:
+    """The author says whether `node` bounds a body, by itself, and is told where it can't."""
+    node.closed, node.skin = _yes(what, value), None
     if not value:
         return
     if node.mesh is not None:
@@ -298,12 +342,10 @@ def say_closed(node, what: str, value) -> None:
             return
         found = meshes.volume(points, sides)
     if not found > 0:
-        from palladion.ir.diagnostics import warn_at
-
         turned = "list the corners of each face the other way round" if node.mesh is not None else "exchange u and v"
-        warn_at(NotClosedWarning(f"{what}(closed=True): " + (
-            f"it faces inwards, as a room does, so no face would close it where it is cut: {turned}" if found < 0 else
-            "it bounds no volume, so there is no body where it is cut")), *call_site())
+        _warn_not_closed(f"{what}(closed=True)",
+                         f"it faces inwards, as a room does, so no face would close it where it is cut: {turned}" if found < 0 else
+                         "it bounds no volume, so there is no body where it is cut")
 
 
 def _refuse(message: str):

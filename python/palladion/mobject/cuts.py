@@ -20,7 +20,9 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from palladion.core import Node
+from palladion.core.bodies import asked, breaks, firsts, is_cut
 from palladion.core.nodes import Cutter, CutterPlace, ImagePaint
+from palladion.core.scene import WIRE_CHECKS
 from palladion.expr import call_site
 from palladion.ir import schema_fb as fb
 
@@ -35,7 +37,7 @@ _BLADE = "_palladion_blade"
 _COPIED = "_palladion_blade_copied"  # on the copy of a Cutter, until the whole copy is there: what is known of the original
 MOST = 4  # Cutters that act on one surface (cpp/eval/src/validate.cpp, check_cuts)
 _FLAT = {fb.NodeKind.Path2D: "a drawing", fb.NodeKind.Text: "words", fb.NodeKind.Equation: "a formula", fb.NodeKind.Glyph: "words",
-         fb.NodeKind.VolumeField: "a density"}
+         fb.NodeKind.VolumeField: "a density", fb.NodeKind.Copies: "one solid drawn many times"}
 
 
 @dataclass(eq=False)
@@ -173,16 +175,34 @@ def _covered(x, leave) -> list:
             raise ValueError(f"cut_by(leave=...): what is to stay whole belongs to {_named(x, n)}, which is one solid")
         return [m for c in n.children for m in ([] if isinstance(c, (Cutter, CutterPlace)) else cover(c))]
 
+    for t in tops:
+        up = t.parent
+        while up is not None:
+            if up.KIND == fb.NodeKind.Copies:
+                _copied(repr(x))
+            up = up.parent
     out = [n for t in tops for n in cover(t)]
     for n in out:
         if (flat := _flat(n)) is not None:
             m, what = flat
-            _refuse(f"cut_by(...): {_named(x, m)} in {x!r} is {what}, and only solids can be cut yet: "
+            _refuse(f"cut_by(...): {_named(x, m)}{'' if m is getattr(x, "node", None) else f' in {x!r}'} is {what}, and only solids can be cut yet: "
                     + ("cut the solids of it, or leave it whole, `x.cut_by(..., leave=that)`" if m is not getattr(x, "node", None) else
-                       "a drawing is shown in part by a layer, `P.Layer(x, clip=shape)`"))
+                       "a drawing is shown in part by a layer, `P.Layer(x, clip=shape)`" if m.KIND not in (fb.NodeKind.Copies, fb.NodeKind.VolumeField)
+                       else "cut what stands beside it"))
     if not any(m.KIND == fb.NodeKind.Surface for n in out for m in _inside(n)):
         raise ValueError(f"cut_by(...): {x!r} holds no solid{' but what leave= names' if stay else ''}")
     return out
+
+
+def _copied(what: str) -> None:
+    _refuse(f"{what} is drawn once for each row by P.Copies, and copies can't be cut yet: draw the one that is cut apart from "
+            "them, `solid.copy().cut_by(...)`, or give P.Copies the solid whole")
+
+
+def refuse_copied(h) -> None:
+    """Refuses to have a thing copied for rows that something cuts."""
+    if ANY[0] and any(n.cut_by for t in _tops(h) for n in _inside(t)):
+        _copied(repr(h))
 
 
 def _flat(n: Node) -> tuple | None:
@@ -253,7 +273,7 @@ def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool) -> list
     lost = {k: v for k, v in lost.items() if v[0] not in kept.values()}
     fresh = [c for c in cutters if id(c) not in kept]
     _few(x, nodes, len(fresh), {} if line else lost, {} if not line else {id(c): _again(c, ids) for c in fresh})
-    bodies = [h for h in _surfaces(x, nodes) if h.node.bounds_body()] if cut_color is not None else []
+    bodies = _bodies(_surfaces(x, nodes), whole=True) if cut_color is not None else []
     if cut_color is not None:
         cut_color = _color(cut_color)
         if not bodies:
@@ -680,6 +700,34 @@ def node_copied(new: Node) -> None:
         new.__dict__[_COPIED] = was
 
 
+# -- a body of several surfaces ------------------------------------------------------------------------------------
+def _apart(scene) -> None:
+    """Tells of a solid that is cut without a face because one of the surfaces that bound it together, a face of a polyhedron
+    or a part of a mesh in one material, moves, comes or goes by itself."""
+    from palladion.core.nodes import Surface
+    from palladion.ir.diagnostics import warn_at
+    from palladion.three_d.coloring import NotClosedWarning
+
+    stack, seen = [scene.root] if ANY[0] else [], set()
+    while stack:
+        n = stack.pop()
+        stack.extend(n.children)
+        if not isinstance(n, Surface) or n.skin is None or (at := (id(n.parent), id(n.skin))) in seen:
+            continue
+        seen.add(at)
+        for b in asked(n):
+            m = breaks(b, scene) if not n.skin.told and is_cut(b.surfaces[0]) else None
+            if m is not None:
+                n.skin.told = True
+                warn_at(NotClosedWarning(
+                    f"{n.parent.type_name}{'' if n.parent.key is None else f' {n.parent.key!r}'}: {len(b.surfaces)} surfaces bound "
+                    f"one solid, and {m.type_name}{'' if m.key is None else f' {m.key!r}'} moves, comes or goes by itself, so all "
+                    "of them are cut as sheets, without a face: move them together, or cut a copy that stays in one piece"), *m.site[:2])
+
+
+WIRE_CHECKS.append(_apart)
+
+
 # -- its colour -----------------------------------------------------------------------------------------------
 def _color(value) -> object:
     from palladion.theme.colors import Color
@@ -765,7 +813,8 @@ class CutsMixin:
         found = _of_paint(self)
         if not found:
             raise ValueError(f"cut_color: {self._real if view else self!r} holds no closed solid, which alone has a face where it is "
-                             "cut: a surface that is one says so where it is made, `closed=True`")
+                             "cut. A surface that is one says so where it is made, `closed=True`; one side of a solid has none "
+                             "of its own: say it of the whole")
         for h in found:
             if view:
                 h._put_cut_color(color)
@@ -782,11 +831,17 @@ def _of_paint(h) -> list:
     while stack:
         m = stack.pop()
         if hasattr(m, "_put_cut_color") and hasattr(type(m.node), "cut_color"):
-            if m.node.bounds_body():
-                out.append(m)
+            out.append(m)
         elif m._owns_members():
             stack += [x for s in list(m.submobjects)[::-1] for x in drawn(s)[::-1]]
-    return out
+    return _bodies(out)
+
+
+def _bodies(surfaces: list, whole: bool = False) -> list:
+    """Of the handles of surfaces, those that say how the cut faces of a body look: the first of several that bound one,
+    `whole`, that are all here."""
+    ids = {id(n) for n in firsts([h.node for h in surfaces], whole)}
+    return [h for h in surfaces if id(h.node) in ids]
 
 
 def line(x, *cutter, cut_color=None, leave=None, goes_along: bool = True):

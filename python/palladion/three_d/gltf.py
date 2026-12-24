@@ -16,6 +16,7 @@ from urllib.parse import unquote
 
 import numpy as np
 
+from palladion.core.bodies import Skin
 from palladion.core.meshes import BoundsBody
 
 MOST = 1 << 27  # numbers in one table that the file does not hold itself (an accessor of zeros, copies of a part)
@@ -69,12 +70,13 @@ class Material(NamedTuple):
 class Piece(NamedTuple):
     """A mesh of one material: positions, three corners a triangle, a normal a position or none, each flat; and what its
     images lie by, `(uvs, uvs2, tangents)`, each flat or None. `body` is asked where something cuts it open: whether it bounds
-    a body."""
+    a body; `together`, what it and the others of its mesh bound together."""
 
     mesh: tuple
     material: Material
     body: BoundsBody
     skin: tuple = (None, None, None)
+    together: Skin | None = None
 
 
 class Part(NamedTuple):
@@ -132,6 +134,7 @@ class _File:
         self._buffers: dict = {}
         self._images: dict = {}
         self._meshes: dict = {}
+        self._together: dict = {}  # of the meshes that one of the file's is drawn by: what they bound together
         self._materials: dict = {}
         self.skinned: list = []  # (a node with a mesh on a skeleton, its joints)
         asset = self._at(self.doc, "asset", dict, "asset")
@@ -549,6 +552,9 @@ class _File:
                     self._meshes[key] = *self._meshes[key], BoundsBody(self._meshes[key][0])
             if (found := self._meshes[key]) is not None:
                 out.append(Piece(found[0], material, found[2], found[1]))
+        if len(out) > 1:
+            together = self._together.setdefault(tuple(id(p.mesh) for p in out), Skin())
+            out = [p._replace(together=together) for p in out]
         return tuple(out)
 
     def _lacks(self, what: str, where: str) -> None:

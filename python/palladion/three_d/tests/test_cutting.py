@@ -279,7 +279,7 @@ def test_the_ready_made_solids_say_whether_they_bound_a_body() -> None:
               P.Extrusion(P.Annulus(), 1), P.Extrusion(P.Square(), 1, bevel=.1), P.SolidOfRevolution([(0, -1), (1, 0), (0, 1)])[0],
               P.SolidOfRevolution(P.Circle(.5).shift(2 * P.RIGHT), axis=P.UP, angle=2)[0], P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 1)]),
               P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 1)], closed=True)]
-    sheets = [P.Cone(show_base=False), P.ParametricSurface(lambda u, v: (u, v, 0)), P.Tetrahedron().faces[0]]
+    sheets = [P.Cone(show_base=False), P.ParametricSurface(lambda u, v: (u, v, 0)), P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)])]
     for m in bodies + sheets:
         said = m.node.bounds_body()
         assert said is (m in bodies), m
@@ -449,3 +449,192 @@ def test_a_line_through_space_is_cut(built) -> None:
 def test_a_film_in_which_nothing_is_cut_says_nothing_of_it(built) -> None:
     f = built(P.Sphere(key="it"), P.Torus())
     assert not any("cut_by" in n or n["kind"]["type"] == "Cutter" or n["kind"]["value"].get("body") for n in f.nodes)
+
+
+# -- bodies of several surfaces --------------------------------------------------------------------------------------
+CORNERS = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]
+SIDES = [(0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (2, 3, 7, 6), (0, 3, 7, 4), (1, 2, 6, 5)]  # some of them listed inwards
+_NONE = 0xFFFFFFFF
+
+
+def together(f, keys) -> bool:
+    """Whether the first of these surfaces bounds a body with all the others."""
+    i, *rest = (f.at[k] for k in keys)
+    said = [f.nodes[k]["kind"]["value"] for k in (i, *rest)]
+    assert not any(s.get("body") for s in said[1:])
+    return bool(said[0].get("body")) and all(s.get("body_with", _NONE) == i for s in said[1:])
+
+
+def alone(f, keys) -> bool:
+    """Whether they are sheets, all of them."""
+    said = [f.kind(k)["value"] for k in keys]
+    return not any(s.get("body") or s.get("body_with", _NONE) != _NONE for s in said)
+
+
+FACES_OF = [f"face.{k}" for k in range(6)]
+
+
+@pytest.mark.parametrize("make, count", [
+    (lambda: P.Polyhedron(CORNERS, SIDES), 6), (P.Tetrahedron, 4), (P.Octahedron, 8), (P.Icosahedron, 20), (P.Dodecahedron, 12),
+    (lambda: P.ConvexHull3D(*CORNERS, (.5, .5, 2)), 9)], ids=["polyhedron", "tetra", "octa", "icosa", "dodeca", "hull"])
+def test_the_faces_of_a_polyhedron_bound_one_body(built, make, count) -> None:
+    it = make()
+    keys = [f"face.{k}" for k in range(count)]
+    assert it.closed and len(it.faces) == count and it.faces[0].closed
+    f = built(it.cut_by(P.HalfSpace(P.UP), cut_color=P.RED))
+    assert together(f, keys) and f.prop(keys[0], "cut_color", 0) is not None and it.cut_color == P.Sphere(cut_color=P.RED).cut_color
+    # As the package has them, all run round the outside.
+    body, = it.faces[0].node.skin.bodies(it.faces[0].node)
+    parts = [(m.mesh[0].reshape(-1, 3) + m.translation, m.mesh[1].reshape(-1, 3)[:, ::-1 if id(m) in body.turned else 1]) for m in body.surfaces]
+    points = np.concatenate([p for p, _ in parts])
+    corners = np.concatenate([t + n for (_, t), n in zip(parts, np.cumsum([0, *(len(p) for p, _ in parts)]))])
+    assert meshes.closed(points, corners) and meshes.volume(points, corners) > 0
+
+
+def test_a_polyhedron_that_nothing_cuts_keeps_its_bytes(built) -> None:
+    def wire(skins: bool) -> bytes:
+        s, it = P.Scene(fps=10), P.Polyhedron(CORNERS, SIDES, key="it")
+        for face in it.faces:
+            face.node.skin = face.node.skin if skins else None
+        s.add(it)
+        s.wait(1)
+        return s.to_wire()
+    assert wire(True) == wire(False)
+    f = built(P.Polyhedron(CORNERS, SIDES, cut_color=P.RED))
+    assert together(f, FACES_OF)  # it has a colour for its cut faces, for a cut to come
+
+
+def test_a_polyhedron_comes_turns_and_goes_as_one_body(built, scene) -> None:
+    it = P.Polyhedron(CORNERS, SIDES).scale(2).cut_by(P.HalfSpace(P.UP))
+    scene.play(P.FadeIn(it), run_time=1)
+    scene.play(P.Rotate(it, 1), run_time=1)
+    scene.play(it.animate.set(cut_color=P.RED), run_time=1)
+    scene.play(P.FadeOut(it), run_time=1)
+    scene.wait(1)
+    f = built(scene=scene)
+    assert together(f, FACES_OF)
+    assert not np.allclose(f.prop("face.0", "cut_color", 21), f.prop("face.0", "cut_color", 29))
+
+
+def test_a_copy_of_a_polyhedron_is_one_body_again(built) -> None:
+    it = P.Polyhedron(CORNERS, SIDES)
+    other = it.copy().shift((3, 0, 0)).cut_by(P.HalfSpace(P.UP))
+    f = built(P.Group(it, other))
+    said = [n["kind"]["value"] for n in f.nodes if n["type_name"] == "Face"]
+    assert not any(s.get("body") for s in said[:6]) and said[6]["body"] and all(s["body_with"] != _NONE for s in said[7:])
+
+
+def test_a_face_that_goes_its_own_way_leaves_sheets(built, scene) -> None:
+    left = P.Polyhedron(CORNERS, SIDES, cut_color=P.RED)
+    with pytest.raises(ValueError, match="sheets alone"):
+        left.faces.cut_by(P.HalfSpace(P.UP), leave=left.faces[1], cut_color=P.RED)
+    f = built(left.cut_by(P.HalfSpace(P.UP), leave=left.faces[1]))
+    assert alone(f, FACES_OF) and not f.cutters("face.1") and f.cutters("face.2")
+    lid = P.Polyhedron(CORNERS, SIDES).cut_by(P.HalfSpace(P.UP))
+    scene.add(lid)
+    scene.play(lid.faces[1].animate.shift(P.OUT))
+    with pytest.warns(NotClosedWarning, match="6 surfaces bound one solid, and Face 'face.1' moves, comes or goes by itself"):
+        f = built(scene=scene)
+    assert alone(f, FACES_OF)
+    with pytest.raises(ValueError, match="one side of a solid has none of its own"):
+        P.Polyhedron(CORNERS, SIDES).faces[1].cut_color = P.RED
+
+
+def test_faces_with_a_hole_are_sheets_unless_the_author_says_so(built) -> None:
+    it = P.Polyhedron(CORNERS, SIDES[1:])
+    assert not it.closed and alone(built(it.cut_by(P.HalfSpace(P.UP))), FACES_OF[:5])
+    f = built(P.Polyhedron(CORNERS, SIDES[1:]).set(closed=True).cut_by(P.HalfSpace(P.UP)))
+    assert together(f, FACES_OF[:5])
+    f = built(P.Polyhedron(CORNERS, SIDES).set(closed=False).cut_by(P.HalfSpace(P.UP)))
+    assert alone(f, FACES_OF)
+    with pytest.warns(NotClosedWarning, match="together closed=True: .*bound no volume"):
+        P.Polyhedron(CORNERS, SIDES[:1] + [(0, 1, 2)]).closed = True
+
+
+@pytest.fixture
+def skins(tmp_path, monkeypatch):
+    """A model of one mesh in several materials, by the triangles of each."""
+    monkeypatch.setattr("palladion.files.beside", lambda site: tmp_path / "scene.py")
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
+    (tmp_path / "palladion.json").write_text(json.dumps({"format": "palladion.project-1", "project": "test"}))
+
+    def make(**parts):
+        m = Maker()
+        rows = [dict(attributes={"POSITION": m.rows(points)}, indices=m.rows(np.ravel(t).tolist(), np.uint16), material=m.add("materials", name=name))
+                for name, (points, t) in parts.items()]
+        m.add("nodes", name="thing", mesh=m.add("meshes", primitives=rows))
+        (tmp_path / "thing.glb").write_bytes(m.glb())
+        return P.Model("thing.glb", key="model")
+    return make
+
+
+CUBE_FACES = np.reshape(FACES, (-1, 3))
+
+
+def test_a_mesh_in_several_materials_is_one_body_and_what_is_closed_in_it_another(built, skins) -> None:
+    parts = dict(red=(CUBE, CUBE_FACES[:5]), bolt=(CUBE * .2 + 3, CUBE_FACES), blue=(CUBE, CUBE_FACES[5:]),
+                 decal=(CUBE * .1 + 5, CUBE_FACES[:1]))
+    it = skins(**parts)
+    assert [it[k].closed for k in parts] == [True, True, True, False] and not it.closed
+    f = built(it.cut_by(P.HalfSpace(P.UP), cut_color=P.GOLD))
+    assert together(f, ("red", "blue")) and f.body("bolt") and alone(f, ["decal"])
+    assert f.prop("red", "cut_color", 0) == f.prop("bolt", "cut_color", 0)
+    f = built(skins(**parts))
+    assert alone(f, parts)
+    it = skins(**parts)
+    f = built(it.cut_by(P.HalfSpace(P.UP), leave=it["blue"]))
+    assert alone(f, ("red", "blue", "decal")) and f.body("bolt")
+
+
+def test_a_model_with_a_hole_is_a_body_when_the_author_says_so(built, skins) -> None:
+    parts = dict(red=(CUBE, CUBE_FACES[:5]), blue=(CUBE, CUBE_FACES[5:-1]))
+    assert alone(built(skins(**parts).cut_by(P.HalfSpace(P.UP))), parts)
+    it = skins(**parts)
+    it.closed = True
+    assert it.closed and together(built(it.cut_by(P.HalfSpace(P.UP))), parts)
+    one = skins(red=(CUBE, CUBE_FACES[:-1]))
+    one.closed = True
+    assert built(one.cut_by(P.HalfSpace(P.UP))).body("thing")
+    whole = skins(red=(CUBE, CUBE_FACES[:5]), blue=(CUBE, CUBE_FACES[5:]))
+    whole.closed = False
+    assert alone(built(whole.cut_by(P.HalfSpace(P.UP))), parts)
+    inwards = skins(red=(CUBE, CUBE_FACES[:5, ::-1]), blue=(CUBE, CUBE_FACES[5:, ::-1]))
+    assert not inwards.closed and alone(built(inwards.cut_by(P.HalfSpace(P.UP))), parts)
+
+
+def test_copies_are_not_cut_and_may_lie_in_what_is(built) -> None:
+    rows = P.Rows(place=[(0, 0, 0), (1, 0, 0)])
+    many = P.Copies(P.Sphere(radius=.1), rows, key="many")
+    with pytest.raises(DiagnosticError, match="Copies.* is one solid drawn many times, and only solids can be cut yet"):
+        P.Group(P.Sphere(), many).cut_by(P.HalfSpace(P.UP))
+    with pytest.raises(DiagnosticError, match="cut what stands beside it"):
+        many.cut_by(P.HalfSpace(P.UP))
+    with pytest.raises(DiagnosticError, match="once for each row by P.Copies"):
+        P.Copies(P.Sphere().cut_by(P.HalfSpace(P.UP)), rows)
+    ball = P.Sphere()
+    P.Copies(ball, rows)
+    with pytest.raises(DiagnosticError, match="once for each row by P.Copies"):
+        ball.cut_by(P.HalfSpace(P.UP))
+    f = built(P.Group(P.Sphere(key="it"), many).cut_by(P.HalfSpace(P.UP), leave=many))
+    assert f.body("it") and f.cutters("it") and not f.cutters("many")
+
+
+def test_what_a_shader_is_made_of_is_cut_too(scene) -> None:
+    from palladion.shader.tests.test_materials import NOBODY, Worn, marble
+
+    scene.add(P.Sphere(key="it", color=P.BLUE, material=marble()).cut_by(P.HalfSpace(P.UP), cut_color=P.RED))
+    scene.wait(.1)
+    w = Worn(scene)  # the package's bytes, as only a build compiles the shader
+    said, node = w.table(w.surfaces[0], schema.Surface), w.nodes[w.surfaces[0]]
+    assert said.Body() and said.Shader() == w.shaders[0] != NOBODY and node.CutByLength() == 1
+    assert schema.PropertyId.CutColor in [node.Properties(k).Id() for k in range(node.PropertiesLength())]
+
+
+def test_a_polyhedron_put_together_before_it_is_cut_is_one_body_where_its_faces_come_at_once(built, scene) -> None:
+    it = P.Polyhedron(CORNERS, SIDES)
+    scene.play(P.FadeIn(it))
+    it.cut_by(P.HalfSpace(P.UP), cut_color=P.RED)
+    scene.wait(1)
+    f = built(scene=scene)
+    assert together(f, FACES_OF) and f.gone("face.0", (.5, .6, 0), 15) and not f.gone("face.0", (.5, .6, 0), 5)
+    assert np.allclose(f.prop("face.0", "cut_color", 15), P.Sphere(cut_color=P.RED).node.cut_color)

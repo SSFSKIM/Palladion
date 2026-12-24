@@ -2096,6 +2096,7 @@ class Surface(Node):
     # Whether it does, for one of which the package says so only where something cuts it (`says_body`): True, False, or what
     # is asked then (`meshes.BoundsBody`).
     closed: bool | Callable = False
+    skin = None  # what it bounds a body together with (`bodies.Skin`)
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
@@ -2156,9 +2157,17 @@ class Surface(Node):
             self.mesh = (points.reshape(-1), corners.reshape(-1), n.reshape(-1))
             self.uvs, self.uvs2, self.tangents, self.values, self.colors = (None if a is None else a.reshape(-1) for a in skin)
 
-    def bounds_body(self) -> bool:
-        """Whether it bounds a body: the face where it is cut is filled."""
+    def alone(self) -> bool:
+        """Whether it bounds a body by itself."""
         return self.body or bool(self.closed() if callable(self.closed) else self.closed)
+
+    def bounds_body(self) -> bool:
+        """Whether it bounds a body, by itself or with those beside it: the face where it is cut is filled."""
+        if self.skin is None or self.alone():
+            return self.alone()
+        from . import bodies
+
+        return bodies.of(self) is not None
 
     def says_body(self) -> bool:
         """Whether the package says so: of what a Cutter acts on, and of what has a colour for its cut faces. The bytes of
@@ -2170,7 +2179,7 @@ class Surface(Node):
         n = self
         while n is not None and not n.cut_by:
             n = n.parent
-        return (n is not None or P.CutColor in self._props) and self.bounds_body()
+        return (n is not None or P.CutColor in self._props) and self.alone()
 
     @property
     def resolution(self) -> tuple[int, int]:
@@ -2288,7 +2297,7 @@ class CutterPlace(Group):
             del vars(node)[name]
 
 
-_SURFACE_ALONE = frozenset(("maps", "cut", "whole", "uvs", "uvs2", "tangents", "values", "colors", "body", "closed", "double_sided",
+_SURFACE_ALONE = frozenset(("maps", "cut", "whole", "uvs", "uvs2", "tangents", "values", "colors", "body", "closed", "skin", "double_sided",
                             "color_by", "lines", "casts_shadows", "components", "samples", "u_range", "v_range"))
 
 
