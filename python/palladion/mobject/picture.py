@@ -11,6 +11,7 @@ import os
 import numpy as np
 
 from palladion.core import ImagePaint, PaintUse
+from palladion.paint.opaque import outline
 
 from .svg import PaintedShape, _file
 
@@ -50,17 +51,35 @@ def _pixels(given) -> np.ndarray:
     return a if a.shape[2] == 4 else np.dstack([a, np.full(a.shape[:2], 255, np.uint8)])
 
 
+def _box(crop) -> tuple:
+    box = tuple(int(round(v)) for v in crop)
+    if len(box) != 4 or min(box) < 0 or 0 in box[2:]:
+        raise ValueError(f"crop={box!r}: x, y, width and height in pixels, from the picture's upper left corner")
+    return box
+
+
 class ImageMobject(PaintedShape):
     """A picture: `P.ImageMobject("lake.png", height=4)`, a PNG, JPEG, GIF or WebP file beside the script, or an array of
     pixels. Without a size it has Manim's: a picture 1080 pixels high fills the frame's height. `pixelated=True` draws its
-    pixels as squares. Cut it to a shape with `P.Layer(picture, clip=shape)`."""
+    pixels as squares. Cut it to a shape with `P.Layer(picture, clip=shape)`.
+
+    `crop=(x, y, width, height)`, in pixels from the upper left, takes that much of it as if it were the whole: one part of a
+    sheet of them. `arm.at_pixel(x, y)` is where a pixel of the whole picture is."""
+
+    _whole = _hugged = None
 
     def __init__(self, filename_or_array, scale_to_resolution: int = 1080, invert: bool = False, *, height: float | None = None,
-                 width: float | None = None, pixelated: bool = False, opacity: float = 1, **kwargs):
+                 width: float | None = None, crop=None, pixelated: bool = False, opacity: float = 1, **kwargs):
         if height is not None and width is not None:
             raise ValueError("a picture keeps its proportions: give a height or a width, not both; `.stretch(...)` changes them")
         read = _decoded if isinstance(filename_or_array, (str, bytes, os.PathLike)) else _pixels
         pixels = read(filename_or_array)
+        left, top = 0, 0
+        if crop is not None:
+            left, top, w, h = box = _box(crop)
+            if left + w > pixels.shape[1] or top + h > pixels.shape[0]:
+                raise ValueError(f"crop={box}: the picture is {pixels.shape[1]} by {pixels.shape[0]} pixels")
+            pixels = np.ascontiguousarray(pixels[top:top + h, left:left + w])
         if invert:
             pixels = np.dstack([255 - pixels[:, :, :3], pixels[:, :, 3]])
         super().__init__(fill_opacity=opacity, stroke_width=0, stroke_opacity=0, **kwargs)
@@ -75,10 +94,38 @@ class ImageMobject(PaintedShape):
         self.node.add(paint)
         self.node.fill_paint = PaintUse(paint, (2 * x, 0.0, 0.0, 2 * y, -x, -y), "user")
         self._drawn_points = self._pts
+        self._whole = left, top, wide, high
 
     def get_pixel_array(self) -> np.ndarray:
         """Its pixels: height by width by 4, 0 to 255."""
         return self.node.fill_paint.node.pixels
+
+    def at_pixel(self, x: float, y: float) -> np.ndarray:
+        """Where a pixel of the picture is in the scene now: `x` to the right and `y` down from the upper left corner of the whole
+        picture, whatever was cropped of it."""
+        if self._hugged is not None or self._bent is not None:
+            raise ValueError(f"{self!r} is on a figure, which bends it: ask where a pixel is before you put it there, and mark the place")
+        left, top, wide, high = self._whole
+        low, right, _, up = self.points[::4][:4]  # its corners, from the lower left
+        return low + (right - low) * ((x - left) / wide) + (up - low) * (1 - (y - top) / high)
+
+    def _hug(self) -> None:
+        """Its outline goes close round what is painted, as something bends it."""
+        if self._hugged is not None:
+            return
+        use = self.node.fill_paint
+        self._hugged = True
+        if not isinstance(use.place, tuple) or (rings := outline(use.node.pixels[:, :, 3])) is None:
+            return
+        a, b, c, d, x, y = use.place
+        points, breaks = [], []
+        for ring in rings:
+            at = np.column_stack([ring @ (a, c) + x, ring @ (b, d) + y, np.zeros(len(ring))])
+            to = np.roll(at, -1, 0)
+            breaks.append(4 * len(ring))
+            points.append(np.stack([at, at + (to - at) / 3, at + (to - at) * 2 / 3, to], 1).reshape(-1, 3))
+        self._drawn_points = None  # the picture stays where it is
+        self._set_points(np.concatenate(points), breaks=tuple(np.cumsum(breaks)[:-1].tolist()))
 
     def __repr__(self) -> str:
         return f"<ImageMobject{'' if self._name is None else f' {self._name!r}'}>"

@@ -19,6 +19,7 @@ from palladion.mobject.handle import Mobject
 from palladion.mobject.layer import Layer
 from palladion.mobject.membership import _PROBE, _affine, owner_of
 from palladion.mobject.owner import Owner
+from palladion.mobject.picture import ImageMobject
 from palladion.mobject.vmobject import VMobject
 
 from .bend import Bendable, widths_cut
@@ -123,6 +124,8 @@ def outline_of(path: VMobject) -> tuple[np.ndarray, np.ndarray]:
     """A path's verbs and points, in its own coordinates."""
     if type(path.node) is not Path or not isinstance(path, VMobject):
         raise TypeError(f"{path!r} can't bend: its outline is no plain path. Put it on a joint, which carries it whole")
+    if isinstance(path, ImageMobject):
+        path._hug()
     path._fold()
     return np.asarray(path.node.verbs), np.asarray(path.node.points, float).reshape(-1, 2)
 

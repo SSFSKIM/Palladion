@@ -8,7 +8,10 @@ of them is a drawing too: the first one's paths are drawn, each at its own point
 
 from __future__ import annotations
 
+import glob
 import math
+import os
+import re
 from typing import Iterable, Mapping, Sequence
 
 import numpy as np
@@ -58,7 +61,8 @@ class Drawings(Posed):
 
     `along="turn"`: they stand in a row, evenly from 0 to 1, and one value says where between them: `head.animate.set(turn=.8)`;
     `along={"turn": (0, .4, 1)}` says where each stands. A list of drawings is a row with one a whole number:
-    `splash.animate(run_time=.75).set(drawing=8)`.
+    `splash.animate(run_time=.75).set(drawing=8)`. So are the pictures of `P.Drawings("art/splash/*.png", height=2.4)`, in the
+    order of the numbers in their names, beside the script; `trace=True` makes shapes of them.
 
     `marks`: the same places in each drawing, by which the one that is seen is bent toward where the others have theirs:
     `{"front": {"nose": (0, .2), "chin": (0, -1)}, "side": {...}}`, or the names of parts that every drawing has
@@ -68,8 +72,13 @@ class Drawings(Posed):
 
     _TYPE = "Drawings"
 
-    def __init__(self, drawings: Mapping[str, Mobject] | Sequence[Mobject], *, along: str | Mapping[str, Sequence[float]] | None = None,
-                 marks=None, unseen: Mapping[str, Iterable[str]] | None = None, loose: Mapping | None = None, key: str | None = None, **layer):
+    def __init__(self, drawings: Mapping[str, Mobject] | Sequence[Mobject] | str | os.PathLike, *, along: str | Mapping[str, Sequence[float]] | None = None,
+                 marks=None, unseen: Mapping[str, Iterable[str]] | None = None, loose: Mapping | None = None, trace: bool = False, height: float | None = None, width: float | None = None,
+                 key: str | None = None, **layer):
+        if isinstance(drawings, (str, os.PathLike)):
+            drawings = _pictures(drawings, trace, {k: v for k, v in (("height", height), ("width", width)) if v is not None})
+        elif trace or height is not None or width is not None:
+            raise TypeError("drawings: trace, height and width are for pictures read from files; size a drawing of your own before you give it")
         given = dict(drawings) if isinstance(drawings, Mapping) else dict(enumerate(drawings))
         if not given:
             raise ValueError("drawings: give at least one")
@@ -494,6 +503,21 @@ def _row(along, names: tuple):
     if len(places) != len(names) or any(b <= a for a, b in zip(places, places[1:])):
         raise ValueError(f"along: {len(names)} drawings stand at {len(names)} places that rise, not at {tuple(places)}")
     return name, dict(zip(names, places))
+
+
+def _pictures(pattern, trace: bool, size: dict) -> list[Mobject]:
+    """The pictures whose files are called so, in the order of the numbers in their names."""
+    from palladion.expr import call_site
+    from palladion.mobject.picture import ImageMobject
+    from palladion.mobject.trace import trace as traced
+
+    pattern = os.path.expanduser(os.fspath(pattern))
+    tried = [pattern] if os.path.isabs(pattern) else [pattern, os.path.join(os.path.dirname(call_site()[0]), pattern)]
+    files = next(filter(None, map(glob.glob, tried)), None)
+    if files is None:
+        raise FileNotFoundError(f"drawings: no file is called {pattern!r}" + (f", neither here nor beside the script ({tried[1]})" if len(tried) > 1 else ""))
+    files.sort(key=lambda f: [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", os.path.basename(f))])
+    return [(traced if trace else ImageMobject)(f, **size) for f in files]
 
 
 def _marks(marks, given: Mapping) -> dict:
