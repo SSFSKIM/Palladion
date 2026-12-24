@@ -62,12 +62,13 @@ def taken(h) -> Pose:
     with contextlib.suppress(NotImplementedError, TypeError):  # of a turned text
         middle = h.get_center()  # refused here where what the plays did to it is not known
     with plain_reads.Off():
-        carriers = [m for m in _standing_there(h)._carriers() if not _redrawn(m)]
-        if not carriers:
+        stands = _standing_there(h)._carriers()
+        carriers = [m for m in stands if not _redrawn(m)]
+        if stands and not carriers:
             raise _drawn_anew(h, "`y.placement`", "the placement is that of what is drawn")
         places = [{p: _numbers(_now(m).node.base(p)) for p in PLACING} for m in carriers]
         if middle is None:
-            middle = [sum(x) / len(places) if not is_live(*x) else 0.0 for x in zip(*(at["translation"] for at in places))]
+            middle = [sum(x) / len(places) if not is_live(*x) else 0.0 for x in zip(*(at["translation"] for at in places))] or [0.0] * 3
         parts = [_Part(m, _outline(m), at, _middle(m, at, middle, alone=len(carriers) == 1), _above(m.node))
                  for m, at in zip(carriers, places, strict=True)]
     return Pose(h, parts, call_site())
@@ -196,8 +197,8 @@ def _targets(real, pose) -> list:
     if any(id(m) in held for m in carriers):
         found = [(m, None if id(m) in gone or id(m) not in held else _since(m, _there(m, held[id(m)]))) for m in carriers]
     elif pose._of is real:
-        raise ValueError(f"set(placement=...): of the members {real!r} had when its placement was taken none is left in it, "
-                         "and a group stands where its members do: take the placement after the change")
+        raise ValueError(f"set(placement=...): {real!r} holds none of what it held when its placement was taken, and a group "
+                         "stands where its members do: take the placement after the change")
     elif not carriers or len(carriers) != len(pose._parts):
         raise _unlike(real, pose)
     else:
@@ -377,15 +378,15 @@ def record(view, pose) -> None:
     if chain is None:
         raise TypeError(f"`{real!r}.live` says where it is at each instant, and nothing is put there by it: `mob.set(placement=home)` "
                         "at a line, or `mob.animate.set(placement=home)`")
-    given = chain.__dict__.setdefault("_poses", [])
-    again = chain.__dict__.get("_poses_again")
+    given = chain.__dict__.setdefault("_placements", [])
+    again = chain.__dict__.get("_placements_again")
     # Recorded again on what the film has drawn for its objects by then: the targets the author's line found.
     targets = _targets(real, pose) if again is None else again[len(given)]
     given.append(targets)
     targets, leads = (targets, {}) if again is None else _on_what_stands(real, targets)
     first = next(((m, t) for m, t in targets if t is not None), None)
     if first is None:
-        raise _drawn_anew(chain.__dict__.get("_poses_of", real), "`y.animate.set(placement=...)`", "where that stands and how large it is are its own")
+        raise _drawn_anew(chain.__dict__.get("_placements_of", real), "`y.animate.set(placement=...)`", "where that stands and how large it is are its own")
     for m, target in targets:
         v = views.view(m)
         if v._ops:

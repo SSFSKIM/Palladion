@@ -99,7 +99,7 @@ class Lens:
         self._published: set[int] = set()
         self._live_sources = {}
         # What a `set(placement=...)` puts back, and what goes beside a layout of those once its items are drawn apart.
-        self._put_back = {id(h) for item in compiler.items for targets in vars(item).get("_poses", ()) for h, _ in targets}
+        self._put_back = {id(h) for item in compiler.items for targets in vars(item).get("_placements", ()) for h, _ in targets}
         self._besides: dict[int, Mobject] = {}
         for item in compiler.items:
             source = getattr(item, "_result_source", None)

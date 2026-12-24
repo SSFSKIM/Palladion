@@ -1376,7 +1376,7 @@ class ScriptState:
             try:
                 now = at_script_cut(item, self._occupants)
             except NotImplementedError:
-                if "_poses" not in vars(item):
+                if "_placements" not in vars(item):
                     raise
                 return _Leaf(item, _Decision.unknown("puts back a layout one of whose items a play replaced"), place, item, end)
         return _Leaf(now, self._decide(now, end), place, item, end)

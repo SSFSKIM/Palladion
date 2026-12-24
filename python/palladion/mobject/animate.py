@@ -208,8 +208,8 @@ class AnimationBuilder(Animation):
         replay = AnimationBuilder(real)(lag_ratio=self.lag_ratio)
         vars(replay)["_made_seq"] = self._made_seq  # the author's line, where `fills` answers
         token = PLACED_AGAIN.set(tuple(self.__dict__.get("_placed_in", ())))
-        if "_poses" in vars(self):  # where `set(placement=...)` found each is to go
-            vars(replay).update(_poses_again=self._poses, _poses_of=self.mobject)
+        if "_placements" in vars(self):  # where `set(placement=...)` found each is to go
+            vars(replay).update(_placements_again=self._placements, _placements_of=self.mobject)
         try:
             for name, args, kwargs in self._calls:
                 getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})
@@ -233,7 +233,7 @@ class AnimationBuilder(Animation):
         it (`_own_paint_read_before`)."""
         self._collapsed_owners(compiler)
         self._own_paint_read_before(compiler)
-        if "_poses" in vars(self):
+        if "_placements" in vars(self):
             from . import pose
 
             pose.check(self)

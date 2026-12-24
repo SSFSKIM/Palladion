@@ -405,6 +405,15 @@ def test_a_shape_stretched_in_a_turn_since_leans_back(film):
     np.testing.assert_allclose(ev.points("a", len(ev.frames) - 1)[::4, :2], there[:, :2], atol=1e-4)
 
 
+def test_a_group_with_nothing_of_what_it_held():
+    group = P.VGroup()
+    home = group.placement
+    for members in ((), (square(),)):
+        group.add(*members)
+        with pytest.raises(ValueError, match="holds none of what it held"):
+            group.set(placement=home)
+
+
 def test_a_shape_whose_points_changed_is_refused():
     a = square()
     home = a.placement
