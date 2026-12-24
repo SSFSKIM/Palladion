@@ -210,7 +210,7 @@ struct FieldSet {
 /// 1 being t = `to`, r what keeps an edge between two sets as wide as asked. The pictures fill (0, 0) to (`width`,
 /// `height`), their first row along y = `height`, and all its lengths are of that space; `place` takes it on as a
 /// gradient's does. No set has the weight 0. `grain`: an image whose light moves the place where the list is read, by
-/// `grain_strength`, its own `grain_place` being a PictureUse's; zero for none. `hash` is over all of it (rest.h).
+/// `grain_strength`, without alpha, its own `grain_place` being a PictureUse's; zero for none. `hash` is over all of it (rest.h).
 struct FieldUse {
   std::shared_ptr<const StopList> stops;
   double from = -.5, to = .5;
@@ -221,6 +221,7 @@ struct FieldUse {
   bool keeps_width = true;  // else r is 1
   Hash grain;
   Affine2d grain_place{1, 0, 0, 1, 0, 0};
+  schema::Spread grain_u = schema::Spread::Pad, grain_v = schema::Spread::Pad;  // past its edges
   double grain_strength = 0;
   Hash hash;
 };
@@ -256,6 +257,21 @@ struct FormLight {
   double at = 0, softness = 0, gain = 1, cut = 0, reach = 0;
   double rim_from = 0, rim_to = 0;
   double grain = 0;  // of the strokes' blue
+  /// Over a `surface` alone: its colour at a place is `factor` (b + `sheen` s), b and s as FormUse::surface has them, and the
+  /// list gives its alpha alone. It lies on what is there as far as that covers, and leaves its alpha.
+  bool on_base = false;
+  std::array<double, 3> factor{1, 1, 1};  // of linear light
+  double sheen = 0;
+};
+/// What a form's lights lie on, where they take their colours from it at each place: a gradient, an image, a field or one
+/// colour, as a Draw2 has them, with a draw's colour and alpha for it. `at_rest`: it lies on the draw's net.
+struct FormSurface {
+  PaintKind paint = PaintKind::Solid;
+  Vec4 color{};
+  std::shared_ptr<const Gradient> gradient;
+  std::shared_ptr<const PictureUse> picture;
+  std::shared_ptr<const FieldUse> field;
+  bool at_rest = false;
 };
 /// The paint that a form gives under its lights, laid over one another and over `base` (package.fbs FormPaint). `place`
 /// takes the form's and the lamps' space on to the draw's geometry. `strokes`: an image whose red and green are the way to
@@ -265,6 +281,11 @@ struct FormUse {
   std::shared_ptr<const Form> form;
   Affine2d place{1, 0, 0, 1, 0, 0};
   Vec4 base{};  // straight
+  /// In place of `base`: b is its colour at a place in linear light, s = min(1, 20 Y(b))^2 by b's luminance, and what lies
+  /// under all lights `shade` (b + `shade_sheen` s), encoded and held to 1, with the surface's alpha.
+  std::shared_ptr<const FormSurface> surface;
+  std::array<double, 3> shade{1, 1, 1};
+  double shade_sheen = 0;
   std::vector<FormLight> lights;
   Hash strokes;
   Affine2d strokes_place{1, 0, 0, 1, 0, 0};

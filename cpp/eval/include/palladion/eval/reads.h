@@ -295,10 +295,10 @@ inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffs
 inline constexpr schema::PropertyId kFieldProps[] = {schema::PropertyId::FieldOffset, schema::PropertyId::FieldSoftness};
 inline constexpr schema::PropertyId kSetProps[] = {schema::PropertyId::FieldWeight};
 /// The same of a FormPaint, of its Form (whose marks are its geometry step's), of each FormLight under it, and of a FormLamp.
-inline constexpr schema::PropertyId kFormPaintProps[] = {schema::PropertyId::FillColor, schema::PropertyId::Opacity};
+inline constexpr schema::PropertyId kFormPaintProps[] = {schema::PropertyId::FillColor, schema::PropertyId::Opacity, schema::PropertyId::Shade};
 inline constexpr schema::PropertyId kFormProps[] = {schema::PropertyId::FormMelt};
 inline constexpr schema::PropertyId kLightProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LightAt, schema::PropertyId::LightSoftness};
-inline constexpr schema::PropertyId kLampProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LampReach};
+inline constexpr schema::PropertyId kLampProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LampReach, schema::PropertyId::FillColor};
 /// The same of an Edge and of each EdgePlace under it.
 inline constexpr schema::PropertyId kEdgeProps[] = {schema::PropertyId::EdgeSoftness, schema::PropertyId::Grain};
 inline constexpr schema::PropertyId kEdgePlaceProps[] = {schema::PropertyId::Translation, schema::PropertyId::EdgeSoftness};
@@ -328,6 +328,11 @@ inline std::uint32_t layout_space(const schema::Composition& comp, std::uint32_t
   for (std::int32_t m = comp.nodes()->Get(n)->parent(); m >= 0; m = comp.nodes()->Get(std::uint32_t(m))->parent())
     if (std::uint32_t(m) == comp.view_group()) return std::uint32_t(m);
   return 0xFFFFFFFFu;
+}
+/// Whether two 2D nodes lie on planes that may differ: in different layers, or one in the view group and one not. Where
+/// one stands for the other is then a PlaceIn read's answer (package.fbs), and else what is between them alone.
+inline bool lie_apart(const schema::Composition& comp, std::uint32_t a, std::uint32_t b) {
+  return layer_holding(comp, a) != layer_holding(comp, b) || layout_space(comp, a) != layout_space(comp, b);
 }
 /// The Camera node a frame is seen by, the first, or -1.
 inline std::int32_t first_camera(const schema::Composition& comp) {

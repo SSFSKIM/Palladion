@@ -78,8 +78,14 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
       const auto adds = [](const FormLight& l) { return l.add; };
       same = same && f.base[0] == 0 && f.base[1] == 0 && f.base[2] == 0 && std::none_of(f.lights.begin(), f.lights.end(), adds);
       f.base = {0, 0, 0, f.base[3]};
+      const auto black = [&](std::array<double, 3>& c, double& sheen) {
+        same = same && c == std::array<double, 3>{} && sheen == 0;
+        c = {}, sheen = 0;
+      };
+      if (f.surface) black(f.shade, f.shade_sheen);
       std::erase_if(f.lights, adds);
       for (FormLight& l : f.lights) {
+        if (l.on_base) black(l.factor, l.sheen);
         auto stops = without(*l.stops);
         same = same && stops->hash == l.stops->hash;
         l.stops = std::move(stops);

@@ -53,7 +53,9 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # paint unlike each other follows its geometry step, which follows its Choice (NodePrep::repaints).
 # C2 read (schema 56): a path's edge waits for its Edge's numbers, its places and its stops (gradient_follows, still.cpp and
 # presence take the same through EdgePrep::each_value).
-read_graph	45c2987510eac4fbf0cc4892091623da
+# C2 read (light on a painted surface): a form's light waits for the paint under it as its user would (NodePrep::each_paint
+# has both).
+read_graph	895215d456a26382468d9b1ac535a1e8
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

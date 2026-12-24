@@ -126,6 +126,7 @@ enum PropertyId : ushort {
   LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
   EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
+  Shade = 61,         // 3: of a FormPaint, sRGB-encoded: what the place that no light reaches keeps of its colour. Base 1, 1, 1
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -655,8 +656,9 @@ table FieldPaint {
   premultiplied:bool (id: 4);
   width:double = 1 (id: 5);
   height:double = 1 (id: 6);
-  /// An ImagePaint, of which only the image counts: within the edge the mean g of its three colours moves t by
-  /// grain_strength (g - 1/2) (1 - 4 t^2). Its unit is User: it lies in the user's coordinates.
+  /// An ImagePaint, of which only the image and its sides count, read as numbers: within the edge the mean g of its three
+  /// colours moves t by grain_strength (g - 1/2) (1 - 4 t^2). Its unit is User: it lies in the user's coordinates. It has no
+  /// alpha.
   grain:PaintUse (id: 7);
   grain_strength:double (id: 8);
   /// False: r is 1, for numbers that are no distances, such as a form's slopes, whose mix is as steep as it is.
@@ -714,6 +716,10 @@ enum FormLampKind : ubyte {
 /// Where light comes from, for the forms of a drawing. A definition with a place: it is moved, animated, read and held by
 /// a group as any node, and one lamp lights every part that names it. A height counts the square root of the area that a
 /// map gives a unit square, and so do a reach and a direction on their way into a part.
+/// A lamp and a part in different layers (Node.world), or one of them outside the view group, stand to each other as a
+/// PlaceIn read has it, a far one's direction and a near one's reach too: by the planes that the layers were laid down on,
+/// whichever way each faces, and by no camera.
+/// FillColor is its colour, for the lights that are `on_base`.
 table FormLamp {
   kind:FormLampKind (id: 0);
 }
@@ -726,8 +732,15 @@ table FormLamp {
 /// pixel, times
 ///   clamp(gain / (1 + (|lamp - P| / reach)^2) - cut, 0, 1)     and, unless both are 0,
 ///   clamp((1 - n.z - rim_from) / (rim_to - rim_from), 0, 1).
+/// The surface under the lights is `base` where there is one, its alpha times Opacity, and else FillColor with Opacity. With b
+/// its colour at a place in linear light and s = min(1, 20 Y)^2, Y b's luminance, what no light reaches is
+///   Shade (b + shade_sheen s)
+/// and the colour of a light that is `on_base`, E its lamp's FillColor in linear light, each channel by itself,
+///   strength E^power (b + sheen s),
+/// both held to 1. Such a light takes its stops' alpha alone, lies on what is there as far as that covers, and leaves its
+/// alpha.
 /// PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
-/// paints the colour alone. It is a definition as a gradient is.
+/// paints the surface that no light reaches. It is a definition as a gradient is.
 table FormPaint {
   form:uint = 4294967295 (id: 0);  // a Form
   /// An ImagePaint, of which only the image and its sides count, read as numbers: red and green are the way from a place to
@@ -736,6 +749,10 @@ table FormPaint {
   strokes:PaintUse (id: 1);
   stroke_reach:double (id: 2);
   stroke_share:double (id: 3);
+  /// A gradient, an ImagePaint (a tinted one by FillColor) or a FieldPaint, as the user could have it in place of this one. At
+  /// rest only where this one is too.
+  base:PaintUse (id: 4);
+  shade_sheen:double (id: 5);
 }
 
 /// A light of the FormPaint it lies under.
@@ -751,6 +768,10 @@ table FormLight {
   rim_to:double (id: 8);
   grain:double (id: 9);             // how far the strokes' blue moves t within the edge
   add:bool (id: 10);                // added to what is there, not laid over it
+  on_base:bool (id: 11);            // its colour comes from the surface's (FormPaint)
+  strength:double = 1 (id: 12);     // these three of one that is, none below 0
+  power:double = 1 (id: 13);
+  sheen:double (id: 14);
 }
 
 /// Where the engine calls a shader of the package: each is an interface of the module authors import (palladion.shader,

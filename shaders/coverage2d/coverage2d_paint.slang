@@ -261,7 +261,7 @@ float4 grainedAt(List list, uint4* w, float t, float extent, float light) {
 }
 
 // Without RARE of one that is not PAINT_RARE.
-uint4 gradientAt<let RARE : bool>(uint* table, uint4* places, Row row, float2 pixel) {
+uint4 gradientAt<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, Row row, float2 pixel) {
     const Place place = Place(table, row);
     const List list = List(table, row, RARE);
     float t;
@@ -270,7 +270,7 @@ uint4 gradientAt<let RARE : bool>(uint* table, uint4* places, Row row, float2 pi
     if (RARE && !shows) return uint4(0u);
     float4 c = float4(0.0f);
     uint4* w = (uint4*)(table + row.more());
-    const bool placed = RARE && (place.what & PAINT_PLACED) != 0u;
+    const bool placed = DRAWN && (place.what & PAINT_PLACED) != 0u;
     uint4 rest = uint4(0u);  // from PLACE_NET on
     if (placed) rest = w[PLACE_NET / 4u];
     const bool grained = placed && rest[PLACE_STOPS - PLACE_NET] != 0u;
@@ -506,24 +506,39 @@ uint4 blend(uint named, uint4 d, uint4 s) {
     return r;
 }
 
-// Without RARE for draws that are not PAINT_RARE. `products`: where the step's kept layers are.
-Drawn drawnBy<let RARE : bool>(uint* table, uint4* places, uint64_t* products, Row row, uint2 pixel) {
+// Without RARE for draws that are not PAINT_RARE, without DRAWN for those that are not PAINT_DRAWN. `products`: where the step's kept layers are.
+Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uint64_t* products, Row row, uint2 pixel) {
     Drawn r;
     const uint what = row.what(), kind = what & 15u;
-    const bool soft = RARE && (what & PAINT_EDGE) != 0u;
+    const bool soft = DRAWN && (what & PAINT_EDGE) != 0u;
     uint* edge = table + row.more();
     if (soft) row.rest[PAINT_MORE - 4] = edge[EDGE_MORE];
     r.color = row.color;
     r.keep = float4(row.keep());
     r.mode = PAINT_BLEND(what);
     RestPlace p = { float2(pixel), float4(1.0f, 0.0f, 0.0f, 1.0f) };
-    if (RARE && (what & PAINT_BENT) != 0u) p = restAt(table + netOf(table, places, row, kind), pixel);
-    if (kind == PAINT_PICTURE) r.color = pictureAt<RARE>(places, row, pixel, p.at);
-    else if (RARE && kind == PAINT_FIELD) r.color = fieldAt(table, places, row, p);
-    else if (RARE && kind == PAINT_FORM) r.color = formAt(table, places, row, pixel, p);
-    else if (RARE && kind == PAINT_IMAGE) r.color = imageAt(places + row.at(), asfloat(row.color), fineOf(p.at));
-    else if (RARE && kind == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, row, pixel));
-    else if (kind != PAINT_SOLID && !(RARE && kind == PAINT_SOFT)) r.color = gradientAt<RARE>(table, places, row, p.at);
+    if (DRAWN && (what & PAINT_BENT) != 0u) p = restAt(table + netOf(table, places, row, kind), pixel);
+    // Under a form's lights may lie another paint, which is read first, at rest or not by itself.
+    Row of = row;
+    RestPlace q = p;
+    uint read = kind;
+    if (DRAWN && kind == PAINT_FORM) {
+        read = PAINT_SOLID;
+        if (table[row.at() + FORM_UNDER] != 0u) {
+            uint4* w = (uint4*)(table + (row.at() + FORM_ROW));
+            of.color = w[0];
+            of.rest = w[1];
+            read = of.what() & 15u;
+            r.color = of.color;
+            if ((of.what() & PAINT_BENT) == 0u) q = { float2(pixel), float4(1.0f, 0.0f, 0.0f, 1.0f) };
+        }
+    }
+    if (read == PAINT_PICTURE) r.color = pictureAt<RARE>(places, of, pixel, q.at);
+    else if (DRAWN && read == PAINT_FIELD) r.color = fieldAt(table, places, of, q);
+    else if (RARE && read == PAINT_IMAGE) r.color = imageAt(places + of.at(), asfloat(of.color), fineOf(q.at));
+    else if (RARE && read == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, of, pixel));
+    else if (read != PAINT_SOLID && !(DRAWN && read == PAINT_SOFT)) r.color = gradientAt<RARE, DRAWN>(table, places, of, q.at);
+    if (DRAWN && kind == PAINT_FORM) r.color = formAt(table, places, row, pixel, p, r.color);
     if (soft) {
         const uint4 by = softEdgeAt(table, places, edge, pixel, p);
         r.color = uint4(mulFixed(r.color.x, by.x), mulFixed(r.color.y, by.y), mulFixed(r.color.z, by.z), mulFixed(r.color.w, by.w));
@@ -543,7 +558,7 @@ struct Row {
     uint entity() { return rest[PAINT_ENTITY - 4]; }
 };
 uint4 blend(uint mode, uint4 d, uint4 s) { return over(d, s); }
-Drawn drawnBy<let RARE : bool>(uint* table, uint4* places, uint64_t* products, Row row, uint2 pixel) { return solidOf(row.color, row.keep(), 0u); }
+Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uint64_t* products, Row row, uint2 pixel) { return solidOf(row.color, row.keep(), 0u); }
 #endif
 
 // A complex pixel: 64 samples in at most six fragments. Loops over the
