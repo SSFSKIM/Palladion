@@ -182,3 +182,4 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
 
   Left: dark metal tubes in `classroom` too light, `gearbox`'s wheels behind the glass, a dotted border of a soft shadow. Else it is edges at four places a pixel.
 - [x] (2026-12-24) **What a viewer sees of it** is measured from these pictures by `C11` (`perf/c11/stretch.md`): a model of human judgement of video, 10 for no difference, 9.75 the floor's first value, at the worst place of a frame. Four places at an edge cost 9.66 to 9.75 there, eight 9.80 to 9.89.
+- [ ] **What a surface mirrors:** the light definition's new section, drawn by `exact-3d` behind a switch: `gearbox` and `classroom` 300 and `hub_gear` 1595, each beside the same frame by today's definition. It is the target of the engine's mirrored rays (`3d-light`), and the owner sees the pair with the engine's cost.

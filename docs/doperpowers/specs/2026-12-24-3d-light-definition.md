@@ -46,6 +46,18 @@ Light arrives once: no surface lights another *(choice)*. All light is multiplie
 - A surface whose image gives it an alpha is judged point by point: where opacity times alpha is 1 it is opaque, in a hole that a limit cuts there is nothing, elsewhere it is see-through.
 - Display-referred surfaces are in no light's way.
 
+## What a surface mirrors (coming)
+
+Agreed by `3d-light`, `Palladion-advisor` and `C9` on 2026-12-24. **Today's pictures are judged by the rest of this page,** in which a mirrored direction that meets a solid is black, until the engine draws this; the exact renderer draws it behind a switch first, so that the engine has a target.
+
+Along a direction `l` of the mirrored part, `mirrored · B(v)`, comes the light of what is met on the way, laid on one another as see-through surfaces are, and the sky's only by what all of it lets through. Along that direction the fill gives nothing by the same share: it stood for this light. The matte part is unchanged.
+
+- *A thing met at `y` sends towards `x`:* its emission; its matte light of the lamps with their shadows, of the sky with what blocks it, and of the fill; and its own mirrored part of the lamps and of the sky where that is open. What it would mirror of other things is black, so there is one mirrored step.
+- *It is seen from `x`:* the direction `v` at `y` is towards `x`, its side facing `x` is the one shaded, and its images (colour, roughness, bent normals, holes) count as for the eye. A display-referred surface is not met.
+- *What is met* is what stands in the sky's way, and besides a scene-referred card that casts, dimmed and layered by its content's alpha. Ink (axes, grids, labels, text) neither casts nor is mirrored unless its author says so. A glow or a haze as a density will send its light along the ray too, once densities are on this page. A see-through solid gives its own light by its opacity and then what lies behind it on the straight line, without refraction.
+- *At any roughness:* wide lobes mirror their neighbours as polished ones do. Where the engine fades this out as the lobe widens, and where it leaves out cards and densities, that is an approximation whose size the exact picture states.
+- The lamps' own highlights at `x` stay as they are, by what is in the lamps' way.
+
 ## See-through surfaces
 
 Along a ray from the camera the surfaces are met in their true order. Each gives `opacity · L` and lets `1 − opacity` of what is behind it through, its highlight included in what its opacity scales *(choice; glass and water with a coat of their own come later, under "Water and glass" in the 3D light design)*. A display-referred surface gives its own colour in place of `L`, into `O` and not into `S`. Surfaces at the same depth lie in the order of `I4`'s `(depth, draw, sub-element)`. Behind all of them is the background, in `O`.
