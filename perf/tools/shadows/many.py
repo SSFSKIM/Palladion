@@ -71,7 +71,7 @@ class Many(Study):
         s.go(e, K('csMWide'), bn, mo, inSeen=f['seen2'], outSeen=f['wide'])
         s.go(e, K('csMKnow', TILEDM=1), T(0), rest, outRough=f['rough'], outRef=f['ref'], outEdge=f['edge'], outLit=f['lit'], outLitS=f['litS'], args=f['args'], own=f['own'], inSeen2=f['wide'], inPick=f['pick'], outV=f['V'], outS2=f['Sh'][0], tiles=f['list'], **keys, **tl); s.go(e, K('csMPlain', TILEDM=1), T(16), {**mo, 'n': cap}, outRough=f['rough'], outRef=f['ref'], outEdge=f['edge'], outLit=f['lit'], outLitS=f['litS'], args=f['args'], own=f['own'], outV=f['V'], outS2=f['Sh'][0], tiles=f['list'], **keys, **tl)
         s.go(e, K('csMZero'), (1,), args=f['args']); s.go(e, K('csEdges'), tn, mo, inW=f['W'], args=f['args'], list=f['list'])
-        s.go(e, K('csMAlone', TILEDM=1), T(0), rest, inRef=f['ref'], inV=f['V'], inW=f['W'], inSeen2=f['wide'], tiles=f['list'], args=f['args'], own=f['own'], **keys, **tl); s.go(e, K('csOwnArgs'), (1,), args=f['args']); s.go(e, K('csMOwn', NEAREST=0), T(48), mo, inRef=f['ref'], inEdge=f['edge'], inLit=f['lit'], inLitS=f['litS'], tlas=s.tlas, pat=pat, args=f['args'], owns=f['own'], inSeen2=f['wide'], outV=f['V'], outS2=f['Sh'][0], **keys, **tl)
+        s.go(e, K('csMAlone', TILEDM=1), T(0), rest, inRef=f['ref'], inEdge=f['edge'], inV=f['V'], inW=f['W'], inSeen2=f['wide'], tiles=f['list'], args=f['args'], own=f['own'], **keys, **tl); s.go(e, K('csOwnArgs'), (1,), args=f['args']); s.go(e, K('csMOwn', NEAREST=0), T(48), mo, inRef=f['ref'], inEdge=f['edge'], inLit=f['lit'], inLitS=f['litS'], tlas=s.tlas, pat=pat, args=f['args'], owns=f['own'], inSeen2=f['wide'], outV=f['V'], outS2=f['Sh'][0], **keys, **tl)
         s.tellkeys = dict(inRef=f['ref'], inV=f['V'], inS=f['Sh'][0], **keys, **tl)
         for p in (0, 1): s.go(e, K('csMGather', TILEDM=1), T(16 - 16 * p), {**mo, 'pass': p, 'n': cap * (1 - p)}, inV=f['V' if p == 0 else 'V2'], inS=f['Sh'][p], inW=f['W'], inRough=f['rough'], outV=f['V2' if p == 0 else 'V'], outS2=f['Sh'][1 - p], tiles=f['list'], **keys)
     def old(s, e, k, add=True):
@@ -105,7 +105,7 @@ def compare(S, cur, ref, prev=None, prevref=None, was=None, oldP=None, out=None)
 
 
 if __name__ == '__main__':
-    a = sys.argv; ways = [way(x) for x in a[3].split(',')]; ms = 'ms' in a[4:]; tag = a[1].split('_')[0]
+    a = sys.argv; ways = [way(x) for x in a[3].split(',')]; ms = 'ms' in a[4:]; tag = a[1]
     for w, h in ((1920, 1080), (3840, 2160)) if ms else ((1920, 1080),):
         S = Many(a[1], w, h); print(a[1], 'triangles still', S.S.n[0] + S.S.n[1], 'moving', S.S.n[2], 'groups', len(S.S.groups), 'lamps', S.nl, flush=True)
         for t in map(float, a[2].split(',')):
@@ -128,7 +128,7 @@ if __name__ == '__main__':
             kept = {n: f'{ROOT}/try/{tag}-{t:g}-{n}' + ''.join(f'-{q}{os.environ[q]}' for q in ('EPS', 'EV', 'ONLY', 'START') if q in os.environ) + '.npy' for n in names[:2]}; keep = all(map(os.path.exists, kept.values())) and 'fresh' not in a
             if not keep: S.draw(dict(exact=0), tex['exact'], 4096); S.draw(dict(exact=5000), tex['again'], 4096)
             cmp_ = S.tex(FM.rgba32_float)
-            for k in ways: S.draw(k, tex[k['name']]); T = S.f['tile'].to_numpy() if 'old' not in k and 'none' not in k else None; N = (lambda T: np.unpackbits(np.ascontiguousarray(T).view(np.uint8), axis=-1).sum(-1)) if T is not None else None; k['said'] = '' if T is None else 'lamps a tile: in dispute %.1f (most %d, in %.2f of the tiles), others %.1f; own %.4f a pixel' % (N(T[..., 2:]).mean(), N(T[..., 2:]).max(), (N(T[..., 2:]) > 0).mean(), N(T[..., :2]).mean(), S.f['args'].to_numpy().view(np.uint32)[9] / (w * h))
+            for k in ways: S.draw(k, tex[k['name']]); T = S.f['tile'].to_numpy() if 'old' not in k and 'none' not in k else None; N = (lambda T: np.unpackbits(np.ascontiguousarray(T).view(np.uint8), axis=-1).sum(-1)) if T is not None else None; S.many_n = N(T[..., 2:]) if T is not None else S.__dict__.get('many_n'); k['said'] = '' if T is None else 'lamps a tile: in dispute %.1f (most %d, in %.2f of the tiles), others %.1f; own %.4f a pixel' % (N(T[..., 2:]).mean(), N(T[..., 2:]).max(), (N(T[..., 2:]) > 0).mean(), N(T[..., :2]).mean(), S.f['args'].to_numpy().view(np.uint32)[9] / (w * h))
             e = S.d.create_command_encoder(); [S.go(e, S.kernel('picture', 'csEncode'), (w, h), tA=tex[n], outA=fin[n]) for n in names]; S.submit(e); S.d.wait_for_idle()
             for n in names[:2]:  # the pictures by many rays are kept from run to run (`fresh`: draw them again)
                 if keep: fin[n] = S.d.create_texture(width=w, height=h, format=FM.rgba16_float, usage=TU.shader_resource, data=np.ascontiguousarray(np.load(kept[n])))
@@ -136,3 +136,4 @@ if __name__ == '__main__':
             for n in names:
                 save(f'{ROOT}/try/{tag}-{t:g}-{n.replace(":", "_")}.png', fin[n].to_numpy()[..., :3])
                 if n != 'exact': d = compare(S, fin[n], fin['exact'], out=cmp_)[..., 0] * 100; print(f'  {n:24} error {d.mean():.3f}  99th {np.quantile(d, .99):.2f}  99.9th {np.quantile(d, .999):.2f}', *[k['said'] for k in ways if k['name'] == n], flush=True)
+                if n != 'exact' and 'by' in a and S.__dict__.get('many_n') is not None: c = S.many_n.repeat(8, 0).repeat(8, 1)[:h, :w]; print('      error by lamps in dispute', '  '.join(f'{lo}-{hi}: {d[(c >= lo) & (c <= hi)].mean():.3f} ({((c >= lo) & (c <= hi)).mean():.2f})' for lo, hi in ((0, 0), (1, 1), (2, 2), (3, 4), (5, 6), (7, 9), (10, 64)) if ((c >= lo) & (c <= hi)).any()), flush=True)
