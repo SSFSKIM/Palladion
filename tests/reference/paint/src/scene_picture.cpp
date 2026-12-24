@@ -562,6 +562,7 @@ struct Maker {
         if (!lies()) return std::nullopt;
         return fielded(i, *used, std::move(p));
     }
+    if (!used->grain.image.is_zero() && used->grain.strength != 0) refuse(i, "a gradient with grain");
     p.kind = used->kind == Kind::Linear ? Paint::Kind::Linear : Paint::Kind::Radial;
     p.spread = spread_of(used->spread);
     p.space = space_of(used->interpolation);
@@ -942,6 +943,7 @@ struct Maker {
     if (!mine(i)) return;
     if (of == Of::Card ? lit(i) != lit(card) : lit(i))
       refuse(i, of == Of::Card ? "a drawing in another light than its card" : "a drawing on the screen in scene light");
+    if (fill > 0 && n.paints && n.paints->edge) refuse(i, "a fill with a soft edge");
     const Affine m = times(frame, placed(i));
     for (double v : m)
       if (!std::isfinite(v)) refuse(i, "a transform that is not finite");
@@ -1124,6 +1126,7 @@ struct Maker {
     if (clip) {
       const S::Path2D* p = node(*clip).kind_as_Path2D();
       if (!p) refuse(*clip, "a clip that is no path");
+      if (const auto& used = scene.nodes[*clip].paints; used && used->edge) refuse(*clip, "a clip with a soft edge");
       if (p->source_type() == S::PathSource::LatticeLines) refuse(*clip, "a lattice as a clip");
       const Affine m = times(frame, placed(*clip));
       finite_or_refuse(*clip, {m[0], m[1], m[2], m[3], m[4], m[5]}, "a clip's transform");
