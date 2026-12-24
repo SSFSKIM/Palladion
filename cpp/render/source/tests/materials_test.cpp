@@ -63,6 +63,34 @@ struct Told : ISurfaceMaterial {
         return good ? metalRough(p.base, p.metal, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
+// `ink`, wherever all that it is told of the light holds: of a sun it names, of one that gives none, and of a third.
+struct Painter : IPaintedSurface {
+    struct Params { float3 ink; float3 sun, other; float lux, less; };
+    static const uint reads = 0u;
+    static const uint lamps = 2u;
+    static bool near(float a, float b, float off) { return abs(a - b) <= off; }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const ArrivingLamp sun = light.lamps[0], dark = light.lamps[1];
+        const float white = p.lux / 3.14159265, falls = max(dot(at.normal, p.sun), 0.0), beside = max(dot(at.normal, p.other), 0.0);
+        bool good = all(abs(sun.toLamp - p.sun) < 1e-3) && near(sun.facing.value, dot(at.normal, p.sun), 2e-3) && near(sun.facing.slope.x, dot(at.normalX, p.sun), 2e-3);
+        good = good && near(sun.light.x, white, 0.01 * white) && near(sun.light.z, white, 0.01 * white) && sun.arrives.value == 1.0 && near(sun.lit.value, falls, 2e-3);
+        good = good && dark.arrives.value == 0.0 && dark.light.x == 0.0;
+        good = good && near(light.rest.y, p.less / 3.14159265 * beside, 0.01 * white) && near(light.together.value, falls + beside * p.less / p.lux, 5e-3);
+        good = good && near(light.open.value, 1.0, 1e-3) && light.highlight.x >= 0.0 && light.highlight.x < 1e4;
+        return good ? shown(p.ink) : shown(float3(1.0, 0.0, 1.0));
+    }
+};
+struct Glows : IPaintedSurface {
+    struct Params { float3 light; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return asLight(p.light); }
+};
+struct Shines : ISurfaceMaterial {
+    struct Params { float3 light; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return Material::lightOnly(p.light); }
+};
 struct Stripes : ISurfaceMaterial {
     struct Params { float3 base; Tex2D paper; Sampler s; float amount; };
     static const uint reads = kReadsUv;
@@ -295,6 +323,64 @@ TEST_F(Materials, SurfacesOfOneShaderHaveTheirOwnValuesAndTextures) {
   EXPECT_GT(left, 1000u);
   EXPECT_GT(right, 1000u);
   EXPECT_LT(off, 40u);  // where the two lie in one pixel
+}
+
+// Of the hills and the card, whose rotations are of their own.
+const auto kPaint = [](const std::string& type, const auto& values, std::vector<U> (*lamps)(eval::test::Package&), double exposure = 0) {
+  return [=](eval::test::Package& s, U hills, U card) {
+    for (U n = 0; n < s.pkg->composition->nodes.size(); ++n)
+      if (auto* light = s.pkg->composition->nodes[n]->kind.AsLight()) light->casts_shadows = false;
+      else if (s.pkg->composition->nodes[n]->kind.AsCamera()) s.base(n, P::ExposureEv100, constant({exposure}));
+    const std::vector<U> named = lamps(s);
+    for (const U n : {hills, card}) {
+      const U shader = s.shader(type == "Shines" ? At::SurfaceMaterial : At::PaintedSurface, type, kLook);
+      s.shader_of(shader).lamps = named;
+      for (const auto& [name, value] : values) s.shader_value(shader, name, value);
+      s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+    }
+  };
+};
+using Values = std::vector<std::pair<std::string, std::vector<double>>>;
+
+TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
+  // A sun turned by 0.5 about x and one by 0.7 about y; both shine along their own -z.
+  static constexpr double kLux = 6, kLess = 2, kA = 0.5, kB = 0.7;
+  const auto lamps = [](eval::test::Package& s) -> std::vector<U> {
+    for (U n = 0; n < s.pkg->composition->nodes.size(); ++n)
+      if (s.pkg->composition->nodes[n]->kind.AsLight()) s.base(n, P::Illuminance, constant({0}));
+    std::vector<U> all;
+    for (const auto& [lux, turn] : {std::pair{kLux, std::vector<double>{std::sin(kA / 2), 0, 0, std::cos(kA / 2)}}, {0.0, {0, 0, 0, 1}}, {kLess, {0, std::sin(kB / 2), 0, std::cos(kB / 2)}}}) {
+      all.push_back(s.light());
+      s.pkg->composition->nodes[all.back()]->kind.AsLight()->casts_shadows = false;
+      s.base(all.back(), P::Illuminance, constant({lux})), s.base(all.back(), P::LightColor, constant({1, 1, 1})), s.base(all.back(), P::Rotation, constant(turn));
+    }
+    all.pop_back();
+    return all;
+  };
+  const Values values = {{"ink", {0.2159, 0.7157, 0.0331}}, {"sun", {0, -std::sin(kA), std::cos(kA)}}, {"other", {std::sin(kB), 0, std::cos(kB)}}, {"lux", {kLux}}, {"less", {kLess}}};
+  for (const double exposure : {0.0, 2.0}) {
+    Pictures out;
+    ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Painter", values, +lamps, exposure)}, out));
+    std::size_t ink = 0, wrong = 0;
+    for (std::size_t k = 0; k + 2 < out.at(0).size(); k += out[0].size() / (kWide * kHigh)) {
+      const std::uint8_t* c = out[0].data() + k;
+      ink += std::abs(c[0] - 128) <= 1 && std::abs(c[1] - 219) <= 1 && std::abs(c[2] - 51) <= 1;
+      wrong += c[0] > 180 && c[1] < 120 && c[2] > 180;
+    }
+    EXPECT_GT(ink, 1500u) << exposure;
+    EXPECT_EQ(wrong, 0u) << exposure;
+  }
+}
+
+TEST_F(Materials, AnAnswerOfLightIsLight) {
+  const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
+  const Values light = {{"light", {0.8, 0.2, 0.05}}};
+  Pictures glows, shines, brighter;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Glows", light, +none)}, glows));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Shines", light, +none)}, shines));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Glows", light, +none, -1.0)}, brighter));
+  expect_alike(glows, shines);
+  EXPECT_GT(apart(glows.at(0), brighter.at(0)).second, 1000u);
 }
 
 TEST_F(Materials, ASurfaceThatLetsLightThroughIsRefusedByName) {

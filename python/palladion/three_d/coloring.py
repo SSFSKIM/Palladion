@@ -290,7 +290,7 @@ def surface_look(node, what: str, *, material, color, default, color_by=None, pa
               "occlusion": occlusion is not None}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)
-    wear_material(node, what, material, (0.5, 0.5, 0.5) if default == "height" else srgb_to_linear(_color(default)))
+    wear_material(node, what, material, srgb_to_linear(_color(default)) if getattr(material, "_own", False) and default != "height" else (0.5, 0.5, 0.5))
     if color is not None:
         node.base_color = srgb_to_linear(_color(color))
 
