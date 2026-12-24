@@ -81,10 +81,11 @@ int curve_exponent(const detail::EvalImpl& e, const eval::NodePrep& p, const det
 
 namespace detail {
 /// Everything a memoized geometry step reads (its sources' input list, D7): the node (its
-/// constants: the curve's or ExprPath's program, the curve's parameter range and declared cuts,
+/// constants: the curve's, ExprPath's or LinearPath's program (a switch's drawn alternate's: its Choice says which), the curve's parameter range and declared cuts,
 /// the morph's bake, the path operations and their source, a glyph's items); every value its
-/// live reads took, in the step's order; the instant if its expressions read time themselves;
-/// a glyph's Choice; a morph's progress; a trim's and dash's TrimStart, TrimEnd and DashOffset;
+/// live reads took, in the step's order, and the instant if its expressions read time themselves,
+/// or, of a curve, the values its expressions make of the two (SourcePrep::curve_split);
+/// a glyph's or a switch's Choice; a morph's progress; a trim's and dash's TrimStart, TrimEnd and DashOffset;
 /// a curve's tolerance exponent. A warp, a box read in a frame and every other source are run as
 /// they are (D3; open.cpp sets which nodes come here).
 ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step,
@@ -92,15 +93,27 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
   const std::uint32_t i = step.node;
   const eval::NodePrep& p = o.e->nodes[i];
   const eval::EvaluatedNode& n = node(sc, i);
+  const eval::SourcePrep& source = p.drawn(n);
   Encoder h("palladion.scene.memo.geometry.v1");
-  h.u32(i).u64(step.reads.size());
-  for (std::uint32_t r : step.reads) h.u64(bits(sc.reads[r]));
-  h.u8(o.varies->geometry_time(i) ? 1 : 0);
-  if (o.varies->geometry_time(i)) h.u64(std::uint64_t(t));
+  h.u32(i).u8(source.curve_split ? 1 : 0);
+  if (source.curve_split) {
+    const eval::Program& instant = source.curve_split->instant;
+    std::vector<double> values(instant.output_count());
+    instant.evaluate(eval::Point{eval::FrameGrid::seconds(t), {}, sc.reads}, std::span<double>(values));
+    h.u64(values.size());
+    for (double v : values) h.u64(bits(v));
+  } else {
+    const std::span<const std::uint32_t> reads = o.e->reads_taken(step, sc);
+    const bool time = p.switches ? source.own_time : o.varies->geometry_time(i);
+    h.u64(reads.size());
+    for (std::uint32_t r : reads) h.u64(bits(sc.reads[r]));
+    h.u8(time ? 1 : 0);
+    if (time) h.u64(std::uint64_t(t));
+  }
   if (p.chooses) h.u64(bits(n[P::Choice][0]));
   if (p.morph) h.u64(bits(n[P::MorphProgress][0]));
   if (p.ops.any) h.u64(bits(n[P::TrimStart][0])).u64(bits(n[P::TrimEnd][0])).u64(bits(n[P::DashOffset][0]));
-  if (p.curve) h.u32(std::uint32_t(curve_exponent(*o.e, p, at(o, sc, i))));
+  if (source.curve) h.u32(std::uint32_t(curve_exponent(*o.e, p, at(o, sc, i))));
   return h.done();
 }
 }  // namespace detail
@@ -141,7 +154,8 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
     return "geometry";
   if (a.geometry.path && a.geometry.path != b.geometry.path &&
       (a.geometry.path->verbs != b.geometry.path->verbs || a.geometry.path->complete != b.geometry.path->complete ||
-       (!a.geometry.path->complete && a.geometry.path->refusal != b.geometry.path->refusal) ||
+       (!a.geometry.path->complete &&
+        (a.geometry.path->refusal != b.geometry.path->refusal || a.geometry.path->loose != b.geometry.path->loose)) ||
        a.geometry.path->points.size() != b.geometry.path->points.size() ||
        std::memcmp(a.geometry.path->points.data(), b.geometry.path->points.data(),
                    a.geometry.path->points.size() * sizeof(double)) != 0))
@@ -162,17 +176,17 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
 
 /// What a worker's scene leaves stale at a frame under presence (Varies::needed_at): the values of the
 /// steps nothing present there needs, which no step runs until something does. Per node, the
-/// properties whose steps are not needed (a bit per PropertyId) and whether its transform, paint and
-/// geometry steps are not; per read, whether a step not needed takes it and none needed does.
+/// properties whose steps are not needed and whether its transform, paint and geometry steps are not;
+/// per read, whether a step not needed takes it and none needed does.
 struct Stale {
-  std::vector<std::uint64_t> properties;
+  std::vector<eval::PropertySet> properties;
   std::vector<char> transform, paint, opacity, geometry, gradient, read;
 };
 
 Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
   Stale st;
   const std::size_t count = o.e->nodes.size(), reads = o.resident.reads.size();
-  st.properties.assign(count, 0);
+  st.properties.assign(count, {});
   st.transform.assign(count, 0);
   st.paint.assign(count, 0);
   st.opacity.assign(count, 0);
@@ -196,7 +210,7 @@ Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
       continue;
     }
     switch (step.kind) {
-      case eval::EvalStep::Kind::Property: st.properties[step.node] |= std::uint64_t(1) << std::uint32_t(step.property); break;
+      case eval::EvalStep::Kind::Property: st.properties[step.node].add(step.property); break;
       case eval::EvalStep::Kind::Transform: st.transform[step.node] = 1; break;
       case eval::EvalStep::Kind::Paint: st.paint[step.node] = 1; break;
       case eval::EvalStep::Kind::Geometry: st.geometry[step.node] = 1; break;
@@ -206,6 +220,34 @@ Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
   }
   for (std::size_t r = 0; r < reads; ++r) st.read[r] = st.read[r] && !taken[r];
   return st;
+}
+
+bool same_field(const eval::EvaluatedPaint::Field& a, const eval::EvaluatedPaint::Field& b) {
+  const auto bits = [](const auto& x, const auto& y) { return std::memcmp(x.data(), y.data(), sizeof x) == 0; };
+  const auto numbers = [](const eval::EvaluatedPaint::Field& f) { return std::array{f.from, f.to, f.width, f.height, f.offset, f.softness, f.grain_strength}; };
+  const auto of = [](const eval::EvaluatedPaint::FieldSet& s) { return std::array{s.weight, s.low, s.high, s.softness_high}; };
+  return bits(numbers(a), numbers(b)) && a.grain == b.grain && bits(a.grain_place, b.grain_place) && a.grain_size == b.grain_size && a.keeps_width == b.keeps_width &&
+         std::ranges::equal(a.sets, b.sets, [&](const auto& x, const auto& y) {
+           return x.picture == y.picture && x.distance == y.distance && x.softness == y.softness && bits(of(x), of(y));
+         });
+}
+
+bool same_form(const eval::EvaluatedPaint::Form* a, const eval::EvaluatedPaint::Form* b) {
+  if (!a || !b) return a == b;
+  const auto bits = [](const auto& x, const auto& y) { return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0); };
+  const auto of = [](const eval::EvaluatedPaint::FormLight& l) {
+    return std::array{l.lamp[0], l.lamp[1], l.lamp[2], l.at, l.softness, l.gain, l.reach, l.from, l.to, l.cut, l.rim_from, l.rim_to, l.grain};
+  };
+  return a->pieces == b->pieces && bits(a->marks->points, b->marks->points) && bits(std::array{a->melt, a->stroke_reach, a->stroke_share}, std::array{b->melt, b->stroke_reach, b->stroke_share}) &&
+         a->strokes == b->strokes && bits(a->strokes_place, b->strokes_place) &&
+         std::ranges::equal(a->lights, b->lights, [&](const auto& x, const auto& y) { return bits(of(x), of(y)) && bits(x.stops, y.stops); });
+}
+
+bool same_corners(const eval::EvaluatedPaint& a, const eval::EvaluatedPaint& b) {
+  if (a.net != b.net || !a.corners != !b.corners) return false;
+  if (a.corners == b.corners) return true;
+  const auto &x = a.corners->points, &y = b.corners->points;
+  return x.size() == y.size() && std::memcmp(x.data(), y.data(), x.size() * sizeof(double)) == 0;
 }
 
 bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optional<eval::EvaluatedPaint>& b) {
@@ -218,7 +260,8 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
          a->interpolation == b->interpolation && a->premultiplied == b->premultiplied && bits(a->place, b->place) &&
          bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && bits(a->sigma, b->sigma) &&
          std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) && a->tinted == b->tinted &&
-         a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v;
+         a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v &&
+         same_field(a->field, b->field) && same_form(a->form.get(), b->form.get()) && same_corners(*a, *b);
 }
 
 /// The first difference between a scene a worker ran steps in (`a`) and the scene evaluated in
@@ -244,7 +287,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     const bool transform_stale = stale.transform[i] != 0, paint_stale = stale.paint[i] != 0,
                opacity_stale = paint_stale || stale.opacity[i] != 0, geometry_stale = stale.geometry[i] != 0;
     for (std::size_t k = 0; k < eval::kPropertyCount; ++k)
-      if (!(stale.properties[i] >> k & 1u) && !bits(x.properties[k], y.properties[k]))
+      if (!stale.properties[i].has(P(k)) && !bits(x.properties[k], y.properties[k]))
         return at + "property " + std::to_string(k);
     if (!transform_stale && ((!exempt && !bits(x.world, y.world)) || !bits(x.local, y.local))) return at + "transform";
     if ((!paint_stale && x.visible != y.visible) ||
@@ -273,7 +316,8 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
         (x.geometry.path->verbs != y.geometry.path->verbs || !bits(x.geometry.path->points, y.geometry.path->points) ||
          !bits(x.geometry.path->widths, y.geometry.path->widths) ||
          x.geometry.path->complete != y.geometry.path->complete ||
-         (!x.geometry.path->complete && x.geometry.path->refusal != y.geometry.path->refusal)))
+         (!x.geometry.path->complete &&
+          (x.geometry.path->refusal != y.geometry.path->refusal || x.geometry.path->loose != y.geometry.path->loose))))
       return at + "points";
   }
   if (a.reads.size() != b.reads.size()) return "read count";
@@ -406,7 +450,7 @@ struct Worker::State {
   State(const State&) = delete;
   State& operator=(const State&) = delete;
 
-  static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&, bool layers);
+  static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&, bool layers = false);
   std::shared_ptr<const FrameDescription> oracle(std::int64_t frame, const eval::Shutter&);
   /// The first of the frames that are alike with `frame` and follow one another up to it (OpenedScene::runs). What goes by a
   /// frame's number goes by this one's, so that they stay alike.
@@ -442,12 +486,12 @@ struct Worker::State {
     } else {
       o.e->run_step(sc, s, t, {}, &table);
     }
-    // A rank's step moves its node in the paint order and nothing a record or a local holds (D6):
-    // no field of a Draw2 reads ZIndex or PaintRank, which only the paint order reads
-    // (frame_snapshot.cpp's paint(), and range.cpp's analysis), so its records and scene maps hold
-    // and its mover is placed again from the scene. The self-check's from-scratch comparison of
+    // A rank's or an order's step moves its node in the paint order and nothing a record or a local
+    // holds (D6): no field of a Draw2 reads ZIndex, PaintRank or Order, which only the paint order
+    // reads (eval/paint_order.h; and Order the node's visibility, its paint step's), so its records
+    // and scene maps hold and its mover is placed again from the scene. The self-check's from-scratch comparison of
     // every description holds this to the oracle (AFrameWhereOnlyARankMovesKeepsItsRecords).
-    if (step.kind == eval::EvalStep::Kind::Property && (step.property == P::ZIndex || step.property == P::PaintRank)) {
+    if (step.kind == eval::EvalStep::Kind::Property && (step.property == P::ZIndex || step.property == P::PaintRank || step.property == P::Order)) {
       if (const std::int32_t m = o.mover_at[i]; m >= 0) clock.movers[std::size_t(m)].dirty = true;
       return;
     }
@@ -992,12 +1036,13 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       ~Last() { last = records == before ? nullptr : std::move(made); }
     } last{s.last_block, ctx.block, s.counts.records_made};
     auto d = w.run(std::move(hold));
-    for (std::size_t u = 0; u < w.unresolved().size(); ++u) {
-      const auto& [node, time] = w.unresolved()[u];
-      const eval::PathRefusal why = eval::path_refusal(w.refusals()[u], time);
-      own.add(why.code, "frame " + std::to_string(frame) + ", node " + std::to_string(node) + ": " + why.text);
-    }
+    eval::settle_incomplete(w.unresolved(), frame, *o.e->pkg->composition(), ev.grid(), own);
     if (d) {
+      for (const eval::IncompleteDraw& x : w.unresolved()) {
+        const auto of = std::ranges::find(d->loose, x.node, &eval::IncompleteDraw::node);
+        if (of == d->loose.end()) d->loose.push_back(x);
+        else if (x.loose.bound > of->loose.bound) *of = x;
+      }
       // Every transform and every light finite, every panel's sides at right angles (validate_snapshot's rules); where one is not, the snapshot's own
       // check names it, with its message.
       bool ok = true;
@@ -1063,7 +1108,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       if (const std::string d = detail::compare_with_oracle(*out, *oracle); !d.empty()) defect(frame, shutter.steps, d);
     }
   }
-  for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
+  for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, {}) = x;
   return layered ? layered : out;
 }
 

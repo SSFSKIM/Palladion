@@ -134,7 +134,7 @@ TEST(ShutterGpuOwn, AStillSceneUnderALightThatDimsIsOneViewUnderItsMean) {
 // edge, which counts where little moves; and a formula's corners go straight between the instants that it is known at.
 double allowed(const Shutter& s) { return s.shapes ? 1.7 : s.ortho ? 1.3 : 1; }
 
-TEST_P(ShutterGpu, WhatMovesIsAsNearALongExposureAsEightStepsOrNearer) {
+TEST_P(ShutterGpu, WhatMovesIsAboutAsNearALongExposureAsEightSteps) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
@@ -158,7 +158,7 @@ TEST_P(ShutterGpu, WhatMovesIsAsNearALongExposureAsEightStepsOrNearer) {
 }
 
 // Each step's overlay lies over that step's own part of the light: where nothing else moves the picture is that of eight
-// plain steps, samples and all, and where something does it is nearer a long exposure under the same eight overlays.
+// plain steps, samples and all, and where something does it is about as near a long exposure under the same eight overlays, or nearer.
 TEST_P(ShutterGpu, AnOverlayThatChangesLiesOverItsOwnPartOfTheShutter) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";

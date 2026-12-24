@@ -22,10 +22,10 @@ from palladion.ir import schema_fb as fb
 from . import effects
 from . import stepping as _stepping
 from .handle import Mobject
-from .membership import _PROBE, last_held, owner_of
+from .membership import _PROBE, _affine, last_held, owner_of
 from .owner import LayoutOwner, Owner
 from .stepping import CALL
-from .frame import add
+from .frame import Turned, add, mul
 from .values import fold, is_expr
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -124,10 +124,10 @@ class Layer(Owner):
 
     def set_mask(self, mask, by: str | None = None) -> Layer:
         """Shows the layer by how much `mask` covers, or by how light it is (`by="luminance"`); None ends that."""
+        self._edited("its mask")
         if by is not None:
             if by not in _MASK_BY:
                 raise ValueError(f"by is one of {', '.join(map(repr, _MASK_BY))}, not {by!r}")
-            self._edited("its mask")
             self.node.mask_kind = _MASK_BY[by]
         if mask is not None and not isinstance(mask, Mobject):
             raise TypeError(f"a mask is an object, not {type(mask).__name__}")
@@ -162,10 +162,11 @@ class Layer(Owner):
         return self
 
     def _edited(self, what: str) -> None:
+        from .at_line import FilmHolds
         from .handle import _guard_edit, is_view
 
         if is_view(self) or _IN_CALL and CALL.get() is not None:
-            raise NotImplementedError(f"{self!r}: {what} does not change to another object during the scene: animate the one "
+            raise FilmHolds(f"{self!r}: {what} does not change to another object during the scene: animate the one "
                                       "it has, `layer.clip.animate` or `layer.mask.animate`, or lay two layers and fade "
                                       "from one to the other")
         _guard_edit(self)
@@ -238,12 +239,12 @@ class Layer(Owner):
 
         moves = [(h, src, self) for h, src in entering if not getattr(src, "KEEPS_MEMBERS_PLACED", False)]
         moves += [(h, self, dst) for h, dst in leaving if not isinstance(dst, LayoutOwner)]
-        edits = [(h, map_, line_scale(src) / line_scale(dst)) for h, src, dst in moves
+        edits = [(h, map_, fold(line_scale(src) / line_scale(dst))) for h, src, dst in moves
                  if (map_ := self._between(h, src, dst)) is not None]
         saved, widths = [], []
         try:
             for h, (L, t), wider in edits:
-                widths += widen(h, wider, L)
+                widths += widen(h, wider, [L])
                 for c in _converted(h):
                     saved.append(_snapshot(c))
                     _apply(c, L, t)
@@ -266,12 +267,12 @@ class Layer(Owner):
                                  "into the layout")
             sides.append((np.identity(3), [0., 0., 0.]) if o is None else _down(o, h))
         (S, s), (D, d) = sides
-        if np.array_equal(S, D) and all(a is b or not is_expr(a) and not is_expr(b) and a == b for a, b in zip(s, d)):
+        if all(a is b or not is_expr(a) and not is_expr(b) and a == b for a, b in zip([*S.flat, *s], [*D.flat, *d])):
             return None
         off = [add(a, -b) for a, b in zip(s, d, strict=True)]
-        if any(is_expr(fold(v)) for v in off):
+        if S.dtype == object or D.dtype == object or any(is_expr(fold(v)) for v in off):
             raise ValueError(f"{h!r} cannot be kept where it is drawn as it {'joins' if dst is self else 'leaves'} {self!r}, "
-                             "whose place follows a value: change what the layer holds before its place follows it")
+                             "whose place, turn or size follows a value: change what the layer holds before it follows one")
         size = np.linalg.svd(D, compute_uv=False)
         if not size[0] > 0 or size[-1] <= 1e-12 * size[0]:
             raise ValueError(f"{h!r} cannot join {dst!r}, which has no size: nothing maps into it")
@@ -279,30 +280,39 @@ class Layer(Owner):
         return Di @ S, Di @ np.array(off, float)
 
 
-def line_scale(owner) -> float:
-    """How much wider lines are drawn in `owner` than they say."""
+def line_scale(owner):
+    """How much wider lines are drawn in `owner` than they say: a number, or what follows its size."""
     out = 1.0
     while owner is not None:
         if getattr(owner, "_strokes_scale", False):
             x, y = (fold(v) for v in owner.node.base("scale")[:2])
-            if is_expr(x) or is_expr(y):
-                return 1.0
-            out *= abs(x * y) ** .5 or 1.0
+            out = mul(out, X.sqrt(abs(x * y)) if is_expr(x) or is_expr(y) else abs(x * y) ** .5 or 1.0)
         owner = owner_of(owner)
     return out
 
 
-def widen(h, wider: float, by) -> list:
+def _sizes(L):
+    """How much larger a linear map draws what lies in the picture."""
+    if isinstance(L, Turned):
+        return 1.0
+    if L.dtype != object:
+        return abs(np.linalg.det(L[:2, :2])) ** .5
+    return fold(X.sqrt(abs(add(mul(L[0, 0], L[1, 1]), mul(-1.0, mul(L[0, 1], L[1, 0]))))))
+
+
+def widen(h, wider, maps: list) -> list:
     """Keeps the lines of `h` as wide as they are drawn, where it goes from one group to another in which lines are drawn
-    `wider` times narrower and the map `by` sizes it. Gives what it changed, as (node, the width before)."""
-    out = []
-    size = abs(np.linalg.det(np.asarray(by, float)[:2, :2])) ** .5
-    stack = [(h, wider, size > 0)]
+    `wider` times narrower and the linear `maps`, one after another, size it. Gives what it changed, as (node, the width
+    before)."""
+    out, size = [], 1.0
+    for L in maps:
+        size = mul(size, _sizes(L))
+    stack = [(h, wider, is_expr(size) or size > 0)]
     while stack:
         m, w, sized = stack.pop()
         if sized and getattr(m, "_strokes_scale", False):
-            w /= size  # `by` sizes its lines with it
-        if abs(w - 1) < 1e-9:
+            w = fold(w / size)  # the maps size its lines with it
+        if not is_expr(w) and abs(w - 1) < 1e-9:
             continue
         if m.node is not None and hasattr(type(m.node), "stroke_width"):
             out.append((m.node, m.node.base("stroke_width")))
@@ -318,7 +328,7 @@ def _down(owner, member) -> tuple:
     while (o := owner_of(h)) is not None:
         groups, h = o._member_groups(h, groups), o
     (a, off), = groups
-    return (a[1:] - a[0]).T, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
+    return _affine(a, off)
 
 
 def _listed(mobjects) -> list:

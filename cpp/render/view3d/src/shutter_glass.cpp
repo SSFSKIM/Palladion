@@ -28,7 +28,7 @@ using enum gpu::Access;
 constexpr U kSolid = lit_step::FrontAround + 1, kOpen = kSolid + 1;  // the ports after lit_step's
 enum LitComponent : U { Ow, S, Edge, Depth, Store };  // graph::kY10's
 constexpr U kGlass = id_step::kSlots, kLayer = kGlass + glass_step::kSlots, kSlots = kLayer + 1;
-constexpr glass_step::Own kOwn{kGlass, 0, 1, id_step::kIds, raster_step::kDepth, id_step::kAddresses};
+constexpr glass_step::Own kOwn{kGlass, 0, 1, id_step::kIds, raster_step::kDepth, raster_step::kMeshes, id_step::kAddresses};
 enum Pass : U { Addresses, Solid, ClearHeads, InitPools, ClearTiles, ClearLayer, Build, Route, Arguments, Layer, Resolve, Report, kPasses };
 constexpr const char* kNames[] = {"addresses", "solid", "clear.heads", "pools", "clear.tiles", "clear", "build", "route", "arguments", "layer", "lists", "report"};
 enum Pipeline : U { CsAddresses, DrawIds, CsRoute, CsRefs, DrawCutIds, DrawOpen, GlassStep };
@@ -134,7 +134,7 @@ Sizes sizes(const SizeContext& c) {
   const auto& f = data_of(c.frame);
   if (s.error = lit_step::refusal(c, f); !s.error.empty()) return s;
   s.slots[1] += lit_step::bytes(f);
-  s.slots[id_step::kAddresses] += lit_step::head_words(*c.nodes.front()) * sizeof(Address);
+  for (U t : {U(raster_step::kMeshes), U(id_step::kAddresses)}) s.slots[t] += lit_step::head_words(*c.nodes.front()) * sizeof(Address);
   s.slots.resize(kSlots, 0);
   s.extents.assign(kSlots, {0, 0});
   for (U t : {raster_step::kColor, raster_step::kDepth}) s.extents[t] = {c.width, c.height};

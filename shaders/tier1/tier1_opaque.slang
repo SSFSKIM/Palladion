@@ -29,7 +29,7 @@ struct OpaqueOut {
 
 [ForceInline]
 OpaqueOut opaque<let NL : int>(VSOut i, bool front) {
-    DrawRec d = gScene.draws[i.draw];
+    Look d = lookOf(i.draw);
     d.base.rgb = surfaceColour(d, i.value);
     holdMaterial(d);
     OpaqueOut o;

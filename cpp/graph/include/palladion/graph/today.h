@@ -49,6 +49,9 @@ const char* output_kind_id(OutputKind k);
 /// Registers the logical half of today's four kinds (their implementations are N4's and N5's).
 void register_today_kinds(Registry& r);
 
+/// Which of a shutter's `steps`, a multiple of four, each of a pair's two views stands at: the first the one after the middle
+/// of its half, which lies between two of them, and the second the one before its own.
+constexpr std::uint32_t view_step(std::uint32_t view, std::uint32_t steps) { return view ? steps - 1 - steps / 4 : steps / 4; }
 /// The roots asked of today's graph: an output node per kind in `outputs`, each reading the picture under an Output
 /// root; a cache write on the engine.out.rgba8 node (added when `outputs` lacks it, else the same node); the ids root on
 /// the picture. Any set, the empty one included, is a legal ask.
@@ -105,11 +108,19 @@ std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
 /// each pixel alone and from those round it, and the texture one makes, a kind for each form it may be stored in.
 inline constexpr char kPackageEffect[] = "package.effect", kPackageFilter[] = "package.filter";
 const char* package_texel_kind(schema::TexelFormat f);
+/// How a call is made at an output's size (package::Package::passes says it): how many passes a shader that has several
+/// runs, 0 for one that runs once, and whether each gives its picture a size of its own.
+struct ShaderPasses {
+  std::uint32_t count = 0;
+  bool sized = false;
+};
+using PassesOf = std::function<ShaderPasses(const scene::ShaderCall&)>;
 /// Whether a call's values are read from memory, as they and its handles are more than a pushed block has room for
 /// (cpp/shaderc/src/wrapper.h block_of).
-bool package_values_in_memory(const scene::ShaderCall& call);
-/// A call's parameters, in its kind's order: its hash, whether its values are in memory, and a texture's extent.
-Params package_params(const scene::ShaderCall& call);
+bool package_values_in_memory(const scene::ShaderCall& call, bool repeats);
+/// A call's parameters, in its kind's order: its hash, then what follows from it and the output (derived): whether its
+/// values are in memory, its passes, and whether those have sizes; and a texture's extent.
+Params package_params(const scene::ShaderCall& call, const ShaderPasses& passes);
 
 /// Whether a description's shutter is one that `two_views` looks up in two views, as far as the graph tells.
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots);
@@ -127,9 +138,10 @@ struct LayeredStep {
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
 /// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
 /// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view of a description of one
-/// 3D step reads, and `drawn` the parameters of the engine.cards2d that draws the rest of them, which comes after.
+/// 3D step reads, and `drawn` the parameters of the engine.cards2d that draws the rest of them, which comes after. Without
+/// `passes` every shader runs once, which changes no hash.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
                         std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
-                        const Params* drawn = nullptr);
+                        const Params* drawn = nullptr, const PassesOf& passes = {});
 
 }  // namespace palladion::graph

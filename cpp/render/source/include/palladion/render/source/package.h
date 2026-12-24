@@ -30,6 +30,7 @@ namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
 namespace palladion::render::exprnodes { class Package; }
 namespace palladion::render::sky { struct KeptViews; }
+namespace palladion::render::view3d { class DrawSets; }
 namespace palladion::render::package { class Package; }
 
 namespace palladion::render::source {
@@ -152,6 +153,7 @@ class FrameMaker final {
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
   std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
+  std::shared_ptr<view3d::DrawSets> draw_sets_;
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class draws no kept layers
   std::shared_ptr<coverage2d::PictureHistory> pictures_;
