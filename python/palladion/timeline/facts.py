@@ -15,7 +15,7 @@ from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 
 from .lens import _operands
-from .members import Members, WhichOne, _said, each, swaps
+from .members import Members, WhichOne, _said, each, swaps, which
 
 WHOLE = 0.0, 1.0  # a leaf's part of the time of the group whose clock it is on
 _LISTED = "foreground", None  # the order of what is in front, by which each change of it is taken in turn
@@ -121,6 +121,7 @@ class Facts:
         self.members = Members()  # who stands for whom, by the plays so far
         self.took: dict = {}  # id -> what it took the place of
         self.unsure: dict = {}  # id of a change of that -> it, and the two items that nothing puts in order
+        self.edits: dict = {}  # id -> an object, what it meant when a line last changed it by its name, that method, the line
         self.by, self.coming = None, []  # the item that asks, in a play, and what its replacements bring
         self.doubt = None  # two items that nothing puts in order, by which its answer goes
         self.front = list(scene._foreground)
@@ -426,13 +427,39 @@ class Facts:
             not ids.isdisjoint(_family([w.new])) for its in self.swaps for w in its) > len(swaps)
 
     # -- what is said ----------------------------------------------------------------------------
+    def edited(self, h, now, name: str) -> None:
+        """A line changed by `h.<name>` what that means there, `now`."""
+        from palladion.expr import call_site
+
+        if now is h:
+            self.edits.pop(id(h), None)
+        else:
+            self.edits[id(h)] = h, now, name, call_site()[:2]
+
+    def _take(self, item, source, target) -> object:
+        """`Members.take`, the change it made; warns where what comes back was meant to have been changed by its name."""
+        import warnings
+
+        from .presence import OffScreenWarning
+
+        self.members.take(item, source, target, self)
+        change = self.members.moments[-1].changes[-1]
+        for i in self.edits.keys() & change.came:
+            h, now, name, site = self.edits.pop(i)
+            warnings.warn_explicit(OffScreenWarning(
+                f"`{name}` of {which(h)} is made to {which(now)}, which stood for it by this line, and {_said(item)} then brings "
+                "the first back as it was. To change that one, do it while it is on the screen itself, or once what stood for "
+                "it is off (`scene.remove(b)`)"), OffScreenWarning, *site)
+        return change
+
     def _again(self, handles) -> None:
         """`handles` come on by their own names."""
         its = [h for h in handles if self.members.touches(h)]
         if its:
             self.members.begin()
         for h in its:
-            self.members.take(self.by, None, h, self)
+            self._take(self.by, None, h)
+
     def _come(self, given, handles) -> None:
         its = self._its(handles, itself=True)
         self._again(handles)
@@ -517,8 +544,7 @@ class Facts:
             self.members.begin()
         for s, w in names:
             self.by = w.item
-            self.members.take(w.item, w.old, w.new, self)
-            s.made = [*(s.made or ()), change := self.members.moments[-1].changes[-1]]
+            s.made = [*(s.made or ()), change := self._take(w.item, w.old, w.new)]
             self.took.update((id(new), old) for old, new in change.went)
         for s, w in names:
             if w.fades:

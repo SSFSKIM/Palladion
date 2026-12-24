@@ -482,12 +482,7 @@ class Lens:
         return self.at(item, handle).tree
 
     def prepare(self, item):
-        """Keep projected operands through planning, emission and checking.
-
-        The list model must see authored handles, both before planning and
-        at presence. Products of the preparation live until the transaction
-        ends; projected operands are restored before the second model run.
-        """
+        """Has `item` act on what stands for what it names, through planning, emission and checking, until the compile ends."""
         from palladion.mobject.handle import settling
 
         old, its = vars(item).copy(), _operands(item)

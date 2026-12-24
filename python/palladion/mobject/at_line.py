@@ -155,7 +155,7 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
         finally:
             _HELD = None
         try:
-            made = change(state.facts.members.name(self, state.facts), name, args, kwargs, setter=setter)
+            made = change(means := state.facts.members.name(self, state.facts), name, args, kwargs, setter=setter)
         except (NotImplementedError, TypeError, DiagnosticError) as e:
             if unread is None:
                 _say_as_written(e, name)
@@ -167,6 +167,7 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
             made.play(state._scene())
         elif made is not None:
             state._scene()._at_line(made, name)
+        state.facts.edited(self, means, name)
         return None if setter or name in _NOTHING else self
 
     edit.__code__ = edit.__code__.replace(  # read as the author's method
