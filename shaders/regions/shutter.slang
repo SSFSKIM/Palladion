@@ -343,7 +343,9 @@ struct Storing : IVisit {
     [mutating] void at(uint2 tile) {
         const uint t = tile.y * g.p->tiles.x + tile.x;
         uint had = g.kinds[t], n;
-        if ((had & bit) != 0u || (bit == kWhole && (g.own[t].n & kKeeps) != 0u)) return;
+        const bool glassy = (g.own[t].n & kKeeps) != 0u;
+        if ((had & bit) != 0u || (bit == kWhole && glassy)) return;
+        if (bit == kLight && !glassy && (g.which & 2u) != 0u) return;  // the pixels are all stored but for what glass does to them
         InterlockedOr(g.kinds[t], bit, had);
         if ((had & bit) != 0u) return;
         uint* to = bit == kWhole ? g.counts : g.varied;

@@ -59,6 +59,7 @@ struct Trial {
   U bands = of("PLD_BANDS");         // or band after band
   bool show = of("PLD_FOLD_SHOW"), split = of("PLD_FOLD_SPLIT"), general = of("PLD_FOLD_GENERAL");
   bool laden = of("PLD_LADEN");       // the general kernels with the overlay's code for all of their tiles
+  bool all = of("PLD_STORE_ALL");     // every pixel of the first view is stored where the raster is read for the motions
   bool unsorted = of("PLD_NO_MASK");  // today's chain, every tile from both views
 };
 const Trial& trial() { static const Trial t; return t; }
@@ -438,10 +439,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       case BuildGlass: return glass_step::build(pc.device_class, nodes.front(), o);
       case MotionOf: {
         if (!v && member.fold && !glassy)
-          return compute({own(slot(v, Motions), Read, cs), own(slot(v, Color), Read, cs), own(slot(v, Depth), Read, cs), own(Own, ReadWrite, cs)}, 1, 100'000);
+          return compute({own(slot(v, Motions), Read, cs), own(slot(v, Color), Read, cs), own(slot(v, Depth), Read, cs), own(Own, ReadWrite, cs), own(fold(FoldPixels), Write, cs), own(fold(FoldPixelsS), Write, cs)}, 1, 100'000);
         auto p = compute({own(slot(v, Motions), Read, cs), own(slot(v, Color), Read, cs), own(slot(v, Depth), Read, cs), own(slot(v, Ow), v || member.fold ? ReadWrite : Write, cs), own(slot(v, S), v || member.fold ? ReadWrite : Write, cs),
                           own(slot(v, Motion), v || member.fold ? ReadWrite : Write, cs), own(slot(v, Near), v || member.fold ? ReadWrite : Write, cs), own(Own, ReadWrite, cs)}, 1, v ? 50'000 : 200'000);
         if (v) p.uses.push_back(own(Second, Read, indirect));
+        if (!v && member.fold) p.uses.push_back(own(fold(FoldPixels), Write, cs)), p.uses.push_back(own(fold(FoldPixelsS), Write, cs));
         if (glassy)
           for (U s : {o(glass_step::Heads), o(glass_step::Pools), glass.shared(Seen)}) p.uses.push_back(own(s, ReadWrite, cs));
         if (glassy) p.uses.push_back(own(glass.shared(Shapes), Read, cs));
@@ -495,7 +497,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       case ClearWhole: return fill(fold(FoldWhole));
       case ClearLight: return fill(fold(FoldLight));
       case StoreLight: {
-        auto p = compute({own(slot(0, Color), Read, cs), own(fold(FoldLight), Read, indirect), own(fold(FoldPixels), Write, cs), own(fold(FoldPixelsS), Write, cs)}, 1, 50'000);
+        auto p = compute({own(slot(0, Color), Read, cs), own(fold(FoldLight), Read, indirect), own(fold(FoldPixels), ReadWrite, cs), own(fold(FoldPixelsS), ReadWrite, cs)}, 1, 50'000);
         if (glassy) for (U x : {glass.layer(0, GlassNear), glass.shared(SharpOw), glass.shared(SharpS)}) p.uses.push_back(own(x, Read, cs));
         return p;
       }
@@ -516,7 +518,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         else {
           p.uses.push_back(own(Refs, Read, cs)), overlay_uses(p);
           if (which != FoldOne) p.uses.push_back(own(slot(0, Color), Read, cs));
-          if (which != FoldStill) for (U x : {U(Own), fold(FoldPixels), fold(FoldPixelsS)}) p.uses.push_back(own(x, Read, cs));
+          if (which != FoldStill || trial().all) for (U x : {U(Own), fold(FoldPixels), fold(FoldPixelsS)}) p.uses.push_back(own(x, Read, cs));
         }
         p.uses.push_back(own(fold(FoldCells), first ? Write : ReadWrite, cs));
         p.uses.push_back({coded, first ? Write : ReadWrite, cs});
@@ -819,6 +821,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
       p.tiles = address(SlotRef::own(Second)) + 32;
       e->dispatchIndirect(kernel, &p, sizeof p, use(SlotRef::own(Second)), 16);
     } else {
+      if (member.fold && trial().all) p.tiles = (handle(fold_slot(member, overlays > 1, FoldPixels)) & 0xffffffff) | (one ? 0 : handle(fold_slot(member, overlays > 1, FoldPixelsS)) << 32);
       e->dispatch(kernel, &p, sizeof p, tiles(width), tiles(height));
     }
     e->end();
@@ -896,13 +899,13 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     if (pass != LeanLook) {
       *to++ = c.device.samplerHandle({});
       *to++ = still ? handle(slot(0, Color)) : 0;
-      *to++ = codes ? handle(fold(FoldPicture)) : moved ? handle(fold(FoldPixels)) : 0;
-      *to++ = moved && !one ? handle(fold(FoldPixelsS)) : 0;
+      *to++ = codes ? handle(fold(FoldPicture)) : moved || t.all ? handle(fold(FoldPixels)) : 0;
+      *to++ = (moved || (t.all && !codes)) && !one ? handle(fold(FoldPixelsS)) : 0;
     }
     if (t.lean > 1 && !coded) *to++ = handle(fold(FoldMean)), *to++ = handle(fold(FoldMeanS));
     if (!coded && (t.lean == 1 || pass == LeanLook)) *to++ = handle(fold(FoldPicture));
     if (!codes) p.overlays = address(SlotRef::own(Refs)) + (kViews + 1) * kRef;
-    if (moved) p.fits = address(SlotRef::own(Own)) + Address(n) * kViews * 2 * kList;
+    if (moved || (t.all && !codes)) p.fits = address(SlotRef::own(Own)) + Address(n) * kViews * 2 * kList;
     const bool banded = pass != Codes && t.lean && t.bands;
     const auto go = [&](U queue, U kernel) {
       const bool part = banded && queue < 2;
@@ -913,7 +916,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     };
     if (still || moved) {
       const U set = (pass != LeanLight ? CsFold : t.lean == 1 ? CsPicture : CsMean) + (one ? 0 : kFoldKernels);
-      if (still) go(0, set + Still), go(7, set + StillOver);
+      if (still) go(0, set + (t.all ? One + 3 : U(Still))), go(7, set + StillOver);
       if (moved) go(1, set + One + t.lookup), go(8, set + OneOver), go(9, set + One + 3);
     }
     if (pass == LeanLook || pass == LeanCodes)
@@ -979,7 +982,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case Distinct: each([&] { e->dispatch(c.pipelines[CsLists], &p, sizeof p, n, 2); }); break;
     case Need:
       p.given = address(SlotRef::own(Second));
-      if (member.fold) p.which = U(trial().general), p.overlays = address(SlotRef::own(Refs)) + (kViews + 1) * kRef, p.counts = address(SlotRef::own(fold(FoldWhole))), p.varied = address(SlotRef::own(fold(FoldLight)));
+      if (member.fold) p.which = U(trial().general) | U(trial().all) << 1, p.overlays = address(SlotRef::own(Refs)) + (kViews + 1) * kRef, p.counts = address(SlotRef::own(fold(FoldWhole))), p.varied = address(SlotRef::own(fold(FoldLight)));
       else p.which = trial().unsorted;
       e->dispatch(c.pipelines[member.fold ? fold_pipeline(member, CsNeedFold) : U(CsNeed)], &p, sizeof p, (n + 63) / 64);
       break;

@@ -36,6 +36,9 @@ struct MotionPush {
 // What a pixel of the raster holds, and its motion.
 // `store`: false for the motion alone.
 static bool hereChanges = false;  // the pixel shows a draw that changes its shape
+// A fold may have every pixel of its first view stored with the motions, where the raster is read anyway: `tiles` then has the
+// two textures' numbers.
+static bool keepsAll = false;
 float2 resolve<let one : bool, let store : bool>(int2 xy) {
     float4 c[4];
     for (int k = 0; k < 4; ++k) c[k] = loadMS(g.color, xy, k);
@@ -64,7 +67,18 @@ float2 resolve<let one : bool, let store : bool>(int2 xy) {
         if (hereChanges) motion = shapeMotion(g.shapes, xy, code);
         else motion = motionOf(d, xy, near, g.scale);
     }
-    if (!store) return motion;
+    if (!store) {
+        if (keepsAll) {
+            const uint2 to = uint2(uint(uint64_t(g.tiles)), uint(uint64_t(g.tiles) >> 32));
+            const DescriptorHandle<WTexture2D<float4>> pixels = DescriptorHandle<WTexture2D<float4>>(uint2(to.x, 0u));
+            pixels.Store(xy, roundHalf4((one ? float4(s, ow.w) : ow) * 0.25));
+            if (!one) {
+                const DescriptorHandle<WTexture2D<float4>> pixelsS = DescriptorHandle<WTexture2D<float4>>(uint2(to.y, 0u));
+                pixelsS.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
+            }
+        }
+        return motion;
+    }
     if (one) ow.rgb = s;
     g.ow.Store(xy, roundHalf4(ow * 0.25));
     if (!one) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
@@ -118,7 +132,8 @@ static const uint kKeeps = 1u << 30u;  // of such a tile's list
 groupshared uint groupChanges;
 void tile<let one : bool, let glass : bool, let fold : bool>(uint2 group, uint2 place, uint i) {
     const uint2 tiles = (g.size + 15u) / 16u;
-    if (g.tiles != nullptr) {
+    keepsAll = fold && g.tiles != nullptr;
+    if (!fold && g.tiles != nullptr) {
         const uint listed = g.tiles[group.x];
         group = uint2(listed % tiles.x, listed / tiles.x);
     }
