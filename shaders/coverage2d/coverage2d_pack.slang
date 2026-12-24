@@ -12,6 +12,7 @@
 import palladion.gpu.bump;
 #include "../tier1/half16.slang"
 #include "overlay_record.slang"
+#include "coverage2d_light.slang"
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/bin_layout.h"
 
@@ -49,10 +50,6 @@ uint2 cellIn(uint2 halves) {  // an overlay's colours are halves
 // A row of pixels far off on a plane holds many of the drawing's shapes, and what covers a pixel in parts that don't meet
 // would be laid as if they did by chance. So it is drawn at several cells a pixel, across the horizon, in rows along it,
 // and here a pixel is their mean in light.
-float decoded(float x) { return x <= 0.04045f ? x / 12.92f : pow((x + 0.055f) / 1.055f, 2.4f); }
-float encoded(float x) { return x <= 0.0031308f ? x * 12.92f : 1.055f * pow(x, 1.0f / 2.4f) - 0.055f; }
-float light(float v, float a) { return (a > 0.0f ? decoded(min(v / a, 1.0f)) * a : 0.0f) + decoded(max(v - a, 0.0f)); }  // card_cells.slang's
-float unlight(float l, float a) { return (a > 0.0f ? encoded(min(l / a, 1.0f)) * a : 0.0f) + encoded(max(l - a, 0.0f)); }
 float4 stripCell(uint* strip, int2 at) {
     const uint across = strip[STRIP_ACROSS];
     if (any(at < 0) || at.x >= int(16u * across) || at.y >= int(16u * strip[STRIP_DOWN])) return float4(0.0f);
@@ -62,7 +59,7 @@ float4 stripCell(uint* strip, int2 at) {
     const uint q = in.y * 16u + in.x;
     const uint2 halves = r.x < OVERLAY_OPAQUE ? r.xy : r.x == OVERLAY_OPAQUE ? ((uint2*)(pixels + r.y))[q] : pixels[r.y + q].xy;
     const float4 v = saturate(float4(unpackHalf2(halves.x), unpackHalf2(halves.y)));
-    return float4(light(v.x, v.w), light(v.y, v.w), light(v.z, v.w), v.w);
+    return lightOf(v);
 }
 // False: it is drawn at one cell a pixel.
 bool stripped(int2 p, out uint2 cell) {
@@ -84,7 +81,7 @@ bool stripped(int2 p, out uint2 cell) {
         if (w > 0.0f) sum += w * stripCell(strip, from + int2(0, i));
     }
     sum *= 1.0f / float(n);
-    cell = narrow(uint4(saturate(float4(unlight(sum.x, sum.w), unlight(sum.y, sum.w), unlight(sum.z, sum.w), sum.w)) * 65535.0f + 0.5f));
+    cell = narrow(uint4(saturate(unlightOf(sum)) * 65535.0f + 0.5f));
     return true;
 }
 #endif

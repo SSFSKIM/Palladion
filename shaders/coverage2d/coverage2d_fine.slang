@@ -413,7 +413,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     if (complex) {
       if (mask) fr.apply(M,one);
       else if (cov!=0u) fr.applyAll(one);
-    } else if (cov!=0u) sc=blend(one.mode,sc,scaled(one.color,cov));
+    } else if (cov!=0u) sc=partly(one,sc,cov);
     if ((bits&1u)!=0u) {
       entity=gDraws[db+15u];
       tr.x*=om;
@@ -422,7 +422,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     if ((bits&4u)!=0u) tr.z*=om;
     if ((bits&8u)!=0u) tr.w*=om;
   }
-  uint4 y5=packY5(complex ? fr.mean() : sc,tr);
+  uint4 y5=packY5(complex ? meanOf(fr) : sc,tr);
   if (g.fault!=0u && touched && all(p==uint2(0u))) {
     if (g.fault==1u) return;
     y5.x ^= 4u;  // more than the one unit that the comparison allows KosmicKrisp

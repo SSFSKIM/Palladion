@@ -31,7 +31,7 @@ std::optional<DrawnCard> plane_card(const scene::PictureContent& content, const 
   constexpr maps::Affine2d kSame{1, 0, 0, 1, 0, 0};
   const std::array<double, 4> window{-kAround, -kAround, width + kAround, height + kAround};
   DrawnCard out;
-  out.to = kSame, out.strips = plane_strips(content, map, window, resources);
+  out.to = kSame, out.light = true, out.strips = plane_strips(content, map, window, resources);
   const PlaneStrips& s = out.strips;
   const auto rest = plane_drawing(content, s.rest(map), window, resources);
   if (!rest) return std::nullopt;

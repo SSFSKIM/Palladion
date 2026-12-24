@@ -70,6 +70,8 @@ enum Kernel : U { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinP
                   // The further ones of steps that fold.
                   FoldTiles = kKernels, FoldDeep, CoverDraws, CoverPixels, CoverDeep, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, PicturePlaces, kAllKernels,
                   PackLayer = kAllKernels, GatherReport };  // a layer's node's and that of several pictures, their last pipelines
+// Of the cards' node, after P6's: the pack pass, that of a drawing in strips, and P6's three for drawings on planes.
+enum CardKernel : U { CardPack = kKernels, CardStrips, CardLight, kCardKernels = CardLight + 3 };
 struct Stage {
   const char* name;
   Kernel kernel;
@@ -363,6 +365,7 @@ struct Several {
     uint64_t first;  // of its words in the product, in bytes
     U words;
     const DrawnCard* plane = nullptr;  // one with strips, each of which comes after it
+    bool light = false;                // a drawing on a plane, or a strip of it
   };
   std::vector<One> all;
   bool folds = false;
@@ -374,8 +377,8 @@ Several several_of(const void* frame, std::span<const Node* const> nodes) {
     const DrawnCards& cards = drawn_cards(frame);
     for (size_t i = 0; i < cards.cards().size(); ++i) {
       const DrawnCard& c = cards.cards()[i];
-      out.all.push_back({&cards.laid()[i].upload, &c.place, cards.laid()[i].first, cards.laid()[i].words, c.rows.empty() ? nullptr : &c});
-      for (size_t k = 0; k < c.rows.size(); ++k) out.all.push_back({&cards.laid()[i].rows[k], &c.rows[k].place, 0, 0});
+      out.all.push_back({&cards.laid()[i].upload, &c.place, cards.laid()[i].first, cards.laid()[i].words, c.rows.empty() ? nullptr : &c, c.light});
+      for (size_t k = 0; k < c.rows.size(); ++k) out.all.push_back({&cards.laid()[i].rows[k], &c.rows[k].place, 0, 0, nullptr, c.light});
     }
     out.bytes = cards.bytes();
     return out;
@@ -547,6 +550,7 @@ struct Drawing {
   uint64_t words = 0;  // that a layer's tiles have there
   uint64_t tile = 0;   // of a picture among several: the first of its tiles in the overlay
   const DrawnCard* plane = nullptr;  // Several::One's
+  bool light = false;
 };
 const Upload& upload(const void* frame, std::span<const Node* const> nodes);
 Drawing drawing(const void* frame, std::span<const Node* const> nodes, U width, U height) {
@@ -576,7 +580,7 @@ std::vector<Drawing> drawings(const void* frame, std::span<const Node* const> no
   const auto places = card_places(of);
   for (size_t i = 0; i < of.all.size(); ++i) {
     const auto& one = of.all[i];
-    out.push_back({*one.upload, LAYER_TILE * one.place->drawn_across, LAYER_TILE * one.place->drawn_down, one.place, places[i], one.first, one.words, 0, one.plane});
+    out.push_back({*one.upload, LAYER_TILE * one.place->drawn_across, LAYER_TILE * one.place->drawn_down, one.place, places[i], one.first, one.words, 0, one.plane, one.light});
   }
   return out;
 }
@@ -693,7 +697,7 @@ void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
                      at.drawn_across, at.drawn_down, at.across, at.down, at.skip_x, at.skip_y, at.first()};
     e->bump({c.uses[3][0], slot(PackReport), U(d.words), LAYER_FULL_WORDS});
     if (cards && d.plane) p.strips = e->address(c.uses[5][0]) + d.at[Constants] + 4 * kConstantWords, p.all_pixels = e->address(c.uses[0][0]), p.all_tiles = e->address(c.uses[1][0]);
-    e->dispatch(c.pipelines[d.upload.folds ? U(PackLayer) : U(kKernels) + (p.strips != 0)], &p, sizeof p, at.across, at.down);
+    e->dispatch(c.pipelines[d.upload.folds ? U(PackLayer) : U(p.strips ? CardStrips : CardPack)], &p, sizeof p, at.across, at.down);
   }
   e->end();
 }
@@ -746,7 +750,7 @@ void record(RecordContext& c, const Options& o) {
       composite(*e, c, d, use, at, own[Cover], products[size_t(&d - all.data())]);
       continue;
     }
-    gpu::Pipeline* pipeline = c.pipelines[s.kernel];
+    gpu::Pipeline* pipeline = c.pipelines[d.light && s.kernel >= FineOne && s.kernel <= FineAny ? CardLight + (s.kernel - FineOne) : U(s.kernel)];
     if (s.kernel < Records) {
       bin::Push p{at[Constants], at[Draws], at[Paths], at[Work], at[Report]};
       U groups = 1;
@@ -911,9 +915,14 @@ Implementation front(Implementation i, const Options& o, bool folds, What what) 
     i.exec.modules.push_back(bin::shaders::coverage2d_pack());
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{bin::shaders::coverage2d_pack(), "packLayer", "coverage2d.packLayer"});
   }
-  if (what == What::Cards) {
+  if (what == What::Cards) {  // CardPack's
     i.exec.modules.push_back(bin::shaders::coverage2d_pack_strips());
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{bin::shaders::coverage2d_pack_strips(), "packLayer", "coverage2d.packStrips"});
+    for (const auto& [module, name] : {std::pair{bin::shaders::coverage2d_tile_light(), "tiles"}, {bin::shaders::coverage2d_batch_light(), "batches"}, {bin::shaders::coverage2d_fine_light(), "any"}}) {
+      i.exec.modules.push_back(module);
+      i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, "fineTiles", "coverage2d." + std::string(name) + ".light"});
+    }
+    if (i.exec.pipelines.size() != kCardKernels) throw std::logic_error("coverage2d: the cards' kernels");
   }
   if (what == What::Pictures) {
     i.exec.modules.push_back(bin::shaders::coverage2d_gather());

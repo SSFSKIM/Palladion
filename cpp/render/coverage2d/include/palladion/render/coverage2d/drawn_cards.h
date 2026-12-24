@@ -26,8 +26,9 @@ struct DrawnCard {
   std::shared_ptr<const scene::PictureContent> content;
   std::array<double, 6> to{};  // its space, y up, to the frame's pixels
   LayerPlace place;            // counted in the frame's own tiles of 16 x 16 pixels
-  // A drawing on a plane: `content` is then laid on the pixels already, but for its rows near the horizon, each strip of
-  // which is a drawing of its own, whose tiles are all drawn and none kept.
+  // A drawing on a plane: its means over a pixel are of light. `content` is then laid on the pixels already, but for its
+  // rows near the horizon, each strip of which is a drawing of its own, whose tiles are all drawn and none kept.
+  bool light = false;
   PlaneStrips strips;
   struct Strip {
     std::shared_ptr<const scene::PictureContent> content;
