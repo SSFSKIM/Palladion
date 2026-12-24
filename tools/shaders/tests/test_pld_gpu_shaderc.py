@@ -506,13 +506,6 @@ def test_an_entry_records_the_pointers_its_code_reads_and_that_may_not_be_null(t
     }
 
 
-def test_a_mark_for_an_entry_that_the_module_has_none_of_is_refused(tmp_path):
-    src = tmp_path / "mod.slang"
-    src.write_text(POINTERS.replace("csNone csOther", "csNone csGone"))
-    with pytest.raises(shaderc.ShaderError, match=r"\[MayBeNullIn\] names \['csGone'\]"):
-        shaderc.compile_gpu_module(src, tmp_path / "out", "ns", [str(GPU_MODULES)], SLANGC, SPIRV_VAL, None, False)
-
-
 def spirv_of(tmp_path: Path, body: str) -> list[int]:
     """A kernel over a pushed block {uint* a; {uint* b; uint* c;} s; uint* d[2]}, whose body is SPIR-V as text: what Slang does
     not write today."""

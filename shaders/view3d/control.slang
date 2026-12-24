@@ -1,7 +1,8 @@
 // Fixture only. Replay the old renderer's screen layer; never read its backdrop.
+import palladion.gpu.push;
 struct Args {
     uint4* overlay;
-    uint* entities;
+    [MayBeNull] uint* entities;
     uint* pixels;
     uint2 size;
     uint firstRow;

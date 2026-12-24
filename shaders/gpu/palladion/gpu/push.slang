@@ -28,6 +28,7 @@ public static const uint kPushBytes = 128;
 [__AttributeUsage(_AttributeTargets.Var)]
 public struct MayBeNullAttribute {};
 
-/// The same for these entry points of the module alone, by their names with a space between.
+/// The same for these entry points alone, by their names with a space between. A name that the module has no entry of says
+/// nothing: a source that is compiled several ways may leave some out.
 [__AttributeUsage(_AttributeTargets.Var)]
 public struct MayBeNullInAttribute { public string entries; };

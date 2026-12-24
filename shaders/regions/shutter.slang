@@ -21,6 +21,7 @@
 //
 // GIVEN: the views are products of other nodes (view3d/shutter.h's engine.shutter.lookup): their light in the stored view's
 // form, and each pixel's surfaces, from which their motion and nearness come. MOTION: the part that needs no light.
+import palladion.gpu.push;
 #ifdef MOTION
 #define GIVEN
 #endif
@@ -98,16 +99,18 @@ struct LookupPush {
     ViewRef* views;
     List* own;      // [layer][view][tile]
     uint* counts;   // [layer][view][near, far][tile]
+    [MayBeNullIn("csStill csPlain csGeneral csGlass csPlainGlass csHidden csHiddenGlass csOver csOverGlass")]
     uint* over;     // csClear's and csAgain's arguments, of one view: no groups while every tile's motions fit; where the picture is
-                    // written, a tiled overlay's tiles (overlay_record.slang)
+                    // written, a tiled overlay's tiles, or null (overlay_record.slang)
     uint* given;    // the same with kGiven each
     List* lists;    // the same
     uint* kinds;    // [tile]
-    uint4* overlay; // the shutter's one overlay, or null; with several, `overlays`
+    [MayBeNull] uint4* overlay;  // the shutter's one overlay, or null; with several, `overlays`
     uint* queue;    // four words of arguments for each kind, then its tiles
     uint flags;
     uint which;     // the lists' kernels: layer * 2 + view; csSearch's: the kind of tile
-    OverlayRef* overlays;
+    [MayBeNull] OverlayRef* overlays;  // read where `flags` counts several
+    [MayBeNullIn("csStill csPlain csGeneral csGlass csPlainGlass csHidden csHiddenGlass")]  // read where it counts several
     uint* varied;   // the pixels where the steps' overlays differ, as the hidden ones are listed
     DescriptorHandle<RWTexture2D<float4>> picture;
 };
@@ -136,7 +139,7 @@ void csRefs() {
 #endif
 }
 
-struct OverlayPush { OverlayRef* to; uint4* pixels; uint4* tiles; };
+struct OverlayPush { OverlayRef* to; [MayBeNull] uint4* pixels; [MayBeNull] uint4* tiles; };  // csOverlays reads through neither
 [[vk::push_constant]] ConstantBuffer<OverlayPush> put;
 [shader("compute")]
 [numthreads(1, 1, 1)]

@@ -1267,9 +1267,6 @@ def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | N
     read = spirv_read_pointers(words)
     blocks = [p["name"] for p in spv_refl.get("parameters", [])]
     held = [{x["offset"]: x for x in gpu_block_pointers(p["type"]["elementType"])} for p in spv_refl.get("parameters", [])]
-    named = {e["name"] for e in spv_refl.get("entryPoints", [])}
-    if stray := {n for block in held for x in block.values() for n in x["may_be_null"]} - EVERY_ENTRY - named:
-        raise ShaderError(f"{module}: [MayBeNullIn] names {sorted(stray)}, which are no entry points of the module")
     buffers = {p["name"]: b["index"] for p in (msl_refl or {}).get("parameters", [])
                for b in p.get("bindings", [p.get("binding", {})]) if b.get("kind") == "constantBuffer"}
     entries = []
