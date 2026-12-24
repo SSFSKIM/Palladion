@@ -451,7 +451,7 @@ class PresenceMixin:
             def place(its: Node | None) -> tuple:
                 """`(the scene's own object that `its` is drawn in, whether it is a part of that)`, None where it isn't there."""
                 slot = None if its is None else top_of(its)
-                inner = slot is not its
+                inner = slot is not its and not any(slot is n for n in src)
                 # Only a real member is anchored by its parent. A top-level drawing
                 # that once borrowed a parent's band can have left in the meantime.
                 leaves = ("out", *instant) in {(kind, id(it), edge, k) for kind, it, edge, k in changes_of.get(id(slot), ())}
