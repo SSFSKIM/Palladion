@@ -245,7 +245,7 @@ class PaintScenes {
       f.lights.push_back(std::move(l));
     }
     if (pick(2)) {
-      f.strokes = scene_image(pick(8)), f.stroke_reach = half_width * .3 * unit(), f.stroke_share = unit();
+      f.strokes = scene_image(2 * pick(4)), f.stroke_reach = half_width * .3 * unit(), f.stroke_share = unit();
       const double g = std::exp2(signed_(2));
       f.strokes_place = {g, 0, .2 * g, -g, signed_(half_width), signed_(half_width)};
     }
@@ -387,6 +387,33 @@ class PaintScenes {
       db.view(view);
       db.overlay_step({d});
       out.push_back({kind == scene::PaintKind::Linear ? "a sky" : "a sun", db.finish(), 200, 120});
+    }
+    {  // forms and solids, and no paint but these; whole tiles lie in a form
+      std::vector<scene::Draw2> all;
+      for (uint32_t i = 0; i < 4; ++i) {
+        scene::Draw2 d;
+        const float x = 30.f * float(i) - 60, r = i % 2 ? 20 : 45;
+        d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{x - r, -r}, {x + r, -r}, {x + r, r}, {x - r, r}}));
+        d.transform = {1, 0, 0, 1, 0, 0};
+        d.color = {.2f, .3f * float(i % 3), .7f, 1}, d.opacity = 1, d.entity = 10 + i;
+        if (i % 2 == 0) {
+          scene::FormUse f;
+          f.form = scene::make_form(4, {{.from = {x - 20, -10, 0, 25}, .to = {x + 20, 15, 10, 15}}, {.from = {x + 20, 15, 10, 15}, .to = {x + 20, 15, 10, 15}}});
+          f.base = {.3f, .2f, .5f, 1};
+          scene::FormLight l;
+          l.stops = scene::make_stop_list({{.4f, {1, .8f, .5f, 1}}, {.6f, {1, .8f, .5f, 0}}}, schema::Interpolation::Encoded, false);
+          l.lamp = {x + 40, 50, 60}, l.at = .3, l.softness = .2;
+          f.lights = {l};
+          d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
+        }
+        all.push_back(d);
+      }
+      scene::DescriptionBuilder db;
+      scene::View view;
+      view.frame_size = {200, 120};
+      db.view(view);
+      db.overlay_step(std::move(all));
+      out.push_back({"forms alone", db.finish(), 200, 120});
     }
     scene::Draw2 d;
     d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 4}, {{-20, -20}, {20, -20}, {0, 25}}));

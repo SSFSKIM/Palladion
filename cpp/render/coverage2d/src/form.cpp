@@ -22,16 +22,19 @@ struct Span {
 // ------------------------------------------------------------------ which pieces count in a cell
 struct Bounds {
   const scene::FormPiece& p;
+  std::array<double, 4> from, to;
   double ex, ey, l, round;  // the way from mark to mark, over its length squared; PIECE_ROUND
-  explicit Bounds(const scene::FormPiece& of) : p(of), ex(0), ey(0), l(0), round(.5) {
+  explicit Bounds(const scene::FormPiece& of) : p(of), from(of.from), to(of.to), ex(0), ey(0), l(0), round(.5) {
     if (p.shape != Shape::Capsule) return;
-    ex = p.to[0] - p.from[0], ey = p.to[1] - p.from[1];
+    ex = to[0] - from[0], ey = to[1] - from[1];
     const double square = ex * ex + ey * ey;
-    if (!(square > 1e-12 * std::max({1e-12, p.from[3] * p.from[3], p.to[3] * p.to[3]}))) {
-      ex = ey = 0;  // seen from its end
+    if (!(square > 1e-12 * std::max({1e-12, from[3] * from[3], to[3] * to[3]}))) {
+      ex = ey = 0;  // seen from its end, where the nearer mark hides the other
+      if (to[2] + p.flat * to[3] > from[2] + p.flat * from[3]) from = to;
+      to = from;
       return;
     }
-    l = 1 / square, round = std::clamp(std::max(p.from[3], p.to[3]) * std::sqrt(l), 1e-3, .5);
+    l = 1 / square, round = std::clamp(std::max(from[3], to[3]) * std::sqrt(l), 1e-3, .5);
   }
   double rounded(double t) const {
     const auto up = [&](double x) {
@@ -43,16 +46,16 @@ struct Bounds {
   // What it is within `by` of (x, y): its height, or a swell's part of the height.
   Span within(double x, double y, double by) const {
     if (p.shape == Shape::Picture) return {p.from[2] + std::min(p.low, p.high), p.from[2] + std::max(p.low, p.high)};
-    const double dx = x - p.from[0], dy = y - p.from[1], raw = (dx * ex + dy * ey) * l, t = std::clamp(raw, 0., 1.);
+    const double dx = x - from[0], dy = y - from[1], raw = (dx * ex + dy * ey) * l, t = std::clamp(raw, 0., 1.);
     const double d = std::hypot(dx - t * ex, dy - t * ey), near = std::max(d - by, 0.), far = d + by;
     if (p.shape == Shape::Swell) {
-      if (near >= p.from[3]) return {0, 0};
-      const double left = 1 - near * near / (p.from[3] * p.from[3]), most = p.from[2] * left * left * left;
+      if (near >= from[3]) return {0, 0};
+      const double left = 1 - near * near / (from[3] * from[3]), most = from[2] * left * left * left;
       return {std::min(most, 0.), std::max(most, 0.)};
     }
     const double some = by * std::sqrt(l), s0 = rounded(raw - some), s1 = rounded(raw + some);
     const auto along = [&](size_t k) {
-      const double a = p.from[k] + s0 * (p.to[k] - p.from[k]), b = p.from[k] + s1 * (p.to[k] - p.from[k]);
+      const double a = from[k] + s0 * (to[k] - from[k]), b = from[k] + s1 * (to[k] - from[k]);
       return Span{std::min(a, b), std::max(a, b)};
     };
     const auto over = [&](double r, double at) {
@@ -101,8 +104,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   for (size_t k = 0; k < 4; ++k) real(FORM_TURN + k, t[k]), real(FORM_BACK + k, placed[k]);
   for (size_t k = 0; k < 2; ++k) real(FORM_FROM + k, .5 * (t[k] + t[k + 2]) + t[k + 4]);
   const double melt = f.form->melt;
-  real(FORM_MELT, melt), real(FORM_MELT_PER, melt > 0 ? .5 / melt : 0);
-  if (!fits(w[FORM_MELT_PER])) w[FORM_MELT] = w[FORM_MELT_PER] = 0, fine = true;  // too narrow to see
+  if (melt > 0 && fits(word(.5 / melt))) real(FORM_MELT, melt), real(FORM_MELT_PER, .5 / melt);  // else too narrow to see
   for (size_t k = 0; k < 4; ++k) real(FORM_BASE + k, k < 3 ? double(f.base[k]) * f.base[3] : f.base[3]);
 
   const size_t first = to.pictures.size();
@@ -112,12 +114,13 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   };
   double far = 0;  // the longest way to a stroke's middle, in pixels
   if (!f.strokes.is_zero() && f.stroke_reach > 0) {
+    if (!store.images().extent(f.strokes, resources).opaque) throw std::invalid_argument("coverage2d: strokes' numbers in an image with alpha");
     if (auto of = place_image(f.strokes, false, after(net ? net->frame : px, f.strokes_place), resources, store.images())) {
       w[FORM_STROKES] = 1 + uint32_t(to.pictures.size() * (PICTURE_WORDS / 4));
       to.pictures.push_back(std::move(*of));
       const Affine2d& m = net ? net->frame : px;
       for (size_t k = 0; k < 4; ++k) real(FORM_WAY + k, m[k] * f.stroke_reach * 255 / 127);
-      far = widths(px[0], px[1], px[2], px[3])[0] * f.stroke_reach * (net ? 1.5 : 1.01);
+      far = widths(m[0], m[1], m[2], m[3])[0] * f.stroke_reach * (net ? 1.5 : 1.01);
       real(FORM_SHARE, f.stroke_share);
     }
   }
@@ -131,13 +134,14 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   const auto cells_over = [&](int s) {
     return std::array{int((*box)[0]) >> s, int((*box)[1]) >> s, int((*box)[2]) >> s, int((*box)[3]) >> s};
   };
-  const auto many = [&](int s) {
+  const auto reach_of = [&](int s) { return far > 0 ? (int(std::ceil(far)) >> s) + 1 : 0; };
+  const auto many = [&](int s, int more) {
     const auto [x0, y0, x1, y1] = cells_over(s);
-    return size_t(x1 - x0 + 1) * size_t(y1 - y0 + 1) * std::max<size_t>(pieces.size(), 1);
+    return size_t(x1 - x0 + 1 + 2 * more) * size_t(y1 - y0 + 1 + 2 * more) * std::max<size_t>(pieces.size(), 1);
   };
-  while (shift < 8 && many(shift) > 16384) ++shift;
+  while (shift < 8 && (many(shift, 0) > 16384 || many(shift, reach_of(shift)) > 1 << 17)) ++shift;
   const auto [x0, y0, x1, y1] = cells_over(shift);
-  const int reach = far > 0 ? (int(std::ceil(far)) >> shift) + 1 : 0, cell = 1 << shift;
+  const int reach = reach_of(shift), cell = 1 << shift;
   const int columns = x1 - x0 + 1, rows = y1 - y0 + 1, wide = columns + 2 * reach, tall = rows + 2 * reach;
   const size_t groups = (pieces.size() + 63) / 64;
   std::vector<uint64_t> in(size_t(wide) * tall * groups);
@@ -218,7 +222,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
       to.pictures.push_back(std::move(*of));
       continue;
     }
-    for (size_t k = 0; k < 4; ++k) real(at + PIECE_FROM + k, s.from[k]);
+    for (size_t k = 0; k < 4; ++k) real(at + PIECE_FROM + k, b.from[k]);
     real(at + PIECE_FLAT, s.flat);
     if (s.shape == Shape::Swell) {
       const double per = 1 / (s.from[3] * s.from[3]);
@@ -227,7 +231,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
       continue;
     }
     real(at + PIECE_BY, b.ex), real(at + PIECE_BY + 1, b.ey);
-    if (b.l > 0) real(at + PIECE_BY + 2, s.to[2] - s.from[2]), real(at + PIECE_BY + 3, s.to[3] - s.from[3]);
+    if (b.l > 0) real(at + PIECE_BY + 2, b.to[2] - b.from[2]), real(at + PIECE_BY + 3, b.to[3] - b.from[3]);
     real(at + PIECE_ALONG, b.ex * b.l), real(at + PIECE_ALONG + 1, b.ey * b.l);
     real(at + PIECE_ROUND, b.round), real(at + PIECE_ROUND_PER, .5 / b.round);
   }

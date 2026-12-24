@@ -219,6 +219,49 @@ TEST(Form, StrokesReadTheNormalAtTheirMiddle) {
   }
 }
 
+// The same where the drawing at rest is of another size than what it is posed to: the reach is a length at rest.
+TEST(Form, StrokesReachAsFarOnANetOfAnotherSize) {
+  Resources r;
+  const auto ways = r.image(W, H, [](double x, double, uint32_t k) { return k == 0 ? (128 + 127 * std::clamp((60 - x) / 40, -1., 1.)) / 255 : k == 1 ? 128. / 255 : k == 2 ? .5 : 1; });
+  const Height want{0, {capsule({70, 60, 0, 50}, {70, 60, 0, 50})}, {}};
+  for (const double size : {4., .02}) {  // how many pixels a unit at rest is
+    FormUse f;
+    f.form = scene::make_form(0, want.pieces), f.lights = {shows_q({.7, .3, .5}, true)};
+    f.strokes = ways, f.strokes_place = {1 / size, 0, 0, -1 / size, -80 / size, 60 / size}, f.stroke_reach = 40 / size, f.stroke_share = .55;
+    auto d = lit(f);
+    d.rest = grid(4, 90 / size, [&](const Point& q) { return Point{q[0] * size + 80, q[1] * size + 60}; });
+    const auto shot = shoot(d, r.resources());
+    for (const auto& [x, y] : {std::pair{60, 60}, {80, 40}, {45, 70}, {90, 75}}) {
+      const auto own = want.normal(x + .5, y + .5), middle = want.normal(60, y + .5);
+      std::array<double, 3> n;
+      for (size_t k = 0; k < 3; ++k) n[k] = .45 * own[k] + .55 * middle[k];
+      EXPECT_NEAR(red(shot, x, y), .5 + .5 * dot(n, {.7, .3, .5}), .008) << size << ": " << x << ' ' << y;
+    }
+  }
+}
+
+// A limb that points at the viewer is the ball of its nearer mark, whichever of the two is named first.
+TEST(Form, ACapsuleSeenFromItsEndIsItsNearerMark) {
+  FormUse f;
+  f.lights = {shows_q({.6, .2, .6}, true)};
+  const std::array<double, 4> elbow{80, 60, 0, 30}, hand{80, 60, 50, 20}, beside{30, 60, 30, 24};
+  const auto shown = [&](std::vector<FormPiece> pieces) {
+    f.form = scene::make_form(0, std::move(pieces));
+    return shoot(lit(f));
+  };
+  const auto want = shown({capsule(hand, hand), capsule(beside, beside)});
+  EXPECT_EQ(shown({capsule(elbow, hand), capsule(beside, beside)}), want);
+  EXPECT_EQ(shown({capsule(hand, elbow), capsule(beside, beside)}), want);
+}
+
+TEST(Form, StrokesAreNumbersSoTheirImageHasNoHoles) {
+  Resources r;
+  FormUse f;
+  f.form = scene::make_form(0, {capsule({70, 60, 0, 50}, {70, 60, 0, 50})}), f.lights = {shows_q({0, 0, 1}, true)};
+  f.strokes = r.image(8, 8, [](double x, double, uint32_t k) { return k == 3 && x < 4 ? 0. : .5; }), f.stroke_reach = 10, f.stroke_share = .5;
+  EXPECT_THROW(shoot(lit(f), r.resources()), std::invalid_argument);
+}
+
 TEST(Form, OneThatCannotBeReadPaintsNothing) {
   FormUse f;
   f.base = {1, 0, 0, 1}, f.lights = {shows_q({0, 0, 1}, true)};
@@ -226,7 +269,9 @@ TEST(Form, OneThatCannotBeReadPaintsNothing) {
   auto flat = f, wide = f;
   flat.place = {1e-16, 0, 0, 1, 0, 0};
   wide.form = scene::make_form(2, {capsule({80, 60, 1e20, 30}, {80, 60, 0, 30})});
-  for (const auto& one : {flat, wide})
+  auto thin = flat;  // which a melt too narrow to see doesn't hide
+  thin.form = scene::make_form(1e-12, f.form->pieces);
+  for (const auto& one : {flat, wide, thin})
     for (const auto& c : shoot(lit(one))) EXPECT_EQ(c, (std::array<double, 4>{}));
   // Without pieces it is level, and without lights its base.
   auto bare_ = f, dark = f;

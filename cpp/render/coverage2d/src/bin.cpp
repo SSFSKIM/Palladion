@@ -1097,7 +1097,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   const size_t rows = u.rows*size_t(G2_DRAW_WORDS)+(u.folds ? (u.rows+1)*size_t(PAINT_WORDS) : 0);
   PaintTable table;
   const Paints placed({},drawn.gradients,{},nullptr,drawn.pictures,drawn.nets.placed,drawn.forms);
-  if (!drawn.gradients.empty() || !drawn.pictures.empty()) {
+  if (!drawn.gradients.empty() || !drawn.pictures.empty() || !drawn.forms.empty()) {
     table = paint_table(placed,rows,resident);
   }
   if (u.folds) put_groups(u,groups,paints,placed,table,s.base ? std::optional(base_colour(*s.base)) : std::nullopt);
