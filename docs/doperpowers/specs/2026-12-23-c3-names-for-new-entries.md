@@ -84,6 +84,7 @@ crowd = P.Copies(walker, P.Rows(place=spots, delay=lags, speed=paces))
 
 ```python
 houses.at_distance(left=6, right=60)            # as seen: a wall
+road.at_distance(bottom=3, top=80)              # as seen: a floor or a ramp painted in perspective
 floor.at_distance(below=1.6)                    # as seen: a level floor painted in perspective, 1.6 under the eye (above=3: a ceiling)
 shadow.at_distance(on=square)                   # as seen, on the square's plane
 square = paving.lay_flat(below=1.6, near=2)     # a plan: its bottom edge 2 ahead, its up away from us
