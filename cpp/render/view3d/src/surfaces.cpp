@@ -1,6 +1,7 @@
 #include "palladion/render/view3d/surfaces.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -69,7 +70,7 @@ std::span<const U> front_of(const Context& c) { return data_of(c.frame).front(c.
 // The records of the pixels' other surfaces: three a pixel at most.
 Bytes rest_records(const SizeContext& c) {
   const Bytes pixels = Bytes(c.width) * c.height;
-  return std::min(3 * pixels, c.learned[0].value_or(std::max<Bytes>(1, pixels / 8)));
+  return std::min(3 * pixels, c.learned[0].value_or(first_rest(pixels)));
 }
 
 Sizes sizes(const SizeContext& c, Of of) {
@@ -139,6 +140,10 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 }
 
 }  // namespace
+
+std::uint64_t first_room(std::uint64_t pixels, std::uint32_t part, std::uint32_t along) {
+  return std::max<Bytes>({1, pixels / part, Bytes(along * std::sqrt(double(pixels)))});
+}
 
 std::vector<std::uint32_t> chunk_draws(const FrameData& f) {
   const auto& ids = f.triangle_ids();

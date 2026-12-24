@@ -454,7 +454,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
   f.passes[Tail].cost = Cost{fixed, {}, {{"peak page work ps", Price::fs(1'000)}}};
   f.passes[Opaque].cost = raster_cost(apple, "opaque");
   f.passes[Build].cost = raster_cost(apple, "transparent");
-  f.judged = {{"view pools", {Slot::Readback}}};
+  f.judged = {{lit ? "lit view pools" : "view pools", {Slot::Readback}}};
   if (lists) {
     f.capacities = {"nodes", "edges", "tail32", "tail128", "tail512", "tail4096", "lists"};
   } else {
@@ -484,9 +484,9 @@ constexpr U kListRole = 6;  // the short lists' place in Fragment::capacities
 
 // One edge record at most per pixel. The graph may ask for the layout
 // before there is any view work; no CPU preparation or resident read here.
-Bytes edge_records(const SizeContext& c, bool lists) {
+Bytes edge_records(const SizeContext& c, bool lists, bool lit) {
   const Bytes pixels = Bytes(c.width) * c.height;
-  return std::min(pixels, c.learned[lists ? 1 : 0].value_or(std::max<Bytes>(1, pixels / 16)));
+  return std::min(pixels, c.learned[lists ? 1 : 0].value_or(lit ? first_edges(pixels) : std::max<Bytes>(1, pixels / 16)));
 }
 
 const Count& count_of(const Sizes& s, std::string_view name) { return *std::ranges::find(s.counts, name, &Count::name); }
@@ -644,7 +644,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   if (s.error.empty()) s.error = lit ? lit_step::refusal(c, f) : lit_step::needed(f);
   if (!s.error.empty()) return s;
   const Bytes pixels = Bytes(c.width) * c.height;
-  const Bytes edges = edge_records(c, lists);
+  const Bytes edges = edge_records(c, lists, lit);
   // Capacities are in records at the graph boundary and words at the GPU boundary.
   const Bytes nodes = lists ? c.learned[0].value_or(pixels) : 0;
   if (lists && nodes == kUnmeetableDemand) {
@@ -1578,8 +1578,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       f.recyclable = storage == ViewStorage::Recyclable;
       return f;
     };
-    exec.outputs = [lists](const SizeContext& c) {
-      return std::vector<std::vector<Bytes>>{{0, 0, 0, 0, edge_records(c, lists) * 64}, {0}};
+    exec.outputs = [lists, lit](const SizeContext& c) {
+      return std::vector<std::vector<Bytes>>{{0, 0, 0, 0, edge_records(c, lists, lit) * 64}, {0}};
     };
     exec.sizes = [metal, lists, lit, tiles](const SizeContext& c) { return sizes(c, metal, lists, lit, tiles); };
     exec.cpu = [metal, lists, lit, tiles](const CpuContext& c) { prepare_step(c, metal, lists, lit, tiles); };

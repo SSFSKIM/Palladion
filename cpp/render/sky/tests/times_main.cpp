@@ -36,7 +36,7 @@ TEST(Package, Times) {
   std::vector<std::int64_t> frames;
   for (std::int64_t f = std::stoll(args[1]); f <= std::stoll(args[1].substr(dash + 1)); ++f) frames.push_back(f);
   const auto number = [&](std::size_t k, U otherwise) { return k < args.size() ? U(std::stoul(args[k])) : otherwise; };
-  const std::string group = args.size() > 5 ? args[5] : group_of(kQualities[0]);
+  const std::string group = args.size() > 5 ? args[5] : "";
   source::Parts parts;
   const U steps = number(4, 1);
   parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1;
@@ -44,7 +44,7 @@ TEST(Package, Times) {
     auto& s = *preset.settings;
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
     for (auto& line : preset.class_preferences)
-      if (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight) line->implementations = {group};
+      if (!group.empty() && (line->node == kSkyLight || line->node == kSkyNow || line->node == kKeyLight)) line->implementations = {group};
   }, parts);
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,

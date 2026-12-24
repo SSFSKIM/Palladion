@@ -16,8 +16,9 @@
 //
 // after each of which come csAsk, csEdges, csAlone, csOwn, csAcross, csDown and csSettle.
 //
-// While a frame is worked on its product says of a surface that waits for rays -1 overhead, and of any other what it has,
-// which stands beside the rays of its neighbours in the filter as it is.
+// While a frame is worked on its product says of a surface that waits for rays kWaits overhead, or kWaitsMoving, and of any
+// other what it has, which stands beside the rays of its neighbours in the filter as it is. A surface that no light falls on
+// is kNoLight, and no neighbour takes from it.
 #include "../view3d/surfaces.slang"
 #include "parts.slang"
 #include "../rays/let_by.slang"
@@ -45,6 +46,9 @@ static const uint kPoints = 256u, kBoxes = 64u;
 static const uint kMoved = 1u;  // something moves, and `now` holds what it takes and what arrives at it
 static const uint kOpen = 2u;   // nothing that stands still is in anything's way: there are no key views, and none is needed
 static const uint kParts = 4u;  // the product is what an open surface's light is to be multiplied by, not that light
+static const uint kFront = 8u;  // the nearest see-through surfaces, which are in no key view: what stands still asks for itself
+static const float4 kWaits = float4(-1, 0, 0, 0), kWaitsMoving = float4(-2, 0, 0, 0), kNoLight = float4(0, 0, 0, -1);
+static const float kOfMoving = 2.0;  // engine.sky_now adds it to the fill's part where it is a moving surface's own light
 
 // A node's values, in stream memory; sky.h's Frame. After it, by `draws` and `through`, two tables: view3d::chunk_draws,
 // with the upper bit of a draw that moves; and view3d::Takes (rays/let_by.slang), where some caster is translucent or has holes.
@@ -107,6 +111,8 @@ struct From {
     uint2* nowRest;
     uint nowRoom;      // records of the last
     uint nowBy;
+    uint keyRoom[2];   // and of the key views' other surfaces
+    uint2 linear;      // a sampler, between texels and held at the edge
 };
 struct Push {
     SkyFrame* frame;
@@ -213,6 +219,7 @@ struct Spot {
     float3 at, flat, normal;
     float off;            // that
     float3 across, down;  // the pixel's two sides on the surface's plane
+    float wide;           // how much of them the surface has: all, or none where it has only some of the pixel's samples
 };
 float3 sight(SurfaceCamera c, float2 px) { return c.perspective != 0.0 ? c.ahead + c.across * px.x + c.down * px.y : c.ahead; }
 // At grazing angles the pixel's strip on the surface has no end: 1 / .06 of the pixel is the longest.
@@ -223,6 +230,13 @@ void sides(SurfaceCamera c, float3 way, float depth, float3 flat, out float3 acr
     across -= way * (dot(across, flat) * into);
     down -= way * (dot(down, flat) * into);
 }
+// The way about which a surface's half sphere is taken: its smooth normal up to 60 degrees off its triangle's own. One that
+// leans further is no round shape's (a scene may keep its lamps' light in its normals), and what it faces says nothing of what
+// stands about the surface: from there it goes back to the triangle's, and is that from 78 degrees on.
+float3 facing(float3 normal, float3 flat) {
+    const float t = saturate((dot(normal, flat) - .2) / .3);
+    return t >= 1.0 ? normal : normalize(lerp(flat, normal, t));
+}
 Spot spotOf(uint2 p, Surface s) {
     const SurfaceCamera c = g.frame->camera;
     // The view's own pixel has its middle where this one has, and is `by` times smaller.
@@ -232,7 +246,8 @@ Spot spotOf(uint2 p, Surface s) {
     Spot o;
     o.at = c.origin + way * s.depth;
     if (c.perspective == 0.0) o.at += c.across * px.x + c.down * px.y;
-    o.flat = s.flat, o.normal = s.normal;
+    o.flat = s.flat, o.normal = facing(s.normal, s.flat);
+    o.wide = s.samples == 15u ? 1.0 : 0.0;
     sides(c, way, s.depth, s.flat, o.across, o.down);
     const float3 large = max(abs(o.at), abs(c.origin));
     o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
@@ -282,9 +297,11 @@ void csNear(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
         if (x.count == 0u) setLight(p, 0.0);
         for (uint k = 0; k < x.count; ++k) {
             const Surface s = surfaceIn(x, p, k);
-            const bool asks = s.lit && (moves(s) || coveredBy(spotOf(id.xy, s)) > kFelt);
-            some |= asks;
-            setProduct(p, s.index, float4(asks ? -1.0 : 0.0, 0, 0, 0));
+            float4 now = s.lit ? 0.0 : kNoLight;
+            if (s.lit && moves(s)) now = kWaitsMoving;
+            else if (s.lit && (g.frame->flags & kFront) == 0u && coveredBy(spotOf(id.xy, s)) > kFelt) now = kWaits;
+            some |= now.x < 0.0;
+            setProduct(p, s.index, now);
         }
         if (some) InterlockedOr(groupSome, 1u);
     }
@@ -359,32 +376,54 @@ FromKey fromKey(uint j, Spot s, float tolerance) {
     if (!all.some) return o;
     DescriptorHandle<Texture2D<uint2>> ks = DescriptorHandle<Texture2D<uint2>>(of->keyK[j]);
     DescriptorHandle<Texture2D<float4>> lights = DescriptorHandle<Texture2D<float4>>(of->keyLight[j]);
+    // Its four are pixels of one flat thing nearly everywhere: then what they hold is one filtered read.
+    uint2 keys[4];
+    bool one = true;
+    [ForceUnroll] for (uint c = 0; c < 4; ++c) {
+        const int2 at = all.first + int2(c & 1u, c >> 1);
+        keys[c] = ks.Load(int3(clamp(at, 0, all.wide - 1), 0));
+        const Corner q = cornerOf(v, all, c, s.flat);
+        one = one && keys[c].y == keys[0].y && (q.share == 0.0 || abs(q.into * asfloat(keys[c].x) + q.from - all.plane) * tolerance < .8);
+    }
+    if (one && keys[0].y >> 28 != 0u && dot(fromOctahedral(keys[0].y, 14), s.flat) > .9) {
+        o.light = lights.SampleLevel(DescriptorHandle<SamplerState>(of->linear), (float2(all.first) + all.part + .5) / float2(all.wide), 0.0), o.found = 1.0;
+        return o;
+    }
     [ForceUnroll] for (uint c = 0; c < 4; ++c) {
         const Corner q = cornerOf(v, all, c, s.flat);
         if (q.share == 0.0) continue;
-        const uint2 key = ks.Load(int3(q.at, 0));
+        const uint2 key = keys[c];
         const uint n = key.y >> 28;
         if (n == 0u) continue;
         float w = isIt(q, all, key, s.flat, tolerance);
         if (w > 0.0) {
-            o.light += lights.Load(int3(q.at, 0)) * (q.share * w), o.found += q.share * w;
+            const float4 light = lights.Load(int3(q.at, 0));
+            if (light.w >= 0.0) o.light += light * (q.share * w), o.found += q.share * w;
             continue;
         }
         if (n == 1u) continue;
         uint* rest = of->keyRest[j];
         const uint pixels = v.camera.width * v.camera.height, more = rest[uint(q.at.y) * v.camera.width + uint(q.at.x)];
         for (uint l = 0; l + 1u < n; ++l) {
+            if (more + l >= of->keyRoom[j]) break;  // the key view is lit again with more
             uint* r = rest + (pixels + 3u) / 4u * 4u + 4u * (more + l);
             w = isIt(q, all, uint2(r[0], r[1]), s.flat, tolerance);
             if (w <= 0.0) continue;
-            o.light += aroundOf(uint2(r[2], r[3])) * (q.share * w), o.found += q.share * w;
+            const float4 light = aroundOf(uint2(r[2], r[3]));
+            if (light.w >= 0.0) o.light += light * (q.share * w), o.found += q.share * w;
             break;
         }
     }
     return o;
 }
-// The same of `now`: what is taken from a still surface, or what arrives at a moving one, as kParts has it.
-FromKey fromNow(float3 at, float3 flat, float tolerance) {
+// The same of `now`: what is taken from a still surface, or what arrives at a moving one, as kParts has it. The two may lie
+// in one plane, and neither says anything of the other.
+void add(inout FromKey o, float4 light, float share, bool moving) {
+    if (light.w < 0.0 || (light.w >= kOfMoving) != moving) return;
+    if (moving) light.w -= kOfMoving;
+    o.light += light * share, o.found += share;
+}
+FromKey fromNow(float3 at, float3 flat, float tolerance, bool moving) {
     From* of = (From*)g.from;
     const KeyPlace v = g.frame->now;
     FromKey o = {};
@@ -402,15 +441,16 @@ FromKey fromNow(float3 at, float3 flat, float tolerance) {
         if (n == 0u) continue;
         float w = isIt(q, all, key, flat, tolerance);
         if (w > 0.0) {
-            o.light += lights.Load(int3(q.at, 0)) * (q.share * w), o.found += q.share * w;
+            add(o, lights.Load(int3(q.at, 0)), q.share * w, moving);
             continue;
         }
         if (n == 1u) continue;
         const uint more = mores.Load(there);
         for (uint l = 0; l + 1u < n; ++l) {
+            if (more + l >= of->nowRoom) break;
             w = isIt(q, all, of->nowOthers[more + l].xy, flat, tolerance);
-            if (w <= 0.0 || more + l >= of->nowRoom) continue;
-            o.light += aroundOf(of->nowRest[more + l]) * (q.share * w), o.found += q.share * w;
+            if (w <= 0.0) continue;
+            add(o, aroundOf(of->nowRest[more + l]), q.share * w, moving);
             break;
         }
     }
@@ -443,7 +483,7 @@ void csTake(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
         if (x.count == 0u) setLight(p, 0.0);
         for (uint k = 0; k < x.count; ++k) {
             const Surface s = surfaceIn(x, p, k);
-            float4 light = 0.0;
+            float4 light = kNoLight;
             if (s.lit) {
                 const Spot spot = spotOf(id.xy, s);
                 float4 taken = 0.0;  // from a still surface; or a moving one's whole light
@@ -453,13 +493,13 @@ void csTake(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
                     done = draw >> 31 != 0u;
                     float3 at = spot.at, flat = spot.flat;
                     if (done) carried(draw & 0x7fffffffu, at, flat);
-                    const FromKey now = fromNow(at, flat, 1.0 / (length(spot.across) * 1.5 * float(((From*)g.from)->nowBy) + spot.off));
+                    const FromKey now = fromNow(at, flat, 1.0 / (length(spot.across) * 1.5 * float(((From*)g.from)->nowBy) + spot.off), done);
                     if (now.found > .2) taken = now.light / now.found * float4(openSky(s.normal.z), 1.0);
                     else none = done || coveredBy(spot) > kFelt;
                 }
                 if (none) {
                     lost = true;
-                    light = float4(-1.0, 0, 0, 0);
+                    light = kWaits;
                 } else if (done) {
                     light = taken;
                 } else if ((f->flags & kOpen) != 0u) {
@@ -475,7 +515,7 @@ void csTake(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
                     const bool first = a.found > .2, second = b.found > .2;
                     if (!first && !second) {
                         lost = true;
-                        light = float4(-1.0, 0, 0, 0);
+                        light = kWaits;
                     } else {
                         const float4 u = a.light / max(a.found, 1e-6), v = b.light / max(b.found, 1e-6);
                         if (first && second) {
@@ -515,7 +555,7 @@ uint shareOf(uint2 p) {
 // The nearest thing that blocks a way, and what the translucent ones before it let through. Nothing: `far` stays.
 struct Met {
     float through, far;
-    float nearby;  // as `through`, of those within the reach: of a fill, what stands further off takes nothing, whatever it is
+    float fill;  // what comes of a fill: of each thing on the way what it leaves, as much as it is seen from the surface
     float near;  // the first thing of either sort: how sharp an edge it can cast
     bool blocked;
 };
@@ -533,27 +573,53 @@ uint takes(uint draw, uint triangle, float2 corner, float3x4 placed, float t) {
     const uint word = after(g.frame)[g.frame->through + draw];
     return imaged(word) ? takenAt(uint64_t(g.frame), word, triangle, corner, placed, .11 * t) : word;
 }
-// What is taken before `end`, and of that before `reach`: in whole numbers, whose sum is the same in whichever order the
-// structure gives the layers.
-uint2 tookBefore(CastScene scene, float3 from, float3 way, float end, float reach) {
-    uint2 took = 0u;
+// The translucent layers on a way: the four nearest in their order, and those past them as one that stands where its first
+// does. Of layers in one place the lesser is first, so that all of it is the same in whichever order the structure gives them.
+struct Layers {
+    float at[4], restAt;
+    uint take[4], rest, count;  // `rest`: only of those within the reach
+    uint all;                   // what the sky loses: a sum of whole numbers
+};
+Layers noLayers() {
+    Layers l;
+    [ForceUnroll] for (uint k = 0; k < 4; ++k) l.at[k] = 1e9, l.take[k] = 0u;
+    l.restAt = 1e9, l.rest = l.count = l.all = 0u;
+    return l;
+}
+void add(inout Layers l, float t, uint take, float reach) {
+    ++l.count, l.all = min(l.all + take, kTakesAll);
+    [ForceUnroll] for (uint k = 0; k < 4; ++k)
+        if (t < l.at[k] || (t == l.at[k] && take < l.take[k])) {
+            const float u = l.at[k];
+            const uint other = l.take[k];
+            l.at[k] = t, l.take[k] = take, t = u, take = other;
+        }
+    if (t < reach) l.restAt = min(l.restAt, t), l.rest = min(l.rest + take, kTakesAll);
+}
+// Those before `end`.
+Layers layersTo(CastScene scene, float3 from, float3 way, float end, float reach) {
+    Layers l = noLayers();
     RayQuery<RAY_FLAG_CULL_OPAQUE> q;
     q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, end));
     while (q.Proceed())
-        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && q.CandidateTriangleRayT() < end)
-            took = min(took + select(q.CandidateTriangleRayT() < reach, uint2(1u), uint2(1u, 0u)) *
-                                  takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), q.CandidateTriangleRayT()), kTakesAll);
-    return took;
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && q.CandidateTriangleRayT() < end) {
+            const float t = q.CandidateTriangleRayT();
+            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), t);
+            if (take != 0u) add(l, t, take, reach);
+        }
+    return l;
 }
 #endif
+// What of a fill a thing that lets nothing through leaves where it stands `t` off.
+float leaves(float t, float reach) { return t < reach ? .5 * t / reach : 1.0; }
 Met meet(CastScene scene, float3 from, float3 way) {
     const RayDesc r = rayOf(from, way, 1e6);
     Met o;
-    o.through = o.nearby = 1.0, o.far = 1e9, o.near = 1e9;
+    o.through = 1.0, o.far = 1e9, o.near = 1e9;
+    const float reach = g.frame->reach;
 #ifdef GLASS
     // Layers count only before what blocks, which is known last: a few wait for it, and past those the way is asked again.
-    float at[4];
-    uint part[4], layers = 0u;
+    Layers l = noLayers();
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, r);
     while (q.Proceed())
@@ -565,8 +631,7 @@ Met meet(CastScene scene, float3 from, float3 way) {
                 q.CommitNonOpaqueTriangleHit();
                 continue;
             }
-            if (layers < 4u) at[layers] = t, part[layers] = take;
-            ++layers;
+            add(l, t, take, reach);
             o.near = min(o.near, t);
         }
 #else
@@ -576,14 +641,18 @@ Met meet(CastScene scene, float3 from, float3 way) {
 #endif
     o.blocked = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
     if (o.blocked) o.far = q.CommittedRayT(), o.near = min(o.near, o.far);
+    o.fill = leaves(o.far, reach);
 #ifdef GLASS
-    const float reach = g.frame->reach;
-    uint2 took = 0u;
-    if (layers > 4u) took = tookBefore(scene, from, way, o.far, reach);
-    else
-        for (uint k = 0; k < layers; ++k)
-            if (at[k] < o.far) took = min(took + select(at[k] < reach, uint2(1u), uint2(1u, 0u)) * part[k], kTakesAll);
-    o.through = lets(took.x), o.nearby = lets(took.y);
+    if (l.count > 4u) l = layersTo(scene, from, way, o.far, reach);
+    float seen = 1.0, fill = 0.0;
+    uint took = l.count > 4u ? l.all : 0u;
+    for (uint k = 0; k < 4u; ++k) {
+        if (l.at[k] >= o.far) break;
+        if (l.count <= 4u) took = min(took + l.take[k], kTakesAll);
+        fill += seen * (1.0 - lets(l.take[k])) * leaves(l.at[k], reach), seen *= lets(l.take[k]);
+    }
+    if (l.restAt < o.far) fill += seen * (1.0 - lets(l.rest)) * leaves(l.restAt, reach), seen *= lets(l.rest);
+    o.fill = fill + seen * o.fill, o.through = lets(took);
 #endif
     return o;
 }
@@ -597,7 +666,7 @@ float3x3 framed(float3 n) {
     return float3x3(float3(1.0 + s * n.x * n.x * a, s * c, -s * n.x), float3(c, s + n.y * n.y * a, -n.y), n);
 }
 float3 bands(float up) { return up < 0.0 ? float3(0, 0, 1) : float3(up, 1.0 - up, 0); }
-float freeTo(Met m, float reach) { return m.nearby * (m.far < reach ? .5 * m.far / reach : 1.0); }
+float skyPast(Met m) { return m.blocked ? 0.0 : m.through; }
 // How a distance goes into the mean over a block's rays that says how wide neighbours may share. A plain mean follows the
 // far things, and a wall's shade at its foot is then spread as wide as the far trees'; the mean of 1 / sqrt follows the near.
 float nearness(float d) { return rsqrt(max(d, 1e-4)); }
@@ -605,31 +674,29 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, SkyPoint a, inout Rays o
     const float3 way = mul(a.way, axes);
     // Under the triangle's own plane there is only the surface itself. Where a smooth normal leans out, that is no shade.
     if (dot(way, s.flat) <= 0.0) return;
-    const float3 from = s.at + s.across * a.x + s.down * a.y + s.flat * s.off;
+    const float3 from = s.at + s.across * (a.x * s.wide) + s.down * (a.y * s.wide) + s.flat * s.off;
     const float3 band = bands(way.z);
     const float reach = g.frame->reach;
     o.sum.asked += band, o.sum.whole += 1.0;
     if (whose == Ask::Moved && !moving) {
-        Met m = meet(g.moving, from, way);
+        const Met m = meet(g.moving, from, way);
         if (!m.blocked && m.through >= 1.0) return;
         Met still;
-        still.through = still.nearby = 1.0, still.far = still.near = 1e9, still.blocked = false;
+        still.through = still.fill = 1.0, still.far = still.near = 1e9, still.blocked = false;
         if ((g.frame->flags & kOpen) == 0u) still = meet(g.still, from, way);
-        if (m.blocked && still.far <= m.far) return;
-        float before = still.nearby;  // of what stands still, as far as the moving thing that blocks
 #ifdef GLASS
-        if (m.far < reach && before < 1.0) before = lets(tookBefore(g.still, from, way, m.far, reach).y);
-        if (still.far < reach && m.nearby < 1.0) m.nearby = lets(tookBefore(g.moving, from, way, still.far, reach).y);
+        const Met both = meet(g.scene, from, way);  // the layers of the one stand between those of the other
+#else
+        const Met both = still.far <= m.far ? still : m;
 #endif
-        const float open = still.blocked ? 0.0 : still.through, free = freeTo(still, reach);
-        o.sum.out += band * (m.blocked ? open : open * (1.0 - m.through));
-        o.sum.free += max(m.blocked ? free - m.nearby * before * (m.far < reach ? .5 * m.far / reach : 1.0) : free * (1.0 - m.nearby), 0.0);
+        const float sky = skyPast(still) - skyPast(both), fill = still.fill - both.fill;
+        if (sky <= 0.0 && fill <= 0.0) return;
+        o.sum.out += band * max(sky, 0.0), o.sum.free += max(fill, 0.0);
         o.wide += float2(nearness(m.near), nearness(min(m.near, reach))), o.met += 1.0;
         return;
     }
     const Met m = meet(g.scene, from, way);
-    if (!m.blocked) o.sum.out += band * m.through;
-    o.sum.free += freeTo(m, reach);
+    o.sum.out += band * skyPast(m), o.sum.free += m.fill;
     if (m.near < 1e9) {
         o.wide += float2(nearness(m.near), m.near < reach ? nearness(m.near) : 0.0);
         o.met += float2(1.0, m.near < reach ? 1.0 : 0.0);
@@ -796,21 +863,26 @@ float2 weightAt(Reach r, int a) {
     return a == 1 ? r.three * (1.0 + r.five) : a == 2 ? r.five * (1.0 + r.nine) : a == 3 ? 2.0 * r.nine : r.nine;
 }
 
-// What a neighbour lends: its rays, or what it has already as if they had found that.
-Found lent(bool all, int2 p, uint index, uint2 key, bool between) {
+// What a neighbour lends to a surface of which the product says `asks` overhead: its rays, or what it has already as if they
+// had found that, of `open`, which the one that asks would have with nothing in the way. False: nothing. What is taken from
+// a still surface and what arrives at a moving one are two things.
+bool lent(bool all, int2 p, uint index, float asks, float3 open, bool between, out Found o) {
+    o = (Found)0;
     if (!all) {
         const float4 has = productAt(p, index);
+        if (has.w < 0.0 || (has.x == kWaitsMoving.x) != (asks == kWaitsMoving.x)) return false;
         if (has.x >= 0.0) {
-            Found o;
-            o.out = has.xyz, o.free = has.w, o.asked = openSky(fromOctahedral(key.y, 14).z), o.whole = 1.0, o.goes = 3u;
-            return o;
+            o.out = has.xyz, o.free = has.w, o.asked = open, o.whole = 1.0, o.goes = 3u;
+            return true;
         }
     }
-    if (!roomFor(index)) return (Found)0;
-    return unpackFound(g.work[between ? betweenAt(p, index) : workAt(p, index)]);
+    if (!roomFor(index)) return false;
+    o = unpackFound(g.work[between ? betweenAt(p, index) : workAt(p, index)]);
+    return o.whole > 0.0;
 }
-uint2 keyOf(int2 p, uint index) { return index == kFirstSurface ? g.k.Load(texel(p)) : g.others[index].xy; }
-bool waits(bool all, int2 p, uint index) { return roomFor(index) && (all || productAt(p, index).x < 0.0); }
+// Below 0: it waits for rays.
+float asksIn(bool all, int2 p, uint index) { return !roomFor(index) ? 0.0 : all ? kWaits.x : productAt(p, index).x; }
+float3 openAt(bool all, Pixel x, int2 p, uint k) { return all ? 0.0 : openSky(surfaceIn(x, p, k).normal.z); }
 
 #ifndef KEEP
 static const float kFull = .8;   // of the filter's window along a line pair: under it a surface asks for itself
@@ -824,11 +896,13 @@ void alone(bool all, uint2 id) {
     const Pixel x = pixelAt(p);
     for (uint k = 0; k < x.count; ++k) {
         const uint own = indexIn(x, k);
-        if (!waits(all, p, own)) continue;
+        const float asks = asksIn(all, p, own);
+        if (asks >= 0.0) continue;
+        const float3 open = openAt(all, x, p, k);
         const uint2 key = keyIn(x, k);
         float2 side;
         const Plane m = planeOf(id, key, side);
-        float2 low = openness(lent(all, p, own, key, false)), high = low, cover = 1.0, part[2];
+        float2 low = openness(unpackFound(g.work[workAt(p, own)])), high = low, cover = 1.0, part[2];
         uint many = 1u;
         [ForceUnroll] for (uint axis = 0; axis < 2; ++axis) {
             const int2 way = axis == 0u ? int2(1, 0) : int2(0, 1);
@@ -841,7 +915,9 @@ void alone(bool all, uint2 id) {
                 uint index;
                 float w;
                 if (!matching(m, q, index, w)) continue;
-                const float2 v = openness(lent(all, q, index, keyOf(q, index), false));
+                Found of;
+                if (!lent(all, q, index, asks, open, false, of)) continue;
+                const float2 v = openness(of);
                 low = min(low, v), high = max(high, v);
                 ++many;
                 sum += w * weightAt(r, abs(t));
@@ -849,11 +925,11 @@ void alone(bool all, uint2 id) {
             part[axis] = sum / 8.0;
             cover *= part[axis];
         }
-        bool2 asks = cover < kFull && wide > 0.0;
-        if (many * g.frame->rays >= kCalm) asks = asks && high - low > 2e-3;
-        if (!any(asks)) continue;
+        bool2 lone = cover < kFull && wide > 0.0;
+        if (many * g.frame->rays >= kCalm) lone = lone && high - low > 2e-3;
+        if (!any(lone)) continue;
         // A floor seen flat has its neighbours along its rows, a leg along its columns: it goes on sharing that way.
-        const bool row = ::all(part[0] >= .9 || !asks), column = ::all(part[1] >= .9 || !asks);
+        const bool row = ::all(part[0] >= .9 || !lone), column = ::all(part[1] >= .9 || !lone);
         uint o;
         InterlockedAdd(g.own[kOwnCount], 1u, o);
         if (o >= g.frame->list) continue;
@@ -901,13 +977,15 @@ void gather(bool all, bool down, uint group, uint2 lane) {
     const Pixel x = pixelAt(p);
     for (uint k = 0; k < x.count; ++k) {
         const uint index = indexIn(x, k);
-        if (!waits(all, p, index)) continue;
+        const float asks = asksIn(all, p, index);
+        if (asks >= 0.0) continue;
         const uint2 key = keyIn(x, k);
         Found kept = unpackFound(g.work[down ? betweenAt(p, index) : workAt(p, index)]);
         if (edge && kept.goes != 3u && kept.goes != (down ? 1u : 2u)) {
             float2 side;
             const Plane m = planeOf(id, key, side);
             const Reach r = reachOf(wide, down ? side.y : side.x);
+            const float3 open = openAt(all, x, p, k);
             const int far = any(r.nine > 0.0) ? 4 : any(r.five > 0.0) ? 2 : 1;
             float3 out = kept.out * 2.0, asked = kept.asked * 2.0;
             float2 free = float2(kept.free, kept.whole) * 2.0;
@@ -919,7 +997,8 @@ void gather(bool all, bool down, uint group, uint2 lane) {
                 float w;
                 if (!matching(m, q, near, w)) continue;
                 const float2 f = w * weightAt(r, abs(t));
-                const Found v = lent(all, q, near, keyOf(q, near), down);
+                Found v;
+                if (!lent(all, q, near, asks, open, down, v)) continue;
                 out += v.out * f.x, asked += v.asked * f.x, free += float2(v.free, v.whole) * f.y;
                 sum += f;
             }
@@ -949,7 +1028,7 @@ void csDown(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather(fa
 float4 settled(Found v, float up) {
     const float all = v.asked.x + v.asked.y + v.asked.z, out = v.out.x + v.out.y + v.out.z;
     if (all <= 0.0) return 0.0;
-    const float k = 1.0 / 64.0;
+    const float k = 1.0 / 1024.0;
     const float3 part = saturate((v.out + k * out) / (v.asked + k * all));
     return float4((g.frame->flags & kParts) != 0u ? part : openSky(up) * part, saturate(v.free / max(v.whole, 1e-3)));
 }
@@ -958,16 +1037,19 @@ void settle(bool all, uint2 id) {
     const int2 p = int2(id);
     const Pixel x = pixelAt(p);
 #ifdef KEEP
-    DescriptorHandle<RWTexture2D<uint2>>(g.keptK).Store(p, x.first);
+    // Where no light falls on the first surface it is at no depth that a surface of a frame could have.
+    DescriptorHandle<RWTexture2D<uint2>>(g.keptK).Store(p, x.count == 0u || surfaceIn(x, p, 0u).lit ? x.first : uint2(asuint(1e30), x.first.y));
     const uint pixels = size().x * size().y;
     if (x.count > 1u) g.keptRest[uint(p.y) * size().x + uint(p.x)] = x.more;
     if (x.count == 0u) setLight(p, 0.0);
 #endif
     for (uint k = 0; k < x.count; ++k) {
         const Surface s = surfaceIn(x, p, k);
-        if (!all && !(roomFor(s.index) && (s.index == kFirstSurface ? lightBack(p) : aroundOf(g.rest[s.index])).x < 0.0)) continue;
         if (!roomFor(s.index)) continue;
-        const float4 light = s.lit ? settled(unpackFound(g.work[workAt(p, s.index)]), s.normal.z) : 0.0;
+        const float asks = all ? kWaits.x : (s.index == kFirstSurface ? lightBack(p) : aroundOf(g.rest[s.index])).x;
+        if (asks >= 0.0) continue;
+        float4 light = s.lit ? settled(unpackFound(g.work[workAt(p, s.index)]), s.normal.z) : kNoLight;
+        if (asks == kWaitsMoving.x) light.w += kOfMoving;
 #ifdef KEEP
         if (k == 0u) {
             setLight(p, light);

@@ -139,7 +139,7 @@ bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2
                 // the surface as much rougher (Toksvig). A little is left out: 8 bits do not hold a length of one.
                 const float2 texels = texelsOf(m);
                 const float covers = max(length(dx * texels), length(dy * texels));
-                const float r = clamp(length(lean) + 0.01, 0.1, 1.0), rough = d.emission.w * d.emission.w;
+                const float r = clamp(length(lean) + 0.01, 0.1, 1.0), held = saturate(d.emission.w), rough = held * held;
                 const float wider = min(2.0 * (1.0 - r) / r * m.strength * m.strength * saturate(covers - 1.0), 0.18);  // as widthInPixel's
                 if (wider > 0.0) d.emission.w = sqrt(sqrt(min(rough * rough + wider, 1.0)));
                 leans = true;

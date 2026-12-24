@@ -31,6 +31,7 @@ struct OpaqueOut {
 OpaqueOut opaque<let NL : int>(VSOut i, bool front) {
     DrawRec d = gScene.draws[i.draw];
     d.base.rgb = surfaceColour(d, i.value);
+    holdMaterial(d);
     OpaqueOut o;
     if ((d.meta.x & kFlagDisplay) != 0) o.color = float4(roundHalf3(d.base.rgb), 0.0);
     else o.color = float4(roundHalf3(sceneRadiance<NL>(d, i.world, i.nrm, front)), 1.0);

@@ -195,7 +195,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     b.draw3(d);
   };
   if (!scene.empty) {
-    put(meshes.cube, -1.8f, .4f, 0, 1.2f, .4f, true, {.8f, .3f, .2f, 1});
+    put(meshes.cube, -1.8f, .4f, 0, 1.2f, .4f, true, {1.3f, .3f, -.2f, 1});  // held to 1 and 0
     put(meshes.cube, 1.1f, -.6f, -.7f, 1.4f, 1.1f, true, {.2f, .7f, .4f, 1}, -1);
     put(meshes.fan, 0, 0, 1.2f, 3.1f, .2f, false, {.95f, .85f, .1f, 1});
     put(meshes.fan, .3f, .2f, .9f, 2.7f, .5f, true, {.4f, .5f, .9f, 1});
