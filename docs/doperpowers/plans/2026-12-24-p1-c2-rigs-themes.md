@@ -120,6 +120,19 @@ It is also the 2D animation row of the spec's set of works not seen before. The 
 | Arms that reach round what is in the way; a back that helps a reach | Reaches beyond the arm's length | Two bones cover what the authoring page asks |
 | `perf/tools/rigs/rigmath.py`'s light on a round limb, a drawing on a turning globe, exposures | Light on form, eyes on a turning head | They come with M2; the file goes when nothing of it is left |
 
+## Known and left (2026-12-25)
+
+Each says so as it is written, or stays as it was before; none draws a wrong picture without a word.
+
+| What | Now | Why left |
+|---|---|---|
+| `set_color_by_gradient("coat", "ink")` and a surface in space of a token's colour, `P.Sphere(color="coat")` | Refused (`TIME_VARYING_READ`) | A gradient of tokens is said by `P.LinearGradient`; solids are not themed yet |
+| `P.Transform(a, card)` whose corners are a token's, in a theme that changes later | Refused, and `ReplacementTransform` named | A morph's outline is made of two fixed ones |
+| `match_style` in an `.animate` chain of a scene whose theme changes; an updater that paints a themed shape | Refused | Rare; `set_fill` with the name says it |
+| Two hands put on each other in one pose, hers on his and his on hers | A bare `RecursionError` | Which one follows is not said; a message is owed |
+| A figure whose hand is `{"at": cup.live...}`, copied together with the cup | The copy's hand is on the first cup | `reach(...)` copies right; a place told by an expression keeps what it reads |
+| A foot that reaches for a point on a leg as good as straight | It stops short by up to 6 per cent of the leg, as a hand does | What keeps an elbow from snapping |
+
 ## Open
 
 - Nothing. How far the usual walk is exaggerated is decided (the owner, 2026-12-24): "Between (Recommended)", natural pushed to about 1.3 times, and "Also let the scene author be able to choose. We'll need broad ranges of expresions". So `USUAL` is the default, every manner can be pushed or mixed, and there are fourteen manners of walking and twenty-five expressions of a face to begin from.
