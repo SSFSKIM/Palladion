@@ -94,6 +94,7 @@ def nets(them: Sequence[Lying], margin: float = 0.0) -> list[RestMesh | None]:
     sheets, made, out = {}, {}, []
     for m in them:
         if m.sheet is not None:
+            m.by._settle()
             sheets.setdefault((id(m.by), m.sheet), []).append(m)
     for m in them:
         if m.sheet is None:
