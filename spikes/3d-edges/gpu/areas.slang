@@ -72,6 +72,10 @@ void csAreas(uint3 thread : SV_DispatchThreadID) {
     }
 #endif
     for (uint k = 0; k < t0.count; ++k) {
+#ifdef LEAN
+        const uint box = g.items[t0.from + k].tile;
+        if (box == 0 || at.x < int(box & 7) || at.x > int(box >> 3 & 7) || at.y < int(box >> 6 & 7) || at.y > int(box >> 9 & 7)) continue;
+#endif
         const Plane t = g.planes[t0.from + k];
         if (t.id == 0) continue;
         const float a = dot(t.e0, here), b = dot(t.e1, here), c = dot(t.e2, here);

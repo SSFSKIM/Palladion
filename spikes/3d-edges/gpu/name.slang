@@ -1,9 +1,13 @@
 #include "clip_common.slang"
+#ifndef STEPS
+#define STEPS 1
+#endif
 static const uint kHash = 1024, kNamed = 896;
 groupshared uint gHash[kHash];
 groupshared uint gNamed[kNamed];
 groupshared uint gCount[2];  // named, whether a sample sees the background
 groupshared uint gFrom;
+static uint gTile;  // of the list
 void name(uint id) {
     uint h = id * 2654435761u >> 22;
     [loop] for (uint k = 0; k < 48; ++k, h = (h + 1) & (kHash - 1)) {
@@ -19,7 +23,22 @@ void name(uint id) {
         return;
     }
 }
+#ifdef LEAN
+// Whether an open pixel of the tile is this one (from the tile's corner) or beside it: only what those see is named.
+bool nearOpen(int2 q) {
+    const uint2 open = g.open[g.list[4 + gTile]];
+    bool any = false;
+    [ForceUnroll] for (int k = 0; k < 9; ++k) {
+        const int2 o = q + int2(k % 3, k / 3) - 1;
+        if (all(o >= 0) && all(o < 8)) any = any || (open[o.y >> 2] >> ((o.y & 3) * 8 + o.x) & 1) != 0;
+    }
+    return any;
+}
+#endif
 void namePixel(int2 p) {
+#ifdef LEAN
+    if (!nearOpen(p - cornerOf(g.list[4 + gTile]))) return;
+#endif
     if (any(p < 0) || any(p >= int2(g.scene->size))) return;
     uint last = 0;
     bool sky = false;
@@ -34,6 +53,7 @@ void namePixel(int2 p) {
 [numthreads(64, 1, 1)]
 void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     Scene* s = g.scene;
+    gTile = gid.x;
     const uint tile = g.list[4 + gid.x];
     const int2 corner = cornerOf(tile), p = corner + int2(lane & 7, lane >> 3);
     [ForceUnroll] for (uint k = 0; k < kHash / 64; ++k) gHash[lane * (kHash / 64) + k] = 0;
@@ -45,19 +65,25 @@ void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         namePixel(corner + (k < 10 ? int2(k - 1, -1) : k < 20 ? int2(k - 11, 8) : k < 28 ? int2(-1, k - 20) : int2(8, k - 28)));
     }
     GroupMemoryBarrierWithGroupSync();
-    const uint seen = min(gCount[0], kNamed);
-    GroupMemoryBarrierWithGroupSync();
-    for (uint k = lane; k < seen; k += 64) {
-        const uint id = gNamed[k];
-        const Chunk c = s->chunks[(id - 1) >> kChunkBits];
-        const uint n = id - c.first;
+    uint done = 0, seen = min(gCount[0], kNamed);
+    // Beside what is seen; with STEPS again and again beside what that added.
+    [ForceUnroll] for (uint step = 0; step < STEPS; ++step) {
+        GroupMemoryBarrierWithGroupSync();
+        for (uint k = done + lane; k < seen; k += 64) {
+            const uint id = gNamed[k];
+            const Chunk c = s->chunks[(id - 1) >> kChunkBits];
 #ifdef RING
-        [ForceUnroll] for (uint i = 0; i < 3; ++i) name(c.first + c.ring[3 * ((id - 1) & ((1u << kChunkBits) - 1)) + i] / 3);
+            [ForceUnroll] for (uint i = 0; i < 3; ++i) name(c.first + c.ring[3 * ((id - 1) & ((1u << kChunkBits) - 1)) + i] / 3);
 #endif
-        if (n >= 1) name(id - 1);
-        if (n >= 2) name(id - 2);
-        if (n + 1 < c.count) name(id + 1);
-        if (n + 2 < c.count) name(id + 2);
+            if (step > 0) continue;
+            const uint n = id - c.first;
+            if (n >= 1) name(id - 1);
+            if (n >= 2) name(id - 2);
+            if (n + 1 < c.count) name(id + 1);
+            if (n + 2 < c.count) name(id + 2);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        done = seen, seen = min(gCount[0], kNamed);
     }
     GroupMemoryBarrierWithGroupSync();
     const uint named = min(gCount[0], kNamed);
@@ -67,7 +93,7 @@ void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         InterlockedAdd(g.counts.items, named, from);
         if (from + named > g.itemCapacity) from = ~0u;
         gFrom = from;
-        Named t = { from, named, gCount[1], 0 };
+        Named t = { from, from == ~0u ? 0 : named, gCount[1], 0 };
         g.named[tile] = t;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -81,4 +107,4 @@ void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
 }
 [shader("compute")]
 [numthreads(1, 1, 1)]
-void csArgs() { g.counts.setup = uint3((g.counts.items + 63) / 64, 1, 1), g.counts.areas = uint3((g.counts.pixels + 63) / 64, 1, 1), g.counts.dense = uint3(0, 1, 1); }
+void csArgs() { g.counts.items = min(g.counts.items, g.itemCapacity), g.counts.setup = uint3((g.counts.items + 63) / 64, 1, 1), g.counts.areas = uint3((g.counts.pixels + 63) / 64, 1, 1), g.counts.dense = uint3(0, 1, 1); }

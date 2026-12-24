@@ -1,7 +1,7 @@
 #!/bin/bash
 # row.sh DIR WIDTH HEIGHT FORMS FRAME [REPEATS]: one timed row of the bench under the machine's lock, with the GPU's clock and
 # power meanwhile. DIR holds pld-edges-gpu, spv/ and solids/. From a checkout, inside tools/env:
-#   tools/measure --quiet-gpu bash spikes/3d-edges/gpu/row.sh ~/3d-edges 1920 1080 4,8,16,4+clipt classroom.90
+#   tools/measure --quiet-gpu bash spikes/3d-edges/gpu/row.sh ~/3d-edges 1920 1080 4,8,16,4+leanr classroom.90
 d=$1; load=$(cut -d' ' -f1 /proc/loadavg)
 nvidia-smi --query-gpu=clocks.gr,power.draw,temperature.gpu --format=csv,noheader,nounits --loop-ms=100 > /tmp/3d-edges-smi.$$ & smi=$!
 forms=$4; [ -f "$d/forms" ] && forms=$(cat "$d/forms")  # a file there goes before what a waiting row was asked for

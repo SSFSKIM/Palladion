@@ -4,7 +4,11 @@
 struct Push { Scene* scene; uint2* open; uint* list; };  // list: x, y, z of an indirect dispatch, a word, then the tiles
 [[vk::push_constant]] ConstantBuffer<Push> g;
 [[vk::binding(1, 0)]] [[vk::image_format("rg32ui")]] RWTexture2D<uint2> inK;
+#ifdef LEAN  // from what find1.slang wrote
+[[vk::binding(3, 0)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> inTag;
+#else
 [[vk::binding(2, 0)]] [[vk::image_format("rg32ui")]] RWTexture2D<uint2> inS;
+#endif
 groupshared uint gDepth[100];
 groupshared uint gNormal[100];  // the shading normal, 22 bits
 groupshared uint gThing[100];  // the draw, one more than its number; ~0 where there are two surfaces
@@ -17,12 +21,16 @@ void csOpen(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const int2 corner = int2(gid.xy * 8);
     for (uint i = lane; i < 100; i += 64) {
         const int2 q = clamp(corner + int2(i % 10, i / 10) - 1, 0, int2(s->size) - 1);
+#ifdef LEAN
+        const uint tag = inTag[q];
+        gDepth[i] = inK[q].x, gNormal[i] = tag & 0x3fffffu, gThing[i] = tag >> 22 == 1023 ? ~0u : tag >> 22;
+#else
         const uint2 k = inK[q];
         const uint kind = k.y >> 28;
         const uint2 w = inS[q];
         gDepth[i] = k.x, gNormal[i] = w.x & 0x3fffffu;
         gThing[i] = kind == 0 ? 0 : kind > 1 ? ~0u : s->chunks[(w.y - 1) >> kChunkBits].draw + 1;
-
+#endif
     }
     if (lane < 2) gOpen[lane] = 0;
     GroupMemoryBarrierWithGroupSync();

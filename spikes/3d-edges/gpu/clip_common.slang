@@ -1,4 +1,4 @@
-// What the passes of exact areas share (name.slang, setup.slang, areas.slang; clip.slang is the same in one kernel).
+// What the passes of exact areas share (name.slang, setup.slang, areas.slang).
 //
 // A tile of 8 x 8 takes every triangle that one of its samples or of those one pixel round it sees, and the two before and
 // the two after each in its mesh's list (with RING those that share a side with it as well). Each of the tile's open pixels
@@ -7,7 +7,7 @@
 #pragma once
 #include "scene.slang"
 #include "../../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h"
-struct Item { uint id, tile; };
+struct Item { uint id, tile; };  // setup.slang puts in the tile's place which of its pixels the triangle may reach
 struct Plane { float3 e0, e1, e2, z; uint id, draw, flat, pad; };  // a side's worth at (x, y, 1), px from the tile's corner; id 0: it doesn't reach the tile
 struct Named { uint from, count, sky, pad; };                      // a tile's triangles among the items
 struct Counts { uint3 setup; uint items; uint3 areas; uint pixels; uint3 dense; uint cut; };  // three indirect dispatches

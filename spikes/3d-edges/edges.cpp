@@ -338,6 +338,11 @@ enum Form : U {
   kClipTileOnly, // clip_tile with none
   kClipTile2x,   // clip_tile of the pixels two round the tile
   kClipTile16,   // clip_tile from the samples of a tile of 16 x 16 and none round it: what a kernel in Apple's tile can see
+  // clip_tile, and by the sides of what was added again and again: against cracks, where a triangle that no sample hits is
+  // missing from a surface that is seen
+  kSides1, kSides2, kSides3, kSides4,  // by the sides alone, so many steps
+  kRing2, kRing3, kRing4,              // clip_tile_ring with one, two, three steps more
+  kRing3At64,
   // sixteen places in the tiles of 8 x 8 with an edge, four elsewhere; where the four or a neighbour's see two surfaces
   kTiles16, kPixels16,
   // four times as fine, tone-mapped before it is averaged: how the distance was measured so far
@@ -345,7 +350,7 @@ enum Form : U {
   Forms
 };
 const char* kNames[Forms] = {"truth", "today", "shade_once", "lit4", "area4", "miss_own", "miss_near", "area8", "area16", "area2x2", "area16m", "area8n", "area16n", "area64",
-                             "clip_own", "clip_near", "clip_grow", "clip_own_grow", "clip8_grow", "clip_ring", "clip_index", "clip_index_grow", "clip_reach", "clip_tile", "clip_tile_ring", "clip_tile64", "clip_tile_ring64", "clip_tile1", "clip_tile2", "clip_tile_wide", "clip_tile_only", "clip_tile2x", "clip_tile16", "tiles16", "pixels16", "mean_of_shown"};
+                             "clip_own", "clip_near", "clip_grow", "clip_own_grow", "clip8_grow", "clip_ring", "clip_index", "clip_index_grow", "clip_reach", "clip_tile", "clip_tile_ring", "clip_tile64", "clip_tile_ring64", "clip_tile1", "clip_tile2", "clip_tile_wide", "clip_tile_only", "clip_tile2x", "clip_tile16", "sides1", "sides2", "sides3", "sides4", "ring2", "ring3", "ring4", "ring3_64", "tiles16", "pixels16", "mean_of_shown"};
 
 struct Surface {
   U draw = kNone;         // kNone: the background
@@ -368,6 +373,8 @@ struct Counts {
   std::array<Why, Causes> why{}, why_ring{};
   double pixels = 0, edge4 = 0, edge_true = 0, surfaces = 0, tiles_edge = 0, own_tris = 0, near_tris = 0, grown_tris = 0, own_grown = 0, covered = 0, near_open = 0;
   double ring_tris = 0, index_tris = 0, index_grown = 0, tile_tris = 0, shades4 = 0, shades8 = 0, shades64 = 0;
+  double crowd[9][4] = {};  // by how many triangles the tile's samples see (up to 4, 8, ...): open pixels, and squared codes of four samples, of clip_tile_ring, of ring3
+  double ringed[9] = {}, ringed_pixels = 0;  // triangles of its tile, by an open pixel: seen; by sides 1 to 4; with the index's 2 to 4
   double label[3] = {0, 0, 0}, labels = 0;  // squared codes under a label along the outline: four samples, areas with the label at four, areas with it at 64
   std::vector<U> tiles;  // the triangles that a tile of 8 x 8 with an edge names
   std::array<double, 65> grown_hist{};
@@ -378,6 +385,9 @@ struct Counts {
     near_tris += o.near_tris, grown_tris += o.grown_tris, own_grown += o.own_grown, covered += o.covered, near_open += o.near_open;
     for (U i = 0; i < 3; ++i) label[i] += o.label[i];
     labels += o.labels;
+    for (U i = 0; i < 9; ++i) ringed[i] += o.ringed[i];
+    ringed_pixels += o.ringed_pixels;
+    for (U i = 0; i < 9; ++i) for (U k = 0; k < 4; ++k) crowd[i][k] += o.crowd[i][k];
     ring_tris += o.ring_tris, index_tris += o.index_tris, index_grown += o.index_grown, tile_tris += o.tile_tris;
     shades4 += o.shades4, shades8 += o.shades8, shades64 += o.shades64;
     for (U i = 0; i < 65; ++i) grown_hist[i] += o.grown_hist[i];
@@ -536,6 +546,45 @@ class Study {
       }
       id[i - from] = none ? kNone : own[near];
     }
+  }
+  // A tile's triangles, and `steps` times those that share a side with one of them and reach the tile. A step after the
+  // first goes on only from what the last one added. index: first the two before and after each in its mesh's list.
+  const std::vector<U>& tile_ringed(int px, int py, U steps, bool index) const {
+    static thread_local std::array<std::vector<U>, 10> each;
+    static thread_local std::array<std::size_t, 10> places{};
+    static thread_local std::array<const Study*, 10> studies{};
+    const std::size_t slot = 2 * steps + index, tile = std::size_t(py / 8) * f.s.width + std::size_t(px / 8) + 1;
+    std::vector<U>& all = each[slot];
+    if (studies[slot] == this && places[slot] == tile) return all;
+    studies[slot] = this, places[slot] = tile;
+    all = tile_named(px, py);
+    std::erase(all, kNone);
+    const int x0 = px / 8 * 8, y0 = py / 8 * 8;
+    const auto add = [&](std::vector<U>& to, U q) {
+      const Tri& t = f.tris[q];
+      if (t.x1 <= x0 || t.x0 >= x0 + 8 || t.y1 <= y0 || t.y0 >= y0 + 8 || std::binary_search(all.begin(), all.end(), q)) return;
+      to.push_back(q);
+    };
+    const auto join = [&](std::vector<U>& fresh) {
+      std::sort(fresh.begin(), fresh.end()), fresh.erase(std::unique(fresh.begin(), fresh.end()), fresh.end());
+      const std::size_t half = all.size();
+      all.insert(all.end(), fresh.begin(), fresh.end()), std::inplace_merge(all.begin(), all.begin() + std::ptrdiff_t(half), all.end());
+    };
+    std::vector<U> from = all, fresh;
+    for (U step = 0; step < steps; ++step) {
+      fresh.clear();
+      for (const U n : from) {
+        const Tri& t = f.tris[n];
+        const Mesh& m = f.s.meshes[f.s.draws[t.draw].mesh];
+        for (U side = 0; side < 3; ++side) for (U s = m.ring[t.first + side]; s != t.first + side; s = m.ring[s]) add(fresh, f.first[t.draw] + s / 3);
+        if (index && !step) {
+          const U first = f.first[t.draw], end = first + U(m.indices.size() / 3);
+          for (U q = n >= first + 2 ? n - 2 : first; q <= std::min(n + 2, end - 1); ++q) add(fresh, q);
+        }
+      }
+      join(fresh), from = fresh;
+    }
+    return all;
   }
   // All that hang on them across a side that runs through the pixel, one after another.
   void grow(int px, int py, std::vector<U>& named, U most) const {
@@ -831,14 +880,29 @@ class Study {
       o[kClipTileRing] = clipped(tile, RingIndex, mine, 4, nullptr), blame(o[kClipTileRing], c.why_ring);
       o[kClipTile64] = clipped(tile, Index, mine, 4, nullptr, 64), o[kClipTileRing64] = clipped(tile, RingIndex, mine, 4, nullptr, 64);
       c.tile_tris += double(here.size());
+      const bool sky = std::find(tile.begin(), tile.end(), kNone) != tile.end();
+      const auto ringed = [&](U steps, bool index, U places = 256) {
+        std::vector<U> named = tile_ringed(px, py, steps, index);
+        c.ringed[std::min<U>(steps + (index ? 4 : 0), 8)] += double(places == 256 ? named.size() : 0);
+        if (sky) named.push_back(kNone);
+        return clipped(std::move(named), Sky, mine, 4, nullptr, places);
+      };
+      o[kSides1] = ringed(1, false), o[kSides2] = ringed(2, false), o[kSides3] = ringed(3, false), o[kSides4] = ringed(4, false);
+      o[kRing2] = ringed(2, true), o[kRing3] = ringed(3, true), o[kRing4] = ringed(4, true), o[kRing3At64] = ringed(3, true, 64);
+      c.ringed[0] += double(tile.size()), ++c.ringed_pixels;
+      {
+        double* by = c.crowd[std::min(8, std::max(0, int(std::bit_width(tile.size() - 1)) - 2))];
+        const auto off = [&](U form) { const F3 d = o[form] - o[kTruth]; return double(dot(d, d)); };
+        ++by[0], by[1] += off(kArea4), by[2] += off(kClipTileRing), by[3] += off(kRing3);
+      }
+      o[kClipTile16] = clipped(tile_named(px, py, 4, 0, 16), Index, mine, 4, nullptr);
       if (!few_) {
       const std::vector<U> one = tile_named(px, py, 1, 1), two = tile_named(px, py, 2, 1), wide = tile_named(px, py, 4, 2);
       o[kClipTile1] = clipped(one, RingIndex, mine, 4, nullptr), o[kClipTile2] = clipped(two, RingIndex, mine, 4, nullptr);
       o[kClipTileWide] = clipped(tile, IndexWide, mine, 4, nullptr), o[kClipTileOnly] = clipped(tile, Sky, mine, 4, nullptr);
       o[kClipTile2x] = clipped(wide, Index, mine, 4, nullptr);
-      o[kClipTile16] = clipped(tile_named(px, py, 4, 0, 16), Index, mine, 4, nullptr);
       }
-    } else o[kClipTile1] = o[kClipTile2] = o[kClipTileWide] = o[kClipTileOnly] = o[kClipTile2x] = o[kClipTile16] = o[kClipNear] = o[kClipGrow] = o[kClipRing] = o[kClipIndex] = o[kClipIndexGrow] = o[kClipReach] = o[kClipTile] = o[kClipTileRing] = o[kClipTile64] = o[kClipTileRing64] = o[kArea4];
+    } else o[kSides1] = o[kSides2] = o[kSides3] = o[kSides4] = o[kRing2] = o[kRing3] = o[kRing4] = o[kRing3At64] = o[kClipTile1] = o[kClipTile2] = o[kClipTileWide] = o[kClipTileOnly] = o[kClipTile2x] = o[kClipTile16] = o[kClipNear] = o[kClipGrow] = o[kClipRing] = o[kClipIndex] = o[kClipIndexGrow] = o[kClipReach] = o[kClipTile] = o[kClipTileRing] = o[kClipTile64] = o[kClipTileRing64] = o[kArea4];
     {
       std::vector<U> eight;
       U ids[8];
@@ -1065,6 +1129,10 @@ int main(int argc, char** argv) try {
         << ",\"shades\":[" << c.shades4 / c.pixels << "," << c.shades8 / c.pixels << "," << c.shades64 / c.pixels << "]"
         << ",\"open_tiles\":" << c.tiles.size() << ",\"tile_named\":[" << tenth(.5) << "," << tenth(.9) << "," << tenth(.99) << "," << tenth(1) << "],\"tile_named_all\":" << all_named << ",\"grown_hist\":[";
     for (U i = 0; i < 65; ++i) row << (i ? "," : "") << c.grown_hist[i] / c.pixels;
+    row << "],\"ringed\":[";
+    for (U i = 0; i < 9; ++i) row << (i ? "," : "") << c.ringed[i] / std::max(1., c.ringed_pixels);
+    row << "],\"crowd\":[";
+    for (U i = 0; i < 9; ++i) row << (i ? ",[" : "[") << c.crowd[i][0] << "," << std::sqrt(c.crowd[i][1] / (3 * c.pixels)) << "," << std::sqrt(c.crowd[i][2] / (3 * c.pixels)) << "," << std::sqrt(c.crowd[i][3] / (3 * c.pixels)) << "]";
     row << "],\"why\":{";
     for (U r = 0; r < 2; ++r)
       for (U i = 0; i < Causes; ++i) {

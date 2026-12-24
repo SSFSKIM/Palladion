@@ -2,8 +2,9 @@
 //
 //   pld-edges-gpu SHADERS WIDTH HEIGHT REPEATS FORM,FORM,... [OUT] FILE...
 //
-// FORM: 4, 8 or 16 samples of ids (16 as 2 x 2 pixels of four), or 4+clip, 4+clipt, 4+clipr, 4+cliptr: four, and exact
-// areas at 64 places in the tiles with an edge (clip.slang; t: half planes from a table, r: the sides' neighbours too).
+// FORM: 4, 8 or 16 samples of ids (16 as 2 x 2 pixels of four), or four with exact areas at 64 places in the tiles with an
+// edge: 4+areas[r][t] (t: half planes from a table, r: the sides' neighbours too) and 4+lean[r|3] (3: three steps of neighbours), which finds the surface
+// of a pixel only where there is one, names only what is seen beside an open pixel, and looks at boxes before planes.
 // A line of JSON for each file and form: microseconds of each pass (median, and the least), the megabytes of ids and
 // depth, and what the passes counted. With OUT (not "-") the last picture: OUT.<form>.f32, eight floats a pixel, display-
 // linear light with the weight of what is lit, then radiance; pld-edges --also reads it.
@@ -225,7 +226,7 @@ int main(int argc, char** argv) try {
   VkDescriptorPool dpool;
   check(vkCreateDescriptorPool(dev, &dpi, nullptr, &dpool), "descriptor pool");
 
-  // Half planes by the way they face (512 round) and by how far the middle lies in (128 over the pixel): clip.slang's TABLE.
+  // Half planes by the way they face (512 round) and by how far the middle lies in (128 over the pixel): areas.slang's TABLE.
   Buffer table = buffer(512 * 128 * 8);
   {
     auto* to = reinterpret_cast<U*>(table.at);
@@ -256,7 +257,7 @@ int main(int argc, char** argv) try {
   }
   const U rest_capacity = std::max(W * H, 1u << 20) * 3 / 2;
   Buffer rest = buffer(VkDeviceSize(rest_capacity) * 32);
-  const U item_capacity = std::max(W * H, 1u << 20) * 2;
+  const U item_capacity = std::max(W * H, 1u << 20) * 3;
   Buffer items = buffer(VkDeviceSize(item_capacity) * 8), planes = buffer(VkDeviceSize(item_capacity) * 64), named = buffer(VkDeviceSize(tiles_x) * tiles_y * 16), pixels = buffer(VkDeviceSize(W) * H * 4);
   Image k = image(W, H, VK_FORMAT_R32G32_UINT, 1, VK_IMAGE_USAGE_STORAGE_BIT), s_ = image(W, H, VK_FORMAT_R32G32_UINT, 1, VK_IMAGE_USAGE_STORAGE_BIT), more = image(W, H, VK_FORMAT_R32_UINT, 1, VK_IMAGE_USAGE_STORAGE_BIT);
   Image ow = image(W, H, VK_FORMAT_R16G16B16A16_SFLOAT, 1, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT), l = image(W, H, VK_FORMAT_R16G16B16A16_SFLOAT, 1, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
@@ -331,15 +332,15 @@ int main(int argc, char** argv) try {
     }
 
     for (const std::string& form : forms) {
-      const bool clip = form.starts_with("4+clip"), split = form.starts_with("4+areas");  // areas[r][t]: in passes; clip...: in one kernel
-      const U samples = clip || split ? 4 : U(std::stoul(form)), msaa = samples == 16 ? 4 : samples, scale = samples == 16 ? 2 : 1;
+      const bool lean = form.starts_with("4+lean"), split = lean || form.starts_with("4+areas");
+      const U samples = split ? 4 : U(std::stoul(form)), msaa = samples == 16 ? 4 : samples, scale = samples == 16 ? 2 : 1;
       Image ids = image(W * scale, H * scale, VK_FORMAT_R32_UINT, msaa, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
       Image depth = image(W * scale, H * scale, VK_FORMAT_D32_SFLOAT, msaa, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
-      const VkPipeline draw_pipe = raster(msaa), find = compute("find" + std::to_string(samples), "main"), shade = compute("shade", "main");
-      const VkPipeline open = clip || split ? compute("open", "main") : VK_NULL_HANDLE, clipping = clip ? compute(form.substr(2), "main") : VK_NULL_HANDLE;
-      const bool table_form = form.ends_with("t"), ring_form = form.starts_with("4+areasr");
-      const VkPipeline naming = split ? compute(ring_form ? "namer" : "name", "main") : VK_NULL_HANDLE, args = split ? compute("args", "main") : VK_NULL_HANDLE,
-                       setup = split ? compute("setup", "main") : VK_NULL_HANDLE, areas = split ? compute(table_form ? "areast" : "areas", "main") : VK_NULL_HANDLE, dense = split ? compute("dense", "main") : VK_NULL_HANDLE;
+      const VkPipeline draw_pipe = raster(msaa), find = compute(lean ? "find1" : "find" + std::to_string(samples), "main"), shade = compute("shade", "main");
+      const VkPipeline open = split ? compute(lean ? "openl" : "open", "main") : VK_NULL_HANDLE;
+      const bool table_form = form.ends_with("t"), ring_form = form.starts_with("4+areasr") || form == "4+leanr";
+      const VkPipeline naming = split ? compute(std::string(form == "4+lean3" ? "name3" : ring_form ? "namer" : "name") + (lean ? "l" : ""), "main") : VK_NULL_HANDLE, args = split ? compute("args", "main") : VK_NULL_HANDLE,
+                       setup = split ? compute("setup", "main") : VK_NULL_HANDLE, areas = split ? compute(lean ? "areasl" : table_form ? "areast" : "areas", "main") : VK_NULL_HANDLE, dense = split ? compute("dense", "main") : VK_NULL_HANDLE;
       VkDescriptorSetAllocateInfo dai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, dpool, 1, &set_layout};
       VkDescriptorSet set;
       check(vkAllocateDescriptorSets(dev, &dai, &set), "set");
@@ -352,7 +353,6 @@ int main(int argc, char** argv) try {
       }
       vkUpdateDescriptorSets(dev, 6, writes, 0, nullptr);
       std::vector<std::string> names{"raster", "find"};
-      if (clip) names.push_back("open"), names.push_back("clip");
       if (split) for (const char* n : {"open", "name", "args", "setup", "areas", "dense"}) names.push_back(n);
       names.push_back("shade");
       std::vector<std::vector<double>> took(names.size() + 1);
@@ -409,12 +409,6 @@ int main(int argc, char** argv) try {
         };
         struct { std::uint64_t scene, rest, counter; U capacity, pad; } fp{world.address, rest.address, s.counter.address, rest_capacity, 0};
         run(find, fp, nullptr);
-        if (clip) {
-          struct { std::uint64_t scene, open, list; } op{world.address, s.open.address, s.list.address};
-          run(open, op, nullptr);
-          struct { std::uint64_t scene, rest, counter, open, list, half; U capacity, pad; } cp{world.address, rest.address, s.counter.address, s.open.address, s.list.address, table.address, rest_capacity, 0};
-          run(clipping, cp, &s.list);
-        }
         if (split) {
           struct { std::uint64_t scene, open, list; } op{world.address, s.open.address, s.list.address};
           run(open, op, nullptr);
@@ -482,7 +476,7 @@ int main(int argc, char** argv) try {
       }
       check(vkDeviceWaitIdle(dev), "idle");
       vkFreeDescriptorSets(dev, dpool, 1, &set);
-      for (const VkPipeline p : {draw_pipe, find, shade, open, clipping, naming, args, setup, areas, dense}) if (p) vkDestroyPipeline(dev, p, nullptr);
+      for (const VkPipeline p : {draw_pipe, find, shade, open, naming, args, setup, areas, dense}) if (p) vkDestroyPipeline(dev, p, nullptr);
       drop(ids), drop(depth);
     }
     for (Buffer& b : owned) drop(b);

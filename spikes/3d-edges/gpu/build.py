@@ -19,3 +19,7 @@ for n in (4, 8, 16): make(f"find{n}", "find.slang", "csFind", "compute", f"-DSAM
 make("open", "open.slang", "csOpen", "compute"), make("shade", "shade.slang", "csShade", "compute")
 make("name", "name.slang", "csName", "compute"), make("namer", "name.slang", "csName", "compute", "-DRING"), make("args", "name.slang", "csArgs", "compute")
 make("setup", "setup.slang", "csSetup", "compute"), make("areas", "areas.slang", "csAreas", "compute", *nearest), make("areast", "areas.slang", "csAreas", "compute", *nearest, "-DTABLE"), make("dense", "areas.slang", "csDense", "compute", *nearest)
+make("find1", "find1.slang", "csFind1", "compute"), make("openl", "open.slang", "csOpen", "compute", "-DLEAN")
+make("namel", "name.slang", "csName", "compute", "-DLEAN"), make("namerl", "name.slang", "csName", "compute", "-DRING", "-DLEAN")
+make("name3l", "name.slang", "csName", "compute", "-DRING", "-DLEAN", "-DSTEPS=3")
+make("areasl", "areas.slang", "csAreas", "compute", *nearest, "-DTABLE", "-DLEAN")

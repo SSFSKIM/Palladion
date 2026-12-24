@@ -1,5 +1,7 @@
 """Enlarged crops side by side: strip.py OUT.png PREFIX FRAME W H form,form,... x,y,w,h[;x,y,w,h...] [SCALE] [diff]
 
+CROPS may be `auto`: the two windows of 64 x 36 pixels where the second form is furthest from the first, and the one where the last is.
+
 A column a form, a row a crop, from the .rgb files that pld-edges wrote with --raw. With `diff` every form but the first is
 followed by eight times its distance from the first."""
 import sys
@@ -10,6 +12,18 @@ W, H, k = int(W), int(H), int(sys.argv[8]) if len(sys.argv) > 8 else 8
 diff = "diff" in sys.argv
 forms = forms.split(",")
 pic = {f: np.fromfile(f"{prefix}.{f}.{frame}.rgb", np.uint8).reshape(H, W, 3) for f in forms}
+if crops == "auto":
+    def worst(f, n, taken):
+        d = ((pic[f].astype(int) - pic[forms[0]]) ** 2).sum(-1)
+        s = np.pad(d.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+        s = (s[36:, 64:] - s[:-36, 64:] - s[36:, :-64] + s[:-36, :-64]).astype(float)
+        for _ in range(n):
+            for x, y in taken: s[max(y - 36, 0):y + 36, max(x - 64, 0):x + 64] = -1
+            y, x = np.unravel_index(s.argmax(), s.shape)
+            taken.append((int(x), int(y)))
+        return taken
+    crops = ";".join(f"{x},{y},64,36" for x, y in worst(forms[-1], 1, worst(forms[1], 2, [])))
+    print(prefix, crops)
 rows = []
 for c in crops.split(";"):
     x, y, w, h = map(int, c.split(","))
