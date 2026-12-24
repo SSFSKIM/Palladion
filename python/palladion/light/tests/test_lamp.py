@@ -590,3 +590,79 @@ def test_a_sun_lights_both(film) -> None:
     form, = (n for n in f.ev.nodes if n["kind"]["type"] == "FormLamp")
     now = f.ev.frames[0][str(form["id"])]
     close([float.fromhex(v) for v in now["properties"]["translation"]], np.array((-3, 5, 4)) / math.sqrt(50)), close(f.light().color, WHITE)
+
+
+# -- seen in a thing -------------------------------------------------------------------------------------------------------
+def mirrored(film, frame: int, light: Light, spot, normal) -> None:
+    """The way from the lamp to the spot, sent back by a mirror there, goes to the camera; and the lamp faces the spot."""
+    node, = (n for n in film.ev.nodes if n["kind"]["type"] == "Camera")
+    eye = np.array([float.fromhex(v) for v in film.ev.frames[frame][str(node["id"])]["world"]])[12:15]
+    n = np.asarray(normal, float) / np.linalg.norm(normal)
+    to_eye = (eye - spot) / np.linalg.norm(eye - spot)
+    way = light.way if light.kind == SUN else (spot - light.at) / np.linalg.norm(spot - light.at)
+    close(way - 2 * (way @ n) * n, to_eye, 1e-5), close(light.way, way, 1e-5)
+
+
+def shot() -> P.Scene:
+    return P.Scene(fps=4, camera=P.Camera(look_at=(0, 0, 1), distance=9, azimuth=-1.2, elevation=.5))
+
+
+def side(body, way) -> tuple:
+    """The face of a regular body that looks most that way, its middle and its normal."""
+    face = max(body.faces, key=lambda f: float(np.asarray(f.get_center()) @ way))
+    corners = np.array(body.vertex_coords)[body.faces_list[list(body.faces).index(face)]]
+    return face, corners.mean(0), corners.mean(0)
+
+
+def test_seen_in_a_flat_face(film) -> None:
+    s, body = shot(), P.Dodecahedron(2)
+    face, spot, normal = side(body, (0, -.3, 1))
+    R = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    body.rotate(np.pi / 2).shift((1, 0, 1))
+    spot, normal = R @ spot + (1, 0, 1), R @ normal
+    s.add(body, P.Lamp((0, 0, 9), size=(1, 1)).mirror_in(face, distance=3))
+    f = film(s)
+    close(np.linalg.norm(f.light().at - spot), 3), mirrored(f, 0, f.light(), spot, normal)
+
+
+def test_seen_in_a_ball_and_on_a_box_at_a_point(film) -> None:
+    s = shot()
+    ball, box = P.Sphere(radius=1).move_to((3, 0, 0)), P.Box(2, 2, 1).move_to((-3, 0, 0))
+    lamps = P.Lamp((0, 0, 9), size=(1, 1)).mirror_in(ball, 4, at=(3.5, -1, 1)), P.Lamp(direction=(0, 0, 1)).mirror_in(box, at=(-3, 0, 1))
+    s.add(ball, box, *lamps)
+    f = film(s)
+    panel, sun = f.lights()
+    normal = np.array((.5, -1, 1)) / 1.5
+    spot = panel.at + 4 * panel.way
+    close(spot, (3, 0, 0) + normal, 5e-3), mirrored(f, 0, panel, spot, spot - (3, 0, 0))
+    mirrored(f, 0, sun, np.array((-3, 0, .5)), (0, 0, 1))
+    near, panel, sun = P.Lamp((0, 0)), P.Lamp((0, 0, 9), size=1), P.Lamp(direction=(0, 0, 1))
+    for lamp, thing, words, match in ((panel, ball, {}, "at="), (panel, ball, dict(at=(3, 3, 0)), "does not see"), (near, box, {}, "solids"),
+                                      (sun, ball, dict(distance=3, at=(3, 0, 1)), "no distance"), (panel, ball, dict(at=(3, 0, 0)), "middle")):
+        with pytest.raises(ValueError, match=match):
+            lamp.mirror_in(thing, **words)
+    with pytest.raises(TypeError, match="no surface"):
+        panel.mirror_in(P.Square())
+
+
+def test_seen_in_a_face_as_the_camera_moves(film) -> None:
+    s, body = shot(), P.Octahedron(2)
+    face, spot, normal = side(body, (.3, -1, .6))
+    held, put = P.Lamp((0, 0, 9), size=(1, 1)), P.Lamp((0, 0, 9), size=(1, 1)).mirror_in(face, distance=3)
+    held.always.mirror_in(face, distance=3)
+    s.add(body, held, put)
+    s.play(s.camera.animate.orbit(.5, .2))
+    s.wait(.25)
+    s.play(put.animate.mirror_in(face, distance=2))
+    s.wait(.25)
+    s.play(body.animate.shift((0, 0, 1)))
+    put.mirror_in(face, distance=1)
+    s.wait(.25)
+    f = film(s)
+    for frame in (0, 2, 4, 9, 14):
+        mirrored(f, frame, f.lights(frame)[0], spot + (0, 0, frame == 14), normal)
+    for frame, far in ((0, 3), (9, 2), (14, 1)):
+        at = spot + (0, 0, frame == 14)
+        light = f.lights(frame)[1]
+        mirrored(f, frame, light, at, normal), close(np.linalg.norm(light.at - at), far)
+    assert np.linalg.norm(f.lights(4)[1].at - f.lights(4)[0].at) > .5  # the camera went on, and it stood

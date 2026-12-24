@@ -268,6 +268,31 @@ class Lamp(Dot):
         self.aim = thing
         return self
 
+    def mirror_in(self, thing, distance=None, *, at=None, camera=None) -> Lamp:
+        """Puts it where the camera sees it in `thing` as in a mirror, and has it shine there: `panel.mirror_in(box.faces[2],
+        distance=3)` lays a clean highlight on the middle of that face. What isn't one flat face is said by a point of it,
+        `at=ball.get_top()`. `distance` is how far from there the lamp stands, as far as now unless stated; one far away takes the
+        direction. The camera is that of the scene made last, or `camera`, as it stands at this line:
+        `lamp.always.mirror_in(...)` keeps the lamp there as camera and thing move."""
+        from .mirror import seen_in
+
+        if self._kind == "near":
+            raise ValueError(f"mirror_in is for a lamp that lights solids, {_PANEL}")
+        how = "captured" if is_view(self) else "live" if isinstance(thing, Mobject) and is_view(thing) else "numbers"
+        spot, way = seen_in(thing, at, camera, how)
+        if self.far:
+            if distance is not None:
+                raise ValueError("a lamp far away has no distance: `sun.mirror_in(face)`")
+            self.direction = way
+            return self
+        if distance is None:
+            distance = _length(_less(self.get_center(), spot))
+        else:
+            distance = _number("mirror_in: distance=", distance)
+        self.move_to(point([add(p, mul(distance, v)) for p, v in zip(spot, way, strict=True)]))
+        self.aim = spot
+        return self
+
     def _set_paint(self, name: str, value) -> None:
         super()._set_paint(name, value)
         self.__dict__["_plain"] = self.__dict__.get("_plain", True) and name != "fill_color"
@@ -282,13 +307,17 @@ class Lamp(Dot):
         return True
 
     def _affine_own(self, func, L, about) -> None:
-        far = self.__dict__.get("_kind") == "far" and L is not None and not self._live and not any(map(is_expr, np.ravel(L)))
-        super()._affine_own(func, L, about)
-        if far:  # its points went round, and no node turns the direction
-            v = [t.base for t in self._toward]
-            for tracker, row in zip(self._toward, L, strict=True):
-                tracker.set_value(add(add(mul(row[0], v[0]), mul(row[1], v[1])), mul(row[2], v[2])))
-            self._lamp.translation = _unit([t.base for t in self._toward])
+        if self.__dict__.get("_kind") != "far" or L is None or self._live or any(map(is_expr, (*np.ravel(L), *about))) or \
+                L[0, 0] > 0 and np.array_equal(L, L[0, 0] * np.identity(3)):
+            super()._affine_own(func, L, about)
+            return
+        # The numbers turn its direction. The dot goes along unturned, or its node would turn the direction again.
+        at = np.asarray(self.get_center(), float) - about
+        self._shift_own(point(L @ at - at))
+        v = [t.base for t in self._toward]
+        for tracker, row in zip(self._toward, L, strict=True):
+            tracker.set_value(_dot([float(c) for c in row], v))
+        self._lamp.translation = _unit([t.base for t in self._toward])
 
     def rotate(self, angle, axis=(0.0, 0.0, 1.0), *, about_point=None, about_edge=None) -> Lamp:
         if self._kind == "panel" and about_point is None and about_edge is None:
