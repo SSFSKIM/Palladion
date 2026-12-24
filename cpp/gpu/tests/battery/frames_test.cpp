@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <set>
 
 namespace palladion::gpu::battery {
 namespace {
@@ -361,8 +362,8 @@ TEST(Uploads, AReaderRecordedWhileItsCopyIsQueuedReadsTheNewBytes) {
 }
 
 // Ranges of many sizes staged and read at once, at their first words, their last and between, by a submission that is
-// made while every copy is still queued. From the second round on each range takes memory a round before it left, which
-// still holds that round's words: a reader ahead of its copy, or a copy that stops short, reads those.
+// made while every copy is still queued. A round takes the memory earlier ones left, which still holds their words: a
+// reader ahead of its copy, or a copy that stops short, reads those.
 TEST(Uploads, ReadersRightBehindTheirCopiesReadNoStaleWordAtAnySizeOrOffset) {
     PLD_GPU_OPEN(d, testkit::options());
     Kernels k(*d);
@@ -391,7 +392,8 @@ TEST(Uploads, ReadersRightBehindTheirCopiesReadNoStaleWordAtAnySizeOrOffset) {
     const uint32_t O = b.readback(uint64_t(total) * 4);
     b.compute({{O, W, kStageCompute}});
     const PassGraph g = b.build();
-    std::vector<uint64_t> before;
+    std::set<uint64_t> used;
+    size_t again = 0;  // ranges that took memory an earlier round had
     for (uint32_t round = 0; round < 6; ++round) {
         const bool flushFirst = round % 3 == 2;
         std::vector<std::shared_ptr<ResidentRange>> ranges;
@@ -440,11 +442,11 @@ TEST(Uploads, ReadersRightBehindTheirCopiesReadNoStaleWordAtAnySizeOrOffset) {
         }
         r.reset();
         ranges.clear();
-        std::ranges::sort(at);
-        if (round && !testkit::guards(*d))
-            EXPECT_EQ(at, before) << "round " << round << " took other memory: nothing stale to read";
-        before = at;
+        for (const uint64_t a : at) again += !used.insert(a).second;
     }
+    // Not of every round: the delivering thread may let go of a round's recording, and so of its ranges, after the next
+    // round has asked for memory.
+    if (!testkit::guards(*d)) EXPECT_GE(again, 3 * std::size(sizes)) << "too little memory taken again: nothing stale to read";
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
