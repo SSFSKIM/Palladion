@@ -1445,14 +1445,15 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
         EXPECT_TRUE(site.estimated);
         EXPECT_EQ(row, 0u);
         if (pass.name == "build") {
-          // This depth target sets the sample count and extent only. It
-          // must never be the opaque depth that this same pass samples.
+          // On Vulkan the depth target is the opaque depth that this same pass samples, which it therefore only reads. Apple's sets
+          // the sample count and extent only, and is never that one.
           const U p = U(&site - unit.passes.data());
           const auto first = unit.graph.passes.at(p).firstUse;
-          const auto& target = unit.graph.uses.at(first + site.uses.at(10).at(0));
-          EXPECT_NE(target.slot, unit.graph.uses.at(first + site.uses.at(5).at(0)).slot);
-          EXPECT_EQ(target.access, gpu::Access::Write);
-          EXPECT_EQ(target.stages, gpu::kStageDepthTarget);
+          const auto& opaque = unit.graph.uses.at(first + site.uses.at(5).at(0));
+          const auto& target = vulkan ? opaque : unit.graph.uses.at(first + site.uses.at(10).at(0));
+          if (!vulkan) EXPECT_NE(target.slot, opaque.slot);
+          EXPECT_EQ(target.access, vulkan ? gpu::Access::Read : gpu::Access::Write);
+          EXPECT_EQ(target.stages, gpu::kStageDepthTarget | (vulkan ? gpu::kStageFragment : 0u));
           const auto& tex = unit.graph.slots.at(target.slot).texture;
           EXPECT_EQ(tex.samples, 4u);
           EXPECT_EQ(tex.format, gpu::Format::Depth32Float);
