@@ -2,6 +2,7 @@
 #pragma once
 #include "../view3d/surfaces.slang"
 #include "../rays/let_by.slang"
+#include "../rays/nearest.slang"
 
 // A lamp that casts; shadows.h's CastLamp.
 struct CastLamp {
@@ -144,7 +145,6 @@ float3 towards(CastLamp l, float3 from, float2 on, float3 normal, out float far,
     return d;
 }
 
-typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
 RayDesc rayOf(float3 from, float3 way, float far) {
     RayDesc r;
     r.Origin = from;
@@ -156,11 +156,9 @@ RayDesc rayOf(float3 from, float3 way, float far) {
 // Whether anything opaque stands in a way, and how far off the nearest does: the nearest and not any, so that an edge's
 // width does not hang on how the structure is laid out. Where nobody reads how far (`first`), the first one found ends it.
 bool stopped<let first : bool>(CastScene scene, float3 from, float3 way, float far, uint mask, inout float hit) {
-    RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-    q.TraceRayInline(scene, first ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE, mask, rayOf(from, way, far));
-    q.Proceed();
-    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
-    hit = q.CommittedRayT();
+    const float at = nearest<first>(scene, rayOf(from, way, far), mask);
+    if (at < 0.0) return false;
+    hit = at;
     return true;
 }
 // How much of the light on a way what is translucent lets by, whatever the order; it counts by the farthest that the way

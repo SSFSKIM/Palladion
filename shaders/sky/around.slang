@@ -20,8 +20,8 @@
 #include "../view3d/surfaces.slang"
 #include "parts.slang"
 #include "../rays/let_by.slang"
+#include "../rays/nearest.slang"
 
-typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
 
 struct SkyPoint {
     float3 way;     // about a normal along z
@@ -593,13 +593,14 @@ Met meet(CastScene scene, float3 from, float3 way) {
             ++layers;
             o.near = min(o.near, t);
         }
-#else
-    RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-    q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, r);
-    q.Proceed();
-#endif
     o.blocked = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-    if (o.blocked) o.far = q.CommittedRayT(), o.near = min(o.near, o.far);
+    if (o.blocked) o.far = q.CommittedRayT();
+#else
+    const float met = nearest<false>(scene, r, g.frame->mask);
+    o.blocked = met >= 0.0;
+    if (o.blocked) o.far = met;
+#endif
+    if (o.blocked) o.near = min(o.near, o.far);
 #ifdef GLASS
     const float reach = g.frame->reach;
     uint2 took = 0u;
