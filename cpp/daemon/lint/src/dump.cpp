@@ -98,6 +98,7 @@ std::string text_and_paint(const flatbuffers::Vector<flatbuffers::Offset<S::Node
   };
   o += ", \"fill\": " + (eval::fill_shows(e[S::PropertyId::FillOpacity][0])
                             ? paint(S::PropertyId::FillColor, e[S::PropertyId::FillOpacity][0]) : "null");
+  if (e.paints && e.paints->edge) o += ", \"edge\": " + num(e.paints->edge->widest());
   const bool stroke = eval::stroke_shows(width, e[S::PropertyId::StrokeOpacity][0]);
   o += ", \"stroke\": " + (stroke ? paint(S::PropertyId::StrokeColor, e[S::PropertyId::StrokeOpacity][0]) : "null");
   if (stroke) o += ", \"stroke_width\": " + num(width);

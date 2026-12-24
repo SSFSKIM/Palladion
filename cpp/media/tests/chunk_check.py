@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 import numpy as np
-from master_check import BIN, FLICKS, LOOP, TAKES, out_of, pictures_env, tool, write_scene
+from master_check import BIN, FLICKS, LOOP, TAKES, out_of, tool, write_scene
 
 WINDOW = 120  # media::CutRule at 60 fps
 
@@ -180,20 +180,15 @@ def main() -> int:
              f"the joined video decodes to its {len(after['chunks'])} chunks' {len(parts)} frames")
         small = b.beats("small", [(2000, 130), (2001, 200), (2002, 9)])
         result, listing, _ = b.master(small, scratch / "small.mkv", "--sink", "readback", size="320x180")
-        by_loop = result["encode"]["renderer"] == "loop"
+        by = {**env, "PALLADION_FRAME_PATH": result["encode"]["renderer"]}  # `render` by who drew the video
         out_of([BIN / "palladion", "render", small, "--preset", a.preset, "--size", "320x180", "--no-cache", "--out",
-                scratch / "raw"], env=pictures_env(env))
-        names = sorted((scratch / "raw/frames").glob("*.rgba"), key=lambda p: int(p.stem))
-        raw = b"".join(p.read_bytes() for p in names)
+                scratch / "raw"], env=by)
+        rows = json.loads((scratch / "raw/frames.json").read_text())["frames"]  # equal frames share a file
+        raw = b"".join((scratch / "raw" / r["file"]).read_bytes() for r in rows)
         got = out_of([tool("ffmpeg"), "-v", "error", "-i", scratch / "small.mkv", "-map", "0:v:0", "-f", "rawvideo",
                       "-pix_fmt", "rgba", "-"]).stdout
-        if by_loop:  # its frames differ a little from the present renderer's; loop_check.py holds them to the loop's own
-            far = np.frombuffer(got, np.uint8).astype(np.int16) - np.frombuffer(raw, np.uint8) if len(got) == len(raw) else [99]
-            hold(len(listing["chunks"]) > 1 and len(names) == 339 and np.sqrt(np.mean(np.square(far, dtype=np.float32))) < 1,
-                 f"the lossless video in {len(listing['chunks'])} chunks is near the present renderer's frames")
-        else:
-            hold(len(listing["chunks"]) > 1 and len(names) == 339 and got == raw,
-                 f"the lossless video in {len(listing['chunks'])} chunks is the rendered frames, bit for bit")
+        hold(len(listing["chunks"]) > 1 and len(rows) == 339 and got == raw,
+             f"the lossless video in {len(listing['chunks'])} chunks is the rendered frames, bit for bit")
         # Each frame of the hardware chunks against its source: none lost, repeated or moved.
         _, listing, _ = b.master(small, scratch / "small.mp4", size="320x180")
         lossy = out_of([tool("ffmpeg"), "-v", "error", "-i", scratch / "small.mp4", "-map", "0:v:0", "-f", "rawvideo",
@@ -285,7 +280,7 @@ def main() -> int:
         measured.update(wall_seconds=time.perf_counter() - t0, whole=whole["encode"], failed=failed)
         (a.out / "chunk-check.json").write_text(json.dumps(measured, indent=2) + "\n")
     finally:
-        for e in (env, pictures_env(env)):
+        for e in (env, {**env, "PALLADION_FRAME_PATH": "loop"}, {**env, "PALLADION_FRAME_PATH": "present"}):
             subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=e, capture_output=True)
         shutil.rmtree(scratch, ignore_errors=True)
         shutil.rmtree(runtime, ignore_errors=True)
