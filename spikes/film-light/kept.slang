@@ -432,64 +432,81 @@ void csNeeds(uint3 t : SV_DispatchThreadID) {
 struct Then { float4* light; uint frame, pad; };   // the cells' light at a frame
 float brightnessOf(float3 l) { return 255.0 * luminance(encoded(agxFilm(l))); }
 float3 lightAt(float3 light[17], uint first, uint every, uint last, uint frame) { const uint m = min((frame - first) / every, last); return lerp(light[m], light[min(m + 1u, last)], float((frame - first) % every) / float(every)); }
-struct Asked { Frame* views; Then* times; uint nviews, ntimes; uint every, code; };
+struct Asked { Frame* views; Then* times; uint nviews, ntimes; uint every, code; uint* words; };
 // a: Vis; b: Geo; c: Asked: the views about this frame, the times at which the cells are lit about them (in order, `every` frames apart), and by how many 1024ths of a code the light may be off;
 // d: Cells; e: Light, as the views have it (none: to be lit in any case); f: the list out; g: its length, and that of h; h: another list, or 0: the places that are held but uneven go there; x: as csWindow's.
 // A place is asked about the two views it is read from: at a frame at which the cells are lit, for all such times between those, so that what is lit now serves the frames about it; else for this frame alone.
+bool uneven(Cells c, Asked ask, Vis v, bool about, Pair two) {
+    const uint first = ask.times[0].frame, now = p.frame;
+    const uint ta = two.ka == ~0u ? ask.views[two.kb].frame : ask.views[two.ka].frame, tb = two.kb == ~0u ? ta : ask.views[two.kb].frame, lo = min(ta, now), hi = max(tb, now);
+    const uint m0 = (lo - first) / ask.every, m1 = min((hi - first + ask.every - 1u) / ask.every, ask.ntimes - 1u);
+    const bool all_times = (now - first) % ask.every == 0u && two.ka != ~0u && two.kb != ~0u;
+    const float3 colour = seenAt(v, instantOf(p.frame)).s.matte;
+    // The mean over the cells about the place, as far as two away: a cell's few rays say little by themselves.
+    Rng rng = rngOf(uint2(0u), 0x5a11u, 0u);  // the same offsets for all pixels: places that lie together are asked for together, and filter each other
+    float off[17], held = 0.0, off_now = 0.0;
+    for (uint m = 0; m < 17u; ++m) off[m] = 0.0;
+    [loop] for (uint k = 0; k < 12u; ++k) {
+        const float2 u = (rng.two() - 0.5) * 4.0 * c.size;
+        float3 light[17];
+        bool all_ = true;
+        [loop] for (uint m = m0; m <= m1 && all_; ++m) {
+            const uint at_ = instantOf(ask.times[m].frame);
+            Place q = placeAt(v, at_);
+            if (about) q.n = -q.n;
+            const Basis basis = basisOf(q.n);
+            const int j = found(c, q.at + basis.x * u.x + basis.y * u.y, q.n);
+            all_ = j >= 0 && ask.times[m].light[j].w > 0.0;
+            if (all_) light[m] = ask.times[m].light[j].rgb * colour * S->cameras[at_].exposure;
+        }
+        if (!all_) continue;
+        held += 1.0;
+        const float3 la = lightAt(light, first, ask.every, m1, ta), lb = lightAt(light, first, ask.every, m1, tb);
+        const float span = max(float(tb) - float(ta), 1.0);
+        off_now += brightnessOf(lightAt(light, first, ask.every, m1, now)) - brightnessOf(lerp(la, lb, (float(now) - float(ta)) / span));
+        if (all_times) [loop] for (uint m = m0; m <= m1; ++m) {
+            const float at_ = float(ask.times[m].frame);
+            if (at_ > float(ta) && at_ < float(tb)) off[m] += brightnessOf(light[m]) - brightnessOf(lerp(la, lb, (at_ - float(ta)) / span));
+        }
+    }
+    bool asks = abs(off_now) * 1024.0 > float(ask.code) * held;
+    [loop] for (uint m = m0; m <= m1; ++m) if (abs(off[m]) * 1024.0 > float(ask.code) * held) asks = true;
+    return asks;
+}
+// First for a pixel of each 4 x 4 (BLOCKS; c.across: how many of them lie in a row; c.list: their words): the others that see the same thing in the same two views take its word.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csUneven(uint3 t : SV_DispatchThreadID) {
+#ifdef BLOCKS
+    t.xy = t.xy * 4u + 2u;
+#endif
     if (any(t.xy >= uint2(S->width, S->height))) return;
-    const uint i = pixelOf(t.xy), instant = instantOf(p.frame);
+    const uint i = pixelOf(t.xy);
+    const Cells c = *(Cells*)p.d;
+    const Asked ask = *(Asked*)p.c;
+    uint* word = ask.words + (t.y / 4u) * ((S->width + 3u) / 4u) + t.x / 4u;
     const Vis v = ((Vis*)p.a)[i];
     const Geo own = ((Geo*)p.b)[i];
     if (own.body == ~0u) return;
     bool asks = float(((Light*)p.e)[i].n) <= 0.0;
     if (!asks) {
-        const Cells c = *(Cells*)p.d;
-        const Asked ask = *(Asked*)p.c;
         const bool about = turnedAt(v, own);
         const Pair two = pairOf(ask.views, ask.nviews, v, t.xy, about, float(p.x) / 256.0);
-        const uint first = ask.times[0].frame, now = p.frame;
-        const uint ta = two.ka == ~0u ? ask.views[two.kb].frame : ask.views[two.ka].frame, tb = two.kb == ~0u ? ta : ask.views[two.kb].frame, lo = min(ta, now), hi = max(tb, now);
-        const uint m0 = (lo - first) / ask.every, m1 = min((hi - first + ask.every - 1u) / ask.every, ask.ntimes - 1u);
-        const bool all_times = (now - first) % ask.every == 0u && two.ka != ~0u && two.kb != ~0u;
-        const float3 colour = seenAt(v, instant).s.matte;
-        // The mean over the cells about the place, as far as two away: a cell's few rays say little by themselves.
-        Rng rng = rngOf(uint2(0u), 0x5a11u, 0u);  // the same offsets for all pixels: places that lie together are asked for together, and filter each other
-        float off[17], held = 0.0, off_now = 0.0;
-        for (uint m = 0; m < 17u; ++m) off[m] = 0.0;
-        [loop] for (uint k = 0; k < 12u; ++k) {
-            const float2 u = (rng.two() - 0.5) * 4.0 * c.size;
-            float3 light[17];
-            bool all_ = true;
-            [loop] for (uint m = m0; m <= m1 && all_; ++m) {
-                const uint at_ = instantOf(ask.times[m].frame);
-                Place q = placeAt(v, at_);
-                if (about) q.n = -q.n;
-                const Basis basis = basisOf(q.n);
-                const int j = found(c, q.at + basis.x * u.x + basis.y * u.y, q.n);
-                all_ = j >= 0 && ask.times[m].light[j].w > 0.0;
-                if (all_) light[m] = ask.times[m].light[j].rgb * colour * S->cameras[at_].exposure;
-            }
-            if (!all_) continue;
-            held += 1.0;
-            const float3 la = lightAt(light, first, ask.every, m1, ta), lb = lightAt(light, first, ask.every, m1, tb);
-            const float span = max(float(tb) - float(ta), 1.0);
-            off_now += brightnessOf(lightAt(light, first, ask.every, m1, now)) - brightnessOf(lerp(la, lb, (float(now) - float(ta)) / span));
-            if (all_times) [loop] for (uint m = m0; m <= m1; ++m) {
-                const float at_ = float(ask.times[m].frame);
-                if (at_ > float(ta) && at_ < float(tb)) off[m] += brightnessOf(light[m]) - brightnessOf(lerp(la, lb, (at_ - float(ta)) / span));
-            }
-        }
-        asks = abs(off_now) * 1024.0 > float(ask.code) * held;
-        [loop] for (uint m = m0; m <= m1; ++m) if (abs(off[m]) * 1024.0 > float(ask.code) * held) asks = true;
+        const uint mark = 1u | (two.ka & 31u) << 2 | (two.kb & 31u) << 7 | own.body << 12;
+#ifdef BLOCKS
+        *word = mark | (uneven(c, ask, v, about, two) ? 2u : 0u);
+        return;
+#else
+        asks = (*word & ~2u) == mark ? (*word & 2u) != 0u : uneven(c, ask, v, about, two);
+#endif
     }
+#ifndef BLOCKS
     if (!asks) return;
     const bool mends = p.h != nullptr && float(((Light*)p.e)[i].n) > 0.0;
     uint at;
     InterlockedAdd(((uint*)p.g)[mends ? 1 : 0], 1u, at);
     ((uint*)(mends ? p.h : p.f))[at] = i;
+#endif
 }
 // What has changed at the places of a list since the views about them were lit. a, b, c, d, x as csChange's; e: Light out, the change; f: the list, z of it; y: samples; n: views
 [shader("compute")]

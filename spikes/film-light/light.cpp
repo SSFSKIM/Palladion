@@ -564,18 +564,18 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
         for (Buffer* b : {&rs, &tiles, &words}) g.free(*b);
       } else if (real("even") > 0 && f % every) {
         struct Then { Address light; U frame, pad; };
-        struct Asked { Address views, times; U nviews, ntimes, every, code; };
+        struct Asked { Address views, times; U nviews, ntimes, every, code; Address words; };
         std::vector<Then> then;
         for (U m = f / every * every; m <= std::min(f / every * every + every, last); m += ckey) then.push_back({cells_of(m), m, 0});
         const std::vector<Rec> r = recs(f, of);
         cells_for(f), cells.share = 0;
         g.write(cells_at, &cells, sizeof cells);
         const View own_view = view(f, 1);
-        Buffer rs = g.upload(r), ts = g.upload(then), as = g.upload(std::vector<Asked>{{rs.a, ts.a, U(r.size()), U(then.size()), ckey, U(real("even") * 1024)}});
+        Buffer words = g.buffer((px / 16 + t.rec.width + t.rec.height) * 4), rs = g.upload(r), ts = g.upload(then), as = g.upload(std::vector<Asked>{{rs.a, ts.a, U(r.size()), U(then.size()), ckey, U(real("even") * 1024), words.a}});
         Push q = push(f, {own_view.vis.a, own_view.geo.a, as.a, cells_at.a, have.a, listed.a, count.a, num("mend") ? mending.a : 0});
         q.x = U(real("slack") * 256);
-        pass("uneven", f, [&](VkCommandBuffer c) { vkCmdFillBuffer(c, count.b, 0, 16, 0), Gpu::barrier(c), t.run(c, t.kernel("csUneven", "", "kept"), q, t.across(), t.down()), Gpu::barrier(c); VkBufferCopy r{0, 0, 16}; vkCmdCopyBuffer(c, count.b, counted.b, 1, &r); });
-        for (Buffer* b : {&rs, &ts, &as}) g.free(*b);
+        pass("uneven", f, [&](VkCommandBuffer c) { vkCmdFillBuffer(c, count.b, 0, 16, 0), vkCmdFillBuffer(c, words.b, 0, VK_WHOLE_SIZE, 0), Gpu::barrier(c), t.run(c, t.kernel("csUneven", "-DBLOCKS=1", "kept"), q, (t.rec.width + 31) / 32, (t.rec.height + 31) / 32), Gpu::barrier(c), t.run(c, t.kernel("csUneven", "", "kept"), q, t.across(), t.down()), Gpu::barrier(c); VkBufferCopy r{0, 0, 16}; vkCmdCopyBuffer(c, count.b, counted.b, 1, &r); });
+        for (Buffer* b : {&rs, &ts, &as, &words}) g.free(*b);
       } else {
         Push q = push(f, {have.a, view(f, 1).geo.a, listed.a, count.a});
         q.y = 1;
