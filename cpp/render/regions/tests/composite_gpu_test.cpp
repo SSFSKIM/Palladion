@@ -554,6 +554,30 @@ TEST(RegionsGpu, EveryMemberReadsOnlyWhatItSays) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+// Red light of 2, sent at half of a pixel that something dark covers whole, before nothing that shows: half of the look of 4.
+// The view says so beside S, and only where the frame says that it does. A pixel with records has it in them.
+TEST(RegionsGpu, LightIsSeenAtTheCoverItWasSentAt) {
+  PLD_GPU_OPEN(d, tk::options());
+  Runner runner{*d};
+  ASSERT_NO_FATAL_FAILURE(setup(runner));
+  for (const U steps : {1u, 8u}) {
+    SCOPED_TRACE(steps);
+    const auto scene = scene_for(steps, false, false, 42);
+    auto three = std::make_shared<scene::Scene3>(*scene->scene3);
+    three->sent_kept = true;
+    auto told = *scene;
+    told.scene3 = three;
+    Output plain, kept;
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "test:reinhard-w4", false, false, false, plain));
+    ASSERT_NO_FATAL_FAILURE(runner.run(told, steps, "test:reinhard-w4", false, false, false, kept));
+    const auto red = [](const Output& o, U x, U y) { return o.picture[y * width + x][0]; };
+    EXPECT_FLOAT_EQ(red(plain, 5, 12), .75f);  // 2 (1 + 2 / 16) / (1 + 2)
+    EXPECT_FLOAT_EQ(red(kept, 5, 12), .5f);    // half of 4 (1 + 4 / 16) / (1 + 4)
+    EXPECT_EQ(plain.picture[9 * width + 5], kept.picture[9 * width + 5]);
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
 // A granted view may leave `edge` unwritten outside what the fold reads. If the fold ever read there, the
 // word must cost a wrong pixel at worst, never an address: an index past the store reads as no edge.
 TEST(RegionsGpu, AStaleEdgeIndexNeverBecomesAnAddress) {
@@ -635,7 +659,6 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
     EXPECT_EQ(std::memcmp(before.picture.data(), after.picture.data(), width * height * 16), 0);
   }
   for (auto view : {"test:reinhard-w4", "AgX", "ACES 2.1", "AgX film", "Khronos PBR Neutral"}) {
-    float once = 0;
     for (auto [n, moving, split] : {std::tuple{1u, false, false}, {8u, false, false}, {8u, true, false}, {8u, true, true}}) {
       SCOPED_TRACE(std::string(view) + (moving ? " moving" : " held") + (split ? " split" : ""));
       auto scene = scene_for(n, moving, split, 42);
@@ -654,11 +677,7 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
       ASSERT_EQ(full.ids[10 * width + 20], 0u);
       ASSERT_EQ(std::memcmp(full.picture.data(), sparse.picture.data(), width * height * 16), 0);
       ASSERT_EQ(std::memcmp(full.picture.data(), colour.picture.data(), width * height * 16), 0);
-      if (n == 1) once = full.picture[width][0];
-      if (n == 8 && !split) {
-        EXPECT_NEAR(once, 1.f / 6, 1e-6f);
-        EXPECT_NE(full.picture[width][0], once) << "a one-step shortcut must change the last bit";
-      }
+      if (!split) EXPECT_NEAR(full.picture[width][0], 1.f / 6, 1e-6f);
       if (std::string_view(view) == "test:reinhard-w4") {
         // One lit step at x=3, or every step for a held pose. Close each run once.
         const float x = moving ? (split ? .5f : .25f) : 2.f;

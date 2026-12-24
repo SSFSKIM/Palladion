@@ -1,5 +1,5 @@
 // N4's display-linear picture: the arithmetic of one step's contribution and of closing a run, the one copy. Y10 stores
-// exactly rounded samples at edges; the summary averages are not an equivalent source when overlay coverage varies.
+// exactly rounded samples at edges; the summary averages are not an equivalent source, for the view runs on each sample.
 //
 // For a kernel in a module with NO_CONTRACT, compiled after the generated views.slang (ocioViewTransform). It declares
 // its push block `g` with `float* tables` (four floats of linear background, then the view transforms' tables) and
@@ -11,7 +11,7 @@
 // One shutter step's resolved backdrop.
 struct View {
     uint4* samples;
-    uint records;  // in its store: a larger edge names none
+    uint records;  // in its store: a larger edge names none. SENT_KEPT beside it
     uint present;  // zero: the step has no view, and nothing here is read
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
@@ -19,6 +19,9 @@ struct View {
 };
 
 static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u;
+// With this bit in View::records the fourth channel of the texture S is C (place_picture.slang), 0 where the view keeps none.
+// Without it that channel is not C: a view of light alone has the cover there, for engine.shutter.
+static const uint SENT_KEPT = 1u << 31;
 float ocioTableAt(uint i) { return g.tables[4u + i]; }
 float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
 float3 toneMap(float3 x) {
@@ -42,20 +45,7 @@ OverlayRec unpackOverlay(uint4 words) {
     return r;
 }
 
-// One run's contribution before its share: B, then the encoded overlay composite with its two identities.
-// An opaque overlay returns before the backdrop is computed, and the view runs only where the run
-// has scene weight (W' > 0; elsewhere its term is 0 times the view, which is 0): the same values.
-// An overlay may add light and cover nothing (coverage2d's `plus`): alpha 0 with a colour, or more colour than alpha. The
-// sum then stops at the brighter of white and what is below it. Without such light no sum is above that, so the bound is
-// only taken there.
-float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
-    if (ov.a == 1.0) return srgbDecode(ov.o);
-    float m = s.w;
-    float3 B = ow.xyz / m;
-    if (ow.w > 0.0) B += (ow.w / m) * toneMap(s.xyz / ow.w);
-    if (ov.a == 0.0 && all(ov.o == 0.0)) return B;
-    return overlayOver(ov.o, ov.a, B);
-}
+#include "place_picture.slang"
 
 // The shares of a pixel's four samples in its backdrop: what the overlay lets through at each.
 float4 sampleShares(OverlayRec ov) {
@@ -64,35 +54,42 @@ float4 sampleShares(OverlayRec ov) {
     return total > 0.0 ? q / total : float4(0.25);
 }
 
-// A float4 prefix before the LUT supplies the linear background when there is no view.
-void contribution(View view, uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
-    if (view.present == 0u) {
-        ow = float4(g.tables[0], g.tables[1], g.tables[2], 0);
-        s = float3(0);
-        return;
-    }
+// One run's contribution before its share: B, the places' picture, then the encoded overlay composite with its two
+// identities. An opaque overlay returns before the backdrop is computed, and the view runs only where the run has scene
+// weight (W' > 0; elsewhere its term is 0 times the view, which is 0): the same values.
+// An overlay may add light and cover nothing (coverage2d's `plus`): alpha 0 with a colour, or more colour than alpha. The
+// sum then stops at the brighter of white and what is below it. Without such light no sum is above that, so the bound is
+// only taken there.
+float3 closeRun(Places p, float m, OverlayRec ov) {
+    if (ov.a == 1.0) return srgbDecode(ov.o);
+    const float3 B = pixelPicture(p, sampleShares(ov), m);
+    if (ov.a == 0.0 && all(ov.o == 0.0)) return B;
+    return overlayOver(ov.o, ov.a, B);
+}
+
+// What a view has at a pixel. A float4 prefix before the LUT supplies the linear background when there is no view.
+Places contribution(View view, uint2 xy) {
+    if (view.present == 0u) return everywhere({ float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0) });
     uint edge = view.edge.Load(int3(xy, 0));
     // Zero is an even pixel. So is an index past the store, which only a pixel its view left unwritten can
     // hold (outside what this fold said it reads): it must not become an address. One compare for both.
-    if (edge - 1u >= view.records) {
-        ow = view.ow.Load(int3(xy, 0));
-        s = view.s.Load(int3(xy, 0)).xyz;
-        return;
+    if (edge - 1u >= (view.records & ~SENT_KEPT)) {
+        const float4 s = view.s.Load(int3(xy, 0));
+        return everywhere(placeWith(view.ow.Load(int3(xy, 0)), s.xyz, (view.records & SENT_KEPT) != 0u ? s.w : 0.0));
     }
-    const float4 q = sampleShares(ov);
-    ow = float4(0); s = float3(0);
-    for (uint j = 0; j < 4; ++j) {
+    Places p;
+    p.apart = true;
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) {
         uint4 v = view.samples[(edge - 1u) * 4u + j];
-        ow += q[j] * float4(unpackHalf2(v.x), unpackHalf2(v.y));
-        s += q[j] * float3(unpackHalf2(v.z), unpackHalf2(v.w).x);
+        const float2 sbc = unpackHalf2(v.w);
+        p.at[j] = placeWith(float4(unpackHalf2(v.x), unpackHalf2(v.y)), float3(unpackHalf2(v.z), sbc.x), sbc.y);
     }
+    return p;
 }
 
 // The picture of a one-step exposure at a pixel, from its view and its overlay record (zeros where it has none).
 float3 oneStep(View view, uint2 xy, uint4 overlay) {
     const OverlayRec ov = unpackOverlay(overlay);
-    float4 ow;
-    float3 s;
-    contribution(view, xy, ov, ow, s);
-    return closeRun(ow, float4(s, 1), ov);
+    if (ov.a == 1.0) return srgbDecode(ov.o);
+    return closeRun(contribution(view, xy), 1.0, ov);
 }

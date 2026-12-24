@@ -92,6 +92,34 @@ TEST(Resolve, IdentitiesOfFD10) {
   EXPECT_NEAR(two_runs, 0.5 * reinhard_w4(0.2) + 0.5 * srgb_decode(0.1 + 0.9 * srgb_encode(reinhard_w4(3.8))), 1e-12);
 }
 
+// Root I4, "The picture at a place of the pixel", by its own sentences.
+TEST(Resolve, WhatIsThereForAPartOfTheShutter) {
+  const auto at = [](const Sample& there, const Sample& rest) {  // a fifth of the shutter
+    return resolve({Step{{rest}, {}}, Step{{there}, {}}, Step{{rest}, {}}, Step{{rest}, {}}, Step{{rest}, {}}}, tm_unit)[0];
+  };
+  const Sample lamp{{}, 0, {12, 12, 12}}, wall{{}, 0, {}};
+  const auto shown = [](double v) { return Sample{{v, v, v}, 1, {}}; };
+  const double before_a_wall = at(lamp, wall);
+  EXPECT_NEAR(before_a_wall, reinhard_w4(2.4), 1e-12);
+  EXPECT_NEAR(at(lamp, shown(0)), before_a_wall, 1e-12);             // over black, what a black wall gives
+  EXPECT_NEAR(at({{}, 0, {}}, shown(1)), 0.8, 1e-12);                // over white, what covers the page for its share
+  EXPECT_NEAR(at(lamp, shown(1)), 0.8 + 0.2 * reinhard_w4(12), 1e-12);
+  EXPECT_NEAR(at(lamp, shown(3)), 2.4 + 0.2 * reinhard_w4(12), 1e-12);  // a layer brighter than white keeps its share whole
+  // Behind a shown card that lets half through its light counts by half; behind a lit pane it is the pane's and its own.
+  EXPECT_NEAR(at({{0.1, 0.1, 0.1}, 0.5, {12, 12, 12}}, {{0.1, 0.1, 0.1}, 1, {}}), 0.1 + (1 - 0.1 / 0.9) * 0.5 * reinhard_w4(2.4) + 0.1 / 0.9 * 0.1 * reinhard_w4(12), 1e-12);
+  const double L = 0.5 * 0.4 + 0.5 * 12, pane = 0.5 * 0.4;  // at the lamp's instant the sample is covered, at the others half
+  const double S = 0.2 * L + 0.8 * pane, o = (0.2 * L + 0.8 * 0.5 * pane) / S;
+  EXPECT_NEAR(at({{}, 0, {L, L, L}}, {{}, 0.5, {0.4, 0.4, 0.4}}), o * reinhard_w4(S / o), 1e-12);
+  // Opacity stays opacity: a half-opaque surface that holds still.
+  const Sample half{{0.2, 0.2, 0.2}, 0.5, {2, 2, 2}};
+  EXPECT_NEAR(at(half, half), 0.2 + 0.5 * reinhard_w4(2), 1e-12);
+}
+
+TEST(Resolve, APixelIsAMeanOfPictures) {
+  const Sample lamp{{}, 0, {24, 24, 24}}, wall{{}, 0, {0.05, 0.05, 0.05}};
+  EXPECT_NEAR(resolve({Step{{lamp, wall, wall, wall}, {}}}, tm_unit)[0], 0.25 * reinhard_w4(24) + 0.75 * reinhard_w4(0.05), 1e-12);
+}
+
 TEST(Resolve, SwapPixelHoldsForAnySplitOfTheSamples) {
   const Sample white{{0, 0, 0}, 0, {4, 4, 4}}, black{{0, 0, 0}, 1, {0, 0, 0}};
   for (int left = 1; left < 4; ++left) {

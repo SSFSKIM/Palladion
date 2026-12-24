@@ -110,9 +110,11 @@ enum Flag : U {
 };
 constexpr U kViewShift = 8, kStepShift = 16;
 constexpr U run_stride(bool single) { return single ? 32 : 64; }
+// Behind the runs, the sums of each one's other three places. They are written and read only where a pixel's samples differ.
+constexpr U kRestStride = 3 * 32;
 struct Push {
   Address runs, tables, tiles, samples, overlay, overlay_tiles, ids;
-  U extent, records, flags, lo, hi, pad;
+  U extent, records, flags, lo, hi, rest;
   Address ow, s, edge, view_ids, overlay_ids, picture;
 };
 static_assert(sizeof(Push) == gpu::kPushBytes);
@@ -133,9 +135,10 @@ struct ViewsPush {
   Address runs, tables, tiles, steps, ids;
   U width, height, count, flags;
   Rect rect;
+  U rest, pad;
   Address view_ids, overlay_ids, picture;
 };
-static_assert(sizeof(StepRef) == 64 && sizeof(StepPush) == 80 && sizeof(ViewsPush) == 96);
+static_assert(sizeof(StepRef) == 64 && sizeof(StepPush) == 80 && sizeof(ViewsPush) == 104);
 
 constexpr Cost::Fs texel_price(gpu::DeviceClass c, U closes) {
   const Address step_fs = c == gpu::DeviceClass::AppleTile ? 900'000 : 700'000;
@@ -173,6 +176,11 @@ OverlayAddress overlay_of(const RecordContext& c, const gpu::PassEncoder& e, U e
   const auto at = [&](U component) { return SlotRef::input(1, std::int32_t(element), component); };
   const Address pixels = c.address(e, at(OverlayPixels), {.may_be_missing = true});
   return {pixels, c.names(at(OverlayTiles)) ? c.address(e, at(OverlayTiles), {.may_be_missing = !pixels}) : 0};
+}
+// compose_common.slang's `rest`.
+U rest_from(const CompositeFrame& f) {
+  const Address stride = run_stride(f.single_run());
+  return U(f.run_bytes() / (stride + kRestStride) * stride / 32);
 }
 bool there(const RecordContext& c, const SlotRef& slot) { return c.use(slot, {.may_be_missing = true}) != RecordContext::kNoUse; }
 // The element of an input port that a step reads: one held through the shutter has a single element.
@@ -298,11 +306,13 @@ void upload(const CpuContext& c) {
   if (auto* counts = CounterScope::current()) counts->composite_stream_bytes += table_bytes + tile_bytes;
 }
 
-// How many edge pixels' samples the store bound to this use of the pass holds.
+// How many edge pixels' samples the store bound to this use of the pass holds, and compose_step.slang's SENT_KEPT.
+constexpr U kSentKept = 1u << 31;
 U store_records(const RecordContext& c, U use) {
   if (use == RecordContext::kNoUse) return 0;  // refused
   const auto& store = c.graph.uses[c.graph.passes[c.pass].firstUse + use];
-  return U(std::min<Address>(UINT32_MAX, c.graph.slots[store.slot].bytes / 64));
+  const U count = U(std::min<Address>(kSentKept - 1, c.graph.slots[store.slot].bytes / 64));
+  return count | (static_cast<const CompositeFrame*>(c.frame)->sent_kept() ? kSentKept : 0);
 }
 
 void record(RecordContext& c) {
@@ -349,7 +359,7 @@ void record(RecordContext& c) {
     p.overlay = ink.pixels;
     p.overlay_tiles = ink.tiles;
   }
-  if (f.steps() > 1) p.runs = c.address(*e, SlotRef::own(Runs));
+  if (f.steps() > 1) p.runs = c.address(*e, SlotRef::own(Runs)), p.rest = rest_from(f);
   if (last) p.picture = c.handle(*e, SlotRef::output());
   if (c.names(SlotRef::output(Port::Ids))) {
     p.flags |= Ids;
@@ -369,10 +379,12 @@ void record(RecordContext& c) {
     };
     const U end = start(groups(rect.y1));
     const Address runs = p.runs, tiles = p.tiles;
+    const U rest = p.rest;
     for (U i = start(rect.y0 / kGroup); i < end;) {
       const U batch = std::min(limit, end - i);
       p.tiles = tiles + (Address(count) + i) * sizeof(U);
       p.runs = runs + Address(i) * kGroup * kGroup * run_stride(f.single_run());
+      p.rest = rest + i * kGroup * kGroup * (kRestStride - run_stride(f.single_run())) / 32;
       e->dispatch(pipeline, &p, sizeof p, batch);
       i += batch;
     }
@@ -473,7 +485,7 @@ void views_record(U views, RecordContext& c) {
   p.tables = own(ViewsTables);
   p.tiles = own(ViewsTiles);
   p.steps = own(ViewsSteps);
-  if (f.steps() > views) p.runs = own(ViewsRuns);
+  if (f.steps() > views) p.runs = own(ViewsRuns), p.rest = rest_from(f);
   if (last) p.picture = c.handle(*e, SlotRef::output());
   p.width = c.width;
   p.height = c.height;
@@ -601,6 +613,7 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
     if (std::ranges::any_of(d.scene3->runs, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
       throw std::invalid_argument("unknown view transform: " + std::string(shown));
   }
+  sent_kept_ = d.scene3 && d.scene3->sent_kept;
   // With a held screen overlay every pixel has exactly one run, even with
   // camera motion. This changes storage, not the number or order of adds.
   single_run_ = restrict && steps_ > 1 && d.overlay.size() <= 1;
@@ -660,7 +673,7 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   // Decline the varying-overlay specialization when padding and its two
   // tile maps would consume the entire saving.
   if (active_ == count || (!single_run_ && run_bytes() + tiles().size_bytes() >=
-                          Address(width_) * height_ * run_stride(false) + sizeof(U)))
+                          Address(width_) * height_ * (run_stride(false) + kRestStride) + sizeof(U)))
     tiles_.clear();
 }
 
@@ -668,7 +681,7 @@ std::uint64_t CompositeFrame::run_bytes() const {
   if (steps_ == 1) return 0;
   // Even a fully held exposure has one initialized dummy record in the common fragment.
   const Address pixels = local() ? std::max<Address>(1, Address(active_) * kGroup * kGroup) : Address(width_) * height_;
-  return run_stride(single_run_) * pixels;
+  return (run_stride(single_run_) + kRestStride) * pixels;
 }
 
 graph::Form overlay_tiled_form() {
