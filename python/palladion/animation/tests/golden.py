@@ -233,11 +233,10 @@ class Evaluated:
         return bool(self.node(key, frame)["visible"])
 
     def drawn(self, frame: int) -> list:
-        """The keys of the scene's top-level nodes on screen at `frame`, in paint order
-        (siblings paint by `z_index`, ranks folded in: AD5)."""
+        """The keys of the scene's top-level nodes on screen at `frame`, in paint order (trackers aside)."""
         at = self.frames[frame]
-        top = [n for n in self.nodes if n["parent"] == 0 and at[str(n["id"])]["visible"]]
-        top.sort(key=lambda n: float.fromhex(at[str(n["id"])]["properties"]["z_index"][0]))
+        top = [n for n in self.nodes if n["parent"] == 0 and n["kind"]["type"] != "Tracker" and at[str(n["id"])]["visible"]]
+        top.sort(key=lambda n: paint_key(at[str(n["id"])]))
         return [n.get("key") for n in top]
 
     def points(self, key: str, frame: int) -> np.ndarray:
@@ -474,13 +473,11 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict
     replaces the program on this side, for a Manim program whose rewrite here is another
     (an idiom's), naming the same objects and playing one animation.
 
-    `drawn_during` maps a watched name to what draws each of its members while the play
-    runs, where that is another node (a morph's source is drawn by the morph node): that
-    node's key, for the whole play. While the play runs the member's points, paint and
-    presence are that node's, and its own node is off screen; before and after the play
-    that node is off. A stand-in draws one member only, and is not a watched member.
-    `keys` gives the program's animations named there their `key=` (a group's members,
-    whose nodes a stand-in names).
+    `drawn_during` maps a watched name to the watched one that draws it while the play runs: a
+    replacement's source to its target, which stands in the source's place from the first frame on
+    (Manim draws the source until the play is over). While the play runs the source's points, paint
+    and presence are read off the target's nodes, member by member, and its own are off screen.
+    `keys` gives the program's animations named there their `key=`.
 
     A dashed shape stands for Manim's dashes, its members there (`dash_slots`), and is
     compared with them together (`_compare_dashed`), within `dash_tol` (`tol` if not
@@ -499,24 +496,19 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict
     assert anim.run_time == case["run_time"], f"run time {anim.run_time}, Manim's {case['run_time']}"
     assert anim.rate_func.__name__ == case["rate_func"], f"rate {anim.rate_func.__name__}, Manim's {case['rate_func']}"
     assert anim.lag_ratio == case["lag_ratio"], f"lag ratio {anim.lag_ratio}, Manim's {case['lag_ratio']}"
-    units, stand_ins, slots = [], [], []
+    members = {name: resolve(objs, name).family_members_with_points() for name in case["watch"]}
+    units, slots = [], []
     for name, count in zip(case["watch"], case["members"], strict=True):
-        members = resolve(objs, name).family_members_with_points()
-        took = [dash_slots(m) for m in members]
+        took = [dash_slots(m) for m in members[name]]
         assert sum(took) == count, f"{name}: {sum(took)} drawn members, Manim's {count}"
-        assert drawn_during is None or took == [1] * len(took), f"{name}: a stand-in for a dashed shape"
-        units.extend(members)
+        units.extend(members[name])
         slots.extend(took)
-        drawn = (drawn_during or {}).get(name)
-        assert drawn is None or len(drawn) == count, f"{name}: {len(drawn)} nodes draw it during the play, not {count}"
-        assert drawn is None or all(isinstance(d, str) for d in drawn), f"{name}: a stand-in is a node's key"
-        stand_ins.extend(drawn or [None] * count)
+    drawn_by = {id(m): by for name, other in (drawn_during or {}).items()  # a member -> what draws it during the play
+                for m, by in zip(members[name], members[other], strict=True)}
+    stands_in = set(map(id, drawn_by.values()))
     for i, u in enumerate(units):
         if u.node.key is None:
             u.node.key = f"watched{i}"
-    keys = [k for k in stand_ins if k is not None]
-    assert len(keys) == len(set(keys)), f"a stand-in draws one member: {keys}"
-    assert not set(keys) & {u.node.key for u in units}, f"a stand-in is not a watched member: {keys}"
     scene = Scene(fps=fps)
     scene.add(*[objs[n] for n in case["add"]])
     anim.key = "play"
@@ -541,19 +533,19 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict
         i, first = first, first + took
         if getattr(u.node, "dash", None) is not None:
             continue
-        own, stand_in, what = u.node.key, stand_ins[i], f"{case['name']}: member {i}"
+        own, by, what = u.node.key, drawn_by.get(id(u), u).node.key, f"{case['name']}: member {i}"
         assert ev.visible(own, o - 1) == present["before"][i], \
             f"{what}: on screen before the play"
         assert ev.visible(own, o + frames) == present["after"][i], f"{what}: on screen after the play"
-        if stand_in is not None:
-            assert not ev.visible(stand_in, o - 1), f"{what}: {stand_in} on screen before the play"
-            assert not ev.visible(stand_in, o + frames), f"{what}: {stand_in} on screen after the play"
         stored = case["points"][i]
         expected = decode(stored) if isinstance(stored, dict) else [decode(p) for p in stored]
         for k in range(frames + 1):
             at = f"{what}, frame {k}"
-            key = own if stand_in is None or k == frames else stand_in
+            key = own if k == frames else by
             if k < frames:
+                if id(u) in stands_in:
+                    assert not during(case, k)[i], f"{at}: Manim draws it beside what it replaces"
+                    continue  # compared as what it stands in for
                 assert ev.visible(key, o + k) == during(case, k)[i], f"{at}: on screen"
                 if key != own:
                     assert not ev.visible(own, o + k), f"{at}: its own node on screen beside {key}"
@@ -574,7 +566,7 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict
 
 
 def look(ev, frame) -> list:
-    """What `frame` shows from the back to the front: each shape's box, and its paint where it has its own."""
+    """What `frame` shows from the back to the front: each shape's box, and its paint."""
     at, kids, out = ev.frames[frame], {}, []
     for k, n in enumerate(ev.nodes):
         kids.setdefault(n["parent"], []).append((k, n))
@@ -584,9 +576,8 @@ def look(ev, frame) -> list:
         for k, n, e in sorted(shown, key=lambda x: paint_key(x[2])):
             if e.get("geometry", {}).get("kind") in ("Path", "PathResource") and len(points := ev.points_of(e)):
                 p, alpha = {key: _hex(v) for key, v in e["properties"].items()}, float.fromhex(e["opacity"])
-                paint = () if n["type_name"] == "Morph" else (
-                    *p["fill_color"], p["fill_opacity"][0] * alpha, *p["stroke_color"], p["stroke_opacity"][0] * alpha,
-                    p["stroke_width"][0])
+                paint = (*p["fill_color"], p["fill_opacity"][0] * alpha, *p["stroke_color"], p["stroke_opacity"][0] * alpha,
+                         p["stroke_width"][0])
                 out.append(((*points[:, :2].min(0), *points[:, :2].max(0)), paint))
             walk(k)
 
