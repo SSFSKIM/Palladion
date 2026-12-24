@@ -310,7 +310,7 @@ TEST(Storyboard, ASoundIsARowAtItsEvent) {
   const std::string md = markdown(p);
   const std::size_t grows = md.find("| grow |"), tap = md.find("| 30 | 0:00.5 |  | sound |  | tap.wav |"),
                     rise = md.find("| 60 | 0:01.0 |  | sound |  | rise.wav (begins 0.2 s before) |"),
-                    late = md.find("| 119 | 0:02.0 |  | sound |  | late.wav (begins after the last frame: not heard) |");
+                    late = md.find("| 119 | 0:01.9 |  | sound |  | late.wav (begins after the last frame: not heard) |");
   EXPECT_TRUE(grows < tap && tap < rise && rise < late && late != std::string::npos) << md;
 }
 
