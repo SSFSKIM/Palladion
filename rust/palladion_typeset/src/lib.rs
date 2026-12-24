@@ -39,6 +39,7 @@ mod text;
 mod textmode;
 mod texpar;
 mod tfm;
+pub mod vector;
 mod world;
 
 pub use math::MAX_SOURCE_BYTES;

@@ -171,7 +171,7 @@ TEST(Compare, Profiles) {
 }
 
 // xbackend-3d's isolated pixels (K6.i): a pixel beyond 8 codes is excepted when no in-image
-// neighbour differs by more than 1 code in any channel.
+// neighbour is beyond 8 too, in any channel.
 TEST(Compare, IsolatedPixelsBeyond8) {
   constexpr int N = 100;  // one pixel of 10,000 beyond 1 code is within the 1e-4 clause
   ImageU8 a = solid(N, N, 4, 255);
@@ -215,12 +215,12 @@ TEST(Compare, IsolatedPixelsBeyond8) {
   ImageU8 two = b;
   set(two, 21, 50, 0);
   for (const IsolatedPixel& q : pixels_beyond(a, two)) EXPECT_FALSE(q.isolated);
-  // A neighbour at exactly 1 code is isolated; at 2 it is not; any channel counts.
-  ImageU8 off1 = b, off2 = b;
-  off1.at(21, 50)[2] = 201;
-  off2.at(21, 50)[2] = 202;
-  EXPECT_TRUE(pixels_beyond(a, off1).at(0).isolated);
-  EXPECT_FALSE(pixels_beyond(a, off2).at(0).isolated);
+  // Beside a neighbour at exactly 8 codes it is isolated; at 9 it is not; any channel counts.
+  ImageU8 off8 = b, off9 = b;
+  off8.at(21, 50)[2] = 208;
+  off9.at(21, 50)[2] = 209;
+  EXPECT_TRUE(pixels_beyond(a, off8).at(0).isolated);
+  EXPECT_FALSE(pixels_beyond(a, off9).at(0).isolated);
   // Edge and corner pixels use the neighbours they have (five and three).
   for (auto [x, y] : {std::pair{50, 0}, std::pair{0, 50}, std::pair{99, 99}, std::pair{0, 0}}) {
     ImageU8 e = a;
@@ -229,7 +229,7 @@ TEST(Compare, IsolatedPixelsBeyond8) {
     ASSERT_EQ(q.size(), 1u);
     EXPECT_TRUE(q[0].isolated) << x << "," << y;
     EXPECT_TRUE(pass(a, e)) << x << "," << y;
-    ImageU8 f = e;  // and its one in-image neighbour beyond 1 code breaks it
+    ImageU8 f = e;  // and its one in-image neighbour beyond 8 codes breaks it
     const int nx = x == 99 ? 98 : x + 1;
     set(f, nx, y, uint8_t(a.at(nx, y)[0] ^ 0x40));
     EXPECT_FALSE(pixels_beyond(a, f).at(0).isolated) << x << "," << y;

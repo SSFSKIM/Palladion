@@ -8,9 +8,12 @@
 //    in every kernel) to its first dispatch completed and read back on the CPU, warm (the
 //    device open and the toolchain used once), median over --edits edits per expression.
 //
-//   pld-expr-bench --backend metal|vulkan --out FILE.jsonl [--reps 30] [--edits 5] [--only frame|edit|scene] [--no-seam]
+//   pld-expr-bench --backend metal|vulkan --out FILE.jsonl [--reps 30] [--edits 5] [--only frame|edit|scene|table] [--no-seam]
 //
 // --only scene: only examples/expr_surface's surface (64 x 96, one step), which `frame` runs after E01-E20 too.
+//
+// --only table: a sheet whose height is a sine of its place, and the same sheet with the sine read from a table, of few
+// and of many samples, once and three times (2^20 samples, one step).
 //
 // --no-seam records with PrepassOptions::bench.no_seam (abi.h kJobOutS = kNoRegion): closed ranges left as evaluated, the
 // attribution arm of K8.s's timed block. The same file builds against a pre-pass without that option (trunk's arm of
@@ -23,6 +26,7 @@
 // machine's measurement lock (tools/run_bench.sh), with validation off.
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -176,7 +180,7 @@ int main(int argc, char** argv) {
     else if (a == "--only") only = next();
     else if (a == "--no-seam") no_seam = true;
     else {
-      std::fprintf(stderr, "usage: pld-expr-bench --backend metal|vulkan --out FILE [--reps N] [--edits N] [--only frame|edit|scene] [--no-seam]\n");
+      std::fprintf(stderr, "usage: pld-expr-bench --backend metal|vulkan --out FILE [--reps N] [--edits N] [--only frame|edit|scene|table] [--no-seam]\n");
       return 2;
     }
   }
@@ -262,6 +266,41 @@ int main(int argc, char** argv) {
       out << line.str() << "\n";
       std::printf("%s\n", line.str().c_str());
       std::fflush(stdout);
+    }
+  }
+  if (only == "table") {
+    const auto sine = [](std::uint32_t count) {
+      auto t = std::make_shared<pe::SampledTable>();
+      t->domain_min = -4, t->domain_max = 4;
+      for (std::uint32_t k = 0; k < count; ++k) t->values.push_back(0.2 * std::sin(-4 + 8.0 * k / (count - 1)));
+      return t;
+    };
+    struct Sheet {
+      const char* id;
+      std::uint32_t samples, reads;  // no samples: the sine itself
+    };
+    for (const Sheet& sheet : {Sheet{"sine", 0, 1}, {"table of 400", 400, 1}, {"table of 100000", 100000, 1}, {"3 sines", 0, 3},
+                               {"table of 400, 3 times", 400, 3}, {"table of 100000, 3 times", 100000, 3}}) {
+      pe::Builder tb;
+      const auto u = tb.param(0), v = tb.param(1);
+      const auto table = sheet.samples ? sine(sheet.samples) : nullptr;
+      const auto height = [&](pe::E at) { return table ? tb.sampled(table, 0, at) : 0.2 * pe::sin(at); };
+      pe::E z = height(3.0 * u + v);
+      if (sheet.reads == 3) z = z + height(2.0 * v - u) + height(u * v * 3.0);
+      const std::uint32_t outs[3] = {u.id, v.id, z.id};
+      for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
+        PrepassOptions po = options(ev);
+        po.bench.timestamps = true;
+        std::string err;
+        auto pp = Prepass::create(*dev, po, err);
+        const auto f = b.frame(*pp, tb.graph, outs, 2, Grid{1024, 1024, -1, 1, -1, 1}, {}, false, sheet.id);
+        std::ostringstream line;
+        line << "{\"event\":\"frame\",\"evaluator\":\"" << name(ev) << "\",\"expr\":\"" << sheet.id
+             << "\",\"samples\":1048576,\"total_ms\":" << f[0] << ",\"eval_ms\":" << f[1] << "}";
+        out << line.str() << "\n";
+        std::printf("%s\n", line.str().c_str());
+        std::fflush(stdout);
+      }
     }
   }
   if (only.empty() || only == "edit") {

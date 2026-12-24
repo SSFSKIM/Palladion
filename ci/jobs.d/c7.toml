@@ -33,10 +33,10 @@ groups = ["premerge"]
 timeout = 15
 
 [[job]]
-# The same check with the present renderer by name, which draws `palladion master` on Linux only when asked, or where the
-# frame loop refuses: for as long as it is there.
+# The same check with the present renderer by name, which draws `palladion master` only when asked, or where the frame loop
+# refuses: for as long as it is there.
 name = "chunk-check-present"
-hosts = ["l4"]
+hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'PALLADION_FRAME_PATH=present python3 cpp/media/tests/chunk_check.py --out "$PALLADION_ARTIFACTS"'
 blobs = "ci/blobs/k9.json"
@@ -71,7 +71,7 @@ timeout = 15
 # against the loop's own program and the present renderer; what it refuses by name when asked for
 # (PALLADION_FRAME_PATH=loop), and who draws that when neither renderer was named.
 name = "loop-check"
-hosts = ["l4"]
+hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'python3 cpp/media/tests/loop_check.py --out "$PALLADION_ARTIFACTS"'
 groups = ["premerge"]

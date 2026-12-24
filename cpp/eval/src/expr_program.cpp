@@ -102,6 +102,7 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
     for (std::uint32_t o : n.operands()) p.operands_.push_back(live.value(o));
     c.count = static_cast<std::uint32_t>(p.operands_.size()) - c.first;
     if (n.op == ExprOp::Loop) c.body = p.loops_++;
+    p.columns_ = p.columns_ || n.op == ExprOp::Column;
     p.nodes_.push_back(c);
     if (!c.free) p.top_.push_back(i);
   }
@@ -142,6 +143,75 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
 }
 
 // ------------------------------------------------------------------ evaluation
+
+Program::Split Program::split() const {
+  Split out{*this, *this};
+  // What reads a parameter, itself or through its operands (a loop's include its updates).
+  std::vector<char> varies(nodes_.size(), 0);
+  for (std::uint32_t i = 0; i < nodes_.size(); ++i) {
+    const Node& n = nodes_[i];
+    varies[i] = n.op == ExprOp::Param;
+    for (std::uint32_t k = 0; k < n.count; ++k) varies[i] |= varies[operands_[n.first + k]];
+  }
+  // From the outputs down to the first nodes on each way that read none, outside every loop.
+  std::vector<char> in_line(nodes_.size(), 0), in_instant(nodes_.size(), 0);
+  std::vector<std::uint32_t> stack(outputs_.begin(), outputs_.end()), ends;
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (in_line[x]) continue;
+    in_line[x] = 1;
+    const Node& n = nodes_[x];
+    if (n.free || varies[x]) stack.insert(stack.end(), operands_.begin() + n.first, operands_.begin() + n.first + n.count);
+    else if (n.op != ExprOp::Const) ends.push_back(x);
+  }
+  std::sort(ends.begin(), ends.end());
+  for (std::uint32_t j = 0; j < ends.size(); ++j) {
+    Node& n = out.line.nodes_[ends[j]];
+    n.op = ExprOp::Read, n.index = j, n.count = 0, n.table = nullptr;
+  }
+  stack = ends;
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (in_instant[x]) continue;
+    in_instant[x] = 1;
+    const Node& n = nodes_[x];
+    stack.insert(stack.end(), operands_.begin() + n.first, operands_.begin() + n.first + n.count);
+  }
+  out.instant.outputs_ = std::move(ends);
+  out.instant.param_count_ = 0;
+  out.line.keep(in_line);
+  out.instant.keep(in_instant);
+  return out;
+}
+
+void Program::keep(std::span<const char> kept) {
+  std::vector<std::uint32_t> at(nodes_.size(), kNone), operands;
+  std::vector<std::vector<std::uint32_t>> bodies;
+  std::vector<Node> nodes;
+  for (std::uint32_t i = 0; i < nodes_.size(); ++i) {
+    if (!kept[i]) continue;
+    at[i] = std::uint32_t(nodes.size());
+    Node n = nodes_[i];
+    const std::uint32_t first = std::uint32_t(operands.size());
+    for (std::uint32_t k = 0; k < n.count; ++k) operands.push_back(at[operands_[n.first + k]]);
+    n.first = first;
+    if (n.op == ExprOp::Loop) {
+      bodies.push_back(std::move(bodies_[n.body]));
+      n.body = std::uint32_t(bodies.size() - 1);
+    }
+    nodes.push_back(n);
+  }
+  const auto move_to = [&](std::vector<std::uint32_t>& list) {
+    std::erase_if(list, [&](std::uint32_t i) { return at[i] == kNone; });
+    for (std::uint32_t& i : list) i = at[i];
+  };
+  move_to(top_), move_to(outputs_);
+  for (std::vector<std::uint32_t>& body : bodies) move_to(body);
+  nodes_ = std::move(nodes), operands_ = std::move(operands), bodies_ = std::move(bodies);
+  loops_ = std::uint32_t(bodies_.size());
+}
 
 namespace {
 
@@ -227,6 +297,10 @@ struct Run {
       default: break;
     }
     OpContext ctx{n.value, n.index, -1, n.table};
+    if (n.op == ExprOp::Column) {
+      out = column(n, row, ctx, f);
+      return;
+    }
     if (row.flags & kLeaf) {
       out = leaf(n, row, ctx, f);
       return;
@@ -235,6 +309,22 @@ struct Run {
     for (std::uint32_t k = 0; k < n.count; ++k) x[k] = slot(p.operands_[n.first + k], f);
     if ((row.flags & kDecision) && decisions != nullptr) ctx.side = decide(n, row, x);
     out = apply(row, x, ctx);
+  }
+
+  /// A value of a table: no parameter moves it, since a row is chosen and never mixed with another.
+  T column(const Node& n, const OpRow& row, const OpContext& ctx, const Frame& f) {
+    if constexpr (std::is_same_v<D, IntervalD> || std::is_same_v<D, IntervalDualD>) {
+      const Interval any{-INFINITY, INFINITY, true, true};
+      if constexpr (std::is_same_v<D, IntervalD>) return any;
+      else return T{any, any};
+    } else {
+      const double at = n.count ? value_of(slot(p.operands_[n.first], f)) : 0;
+      Dual v;
+      v.v = point->columns ? point->columns->value(n.index, n.count ? &at : nullptr) : NAN;
+      if constexpr (std::is_same_v<D, ValueD>) return v.v;
+      else if constexpr (std::is_same_v<D, DualD>) return v;
+      else return T{v, finish(row.f32_bound(&v, nullptr, v, ctx), v, computes(row))};
+    }
   }
 
   int decide(const Node& n, const OpRow& row, const T* x) {
@@ -295,6 +385,7 @@ struct Run {
   static double value_of(const T& x) {
     if constexpr (std::is_same_v<D, DualD>) return x.v;
     else if constexpr (std::is_same_v<D, BoundD>) return x.v.v;
+    else if constexpr (std::is_same_v<D, ValueD>) return x;
     else return 0;
   }
 
@@ -382,7 +473,7 @@ struct Run {
 };
 
 void Program::evaluate(const Point& pt, std::span<double> out) const {
-  if (loops_ == 0) {
+  if (loops_ == 0 && !columns_) {
     // The values of a program with no loop, which is nearly every one, evaluated once a frame for a clip
     // in force and wherever an instant is asked alone: the same rules in the same order as Run, the
     // arithmetic written here (each is one IEEE operation, the table's own) and no allocation a call.

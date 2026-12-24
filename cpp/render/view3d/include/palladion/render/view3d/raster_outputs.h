@@ -4,7 +4,8 @@
 // not there. The bytes are those of the passes it replaces.
 //
 // Taken where the exposure has one step, nothing in the view is translucent and no glyph is on a card, nothing else
-// reads the view or the picture, the store keeps neither, and no ids are asked for. An overlay may lie over the view.
+// reads the view or the picture, the store keeps neither, no ids are asked for and the output isn't PQ. An overlay may lie
+// over the view.
 // Otherwise loop::register_fused_outputs' forms, or the chain, run.
 #pragma once
 #include <string>

@@ -20,10 +20,11 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import PLACING
 from palladion.mobject.frame import add
 from palladion.mobject.values import fold, is_expr
 from palladion.theme import constants as C
-from palladion.timeline.animation import Change
+from palladion.timeline.animation import Change, moved
 
 from . import _arrow as A
 from . import _direct as D
@@ -40,6 +41,7 @@ class GrowFromPoint(Recorded):
     """Puts `mobject` on screen and grows it from `point` (a point, or a mobject's
     centre), from `point_color` when one is given."""
 
+    _mapped_props = PLACING  # it is drawn of the object as what that follows has it at each instant
     point = ScoreValue(vector=True)
     point_color = ScoreValue()
 
@@ -65,6 +67,7 @@ class GrowFromPoint(Recorded):
         if not by_parts:
             self._start(target)
         if self.point_color is not None:
+            target._keeps_pictures = True  # as `Indicate`'s
             target.set_color(self.point_color)
 
     def _set_up(self) -> dict:
@@ -105,6 +108,7 @@ class GrowFromPoint(Recorded):
         if made and "parts" in made:  # the copy is the start: its weight is 1 - progress
             out += A.changes(self, made["parts"], lambda p, i, n: 1 - self.alpha(p, i, n), point=made["point"],
                              depth=made["depth"])
+        self._moved = moved(out)
         return out
 
     def _check(self, compiler) -> None:
@@ -183,10 +187,14 @@ class GrowArrow(GrowFromPoint):
             if _moves(arrow) else {}
 
     def _plan(self, compiler) -> None:
-        """Whether the arrow's updating is suspended while it grows, by this or by a group it is in: then it
-        grows as it stood when the play started."""
-        asked = [vars(x).get("suspend_mobject_updating") for x in (self, *compiler._ancestors(self))]
-        self.__dict__["_held"] = any(asked)
+        """Whether how far each part is from the arrow's start is taken as the play starts: where the arrow's
+        updating is suspended, by this or by a group it is in, so that it grows as it stood then; and in a group
+        where its place alone follows a value, which leaves that as it is, for a lagged group refuses a live read."""
+        from palladion.timeline.composition import AnimationGroup
+
+        groups = compiler._ancestors(self)
+        self.__dict__["_held"] = any(vars(x).get("suspend_mobject_updating") for x in (self, *groups)) \
+            or any(isinstance(x, AnimationGroup) for x in groups) and not _bends(self.mobjects[0])
         super()._plan(compiler)
 
     def changes(self) -> list[Change]:
@@ -211,13 +219,20 @@ class GrowArrow(GrowFromPoint):
                 return tuple(a * c for c in cur)
 
             out += [Change(node, "translation", translation), Change(node, "scale", scale)]
+        self._moved = moved(out)
         return out
 
 
 def _moves(arrow) -> bool:
     """Whether the points or the place of a part of `arrow` follow a value."""
-    return any(is_expr(fold(c)) for m in arrow.family_members_with_points() if m.node is not None
-               for c in (*m.node.base("translation"), *(np.ravel(m._local_points(False)) if m.expression_points else ())))
+    return _bends(arrow) or any(is_expr(fold(c)) for m in arrow.family_members_with_points() if m.node is not None
+                                for c in m.node.base("translation"))
+
+
+def _bends(arrow) -> bool:
+    """Whether the points of a part of `arrow` follow a value."""
+    return any(is_expr(fold(c)) for m in arrow.family_members_with_points() if m.node is not None and m.expression_points
+               for c in np.ravel(m._local_points(False)))
 
 
 def _first_point(arrow):
@@ -292,6 +307,7 @@ class SpinInFromNothing(GrowFromCenter):
             out += [Change(node, "translation", translation), Change(node, "scale", scale)]
             if theta:  # a turn about the scene's OUT (the compile weighs it against tilts and owners' stretches)
                 out.append(Change(node, "angle", angle, from_scene=True))
+        self._moved = moved(out)
         return out
 
 

@@ -31,7 +31,7 @@ struct LinearColumns {
 void linear_sum(std::span<const LinearColumns> terms, std::span<const double> values, std::size_t rows,
                 std::span<double> out);
 
-/// What evaluation keeps of a LinearPath. Its terms point into the package's resources, which the evaluator holds.
+/// What evaluation keeps of a LinearPath, or of a RestMesh, which has no verbs. Its terms point into the package's resources, which the evaluator holds.
 struct LinearPathPrep {
   std::vector<std::uint8_t> verbs;
   std::shared_ptr<const std::vector<std::uint32_t>> pieces;  // null: no curve was cut
@@ -57,6 +57,12 @@ std::string linear_path_refusal(const schema::LinearPath& path, std::uint32_t co
 /// What it keeps of one without a refusal, but for `program` and `per_instant`.
 LinearPathPrep prepare_linear_path(const schema::LinearPath& path,
                                    const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource);
+
+/// The same of a RestMesh (package.fbs), its places and its terms.
+std::string rest_mesh_refusal(const schema::RestMesh& mesh, std::uint32_t count,
+                              const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource);
+LinearPathPrep prepare_rest_mesh(const schema::RestMesh& mesh,
+                                 const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource);
 
 /// The path at one instant, its values evaluated at `seconds` with the scene's read values.
 std::shared_ptr<const EvaluatedPath> realize_linear_path(const LinearPathPrep& prep, double seconds,

@@ -98,6 +98,9 @@ class Lens:
         self._pending: dict[int, list] = {}
         self._published: set[int] = set()
         self._live_sources = {}
+        # What a `set(placement=...)` puts back, and what goes beside a layout of those once its items are drawn apart.
+        self._put_back = {id(h) for item in compiler.items for targets in vars(item).get("_placements", ()) for h, _ in targets}
+        self._besides: dict[int, Mobject] = {}
         for item in compiler.items:
             source = getattr(item, "_result_source", None)
             if source is not None:
@@ -275,6 +278,12 @@ class Lens:
             elif base.node is None or stands_apart(base, item):
                 view = _group(base, now)
                 self._origins[id(view)] = (view, origin)
+                if base.node is not None and id(origin) in self._put_back:
+                    from palladion.mobject.pose import Beside
+
+                    if id(origin) not in self._besides:
+                        self._besides[id(origin)] = Beside(origin, self.compiler)
+                    self._besides[id(origin)].stand_beside(view, item)
             elif getattr(item, "_layout_calls", None):
                 raise NotImplementedError(
                     f"TRANSFORM_OWNER: {_site(item)} sets the slots of {origin!r} after a Transform of one of its "
@@ -310,7 +319,8 @@ class Lens:
         drawn = version.result
         if drawn is None or not drawn.contributes(drawn.final_progress):
             return origin
-        view = _Drawable(drawn.node)
+        view = _Drawable(drawn.node) if drawn.handle is None else type(drawn.handle)(
+            drawn.transform, drawn.index, drawn.node)
         view._submobjects = [v for m in members_now(origin) if (v := resolve(m)) is not None]
         self._origins[id(view)] = (view, origin)
         return view
@@ -626,6 +636,8 @@ class Lens:
         for node in nodes:
             if node.parent is not None and node.parent.type_name == "MorphPoints":
                 continue  # an invisible point or a copy the bake samples
+            if node.casts is not None or node.parent is not None and node.parent.casts is not None:
+                continue  # an object's shadow, which leaves with the drawing it reads
             check(node, _stated_exprs(node), drawn_by.get(id(node)))
             for clip in node.clips():
                 fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
@@ -777,11 +789,15 @@ def prepare_items(items):
     replaced = {id(it.mobject) for it in items if isinstance(it, ReplacementTransform)}
     sources = [h for it in items if (h := getattr(it, "_result_source", None)) is not None]
     touched = {id(m) for h in sources for m in _family(h)}
+
+    def drawn_anew(m) -> bool:  # by itself, or among the members it had until a line changed them
+        return id(m) in touched or any(id(x) in touched for x in vars(m).get("_stood", ()))
+
     for item in items:
         item.__dict__.pop("_deferred", None)
         if (touched or replaced) and isinstance(item, Animation) and getattr(item, "_result_source", None) is None:
             slots = replaced and can_project_slots(item)
-            if any((touched and any(id(m) in touched for m in _family(h))) or
+            if any((touched and any(map(drawn_anew, _family(h)))) or
                    (slots and next(slot_sources(h, replaced), None) is not None) for h in _operands(item)):
                 item._deferred = True
                 if _can_prepare(item):

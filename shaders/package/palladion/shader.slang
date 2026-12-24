@@ -1,5 +1,5 @@
 // What an author's shader is written against: `import palladion.shader;`. C12 N6
-// (docs/doperpowers/plans/2026-12-11-p1-c12-n6-package-shaders.md); the engine's side is palladion.graph.package.
+// (docs/doperpowers/plans/2026-12-11-p1-c12-n6-package-shaders.md); the engine's side is cpp/shaderc.
 //
 // An author writes a type that implements one of the interfaces below; the engine calls it. For all of them:
 //  - `Params` is a struct of numbers, vectors, matrices, arrays of them, and Tex2D and Sampler handles, in any order. The
@@ -9,6 +9,8 @@
 //    [Range(low, high)] says what a number may be: the scene's values are held to it, and the shader is tried over it.
 //  - A function returns the same for the same arguments. It has no pointer, no global and no binding, and no derivative
 //    either (ddx, Sample): what a pixel covers is passed in.
+//  - A loop counts to a limit with a greatest value, or the shader is refused: a pixel that never ends stops the GPU for all
+//    programs. for (int i = 0; i < 200 && more; ++i), with clamp(p.count, 0, 64) or a [Range] on the field where it is given.
 //  - `seed` is a random number's only source. One shader has one seed, in every frame and at every size, whatever its values
 //    are: so a pattern made from it holds still while a colour fades. What should flicker takes a value that moves, and two
 //    uses that should differ take a number each from the scene: see random().
@@ -45,6 +47,17 @@ public float random(uint seed, uint number, int3 cell) {
     return float(v.x >> 8) * 0x1p-24;
 }
 
+// sRGB's curve and its inverse, for each part of a colour: carried on above 1, and below 0 the same curve turned over. What
+// should look like ink or paper on a picture multiplies the encoded colour: linear(encoded(colour) * paper).
+public float3 encoded(float3 linear) {
+    const float3 v = abs(linear);
+    return sign(linear) * select(v <= 0.0031308, 12.92 * v, 1.055 * pow(max(v, 0.0031308), 1.0 / 2.4) - 0.055);
+}
+public float3 linear(float3 encoded) {
+    const float3 v = abs(encoded);
+    return sign(encoded) * select(v <= 0.04045, v / 12.92, pow((max(v, 0.04045) + 0.055) / 1.055, 2.4));
+}
+
 // ---- Data: one texel of a field, a generated texture, or a table of instances --------------------------------------
 
 // `Texel` is float, float2, float4, uint, uint2 or uint4; the engine rounds it to the texture it is stored in. A table of instances is `count` records of `k` texels each.
@@ -56,8 +69,9 @@ public interface IDataTexel {
 
 // ---- The whole frame ------------------------------------------------------------------------------------------------
 
-// The frame's colours are linear light with white at 1. They can be brighter, and a colour outside sRGB has a negative
-// part, so an effect keeps what it does not mean to change.
+// The frame's colours are linear light with white at 1. A lamp or a glint is some tens of times brighter, and a colour
+// outside sRGB has a part a little below 0: an effect keeps what it does not mean to change, and guards a power or a root
+// of its own. The camera's bloom and grade come before an author's effects, and the grain after them.
 
 // A pixel of the frame. The same film is drawn at many sizes, a preview's and a master's: what should look the same in
 // all of them is measured in the frame's units, as everything in the scene is, and not in pixels.
@@ -67,12 +81,24 @@ public struct FramePoint {
     public int2 pixel;       // from the upper left
     public int2 extent;      // the frame, in pixels
 
+    // Where it is for Picture.sample: (0, 0) to (1, 1) from the frame's upper left corner.
+    public property float2 uv {
+        get { return (float2(pixel) + 0.5) / float2(extent); }
+    }
+
     // For the engine: `height` is the frame's, in its units.
     public __init(int2 pixel, int2 extent, float height) {
         this.pixel = pixel;
         this.extent = extent;
         this.step = height / float(extent.y);
         this.position = (float2(pixel) + 0.5 - 0.5 * float2(extent)) * float2(step, -step);
+    }
+    // Of a pass whose picture has another size than the `frame`, and perhaps not quite its shape.
+    public __init(int2 pixel, int2 extent, int2 frame, float height) {
+        this.pixel = pixel;
+        this.extent = extent;
+        this.step = height / float(extent.y);
+        this.position = ((float2(pixel) + 0.5) / float2(extent) - 0.5) * height * float2(float(frame.x) / float(frame.y), -1.0);
     }
 }
 
@@ -105,6 +131,103 @@ public struct FrameIn {
 public interface IFrameFilter {
     associatedtype Params;
     static float4 eval(Params p, FramePoint at, FrameIn frame, uint seed);
+}
+
+// ---- Several passes -------------------------------------------------------------------------------------------------
+
+// A shader may run several times over, each pass reading what the pass before it wrote, all of it: a wide blur or a glow, a
+// flood of distances, a pattern that grows or flows. `passes` says how often, from the values and from the size of what
+// is made. The last pass gives the shader's result. What the others write is for the next one alone and may be
+// any finite number, as large as you like for "nothing yet": a texture's passes in 32 bits a number, a frame's in 16 (up to
+// 65504), which tell no two pixels apart past 2048, so there keep how far a thing is and not where.
+public static const int kMostPasses = 4096;
+
+public struct Pass {
+    public int index;  // from 0
+    public int count;
+    public property bool first { get { return index == 0; } }
+    public property bool last { get { return index == count - 1; } }
+    public __init(int index, int count) { this.index = index; this.count = count; }
+}
+
+// The frame, or what a pass before made of it.
+public struct Picture {
+    internal Tex2D texture;
+    public int2 extent;
+
+    // For the engine.
+    public __init(Tex2D texture, int2 extent) {
+        this.texture = texture;
+        this.extent = extent;
+    }
+    // Beyond the edge, the nearest pixel within.
+    public float4 load(int2 pixel) { return texture.Load(int3(clamp(pixel, int2(0), extent - 1), 0)); }
+    // Between pixels, (0, 0) to (1, 1) from the upper left corner: FramePoint.uv.
+    public float4 sample(Sampler sampler, float2 uv) { return texture.SampleLevel(sampler, uv, 0.0); }
+}
+
+// What the pass before wrote of a texture. In the first pass there is none: its extent is 0, and it reads as 0.
+public struct Texels<T : ITexelElement> {
+    internal DescriptorHandle<Texture2D<T>> texture;
+    public int2 extent;
+
+    // For the engine.
+    public __init(DescriptorHandle<Texture2D<T>> texture, int2 extent) {
+        this.texture = texture;
+        this.extent = extent;
+    }
+    // Beyond the edge, the nearest texel within.
+    public T load(int2 texel) {
+        T v = T(T.Element(0));
+        if (extent.x > 0) v = texture.Load(int3(clamp(texel, int2(0), extent - 1), 0));
+        return v;
+    }
+}
+// Between texels, where a texel's own middle is a half past its number: what flows to a texel came from between others.
+public extension Texels<float> {
+    public float between(float2 place) {
+        const float2 f = frac(place - 0.5);
+        const int2 q = int2(floor(place - 0.5));
+        return lerp(lerp(load(q), load(q + int2(1, 0)), f.x), lerp(load(q + int2(0, 1)), load(q + 1), f.x), f.y);
+    }
+}
+public extension Texels<float2> {
+    public float2 between(float2 place) {
+        const float2 f = frac(place - 0.5);
+        const int2 q = int2(floor(place - 0.5));
+        return lerp(lerp(load(q), load(q + int2(1, 0)), f.x), lerp(load(q + int2(0, 1)), load(q + 1), f.x), f.y);
+    }
+}
+public extension Texels<float4> {
+    public float4 between(float2 place) {
+        const float2 f = frac(place - 0.5);
+        const int2 q = int2(floor(place - 0.5));
+        return lerp(lerp(load(q), load(q + int2(1, 0)), f.x), lerp(load(q + int2(0, 1)), load(q + 1), f.x), f.y);
+    }
+}
+
+// The whole frame. `before` is the frame too in the first pass. It states no reach.
+public interface IFramePasses {
+    associatedtype Params;
+    // `extent` is the frame, in pixels, and `step` a pixel's side in the frame's units.
+    static int passes(Params p, int2 extent, float step);
+    static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed);
+}
+
+// A texture. `extent` is the pass's own.
+public interface IDataPasses {
+    associatedtype Params;
+    associatedtype Texel : ITexelElement;
+    static int passes(Params p, int2 extent);
+    static Texel eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<Texel> before, uint seed);
+}
+
+// Beside either: the size of what a pass writes, for one that shrinks a picture and grows it again. It is asked for all
+// but the last, whose size is the result's, `extent`; with it a shader has kMostSizedPasses at most.
+public static const int kMostSizedPasses = 64;
+public interface IPassSize {
+    associatedtype Params;
+    static int2 size(Params p, Pass pass, int2 extent);
 }
 
 // ---- A 2D paint --------------------------------------------------------------------------------------------------------

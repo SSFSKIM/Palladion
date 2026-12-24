@@ -155,8 +155,8 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
               std::string_view mode, const ir::Hash& build, std::string_view arm, U pool, U window, U queueMs, U ahead) {
   source::Parts parts;
   parts.under = !arm.ends_with("views2-");
-  parts.two_views = !parts.under || arm.ends_with("views2");
-  parts.lit = arm.ends_with("lit");
+  parts.two_views = !parts.under || arm.ends_with("2");
+  parts.lit = arm.ends_with("lit") || arm.ends_with("given2");
   if (arm == "regions") parts.reads = regions::ViewReads::ActiveTiles;
   // The controls restore the arithmetic of the composite or the output, which a form holds in one kernel of its own.
   if (mode == "default-contraction" || mode == "both") {
@@ -198,12 +198,12 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   scene::Worker oracle(scene);
   for (U pos = 0; pos < count; ++pos) {
     auto value = oracle.describe_oracle(frames[pos], {steps});
-    require(value && !value->scene3->draws.empty(), "expected a Classroom view");
+    require(value && !value->scene3->runs.empty(), "expected a Classroom view");
     expected.push_back(value->digest);
     auto desc = source->describe(0, pos);
     require(desc->refusal.empty(), desc->refusal);
-    require(desc->residents && desc->residents->size() && desc->context->producers.view &&
-            desc->context->description->digest == expected.back(), "preflight differs from N1");
+    require(desc->residents && desc->residents->size() && desc->contexts[0]->producers.view &&
+            desc->contexts[0]->description->digest == expected.back(), "preflight differs from N1");
   }
   std::cerr << "package=" << scene->package_hash().hex() << " preset=" << job.preset->key.hex()
             << " preview 4x AgX sRGB " << format.width << 'x' << format.height << " shutter_steps=" << steps
@@ -213,7 +213,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   auto head = source->describe(0, 0);
   auto tail = last.get();
   require(head->refusal.empty() && tail->refusal.empty() &&
-          head->context->description->digest == expected.front() && tail->context->description->digest == expected.back()
+          head->contexts[0]->description->digest == expected.front() && tail->contexts[0]->description->digest == expected.back()
           && head->frameKey != tail->frameKey, "position order changed a frame or its key");
   head.reset();
   tail.reset();
@@ -264,6 +264,7 @@ int main(int argc, char** argv) try {
   // stay on the device, as an encoder there takes them, with no encoder running.
   // views2, surface-views2: a moving shutter from two views and a lookup in place of one view for every step. With a -:
   // what both views hide is not looked for.
+  // given2, surface-given2: the same from views that nodes of their own draw and light, as a frame with shadows has them.
   // lit, surface-lit: each view shaded from its surfaces, with no shadow.
   const std::string_view arm = argc >= 10 ? argv[9] : "";
   const bool set = argc == 14;
@@ -276,7 +277,7 @@ int main(int argc, char** argv) try {
   const bool lengthy = mode == "long";
   require(argc == 9 ? trace || mode == "lavapipe" || mode == "hardware" || control
             : lengthy ? (arm == "plain" || arm == "kept") && count >= 4 * source::rate::kLongEnds
-                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" || arm == "views2" || arm == "views2-" || arm == "lit" ||
+                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" || arm == "views2" || arm == "views2-" || arm == "given2" || arm == "lit" ||
                                                                                           (timed && arm.starts_with("surface"))),
           "unknown executor or rate arm");
   require(media::validate(format).empty() && count >= 3 && steps, "invalid movie settings");

@@ -64,7 +64,8 @@ def test_three_decades_of_magnification(release, executable, tmp_path):
     for f in range(len(ev.frames)):
         curve = ev.node("tangent", f)
         path = curve["geometry"]
-        xy = np.array([float.fromhex(v) for v in path["points"]]).reshape(-1, 2)
+        ends = np.cumsum([3 if v == "CubicTo" else 1 for v in path["verbs"]]) - 1  # a verb's last point is on the curve
+        xy = np.array([float.fromhex(v) for v in path["points"]]).reshape(-1, 2)[ends]
         branches = np.floor(xy[:, 0] / math.pi + .5)
         y = xy[:, 1] * float.fromhex(curve["world"][5])
         for i in np.flatnonzero(np.diff(branches)) + 1:

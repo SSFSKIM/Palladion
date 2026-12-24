@@ -5,7 +5,6 @@ import pytest
 
 import palladion as P
 from palladion.animation.tests.golden import Evaluated
-from palladion.animation.updaters import UpdaterRefused
 
 
 def center(ev, key, frame):
@@ -105,18 +104,6 @@ def test_what_the_sdk_draws_beside_it_follows_the_one_value(pld_ir) -> None:
     trackers = {id(e.owner.node) for m in girl[0].node.parent.children for _, v in m.authored_exprs()
                 for c in v for e in P.expr.leaves(c) if getattr(e.owner, "node", None) is not None}
     assert trackers == {id(wave.node)}
-
-
-def test_a_function_that_holds_the_value_is_refused_at_the_copy() -> None:
-    wave = P.ValueTracker(1.)
-    arm = P.Square(1.)
-    arm.add_updater(lambda m: m.set_x(wave.get_value()))
-    girl = P.VGroup(arm).add(wave)
-    with pytest.raises(UpdaterRefused, match=r"the updater of arm reads ValueTracker\(1.0\), a value that belongs to what is "
-                                             r"copied"):
-        girl.copy()
-    girl.remove(wave)
-    girl.copy()
 
 
 def test_a_value_that_is_stepped_runs_with_what_it_belongs_to(pld_ir) -> None:

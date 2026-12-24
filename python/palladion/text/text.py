@@ -157,7 +157,8 @@ class Text(GlyphTypeset):
     def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font="", weight=NORMAL, slant=NORMAL,
                  line_spacing: float = -1, align: str | None = None, t2c=None, t2w=None, t2s=None, t2f=None, t2g=None,
                  gradient=None, disable_ligatures: bool = False, tab_width: int = 4, z_index: float = 0,
-                 key: str | None = None, glyph_trim_mode: str = "proportion", **manim):
+                 key: str | None = None, glyph_trim_mode: str = "proportion", shadow=None, glow=None, blend: str = "normal",
+                 **manim):
         for name in _LONG.keys() & manim.keys():
             asked = {"t2c": t2c, "t2w": t2w, "t2s": t2s, "t2f": t2f, "t2g": t2g}[_LONG[name]]
             if asked is not None:
@@ -182,10 +183,10 @@ class Text(GlyphTypeset):
             paints += [Paint(a, b, color=one) for a, b in spans(words, text)]
         self._make(text, styles, paints, font_size=font_size, color=color, font=font, weight=weight, slant=slant,
                    line_spacing=line_spacing, align=align, disable_ligatures=disable_ligatures, z_index=z_index,
-                   key=key, glyph_trim_mode=glyph_trim_mode, manim=manim)
+                   key=key, glyph_trim_mode=glyph_trim_mode, effects=(shadow, glow, blend), manim=manim)
 
     def _make(self, text: str, styles=(), paints=(), marks=(), *, font_size, color, font, weight, slant, line_spacing,
-              align, disable_ligatures, z_index, key, glyph_trim_mode, manim) -> None:
+              align, disable_ligatures, z_index, key, glyph_trim_mode, effects, manim) -> None:
         """Its node, and what its parts say (`palladion.text.ranges`)."""
         noun = type(self).__name__
         style = {name: manim.pop(name) for name in _STYLE & manim.keys()}
@@ -232,6 +233,7 @@ class Text(GlyphTypeset):
                     letter.set_color(color)
                 if opacity is not None:
                     letter.set_opacity(opacity)
+        self._first_effects(*effects)
 
     def _own_parts(self) -> list:
         """Its members, where they are not its letters (`_PARTS`)."""

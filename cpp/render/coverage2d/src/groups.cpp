@@ -44,7 +44,7 @@ GroupTable group_table(std::span<const Group> groups, uint32_t draws) {
     need(it.first >= at && it.first <= it.last && it.last <= draws, "coverage2d: groups out of order");
     need(!it.clipped || it.first < it.last, "coverage2d: a clipped group without its clip");
     need(it.opacity >= 0 && it.opacity <= 1, "coverage2d: a group's opacity outside [0, 1]");
-    need(it.blend <= BLEND_SOFT_LIGHT, "coverage2d: unknown blend mode");
+    need(it.blend <= BLEND_ATOP, "coverage2d: unknown blend mode");
     if (it.mask == MaskKind::None) it.mask_first = it.last;
     need(it.mask_first >= it.content_first() && it.mask_first <= it.last, "coverage2d: a mask outside its group");
     close(it.first);
@@ -60,6 +60,13 @@ GroupTable group_table(std::span<const Group> groups, uint32_t draws) {
     open = g;
   }
   close(draws);
+  // A group that neither clips nor sets its draws apart does nothing.
+  const auto idle = [](const Group& g) { return !g.clipped && !g.isolated(); };
+  if (std::ranges::any_of(groups, idle)) {
+    std::vector<Group> rest = t.groups;
+    std::erase_if(rest, idle);
+    return group_table(rest, draws);
+  }
   uint64_t paints = draws;
   for (uint32_t d = 0; d < draws; ++d) {
     t.paint.push_back(uint32_t(paints));

@@ -125,6 +125,7 @@ TEST(FrameBlocks, WhatIsKeptForReuseIsBoundedAndCountedApart) {
     const FrameBlocks::Counts c = blocks->counts();
     EXPECT_EQ(c.held, n);
     EXPECT_GE(c.held_bytes, n * bytes);
+    for (auto& b : held) b.reset();  // the first one first: the order a vector lets go in is the library's
   };
   hold(3 * FrameBlocks::kSpare, 100'000);  // by count
   EXPECT_EQ(blocks->counts().held, 0u);

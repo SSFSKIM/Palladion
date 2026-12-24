@@ -108,7 +108,7 @@ struct HardwareSinkOptions {
     // With 10 bits, on NVENC alone, the stream is HEVC Main 10 and joins the frame loop's (loop_encoder.h); the pictures in
     // it are the renderer's, of 8 bits.
     VideoFormat format;
-    std::string output;               // the MP4 file written (HEVC, 4:2:0, kVideoTags)
+    std::string output;               // the MP4 file written (HEVC, 4:2:0, videoTags)
     // In place of `output`: the frames in parts, in order, from one encoder session. Each part is an HEVC elementary
     // stream (Annex B) that decodes alone: it opens with the parameter sets and a key frame no frame before it is
     // needed for. finish() may come at the end of any part, and fails inside one.
@@ -162,7 +162,7 @@ struct ReadbackSinkOptions {
     VideoFormat format;
     std::string output;               // the file written by ffmpeg
     std::string ffmpeg = pinnedTool("ffmpeg");
-    // The layout read back and given to ffmpeg: the GPU's NV12 (tagged with kVideoTags), or the target's RGBA8.
+    // The layout read back and given to ffmpeg: the GPU's NV12 (tagged with videoTags), or the target's RGBA8.
     FrameLayout layout = FrameLayout::Nv12;
     // The ffmpeg encoder and its options for the frames read back; empty: FFV1 (lossless; output in Matroska), in
     // yuv420p for NV12 and in bgra for RGBA8, each a repacking ffmpeg does bit-exactly.

@@ -589,10 +589,7 @@ std::shared_ptr<const EvaluatedPath> points_of(const SceneEvaluator::Impl& e, co
   if (n.geometry.kind == NodeGeometry::Kind::Path) return n.geometry.path;
   const S::PathData* data = e.nodes[i].path_data_at(n);  // a Glyph's chosen item's (C3 AD9)
   if (n.geometry.kind != NodeGeometry::Kind::PathResource || data == nullptr) return nullptr;
-  auto out = std::make_shared<EvaluatedPath>();
-  if (data->verbs()) out->verbs.assign(data->verbs()->begin(), data->verbs()->end());
-  if (data->points()) out->points.assign(data->points()->begin(), data->points()->end());
-  return out;
+  return std::make_shared<EvaluatedPath>(evaluated_path(*data));
 }
 
 /// Node i's transform into its embedding's coordinates: its world transform for
@@ -894,6 +891,23 @@ const Vec4& SceneEvaluator::Impl::end_of(const TrackEval& tr, const ClipEval& c)
   if (!c.memo) return c.end_value;
   ensure(memo_of(tr, c, Memo::Kind::End));
   return c.memo->end;
+}
+
+bool SceneEvaluator::Impl::never_opaque(std::uint32_t node) const {
+  for (std::int32_t i = std::int32_t(node); i >= 0; i = takes_room(nodes[std::size_t(i)].part) ? nodes[std::size_t(i)].parent : -1) {
+    const NodePrep& p = nodes[std::size_t(i)];
+    const auto below = [](double v) { return float(v) < 1; };
+    const ValueSource& base = p.base[std::size_t(S::PropertyId::Opacity)];
+    const std::int32_t track = p.track[std::size_t(S::PropertyId::Opacity)];
+    if (base.program || !below(base.values[0])) continue;
+    if (track < 0) return true;
+    const TrackEval& tr = tracks[std::size_t(track)];
+    if (tr.index.additive.empty() && std::ranges::all_of(tr.clips, [&](const ClipEval& c) {
+          return c.kind != S::ClipContent::ExprClip && below(end_of(tr, c)[0]) && (c.kind != S::ClipContent::Tween || c.from_current || (!c.from.program && below(c.from.values[0])));
+        }))
+      return true;
+  }
+  return false;
 }
 
 const ClipMemo& SceneEvaluator::Impl::captures_of(const TrackEval& tr, const ClipEval& c) const {

@@ -20,6 +20,7 @@
 #include "mux.h"
 #include "palladion/gpu/gpu.h"
 #include "palladion/gpu/import.h"
+#include "palladion/media/hevc_messages.h"
 #include "palladion/media/hevc_repeats.h"
 #include "palladion/media/loop_encoder.h"
 #include "palladion/media/loop_encoder_testing.h"
@@ -90,6 +91,13 @@ bool madeToFail(testing::LoopOpening o) {
     return true;
 }
 
+// At one Quality a stream of 10 bits is about twice as large as one of 8, for 10 dB more. One tenth lower it is a little
+// smaller than the 8-bit one and still nearer to its frames, in luma and in chroma, on each of the shots tried
+// (docs/doperpowers/plans/2026-12-24-c12-n4-encoder-quality.md). PQ, with fewer codes for the same colours, keeps its Quality.
+double qualityOf(const LoopEncoderOptions& o) {
+    const bool finer = o.format.bits == 10 && o.format.output != ir::OutputTransform::Pq;
+    return finer ? std::max(0.0, o.quality - 0.1) : o.quality;
+}
 uint32_t keyInterval(const LoopEncoderOptions& o) {
     return o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * o.format.rate.num / o.format.rate.den);
 }
@@ -260,10 +268,11 @@ public:
             session_ = nullptr;
             return failed("VTCompressionSessionCreate (HEVC, hardware)", s);
         }
-        primaries_ = CVColorPrimariesGetStringForIntegerCodePoint(kVideoTags.primaries);
-        transfer_ = CVTransferFunctionGetStringForIntegerCodePoint(kVideoTags.transfer);
-        matrix_ = CVYCbCrMatrixGetStringForIntegerCodePoint(kVideoTags.matrix);
-        if (!primaries_ || !transfer_ || !matrix_) return "CoreVideo names no tag for one of kVideoTags' code points";
+        const ColourTags& tags = videoTags(f.output);
+        primaries_ = CVColorPrimariesGetStringForIntegerCodePoint(tags.primaries);
+        transfer_ = CVTransferFunctionGetStringForIntegerCodePoint(tags.transfer);
+        matrix_ = CVYCbCrMatrixGetStringForIntegerCodePoint(tags.matrix);
+        if (!primaries_ || !transfer_ || !matrix_) return "CoreVideo names no tag for one of the video's code points";
         // vt_sink.mm's, with its reasons and measurements (B18): speed priority on, real-time off, no reordering.
         const std::pair<CFStringRef, CFTypeRef> properties[] = {
             {kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue},
@@ -272,7 +281,7 @@ public:
             {kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse},
             {kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFTypeRef) @(double(f.rate.num) / f.rate.den)},
             {kVTCompressionPropertyKey_MaxKeyFrameInterval, (__bridge CFTypeRef) @(interval)},
-            {kVTCompressionPropertyKey_Quality, (__bridge CFTypeRef) @(o.quality)},
+            {kVTCompressionPropertyKey_Quality, (__bridge CFTypeRef) @(qualityOf(o))},
             {kVTCompressionPropertyKey_ColorPrimaries, primaries_},
             {kVTCompressionPropertyKey_TransferFunction, transfer_},
             {kVTCompressionPropertyKey_YCbCrMatrix, matrix_},
@@ -280,6 +289,12 @@ public:
         for (const auto& [key, value] : properties)
             if (OSStatus e = VTSessionSetProperty(session_, key, value); e != noErr)
                 return failed([(__bridge NSString*)key UTF8String], e);
+        // The stream's own messages are hevc_messages.h's, so the encoder adds none.
+        if (f.output == ir::OutputTransform::Pq)
+            if (OSStatus e = VTSessionSetProperty(session_, kVTCompressionPropertyKey_HDRMetadataInsertionMode,
+                                                  kVTHDRMetadataInsertionMode_None);
+                e != noErr)
+                return failed("kVTCompressionPropertyKey_HDRMetadataInsertionMode", e);
         if (OSStatus e = VTCompressionSessionPrepareToEncodeFrames(session_); e != noErr)
             return failed("VTCompressionSessionPrepareToEncodeFrames", e);
         // Read back, so that a session that silently drops either never encodes a master.
@@ -339,12 +354,14 @@ public:
         if (CVReturn r = CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault, memory, nullptr, buffer.out());
             r != kCVReturnSuccess)
             return failed("CVPixelBufferCreateWithIOSurface", r);
+        const CFStringRef sits = videoTags(format_.output).chromaLocation == 2 ? kCVImageBufferChromaLocation_TopLeft
+                                                                               : kCVImageBufferChromaLocation_Center;
         const std::pair<CFStringRef, CFTypeRef> tags[] = {
             {kCVImageBufferColorPrimariesKey, primaries_},
             {kCVImageBufferTransferFunctionKey, transfer_},
             {kCVImageBufferYCbCrMatrixKey, matrix_},
-            {kCVImageBufferChromaLocationTopFieldKey, kCVImageBufferChromaLocation_Center},
-            {kCVImageBufferChromaLocationBottomFieldKey, kCVImageBufferChromaLocation_Center},
+            {kCVImageBufferChromaLocationTopFieldKey, sits},
+            {kCVImageBufferChromaLocationBottomFieldKey, sits},
         };
         for (const auto& [name, value] : tags)
             CVBufferSetAttachment(buffer.get(), name, value, kCVAttachmentMode_ShouldPropagate);
@@ -823,7 +840,7 @@ private:
     // The collecting thread: one picture after another, in the order they were queued. After a failure it still takes
     // what comes, so that every surface comes back, and writes nothing more.
     void collect() {
-        std::vector<uint8_t> bytes;
+        std::vector<uint8_t> bytes, told;
         bool open = false;  // the writer's part
         for (uint64_t picture = 0;;) {  // taken so far
             if (heldNext(open)) continue;
@@ -873,6 +890,7 @@ private:
             if (!write) continue;
             const auto w = Clock::now();
             // Without repeats the encoder's own bytes, which the writer might refuse.
+            if (withDisplayMessages(encoder_->format().output, bytes, told)) bytes.swap(told);
             const std::span<const uint8_t> whole = bytes;
             bool ok = true;
             if (encoder_->repeats()) {
@@ -993,9 +1011,9 @@ std::string streamSettings(const LoopEncoderOptions& o) {
     size_t size = sizeof build;
     if (sysctlbyname("kern.osversion", build, &size, nullptr, 0)) std::snprintf(build, sizeof build, "?");
     char quality[32];
-    std::snprintf(quality, sizeof quality, "%.17g", o.quality);
+    std::snprintf(quality, sizeof quality, "%.17g", qualityOf(o));
     return std::string("loop/2 videotoolbox ") + build + " hevc speed quality " + quality + " key " +
-           std::to_string(keyInterval(o)) + (o.format.bits == 10 ? " main10" : "") + (o.repeats ? " repeats" : " every");
+           std::to_string(keyInterval(o)) + (o.format.bits == 10 ? " main10" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every");
 }
 
 std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::string* error) {

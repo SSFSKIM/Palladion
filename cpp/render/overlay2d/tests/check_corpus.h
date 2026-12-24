@@ -228,7 +228,7 @@ std::string fused_grid_shape(const Work& w) {
 /// The capture composite records only copies, so this is read from the frame and the request, not from its recording.
 std::vector<std::string> composite_variants(const scene::FrameDescription& d, std::uint32_t steps, bool entity,
                                             bool overlay) {
-  const bool three = !d.scene3->draws.empty() || !d.scene3->cards.empty();
+  const bool three = !d.scene3->runs.empty() || !d.scene3->cards.empty();
   std::vector<std::string> out;
   for (std::uint32_t k = 0; k < steps; ++k) {
     const char* kind = steps == 1 ? (entity ? "one_entity" : "one")

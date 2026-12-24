@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 using namespace palladion::media;
+namespace ir = palladion::ir;
 
 TEST(Video, FormatsAreValidated) {
     EXPECT_EQ(validate({1920, 1080, {60, 1}}), "");
@@ -23,18 +24,29 @@ TEST(Video, FormatsAreValidated) {
     EXPECT_EQ((Rate{30000, 1001}).str(), "30000/1001");
 }
 
-// FD12's provisional convention, stated once: whoever changes it changes this test with it.
+TEST(Video, OutputsBesideSrgbHaveTenBitsAndTheirOwnStreams) {
+    for (const auto t : {ir::OutputTransform::Rec709, ir::OutputTransform::DisplayP3, ir::OutputTransform::Pq}) {
+        VideoFormat f{1920, 1080, {60, 1}, 8, t};
+        EXPECT_NE(validate(f).find(ir::name(t)), std::string::npos) << validate(f);
+        f.bits = 10;
+        EXPECT_EQ(validate(f), "");
+        EXPECT_EQ(outputSettings(f), " " + std::string(ir::name(t)));
+    }
+    EXPECT_EQ(outputSettings({1920, 1080, {60, 1}, 10}), "") << "sRGB's chunks keep their keys";
+}
+
+// The convention, stated once: whoever changes it changes this test with it.
 TEST(Video, TagsAreBt709LimitedWithTheSrgbTransfer) {
-    EXPECT_EQ(kVideoTags.primaries, 1);
-    EXPECT_EQ(kVideoTags.matrix, 1);
-    EXPECT_EQ(kVideoTags.transfer, 13);
-    EXPECT_FALSE(kVideoTags.fullRange);
-    EXPECT_EQ(kVideoTags.chromaLocation, 1) << "the conversion's 2x2 box sites chroma at the centre";
+    EXPECT_EQ(videoTags(ir::OutputTransform::Srgb).primaries, 1);
+    EXPECT_EQ(videoTags(ir::OutputTransform::Srgb).matrix, 1);
+    EXPECT_EQ(videoTags(ir::OutputTransform::Srgb).transfer, 13);
+    EXPECT_FALSE(videoTags(ir::OutputTransform::Srgb).fullRange);
+    EXPECT_EQ(videoTags(ir::OutputTransform::Srgb).chromaLocation, 1) << "the conversion's 2x2 box sites chroma at the centre";
     const std::vector<std::string> want = {"-color_primaries", "bt709",  "-color_trc",   "iec61966-2-1",
                                            "-colorspace",      "bt709",  "-color_range", "tv",
                                            "-chroma_sample_location", "center"};
-    EXPECT_EQ(ffmpegTagArgs(), want);
-    EXPECT_EQ(hevcMetadataFilter(),
+    EXPECT_EQ(ffmpegTagArgs(videoTags(ir::OutputTransform::Srgb)), want);
+    EXPECT_EQ(hevcMetadataFilter(videoTags(ir::OutputTransform::Srgb)),
               "hevc_metadata=colour_primaries=1:transfer_characteristics=13:matrix_coefficients=1:video_full_range_flag=0"
               ":chroma_sample_loc_type=1");
 }

@@ -61,10 +61,11 @@ void expect_mesh(const Loaded& mesh, const std::vector<float>& vertices, const s
 TEST(View3dMesh, TheRequestCanBeLoadedLongAfterItWasMade) {
   struct Probe final : loop::ResidentStore {
     std::vector<loop::ResidentRequest> asked;
-    std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& r) override {
-      asked.push_back(r);
+    std::shared_ptr<const loop::ResidentSet> request(std::span<const loop::ResidentRequest> r) override {
+      asked.assign(r.begin(), r.end());
       return nullptr;
     }
+    std::uint64_t sampler(const gpu::SamplerDesc&) const override { return 0; }
   } store;
   auto bytes = std::make_shared<const Bytes>(mesh({-1,0,0, 0,2,0, 0,0,3, 100,100,100}, {0,1,2}));
   const std::weak_ptr<const Bytes> life = bytes;
@@ -73,7 +74,7 @@ TEST(View3dMesh, TheRequestCanBeLoadedLongAfterItWasMade) {
   bytes.reset();
   const loop::ResidentRequest& r = store.asked.at(0);
   EXPECT_EQ(r.layout, "view3d.mesh.packed");
-  EXPECT_EQ(r.version, 1u);
+  EXPECT_EQ(r.version, 2u);
   EXPECT_EQ(r.contents, (std::vector<ir::Hash>{id, id}));
   const auto layout = r.loader->measure(id);
   EXPECT_EQ(layout.bytes, 3u * (24 + 4));
@@ -112,6 +113,28 @@ TEST(View3dMesh, AuthoredNormalsKeepTheIndexedStream) {
                                   {1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, 0}));
   expect_mesh(m, {0, 0, 0, 1, 0, 0,  1, 0, 0, 0, 1, 0,
                   1, 1, 0, 0, 0, 1,  0, 1, 0, -1, 0, 0}, {0, 1, 2, 2, 3, 0});
+}
+
+// What images lie by follows the indices, a corner of a flat face with its own.
+TEST(View3dMesh, CoordinatesAndTangentsFollowTheIndicesWhereThereAreSome) {
+  auto trace = TraceDevice::create(DeviceClass::VulkanCore);
+  TestStore store(trace->device());
+  const std::vector<double> p{0, 0, 0, 1, 0, 0, 0, 1, 0}, n{0, 0, 1, 0, 0, 1, 0, 0, 1}, uv{.1, .2, .3, .4, .5, .6},
+      t{1, 0, 0, 1, 0, 1, 0, -1, 0, 0, 1, 1};
+  const std::vector<std::uint32_t> at{0, 2, 1};
+  for (const bool smooth : {true, false}) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(schema::CreateMeshDataDirect(b, &p, smooth ? &n : nullptr, nullptr, &at, nullptr, nullptr, &uv, &t));
+    const auto m = load(store, {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()});
+    EXPECT_EQ(m.skin.uv, 0u);
+    EXPECT_EQ(m.skin.uv2, 21u);
+    EXPECT_EQ(m.skin.tangent, 27u);
+    ASSERT_EQ(TestStore::range(*m.set)->bytes(), 39u * 4);
+    std::vector<float> got(18);
+    std::memcpy(got.data(), TestStore::range(*m.set)->cpu() + 21 * 4, 72);
+    EXPECT_EQ(got, (smooth ? std::vector<float>{.1f, .2f, .3f, .4f, .5f, .6f, 1, 0, 0, 1, 0, 1, 0, -1, 0, 0, 1, 1}
+                           : std::vector<float>{.1f, .2f, .5f, .6f, .3f, .4f, 1, 0, 0, 1, 0, 0, 1, 1, 0, 1, 0, -1}));
+  }
 }
 
 TEST(View3dMesh, MalformedOrMissingResourceNeverReachesTheDevice) {

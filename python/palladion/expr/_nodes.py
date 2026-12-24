@@ -6,8 +6,8 @@ made beside this very file (it carries the file's SHA-256), else this module, wi
 (`report()`). $PALLADION_EXPR_NODES overrides the choice: `python`, or `compiled`, which refuses to run without it.
 
 Both have `Node`, the base class of `Expr`, with the operators whose operands are numbers; the functions `const`, `lift`,
-`f64`, `boolean`, `unary`, `binary` and `compare`; `pairwise`, `folded`, `reads_in` and `packed`, over whole lists; `Graph`,
-the base class of `palladion.expr.Graph`; and `setup`, called with `Expr` once it is made. What needs numpy or the
+`f64`, `boolean`, `unary`, `binary` and `compare`; `pairwise`, `folded`, `reads_in`, `packed` and `evaluated`, over whole
+lists; `Graph`, the base class of `palladion.expr.Graph`; and `setup`, called with `Expr` once it is made. What needs numpy or the
 author's file stays in `palladion.expr`, for both: `slow_lift` and `slow_operator` below.
 """
 
@@ -103,7 +103,7 @@ class Node:
         put = object.__setattr__
         put(e, "op", op), put(e, "type", type_), put(e, "args", args)
         put(e, "value", value), put(e, "index", index), put(e, "owner", owner)
-        put(e, "has_time", op in (Op.Time, Op.Read) or any(a.has_time for a in args))
+        put(e, "has_time", op in (Op.Time, Op.Read, Op.Column) or any(a.has_time for a in args))
         put(e, "has_param", op == Op.Param or any(a.has_param for a in args))
         # A loop leaf not yet bound by its loop. A Loop binds its updates' leaves; its
         # initial values belong to the enclosing body.
@@ -287,6 +287,22 @@ def packed(rows: list, width: int):
     return bytearray(array.array("q" if ints else "d", values).tobytes()), ints, in_rows
 
 
+def evaluated(values: list, other) -> list | None:
+    """Each of `values` as a float: a number as itself, an expression that reads nothing by its operations' rules
+    (`palladion.expr._EVAL`), `other(e)` giving the value of one this module does not work out. None where one is an
+    expression that varies, or neither an expression nor a number a float holds."""
+    out = []
+    for v in values:
+        if isinstance(v, Expr):
+            if v.has_time or v.has_param or v.has_loop:
+                return None
+            v = other(v)
+        elif not (isinstance(v, float) or type(v) is int and -2**53 <= v <= 2**53):
+            return None
+        out.append(float(v))
+    return out
+
+
 class Graph:
     """A graph's nodes and their numbers, the operands of a node before it."""
 
@@ -294,6 +310,7 @@ class Graph:
         self.nodes: list = []
         self.reads: list = []  # the targets of Read leaves, in order of first use
         self.tables: list = []  # the tables of Sampled nodes, in order of first use
+        self.columns: list = []  # what Column leaves read, in order of first use
         self.unbound = None  # the first loop variable numbered that no loop has bound
         self._index: dict[int, int] = {}
         self._seen: set = set()
@@ -311,10 +328,10 @@ class Graph:
             if ready:
                 self._index[id(x)] = len(self.nodes)
                 self.nodes.append(x)
-                if x.op in (Op.Read, Op.Sampled):
+                if x.op in (Op.Read, Op.Sampled, Op.Column):
                     if (x.op, x.owner) not in self._seen:
                         self._seen.add((x.op, x.owner))
-                        (self.reads if x.op == Op.Read else self.tables).append(x.owner)
+                        {Op.Read: self.reads, Op.Sampled: self.tables, Op.Column: self.columns}[x.op].append(x.owner)
                 elif x.op in (Op.LoopIndex, Op.LoopState) and x.owner is not None and self.unbound is None:
                     self.unbound = x
             else:

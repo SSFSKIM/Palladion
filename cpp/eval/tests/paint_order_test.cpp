@@ -186,9 +186,10 @@ std::vector<std::string> layers(const S::OverlayStep& step) {
 }
 
 /// The same trees with layers: what each node that shows as one is a run of, what cuts it, and how it lies on what is
-/// below it. A node beside another is in that one's layers, and takes along the fades of those it leaves.
+/// below it. A node beside another is in that one's layers, and takes along the fades of those it leaves. On the way
+/// from a draw to the frame each node that fades it does so once: those above it, and those that act on its place.
 TEST(Order, RandomLayersHoldWhatTheirPlacesDo) {
-  std::size_t left = 0, joined = 0, cut = 0;
+  std::size_t left = 0, joined = 0, cut = 0, both = 0;
   for (std::uint32_t seed = 1; seed <= 400; ++seed) {
     OrderScene o = order_scene(seed, 8 + seed % 40, 8, seed % 4 == 0, false, true);
     const auto b = build(*o.package);
@@ -213,11 +214,31 @@ TEST(Order, RandomLayersHoldWhatTheirPlacesDo) {
         for (std::uint32_t k = g.first; k < g.last; ++k) joined += !o.holds(g.node, want[k]);
       }
       ASSERT_EQ(layers(step), runs) << "seed " << seed << " frame " << f;
+      for (std::uint32_t k = 0; k < want.size(); ++k) {
+        const std::uint32_t i = want[k];
+        if (o.nodes[i].part == S::Part::Clip) continue;
+        double got_opacity = step.draws()->Get(k)->opacity(), opacity = 1;
+        if (step.groups())
+          for (const S::DrawGroup* g : *step.groups())
+            if (g->first() <= k && k < g->last()) got_opacity *= g->opacity();
+        for (std::uint32_t a : o.over(i, std::size_t(f))) opacity *= o.nodes[a].opacity[std::size_t(f)];
+        OrderScene::Nodes over;
+        for (std::uint32_t p : o.place(i, std::size_t(f)))
+          for (std::int32_t a = std::int32_t(p); a >= 0; a = o.nodes[std::size_t(a)].parent) over.insert(std::uint32_t(a));
+        for (std::uint32_t a : over)
+          if (!o.nodes[a].layer.empty()) opacity *= o.nodes[a].layer[std::size_t(f)];
+        ASSERT_NEAR(got_opacity, opacity, 1e-6) << "seed " << seed << " frame " << f << " node " << i;
+        const OrderScene::Nodes around = o.around(i, std::size_t(f)), near = o.near(i);
+        both += std::any_of(near.begin(), near.end(), [&](std::uint32_t a) {
+          return around.count(a) && o.nodes[a].opacity[std::size_t(f)] != 1;
+        });
+      }
     }
   }
   EXPECT_GT(left, 200u);
   EXPECT_GT(joined, 200u);
   EXPECT_GT(cut, 500u);
+  EXPECT_GT(both, 20u);  // one above a node that fades what the node stands in as well
 }
 
 /// Which lists are refused: exactly those that make a circle, each node followed to its parent and to all it lists,

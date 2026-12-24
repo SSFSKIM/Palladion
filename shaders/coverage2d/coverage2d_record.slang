@@ -31,9 +31,9 @@ Flat flatOf(uint tile) {
       next = d+1u;
       if (ordered) d = gWork[ents+G2_ENT_WORDS*(at0+d)];
       const uint db = d*G2_DRAW_WORDS;
-      const Drawn one = drawn(gDraws,fixedColor(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db),uint2(0u));
+      const Drawn one = solidOf(fixedColor(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db));
       colour = blend(one.mode,colour,one.color);
-      keep *= one.keep;
+      keep *= one.keep.x;
       r.entity = gDraws[db+15u];
     }
   }
@@ -53,14 +53,8 @@ bool covered(uint tile, out uint4 y5) {
     if (gWork[at(R_PT,G2_PT_WORDS,pt,0u)] != 0u) edge = max(edge,rank+1u);
     else if ((gDraws[d*G2_DRAW_WORDS+10u]&2u) != 0u) solid = max(solid,rank+1u);
   }
-  if (PAINTS != 0 && (solid != 0u || cU(C_BASE+3) != 0u)) y5.x = OVERLAY_OPAQUE;
+  if (FOLDS != 0 && (solid != 0u || cU(C_BASE+3) != 0u)) y5.x = OVERLAY_OPAQUE;
   if (edge > solid) return false;
-#if PAINTS
-  for (uint i=0u; i<n; ++i) {
-    const uint d = gWork[ents+G2_ENT_WORDS*i];
-    if ((of.ordered ? i : d)+1u >= solid && graded(d*G2_DRAW_WORDS)) return false;  // its pixels differ
-  }
-#endif
   uint4 colour = baseColor();
   float keep = baseKeep();
   // From that opaque one on, or from the first; each the least not yet done.
@@ -72,9 +66,9 @@ bool covered(uint tile, out uint4 y5) {
     }
     if (next == ~0u) break;
     const uint db = (of.ordered ? gWork[ents+G2_ENT_WORDS*next] : next)*G2_DRAW_WORDS;
-    const Drawn one = drawn(gDraws,fixedColor(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db),uint2(0u));
+    const Drawn one = solidOf(fixedColor(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db));
     colour = blend(one.mode,colour,one.color);
-    keep *= one.keep;
+    keep *= one.keep.x;
     from = next+1u;
   }
   y5 = packY5(colour,float4(keep));
@@ -91,7 +85,7 @@ void tileRecords(uint3 tid : SV_DispatchThreadID) {
     return;
   }
   uint4 y5;
-#if PAINTS
+#if FOLDS
   const uint w = gWork[at(R_TCNT,1u,tid.x,0u)];
   if ((w&G2_HELD) != 0u) {
     if ((w&G2_VALUE) == 0u) g.tiles[tid.x] = uint4((w&G2_OPAQUE) != 0u ? OVERLAY_OPAQUE : OVERLAY_STORED,placeOf(tid.x),0u,0u);

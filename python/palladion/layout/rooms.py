@@ -151,7 +151,8 @@ def set_evenly(item) -> None:
 def as_large(item, side: float | None = None):
     """What a matrix or a table arranges and stands beside for its entry `item`: the entry; where a number in it
     changes and says how far, a box as large as its room, which nothing draws. `side`, of -1 to 1, is the edge the
-    entry is aligned by, which the number then keeps, as what stands above and below it does."""
+    entry is aligned by, which a number that is the entry then keeps, as what stands above and below it does; one
+    in a group keeps its own, by what stands beside it there."""
     live = [h for h in numbers(item) if h.value_range is not None]
     if not live:
         return item
@@ -160,7 +161,7 @@ def as_large(item, side: float | None = None):
     for h in live:
         check_start(h, "a number in a matrix or a table")
         if side is not None:
-            h._set_evenly(side=side)
+            h._set_evenly(side=side if h is item else None)
     room = Room()
     room.hold(_kept_room(item))
     return room
