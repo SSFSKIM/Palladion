@@ -159,6 +159,12 @@
    "frames": [40, 90],
    "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]
   },
+  "reading_room": {
+   "shows": "a library at night, its lamps' light added by films far brighter than white",
+   "script": "perf/c11/unseen/1/reading_room/scene.py",
+   "frames": [480, 1800, 3200],
+   "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180, "frames": [1800]}]
+  },
   "panels": {
    "shows": "a hall under four lamps",
    "awaits": "rectangle lamps",

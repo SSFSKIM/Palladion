@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "cpp/media/tests"))
 from output_check import ciede2000, lab, srgb_light, to_xyz  # noqa: E402
 
 NEAR, BROAD, SQUARE = 2.0, 0.5, 32
+LUMA = np.array([.2126, .7152, .0722])
 XYZ = to_xyz("bt709").T
 
 
@@ -68,7 +69,8 @@ def around(box, shape, more: int = 1) -> tuple[slice, slice]:
 
 
 def change(before: np.ndarray, after: np.ndarray) -> dict:
-    """What differs between two landings' frames: how many pixels, by how many codes, whether it shows, and where most."""
+    """What differs between two landings' frames: how many pixels, by how many codes, whether it shows, and where most.
+    `brighter`: how far the mean brightness of the whole frame moved, in codes."""
     d = after.astype(np.int16) - before
     most = np.abs(d).max(-1)
     box = changed_box(before, after)
@@ -79,7 +81,8 @@ def change(before: np.ndarray, after: np.ndarray) -> dict:
     shows = apart(pooled(a), pooled(b))
     y, x = np.unravel_index(int(pooled(most[at][..., None].astype(float))[..., 0].argmax()), shows.shape)
     return {"pixels": int((most > 0).sum()), "largest": int(most.max()), "mean": round(float(most[most > 0].mean()), 2),
-            "signed": [round(float(v), 3) for v in d[most > 0].mean(0)], "box": list(box),
+            "signed": [round(float(v), 3) for v in d[most > 0].mean(0)],
+            "brighter": round(float(d.reshape(-1, 3).mean(0) @ LUMA), 3), "box": list(box),
             "at": [int(x) + at[1].start, int(y) + at[0].start], "shown": int((shows > NEAR).sum()),
             "shows_most": round(float(shows.max()), 2)}
 
@@ -146,3 +149,38 @@ def close(before: np.ndarray, after: np.ndarray, exact: np.ndarray | None, at, w
 
 def difference(before: np.ndarray, after: np.ndarray) -> np.ndarray:
     return np.clip(128 + 16 * (after.astype(np.int16) - before), 0, 255).astype(np.uint8)
+
+
+def sheet(rows: list[tuple[str, np.ndarray, np.ndarray]]) -> np.ndarray:
+    """Frames under one another, each before, after and the difference, 640 wide, below a line of words."""
+    out = []
+    for said, before, after in rows:
+        cells = [small(p) for p in (before, after, difference(before, after))]
+        gap = np.full((cells[0].shape[0], 6, 3), 255, np.uint8)
+        row = np.concatenate([cells[0], gap, cells[1], gap, cells[2]], axis=1)
+        out += [np.repeat(caption(said, row.shape[1])[..., None], 3, 2), row]
+    wide = max(p.shape[1] for p in out)
+    return np.concatenate([np.pad(p, ((0, 0), (0, wide - p.shape[1]), (0, 0)), constant_values=255) for p in out])
+
+
+def small(p: np.ndarray) -> np.ndarray:
+    by = max(1, p.shape[1] // 640)
+    h, w = p.shape[0] // by, p.shape[1] // by
+    return (p[:h * by, :w * by].reshape(h, by, w, by, 3).mean((1, 3)) + .5).astype(np.uint8)
+
+
+def caption(text: str, wide: int) -> np.ndarray:
+    """A line of capitals, black on white, 14 pixels high: these machines' Python has nothing that draws letters."""
+    columns = [c for ch in text.upper() for c in (*bytes.fromhex(LETTERS.get(ch, "0000000000")), 0)]
+    line = np.array([[c >> y & 1 for c in columns] for y in range(7)], bool).repeat(2, 0).repeat(2, 1)[:, :wide - 8]
+    out = np.full((26, wide), 255, np.uint8)
+    out[6:20, 4:4 + line.shape[1]][line] = 0
+    return out
+
+
+# Each letter's five columns, the lowest bit at the top.
+LETTERS = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.,:_/", """
+7e1111117e 7f49494936 3e41414122 7f4141221c 7f49494941 7f09090901 3e4149497a 7f0808087f 00417f4100 2040413f01 7f08142241
+7f40404040 7f020c027f 7f0408107f 3e4141413e 7f09090906 3e4151215e 7f09192946 4649494931 01017f0101 3f4040403f 1f2040201f
+3f4038403f 6314081463 0708700807 6151494543 3e5149453e 00427f4000 4261514946 2141454b31 1814127f10 2745454539 3c4a494930
+0171090503 3649494936 064949291e 08083e0808 0808080808 0060600000 0050300000 0036360000 4040404040 2010080402""".split()))

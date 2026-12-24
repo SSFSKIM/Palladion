@@ -65,6 +65,17 @@ def test_a_surface_that_is_a_little_lighter_all_over_is_clearly_further(exact):
     assert judged(exact, exact, exact + .4)[0] != "clearly further"
 
 
+def test_a_frame_gone_dark_says_how_much_darker_it_is(exact):
+    assert pictures.change(codes(exact), codes(exact * 0))["brighter"] == pytest.approx(-codes(exact).mean((0, 1)) @ pictures.LUMA, abs=.001)
+
+
+def test_a_sheet_has_every_frame_under_its_words(exact):
+    a = codes(exact)
+    p = pictures.sheet([("Dark -3.1 {", a, a // 2), ("wide", a.repeat(8, 0).repeat(8, 1), a.repeat(8, 0).repeat(8, 1))])
+    assert p.shape == (26 + H + 26 + 4 * H, 3 * 4 * W + 12, 3)
+    assert (p[26:26 + H, :W] == a).all() and (p[6:20] == 0).any() and (p[26 + H // 2, W + 6:2 * W + 6] == a[H // 2] // 2).all()
+
+
 def test_the_close_up_stays_in_the_picture(exact):
     a = codes(exact)
     assert pictures.close(a, a, exact, (0, H - 1)).shape == (270, 4 * 480 + 18, 3)
@@ -167,6 +178,7 @@ def test_a_picture_that_went_wrong_fails_and_one_put_right_does_not(tmp_path, ru
     right, wrong = landing(tmp_path / "a"), landing(tmp_path / "b", shift=30)
     code, rows, failures = run(right, wrong)
     assert code == 1 and rows["moved-3-64x36"]["verdict"] == "clearly further" and len(failures) == 1
+    assert (tmp_path / "out/sheet-1.png").exists() and not (tmp_path / "out/sheet-2.png").exists()
     code, rows, failures = run(wrong, right)
     assert code == 0 and rows["moved-3-64x36"]["verdict"] == "nearer" and not failures
 

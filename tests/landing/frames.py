@@ -12,7 +12,9 @@ checkout's release build. Each side makes the packages of the same scripts (set.
 its own daemon, raw, before any encoder. The drawing is 20 to 40 seconds of the GPU: `--line` takes a shared machine's line
 for that part alone.
 
-Writes DIR/report.md, DIR/report.json (every frame's hash too) and, for changed frames, DIR/pictures/<frame>/: before.png,
+Writes DIR/report.md, DIR/report.json (every frame's hash too), DIR/sheet-1.png and on (before, after and the difference
+of one frame for each scene that looks different, first the frame whose mean brightness moved furthest, so that one gone
+dark or empty is met at once) and, for changed frames, DIR/pictures/<frame>/: before.png,
 after.png, difference.png (mid grey where nothing changed, 16 steps for each code) and close.png, the place that changed
 most, enlarged. Exit status: 1 where a changed frame is clearly further from the exact picture than before
 (pictures.py says what that is), and where the job couldn't do its work: a frame that this landing doesn't draw (but a
@@ -45,7 +47,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path[:0] = [str(HERE), str(ROOT / "tests/parity")]
 import pictures  # noqa: E402
-from measure import write_png  # noqa: E402
+from measure import read_png, write_png  # noqa: E402
 
 REPOSITORY = "https://github.com/SSFSKIM/Palladion.git"
 HOME = Path(os.environ.get("PALLADION_LANDING_HOME") or Path.home() / ".local/share/palladion-landing")
@@ -391,9 +393,10 @@ def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch:
                 row |= fresh[row["name"]].result()
     lap("comparison", t)
 
-    # The pictures that fit: each frame's close-up, then whole pictures, the ones that show most first.
-    first = sorted((r for r in rows if r.get("pixels")), key=lambda r: (r.get("verdict") != "clearly further", -r["shows_most"], -r["pixels"]))
-    left = PICTURES_MB * 2**20
+    # The sheets, then the pictures that fit: each frame's close-up, then whole pictures, in the report's order.
+    first = sorted((r for r in rows if r.get("pixels")),
+                   key=lambda r: (r.get("verdict") != "clearly further", -round(abs(r["brighter"]), 1), -r["shows_most"], -r["pixels"]))
+    left = PICTURES_MB * 2**20 - sheets(first, scratch / "pictures", a.out)
     for files in (("close.png",), ("before.png", "after.png", "difference.png")):
         for r in first:
             at = scratch / "pictures" / r["name"]
@@ -413,6 +416,21 @@ def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch:
     (a.out / "report.md").write_text(text)
     say(text)
     return 1 if said["failures"] else 0
+
+
+def sheets(first: list[dict], at: Path, out: Path) -> int:
+    """DIR/sheet-N.png, eight scenes each; how many bytes they take."""
+    scenes: dict[str, dict] = {}
+    for r in first:
+        if r["shown"] >= pictures.FEW:
+            scenes.setdefault(r["scene"], r)
+    rows, size = list(scenes.values()), 0
+    for k in range(0, len(rows), 8):
+        some = [(f"{r['name']}  brightness {r['brighter']:+.1f}  it shows in {r['shown']} pixels  {r.get('verdict') or 'no exact picture'}",
+                 *(read_png(at / r["name"] / f"{side}.png") for side in ("before", "after"))) for r in rows[k:k + 8]]
+        write_png(out / f"sheet-{k // 8 + 1}.png", pictures.sheet(some))
+        size += (out / f"sheet-{k // 8 + 1}.png").stat().st_size
+    return size
 
 
 def failures(rows: list[dict], awaiting: set[str], tool: Path | None) -> list[str]:
@@ -454,13 +472,13 @@ def table(said: dict, changed: list[dict]) -> str:
         out += [f"\nOf the changed ones {sum(r['shown'] >= pictures.FEW for r in changed)} can be told from the old ones by eye; "
                 f"{len(unproven)} have no exact picture to be judged by. The others against the exact one: "
                 + (", ".join(f"{n} {word}" for word, n in Counter(r["verdict"] for r in changed if "verdict" in r).most_common()) or "none") + ".\n",
-                "| Frame | Pixels | Largest, mean (codes) | Mean of R, G, B | Pixels where it shows | Most, at | Changed by | RMS from the exact picture | Verdict |",
-                "|---|---|---|---|---|---|---|---|---|"]
+                "| Frame | Whole frame brighter by (codes) | Pixels | Largest, mean (codes) | Mean of R, G, B | Pixels where it shows | Most, at | Changed by | RMS from the exact picture | Verdict |",
+                "|---|---|---|---|---|---|---|---|---|---|"]
         for r in changed:
             e = r.get("exact")
             exact = f"{e['rms'][0]:.3f} → {e['rms'][1]:.3f}" if e else ""
             seen = f"; visibly off {e['worse']} px more, {e['better']} px less" if e and (e["worse"] or e["better"]) else ""
-            out.append(f"| {r['name']} | {r['pixels']} | {r['largest']}, {r['mean']} | {', '.join(f'{v:+.2f}' for v in r['signed'])} | {r['shown']} | "
+            out.append(f"| {r['name']} | {r['brighter']:+.2f} | {r['pixels']} | {r['largest']}, {r['mean']} | {', '.join(f'{v:+.2f}' for v in r['signed'])} | {r['shown']} | "
                        f"{r['shows_most']} at {r['at'][0]}, {r['at'][1]} | {r['by']} | {exact}{seen} | {r.get('verdict') or 'no exact picture: ' + r['no_exact'][:90]} |")
         if any(r["by"] == "not told apart" for r in changed):
             out.append("\nNot told apart: the new renderer doesn't open the packages of the landing before, so a change is the renderer's or the SDK's.")
