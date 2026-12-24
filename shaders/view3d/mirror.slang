@@ -670,10 +670,11 @@ void csShare(uint3 id : SV_DispatchThreadID) {
         const uint times = clamp(uint(off * g.frame->rises), 1u, g.frame->times);
         uint o;
         InterlockedAdd(g.own[kCount], times, o);
-        if (o + times > g.frame->list) continue;  // the frame is drawn again
-        InterlockedMax(g.own[0], (o + times + 63u) / 64u);
-        for (uint n = 0; n < times; ++n) g.own[kOwnHead + 2u * (o + n)] = p.x | p.y << 16, g.own[kOwnHead + 2u * (o + n) + 1u] = k | n << 8;
-        g.listed[at] = o + 1u | times - 1u << kTimes;
+        const uint end = min(o + times, g.frame->list);  // where there is more the frame is drawn again
+        if (o >= end) continue;
+        InterlockedMax(g.own[0], (end + 63u) / 64u);
+        for (uint n = 0; o + n < end; ++n) g.own[kOwnHead + 2u * (o + n)] = p.x | p.y << 16, g.own[kOwnHead + 2u * (o + n) + 1u] = k | n << 8;
+        g.listed[at] = o + 1u | end - o - 1u << kTimes;
     }
 }
 

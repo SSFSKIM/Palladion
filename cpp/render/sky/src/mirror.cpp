@@ -93,7 +93,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
   }
   first.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), first.uses.push_back({SlotRef::own(Rays), Write, cs});
   share.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), share.uses.push_back({SlotRef::own(Rays), Read, cs}), share.uses.push_back({SlotRef::own(Listed), Write, cs});
-  many.uses.push_back({SlotRef::own(Own), Read, cs | gpu::kStageIndirect}), many.uses.push_back({SlotRef::own(More), Write, cs});
+  many.uses.push_back({SlotRef::own(Own), Read, cs | gpu::kStageIndirect}), many.uses.push_back({SlotRef::own(Rays), Read, cs}), many.uses.push_back({SlotRef::own(More), Write, cs});
   join.uses.push_back({SlotRef::own(Own), Read, cs | gpu::kStageIndirect});
   for (const U s : {U(Rays), U(Listed), U(More)}) join.uses.push_back({SlotRef::own(s), Read, cs});
   f.passes = {id_step::addresses_pass(n, {StepRecord, Records, Addresses}), {"mirror.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Own), Write, copy}}, {}, {}}, std::move(first), std::move(share)};
