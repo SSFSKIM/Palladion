@@ -669,6 +669,8 @@ void SceneEvaluator::Impl::make(const Memo& m) const {
     const auto same = [&](const Memo& x) { return x.kind == m.kind && x.track == m.track && x.clip == m.clip; };
     if (std::any_of(making.begin(), making.end(), same)) {
       if (!circular) circular = m;
+      if (m.kind == Memo::Kind::Capture)  // no value of it, for whoever asked: every frame with it is refused (memos_hold)
+        memo.captured.assign(captured_reads(tr, c).size(), std::numeric_limits<double>::quiet_NaN());
       return;
     }
     making.push_back(m);

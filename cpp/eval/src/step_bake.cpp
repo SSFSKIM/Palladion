@@ -79,6 +79,8 @@ std::vector<std::vector<std::size_t>> batches_of(const SceneEvaluator::Impl& e, 
       seen[q] = 1;
       const EvalStep& step = graph.steps().order[q];
       stack.insert(stack.end(), graph.steps().waits[q].begin(), graph.steps().waits[q].end());
+      for (std::uint32_t d = e.domain_of[step.node]; d != 0; d = e.domains[d].parent)  // and what says at which time it is
+        take(e.domains[d].shown_reads), take(e.domains[d].own_reads);
       const std::int32_t t = step.kind == EvalStep::Kind::Property ? graph.track_of(step.node, step.property)
                              : step.kind == EvalStep::Kind::Geometry ? graph.track_of(step.node, S::PropertyId::Geometry) : -1;
       if (t < 0) continue;
@@ -196,12 +198,11 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
     if (!e.step_defect.set) return false;
     const auto& x = e.step_defect;
     const TrackEval& tr = e.tracks[x.track];
-    if (together) {
+    if (!e.domains.empty()) {
       at_clip(d, ir::code("BAKE_INPUT_UNAVAILABLE"), comp, *reader.plan,
-              subject(comp, reader.plan->node, reader.plan->property) + ", stepped frame by frame, needs " +
-                  node_name(comp, tr.node) + "." + property_name(tr.property) + " at a frame that isn't worked out before " +
-                  "its own frame " + std::to_string(k) + ": each of the two follows the other, and one of them keeps time " +
-                  "of its own that runs ahead")
+              subject(comp, reader.plan->node, reader.plan->property) + ", stepped frame by frame, needs at its frame " +
+                  std::to_string(k) + " a later one of " + node_name(comp, tr.node) + "." + property_name(tr.property) +
+                  ", which is stepped along with it: a time of its own that runs ahead leads from the one to the other")
           .time_start = e.grid.frame_start(k);
       return true;
     }

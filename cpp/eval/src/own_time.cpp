@@ -404,6 +404,64 @@ bool SceneEvaluator::Impl::memos_hold(ir::Diagnostics& d) const {
   return false;
 }
 
+bool SceneEvaluator::own_times_hold(ir::Diagnostics& d) const {
+  const Impl& e = *impl_;
+  if (e.domains.empty()) return true;
+  for (std::int64_t f = 0; f < e.duration; ++f)
+    if (const std::int64_t at[1] = {e.grid.frame_start(f)}; !e.times_known(at, f, d)) return false;
+  // A clip that needs its own memo needs it by a circle of what its value is made of, whatever the instants, that passes
+  // from one domain into another. What lies on no circle falls away from both ends; most often that is all.
+  if (!e.clip_graph || e.clip_graph->steps().waits.empty()) return true;
+  const ClipGraph& graph = *e.clip_graph;
+  const ReadGraph& steps = graph.steps();
+  const std::size_t count = steps.order.size();
+  std::vector<std::vector<std::uint32_t>> to(count), from(count);
+  for (std::uint32_t q = 0; q < count; ++q) {
+    to[q].assign(steps.waits[q].begin(), steps.waits[q].end());
+    const auto take = [&](const std::vector<std::uint32_t>& reads) {
+      for (const std::uint32_t r : reads) to[q].insert(to[q].end(), steps.read_steps[r].begin(), steps.read_steps[r].end());
+    };
+    const EvalStep& step = steps.order[q];
+    if (const std::int32_t t = step.kind == EvalStep::Kind::Property ? graph.track_of(step.node, step.property) : -1; t >= 0)
+      for (const ClipGraph::Clip& c : graph.tracks()[std::size_t(t)].clips) take(c.captured);
+    for (std::uint32_t x = e.domain_of[step.node]; x != 0; x = e.domains[x].parent)
+      take(e.domains[x].shown_reads), take(e.domains[x].own_reads);
+    for (const std::uint32_t p : to[q]) from[p].push_back(q);
+  }
+  std::vector<char> gone(count, 0);
+  const auto peel = [&](const std::vector<std::vector<std::uint32_t>>& in, const std::vector<std::vector<std::uint32_t>>& out) {
+    std::vector<std::size_t> left(count, 0);
+    std::vector<std::uint32_t> next;
+    for (std::uint32_t q = 0; q < count; ++q) {
+      for (const std::uint32_t p : in[q]) left[q] += !gone[p];
+      if (!gone[q] && left[q] == 0) next.push_back(q);
+    }
+    while (!next.empty()) {
+      const std::uint32_t q = next.back();
+      next.pop_back();
+      gone[q] = 1;
+      for (const std::uint32_t p : out[q])
+        if (!gone[p] && --left[p] == 0) next.push_back(p);
+    }
+  };
+  peel(to, from);
+  peel(from, to);
+  std::vector<std::uint32_t> on;  // the tracks on circles, or between two of them
+  std::vector<std::uint32_t> where;
+  for (std::uint32_t q = 0; q < count; ++q) {
+    if (gone[q]) continue;
+    where.push_back(e.domain_of[steps.order[q].node]);
+    if (steps.order[q].kind != EvalStep::Kind::Property) continue;
+    if (const std::int32_t t = graph.track_of(steps.order[q].node, steps.order[q].property); t >= 0) on.push_back(std::uint32_t(t));
+  }
+  if (std::adjacent_find(where.begin(), where.end(), std::not_equal_to<>{}) == where.end()) return true;
+  for (const std::uint32_t t : on)
+    for (std::uint32_t c = 0; c < e.tracks[t].clips.size(); ++c)
+      for (const Memo::Kind kind : {Memo::Kind::Start, Memo::Kind::Capture, Memo::Kind::End})
+        (void)clip_memo({kind, t, c}, d);
+  return e.memos_hold(d);
+}
+
 std::vector<TimeSpan> SceneEvaluator::Impl::domain_spans(std::int64_t t0, std::int64_t t1) const {
   std::vector<TimeSpan> out(domains.size());
   if (domains.empty()) return out;
@@ -455,7 +513,7 @@ std::vector<TimeSpan> SceneEvaluator::Impl::domain_spans(std::int64_t t0, std::i
       if (!v) return std::nullopt;
       const auto lo = flick(v->lo), hi = flick(v->hi);
       if (!lo || !hi) return std::nullopt;
-      return TimeSpan{*lo - 1, *hi + 1};
+      return TimeSpan{*lo, *hi};
     };
     std::optional<TimeSpan> now = TimeSpan{t0, t1};
     if (held) {

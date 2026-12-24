@@ -464,6 +464,10 @@ class SceneEvaluator {
   EvaluatedScene evaluate_as(std::uint32_t node, std::int64_t flicks) const;
   /// The instant, in Flicks, at which `node` is evaluated in `scene`: the scene's, or its own.
   std::int64_t time_of(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// Whether every node's own time is a time at every frame of the scene (OWN_TIME_INVALID, at the first where one isn't),
+  /// and nothing that a clip takes once needs itself by way of a node that shows another time (EXPR_READ_CYCLE). A
+  /// snapshot refuses the frames that meet either; the build asks for all of them. Free in a package without such a node.
+  bool own_times_hold(ir::Diagnostics& diagnostics) const;
 
   /// The scene at `t` in S1 (LeftLimit) or S2 (StepsApplied), the states of an
   /// instant before what starts there is active (the track-semantics paragraph

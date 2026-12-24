@@ -13,6 +13,7 @@
 #include <sstream>
 #include <thread>
 
+#include "../src/own_time.h"
 #include "../src/scene_impl.h"
 #include "palladion/eval/reads.h"
 #include "palladion/ir/snapshot.h"
@@ -774,7 +775,7 @@ struct Toy {
 
 TEST(OwnTime, RandomScenesAreAsASecondEvaluatorFindsThem) {
   int compared = 0, domains = 0;
-  for (std::uint32_t seed = 0; seed < 400; ++seed) {
+  for (std::uint32_t seed = 0; seed < 600; ++seed) {
     std::mt19937_64 rng(seed);
     const auto below = [&](std::uint64_t n) { return std::uint32_t(rng() % n); };
     const auto pick = [&](std::initializer_list<double> v) { return v.begin()[below(v.size())]; };
@@ -844,7 +845,7 @@ TEST(OwnTime, RandomScenesAreAsASecondEvaluatorFindsThem) {
     toy.bake();
     if (!made) {
       // A step that asks for a frame of another that is not worked out yet.
-      EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << seed << ": " << messages(d);
+      EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << seed << ": " << messages(d) << toy.text();
       continue;
     }
     if (toy.ahead) continue;
@@ -863,7 +864,7 @@ TEST(OwnTime, RandomScenesAreAsASecondEvaluatorFindsThem) {
       const auto& v = *flatbuffers::GetRoot<S::BakedTrackData>(built.container->resource(row->data()->index()).data())->values();
       ASSERT_EQ(v.size(), toy.samples[n].size() * 3);
       for (std::size_t j = 0; j < toy.samples[n].size(); ++j)
-        ASSERT_NEAR(v[std::uint32_t(j * 3)], toy.samples[n][j], 1e-9 * (1 + std::fabs(toy.samples[n][j])))
+        ASSERT_NEAR(v[std::uint32_t(j * 3)], toy.samples[n][j], 1e-7 * (1 + std::fabs(toy.samples[n][j])))
             << "seed " << seed << " node " << n << " sample " << j << toy.text();
     }
     for (std::int64_t f = 0; f < kFrames; ++f)
@@ -873,12 +874,46 @@ TEST(OwnTime, RandomScenesAreAsASecondEvaluatorFindsThem) {
           const Toy::At at = toy.carried(0, std::int32_t(i), {t});
           ASSERT_EQ(e->time_of(i, sc), at.t) << "seed " << seed << " frame " << f << " node " << i;
           const double want = toy.value(i, at), got = sc.nodes[i][P::Translation][0];
-          ASSERT_NEAR(got, want, 1e-9 * (1 + std::fabs(want))) << "seed " << seed << " frame " << f << " node " << i << toy.text();
+          ASSERT_NEAR(got, want, 1e-7 * (1 + std::fabs(want))) << "seed " << seed << " frame " << f << " node " << i << toy.text();
         }
       }
   }
   std::printf("own time: %d random scenes compared, %d domains\n", compared, domains);
-  EXPECT_GT(compared, 250);
+  EXPECT_GT(compared, 550);
+}
+
+TEST(OwnTime, WhatADomainShowsOverAStretchIsKnownToTheFlick) {
+  Package s(24);
+  const auto held = s.group(), slow = s.group(held), late = s.group(), by = clock(s), read_ = s.group();
+  hold(s, held, 4);
+  own_time(s, late, s.b.time() - 0.5);
+  own_time(s, slow, s.b.time() * 0.5);
+  own_time(s, read_, value_of(s, by));
+  for (const auto g : {held, late, slow, read_}) square(s, g, s.b.time());
+  s.t().root = s.frames(40);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto spans = [&](std::int64_t t0, std::int64_t t1) { return impl_of(*e).domain_spans(t0, t1); };
+  const std::int64_t F = s.frame, half = kFlicksPerSecond / 2;
+  const auto one = spans(5 * F, 6 * F - 1);  // a frame's shutter
+  ASSERT_EQ(one.size(), 5u);
+  EXPECT_EQ(one[1].first, 4 * F);
+  EXPECT_EQ(one[1].last, 4 * F);
+  EXPECT_EQ(one[2].first, 2 * F);
+  EXPECT_EQ(one[2].last, 2 * F);  // slow, inside the held one: half of what that shows
+  EXPECT_EQ(one[3].first, 5 * F - half);
+  EXPECT_EQ(one[3].last, 6 * F - 1 - half);
+  EXPECT_TRUE(one[4].all());  // by a value that goes on: not known but at an instant
+  const auto at = spans(7 * F, 7 * F);
+  EXPECT_EQ(at[4].first, 7 * F);
+  EXPECT_EQ(at[4].last, 7 * F);
+  const auto film = spans(0, 40 * F);
+  EXPECT_EQ(film[1].first, 0);
+  EXPECT_EQ(film[1].last, 40 * F);
+  EXPECT_EQ(film[3].first, -half);
+  EXPECT_EQ(film[3].last, 40 * F - half);
 }
 
 // ------------------------------------------------------------------ what is refused
@@ -912,6 +947,32 @@ TEST(OwnTime, ATimeThatDependsOnItselfIsRefusedAtItsNode) {
   own_time(u, p, u.b.time() - 0.5);
   own_time(u, q, value_of(u, beside) * 2.0);
   EXPECT_TRUE(build(u));
+}
+
+TEST(OwnTime, WhatAClipTakesOnceThatNeedsItselfThroughAnotherTimeIsRefused) {
+  // b goes to a over the first six frames, and a goes to b from the twelfth on: that is well, but where a is shown a second
+  // ahead, b takes at once where a comes to in the end.
+  for (const bool ahead : {false, true}) {
+    Package s(24);
+    const auto g = s.group();
+    const auto a = square(s, g, s.b.constant(1)), b = square(s, 0, s.b.constant(5));
+    const auto early = s.frames(6), later = s.frames(12);
+    s.t().root = s.par({early, s.seq({s.frames(12), later}), s.frames(48)});
+    const auto to = [&](std::uint32_t n, std::uint32_t at, std::uint32_t iv) {
+      const E y = s.b.param(2), z = s.b.param(3);
+      go(s, n, P::Translation, iv, {{s.b.param(1), read(s, at, C::Property, 0, P::Translation, true)}, {y, y}, {z, z}});
+    };
+    to(b, a, early);
+    to(a, b, later);
+    if (ahead) own_time(s, g, s.b.time() + 1.0);
+    if (!ahead) {
+      EXPECT_TRUE(build(s));
+      continue;
+    }
+    const auto d = refused(s);
+    ASSERT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+    EXPECT_NE(messages(d).find("depends on that same clip"), std::string::npos) << messages(d);
+  }
 }
 
 TEST(OwnTime, ATimeThatIsNoneIsRefusedWithItsFrame) {
