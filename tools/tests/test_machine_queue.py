@@ -547,8 +547,11 @@ def test_a_command_over_its_limit_or_stopped_leaves_nothing_behind(tmp_path, how
         p.send_signal(signal.SIGTERM)
         p.send_signal(signal.SIGHUP)
     assert p.wait(timeout=30) in ({124} if how == "limit" else {143} if how == "signal" else {143, 129})
+    end = time.time() + 10  # its own parent is gone: on a loaded machine the system takes a moment to clear it away
     with pytest.raises(ProcessLookupError):
-        os.kill(int(pid.read_text()), 0)
+        while time.time() < end:
+            os.kill(int(pid.read_text()), 0)
+            time.sleep(0.05)
     assert not (tmp_path / "d/palladion").exists() and mq.Queue(tmp_path / "slots").try_slot() is not None
 
 

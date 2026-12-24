@@ -100,6 +100,7 @@ struct JobPlan {
   // Every stream of the job has these positions. An open one starts with the spec's count of them, gets each other at any
   // step and is closed at any, before it has them all too.
   std::vector<PositionPlan> positions;
+  std::vector<std::uint32_t> laterStarts{};  // of those an open stream gets (StreamMore::starts)
   Consumer consumer = Consumer::Eager;
   // Arrives at any point of a run (an action), not at its start. Late jobs come after the others in `jobs` and arrive
   // in that order (the core numbers streams as jobs arrive).
@@ -301,6 +302,10 @@ struct Witness {
                 lastAsks = 0,          // instances made as a position's last ask
                 hostings = 0, hostedAgain = 0, hostsNothingAgain = 0,  // frame's units that host: made, a retry's, given up in one
                 extendedDry = 0, closedDry = 0,  // an open stream with every position committed: got more, got its end
+                // StreamSpec::starts: positions described that wait for a start; attempts of a start that ended while such a
+                // one waited; and starts submitted while an older frame of the stream was recorded and not submitted; steps that
+                // left a recorded start without credit, and an older frame recorded behind it.
+                behindStarts = 0, startsLost = 0, startsAhead = 0, startsRefused = 0,
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -345,6 +350,8 @@ class World {
   // A live attempt whose commit was refused at its job's stop, judged in the step that takes the refusal: its first cause
   // stamped, dead, and its position abandoned; "" or what broke.
   std::string refusedEnd(const Core& core, AttemptId att) const;
+  bool drawnClean(AttemptId att) const;  // every unit of its last round ran, and none is to be drawn again
+  void startStep(const Core& core, const std::vector<Effect>& out);  // StreamSpec::starts, after a step of the core
   bool final(const Core& core) const;
   // `reqAt` receives the index of every request token's word (Core::digest): hashOf ranks them.
   void digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqAt, const Core& core) const;
@@ -609,6 +616,10 @@ class World {
   std::set<JobId> editsLive;  // the edit jobs the core has been told of, until they are done
   bool quiet = false;         // the last of them is over and editQuietNs have not passed
   std::map<std::uint32_t, std::uint32_t> begunTo;  // per stream: the last position described (what the core's own flags say)
+  // Per start whose verdict has not come (stream, position): its attempt. And those with a clean round, which the core's own
+  // flags say too, once it has heard.
+  std::map<std::pair<std::uint32_t, std::uint32_t>, AttemptId> startOf;
+  std::set<std::pair<std::uint32_t, std::uint32_t>> startsShown;
   std::set<AttemptId> retiredInstances;  // eligibility reached, including a direct handoff to commit
   // Cancels the core took while their attempt lived and had not committed. Digested while the attempt is not gone (the
   // cancel check's verdict on it can still change); once it is gone its cause and its death are final (recordStep).
