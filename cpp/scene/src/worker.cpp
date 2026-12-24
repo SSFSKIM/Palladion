@@ -8,6 +8,9 @@
 // mirror); the writer (writer.h) writes each step's records again only where a step they read ran
 // since they were written (the scene's Clock). A frame whose shutter interval holds uses one step
 // whatever the preset's step count; a package in which nothing varies gives a worker no copy at all.
+// With several steps the frame's opening is an instant before them all, at which it reads a few things
+// (eval::read_at_opening): where one of them changes before the first step, the scene is first moved
+// there by the steps those need alone (State::open).
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -15,6 +18,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
+#include <optional>
 #include <string>
 #include <unordered_set>
 
@@ -316,6 +321,11 @@ struct Worker::State {
   };
   std::vector<Hop> hops;
   std::size_t hops_planned = 0;
+  // The scene's instant is own->time but after open(), until the next advance: then only Varies::opening_steps are at
+  // own->time, and every other step at `rest`, or at none in a scene just made.
+  bool opened = false;
+  std::optional<std::int64_t> rest;
+  std::vector<std::uint32_t> opening_run, joined;
   WorkerCounts counts;
   detail::Memos memos;
   /// The geometry memo's gate, by geometry slot (D7). A node whose step missed the memo kMissRun times running is run
@@ -507,6 +517,7 @@ struct Worker::State {
   /// each the resident scene's copy, with the resident scene's time and reads, and its view over
   /// the resident scene's nodes through the shared place index (checked at open).
   void owned_scene() {
+    ++counts.scene_copies;
     own = std::make_unique<EvaluatedScene>();
     own->time = o.resident.time;
     own->reads = o.resident.reads;
@@ -515,6 +526,16 @@ struct Worker::State {
     for (std::uint32_t i : o.owned) own->nodes.push_back(o.resident.nodes[i]);
     view = std::make_unique<Scene>(*own, std::span<const eval::EvaluatedNode>(o.resident.nodes),
                                    std::span<const std::int32_t>(o.place));
+    clock.changed_at.assign(o.draw_slots, 0);
+    clock.moves = std::any_of(o.moves_only.begin(), o.moves_only.end(), [](char x) { return x != 0; });
+    if (clock.moves) clock.moved_at.assign(o.draw_slots, 0);
+    clock.identity.assign(o.geometry_slots, {});
+    gates.assign(o.geometry_slots, {});
+    clock.unkeyed_step.assign(o.geometry_slots, 0);
+    clock.unkeyed_at.assign(o.geometry_slots, 0);
+    clock.local_at.assign(o.owned.size(), 0);
+    clock.content_at.assign(o.picture_slots, 0);
+    clock.movers.assign(o.movers.size(), {});
   }
 
   /// The records kept for shutter step k, made at first need (sized for the frame before its first
@@ -539,7 +560,7 @@ struct Worker::State {
     using Clock = std::chrono::steady_clock;
     const auto v0 = Clock::now();
     if (hops.size() < times.size()) hops.resize(times.size());
-    std::int64_t from = own ? own->time : times[0];  // a scene made at t_0 needs no query to reach it
+    std::int64_t from = !own ? times[0] : opened && rest ? *rest : own->time;  // a scene made at t_0 needs no query to reach it
     for (std::size_t k = 0; k < times.size(); ++k) {
       Hop& h = hops[k];
       h.from = from;
@@ -552,67 +573,82 @@ struct Worker::State {
     counts.varies_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - v0).count());
   }
 
+  /// The scene at the frame's opening t, for what is read there: made from the resident scene, or moved from its instant,
+  /// by the steps that those reads need. Before the frame's first advance.
+  const Scene* open(std::int64_t t) {
+    ++counts.openings;
+    if (!own) {
+      owned_scene();
+      rest.reset();
+      o.varies->opening_steps(opening_run);
+    } else {
+      if (!opened) rest = own->time;  // else a frame that threw left it so
+      o.varies->opening_steps(own->time, t, scratch, opening_run);
+    }
+    opened = true;
+    run_all(opening_run, t);
+    return view.get();
+  }
+
+  /// Runs `steps` at t in the scene, which is then at t.
+  void run_all(const std::vector<std::uint32_t>& steps, std::int64_t t) {
+    using Clock = std::chrono::steady_clock;
+    EvaluatedScene& sc = *own;
+    sc.time = t;
+    if (steps.empty()) return;
+    // As evaluate_steps: each step that runs again takes its reads anew, and no framed product
+    // of the previous instant is kept.
+    std::fill(sc.has_read.begin(), sc.has_read.end(), 0);
+    sc.in_frame.clear();
+    ++clock.advance;
+    const auto t0 = Clock::now();
+    for (std::uint32_t s : steps) {
+      const eval::EvalStep& step = o.e->order[s];
+      const bool under = o.e->nodes[step.node].in_view;
+      const int c = under && step.kind == eval::EvalStep::Kind::Transform ? 0
+                    : under && step.kind == eval::EvalStep::Kind::Paint   ? 1
+                                                                          : 2;
+      ++counts.steps_by_class[c];
+      if (!time_steps) {
+        run(s, t);
+        continue;
+      }
+      const auto a = Clock::now();
+      run(s, t);
+      counts.steps_ns_by_class[c] += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - a).count());
+    }
+    counts.advance_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
+    counts.steps_run += steps.size();
+  }
+
   /// The scene at instant t: made from the resident scene with every step that can vary run, or
   /// moved from its instant by the steps that can vary between the two; null when nothing can vary.
   const Scene* advance(std::int64_t t, std::size_t k) {
     // Nothing can vary: every record and the whole overlay are resident, so nothing writes into
     // the scene and it serves every frame uncopied.
     if (o.varies->ever().empty()) return nullptr;
+    using Clock = std::chrono::steady_clock;
+    if (own && !opened && own->time == t) return view.get();
+    const auto v0 = Clock::now();
     const std::vector<std::uint32_t>* run_list = &rerun;
-    if (!own) {
-      owned_scene();
-      clock.changed_at.assign(o.draw_slots, 0);
-      clock.moves = std::any_of(o.moves_only.begin(), o.moves_only.end(), [](char x) { return x != 0; });
-      if (clock.moves) clock.moved_at.assign(o.draw_slots, 0);
-      clock.identity.assign(o.geometry_slots, {});
-      gates.assign(o.geometry_slots, {});
-      clock.unkeyed_step.assign(o.geometry_slots, 0);
-      clock.unkeyed_at.assign(o.geometry_slots, 0);
-      clock.local_at.assign(o.owned.size(), 0);
-      clock.content_at.assign(o.picture_slots, 0);
-      clock.movers.assign(o.movers.size(), {});
-      ++counts.scene_copies;
+    if (!own || (opened && !rest)) {
+      if (!own) owned_scene();
       o.varies->needed(t, fresh);  // every step something present at t needs
       run_list = &fresh;
-    } else if (own->time == t) {
-      return view.get();
-    }
-    using Clock = std::chrono::steady_clock;
-    const auto v0 = Clock::now();
-    if (run_list == &rerun) {
-      if (k < hops_planned && hops[k].asked && hops[k].from == own->time && hops[k].to == t) run_list = &hops[k].run;
-      if (run_list == &rerun) o.varies->steps(own->time, t, scratch, rerun);
-    }
-    EvaluatedScene& sc = *own;
-    sc.time = t;
-    if (!run_list->empty()) {
-      // As evaluate_steps: each step that runs again takes its reads anew, and no framed product
-      // of the previous instant is kept.
-      std::fill(sc.has_read.begin(), sc.has_read.end(), 0);
-      sc.in_frame.clear();
-      ++clock.advance;
-      const auto t0 = Clock::now();
-      counts.varies_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t0 - v0).count());
-      for (std::uint32_t s : *run_list) {
-        const eval::EvalStep& step = o.e->order[s];
-        const bool under = o.e->nodes[step.node].in_view;
-        const int c = under && step.kind == eval::EvalStep::Kind::Transform ? 0
-                      : under && step.kind == eval::EvalStep::Kind::Paint   ? 1
-                                                                            : 2;
-        ++counts.steps_by_class[c];
-        if (!time_steps) {
-          run(s, t);
-          continue;
-        }
-        const auto a = Clock::now();
-        run(s, t);
-        counts.steps_ns_by_class[c] += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - a).count());
-      }
-      counts.advance_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
-      counts.steps_run += run_list->size();
     } else {
-      counts.varies_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - v0).count());
+      const std::int64_t from = opened ? *rest : own->time;
+      if (k < hops_planned && hops[k].asked && hops[k].from == from && hops[k].to == t) run_list = &hops[k].run;
+      if (run_list == &rerun) o.varies->steps(from, t, scratch, rerun);
+      if (opened) {  // and what stands at the opening, from there
+        o.varies->opening_steps(own->time, t, scratch, opening_run);
+        joined.clear();
+        std::ranges::set_union(*run_list, opening_run, std::back_inserter(joined));
+        run_list = &joined;
+      }
     }
+    opened = false;
+    counts.varies_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - v0).count());
+    run_all(*run_list, t);
     return view.get();
   }
 };
@@ -723,7 +759,7 @@ Worker::StateParts Worker::state_parts() const {
   out.fixed += x.properties.capacity() * sizeof(x.properties[0]) + x.geometry.capacity() * sizeof(x.geometry[0]) + x.transform.capacity() + x.paint.capacity() +
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
                (s_->rerun.capacity() + s_->fresh.capacity()) * sizeof(std::uint32_t) +
-               s_->hops.capacity() * sizeof(State::Hop);
+               s_->hops.capacity() * sizeof(State::Hop) + (s_->opening_run.capacity() + s_->joined.capacity()) * sizeof(std::uint32_t);
   if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(detail::Stretch3);
   for (const State::Hop& h : s_->hops) out.fixed += h.run.capacity() * sizeof(std::uint32_t);  // every hop kept, planned or not
   if (s_->layers) out.fixed += s_->layers->bytes();
@@ -738,9 +774,12 @@ std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t fra
   const eval::SceneEvaluator& ev = *o.evaluator;
   if (!shutter.fault().empty() || !ev.grid().frame_in_range(frame)) return nullptr;
   const std::vector<std::int64_t> times = ev.step_times(frame, shutter);
+  const std::int64_t opens = ev.grid().frame_start(frame);
   std::vector<EvaluatedScene> full;
   full.reserve(times.size());
   for (std::int64_t t : times) full.push_back(o.e->evaluate(t));
+  EvaluatedScene opening = opens == times[0] ? full[0] : o.e->evaluate(opens);
+  const Scene opening_view(opening);
   std::vector<std::unique_ptr<Scene>> views;
   for (EvaluatedScene& f : full) views.push_back(std::make_unique<Scene>(f));
   WorkerCounts counts;
@@ -749,6 +788,8 @@ std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t fra
   ctx.steps = shutter.steps;
   ctx.counts = &counts;
   ctx.oracle = true;
+  ctx.opens = opens;
+  ctx.opening = [&] { return &opening_view; };
   detail::Writer w(o, views.size(), [&](std::size_t k) -> const Scene* { return views[k].get(); }, times, ctx);
   return w.run(s_->scene);
 }
@@ -834,6 +875,8 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     ctx.inline_guess = &s.inline_guess;
     if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o);
     if (layers) s.layers->under(shutter), ctx.layers = s.layers.get();
+    ctx.opens = ev.grid().frame_start(frame);
+    if (ctx.opens != times[0] && o.varies->opening_varies(ctx.opens, times[0])) ctx.opening = [&] { return s.open(ctx.opens); };
     detail::Writer w(o, m, step, times, ctx);
     // The frame's block is the worker's until its next frame, whatever comes of this one, where records are in it.
     struct Last {

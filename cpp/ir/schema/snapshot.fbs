@@ -55,9 +55,11 @@
 // covers the colour frame only.
 //
 // The instant of everything else: a field that is not per step holds its value at
-// the frame's time, which is the first step's time (the shutter's opening). That
-// covers the background, frame size and exposure_ev100, materials, a card's draws, and
-// every other field outside the vectors above and the light's.
+// the frame's time, the shutter's opening. That covers the background, frame size,
+// materials, a card's draws, and every other field outside the vectors above and the
+// light's, but for exposure_ev100, which is the first step's. With one step the opening
+// is that step's time; with more, each step stands in the middle of its part of the
+// shutter.
 //
 // Light within the shutter: a lamp, the sky and the fill each hold the distinct values
 // they take, in the order in which the steps first take them, and `steps` holds each
@@ -67,7 +69,7 @@
 // step is not in the frame.
 //
 // Tier-1 coordinates: a view-relative world frame, the world's axes (Z-up, metres)
-// with its origin at the camera's position at step 0, so float32 holds precision.
+// with its origin at the camera's position at the first step, so float32 holds precision.
 
 include "common.fbs";
 

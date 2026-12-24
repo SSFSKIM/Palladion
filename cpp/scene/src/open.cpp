@@ -698,14 +698,15 @@ bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, const eval::Shut
   const eval::SceneEvaluator& ev = *impl_->evaluator;
   if (!shutter.fault().empty() || !ev.grid().frame_in_range(a) || !ev.grid().frame_in_range(b)) return false;
   if (a > b) std::swap(a, b);
-  const std::vector<std::int64_t> ta = ev.step_times(a, shutter), tb = ev.step_times(b, shutter);
-  if (ta.front() == tb.back()) return true;  // one instant: nothing can change inside it
+  // From the opening, where a frame of several steps has none but reads something: Varies::runs asks the same.
+  const std::int64_t from = ev.grid().frame_start(a), to = eval::step_time(ev.grid(), b, shutter, shutter.steps - 1);
+  if (from == to) return true;  // one instant: nothing can change inside it
   detail::Varies::Scratch scratch = impl_->varies->scratch();
-  return impl_->varies->holds(a, b, detail::Span{ta.front(), tb.back()}, scratch);
+  return impl_->varies->holds(a, b, detail::Span{from, to}, scratch);
 }
 
-// Two neighbours are one run when they need the same steps and none of those changes from the first step of the one to
-// the last of the other. Neighbours' spans overlap, so what holds over each of them holds over all of them together.
+// Two neighbours are one run when they need the same steps and none of those changes from the opening of the one to
+// the last step of the other. Neighbours' spans overlap, so what holds over each of them holds over all of them together.
 std::vector<OpenedScene::Run> OpenedScene::runs(std::int64_t first, std::int64_t end, const eval::Shutter& shutter) const {
   std::vector<Run> out;
   impl_->varies->runs(first, end, shutter, out);

@@ -1458,9 +1458,10 @@ bool Preparer::tracks() {
           break;
         }
         case S::ClipContent::StepClip: {  // C3 AD13: its value is its samples, one per frame
-          // A discrete one, or a held one (sample_mode Hold), changes only at a frame's start, so it
-          // holds from a frame's first shutter step to its last because step_times starts the steps
-          // at the frame's start; any other moves between its samples.
+          // A discrete one, or a held one (sample_mode Hold), changes only at a frame's start (start + kF, F the
+          // frame period rounded down, is at most k Flicks before frame k's, long after the frame before has
+          // closed), so every instant from a frame's opening to its last shutter step sees one sample; any
+          // other moves between its samples.
           ce.copies = step_copies(*clip.content_as_StepClip(), tr.property());
           ce.holds = ce.copies;
           auto r = resolved_.find({t, c});
@@ -2856,7 +2857,8 @@ void choose_shutter(S::PresetSettingsT& settings, std::uint32_t steps, std::uint
 
 std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter& shutter, std::uint32_t step) {
   const std::int64_t start = grid.frame_start(frame), length = grid.frame_start(frame + 1) - start;
-  return start + std::int64_t(__int128(step) * shutter.angle * length / (__int128(360) * shutter.steps));
+  if (shutter.steps == 1) return start;
+  return start + std::int64_t((2 * __int128(step) + 1) * shutter.angle * length / (__int128(720) * shutter.steps));
 }
 
 std::vector<std::int64_t> SceneEvaluator::step_times(std::int64_t frame, const Shutter& shutter) const {

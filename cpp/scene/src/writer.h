@@ -249,6 +249,11 @@ struct FrameContext {
   /// demand is compared with bit for bit (D19); empty, each is evaluated when needed.
   std::span<const EvaluatedScene> full;
   LayerRule* layers = nullptr;  // layered() will be asked for
+  /// The instant the frame's shutter opens: its start. Where something that the frame reads there (eval::read_at_opening)
+  /// is another at the first step, `opening` gives the scene there, up to date in what those reads need, to be read before
+  /// step 0 is asked for; null: the first step's scene serves.
+  std::int64_t opens = 0;
+  std::function<const Scene*()> opening;
 };
 
 /// The groups as a step holds them.
@@ -434,20 +439,24 @@ class Writer {
   template <class T>
   const T& realize(Slot<T>& slot, std::unique_ptr<T> made, std::uint64_t draws, std::uint64_t paths);
 
-  /// Tier 1 at the frame's instant (the first step's scene): the runs it shares with other frames, its own runs' draws
-  /// and its cards, the transforms of those per step to come (sections_at), as is the light; tier1() makes its runs
-  /// and seals the cards once every step is taken.
+  /// Tier 1 as the shutter opens: its own runs' draws and its cards, and which runs it shares with other frames. Their
+  /// transforms per step are to come (sections_at), as is the light.
+  void tier1_opening(const Scene& s0);
+  /// Before the first step's sections, whenever the frame is written: what the steps give, empty; the shared runs, the
+  /// origin and the exposure, from the first step's scene. tier1() makes the frame's runs and seals the cards once every
+  /// step is taken.
   void tier1_first();
   std::shared_ptr<const Scene3> tier1();
-  std::optional<Draw3> draw3d(std::uint32_t i);
-  /// Part x of the 3D objects as frames share it, where nothing of it changes over this one's instants (D21); null
-  /// where the frame writes it.
+  std::optional<Draw3> draw3d(const Scene& sc, std::uint32_t i);
+  /// Whether frames share part x of the 3D objects: nothing of it changes from this one's opening to its last step (D21).
+  bool shares_run3(std::uint32_t x) const;
+  /// That part as they share it; null where the frame writes it.
   const Stretch3* shared_run3(std::uint32_t x);
   Pose pose(const Scene& sc, std::uint32_t i) const;
   /// The kernel's parameters of node i at scene `sc`, appended to `out`.
   void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const;
   std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
-  std::optional<Card> card(std::uint32_t root);
+  std::optional<Card> card(const Scene& s0, std::uint32_t root);
   std::shared_ptr<const View> view(const Scene3& scene3) const;
   /// The overlay of scene k in paint order: resident records by reference to the generation's
   /// slots, a varying node's by reference to its kept block. The walk with D19 (a frame with inexact
@@ -523,9 +532,11 @@ class Writer {
   bool overlay_held_ = false;      // a resident overlay with no header: one step
   std::shared_ptr<Scene3> scene3_;  // null while nothing 3D shows
   struct Run {                      // the frame's runs in order: one it shares, or its own, whose draws are
-    std::shared_ptr<const Run3> shared;
-    BlockArray<Draw3> draws;
-    BlockArray<Hash> leaves;
+    std::int32_t part = -1;         // of one it shares, its part of the 3D objects
+    std::shared_ptr<const Run3> shared{};  // null until tier1_first, and after it where nothing of the part shows
+    BlockArray<Draw3> draws{};
+    BlockArray<Hash> leaves{};
+    bool shows() const { return shared || !draws.empty(); }
   };
   std::vector<Run> runs3_;
   std::vector<std::uint32_t> own3_;  // the nodes of the frame's own draws, run after run
@@ -542,8 +553,9 @@ class Writer {
   };
   std::vector<Placed> cards3_;  // parallel to scene3_'s cards
   std::vector<CameraStep> camera_steps_;
+  bool shows3_ = false;  // a 3D draw or a card
   float exposure_ = 0;
-  std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the frame's instant
+  std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening
   bool effects_finite_ = true;
   std::optional<eval::LightSteps> light_;  // a frame with a 3D draw or card: its light, step by step
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none

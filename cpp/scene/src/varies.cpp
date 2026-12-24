@@ -306,7 +306,7 @@ void Varies::join_changes() {
   changes_.shrink_to_fit();
 }
 
-bool Varies::own_changes(std::uint32_t slot, std::vector<Change>& out, std::vector<std::uint32_t>& seen) const {
+bool Varies::own_changes(std::uint32_t slot, std::vector<Change>& out, std::vector<std::uint32_t>& seen, bool within) const {
   const std::uint32_t s = ever_[slot];
   const EvalStep& step = e_.order[s];
   const eval::NodePrep& p = e_.nodes[step.node];
@@ -315,7 +315,8 @@ bool Varies::own_changes(std::uint32_t slot, std::vector<Change>& out, std::vect
     const auto& [ends, moving, stepped, constant] = tracks_[std::size_t(t)];
     for (std::int64_t b : ends) out.push_back({b, b});
     for (const auto& [start, end] : moving) out.push_back({start, end});
-    for (const Track::Stepped& c : stepped) out.push_back({c.first, c.last});
+    for (const Track::Stepped& c : stepped)
+      if (!within) out.push_back({c.first, c.last});
   };
   auto take_own = [&] {
     const auto own = own_times(s);
@@ -641,6 +642,11 @@ void Varies::one_epoch() {
   tagged_.clear();
   present_.clear();
   opacity_.clear();
+  // Until index_presence knows better, what is read at a frame's opening may need any step.
+  const bool opens = std::ranges::any_of(ever_, [&](std::uint32_t s) { return eval::read_at_opening(e_.nodes, e_.order[s]); });
+  opening_ = opens ? ranges_ : std::vector<Range>{};
+  opening_changes_ = opens ? changes_ : std::vector<Change>{};
+  opening_always_ = opens && always_;
 }
 
 std::uint32_t Varies::epoch(std::int64_t frame) const {
@@ -726,6 +732,28 @@ void Varies::needed(std::int64_t t, std::vector<std::uint32_t>& out) const {
   const std::uint32_t e = epoch_at(t);
   for (const Range* x = ranges_begin(e); x != ranges_end(e); ++x)
     for (std::uint32_t slot = x->begin; slot < x->end; ++slot) out.push_back(ever_[slot]);
+}
+
+bool Varies::opening_varies(std::int64_t t0, std::int64_t t1) const {
+  if (opening_always_) return true;
+  const auto next = std::partition_point(opening_changes_.begin(), opening_changes_.end(), [&](const Change& c) { return c.last <= t0; });
+  return next != opening_changes_.end() && next->first <= t1;
+}
+
+void Varies::opening_steps(std::int64_t from, std::int64_t to, Scratch& sc, std::vector<std::uint32_t>& out) const {
+  if (every_step_) return opening_steps(out);
+  out.clear();
+  const Span span = Span::between(from, to);
+  for (const Range& r : opening_)
+    for (std::uint32_t slot = r.begin; slot < r.end; ++slot)
+      if (carried_ ? step_varies<true>(slot, span, sc) : step_varies<false>(slot, span, sc)) out.push_back(ever_[slot]);
+  const Range *begin = opening_.data(), *end = begin + opening_.size();
+  carried_ ? clear_in<true>(begin, end, sc) : clear_in<false>(begin, end, sc);
+}
+
+void Varies::opening_steps(std::vector<std::uint32_t>& out) const {
+  out.clear();
+  for (const Range& r : opening_) out.insert(out.end(), ever_.begin() + r.begin, ever_.begin() + r.end);
 }
 
 bool Varies::any(std::int64_t frame, Span span, Scratch& sc) const {

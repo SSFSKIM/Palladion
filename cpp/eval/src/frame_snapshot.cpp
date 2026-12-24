@@ -9,11 +9,16 @@
 //   canonical encodings do (every field but the entity, scalars by their bits), a
 //   kernel's params per step slice. A node whose evaluation no later step runs again
 //   draws at each later step its step-0 draws, the same objects (Realizer::overlay).
-// - What is not per step (the background, exposure, materials, which Tier-1 draws and
-//   cards exist, a card's draws) is read at the shutter's opening, step 0. A lamp, the sky
-//   and the fill hold the distinct values they take over the steps (frame_light.h).
-// - Tier 1 is view-relative: the world's axes with the origin at the camera's
-//   position at step 0. A frame with no Tier-1 draw and no card holds the empty
+// - With several steps none stands at the shutter's opening, the frame's start (step_time).
+//   What a frame has once is read there, so that it is the same under any shutter: which
+//   Tier-1 draws and cards exist, their materials, a card's draws (read_at_opening). Where
+//   such a value differs from the first step's, the opening is evaluated for itself
+//   (evaluate_opening). The exposure is the first step's, which needs no evaluation, and the
+//   background is a constant. A lamp, the sky and the fill hold the distinct values they take
+//   over the steps (frame_light.h).
+// - Tier 1 is view-relative: the world's axes with the origin at the camera's position at
+//   the first step, as the camera and every place in the frame count from the same origin,
+//   whichever it is. A frame with no Tier-1 draw and no card holds the empty
 //   section, a zero exposure and the sentinel camera.
 // - 2D draws, in paint order (siblings by z_index, then by paint_rank, ties in node order;
 //   a node before its children): a fill when its alpha is above zero, then a stroke when its width
@@ -399,22 +404,26 @@ class Realizer {
   /// `reference`: the overlay's steps compared by canonical encoding (set_static_path), each
   /// step's scene evaluated whole into a FrameSteps of the Realizer's own. Otherwise the steps
   /// are evaluated into `steps`, a FrameSteps no other caller holds (Impl::take_steps), which
-  /// outlives the Realizer.
-  Realizer(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference, FrameSteps& steps)
-      : e_(e), reference_(reference), times_(times), steps_(reference ? own_ : steps) {
-    if (reference)
+  /// outlives the Realizer. `opens`: the frame's start.
+  Realizer(const SceneEvaluator::Impl& e, std::int64_t opens, std::span<const std::int64_t> times, bool reference, FrameSteps& steps)
+      : e_(e), reference_(reference), opens_(opens), times_(times), steps_(reference ? own_ : steps) {
+    if (reference) {
       for (std::int64_t t : times) steps_.scenes.push_back(e.evaluate(t));
-    else
+      steps_.opens_apart = opens != times[0];
+      if (steps_.opens_apart) steps_.opening = e.evaluate(opens);
+    } else {
       e.evaluate_steps(times, steps_);
+      e.evaluate_opening(opens, steps_);
+    }
     if (e.camera >= 0) {
       const Mat4& cam = steps_.scenes[0].nodes[std::size_t(e.camera)].world;
       origin_ = {cam[12], cam[13], cam[14]};
     }
     // A resource under path operations goes out by its hash only when every step draws it so;
-    // with one scene, each draw is that scene's own route.
+    // with one scene, each draw is that scene's own route, as on a card, drawn at the opening alone.
     if (steps_.size() > 1)
       for (std::uint32_t i : e.ops_on_resources)
-        for (std::size_t k = 0; k < steps_.size(); ++k)
+        for (std::size_t k = 0; prep(i).card < 0 && k < steps_.size(); ++k)
           if (steps_.node(k, i).geometry.kind == NodeGeometry::Kind::Path) {
             inline_.push_back(i);
             break;
@@ -448,6 +457,8 @@ class Realizer {
   }
 
  private:
+  static constexpr std::size_t kOpening = std::size_t(-1);  // node()'s and paint()'s k
+  const EvaluatedNode& node(std::size_t k, std::uint32_t i) const { return k == kOpening ? steps_.opened(i) : steps_.node(k, i); }
   std::size_t steps() const { return steps_.size(); }  // 1 for a held frame, however many shutter steps
   const NodePrep& prep(std::uint32_t i) const { return e_.nodes[i]; }
 
@@ -468,18 +479,18 @@ class Realizer {
 
   // -- 2D ---------------------------------------------------------------------------
 
-  /// Calls `emit` on the nodes under `siblings` in paint order at step `k`, skipping hidden
+  /// Calls `emit` on the nodes under `siblings` in paint order at step `k` (or kOpening), skipping hidden
   /// subtrees.
   template <class Emit>
   void paint(std::size_t k, std::span<const std::uint32_t> siblings, Emit&& emit) const {
     std::vector<std::uint32_t> order(siblings.begin(), siblings.end());
     const auto key = [&](std::uint32_t i) {
-      const EvaluatedNode& n = steps_.node(k, i);
+      const EvaluatedNode& n = node(k, i);
       return paint_key(prep(i).part, n[S::PropertyId::ZIndex][0], n[S::PropertyId::PaintRank][0]);
     };
     std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
     for (std::uint32_t i : order) {
-      if (prep(i).part == S::Part::Source || !steps_.node(k, i).visible) continue;
+      if (prep(i).part == S::Part::Source || !node(k, i).visible) continue;
       emit(i);
       paint(k, prep(i).children, emit);
     }
@@ -894,11 +905,9 @@ class Realizer {
 
   std::unique_ptr<S::Tier1SectionT> tier1() const {
     auto t = std::make_unique<S::Tier1SectionT>();
-    const EvaluatedScene& s0 = steps_.scenes[0];
     for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
       const NodePrep& p = prep(i);
-      const EvaluatedNode& n = s0.nodes[i];
-      if (!n.visible) continue;
+      if (!steps_.opened(i).visible) continue;
       // Independent: a Surface that sets PlanarInWorld is a draw and a card root.
       if (p.kind == S::NodeKind::Surface)
         if (auto d = draw3d(i)) t->draws.push_back(std::move(d));
@@ -950,7 +959,7 @@ class Realizer {
 
   std::unique_ptr<S::Tier1DrawT> draw3d(std::uint32_t i) const {
     const NodePrep& p = prep(i);
-    const EvaluatedNode& n = steps_.scenes[0].nodes[i];
+    const EvaluatedNode& n = steps_.opened(i);
     const float alpha = f32(clamp01(n.opacity));
     if (!(alpha > 0)) return nullptr;
     auto d = std::make_unique<S::Tier1DrawT>();
@@ -1017,25 +1026,24 @@ class Realizer {
     return d;
   }
 
-  /// Node i's transform in the frame of its ancestor `root`: the local transforms
+  /// Node i's transform at the opening in the frame of its ancestor `root`: the local transforms
   /// from just below the root down to i, composed (the identity for the root),
   /// never an inverse, which a flattened card (a zero scale) does not have.
-  Mat4 in_card_frame(const EvaluatedScene& sc, std::uint32_t i, std::uint32_t root) const {
+  Mat4 in_card_frame(std::uint32_t i, std::uint32_t root) const {
     static constexpr Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     Mat4 m = kIdentity;
-    for (std::uint32_t j = i; j != root; j = std::uint32_t(prep(j).parent)) m = multiply(sc.nodes[j].local, m);
+    for (std::uint32_t j = i; j != root; j = std::uint32_t(prep(j).parent)) m = multiply(steps_.opened(j).local, m);
     return m;
   }
 
-  /// An in-world card: its root's plane per step, and the 2D content on it at step 0
-  /// in plane units.
+  /// An in-world card: its root's plane per step, and the 2D content on it at the
+  /// opening in plane units.
   std::unique_ptr<S::InWorldCardT> card(std::uint32_t root) const {
-    const EvaluatedScene& s0 = steps_.scenes[0];
     auto c = std::make_unique<S::InWorldCardT>();
     const std::uint32_t self[1] = {root};
-    paint(0, self, [&](std::uint32_t i) {
+    paint(kOpening, self, [&](std::uint32_t i) {
       if (prep(i).draws_2d() && prep(i).card == std::int32_t(root))
-        draws(s0.nodes[i], i, s0.time, in_card_frame(s0, i, root), c->draws);
+        draws(steps_.opened(i), i, opens_, in_card_frame(i, root), c->draws);
     });
     if (c->draws.empty()) return nullptr;
     c->entity = prep(root).entity;
@@ -1093,6 +1101,7 @@ class Realizer {
 
   const SceneEvaluator::Impl& e_;
   const bool reference_;
+  const std::int64_t opens_;
   const std::span<const std::int64_t> times_;
   FrameSteps own_;  // the reference path's steps
   // The frame's steps (FrameSteps: a later step owns only the nodes it ran again): own_, or
@@ -1177,13 +1186,13 @@ class BuilderLease {
   bool done_ = false;
 };
 
-Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference) {
+Realized realize(const SceneEvaluator::Impl& e, std::int64_t opens, std::span<const std::int64_t> times, bool reference) {
   // Declared before the Realizer, which reads it, so that it outlives it. The reference path
   // takes none: its steps are evaluated whole, as they always were, into the Realizer's own.
   std::optional<StepsLease> lease;
   FrameSteps none;
   if (!reference) lease.emplace(e);
-  const Realizer realizer(e, times, reference, lease ? **lease : none);
+  const Realizer realizer(e, opens, times, reference, lease ? **lease : none);
   FrameObjects frame;  // its borrowed slots are null once it goes: only the packed bytes leave
   realizer.run(frame);
   const S::FrameSnapshotT* const snapshot = &frame.tree();
@@ -1542,7 +1551,8 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   if (!impl_->unbaked.empty() && !impl_->missing_bakes(impl_->snapshot_nodes, diagnostics)) return std::nullopt;
   const std::vector<std::int64_t> times = step_times(frame, shutter);
   const bool fast = g_static_path.load(std::memory_order_relaxed);
-  Realized r = realize(*impl_, times, !fast);
+  const std::int64_t opens = impl_->grid.frame_start(frame);
+  Realized r = realize(*impl_, opens, times, !fast);
   // K5.d's counts, for tests (Impl::rebase): this frame's, once; the self-check's run below is not counted.
   if (r.rebase.first) impl_->rebase.rebased.fetch_add(r.rebase.first, std::memory_order_relaxed);
   if (r.rebase.second) impl_->rebase.culled.fetch_add(r.rebase.second, std::memory_order_relaxed);
@@ -1550,7 +1560,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   // The reference path gives the same bytes and the same curves unresolved: checked
   // where a defect would be found (ir/self_check.h).
   if (fast && ir::self_check() && reference_checked(frame)) {
-    const Realized want = realize(*impl_, times, true);
+    const Realized want = realize(*impl_, opens, times, true);
     if (r.bytes != want.bytes || r.unresolved != want.unresolved) {
       std::fprintf(stderr, "palladion: frame %lld at %u shutter steps differs from the reference path's\n",
                    static_cast<long long>(frame), shutter.steps);

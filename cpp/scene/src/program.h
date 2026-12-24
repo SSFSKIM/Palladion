@@ -167,6 +167,14 @@ class Varies {
   void steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
   /// The steps needed at instant t, ascending: what a scene copied from the resident scene runs at t.
   void needed(std::int64_t t, std::vector<std::uint32_t>& out) const;
+  // A frame reads some of its values once, as its shutter opens (eval::read_at_opening), and with several steps none
+  // stands there. What those values need is needed at every frame, so it is the same in every epoch.
+  /// Whether one of them changes after t0 and by t1, both of one frame. It says so of more than does: of a curve on a card
+  /// that moves, and of a track where a clip runs that a frame's opening and its steps see alike.
+  bool opening_varies(std::int64_t t0, std::int64_t t1) const;
+  /// Of the steps those values need, the ones that can vary between instants `from` and `to`, ascending; and all of them.
+  void opening_steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
+  void opening_steps(std::vector<std::uint32_t>& out) const;
   /// Whether a step needed at `frame` can vary over `span`.
   bool any(std::int64_t frame, Span span, Scratch& scratch) const;
   /// Whether frames a and b need the same steps and none of them can vary over `span`.
@@ -185,7 +193,7 @@ class Varies {
   /// its subtree draw); at the other frames its paint step runs for its visibility alone, if at all. Empty when off.
   const Frames& opacity_needed(std::uint32_t node) const { return opacity_[node]; }
   /// OpenedScene::runs over [first, end) at `shutter`: neighbours (f - 1, f) are one run when
-  /// they need the same steps and none of those changes from f - 1's first instant to f's last.
+  /// they need the same steps and none of those changes from f - 1's opening to f's last instant.
   void runs(std::int64_t first, std::int64_t end, const eval::Shutter& shutter, std::vector<OpenedScene::Run>& out) const;
 
   /// Everything that makes a step vary by itself, joined over the steps and disjoint, in order of time: a span
@@ -302,8 +310,9 @@ class Varies {
   bool always_ = false;
   void join_changes();
   /// What makes step ever()[slot] vary by itself (join_changes' sources, step by step): its own
-  /// changes into `out`, and whether every span varies.
-  bool own_changes(std::uint32_t slot, std::vector<Change>& out, std::vector<std::uint32_t>& placed_seen) const;
+  /// changes into `out`, and whether every span varies. `within`: of a frame's own instants alone, over which a step clip of
+  /// a discrete property holds (eval ClipEval::holds).
+  bool own_changes(std::uint32_t slot, std::vector<Change>& out, std::vector<std::uint32_t>& placed_seen, bool within = false) const;
 
   // Presence (index_presence): per epoch its first frame (epoch 0's INT64_MIN), its stretches of slots
   // (ranges_[epoch_at_[e], epoch_at_[e + 1])), and whether a step it needs varies at every instant.
@@ -319,6 +328,10 @@ class Varies {
     std::uint32_t slot;
   };
   std::vector<Tagged> tagged_;
+  // opening_steps' stretches of slots, and the changes of what is read, joined and in order of time.
+  std::vector<Range> opening_;
+  std::vector<Change> opening_changes_;
+  bool opening_always_ = false;
   std::vector<Frames> present_;  // per node (present())
   std::vector<Frames> opacity_;  // per node (opacity_needed())
 };
