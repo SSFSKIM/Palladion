@@ -341,5 +341,623 @@ TEST(OutlineCapture, ARandomPairMixesInTheSceneAsItsRuleSays) {
   EXPECT_GT(moved, 100);
 }
 
+// ------------------------------------------------------------------ one object, its drawings one after another
+
+constexpr double kStep = 1e-12;
+
+const curve::PathD kSquare{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}};
+const curve::PathD kTriangle{{0, 1, 1, 4}, {0, 0, 2, 0, 1, 2}};
+/// A ring: a contour, and a hole wound as it is.
+const curve::PathD kRing{{0, 1, 1, 1, 4, 0, 1, 1, 1, 4}, {-2, -2, 2, -2, 2, 2, -2, 2, -1, -1, 1, -1, 1, 1, -1, 1}};
+
+/// Spans of a scene: intervals of a number of frames from a frame (of none, an instant).
+struct Film {
+  Package s;
+  std::vector<std::uint32_t> all;
+  std::uint32_t span(std::int64_t from, std::int64_t length) {
+    const std::uint32_t iv = s.frames(length);
+    all.push_back(from == 0 ? iv : s.seq({s.frames(from), iv}));
+    return iv;
+  }
+  void finish(std::int64_t frames) {
+    all.push_back(s.frames(frames));
+    s.t().root = s.par(all);
+  }
+  std::unique_ptr<Built> built(std::int64_t frames) {
+    finish(frames);
+    return build(s);
+  }
+};
+/// What node `n` draws at an instant, in its own coordinates.
+Points points_at(const SceneEvaluator& e, std::int64_t t, std::uint32_t n) { return drawn(e, e.evaluate(t).nodes[n]).path.points; }
+
+void warp(Package& s, std::uint32_t node, std::uint32_t interval, E x, E y) {
+  S::WarpClipT w;
+  w.map = std::make_unique<S::ExprRefT>();
+  w.map->outputs = {x.id, y.id};
+  S::ClipContentUnion u;
+  u.Set(std::move(w));
+  s.clip(node, P::Geometry, interval, std::move(u));
+}
+
+TEST(OutlineCapture, ItsOwnEndIsItsOwnPointsToTheLastBit) {
+  // An object that does not move from its shape at 0, wherever it lies, and whose end is where the other lies at 1; its
+  // own shape, chosen again, is the resource itself.
+  Film f;
+  auto& s = f.s;
+  const auto other = s.path(0, bytes_of(kTriangle));
+  s.base(other, P::Angle, constant({0.7}));
+  const auto during = f.span(2, 8);
+  const auto node = std::uint32_t(s.pkg->composition->nodes.size()) + 1;
+  std::vector<S::PathSourceUnion> k;
+  const curve::PathD own{{0, 3, 3, 4}, {0.1, 0.2, 0.3, 1.7, 2.2, 1.1, 1.9, 0.3, 1.2, -0.7, 0.4, -0.9, 0.1, 0.2}};
+  k.push_back(resource(s, bytes_of(own)));
+  const E a = progress(s, during);
+  k.push_back(s.captured({node, 1}, {other}, during, straight(s, a)));
+  ASSERT_EQ(object(s, 0, std::move(k)), node);
+  s.base(node, P::Angle, constant({0.3}));
+  s.base(node, P::Skew, constant({0.4, 0, 0}));
+  choose(s, node, f.span(2, 0), 2);
+  choose(s, node, f.span(12, 0), 1);
+  const auto b = f.built(14);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::int64_t at = f.s.frame;
+  const Points start = points_at(*e, 2 * at, node);
+  const curve::Aligned alone = curve::align(curve::manim_points(own), curve::manim_points(kTriangle), curve::MorphRule::Manim);
+  EXPECT_TRUE(same_bits(start, alone.source));
+  const EvaluatedScene end = e->evaluate(10 * at);
+  EXPECT_LT(far_apart(through(end.nodes[node].world, drawn(*e, end.nodes[node]).path.points),
+                      through(end.nodes[other].world, alone.target)),
+            kStep);
+  EXPECT_EQ(e->evaluate(at).nodes[node].geometry.kind, NodeGeometry::Kind::PathResource);
+  EXPECT_EQ(e->evaluate(13 * at).nodes[node].geometry.resource, e->evaluate(0).nodes[node].geometry.resource);
+}
+
+TEST(OutlineCapture, AChangeMayBeginInsideAnother) {
+  // At frame 6, halfway through the change to the triangle, the object turns to the ring: from the outline it draws
+  // there, which goes on as that one would where the second runs back, and it moves all the while.
+  Film f;
+  auto& s = f.s;
+  const auto tri = s.path(0, bytes_of(kTriangle)), ring = s.path(0, bytes_of(kRing));
+  s.base(ring, P::Translation, constant({1, 0.5, 0}));
+  const auto one = f.span(2, 8), two = f.span(6, 8);
+  const E a = progress(s, one), b = progress(s, two), c = progress(s, f.span(14, 4));
+  const auto node = std::uint32_t(s.pkg->composition->nodes.size());
+  std::vector<S::PathSourceUnion> k;
+  k.push_back(resource(s, bytes_of(kSquare)));
+  k.push_back(s.captured({node, 1}, {tri}, one, straight(s, a)));
+  k.push_back(s.captured({node, 2}, {ring}, two, straight(s, b)));
+  k.push_back(s.captured({node, 3}, {node, 1}, f.span(14, 4), straight(s, c)));
+  ASSERT_EQ(object(s, 0, std::move(k)), node);
+  s.tween(node, P::Translation, f.span(0, 20), constant({0, 0, 0}), constant({3, -2, 0}));
+  s.tween(node, P::Skew, f.span(0, 20), constant({0, 0, 0}), constant({0.6, 0, 0}));
+  for (const auto& [at, choice] : {std::pair{2, 2.0}, std::pair{6, 3.0}, std::pair{14, 4.0}, std::pair{18, 1.0}})
+    choose(s, node, f.span(at, 0), choice);
+  const auto built = f.built(22);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::int64_t at = s.frame;
+  const auto manim = [](const curve::PathD& p) { return curve::manim_points(p); };
+  // At frame 6 the first is half the square and half the triangle.
+  const curve::Aligned first = curve::align(manim(kSquare), manim(kTriangle), curve::MorphRule::Manim);
+  Points half(first.source.size());
+  const auto mixed = [&](std::int64_t t) {
+    const EvaluatedScene scene = e->evaluate(t);
+    return through(scene.nodes[node].world, drawn(*e, scene.nodes[node]).path.points);
+  };
+  const EvaluatedScene start = e->evaluate(2 * at), turn_at = e->evaluate(6 * at);
+  const Points square = through(start.nodes[node].world, first.source);
+  for (std::size_t i = 0; i < half.size(); ++i) half[i] = 0.5 * square[i] + 0.5 * first.target[i];
+  // `half` lies in the scene at frame 2; the object has gone on since.
+  const auto carried = [&](const Points& p, const Mat4& from, const Mat4& to) {
+    const double det = from[0] * from[5] - from[1] * from[4];
+    Points q = p;
+    for (std::size_t i = 0; i + 1 < p.size(); i += 2) {
+      const double x = p[i] - from[12], y = p[i + 1] - from[13];
+      q[i] = (from[5] * x - from[4] * y) / det, q[i + 1] = (from[0] * y - from[1] * x) / det;
+    }
+    return through(to, q);
+  };
+  const curve::Aligned second =
+      curve::align(curve::aligned_manim_points({first.verbs, carried(half, start.nodes[node].world, turn_at.nodes[node].world)}),
+                   through(turn_at.nodes[ring].world, manim(kRing)), curve::MorphRule::Manim);
+  EXPECT_LT(far_apart(mixed(6 * at), second.source), kStep);
+  Points later(second.source.size());
+  for (std::size_t i = 0; i < later.size(); ++i) later[i] = 0.25 * second.source[i] + 0.75 * second.target[i];
+  EXPECT_LT(far_apart(mixed(12 * at), carried(later, turn_at.nodes[node].world, e->evaluate(12 * at).nodes[node].world)), kStep);
+  // It draws the ring to the end and comes back to its own square, bit for bit.
+  const Points before = points_at(*e, 14 * at - 1, node), after = points_at(*e, 14 * at, node);
+  EXPECT_LT(far_apart(before, after), 1e-6);
+  const Points home = points_at(*e, 18 * at - 1, node), own = points_at(*e, 18 * at, node);
+  EXPECT_EQ(own, kSquare.points);
+  EXPECT_NEAR(home.front(), own.front(), 1e-6);
+  EXPECT_EQ(built->container->package()->baked()->outlines()->size(), 3u);
+}
+
+TEST(OutlineCapture, AnEndIsAnotherNodesOutlineAtThatInstant) {
+  // A follower goes from what the first object draws halfway through its own change, one instant and no other, and with
+  // `at_end` from what it draws in the left limit of its own end.
+  for (const bool at_end : {false, true}) {
+    SCOPED_TRACE(at_end);
+    Film f;
+    auto& s = f.s;
+    const auto tri = s.path(0, bytes_of(kTriangle));
+    const auto one = f.span(0, 8), two = f.span(4, 2);
+    const E a = progress(s, one), c = progress(s, two);
+    const auto first = std::uint32_t(s.pkg->composition->nodes.size());
+    std::vector<S::PathSourceUnion> k;
+    k.push_back(resource(s, bytes_of(kSquare)));
+    k.push_back(s.captured({first, 1}, {tri}, one, straight(s, a)));
+    object(s, 0, std::move(k), 2);
+    std::vector<S::PathSourceUnion> q;
+    q.push_back(s.captured({.node = first, .at_end = at_end}, {tri}, two, straight(s, c)));
+    const auto follower = object(s, 0, std::move(q));
+    const auto built = f.built(10);
+    ASSERT_TRUE(built);
+    const auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const double p = at_end ? 6.0 / 8 : 4.0 / 8;
+    const curve::Aligned x = curve::align(curve::manim_points(kSquare), curve::manim_points(kTriangle), curve::MorphRule::Manim);
+    Points want(x.source.size());
+    for (std::size_t i = 0; i < want.size(); ++i) want[i] = (1 - p) * x.source[i] + p * x.target[i];
+    const Points got = points_at(*e, 4 * s.frame, follower);
+    EXPECT_LT(far_apart(curve::aligned_manim_points({x.verbs, want}),
+                        curve::aligned_manim_points(drawn(*e, e->evaluate(4 * s.frame).nodes[follower]).path)),
+              kStep);
+    EXPECT_FALSE(got.empty());
+  }
+}
+
+TEST(OutlineCapture, AnEmptyDrawingIsAPoint) {
+  // An end whose Choice picks nothing is the point at its node's origin, one without a node the scene's origin, one of an
+  // outline without a point the scene's too; a `point` of a group the middle of what it holds.
+  Film f;
+  auto& s = f.s;
+  const auto during = f.span(0, 4);
+  const E a = progress(s, during);
+  std::vector<S::PathSourceUnion> none;
+  none.push_back(resource(s, bytes_of(kSquare)));
+  const auto nothing = object(s, 0, std::move(none), 0);
+  s.base(nothing, P::Translation, constant({3, 1, 0}));
+  const auto empty = s.path(0, path_data({}, {}));
+  s.base(empty, P::Translation, constant({5, 5, 0}));
+  const auto group = s.group();
+  s.base(s.path(group, bytes_of(kSquare)), P::Translation, constant({4, 0, 0}));
+  s.base(s.path(group, bytes_of(kSquare)), P::Translation, constant({6, -3, 0}));
+  std::vector<End> ends = {{nothing}, {nothing, 0}, {.point = true}, {empty}, {.node = group, .point = true},
+                           {.node = group, .point = true, .move = {s.b.constant(1), s.b.constant(-2)}}};
+  const std::vector<std::array<double, 2>> at = {{3, 1}, {3, 1}, {0, 0}, {0, 0}, {5, -1.5}, {4, 0.5}};
+  std::vector<std::uint32_t> nodes;
+  for (const End& end : ends) {
+    const auto node = std::uint32_t(s.pkg->composition->nodes.size());
+    std::vector<S::PathSourceUnion> k;
+    k.push_back(resource(s, bytes_of(kSquare)));
+    k.push_back(s.captured({node, 1}, end, during, straight(s, a)));
+    object(s, 0, std::move(k), 2);
+    s.base(node, P::Scale, constant({2, 2, 1}));
+    nodes.push_back(node);
+  }
+  const auto built = f.built(6);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene end = e->evaluate(4 * s.frame);
+  for (std::size_t i = 0; i < nodes.size(); ++i) {
+    const Points p = through(end.nodes[nodes[i]].world, drawn(*e, end.nodes[nodes[i]]).path.points);
+    ASSERT_FALSE(p.empty()) << i;
+    for (std::size_t j = 0; j < p.size(); ++j) EXPECT_NEAR(p[j], at[i][j % 2], 1e-12) << i;
+  }
+}
+
+TEST(OutlineCapture, ATrimAndADashOfItsOwnGoOnCuttingIt) {
+  // Its own end is taken whole, since its trim cuts what it draws; undashed where its drawing is dashed, and dashed
+  // where that drawing states a look without one.
+  for (const bool plain : {false, true}) {
+    SCOPED_TRACE(plain);
+    Film f;
+    auto& s = f.s;
+    const auto tri = s.path(0, bytes_of(kTriangle));
+    const auto during = f.span(0, 4);
+    const E a = progress(s, during);
+    const auto node = std::uint32_t(s.pkg->composition->nodes.size());
+    std::vector<S::PathSourceUnion> k;
+    k.push_back(resource(s, bytes_of(kSquare)));
+    k.push_back(s.captured({node, 1}, {tri}, during, straight(s, a)));
+    object(s, 0, std::move(k), 2);
+    auto& path = *s.pkg->composition->nodes[node]->kind.AsPath2D();
+    path.dash = std::make_unique<S::DashT>();
+    path.dash->count = 3;
+    if (plain) path.source.AsPathSwitch()->alternates[1]->look = std::make_unique<S::PathLookT>();
+    s.base(node, P::TrimEnd, constant({0.5}));
+    // The same drawings by themselves.
+    const auto alone = [&](const curve::PathD& p, bool dashed, bool trimmed) {
+      const auto n = s.path(0, bytes_of(p));
+      if (dashed) {
+        auto& q = *s.pkg->composition->nodes[n]->kind.AsPath2D();
+        q.dash = std::make_unique<S::DashT>();
+        q.dash->count = 3;
+      }
+      if (trimmed) s.base(n, P::TrimEnd, constant({0.5}));
+      return n;
+    };
+    const auto cut = alone(kSquare, !plain, true), dashed = alone(kSquare, true, false);
+    const auto built = f.built(6);
+    ASSERT_TRUE(built);
+    const auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const EvaluatedScene start = e->evaluate(0);
+    if (!plain) {  // at 0 it is the dashed and trimmed square, up to the raise of its lines
+      const Outline got = drawn(*e, start.nodes[node]), want = drawn(*e, start.nodes[cut]);
+      EXPECT_LT(far_apart(curve::manim_points(got.path), curve::manim_points(want.path)), 1e-9);
+    } else {  // the dashes of the square, cut as the pair asks, the first half of them
+      const curve::Aligned pair = curve::align(curve::manim_points(drawn(*e, start.nodes[dashed]).path),
+                                               curve::manim_points(kTriangle), curve::MorphRule::Manim);
+      const Points all = curve::aligned_manim_points({pair.verbs, pair.source});
+      const Points some = curve::aligned_manim_points(drawn(*e, start.nodes[node]).path);
+      ASSERT_LT(some.size(), all.size());
+      ASSERT_GE(some.size(), 16u);
+      for (std::size_t i = 0; i < 16; ++i) EXPECT_NEAR(some[i], all[i], 1e-9) << i;
+    }
+  }
+}
+
+// ------------------------------------------------------------------ looks
+
+TEST(PathLook, StandsInThePlaceOfTheNodesOwnWhileItsDrawingIsDrawn) {
+  Film f;
+  auto& s = f.s;
+  std::vector<S::PathSourceUnion> k;
+  k.push_back(resource(s, bytes_of(kRing)));
+  k.push_back(resource(s, bytes_of(kRing)));
+  k.push_back(resource(s, bytes_of(kRing)));
+  const auto node = object(s, 0, std::move(k));
+  s.base(node, P::StrokeWidth, constant({0.1}));
+  auto& path = *s.pkg->composition->nodes[node]->kind.AsPath2D();
+  path.fill_rule = S::FillRule::EvenOdd, path.join = S::LineJoin::Bevel, path.cap = S::LineCap::Round;
+  auto& look = path.source.AsPathSwitch()->alternates[1]->look;
+  look = std::make_unique<S::PathLookT>();
+  look->join = S::LineJoin::Miter, look->cap = S::LineCap::Square, look->miter_limit = 7;
+  look->dash = std::make_unique<S::DashT>();
+  look->dash->count = 4;
+  choose(s, node, f.span(1, 0), 2);
+  choose(s, node, f.span(2, 0), 3);
+  // Each drawing alone, its look its node's own.
+  std::vector<std::uint32_t> own;
+  for (const int which : {0, 1, 2}) {
+    own.push_back(s.path(0, bytes_of(kRing)));
+    s.base(own.back(), P::FillOpacity, constant({1}));
+    s.base(own.back(), P::StrokeWidth, constant({0.1}));
+    auto& p = *s.pkg->composition->nodes[own.back()]->kind.AsPath2D();
+    if (which == 1) {
+      p.join = S::LineJoin::Miter, p.cap = S::LineCap::Square, p.miter_limit = 7;
+      p.dash = std::make_unique<S::DashT>();
+      p.dash->count = 4;
+    } else {
+      p.fill_rule = S::FillRule::EvenOdd, p.join = S::LineJoin::Bevel, p.cap = S::LineCap::Round;
+    }
+  }
+  const auto built = f.built(4);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t frame = 0; frame < 4; ++frame) {
+    SCOPED_TRACE(frame);
+    const auto bytes = snapshot_of(*e, frame);
+    const auto& draws = *root(bytes).overlay()->steps()->Get(0)->draws();
+    // A node's draws, as text without what says whose they are.
+    const auto of = [&](std::uint32_t n) {
+      std::vector<std::string> out;
+      for (const S::Draw2D* d : draws) {
+        if (d->entity() != n + 1) continue;
+        std::unique_ptr<S::Draw2DT> t(d->UnPack());
+        t->entity = 0;
+        flatbuffers::FlatBufferBuilder fbb;
+        fbb.Finish(S::Draw2D::Pack(fbb, t.get()));
+        out.emplace_back(reinterpret_cast<const char*>(fbb.GetBufferPointer()), fbb.GetSize());
+      }
+      return out;
+    };
+    EXPECT_EQ(of(node), of(own[std::size_t(std::min<std::int64_t>(frame, 2))]));
+    EXPECT_FALSE(of(node).empty());
+  }
+}
+
+// ------------------------------------------------------------------ a glyph's outlines
+
+TEST(GlyphOutlines, ALetterBecomesAnotherShapeAndComesBack) {
+  Film f;
+  auto& s = f.s;
+  HandEquation h = three_items(s, true, s.group());
+  s.base(h.node, P::Translation, constant({0.5, 1, 0}));
+  s.base(h.node, P::Scale, constant({1.5, 0.8, 1}));
+  const auto tri = s.path(0, bytes_of(kTriangle));
+  const auto during = f.span(2, 4);
+  const E a = progress(s, during);
+  const std::uint32_t letter = h.glyphs[1];
+  s.tween(letter, P::Translation, f.span(0, 8), constant({0, 0, 0}), constant({1, 1, 0}));
+  auto& glyph = *s.pkg->composition->nodes[letter]->kind.AsGlyph();
+  glyph.outlines.push_back(std::make_unique<S::PathAlternateT>());
+  glyph.outlines[0]->source = s.captured({letter, 0}, {tri}, during, straight(s, a));
+  choose(s, letter, f.span(2, 0), 1);
+  choose(s, letter, f.span(8, 0), 0);
+  f.finish(10);
+  const auto built = build_typeset(s, [&](ir::PackageBuild& b) { h.typeset(b); });
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::int64_t at = s.frame;
+  // At its start the outline lies where the letter does (its item's placement is in its points), at its end on the
+  // triangle, carried by the way the letter has gone since.
+  const auto scene_points = [&](std::int64_t t, std::uint32_t n) {
+    const EvaluatedScene scene = e->evaluate(t);
+    const Outline o = drawn(*e, scene.nodes[n]);
+    return through(scene.nodes[n].world, n == letter && !o.path.verbs.empty() && scene.nodes[n][P::Choice][0] == 1
+                                             ? curve::aligned_manim_points(o.path)
+                                             : curve::manim_points(o.path));
+  };
+  const Points before = scene_points(2 * at - 1, letter), start = scene_points(2 * at, letter);
+  // The letter's line and cubic, cut as the triangle's three asks.
+  EXPECT_NEAR(before[0], start[0], 1e-6);
+  EXPECT_NEAR(before[1], start[1], 1e-6);
+  EXPECT_NEAR(before[before.size() - 2], start[start.size() - 2], 1e-6);
+  EXPECT_NEAR(before.back(), start.back(), 1e-6);
+  const EvaluatedScene s2 = e->evaluate(2 * at), s6 = e->evaluate(6 * at);
+  const Points end = scene_points(6 * at, letter), want = scene_points(2 * at, tri);
+  for (std::size_t i = 0; i + 1 < end.size(); i += 2) {
+    EXPECT_NEAR(end[i], want[i] + s6.nodes[letter].world[12] - s2.nodes[letter].world[12], 1e-12);
+    EXPECT_NEAR(end[i + 1], want[i + 1] + s6.nodes[letter].world[13] - s2.nodes[letter].world[13], 1e-12);
+  }
+  EXPECT_EQ(e->evaluate(9 * at).nodes[letter].geometry.kind, NodeGeometry::Kind::PathResource);
+  // A glyph of its paint's: the letter's colours, and no draw of any other letter changed.
+  const auto still = snapshot_of(*e, 1), later = snapshot_of(*e, 4);
+  EXPECT_EQ(root(still).overlay()->steps()->Get(0)->draws()->size(), root(later).overlay()->steps()->Get(0)->draws()->size());
+}
+
+// ------------------------------------------------------------------ warps
+
+TEST(WarpOfADrawing, StandsWhileChoiceKeepsTheValueItHadAtItsStart) {
+  // Two squares of one object. A warp on the first over frames 1 to 3, held; the second drawn from 4 to 6, unwarped but
+  // for the warp that begins on it at 5; the first again from 6, with its own warp still held and not the other's.
+  Film f;
+  auto& s = f.s;
+  std::vector<S::PathSourceUnion> k;
+  k.push_back(resource(s, bytes_of(kSquare)));
+  k.push_back(resource(s, bytes_of(kSquare)));
+  const auto node = object(s, 0, std::move(k));
+  const E p = s.b.param(0), x = s.b.param(1), y = s.b.param(2);
+  warp(s, node, f.span(1, 2), x + p, y);
+  warp(s, node, f.span(5, 1), x, y + p * 2.0);
+  choose(s, node, f.span(4, 0), 2);
+  choose(s, node, f.span(6, 0), 1);
+  const auto box = s.path(0, unit_square());
+  s.base(box, P::Translation, expr({read(s, node, C::PointsBox, 3).id, read(s, node, C::PointsBox, 4).id, s.b.constant(0).id}));
+  const auto built = f.built(9);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::vector<std::pair<double, std::array<double, 2>>> want = {
+      {0, {1, 1}}, {2, {1.5, 1}}, {3, {2, 1}}, {4, {1, 1}}, {5, {1, 1}}, {5.5, {1, 2}}, {6, {2, 1}}, {8, {2, 1}}};
+  for (const auto& [frame, corner] : want) {
+    const EvaluatedScene scene = e->evaluate(std::int64_t(frame * double(s.frame)));
+    EXPECT_NEAR(scene.nodes[node].bounds.max[0], corner[0], 1e-12) << frame;
+    EXPECT_NEAR(scene.nodes[node].bounds.max[1], corner[1], 1e-12) << frame;
+    EXPECT_NEAR(scene.nodes[box][P::Translation][0], corner[0], 1e-12) << frame;
+    EXPECT_NEAR(scene.nodes[box][P::Translation][1], corner[1], 1e-12) << frame;
+  }
+}
+
+TEST(WarpOfADrawing, AnOutlineTakesADrawingWithItsWarps) {
+  // The object's own shape, warped and held, is where it goes from; and what it draws then may be warped in turn.
+  Film f;
+  auto& s = f.s;
+  const auto tri = s.path(0, bytes_of(kTriangle));
+  const auto during = f.span(4, 4);
+  const E a = progress(s, during);
+  const auto node = std::uint32_t(s.pkg->composition->nodes.size());
+  std::vector<S::PathSourceUnion> k;
+  k.push_back(resource(s, bytes_of(kSquare)));
+  k.push_back(s.captured({node, 1}, {tri}, during, straight(s, a)));
+  object(s, 0, std::move(k));
+  const E p = s.b.param(0), x = s.b.param(1), y = s.b.param(2);
+  warp(s, node, f.span(1, 2), x + p, y);
+  warp(s, node, f.span(9, 1), x, y - p);
+  choose(s, node, f.span(4, 0), 2);
+  const auto built = f.built(12);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto corner = [&](std::int64_t frame) { return e->evaluate(frame * s.frame).nodes[node].bounds; };
+  EXPECT_NEAR(corner(4).max[0], 2, 1e-12);
+  EXPECT_NEAR(corner(4).min[0], 0, 1e-12);
+  EXPECT_NEAR(corner(8).max[1], 2, 1e-12);
+  EXPECT_NEAR(corner(11).max[1], 1, 1e-12);
+}
+
+// ------------------------------------------------------------------ reads
+
+TEST(ReadDrawing, IsTheBoxOfThatDrawingWhateverIsDrawn) {
+  Film f;
+  auto& s = f.s;
+  const auto tri = s.path(0, bytes_of(kTriangle));
+  const auto during = f.span(2, 4);
+  const E a = progress(s, during);
+  const auto node = std::uint32_t(s.pkg->composition->nodes.size());
+  std::vector<S::PathSourceUnion> k;
+  k.push_back(resource(s, bytes_of(kSquare)));
+  k.push_back(s.captured({node, 1}, {tri}, during, straight(s, a)));
+  object(s, 0, std::move(k));
+  s.base(node, P::Translation, constant({1, 1, 0}));
+  s.base(node, P::TrimEnd, constant({0.25}));
+  s.base(s.path(node, bytes_of(kSquare)), P::Translation, constant({9, 9, 0}));  // a child, which is not in it
+  const E p = s.b.param(0), x = s.b.param(1), y = s.b.param(2);
+  warp(s, node, f.span(0, 1), x + p, y);
+  choose(s, node, f.span(2, 0), 2);
+  std::array<std::uint32_t, 2> marks{};
+  for (const std::uint32_t drawing : {1u, 2u}) {
+    marks[drawing - 1] = s.path(0, unit_square());
+    s.base(marks[drawing - 1], P::Translation,
+           expr({read(s, node, C::PointsBox, 3, P::Translation, drawing).id,
+                 read(s, node, C::AnchorBox, 4, P::Translation, drawing).id, s.b.constant(0).id}));
+  }
+  const auto built = f.built(8);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const std::int64_t frame : {0, 1, 3, 4, 6, 7}) {
+    SCOPED_TRACE(frame);
+    const EvaluatedScene scene = e->evaluate(frame * s.frame);
+    // The whole square, its warp with it, untrimmed: before the change and after it.
+    EXPECT_NEAR(scene.nodes[marks[0]][P::Translation][0], frame == 0 ? 2 : 3, 1e-12);
+    EXPECT_NEAR(scene.nodes[marks[0]][P::Translation][1], 2, 1e-12);
+    // The change's outline: at its start the warped square, at its end the triangle.
+    const double at = std::clamp((double(frame) - 2) / 4, 0.0, 1.0);
+    EXPECT_NEAR(scene.nodes[marks[1]][P::Translation][1], frame < 2 ? 2 : (1 - at) * 2 + at * 2, 1e-9);
+    if (frame >= 6) EXPECT_NEAR(scene.nodes[marks[1]][P::Translation][0], 2, 1e-12);
+  }
+}
+
+TEST(ReadDrawing, IsRefusedOnOtherChannelsAndForADrawingThereIsNot) {
+  const auto why = [](C channel, std::uint32_t drawing) {
+    Film f;
+    auto& s = f.s;
+    std::vector<S::PathSourceUnion> k;
+    k.push_back(resource(s, bytes_of(kSquare)));
+    const auto node = object(s, 0, std::move(k));
+    s.base(s.path(0, unit_square()), P::Opacity, expr({read(s, node, channel, 0, P::Translation, drawing).id}));
+    f.finish(2);
+    ir::Diagnostics d;
+    const bool built = bool(ir::build_package(s.wire(), d));
+    EXPECT_EQ(built, d.items().empty());
+    return messages(d);
+  };
+  EXPECT_EQ(why(C::PointsBox, 1), "");
+  EXPECT_TRUE(has(why(C::World, 1), "PACKAGE_INVALID")) << why(C::World, 1);
+  EXPECT_TRUE(has(why(C::Property, 1), "PACKAGE_INVALID")) << why(C::Property, 1);
+  EXPECT_TRUE(has(why(C::AnchorBox, 2), "PACKAGE_INVALID")) << why(C::AnchorBox, 2);
+}
+
+// ------------------------------------------------------------------ refusals
+
+/// The messages of a build that refuses a scene of a square, a triangle and one change over 4 frames.
+std::string refused(const std::function<void(Film&, std::uint32_t during, std::uint32_t square, std::uint32_t triangle)>& with) {
+  Film f;
+  const auto during = f.span(1, 4);
+  const auto square = f.s.path(0, bytes_of(kSquare)), triangle = f.s.path(0, bytes_of(kTriangle));
+  with(f, during, square, triangle);
+  f.finish(6);
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(f.s.wire(), d));
+  return messages(d);
+}
+/// An object of one captured outline.
+std::uint32_t change(Film& f, const End& from, const End& to, std::uint32_t during, std::uint32_t parent = 0) {
+  std::vector<S::PathSourceUnion> k;
+  k.push_back(f.s.captured(from, to, during, straight(f.s, progress(f.s, during))));
+  return object(f.s, parent, std::move(k));
+}
+
+TEST(OutlineCapture, WhatCannotBeAnEndIsRefusedByName) {
+  using R = std::uint32_t;
+  EXPECT_TRUE(has(refused([](Film& f, R d, R a, R) { change(f, {a}, {99}, d); }), "'s target, node 99, does not exist"));
+  EXPECT_TRUE(has(refused([](Film& f, R d, R a, R) { change(f, {a}, {}, d); }), "does not exist"));
+  EXPECT_TRUE(has(refused([](Film& f, R, R a, R b) { change(f, {a}, {b}, 77); }), "'s interval 77 does not exist"));
+  EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) { change(f, {a, 1}, {b}, d); }), "has no drawing that its choice picks with 1"));
+  EXPECT_TRUE(has(refused([](Film& f, R d, R a, R) { change(f, {a}, {f.s.group()}, d); }), "is a Group, which has no control points"));
+  EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) { change(f, {a}, {.node = b, .choice = 1, .point = true}, d); }),
+                  "is a point, which no choice draws"));
+  EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) { change(f, {a}, {.node = b, .move = {f.s.b.constant(1)}}, d); }),
+                  "moves by other than two values"));
+  EXPECT_TRUE(has(refused([](Film& f, R d, R, R b) {
+                    const auto node = R(f.s.pkg->composition->nodes.size()) + 1;
+                    change(f, {.node = node, .choice = 1, .move = {f.s.b.constant(1), f.s.b.constant(1)}}, {b}, d);
+                  }),
+                  "is the node's own, which has no way to another place and so no move"));
+  EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) { f.s.base(change(f, {a}, {b}, d), P::Scale, constant({0, 1, 1})); }),
+                  "is flattened at the start of the change"));
+  EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) {  // a captured outline as a node's own source
+                    f.s.path2d(0, f.s.captured({a}, {b}, d, straight(f.s, f.s.b.constant(0))), "Bare");
+                  }),
+                  "a captured outline is one of a PathSwitch's alternates or of a Glyph's outlines"));
+  // An outline that is an end of itself, and two that are each other's.
+  const std::string self = refused([](Film& f, R d, R, R b) {
+    const auto node = R(f.s.pkg->composition->nodes.size()) + 1;
+    change(f, {node, 1}, {b}, d);
+  });
+  EXPECT_TRUE(has(self, "EXPR_READ_CYCLE") || has(self, "CAPTURE_CYCLE") || has(self, "comes back to itself")) << self;
+}
+
+TEST(OutlineCapture, AnEndOnAnotherCardIsTakenOntoItsPlane) {
+  // Two cards in one plane of the world: the triangle's points lie where they lay in the world. On a card out of the
+  // plane, and between a card and the screen, it is refused.
+  enum class Where { OnePlane, Apart, OnTheScreen };
+  for (const Where where : {Where::OnePlane, Where::Apart, Where::OnTheScreen}) {
+    SCOPED_TRACE(int(where));
+    Film f;
+    auto& s = f.s;
+    s.camera();
+    const auto card = [&](double x, double z) {
+      const auto g = s.group(0, S::Embedding::PlanarInWorld);
+      s.base(g, P::Translation, constant({x, 0, z}));
+      return g;
+    };
+    const auto one = card(-1, 0), two = card(2, where == Where::Apart ? 0.5 : 0);
+    s.base(two, P::Scale, constant({2, 2, 1}));
+    s.base(two, P::Angle, constant({0.5}));
+    const auto tri = s.path(where == Where::OnTheScreen ? 0 : two, bytes_of(kTriangle));
+    const auto during = f.span(1, 4);
+    std::vector<S::PathSourceUnion> k;
+    const E a = progress(s, during);
+    const auto node = std::uint32_t(s.pkg->composition->nodes.size());
+    k.push_back(resource(s, bytes_of(kSquare)));
+    k.push_back(s.captured({node, 1}, {tri}, during, straight(s, a)));
+    object(s, one, std::move(k), 2);
+    f.finish(6);
+    ir::Diagnostics d;
+    const auto file = ir::build_package(s.wire(), d);
+    if (where != Where::OnePlane) {
+      EXPECT_FALSE(file);
+      EXPECT_TRUE(has(messages(d), "MORPH_ENDPOINT")) << messages(d);
+      EXPECT_TRUE(has(messages(d), where == Where::Apart ? "do not lie in one plane" : "on the screen")) << messages(d);
+      continue;
+    }
+    ASSERT_TRUE(file) << messages(d);
+    const auto c = ir::parse_container(file->file, ir::Verify::Full, d);
+    const auto e = SceneEvaluator::create(*c, d);
+    ASSERT_TRUE(e) << messages(d);
+    const EvaluatedScene end = e->evaluate(5 * s.frame);
+    const Points got = through(end.nodes[node].world, curve::aligned_manim_points(drawn(*e, end.nodes[node]).path));
+    const Points want = through(end.nodes[tri].world, curve::manim_points(kTriangle));
+    ASSERT_FALSE(got.empty());
+    EXPECT_NEAR(got[0], want[0], 1e-9);
+    EXPECT_NEAR(got[1], want[1], 1e-9);
+  }
+}
+
+TEST(OutlineCapture, TheWireCarriesNoBakesAndFinishAsksForEach) {
+  Film f;
+  const auto during = f.span(1, 4);
+  const auto square = f.s.path(0, bytes_of(kSquare)), triangle = f.s.path(0, bytes_of(kTriangle));
+  change(f, {square}, {triangle}, during);
+  f.finish(6);
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = f.s.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
+              ir::entity_stage(*pb, d))
+      << messages(d);
+  EXPECT_FALSE(pb->finish(d));
+  EXPECT_TRUE(has(messages(d), "has a captured outline with no bake")) << messages(d);
+  f.s.pkg->baked = std::make_unique<S::BakedT>();
+  f.s.pkg->baked->outlines.push_back(std::make_unique<S::OutlineBakeT>());
+  f.s.pkg->baked->outlines[0]->verbs = std::make_unique<S::ResourceRef>(0);
+  f.s.pkg->baked->outlines[0]->data = std::make_unique<S::ResourceRef>(0);
+  ir::Diagnostics e;
+  EXPECT_FALSE(ir::PackageBuild::from_wire(f.s.wire(), e));
+  EXPECT_TRUE(has(messages(e), "the wire carries baked results")) << messages(e);
+}
+
 }  // namespace
 }  // namespace palladion::eval::test
