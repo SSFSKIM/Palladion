@@ -43,7 +43,7 @@ Round roundIn(LitRound at, int2 p, Surface s, bool leans, float up) {
     o.about = facing(s.normal, s.flat);
     if (s.index == kFirstSurface) {
         const int3 t = int3(p, 0);
-        o.part = at.part.Load(t), o.opens = opensOf(at.a.Load(t), at.b.Load(t));
+        o.part = at.part.Load(t), o.opens.a = at.a.Load(t), o.opens.b = at.b.Load(t);
     } else if (s.index < at.room) {
         const uint4 r = at.rest[s.index];
         o.part = aroundOf(r.xy), o.opens = opensOf(r.zw);

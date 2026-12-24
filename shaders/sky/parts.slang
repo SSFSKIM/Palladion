@@ -29,6 +29,7 @@ float3 facing(float3 normal, float3 flat) {
 struct Opens {
     float4 a, b;
 };
+static const float kNoWay = 64.0 / 127.0;
 static const float kAllOpen = 2.5066283;  // a.x where nothing is in the way; the others are 0 there
 // The axes that they are told in: the normal's last. They turn smoothly with it everywhere but at one way that no floor, wall
 // or ceiling faces.
@@ -43,22 +44,27 @@ Opens opensAlong(float3 w) {  // in those axes
     o.b = float4(.77254840 * (w.x * w.x - w.y * w.y), 1.5450968 * w.x * w.y, float2(.64636036 * (5.0 * w.z * w.z - 1.0)) * w.xy);
     return o;
 }
-// Eight bits each: the first from 0 to kAllOpen, the others from -2.6 to 2.6 with a 0 of their own.
-static const float kNoWay = 128.0 / 255.0, kOpenWide = 5.2;
-float4 openTold(float4 a) { return saturate(float4(a.x / kAllOpen, a.yzw / kOpenWide + kNoWay)); }
-float4 openTold2(float4 b) { return saturate(b / kOpenWide + kNoWay); }
-Opens opensOf(float4 a, float4 b) {
-    Opens o = { float4(a.x * kAllOpen, (a.yzw - kNoWay) * kOpenWide), (b - kNoWay) * kOpenWide };
+// Eight bytes: the first as a half, which has no sign, and the others over it, seven bits each. Over it, because in a dark
+// room a hundredth of the half sphere is open and all of the light: what isn't told to a hundredth of that shows.
+static const float kOpenWide = 4.6;  // what lets light through along one way has its sums over the first from -2.3 to 2.3
+uint2 packOpens(Opens v) {
+    const uint first = halves(float2(max(v.a.x, 0.0), 0.0)) & 0x7fffu;
+    const float over = v.a.x > 1e-6 ? 1.0 / (v.a.x * kOpenWide) : 0.0;
+    const uint3 p = uint3(saturate(v.a.yzw * over + kNoWay) * 127.0 + .5);
+    const uint4 q = uint4(saturate(v.b * over + kNoWay) * 127.0 + .5);
+    return uint2(first | p.x << 15 | p.y << 22 | (q.w & 7u) << 29, p.z | q.x << 7 | q.y << 14 | q.z << 21 | (q.w >> 3) << 28);
+}
+Opens opensOf(uint2 r) {
+    const float first = floats(r.x & 0x7fffu).x, each = first * kOpenWide;
+    const float3 p = float3(uint3(r.x >> 15, r.x >> 22, r.y) & 127u) / 127.0 - kNoWay;
+    const float4 q = float4(uint4(r.y >> 7, r.y >> 14, r.y >> 21, r.x >> 29 | r.y >> 28 << 3) & 127u) / 127.0 - kNoWay;
+    Opens o = { float4(first, p * each), q * each };
     return o;
 }
-uint bytes4(float4 v) {
-    const uint4 w = uint4(v * 255.0 + .5);
-    return w.x | w.y << 8 | w.z << 16 | w.w << 24;
-}
-float4 ofBytes4(uint w) { return float4(w & 0xffu, w >> 8 & 0xffu, w >> 16 & 0xffu, w >> 24) / 255.0; }
 
 // The product: how much arrives of the light from overhead, from the horizon and from the ground, and of a fill, four halves;
-// and Opens, eight bytes. A texture each for the pixels' first surfaces, and a record of the others' by Surface::index.
+// and Opens, eight halves. Three textures for the pixels' first surfaces, and a record of the others' by Surface::index, in
+// which Opens has eight bytes.
 struct Round {
     float4 part;
     Opens opens;
@@ -69,5 +75,3 @@ uint halves(float2 v) { return packHalf2x16(v); }
 float2 floats(uint w) { return unpackHalf2x16ToFloat(w); }
 float4 aroundOf(uint2 r) { return float4(floats(r.x), floats(r.y)); }
 uint2 packAround(float4 v) { return uint2(halves(v.xy), halves(v.zw)); }
-Opens opensOf(uint2 r) { return opensOf(ofBytes4(r.x), ofBytes4(r.y)); }
-uint2 packOpens(Opens v) { return uint2(bytes4(openTold(v.a)), bytes4(openTold2(v.b))); }
