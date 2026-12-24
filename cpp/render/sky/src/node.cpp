@@ -197,15 +197,17 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   return f;
 }
 
-// Surfaces that may ask for themselves, and records of the pixels' other surfaces. A frame that needs more is drawn again.
+// Surfaces that may ask for themselves, and records of the pixels' other surfaces. A frame that needs more is drawn again,
+// so what was needed last gets a quarter more: the next key view needs about as much.
+A roomier(A learned) { return learned + learned / 4; }
 A own_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
-  return (std::min(4 * pixels, c.learned[0].value_or(pixels / 4)) + 63) / 64 * 64;
+  return (std::min(4 * pixels, c.learned[0] ? roomier(*c.learned[0]) : pixels / 4) + 63) / 64 * 64;
 }
 A rest_room(const SizeContext& c) {
   // Of what moves too the surfaces' records are those of the whole view.
   const A by = form_of(*c.nodes[0]) == Form::Moving ? kNowBy : 1, pixels = A(c.width) * c.height * by * by;
-  return std::min(3 * pixels, c.learned[1].value_or(std::max<A>(1, pixels / 8)));
+  return std::min(3 * pixels, c.learned[1] ? roomier(*c.learned[1]) : std::max<A>(1, pixels / 8));
 }
 // Of a frame's key views.
 std::array<U, 2> key_size(const void* frame, const Node& n) {

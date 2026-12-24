@@ -66,7 +66,7 @@ inline constexpr char kSkyLight[] = "engine.sky_light";
 struct Quality {
   std::uint32_t lines, shared, own;
 };
-inline constexpr Quality kQualities[] = {{1080, 4, 16}, {1080, 8, 64}, {0, 4, 16}, {540, 4, 16}, {1080, 4, 64}, {1080, 4, 32}, {1080, 2, 16}};
+inline constexpr Quality kQualities[] = {{1080, 4, 16}, {1080, 4, 32}, {0, 4, 16}, {540, 4, 16}, {1080, 8, 64}, {1080, 2, 16}};
 /// A key view serves the many frames about it, and is worth more rays than what a frame asks for itself.
 inline constexpr Quality kKeyQuality = kQualities[1];
 std::string group_of(const Quality&);  // "1080.4.16"
