@@ -13,7 +13,7 @@ from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fi
 from palladion.rig.skeleton import Skeleton
 from palladion.rig.stance import EASY, Stance, answer, leaned
 from palladion.rig.tests.test_drawings import evaluated, number
-from palladion.rig.walk import GAITS, NATURAL, Gait, Sole, Walk, mix
+from palladion.rig.walk import GAITS, LONGEST, NATURAL, Gait, Sole, Walk, mix
 
 SOLE = Sole(.09, .06, .13)
 
@@ -229,6 +229,20 @@ def test_a_step_is_as_long_as_the_gait_lets_the_legs_reach(name) -> None:
         with pytest.raises(ValueError, match="step 2 goes .* more steps, a smaller `double`, or a run"):
             Walk(s, falls=[.5, .5 + 1.02 * far, .6 + 1.02 * far], gait=g, sole=SOLE)
     Walk(s, falls=[1.9], gait="run", sole=SOLE)
+
+
+@pytest.mark.parametrize("name", GAITS)
+def test_a_short_walk_takes_steps_as_long_as_a_long_one_does(name) -> None:
+    s, g = side_on(), GAITS[name]
+    stride = g.stride * Walk(s, 1.0, name, sole=SOLE).leg
+    low = Walk(s, 9 * stride, name, sole=SOLE).rows(np.linspace(0, 11.5, 1200))["y"].min()
+    for far in np.linspace(.2, 9, 60):
+        w = Walk(s, far * stride, name, sole=SOLE)
+        assert far / w.steps < LONGEST + 1e-6 and (w.steps == max(round(far), 1) or far / round(far) > LONGEST), far
+        assert w.rows(w._grid())["y"].min() > 2.2 * low, far  # no lunge, for which the hips would have to drop
+        assert g.double < 0 or far * stride / w.steps < .8 * w._farthest(g)  # so nobody is told of a step he did not say
+    with pytest.raises(ValueError, match="a shorter `stride`"):
+        Walk(s, 5.0, NATURAL.but(stride=1.9), sole=SOLE)
 
 
 def test_steps_that_would_drag_a_foot_along_are_refused() -> None:

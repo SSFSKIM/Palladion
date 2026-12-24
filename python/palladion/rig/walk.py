@@ -34,6 +34,8 @@ SOFT = .004
 DEEP = .3
 #: Steps after the feet have closed, in which arms and back come to rest; and after the weight has gone to the other leg.
 SETTLE, SETTLED = 1.5, .5
+#: How many times its gait's stride a step of a walk may be so that the walk comes out even; past that there is one step more.
+LONGEST = 1.15
 #: How much longer the very beginning of a walk takes than the same share of a step under way.
 SETS_OFF = 1.0
 #: The seconds in which it goes there.
@@ -518,9 +520,11 @@ class Walk(Limbs):
             raise ValueError(f"first: a figure begins with its left foot or its right one, not {first!r}")
         if (by is None) == (falls is None):
             raise ValueError("a walk is given a distance, or where its steps fall")
+        as_many = falls is None and len(gaits) == 1  # steps as it takes at the gait's stride
         if falls is None:
-            if len(gaits) == 1:
-                gaits *= max(1, round(abs(by) / (gaits[0].stride * self.leg)))
+            if as_many:
+                strides = abs(by) / (gaits[0].stride * self.leg)
+                gaits *= max(1, round(strides), math.ceil(strides / LONGEST - 1e-9))
             share = np.cumsum([g.stride for g in gaits])
             falls = by * share / share[-1]
         falls = np.r_[0.0, np.asarray(falls, dtype=float)]
@@ -532,8 +536,8 @@ class Walk(Limbs):
             raise ValueError(f"{len(gaits)} gaits for {len(falls) - 1} steps: give one, or one a step")
         for k, (far, g) in enumerate(zip(np.abs(np.diff(falls)), [*gaits[1:], gaits[-1]])):  # what it lands on leaves in the next step
             if g.double >= 0 and far > (most := self._farthest(g)):
-                raise ValueError(f"step {k + 1} goes {far:g} far, and these legs reach {most:.3g} when the foot behind stays down for {g.double:g} of the next "
-                                 "step: more steps, a smaller `double`, or a run")
+                raise ValueError(f"step {k + 1} goes {far:g} far, and these legs reach {most:.3g} when the foot behind stays down for {g.double:g} of the "
+                                 f"next step: {'a shorter `stride`' if as_many else 'more steps'}, a smaller `double`, or a run")
         facing = {None: 0, "right": 1, "left": -1}[facing] or self.of.profile or (1 if falls[-1] >= 0 else -1)
         if self.parts:
             start, a = float(self.parts[-1].falls[-1]), self.parts[-1].b
