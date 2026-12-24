@@ -80,6 +80,12 @@ struct AllArrives : IArriving {
 }
 
 #ifdef VIEW_ALL_ROUND
+// What of a fill gets to a matte surface of `color` that is `open` to so much of it: what stands in the way is lit by the fill
+// too and sends it on, taken to be of the surface's own colour, over and over. That is why the hollows of a red thing are
+// red and not grey. Fitted to crowds of balls of four colours lit with seven bounces: 3.4 codes RMS of them, 2.8 to 4.4 by
+// the crowd, where the openness alone is 4 to 34 off, too dark.
+float3 openByBounces(float open, float3 color) { return open / (1.0 - .9 * saturate(color) * (1.0 - open)); }
+
 // The sky and the fill, of which what `round` says arrives: of the mirrored part of the sky as much as its lobe finds open. Where
 // the shaded normal is not the one that this is told about, the eye is put where that one would mirror it alike.
 float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round) {
@@ -92,7 +98,8 @@ float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round) {
         const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
         open = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b);
     }
-    return lobe.matte * even + mirrored * open + evenLight(s, lobe, fill).total() * part.w;
+    const LampLight near = evenLight(s, lobe, fill);
+    return lobe.matte * even + mirrored * open + (near.diffuse * openByBounces(part.w, s.diffuse) + near.mirrored * part.w) * near.light;
 }
 #endif
 
