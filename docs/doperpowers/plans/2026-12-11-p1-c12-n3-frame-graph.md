@@ -28,7 +28,7 @@ Landed:
 - [x] In landing #736 (the forty-third and forty-fourth): the reader's region grant ("What is needed of a view" in `L4`) #672; `N5`'s `A`, a fused form that needs an input absent #676; its `C`, an executable that says whether it fits a frame #688; a form that names its member, and the preset's evaluator picking the expression group #695; views recycled several at a time #699. The last lets the 8-view fold be the default above one step.
 - [x] In landing #750 (the forty-fifth): `M3` part 2, the reuse and other-frames arms on the GPUs, whose comparison is a library that `N4` and `N5` run on their own forms (`pld_graph_reuse_check`) #717; a component defined only where another says so #743. The whole `graph-check` passes on the L4, on Metal and on KosmicKrisp.
 - [x] In landing #790 (the forty-sixth): `graph-check` on `linux`, with the software Vulkan driver patched, #765; the check-only fill over every frame-local texture, #776. The whole `graph-check` passes on the L4, on Metal and on KosmicKrisp.
-- [x] In landing #827 (the forty-seventh): a unit may write several products #796, whose `graph-check` passes on the L4, on Metal and on KosmicKrisp; a timed sample is taken once #782. The first run of #782's rule on a GPU, one timed `graph-cost` on the L4, is still owed.
+- [x] In landing #827 (the forty-seventh): a unit may write several products #796, whose `graph-check` passes on the L4, on Metal and on KosmicKrisp; a timed sample is taken once #782. One timed `graph-cost` on the L4 at #782's head passes with no sample waiting for room.
 
 Built, not on `main`:
 
