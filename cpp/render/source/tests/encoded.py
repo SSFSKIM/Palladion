@@ -124,6 +124,8 @@ def main():
     if args.ten:
         core.update({f"{row}-ten": (*arm[:-1], f"{arm[-1]}-10") for row, arm in list(core.items()) if arm[-1] != "frames"})
     rows = list(core)
+    if args.verify_only and len(rows) < 2:
+        parser.error("a file's pictures are held to the first row's: a verification needs a second row (--frames-too, --two)")
     sizes = [tuple(map(int, s.split("x"))) for s in args.size] if args.size else video.SIZES
     out = args.output.resolve()
     out.mkdir()

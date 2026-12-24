@@ -143,7 +143,7 @@ NVENC sink. It tries ways of taking the encoder's sessions. Linux only.
 ```sh
 cmake --build --preset release --target pld-source-2d palladion palladiond pld-ir \
   ${PALLADION_BUILD_LOAD:+-- -l "$PALLADION_BUILD_LOAD"}
-python3 -u cpp/render/source/tests/encoded.py build/encoded-check --verify-only --size 1920x1080 --frames 120
+python3 -u cpp/render/source/tests/encoded.py build/encoded-check --verify-only --frames-too --size 1920x1080 --frames 120
 tools/measure --quiet-gpu python3 -u cpp/render/source/tests/encoded.py build/encoded
 ```
 

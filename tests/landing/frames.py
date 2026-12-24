@@ -15,7 +15,9 @@ for that part alone.
 Writes DIR/report.md, DIR/report.json (every frame's hash too) and, for changed frames, DIR/pictures/<frame>/: before.png,
 after.png, difference.png (mid grey where nothing changed, 16 steps for each code) and close.png, the place that changed
 most, enlarged. Exit status: 1 where a changed frame is clearly further from the exact picture than before
-(pictures.py says what that is), or a frame drawn before isn't any more. That something changed is no failure.
+(pictures.py says what that is), and where the job couldn't do its work: a frame that this landing doesn't draw (but a
+scene that set.json says it `awaits` something for), no frame at all from the landing before, an exact renderer that is
+missing or breaks. That something changed is no failure.
 """
 from __future__ import annotations
 
@@ -212,14 +214,15 @@ def raw(path: str, size: str) -> np.ndarray:
     return np.fromfile(path, np.uint8).reshape(h, w, 4)[..., :3]
 
 
-def exact_picture(tool: Path, env: dict, package: Path, ask: Ask, frame: int, out: Path) -> tuple[np.ndarray | None, str]:
-    """The defined picture in codes, or why there is none."""
+def exact_picture(tool: Path, env: dict, package: Path, ask: Ask, frame: int, out: Path) -> tuple[np.ndarray | None, str, bool]:
+    """The defined picture in codes, or why there is none, and whether that is no refusal but a fault."""
     steps = ["--steps", "8", "--angle", str(ask.angle)] if ask.angle else []
     done = subprocess.run([tool, package, "--frame", str(frame), "--size", ask.size, *steps, "--out", out], env=env, capture_output=True, text=True)
     if done.returncode:
-        return None, (done.stderr.strip().splitlines() or ["no word"])[-1].removeprefix("refused: ")
+        why = (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1]
+        return None, why.removeprefix("refused: "), done.returncode != 3
     w, h = map(int, ask.size.split("x"))
-    return np.fromfile(out / "picture.f32", "<f4").astype(np.float64).reshape(h, w, 3) * 255, ""
+    return np.fromfile(out / "picture.f32", "<f4").astype(np.float64).reshape(h, w, 3) * 255, "", False
 
 
 def compared(job: tuple) -> dict:
@@ -230,9 +233,9 @@ def compared(job: tuple) -> dict:
     row = {} if new else pictures.change(a, b)
     if not new and not row["pixels"]:
         return row  # in the alpha channel alone, which no video has
-    exact, why = exact_picture(tool, env, package, ask, frame, out / "exact") if tool else (None, "no exact renderer here")
+    exact, why, broken = exact_picture(tool, env, package, ask, frame, out / "exact") if tool else (None, "no exact renderer here", True)
     if exact is None:
-        row["no_exact"] = why
+        row |= {"no_exact": why} | ({"exact_broken": True} if broken else {})
     elif new:
         row["off"] = pictures.off(b, exact)
     else:
@@ -403,13 +406,32 @@ def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch:
             else:
                 r["pictures_left_out"] = True
     device = next((d["device"] for d in [device_of(trees["after"])] if d), "")
-    said = {"before": trees["before"].commit, "after": trees["after"].commit, "device": device, "seconds": clock, "rows": rows}
+    said = {"before": trees["before"].commit, "after": trees["after"].commit, "device": device, "seconds": clock, "rows": rows,
+            "failures": failures(rows, {n for n, s in scenes.items() if "awaits" in s}, tool)}
     (a.out / "report.json").write_text(json.dumps(said, indent=1) + "\n")
     text = table(said, first)
     (a.out / "report.md").write_text(text)
     say(text)
-    failed = [r for r in rows if r["state"] == "lost" or r.get("verdict") == "clearly further"]
-    return 1 if failed else 0
+    return 1 if said["failures"] else 0
+
+
+def failures(rows: list[dict], awaiting: set[str], tool: Path | None) -> list[str]:
+    """Why the job fails, in words."""
+    def names(some: list[dict]) -> str:
+        return ", ".join(r["name"] for r in some[:12]) + (f" and {len(some) - 12} more" if len(some) > 12 else "")
+
+    out = []
+    if some := [r for r in rows if r.get("verdict") == "clearly further"]:
+        out.append(f"clearly further from the exact picture than before: {names(some)}")
+    if some := [r for r in rows if r["state"] == "lost" or r["state"] == "drawn by neither" and r["scene"] not in awaiting]:
+        out.append(f"not drawn by this landing: {names(some)}")
+    if not any(r["state"] in ("same", "changed", "lost") for r in rows):
+        out.append("the landing before drew nothing, so nothing was compared")
+    if not tool:
+        out.append("no exact renderer (pld-exact-flat) in this landing's build")
+    elif some := [r for r in rows if r.get("exact_broken")]:
+        out.append(f"the exact renderer broke on {names(some)}: {some[0]['no_exact'][:200]}")
+    return out
 
 
 def device_of(tree: Tree) -> dict:
@@ -427,8 +449,7 @@ def table(said: dict, changed: list[dict]) -> str:
     out = [f"# Frames against the landing before\n\nBefore: {said['before']}. After: {said['after']}. {said['device']}\n",
            f"{len(rows)} frames: {count['same']} the same bytes, {count['changed']} changed" +
            "".join(f", {count[s]} {w}" for s, w in (("new", "not drawn before"), ("lost", "**drawn before and not now**"), ("drawn by neither", "drawn by neither")) if count[s]) + "."]
-    if further := [r["name"] for r in changed if r.get("verdict") == "clearly further"]:
-        out.append(f"\n**Clearly further from the exact picture than before: {', '.join(further)}.**")
+    out += [f"\n**Fails: {why}.**" for why in said["failures"]]
     if changed:
         out += [f"\nOf the changed ones {sum(r['shown'] >= pictures.FEW for r in changed)} can be told from the old ones by eye; "
                 f"{len(unproven)} have no exact picture to be judged by. The others against the exact one: "

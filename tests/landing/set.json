@@ -161,6 +161,7 @@
   },
   "panels": {
    "shows": "a hall under four lamps",
+   "awaits": "rectangle lamps",
    "script": "perf/workloads/counts/scenes.py",
    "args": ["panels:4"],
    "frames": [40],

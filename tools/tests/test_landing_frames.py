@@ -93,6 +93,23 @@ for f in map(int, at["--frames"].split(",")):
     rows.append({{"frame": f, "file": f"frames/{{f}}.rgba", "blake3": hashlib.sha256(p.tobytes()).hexdigest()}})
 (out / "frames.json").write_text(json.dumps({{"frames": rows}}))
 '''
+EXACT = '''#!{python}
+import json, pathlib, sys
+import numpy as np
+a = sys.argv[1:]
+said = json.loads(pathlib.Path(a[0]).read_text())
+if said["scene"] == {breaks!r}:
+    sys.exit(2)
+if said["scene"] == {unknown!r}:
+    print("refused: a thing it has not", file=sys.stderr)
+    sys.exit(3)
+w, h = map(int, a[a.index("--size") + 1].split("x"))
+p = np.ones((h, w, 3), "<f4")
+p[:, :, 0] = int(a[a.index("--frame") + 1]) / 255
+p[10:20, 10:20, 1] = 100 / 255
+out = pathlib.Path(a[a.index("--out") + 1]); out.mkdir(parents=True, exist_ok=True)
+(out / "picture.f32").write_bytes(p.tobytes())
+'''
 SCENE = '''
 import json, pathlib, sys
 from landed import GREEN, FORMAT
@@ -104,13 +121,14 @@ out.mkdir(parents=True)
 '''
 
 
-def landing(at: Path, *, green=100, form=1, opens=1, refuses=(), shift=0) -> Path:
+def landing(at: Path, *, green=100, form=2, opens=2, refuses=(), shift=0, unknown="", breaks="") -> Path:
     for d in ("tools", "build/release/bin", "python"):
         (at / d).mkdir(parents=True)
     (at / "tools/env").write_text(f'#!/bin/sh\nPYTHONPATH="{at}/python" exec "$@"\n')
     (at / "python/landed.py").write_text(f"GREEN, FORMAT = {green}, {form}\n")
     (at / "build/release/bin/palladion").write_text(PALLADION.format(python=sys.executable, opens=opens, refuses=repr(set(refuses)), shift=shift))
-    for f in ("tools/env", "build/release/bin/palladion"):
+    (at / "build/release/bin/pld-exact-flat").write_text(EXACT.format(python=sys.executable, unknown=unknown, breaks=breaks))
+    for f in ("tools/env", "build/release/bin/palladion", "build/release/bin/pld-exact-flat"):
         (at / f).chmod(0o755)
     return at
 
@@ -130,31 +148,67 @@ def run(tmp_path):
         p = subprocess.run([sys.executable, LANDING / "frames.py", "--out", tmp_path / "out", "--set", tmp_path / "set.json",
                             "--before", before, "--after", after], env=env, capture_output=True, text=True)
         assert (tmp_path / "out/report.json").exists(), p.stdout + p.stderr
-        return p.returncode, {r["name"]: r for r in json.loads((tmp_path / "out/report.json").read_text())["rows"]}
+        said = json.loads((tmp_path / "out/report.json").read_text())
+        return p.returncode, {r["name"]: r for r in said["rows"]}, said["failures"]
 
     return go
 
 
 def test_frames_of_two_landings(tmp_path, run):
-    code, rows = run(landing(tmp_path / "a"), landing(tmp_path / "b", form=1, shift=30))
+    code, rows, _ = run(landing(tmp_path / "a"), landing(tmp_path / "b", shift=1))
     assert code == 0
     assert rows["held-3-64x36"]["state"] == "same"
     moved = rows["moved-9-64x36"]
-    assert (moved["state"], moved["pixels"], moved["largest"], moved["by"]) == ("changed", 100, 30, "the renderer")
-    assert moved["no_exact"] and (tmp_path / "out/pictures/moved-9-64x36/close.png").exists()
+    assert (moved["state"], moved["pixels"], moved["largest"], moved["by"]) == ("changed", 100, 1, "the renderer")
+    assert moved["verdict"] == "a little further" and (tmp_path / "out/pictures/moved-9-64x36/close.png").exists()
+
+
+def test_a_picture_that_went_wrong_fails_and_one_put_right_does_not(tmp_path, run):
+    right, wrong = landing(tmp_path / "a"), landing(tmp_path / "b", shift=30)
+    code, rows, failures = run(right, wrong)
+    assert code == 1 and rows["moved-3-64x36"]["verdict"] == "clearly further" and len(failures) == 1
+    code, rows, failures = run(wrong, right)
+    assert code == 0 and rows["moved-3-64x36"]["verdict"] == "nearer" and not failures
+
+
+def test_a_picture_the_exact_renderer_refuses_is_a_reader_s_to_judge(tmp_path, run):
+    code, rows, _ = run(landing(tmp_path / "a"), landing(tmp_path / "b", shift=30, unknown="moved"))
+    assert code == 0 and rows["moved-3-64x36"]["no_exact"] == "a thing it has not"
+
+
+@pytest.mark.parametrize("how", ["breaks", "is missing"])
+def test_an_exact_renderer_that_cannot_judge_fails(tmp_path, run, how):
+    b = landing(tmp_path / "b", shift=1, breaks="moved" if how == "breaks" else "")
+    if how == "is missing":
+        (b / "build/release/bin/pld-exact-flat").unlink()
+    code, _, failures = run(landing(tmp_path / "a"), b)
+    assert code == 1 and "exact renderer" in failures[0]
 
 
 @pytest.mark.parametrize("opens, by", [(2, "the SDK"), (1, "the renderer or the SDK: the new one doesn't open the old package")])
 def test_a_change_the_sdk_made_is_named(tmp_path, run, opens, by):
-    b = landing(tmp_path / "b", green=130, form=2, opens=2)
+    b = landing(tmp_path / "b", green=99)
     if opens == 1:
         text = (b / "build/release/bin/palladion").read_text()
         (b / "build/release/bin/palladion").write_text(text.replace('said.get("format", 1) > 2', 'said.get("format", 1) != 2'))
-    code, rows = run(landing(tmp_path / "a"), b)
+    code, rows, _ = run(landing(tmp_path / "a", form=1, opens=1), b)
     assert code == 0 and rows["held-3-64x36"]["by"] == by
     assert rows["newer-3-64x36"]["state"] == "new"
 
 
-def test_a_frame_that_is_not_drawn_any_more_fails(tmp_path, run):
-    code, rows = run(landing(tmp_path / "a"), landing(tmp_path / "b", refuses=("held",)))
+def test_a_frame_that_is_not_drawn_fails(tmp_path, run):
+    every = ("held", "moved", "newer")
+    code, rows, _ = run(landing(tmp_path / "a"), landing(tmp_path / "b", refuses=("held",)))
     assert code == 1 and rows["held-3-64x36"]["state"] == "lost" and "REFUSED" in rows["held-3-64x36"]["why"]
+    code, rows, failures = run(landing(tmp_path / "c", refuses=every), landing(tmp_path / "d", refuses=every))
+    assert code == 1 and {r["state"] for r in rows.values()} == {"drawn by neither"} and len(failures) == 2
+    code, rows, failures = run(landing(tmp_path / "e", refuses=every), landing(tmp_path / "f"))
+    assert code == 1 and {r["state"] for r in rows.values()} == {"new"} and "nothing was compared" in failures[0]
+
+
+def test_a_scene_may_await_what_is_not_built(tmp_path, run):
+    said = json.loads((tmp_path / "set.json").read_text())
+    said["scenes"]["newer"]["awaits"] = "its feature"
+    (tmp_path / "set.json").write_text(json.dumps(said))
+    code, rows, failures = run(landing(tmp_path / "a", form=1), landing(tmp_path / "b", form=1))
+    assert rows["newer-3-64x36"]["state"] == "drawn by neither" and code == 0 and not failures
