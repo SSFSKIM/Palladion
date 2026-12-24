@@ -56,7 +56,7 @@ An author writes a lit scene with glass, glows, drawings on cards and labels, an
 | Lamps' shares | 0.8 | 2.0 | 1.13 + 0.26 one sun, 2.36 + 0.26 three lamps |
 | Sky and fill | 0.5 | 0.8 | 0.6 to 0.85 `classroom`; 1.6 `gearbox`, whose key views have the full side: half is tried first |
 | Layers, fragments, overlay | 0.35 | 0.45 | with glass that asks for light, far more today: `forces`, `hub_gear` and `reading_room` pay 7 to 10 ms for light, sharp |
-| The fold: blur, look, codes | 0.6 | 0.7 | 2.3 today in `kirchhoff` for the passes it replaces |
+| The fold: blur, look, codes | 0.6 | 0.7 | the trial 0.42 `classroom`, 0.52 `kirchhoff`, 1.05 `container_port`; light in two parts 0 to 0.09 more |
 | **Sum** | **3.3** | **5.0** | about 4.65 and 7 or more |
 
 **Whole lit frames, measured** (3d-light, `c5/sky-line` 1836e68ee, L4 held at 1200 MHz, so about a third slower than in use; median GPU ms at 1080p with blur; `diorama` and `gearbox` have glass):
@@ -299,7 +299,7 @@ Each study answers one question, on a branch, against the closed 48th and the ex
 | | Question | Measure | Falls if |
 |---|---|---|---|
 | 0 | **Light within its budget:** lean kernels for its passes by tile class, the unshadowed light made with the surfaces; what the shadows' rays read made in the pass that fetches the corners, fewer rays of a surface's own, one set of rays for both views, key views of half the side; and glass, where light is dearest today (3d-light) | `classroom` and `gearbox`, then the unseen shots, by pass, with clock, power and the error beside the time | the lamps' and the sky's rows stay above their figures with the picture at its floor (section 1). Then the owner hears what the aim costs; fewer rays below the floor are no answer |
-| 1 | **The last steps by tile class, in three forms:** one fused kernel, lean kernels over the whole picture, lean kernels in bands; against today's chain | `kirchhoff`, `container_port`, `classroom`, then `hub_gear` with slabs, as delivered, 1080p and 4K | the fold's row stays above its figure |
+| 1 | **The last steps by tile class, in three forms:** one fused kernel, lean kernels over the whole picture, lean kernels in bands; against today's chain. **Answered** ([page](../ledgers/2026-12-24-3d-picture-study-1-fold.md)): one kernel, and the pixel stored where the raster is read. 35% less than the passes it replaces; `classroom` 0.42 ms and `kirchhoff` 0.52 within the row's 0.6, `container_port` 1.05 not, and `hub_gear` gains only 3%, since half its tiles need the general kernel: that frame is won by one view and by layers | `kirchhoff`, `container_port`, `classroom`, then `hub_gear` with slabs, as delivered, 1080p and 4K | the fold's row stays above its figure |
 | 2 | **Cards at the shutter's moments,** within their 1.0 ms; flat shapes by formula (first answer: hardly anything to do) | `branch` with blur; `hub_gear`, `saddle`, `kirchhoff`, against fragments; time by layers a tile and by layers a pixel, apart | fragments are as quick at the counts films have. Else: the count at which a tile falls back to the raster |
 | 3 | **Round things and densities as layers. Answered: yes** | `forces`; a cloud and a glow beside an integral by many steps | triangles are as quick, blur included |
 | 4 | **Edges:** samples or areas. **Answered: areas where the contrast is visible** (section 6) | 3D frames against the same drawn finer, then against `C9`; ms and bytes | the error at edges doesn't halve for 0.3 ms at 1080p |
