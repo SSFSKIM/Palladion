@@ -30,8 +30,8 @@ void put(U width, U height, U bits, std::span<std::byte> after_params);
 /// What a pass that writes samples uses more: for the first, `Write`.
 void add_uses(graph::PassTemplate&, U first, gpu::Access);
 /// The last pass, which reads the picture; its record.
-graph::PassTemplate pass(U first, graph::SlotRef values, graph::SlotRef queue, U lists);
-void record(const shutter_step::Named&, gpu::Pipeline*, U first, graph::SlotRef values, graph::SlotRef queue, bool glassy);
+graph::PassTemplate pass(U first, graph::SlotRef values, graph::SlotRef queue, tile_step::Has);
+void record(const shutter_step::Named&, gpu::Pipeline*, U first, graph::SlotRef values, graph::SlotRef queue, tile_step::Has);
 /// The push of a kernel that writes samples at once, from the one that writes a picture.
 shutter_step::Push at_once(const shutter_step::Named&, U first, shutter_step::Push);
 

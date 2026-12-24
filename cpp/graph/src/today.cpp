@@ -132,6 +132,21 @@ Params package_params(const scene::ShaderCall& c, const ShaderPasses& passes) {
   return p;
 }
 
+namespace {
+// The caller that takes two views for a shutter takes one where only light changes in it: under the mean of its steps,
+// which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves. Not under an
+// overlay that changes too: what it covers at a step is of that step's light (I4).
+bool lamps_only(const scene::FrameDescription& d, const TodayRoots& roots) {
+  return roots.two_views && !roots.ids && scene::scene3_steps(d) > 1 && scene::moving_steps(d) == 1 && d.overlay.size() <= 1;
+}
+}  // namespace
+
+Views views_of(const scene::FrameDescription& d, const TodayRoots& roots) {
+  const std::size_t steps = scene::scene3_steps(d);
+  if (steps == 1 || lamps_only(d, roots)) return Views::One;
+  return looked_up(d, roots) && (!roots.lit || roots.wide[0]) ? Views::Two : Views::Each;
+}
+
 void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::optional<NodeRef> ids) {
   // One node per output asked for; the cache write roots the rgba8 node, the frames output's when both are asked (one
   // node: equal hashes merge).
@@ -150,7 +165,7 @@ bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
                         std::span<const LayeredStep> layered, std::span<const Params> pictures, const Params* drawn,
-                        const PassesOf& passes) {
+                        const PassesOf& passes, const WorldInputs* world) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;
@@ -158,11 +173,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // The 3D view: one node, or one per step when anything 3D varies inside the shutter.
   const bool has3d = !s3.runs.empty() || !s3.cards.empty() || scene::lit(s3);
   const std::size_t all = has3d ? scene::scene3_steps(d) : 1;
-  // A caller that takes two views for a shutter takes one where only light changes in it: under the mean of its steps,
-  // which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves. Not under an
-  // overlay that changes too: what it covers at a step is of that step's light (I4).
-  const bool still = all > 1 && scene::moving_steps(d) == 1, one_overlay = d.overlay.size() <= 1;
-  const bool lamps_alone = roots.two_views && !roots.ids && still && one_overlay;
+  const bool lamps_alone = has3d && lamps_only(d, roots);
   const std::size_t light = scene::only_dims(s3) ? all : all / 2;
   const std::size_t steps3 = lamps_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
@@ -170,7 +181,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   std::vector<Input> cards;
   for (const Params& p : pictures) cards.push_back(Input::of(b.add("engine.layer2d", p)));
   if (drawn) cards.push_back(Input::of(b.add("engine.cards2d", *drawn)));
-  const bool pair = looked_up(d, roots) && (!roots.lit || roots.wide[0]);
+  const bool pair = has3d && views_of(d, roots) == Views::Two;
   // What says how much of the light arrives at a view's surfaces. Of a pair's, each lamp is asked at every moment of the
   // shutter; the light from all round as the view's own step has it.
   // `taken`: where a pair's first view leaves what its second one takes from.
@@ -265,7 +276,26 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   if (overlay_in.empty()) overlay_in.push_back(Input::absent());
   const Value look = Value::u32(std::uint32_t(view.look));
   NodeRef comp;
-  if (pair && roots.wide[0]) {
+  if (!d.world.empty()) {
+    if (!world || has3d || ov.size() > 1) {
+      BuildResult r;
+      r.errors.push_back({"wiring", std::nullopt, kWorld2d, {}, {},
+                          !world ? "layers in the world, and nobody says what they read" : has3d ? "layers in the world beside 3D" : "an overlay that changes in the shutter, over layers in the world"});
+      return r;
+    }
+    const auto kept = [&](std::span<const Params> layers) {
+      std::vector<Input> all;
+      for (const Params& p : layers) all.push_back(Input::of(b.add("engine.layer2d", p)));
+      return all;
+    };
+    std::vector<Input> copies, fresh;
+    if (world->drawn) fresh.push_back(Input::of(b.add("engine.layers2d", *world->drawn, {kept(world->drawn_layers)})));
+    for (const auto& c : world->copies)
+      copies.push_back(Input::of(c.drawn ? b.add(kLens2dDrawn, c.params, {fresh}) : b.add(kLens2d, c.params, {kept(c.layers)})));
+    comp = b.add(kWorld2d, {Value::of(world->hash), Value::f32s(view.background), Value::f32s(view.frame_size)},
+                 {kept(world->layers), std::move(copies), std::move(fresh)});
+    if (!ov.empty() && ov[0]) comp = b.add(kOver2d, {}, {{Input::of(comp)}, {Input::of(*ov[0])}});
+  } else if (pair && roots.wide[0]) {
     // The views show the shutter's two halves from about their middles (view3d's shutter_step.h, part()); both are lit as
     // at the step after the whole's middle, or a thing that takes from both would stand out where a lamp dims.
     const std::uint32_t steps = std::uint32_t(steps3), first = view_step(0, steps), second = view_step(1, steps);
@@ -307,7 +337,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},
-                 {surfaces, std::move(overlay_in)});
+                 {surfaces, std::move(overlay_in), cards});
   } else {
     comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},
                  {std::move(view_in), std::move(overlay_in)});

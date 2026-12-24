@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/ir/light.h"
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/resources.h"
@@ -18,12 +19,17 @@
 
 namespace palladion::render::view3d {
 
-inline constexpr std::uint32_t kMaxLights = 8;
+inline constexpr std::uint32_t kMaxLights = ir::kMostLamps;
 inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;
-// Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first entry of its images.
-inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 10;
 // Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
 inline constexpr std::uint32_t kFlagColoured = 1u << 10;
+// Whether its entries say more than its images: lines, a colour at each corner, or a number there that its colour follows (ImageHead).
+inline constexpr std::uint32_t kFlagMore = 1u << 11;
+// Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first of its entries.
+inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 12;
+inline bool says_more(const scene::Draw3& d) {
+  return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
+}
 static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::MAX) < 8);
 
 // Shader records. The band and pool fields not known until recording are zero.
@@ -108,9 +114,11 @@ struct DrawList {
   std::vector<std::uint32_t> entities;  // the draws'
   // The draws with triangles, by their original indices, each part ascending: the opaque ones, then the transparent ones.
   // Of these, those whose nearest surfaces engine.surfaces.front finds, which are visible and lit, come first: the ones
-  // that fade, then those of glass (scene::Draw3::glass).
+  // that fade, then those of glass (scene::Draw3::glass). Films (see_through.slang), which may be drawn by themselves, end
+  // the first of these parts and the last, and begin that of glass.
   std::vector<std::uint32_t> order;
   std::uint32_t fading = 0, glass = 0, others = 0;  // where in it each part after the opaque ones begins
+  std::uint32_t films = 0, films_end = 0, other_films = 0;  // where the films begin and end, and where those of the last part do
   // Whether a draw has images, and whether one cuts holes into it, which take other pipelines. It keeps its place among the
   // others: of two surfaces at one depth the later one is in front.
   enum class Images : std::uint8_t { None, Some, Holes };
@@ -144,7 +152,7 @@ struct DrawList {
   static std::vector<Surface> surfaces_of(const scene::Scene3&, std::uint32_t steps3d);  // as of()
 
  private:
-  enum class Part : std::uint8_t { Opaque, Fading, Glass, Others };
+  enum class Part : std::uint8_t { Opaque, Fading, FadingFilm, GlassFilm, Glass, Others, OtherFilm };
   static Part part(const scene::Draw3&);
   std::vector<Part> parts_;  // per draw
 };
@@ -271,8 +279,11 @@ using Pictured = std::function<CardRead(std::uint32_t card)>;
 // `kept`: for each of the scene's runs, kKeptPlaces and kKeptLooks; none: neither of any.
 PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&,
                           std::shared_ptr<const DrawList> list = nullptr, const Pictured& = {}, std::span<const std::uint8_t> kept = {});
-// A card's plane to clip, column-major, at the first step.
-std::array<double, 16> card_clip(const scene::FrameDescription&, std::size_t card, std::uint32_t width, std::uint32_t height);
+// To clip, column-major, at a step: a card's plane, and what a draw's points are given in.
+std::array<double, 16> card_clip(const scene::FrameDescription&, std::size_t card, std::uint32_t width, std::uint32_t height, std::uint32_t step);
+// Of a frame described at two moments, at any other: `sixteenths` of the shutter after its start (scene::Between).
+std::array<double, 16> card_clip_at(const scene::FrameDescription&, std::size_t card, std::uint32_t width, std::uint32_t height, double sixteenths);
+std::array<double, 16> draw_clip(const scene::FrameDescription&, std::uint32_t draw, std::uint32_t width, std::uint32_t height, std::uint32_t step);
 
 // Optional, per preparation worker. Remembers decoded outlines by content hash across calls.
 // A PreparedView owns its data independently of the cache, description and resource bytes.

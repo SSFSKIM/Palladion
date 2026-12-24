@@ -47,14 +47,13 @@ Look look() {
 }
 
 /// What refuses a scene, with its fields compiled where it gets so far.
-std::string refused(const std::function<void(Look&)>& change, bool undrawn = true) {
+std::string refused(const std::function<void(Look&)>& change) {
   Look l = look();
   change(l);
   ir::Diagnostics d;
   const std::vector<std::uint8_t> wire = l.s.wire();  // the build reads its resources in it
   auto pb = ir::PackageBuild::from_wire(wire, d);
   if (!pb) return messages(d);
-  pb->allow_undrawn = undrawn;
   if (ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
     add_shaders(*pb, kTypes);
     pb->finish(d);
@@ -64,11 +63,10 @@ std::string refused(const std::function<void(Look&)>& change, bool undrawn = tru
 
 TEST(PackageShader, AWholeOneBuilds) {
   EXPECT_EQ(refused([](Look&) {}), "");
-  EXPECT_EQ(refused([](Look&) {}, false), "");  // and is drawn
   // Without the stage that compiles it there is no package.
   Look l = look();
   ir::Diagnostics d;
-  EXPECT_FALSE(ir::build_package(l.s.wire(), d, {.allow_undrawn = true}));
+  EXPECT_FALSE(ir::build_package(l.s.wire(), d));
   EXPECT_NE(messages(d).find("no stage of this build compiled"), std::string::npos) << messages(d);
 }
 
