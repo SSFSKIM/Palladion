@@ -358,6 +358,7 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
         p.grain = strength(r);
         p.wrap = {Paint::Spread(r.below(3)), Paint::Spread(r.below(3))};
         p.to_image = turned(r, 0.9);
+        if (r.one_in(2)) p.stops.back().place = p.stops[p.stops.size() - 2].place;  // a way that ends at a hard stop
       }
       if (Region& g = f.regions[d.region]; !g.stroke && !r.one_in(4)) {
         d.edge = edge(r, f, g, wants.nets, d.to_edge);

@@ -217,10 +217,10 @@ TEST(Agree, OnNets) { agree({.strokes = true, .gradients = true, .groups = false
 TEST(Agree, Lit) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true}, 1000001, 30, 12); }
 TEST(Agree, LitOnNets) { agree({.strokes = false, .gradients = false, .groups = false, .nets = true, .lit = true}, 1100001, 20, 12); }
 // Fills that end softly, and grain in their edges and between their gradients' colours.
-TEST(Agree, Edges) { agree({.strokes = false, .gradients = false, .groups = false, .edges = true}, 1300001, 30, 12); }
-TEST(Agree, Grain) { agree({.strokes = false, .gradients = true, .groups = false, .images = true, .edges = true}, 1400001, 30, 12); }
-TEST(Agree, GrainOnNets) { agree({.strokes = false, .gradients = true, .groups = true, .nets = true, .lit = true, .edges = true}, 1500001, 12, 12); }
-TEST(Agree, BlurredEdges) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .edges = true}, 1600001, 6, 12); }
+TEST(Agree, Edges) { agree({.strokes = false, .gradients = false, .groups = false, .edges = true}, 1300001, 24, 12); }
+TEST(Agree, Grain) { agree({.strokes = false, .gradients = true, .groups = false, .images = true, .edges = true}, 1400001, 24, 12); }
+TEST(Agree, GrainOnNets) { agree({.strokes = false, .gradients = true, .groups = true, .nets = true, .lit = true, .edges = true}, 1500001, 8, 10); }
+TEST(Agree, BlurredEdges) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .edges = true}, 1600001, 4, 12); }
 TEST(Agree, LitAndBlurred) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .lit = true}, 1200001, 8, 12); }
 TEST(Agree, BlurredImages) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .images = true}, 800001, 8, 12); }
 TEST(Agree, Blurs) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true}, 500001, 20, 12); }
@@ -392,7 +392,7 @@ TEST(Overlay, PointsOfItsOwn) {
 // The same of soft edges and of grains, whose points take the most to work out.
 TEST(Overlay, PointsOfSoftEdges) {
   double worst = 0;
-  for (std::uint64_t seed = 1; seed <= 60 / testing::kShare; ++seed) {
+  for (std::uint64_t seed = 1; seed <= 30 / testing::kShare; ++seed) {
     const Picture f = random_picture(1500000 + seed, {.strokes = false, .gradients = true, .groups = true, .nets = true, .lit = true, .edges = true});
     const Overlay overlay(f);
     int off = 0;

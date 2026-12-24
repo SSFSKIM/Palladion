@@ -41,6 +41,7 @@ class Reader {
   void make_patch(P2 centre, P2 half, int level) const;
   double moved(P2 p, int level) const;
   std::array<double, 6> to_image(P2 p) const;
+  double fineness(P2 low, P2 high, const std::array<double, 6>& m, std::vector<std::pair<P2, P2>>& lines) const;
 
   const SoftEdge& edge_;
   double near_, widest_;

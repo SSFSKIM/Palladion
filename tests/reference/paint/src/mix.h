@@ -73,7 +73,7 @@ class Shader {
   Line line_through(P2 p, P2 q) const;  // of the paint's coordinates
   bool coordinate(double x, double y, double& t) const;
   double spread(double t) const;
-  double grained(double x, double y, double t) const;  // t after its spread
+  Ramp::Color grained(double x, double y, double t) const;  // t after its spread
   Rgba color(double x, double y, double t) const;
   bool places(double lo, double hi, std::vector<double>& out) const;
   Rgba painted(Rgba v) const;

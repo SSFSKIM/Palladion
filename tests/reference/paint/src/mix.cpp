@@ -107,7 +107,12 @@ Shader::Line Shader::line_through(P2 p, P2 q) const {
 // ---- a paint --------------------------------------------------------------------------------------
 Shader::Shader(const Draw& draw, double near, bool above_white, const Shader* like) : draw_(&draw), to_own_(draw.paint.to_gradient) {
   const Paint& p = draw.paint;
-  if (draw.edge) edge_ = like ? like->edge_ : std::make_shared<const edge::Reader>(*draw.edge, near);
+  if (draw.edge) {
+    // In the edge's coordinates a length is as long as this at least.
+    const auto& m = draw.to_edge;
+    const double least = std::fabs(m[0] * m[3] - m[1] * m[2]) / std::max(stretch(m), 1e-300);
+    edge_ = like ? like->edge_ : std::make_shared<const edge::Reader>(*draw.edge, near * least);
+  }
   constant_ = p.kind == Paint::Kind::Solid;
   if (p.kind == Paint::Kind::Field || p.kind == Paint::Kind::Form) {
     lit_ = std::make_shared<const lit::Reader>(p, above_white);
@@ -189,18 +194,18 @@ double Shader::spread(double t) const {
   }
   return t;
 }
-double Shader::grained(double x, double y, double t) const {
+Ramp::Color Shader::grained(double x, double y, double t) const {
   const Paint& p = draw_->paint;
   const auto next = std::upper_bound(p.stops.begin(), p.stops.end(), t, [](double v, const Paint::Stop& s) { return v < s.place; });
-  if (next == p.stops.begin() || next == p.stops.end()) return t;
+  if (next == p.stops.begin() || next == p.stops.end()) return ramp_->at(t);
   const double from = std::prev(next)->place, way = next->place - from, f = (t - from) / way, s = held(p.grain);
   const double moved = f - 0.5 + s * (light_->at(on(to_grain_, {x, y})) - 0.5);
-  return from + way * (s < 1 ? held(0.5 + moved / (1 - s)) : moved < 0 ? 0 : 1);
+  return ramp_->between(std::size_t(next - p.stops.begin()) - 1, s < 1 ? held(0.5 + moved / (1 - s)) : moved < 0 ? 0 : 1);
 }
 Rgba Shader::color(double x, double y, double t) const {
   const Paint& p = draw_->paint;
   t = spread(t);
-  const auto [v, alpha] = ramp_->at(grained_ ? grained(x, y, t) : t);
+  const auto [v, alpha] = grained_ ? grained(x, y, t) : ramp_->at(t);
   const double k = alpha * held(draw_->alpha), c = k * p.bright;
   return {v[0] * c, v[1] * c, v[2] * c, k};
 }

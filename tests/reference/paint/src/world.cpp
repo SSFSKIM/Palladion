@@ -31,8 +31,7 @@ std::optional<Affine> inverse(const Affine& m) {
   const P2 o = on(l, {m[4], m[5]});
   return Affine{l[0], l[1], l[2], l[3], -o.x, -o.y};
 }
-// The most that its linear part stretches a length by.
-double stretch(const Affine& m) { return 0.5 * (std::hypot(m[0] + m[3], m[1] - m[2]) + std::hypot(m[0] - m[3], m[1] + m[2])); }
+using mix::stretch;
 
 // ---- a blurred layer: means over a disc -----------------------------------------------------------------------
 
@@ -283,8 +282,10 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
     l.index = std::size_t(&of - world.layers.data());
     if (of.plane) {
       l.plus = adds_light(*of.picture);
-      l.ready = std::make_shared<const Ready>(*of.picture, area::chord_tolerance(0));
-      l.slant = std::make_unique<Slant>(l.ready, plane_of(of), width, height, l.plus);
+      const Plane plane = plane_of(of);
+      const bool ends_softly = std::any_of(of.picture->draws.begin(), of.picture->draws.end(), [](const Draw& d) { return d.edge != nullptr; });
+      l.ready = std::make_shared<const Ready>(*of.picture, area::chord_tolerance(0) / (ends_softly ? Slant::largest(plane, width, height) : 1));
+      l.slant = std::make_unique<Slant>(l.ready, plane, width, height, l.plus);
       if (!l.slant->seen()) continue;
       l.moves = l.slant->moves();
       l.moments = l.slant->moments();

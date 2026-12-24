@@ -416,6 +416,21 @@ double reach_of(P2 low, P2 high, const Affine& m) {  // the farthest corner from
 }
 }  // namespace
 
+// Half a box in the pixels of the grain's image, as the finest of the net's triangles in it has them; and the sides of those,
+// where the grain may jump or bend.
+double Reader::fineness(P2 low, P2 high, const Affine& m, std::vector<std::pair<P2, P2>>& lines) const {
+  const auto of = [&](const Affine& to) {
+    const Affine a = after(to, m);
+    return 0.5 * std::max(std::fabs(a[0]) * (high.x - low.x) + std::fabs(a[2]) * (high.y - low.y), std::fabs(a[1]) * (high.x - low.x) + std::fabs(a[3]) * (high.y - low.y));
+  };
+  double fine = of(to_image(on(m, 0.5 * (low + high))));
+  if (!net_) return fine;
+  NetReader::Shown shown = net_->shown(low, high, m);
+  for (const std::uint32_t k : shown.triangles) fine = std::max(fine, of(after(edge_.to_image, net_->map(k))));
+  lines = std::move(shown.edges);
+  return fine;
+}
+
 bool Reader::nothing(P2 low, P2 high, const Affine& m) const {
   const P2 centre = turned(on(m, 0.5 * (low + high)));
   const Outline& o = outline(0);
@@ -431,18 +446,20 @@ double Reader::seams(P2 low, P2 high, const Affine& m, int level, std::vector<st
   if (!o.near(turned(centre), reach + 0.5 * widest_ + near_)) return 0;
   double many = 0;
   const auto place = [&](double u, double v) { return P2{low.x + u * (high.x - low.x), low.y + v * (high.y - low.y)}; };
-  double fine = 0;  // half the box, in the grain's pixels
-  if (grained()) {
-    const Affine a = after(to_image(centre), m);
-    fine = 0.5 * std::max(std::fabs(a[0]) * (high.x - low.x) + std::fabs(a[2]) * (high.y - low.y), std::fabs(a[1]) * (high.x - low.x) + std::fabs(a[3]) * (high.y - low.y));
-    if (fine > 0.5) many = fine / 1.25;  // two and a half of them are a period
-  }
+  // Half the box, in the grain's pixels, of which two and a half are a period.
+  std::vector<std::pair<P2, P2>> sides;
+  const double fine = grained() ? fineness(low, high, m, sides) : 0;
+  if (fine > 0.5) many = fine / 1.25;
   const double det = m[0] * m[3] - m[1] * m[2];
-  const auto back = [&](P2 p) {  // to the box's coordinates, from turned ones
-    p = turned_back(p);
+  const auto home = [&](P2 p) {  // to the box's coordinates
     const double x = p.x - m[4], y = p.y - m[5];
     return P2{(m[3] * x - m[2] * y) / det, (m[0] * y - m[1] * x) / det};
   };
+  const auto back = [&](P2 p) { return home(turned_back(p)); };
+  constexpr std::size_t kMostSides = 32;
+  if (sides.size() > kMostSides) many = std::max(many, std::sqrt(double(sides.size())));
+  else
+    for (const auto& [p, q] : sides) chords.emplace_back(home(p), home(q));
 
   std::array<double, 9> widths;
   for (std::size_t k = 0; k < 9; ++k) widths[k] = radius(on(m, place(0.5 * double(k % 3), 0.5 * double(k / 3))));

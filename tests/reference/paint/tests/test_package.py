@@ -322,6 +322,12 @@ def test_a_grain_between_a_gradients_colours(tmp_path):
             f = np.clip((x + ACROSS + 2) / 4, 0, 1)
             f = np.clip(.5 + (f - .5 + .4 * (g - .5)) / .6, 0, 1) if strength < 1 else (f + g >= 1) * 1.
             close(at(image, x, 0), np.mean(f) * np.array((1, .5, 0)), atol=2e-4 if strength < 1 else 6e-3)
+    # A way that ends at a hard stop ends in its own colour.
+    fill = gradient((0, (0, 0, 0), 1), (.5, (1, 1, 1), 1), (.5, (1, 0, 0), 1), (1, (0, 0, 1), 1), ends=((-4, 0, 0), (4, 0, 0)))
+    grain(fill, 178, 1.)
+    image = drawn(tmp_path, paint(box(-4, -1, 4, 1), fill))
+    for x, color in ((-3, (0, 0, 0)), (-1, (1, 1, 1)), (1, (1, 0, 0)), (3, (0, 0, 1))):
+        close(at(image, x, 0), color)
 
 
 def test_a_group_apart_fades_as_one_picture(tmp_path):
