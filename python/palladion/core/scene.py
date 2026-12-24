@@ -34,7 +34,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from . import lighting
 from . import meshes
 from . import nodes as N
-from . import shaders
+from . import shaders, tables
 from . import timing as T
 from .invocation import scene_script
 
@@ -1183,6 +1183,8 @@ class _Emitter:
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
         if isinstance(n, (shaders.Shader, shaders.ShaderValue)):
             return shaders.write(self, n)
+        if isinstance(n, tables.Table):
+            return tables.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
@@ -1788,6 +1790,16 @@ class _Emitter:
             if r.frame is not None:
                 fb.ReadAddFrame(b, self.node_index[id(r.frame)])
             reads.append(fb.ReadEnd(b))
+        column_reads = []
+        for c in self.graph.columns:
+            if id(c.table) not in self.node_index:
+                raise SceneInvalid(self._absent(f"a value of a table, {c!r},", c.table), c.table.site)
+            fb.ColumnReadStart(b)
+            fb.ColumnReadAddTable(b, self.node_index[id(c.table)])
+            fb.ColumnReadAddColumn(b, c.column)
+            fb.ColumnReadAddComponent(b, c.component)
+            column_reads.append(fb.ColumnReadEnd(b))
+        column_reads = self.vector(fb.CompositionStartColumnReadsVector, column_reads) if column_reads else None
         view_group = None
         if s._view_group is not None:
             if id(s._view_group) not in self.node_index:
@@ -1819,6 +1831,8 @@ class _Emitter:
         if clips_vec is not None:
             fb.CompositionAddNarrations(b, clips_vec)
         fb.CompositionAddReads(b, reads_vec)
+        if column_reads is not None:
+            fb.CompositionAddColumnReads(b, column_reads)
         if poses_vec is not None:
             fb.CompositionAddLayoutPoses(b, poses_vec)
         if generated_vec is not None:

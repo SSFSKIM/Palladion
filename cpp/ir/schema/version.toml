@@ -27,5 +27,7 @@
 # 46: ExprGraph.tables: a surface's kernel names the tables that it reads along the surface. SampledFunction.corners.
 # 47: images on surfaces: Surface.maps (SurfaceMap, SurfaceMapKind) and cut, a mesh's second u, v and its tangents, what
 #     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
-version = 47
-fingerprint = "557d67fc878fc579c01718f34dd25fe11db9f9188c38abe10b1fba693a4a6176"
+# 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
+#     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
+version = 48
+fingerprint = "03961d3ece09c85e4d2e6557635b6cfb899a3ba8939c49afbba8d62b84e23381"
