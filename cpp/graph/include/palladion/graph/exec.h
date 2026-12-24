@@ -482,6 +482,11 @@ struct Fragment {
   /// product is private with one reader, neither it nor its reader is fused or a stage of a run of several (but a form
   /// that states what its first link reads, input_region), and its reader is not judged; one that is not is printed in the instance as declined, by name, never dropped silently.
   bool recyclable = false;
+  /// Its works that wait on none of one another (a shutter's steps) are ordered abreast: the first pass of each, then the
+  /// second of each, and one segment's verdict for all (instance.cpp, L4). For an implementation of many small passes, each
+  /// of which reads what the one before it left: a wait between two passes is then one for all the works. Their scratch
+  /// is held at once, up to tuning `abreast_bytes`.
+  bool abreast = false;
   /// A regional fragment's row granularity (Executable::regional, L8): every rectangle its passes compute starts and ends
   /// on a multiple of this many rows, as a 4:2:0 output's chroma rows pair its luma rows. The lowering honours it at the
   /// band height (a multiple of the run's least common multiple of its stages' quanta), at the time rule's rows per

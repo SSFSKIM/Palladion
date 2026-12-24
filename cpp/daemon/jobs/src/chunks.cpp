@@ -57,7 +57,8 @@ constexpr bool kPresentStreamsTen = true;
 struct Drawn {
   std::unique_ptr<ChunkPath> path;
   const char* by = kPresent;
-  bool may_refuse = false;  // it is the loop by the daemon's choice, so what it refuses is the present renderer's
+  bool may_refuse = false;  // it is the loop by the daemon's choice, so what it refuses is the present renderer's: of each
+                            // package but one that holds what the loop alone draws (PackageFacts::loop_only)
   bool may_shorten = false;  // its 10 bits are the daemon's choice: where the encoder does not take them, it is made of 8
   std::uint32_t bits = 8;
   std::string refused;  // why the loop does not draw it, where it was asked first
@@ -146,6 +147,8 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
       return out;
     } catch (const LoopRefusal& e) {
       if (!out.may_refuse || a.mixed || std::ranges::any_of(a.packages, [&](const ChunkPackage& p) { return stops(a, p); })) throw;
+      for (const ChunkPackage& p : a.packages)
+        if (!p.facts.loop_only.empty()) throw JobError(std::string(e.what()) + "; " + p.facts.loop_only);
       tell_refusal(out.refused = e.what());
       if (!stand_in) return out;
     }
@@ -681,6 +684,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
         return refused(e.what(), e.package, true);
       }
       if (!drawn.may_refuse || stops(asked, (*packages)[e.package])) throw;
+      if (const std::string& what = (*packages)[e.package].facts.loop_only; !what.empty()) throw JobError(std::string(e.what()) + "; " + what);
       tell_refusal(e.what());
       keep_sources();
       return refused(e.what(), e.package, false, e.file ? todo[std::size_t(e.file - files.data())]->key : "");

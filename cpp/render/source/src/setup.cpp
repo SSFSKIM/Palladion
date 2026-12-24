@@ -31,6 +31,7 @@
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/render/world2d/node.h"
 #include "palladion/scene/math_identity.h"
 
 namespace palladion::render::source {
@@ -120,6 +121,18 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySnapshot& base, std::shared_ptr<const rows::Package> tables) {
   graph::Registry r(base);
   rows::add_rows(r, std::move(tables));
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  std::string why;
+  const auto prefer = [&](const char* kind) {
+    if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  };
+  if (!base.kind(coverage2d::kLayerKind)) coverage2d::register_layer2d(r), prefer(coverage2d::kLayerKind);
+  coverage2d::register_layers2d(r), prefer(coverage2d::kLayersKind);
+  world2d::register_world2d(r);
   return r.freeze();
 }
 

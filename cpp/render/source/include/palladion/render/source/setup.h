@@ -66,6 +66,10 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
 // The registry with what works out the rows of a scene's tables for its copies (SceneWorkers::brought).
 std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySnapshot&, std::shared_ptr<const rows::Package> tables);
 
+// The registry with the nodes that draw layers in the world (cpp/render/world2d), for a scene that may have some
+// (Brought::world), and with Parts::layers' own: those are read from kept pictures. All of them are Vulkan's.
+std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot&);
+
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);
