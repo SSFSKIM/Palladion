@@ -74,9 +74,8 @@ WORDS = ("The river keeps no memory of the rain, yet every bend it cuts was draw
          "fast the current ran, which way it turned, and when it let go at last. ")
 
 
-def letters(n: int, moving: bool):
-    """A page of prose, whose lines are drawn whole where they stand; moving, each letter bobs on a wave through them."""
-    s = P.Scene(fps=FPS, background="#f7f3ea")
+def prose(n: int) -> tuple[list[str], float]:
+    """n letters in lines that fill the picture, and their size."""
     text = WORDS * (2 * n // len(WORDS) + 1)
     said, kept = 0, []
     for word in text.split():  # whole words, up to n letters
@@ -96,7 +95,13 @@ def letters(n: int, moving: bool):
             line = word
         else:
             line = f"{line} {word}".strip()
-    lines.append(line)
+    return [*lines, line], size
+
+
+def letters(n: int, moving: bool):
+    """A page of prose, whose lines are drawn whole where they stand; moving, each letter bobs on a wave through them."""
+    s = P.Scene(fps=FPS, background="#f7f3ea")
+    lines, size = prose(n)
     page = P.VGroup(*(P.Text(x, font_size=size, color="#2b2a33") for x in lines)).arrange(P.DOWN, aligned_edge=P.LEFT, buff=.012 * size)
     page.scale(min(12.8 / page.width, 7.3 / page.height))
     page.move_to((0, 0, 0))
@@ -222,9 +227,12 @@ def films(n: int, moving: bool):
     return films_of(n, moving, 2.0)
 
 
+FILMS = 512
+
+
 def films_deep(n: int, moving: bool):
     """512 films, of which n lie over one another at a point."""
-    return films_of(512, moving, float(n))
+    return films_of(FILMS, moving, float(n))
 
 
 def surfaces(n: int, moving: bool):
@@ -318,13 +326,15 @@ class Kind:
     counts: tuple[int, ...]  # the rungs of the standard ladder
     more: tuple[int, ...]    # and those above them, for a longer one
     space: bool              # whether it is in 3D, and so blurred by a film camera's shutter unless asked
-    holds: str               # which of pld-frame-stages' counts of a frame says how many there are, if any does
+    holds: str               # which of pld-frame-stages' counts of a frame says how many there are
     what: str = ""           # one of them, in words
 
-    def drawings(self, count: int, moving: bool) -> int | None:
-        """How many of `holds` a frame has; None where that says nothing of the count."""
-        if not self.holds or self.make is letters and not moving:  # a line that stands is one drawing
-            return None
+    def drawings(self, count: int, moving: bool) -> int:
+        """How many of `holds` a frame has."""
+        if self.make is films_deep:  # its count is how many lie over one another
+            return FILMS
+        if self.make is letters and not moving:  # a line that stands is one drawing
+            count = len(prose(count)[0])
         return count + (not moving and not self.space)  # with the one thing that moves
 
 
@@ -334,7 +344,7 @@ KINDS: dict[str, Kind] = {
     "curves": Kind(curves, (4, 16, 64, 256), (1024,), False, "holds_2d", what="curve"),
     "cards": Kind(cards, (4, 16, 64, 256, 1024), (4096,), True, "holds_cards", what="card"),
     "films": Kind(films, (4, 32, 256, 2048), (8192,), True, "holds_glass", what="film"),
-    "films_deep": Kind(films_deep, (1, 4, 16, 64), (), True, "", what="film at a pixel"),
+    "films_deep": Kind(films_deep, (1, 4, 16, 64), (), True, "holds_glass", what="film at a pixel"),
     "surfaces": Kind(surfaces, (4, 32, 256, 2048), (8192,), True, "holds_formulas", what="surface"),
     "suns": Kind(suns, (1, 2, 4, 8, 16), (), True, "holds_lamps", what="sun"),
     "panels": Kind(panels, (1, 4, 16), (64,), True, "holds_lamps", what="panel"),

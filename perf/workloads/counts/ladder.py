@@ -16,9 +16,12 @@ count goes up in steps, all of them moving and all but one standing, and each st
 
 A ladder ends at the first step whose frame takes over --stop milliseconds, or whose script takes over 20 s. The machine's
 lock is held (`tools/measure --quiet-gpu`) for --minutes at a time. On a machine where others leave programs on the GPU
-that ask nothing of it, `--shared` takes the lock alone. Each row says how many processors other programs used beside it. DIR/rows.jsonl keeps the rows as they come; a second
-start goes on where the first ended. A step whose frames don't hold as many things as its row says, or whose picture is
-empty, is no measurement: it is reported and the exit status is 1.
+that ask nothing of it, `--shared` takes the lock alone. Each row says how many processors other programs used beside it.
+DIR/rows.jsonl keeps the rows as they come; a second start goes on where the first ended. A step whose frames don't hold as
+many things as its row says, or whose picture is empty or could not be drawn, is no measurement: it says nothing in the
+summary, a second start takes it again, and the exit status is 1.
+
+The loop's pace is taken with the GPU's times being read, which orders its queue; a video's is not.
 
 Needs the release build of palladion, palladiond and pld-frame-stages, and the SDK's compiled parts.
 """
@@ -34,7 +37,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -187,6 +189,7 @@ def frame(stages: Stages, package: Path, steps: str) -> dict:
     threads = got.pop("threads", None)
     for k in ("driver_allocations", "driver_frees", "driver_bytes"):
         got.pop(k, None)
+    got["processors"] = os.cpu_count()
     if threads:  # processor time by thread's name, ms a frame
         spent: dict[str, float] = {}
         for t in threads:
@@ -235,29 +238,29 @@ def inner(a) -> int:
 
     with Daemon(out) as d:
         env = {**d.env, "PALLADION_DAEMON_IDLE_EXIT": "300"}
-        # The packages first, some at a time, the small ones first: a script that takes long has no larger one after it.
-        for n in sorted({s.count for s, _ in shots}):
-            left = [s for s, _ in shots if s.count == n and ("author", *key_of(s), "") not in rows and not ended(rows, s, "", below(s), a.stop)]
-            # Those that take an author a while are timed alone.
-            long = [s for s in left if any(rows.get(("author", s.kind, m, s.way, ""), {}).get("script_s", 0) > 1 for m in below(s))]
-            since, short = now(), [s for s in left if s not in long]
-            with ThreadPoolExecutor(4) as pool:
-                made = list(pool.map(lambda s: author(s, out, env), short))
-            for s, got in zip(short, made):
-                keep("author", s, got, since)
-            for s in long:
+        warm = [Shot(k, n, "moving") for k, n in (("shapes", 64), ("cards", 4), ("films", 4), ("surfaces", 4))]
+        for s in warm:  # the first script also reads the SDK into the machine's memory
+            if not (out / f"packages/{s.name}.pldn").exists() and "failed" in (got := author(s, out, env)):
+                raise SystemExit(f"{s.name}, for warming up: {got['failed']}")
+        # The packages first, one at a time, the small ones first: a script that takes long has no larger one after it.
+        for s in sorted((s for s, _ in shots), key=lambda s: s.count):
+            if ("author", *key_of(s), "") not in rows and not ended(rows, s, "", below(s), a.stop):
                 since = now()
                 keep("author", s, author(s, out, env), since)
             if time.monotonic() > until:
                 return 0
         stages = Stages(out)
-        video(out / "packages/shapes-64-moving.pldn", "1", out, env)  # the pipelines and the encoder are up, as in a day's work
+        for s in warm:  # the pipelines and the encoder are up, as in a day's work
+            for steps in a.steps:
+                if steps == "1" or kinds()[s.kind].space:
+                    if "failed" in (got := video(out / f"packages/{s.name}.pldn", steps, out, env)):
+                        raise SystemExit(f"{s.name}, for warming up: {got['failed']}")
         for shot, all_steps in shots:
             package = out / "packages" / f"{shot.name}.pldn"
             for steps in all_steps:
                 if not package.exists() or ended(rows, shot, steps, below(shot), a.stop):
                     continue
-                if ("frame", *key_of(shot), steps) not in rows:
+                if (before := rows.get(("frame", *key_of(shot), steps))) is None or wrong(before):
                     since = now()
                     got = frame(stages, package, steps)
                     if steps == all_steps[0]:
@@ -285,20 +288,32 @@ def read(out: Path) -> dict:
 
 # ---- what the rows say ------------------------------------------------------------------------------------------------
 
-CLOCKS = {"describe": "describing", "record": "writing and recording", "rest": "the loop's own work", "gpu": "the GPU"}
+CLOCKS = {"describe": "describing", "make": "preparing what the loop draws", "rest": "the threads' other work", "gpu": "the GPU"}
 
 
-def cost(f: dict, v: dict | None) -> float:
-    """What a frame adds to a long video, in milliseconds: `palladion master` describes every frame once for its plan, on
-    all processors, and then the loop describes and draws it."""
-    return f["frame_ms"] + (1000 * v["plan_s"] / v["frames"] if v and "failed" not in v else 0)
+def plan_ms(f: dict) -> float:
+    """What the plan of a long video adds to each of its frames: `palladion master` describes every frame once on all
+    processors before the loop does. From the time of one thread and how much the loop's threads slow one another; a short
+    video's own plan says little of it, since the first frame of each worker's block has everything in it."""
+    alone = f["describe_ms"] + f["make_ms"]
+    return f["describe_ms"] * max(1.0, f["loop_describe_ms"] / alone if alone else 1.0) / f.get("processors", 16)
 
 
-def clocks(f: dict, v: dict | None) -> dict[str, float]:
+def cost(f: dict) -> float:
+    """What a frame adds to a long video, in milliseconds: the plan's description and then the loop."""
+    return f["frame_ms"] + plan_ms(f)
+
+
+def threads_ms(f: dict) -> dict[str, float]:
+    """The processors' time in the loop for one frame, by what it goes to."""
+    describe = f["loop_describe_ms"] * f["describe_ms"] / ((f["describe_ms"] + f["make_ms"]) or 1)
+    return {"describe": describe, "make": f["loop_describe_ms"] - describe, "rest": max(0.0, f.get("cpu_ms", {}).get("pool", 0) - f["loop_describe_ms"])}
+
+
+def clocks(f: dict) -> dict[str, float]:
     """The same if each clock were the only one: the processors' work is shared by the loop's threads."""
-    pool, describe, record = f["pool"], f["loop_describe_ms"], f["write_ms"] + f["place_ms"] + f["encode_ms"]
-    rest = max(0.0, f.get("cpu_ms", {}).get("pool", 0) - describe - record)
-    return {"describe": describe / pool + cost(f, v) - f["frame_ms"], "record": record / pool, "rest": rest / pool, "gpu": f["gpu_ms"]}
+    each = {k: v / f["pool"] for k, v in threads_ms(f).items()}
+    return {**each, "describe": each["describe"] + plan_ms(f), "gpu": f["gpu_ms"]}
 
 
 def wrong(r: dict) -> str:
@@ -306,10 +321,10 @@ def wrong(r: dict) -> str:
     k = kinds()[r["kind"]]
     if "failed" in r:
         return ""
-    if r.get("covered", 1) == 0:
-        return "its picture is empty"
+    if r.get("covered", 1) <= 0:
+        return "its picture is empty" if r["covered"] == 0 else "its picture could not be drawn"
     want = k.drawings(r["count"], r["way"] == "moving")
-    return "" if want is None or r[k.holds] == want else f"a frame holds {r[k.holds]:g} of them, not {want}"
+    return "" if r[k.holds] == want else f"a frame holds {r[k.holds]:g} of them, not {want}"
 
 
 def text(v, digits: int = 2) -> str:
@@ -353,6 +368,8 @@ def table(out: Path) -> tuple[str, bool]:
             made = [(n, a) for n in counts if (a := rows.get(("author", kind, n, way, "")))]
             for n, a in made:
                 drawn = [r for x in ("1", "film") if (r := rows.get(("frame", kind, n, way, x)))]
+                if a["others"] > 3:
+                    beside.append(f"{kind} {n} {way}'s script")
                 body.append([f"{n:,}", way, *((f"not built: {a['failed'][:160]}", None, None) if "failed" in a else (a["script_s"], a["build_s"], a["package_mb"])),
                              next((r["open_ms"] for r in drawn if "open_ms" in r), None), next((f"{r['covered']:.0%}" for r in drawn if r.get("covered", -1) >= 0), None)])
             authors += waits(kind, way, [(n, a) for n, a in made if "failed" not in a])
@@ -365,31 +382,34 @@ def table(out: Path) -> tuple[str, bool]:
                     f, v = rows.get(("frame", kind, n, way, steps)), rows.get(("video", kind, n, way, steps))
                     if not f:
                         continue
-                    if f["others"] > 3:
+                    if max(f["others"], v["others"] if v else 0) > 3:
                         beside.append(f"{kind} {n} {way} {steps}")
                     if why := wrong(f):
                         bad.append(f"{kind} {n} {way} {steps}: {why}")
+                        body.append([f"{n:,}", way, "sharp" if steps == "1" else "blur", f"not a measurement: {why}"] + [None] * 12)
+                        continue
                     if "failed" in f:
-                        body.append([f"{n:,}", way, "sharp" if steps == "1" else "blur", f"not drawn: {f['failed'][:160]}"] + [None] * 11)
+                        body.append([f"{n:,}", way, "sharp" if steps == "1" else "blur", f"not drawn: {f['failed'][:160]}"] + [None] * 12)
                         rungs.append((n, None, v))
                         continue
                     top = sorted(f.get("pass_us", {}).items(), key=lambda i: -i[1][0])[:2]
                     all_us = sum(x[0] for x in f.get("pass_us", {}).values()) or 1
                     whole = None if not v or "failed" in v else v["wall_s"] * 1000 / v["frames"]
                     body.append([f"{n:,}", way, "sharp" if steps == "1" else "blur", f["describe_ms"], f["make_ms"], f["loop_describe_ms"], f["write_ms"], f["place_ms"] + f["encode_ms"],
-                                 f.get("cpu_ms", {}).get("pool"), f["gpu_ms"], f["frame_ms"], f["held_frame_ms"], cost(f, v) - f["frame_ms"], whole,
+                                 f.get("cpu_ms", {}).get("pool"), f["gpu_ms"], f["frame_ms"], f["held_frame_ms"], plan_ms(f), whole,
+                                 None if whole is None else max(0.0, v["frames"] * (whole - cost(f))),
                                  ", ".join(f"`{name}` {us[0] / all_us:.0%}" for name, us in top)
                                  + ("" if not v or v.get("renderer") in (None, "loop") else f"; the video by the {v['renderer']} renderer")])
                     rungs.append((n, f, v))
                 summary += judge(kind, k, way, steps, rungs)
-        tables += ["", *lines(["count", "", "", "describe", "make", "both, in the loop", "write", "record", "threads in all", "GPU", "a frame", "described before", "the plan", "the video", "the largest passes"], body)]
-    head = [f"Milliseconds a frame adds to a video at 1080p: the video's plan and the loop's drawing. The budget is {BUDGET['1']:.2g} ms sharp and {BUDGET['film']:.2g} "
-            "with a film's blur. The last four columns are microseconds of one processor, or of the GPU, for one thing more.", ""]
-    head += lines(["kind", "", "", "within the budget up to", "twice its smallest at", "what limits it there", "describe", "make", "record", "GPU"], summary)
+        tables += ["", *lines(["count", "", "", "describe", "make", "both, in the loop", "write, by the wall", "record, by the wall", "threads in all", "GPU", "a frame", "described before", "a long plan", "the video", "beside its frames", "the largest passes"], body)]
+    head = [f"Milliseconds a frame adds to a long video at 1080p: the plan's description and the loop. The budget is {BUDGET['1']:.2f} ms sharp and {BUDGET['film']:.2f} "
+            "with a film's blur. The last four columns are microseconds of one processor in the loop, or of the GPU, for one thing more.", ""]
+    head += lines(["kind", "", "", "within the budget up to", "twice its smallest at", "what limits it there", "describe", "prepare", "threads' other work", "GPU"], summary)
     head += ["", "What an author waits for before there is a package. The last three columns are for one thing more.", ""]
     head += lines(["kind", "", "the script takes 1 s at", "at the most", "script, ms", "build, ms", "package, kB"], authors)
     if beside:
-        head += ["", f"Beside more than three processors' work of other programs: {len(beside)} rows, {', '.join(beside[:40])}."]
+        head += ["", f"Beside more than three processors' work of other programs: {', '.join(beside[:40])}."]
     if bad:
         head += ["", "**Not measurements:** " + "; ".join(bad)]
     return "\n".join(head + tables), bool(bad)
@@ -416,14 +436,14 @@ def judge(kind: str, k, way: str, steps: str, rungs: list) -> list[list]:
     refused = next((n for n, f, _ in rungs if not f), None)
     if not good:
         return [label + [f"not drawn at {refused:,}"] + [None] * 6]
-    costs = [(n, cost(f, v)) for n, f, v in good]
+    costs = [(n, cost(f)) for n, f, _ in good]
     within = crossing(costs, BUDGET[steps])
     if refused and within.endswith("more"):
         within = f"{good[-1][0]:,}; not drawn at {refused:,}"
     double = crossing(costs, 2 * costs[0][1])
     # At the first step over the budget, or else the last one: the largest clock, and whether it explains the frame.
-    at = next((g for g in good if cost(*g[1:]) > BUDGET[steps]), good[-1])
-    each, whole = clocks(*at[1:]), cost(*at[1:])
+    at = next((g for g in good if cost(g[1]) > BUDGET[steps]), good[-1])
+    each, whole = clocks(at[1]), cost(at[1])
     first = max(each, key=each.get)
     why = f"{CLOCKS[first]}, {text(each[first])} of {text(whole)} ms at {at[0]:,}"
     if each[first] < .5 * whole:
@@ -431,7 +451,8 @@ def judge(kind: str, k, way: str, steps: str, rungs: list) -> list[list]:
     slope = [None] * 4
     if len(good) > 1:
         (a, f, _), (b, g, _) = good[-2:]
-        slope = [1000 * (sum(g[c] for c in cs) - sum(f[c] for c in cs)) / (b - a) for cs in (("describe_ms",), ("make_ms",), ("write_ms", "place_ms", "encode_ms"), ("gpu_ms",))]
+        low, high = ({**threads_ms(x), "gpu": x["gpu_ms"]} for x in (f, g))
+        slope = [1000 * (high[c] - low[c]) / (b - a) for c in CLOCKS]
     return [label + [within, double, why, *slope]]
 
 
