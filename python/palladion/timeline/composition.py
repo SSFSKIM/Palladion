@@ -27,7 +27,7 @@ from palladion.core.nodes import one_frame
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
-from .animation import TRANSFORM, Animation, Change, Wait, played
+from .animation import TRANSFORM, Animation, Change, Wait, played, refuse_passage
 
 
 class LiveMemberRefused(DiagnosticError, NotImplementedError):
@@ -81,6 +81,7 @@ class AnimationGroup(Animation):
         anims = _flatten(animations)
         for a in anims:
             if not isinstance(a, Animation):
+                refuse_passage(a)
                 raise TypeError(f"{type(self).__name__} plays animations, not {type(a).__name__}: a Sequential or a "
                                 "Parallel is a group of the timeline, and an animation group holds animations")
         self.animations = anims
@@ -262,6 +263,14 @@ class AnimationGroup(Animation):
     def _linear(self) -> bool:
         return self.rate_func is linear
 
+    def _part_of(self, member) -> tuple | None:
+        """When `member` starts and ends, as shares of the group's own time; None where its rate bends that."""
+        whole = float(self.max_end_time)
+        if not self._linear() and whole:
+            return None
+        k = next(i for i, a in enumerate(self.animations) if a is member)
+        return tuple(float(t) / whole if whole else 0.0 for t in self.timings[k])
+
     # -- change: one clip per node and property, piecewise in the group's progress --------
     def _float_timings(self) -> tuple:
         """`(starts, ends, max_end_time)` as floats, made once: the members' run times are fixed
@@ -330,10 +339,13 @@ class AnimationGroup(Animation):
 
     def _window(self, k: int, c: Change) -> tuple:
         """The part of the group's progress over which member `k` makes the change `c`."""
-        starts, ends, total = self._float_timings()
-        return tuple(self._reaches((starts[k] + w * (ends[k] - starts[k])) / total) if total else w for w in c.window)
+        from palladion.core import timing as T
 
-    def _reaches(self, share: float) -> float:
+        (start, end), total = map(_exact, self.timings[k]), T.to_flicks(_exact(self.max_end_time))
+        return tuple(self._reaches(Fraction(T.to_flicks(start + w * (end - start)), total)) if total else w
+                     for w in c.window)  # in flicks, as times are kept: .4 s is no binary fraction
+
+    def _reaches(self, share):
         """The first progress at which `share` of the group's time is over."""
         if self._linear() or not 0 < share < 1:
             return share

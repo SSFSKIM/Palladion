@@ -424,6 +424,7 @@ at 1080p and 4K: whether its lead holds on shots nobody tuned it on.
 after encoding.
 [Thirteen shots by new authors](unseen-1.md): what the aims by subject come to on
 scenes that nobody here had seen, and what each author waits for.
+[The same thirteen on the forty-eighth](unseen-1-48.md): which became faster, and what the default motion blur costs.
 [How they are drawn, written and read](unseen.md).
 [Where a scene script's seconds go](script_time.py) before anything is drawn;
 [the first reading](../../docs/doperpowers/ledgers/2026-12-23-script-and-build-time.md).
@@ -435,6 +436,8 @@ the shipped chunk cuts over 32 videos, each with an edit and with a
 longer hold.
 [How long an edit's picture takes while the same daemon makes a
 video](edit-during-master.md): one and two authors beside three films.
+[A daemon after a day's work](used-daemon.md): 250 edits and 80 videos leave it as quick
+as it was.
 
 Distinguish sheet completion from inspection of a revision. In the
 [12-cell audit](sheet-audit.md) three edits never appear at the

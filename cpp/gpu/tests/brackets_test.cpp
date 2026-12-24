@@ -69,5 +69,27 @@ TEST(Brackets, OnlySubmissionsCommittedBeforeItWasSeenCompleteConcernIt) {
     EXPECT_FALSE(concerns(s, sub(2, 9.0, {}, {}, 1))) << "committed before it";
 }
 
+// A command buffer of builds starts to wait while what it waits for still runs, and is in order all the same.
+TEST(Brackets, WhenABuildBeganToWaitSaysNothing) {
+    Submission s = sub(1, 10.0, {{10.0, 10.1}, {10.05, 10.3}, {10.3, 10.4}}, {0, 2});
+    EXPECT_EQ(refused(s, {}), (std::vector<bool>{true, false})) << "a commit of the Metal 4 queue does not";
+    s.built = {0, 1, 0};
+    EXPECT_EQ(refused(s, {}), (std::vector<bool>{false, false}));
+    s.times[2].first = 10.05;
+    EXPECT_EQ(refused(s, {}), (std::vector<bool>{true, false})) << "what follows it is held to its own start";
+}
+
+TEST(Turns, ACommitThatStartsBeforeTheBuildsItFollowsHaveEndedLostItsTurn) {
+    const std::vector<uint8_t> built{0, 1, 0};
+    Turns t;
+    EXPECT_TRUE(t.kept(10.0, {{10.0, 10.1}, {10.05, 10.2}, {10.2, 10.3}}, built));
+    EXPECT_TRUE(t.kept(10.3, {{10.4, 10.5}, {10.45, 10.6}, {10.59, 10.7}}, built)) << "no wait runs out so soon after it was queued";
+    EXPECT_FALSE(t.kept(18.0, {{18.0, 18.1}, {18.1, 23.0}, {22.0, 22.5}}, built)) << "a pass before its structure was made";
+    // The build may be of another submission.
+    EXPECT_TRUE(t.kept(24.0, {{24.0, 31.0}}, {1}));
+    EXPECT_FALSE(t.kept(24.1, {{28.2, 28.3}}, {0}));
+    EXPECT_TRUE(t.kept(24.2, {{31.0, 31.3}}, {0}));
+}
+
 }  // namespace
 }  // namespace palladion::gpu::detail::brackets

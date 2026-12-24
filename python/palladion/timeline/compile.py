@@ -42,7 +42,7 @@ from fractions import Fraction
 from functools import cached_property, cmp_to_key
 
 from palladion import expr as X
-from palladion.core import FROM_CURRENT, Node
+from palladion.core import FROM_CURRENT, Node, Shader
 from palladion.core.nodes import ExprPath, FromCurrent, Path, Prop, deferring
 from palladion.core.properties import LINEAR, PLACING, linear_part, unit_quaternion
 from palladion.core import timing as T
@@ -58,11 +58,12 @@ from . import group_ends
 from . import late_cues
 from . import mapped
 from . import owners
-from . import solve
+from . import solve, stale
 from . import moments, moves, takeover, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from palladion.expr import Expr
+from palladion.mobject import spin
 from palladion.mobject.handle import read_only_by, read_only_node, refuse_read_only
 
 INT64_MAX = T.INT64_MAX
@@ -156,7 +157,14 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
         also = () if last else compiler.outside() + ([made] if made is not None else [])
         with core.compiling(also=also, last=last), \
                 contextlib.nullcontext() if at is None else deferring():
+            from palladion import light
+            from palladion.mobject.effects import gather, settle_shadows
+
+            light.place(core, compiler)
             compiler.compile()
+
+            settle_shadows(core)
+            light.settle(core)
             from .view import emit
 
             emit(scene, compiler)
@@ -164,6 +172,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
                 compiler.lens.bind_live_boxes()
             if compiler.traces():  # after the camera and the lens have settled every read's node and frame
                 trails.bind_boxes(core.root)
+            gather(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
             out = core.to_wire()
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
@@ -693,6 +702,8 @@ class Compiler(PresenceMixin):
             declare = getattr(h, "_declare_live", None)
             if declare is not None:
                 declare(self)
+        if self.only is None:
+            stale.refuse(self)
         self._assign_during()
         self._hooks("_plan")
         self._check_member_targets()
@@ -705,6 +716,7 @@ class Compiler(PresenceMixin):
         self._check_clocked()
         self._check_stretches()
         self._check_tilts()
+        spin.refuse_deep(self._declaring_handles() if self.tilters else (), self.tilters)
         self._hooks("_check")
         if "lens" in self.__dict__:
             # Presence needs authored operands. Resolve holds first, while
@@ -1431,6 +1443,8 @@ class Compiler(PresenceMixin):
             item, edge = where
             return LP.Edge(self.root_child(item), item, edge)
 
+        if isinstance(getattr(handle, "node", None), Shader):  # on no list of objects: it keeps time all through
+            return LP.OnLists((LP.Span(entry((played(self.root_item), "begin")), None),), None)
         stop = None if verdicts.stop is None else LP.ModelStops(verdicts.fact or verdicts.stop, verdicts.stop)
         out = tuple(LP.Span(entry(on), entry(off) if off is not None else (LP.STOPPED if stop else None))
                     for on, off in spans.get(id(handle), ()))
@@ -1973,6 +1987,8 @@ class Compiler(PresenceMixin):
             self._exprs(clip)
             if not release and c.prop in TRANSFORM:
                 self.moves.record(self, c, interval, clip, lambda p, *cur: tuple(c.value(p, cur)))
+            elif c.prop in TRANSFORM:
+                self.moves.record(self, c, interval, None, lambda p, *cur: tuple(c.value(p, cur)), mode.name)
             record = self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop),
                                         begin=_tween_at(FROM_CURRENT if start is None else start, end, rate, c.prop, 0.0))
             if c.prop not in TRANSFORM:
@@ -1985,11 +2001,15 @@ class Compiler(PresenceMixin):
 
         delta = None
 
-        def fn(p, *cur):
-            nonlocal delta
+        def edit(p, *cur):
             out = tuple(c.value(p, cur))
             if finish is not None:  # the clip ends on what finish() leaves (its end value is at p = 1)
                 out = tuple(_select_end(p, f, v) for f, v in zip(finish(cur), out, strict=True))
+            return out
+
+        def fn(p, *cur):
+            nonlocal delta
+            out = edit(p, *cur)
             if relative:
                 delta = tuple(v - start for v, start in zip(out, cur, strict=True))
                 out = tuple(b + d for b, d in zip(node.base(c.prop), delta, strict=True))
@@ -2003,14 +2023,13 @@ class Compiler(PresenceMixin):
             self.bound[id(node), c.prop] = self.bound.get((id(node), c.prop), 0) + 1
         else:
             clip = self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
-            if mode is _Write.PERSIST and c.prop in TRANSFORM:
-                self.moves.record(self, c, interval, clip, fn)
             if relative:
                 self.maps.offsets.append((node, clip, clip.expr and delta))  # `fn` leaves delta where it is traced
-                self.maps.accents.append((self.current, c))
         record = self._clip_written(node, c.prop, c.by, None if release and mode is not _Write.KEEP else (
             lambda cur: fn(1.0, *cur)))
-        if c.prop not in TRANSFORM and not inside:
+        if c.prop in TRANSFORM:
+            self.moves.record(self, c, interval, None if inside else clip, edit, None if mode is _Write.PERSIST else mode.name)
+        elif not inside:
             self.properties.record(self, c, interval, clip, release, record)
 
     def _comes_back(self, c: Change) -> None:
@@ -2338,7 +2357,7 @@ class Compiler(PresenceMixin):
 
         handles = self.__dict__.get("_reached")
         if handles is None:
-            handles = reachable(list(self.s._handles) + self.s._timeline_handles())
+            handles = reachable(list(self.s._handles) + self.s._effect_handles() + self.s._timeline_handles())
             known = {id(h) for h in handles}
             belongs = {id(t): (t, h) for h in reversed(handles) for t in h.trackers if id(t) not in known}
             if belongs:
@@ -2902,7 +2921,7 @@ class Compiler(PresenceMixin):
                                stretches=any(c.stretches for *_, c in ws), from_scene=any(c.from_scene for *_, c in ws),
                                chain=last.chain if all(c.chain is last.chain for *_, c in ws) else None,
                                deepens=any(c.deepens for *_, c in ws), rigid=any(c.rigid for *_, c in ws),
-                               level=all(c.level for *_, c in ws),
+                               level=all(c.level for *_, c in ws), places=last.places, keeps=last.keeps,
                                by=tuple(dict.fromkeys(m for _, x, _, c in ws for m in (c.by or (x,))))), iv)
         self.current = None
 
@@ -3263,7 +3282,7 @@ def _clusters(xs: list, linked) -> list[list]:
     return [sorted(g, key=lambda y: next(i for i, z in enumerate(xs) if z is y)) for g in groups]
 
 
-_GRADIENTS = (NodeKind.LinearGradient, NodeKind.RadialGradient, NodeKind.GradientStop)
+_GRADIENTS = (NodeKind.LinearGradient, NodeKind.RadialGradient, NodeKind.GradientStop, NodeKind.ImagePaint)
 
 
 def resumes_binding(node: Node, prop: str) -> bool:

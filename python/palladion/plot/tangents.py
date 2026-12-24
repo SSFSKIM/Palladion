@@ -110,7 +110,23 @@ def drawn(axes, reader, middle, d, ex, y, length, x_range, least, slope, style) 
         ends = []
         for p in (reader.map(v, y) for v in x_range):
             ends.append(((p[0] - middle[0]) * ex[0] + (p[1] - middle[1]) * ex[1]) / flat)
+    if getattr(axes, "_live_ranges", False):
+        ends = in_view(axes, middle, d, *ends)
     return GraphLine(*(point([middle[0] + s * d[0], middle[1] + s * d[1], 0.]) for s in ends), slope, **style)
+
+
+def in_view(axes, middle, d, first, last) -> tuple:
+    """Of the line from `first` to `last` along `d` from screen point `middle`, what is between the ends of
+    the axes, which stand still while their ranges move: as the curve is cut. Where none of it is, a point."""
+    corners, low, high = axes._window_corners(), X.minimum(first, last), X.maximum(first, last)
+    for a, b in (corners[:2], corners[2:]):
+        way = [fold(b[i] - a[i]) for i in (0, 1)]
+        size = length_of(way)
+        at, along = (fold(sum(v * w for v, w in zip(p, way)) / size) for p in ([middle[i] - a[i] for i in (0, 1)], d))
+        runs = abs(along) > 1 / STEEP
+        inside = [where(runs, (edge - at) / where(runs, along, 1.), far) for edge, far in ((0., -STEEP), (size, STEEP))]
+        low, high = X.maximum(low, X.minimum(*inside)), X.minimum(high, X.maximum(*inside))
+    return fold(X.minimum(low, high)), fold(high)
 
 
 def over(rise, run):

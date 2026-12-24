@@ -81,7 +81,7 @@ def length(item, frame: int) -> int | None:
 class Order:
     def __init__(self, play: Item, core, assumed: dict | None = None, *, proved: Order | None = None):
         self.play, self.core = play, core
-        self.assumed = assumed  # (id(a), its edge, id(b)) -> (a, b, by how many frames `b` starts later at least)
+        self.assumed = assumed  # (id(a), its edge, id(b), its edge) -> (a, b, by how many Flicks the second is later at least)
         self.proved = proved  # this one is as if every moment were kept: the order without that
         self.waits = False  # whether something in it may come after its moment
         self._kept = None  # the order as if every moment were kept
@@ -170,19 +170,20 @@ class Order:
     def before(self, a, b) -> bool:
         """Whether `a` ends no later than `b` starts. Two instants that must fall together are
         in no order unless a chain lists them."""
-        return self._before(a, b) or self._open() and not self._before(b, a) and self._kept._before(a, b) \
-            and not self._kept._before(b, a) and self._assume(a, "end", b, 0)
+        return self._before(a, b) or (kept := self.kept()) is not None and not self._before(b, a) and kept._before(a, b) \
+            and not kept._before(b, a) and self.assume(a, "end", b, "start", 0)
 
-    def _open(self) -> bool:
-        """Whether what is not proved may go by the moments as they were asked for."""
+    def kept(self) -> Order | None:
+        """The order as if every moment were kept, where what is not proved may go by that (and is then to be noted,
+        `assume`)."""
         if self.assumed is None or not self.waits:
-            return False
+            return None
         self._kept = self._kept or Order(self.play, self.core, proved=self)
-        return True
+        return self._kept
 
-    def _assume(self, a, edge: str, b, frames: int) -> bool:
-        key = id(a), edge, id(b)
-        self.assumed[key] = a, b, max(frames, self.assumed.get(key, (0,))[-1])
+    def assume(self, a, edge: str, b, other: str, flicks: int) -> bool:
+        key = id(a), edge, id(b), other
+        self.assumed[key] = a, b, max(flicks, self.assumed.get(key, (0,))[-1])
         return True
 
     def _before(self, a, b) -> bool:
@@ -225,8 +226,8 @@ class Order:
     def _after(self, a, edge: str, b, frames: int) -> bool:
         """Whether `b` starts at least `frames` after `a`'s `edge`."""
         points, n = ((id(a), edge), (id(b), "start")), frames * self.core.frame
-        return self._least_after(*points, n) or self._open() and self._kept._least_after(*points, n) \
-            and self._assume(a, edge, b, frames)
+        return self._least_after(*points, n) or (kept := self.kept()) is not None and kept._least_after(*points, n) \
+            and self.assume(a, edge, b, "start", n)
 
     def listed(self, a, b) -> bool | None:
         """Whether a chain lists `a` before `b`; None where no chain holds them both."""

@@ -107,10 +107,11 @@ from palladion.core import Grid as _CoreGrid
 from palladion.core import Group as _CoreGroup
 from palladion.mobject import guards
 from palladion.mobject import manim_math as mm
-from palladion.mobject.copying import SHADOW
+from palladion.mobject.copying import SHADOW, _bake, copy_handle, shadowing
 from palladion.mobject.frame import add, authored, frame_of
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
-from palladion.mobject.membership import follow, held, last_held, members_now, owner_of, register_owner
+from palladion.mobject.membership import (
+    follow, held, last_held, members_now, owner_of, reachable, register_owner, scene_edits, undone)
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.handle import settling
 from palladion.mobject.placement import OWN_READS_LIVE
@@ -353,6 +354,51 @@ class _ItemRoom(_ItemGroup):
         self._played = SHADOW[0] > 0
 
 
+def redraw(was, new) -> None:
+    """In the script's copy: `new`, as a play or a line drew `was` anew, stands where it is seen. Where a layout holds
+    `was`, by itself or in an item, `new` takes its place there and goes where the layout goes. The layout stays as it
+    was made, since no play makes one lay out its items again: the item is laid out as it was before this."""
+    old = _tops(was)
+    at = old[0] if old else None
+    while at is not None and not isinstance(box := owner_of(at), _Container):
+        at = box
+    if at is None:
+        return
+    if any(h.node.parent is not old[0].node.parent for h in old):
+        raise ValueError(f"{_members.label(was)} is drawn in several places")
+    edits, parent, item = undone(scene_edits(old[0])), old[0].node.parent, old[0].node.layout_item
+    if not isinstance(at, _ItemGroup):  # an item of one node, `was` itself
+        group = _ItemGroup(was, box)
+        measure.stand_in(group.node, at)
+        group.node.layout_item, item, group.node.parent = item, None, parent
+        parent.children[next(i for i, c in enumerate(parent.children) if c is at.node)] = group.node
+        box._item_groups = [*box.__dict__.get("_item_groups", ()), (was, group)]
+        at.node.parent, parent, k = None, group.node, 0
+    else:
+        group = at
+        if measure.stands_in(at.node) is None:
+            with shadowing():
+                measure.stand_in(at.node, copy_handle(at, {}))
+        k = next(i for i, c in enumerate(parent.children) if c is old[0].node)
+        for h in old:
+            h.node.parent = None
+            parent.children = [c for c in parent.children if c is not h.node]
+    group._submobjects = [new if m is was else m for m in group._submobjects]
+    box._submobjects = [new if m is was else m for m in box._submobjects]
+    box._item_groups = [(new if m is was else m, g) for m, g in box._item_groups]
+    drawn = _tops(new)
+    parent.children[k:k] = [h.node for h in drawn]
+    for h in drawn:
+        h.node.parent, h.node.layout_item = parent, item
+        _bake(h, {id(h): h}, edits, held)
+
+
+def _tops(handle) -> list:
+    """What `handle` draws, each part that no other of its parts holds."""
+    nodes = {id(h.node): h for h in reachable([handle]) if h.node is not None}
+    return [h for h in nodes.values() if h.node.parent is None or id(h.node.parent) not in nodes]
+
+
 class _Container(LayoutOwner):
     """What `Flex` and `Grid` share: the open state, the guard, and reads through the layout."""
 
@@ -560,7 +606,8 @@ class _Container(LayoutOwner):
         changed, stack = False, [measure.chain(self)[-1]]
         while stack:
             c = stack.pop()
-            if any(_rooms.needs_room(m) is not isinstance(c._group_of(m), _ItemRoom) for m in c._submobjects):
+            if any(_rooms.needs_room(m) is not isinstance(g := c._group_of(m), _ItemRoom) and (
+                    g is None or measure.stands_in(g.node) is None) for m in c._submobjects):
                 changed = True
                 with settling():
                     c._set_members(list(c._submobjects))
@@ -895,7 +942,8 @@ class Grid(_Container):
     `justify` (the items in their cells), and its own `width` and `height`. `columns` left
     out is as many as the rows of `areas` name. A bare count of columns or rows is of auto
     tracks, as large as what they hold; in a page that holds nothing when an `area` of it is
-    asked for, they share its stated width or height equally. An item is placed by `layout(item, area=...)` or by its lines (`column`, `row`, spans). Its flow
+    asked for, they share its stated width or height equally. `within=` an area is a page inside
+    that area, of its size and in its place. An item is placed by `layout(item, area=...)` or by its lines (`column`, `row`, spans). Its flow
     and the named differences from Manim are `Flex`'s.
 
     Stricter than before V8 for today's keywords: `columns` and `rows` are a whole number
@@ -903,7 +951,16 @@ class Grid(_Container):
     (`column_gap`, `row_gap`) is one number or expression, never `FROM_CURRENT`."""
 
     def __init__(self, *children: Mobject, columns=None, rows=0, column_gap=0.0, row_gap=0.0, width=None, height=None,
-                 padding=None, areas=None, align=None, justify=None, key: str | None = None):
+                 padding=None, areas=None, align=None, justify=None, within: Area | None = None, key: str | None = None):
+        if within is not None:
+            if not isinstance(within, Area):
+                raise TypeError(f"Grid(within={within!r}): an area, as `page.area(\"plot\")` or `P.Area(x0, y0, x1, y1)`")
+            if children:
+                raise ValueError("Grid(..., within=area) is a page to divide the area by, and holds nothing when it is made: "
+                                 "things laid out in the area are placed there, `area.place(P.Grid(a, b, columns=2))`")
+            if (width, height) != (None, None):
+                raise ValueError("Grid(within=area) is as large as the area: leave out `width` and `height`")
+            width, height = within.width, within.height
         if columns is None:
             columns = _named_columns(areas)
         given = dict(columns=columns, rows=rows, column_gap=column_gap, row_gap=row_gap, width=width, height=height,
@@ -911,6 +968,9 @@ class Grid(_Container):
         given.update({k: v for k, v in (("align", align), ("justify", justify)) if v is not None})
         members = _members.container_members("GridContainer", given, "Grid(...)", key or "grid")
         super().__init__(_CoreGrid(columns=0, key=key).set_layout(**members), *children)
+        self._within = within
+        if within is not None:
+            self.node.translation = ((within.x0 + within.x1) / 2, (within.y0 + within.y1) / 2, 0.)
 
     def area(self, name: str, *, type_scale: float | None = None) -> Area:
         """The rectangle of one of its `areas`, to place content in (`Area.place`) or to give
@@ -919,7 +979,8 @@ class Grid(_Container):
         shares of a stated `width` and `height`, or a count of equal shares.
 
         `type_scale` sets how large type is in the area, of the size its author gave it;
-        left out, the first text or equation placed there settles it. Asking again for a name
+        left out, it is what the area it is `within` has stated, or the first text or equation placed
+        there settles it. Asking again for a name
         gives the same area while the grid stands where it did."""
         return page_area(self, name, type_scale)
 

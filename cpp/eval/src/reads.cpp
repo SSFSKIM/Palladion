@@ -99,6 +99,10 @@ struct Roots {
           append_node(g, ps->y());
           append_node(g, ps->z());
         }
+      } else if (const S::Form* f = n.kind_as_Form()) {
+        append(g, f->values());
+      } else if (const S::RestMesh* net = n.kind_as_RestMesh(); net && net->terms()) {
+        for (const S::LinearTerm* t : *net->terms()) append(g, t->values());
       }
       if (!g.empty()) geometry[i] = std::move(g);
     }
@@ -490,7 +494,20 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     if (graph.nodes[i].op == ExprOp::Read && graph.nodes[i].index >= count)
       return invalid("expression node " + std::to_string(i) + " reads Composition.reads[" +
                      std::to_string(graph.nodes[i].index) + "], which does not exist");
-  if (count == 0) return facts;
+  // The values of tables: a sampled column's vary with time, and whether a row is there where the table has samples.
+  const auto* columns = comp ? comp->column_reads() : nullptr;
+  std::vector<char> of_time(columns ? columns->size() : 0, 0);
+  std::vector<std::pair<std::uint32_t, const S::ExprRef*>> worked_out;  // those that are a formula's
+  for (std::uint32_t k = 0; k < of_time.size(); ++k) {
+    const S::ColumnRead& x = *columns->Get(k);
+    const S::Table* t = x.table() < nodes ? comp->nodes()->Get(x.table())->kind_as_Table() : nullptr;
+    if (!t) continue;
+    of_time[k] = t->samples() && t->samples()->size() > 0;
+    if (const S::ExprRef* f = t->columns() && x.column() < t->columns()->size() ? t->columns()->Get(x.column())->formula() : nullptr;
+        f && f->outputs())
+      worked_out.push_back({k, f});
+  }
+  if (count == 0 && of_time.empty()) return facts;
 
   const Roots roots(*comp);
   const auto children = content_of(*comp);
@@ -533,10 +550,14 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
       const ExprNode& n = graph.nodes[i];
       NodeFacts& f = facts[i];
-      f.has_time = base[i].has_time || (n.op == ExprOp::Read && timed[n.index]);
+      f.has_time = base[i].has_time || (n.op == ExprOp::Read && timed[n.index]) ||
+                   (n.op == ExprOp::Column && n.index < of_time.size() && of_time[n.index]);
       for (std::uint32_t o : n.operands()) f.has_time |= facts[o].has_time;
     }
     changed = false;
+    for (const auto& [k, f] : worked_out)
+      for (std::uint32_t o : *f->outputs())
+        if (!of_time[k] && o < facts.size() && facts[o].has_time) of_time[k] = 1, changed = true;
     for (std::uint32_t r = 0; r < count; ++r) {
       char t = 0;
       each_source(
@@ -754,8 +775,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       }
     }
   };
-  // A use of the picture of a node that may stand elsewhere, or whose user may: whether the source shows, and the layers
-  // the one is in and the other is not (scene.cpp picture_of), whichever places they take.
+  // A use of the picture of a node that may stand elsewhere, or whose user may: whether the source shows, and what fades
+  // the one and not the other (scene.cpp picture_of), whichever places they take.
   const auto layers = [&](std::size_t s, std::uint32_t user, std::uint32_t source) {
     const auto listed = [&](std::uint32_t m) { return comp->nodes()->Get(m)->order_by(); };
     bool placed = false;
@@ -768,7 +789,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     std::set<std::uint32_t> known(over.begin(), over.end());
     for (std::size_t k = 0; k < over.size(); ++k) {
       const std::uint32_t m = over[k];
-      waits_for(s, prop(m, S::PropertyId::LayerOpacity));
+      waits_for(s, prop(m, S::PropertyId::LayerOpacity)), waits_for(s, prop(m, S::PropertyId::Opacity));
       if (listed(m) && listed(m)->size()) waits_for(s, prop(m, S::PropertyId::Order));
       if (const std::int32_t a = up(m); a >= 0 && known.insert(std::uint32_t(a)).second) over.push_back(std::uint32_t(a));
       if (const auto* by = listed(m))
@@ -810,10 +831,12 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       waits_for(geometry(i), prop(i, S::PropertyId::Choice));
     if (uses_paint(*comp->nodes()->Get(i))) {
       waits_for(gradient(i), geometry(i));
-      const S::Path2D& path = *comp->nodes()->Get(i)->kind_as_Path2D();
-      for (const S::PaintUse* use : {path.fill_paint(), path.stroke_paint()}) {
-        if (!use || use->node() >= count) continue;  // validation refuses it
-        for (S::PropertyId p : kGradientProps) waits_for(gradient(i), prop(use->node(), p));
+      for (const S::PaintUse* use : paint_uses(*comp->nodes()->Get(i))) {
+        if (use->node() >= count) continue;  // validation refuses it
+        if (comp->nodes()->Get(use->node())->kind_as_ImagePaint() || comp->nodes()->Get(use->node())->kind_as_SoftPicture())
+          for (S::PropertyId p : kImageProps) waits_for(gradient(i), prop(use->node(), p));
+        else
+          for (S::PropertyId p : kGradientProps) waits_for(gradient(i), prop(use->node(), p));
         if (const S::SoftPicture* soft = comp->nodes()->Get(use->node())->kind_as_SoftPicture(); soft && soft->source() < count) {
           const std::size_t s = gradient(i);
           const std::uint32_t source = soft->source();
@@ -827,11 +850,39 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             wait_place(s, std::uint32_t(m)), wait(s, std::uint32_t(m), fades);
           layers(s, i, source);
         }
+        if (comp->nodes()->Get(use->node())->kind_type() == S::NodeKind::FieldPaint) {
+          for (S::PropertyId p : kFieldProps) waits_for(gradient(i), prop(use->node(), p));
+          for (std::uint32_t c : children[use->node()])
+            for (S::PropertyId p : kSetProps) waits_for(gradient(i), prop(c, p));
+        }
+        if (const S::FormPaint* lit = comp->nodes()->Get(use->node())->kind_as_FormPaint()) {
+          const std::size_t s = gradient(i);
+          wait(s, use->node(), kFormPaintProps);
+          if (lit->form() < count) wait(s, lit->form(), kFormProps), waits_for(s, geometry(lit->form()));
+          const auto up = [&](std::uint32_t m) { return comp->nodes()->Get(m)->parent(); };
+          for (std::uint32_t c : children[use->node()]) {
+            const S::FormLight* light = comp->nodes()->Get(c)->kind_as_FormLight();
+            if (!light) continue;
+            wait(s, c, kLightProps);
+            if (light->stops() < count)
+              for (std::uint32_t stop : children[light->stops()]) wait(s, stop, kStopProps);
+            const std::uint32_t lamp = light->lamp();
+            if (lamp >= count) continue;
+            wait(s, lamp, kLampProps);
+            const std::int32_t common = lit_above(i, lamp, up);
+            for (const std::uint32_t from : {i, lamp})
+              for (std::int32_t m = std::int32_t(from); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+          }
+        }
         const std::uint32_t list = stops_of(*comp->nodes()->Get(use->node()));
         if (list >= count) continue;
         for (std::uint32_t c : children[list])
           for (S::PropertyId p : kStopProps) waits_for(gradient(i), prop(c, p));
       }
+      if (const S::Path2D* path = comp->nodes()->Get(i)->kind_as_Path2D())
+        each_drawing(*path, [&](const auto& drawing) {
+          if (drawing.rest() < count) waits_for(gradient(i), geometry(drawing.rest()));
+        });
     }
     if (is_morph(*comp->nodes()->Get(i)))
       for (S::PropertyId p : kMorphStyleProps)
@@ -1102,6 +1153,24 @@ std::vector<std::uint32_t> NodeReach::Chains::to(std::uint32_t target) const {
 
 namespace {
 
+/// Gives `put` the points of the cubic with the four points x, y at `p` where, carried through `w`, it turns
+/// back along x, y or z.
+template <class Put>
+void turns(const double* p, const Mat4& w, Put&& put) {
+  for (int row = 0; row < 3; ++row) {
+    double v[4];
+    for (int k = 0; k < 4; ++k) v[k] = w[row] * p[2 * k] + w[4 + row] * p[2 * k + 1];
+    // The derivative over 3: a t^2 + 2 b t + c.
+    const double a = (v[3] - v[0]) - 3 * (v[2] - v[1]), b = (v[0] - v[1]) + (v[2] - v[1]), c = v[1] - v[0];
+    const double root = std::sqrt(b * b - a * c), q = -(b + std::copysign(root, b));
+    for (const double t : {q / a, c / q}) {
+      if (!(t > 0 && t < 1)) continue;  // none, a NaN
+      const double u = 1 - t, k[4] = {u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t};
+      put(k[0] * p[0] + k[1] * p[2] + k[2] * p[4] + k[3] * p[6], k[0] * p[1] + k[1] * p[3] + k[2] * p[5] + k[3] * p[7]);
+    }
+  }
+}
+
 /// subtree_box over the scene's node `at(m)`: a whole scene's, or a step's (scene_impl.h StepScene).
 template <class NodeAt>
 std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
@@ -1164,17 +1233,20 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
     }
     if (const auto p = path(m)) {
       const Mat4& w = in_frame ? in_frame(m) : n.world;
-      auto put = [&](std::size_t k) {
-        if (2 * k + 1 >= p->points.size()) return;
-        const double x = p->points[2 * k], y = p->points[2 * k + 1];
+      auto put_at = [&](double x, double y) {
         add(w[0] * x + w[4] * y + w[12], w[1] * x + w[5] * y + w[13], w[2] * x + w[6] * y + w[14]);
       };
-      if (!anchors) {
+      auto put = [&](std::size_t k) {
+        if (2 * k + 1 < p->points.size()) put_at(p->points[2 * k], p->points[2 * k + 1]);
+      };
+      if (!anchors && !p->traced) {
         for (std::size_t k = 0; 2 * k + 1 < p->points.size(); ++k) put(k);
         continue;
       }
       std::size_t at = 0;
       for (std::uint8_t v : p->verbs) {
+        if (p->traced && S::PathVerb(v) == S::PathVerb::CubicTo && at > 0 && 2 * at + 5 < p->points.size())
+          turns(&p->points[2 * at - 2], w, put_at);
         const auto verb = S::PathVerb(v);
         const std::size_t count = verb == S::PathVerb::Close     ? 0
                                   : verb == S::PathVerb::QuadTo  ? 2

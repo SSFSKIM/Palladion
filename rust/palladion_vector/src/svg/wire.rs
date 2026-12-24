@@ -24,6 +24,7 @@ pub enum Val {
     NoHash,
     Bytes(Vec<u8>),
     F64s(Vec<f64>),
+    F32s(Vec<f32>),
     Table(Table),
     Tables(Vec<Table>),
     /// The member of a union that its table's name says.
@@ -207,6 +208,7 @@ impl Out {
                 Val::Text(_) => (kind == "string", there),
                 Val::Bytes(_) => (kind == "[ubyte]", there),
                 Val::F64s(_) => (kind == "[double]", there),
+                Val::F32s(_) => (kind == "[float]", there),
                 Val::Table(of) => (kind == of.name, there),
                 Val::Tables(of) => (of.iter().all(|t| kind.trim_matches(['[', ']']) == t.name), there),
                 Val::Union(member) => {
@@ -216,7 +218,7 @@ impl Out {
                 }
             };
             assert!(right, "{}.{name} is {kind}, not {val:?}", t.name);
-            let to = matches!(val, Val::Text(_) | Val::Bytes(_) | Val::F64s(_) | Val::Table(_) | Val::Tables(_) | Val::Union(_));
+            let to = matches!(val, Val::Text(_) | Val::Bytes(_) | Val::F64s(_) | Val::F32s(_) | Val::Table(_) | Val::Tables(_) | Val::Union(_));
             inline.push((id, bytes, align, to.then_some(val)));
         }
         inline.sort_by_key(|(id, _, align, _)| (std::cmp::Reverse(*align), *id));
@@ -273,6 +275,11 @@ impl Out {
             }
             Val::F64s(v) => {
                 let at = start(self, 8, v.len());
+                self.bytes.extend(v.iter().flat_map(|v| v.to_le_bytes()));
+                at
+            }
+            Val::F32s(v) => {
+                let at = start(self, 4, v.len());
                 self.bytes.extend(v.iter().flat_map(|v| v.to_le_bytes()));
                 at
             }

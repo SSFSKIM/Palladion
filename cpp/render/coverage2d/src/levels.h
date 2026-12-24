@@ -115,7 +115,7 @@ struct Frags {
 // A draw at a pixel.
 struct WalkPaint {
   C4 color;
-  float keep;
+  std::array<float, 4> keep;
   uint32_t blend, entity;
 };
 
@@ -184,7 +184,7 @@ class PixelWalk {
     } else {
       lay(top.simple, [&](const C4& c) { below.simple = put(end.blend, below.simple, c); });
     }
-    if (end.blend != BLEND_PLUS)  // that covers nothing
+    if (!BLEND_KEEPS(end.blend))
       for (size_t j = 0; j < 4; ++j) below.keep[j] *= 1.f - (1.f - top.keep[j]) * let[j] * end.opacity;
     if (top.entity != kNobody && let[0] != 0) below.entity = top.entity;
     levels_.resize(levels_.size() - 1 - masked);
@@ -198,8 +198,9 @@ class PixelWalk {
   const std::array<float, 4>& keep() const { return levels_[0].keep; }
   uint32_t entity() const { return levels_[0].entity; }
 
+  static constexpr uint32_t kNobody = UINT32_MAX;  // the entity of what is not picked
+
  private:
-  static constexpr uint32_t kNobody = UINT32_MAX;
   struct Level {
     C4 simple;
     Frags fr;
@@ -214,9 +215,9 @@ class PixelWalk {
   }
   void points(const WalkPaint& p, unsigned bits) {
     Level& at = levels_.back();
-    if (bits & 1) at.entity = p.entity;
+    if (bits & 1 && p.entity != kNobody) at.entity = p.entity;
     for (size_t j = 0; j < 4; ++j) {
-      if ((bits >> j) & 1) at.keep[j] *= p.keep;
+      if ((bits >> j) & 1) at.keep[j] *= p.keep[j];
     }
   }
 

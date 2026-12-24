@@ -9,8 +9,8 @@ fix = "Render with a preset whose view transform the table holds (palladion/rend
 
 [FRAME_OUTPUT_TRANSFORM_UNAVAILABLE]
 severity = "error"
-summary = "The preset's output transform is not one the frame pipeline writes (Phase 1's foundation writes sRGB-encoded 8-bit frames only)."
-fix = "Render with an sRGB output transform; Rec.709, Display P3 and PQ outputs arrive with C4."
+summary = "The preset's output transform is not one that this can be made in: Rec.709, Display P3 and PQ are a hardware video's of 10 bits a sample, drawn by the frame loop, and PQ has no 3D light yet."
+fix = "Ask for the output with palladion master or chunks (or a script's --encode), without --bits 8, --sink readback and --cache-write; pictures and every other video are sRGB."
 
 [FRAME_SAMPLES_UNSUPPORTED]
 severity = "error"

@@ -32,6 +32,15 @@ def test_lines_stand_as_far_apart_as_manim_sets_them(spacing):
     assert t.height - plain.height == pytest.approx(3 * (line - .975) * 30 / 72, abs=1e-3)
 
 
+@pytest.mark.parametrize("spacing", [-1, 0, 1, 2.5])
+def test_the_font_size_is_the_types_however_far_apart_its_lines_stand(spacing):
+    """It read 66.5 where the lines were set apart by moving letters."""
+    t = P.Text("nab\nnab\nnab", font_size=48, line_spacing=spacing)
+    assert t.font_size == pytest.approx(48) and len(t) == 9 and t.font_size == pytest.approx(48)
+    t.font_size = 24
+    assert t.font_size == pytest.approx(24) and t.node.scale[1] == pytest.approx(.5)
+
+
 def test_a_text_that_says_nothing_or_has_one_line_stays_one_path():
     assert not P.Text("nab\nnab").glyphs_declared and not P.Text("nab", line_spacing=2).glyphs_declared
     assert P.Text("nab", line_spacing=2).height == P.Text("nab").height

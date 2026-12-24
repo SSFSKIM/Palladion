@@ -8,13 +8,14 @@ pub struct Decoded {
     pub pixels: Vec<u8>,
 }
 
-/// The first picture of a file of one of the four types SVG has; `None` where it can't be read.
-pub fn decode(media_type: &str, data: &[u8]) -> Option<Decoded> {
+/// The first picture of a file of one of the four types SVG has; `None` where it can't be read or has more than `most`
+/// pixels: what a file claims is not to be believed.
+pub fn decode(media_type: &str, data: &[u8], most: u64) -> Option<Decoded> {
     let (width, height, pixels) = match media_type {
-        "image/png" => png(data)?,
-        "image/jpeg" => jpeg(data)?,
-        "image/gif" => gif(data)?,
-        "image/webp" => webp(data)?,
+        "image/png" => png(data, most)?,
+        "image/jpeg" => jpeg(data, most)?,
+        "image/gif" => gif(data, most)?,
+        "image/webp" => webp(data, most)?,
         _ => return None,
     };
     let whole = u64::from(width) * u64::from(height) * 4 == pixels.len() as u64 && !pixels.is_empty();
@@ -23,13 +24,10 @@ pub fn decode(media_type: &str, data: &[u8]) -> Option<Decoded> {
 
 type Picture = (u32, u32, Vec<u8>);
 
-/// Pixels of a picture, half as many again as a camera's largest: what a file claims is not to be believed.
-const MOST: u64 = 1 << 28;
-
 /// Whether a picture of that size is one to make room for.
-fn sane(width: impl Into<u64>, height: impl Into<u64>) -> Option<()> {
+fn sane(width: impl Into<u64>, height: impl Into<u64>, most: u64) -> Option<()> {
     let (w, h): (u64, u64) = (width.into(), height.into());
-    w.checked_mul(h).filter(|n| (1..=MOST).contains(n)).map(drop)
+    w.checked_mul(h).filter(|n| (1..=most).contains(n)).map(drop)
 }
 
 /// Pixels of one to four bytes (grey, grey and alpha, colour, colour and alpha) as four.
@@ -44,33 +42,33 @@ fn spread(pixels: &[u8], each: usize) -> Vec<u8> {
     pixels.chunks_exact(each).flat_map(one).collect()
 }
 
-fn png(data: &[u8]) -> Option<Picture> {
+fn png(data: &[u8], most: u64) -> Option<Picture> {
     let mut decoder = png::Decoder::new(Cursor::new(data));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().ok()?;
-    sane(reader.info().width, reader.info().height)?;
+    sane(reader.info().width, reader.info().height, most)?;
     let mut pixels = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut pixels).ok()?;
     pixels.truncate(info.buffer_size());
     Some((info.width, info.height, spread(&pixels, info.color_type.samples())))
 }
 
-fn jpeg(data: &[u8]) -> Option<Picture> {
+fn jpeg(data: &[u8], most: u64) -> Option<Picture> {
     use zune_jpeg::zune_core::{colorspace::ColorSpace, options::DecoderOptions};
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(Cursor::new(data), options);
     decoder.decode_headers().ok()?;
     let info = decoder.info()?;
-    sane(info.width, info.height)?;
+    sane(info.width, info.height, most)?;
     let pixels = decoder.decode().ok()?;
     Some((info.width.into(), info.height.into(), pixels))
 }
 
-fn gif(data: &[u8]) -> Option<Picture> {
+fn gif(data: &[u8], most: u64) -> Option<Picture> {
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::RGBA);
     let mut decoder = options.read_info(data).ok()?;
-    sane(decoder.width(), decoder.height())?;
+    sane(decoder.width(), decoder.height(), most)?;
     let [width, height] = [decoder.width(), decoder.height()].map(usize::from);
     let frame = decoder.read_next_frame().ok()??;
     // It may cover a part of the picture.
@@ -85,10 +83,10 @@ fn gif(data: &[u8]) -> Option<Picture> {
     Some((width as u32, height as u32, pixels))
 }
 
-fn webp(data: &[u8]) -> Option<Picture> {
+fn webp(data: &[u8], most: u64) -> Option<Picture> {
     let mut decoder = image_webp::WebPDecoder::new(Cursor::new(data)).ok()?;
     let (width, height) = decoder.dimensions();
-    sane(width, height)?;
+    sane(width, height, most)?;
     let mut pixels = vec![0; decoder.output_buffer_size()?];
     decoder.read_image(&mut pixels).ok()?;
     Some((width, height, spread(&pixels, if decoder.has_alpha() { 4 } else { 3 })))
@@ -96,7 +94,9 @@ fn webp(data: &[u8]) -> Option<Picture> {
 
 #[cfg(test)]
 mod tests {
-    use super::decode;
+    fn decode(media_type: &str, data: &[u8]) -> Option<super::Decoded> {
+        super::decode(media_type, data, 1 << 28)
+    }
 
     /// A GIF of one white pixel at `left` on a screen of that size.
     fn gif(width: u16, height: u16, left: u16) -> Vec<u8> {

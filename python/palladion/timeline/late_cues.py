@@ -66,10 +66,10 @@ class Pin:
 def recover(c, original):
     """Has each pin that can't be met wait in the compile's table; refuses those that would wait too long."""
     # What a script read may already have answered by the order that two moments gave.
-    for (a, edge, b), (before, after, frames) in c.s._script.assumed.items() if c.s._script is not None else ():
+    for (a, edge, b, other), (before, after, least) in c.s._script.assumed.items() if c.s._script is not None else ():
         if a not in c.intervals or b not in c.intervals:
             raise original
-        c.core.constrain(getattr(c.intervals[a], edge), c.intervals[b].start, lo=T.Flicks(frames * c.core.frame),
+        c.core.constrain(getattr(c.intervals[a], edge), getattr(c.intervals[b], other), lo=T.Flicks(least),
                          label=f"{_written(before)} before {_written(after)}", site=after.site)
     frame, pins = c.core.frame, c.pinned
     times = group_ends.Times(c, without=[p.constraint for p in pins])
@@ -189,8 +189,8 @@ def _before(c, item, span):
     """What finished at this start, looking out through enclosing groups."""
     start = span(item)[0]
     if c.s._script is not None:
-        for (a, edge, b), (before, *_) in c.s._script.assumed.items():
-            if b == id(item) and edge == "end" and a in c.intervals and span(before)[1] == start:
+        for (a, edge, b, other), (before, *_) in c.s._script.assumed.items():
+            if b == id(item) and (edge, other) == ("end", "start") and a in c.intervals and span(before)[1] == start:
                 return before
     while True:
         place = c.places[id(item)]

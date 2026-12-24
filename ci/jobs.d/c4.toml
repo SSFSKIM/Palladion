@@ -1,0 +1,35 @@
+# C4's jobs: what a frame shows where 2D meets 3D (root I4), judged on the frame loop, which draws every finished video, and
+# what a video's file holds.
+
+[[job]]
+# output-check: videos in sRGB, Rec.709, Display P3 and PQ (`palladion master --output-transform`), decoded and taken back to
+# light by their tags: the SDK's palette and 4,096 more colours within a CIEDE2000 of 1, in Screen and PlanarInWorld; the
+# tags and PQ's mastering display as ffprobe reads them. Then at 4K, which NVENC encodes in strips.
+name = "output-check"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 cpp/media/tests/output_check.py --out "$PALLADION_ARTIFACTS" && python3 cpp/media/tests/output_check.py --size 3840x2160 --random 512 --out "$PALLADION_ARTIFACTS/4k"'
+groups = ["premerge"]
+timeout = 15
+
+[[job]]
+# Every closed-form fixture of the registry through the frame loop with the 2D function that ships (coverage2d), and each
+# view transform of the build against OpenColorIO's CPU processor (cpp/render/source/tests/closedform.cpp): colour within
+# one code of the float64 expectation, exact pixels exact, entities equal, and the frame with production's fused forms the
+# same bytes as the one without any. Validated: Metal on the mini, Vulkan on the L4. `reference` (k6.toml) runs the same
+# fixtures on the present renderer until that goes.
+name = "loop-closedform"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert build/release/bin/pld-loop-closedform --out "$PALLADION_ARTIFACTS/loop-closedform"'
+groups = ["premerge"]
+timeout = 10
+
+[[job]]
+# The mini's frames (Metal) of that job against the L4's (Vulkan), every pixel within one code; a frame that one host alone
+# has fails.
+name = "loop-closedform-xbackend"
+hosts = ["cross"]
+consumes = [{ job = "loop-closedform", hosts = ["mac", "l4"] }]
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-compare > /dev/null && build/release/bin/pld-compare dir "$PALLADION_GATE_INPUTS/loop-closedform/mac/loop-closedform/frames" "$PALLADION_GATE_INPUTS/loop-closedform/l4/loop-closedform/frames" --profile within-1 --json "$PALLADION_ARTIFACTS/loop-closedform-xbackend.json"'
+groups = ["xbackend", "premerge"]

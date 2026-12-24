@@ -67,15 +67,16 @@ from palladion.core.nodes import ReadTarget
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import PropertyId
 from palladion.paint import node as _gradients
-from palladion.paint.gradients import Gradient
+from palladion.paint.gradients import Paint
+from palladion.paint.images import ImagePaint
 from palladion.theme import constants as C
 from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
-from . import at_line
+from . import at_line, baseline
 from .at_line import IN_PLACE
-from .frame import add, affine_vector
+from .frame import add, affine_vector, mul
 from . import constant_points as CP
 from . import manim_math as mm
 from .edits import name as _named
@@ -83,7 +84,8 @@ from .lag import is_typeset, lag_index, lag_units
 from . import stepping as _stepping
 from . import style as _style
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
-from .frame import in_plane
+from .frame import in_plane, tilts
+from .spin import lie_flat
 from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _is_zero, _one_value, _paint_color, undrawn_field
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
@@ -112,8 +114,10 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_on
                               "_unfilled", "_fill_said", "_stroke_forms",
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
-                              "_members_view", "_own_paint"))
+                              "_members_view", "_own_paint", "_casts", "_said_casts", "_cast_ends", "_cast_nodes",
+                              "_casts_become", "_says", "_laid_under", "_laid_over"))
 # The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
+_ENDS = "ends", "pose"  # edits of a view that leave it at a place of their own, which nothing after them in the chain reads
 _HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
 # which carries its members (every other call of a chain is taken to edit the family).
@@ -208,6 +212,8 @@ class AnimationBuilder(Animation):
         replay = AnimationBuilder(real)(lag_ratio=self.lag_ratio)
         vars(replay)["_made_seq"] = self._made_seq  # the author's line, where `fills` answers
         token = PLACED_AGAIN.set(tuple(self.__dict__.get("_placed_in", ())))
+        if "_placements" in vars(self):  # where `set(placement=...)` found each is to go
+            vars(replay).update(_placements_again=self._placements, _placements_of=self.mobject)
         try:
             for name, args, kwargs in self._calls:
                 getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})
@@ -231,6 +237,10 @@ class AnimationBuilder(Animation):
         it (`_own_paint_read_before`)."""
         self._collapsed_owners(compiler)
         self._own_paint_read_before(compiler)
+        if "_placements" in vars(self):
+            from . import pose
+
+            pose.check(self)
         refuse_filled_since(compiler, self, self._left_unfilled(), "`.animate.set_opacity`", chain=True)
         for node in dict.fromkeys(self._ends_nodes):
             for w in compiler.writers(node, "geometry"):
@@ -240,6 +250,13 @@ class AnimationBuilder(Animation):
                         f"`.animate.put_start_and_end_on` (or `set_angle`) of {self.mobjects[0]!r} reads its ends from "
                         f"its own points, and {type(w).__name__}{where} writes its geometry before it or beside it: "
                         "the ends it read are not where the line is. Write the ends' change before the geometry's")
+
+    def _turns_in_space(self) -> list:
+        from . import pose
+
+        return [v._real for v in self._views.views.values() if any(
+            op[0] == "affine" and (isinstance(op[3], tuple) or tilts(op[1])) or
+            op[0] == "pose" and pose.turns_in_space(op[1]) for op in v._ops)]
 
     def _left_unfilled(self) -> list:
         """The handles whose fill a `set_opacity` of the chain left alone."""
@@ -429,7 +446,7 @@ class AnimationBuilder(Animation):
         return self
 
     def __getattr__(self, name: str):
-        if name.startswith("_") and name not in IN_PLACE or "_views" not in self.__dict__:
+        if name.startswith("_") and name not in IN_PLACE and name != "_paint_each" or "_views" not in self.__dict__:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
         if "_read_only" in real.__dict__ and callable(getattr(type(real), name, None)):  # a method, not a probe
@@ -622,13 +639,9 @@ class AnimationBuilder(Animation):
         members its posed calls name, for the whole scene (V8). Done once it succeeds; a
         hook that fails leaves the container's members as they were, and is asked again
         next time. What it brought in is structure, not presence: those handles are on
-        screen from the pose (`_presence`), not from frame 0, unless the scene already
-        had them on screen (`on_scene`, ids of the handles `scene.add` put there). It is
-        judged node by node, and a handle that draws nothing of its own never hides a
-        member that was on screen: a new collection with no node is never structure, and
-        a new grouping owner (a layout's item group) is structure, its whole subtree off
-        until the pose as one item, only when nothing it holds was on screen; otherwise
-        each member it holds has its own presence."""
+        screen from the pose (`_presence`), not from frame 0. What the scene has on screen
+        (`on_scene`, ids of the handles `scene.add` put there) is refused: it would stand in
+        its slot from the first frame."""
         if not self._layout_calls or self._adopted is not None:
             return
         from .membership import reachable
@@ -641,23 +654,15 @@ class AnimationBuilder(Animation):
             real._set_members(members)
             raise
         seen = {id(h) for h in before}
-        holds_on: dict[int, bool] = {}
-
-        def grouping(h) -> bool:
-            return h._owns_members() and not h.RIGID
-
-        def any_on(h) -> bool:  # whether a handle at or below `h` that draws was on screen, memoized
-            got = holds_on.get(id(h))
-            if got is None:
-                holds_on[id(h)] = False  # a cycle adds nothing
-                got = holds_on[id(h)] = (h.node is not None and not grouping(h) and id(h) in on_scene) or \
-                    any(any_on(m) for m in h._placed_members())
-            return got
-
-        self._adopted = [h for h in reachable([real]) if id(h) not in seen and id(h) not in on_scene
-                         and h.node is not None and not (grouping(h) and any_on(h))]
+        self._adopted = [h for h in reachable([real]) if id(h) not in seen and h.node is not None]
         self._members_before = members
         self._layout_undo = undo  # this adoption's own undo of what it wrote on the items, or None
+        if shown := next((h for h in self._presence()[0] if id(h) not in seen and any(
+                m.node is not None and id(m) in on_scene for m in reachable([h]))), None):
+            from palladion.timeline.facts import refuse_join
+
+            self._unadopt()
+            refuse_join(real, shown, self)
 
     def _unadopt(self) -> None:
         """Undoes this hand-over's adoption (the compile after it failed): the container's
@@ -1140,10 +1145,9 @@ class _View:
             return CP.mapped_rows(CP.world(self), [p])[0]
         return super()._world_point(p)
 
-    def _box(self, which: str, *, role=None) -> tuple[list, list]:
-        """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
-        chain has it so far: captured at the start, then the recorded edits, its own and the
-        moves of the owners it is drawn inside, in the order written."""
+    def _edits_so_far(self) -> list:
+        """The chain's edits that carry this carrier's box, in the order written: its own and the moves of the
+        owners it is drawn inside. Refuses those after which no box of it is known."""
         from .membership import owner_of
 
         tree, h = set(), self._real
@@ -1169,6 +1173,31 @@ class _View:
                                           "hold; write the member's edit as an animation of its own after this one, "
                                           "or read the member's box")
         ops.sort(key=lambda op: op[-1])
+        return ops
+
+    def _line_words(self) -> tuple | None:
+        return baseline.words_of(self._real)
+
+    def _words_height(self, rise: float):
+        """`Placement._words_height` as the chain has it so far: where the engine has the node, then the edits."""
+        real, y, em = self._line_words()
+        words = self._vs.view(real)
+        ops, node, c = words._edits_so_far(), real.node, self._vs.captured
+        if words._turned:
+            raise NotImplementedError(f"next_to(align=\"baseline\") after a turn in one `.animate` chain of {self._real!r}: "
+                                      "write the turn as an animation of its own before this one")
+        at = Lin.of(add(node.read_world(13, captured=c), mul(node.read_world(5, captured=c), y + rise * em)))
+        for op in ops:
+            if op[0] in _ENDS:
+                raise _after_ends(self)
+            at = _lin_add(at, op[1][1]) if op[0] == "shift" else _lin_affine(at, fold(op[1][1, 1]), op[2][1])
+        return at.value()
+
+    def _box(self, which: str, *, role=None) -> tuple[list, list]:
+        """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
+        chain has it so far: captured at the start, then the recorded edits, its own and the
+        moves of the owners it is drawn inside, in the order written."""
+        ops, node = self._edits_so_far(), self._real.node
         if self._turned:
             return self._turned_box(which, ops)
         c = self._vs.captured
@@ -1187,8 +1216,8 @@ class _View:
         lo = [edge(d) for d in range(3)]
         hi = [edge(d + 3) for d in range(3)]
         for op in ops:
-            if op[0] == "ends":
-                raise _after_ends(self._real)
+            if op[0] in _ENDS:
+                raise _after_ends(self)
             if op[0] == "shift":
                 v = op[1]
                 lo = [_lin_add(lo[d], v[d]) for d in range(3)]
@@ -1233,6 +1262,7 @@ class _View:
 
         if (solid := turned_box(self._real, ops, self._vs.captured)) is not None:
             return [Lin.of(x) for x in solid[0]], [Lin.of(x) for x in solid[1]]
+        lie_flat(self._real, any(isinstance(op[3], tuple) for op in ops if op[0] == "affine"))
         local = getattr(self._real, "_local_points", None)
         if local is None:
             raise NotImplementedError(
@@ -1243,9 +1273,14 @@ class _View:
         node = self._real.node
         c = self._vs.captured
         W = [[node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]
-        pts = []
-        for p in np.asarray(local(which == "anchor"), dtype=float):
-            x = [add(add(add(W[i][0] * p[0] if p[0] else 0.0, W[i][1] * p[1] if p[1] else 0.0), 0.0), W[i][3])
+        pts, own = [], local(which == "anchor")
+        if own.dtype == object and c:  # points of values, as they are then
+            from palladion.animation._warp import captured
+
+            own = np.array(captured([X.lift(v) for v in own.reshape(-1)]), dtype=object).reshape(own.shape)
+        for p in own if own.dtype == object else own.astype(float):
+            p = [fold(v) for v in p]
+            x = [add(add(*(0.0 if not is_expr(v) and v == 0 else W[i][j] * v for j, v in enumerate(p[:2]))), W[i][3])
                  for i in range(3)]  # the path is planar in its node: z is the node's
             for op in ops:
                 if op[0] == "shift":
@@ -1291,6 +1326,7 @@ class _View:
                 raise NotImplementedError(f"{_caller_name()} under `.animate` reads the points of {self._real!r} "
                                           f"after its owner {ov._real!r} was moved or sized in the same chain: write "
                                           "the edit that reads them as an animation of its own after this one")
+        lie_flat(self._real, False)
         node = self._real.node
         c = self._vs.captured
         W = [[node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]
@@ -1299,8 +1335,8 @@ class _View:
             x = [add(add(add(W[i][0] * p[0] if p[0] else 0.0, W[i][1] * p[1] if p[1] else 0.0),
                          W[i][2] * p[2] if p[2] else 0.0), W[i][3]) for i in range(3)]
             for op in self._ops:
-                if op[0] == "ends":
-                    raise _after_ends(self._real)
+                if op[0] in _ENDS:
+                    raise _after_ends(self)
                 x = [add(x[d], op[1][d]) for d in range(3)] if op[0] == "shift" else affine_vector(op[1], x, op[2])
             rows.append(x)
         out = np.empty((len(rows), 3), dtype=object)
@@ -1449,14 +1485,14 @@ class _View:
         return func, L, about
 
     def _shift_own(self, v) -> None:
-        if any(op[0] == "ends" for op in self._ops):
-            raise _after_ends(self._real)
+        if any(op[0] in _ENDS for op in self._ops):
+            raise _after_ends(self)
         self._ops.append(("shift", as_point(v, "shift"), next(_SEQ)))
         _check_move(self)  # refused at the author's line if it cannot follow its owners' edits before it
 
     def _affine_own(self, func, L, about) -> None:
-        if any(op[0] == "ends" for op in self._ops):
-            raise _after_ends(self._real)
+        if any(op[0] in _ENDS for op in self._ops):
+            raise _after_ends(self)
         if L is None:
             raise NotImplementedError(f"{_caller_name()} under `.animate` maps the points of {self._real!r} by a "
                                       "function that is not linear: that is a map of the points, not a change of a "
@@ -1542,6 +1578,18 @@ class _View:
         for m in self._carriers():
             m._affine_own(*m._affine_in(lambda points: points, L, about, local_pivot=local_pivot))
         return self
+
+    @property
+    def placement(self):
+        from .pose import taken
+
+        return taken(self)
+
+    @placement.setter
+    def placement(self, placement) -> None:
+        from .pose import record
+
+        record(self, placement)
 
     def place_in(self, area, align=C.UL, *, breaks=None):
         """What `area.place(mob, align)` does at rest, in motion (`layout.moving_in`)."""
@@ -1703,7 +1751,7 @@ class _View:
             target = [float(c) for c in _color(color)]
             node = self._real.node
             if any(_gradients.paint_of(node, part) is not None for part in _gradients.PARTS):
-                raise NotImplementedError(f"`.animate.fade_to` on {self._real!r}, which is painted with a gradient: say "
+                raise NotImplementedError(f"`.animate.fade_to` on {self._real!r}, which is painted with a gradient or a picture: say "
                                           "what it becomes, `.animate.set_fill(P.LinearGradient(...))` or a colour")
 
             def now(name, i):
@@ -1772,7 +1820,14 @@ class _View:
             # this one draws, if the timeline plays this one first (`_own_paint_read_before`)
             real.__dict__["_own_cleared"] = frozenset((*real.__dict__.get("_own_cleared", ()), name))
         value = _paint_color(value, real, self.sheen_direction) if name.endswith("color") else _one_value(value, name)
-        if isinstance(value, Gradient) and self._paints():
+        if self._material() and isinstance(value, Paint):
+            raise NotImplementedError(f"{real!r}.animate: the colour of a surface does not change into an image yet. Give it the image "
+                                      "before the scene plays, or show another surface in its place: `P.FadeTransform(it, other)`")
+        pictured = name.endswith("color") and self._paints() and isinstance(
+            _gradients.given(real.node, _gradients.part_of(name)), ImagePaint)
+        if pictured and getattr(self._vs.builder, "_keeps_pictures", False):
+            return
+        if name.endswith("color") and self._paints() and (isinstance(value, Paint) or pictured):
             _gradients.expect(real.node, _gradients.part_of(name), value, self._vs.builder._made_seq)
         if self._paints() or (self._material() and name in MATERIAL_PAINT):
             self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
@@ -1840,10 +1895,37 @@ class _View:
         if "value" in self._values:
             return self._values["value"]
         node = self._real.node
-        return tuple(node.read("value", i, captured=self._vs.captured) for i in range(2))
+        return tuple(node.read("value", i, captured=self._vs.captured) for i in range(type(node).value.components))
 
     def _set_tracked(self, components: tuple) -> None:
         self._values["value"] = tuple(fold(c) for c in components)
+
+    def _get_number(self, name: str):
+        if name in self._values:
+            return self._values[name][0]
+        return self._real.node.read(name, 0, captured=self._vs.captured)
+
+    def _set_number(self, name: str, value) -> None:
+        self._values[name] = (fold(_one_value(value, name)),)
+
+    def _cast_ends_at(self, ends: list, said: tuple) -> None:
+        """What the nodes of the object's shadow, glow or blur end at, and what the author said that is so."""
+        to = self.__dict__.setdefault("_cast_ends", {})
+        for node, prop, value in ends:
+            to[id(node), prop] = node, prop, tuple(map(fold, value))
+        self.__dict__.setdefault("_casts_become", []).append(said)
+
+    # A surface's roughness and metalness (three_d/coloring.py), the same way.
+    def _shine(self, name: str):
+        return self._get_number(name)
+
+    def _set_shine(self, name: str, value) -> None:
+        from palladion.three_d.images import shone
+
+        if self._real._shine(name) is None or shone(self._real.node, name) is not None or not (isinstance(fold(value), (int, float)) or is_expr(fold(value))):
+            raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}: from a number to a number, not from or "
+                                      f"to an image yet. Give it the image before the timeline, `it.set({name}=...)`")
+        self._values[name] = (fold(value),)
 
     # -- the clips ----------------------------------------------------------------------------
     def _changes(self, builder: AnimationBuilder, index: int, count: int) -> list[Change]:
@@ -1857,9 +1939,16 @@ class _View:
             out.extend(_placement_changes(self, node, r_of))
         out += _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()],
                                points=("value",))
+        for cast, prop, target in self.__dict__.get("_cast_ends", {}).values():
+            out += _toward_changes(builder, index, count, cast, [(prop, target)])
         for name, paint in self._paint.items():  # and the colours of its gradient, where it has one
             if name.endswith("color") and not self._material():
-                for stop, prop, target in _gradients.targets(node, _gradients.part_of(name), paint):
+                part = _gradients.part_of(name)
+                turning = _gradients.turning(node, part, paint, r_of)
+                for stop, prop, target in _gradients.targets(node, part, paint):
+                    if prop == "translation" and turning is not None:
+                        out.append(Change(stop, prop, turning, destination=target))
+                        continue
                     out += _toward_changes(builder, index, count, stop, [(prop, tuple(map(fold, target)))])
         return out
 
@@ -1869,12 +1958,15 @@ class _View:
         material = self._material()
         out = []
         for name, v in self._paint.items():
-            if isinstance(v, Gradient):
+            if isinstance(v, Paint):
                 v = _gradients.middle(v)
             target = tuple(fold(c) for c in v) if name.endswith("color") else (fold(v),)
             if material:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
+                    if any(m.kind == "color" for m in self.node.maps):
+                        raise NotImplementedError("a surface's colour is an image, which does not change into one colour yet: "
+                                                  "show another surface in its place (`P.FadeTransform`), or `.set_color(...)` at once")
                     if self.node.color_by is not None:  # its colours give way to the one
                         out.append(("color_by_share", (0.0,)))
                     target = tuple(srgb_to_linear(target))
@@ -2009,7 +2101,7 @@ def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, tar
     arc = getattr(builder, "_path_arc", None)  # an updater's chain has none: straight
     out = []
     for prop, target in targets:
-        if prop in points and arc is not None:
+        if prop in points and arc is not None and len(target) == 2:
             out.append(Change(node, prop, _toward_arc(target, r_of, arc), destination=target))
             continue
         numbers = all(isinstance(c, float) for c in target)
@@ -2094,7 +2186,7 @@ class _LiveView(_View):
         raise TypeError(f"{_caller_name()} edits {self!r}, which is a read of the engine's state: edit "
                         f"{self._real!r} itself (before the timeline), or write its `.animate` form on the timeline")
 
-    _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
+    _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _set_number = _set_casts = _refuse_points = _refuse
     put_start_and_end_on = place_in = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
     _set_stroke_form = _refuse
 
@@ -2123,6 +2215,10 @@ class _LiveView(_View):
     def _get_tracked(self, *args, **kwargs):
         self._in_call()
         return _View._get_tracked(self, *args, **kwargs)
+
+    def _get_number(self, *args, **kwargs):
+        self._in_call()
+        return _View._get_number(self, *args, **kwargs)
 
     def _set_paint(self, name: str, value) -> None:
         self._refuse()
@@ -2242,9 +2338,10 @@ def _overridden(view, name: str):
     return None if f is None or f in known else f
 
 
-def _after_ends(real) -> Exception:
-    return NotImplementedError(f"`.animate` moves, sizes or reads {real!r} after `put_start_and_end_on` (or "
-                               "`set_angle`) in one chain: write that as an animation of its own after this one")
+def _after_ends(view) -> Exception:
+    last = "set(placement=...)" if any(op[0] == "pose" for op in view._ops) else "put_start_and_end_on` (or `set_angle)"
+    return NotImplementedError(f"`.animate` moves, sizes or reads {view._real!r} after `{last}` in one chain: write that as an "
+                               "animation of its own after this one")
 
 
 def _builder_args(builder) -> list[str]:

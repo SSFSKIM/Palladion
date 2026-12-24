@@ -166,6 +166,34 @@ def test_the_axes_close_in_and_the_tangent_keeps_its_length(tmp_path, pld_ir):  
     assert shown == [1, 0]
 
 
+@pytest.mark.parametrize("which", ["length", "x_range", "secant", "steep"])
+def test_a_view_that_narrows_cuts_it_where_the_axes_end(which, tmp_path, pld_ir):  # noqa: F811
+    view, up = P.LiveRange((0, 4), (1.6, 2.4)), P.LiveRange((-2, 10), (1, 3))
+    ax = P.Axes(x_range=view, y_range=up, within=P.Area(-5, -3, 5, 3)).rotate(.3, about_point=P.ORIGIN).shift(P.UP)
+    x = P.ValueTracker(1.7, key="x")
+    curve = ax.plot(lambda t: 40 * (t - 2) + 2 if which == "steep" else t * t / 2)
+    line = {"length": lambda: ax.get_tangent_line(x.value, curve, length=9, key="line"),
+            "x_range": lambda: ax.get_tangent_line(x.value, curve, x_range=(0, 4), key="line"),
+            "secant": lambda: ax.get_secant_line(1, x.value, curve, length=30, key="line"),
+            "steep": lambda: ax.get_tangent_line(x.value + .3, curve, length=20, key="line")}[which]()
+    s = P.Scene(fps=20)
+    s.add(ax, curve, line)
+    s.play(view.to(1), up.to(1), *([] if which == "steep" else [x.animate.set_value(2.3)]))
+    ev = Evaluated(pld_ir, s, tmp_path)
+    corner, right = np.asarray(ax.x_axis.get_start())[:2], np.asarray(ax.x_axis.get_end())[:2]
+    foot, top = np.asarray(ax.y_axis.get_start())[:2], np.asarray(ax.y_axis.get_end())[:2]
+    size, cut = np.array([np.hypot(*(right - corner)), np.hypot(*(top - foot))]), 0
+    for frame in range(len(ev.frames)):
+        at = np.array([[(p - corner) @ (right - corner) / size[0], (p - foot) @ (top - foot) / size[1]] for p in ends(ev, "line", frame)])
+        assert (at > -1e-3).all() and (at < size + 1e-3).all()
+        whole = {"length": 9, "secant": 30, "steep": 20}.get(which, np.inf)
+        long = np.hypot(*(at[1] - at[0]))
+        reached = [(np.abs(p) < 2e-3).any() or (np.abs(p - size) < 2e-3).any() for p in at]
+        assert long > .1 and (abs(long - whole) < 1e-3 or any(reached) or which == "x_range" and frame < 4)
+        cut += any(reached)
+    assert cut and (which == "length" or all(reached))
+
+
 def test_it_moves_with_its_plot_and_is_shown_as_any_line(tmp_path, pld_ir):  # noqa: F811
     ax, x = axes(), P.ValueTracker(1, key="x")
     curve = ax.plot(lambda t: t * t / 2)

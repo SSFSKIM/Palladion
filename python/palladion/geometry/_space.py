@@ -20,7 +20,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.expr import Expr
 from palladion.mobject import manim_math as mm
-from palladion.mobject.manim_math import angle_between_vectors, normalize  # noqa: F401 (re-exported)
+from palladion.mobject.manim_math import angle_between_vectors, cross, normalize  # noqa: F401 (re-exported)
 from palladion.mobject.values import Vector, in_plane, pack, point
 from palladion.theme.constants import OUT, RIGHT, TAU
 
@@ -145,10 +145,6 @@ def cartesian_to_spherical(vec) -> np.ndarray:
     return np.array([r, theta, phi])
 
 
-def cross(v1, v2) -> np.ndarray:
-    return np.array([v1[1] * v2[2] - v1[2] * v2[1], v1[2] * v2[0] - v1[0] * v2[2], v1[0] * v2[1] - v1[1] * v2[0]])
-
-
 def line_intersection(line1, line2) -> np.ndarray:
     if varies(line1) or varies(line2):
         line1, line2 = ([in_plane(p) for p in line] for line in (line1, line2))
@@ -163,8 +159,7 @@ def line_intersection(line1, line2) -> np.ndarray:
         return point([X.where(parallel, line1[0][0], x / z), X.where(parallel, line1[0][1], y / z), 0.0])
     if any(np.array([line1, line2])[:, :, 2].reshape(-1)):
         raise ValueError("Coords must be in the xy-plane.")
-    padded = (np.pad(np.array(i)[:, :2], ((0, 0), (0, 1)), constant_values=1) for i in (line1, line2))
-    line1, line2 = (cross(*i) for i in padded)
+    line1, line2 = (cross(*[(x, y, 1) for x, y, _ in np.array(i)]) for i in (line1, line2))
     x, y, z = cross(line1, line2)
     if z == 0:
         raise ValueError("The lines are parallel, there is no unique intersection point.")

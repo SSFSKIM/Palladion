@@ -410,6 +410,189 @@ TEST(Record, APinRacingADropIsNotRecorded) {
     EXPECT_TRUE(held.expired()) << "the dropped recording holds the range";
 }
 
+// ---- Groups of ranges -----------------------------------------------------------------------------------------------
+
+struct Ranges {
+    std::vector<std::shared_ptr<ResidentRange>> all;
+    Ranges(Device& d, uint32_t n, bool publish = true) {
+        for (uint32_t i = 0; i < n; ++i) {
+            all.push_back(d.allocate(d.residentBudget(), 256, "range " + std::to_string(i)));
+            if (publish) EXPECT_TRUE(all.back()->publish());
+        }
+    }
+};
+std::shared_ptr<Recording> one_pass(Fixture& f) {
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.build(), {}, false);
+    EXPECT_EQ(r->state(), RecordingState::Recording);
+    return r;
+}
+
+TEST(Group, IsOfRangesOfItsDeviceWithMemory) {
+    Fixture f, other;
+    Ranges r(f.d(), 2), theirs(other.d(), 1);
+    std::string why;
+    const auto refused = [&](std::vector<std::shared_ptr<ResidentRange>> of) {
+        why.clear();
+        return f.d().group(of, &why) ? std::string("made") : why;
+    };
+    EXPECT_NE(refused({}).find("names none"), std::string::npos) << why;
+    EXPECT_NE(refused({r.all[0], nullptr}).find("null"), std::string::npos) << why;
+    EXPECT_NE(refused({r.all[0], theirs.all[0]}).find("another device's"), std::string::npos) << why;
+    auto texture = f.d().allocateTexture(f.d().residentBudget(), {Format::R8Unorm, 16, 16, 1, 1, 1, kTexSampled}, "t");
+    EXPECT_TRUE(texture->publish());
+    auto g = f.d().group(std::vector{r.all[1], r.all[0], r.all[1], texture}, &why);
+    ASSERT_TRUE(g) << why;
+    EXPECT_EQ(g->size(), 4u);
+    auto rec = one_pass(f);
+    const auto at = rec->pin(g);
+    ASSERT_EQ(at.size(), 4u);
+    EXPECT_EQ(at[0], rec->pin(r.all[1]).address);
+    EXPECT_EQ(at[1], rec->pin(r.all[0]).address);
+    EXPECT_EQ(at[2], at[0]);
+    EXPECT_NE(at[3], 0u);
+    EXPECT_EQ(at[3], rec->pin(texture).handle);
+    auto elsewhere = one_pass(other);
+    EXPECT_TRUE(elsewhere->pin(g).empty());
+    EXPECT_NE(elsewhere->refusal().find("another device's"), std::string::npos) << elsewhere->refusal();
+}
+
+// What is retired is pinned by no recording after, whether the group was found published before or not; the memory stays
+// for the recordings that have it and for the group, and goes with the last of them.
+TEST(Group, ARetiredRangeIsRefusedByNameAndGoesWithItsLastHolder) {
+    Fixture f;
+    Ranges r(f.d(), 3);
+    const auto used = f.d().residentBudget().used();
+    auto g = f.d().group(r.all);
+    auto first = one_pass(f);
+    ASSERT_EQ(first->pin(g).size(), 3u);
+    r.all[1]->retire();
+    auto second = one_pass(f);
+    EXPECT_TRUE(second->pin(g).empty());
+    EXPECT_NE(second->refusal().find("range 'range 1' cannot be pinned: it is retired"), std::string::npos) << second->refusal();
+    r.all.clear();
+    second->drop();
+    EXPECT_EQ(f.d().residentBudget().used(), used) << "the group and the first recording have them";
+    g.reset();
+    EXPECT_EQ(f.d().residentBudget().used(), used) << "the first recording has the group";
+    first->drop();
+    first.reset(), second.reset();
+    f.t->device().reclaim();
+    EXPECT_LT(f.d().residentBudget().used(), used);
+}
+
+// A range that another thread retires while a pin reads the group's: that pin may have it, as one made a moment earlier
+// would, and the next is refused.
+TEST(Group, ARetirementWhileTheRangesAreReadIsSeenByTheNextPin) {
+    Fixture f;
+    Ranges r(f.d(), 2);
+    auto g = f.d().group(r.all);
+    auto rec = one_pass(f);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::GroupCheck);
+    size_t got = 0;
+    std::thread pinner([&] { got = rec->pin(g).size(); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::GroupCheck, 5000);
+    if (parked) r.all[0]->retire();
+    core.releasePark(detail::Core::ParkPoint::GroupCheck);
+    pinner.join();
+    ASSERT_TRUE(parked);
+    EXPECT_EQ(got, 2u);
+    auto next = one_pass(f);
+    EXPECT_TRUE(next->pin(g).empty()) << "the group is taken for published after a range of it was retired";
+}
+
+TEST(Group, APinRacingADropIsNotRecorded) {
+    Fixture f;
+    Ranges r(f.d(), 2);
+    auto g = f.d().group(r.all);
+    auto rec = one_pass(f);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Pin);
+    size_t got = 1;
+    std::thread pinner([&] { got = rec->pin(g).size(); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Pin, 5000);
+    if (parked) rec->drop();
+    core.releasePark(detail::Core::ParkPoint::Pin);
+    pinner.join();
+    ASSERT_TRUE(parked);
+    EXPECT_EQ(got, 0u) << "a pin was recorded on a dropped recording";
+    std::weak_ptr<ResidentGroup> held = g;
+    g.reset();
+    EXPECT_TRUE(held.expired()) << "the dropped recording holds the group";
+}
+
+// A range that is not published yet is asked for at every pin, and its recording waits for its copy as for one pinned by
+// itself; with none left the group is found published.
+TEST(Group, AnUploadingRangeIsPinnedAndAnAllocatedOneRefused) {
+    Fixture f;
+    Ranges r(f.d(), 2, false);
+    ASSERT_TRUE(r.all[0]->publish());
+    auto g = f.d().group(r.all);
+    auto early = one_pass(f);
+    EXPECT_TRUE(early->pin(g).empty());
+    EXPECT_NE(early->refusal().find("'range 1' cannot be pinned: it is neither uploading nor published"), std::string::npos) << early->refusal();
+    ASSERT_TRUE(f.d().stage(r.all[1])->commit());
+    ASSERT_EQ(r.all[1]->state(), RangeState::Uploading);
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph graph = b.build();
+    for (int k = 0; k < 2; ++k) {
+        auto rec = f.record(f.admit(), graph, {}, false);
+        ASSERT_EQ(rec->pin(g).size(), 2u) << rec->refusal();
+        ASSERT_TRUE(Fixture::recordAll(*rec, graph));
+        const Serial s = f.submitAll(rec);
+        ASSERT_TRUE(s) << rec->refusal();
+        EXPECT_LE(r.all[1]->uploadSerial(), s);
+        f.t->complete(s);
+        EXPECT_EQ(r.all[1]->state(), RangeState::Published);
+    }
+}
+
+// However many passes pin a group, a recording keeps it once.
+// A texture is as good a member as bytes: its copy orders and can invalidate the reader, and it is refused once retired.
+TEST(Group, ATexturesCopyAndRetirementCountAsARangesDo) {
+    DeviceOptions o;
+    o.transferQueue = true;
+    DeviceFacts facts = trace::factsFor(DeviceClass::VulkanCore);
+    facts.transferQueue = true;
+    Fixture f;
+    f.t = TraceDevice::create(DeviceClass::VulkanCore, facts, o);
+    Ranges r(f.d(), 1);
+    auto texture = f.d().allocateTexture(f.d().residentBudget(), {Format::R8Unorm, 16, 16, 1, 1, 1, kTexSampled}, "t");
+    ASSERT_TRUE(f.d().stage(texture)->commit());
+    ASSERT_EQ(texture->state(), RangeState::Uploading);
+    const auto copy = f.t->pending();
+    ASSERT_EQ(copy.size(), 1u);
+    auto g = f.d().group(std::vector{r.all[0], texture});
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto reader = f.record(f.admit(), b.build());
+    ASSERT_EQ(reader->pin(g).size(), 2u) << reader->refusal();
+    const Serial s = f.submitAll(reader);
+    ASSERT_NE(s, 0u);
+    texture->retire();
+    Completion c;
+    f.d().onComplete(s, [&](const Completion& x) { c = x; });
+    f.t->complete(copy[0], true, "fault");
+    f.t->completeAll();
+    EXPECT_EQ(c.outcome, Outcome::Invalidated);
+    auto later = one_pass(f);
+    EXPECT_TRUE(later->pin(g).empty());
+    EXPECT_NE(later->refusal().find("'t' cannot be pinned"), std::string::npos) << later->refusal();
+}
+TEST(Group, IsKeptOnceByARecording) {
+    Fixture f;
+    Ranges r(f.d(), 2);
+    auto g = f.d().group(r.all);
+    auto rec = one_pass(f);
+    ASSERT_EQ(rec->pin(g).size(), 2u);
+    const long holders = g.use_count();
+    for (int k = 0; k < 5; ++k) ASSERT_EQ(rec->pin(g).size(), 2u);
+    EXPECT_EQ(g.use_count(), holders);
+}
+
 TEST(Record, RefusesAGraphThatBreaksARuleNamingIt) {
     Fixture f;
     auto frame = f.admit();
@@ -4349,6 +4532,38 @@ TEST(Watchdog, TheDeliveryLineNamesItsCaseTheCpuTimeOverTheStallAndDeliverysRate
     EXPECT_NE(std::string(line).find("submission 7 is finished on the device and not delivered"), std::string::npos)
         << line;
     EXPECT_GT(detail::processCpuNs(), 0u);
+}
+
+// The lines a stall prints of a submission's marks (PALLADION_MARKS=1): the totals, and the work around the first mark
+// not done.
+TEST(Watchdog, AStallsMarksNameTheFirstWorkNotDoneAndItsNeighbours) {
+    std::deque<std::string> names;  // each mark's own string, as a backend's are
+    std::vector<detail::MarkState> marks;
+    const auto add = [&](const char* name, bool done, int count = 1) {
+        for (int i = 0; i < count; ++i) marks.push_back({&names.emplace_back(name), done});
+    };
+    add("early", true);
+    add("bin", true, 40);
+    add("sort", true);
+    add("walk", true);  // the same work, some of it done: two entries
+    add("walk", false, 3);
+    add("resolve", false);
+    add("copy, pass 9", false);
+    add("late", false);
+    EXPECT_EQ(detail::marksReport("vulkan", 7, marks, 0),
+              "[gpu][vulkan] marks: submission 7: 43 of 49 done; the first not done is number 44, walk\n"
+              "    done      sort\n"
+              "    done      walk\n"
+              "    not done  walk x 3\n"
+              "    not done  resolve\n"
+              "    not done  copy, pass 9\n");
+    // Nothing done; everything done, with work past the last query; none at all.
+    EXPECT_EQ(detail::marksReport("vulkan", 8, std::span(marks).subspan(43, 3), 0),
+              "[gpu][vulkan] marks: submission 8: 0 of 3 done; the first not done is number 1, walk\n"
+              "    not done  walk x 3\n");
+    EXPECT_EQ(detail::marksReport("vulkan", 9, std::span(marks).first(42), 5),
+              "[gpu][vulkan] marks: submission 9: 42 of 42 done; 5 more pieces of work got no mark\n");
+    EXPECT_EQ(detail::marksReport("vulkan", 10, {}, 0), "[gpu][vulkan] marks: submission 10: 0 of 0 done\n");
 }
 
 // The judgement on fixed figures (ns over the stall's wall time; CPU and wait are sums over the process's threads): the
@@ -12693,6 +12908,52 @@ TEST(FramePool, LittleLeftIsASixteenthOfTheHeapAndNoLessThanWhatTheSystemSays) {
     EXPECT_EQ(saidAt(said, "critical"), 2u) << "in the log: " << said;
 }
 
+// What an owner reckons new frames with (Budget::bound): the frame budget's limit, or less while the system leaves the
+// process little. The reclaim step that reads the budget says what it left, and a frame that waits is called with the
+// room there to see. The other budgets, and the frame budget's children, go by their limits.
+TEST(FramePool, AnOwnerReadsWhatNewFramesAreHeldTo) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    uint64_t seen = 0;  // before the device, whose end may call a waiter still registered
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& frames = f.d().frameBudget();
+    Budget* child = frames.child("edits", 32 * MiB);
+    EXPECT_EQ(frames.bound(), 64 * MiB);
+    EXPECT_EQ(f.d().reclaim().frameBound, 64 * MiB);
+    auto open = f.admit(8 * MiB);
+    ASSERT_TRUE(open);
+    f.t->memoryBudget(f.t->budgetedBytes() - 1 * MiB);
+    EXPECT_EQ(frames.bound(), 64 * MiB) << "changed between two readings";
+    const Reclaimed fell = f.d().reclaim();
+    EXPECT_EQ(fell.frameBound, 7 * MiB);
+    EXPECT_EQ(frames.bound(), 7 * MiB);
+    EXPECT_EQ(frames.bound(), f.t->framePool().bound);
+    EXPECT_EQ(frames.limit(), 64 * MiB);
+    EXPECT_EQ(child->bound(), 32 * MiB);
+    EXPECT_EQ(f.d().residentBudget().bound(), f.d().residentBudget().limit());
+    // The room an owner reckons with the limit is not there: the frame waits, and is called as the bound rises.
+    Reservation r;
+    r.scratch = 8 * MiB;
+    const Admission waiting = f.d().admit(frames, r);
+    ASSERT_FALSE(waiting.frame);
+    ASSERT_TRUE(waiting.refused.waits()) << waiting.what;
+    ASSERT_TRUE(frames.whenRoom(waiting.refused.ticket(), [&] { seen = frames.bound(); }));
+    ASSERT_EQ(seen, 0u);
+    f.t->memoryBudget(f.t->budgetedBytes() + 16 * MiB);
+    const Reclaimed rose = f.d().reclaim();
+    EXPECT_EQ(rose.frameBound, 24 * MiB);
+    EXPECT_EQ(seen, 24 * MiB) << "called before the new bound could be read, or not at all";
+    EXPECT_TRUE(f.admit(8 * MiB));
+    // An owner's lower limit is the smaller then.
+    frames.setLimit(16 * MiB);
+    EXPECT_EQ(frames.bound(), 16 * MiB);
+    frames.setLimit(64 * MiB);
+    EXPECT_EQ(frames.bound(), 24 * MiB);
+    f.t->memoryBudget(1024 * MiB);
+    EXPECT_EQ(f.d().reclaim().frameBound, 64 * MiB);
+    EXPECT_EQ(frames.bound(), 64 * MiB);
+}
+
 // The system's budget (VK_EXT_memory_budget) as each reclaim step reads it. Once it is less than the process holds,
 // everything idle goes and new frames are held to what is left; more of it back, and the frame that waits is called;
 // enough for the limit, and the limit holds again. No frame in flight loses memory.
@@ -14454,6 +14715,91 @@ TEST(Frame, AStreamSlotBindsToTheFramesRegionOfItsKeyInEveryGraph) {
     ASSERT_EQ(bigger.size(), 1024u);
     EXPECT_NE(bigger.data(), region.data());
     EXPECT_EQ(f.t->bytes(*r1, s).data(), region.data());
+}
+
+// A slot written as it is recorded (SlotDecl::recorded): two rows of a table read by two passes, in a segment of its
+// own, then a pass in a second segment.
+PassGraph tableGraph(bool recorded, uint32_t& table, uint64_t bytes = 512) {
+    Builder g;
+    table = g.stream(bytes, 7);
+    g.slot(table).recorded = recorded;
+    const uint32_t out = g.scratch(256, 1);
+    g.compute({{table, R, kStageCompute}, {out, W, kStageCompute}});
+    g.compute({{table, R, kStageCompute}, {out, RW, kStageCompute}});
+    g.compute({{out, RW, kStageCompute}});
+    g.lists({0, 2}).segments({0, 1});
+    return g.build();
+}
+
+// A retry is recorded while a segment of the recording it replaces is still in flight, and writes other addresses: the
+// segment in flight reads its own. The control binds the frame's one region of the key, as a slot without the flag does:
+// the retry's bytes are then what the first one's GPU reads.
+TEST(Frame, WhatIsWrittenAsItIsRecordedIsItsRecordingsAlone) {
+    for (const bool recorded : {true, false}) {
+        SCOPED_TRACE(recorded ? "of its recording" : "control: the frame's region");
+        Fixture f;
+        auto frame = f.admit(8 * KiB, 2 * KiB);
+        uint32_t table = 0;
+        const PassGraph g = tableGraph(recorded, table);
+        const auto rows = [&](Recording& r, uint8_t value) {  // the first list's two passes, each writing its row
+            for (uint32_t p = 0; p < 2; ++p) {
+                PassEncoder* e = r.list(0)->compute(p);
+                ASSERT_TRUE(e) << r.refusal();
+                std::span<std::byte> all = e->stream(0);
+                EXPECT_EQ(all.empty(), !recorded);
+                if (!recorded) all = frame->stream(7, 512).bytes;
+                ASSERT_EQ(all.size(), 512u);
+                std::memset(all.data() + 256 * p, value + int(p), 256);
+                EXPECT_TRUE(e->stream(1).empty()) << "a scratch slot is no table";
+                e->end();
+                EXPECT_TRUE(e->stream(0).empty()) << "the pass has ended";
+            }
+            ASSERT_TRUE(r.list(0)->end());
+        };
+        if (!recorded) ASSERT_EQ(frame->stream(7, 512).bytes.size(), 512u);
+        auto first = f.d().record(frame, g);
+        ASSERT_EQ(first->state(), RecordingState::Recording) << first->refusal();
+        rows(*first, 0x11);
+        ASSERT_NE(f.submit(first, 0), 0u);
+        first->drop();  // the retry's cause; its segment 0 is on the GPU
+        auto retry = f.d().record(frame, g);
+        ASSERT_EQ(retry->state(), RecordingState::Recording) << retry->refusal();
+        rows(*retry, 0x22);
+        EXPECT_EQ(uint8_t(f.t->bytes(*first, table)[0]), recorded ? 0x11 : 0x22);
+        EXPECT_EQ(uint8_t(f.t->bytes(*first, table)[256]), recorded ? 0x12 : 0x23);
+        EXPECT_EQ(uint8_t(f.t->bytes(*retry, table)[256]), 0x23);
+        EXPECT_EQ(f.d().errorCount(), 0u);
+        f.t->completeAll();
+        retry->drop();
+        EXPECT_EQ(frame->used(), recorded ? 0u : 512u) << "a table goes back with its recording";
+    }
+}
+
+// The rules on the flag are met by every graph, one whose shape without it was recorded before included (validate's
+// answer is remembered by shape), and the poison fills the slot, whose contents are dead when it is bound.
+TEST(Frame, WhatIsWrittenAsItIsRecordedIsAStreamSlotAndPoisoned) {
+    DeviceOptions o;
+    o.poison = true, o.poisonPattern = 0xA5A5A5A5u;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto frame = f.admit(8 * KiB, 2 * KiB);
+    uint32_t table = 0;
+    auto r = f.d().record(frame, tableGraph(true, table));
+    uint32_t v = 0;
+    std::memcpy(&v, f.t->bytes(*r, table).data(), 4);
+    EXPECT_EQ(v, 0xA5A5A5A5u);
+    PassEncoder* e = r->list(0)->compute(0);
+    ASSERT_TRUE(e);
+    EXPECT_NE(e->address(0), 0u);
+    r->drop();
+    EXPECT_TRUE(e->stream(0).empty()) << "the recording has stopped";
+    Builder g;
+    const uint32_t s = g.scratch();
+    g.compute({{s, W, kStageCompute}});
+    EXPECT_NE(f.d().record(frame, g.build())->state(), RecordingState::Refused);
+    g.slot(s).recorded = true;
+    auto refused = f.d().record(frame, g.build());
+    EXPECT_EQ(refused->state(), RecordingState::Refused);
+    EXPECT_NE(refused->refusal().find("written as it is recorded"), std::string::npos) << refused->refusal();
 }
 
 TEST(Frame, AKeptSlotSurvivesItsGraphAndNothingElseDoes) {
@@ -16759,7 +17105,12 @@ TEST(Budget, AfterItsGrowthAGraphAndItsStreamRegionsChargeNothing) {
             Builder g;
             const uint32_t rb = g.readback(bytes());
             g.fill(rb);
-            for (uint32_t s = 0, n = pick(4); s < n; ++s) g.copy(g.stream(bytes(), 100 + s), rb);
+            for (uint32_t s = 0, n = pick(4); s < n; ++s) {
+                const uint32_t x = g.stream(bytes(), 100 + s);
+                // One in three is written as it is recorded: placed anew for this recording, whatever region its key has.
+                g.slot(x).recorded = !pick(3);
+                g.copy(x, rb);
+            }
             for (uint32_t s = 0, n = 1 + pick(4); s < n; ++s) {
                 const uint32_t x = g.scratch(bytes(), 1000 + pick(1u << 20) * 8 + s);
                 g.slot(x).kept = !pick(2);
@@ -16773,7 +17124,7 @@ TEST(Budget, AfterItsGrowthAGraphAndItsStreamRegionsChargeNothing) {
             ASSERT_EQ(frame->grow(now, {}), Grow::Granted);
             grown += more > 0;
             for (const SlotDecl& d : now.slots)
-                if (d.memory == Memory::Stream && d.kind == SlotKind::Bytes) {
+                if (d.memory == Memory::Stream && d.kind == SlotKind::Bytes && !d.recorded) {
                     moved += round > 0;
                     ASSERT_FALSE(frame->stream(d.key, d.bytes).bytes.empty());
                 }

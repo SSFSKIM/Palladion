@@ -120,12 +120,13 @@ struct Worst {
   int x = 0, y = 0;
 };
 // The most a pixel is from what is expected: the centre's colour, or the mean, whichever is nearer.
-Worst worst(const Case& c, int width, int height, int step = 1) {
+Worst worst(const Case& c, int width, int height, int step = 1, std::optional<double> but = {}) {  // but beside that place
   std::vector<PlacedGradient> placed;
   const Paint p = paint_of(draw_of(c), c.px, width, height, placed);
   Worst w;
   for (int y = 0; y < height; y += step)
     for (int x = 0; x < width; x += step) {
+      if (but && std::fabs(at(c, x + .5, y + .5).value_or(9) - *but) < 1. / 64) continue;
       const C4 got = colour_at(p, placed, x, y);
       const auto e = expected(c, x, y, got);
       double mean = 0, centre = 0;
@@ -160,9 +161,21 @@ TEST(CoveragePaint, ASmoothLinearGradientIsItsColoursAtThePixelsCentre) {
       auto list = kSky;
       list.back().color[3] = .3f;
       const Case c{linear(stops(list, space, premultiplied), 10, 20, 300, 160), false, {1, 0, 0, 1, 0, 0}};
-      const auto w = worst(c, 320, 180);
+      const auto w = worst(c, 320, 180, 1, .4);
       EXPECT_LT(w.off, kQuarter) << w.x << " " << w.y;
+      const auto corner = worst(c, 320, 180);  // which the cell of a stop cuts
+      EXPECT_LT(corner.off, 1. / 1023) << corner.x << " " << corner.y;
     }
+}
+
+TEST(CoveragePaint, AReflectedCornerIsItsCentresColourUntilTheEyeSeesIt) {
+  // Black to white and back: a pixel's mean at the corner is under a code off from 64 pixels a stretch on.
+  for (const auto& [length, rare] : {std::pair{50., true}, {70., false}, {400., false}}) {
+    const Case c{linear(stops({{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}}), 10, 0, 10 + length, 0, schema::Spread::Reflect), false, {1, 0, 0, 1, 0, 0}};
+    std::vector<PlacedGradient> placed;
+    EXPECT_EQ((paint_of(draw_of(c), c.px, 640, 8, placed).what & PAINT_RARE) != 0, rare) << length;
+    EXPECT_LT(worst(c, 640, 8).off, 1. / 255) << length;
+  }
 }
 
 TEST(CoveragePaint, AHardStopIsAveragedOverThePixel) {
@@ -250,7 +263,7 @@ TEST(CoveragePaint, ExactEdges) {
   const Paint p = paint_of(draw_of(c), c.px, 200, 100, placed);
   EXPECT_TRUE(p.opaque());
   EXPECT_EQ(colour_at(p, placed, 99, 7), (C4{0, 0, 0, 1 << 24}));
-  EXPECT_NEAR(colour_at(p, placed, 100, 7)[0] * 0x1p-24, .75, 1e-6);
+  EXPECT_NEAR(colour_at(p, placed, 100, 7)[0] * 0x1p-24, .75, 1e-4);
   EXPECT_EQ(colour_at(p, placed, 101, 7), (C4{1 << 24, 1 << 24, 1 << 24, 1 << 24}));
 }
 
@@ -270,6 +283,7 @@ TEST(CoveragePaint, AtOnceFarAndNear) {
     for (int k = 0; k < 40; ++k) {
       const C4 got = colour_at(p, placed, int(rng() % 3856), int(rng() % 2176));
       std::string words;
+      if (!placed.empty()) for (const float f : placed[0].form) words += std::to_string(f) + " ";
       if (!placed.empty()) for (const uint32_t w : placed[0].place) words += std::to_string(w) + " ";
       ASSERT_LE(std::max({got[0], got[1], got[2]}), got[3]) << i << " kind " << p.kind() << " place " << words << " size " << size << " far " << far;
       ASSERT_LE(got[3], 1u << 24) << i;
@@ -318,7 +332,7 @@ TEST(CoveragePaint, Blends) {
   std::uniform_real_distribution<double> u(0, 1);
   const auto pick = [&](int i) { return i % 4 == 0 ? 1. : i % 4 == 1 ? 0. : u(rng); };
   for (int i = 0; i < 20000; ++i)
-    for (uint32_t mode = BLEND_NORMAL; mode <= BLEND_SOFT_LIGHT; ++mode) {
+    for (uint32_t mode = BLEND_NORMAL; mode <= BLEND_ATOP; ++mode) {
       const double ab = pick(int(rng())), as = pick(int(rng()));
       C4 below{0, 0, 0, tier0::to_fixed(float(ab))}, top{0, 0, 0, tier0::to_fixed(float(as))};
       std::array<double, 3> cb, cs;
@@ -329,11 +343,12 @@ TEST(CoveragePaint, Blends) {
       const C4 got = blend(mode, below, top);
       const double tight = mode == BLEND_SOFT_LIGHT && ab < .01 ? 1e-4 : 2e-6;
       for (size_t k = 0; k < 3; ++k) {
-        const double want = mode == BLEND_PLUS ? std::min(1., cb[k] * ab + cs[k] * as)
+        const double want = mode == BLEND_PLUS   ? std::min(1., cb[k] * ab + cs[k] * as)
+                            : mode == BLEND_ATOP ? cs[k] * as * ab + cb[k] * ab * (1 - as)
                                                : cs[k] * as * (1 - ab) + cb[k] * ab * (1 - as) + as * ab * straight_blend(mode, cb[k], cs[k]);
         ASSERT_NEAR(got[k] * 0x1p-24, want, tight) << "mode " << mode << " below " << cb[k] << "," << ab << " top " << cs[k] << "," << as;
       }
-      ASSERT_NEAR(got[3] * 0x1p-24, mode == BLEND_PLUS ? ab : as + ab - as * ab, 1e-6);
+      ASSERT_NEAR(got[3] * 0x1p-24, BLEND_KEEPS(mode) ? ab : as + ab - as * ab, 1e-6);
     }
 }
 

@@ -4,10 +4,17 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "exec_kinds.h"
@@ -40,6 +47,135 @@ inline void defect_at(const Planned& p, std::uint32_t node, const std::string& w
   EXPECT_EQ(p.refusal->kind, Refusal::Kind::Defect) << where;
   EXPECT_EQ(p.refusal->node, node) << where;
 }
+
+/// A device that forwards every call and counts the ones that create a driver object or device memory: what a steady
+/// frame's path must never call (the threading model: Recording creates and frees nothing).
+class CountingDevice : public gpu::Device {
+ public:
+  explicit CountingDevice(gpu::Device& d) : d_(&d) {}
+  std::atomic<std::uint64_t> created = 0;
+  std::uint64_t pad = 0;  // added to need's textures per texture slot: a backend that pads (the trace device does not)
+  gpu::DeviceClass deviceClass() const override { return d_->deviceClass(); }
+  std::uint64_t samplerHandle(const gpu::SamplerDesc& s) const override { return d_->samplerHandle(s); }
+  const gpu::DeviceFacts& facts() const override { return d_->facts(); }
+  const gpu::DeviceOptions& options() const override { return d_->options(); }
+  gpu::Budget& residentBudget() override { return d_->residentBudget(); }
+  gpu::Budget& derivedBudget() override { return d_->derivedBudget(); }
+  gpu::Budget& frameBudget() override { return d_->frameBudget(); }
+  gpu::Budget& surfaceBudget() override { return d_->surfaceBudget(); }
+  gpu::Admission admit(gpu::Budget& b, const gpu::Reservation& r) override { return d_->admit(b, r); }
+  std::uint64_t frameCharge(const gpu::Reservation& r) const override { return d_->frameCharge(r); }
+  std::uint64_t growCharge(std::uint64_t n) const override { return d_->growCharge(n); }
+  std::uint64_t stagingCharge(std::uint64_t n) const override { return d_->stagingCharge(n); }
+  gpu::Reservation need(const gpu::PassGraph& g) override {
+    gpu::Reservation r = d_->need(g);
+    for (const gpu::SlotDecl& s : g.slots)
+      if (s.own == gpu::Ownership::FrameLocal && !s.carried && s.kind == gpu::SlotKind::Texture) r.textures += pad;
+    return r;
+  }
+  std::shared_ptr<gpu::Recording> record(const std::shared_ptr<gpu::Frame>& f, const gpu::PassGraph& g,
+                                         const gpu::Bindings& b, const gpu::GraphLabels& l) override {
+    return d_->record(f, g, b, l);
+  }
+  gpu::Serial submit(std::span<const gpu::SegmentRef> s) override { return d_->submit(s); }
+  void onComplete(gpu::Serial s, std::function<void(const gpu::Completion&)> fn) override { d_->onComplete(s, std::move(fn)); }
+  gpu::Serial mark() override { return d_->mark(); }
+  gpu::Completion wait(gpu::Serial s) override { return d_->wait(s); }
+  gpu::Serial finished() const override { return d_->finished(); }
+  using gpu::Device::allocate;
+  std::shared_ptr<gpu::ResidentRange> allocate(gpu::Budget& b, std::uint64_t n, std::string l,
+                                               gpu::Lineage retryOf, gpu::ResidentUsage usage) override {
+    ++created;
+    return d_->allocate(b, n, std::move(l), retryOf, usage);
+  }
+  std::shared_ptr<gpu::ResidentRange> allocateTexture(gpu::Budget& b, const gpu::TextureDesc& t, std::string l,
+                                                      gpu::Lineage retryOf = {}) override {
+    ++created;
+    return d_->allocateTexture(b, t, std::move(l), retryOf);
+  }
+  std::shared_ptr<gpu::ResidentGroup> group(std::span<const std::shared_ptr<gpu::ResidentRange>> r, std::string* why = nullptr) override {
+    return d_->group(r, why);
+  }
+  std::unique_ptr<gpu::Staged> stage(const std::shared_ptr<gpu::ResidentRange>& r, gpu::Lineage retryOf = {}) override {
+    return d_->stage(r, retryOf);
+  }
+  gpu::Serial flushUploads() override { return d_->flushUploads(); }
+  std::shared_ptr<gpu::Product> product(gpu::Budget& b, std::vector<gpu::ComponentDesc> c, std::string l,
+                                        gpu::Lineage retryOf = {}) override {
+    ++created;
+    return d_->product(b, std::move(c), std::move(l), retryOf);
+  }
+  gpu::StructureSizes structureSizes(const gpu::StructureDesc& d) const override { return d_->structureSizes(d); }
+  std::shared_ptr<gpu::Pipeline> computePipeline(const gpu::ComputePipelineDesc& d) override {
+    ++created;
+    return d_->computePipeline(d);
+  }
+  std::shared_ptr<gpu::Pipeline> renderPipeline(const gpu::RenderPipelineDesc& d) override {
+    ++created;
+    return d_->renderPipeline(d);
+  }
+  gpu::Reclaimed reclaim() override { return d_->reclaim(); }
+  gpu::Outstanding outstanding() const override { return d_->outstanding(); }
+  std::uint64_t errorCount() const override { return d_->errorCount(); }
+  gpu::IncidentRead errors(std::uint64_t sinceId) const override { return d_->errors(sinceId); }
+  std::uint64_t tableAddress() const override { return d_->tableAddress(); }
+  gpu::ValidationState validationState() const override { return d_->validationState(); }
+
+ private:
+  gpu::Device* d_;
+};
+
+/// A counting device that holds each creation of a pipeline until its label is let through, and can refuse one.
+class HoldingDevice final : public CountingDevice {
+ public:
+  using CountingDevice::CountingDevice;
+  bool throws = false;  // in place of a refusal
+  void let(const std::set<std::string>& labels) { change([&] { let_.insert(labels.begin(), labels.end()); }); }
+  void let_all() { change([&] { all_ = true; }); }
+  void hold_all() { change([&] { all_ = false, let_.clear(), made_.clear(); }); }
+  void refuse(const std::string& label) { change([&] { refused_ = label; }); }  // and no other
+  std::set<std::string> made() const {
+    const std::lock_guard l(m_);
+    return made_;
+  }
+  std::multiset<std::string> await_held(std::size_t n) {  // those held, once there are `n`
+    std::unique_lock l(m_);
+    cv_.wait(l, [&] { return held_.size() >= n; });
+    return held_;
+  }
+  std::shared_ptr<gpu::Pipeline> computePipeline(const gpu::ComputePipelineDesc& d) override {
+    return passes(d.label) ? CountingDevice::computePipeline(d) : nullptr;
+  }
+  std::shared_ptr<gpu::Pipeline> renderPipeline(const gpu::RenderPipelineDesc& d) override {
+    return passes(d.label) ? CountingDevice::renderPipeline(d) : nullptr;
+  }
+
+ private:
+  void change(const std::function<void()>& f) {
+    const std::lock_guard l(m_);
+    f();
+    cv_.notify_all();
+  }
+  bool passes(const std::string& label) {
+    std::unique_lock l(m_);
+    const auto held = held_.insert(label);
+    cv_.notify_all();
+    cv_.wait(l, [&] { return all_ || let_.contains(label); });
+    held_.erase(held);
+    if (label == refused_) {
+      if (throws) throw std::runtime_error("the driver gave up");
+      return false;
+    }
+    made_.insert(label);
+    return true;
+  }
+  mutable std::mutex m_;
+  std::condition_variable cv_;
+  std::set<std::string> let_, made_;
+  std::multiset<std::string> held_;
+  std::string refused_;
+  bool all_ = false;
+};
 
 inline Params tint(float v) { return {Value::f32s(std::array<float, 3>{v, 0.5f, 0.25f})}; }
 inline Params amount(float v) { return {Value::f32(v)}; }
