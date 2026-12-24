@@ -70,7 +70,6 @@ struct Side {
     float4 colour() { return goes > 1e-3 ? clamp(ow / goes, low, high) : float4(0); }
     float3 display() { return goes > 1e-3 ? clamp(s / goes, lowS, highS) : float3(0); }
 };
-bool innermost(uint j) { return j == 5u || j == 6u || j == 9u || j == 10u; }  // of a cubic read's pixels, the four about the place
 void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
     const ViewRef r = g.views[v];
     const CardsRef::View among = cardsRef()->views[v];
@@ -103,7 +102,7 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
     if (sheet == low && low == high) {  // nearly everywhere
         float4 c;
         float3 d;
-        lightUnder(r, found.at, found.over, found.layer, found.near, c, d);
+        lightUnder(r, found.at, float2(0), found.over, found.layer, found.near, c, d);
         to.of[2] = Part(c, d, 0.0).packed();
         return;
     }
