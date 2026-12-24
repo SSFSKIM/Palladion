@@ -310,6 +310,7 @@ class ShaderPoint(object):
     DataTexel = 0
     FrameEffect = 1
     FrameFilter = 2
+    SurfaceMaterial = 3
 
 
 # What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -3134,7 +3135,7 @@ def ShaderSamplerEnd(builder):
 
 # A shader the package brings with it, with the values it is called with: the type `type_name` of `source`. It is a
 # definition as a gradient is: it draws nothing of its own, and only what names it uses it (Composition.effects; a field of
-# another shader). Its ShaderValue children give the fields of the type's Params that are numbers.
+# another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers.
 #
 # Visible, its own alone: where it is 0 a FrameEffect or a FrameFilter is left out of the frame, as one that would change
 # nothing should be, since every frame that holds it has a key of its own.
@@ -5155,8 +5156,18 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # A Shader node of point SurfaceMaterial, which gives the material at every point; else 0xFFFFFFFF. Metalness, Roughness
+    # and Emission are then not read, and BaseColor is the one colour that a Fill sees. Not on display-referred
+    # content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
+    # Surface
+    def Shader(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def SurfaceStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -5184,6 +5195,9 @@ def SurfaceStartMapsVector(builder, numElems):
 
 def SurfaceAddCut(builder, cut):
     builder.PrependFloat64Slot(7, cut, 0.0)
+
+def SurfaceAddShader(builder, shader):
+    builder.PrependUint32Slot(8, shader, 4294967295)
 
 def SurfaceEnd(builder):
     return builder.EndObject()
@@ -12878,8 +12892,32 @@ class FillLight(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
+    # A vector for each value: a surface of normal n gets value * max(1 + dot(lean, n), 0). Absent where all are 0.
+    # FillLight
+    def Lean(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 12
+            obj = Vec3f()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # FillLight
+    def LeanLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # FillLight
+    def LeanIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
 def FillLightStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def FillLightAddValues(builder, values):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(values), 0)
@@ -12892,6 +12930,12 @@ def FillLightAddSteps(builder, steps):
 
 def FillLightStartStepsVector(builder, numElems):
     return builder.StartVector(2, numElems, 2)
+
+def FillLightAddLean(builder, lean):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(lean), 0)
+
+def FillLightStartLeanVector(builder, numElems):
+    return builder.StartVector(12, numElems, 4)
 
 def FillLightEnd(builder):
     return builder.EndObject()
@@ -13405,8 +13449,16 @@ class Tier1Draw(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # Of a translucent scene-referred one: at no time in the whole scene is it opaque. False for one that only fades now.
+    # Tier1Draw
+    def Glass(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def Tier1DrawStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def Tier1DrawAddEntity(builder, entity):
     builder.PrependUint32Slot(0, entity, 0)
@@ -13437,6 +13489,9 @@ def Tier1DrawAddDoubleSided(builder, doubleSided):
 
 def Tier1DrawAddCastsShadows(builder, castsShadows):
     builder.PrependBoolSlot(8, castsShadows, 0)
+
+def Tier1DrawAddGlass(builder, glass):
+    builder.PrependBoolSlot(9, glass, 0)
 
 def Tier1DrawEnd(builder):
     return builder.EndObject()
