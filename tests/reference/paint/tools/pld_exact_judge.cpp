@@ -151,12 +151,13 @@ int main(int argc, char** argv) {
           const std::size_t p = chosen[std::size_t(k)];
           const int i = int(p % std::size_t(width)), j = int(p / std::size_t(width));
           const Picture here = near(f, i, j);
+          const std::function<double()> random = [&] { return unit(r); };
           double sum[3] = {}, squares[3] = {};
           for (int b = 0; b < 16; ++b) {
             double part[3] = {};
             for (int s = 0; s < 256; ++s) {
               const double x = i + (s % 16 + unit(r)) / 16, y = j + (double(s / 16) + unit(r)) / 16;
-              const Rgba v = at_point(here, {x, y}, true);
+              const Rgba v = at_point(here, {x, y}, true, &random);
               part[0] += v.r / 256;
               part[1] += v.g / 256;
               part[2] += v.b / 256;

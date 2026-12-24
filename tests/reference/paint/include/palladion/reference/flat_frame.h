@@ -2,6 +2,7 @@
 // instants' pictures as light.
 #pragma once
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "palladion/eval/scene.h"
@@ -20,5 +21,9 @@ struct FlatFrame {
 FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame,
                     const eval::Shutter& shutter, int width, int height, double tolerance_codes = 0.25,
                     const std::uint8_t* only = nullptr, int threads = 0);
+
+/// The same over given instants (Flicks), each of equal weight: the mean of their pictures as light.
+FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times,
+                    int width, int height, double tolerance_codes = 0.25, const std::uint8_t* only = nullptr, int threads = 0);
 
 }  // namespace palladion::reference

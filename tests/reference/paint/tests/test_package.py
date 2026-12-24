@@ -3,6 +3,7 @@ the definition page, so that the reader of packages is judged by something that 
 the unit: scene (x, y) is pixel (80 + 10 x, 45 - 10 y)."""
 
 import json
+import math
 import os
 import subprocess
 from pathlib import Path
@@ -193,12 +194,63 @@ def test_a_line_that_has_just_begun_to_grow_is_nothing(tmp_path):
 
 
 def test_what_is_not_drawn_is_named(tmp_path):
-    lamp = box(-1, -1, 1, 1)
-    soft = N.SoftPicture(lamp)
+    image = N.ImagePaint(np.zeros((2, 2, 4), dtype=np.uint8))
     p = box(2, 2, 3, 3)
-    p.add(soft)
-    p.fill_paint = N.PaintUse(soft)
-    assert "blurred picture" in refused(tmp_path, p, lamp)
+    p.add(image)
+    p.fill_paint = N.PaintUse(image)
+    assert "an image" in refused(tmp_path, p)
+
+
+def erfs(x, sigma):
+    """The share of a Gaussian about each of `x` that lies below 0."""
+    return np.array([.5 * math.erfc(v / sigma / math.sqrt(2)) for v in x])
+
+
+def spread(x, y, sigma, half=1.):
+    """A square of twice `half` about (0, 0), blurred: its mean over the pixel whose lower left corner is (x, y)."""
+    at = (np.arange(200) + .5) / 200 / U
+    along = lambda p: np.mean(erfs(p + at - half, sigma) - erfs(p + at + half, sigma))
+    return along(x) * along(y)
+
+
+def test_a_blurred_picture_is_its_source_spread_where_it_lies(tmp_path):
+    lamp = box(-1, -1, 1, 1, (1, 0, 0))
+    lamp.translation, lamp.opacity = (-5., 1., 0.), .5
+    soft = N.SoftPicture(lamp, mix="srgb")
+    soft.blur_sigma = (.3, .3)
+    glow = N.WholePicture(soft, soft)
+    glow.translation, glow.fill_opacity = (1., 0., 0.), 1.  # where the user stands is no matter: a picture lies where its source lies
+    hidden = N.Group(box(-1, -1, 1, 1, (1, 1, 0)))
+    hidden.group_part = fb.Part.Source
+    hidden.translation, hidden.scale = (4., 1., 0.), (2., 2., 1.)
+    shade = N.SoftPicture(hidden, tinted=True, inverse=True)
+    shade.blur_sigma = (.2, .2)
+    inner = box(2, -1, 6, 3, (0, 0, 1))
+    inner.add(shade)
+    inner.fill_paint = N.PaintUse(shade)
+    image = drawn(tmp_path, glow, lamp, hidden, inner)
+    a = .5 * spread(1.1, 0, .3)
+    close(at(image, -3.9, 1), over((1, 0, 0), a))
+    a = .5 * spread(1., -1.2, .3)
+    close(at(image, -4, -.2), over((1, 0, 0), a))
+    close(at(image, 4, 1), GROUND)
+    a = 1 - spread(1.7, .5, .4, half=2.)  # twice as large, and so is its blur
+    close(at(image, 5.7, 1.5), over((0, 0, 1), a))
+    close(at(image, 6.2, 1.5), GROUND)
+
+
+def test_a_picture_that_is_not_blurred_is_sharp(tmp_path):
+    lamp = N.Group(box(-1, -1, 1, 1, (1, 0, 0)), box(0, -1, 2, 1, (0, 1, 0)), line([(-1, 0), (0, 0)], (1, 1, 1), .4))
+    lamp.group_part, lamp.opacity = fb.Part.Source, .5
+    soft = N.SoftPicture(lamp)
+    seen = box(-1, -1, 1, 0, (0, 0, 0))
+    seen.add(soft)
+    seen.fill_paint, seen.fill_opacity = N.PaintUse(soft), .5
+    image = drawn(tmp_path, lamp, seen)
+    close(at(image, -.5, -.5), over((1, 0, 0), .25))
+    close(at(image, .5, -.5), over((0, 1, 0), .25))  # as one: the red doesn't show through
+    close(at(image, -.5, -.2), over((1, 1, 1), .25))
+    close(at(image, -.5, .1), GROUND)
 
 
 def test_the_lines_of_a_lattice_under_a_camera(tmp_path):
