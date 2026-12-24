@@ -211,8 +211,10 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
   return a->kind == b->kind && bits(a->color, b->color) && bits(a->stops, b->stops) && a->spread == b->spread &&
          a->interpolation == b->interpolation && a->premultiplied == b->premultiplied && bits(a->place, b->place) &&
          bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && bits(a->sigma, b->sigma) &&
-         std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) && a->tinted == b->tinted &&
-         a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v;
+         std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) &&
+         std::bit_cast<std::uint64_t>(a->brightness) == std::bit_cast<std::uint64_t>(b->brightness) && a->tinted == b->tinted &&
+         a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u &&
+         a->wrap_v == b->wrap_v;
 }
 
 /// The first difference between a scene a worker ran steps in (`a`) and the scene evaluated in
@@ -242,7 +244,8 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
         return at + "property " + std::to_string(k);
     if (!transform_stale && ((!exempt && !bits(x.world, y.world)) || !bits(x.local, y.local))) return at + "transform";
     if ((!paint_stale && x.visible != y.visible) ||
-        (!opacity_stale && (!same(x.opacity, y.opacity) || !same(x.within, y.within) || (!exempt && !same(x.stroke_scale, y.stroke_scale)))))
+        (!opacity_stale && (!same(x.opacity, y.opacity) || !same(x.within, y.within) || !same(x.brightness, y.brightness) ||
+                            (!exempt && !same(x.stroke_scale, y.stroke_scale)))))
       return at + "paint";
     if (!stale.gradient[i]) {
       if (!x.paints != !y.paints) return at + "paints";
@@ -440,7 +443,7 @@ struct Worker::State {
     }
     if (step.kind == eval::EvalStep::Kind::Property) {
       clock.local_at[std::size_t(o.place[i])] = clock.advance;
-      if (o.above_view[i] && (step.property == P::Opacity || step.property == P::Visible))
+      if (o.above_view[i] && (step.property == P::Opacity || step.property == P::Visible || step.property == P::Brightness))
         clock.above_at = clock.advance;
     }
     if (std::int32_t(s) == o.view_transform)
@@ -737,7 +740,8 @@ std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t fra
   const OpenedScene::Impl& o = s_->o;
   const eval::SceneEvaluator& ev = *o.evaluator;
   if (!shutter.fault().empty() || !ev.grid().frame_in_range(frame)) return nullptr;
-  const std::vector<std::int64_t> times = ev.step_times(frame, shutter);
+  eval::FrameLayers stand(*o.e, frame, shutter, true);
+  const std::vector<std::int64_t>& times = stand.times();
   std::vector<EvaluatedScene> full;
   full.reserve(times.size());
   for (std::int64_t t : times) full.push_back(o.e->evaluate(t));
@@ -749,6 +753,7 @@ std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t fra
   ctx.steps = shutter.steps;
   ctx.counts = &counts;
   ctx.oracle = true;
+  if (stand.any()) ctx.stand = &stand;
   detail::Writer w(o, views.size(), [&](std::size_t k) -> const Scene* { return views[k].get(); }, times, ctx);
   return w.run(s_->scene);
 }
@@ -781,7 +786,9 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
       hold = o.hold(s.scene, s.epoch);
       s.hold = hold;
     }
-    times = ev.step_times(frame, shutter);
+    std::optional<eval::FrameLayers> stand;
+    if (!o.e->layers.empty()) stand.emplace(*o.e, frame, shutter);
+    times = stand ? stand->times() : ev.step_times(frame, shutter);
     const bool held = times.size() == 1 || !o.varies->any(frame, detail::Span{times.front(), times.back()}, s.scratch);
     const std::size_t m = held ? 1 : times.size();
     // Per step the records it keeps; the one scene is moved to each step's instant as the writer
@@ -834,6 +841,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     ctx.inline_guess = &s.inline_guess;
     if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o);
     if (layers) s.layers->under(shutter), ctx.layers = s.layers.get();
+    if (stand && stand->any()) ctx.stand = &*stand;
     detail::Writer w(o, m, step, times, ctx);
     // The frame's block is the worker's until its next frame, whatever comes of this one, where records are in it.
     struct Last {
@@ -846,6 +854,11 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
       const auto& [node, time] = w.unresolved()[u];
       const eval::PathRefusal why = eval::path_refusal(w.refusals()[u], time);
       own.add(why.code, "frame " + std::to_string(frame) + ", node " + std::to_string(node) + ": " + why.text);
+    }
+    if (stand) {
+      const bool blends = d && !d->world.empty() && std::ranges::any_of(d->overlay, [](const auto& s) { return blends_with_light(*s); });
+      eval::layer_faults(frame, stand->faults(), blends, own);
+      if (blends) d = nullptr;
     }
     if (d) {
       // Every transform and every light finite, every panel's sides at right angles (validate_snapshot's rules); where one is not, the snapshot's own

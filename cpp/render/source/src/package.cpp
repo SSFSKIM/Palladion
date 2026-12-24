@@ -67,9 +67,23 @@ Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scen
     : scene_(std::move(scene)), worker_(scene_, options) {}
 
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
+  auto out = under(frame, blur, diagnostics);
+  if (!out) return out;
+  // Until the passes that draw them are here (C4's engine.world2d; the paints' factor).
+  const char* what = nullptr;
+  if (!out->world.empty()) what = "a layer stands in the world";
+  for (const auto& step : out->overlay)
+    if (std::ranges::any_of(step->draws, [](const scene::Draw2* d) { return d->brightness != 1; })) what = "a drawing has a brightness of its own";
+  if (!what) return out;
+  diagnostics.add(ir::code("LAYER_UNSUPPORTED"), "frame " + std::to_string(frame) + ": " + what + ", which no pass draws yet");
+  return nullptr;
+}
+
+std::shared_ptr<const scene::FrameDescription> Describer::under(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   if (!blur.only_3d) return worker_.describe(frame, blur.shutter, diagnostics, blur.layers);
   // What lies in the 3D pass is read at the frame's start under any shutter, so both descriptions answer alike.
-  if (!scene_->draws_3d()) return worker_.describe(frame, {}, diagnostics, blur.layers);
+  if (!scene_->draws_3d())
+    return worker_.describe(frame, scene_->shows_world(frame) ? blur.shutter : eval::Shutter{}, diagnostics, blur.layers);
   if (!flat_) {
     ir::Diagnostics later;  // what is wrong at a later step than the first is nothing to a frame that has the first alone
     auto out = worker_.describe(frame, blur.shutter, later, blur.layers);

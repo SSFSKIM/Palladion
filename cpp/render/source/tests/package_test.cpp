@@ -461,6 +461,41 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
 }
 
 // A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
+// Until its passes are here, a frame with a layer in the world is refused by name, and none is drawn without it; those
+// around it are described as ever.
+TEST_F(PackageTest, AFrameWithALayerInTheWorldIsRefusedByName) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  eval::test::Package p;
+  p.t().root = p.frames(10);
+  const auto camera = p.camera();
+  p.base(camera, P::VerticalFov, constant({0.4}));
+  p.base(camera, P::Translation, constant({0, 0, 20}));
+  const auto view = p.group(), layer = p.group(view), square = p.path(layer, eval::test::unit_square());
+  p.pkg->composition->view_group = view;
+  p.base(square, P::FillOpacity, constant({1}));
+  auto entry = std::make_unique<schema::WorldLayerT>();
+  entry->laid_out_at = std::make_unique<schema::TimeAnchor>(schema::TimeAnchorKind::SceneStart, 0);
+  p.pkg->composition->nodes[layer]->world.push_back(std::move(entry));
+  p.base(layer, P::Distance, constant({10}));
+  const auto from = p.elastic(0);
+  p.t().root = p.par({p.t().root, p.seq({p.frames(5), from})});
+  p.tween(layer, P::WorldChoice, from, constant({0}), constant({1}));
+  const auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+  ASSERT_TRUE(scene) << eval::test::messages(diag);
+  EXPECT_TRUE(scene->has_world());
+  EXPECT_FALSE(scene->shows_world(4));
+  EXPECT_TRUE(scene->shows_world(5));
+  Describer describer(scene);
+  const Blur blur{.shutter = {8, 180}, .only_3d = true};
+  EXPECT_TRUE(describer.describe(4, blur, diag)) << eval::test::messages(diag);
+  EXPECT_FALSE(describer.describe(5, blur, diag));
+  EXPECT_NE(eval::test::messages(diag).find("a layer stands in the world, which no pass draws yet"), std::string::npos) << eval::test::messages(diag);
+}
+
 TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
   auto device = gpu::trace::TraceDevice::running(cls);
   loop::Engine engine(*device, {});

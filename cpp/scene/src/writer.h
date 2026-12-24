@@ -24,7 +24,9 @@
 
 #include "compare.h"
 #include "frame_light.h"
+#include "frame_layers.h"
 #include "groups.h"
+#include "layers.h"
 #include "memo.h"
 #include "palladion/scene/leaf4.h"
 #include "palladion/scene/pictures.h"
@@ -88,6 +90,9 @@ struct KeptPicture {
     std::optional<GeometryRef> geometry;
   };
   std::unordered_map<std::uint32_t, Narrowed> narrowed;
+  /// Of a layer (eval NodePrep::layered): the content as the step of a SeenLayer, and which node wrote which of its draws.
+  std::shared_ptr<const OverlayStep> step;
+  std::vector<LayerRule::Listed> listed;
 };
 
 /// What a worker keeps of one shutter step between frames (D17): the records it wrote at that step's
@@ -169,6 +174,7 @@ struct Kept {
   };
   static constexpr std::uint64_t kRunPiece = std::uint64_t(1) << 63;
   static constexpr std::uint64_t kExactPiece = std::uint64_t(1) << 62;  // a node's exact draws (D19)
+  static constexpr std::uint64_t kApartPiece = std::uint64_t(1) << 61;  // a node's in a flat layer that stands apart
   std::vector<Piece> pieces;
   std::size_t length = 0;  // the list's draws
   std::vector<ir::Hash> groups;
@@ -214,8 +220,6 @@ struct Clock {
 /// The geometry memo's key of the step's path at instant t (worker.cpp), its live reads taken first by the caller.
 ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step, std::int64_t t);
 
-class LayerRule;
-
 /// What the worker lends one frame's writer.
 struct FrameContext {
   std::int64_t frame = 0;          // for a defect's message
@@ -249,6 +253,7 @@ struct FrameContext {
   /// demand is compared with bit for bit (D19); empty, each is evaluated when needed.
   std::span<const EvaluatedScene> full;
   LayerRule* layers = nullptr;  // layered() will be asked for
+  eval::FrameLayers* stand = nullptr;  // how the scene's layers stand in this frame; null in a package without any
 };
 
 /// The groups as a step holds them.
@@ -314,8 +319,10 @@ class Writer {
   /// What the frame's sections read at the step whose scene `sc` is: each Tier-1 draw's and card's
   /// transform, a kernel's parameters, the camera (run(); tier1() and view() make the sections).
   void sections_at(const Scene& sc);
-  template <class Emit>
-  void paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const;
+  /// `apart`: on a node that stands apart (FrameContext::stand), in place of all it holds.
+  template <class Emit, class Apart>
+  void paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit, Apart&& apart) const;
+  bool stands_apart(std::uint32_t i) const { return ctx_.stand && ctx_.stand->apart(i); }
   /// A clipped curve's cut to the view, with its bounds and seams: within the frame from the last
   /// cut while what drawn_path reads holds; across frames from the worker's cut memo when the path's
   /// value is known (`identity`: source_identity's). Any other path's drawn_path. `map`, here and
@@ -518,6 +525,8 @@ class Writer {
   std::vector<eval::EvaluatedPath::Refusal> refusals_;  // parallel to unresolved_
   // The frame's sections, taken step by step (run()).
   std::vector<std::shared_ptr<const OverlayStep>> steps_;
+  std::vector<SeenLayer> world_;
+  std::vector<std::shared_ptr<const OverlayStep>> world_kept_;  // the same of world_: by layer the kept content, or null
   std::vector<std::shared_ptr<const OverlayStep>> layered_;  // with FrameContext::layers, per step: the same with layers, or null
   std::size_t overlay_first_ = 0;  // unresolved_ before the overlay's first step
   bool overlay_held_ = false;      // a resident overlay with no header: one step
@@ -569,10 +578,31 @@ class Writer {
   /// not resolved is named in unresolved_, and its content is not kept.
   std::shared_ptr<const PictureContent> content_of(std::uint32_t source, const Scene& sc, KeptPicture* kept);
   std::shared_ptr<const PictureContent> make_content(std::uint32_t source, const Scene& sc, KeptPicture* kept);
-  /// Node i's draws in the picture of `source`: `m` its transform there, `opacity` and `scale` what multiplies its alphas
-  /// and its stroke's width there.
-  void content_draws(std::uint32_t i, std::uint32_t source, const eval::Mat4& m, double opacity, double scale,
-                     const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out);
+  /// The last advance that changed something the picture of `source` follows (Clock::content_at).
+  std::uint64_t content_ran(std::uint32_t source) const;
+  /// All that `source` holds, drawn in its own space into `out`; its groups.
+  std::vector<DrawGroup> content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out);
+  /// What goes down the tree to a node of a content: its place in the content's space, and what multiplies its alphas, its
+  /// light and its stroke's width. `held`: a light above 1 is 1.
+  struct Passed {
+    eval::Mat4 place;
+    double opacity = 1, light = 1, scale = 1;
+    bool held = true;
+  };
+  /// The draws of `source` and all below it into `out`, in paint order, on the nodes' own values: `drawn(i, passed, count)`
+  /// after node i's.
+  template <class Drawn>
+  void content_walk(std::uint32_t source, const Passed& from, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out,
+                    Drawn&& drawn);
+  /// Node i's draws in the content of `source`.
+  void content_draws(std::uint32_t i, std::uint32_t source, const Passed& from, const Scene& sc, KeptPicture* kept,
+                     std::vector<Draw2>& out);
+  /// The draws of the flat layer `top`, which stands apart, at step k; `drawn` as content_walk's.
+  template <class Drawn>
+  void apart_draws(std::uint32_t top, std::size_t k, const Scene& sc, std::vector<Draw2>& out, Drawn&& drawn);
+  /// The layers in the world, each with its content (FrameContext::stand); of step 0's scene, the frame's one instant.
+  std::vector<SeenLayer> world_layers(const Scene& sc);
+  std::shared_ptr<const OverlayStep> layer_content(std::uint32_t node, const Scene& sc);
   const Scene* picture_scene_ = nullptr;  // the scene of the draws being written, which their pictures read
   std::map<ir::Hash, std::weak_ptr<const StopList>> stop_lists_;  // those of the draws written
   template <class R>
