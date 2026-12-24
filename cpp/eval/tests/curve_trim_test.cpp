@@ -261,7 +261,7 @@ TEST(CurveTrim, UnderAPanNoSamplingAndUnderAZoomOnePerExponentAsUnrevealed) {
     };
     const std::uint64_t revealed = count(true), unrevealed = count(false);
     EXPECT_EQ(revealed, unrevealed);
-    EXPECT_EQ(revealed, move == 1 ? 1u : 3u);  // a zoom to 4x meets three exponents
+    EXPECT_EQ(revealed, move == 1 ? 1u : 2u);  // a zoom to 4x meets two exponents past its start, where no step stands
   }
 }
 
