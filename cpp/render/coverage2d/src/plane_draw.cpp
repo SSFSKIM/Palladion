@@ -319,7 +319,8 @@ PlaneStrips plane_strips(const scene::PictureContent& content, const PlaneMap& m
   if (!(deep > 0 && mean > 0 && lateral > 0) || !std::isfinite(deep)) return out;
   const std::array<double, 2> way{std::fabs(middle[0]) / mean, std::fabs(middle[1]) / mean};
 
-  // How much of a row, by its distance, what needs so many cells covers. Rows by the root of two: bin k is from 2^((k-1)/2)
+  // How much of a row's area, by its distance, what needs so many cells covers: thin lines far from one another, of which a
+  // pixel has a few that hardly overlap, are right without. Rows by the root of two: bin k is from 2^((k-1)/2)
   // to 2^(k/2) px, the first from the horizon on.
   constexpr int kBins = 21, kLevels = std::countr_zero(kMostCells);
   std::array<std::array<double, kLevels + 1>, kBins> covered{};
@@ -338,11 +339,12 @@ PlaneStrips plane_strips(const scene::PictureContent& content, const PlaneMap& m
     const double w = b[2] - b[0], h = b[3] - b[1];
     if (!(w > 0 && h > 0)) continue;
     const double depth = std::min(w / std::max(way[0], 1e-9), h / std::max(way[1], 1e-9)), across = w * way[1] + h * way[0];
+    const double length = w * way[0] + h * way[1], broad = w * h / length;  // from the eye on, and its mean width there
     const At c{.5 * (b[0] + b[2]), .5 * (b[1] + b[3])};
     const double z = at(map.w, c);
     if (!(z > 0)) continue;  // its middle is behind the eye, so it is large
     const double away = std::fabs(det / (z * down)), t = mean / away;  // t: how far along the drawing from below the eye
-    const double nearest = mean / (t + .5 * depth), farthest = t > .5 * depth ? mean / (t - .5 * depth) : INFINITY;
+    const double nearest = mean / (t + .5 * length), farthest = t > .5 * length ? mean / (t - .5 * length) : INFINITY;
     const double needs = std::sqrt(2 * deep / depth);  // where a pixel is half as deep as it
     if (nearest >= needs) continue;
     if (const double place = at(x, c) / z, half = .5 * across * away / lateral; place + half < low || place - half > high) continue;
@@ -351,10 +353,10 @@ PlaneStrips plane_strips(const scene::PictureContent& content, const PlaneMap& m
       if (!(part > 0)) continue;
       const double there = std::sqrt(std::max(from, .5) * to);
       const int level = std::clamp(int(std::ceil(std::log2(2 * deep / (there * there * depth)))), 0, kLevels);
-      covered[size_t(k)][size_t(level)] += part / (to - from) * std::min(1., across * there / lateral / wide);
+      covered[size_t(k)][size_t(level)] += part / (to - from) * std::min(1., broad * there / lateral / wide);
     }
   }
-  constexpr double kEnough = .1;
+  constexpr double kEnough = .15;
   int most = 0;
   for (int k = kBins; k-- > 0;) {
     double more = 0;
