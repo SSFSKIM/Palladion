@@ -181,7 +181,9 @@ class Cut:
             return None  # resolve live controls together, including those in captured boxes
         if t.channel == "property" and "_follows" in t.node.__dict__:  # a figure's (`rig.reads.write`): nothing but its expressions
             return X.lift(_components(t.node.base(t.node.property_names()[t.property]))[t.component])
-        h = self.handles.get(id(t.node)) or getattr(t.node, "_palladion_owner", None)  # an owner read for its place alone
+        h = self.handles.get(id(t.node))
+        if h is None and getattr(type(owner := getattr(t.node, "_palladion_owner", None)), "_SETS_VALUES", False):
+            h = owner  # a figure, which its joints read for its place alone
         if h is None:
             raise _UNKNOWN
         start = self.state.state(h)
