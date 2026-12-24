@@ -1,6 +1,6 @@
 # A sampled field: numbers on a regular grid, still or over time
 
-Format page for the ledger's row of the same name. Written 2026-12-24 by the schema's owner on a request by `science-animation`, whose study found the gap. To read before it is frozen: `C12-package-shaders`, `C12-densities`, `C5-3d-content`, `C3-Manim-Advisor`, `C9`'s exact renderers. Status: **settled as a shape, not built.**
+Format page for the ledger's row of the same name. Written 2026-12-24 by the schema's owner on a request by `science-animation`, whose study found the gap. To read before it is frozen: `C12-package-shaders`, `C12-densities`, `C5-3d-content`, `C3-Manim-Advisor`, `C9`'s exact renderers. Status: **settled. The record and what a shader reads are built** (`C12-package-shaders`, `c12/n6-field` ae3e3343f8; equal to the 64-bit definition on a processor's driver, not yet run on an L4), for the 51st; the leaf is next on the same branch, then the words.
 
 ## What it is for
 
@@ -25,12 +25,12 @@ table SampledField {
   columns:[Column] (id: 1);       // a Table's, a row being a place of the grid; Constant or Sampled; Number, Color, Light or Whole
   samples:[TableSamples] (id: 2); // a Table's, with every row there
   sample_step:long (id: 3);       // a Table's
-  sample_time:ExprRef (id: 4);    // a Table's
   /// The Sampled Number column that holds how fast the stuff itself moves, along each axis in the axis' units per second
   /// along the samples, as wide as there are axes; 0xFFFFFFFF for none. Between two samples every column is then followed
   /// along it, not mixed in place.
-  flow:uint = 4294967295 (id: 5);
+  flow:uint = 4294967295 (id: 4);
 }
+// PropertyId SampleTime: of a SampledField, the seconds along its samples, the first at 0
 
 /// What a Field leaf (expr.fbs) reads: a component of a column.
 table FieldRead { field:uint (id: 0); column:uint (id: 1); component:uint (id: 2); }   // Composition.field_reads
@@ -38,11 +38,12 @@ table FieldRead { field:uint (id: 0); column:uint (id: 1); component:uint (id: 2
 
 - `resources.fbs`: `ColumnData` gets a third form, `halves:[ushort]`, 16-bit floats, for tables too. One of the three is there.
 - `expr.fbs`: a leaf `Field`; `index` names the FieldRead, and `a`, `b`, `c` are the place along the axes, as many as there are. NaN where one of them is NaN.
+- *Where a field stands along its samples is a property of its node* and not an expression in the record, as a table's is: so it takes a number, an expression or a track, and a script plays a gas slower with `animate`. Its reader's time counts, as for all that a definition says.
 - `package.fbs`: `ShaderTexture` may name a field's node and a column in place of an image or a shader's texture.
 
 ## What it means
 
-**Between places** the values of the 2, 4 or 8 samples around are mixed along the first axis, then the second, then the third, by the column's kind as two samples in time are. A `Whole` is the nearest place's. Past an axis' ends, `Pad` keeps the end sample, `Repeat` starts again after `count` steps, so a longitude closes on itself, `Reflect` runs back.
+**Between places** the values of the 2, 4 or 8 samples around are mixed along the first axis, then the second, then the third, by the column's kind as two samples in time are. A `Whole` is the nearest place's. Of a `Light` whose mixed alpha is 0 the colour is 0. Past an axis' ends, `Pad` keeps the end sample, `Repeat` starts again after `count` steps, so a longitude closes on itself, `Reflect` runs back.
 
 **Between moments** it is the table's rule: k and k + 1 mixed by the kind, a `rate` making the mix a cubic. **With a `flow`** the value at the place `x`, `w` of the way through a step of `h` seconds, is the mix by `w` of sample k at `x - v w h` and of sample k + 1 at `x + v' (1 - w) h`, with `v` and `v'` the flow at `x` in k and in k + 1: each is carried along its own velocity, then the two are mixed. Root `I3` asks for this: stored steps of smoke or of a fluid mixed in place show two pale clouds and none that moves, at any resolution. `science-animation` drew a simulated explosion so, 150 frames from 36 grids (2026-12-24). A column can't have a `rate` in a field with a `flow`.
 
@@ -97,4 +98,4 @@ P.ShaderTexture("absorption.slang", spectrum=gas["heat"])
 
 ## Refusals
 
-`FIELD_INVALID`, with the field's and the column's name: no axis or over three; a count of 0; a step that is 0 or not finite; a column of another kind, or by a formula; what a table refuses of its columns and samples; a flow that isn't a Sampled Number as wide as there are axes; a `rate` beside a flow; a leaf with another number of places than there are axes; a FieldRead of nothing. `NOT_DRAWN_YET`: a reader that the engine does not have.
+`FIELD_INVALID`, with the field's and the column's name: no axis or over three; a count of 0; a step that is 0 or not finite; a column of another kind, or by a formula; what a table refuses of its columns and samples; a flow that isn't a Sampled Number as wide as there are axes; a `rate` beside a flow; a leaf with another number of places than there are axes; a FieldRead of nothing; more than 2^30 places. `NOT_DRAWN_YET`: a reader that the engine does not have; a field that a shader reads and one moment of which doesn't fit a texture of 16,384 a side (2^28 places).
