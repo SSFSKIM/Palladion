@@ -1,0 +1,148 @@
+// Copies of nodes for the rows of a table (package.fbs Copies, description.h Copied): what a frame says of them, when one
+// frame's is another's, and that what stands still is shared.
+#include <gtest/gtest.h>
+
+#include <set>
+
+#include "corpus.h"
+#include "program.h"
+#include "table_build.h"
+
+namespace palladion::scene::test {
+namespace {
+
+using eval::test::Kind;
+using eval::test::kStep;
+
+std::shared_ptr<const OpenedScene> open(const Built& b) {
+  ir::Diagnostics d;
+  auto o = OpenedScene::open(b.file, d, {});
+  EXPECT_TRUE(o) << messages(d);
+  return o;
+}
+std::shared_ptr<const FrameDescription> described(Worker& w, std::int64_t frame, std::uint32_t steps = 1) {
+  ir::Diagnostics d;
+  auto out = w.describe(frame, {steps}, d);
+  EXPECT_TRUE(out) << "frame " << frame << ": " << messages(d);
+  return out;
+}
+/// The frame that shows `sample` of a table.
+std::int64_t at_sample(const OpenedScene& o, double sample) { return o.impl().e->grid.frame_at(std::int64_t(sample * double(kStep)) + 1); }
+
+/// Two meshes below a Copies that is moved, one of them in a group that is turned, for the rows of a table whose places
+/// come from four samples; what each copy looks like is its own.
+struct Field : eval::test::Rows {
+  std::uint32_t rocks, copies, first, inner, second;
+  Field() {
+    camera();
+    light();
+    rocks = Rows::table(3);
+    column(rocks, "at", Kind::Place, 3, S::ColumnSource::Sampled);                 // 0
+    constants(rocks, "kind", Kind::Whole, 1, {0, 1, 0});                           // 1
+    constants(rocks, "tint", Kind::Color, 3, {1, 0, 0, 0, 1, 0, 0, 0, 1});          // 2
+    for (int k = 0; k < 4; ++k) samples(rocks, {{1000. + k, 0, 0, 1001, double(k), 0, 1002, 0, 0}});
+    S::CopiesT c;
+    c.table = rocks, c.place = 0, c.which = 1;
+    S::NodeKindUnion u;
+    u.Set(std::move(c));
+    copies = add(std::move(u), 0, "Copies");
+    base(copies, P::Translation, constant({0, 0, 5}));
+    first = mesh(copies);
+    inner = group(copies);
+    base(inner, P::Translation, constant({0, 2, 0}));
+    second = mesh(inner);
+    base(second, P::Translation, constant({3, 0, 0}));
+    base(first, P::BaseColor, expr({b.column(reads(rocks, 2, 0)).id, b.column(reads(rocks, 2, 1)).id, b.column(reads(rocks, 2, 2)).id}));
+  }
+  S::CopiesT& of_copies() { return *pkg->composition->nodes[copies]->kind.AsCopies(); }
+};
+
+TEST(SceneCopies, AFrameHoldsThePrototypesOnceAndWhatDecidesTheRows) {
+  Field s;
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto o = open(*built);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  const auto d = described(w, at_sample(*o, .5));
+  ASSERT_TRUE(d);
+  ASSERT_EQ(d->scene3->draw_count, 2u);
+  const Draw3 &a = d->scene3->draw(0), &b = d->scene3->draw(1);
+  ASSERT_TRUE(a.copied && b.copied);
+  EXPECT_EQ(a.copied->places, b.copied->places);
+  EXPECT_EQ(a.copied->child, 0u);
+  EXPECT_EQ(b.copied->child, 1u);
+  EXPECT_EQ(a.copied->below, std::vector<Mat4>{(Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1})});
+  EXPECT_EQ(b.copied->below, std::vector<Mat4>{(Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 2, 0, 1})});
+  // The places are counted from the middle of all that the column holds, which the draw's own matrix has in 64 bits.
+  const auto& from = a.copied->places->ask->placing->origin;
+  EXPECT_EQ(from, (std::array<double, 3>{1024, 0, 0}));
+  EXPECT_EQ(a.model.at(0).at, (Vec3d{1024, 0, 5}));
+  EXPECT_EQ(b.model, a.model);
+  ASSERT_TRUE(a.copied->looks);
+  EXPECT_EQ(a.copied->own[0], 0u);
+  EXPECT_EQ(a.copied->own[1], eval::kNone);
+  EXPECT_FALSE(b.copied->looks);
+  EXPECT_TRUE(d->scene3->runs[0].run->copied);
+  const ir::Diagnostics invalid = validate_description(*d, 1);
+  EXPECT_FALSE(invalid.has_errors()) << messages(invalid);
+}
+
+TEST(SceneCopies, AFrameIsAnotherWhereItsRowsAre) {
+  Field s;
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto o = open(*built);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  const std::int64_t moving = at_sample(*o, 1.2), after = at_sample(*o, 3) + 1;
+  const auto x = described(w, moving), y = described(w, moving + 1), z = described(w, after), zz = described(w, after + 5);
+  ASSERT_TRUE(x && y && z && zz);
+  EXPECT_NE(x->scene3->hash, y->scene3->hash);
+  EXPECT_NE(x->scene3->draw(0).copied->places->hash, y->scene3->draw(0).copied->places->hash);
+  EXPECT_EQ(z->scene3->hash, zz->scene3->hash);
+  EXPECT_EQ(z->scene3->runs[0].run, zz->scene3->runs[0].run) << "the table is past its last sample: one run for all frames";
+  // Frames in which it moves are apart, the others held together.
+  const auto runs = o->runs(0, after + 8, {});
+  EXPECT_EQ(runs.back().first + runs.back().length, after + 8);
+  EXPECT_GE(runs.back().length, 8);
+  for (const auto& r : runs)
+    if (r.first + r.length <= after - 1) EXPECT_EQ(r.length, 1) << r.first;
+  // A shutter that is open while they move has as many steps, and one after it.
+  EXPECT_EQ(described(w, moving, 4)->scene3->draw(0).copied->places->steps, 4u);
+  EXPECT_EQ(described(w, moving, 4)->scene3->runs[0].run->steps, 4u);
+  EXPECT_EQ(described(w, after, 4)->scene3->draw(0).copied->places->steps, 1u);
+}
+
+TEST(SceneCopies, WhatWorksARowOutIsFollowedToItsNodes) {
+  // A formula of the table reads a tracker that runs for a while: until then and after it the frames are one.
+  Field s;
+  const auto t = tracker(s);
+  Spans span{s, {}};
+  s.tween(t, P::Value, span(20, 4), constant({0, 0}), constant({1, 0}));
+  auto& c = s.formula(s.rocks, "seen", {s.b.constant(1.) - read(s, t, C::Property, 0, P::Value) * s.b.param(0) * s.b.constant(.5)});
+  (void)c;
+  s.of_copies().shown = 3;
+  s.of_copies().place = eval::kNone;
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto o = open(*built);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  std::vector<ir::Hash> h;
+  for (std::int64_t f = 0; f < 32; ++f) h.push_back(described(w, f)->scene3->hash);
+  EXPECT_EQ(std::set<ir::Hash>(h.begin(), h.begin() + 20).size(), 1u);
+  EXPECT_EQ(std::set<ir::Hash>(h.begin() + 19, h.begin() + 25).size(), 5u);
+  EXPECT_EQ(std::set<ir::Hash>(h.begin() + 24, h.end()).size(), 1u);
+}
+
+TEST(SceneCopies, EveryModeGivesOnePicture) {
+  Field s;
+  s.tween(s.copies, P::Translation, Spans{s, {}}(0, 24), constant({0, 0, 5}), constant({1, 0, 6}));
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("copies of two shapes", *built);
+}
+
+}  // namespace
+}  // namespace palladion::scene::test
