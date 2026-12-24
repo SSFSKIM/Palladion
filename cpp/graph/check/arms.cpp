@@ -1103,7 +1103,7 @@ void absent_arm(const Exec& base) {
        {std::pair{false, 0u}, std::pair{true, 0u}, std::pair{false, 1u}, std::pair{true, 1u}, std::pair{true, 2u}}) {
     const std::string where = std::string("absent, reuse ") + (reuse ? "on" : "off") + ", fill " + std::to_string(fill);
     const Outcome has = outcome("g.pane", reuse, fill), never = outcome("g.pane.never", reuse, fill);
-    EXPECT_EQ(has.count(".pane"), 2u) << where << ": a pass for each pane there is";
+    EXPECT_EQ(has.count(".make"), 2u) << where << ": a pass for each pane there is";
     EXPECT_EQ(has.passes.size(), never.passes.size()) << where;
     EXPECT_EQ(has.segments, never.segments) << where;
     EXPECT_EQ(has.own_byte_slots, never.own_byte_slots) << where;

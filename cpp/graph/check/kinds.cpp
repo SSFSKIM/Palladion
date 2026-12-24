@@ -1485,7 +1485,7 @@ void register_lifetime(Registry& r) {
         f.slots[0].role = "glass";
         f.slots[1].role = "report";
         f.slots[1].memory = gpu::Memory::Readback;
-        f.passes = {pass("pane", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC), use(SlotRef::own(1), W, kC)})};
+        f.passes = {pass("make", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC), use(SlotRef::own(1), W, kC)})};
         f.judged = {{"pane", {1}}};
         over.uses.push_back(use(SlotRef::own(0), R, kC));
       }
@@ -1501,7 +1501,7 @@ void register_lifetime(Registry& r) {
     };
     i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) { return Judgement{}; };
     i.exec.record = [pane = threads_1d(absent, "csPane"), over = threads(absent, "csPaned")](RecordContext& c) {
-      const bool makes = c.tmpl.name == "pane";
+      const bool makes = c.tmpl.name == "make";
       gpu::Pipeline* pl = pipe(c, makes ? 0 : 1);
       with_pass(c, pl, [&](Pass& p) {
         const std::uint32_t n = c.width * c.height;
