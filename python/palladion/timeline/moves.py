@@ -571,7 +571,7 @@ class Moves:
         if len(instants) > 1:
             from .order import Order
 
-            self.order = self.order or Order(compiler.root_item, compiler.core)
+            self.order = self.order or Order(compiler.root_item, compiler.core, {})
             left = instants
             while left:
                 now = [e for e in left if not any(self.order.before(x.item, e.item) for x in left if x.item is not e.item)] or left

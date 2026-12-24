@@ -4,12 +4,15 @@ still runs."""
 from __future__ import annotations
 
 import random
+import re
+import warnings
 
 import pytest
 
 import palladion as P
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
+from palladion.timeline.late_cues import LateCueWarning
 
 FPS = 10
 
@@ -133,6 +136,86 @@ def test_an_object_moved_with_a_delay_reads_as_the_film_leaves_it(pld_ir, tmp_pa
     s.add(a, b)
     s.play(a.animate.shift(P.UP), b.animate(run_time=.5).shift(P.UP * 2).delay(.4))
     assert tuple(b.get_center()) == (1, 2, 0) and tuple(a.get_center()) == (0, 1, 0)
+
+
+# -- a moment that something still runs at -----------------------------------------------------------------------------
+def _said(s, pld_ir) -> list:
+    """What a build that succeeds says of actions that wait."""
+    with warnings.catch_warnings(record=True) as said:
+        warnings.simplefilter("always")
+        built = pld_ir.build(s)
+    assert built.returncode == 0, built.stderr
+    return [str(m.message) for m in said if m.category is LateCueWarning]
+
+
+def test_a_typed_time_and_an_edge_wait_for_what_still_runs(pld_ir):
+    s, a, b, c, d = _scene(*"abcd")
+    first = _on(a, .7)
+    s.play(P.Sequential(first, _on(b).at(.5), _on(c)), P.Sequential(P.Wait(1), _on(d).at(first.end)))
+    typed, edge = _said(s, pld_ir)
+    line = first.site[1]
+    assert re.search(rf"'b'\.at\(0\.5\) starts 0\.2 s late after FadeIn\(\.\.\.\) 'a' \(line {line}\), which runs until 0\.7 s\. .*"
+                     r"\.at\(first\.end\)", typed), typed
+    assert "'d'.at(FadeIn.end) starts 0.3 s late after Wait(...)" in edge and "\n" not in typed + edge
+    assert {x: y for x, *y in pld_ir.spans() if len(x) == 1} == {"a": [0, 7], "b": [7, 12], "c": [12, 17], "d": [10, 15]}
+
+
+def test_what_waits_moves_nothing_that_it_is_held_to(pld_ir):
+    """`b` comes to its moment on time; `c` and `d`, held to `b` and to `c`, are each late for a reason of their own."""
+    s, a, b, c, d = _scene(*"abcd")
+    b, c, d = _on(b).at(.5), _on(c), _on(d)
+    s.play(P.Sequential(_on(a), b), P.Sequential(P.Wait(.7), c.at(b.start)), P.Sequential(P.Wait(1), d.at(c.start)))
+    assert len(_said(s, pld_ir)) == 2
+    assert {x: y for x, *y in pld_ir.spans() if len(x) == 1} == {"a": [0, 5], "b": [5, 10], "c": [7, 12], "d": [10, 15]}
+
+
+@pytest.mark.parametrize("late, fits", [(None, True), (0, False), (.2, False), (.4, True)])
+def test_late_says_how_long_any_moment_is_waited_for(late, fits, pld_ir):
+    s, a, b = _scene(*"ab")
+    s.play(P.Sequential(_on(a, .8), _on(b).at(.4, late=late)))
+    if fits:
+        assert len(_said(s, pld_ir)) == 1
+        return
+    with pytest.raises(DiagnosticError, match=rf"would start 0\.4 s late after .* set late=0\.4 instead of {late:g}\."):
+        s.to_wire()
+
+
+def _plays(*items):
+    def play(s, a, b):
+        for x in items:
+            s.play(x(a, b))
+    return play
+
+
+@pytest.mark.parametrize("play, said", [
+    (_plays(lambda a, b: P.Sequential(_on(a, 2), _on(b).at(.3))),
+     r"'b'\.at\(0\.3\) would start 1\.7 s late after FadeIn.* 'a' \(line \d+\), which runs until 2 s\..*first\.end.*late=1\.7"),
+    (_plays(lambda a, b: _on(a), lambda a, b: _on(b).at(.3)), r"asks for 0\.3 s, and the play it is in starts at 0\.5 s\..*\.delay\(s\)"),
+    (_plays(lambda a, b: P.Sequential(P.Wait(1), P.Wait(.1), _on(a).at(.9))),
+     r"asks for 0\.9 s, and Wait.*, which it comes after, starts only at 1 s\."),
+    (_plays(lambda a, b: (x := _on(a), y := _on(b), P.Parallel(x.at(y.end), y.at(x.end)))[-1]), "wait for each other"),
+    (_plays(lambda a, b: P.Sequential(P.LaggedStart(_on(a), P.Succession(_on(b)), lag_ratio=.4).until(.3, late=1),
+                                      P.Wait(.1).delay(-.9))), r"delay\(-0\.9\) would start"),
+    (_plays(lambda a, b: _on(a).until(3)), r"'a'\.until\(3\) ends 2\.5 s too early\..*Hold")])
+def test_a_moment_that_is_never_met_is_refused_in_a_line(play, said):
+    s, a, b = _scene(*"ab")
+    with pytest.raises(DiagnosticError, match=said) as e:
+        play(s, a, b)
+        s.to_wire()
+    assert e.value.code == "TIMING_CONFLICT" and "\n" not in str(e.value)
+
+
+def test_two_that_wait_keep_the_order_that_a_read_took_from_their_times(pld_ir, tmp_path):
+    from palladion.animation.tests.golden import Evaluated
+
+    s, a = _scene("a")
+    s.add(a)
+    s.play(P.Sequential(P.Wait(.6), a.animate(run_time=.3).shift(P.RIGHT).at(.2)),
+           a.animate(run_time=.2).move_to(P.UP * 2).at(.5))
+    assert tuple(a.get_center()) == (0, 2, 0)
+    with pytest.warns(LateCueWarning):
+        film = Evaluated(pld_ir.exe, s, tmp_path)
+    assert tuple(film.points("a", -1).mean(0).round(6)) == (0, 2, 0)
 
 
 # -- a block moves by itself -----------------------------------------------------------------------------------------

@@ -467,7 +467,7 @@ class ScriptState:
     """One play-form scene's shadows (the module's docstring)."""
 
     def __init__(self, scene):
-        self.word_order = {}  # pairs whose order a read assumes from the intended word times
+        self.assumed = {}  # the order of two that a read takes from the moments they are held to (`order.Order`)
         self._occupants = None  # ownership graph, lazy until the first ordered replacement
         self._introductions = []
         self._replacements: dict[int, list] = {}  # unresolved member -> possible later occupants
@@ -874,7 +874,7 @@ class ScriptState:
 
         self._refuse_stale(acting)
         holds = self._holds(leaves)
-        order = Order(item, self._scene().core) if len(leaves) > 1 or holds else None
+        order = Order(item, self._scene().core, self.assumed) if len(leaves) > 1 or holds else None
         units = self._in_order(item, acting, order)
         # A control read in a lowered expression is live, not necessarily
         # captured at this leaf's start. Use its held literal only if the
@@ -982,7 +982,7 @@ class ScriptState:
         frame = self._scene().core.frame
         now = self.plays - (leaf is not None)
         if leaf is not None and order is None:
-            order = Order(self._play, self._scene().core)
+            order = Order(self._play, self._scene().core, self.assumed)
 
         def passes(play: int, item, end: int, at) -> bool:
             """Whether time may pass from the line after `play`, or `item` of the play being taken, to the line
@@ -1063,7 +1063,7 @@ class ScriptState:
         self._framing = bool(moves)
         if not moves or self.frame_unknown is not None:
             return
-        order = Order(play, self._scene().core) if len(moves) > 1 else None
+        order = Order(play, self._scene().core, self.assumed) if len(moves) > 1 else None
         left, (centre, height) = moves, self.frame or frame_of(self._scene())
         while left:
             first = [a for a in left if all(a is b or order.before(a.item, b.item) for b in left)]
@@ -1241,8 +1241,6 @@ class ScriptState:
         from palladion.mobject.membership import reachable
         from palladion.morph.transform import ReplacementTransform
 
-        from .order import Order
-
         given: dict[int, list] = {}
         for leaf in leaves:
             if isinstance(leaf.item, ReplacementTransform):
@@ -1253,22 +1251,11 @@ class ScriptState:
             for i, leaf in enumerate(leaves):
                 leaf.tangle = leaves[i - 1], "the objects of one of them are not known", ""
             return [[leaf] for leaf in leaves]
-        on_words = None
         known: dict[tuple, bool] = {}
-
-        def by_words():
-            nonlocal on_words
-            if on_words is None:
-                on_words = Order(play, order.core, on_words=order)
-            return on_words
 
         def before(i, j):
             if (i, j) not in known:
-                a, b = leaves[i].place, leaves[j].place
-                known[i, j] = got = order.before(a, b)
-                if not got and order.has_words and not order.before(b, a) and by_words().before(a, b):
-                    known[i, j] = True
-                    self.word_order.setdefault((id(a), id(b)), (a, b, None))
+                known[i, j] = order.before(leaves[i].place, leaves[j].place)
             return known[i, j]
 
         def on_one_frame(i, j, *, step=True):
@@ -1279,12 +1266,7 @@ class ScriptState:
             if lasts(leaves[i]) or (step and lasts(leaves[j])):
                 return False
             edge = "start" if leaves[i].clip is a else "end"  # a step inside a group can be at its end
-            if order.apart(a, b, edge):
-                return False
-            if order.has_words and by_words().apart(a, b, edge):
-                self.word_order[id(a), id(b)] = a, b, edge
-                return False
-            return True
+            return not order.apart(a, b, edge)
 
         def in_turn(i, j):
             """Whether the two are steps in a chain: each finds what the one before it left."""

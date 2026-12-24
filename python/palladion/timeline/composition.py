@@ -144,6 +144,7 @@ class AnimationGroup(Animation):
             group = Succession(*members, group=self.group, run_time=self.run_time,
                                rate_func=self.rate_func, lag_ratio=1, key=self.key)
             group._at, group._until, group.site = self._at, self._until, self.site
+            vars(group)["_waits"] = self._waits
             for flag in ("introducer", "remover", "_authored_args"):
                 if flag in vars(self):
                     setattr(group, flag, vars(self)[flag])

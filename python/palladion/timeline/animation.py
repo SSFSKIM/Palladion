@@ -185,21 +185,15 @@ def _length(run_time, what: str):
     return ("fixed", _seconds(run_time, what))
 
 
-def _pin(point, item, what: str, late):
-    from palladion.narration.narration import NarrationCue
-
+def _pin(item, name: str, point, late):
+    """Holds `item`'s start (`name` "at") or end ("until") to `point`, which it may miss by `late` seconds."""
+    what = f"{type(item).__name__}.{name}"
     point = _point(point, item, what)
     if late is not None:
         _seconds(late, f"{what}(late=...)")
-    if not isinstance(point, NarrationCue):
-        if late:
-            raise ValueError(f"{what}: late= is for a narration cue; seconds and item edges are exact")
-        return point
-    # Each use of the same word can have its own allowance and source line.
-    pin = _copy.copy(point)
-    pin.late = .5 if late is None else late
-    pin.site = call_site()
-    return pin
+    setattr(item, f"_{name}", point)
+    vars(item)["_waits"] = {**item._waits, name: (.5 if late is None else late, call_site())}
+    return item
 
 
 def _point(point, item, what: str):
@@ -252,6 +246,7 @@ class Item:
     # What few items have, asked of every one: answered here, not by an exception (`Mobject._equation`).
     _native_beat = False
     _delay = None
+    _waits: dict = {}  # "at", "until" -> by how many seconds it may come after that moment, and the line that says so
     _result_source = None
     _layout_calls = None
 
@@ -332,13 +327,12 @@ class Item:
     def at(self, point, *, late=None):
         """Starts this item at `point`: a narration cue, another item's `.start` or
         `.end`, either with seconds added or taken (`cue + .5`, `fade.end - .4`), or
-        seconds from the scene's start. A cue can slip up to half a second if
-        necessary, with a warning; late=0 requires the word exactly, late=1 allows
-        a second. All other points are exact. Returns the item."""
+        seconds from the scene's start. Where what comes before it is still running
+        then, it waits for that up to half a second, with a warning; late=0 requires
+        the moment exactly, late=1 allows a second. Returns the item."""
         if self._delay is not None:
             raise ValueError(_BOTH.format(type(self).__name__))
-        self._at = _pin(point, self, f"{type(self).__name__}.at", late)
-        return self
+        return _pin(self, "at", point, late)
 
     def delay(self, seconds):
         """Starts this item `seconds` after it would otherwise start: in a play or a
@@ -366,10 +360,9 @@ class Item:
 
     def until(self, point, *, late=None):
         """Ends this item at `point` (as `at` takes it): elastic content stretches to it,
-        fixed content must already end there. As with at(), a cue allows up to
+        fixed content must already end there. As with at(), it may end up to
         half a second late unless you set late=; never early. Returns the item."""
-        self._until = _pin(point, self, f"{type(self).__name__}.until", late)
-        return self
+        return _pin(self, "until", point, late)
 
     def copy(self):
         """Manim's `copy`: an item with the same values and an identity of its own (so it
@@ -835,6 +828,7 @@ def _stand_in(item, held):
         stand.length = item.length
         stand.rate_func = item._stand_in_rate(item.rate_func)
     stand._at, stand._until = item._at, item._until
+    vars(stand)["_waits"] = item._waits
     stand.key = item.key if getattr(item, "key", None) is not None else getattr(held, "key", None)
     stand.site = item.site
     return stand

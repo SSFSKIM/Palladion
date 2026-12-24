@@ -571,15 +571,13 @@ def test_late_word_cannot_reverse_a_read_between_plays(narrated, pld_ir):
     assert not Order(s._plays[0], s.core).before(x, y)  # the two words alone no longer prove it
 
 
-def test_only_narration_cues_take_a_tolerance(narrated):
+def test_a_tolerance_is_a_number_of_seconds(narrated):
     _, voice = narrated()
     for pin in (P.Wait(1).at, P.Wait(1).until):
         for t in (-1, float("inf"), float("nan"), True):
-            with pytest.raises((TypeError, ValueError), match="late"):
-                pin(voice.cue("one"), late=t)
-        for p in (1, P.Wait(1).end):
-            with pytest.raises(ValueError, match="cue"):
-                pin(p, late=.1)
+            for point in (voice.cue("one"), 1, P.Wait(1).end):
+                with pytest.raises((TypeError, ValueError), match="late"):
+                    pin(point, late=t)
 
 
 def test_a_short_window_that_can_shift_is_not_a_reported_conflict(narrated, needs_solver):

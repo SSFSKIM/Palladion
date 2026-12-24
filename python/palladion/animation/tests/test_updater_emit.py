@@ -1059,7 +1059,7 @@ def test_an_anchored_updater_item_is_refused_and_the_remedy_builds(emitting, kin
     d, f = dot("d"), mover()
     attach, item = items(d, f)
     text = re.escape(item._text())
-    getattr(item, anchor)(0.5 if anchor == "at" else 1.0)
+    getattr(item, anchor)(0.5)
     tl = [Wait(0.5), item, Wait(0.5)] if kind == "add" else [attach, Wait(0.5), item, Wait(0.5)]
     with pytest.raises(UpdaterRefused, match=rf"^{text} at .* is placed with \.{anchor}\. Put {text} between two "
                                              rf"children of the scene's root Sequential\.$"):

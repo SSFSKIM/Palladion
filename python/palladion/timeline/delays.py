@@ -95,11 +95,11 @@ def _wait(item):
     wait = _made(Hold() if isinstance(d, tuple) and d[1] is None else Wait(d), item)
     if isinstance(d, tuple):
         vars(wait)["length"] = ("elastic", *d)
-    vars(wait)["_written_as"] = _said(item)
+    vars(wait)["_written_as"] = as_given(item)
     return wait
 
 
-def _said(item) -> str:
+def as_given(item) -> str:
     d = item._delay
     return f"{_written(item).removesuffix('...')}.delay({d if isinstance(d, tuple) else f'{float(d):g}'})"
 
@@ -143,7 +143,7 @@ def _length(items: list, *, longest: bool) -> int | None:
 
 
 def _refuse_before(item, d, group, lasts: int) -> None:
-    said = _said(item)
+    said = as_given(item)
     play = "_a_play" in vars(group)
     if isinstance(group, Sequential) and lasts:
         s = lasts / T.FLICKS_PER_SECOND
@@ -159,7 +159,7 @@ def _refuse_before(item, d, group, lasts: int) -> None:
 
 
 def _refuse_member(group, item) -> None:
-    said = _said(item)
+    said = as_given(item)
     kind = type(group).__name__
     if isinstance(group, AnimationGroup):
         raise ValueError(f"{said}: a member of a {kind} starts where the group's lag_ratio puts it. Write the members in a "

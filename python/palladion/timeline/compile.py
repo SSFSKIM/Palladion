@@ -223,8 +223,8 @@ class Compiler(PresenceMixin):
         self.replacements.admit([*self.items, *self.__dict__.get("_wrappers", ())])
         self.intervals: dict[int, T.Interval] = {}
         self.cues: dict[tuple, T.Cue] = {}
-        self.word_pins: list[late_cues.Pin] = []
-        self.slips: dict[int, int] = {}  # id(item) -> extra Flicks after its start cue
+        self.pinned: list[late_cues.Pin] = []
+        self.slips: dict[int, int] = {}  # id(item) -> how many Flicks after its `.at` it starts
         self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames
         self.instant_ivs: dict[int, object] = {}  # intervals of length 0: their start is their end
         self.fixed_flicks: dict[int, int] = {}  # interval id -> its fixed length in flicks (`beat`)
@@ -268,10 +268,10 @@ class Compiler(PresenceMixin):
 
     def _solve_now(self) -> None:
         """Step 3 of the compile: the solve of the timing table as it stands. Where no order
-        depends on it, ask only to check narration timing and the groups' ends, and leave the
-        on-time compile alone."""
+        depends on it, ask only to check what is held to a moment and the groups' ends, and leave
+        the on-time compile alone."""
         ordering = _needs_solve(self.root_item)
-        if not ordering and not self.word_pins and not group_ends.could_hold(self):
+        if not ordering and not self.pinned and not group_ends.could_hold(self):
             return
         warn = False
         try:
@@ -285,10 +285,10 @@ class Compiler(PresenceMixin):
             self.__dict__["_asked_solve"] = True
             got = self._read_solve(self.core.timing_wire)
         except solve.SolveRefused as error:
-            if not ordering and not self.word_pins:  # asked for the groups' ends alone: the build says it
+            if not ordering and not self.pinned:  # asked for the groups' ends alone: the build says it
                 self.__dict__.pop("_solve_refused", None)
                 return
-            if not self.word_pins or error.code not in ("TIMING_CONFLICT", "GRID_INFEASIBLE"):
+            if not self.pinned or error.code not in ("TIMING_CONFLICT", "GRID_INFEASIBLE"):
                 raise
             late_cues.recover(self, error)
             self.__dict__.pop("_solve_refused", None)
@@ -1129,8 +1129,6 @@ class Compiler(PresenceMixin):
         return iv
 
     def pins(self) -> None:
-        from palladion.narration.narration import NarrationCue
-
         # An anchor can name a member in a later branch. Only now do we
         # know which beat edge it follows. A free leaf, unlike an empty
         # sequence, cannot pull a movable handoff earlier to shorten a wait.
@@ -1148,8 +1146,7 @@ class Compiler(PresenceMixin):
                 anchor, offset = self.point(point, it.site)
                 pin = self.core.constrain(anchor, edge, lo=offset, hi=offset, label=f"{type(it).__name__}.{what}",
                                           site=it.site)
-                if isinstance(point, NarrationCue):
-                    self.word_pins.append(late_cues.Pin(it, point, what, pin, int(offset)))
+                self.pinned.append(late_cues.Pin(it, point, what, pin, int(offset)))
 
     def point(self, p, site=None):
         """The anchor a pin is written from and its offset in Flicks, on the frame grid."""
@@ -1182,15 +1179,16 @@ class Compiler(PresenceMixin):
 
     def anchor_key(self, p, site=None, item=None) -> tuple:
         """A point's instant as the tree names it, by what persists: an item's interval and
-        edge, a narration's interval and offset, or a time's cue (one per frame)."""
+        edge, a narration's interval and offset, or a time's cue (one per frame); as late as `item` is."""
         from palladion.narration.narration import NarrationCue
 
         _, offset = self.point(p, site)  # checks the point as the pin does
+        offset = int(offset) + self.slips.get(id(item), 0)
         if isinstance(p, TimePoint):
-            return ("item", id(self.intervals[id(p.item)]), p.which, int(offset))
+            return ("item", id(self.intervals[id(p.item)]), p.which, offset)
         if isinstance(p, NarrationCue):
-            return ("narration", id(self.intervals[id(self.own(p.narration))]), int(offset) + self.slips.get(id(item), 0))
-        return ("time", int(self.core.frame_offset(T.to_flicks(p))))
+            return ("narration", id(self.intervals[id(self.own(p.narration))]), offset)
+        return ("time", int(self.core.frame_offset(T.to_flicks(p))) + offset)
 
     def cue(self, name: str, flicks: int, site) -> T.Cue:
         """The cue of a time on the frame grid (visual events are on it), one per frame

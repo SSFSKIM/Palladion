@@ -4,8 +4,11 @@
 them so, or the anchors and fixed lengths between them leave no other way (`b.at(a.end)`, two
 cues separated by at least `a`’s length and its allowance). It gives no times. Every step it takes
 is a requirement the compile writes for the solve, so the solve can only agree; where it finds
-none, the order is not known here. A script can also use the order requested by the words
-(`on_words`, given the ordinary proof); the compile then adds that requirement if they slip.
+none, the order is not known here.
+
+What is held to a moment may wait (`late_cues`), so two such moments prove little. Given `assumed`, a
+question they leave open is answered as if every moment were kept, and noted there: the compile then
+has the two keep that order if one of them waits.
 """
 
 from __future__ import annotations
@@ -76,10 +79,12 @@ def length(item, frame: int) -> int | None:
 
 
 class Order:
-    def __init__(self, play: Item, core, *, on_words: Order | None = None):
-        self.core = core
-        self.on_words = on_words
-        self.has_words = False
+    def __init__(self, play: Item, core, assumed: dict | None = None, *, proved: Order | None = None):
+        self.play, self.core = play, core
+        self.assumed = assumed  # (id(a), its edge, id(b)) -> (a, b, by how many frames `b` starts later at least)
+        self.proved = proved  # this one is as if every moment were kept: the order without that
+        self.waits = False  # whether something in it may come after its moment
+        self._kept = None  # the order as if every moment were kept
         self.places: dict[int, tuple] = {}  # id(item) -> (its group, its index there)
         self.edges: dict[tuple, list] = {}  # point -> [(a later point, by at least this many flicks)]
         self._reach: dict[tuple, tuple] = {}  # point -> (how far each point comes after it, the steps to take)
@@ -98,12 +103,11 @@ class Order:
     def _walk(self, item, timed: bool) -> None:
         start, end = (id(item), "start"), (id(item), "end")
         self._least(start, end, 0)
-        for point, mine in ((item._at, start), (item._until, end)):
+        for point, mine, edge in ((item._at, start, "at"), (item._until, end, "until")):
             if point is not None:
                 anchor, flicks = self._anchor(point)
-                late = T.to_flicks(point.late) if isinstance(point, NarrationCue) and not self.on_words else 0
-                if late:
-                    self.has_words = True
+                late = 0 if self.proved else T.to_flicks(item._waits.get(edge, (0,))[0])
+                self.waits = self.waits or late > 0
                 self._least(anchor, mine, flicks)
                 self._least(mine, anchor, -flicks - late)
         if isinstance(item, Narration):
@@ -122,13 +126,12 @@ class Order:
             self.places[id(member)] = item, i
             self._walk(member, timed and isinstance(item, (Sequential, Parallel)))
             a, b = (id(member), "start"), (id(member), "end")
-            # Preserve the original proof for fitting cues. When asking what
-            # order the words requested, omit a predecessor proved to overrun
-            # its word: keeping that contradiction would prove both orders.
+            # As if every moment were kept, one that a predecessor is proved to
+            # overrun is no longer after it: that contradiction would prove both orders.
             overrun = False
-            if self.on_words and isinstance(member._at, NarrationCue):
+            if self.proved and member._at is not None:
                 anchor, offset = self._anchor(member._at)
-                overrun = self.on_words._least_after(anchor, last, offset + 1)
+                overrun = self.proved._least_after(anchor, last, offset + 1)
             if not overrun:
                 (self._same if joined and member._at is None else self._least)(last, a, 0)
             self._least(b, end, 0)
@@ -167,6 +170,22 @@ class Order:
     def before(self, a, b) -> bool:
         """Whether `a` ends no later than `b` starts. Two instants that must fall together are
         in no order unless a chain lists them."""
+        return self._before(a, b) or self._open() and not self._before(b, a) and self._kept._before(a, b) \
+            and not self._kept._before(b, a) and self._assume(a, "end", b, 0)
+
+    def _open(self) -> bool:
+        """Whether what is not proved may go by the moments as they were asked for."""
+        if self.assumed is None or not self.waits:
+            return False
+        self._kept = self._kept or Order(self.play, self.core, proved=self)
+        return True
+
+    def _assume(self, a, edge: str, b, frames: int) -> bool:
+        key = id(a), edge, id(b)
+        self.assumed[key] = a, b, max(frames, self.assumed.get(key, (0,))[-1])
+        return True
+
+    def _before(self, a, b) -> bool:
         listed = self.listed(a, b)
         if listed is not None:
             return listed
@@ -177,7 +196,7 @@ class Order:
 
     def apart(self, a, b, edge: str = "start") -> bool:
         """Whether `a`'s start (or its `edge`) is at least one frame before `b` starts."""
-        return self._least_after((id(a), edge), (id(b), "start"), self.core.frame)
+        return self._after(a, edge, b, 1)
 
     def lasts(self, item) -> bool:
         """Whether `item` is on for a frame or more, however its length is rounded."""
@@ -197,12 +216,17 @@ class Order:
 
     def no_sooner(self, a, b) -> bool:
         """Whether `b` starts with `a` or after it does."""
-        return a is b or self._least_after((id(a), "start"), (id(b), "start"), 0)
+        return a is b or self._after(a, "start", b, 0)
 
     def together(self, a, b) -> bool:
         """Whether `a` and `b` start on one frame."""
-        a, b = (id(a), "start"), (id(b), "start")
-        return self._least_after(a, b, 0) and self._least_after(b, a, 0)
+        return self.no_sooner(a, b) and self.no_sooner(b, a)
+
+    def _after(self, a, edge: str, b, frames: int) -> bool:
+        """Whether `b` starts at least `frames` after `a`'s `edge`."""
+        points, n = ((id(a), edge), (id(b), "start")), frames * self.core.frame
+        return self._least_after(*points, n) or self._open() and self._kept._least_after(*points, n) \
+            and self._assume(a, edge, b, frames)
 
     def listed(self, a, b) -> bool | None:
         """Whether a chain lists `a` before `b`; None where no chain holds them both."""
