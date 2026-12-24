@@ -208,6 +208,9 @@ struct World {
   /// what stands there, each thing's own with one step less; with none only the sky's and the fill's, and what stands
   /// there is black.
   int steps = 0;
+  /// The definition's "All the light": along every direction, of the matte part as of the mirrored one, comes the whole light
+  /// of what stands there, and so on. The fill then counts for nothing, and `steps` neither.
+  bool all_light = false;
   Camera camera;
   Vec background;  // display-linear
   std::string look = "film";
@@ -299,6 +302,10 @@ class Stage {
   bool shown(const Met& met, const Ray& ray, const Vec& v, const Eye& eye, Spot& spot, double& opacity, bool& display) const;
   /// Adds the light of all that stands along `way`, of so many steps, to `light`, and gives what that lets through.
   double neighbours(const Spot& spot, const Vec& way, const Point& point, std::uint32_t pair, int steps, Vec& light) const;
+  /// All that the ray from a spot along `way` meets as far as the nearest opaque thing, in its order, and from where it is seen.
+  Eye ahead(const Spot& spot, const Vec& way, std::vector<Met>& met) const;
+  /// With World::all_light: what comes along `way`, in the spot's frame, by one path that goes on from thing to thing.
+  Vec gathered(const Spot& spot, const Vec& way, const Point& point, std::uint32_t pair) const;
   Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;
   Spot spot(const Meeting& meeting, const Vec& v, const Eye& eye) const;
   /// How much of a formula surface's place the ink of its lines covers.

@@ -61,6 +61,9 @@ const char* kUsage =
     "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
     "                        stands there is black)\n"
     "  --mirror-steps N      so many times over: what stands in a mirror shows its own neighbours with one step less (1)\n"
+    "  --light KIND          page: by the light definition's rules; all: all the light that the scene's surfaces throw on one\n"
+    "                        another, matte or mirrored, however often, and in place of that no fill and nothing sent on\n"
+    "                        by a sky (page)\n"
     "  --places N            a pixel is the mean of 4 (a rotated grid), 8, 16 or 64 places in it, the light at each exact,\n"
     "                        in place of its whole square: what a renderer with so many samples draws at best at edges\n"
     "  --motion N            draws nothing: how far the corners of what is in the picture move over each of N frames,\n"
@@ -138,7 +141,11 @@ int run(int argc, char** argv) {
       if (m != "neighbours" && m != "sky") throw std::invalid_argument("--mirror takes neighbours or sky");
       neighbours = m == "neighbours";
     } else if (a == "--mirror-steps") mirror_steps = std::stoi(next());
-    else if (a == "--fill-whole") choices.fill_whole = true;
+    else if (a == "--light") {
+      const std::string of = next();
+      if (of != "page" && of != "all") throw std::invalid_argument("--light takes page or all");
+      choices.all_light = of == "all";
+    } else if (a == "--fill-whole") choices.fill_whole = true;
     else if (a == "--places") ask.places = scene::sample_places(std::stoi(next()));
     else if (a == "--motion") motion = std::stoi(next());
     else if (a == "--card-paths") choices.card_paths = true;
@@ -156,6 +163,7 @@ int run(int argc, char** argv) {
   if (mirror_steps && !neighbours) throw std::invalid_argument("--mirror-steps goes with --mirror neighbours");
   if (mirror_steps && (*mirror_steps < 1 || *mirror_steps > 64)) throw std::invalid_argument("--mirror-steps takes 1 to 64");
   if (neighbours) choices.mirror_steps = mirror_steps.value_or(1);
+  if (choices.all_light && neighbours) throw std::invalid_argument("--light all is more than --mirror neighbours: takes one of them");
   // Powers of two, and all of a pixel's places in each batch.
   ask.least = std::bit_ceil(std::max(ask.least, std::uint32_t(ask.places.size())));
   ask.most = std::max(ask.least, std::bit_floor(std::max(1u, most / scene::kBatches)));
@@ -255,6 +263,7 @@ int run(int argc, char** argv) {
       worlds.push_back(std::move(one.world));
       all.overlays.push_back(one.overlay);
       told.departure = std::max(told.departure, one.departure), told.chords = std::max(told.chords, one.chords);
+      told.stated_fills = one.stated_fills;
       told.traced = std::max(told.traced, one.traced), told.traced_departure = std::max(told.traced_departure, one.traced_departure), told.formulas = one.formulas;
       for (auto& [kind, nodes] : one.undrawn) told.undrawn[kind] = nodes;
     }
@@ -410,7 +419,8 @@ int run(int argc, char** argv) {
   // How much of the errors stated is what the look of a mean over few points may leave, in codes.
   if (!flat && ask.look_at == scene::LookAt::Place) j.key("look_bias").obj().kv("mean", picture.look_bias).kv("most", picture.look_bias_most).end();
   j.kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
-  j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole).kv("sky_sent_on", choices.sky_sent_on).kv("color_past_range", "matte");
+  if (choices.all_light) j.kv("stated_fills_left_out", reading.stated_fills.size()).kv("color_past_range", "matte");
+  else j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole).kv("sky_sent_on", choices.sky_sent_on).kv("color_past_range", "matte");
   std::set<std::uint32_t> past_range;  // the surfaces whose stated colour, or a corner's, is so at an instant; palettes are not looked into
   for (const auto& stage : all.stages)
     for (const scene::Body& b : stage->world().bodies) {
@@ -426,7 +436,7 @@ int run(int argc, char** argv) {
     both("aperture", a.aperture, z.aperture), both("focus_distance", std::max(a.focus, a.near), std::max(z.focus, z.near));
     both("lens_shift_x", a.shift[0], z.shift[0]), both("lens_shift_y", a.shift[1], z.shift[1]);  // of the picture's height
   }
-  j.kv("mirror", neighbours ? "neighbours" : "sky").kv("mirror_steps", choices.mirror_steps);
+  j.kv("light", choices.all_light ? "all" : "page").kv("mirror", choices.all_light ? "all" : neighbours ? "neighbours" : "sky").kv("mirror_steps", choices.mirror_steps);
   if (ask.places.empty()) j.kv("pixel", "whole");
   else j.kv("pixel", std::to_string(ask.places.size()) + " places");
   j.kv("least", int(ask.least) * scene::kBatches);

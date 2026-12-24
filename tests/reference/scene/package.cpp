@@ -576,7 +576,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
             break;
           case schema::LightKind::Fill:
             if (light.automatic()) automatic = &light, automatic_node = i;
-            else world.fill.radiance += color * strength;
+            else if (choices.all_light) {
+              if (largest(color * strength) > 0) out.stated_fills.push_back(name);
+            } else world.fill.radiance += color * strength;
             break;
           default: refuse("light of a kind this renderer does not know");
         }
@@ -668,7 +670,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     // Their boxes tell how large each is seen; then each is drawn four times as large, so that its chords cannot show.
     std::map<double, std::vector<std::uint32_t>> scales;
     for (const reference::Card& c : cards(package, evaluator, drawings, 1)) {
-      if (choices.mirror_steps) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
+      if (choices.mirror_steps || choices.all_light) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
       const double seen = seen_scale(c, Place::of(now.nodes[c.node].world), world.camera, choices);
       if (!(seen > 0) || !std::isfinite(seen)) continue;
       if (const double unit = std::max(length(Place::of(now.nodes[c.node].world).x), length(Place::of(now.nodes[c.node].world).y)); !c.picture.traced.empty()) {
@@ -707,7 +709,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     kept_->sheets = std::move(sheets);
     for (auto& [node, some] : found) world.cards.insert(world.cards.end(), some.begin(), some.end());
     // Drawings mirror and annotations do not, and nothing in a package tells which of them a card is.
-    if (choices.mirror_steps)
+    if (choices.mirror_steps || choices.all_light)
       for (scene::Card& c : world.cards) c.mirrored = false;
   });
   if (!has_camera && !world.bodies.empty()) throw std::runtime_error("a scene with surfaces and no camera");
@@ -749,7 +751,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     world.bodies[at].shape = shape;
   }
   out.formulas = formulas.size();
-  if (automatic) {
+  if (automatic && !choices.all_light) {
     const Vec stated = world.fill.radiance;
     world.fill = automatic_fill(world.lamps, {vec(automatic->mean_color()), automatic->area(), vec(automatic->middle()), automatic->reach()}, now.nodes[automatic_node][PropertyId::Illuminance][0],
                                 choices.fill_lean);
@@ -757,7 +759,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     world.fill.radiance += stated;
     if (all > 0) world.fill.lean = world.fill.lean * (own / all);
   }
-  send_on(world.sky, world.fill, choices.sky_sent_on);
+  world.all_light = choices.all_light;
+  if (!choices.all_light) send_on(world.sky, world.fill, choices.sky_sent_on);
   world.fill.reach = choices.fill_reach, world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
   return out;
 }

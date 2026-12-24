@@ -693,11 +693,8 @@ bool Stage::shown(const Met& m, const Ray& ray, const Vec& v, const Eye& eye, Sp
   return true;
 }
 
-double Stage::neighbours(const Spot& s, const Vec& way, const Point& point, std::uint32_t k, int steps, Vec& light) const {
+Stage::Eye Stage::ahead(const Spot& s, const Vec& way, std::vector<Met>& met) const {
   ++rays();
-  thread_local std::vector<std::vector<Met>> kept;  // by steps: each thing met asks for what stands about it in turn
-  if (kept.size() <= std::size_t(world_.steps)) kept.resize(std::size_t(world_.steps) + 1);
-  std::vector<Met>& met = kept[std::size_t(steps)];
   met.clear();
   const Ray ray{s.at, way};
   const Eye eye = s.eye.mirrored(s.at, -s.frame.out(s.v), way);
@@ -711,6 +708,15 @@ double Stage::neighbours(const Spot& s, const Vec& way, const Point& point, std:
     if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
   });
   put_cards(ray, end, true, met);
+  return eye;
+}
+
+double Stage::neighbours(const Spot& s, const Vec& way, const Point& point, std::uint32_t k, int steps, Vec& light) const {
+  thread_local std::vector<std::vector<Met>> kept;  // by steps: each thing met asks for what stands about it in turn
+  if (kept.size() <= std::size_t(world_.steps)) kept.resize(std::size_t(world_.steps) + 1);
+  std::vector<Met>& met = kept[std::size_t(steps)];
+  const Eye eye = ahead(s, way, met);
+  const Ray ray{s.at, way};
   double left = 1;
   for (std::size_t i = 0; i < met.size() && left > 0; ++i) {
     double opacity;
@@ -724,6 +730,58 @@ double Stage::neighbours(const Spot& s, const Vec& way, const Point& point, std:
   return left;
 }
 
+Vec Stage::gathered(const Spot& from, const Vec& along, const Point& point, std::uint32_t k) const {
+  thread_local std::vector<Met> met;
+  Vec light, left{1, 1, 1};  // what the path has brought, and what it lets through of what it still meets
+  Spot s = from;
+  Vec l = along;
+  for (int depth = 0;; ++depth) {
+    const Vec way = s.way(l);
+    const Eye eye = ahead(s, way, met);
+    // Of what is see-through one thing is met, as often as it is opaque.
+    const Pair luck = point.pair(k++);
+    double u = luck.a;
+    Spot y;
+    bool display = false, any = false;
+    for (std::size_t i = 0; i < met.size() && !any; ++i) {
+      double opacity;
+      if (!shown(met[i], {s.at, way}, -way, eye, y, opacity, display)) continue;
+      if (u < opacity) any = true;
+      else u = (u - opacity) / (1 - opacity);
+    }
+    if (!any) return light + left * world_.sky.from(s.frame.out(l));
+    if (display) return light + left * y.color / world_.camera.exposure();  // white at 1 after the exposure
+    light += left * y.emission;
+    if (!world_.lamps.empty()) {
+      const Vec mirrored = y.lobe().direction(y.from, point.pair(k++));
+      const double density = y.lobe().density(y.from, mirrored);
+      for (const Lamp& lamp : world_.lamps) light += left * lamp_light(y, lamp, point.pair(k++), mirrored, density);
+    }
+    // On by one direction, of the lobe's or an even one, by about what each part sends; each stands for both parts.
+    const double even = std::max(std::fabs(y.matte.x), std::max(std::fabs(y.matte.y), std::fabs(y.matte.z))), gloss = largest(y.f0) * largest(y.bounce);
+    const double by_lobe = !(gloss > 0) ? 0 : !(even > 0) ? 1 : std::clamp(gloss / (gloss + even), 0.2, 0.9);
+    const Pair which = point.pair(k++), p = point.pair(k++);
+    if (which.a < by_lobe) l = y.lobe().direction(y.from, p);
+    else {
+      const double r = std::sqrt(p.a), turn = 2 * kPi * p.b;
+      l = {r * std::cos(turn), r * std::sin(turn), std::sqrt(1 - p.a)};
+    }
+    if (!(l.z > 0)) return light;
+    const double density = (by_lobe > 0 ? by_lobe * y.lobe().density(y.from, l) : 0) + (1 - by_lobe) * l.z / kPi;
+    if (!(density > 0)) return light;
+    left = left * (y.matte * (l.z / kPi) + y.mirrored(l)) * (y.shaded / density);
+    // A path that brings little goes on as seldom, and for so much more.
+    const double most = std::max({std::fabs(left.x), std::fabs(left.y), std::fabs(left.z)});
+    if (!(most > 0)) return light;
+    if (depth >= 3) {
+      const double on = std::min(0.98, most);
+      if (!(luck.b < on)) return light;
+      left = left / on;
+    }
+    s = std::move(y);
+  }
+}
+
 Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Search& search, int steps) const {
   Vec out;
   const std::uint32_t even_pair = k++, mirrored_pair = k++;
@@ -732,22 +790,24 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
     const double density = s.lobe().density(s.from, way);
     for (const Lamp& lamp : world_.lamps) out += lamp_light(s, lamp, point.pair(k++), way, density);
   }
-  const bool open_air = skylit_ || filled_, others = steps > 0;
+  const bool all = world_.all_light, open_air = skylit_ || filled_ || all, others = steps > 0 || all;
   if (!open_air && !others) return out;
 
   // The sky and the fill come from every side: one direction for the matte part and one for the mirrored part.
   const Vec fill = world_.fill.radiance * std::max(0.0, 1 + dot(s.frame.z, world_.fill.lean));
-  const auto arrives = [&](const Vec& l) {
+  // Pairs that nothing else at the point uses.
+  const auto own = [](std::uint32_t pair) { return pair < 1u << 16 ? (pair + 64) << 10 : std::uint32_t(mix(pair)) & ~7u; };
+  const auto arrives = [&](const Vec& l, std::uint32_t pair, std::uint32_t j, std::uint32_t of) {
+    if (all) return gathered(s, l, point.part(j, of), own(pair)) * s.shaded;
     const Around a = around(s, s.way(l));
     return (world_.sky.from(s.frame.out(l)) * a.sky + fill * a.fill) * s.shaded;
   };
   const std::uint32_t mirrored = search.mirrored ? search.mirrored : search.ways;
   const auto arrives_mirrored = [&](const Vec& l, std::uint32_t pair, std::uint32_t j) {
-    if (!others) return arrives(l);
+    const std::uint32_t of = pair == mirrored_pair ? mirrored : search.ways;
+    if (!others || all) return arrives(l, pair, j, of);
     Vec met;
-    // Pairs that nothing else at the point uses.
-    const std::uint32_t own = pair < 1u << 16 ? (pair + 64) << 10 : std::uint32_t(mix(pair)) & ~7u;
-    const double through = neighbours(s, s.way(l), point.part(j, pair == mirrored_pair ? mirrored : search.ways), own, steps - 1, met);
+    const double through = neighbours(s, s.way(l), point.part(j, of), own(pair), steps - 1, met);
     return (met + (world_.sky.from(s.frame.out(l)) + fill) * through) * s.shaded;
   };
   // Seen from under its shading normal the lobe's own directions miss most of the light, and the even ones share it.
@@ -763,9 +823,9 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
       const Vec even{r * std::cos(turn), r * std::sin(turn), std::sqrt(1 - p.a)};
       const Vec sent = odd ? s.mirrored(even) * (kPi / even.z * share(even.z / kPi, s.lobe().density(s.from, even))) : Vec{};
       Vec light;
-      if (!others) light = (s.matte + sent) * arrives(even);
+      if (!others || all) light = (s.matte + sent) * arrives(even, even_pair, j, search.ways);
       else {
-        if (open_air) light = s.matte * arrives(even);
+        if (open_air) light = s.matte * arrives(even, even_pair, j, search.ways);
         if (largest(sent) > 0) light += sent * arrives_mirrored(even, even_pair, j);
       }
       found += light / density;

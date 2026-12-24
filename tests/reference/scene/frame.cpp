@@ -426,7 +426,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     for (int j = std::max(0, y - 1); j <= std::min(h - 1, y + 1); ++j)
       for (int i = std::max(0, x - 1); i <= std::min(w - 1, x + 1); ++i) f(at(i, j));
   };
-  const bool neighbours = stage.world().steps > 0;
+  const bool all_light = stage.world().all_light, neighbours = stage.world().steps > 0 || all_light;
   std::vector<Bend> found(pixels), found_mirrored(neighbours ? pixels : 0);
   rows(h, ask.threads, rays, [&](int y) {
     for (int x = 0; x < w; ++x) {
@@ -474,12 +474,13 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       // others leave of those counted. What the place in the pixel and the lamps make differ evens out far sooner than by
       // chance, the points being even in them, and counts for a hundredth.
       const double rest = 0.01 * std::max(all - parts.even - parts.mirrored, 0.02 * all);
-      const double rays_mirrored = 1 + std::max(1.0, (double(Stage::rays() - rays_before) / n - rays_else - 2) / 2);
+      const double rays_two = double(Stage::rays() - rays_before) / n - rays_else;
+      const double rays_mirrored = 1 + std::max(1.0, all_light ? rays_two / 4 : (rays_two - 2) / 2), rays_even = all_light ? rays_mirrored : rays_way;
       Ways best;
       double least = std::numeric_limits<double>::infinity();
       for (std::uint32_t even = 1; even <= 16; even *= 2)
         for (std::uint32_t mirrored = 1; mirrored <= 16; mirrored *= 2) {
-          const double cost = (rays_else + rays_way * even + rays_mirrored * mirrored) * (rest + 2 * parts.even / even + 2 * parts.mirrored / mirrored);
+          const double cost = (rays_else + rays_even * even + rays_mirrored * mirrored) * (rest + 2 * parts.even / even + 2 * parts.mirrored / mirrored);
           if (cost < least) least = cost, best = {even, mirrored};
         }
       return best;

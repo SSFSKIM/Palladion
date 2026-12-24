@@ -251,6 +251,28 @@ def test_what_a_surface_mirrors(tmp_path):
     assert run.returncode == 3 and "mirrored-card" in run.stderr
 
 
+def test_all_the_light(tmp_path):
+    # Between a grey floor and a glowing grey ceiling 5 metres above it, wide enough to have no sides to speak of, the floor
+    # sends (0.5 e) / (1 - 0.25); the fill that is stated counts for nothing, and is named.
+    def ceiling():
+        s = Surface(positions=[(300 * x, 300 * y, 5) for x, y, _ in SHEET["positions"]], indices=SHEET["indices"], key="ceiling")
+        s.base_color, s.emission = (0.5, 0.5, 0.5), (0.25, 0.25, 0.25)
+        return s
+
+    def content():
+        fill = Light(kind="fill", key="fill")
+        fill.color, fill.illuminance = (1.0, 1.0, 1.0), 3.0
+        return sheet(positions=[(300 * x, 300 * y, 0) for x, y, _ in SHEET["positions"]]), ceiling(), fill, camera()
+
+    _, picture, record = draw(tmp_path, *content(), options=("--light", "all", "--tolerance", "0.5"))
+    assert np.allclose(picture, encoded(0.5 * 0.25 / 0.75), atol=0.012)
+    assert record["light"] == record["mirror"] == "all" and record["stated_fills_left_out"] == 1 and "fill_reach" not in record
+    assert draw(tmp_path, *content())[2]["light"] == "page"
+    assert draw(tmp_path, *content(), options=("--light", "all", "--mirror", "neighbours"))[0].returncode == 2
+    run, _, _ = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all"))
+    assert run.returncode == 3 and "mirrored-card" in run.stderr
+
+
 def test_a_crop_is_part_of_the_picture(tmp_path):
     _, whole, _ = draw(tmp_path, sheet(), square(opacity=0.5), sun(), camera(), size=WIDE)
     run = subprocess.run([os.environ["PLD_EXACT_FRAME"], tmp_path / "a.pldn", "--frame", "0", "--size", "32x18", "--crop", "10,4,5x7", "--threads", "2",
