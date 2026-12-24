@@ -156,6 +156,7 @@ class ExprOp(object):
     Mod = 39
     Sampled = 40
     Column = 41
+    Field = 42
 
 
 # Tuple is a Loop's type: several values that only LoopResult reads.
@@ -541,8 +542,8 @@ class NodeKind(object):
     RestMesh = 34
     Edge = 35
     EdgePlace = 36
-    SampledField = 37
     Copies = 37
+    SampledField = 38
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -7452,7 +7453,7 @@ def FieldAxisEnd(builder):
 # it works out the place it asks for.
 #
 # Between places the samples round one are mixed along the first axis, then the second, then the third, by the column's
-# kind as two samples in time are; a Whole is the nearest place's. Between two moments a column is mixed as a Table's is.
+# kind as two samples in time are; a Whole is the nearest place's, and of a Light whose mixed alpha is 0 the colour is 0. Between two moments a column is mixed as a Table's is.
 # With a `flow` it is followed: the value at x, a share w of the way through a step of h seconds, is the mix by w of
 # sample k at x - v w h and of sample k + 1 at x + v' (1 - w) h, v and v' the flow at x in k and in k + 1.
 class SampledField(object):
@@ -7598,7 +7599,7 @@ def SampledFieldEnd(builder):
 
 
 # What a Column leaf (expr.fbs) reads, a component of a column. A component of 0xFFFFFFFE is the row itself and one of
-# 0xFFFFFFFF its author's number, of any column.
+# 0xFFFFFFFF its author's number, of any column. What a Field leaf reads: a component of a SampledField's column.
 class ColumnRead(object):
     __slots__ = ['_tab']
 
