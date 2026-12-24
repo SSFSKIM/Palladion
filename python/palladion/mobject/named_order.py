@@ -17,6 +17,7 @@ SAID = [False]  # whether this process has said one: a compile without any looks
 @dataclass(frozen=True, eq=False)
 class Beside:
     by: object  # the object it is ordered by
+    its: tuple  # it, or of a group of the author's all it held at that line, object by object
     behind: bool
     site: tuple  # the author's line
     turn: int  # when the script said it (`making_order`)
@@ -38,31 +39,31 @@ class Beside:
             raise TypeError(f"set_order({word}=...) names an object that is drawn, and {named!r} is a value")
         refuse_solids(named, f"set_order({word}=...)")
         SAID[0] = True
-        members_of(named)
-        vars(named)["_names_an_order"] = True  # its members at this line count, whatever a later one makes of them (`regroup`)
-        return cls(named, behind, call_site(), next(SEQ))
+        return cls(named, tuple(objects_in(named)), behind, call_site(), next(SEQ))
 
     def written(self, x: str = "x", y: str = "y") -> str:
         return f"`{x}.set_order({'behind' if self.behind else 'in_front_of'}={y})`"
 
     def in_copy(self, memo: dict) -> Beside:
         """What a copy says, which is ordered by the copy of what was copied with it."""
-        from .collection import projection
-        from .style import drawn
+        from .plain_reads import HOOK
 
-        if (new := memo.get(id(self.by))) is None and self.by.node is None and (parts := drawn(self.by)) and all(
-                id(m) in memo for m in parts):  # all that a group of the author's holds
-            new = projection(self.by, [memo[id(m)] for m in parts])
-        return self if new is None else replace(self, by=new)
+        holder = {} if HOOK[0] is None else HOOK[0].facts.holder
+
+        def copied(h):
+            seen = set()
+            while id(h) not in memo and id(h) in holder and id(h) not in seen:  # what took its place in the film
+                seen.add(id(h))
+                h = holder[id(h)]
+            return memo.get(id(h))
+
+        its = [copied(m) for m in self.its]
+        return self if not its or None in its else replace(self, by=copied(self.by) or its[0], its=tuple(its))
 
 
-def members_of(named) -> list:
-    """The members a group of the author's has now, a selection's found if they were not yet, those of what is drawn as
-    one its own."""
-    its = [] if named.node is not None and named._owns_members() else list(named._submobjects)
-    for m in its:
-        members_of(m)
-    return its
+def objects_in(named) -> list:
+    """`named`, or of a group that draws nothing itself all that it holds; what a selection takes is found."""
+    return [named] if named.node is not None else [x for m in named._submobjects for x in objects_in(m)]
 
 
 def said(node) -> Beside | None:

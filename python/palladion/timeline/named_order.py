@@ -51,13 +51,11 @@ class _Ordered:
         return next((host for k, _, host in reversed(self.steps) if k <= moment), None)
 
 
-def things_of(h) -> list[list[Node]]:
-    """What `h` stands for, object by object: the nodes each is drawn with."""
+def things_of(its) -> list[list[Node]]:
+    """The nodes that each of the objects `its` is drawn with."""
     from palladion.mobject.style import drawn
 
-    if h.node is None:
-        return [x for m in words.members_of(h) for x in things_of(m)]
-    return [[m.node for m in drawn(h)]]
+    return [[x.node for x in drawn(m)] for h in its for m in words.objects_in(h)]
 
 
 class NamedOrder:
@@ -71,9 +69,8 @@ class NamedOrder:
         self.sent: tuple = (None, 0)  # the last that sent parts to the back, and how many it has sent
         self.events: list = []  # what presence finds as it goes through the items: `(edge, what, its arguments)`
         self.here, self.lies, self.moment = set(), None, 0
-        for n, said in sorted(before, key=lambda x: x[1].turn):  # the members the named group had when the film began
-            first = vars(said.by).get("_stood", [said.by])[0]
-            self.say([n], said, things_of(first))
+        for n, said in sorted(before, key=lambda x: x[1].turn):
+            self.say([n], said, things_of(said.its))
 
     @classmethod
     def of_film(cls, compiler) -> NamedOrder | None:
@@ -91,6 +88,11 @@ class NamedOrder:
     def happens(self, edge, what: str, arg: tuple) -> None:
         if what == "part":
             self._sent(edge, *arg)
+        elif what == "joins":  # a piece more of one that is ordered
+            tops, by = arg
+            for o in [o for n in by if (o := self.of.get(id(n))) is not None and o.said is not None][:1]:
+                for n in tops:
+                    self._lies_as(n, o)
         else:
             (self.say if what == "beside" else self._takes)(*arg)
 
@@ -124,11 +126,15 @@ class NamedOrder:
                 o.its, o.fresh = list({id(n): n for n in [*kept, *new]}.values()), True
         for o in [o for o in self.of.values() if id(o.node) in whole and o.said is not None]:
             for n in out_of(o.node):
-                new = self.of.setdefault(id(n), _Ordered(n))
-                if new.said is None or new.said is o.said and new.its is None:
-                    new.said, new.things, new.its, new.fresh = o.said, o.things, o.its and list(o.its), True
+                self._lies_as(n, o)
         if not stays:
             self.now.update((k, out_of(n)) for k, n in gone.items())
+
+    def _lies_as(self, n: Node, o: _Ordered) -> None:
+        """`n` is ordered as `o` is, unless it was told a place of its own."""
+        new = self.of.setdefault(id(n), _Ordered(n))
+        if new.said is None or new.said is o.said and new.its is None:
+            new.said, new.things, new.its, new.fresh = o.said, o.things, o.its and list(o.its), True
 
     def _plays(self, item, which: str, source: list, tops: list, stays: bool) -> None:
         """While `item` puts one thing in the place of another, what is said of either is said of what it draws."""
@@ -178,9 +184,6 @@ class NamedOrder:
             for o in self.of.values():
                 if o.said is not None and o.its is not None and (o.fresh or len(o.its) > 1):
                     changed |= self._moves(o)
-        for o in self.of.values() if edge is None else ():  # what comes on later is what the group holds by then
-            if o.its is None and o.said is not None:
-                o.things = things_of(o.said.by)
         for o in self.of.values():
             if not _same(o.host, o.steps[-1][2] if o.steps else None):
                 o.steps.append((self.moment, edge, o.host))
@@ -286,6 +289,10 @@ class NamedOrder:
     def _key(self, n: Node) -> tuple:
         z, at = self.lies(n)
         return z, at if at is not None else next(k for k, x in enumerate(self._row(n.parent)) if x is n)
+
+    def places(self, n: Node) -> bool:
+        """Whether `n` lies beside another now."""
+        return id(n) in self.of and self.of[id(n)].host is not None
 
     def top(self, nid: int) -> int:
         """The id of the one of the scene's own objects in whose place the node of that id, one of them too, is drawn."""

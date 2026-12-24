@@ -638,7 +638,7 @@ class PresenceMixin:
             if what == "beside":
                 if named is not None:
                     named.events.append((ev, what, (nodes, value, () if value is None else things_of(
-                        self.lens.at(ev.item, value.by).tree))))
+                        [self.lens.at(ev.item, m).tree for m in value.its]))))
                 return
             for shell in {id(n.parent): n.parent for n in nodes if n.parent is not None and n.parent.type_name == "Morphs"
                           }.values():  # said of all a morph drew together, it is said of their group
@@ -651,6 +651,8 @@ class PresenceMixin:
                 tops = list(dict.fromkeys(map(top_of, nodes)))
                 where, by = value[0], [t for t in map(top_of, self._nodes_at(ev.item, value[1]))
                                        if all(t is not n for n in tops)]
+                if named is not None and where == "over":
+                    named.events.append((ev, "joins", (tops, by)))
                 for n in tops if where == "under" else reversed(tops):
                     place_again(n, (where, by), ev.item, ev.interval, "start", ev.order)
                 return
@@ -1443,7 +1445,11 @@ class PresenceMixin:
             if named is not None:
                 named.settle(group[-1][0], here, lies)
 
-        self._warn_parts(z, [(p.node, *level(p)) for p in stack if writes[id(p.node)][-1] is p])
+        def by_name(n: Node) -> bool:
+            return named is not None and named.places(n)
+
+        self._warn_parts([x for x in z if not by_name(x[1])], [(p.node, *level(p)) for p in stack if writes[
+            id(p.node)][-1] is p and not by_name(p.node)], by_name)
 
         width = len(placements) + 1
         rank = {p: k + (width if p.front else 0) for k, p in enumerate(stack)}
@@ -1469,10 +1475,10 @@ class PresenceMixin:
             if id(n) in lent:
                 self._owner_z(n, [(p, p.owner, rank[p]) for p in seq], authored, said.get(id(n), (n, []))[1])
 
-    def _warn_parts(self, z: list, stack: list) -> None:
+    def _warn_parts(self, z: list, stack: list, by_name) -> None:
         """Says where a part's `z_index` would pass an object outside the one it is drawn with, among whose parts
         alone it counts. `stack`: `(node, its z_index, whether it is in the foreground)` from the back to the
-        front, as the film leaves them."""
+        front, as the film leaves them, less what lies beside another (`by_name`)."""
         import warnings
 
         at = {id(n): (k, its, front) for k, (n, its, front) in enumerate(stack)}
@@ -1483,7 +1489,7 @@ class PresenceMixin:
             top, deep = n, 0
             while top.parent is not None and top.parent is not self.core.root:
                 top, deep = top.parent, deep + 1
-            if site is None or top is n or id(top) not in at or isinstance(v, Expr) or n.parent.type_name == "Morphs" \
+            if site is None or top is n or id(top) not in at or by_name(n) or isinstance(v, Expr) or n.parent.type_name == "Morphs" \
                     or top.type_name == "MorphPoints":  # which no author made
                 continue
             k, its, front = at[id(top)]
@@ -1500,8 +1506,10 @@ class PresenceMixin:
             lies = "over" if v > at[id(passed)][1] else "under"
             warnings.warn_explicit(PartOrderWarning(
                 f"z_index {v:g} orders {_name(n)} among the parts of {_name(top)} alone, which is drawn as one, so "
-                f"{_name(passed)} still lies {lies} it. To pass what is outside, give the whole the z_index: "
-                f"`x.set_z_index({v:g})`, x being the {_name(top)}"), PartOrderWarning, *key[0])
+                f"{_name(passed)} still lies {lies} it. To pass that one, say so: `x.set_order("
+                f"{'in_front_of' if lies == 'over' else 'behind'}=y)`, x being {_name(n)} and y {_name(passed)}. Or give the "
+                f"z_index to the whole: `x.set_z_index({v:g})`, x being the {_name(top)}"),
+                PartOrderWarning, *key[0])
 
     @staticmethod
     def _as_said(stack: list) -> list:
@@ -1575,7 +1583,7 @@ class PresenceMixin:
             x, y = at(a), at(b)
             return self._instant_order(x, y, as_written=True) or (x[3] > y[3]) - (x[3] < y[3])
 
-        first = {"out": 0, "z": 1, "front": 1, "beside": 1, "part": 1, "in": 3, "takes": 4}  # at one edge of one item; a placement is 2
+        first = {"out": 0, "z": 1, "front": 1, "beside": 1, "joins": 1, "part": 1, "in": 3, "takes": 4}  # at one edge of one item; a placement is 2
 
         def place(e: tuple) -> tuple:
             return e[0].order, first[e[1]] if isinstance(e[1], str) else 2

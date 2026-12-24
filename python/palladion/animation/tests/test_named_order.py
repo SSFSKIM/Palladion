@@ -2,17 +2,23 @@
 page, 2026-12-23), as an author sees it: what the engine draws at a frame, from the back to the front."""
 
 import json
+import os
 import random
+import shutil
 import struct
 import subprocess
 import warnings
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 
 import palladion as P
 from palladion import runner
+from palladion.glyphs.structure import TypesetToolProvider
+from palladion.glyphs.tests.test_reveal_built import _needed
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.typeset import using_measure_provider
 
 
 def shape(key, **kw):
@@ -78,6 +84,395 @@ def _numbers(x):
 @pytest.fixture
 def film(pld_ir, tmp_path):
     return lambda scene, **kw: Drawn(pld_ir, tmp_path, scene, **kw)
+
+
+@pytest.fixture
+def letters(monkeypatch):
+    """What typesets, with a runtime directory for this test's daemon."""
+    _, tool = _needed()
+    rt = Path("/tmp") / f"pldrt-named-order-{os.getpid()}"
+    rt.mkdir(mode=0o700, exist_ok=True)
+    monkeypatch.setenv("PALLADION_RUNTIME_DIR", str(rt))
+    with using_measure_provider(TypesetToolProvider(tool)):
+        yield
+    from palladion.client import Client
+
+    Client().stop(wait=10)
+    shutil.rmtree(rt, ignore_errors=True)
+
+
+# -- when it is said --------------------------------------------------------------------------------------
+def test_an_arm_goes_round_a_friends_back(film):
+    """The arm of one figure, a layer, goes behind the other figure and lies over the wall."""
+    wall, body, arm, friend = shapes(["wall", "body", "arm", "friend"])
+    s = stage(wall, P.Layer(body, arm, key="figure"), friend)
+    s.play(arm.animate.shift(P.RIGHT), P.Do(friend.set_order, behind=body))
+    s.play(P.Do(arm.set_order, behind=friend), P.Wait(1))
+    s.play(P.Do(arm.set_order, in_front_of=friend), P.Wait(1))
+    s.play(P.Do(friend.set_order), P.Wait(1))
+    draws = film(s)
+    assert [draws(f) for f in (5, 15, 25, 35)] == [
+        "wall friend body arm", "wall arm friend body", "wall friend arm body", "wall body friend arm"]
+
+
+def test_a_cup_lies_over_the_palm_and_under_the_fingers(film):
+    palm, fingers, cup, sleeve, saucer = shapes(["palm", "fingers", "cup", "sleeve", "saucer"])
+    s = stage(P.Layer(cup, saucer, key="set"), P.Layer(palm, fingers, sleeve, key="girl"))
+    cup.set_order(in_front_of=palm)
+    s.wait(.3)
+    assert film(s)(0) == "saucer palm cup fingers sleeve"
+
+
+def test_it_holds_from_where_it_is_said_until_something_else_is(film):
+    a, b, c = shapes("abc")
+    s = stage(a, b, c)
+    a.set_order(in_front_of=b)
+    s.wait(.2)  # 0
+    a.set_order(in_front_of=c)
+    s.wait(.2)  # 2
+    a.set_order()
+    s.wait(.2)  # 4
+    s.play(a.animate(run_time=.4).shift(P.UP).set_order(behind=c))  # 6
+    a.set_order("back")
+    s.wait(.2)  # 10
+    a.set_order(in_front_of=c)
+    s.bring_to_front(b)
+    s.wait(.2)  # 12
+    s.bring_to_back(a)
+    s.wait(.2)  # 14
+    draws = film(s)
+    assert [draws(f) for f in range(0, 16, 2)] == ["b a c", "b c a", "a b c", "b a c", "b a c", "a b c", "c a b", "a c b"]
+    for f in (1, 7, 13):  # one frame alone
+        assert film(s, at=Fraction(f, 10))(f) == draws(f)
+
+
+def test_other_words_leave_it(film):
+    """A `z_index` and the foreground are of its own place, and coming on again is no word about the order."""
+    a, b, c = shapes("abc")
+    s = stage(a, b, c)
+    a.set_order(in_front_of=b)
+    s.wait(.1)
+    a.set_z_index(5)
+    s.wait(.1)
+    s.add(a)
+    s.wait(.1)
+    s.add_foreground_mobjects(b)
+    s.wait(.1)
+    a.set_order()
+    s.wait(.1)
+    draws = film(s)
+    assert [draws(f) for f in range(5)] == ["b a c"] * 3 + ["c b a", "c b a"]
+
+
+def test_a_scene_without_a_moment_has_the_order_too(film):
+    a, b, c = shapes("abc")
+    s = stage(a, b, c)
+    a.set_order(in_front_of=b)
+    assert film(s)(0) == "b a c"
+    a.set_order("front")
+    assert film(s)(0) == "b c a"
+
+
+def test_at_a_spoken_word(film, tmp_path):
+    from palladion_materializer.blobstore.local import BlobStore
+
+    a, b, c = shapes("abc")
+    s = stage(a, b, c)
+    s.rehearse, s.blob_store = True, BlobStore(tmp_path / "blobs")
+    voice = s.narrate("voice", "one two three four five six")
+    s.play(voice, P.Do(a.set_order, in_front_of=b).at(voice.cue("three")), a.animate(run_time=0).set_order().at(voice.cue("five")))
+    s.wait(.1)
+    draws = film(s)
+    frames = [draws(f) for f in range(12)]
+    changes = [k for k in range(1, 12) if frames[k] != frames[k - 1]]
+    assert len(changes) in (1, 2) and frames[0] == "a b c" and frames[changes[0]] == "b a c"
+
+
+def test_what_comes_on_later_is_ordered_then(film):
+    a, b, c, d = shapes("abcd")
+    s = stage(a, c)
+    a.set_order(in_front_of=b)
+    d.set_order(behind=a)
+    s.wait(.2)
+    s.play(P.FadeIn(b))
+    s.play(P.FadeIn(d))
+    s.wait(.1)
+    draws = film(s)
+    assert [draws(f) for f in (0, 5, 15)] == ["a c", "c b a", "c b d a"]
+
+
+# -- what is one thing ------------------------------------------------------------------------------------
+WHOLES = {
+    "an arrow": (lambda: P.Arrow(P.LEFT, P.RIGHT, key="arrow"), "arrow"),
+    "an arrow with two tips": (lambda: P.DoubleArrow(P.LEFT, P.RIGHT, key="arrow"), "arrow"),
+    "axes": (lambda: P.Axes(x_range=(0, 2), y_range=(0, 2), x_length=2, y_length=2, key="axes"), "x_axis y_axis"),
+    "a number line": (lambda: P.NumberLine((0, 3), key="line"), "line"),
+    "a layer": (lambda: P.Layer(shape("one"), shape("two")), "one two"),
+    "a layout": (lambda: P.Flex(shape("one"), shape("two")), "one two"),
+    "a group": (lambda: P.VGroup(shape("one"), shape("two")), "one two"),
+}
+LETTERS = {
+    "a text on a backing": (lambda: P.Text("text", key="text").add_background_rectangle(), "text"),
+    "an equation": (lambda: P.MathTex("x", "+", "1", key="eq"), "eq"),
+    "a brace with its label": (lambda: P.BraceLabel(P.Square(), "x", key="brace"), "brace"),
+    "a dot with a label": (lambda: P.LabeledDot("x", key="dot"), "dot"),
+    "a chart": (lambda: P.BarChart([1, 2], key="chart"), "x_axis y_axis chart"),
+    "a table": (lambda: P.Table([["a", "b"]], key="table"), "table"),
+}
+
+
+def is_one(make, drawn, film, **kw):
+    """As what is ordered, and as what another is ordered by."""
+    a, b, c = shapes("abc")
+    s = stage(a, whole := make(), b, c)
+    b.set_order(behind=whole)
+    a.set_order(in_front_of=whole)
+    s.wait(.1)
+    whole.set_order(in_front_of=c)
+    s.wait(.1)
+    draws = film(s, **kw)
+    assert [draws(0), draws(1)] == [f"b {drawn} a c", f"c b {drawn} a"]
+
+
+@pytest.mark.parametrize("which", WHOLES)
+def test_a_thing_of_several_pieces_is_one(which, film):
+    is_one(*WHOLES[which], film)
+
+
+def test_a_thing_with_letters_is_one(letters, film):
+    for which in LETTERS:
+        is_one(*LETTERS[which], film, texts=True)
+
+
+def test_a_part_of_what_is_drawn_as_one(letters, film):
+    eq, ax = P.MathTex("x", "+", "1", key="eq"), P.Axes(x_range=(0, 2), y_range=(0, 2), x_length=2, y_length=2, key="axes")
+    a, b = shapes("ab")
+    s = stage(a, eq, b)
+    a.set_order(in_front_of=eq[0])
+    eq[2].set_order(in_front_of=b)
+    s.wait(.1)
+    assert film(s, texts=True)(0) == "eq a eq b eq"
+    s = stage(a := shape("a"), ax)
+    a.set_order(behind=ax.y_axis)
+    s.wait(.1)
+    assert film(s)(0) == "x_axis a y_axis"
+
+
+def test_of_a_group_it_is_the_highest_or_the_lowest_at_that_moment(film):
+    a, b, c, d = shapes("abcd")
+    group = P.VGroup(b, c)
+    s = stage(b, c, d, a)
+    a.set_order(in_front_of=group)
+    s.wait(.1)
+    c.set_order("back")
+    s.wait(.1)  # it stays with c
+    a.set_order(in_front_of=group)
+    s.wait(.1)
+    a.set_order(behind=group)
+    group.add(d)
+    d.set_order("back")
+    s.wait(.1)  # d is no member at the line that names the group
+    draws = film(s)
+    assert [draws(f) for f in range(4)] == ["b c a d", "c a b d", "c b a d", "d a c b"]
+
+
+def test_a_tip_put_on_later_is_a_part_of_the_line(film):
+    line, (a, b) = P.Line(P.LEFT, P.RIGHT, key="line"), shapes("ab")
+    s = stage(line, a, b)
+    line.set_order(in_front_of=a)
+    s.wait(.1)
+    line.add_tip()
+    s.wait(.1)
+    draws = film(s)
+    assert draws(0) == "a line b"
+    assert draws(1).split()[0] == "a" and draws(1).split()[-1] == "b" and len(draws.at(1)) == 4
+
+
+# -- what happens to them ---------------------------------------------------------------------------------
+@pytest.mark.parametrize("make", [P.ReplacementTransform, P.Transform, P.FadeTransform, P.TransformMatchingShapes])
+@pytest.mark.parametrize("which", "xy")
+def test_what_takes_its_place_takes_its_part(make, which, film):
+    x, y, c, new = shapes(["x", "y", "c", "new"])
+    s = stage(x, y, c)
+    x.set_order(in_front_of=y)
+    s.play(make(x if which == "x" else y, new.shift(P.RIGHT), key="to"))
+    s.play(P.FadeIn(shape("late")))
+    s.wait(.1)
+    draws = film(s)
+    left = "to" if make is P.Transform else "new"
+    for f in (5, 25):
+        got = [left if k in ("to", "Morph", "Square") else k for k in draws(f).split()]
+        got = [k for i, k in enumerate(got) if k != "late" and got[i - 1:i] != [k]]
+        kept = {"x": f"y {left} c", "y": f"{left} x c"}[which]
+        assert " ".join(got) in (kept, {"x": f"y x {left} c", "y": f"y {left} x c"}[which] if f == 5 else kept), f
+
+
+def test_what_is_said_while_one_becomes_another_is_said_of_what_is_seen(film):
+    for which in (0, 1):
+        x, new, y, z = shapes(["x", "new", "y", "z"])
+        named, s = (x, new)[which], stage(x, y, z)
+        s.play(P.ReplacementTransform(x, new, key="to", run_time=.6), P.Do(named.set_order, in_front_of=y).at(.3))
+        s.wait(.1)
+        draws = film(s)
+        assert [draws(f) for f in (1, 4, 6)] == ["to y z", "y to z", "y new z"]
+
+
+def test_what_replaces_it_keeps_a_word_of_its_own(film):
+    a, b, c, new = shapes(["a", "b", "c", "new"])
+    s = stage(a, b, c)
+    a.set_order(in_front_of=b)
+    new.set_order(in_front_of=c)
+    s.play(P.ReplacementTransform(a, new, key="to"))
+    s.wait(.1)
+    draws = film(s)
+    assert [draws(5), draws(10)] == ["b to c", "b c new"]
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_copy_of_both_is_ordered_by_the_copy_and_one_of_x_alone_by_y(late, film):
+    a, b, c = shapes("abc")
+    s = stage(both := P.VGroup(a, b), c)
+    if late:
+        s.wait(.1)
+    a.set_order(in_front_of=b)
+    s.wait(.1)
+    twins, lone = both.copy(), a.copy()
+    for m, k in zip((*twins, lone), ("a2", "b2", "a3")):
+        m.node.key = k
+    s.add(twins, lone)
+    s.wait(.1)
+    assert film(s)(1 + late) == "b a a3 c b2 a2"
+
+
+def test_a_copy_after_a_replacement_too(film):
+    a, b, c, new = shapes(["a", "b", "c", "new"])
+    s = stage(a, b, c)
+    a.set_order(in_front_of=b)
+    s.play(P.ReplacementTransform(b, new))
+    twins = P.VGroup(a, new).copy()
+    twins[0].node.key, twins[1].node.key = "a2", "new2"
+    s.add(twins)
+    s.wait(.1)
+    assert film(s)(10) == "new a c new2 a2"
+
+
+def test_it_is_in_the_picture_that_y_is_in(film):
+    """Where the layer that holds `y` fades, moves, and goes, `x` fades and goes with it, and does not move."""
+    x, y, z, c = shapes("xyzc")
+    s = stage(x, layer := P.Layer(y, z, key="layer"), c)
+    x.set_order(in_front_of=y)
+    s.play(layer.animate.shift(P.RIGHT))
+    s.play(P.FadeOut(layer, rate_func=P.linear))
+    s.wait(.1)
+    s.play(P.FadeIn(layer, rate_func=P.linear))
+    s.wait(.1)
+    draws = film(s)
+    assert [draws(f) for f in (0, 15, 20, 25, 31)] == ["y x z c", "y x z c", "c", "y x z c", "y x z c"]
+    assert {k: round(o, 3) for k, o in draws.at(15)} == {"y": .5, "x": .5, "z": .5, "c": 1}
+
+
+def test_what_y_leaves_keeps_its_place(film):
+    a, b, c = shapes("abc")
+    s = stage(a, b, c)
+    a.set_order(in_front_of=b)
+    s.play(P.FadeOut(b))
+    s.wait(.1)
+    s.play(P.FadeIn(b))
+    s.remove(a)
+    s.wait(.1)
+    s.play(P.FadeIn(a))
+    draws = film(s)
+    assert [draws(f) for f in (5, 10, 15, 21, 25)] == ["b a c", "a c", "b a c", "b c", "b a c"]
+
+
+def test_two_change_places_and_change_back(film):
+    """At no one moment is there a circle, though each lies over the other at some."""
+    a, b, c = shapes("abc")
+    s = stage(a, c, b)
+    a.set_order(in_front_of=b)
+    s.wait(.1)
+    s.play(P.Do(a.set_order), P.Do(b.set_order, in_front_of=a))
+    s.wait(.1)
+    s.play(P.Do(b.set_order), P.Do(a.set_order, in_front_of=b))
+    s.wait(.1)
+    draws = film(s)
+    assert [draws(f) for f in range(3)] == ["c b a", "a b c", "c b a"]
+
+
+# -- what cannot be ---------------------------------------------------------------------------------------
+def test_what_cannot_be_is_refused_at_its_line(film):
+    def refused(say, match, *more):
+        a, b, c, d = shapes("abcd")
+        s = stage(layer := P.Layer(a, b, key="layer"), c, d)
+        s.wait(.1)
+        say(s, a, b, c, d, layer)
+        s.wait(.1)
+        with pytest.raises(DiagnosticError, match=match) as e:
+            s.to_wire()
+        assert e.value.code == "ORDER_INVALID" and __file__ in str(e.value), str(e.value)
+        for word in more:
+            assert word in str(e.value)
+
+    refused(lambda s, a, b, c, d, layer: c.set_order(in_front_of=c), "y is x itself")
+    refused(lambda s, a, b, c, d, layer: a.set_order(in_front_of=layer), "x is a part of y", 'set_order("front")')
+    refused(lambda s, a, b, c, d, layer: layer.set_order(behind=a), "is a part of x")
+    refused(lambda s, a, b, c, d, layer: (c.set_order(in_front_of=d), d.set_order(in_front_of=c)), "a circle", "'c' lies in front of Square 'd'")
+    refused(lambda s, a, b, c, d, layer: (c.set_order(in_front_of=a), layer.set_order(behind=c)), "a circle")
+
+    def clipped():
+        a, c = shape("a"), shape("c")
+        return stage(P.Layer(a, key="layer").set_clip(P.Circle()), c), a, c
+
+    s, a, c = clipped()
+    a.set_order(in_front_of=c)
+    s.wait(.1)
+    with pytest.raises(DiagnosticError, match="which has a clip"):
+        s.to_wire()
+    s, a, c = clipped()
+    c.set_order(behind=a)  # and is cut with it
+    s.wait(.1)
+    assert film(s)(0).endswith("c a")
+
+
+def test_solids_and_values_have_no_such_place():
+    ball, disc = P.Sphere(), shape("disc")
+    for say in (lambda: ball.set_order(behind=disc), lambda: disc.set_order(behind=ball)):
+        with pytest.raises(NotImplementedError, match="nearer the camera"):
+            say()
+    for wrong in (3, P.ValueTracker(1)):
+        with pytest.raises(TypeError, match="names (the|an) object"):
+            disc.set_order(in_front_of=wrong)
+    with pytest.raises(TypeError, match="one place"):
+        disc.set_order("front", behind=shape("a"))
+    with pytest.raises(ValueError, match='takes "front" or "back", or an object'):
+        disc.set_order("top")
+
+
+def test_one_that_never_comes_is_said():
+    from palladion.timeline.presence import OffScreenWarning
+
+    a, b = shapes("ab")
+    s = stage(a)
+    a.set_order(in_front_of=b)
+    s.wait(.1)
+    with pytest.warns(OffScreenWarning, match="names <Square key='b'>, which is not on screen"):
+        s.to_wire()
+
+
+def test_where_none_is_said_nothing_is_written():
+    from palladion.mobject import named_order
+
+    def wire(*says):
+        a, b = shapes("ab")
+        s = stage(a, P.Layer(b))
+        for say in says:
+            say(a, b)
+        s.wait(.1)
+        return s.to_wire()
+
+    before = wire()
+    assert wire(lambda a, b: a.set_order(in_front_of=b)) != before and named_order.SAID[0]
+    assert wire(lambda a, b: a.set_order(in_front_of=b), lambda a, b: a.set_order()) == before == wire()
 
 
 # -- against an oracle ----------------------------------------------------------------------------------
