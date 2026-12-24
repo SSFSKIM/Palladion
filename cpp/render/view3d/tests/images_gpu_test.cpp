@@ -251,6 +251,43 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Numbers past their range, as a tween that overshoots makes them, are held to it: after an image's are multiplied in.
+TEST(ImagesGpu, WhatPassesItsRangeIsHeld) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto bare = s.square({0, 0, 1}, false), mesh = s.square({0, 0, 1}, true);
+  auto alpha = on(Kind::Color, s.plain(188, 188, 188, 102));
+  alpha.alpha = true;
+  const float grey = float(linear_of(188 / 255.));  // a half, near enough
+  struct Row {
+    const char* name;
+    std::vector<scene::SurfaceMap> maps;
+    scene::Material past, held;
+    bool lit = true, clear = false;
+  };
+  const std::vector<Row> rows = {
+      {"over", {}, {{1.4f, .5f, 1.1f, 1}, .4f, 1.7f, {.1f, 0, .2f}}, {{1, .5f, 1, 1}, .4f, 1, {.1f, 0, .2f}}},
+      {"metal over, the rest under", {}, {{.6f, -.3f, .5f, 1}, 1.6f, .5f, {-.3f, .1f, 0}}, {{.6f, 0, .5f, 1}, 1, .5f, {0, .1f, 0}}},
+      {"metal and roughness under", {}, {{.6f, .3f, .5f, 1}, -.8f, -.6f, {}}, {{.6f, .3f, .5f, 1}, 0, 0, {}}},
+      {"unlit", {}, {{1.4f, -.3f, .5f, 1}, 0, 0, {}}, {{1, 0, .5f, 1}, 0, 0, {}}, false},
+      {"times an image",
+       {alpha, on(Kind::MetalRoughness, s.plain(0, 128, 51))},
+       {{1.5f, 3, .5f, 1.75f}, 2, 1.5f, {}},
+       {{1.5f * grey, 1, .5f * grey, .7f}, .4f, 1.5f * 128 / 255, {}},
+       true,
+       true}};
+  for (const Path& path : paths(*dev))
+    for (const Row& row : rows) {
+      SCOPED_TRACE(std::string(path.name) + " " + row.name);
+      scene::Draw3 a = sheet(row.maps.empty() ? bare : mesh, row.lit), b = sheet(bare, row.lit);
+      a.material = row.past, a.maps = row.maps, b.material = row.held;
+      a.translucent = b.translucent = row.clear || path.lists;
+      EXPECT_LE(most(films.picture(s, {a}, path.how), films.picture(s, {b}, path.how)), row.maps.empty() ? 0 : 1);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // An image that leans the normal, against corners that lean as much: seen from the front and from behind, mirrored, and at
 // half its strength.
 TEST(ImagesGpu, ANormalLeansTheSurface) {
