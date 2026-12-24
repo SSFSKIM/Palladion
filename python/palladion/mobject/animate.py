@@ -55,7 +55,7 @@ import itertools
 import numbers
 from collections.abc import Mapping, MutableMapping, MutableSequence, Sequence, Set
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -74,7 +74,7 @@ from palladion.timeline.animation import Animation, Change, _length
 
 from . import at_line
 from .at_line import IN_PLACE
-from .frame import add, affine_vector
+from .frame import add, affine_vector, less, mul
 from . import constant_points as CP
 from . import manim_math as mm
 from .edits import name as _named
@@ -85,7 +85,7 @@ from .lowering import _check_edit, _from_current, _placement_changes, _toward, _
 from .frame import in_plane
 from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _is_zero, _one_value, _paint_color, undrawn_field
-from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
+from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, lin_sub, point, split_constant
 from .membership import members_now
 from .handle import Mobject
 
@@ -1168,9 +1168,50 @@ class _View:
                                           "hold; write the member's edit as an animation of its own after this one, "
                                           "or read the member's box")
         ops.sort(key=lambda op: op[-1])
-        if self._turned:
-            return self._turned_box(which, ops)
-        c = self._vs.captured
+        lo, hi = self._turned_box(which, ops) if self._turned else self._edited_box(which, ops, role)
+        for d, middle in (self._where_followed(which) if ops else ()):
+            half = mul(0.5, lin_sub(hi[d], lo[d]).value())
+            lo[d], hi[d] = _lin_add(middle, mul(-1.0, half)), _lin_add(middle, half)
+        return lo, hi
+
+    def _where_followed(self, which: str) -> list:
+        """`(axis, middle)` where this carrier's place follows another that the chain has moved: that takes it along, and
+        no edit of its own does. Its middle is as far from that place as the chain found it."""
+        from palladion.timeline.presence import _read_targets
+
+        node = self._real.node
+        if node is None or node.parent is not None and node.parent.parent is not None:
+            return []  # drawn inside another: what it follows is told in that one's coordinates
+        c, known = self._vs.captured, {}
+        moved = {id(w._real.node): w for w in self._vs.views.values() if w is not self and w._ops and w._real.node is not None}
+
+        def now(e):
+            """What a read is once the chain's edits so far are made."""
+            if e.op != X.Op.Read or not hasattr(e.owner, "channel"):
+                return None
+            r, w = e.owner, moved.get(id(e.owner.node))
+            if w is None:
+                return X.read(replace(r, captured=c))
+            if r.channel in ("anchor_box", "points_box") and (r.frame is None or r.frame.parent is None):
+                kind = r.channel[:-4]
+                if (id(w), kind) not in known:
+                    known[id(w), kind] = w._box(kind)
+                return X.lift(known[id(w), kind][r.component // 3][r.component % 3].value())
+            raise NotImplementedError(
+                f"{_caller_name()} under `.animate` reads the box of {self._real!r}, which goes by the turn or the place of "
+                f"{w._real!r} that the same chain has moved: write the move that reads it as an animation of its own after "
+                "this one")
+
+        out = []
+        for d, v in enumerate(node.current("translation")):
+            if is_expr(v) and any(id(r.node) in moved for r in _read_targets([v])):
+                at, = X.replace_leaves((v,), now)
+                lo, hi = (node.read_box(which, d + side, captured=c) for side in (0, 3))
+                out.append((d, Lin.of(add(at, less(mul(0.5, add(lo, hi)), node.read("translation", d, captured=c))))))
+        return out
+
+    def _edited_box(self, which: str, ops: list, role) -> tuple[list, list]:
+        c, node = self._vs.captured, self._real.node
         role = self._real if role is None else role
 
         def edge(d):

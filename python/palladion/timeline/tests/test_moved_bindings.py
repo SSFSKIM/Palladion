@@ -570,3 +570,23 @@ def test_moves_of_a_followed_place_that_do_not_add_up_are_refused():
 
     with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT.*follows a value.*Sequential"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("first", [lambda g: g.scale(2), lambda g: g.shift(P.UP), lambda g: g.rotate(1.)],
+                         ids=["scale", "shift", "turn"])
+@pytest.mark.parametrize("then", [lambda g: g.to_corner(P.DR), lambda g: g.scale(.5, about_edge=P.RIGHT)], ids=["corner", "edge"])
+def test_a_chain_places_a_group_by_where_a_member_that_follows_another_has_gone(pld_ir, first, then):
+    ends = []
+    for i, chained in enumerate((True, False)):
+        a, b = P.Square(1, key="a").shift(P.LEFT), P.Square(.5, key="b")
+        b.always.next_to(a, P.RIGHT, buff=1)
+        g, s = P.VGroup(a, b), P.Scene(fps=10)
+        s.add(g)
+        for step in ((lambda x: then(first(x)),) if chained else (first, then)):
+            s.play(step(g.animate))
+        s.wait(.2)
+        (folder := pld_ir.tmp / str(i)).mkdir()
+        ev = Evaluated(pld_ir.exe, s, folder)
+        ends.append([ev.points(k, len(ev.frames) - 1) for k in "ab"])
+    for one, other in zip(*ends, strict=True):
+        np.testing.assert_allclose(one, other, atol=1e-6)
