@@ -14,10 +14,10 @@ using namespace graph;
 using namespace parts;
 using U = std::uint32_t;
 
-constexpr char kCells[] = "lens_cells", kRead[] = "lens_read", kTaps[] = "lens_taps", kTiles[] = "lens_tiles";
+constexpr char kRead[] = "lens_read", kTaps[] = "lens_taps", kTiles[] = "lens_tiles";
 
 struct Push {
-  std::uint64_t table = 0, products = 0, light = 0, sums = 0, copy = 0;
+  std::uint64_t table = 0, products = 0, light = 0, copy = 0;
   std::int32_t corner[2]{};
   U parts[2]{}, size[2]{}, reach[2]{};
   U halvings = 0, adding = 0, disc = 0, tiles = 0, reads = 0, copies = 0;
@@ -33,12 +33,12 @@ const Copy& copy_of(const void* frame, std::span<const Node* const> nodes) {
 }
 std::array<U, 2> light_size(const Copy& c) { return {c.across() + 2 * c.reach[0], c.down() + 2 * c.reach[1]}; }
 
-enum Slot : U { kTable, kLight, kSums, kProducts };
+enum Slot : U { kTable, kLight, kProducts };
 Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
   using enum gpu::Access;
   Fragment f;
   f.cpu = true;
-  f.slots = {{"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"light"}, {"sums"}, {"products", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  f.slots = {{"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"light"}, {"products", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
   const auto pass = [&](U k, std::vector<UseTemplate> uses, const char* count, std::uint64_t fs) {
     PassTemplate p;
     p.name = kLensPasses[k];
@@ -54,10 +54,8 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
   for (std::size_t e = 0; e < shapes.front().inputs[0].size(); ++e) light.push_back({SlotRef::input(0, std::int32_t(e)), Read, stage});
   pass(0, std::move(light), kRead, 100'000);
   f.passes.back().table = kProducts;
-  pass(1, {{SlotRef::own(kLight), Read, stage}, {SlotRef::own(kSums), Write, stage}}, kCells, 200'000);
-  pass(2, {{SlotRef::own(kTable), Read, stage}, {SlotRef::own(kLight), Read, stage}, {SlotRef::own(kSums), Read, stage}, {SlotRef::output(), Write, stage}}, kTaps,
-       20'000);
-  pass(3, {{SlotRef::output(), ReadWrite, stage}}, kTiles, 40'000'000);
+  pass(1, {{SlotRef::own(kTable), Read, stage}, {SlotRef::own(kLight), Read, stage}, {SlotRef::output(), Write, stage}}, kTaps, 20'000);
+  pass(2, {{SlotRef::output(), ReadWrite, stage}}, kTiles, 40'000'000);
   return f;
 }
 
@@ -68,8 +66,8 @@ Sizes sizes(const SizeContext& c) {
     if (c.nodes.front()->inputs[0].size() != of.from.size()) throw std::invalid_argument("world2d: a copy's node reads another picture's parts");
     const auto size = light_size(of);
     const std::uint64_t cells = std::uint64_t(size[0]) * size[1], own = std::uint64_t(of.across()) * of.down();
-    s.slots = {4 * of.table.size(), 16 * cells, 16 * cells, std::max<std::uint64_t>(8, 8 * of.from.size())};
-    s.counts = {{kCells, cells, {}}, {kRead, cells << (2 * of.name.halvings), {}}, {kTaps, own * (4 * std::uint64_t(of.table.size() / 4) + 8), {}}, {kTiles, of.place.tiles(), {}}};
+    s.slots = {4 * of.table.size(), 16 * cells, std::max<std::uint64_t>(8, 8 * of.from.size())};
+    s.counts = {{kRead, cells << (2 * of.name.halvings), {}}, {kTaps, own * (2 * of.reach[1] + 3), {}}, {kTiles, of.place.tiles(), {}}};
   } catch (const std::exception& e) {
     s.error = *e.what() ? e.what() : "world2d: a copy could not be laid out";
   }
@@ -97,12 +95,8 @@ void record(RecordContext& c) {
       x = (size[0] + 7) / 8, y = (size[1] + 7) / 8;
       break;
     case 1:
-      p.light = e->address(c.uses[0][0]), p.sums = e->address(c.uses[1][0]);
-      x = (size[0] + 63) / 64, y = (size[1] + 63) / 64;
-      break;
-    case 2:
-      p.table = e->address(c.uses[0][0]), p.light = e->address(c.uses[1][0]), p.sums = e->address(c.uses[2][0]), p.copy = e->address(c.uses[3][0]);
-      x = (of.across() + 7) / 8, y = (of.down() + 7) / 8;
+      p.table = e->address(c.uses[0][0]), p.light = e->address(c.uses[1][0]), p.copy = e->address(c.uses[2][0]);
+      x = (of.across() + 15) / 16, y = (of.down() + 15) / 16;
       break;
     default:
       p.copy = e->address(c.uses[0][0]);
@@ -121,7 +115,7 @@ Implementation lens_member() {
   i.forms = {kCopyForm, "", {{coverage2d::kLayerForm}}};
   const auto module = shaders::lens2d();
   i.exec.modules = {module};
-  for (const char* e : {"lensLight", "lensSums", "lensGather", "lensTiles"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "world2d." + std::string(e)});
+  for (const char* e : {"lensLight", "lensGather", "lensTiles"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "world2d." + std::string(e)});
   i.exec.plan = plan;
   i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<std::uint64_t>>{{4 * copy_of(c.frame, c.nodes).words()}, {}}; };
   i.exec.sizes = sizes;

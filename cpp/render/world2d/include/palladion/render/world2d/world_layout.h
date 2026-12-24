@@ -41,7 +41,9 @@
 // each, halves of premultiplied light, row after row, with one more on every side.
 #define COPY_TILE 16
 #define COPY_PART 64      // tiles each way of a part at most
-#define COPY_REACH 26     // the most cells that a disc reaches from its middle
-// The disc: for each row of cells from -reach to reach along y, how many cells beside the middle it holds whole (-1: not
-// even that one), and where its other weights begin, for the next cells outwards, the same on both sides; then the weights.
-#define DISC_ROW_WORDS 3
+#define COPY_REACH 10     // the most cells that a disc reaches from its middle
+// The disc: one over its area in cells; then for each row of cells from -reach to reach along y, a box as wide as the disc's
+// share of that row: how many cells beside the middle it holds whole (-1: not even that one), and the part (binary32) that
+// it has of the next one on either side.
+#define DISC_FIRST 1
+#define DISC_ROW_WORDS 2

@@ -59,9 +59,8 @@ struct Disc {
   std::array<std::uint32_t, 2> reach{};
   std::vector<std::uint32_t> words;
 };
-/// The weights of an elliptic disc with these radii, in cells, about the middle of one: each cell by how much of it lies in
-/// the disc, over the disc's area.
-Disc disc_weights(double rx, double ry);
+/// An elliptic disc with these radii, in cells, about the middle of one, by rows (world_layout.h).
+Disc disc_rows(double rx, double ry);
 
 struct FrameWorld {
   ir::Hash hash;  // of all the layers, in order

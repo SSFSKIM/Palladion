@@ -166,11 +166,12 @@ Path pathOf(uint4* L, float2 corner, float grain, out float most) {
         const float v0 = 0.5f * (v.x + v.y), v1 = 0.5f * (v.y + v.z);  // a pixel looks along the middles of its path's halves
         r = float2(min(r.x, min(v0, v1)), max(r.y, max(v0, v1)));
     }
-    p.dr = 0.5f * grain * clamp(most / (32.0f * grain), 1.0f, 2.0f);
-    p.ds = grain * max(most / (24.0f * grain), 0.5f);
     const float wide = r.y - r.x, long_ = s.y - s.x;
+    // Half a grain apart; a whole one where the pixels' own lines lie on the rows, as in a pan along an axis.
+    p.dr = grain == 1.0f && wide < 15.5f ? 1.0f : 0.5f * grain * clamp(most / (32.0f * grain), 1.0f, 1.5f);
+    p.ds = grain * max(most / (24.0f * grain), 0.5f);
     p.dr = max(p.dr, wide / float(kRows - 5u));
-    p.r0 = (floor(r.x / p.dr) - 1.0f) * p.dr;
+    p.r0 = r.x - p.dr;
     p.rows = uint(ceil((r.y - p.r0) / p.dr)) + 2u;
     const uint fits = min(kReads / p.rows, (kSums / p.rows - 1u) * kBlock);
     p.ds = max(p.ds, long_ / float(fits - 2u));

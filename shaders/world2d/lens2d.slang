@@ -1,9 +1,8 @@
 // engine.lens2d: a part of a kept picture as the lens blurs it, by a disc of one width (C4; world_layout.h says what it
-// holds). In three passes of its own and one that looks at the outcome:
+// holds). Two passes and one that looks at the outcome:
 //   lensLight   the picture as light, averaged down to the copy's cells, as far around the part as the disc reaches;
-//   lensSums    along each row of those, what the cells up to each add up to, in blocks of 64;
-//   lensGather  each cell's disc: of every row what it holds whole, by two of the sums, and the cells that its edge cuts,
-//               each by how much of it lies inside;
+//   lensGather  each cell's disc, row by row: as wide as the disc's share of that row, its ends within cells by their part.
+//               A group of 16 x 16 cells loads what all of them reach once, and sums it along the rows;
 //   lensTiles   what each tile of the copy is.
 #include "world_read.slang"
 
@@ -11,7 +10,6 @@ struct Lens {
     uint* table;         // Copy::table: the picture's parts, then the disc
     uint64_t* products;  // the picture's parts
     uint4* light;        // binary32
-    uint4* sums;
     uint* copy;
     int2 corner;         // the picture's cell where the first cell of `light` begins, from the first part's corner
     uint2 parts;         // of the picture
@@ -26,8 +24,6 @@ struct Lens {
     uint copies;
 };
 [[vk::push_constant]] ConstantBuffer<Lens> g;
-
-static const uint kBlock = 64u;
 
 // A cell of the picture, encoded.
 float4 pictureCell(int2 at) {
@@ -66,53 +62,68 @@ void lensLight(uint3 t : SV_DispatchThreadID) {
     g.light[t.y * g.size.x + t.x] = asuint(v * (1.0f / float(each * each)));
 }
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void lensSums(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
-    const uint row = 64u * group.y + lane;
-    if (row >= g.size.y) return;
-    const uint first = kBlock * group.x, at = row * g.size.x;
-    float4 sum = float4(0.0f);
-    for (uint x = first; x < min(first + kBlock, g.size.x); ++x) {
-        sum += asfloat(g.light[at + x]);
-        g.sums[at + x] = asuint(sum);
-    }
-}
-// Of the cells from a to b, at most kBlock of them, of the row that begins at `row`.
-float4 rowSum(uint row, uint a, uint b) {
-    float4 v = asfloat(g.sums[row + b]);
-    if (a % kBlock != 0u) v -= asfloat(g.sums[row + a - 1u]);
-    if (a / kBlock != b / kBlock) v += asfloat(g.sums[row + (a | (kBlock - 1u))]);
-    return v;
-}
-
 uint2 cells() { return uint2(g.tiles & 0xFFFFu, g.tiles >> 16) * uint(COPY_TILE) + 2u; }
 uint firstCell() { return ((g.tiles & 0xFFFFu) * (g.tiles >> 16) + 3u) & ~3u; }
 
+static const uint kSide = 16u, kMost = kSide + 2u * COPY_REACH, kBlock = 8u, kPitch = kMost + 1u;
+groupshared float4 sBefore[kMost * kPitch];  // by row: of all cells before each
+groupshared float4 sBlock[kMost * ((kMost + kBlock - 1u) / kBlock)];
+groupshared uint sDiffers;
+
 [shader("compute")]
-[numthreads(8, 8, 1)]
-void lensGather(uint3 t : SV_DispatchThreadID) {
-    const uint2 size = cells();
-    if (any(t.xy >= size)) return;
-    uint* disc = g.table + g.disc;
-    const uint rows = 2u * g.reach.y + 1u;
-    float* weights = (float*)(disc + DISC_ROW_WORDS * rows);
-    const uint x = t.x + g.reach.x;
-    float4 whole = float4(0.0f), edge = float4(0.0f);
-    for (uint j = 0u; j < rows; ++j) {
-        const int in = int(disc[DISC_ROW_WORDS * j]);
-        const uint row = (t.y + j) * g.size.x, first = disc[DISC_ROW_WORDS * j + 1u], many = disc[DISC_ROW_WORDS * j + 2u];
-        if (in >= 0) whole += rowSum(row, x - uint(in), x + uint(in));
-        for (uint k = 0u; k < many; ++k) {
-            const uint d = uint(in + 1) + k;
-            float4 v = asfloat(g.light[row + x + d]);
-            if (d != 0u) v += asfloat(g.light[row + x - d]);
-            edge += weights[1u + first + k] * v;
+[numthreads(256, 1, 1)]
+void lensGather(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint2 size = cells(), corner = kSide * group.xy;
+    if (any(corner >= size)) return;
+    if (lane == 0u) sDiffers = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    const uint2 reach = g.reach, region = min(corner + kSide + 2u * reach, g.size) - corner;
+    const uint blocks = (region.x + kBlock - 1u) / kBlock, row = lane / blocks, block = lane % blocks;
+    const uint4 first = g.light[corner.y * g.size.x + corner.x];
+    float4 upTo[kBlock];
+    float4 sum = float4(0.0f);
+    const uint many = row < region.y ? min(kBlock, region.x - block * kBlock) : 0u;
+    if (row < region.y) {
+        bool differs = false;
+        const uint at = (corner.y + row) * g.size.x + corner.x + block * kBlock;
+        for (uint i = 0u; i < many; ++i) {
+            const uint4 v = g.light[at + i];
+            differs = differs || any(v != first);
+            sum += asfloat(v);
+            upTo[i] = sum;
         }
+        sBlock[row * blocks + block] = sum;
+        if (differs) InterlockedOr(sDiffers, 1u);
     }
-    float4 v = max(weights[0] * whole + edge, float4(0.0f));
+    GroupMemoryBarrierWithGroupSync();
+    const uint2 own = uint2(lane & 15u, lane >> 4), cell = corner + own;
+    const bool inside = all(cell < size);
+    uint2* to = (uint2*)(g.copy + firstCell()) + (cell.y * size.x + cell.x);
+    if (sDiffers == 0u) {  // nothing there, or one colour
+        const float4 v = asfloat(first);
+        if (inside) *to = uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w));
+        return;
+    }
+    if (row < region.y) {
+        float4 before = float4(0.0f);
+        for (uint b = 0u; b < block; ++b) before += sBlock[row * blocks + b];
+        const uint at = row * kPitch + block * kBlock;
+        if (block == 0u) sBefore[at] = before;
+        for (uint i = 0u; i < many; ++i) sBefore[at + i + 1u] = before + upTo[i];
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (!inside) return;
+    uint* disc = g.table + g.disc;
+    float4 v = float4(0.0f);
+    for (uint j = 0u; j <= 2u * reach.y; ++j) {
+        const int in = int(disc[DISC_FIRST + DISC_ROW_WORDS * j]);
+        const float part = asfloat(disc[DISC_FIRST + DISC_ROW_WORDS * j + 1u]);
+        const uint x = (own.y + j) * kPitch + own.x + reach.x, right = uint(int(x) + in), left = uint(int(x) - in);
+        v += (1.0f - part) * (sBefore[right + 1u] - sBefore[left]) + part * (sBefore[right + 2u] - sBefore[left - 1u]);
+    }
+    v = max(asfloat(disc[0]) * v, float4(0.0f));
     v.w = v.w > 1.0f - 1.0f / 4096.0f ? 1.0f : v.w;  // the weights add up to one but for their rounding
-    ((uint2*)(g.copy + firstCell()))[t.y * size.x + t.x] = uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w));
+    *to = uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w));
 }
 
 groupshared uint sLeast[4], sMost[4];

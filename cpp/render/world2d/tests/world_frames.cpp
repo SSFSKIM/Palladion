@@ -1,6 +1,6 @@
 // Frames with layers in the world on a GPU: how far they are from sums by hand, what they look like, and what they cost.
 //
-//   pld-world2d check [HEIGHT]                     each effect alone, on drawings of ink and blots, against the mean of many
+//   pld-world2d check [HEIGHT [ONLY]]              each effect alone, on drawings of ink and blots, against the mean of many
 //                                                  sharp frames: over the disc, over the shutter, or both
 //   pld-world2d show SCENE HEIGHT FRAMES DIR       a scene's frames as PPM files (sRGB)
 //   pld-world2d times LAPS HEIGHT SCENE            the GPU's time by pass, the least of LAPS; meant for a machine of its own
@@ -87,18 +87,32 @@ Picture mean_of(Stage& s, const scene::SeenLayer& l, scene::Vec3 background, int
   return sum;
 }
 
-int check(int H) {
+/// With PLD_WORLD_PAIRS=DIR, both pictures of each comparison.
+void keep(const std::string& what, const Picture& a, const Picture& b) {
+  const char* dir = std::getenv("PLD_WORLD_PAIRS");
+  if (!dir) return;
+  std::filesystem::create_directories(dir);
+  static int count = 0;
+  std::string name = std::to_string(100 + count++) + "-" + what;
+  std::ranges::replace_if(name, [](char c) { return !std::isalnum(static_cast<unsigned char>(c)) && c != '.'; }, '-');
+  write(a, std::string(dir) + "/" + name + "-got.ppm"), write(b, std::string(dir) + "/" + name + "-sum.ppm");
+}
+
+int check(int H, const std::string& only) {
   Stage s;
   const int W = (H * 16 / 9 + 1) / 2 * 2;
   const float px = 8.f / float(H);
   const auto ground = drawing(3, 9, 6, px, true), marks = drawing(4, 7, 4, px, false);
   const scene::Vec3 light{.95f, .93f, .9f};
   int bad = 0;
-  const auto say = [&](const std::string& what, const Off& o, bool ok) {
+  const auto asked = [&](const std::string& what) { return what.find(only) != std::string::npos; };
+  const auto say = [&](const std::string& what, const Picture& a, const Picture& b, double mean = 2, double high = 6) {
+    const Off o = apart(a, b);
+    const bool ok = o.mean <= mean && o.high <= high;
+    keep(what, a, b);
     std::printf("%-58s mean %6.3f  99.9%% %6.2f  most %6.1f  contrast %.3f%s\n", what.c_str(), o.mean, o.high, o.most, o.contrast, ok ? "" : "  <-- OFF");
     std::fflush(stdout), bad += !ok;
   };
-  const auto spec = [](const Off& o) { return o.mean <= 2 && o.high <= 6; };
   const Affine2d home{1, 0, 0, 1, 0, 0};
   const auto moved = [&](double dx, double dy, double zoom = 1, double turn = 0) {  // px, over the whole shutter
     std::vector<Affine2d> m;
@@ -110,20 +124,16 @@ int check(int H) {
   };
   // A sharp one against its draws on the frame's own pixels.
   for (const Affine2d& m : {home, Affine2d{1, 0, 0, 1, .0113, .0047}, Affine2d{1.3, 0, 0, 1.3, .1, 0}, Affine2d{.96, .2, -.2, .96, 0, 0}})
-    for (const auto& c : {ground, marks}) {
-      const Off o = apart(s.draw(world({standing(c, {m})}, light), W, H), s.draw(world({changing(c, {m})}, light), W, H));
-      say("sharp, kept against drawn", o, o.mean < 1);
-    }
+    for (const auto& c : {ground, marks})
+      if (asked("sharp")) say("sharp, kept against drawn", s.draw(world({standing(c, {m})}, light), W, H), s.draw(world({changing(c, {m})}, light), W, H), 1, 1000);
   for (const double w : {.5, .8, 1., 1.3, 1.7, 2.5, 4., 7., 13., 24., 60.}) {
     const auto l = standing(marks, {{1, 0, 0, 1, .0113, .0047}}, 20, float(w) * px);
-    const Off o = apart(s.draw(world({l}, light), W, H), mean_of(s, l, light, W, H, w < 8 ? 200 : 700, 1), 0);
-    say("a disc " + std::to_string(w).substr(0, 4) + " px across", o, spec(o));
+    const std::string name = "a disc " + std::to_string(w).substr(0, 4) + " px across";
+    if (asked(name)) say(name, s.draw(world({l}, light), W, H), mean_of(s, l, light, W, H, w < 8 ? 200 : w < 30 ? 700 : 3000, 1));
   }
   const auto smear = [&](const std::string& name, const Content& c, std::vector<Affine2d> m, float blur = 0) {
     const auto l = standing(c, std::move(m), 20, blur * px);
-    const Picture got = s.draw(world({l}, light), W, H);
-    const Off whole = apart(got, s.draw(world({l}, light), W, H, true));
-    say(name + ", against its whole path", whole, spec(whole));
+    if (asked(name)) say(name + ", against its whole path", s.draw(world({l}, light), W, H), s.draw(world({l}, light), W, H, true));
   };
   for (const double v : {.3, .7, 1., 1.5, 2.2, 3., 4., 6., 10., 17., 30., 60., 120.}) {
     smear("a pan of " + std::to_string(v).substr(0, 4) + " px", marks, moved(v, 0));
@@ -134,11 +144,8 @@ int check(int H) {
   smear("a turn of 2 degrees", ground, moved(0, 0, 1, .035));
   smear("a pan of 25 px of a layer 5 px out of focus", marks, moved(25, 4), 5);
   smear("a pan of 25 px of a layer 1 px out of focus", marks, moved(25, 4), 1);
-  {
-    const auto l = standing(marks, moved(18, 5));
-    const Off o = apart(s.draw(world({l}, light), W, H, true), mean_of(s, l, light, W, H, 1, 64));
-    say("the whole path of 19 px, against 64 frames", o, spec(o));
-  }
+  if (const auto l = standing(marks, moved(18, 5)); asked("the whole path"))
+    say("the whole path of 19 px, against 64 frames", s.draw(world({l}, light), W, H, true), mean_of(s, l, light, W, H, 1, 64));
   std::printf("%d off\n", bad);
   return bad != 0;
 }
@@ -160,14 +167,16 @@ int times(int laps, int H, const std::string& name) {
   Stage s;
   const int W = (H * 16 / 9 + 1) / 2 * 2;
   const auto scene = scene_named(name, s, 8.f / float(H));
-  std::map<std::string, double> best;
+  std::map<std::string, double> best;  // by pass, of all nodes of a kind
   const auto world = frame_world(scene(10), W, H, s.resources, s.store->cells());
   std::printf("{\"scene\": \"%s\", \"height\": %d, \"layers\": %u, \"screens\": %.1f, \"parts\": %zu, \"copies\": %zu", name.c_str(), H, world->layers, world->screens,
               world->read.size(), world->copies.size());
   s.draw(scene(10), W, H);
   for (int lap = 0; lap < laps; ++lap) {
     s.draw(scene(10), W, H, false, true);
-    for (const auto& [pass, us] : s.times) {
+    std::map<std::string, double> now;
+    for (const auto& [pass, us] : s.times) now[pass.substr(pass.rfind('.', pass.rfind('.') - 1) + 1)] += us;
+    for (const auto& [pass, us] : now) {
       auto& b = best.try_emplace(pass, 1e30).first->second;
       b = std::min(b, us);
     }
@@ -181,10 +190,10 @@ int times(int laps, int H, const std::string& name) {
 
 int main(int argc, char** argv) try {
   const std::string what = argc > 1 ? argv[1] : "";
-  if (what == "check") return check(argc > 2 ? std::stoi(argv[2]) : 270);
+  if (what == "check") return check(argc > 2 ? std::stoi(argv[2]) : 270, argc > 3 ? argv[3] : "");
   if (what == "show" && argc == 6) return show(argv[2], std::stoi(argv[3]), std::stoi(argv[4]), argv[5]);
   if (what == "times" && argc == 5) return times(std::stoi(argv[2]), std::stoi(argv[3]), argv[4]);
-  std::fprintf(stderr, "usage: check [HEIGHT] | show SCENE HEIGHT FRAMES DIR | times LAPS HEIGHT SCENE\n");
+  std::fprintf(stderr, "usage: check [HEIGHT [ONLY]] | show SCENE HEIGHT FRAMES DIR | times LAPS HEIGHT SCENE\n");
   return 2;
 } catch (const std::exception& e) {
   std::fprintf(stderr, "%s\n", e.what());

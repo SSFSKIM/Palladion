@@ -125,9 +125,9 @@ inline std::vector<Content> art(Stage& s, float px) {
   return all;
 }
 
-/// `count`: how many layers of the art lie one behind another, from 200 units to 6 before an eye that travels; the nearest
-/// ones smear, the last two are far out of focus.
-inline Scene travel(std::vector<Content> art, int count, double speed, double aperture) {
+/// `count`: how many layers of the art lie one behind another, from 200 units to 6 before an eye that travels, the first of
+/// them (which hides all) once; the nearest ones smear, and the last `wide` are far out of focus, the others at most a little.
+inline Scene travel(std::vector<Content> art, int count, double speed, double aperture, int wide) {
   return [=](int f) {
     const double t = double(f) / 24, open = .5 / 24;
     std::vector<scene::SeenLayer> layers;
@@ -135,8 +135,8 @@ inline Scene travel(std::vector<Content> art, int count, double speed, double ap
       const double far = 200 * std::pow(6. / 200, double(k) / std::max(count - 1, 1));
       const auto seen = [&](double at) { return Eye{speed * at - .6, .1 * std::sin(at), 1.2 * speed * at}.sees(far); };
       const double z = far - 1.2 * speed * (t + .5 * open), focus = 30;
-      const double blur = aperture * 20 * std::fabs(z - focus) / (z * focus);
-      layers.push_back(standing(art[std::size_t(k) % art.size()], {seen(t), seen(t + .5 * open), seen(t + open)}, float(z), float(blur)));
+      const double blur = (k < count - wide ? aperture : .45) * 20 * std::fabs(z - focus) / (z * focus);
+      layers.push_back(standing(art[k ? 1 + std::size_t(k - 1) % (art.size() - 1) : 0], {seen(t), seen(t + .5 * open), seen(t + open)}, float(z), float(blur)));
     }
     return world(std::move(layers), {.4f, .5f, .7f});
   };
@@ -152,9 +152,9 @@ inline Scene still(std::vector<Content> art, int count) {
 
 inline Scene scene_named(const std::string& name, Stage& s, float px) {
   if (name == "still") return still(art(s, px), 14);
-  if (name == "average") return travel(art(s, px), 6, 1.5, .25);
-  if (name == "busy") return travel(art(s, px), 18, 4, .45);
-  if (name == "smears") return travel(art(s, px), 14, 4, 0);
+  if (name == "average") return travel(art(s, px), 6, 1.5, .02, 1);
+  if (name == "busy") return travel(art(s, px), 18, 4, .02, 2);
+  if (name == "smears") return travel(art(s, px), 14, 4, 0, 0);
   if (name == "leaf") {  // a dark leaf that goes out of focus over bright squares
     std::vector<Vec2> p;
     for (int i = 0; i < 60; ++i) {

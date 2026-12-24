@@ -22,11 +22,11 @@ constexpr std::uint32_t kIdentity = 0;
 std::uint32_t bits(double v) { return std::bit_cast<std::uint32_t>(float(std::fabs(v) < 0x1p-60 ? 0 : v)); }
 constexpr Affine2d kStay{1, 0, 0, 1, 0, 0};
 
-/// 2^(n/4).
+/// 2^(n/8).
 double rung(int n) {
-  constexpr double part[4] = {1, 1.189207115002721, 1.4142135623730951, 1.681792830507429};
-  const int k = n & 3;
-  return std::ldexp(part[k], (n - k) / 4);
+  constexpr double part[8] = {1, 1.0905077326652577, 1.189207115002721, 1.2968395546510096, 1.4142135623730951, 1.5422108254079407, 1.681792830507429, 1.8340080864093424};
+  const int k = n & 7;
+  return std::ldexp(part[k], (n - k) / 8);
 }
 
 /// The parts of a picture on a grid of its own that a frame looks at: `tiles` a part each way.
@@ -140,7 +140,7 @@ std::uint32_t Maker::copy(const CopyName& name, const Box& box, const std::share
   c.name = name, c.place = place, c.adding = adds(*content);
   std::array<double, 2> r;
   for (std::size_t i = 0; i < 2; ++i) r[i] = .5 * double(name.disc[i]) * std::ldexp(double(name.cells[i]), -int(name.halvings));
-  Disc disc = disc_weights(r[0], r[1]);
+  const Disc disc = disc_rows(r[0], r[1]);
   c.reach = disc.reach;
   if (std::max(disc.reach[0], disc.reach[1]) > COPY_REACH) throw std::logic_error("world2d: a disc wider than its cells allow");
   // The cells of the picture that it is made from, of the layer's grid.
@@ -163,23 +163,25 @@ void Maker::copies(const std::shared_ptr<const scene::PictureContent>& content, 
   auto& w = records.back();
   const double d = std::max(disc, kAllDisc), square = d * d;
   // What cells and their spline spread, 5/12 of their square, is taken from the disc, which must keep most of its own.
-  const double cell = std::min(std::sqrt((.35 * square + 4. / 3) / (20. / 3)), std::max(1., d / 24));
+  const double cell = std::min(std::sqrt((.35 * square + 4. / 3) / (20. / 3)), std::max(1., d / 10));
   std::array<double, 2> wide;  // of a cell of the copy, units
   CopyName name{content->hash, {}, UINT32_MAX, {}, 0, 0};
-  for (std::size_t i = 0; i < 2; ++i) {
-    // Of the picture's cells: near its own at rest, so that light is averaged and not its code; coarser for a wide disc.
-    const double want = std::min(cell / scale[i], std::clamp(d / scale[i] / 24, .5 / rest, 1 / rest));
-    name.cells[i] = coverage2d::layer_cells(rest, std::exp2(-.5 * std::floor(2 * std::log2(2 * rest * want) + 1e-6)));
-    name.halvings = std::min(name.halvings, std::uint32_t(std::max(0., std::floor(std::log2(cell / scale[i] * double(name.cells[i])) + 1e-6))));
-  }
+  // The picture's cells: near its own at rest, so that light is averaged and not its code; coarser for a wide disc.
+  const auto from = [&](std::size_t i) { return std::clamp(d / scale[i] / 24, .5 / rest, 1 / rest); };
+  for (std::size_t i = 0; i < 2; ++i) name.halvings = std::min(name.halvings, std::uint32_t(std::max(0., std::round(std::log2(cell / scale[i] / from(i))))));
   std::array<int, 2> n;
   double share = 0;
+  // Two widths a step apart, mixed, show as a rim where a wide disc has a sharp edge, so there the steps are half as long.
+  const int step = d < 10 ? 2 : 1;
   for (std::size_t i = 0; i < 2; ++i) {
+    // The coarsest cells, in steps of 2^(1/2), that are as fine as wanted.
+    const double want = cell / scale[i] / std::ldexp(1., int(name.halvings));
+    name.cells[i] = coverage2d::layer_cells(rest, std::exp2(-.5 * std::floor(2 * std::log2(2 * rest * want) + 1e-6)));
     wide[i] = std::ldexp(1 / double(name.cells[i]), int(name.halvings));
     const double px = wide[i] * scale[i], own = std::max(square + 4. / 3 - 20. / 3 * px * px, kLeastDisc * kLeastDisc * square);
     const double units = std::sqrt(own) / scale[i];
-    n[i] = int(std::floor(4 * std::log2(units)));
-    const double a = rung(n[i]), b = rung(n[i] + 1);
+    n[i] = step * int(std::floor(8 / step * std::log2(units)));
+    const double a = rung(n[i]), b = rung(n[i] + step);
     share += .5 * std::clamp((units * units - a * a) / (b * b - a * a), 0., 1.);
   }
   const Affine2d to_copy = after({1 / wide[0], 0, 0, -1 / wide[1], 0, 0}, back);
@@ -192,7 +194,7 @@ void Maker::copies(const std::shared_ptr<const scene::PictureContent>& content, 
     const double part = (1 - sharp) * (k ? share : 1 - share);
     if (!(part > 0)) continue;
     std::array<Box, 1> reach;
-    for (std::size_t i = 0; i < 2; ++i) name.disc[i] = float(rung(n[i] + k));
+    for (std::size_t i = 0; i < 2; ++i) name.disc[i] = float(rung(n[i] + step * k));
     const Box seen = widened(box, .5 * double(name.disc[0]) + 3 * wide[0], .5 * double(name.disc[1]) + 3 * wide[1]);
     reach[0] = mapped({1 / wide[0], 0, 0, -1 / wide[1], 0, 0}, seen);
     // Its tiles, and those of the frame's parts.
@@ -335,39 +337,24 @@ CopyName copy_name(std::span<const Value> p) {
   return {p[0].hash, {p[1].f[0], p[1].f[1]}, p[2].u, {p[3].f[0], p[3].f[1]}, p[4].i, p[5].i};
 }
 
-Disc disc_weights(double rx, double ry) {
+Disc disc_rows(double rx, double ry) {
   if (!(rx > 0 && ry > 0 && rx < 1e3 && ry < 1e3)) throw std::invalid_argument("world2d: a disc without a size");
   Disc out;
   out.reach = {std::uint32_t(std::floor(rx + .5)), std::uint32_t(std::floor(ry + .5))};
-  const int X = int(out.reach[0]), Y = int(out.reach[1]), rows = 2 * Y + 1;
-  // Of a cell, over strips of it: how much of each strip's length the disc has.
-  constexpr int kStrips = 64;
-  std::vector<double> all(std::size_t(rows) * std::size_t(X + 1));
+  const int Y = int(out.reach[1]);
+  const auto area = [&](double y) {  // of the disc up to y, over its half widths
+    const double v = std::clamp(y / ry, -1., 1.);
+    return rx * ry * .5 * (v * std::sqrt(1 - v * v) + std::asin(v));
+  };
   double sum = 0;
-  for (int y = -Y; y <= Y; ++y)
-    for (int s = 0; s < kStrips; ++s) {
-      const double v = (y - .5 + (s + .5) / kStrips) / ry, half = v * v < 1 ? rx * std::sqrt(1 - v * v) : 0;
-      for (int x = 0; x <= X; ++x) {
-        const double part = std::max(0., std::min(half, x + .5) - std::max(-half, x - .5)) / kStrips;
-        all[std::size_t(y + Y) * std::size_t(X + 1) + std::size_t(x)] += part;
-        sum += x ? 2 * part : part;
-      }
-    }
-  const float whole = float(1 / sum);
-  std::vector<float> weights;
-  out.words.resize(std::size_t(rows) * DISC_ROW_WORDS);
-  for (int y = 0; y < rows; ++y) {
-    const double* row = &all[std::size_t(y) * std::size_t(X + 1)];
-    int in = 0;
-    while (in <= X && row[in] > 1 - 1e-9) ++in;
-    int end = X;
-    while (end >= in && !(row[end] > 0)) --end;
-    std::uint32_t* w = &out.words[std::size_t(y) * DISC_ROW_WORDS];
-    w[0] = std::uint32_t(in - 1), w[1] = std::uint32_t(weights.size()), w[2] = std::uint32_t(end - in + 1);
-    for (int x = in; x <= end; ++x) weights.push_back(float(row[x] / sum));
+  out.words.push_back(0);
+  for (int y = -Y; y <= Y; ++y) {
+    const double half = area(y + .5) - area(y - .5), whole = std::floor(half - .5);
+    out.words.push_back(std::uint32_t(std::int32_t(whole)));
+    out.words.push_back(std::bit_cast<std::uint32_t>(float(half - .5 - whole)));
+    sum += 2 * half;
   }
-  out.words.push_back(std::bit_cast<std::uint32_t>(whole));
-  for (const float w : weights) out.words.push_back(std::bit_cast<std::uint32_t>(w));
+  out.words[0] = std::bit_cast<std::uint32_t>(float(1 / sum));
   return out;
 }
 
