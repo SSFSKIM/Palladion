@@ -3186,7 +3186,7 @@ def RadialGradientEnd(builder):
 # has no box and takes no part in a layout.
 #
 # Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
-# that is a clip; a user on an in-world card; the interpolation OkLab.
+# that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0.
 class SoftPicture(object):
     __slots__ = ['_tab']
 
@@ -3260,7 +3260,7 @@ def SoftPictureEnd(builder):
 
 # An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
 # unit act as on a gradient. Before them its own Translation, turn about z (Angle) and Scale act, x and y alone, so that
-# it slides, turns and grows as anything else does; the other transform properties are not read.
+# it slides, turns and grows as anything else does. Its Rotation is not read, and a Skew but a constant 0 is refused.
 class ImagePaint(object):
     __slots__ = ['_tab']
 
@@ -3863,8 +3863,8 @@ def FormLampEnd(builder):
 # pixel, times
 #   clamp(gain / (1 + (|lamp - P| / reach)^2) - cut, 0, 1)     and, unless both are 0,
 #   clamp((1 - n.z - rim_from) / (rim_to - rim_from), 0, 1).
-# PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite paints
-# the colour alone. It is a definition as a gradient is.
+# PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
+# paints the colour alone. It is a definition as a gradient is.
 class FormPaint(object):
     __slots__ = ['_tab']
 
@@ -4709,8 +4709,7 @@ class Path2D(object):
             return obj
         return None
 
-    # A RestMesh, for the paints whose unit is Rest. Several paths may name one. None on a path with a warp, or without a
-    # source.
+    # A RestMesh, for the paints whose unit is Rest: a WarpClip on such a path is refused. Several paths may name one.
     # Path2D
     def Rest(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
@@ -14425,8 +14424,32 @@ class FillLight(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
+    # A vector for each value: a surface of normal n gets value * max(1 + dot(lean, n), 0). Absent where all are 0.
+    # FillLight
+    def Lean(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 12
+            obj = Vec3f()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # FillLight
+    def LeanLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # FillLight
+    def LeanIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
 def FillLightStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def FillLightAddValues(builder, values):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(values), 0)
@@ -14439,6 +14462,12 @@ def FillLightAddSteps(builder, steps):
 
 def FillLightStartStepsVector(builder, numElems):
     return builder.StartVector(2, numElems, 2)
+
+def FillLightAddLean(builder, lean):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(lean), 0)
+
+def FillLightStartLeanVector(builder, numElems):
+    return builder.StartVector(12, numElems, 4)
 
 def FillLightEnd(builder):
     return builder.EndObject()
@@ -14952,8 +14981,16 @@ class Tier1Draw(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # Of a translucent scene-referred one: at no time in the whole scene is it opaque. False for one that only fades now.
+    # Tier1Draw
+    def Glass(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def Tier1DrawStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def Tier1DrawAddEntity(builder, entity):
     builder.PrependUint32Slot(0, entity, 0)
@@ -14984,6 +15021,9 @@ def Tier1DrawAddDoubleSided(builder, doubleSided):
 
 def Tier1DrawAddCastsShadows(builder, castsShadows):
     builder.PrependBoolSlot(8, castsShadows, 0)
+
+def Tier1DrawAddGlass(builder, glass):
+    builder.PrependBoolSlot(9, glass, 0)
 
 def Tier1DrawEnd(builder):
     return builder.EndObject()

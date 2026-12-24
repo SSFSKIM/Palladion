@@ -155,8 +155,8 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
               std::string_view mode, const ir::Hash& build, std::string_view arm, U pool, U window, U queueMs, U ahead) {
   source::Parts parts;
   parts.under = !arm.ends_with("views2-");
-  parts.two_views = !parts.under || arm.ends_with("views2");
-  parts.lit = arm.ends_with("lit");
+  parts.two_views = !parts.under || arm.ends_with("2");
+  parts.lit = arm.ends_with("lit") || arm.ends_with("given2");
   if (arm.ends_with("tiles")) parts.tile_layers = true;
   if (arm == "regions") parts.reads = regions::ViewReads::ActiveTiles;
   // The controls restore the arithmetic of the composite or the output, which a form holds in one kernel of its own.
@@ -266,6 +266,7 @@ int main(int argc, char** argv) try {
   // views2, surface-views2: a moving shutter from two views and a lookup in place of one view for every step. With a -:
   // what both views hide is not looked for.
   // tiles, surface-tiles: on Apple, a view's layers kept in tile memory.
+  // given2, surface-given2: the same from views that nodes of their own draw and light, as a frame with shadows has them.
   // lit, surface-lit: each view shaded from its surfaces, with no shadow.
   const std::string_view arm = argc >= 10 ? argv[9] : "";
   const bool set = argc == 14;
@@ -278,7 +279,7 @@ int main(int argc, char** argv) try {
   const bool lengthy = mode == "long";
   require(argc == 9 ? trace || mode == "lavapipe" || mode == "hardware" || control
             : lengthy ? (arm == "plain" || arm == "kept") && count >= 4 * source::rate::kLongEnds
-                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" || arm == "views2" || arm == "views2-" || arm == "lit" ||
+                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" || arm == "views2" || arm == "views2-" || arm == "given2" || arm == "lit" ||
                                                                                           (timed && arm.starts_with("surface"))),
           "unknown executor or rate arm");
   require(media::validate(format).empty() && count >= 3 && steps, "invalid movie settings");

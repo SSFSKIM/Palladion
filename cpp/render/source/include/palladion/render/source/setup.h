@@ -26,11 +26,15 @@ struct Parts {
   regions::ViewReads reads = regions::ViewReads::Whole;
   // On Apple's GPUs a view's transparent layers in tile memory (view3d::Layers::TileMemory).
   bool tile_layers = std::getenv("PALLADION_TILE_LAYERS") != nullptr;  // scratch: a switch for both arms of a timed run
-  // The node that a source with TodayRoots::two_views asks for (Vulkan alone).
+  // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's
-  // And those that one with TodayRoots::lit asks for (Vulkan alone).
-  bool lit = false;
+  // And those that one with TodayRoots::lit asks for (Vulkan alone). A source of a registry that has them draws a frame
+  // with a lamp that casts through them by itself (PackageSource).
+  bool lit = true;
+  // Whether the device has rays (gpu::RayFacts::enabled), for the nodes of the lamps' shadows. Without, such a source
+  // refuses a frame with one, by name.
+  bool rays = false;
   // And those that one with TodayRoots::cards asks for (Vulkan alone, with "coverage2d" and its layers).
   bool cards = false;
   // In place of the folds, and of the output kinds with their fused forms.
@@ -58,7 +62,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot&,
                                                            std::shared_ptr<const package::Package> shaders);
 
-// The registry with the node that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
+// The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);
 

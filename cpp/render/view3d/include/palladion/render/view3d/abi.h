@@ -3,31 +3,60 @@
 
 namespace palladion::render::view3d::abi {
 
+// places.slang: where a draw stands in the scene's world at a step, and what it looks like. Neither has the camera or the
+// exposure in it, so what holds still has the same ones in every frame.
+struct Place {
+  float turn[9];           // the matrix without the translation, column after column
+  float high[3], low[3];   // the translation as the sum of two
+  std::uint32_t word;      // kMirrors; the other bits are its writer's
+};
+inline constexpr std::uint32_t kMirrors = 1;
+struct Look {
+  float base[4], emission[4], params[4];
+  std::uint32_t meta[4];  // as DrawRecord's; none of them mirrors
+};
+static_assert(sizeof(Place) == 64 && sizeof(Look) == 64);
+// Draws that follow one another, whose places and looks lie together.
+struct Run {
+  std::uint64_t places, looks;
+  std::uint32_t first, pad;  // the draw of the first of each
+};
+static_assert(sizeof(Run) == 24);
+inline constexpr std::uint32_t kRunFrom = 12;  // of Chunk::looks and places: the run, over the flags of its draw
+inline constexpr std::uint32_t kMostRuns = 1u << (32 - kRunFrom);
+
 // Per recording only. Handles follow pointers and scalars in both Slang targets.
-// raster.slang: draw is the original mesh draw index, or 6 * first_glyph for cards.
+// raster.slang: `first` is the number of the first triangle, less one, or 6 * first_glyph for cards.
 struct Raster {
-  std::uint64_t step, draws, vertices, indices;
-  std::uint32_t draw, double_sided;
+  std::uint64_t step, draws, runs, chunks, meshes;
+  std::uint32_t first, bits;
   std::uint64_t glyphs, curves, words;
   std::uint64_t heads, counter, nodes;
-  std::uint64_t shaded;
-  std::uint32_t first_id, pad;
+  std::uint64_t shaded;  // of a build whose fragments light what is transparent
   std::uint64_t opaque_depth, opaque_draw;
 };
 static_assert(sizeof(Raster) == 120);
 
-// shade.slang: what a view's kernels shade from. `meshes`, by Chunk::mesh, are the frame's resident ones by place and
-// then its surfaces given as a formula, in the order of the view's list.
+// shade.slang: what a view's triangles are drawn and shaded from. The same at every step.
 struct Chunk {
-  std::uint32_t draw, mesh, vertices, indices;  // the last two in words from the mesh's address
+  std::uint32_t draw, place;    // the place in the numbers of its run: of what stands once, the draw
+  std::uint32_t looks, places;  // the runs that have the draw's look and the place, from kRunFrom on, over the draw's flags
+  std::uint32_t mesh;           // of the meshes', DrawSet::meshes and then its surfaces given as a formula
+  std::uint32_t indices;        // the first of the chunk's
+  std::uint32_t triangles;
 };
-static_assert(sizeof(Chunk) == 16);
-struct Shaded {
-  std::uint64_t step, draws, chunks, bits;  // the chunks' count in the high half of `bits`; then the meshes' addresses
+static_assert(sizeof(Chunk) == 28);
+struct Mesh {
+  std::uint64_t vertices, indices;  // a formula's surface's at the step
 };
-static_assert(sizeof(Shaded) == 32);
-inline constexpr std::uint32_t kCardChunk = UINT32_MAX;  // Chunk::mesh of a card's picture, whose CardPicture is `vertices`
-// card_picture.slang: after the chunks, one for each card read as a picture, and then the words of their places.
+static_assert(sizeof(Mesh) == 16);
+struct Shaded {  // then a Mesh each, and after them a Run each
+  std::uint64_t step, draws, runs, chunks, more;  // `more`: the chunks after the first `count`
+  std::uint32_t bits, count, pictures, pad;       // `pictures`: how many of them are cards', whose CardPictures follow
+};
+static_assert(sizeof(Shaded) == 56);
+inline constexpr std::uint32_t kCardChunk = UINT32_MAX;  // Chunk::mesh of a card's picture, whose CardPicture is `indices`
+// card_picture.slang: after the cards' chunks, one for each card read as a picture, and then the words of their places.
 struct CardPicture {
   float plane[4];
   std::uint32_t draw, id;  // its chunk's first number
@@ -49,15 +78,14 @@ inline constexpr std::uint32_t kRunTiles = 16;  // the most tiles of one run
 inline constexpr std::uint32_t kRunBytes = 8, kCardDraws = 32;  // of a run, and of what follows the pictures' addresses
 inline constexpr std::uint32_t kBin = 8;  // px
 inline constexpr std::uint32_t kFlatNodes = 8;  // the most nodes that flat things joining a list ask for at once
-inline constexpr std::uint32_t kAddresses = 14;  // addresses.slang's, a dispatch
-struct Addresses {
-  std::uint64_t to;
-  std::uint32_t first, count;
-  std::uint64_t at[kAddresses];
+struct Addresses {  // addresses.slang's
+  std::uint64_t from, to;
+  std::uint32_t words, pad;  // of 8 bytes
 };
-static_assert(sizeof(Addresses) == 128);
+static_assert(sizeof(Addresses) == 24);
+inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
-// images.slang: a draw's images are entries of this size among the draws' records, the first of them what its corners hold.
+// images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold.
 struct ImageHead {
   std::uint32_t uv[2], tangent;  // in words from the draw's vertices
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
@@ -69,12 +97,22 @@ struct SurfaceImage {
   std::uint64_t image, sampler;  // handles
 };
 static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48);
+// shaders/rays/let_by.slang: an image that lets light through its surface, for a kernel that asks rays.
+struct RayImage {
+  SurfaceImage image;
+  std::uint64_t mesh;         // its range's address; 0 for a formula
+  std::uint32_t uv, indices;  // in words from there; of a formula, whether its triangles wind the other way about
+  std::uint32_t across, down, more;
+  float opacity;
+};
+static_assert(sizeof(RayImage) == 80);
 
 // resolve.slang: entities is zero without an ID output. report points to the edge
 // pool header (16 bytes, capacity in words), then max layers and truncated walk.
 // All row ranges of one view share that header and address the full-width image.
 // pixels.slang names the same number.
 inline constexpr std::uint32_t kTilesPerRow = 64;
+inline constexpr std::uint32_t kNear = 4;  // fragments.slang's
 // The side in pixels of a group of csPixels and csTilePixels.
 inline constexpr std::uint32_t kPixelsSide = 8;
 // first_row: csResolve's first row, with its first group of eight columns in the high half;

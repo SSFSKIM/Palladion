@@ -124,6 +124,12 @@ struct Form {
   ///   - a retry carries no private one over from the attempt before it, and makes it again.
   /// Of a form whose every component is a Structure (Registry::add_form).
   bool names_inputs = false;
+  /// Its records lie where those of its producer's inputs do, and are read by their places. An input that is made again
+  /// may lay its own out in another order (a list that many threads add to at once), and after an overflow the inputs may
+  /// be made again though they were clean: they were sent with what failed. So a retry carries no product of the form from
+  /// the attempt before it, and makes it again over the inputs that it has. Between frames the kind says the same by its
+  /// reuse (Reuse::Frame).
+  bool lies_as_inputs = false;
   // A frame that makes such products makes many, each with much scratch: the scheduler lets its own unit write them
   // (Resolution::own_unit), so that they share it, also where other frames wait for them. No key or plan has this.
   bool together = false;
@@ -851,6 +857,9 @@ struct RecordContext {
   /// Refused, naming the range; `record` then fails with that refusal. A context that holds no recording (one not made
   /// by `record`) refuses every pin the same way, naming the range and the cause in refusal().
   gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& range) const;
+  /// The same of a group's every range at once (gpu::Recording::pin): in its order the addresses of bytes and the handles of
+  /// textures, none where refused.
+  std::span<const std::uint64_t> pin(const std::shared_ptr<gpu::ResidentGroup>& group) const;
   /// The refusal of a pin this context could not take for want of a recording, or of a bump the checking encoder
   /// refused (below), by name ("" when none was refused).
   ///
