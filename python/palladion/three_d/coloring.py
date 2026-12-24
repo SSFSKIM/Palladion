@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
@@ -127,6 +128,34 @@ class SurfaceHandle(Mobject):
         shine(self.node, type(self).__name__, getattr(self, "_closes", (False, False)), **{name: value})
 
     @property
+    def color_by(self):
+        """What number it is coloured by: "height", "x" or "y", "formula" for a function of u and v, "vertex" for a mesh's
+        own, or None for one that has a colour."""
+        by = self.node.color_by
+        return by and {"z": "height"}.get(by.value, by.value)
+
+    @color_by.setter
+    def color_by(self, value) -> None:
+        from palladion.mobject.handle import _guard_edit, is_view
+
+        if is_view(self) or _IN_CALL and stepping.CALL.get() is not None:
+            raise NotImplementedError("a surface keeps the number it is coloured by while the scene plays: give it `color_by=` a function "
+                                      "of u and v that reads a `ValueTracker`, and animate that")
+        _guard_edit(self)
+        if self.node.color_by is None:
+            surface_color(self.node, type(self).__name__, color=None, default="height", color_by=value, palette=None, color_range=None)
+        else:
+            self.node.color_by = replace(self.node.color_by, value=_value(self.node, value, type(self).__name__))
+
+    def set_fill_by_checkerboard(self, *colors, **kwargs):
+        refuse_checkerboard(f"{type(self).__name__}.set_fill_by_checkerboard(...)")
+
+    def set_fill_by_value(self, *args, **kwargs):
+        """Refused: Manim's name for `color_by=` with `palette=`."""
+        _refuse(f"{type(self).__name__}.set_fill_by_value(axes, colorscale=, axis=): a surface is coloured by value as it is made: "
+                "`color_by=\"height\"` (or \"x\", \"y\") with `palette=[(BLUE, -1), (GREEN, 0), (RED, 1)]`, whose numbers are its own heights")
+
+    @property
     def roughness(self):
         """How rough it is, from 0, polished, to 1: a number, or an `ImagePaint` that says it at each place."""
         return self._shine("roughness")
@@ -193,6 +222,11 @@ def _refuse(message: str):
 
     file, line = call_site()
     raise DiagnosticError("SURFACE_COLOR_INVALID", message, file, line)
+
+
+def refuse_checkerboard(what: str):
+    _refuse(f"{what}: a surface shows its shape by thin lines, `lines=(32, 32)`, and by its colours. Two colours by turns are a picture: "
+            "`color=P.ImagePaint([[a, b], [b, a]], repeat=16, pixelated=True)`, with a and b as three bytes")
 
 
 def refuse_lines(message: str):

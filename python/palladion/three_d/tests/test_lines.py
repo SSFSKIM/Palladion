@@ -50,3 +50,27 @@ def test_the_lines_stay_in_place_as_create_uncovers_the_surface():
               & {fb.PropertyId.TrimStart, fb.PropertyId.TrimEnd}
               for i in range(package.Composition().NodesLength()) if package.Composition().Nodes(i).KindType() == fb.NodeKind.Surface]
     assert stated == [{fb.PropertyId.TrimStart, fb.PropertyId.TrimEnd}, set()]
+
+
+def test_lines_have_a_colour_and_a_strokes_width():
+    lines = P.ParametricSurface(lambda u, v: (u, v, 0), lines=P.SurfaceLines((3, 4), color=P.RED, stroke_width=3)).node.lines
+    assert (lines.u, lines.v) == (4, 5) and lines.width == pytest.approx(.03) and lines.color == pytest.approx(tuple(P.RED))
+    whole = P.ParametricSurface(lambda u, v: (u, v, 0), color=P.BLUE, lines=P.SurfaceLines(color=P.RED)).node.lines
+    assert whole.u == P.ParametricSurface(lambda u, v: (u, v, 0), lines=True).node.lines.u
+
+
+def test_what_a_surface_is_coloured_by_can_be_set_and_manims_words_for_it_are_answered():
+    surface = P.ParametricSurface(lambda u, v: (u, v, u * v), palette="viridis")
+    stops = surface.node.color_by.stops
+    assert surface.color_by == "height"
+    surface.set(color_by="x")
+    assert surface.node.color_by.value == "x" and surface.node.color_by.stops == stops
+    surface.set(color_by=lambda u, v: u - v)
+    assert surface.color_by == "formula"
+    with pytest.raises(NotImplementedError, match="ValueTracker"):
+        surface.animate.set(color_by="x")
+    for wrong, says in ((lambda: P.ParametricSurface(lambda u, v: (u, v, 0), checkerboard_colors=[P.BLUE, P.RED]), "lines="),
+                        (lambda: surface.set_fill_by_checkerboard(P.BLUE, P.RED), "ImagePaint"),
+                        (lambda: surface.set_fill_by_value(axes=None, colorscale=[P.BLUE, P.RED]), "palette=")):
+        with pytest.raises(DiagnosticError, match=says):
+            wrong()

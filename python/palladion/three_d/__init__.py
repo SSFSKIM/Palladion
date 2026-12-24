@@ -7,7 +7,7 @@ from .images import ImagePaint
 from .mesh import Mesh
 from .model import Model
 from .solids import Arrow3D, Box, Cone, Cube, Cylinder, Dot3D, Extrusion, Line3D, Prism, SolidOfRevolution, Sphere, Torus
-from .surface import ParametricSurface
+from .surface import ParametricSurface, SurfaceLines
 
-__all__ = ["Camera", "ImagePaint", "Mesh", "Model", "ParametricSurface", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D", "Extrusion",
+__all__ = ["Camera", "ImagePaint", "Mesh", "Model", "ParametricSurface", "SurfaceLines", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D", "Extrusion",
            "SolidOfRevolution", "Arrow3D", "Curve3D", "ThreeDAxes"]
