@@ -1,4 +1,4 @@
-"""An act: what its first pose means."""
+"""An act: what its first pose means, and a value that goes through numbers."""
 
 from __future__ import annotations
 
@@ -47,3 +47,32 @@ def test_a_mark_and_a_drawing_at_0(pld_ir, tmp_path) -> None:  # noqa: F811
     s.play(P.Act(man, {0: {"head": {"at": (1, 1)}}, 1: {"head": {"at": (1, 1)}}}), P.Act(face, {0: "glad", 1: "glad"}))
     assert face.get_width() == pytest.approx(2)
     assert all(np.allclose(place(r, head), (1, 1)) for r in values(s, tmp_path, pld_ir))
+
+
+def test_a_value_goes_through_numbers(pld_ir, tmp_path) -> None:  # noqa: F811
+    """One smooth way, at each number on its moment, at rest where two are equal, and never past them unless `push` says so."""
+    s, a, b, c = P.Scene(fps=20), P.ValueTracker(0), P.ValueTracker(4), P.ValueTracker(0)
+    for n, v in zip("abc", (a, b, c)):
+        s.add(P.Dot((v.value, 0, 0), key=n))
+    s.play(P.Act(a, {.3: 1, .8: .2, 1.4: 0}), P.Act(b, {0: 2, .5: 2, 1: 3}), P.Act(c, {.25: 1, .5: 0}, times=2))
+    first = P.Act(a, {.5: 1}, push=1)
+    s.play(first, b.animate.set_value(0), P.Act(c, {first.start + .5: 1}))  # each goes on from where it was left
+    rows = {n: np.array([place(r, n)[0] for r in values(s, tmp_path, pld_ir)]) for n in "abc"}
+    assert np.allclose(rows["a"][[0, 6, 16, 28]], (0, 1, .2, 0), atol=1e-6) and np.all(np.diff(rows["a"][6:29]) <= 1e-9)
+    assert np.allclose(rows["b"][:11], 2) and np.allclose(rows["b"][[20, 28]], 3) and rows["b"][20:28].max() < 3 + 1e-9
+    assert np.allclose(rows["c"][[5, 10, 15, 20, 28]], (1, 0, 1, 0, 0), atol=1e-6) and np.isclose(rows["c"][38], 1)
+    assert rows["a"][28:].max() > 1.05 and rows["a"][28:].min() < -.05
+    whole = keys(s, tmp_path, pld_ir)
+    assert keys(s, tmp_path, pld_ir, "--frames", "12:13", at=Fraction(12, 20)) == [whole[12]]
+
+
+def test_what_an_act_does_not_take_is_said() -> None:
+    v = P.ValueTracker(0)
+    for bad in ("up", P.ValueTracker(1).value, True, {"turn": 1}):
+        with pytest.raises(TypeError, match="through plain numbers, `P.Act"):
+            P.Act(v, {.3: bad})
+    with pytest.raises(TypeError, match="not through a figure's poses"):
+        P.Act(v, {.3: girl().rest})
+    for odd in (P.Dot(), P.ComplexValueTracker(1j)):
+        with pytest.raises(TypeError, match="an act is of a P.Rig, .* or of a P.ValueTracker, not of a"):
+            P.Act(odd, {.3: 1})
