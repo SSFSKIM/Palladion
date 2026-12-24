@@ -86,6 +86,8 @@ For layers it is rule 7 of the camera's page: a layer is added up over as many i
 | `M5` | **The looks on PQ** | the GPU within one 10-bit code of the curve's CPU definition; the owner's choice |
 | `M6` | **The camera, second part:** leaning layers, 3D in the same space, views | a leaning layer against the reference; no line at a layer's plane; a view at the scene's own camera equals the frame without it; two unseen scenes, a zoomed inset and a split screen |
 | `M7` | **Blur of flat drawings** | against 256 steps; time against speed in pixels a frame |
+| `M8` | **One thing lit, the rest dimmed, in 3D.** `Brightness` on a solid and a group of 3D: a factor on the light that leaves a surface, before the look; beside it a number that takes its colour towards grey, for drawings too. Science films do it in 23% of 204 moments counted by `science-animation`; opacity is the wrong picture and the dearest | the blood shot of that study; a scene that doesn't ask pays nothing; a dimmed group stays opaque, casts its shadows and stays under its glow's level |
+| later | **a veil** (`glare`, off by default) for a source thousands of times brighter than white: a star, a flash, a welding arc. Bloom starts from a look that ends at 100 times white, so such a source gives a disc with a soft edge where an eye sees a veil over the whole frame. From the light without that end, falling as one over the angle squared | the owner, from `science-animation`'s shot with and without |
 | later | the look hook, `static float3 eval(Params, float3 light, float peak)`, with `C12`'s `N6` | after `M5`'s picture is chosen |
 
 For `M0`'s judgement to count as evidence of the built engine, one more shot, not seen before `M2`, `M3` and `M6` are frozen, is drawn by the engine itself.
