@@ -171,6 +171,7 @@ std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t momen
 }
 
 bool Casters::blocks(const scene::Draw3& d, bool blockers) {
+  if (d.translucent && d.material.base_color[3] < kFaint) return false;
   return d.domain == schema::RadiometricDomain::SceneReferred && (d.casts_shadows || (blockers && !d.translucent));
 }
 
