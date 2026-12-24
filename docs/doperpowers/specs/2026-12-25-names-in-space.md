@@ -8,10 +8,10 @@ An author names the parts of a heart, an engine, a car or a planet that turns, a
 
 ## What films do
 
-19 moments from 14 makers, looked at as frames (one agent's search, a third of it looked at again; YouTube; no film of the BBC, Apple or a museum was found; screen recordings of anatomy programs counted apart).
+19 moments from 14 makers, looked at as frames (one agent's search on YouTube; I looked at four of the 19 myself; it found nothing of the BBC, Apple or a museum, and searched little there). Something named is hidden in eight, and four of those are screen recordings of 3D programs and not films.
 
 - **Edited films avoid the case.** In 11 of 19 nothing named is ever hidden: names are off before a large turn, a cut takes them, the body goes to glass or comes apart. They come back as the movement settles (JPL, Animagraffs, Jared Owen, Nucleus).
-- **Where a part is hidden while named,** the leader or its end goes faint (3), the name stays solid and the part's outline is drawn through the body (2), or the name is an object in the scene and the scene cuts it (3; it looks right on a map or a floor, and like a fault elsewhere). Nobody dashes a leader, and nobody fades a name out because its part went: by hand it is too much work. The fades that they do have take 0.4 s.
+- **Where a part is hidden while named,** the leader or its end goes faint (3), the name stays solid on top, once with the part's outline drawn through the body (2), or the name is an object in the scene and the scene cuts it (3; it looks right on a map or a floor, and like a fault elsewhere). Nobody dashes a leader, and nobody fades a name out because its part went: by hand it is too much work. The fades that they do have take 0.4 s.
 - **Words stand still or ride smoothly, and the leader takes up the movement.** Two to six names at a time; eleven around a station at rest. No name was seen changing places with another.
 - **They stand in level rows or columns outside the thing** (JPL, Efficient Engineer), **or loosely round it, each near its part** (Jared Owen, VOKA, Exploded Works).
 - **Coming on:** a mark on the part, the leader grows out of it, the word fades in at its end, the next name 5 frames later. One name may lead to several parts.
@@ -51,7 +51,7 @@ What holds for both:
 - **The point on the part** that the leader ends on is chosen too, if only the part is given: of points strewn over its surface, the one that is seen longest and lies nearest the middle of what is seen of it. It stays on the material, and changes only between two pieces.
 - **The leader** ends on a dot with a dark rim, passes over the thing with a thin dark edge so that it reads on bone and on black alike, and stops short of the word.
 
-*Tried on 2026-12-25* outside the engine, on four shots: a skull with 14 names through a full turn and swaying, a car with 13 through 230 degrees and in a push from far to near. No two names ever touched; the fastest moved 0.74 units a second, a tenth of the frame's height; two to three pieces a name in a full turn. In margins the skull looks like a plate from an atlas that turns. The push shows what margins can't do and beside can.
+*Tried on 2026-12-25* outside the engine, on four shots: a skull with 14 names through a full turn and swaying, a car with 13 through 230 degrees and in a push from far to near. In margins no two names touched in four of five runs, and the fifth, the car's 230 degrees, has one overlap of 0.18 units at a change of order, a flaw of the trial still to be found; beside was looked at and not measured. The fastest name moved 0.74 units a second round the skull and 1.22 round the car, where the frame is 8 high; two pieces a name in a full turn. In margins the skull looks like a plate from an atlas that turns. The push shows what margins can't do and beside can.
 
 ## What an author writes
 
