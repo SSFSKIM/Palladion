@@ -58,7 +58,10 @@ struct Code {
 struct Slab {
   U x = 64, y = 0, z = 1, runs = 0;
 };
-constexpr U kRunPoints = 64, kReadsUv = 1, kReadsUv2 = 2;
+// The points' pool gives blocks of 32 words, so that the most that one group asks for, 256 points of up to 22 words, stays
+// within what a guarded pool may be asked for (gpu.h, kBumpInFlight).
+constexpr U kRunPoints = 64, kBlockWords = 32, kReadsUv = 1, kReadsUv2 = 2;
+constexpr Bytes most_blocks(U words) { return 4 * kRunPoints * words / kBlockWords; }  // of one request
 constexpr U point_words(U reads) { return 13 + (reads & kReadsUv ? 5 : 0) + (reads & kReadsUv2 ? 4 : 0); }
 struct FindPush {
   Bytes shaded, camera, tables, pool, points, counts, slabs, runs;
@@ -109,7 +112,7 @@ std::string too_dear(const FrameData& d, U code) {
 struct Layout {
   Bytes slabs, view, tables, looks, values, runs, points;  // in Work
   U run_room = 0;                                          // of each code, in runs
-  U point_room = 0;                                        // in words
+  U point_room = 0;                                        // in blocks
   U rest_room = 0;
   std::vector<Code> codes;
   U slab_count = 0;
@@ -122,10 +125,10 @@ Bytes rest_room(const SizeContext& c) {
 }
 
 // Throws nothing; `error` where the frame does not fit.
-Layout layout(const FrameData& d, U width, U height, Bytes point_words_room, Bytes runs, Bytes rest, Bytes bound_ps, gpu::DeviceClass cls) {
+Layout layout(const FrameData& d, U width, U height, Bytes blocks, Bytes runs, Bytes rest, Bytes bound_ps, gpu::DeviceClass cls) {
   Layout l;
   const U codes = U(d.codes().size());
-  l.run_room = U(runs), l.point_room = U(point_words_room), l.rest_room = U(rest);
+  l.run_room = U(runs), l.point_room = U(blocks), l.rest_room = U(rest);
   const U each = std::max(kMostSlabs / std::max(codes, 1u), 1u);  // slabs of a code
   for (U k = 0; k < codes; ++k) {
     U shift = 6;
@@ -152,7 +155,7 @@ template <class Context>
 Layout layout_of(const Context& c, const Sizes& s, gpu::DeviceClass cls) {
   // As `sizes` had it: the counts carry the rooms, so that an attempt's CPU work and its recording see one layout.
   const auto total = [&](std::string_view name) { return std::ranges::find(s.counts, name, &Count::name)->total; };
-  return layout(data_of(c.frame), c.width, c.height, total("point words"), total("runs"), total("rest"), total("bound"), cls);
+  return layout(data_of(c.frame), c.width, c.height, total("blocks"), total("runs"), total("rest"), total("bound"), cls);
 }
 
 U widest(const FrameData& d) {
@@ -183,17 +186,19 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   if (!view.error.empty()) return view;
   const Bytes pixels = Bytes(c.width) * c.height, groups = Bytes((c.width + 7) / 8) * ((c.height + 7) / 8), words = widest(d);
   // A small picture has room for each of its pixels, a large one at first for half of them.
-  const Bytes points = std::min(4 * pixels * words, c.learned[0].value_or(pixels <= 1u << 20 ? pixels * words * 5 / 4 : pixels * words / 2) + kRunPoints * words);
+  // (Beside its points, a request is rounded up to a block, and there is one for each shader that a group shows.)
+  const Bytes blocks = std::min(4 * pixels * (words + kBlockWords - 1) / kBlockWords,
+                                c.learned[0].value_or((pixels <= 1u << 20 ? pixels * words * 5 / 4 : pixels * words / 2) / kBlockWords + groups) + most_blocks(words));
   const Bytes runs = std::min(4 * groups, c.learned[1].value_or(groups + groups / 4) + 1);
-  if (points > UINT32_MAX - Bytes(gpu::kBumpInFlight) * 4 * kRunPoints * words) {
+  if (blocks > UINT32_MAX / kBlockWords || blocks > UINT32_MAX - Bytes(gpu::kBumpInFlight) * most_blocks(words)) {
     s.error = "the points of a view's surfaces that wear shaders exceed guarded pool addressing";
     return s;
   }
-  const Layout l = layout(d, c.width, c.height, points, runs, rest_room(c), c.dispatch_bound_ps, cls);
+  const Layout l = layout(d, c.width, c.height, blocks, runs, rest_room(c), c.dispatch_bound_ps, cls);
   s.slots.assign(kSlots, 0);
   s.slots[Step] = view.slots[0] + sizeof(view3d::SurfaceCamera), s.slots[Records] = view.slots[1], s.slots[Addresses] = view.slots[id_step::kAddresses];
   s.slots[Initial] = l.runs;
-  s.slots[Work] = l.points + points * sizeof(U);
+  s.slots[Work] = l.points + blocks * kBlockWords * sizeof(U);
   s.slots[Report] = kHead + (d.codes().size() + kTold) * sizeof(U);
   if (c.slot_bytes_limit && s.slots[Work] > c.slot_bytes_limit) s.error = "the points of a view's surfaces that wear shaders need banding: a slot exceeds the contiguous byte limit";
   Bytes operations = 0, reads = 0, most_operations = 0, most_reads = 0;
@@ -203,8 +208,8 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
     const Bytes o = std::min<Bytes>(row_of(d, k).operations() + kPointOperations, most) * a_slab, t = std::min<Bytes>(row_of(d, k).texture_reads(), most) * a_slab;
     operations += o * slabs, reads += t * slabs, most_operations = std::max(most_operations, o), most_reads = std::max(most_reads, t);
   }
-  s.counts = {{"rows", c.height, 1}, {"slabs", l.slab_count, 1}, {"operations", operations, most_operations}, {"reads", reads, most_reads},
-              {"point words", points, std::nullopt}, {"runs", runs, std::nullopt}, {"rest", rest_room(c), std::nullopt}, {"bound", c.dispatch_bound_ps, std::nullopt}};
+  s.counts = {{"rows", c.height, 1}, {"pixels", pixels, c.width}, {"slabs", l.slab_count, 1}, {"operations", operations, most_operations}, {"reads", reads, most_reads},
+              {"blocks", blocks, std::nullopt}, {"runs", runs, std::nullopt}, {"rest", rest_room(c), std::nullopt}, {"bound", c.dispatch_bound_ps, std::nullopt}};
   return s;
 }
 
@@ -368,7 +373,7 @@ void record(RecordContext& c, const Impl& im) {
     }
   } else if (at == Find) {
     const U begin = U(c.chunk.begin), end = U(c.chunk.end), words = widest(d);
-    e->bump({0, 0, l.point_room, 4 * kRunPoints * words, 0, gpu::BumpForm::Guarded});
+    e->bump({0, 0, l.point_room, U(most_blocks(words)), 0, gpu::BumpForm::Guarded});
     const U first = 5;  // the addresses, after the pool and the view's surfaces
     FindPush push{};
     push.shaded = e->address(c.uses[first][0]);

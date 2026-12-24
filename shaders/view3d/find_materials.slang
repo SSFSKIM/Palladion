@@ -23,7 +23,7 @@ struct Find {
     SurfaceCamera* camera;
     uint* tables;     // {codes, where the looks' materials begin, where their heads do, the runs each code has room for}, in
                       // words from here; then a Code for each material, a word for each draw, 0 or 1 + its look, and those two
-    BumpCounter* pool;  // of the points, in words
+    BumpCounter* pool;  // of the points, in blocks of kBlockWords
     uint* points;
     Atomic<uint>* counts;  // of each material's runs; and after them the records of `rest` that the view's would need, past `room`
     Slab* slabs;
@@ -41,9 +41,10 @@ Surfaces surfacesOf() { const Surfaces v = { g.rest, g.k, g.s, g.more }; return 
 Code codeOf(uint k) { return ((Code*)(g.tables + 4))[k]; }
 
 static const uint kNone = 0xffffffffu;
+static const uint kBlockWords = 32u;     // cpp/render/materials/src/materials.cpp's
 groupshared Atomic<uint> gLeast;         // the least material not done yet
 groupshared Atomic<uint> gMask[8];       // the surfaces of the one at hand
-groupshared uint gFirst;                 // its first word of the pool, or kNone
+groupshared uint gFirst;                 // the first word of its points, or kNone
 
 MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     const Chunk chunk = chunkOf(SHADED, s.triangle);
@@ -120,8 +121,9 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint i : SV_GroupIndex) {
             total += countbits(low) + countbits(high);
         }
         if (i == 0u) {
-            const uint first = bumpTakeGuarded(g.pool, total * words);
-            if (!bumpRefused(first)) {  // else the frame is drawn again
+            const uint block = bumpTakeGuarded(g.pool, (total * words + kBlockWords - 1u) / kBlockWords);
+            if (!bumpRefused(block)) {  // else the frame is drawn again
+                const uint first = block * kBlockWords;
                 gFirst = first;
                 for (uint done = 0u; done < total; done += kRunPoints) {
                     const uint run = g.counts[mine].add(1u);

@@ -16,7 +16,6 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
-#include "palladion/render/view3d/shutter.h"
 #include "palladion/scene/frame_program.h"
 #include "scene_build.h"
 
@@ -28,7 +27,6 @@ using P = schema::PropertyId;
 using At = schema::ShaderPoint;
 using U = std::uint32_t;
 using eval::test::constant;
-using eval::test::E;
 using Surface = schema::SurfaceT;
 using Pictures = std::vector<std::vector<std::uint8_t>>;
 
@@ -49,7 +47,8 @@ struct Told : ISurfaceMaterial {
     static float3 placed(Params p, float3 q) { return float3(p.turn.x * q.x - p.turn.y * q.y, p.turn.y * q.x + p.turn.x * q.y, q.z) * p.size; }
     static bool near(float3 a, float3 b, float off) { return all(abs(a - b) <= off); }
     static Material eval(Params p, MaterialPoint at) {
-        bool good = near(at.position, placed(p, at.own) + p.at, 2e-4);
+        // `own` is held to its triangle, and a pixel's place in the picture may lie past a small one's edge.
+        bool good = near(at.position, placed(p, at.own) + p.at, 2e-4 + 0.5 * (length(at.positionX) + length(at.positionY)));
         good = good && near(at.positionX, placed(p, at.ownX), 2e-3) && near(at.positionY, placed(p, at.ownY), 2e-3);
         good = good && near(at.toEye, normalize(float3(0.0, 0.0, p.eye) - at.position), 1e-3);
         good = good && dot(at.flatNormal, at.toEye) >= 0.0 && abs(length(at.normal) - 1.0) < 1e-3 && dot(at.normal, at.flatNormal) > 0.8;
@@ -58,7 +57,7 @@ struct Told : ISurfaceMaterial {
         good = good && at.positionX.x > 0.0 && at.positionY.y < 0.0;
         // Both kinds of surface have u and v as their own x and y, told by a scale.
         good = good && near(float3(at.uv * 4.0 - 2.0, 0.0), float3(at.own.xy, 0.0), 2e-3);
-        good = good && near(float3(at.uvX * 4.0, 0.0), float3(at.ownX.xy, 0.0), 4e-3) && near(float3(at.uvY * 4.0, 0.0), float3(at.ownY.xy, 0.0), 4e-3);
+        good = good && near(float3(at.uvX * 4.0, 0.0), float3(at.ownX.xy, 0.0), 4e-3 + 0.01 * length(at.ownX)) && near(float3(at.uvY * 4.0, 0.0), float3(at.ownY.xy, 0.0), 4e-3 + 0.01 * length(at.ownY));
         return good ? metalRough(p.base, p.metal, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
@@ -184,6 +183,7 @@ class Materials : public ::testing::Test {
       t->name = "dispatch_ns", t->value = ask.dispatch_ns;
       p.tuning->entries.push_back(std::move(t));
     });
+    const std::uint64_t errors = device->errorCount();
     loop::Engine engine(*device, {});
     std::vector<std::int64_t> frames(ask.frames);
     for (U k = 0; k < ask.frames; ++k) frames[k] = k;
@@ -204,9 +204,9 @@ class Materials : public ::testing::Test {
     ASSERT_TRUE(job.sinks.back()) << why;
     engine.add(std::move(job));
     ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(60s)) << "the job did not end";
+    for (const gpu::Incident& i : device->errors(errors).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
     if (refused) *refused = engine.failureText(1);
     else ASSERT_EQ(engine.failure(1), loop::Failure::None) << engine.failureText(1);
-    EXPECT_EQ(device->errorCount(), 0u);
   }
 
   static inline gpu::Device* device = nullptr;

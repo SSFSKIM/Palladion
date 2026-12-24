@@ -52,8 +52,20 @@ float3 fromOctahedral(uint p) {
     if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * select(n.xy >= 0.0, 1.0, -1.0);
     return normalize(n);
 }
-uint halves(float a, float b) { return f32tof16(clamp(a, -65504.0, 65504.0)) | f32tof16(clamp(b, -65504.0, 65504.0)) << 16; }
-float2 fromHalves(uint v) { return float2(f16tof32(v & 0xffffu), f16tof32(v >> 16)); }
+// (Slang's f32tof16 and f16tof32 make SPIR-V that wants a device with 16-bit types; GLSL's own make none.)
+uint halves(float a, float b) {
+    const float2 v = clamp(float2(a, b), -65504.0, 65504.0);
+    __target_switch {
+    case spirv: return spirv_asm { result:$$uint = OpExtInst glsl450 PackHalf2x16 $v };
+    default: return f32tof16(v.x) | f32tof16(v.y) << 16;
+    }
+}
+float2 fromHalves(uint v) {
+    __target_switch {
+    case spirv: return spirv_asm { result:$$float2 = OpExtInst glsl450 UnpackHalf2x16 $v };
+    default: return float2(f16tof32(v & 0xffffu), f16tof32(v >> 16));
+    }
+}
 
 // `at.position` in the view's space, not the scene's; the changes of the two positions, `toEye`, and what `reads` leaves out are
 // not written.
