@@ -55,7 +55,7 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
 }
 
 void register_two_views(graph::Registry& r, bool under = true) {
-  view3d::register_shutter(r, 64, under);
+  view3d::register_shutter(r, {.under = under});
   if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r);
 }
 
@@ -94,6 +94,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     loop::register_fused_outputs(r);
     view3d::register_raster_outputs(r);
   }
+  if (parts.two_views) view3d::register_shutter_codes(r, {.under = parts.under});
   loop::register_mix(r);  // for whom it mixes nothing too: a film's shot and its passages then share what is stored
   return r.freeze();
 }
@@ -114,7 +115,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
 
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
-  register_two_views(r);
+  register_two_views(r), view3d::register_shutter_codes(r);
   return r.freeze();
 }
 
