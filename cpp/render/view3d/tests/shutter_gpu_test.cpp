@@ -197,10 +197,24 @@ TEST_P(ShutterGpu, WiresThatCrossThePictureLeaveNoComb) {
   draw.width = 1920, draw.height = 1080;  // where a px is less than the usual way between two moments
   const Shutter s{.wires = true};
   const auto two = draw(s, true), eight = draw(s);
-  Shutter many = s;
-  many.steps = 64;
-  const auto exposure = draw(many);
-  const double ours = rms(two, exposure), steps = rms(eight, exposure);
+  // 64 steps in a frame are more than the card holds at this size: eight frames of eight, and their mean light.
+  const auto linear = [](double code) { return code <= .04045 * 255 ? code / 255 / 12.92 : std::pow((code / 255 + .055) / 1.055, 2.4); };
+  std::vector<double> light(two.size());
+  for (U k = 0; k < 8; ++k) {
+    Shutter part = s;
+    part.from = float(k) / 8, part.to = float(k + 1) / 8;
+    const auto picture = draw(part);
+    for (std::size_t i = 0; i < light.size(); ++i) light[i] += linear(picture[i]) / 8;
+  }
+  const auto from_exposure = [&](const auto& picture) {
+    double sum = 0;
+    for (std::size_t i = 0; i < light.size(); ++i) {
+      const double code = 255 * (light[i] <= .0031308 ? 12.92 * light[i] : 1.055 * std::pow(light[i], 1 / 2.4) - .055);
+      sum += (picture[i] - code) * (picture[i] - code);
+    }
+    return std::sqrt(sum / double(light.size()));
+  };
+  const double ours = from_exposure(two), steps = from_exposure(eight);
   std::printf("[shutter] wires: rms from 64 steps: two views %.3f, eight steps %.3f\n", ours, steps);
   EXPECT_LT(ours, .2 * steps);
   EXPECT_TRUE(tk::noErrors(*dev));

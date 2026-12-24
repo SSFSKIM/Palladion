@@ -10,6 +10,7 @@ struct Shutter {
   U overlays = 0;         // of `moving_overlay`, where they are not as many as the steps
   int only = -1;          // one step alone, as a held frame at that instant has it
   float way = 1;          // of the motion below
+  float from = 0, to = 1;  // the part of the shutter that the steps are of
   bool display = false;   // one still draw is display-referred
   bool pan = false;       // the camera turns, and everything moves
   bool overlay = false, moving_overlay = false;  // the latter another one in each eighth of the shutter, however many steps
@@ -40,7 +41,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   v.frame_size = {8.f * float(width) / float(height), 8.f};
   std::vector<float> times;
   for (U k = 0; k < s.steps; ++k)
-    if (s.only < 0 || int(k) == s.only) times.push_back(s.way * (float(k) + .5f) / float(s.steps));
+    if (s.only < 0 || int(k) == s.only) times.push_back(s.way * (s.from + (s.to - s.from) * (float(k) + .5f) / float(s.steps)));
   for (float t : s.pan ? times : std::vector{0.f}) {
     const float a = .12f * t;
     if (s.ortho) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, s.upward ? 0 : .6f * t, s.upward ? -.6f * t : 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 12000.f});

@@ -867,47 +867,54 @@ Layer layerOf(float4 light, float4 display) {
 //   itself, or more than any where the layer is known to be there.
 //   Nothing: they are seen as they are.
 enum Over { Nothing, Whole, Found, Own };
-// `goes`: the way that what is seen there goes within the moment, as lightWithin() has it.
+// One texel of such a read.
+void texelUnder(ViewRef r, int3 on, Over over, Layer layer, float near, out float4 a, out float3 b) {
+    bool whole = over == Over.Whole && listed(r, uint2(on.xy));
+#ifdef GIVEN
+    whole = whole || (r.layered != 0u && r.near1.Load(on).x == kNone);
+#endif
+    pixelOf(r, on, whole, a, b);
+    apart(a, b);
+    bool covered = over == Over.Found && solidNear(r, on) <= near;
+    if (over == Over.Own) {
+        const float its = r.near1.Load(on).x;
+        covered = its > 0.0 && its < near;
+        if (covered) {
+            float4 display = float4(0);
+            if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(on);
+            layer = layerOf(r.glass.Load(on), display);
+        }
+    }
+    if (!covered) return;
+    a = layer.through * a + layer.ow;
+    b = layer.through * b + layer.s;
+}
+// `goes`: the way that what is seen there goes within the moment, as lightWithin() has it. The texels are asked one by one
+// along it, two a column: what lies over each is its own.
 void lightUnder(ViewRef r, float2 at, float2 goes, Over over, Layer layer, float near, out float4 c, out float3 d) {
     const Cubic q = cubicAt(at);
+    if (over == Over.Own)
+        for (uint j = 0; j < 4u; ++j) near = max(near, solidNear(r, texel(q, 5u + (j & 1u) + 4u * (j >> 1u))));
     const bool along = longWay(goes);
     const Way way = Way(at - 0.5 * goes, at + 0.5 * goes);
     const uint reads = along ? 2u * uint(way.last - way.first + 1) : 16u;
-    if (over == Over.Own)
-        for (uint j = 0; j < 4u; ++j) near = max(near, solidNear(r, texel(q, 5u + (j & 1u) + 4u * (j >> 1u))));
+    float ofColumn = 0.0, place = 0.0;
     Read sum = reading();
     for (uint j = 0; j < reads; ++j) {
-        int3 on = texel(q, j);
-        float w = weight(q, j);
-        if (along) {  // two texels of a column
+        int3 on;
+        float w;
+        if (along) {
             const int column = way.first + int(j >> 1u);
-            const float place = way.across(column), low = floor(place);
+            if ((j & 1u) == 0u) ofColumn = way.weight(column), place = way.across(column);
+            const float low = floor(place);
+            w = ofColumn * ((j & 1u) != 0u ? place - low : 1.0 - (place - low));
             const int2 to = int2(column, int(low) + int(j & 1u));
             on = int3(clamp(way.steep ? to.yx : to, int2(0), int2(g.p->size) - 1), 0);
-            w = way.weight(column) * ((j & 1u) != 0u ? place - low : 1.0 - (place - low));
-        }
+        } else on = texel(q, j), w = weight(q, j);
+        if (abs(w) < 1.0 / 512.0) continue;
         float4 a;
         float3 b;
-        bool whole = over == Over.Whole && listed(r, uint2(on.xy));
-#ifdef GIVEN
-        whole = whole || (r.layered != 0u && r.near1.Load(on).x == kNone);
-#endif
-        pixelOf(r, on, whole, a, b);
-        apart(a, b);
-        bool covered = over == Over.Found && solidNear(r, on) <= near;
-        if (over == Over.Own) {
-            const float its = r.near1.Load(on).x;
-            covered = its > 0.0 && its < near;
-            if (covered) {
-                float4 display = float4(0);
-                if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(on);
-                layer = layerOf(r.glass.Load(on), display);
-            }
-        }
-        if (covered) {
-            a = layer.through * a + layer.ow;
-            b = layer.through * b + layer.s;
-        }
+        texelUnder(r, on, over, layer, near, a, b);
         add<true>(sum, w, along || innermost(j), a, b);
     }
     close<true>(sum, c, d);
