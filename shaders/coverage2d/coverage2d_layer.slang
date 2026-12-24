@@ -33,7 +33,7 @@ float4 layerHeld(float4 c0, float4 c1, float4 c2, float4 c3, float4 c4, float t)
     const float slope = min(8.0f * abs(both), 1.0f) * (0.25f * (t * t - t));
     const float edge = both >= 0.0f ? clamp(1.0f - 4.0f * moves, 0.0f, 1.0f) : 0.0f;
     // Of the line between the two beside it alone: so it is none at both ends, where the next cell's begins.
-    const float rest = clamp(way, 0.0f, 1.0f), rise = max(t - (1.0f - rest), 0.0f) - rest * t;  // no 1 - clamp(1 - way): a driver folds it
+    const float rest = clamp(way, 0.0f, 1.0f), rise = max(t - (1.0f - rest), 0.0f) - rest * t;
     return d * (slope + edge * (rise - slope));
 }
 // What a pixel's two sides cut off a line of eight cells, the first of them two before its first, other than by their shares.
@@ -42,7 +42,7 @@ float4 layerSides(float4 c[8], LayerSpan of) {
     [ForceUnroll] for (int k = 0; k < 5; ++k) t[k] = of.more > 2 ? c[k + 3] : of.more > 1 ? c[k + 2] : c[k + 1];
     return layerHeld(t[0], t[1], t[2], t[3], t[4], of.e) - layerHeld(c[0], c[1], c[2], c[3], c[4], of.s);
 }
-int layerInside(int c) { return clamp(c, -LAYER_BORDER, LAYER_TILE + LAYER_BORDER - 1); }
+uint layerPlace(int c) { return uint(clamp(c + LAYER_BORDER, 0, LAYER_PITCH - 1)); }  // of a cell in its line, from the first of the border
 uint2 layerPairs(uint c) { return uint2(c & 0x00FF00FFu, (c >> 8) & 0x00FF00FFu); }  // r and b, g and a
 float2 layerIn(float2 v) { return clamp(v, float2(0.0f), float2(1.0f)); }
 float2 layerLine(float2 t) { return 0.25f * (t * t - t); }
@@ -78,17 +78,16 @@ float4 layerIn<let TURNS : bool>(uint4* place, uint word, uint* w, float2 q) {
             // The cells by their shares; and what the pixel's four sides cut off other than that, each by the line of cells
             // across it that the pixel sees: so an edge along one side is as exact as one that is read by itself.
             const LayerSpan x = LayerSpan(q.x - 0.5f * r, r, head.w), y = LayerSpan(q.y - 0.5f * v_.x, v_.x, v_.y);
-            uint* own = cells + uint((y.first + LAYER_BORDER) * LAYER_PITCH + x.first + LAYER_BORDER);
             uint2 cols[8], rows[8];  // sums of 16 bits a channel
             [ForceUnroll] for (int k = 0; k < 8; ++k) cols[k] = rows[k] = uint2(0u);
             [ForceUnroll] for (int k = 0; k < 8; ++k) {
-                const bool core = k >= 2 && k < 6;
-                const int col = core ? k - 2 : layerInside(x.first - 2 + k) - x.first, row = (core ? k - 2 : layerInside(y.first - 2 + k) - y.first) * LAYER_PITCH;
-                [ForceUnroll] for (int o = 0; o < 4; ++o) {
-                    const uint2 c = layerPairs(own[row + o]);
+                const bool core = k >= 2 && k < 6;  // each index from the first word on: below zero an L4 read elsewhere
+                const uint col = layerPlace(x.first - 2 + k), row = layerPlace(y.first - 2 + k) * LAYER_PITCH;
+                [ForceUnroll] for (uint o = 0u; o < 4u; ++o) {
+                    const uint2 c = layerPairs(cells[row + layerPlace(x.first) + o]);
                     rows[k] += x.w[o] * c;
                     if (core) cols[o + 2] += y.w[k - 2] * c;
-                    else cols[k] += y.w[o] * layerPairs(own[o * LAYER_PITCH + col]);
+                    else cols[k] += y.w[o] * layerPairs(cells[(layerPlace(y.first) + o) * LAYER_PITCH + col]);
                 }
             }
             const float4 unit = layerWide(ends.zw) * (1.0f / 65280.0f);
