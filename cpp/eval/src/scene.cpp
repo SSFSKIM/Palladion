@@ -1150,6 +1150,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.geometry = {NodeGeometry::Kind::PathResource, hash, nullptr};
       p.local_bounds = path_data_bounds(*data);
       p.path_data = data;
+      p.widest = widest(*data);
       return true;
     }
     case S::PathSource::ParametricCurve: {
@@ -1279,6 +1280,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
           if (auto why = path_data_problem(e_.container->resource(ref.index())); !why.empty())
             return invalid(name + ": its alternates[" + std::to_string(k) + "] path resource " + why, std::int32_t(i));
           it = checked.emplace(ref.index(), std::pair{data, hash}).first;
+          p.widest = std::max(p.widest, widest(*data));
         }
         NodePrep::ChoiceItem item;
         item.hash = it->second.second;

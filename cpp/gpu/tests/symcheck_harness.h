@@ -366,9 +366,11 @@ inline void Harness::passOps(std::vector<sc::Command>& out, const detail::Segmen
         for (const TraceDevice::IndexedDraw& x : t_->indexedDraws())
             if (x.recording == seg.recording && x.pass == p)
                 op(reads, resource(x.buffer, 0), kStageIndex, false, 0, passId);
+    std::vector<uint64_t> held = pinned;
+    for (const auto& group : seg.pinnedGroups) held.insert(held.end(), group->begin(), group->end());
     // Resident memory the recording pinned, read by some of its passes that ran shaders.
     if (ran && (pd.kind == PassKind::Compute || pd.kind == PassKind::Render || pd.kind == PassKind::Native))
-        for (uint64_t range : pinned)
+        for (uint64_t range : held)
             if (chance(40)) {
                 const uint32_t stage = pd.kind == PassKind::Render ? (fragments && chance(50) ? kStageFragment : kStageVertex)
                                                                    : kStageCompute;

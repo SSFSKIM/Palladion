@@ -1306,6 +1306,22 @@ public:
     bool copyFailed = false;  // its staged copy did not complete cleanly (retire() does not hide it from readers)
 };
 
+class GroupImpl final : public ResidentGroup {
+public:
+    GroupImpl(DeviceImpl* d, std::vector<std::shared_ptr<RangeImpl>> of) : dev_(d), ranges(std::move(of)) {
+        for (const auto& r : ranges) addresses.push_back(r->texture_ ? r->handle() : r->alloc.address), allocations->push_back(r->alloc.id);
+    }
+    uint32_t size() const override { return uint32_t(ranges.size()); }
+
+    DeviceImpl* dev_;
+    const std::vector<std::shared_ptr<RangeImpl>> ranges;
+    std::vector<uint64_t> addresses;  // a texture's handle
+    // The count of the device's retirements at which every range was last found Published, which ends only in a
+    // retirement: at that count they still are. 0: never.
+    std::atomic<uint64_t> published{0};
+    const std::shared_ptr<std::vector<uint64_t>> allocations = std::make_shared<std::vector<uint64_t>>();
+};
+
 class StagedImpl final : public Staged {
 public:
     StagedImpl(DeviceImpl* d, std::shared_ptr<RangeImpl> r) : dev_(d), range_(std::move(r)) {}
@@ -1613,6 +1629,7 @@ public:
     void bump(const BumpPool&) override;
     void buildBottom(std::span<const BottomBuild>) override;
     void buildTop(const TopBuild&) override;
+    void references(std::span<const StructurePlace>, uint32_t use, uint64_t offset) override;
     void compactedSizes(std::span<const StructurePlace>, uint32_t use, uint64_t offset) override;
     void compact(const StructurePlace& from, const StructurePlace& into) override;
     void* native() override;
@@ -1715,6 +1732,8 @@ public:
     uint32_t segments() const override { return uint32_t(segs.size()); }
     List* list(uint32_t i) override { return i < lists_.size() ? lists_[i].get() : nullptr; }
     Pin pin(const std::shared_ptr<ResidentRange>&) override;
+    std::span<const uint64_t> pin(const std::shared_ptr<ResidentGroup>&) override;
+    static std::string unpinnable(const RangeImpl*, RangeState);
     void onSegment(std::function<void(SegmentEvent&)> fn) override;
     void onDone(std::function<void(const Completion&)> fn) override;
     std::span<const std::byte> readback(uint32_t slot) const override;
@@ -1826,6 +1845,7 @@ public:
     mutable LeafMutex pinM_;
     std::vector<std::shared_ptr<RangeImpl>> pins;
     std::vector<std::shared_ptr<RangeImpl>> uploadingPins;
+    std::vector<std::shared_ptr<GroupImpl>> groups;  // each once
     // The pinned Index ranges by their buffer (Pin::location), for an indexed draw's source: held by `pins`. On a device
     // with rays, every pinned byte range too, for a build's sources.
     std::unordered_map<uint64_t, RangeImpl*> indexPins, buildPins;
@@ -2036,6 +2056,7 @@ public:
                                             ResidentUsage usage) override;
     std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label,
                                                    Lineage retryOf = {}) override;
+    std::shared_ptr<ResidentGroup> group(std::span<const std::shared_ptr<ResidentRange>>, std::string* why) override;
     std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&, Lineage retryOf = {}) override;
     Serial flushUploads() override;
     std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label,
@@ -3084,7 +3105,7 @@ public:
         std::unique_lock<std::mutex> l(k.m);
         if (!k.armed) return;
         // Only the first arrival is held at these: a test holds one call there and goes on with the rest.
-        if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::Growth ||
+        if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::GroupCheck || p == ParkPoint::Growth ||
              p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Freed || p == ParkPoint::Driven ||
              p == ParkPoint::Exiting) &&
             k.parked)
@@ -3148,6 +3169,7 @@ public:
     DeviceClass class_;
     Api api_;
     std::unique_ptr<BudgetImpl> resident_, derived_, frame_, surface_;
+    std::atomic<uint64_t> retirements_{1};  // of resident ranges, and one (GroupImpl::published)
     std::unordered_map<uint64_t, std::weak_ptr<SurfaceImpl>> imports_;  // surfaces over other APIs' memory, by its key
     std::map<Serial, std::unique_ptr<SubmissionState>> subs_;  // made and not yet delivered
     // Delivered completions (core.h, completions; gpu.h, Device::wait), in memory made once: the whole Completion of
@@ -3168,7 +3190,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[size_t(ParkPoint::Freeing) + 1];  // by ParkPoint
+    Park parks_[size_t(ParkPoint::GroupCheck) + 1];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -4543,6 +4565,7 @@ void RangeImpl::retire() {
     DeviceLock l(dev_->m_);
     retired = true;
     if (state_ != RangeState::Refused) state_ = RangeState::Retired;
+    ++dev_->retirements_;
 }
 
 StagedImpl::~StagedImpl() {
@@ -4984,15 +5007,18 @@ void RecordingImpl::releaseHeld(Deferred& d) {
     // Taken under the leaf and let go after it: a range's last handle takes the device's lock as it goes, which no
     // leaf may be held under.
     std::vector<std::shared_ptr<RangeImpl>> gonePins, goneUploading;
+    std::vector<std::shared_ptr<GroupImpl>> goneGroups;
     {
         TimedLock<LeafMutex> l(pinM_);
         gonePins.swap(pins);
         goneUploading.swap(uploadingPins);
+        goneGroups.swap(groups);
         indexPins.clear();
         buildPins.clear();
     }
     gonePins.clear();
     goneUploading.clear();
+    goneGroups.clear();
 #if PALLADION_GPU_PIPELINE_GUARD
     for (auto& li : lists_)
         if (li) releasePipelineUses(li->guardUses), li->guardLast = nullptr;
@@ -5037,6 +5063,17 @@ void RecordingImpl::maybeDone(Deferred& d) {
     dev->cv_.notify_all();
 }
 
+// Why range `r`, found in state `st`, cannot be pinned, or "".
+std::string RecordingImpl::unpinnable(const RangeImpl* r, RangeState st) {
+    if (r && !r->retired && (st == RangeState::Uploading || st == RangeState::Published)) return {};
+    std::string why = "range '" + (r ? r->label_ : std::string("?")) + "' cannot be pinned: ";
+    if (r && st == RangeState::Refused) why += r->refusal_;
+    else if (r && st == RangeState::Failed) why += "its upload failed";
+    else if (r && r->retired) why += "it is retired";
+    else why += "it is neither uploading nor published";
+    return why;
+}
+
 // On any thread, without the device's lock: a range's state and retirement are atomic, and its memory and table entry
 // are fixed once it is allocated. A range published between the read and the push is waited on by a submission that
 // needs no wait; one retired after it stays pinned, as a pin made a moment earlier would.
@@ -5049,12 +5086,7 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
         return p;
     }
     const RangeState st = r ? r->state_.load() : RangeState::Refused;
-    if (!r || r->retired || (st != RangeState::Uploading && st != RangeState::Published)) {
-        std::string why = "range '" + (r ? r->label_ : std::string("?")) + "' cannot be pinned: ";
-        if (r && st == RangeState::Refused) why += r->refusal_;
-        else if (r && st == RangeState::Failed) why += "its upload failed";
-        else if (r && r->retired) why += "it is retired";
-        else why += "it is neither uploading nor published";
+    if (const std::string why = unpinnable(r.get(), st); !why.empty()) {
         refuseOnRecorder(why, false);
         return p;
     }
@@ -5077,6 +5109,40 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
         p.handle = dev->backend_->textureHandle(r->alloc.texture, false);
     }
     return p;
+}
+
+std::span<const uint64_t> RecordingImpl::pin(const std::shared_ptr<ResidentGroup>& group) {
+    auto g = std::static_pointer_cast<GroupImpl>(group);
+    if (!live()) return {};
+    if (!g || g->dev_ != dev) {
+        refuseOnRecorder(g ? "a group of ranges cannot be pinned: it is another device's" : "no group of ranges to pin", false);
+        return {};
+    }
+    std::vector<std::shared_ptr<RangeImpl>> uploading;
+    // Read before the ranges are: one retired while they are read makes the count another, and the next pin reads them all
+    // again. A count read after them would keep a range pinned for good that went meanwhile.
+    const uint64_t count = dev->retirements_.load();
+    if (g->published.load() != count) {
+        for (const auto& r : g->ranges) {
+            const RangeState st = r->state_.load();
+            if (const std::string why = unpinnable(r.get(), st); !why.empty()) {
+                refuseOnRecorder(why, false);
+                return {};
+            }
+            if (st == RangeState::Uploading) uploading.push_back(r);
+        }
+        dev->parkAt(DeviceImpl::ParkPoint::GroupCheck);  // testing: its ranges read, that answer not yet kept
+        if (uploading.empty())  // an uploading one can fail with no retirement: asked again each time until it is over
+            for (uint64_t was = g->published.load(); was < count && !g->published.compare_exchange_weak(was, count);) {}
+    }
+    dev->parkAt(DeviceImpl::ParkPoint::Pin);
+    {
+        TimedLock<LeafMutex> l(pinM_);  // live again under it, as for one range
+        if (!live()) return {};
+        if (std::find(groups.begin(), groups.end(), g) == groups.end()) groups.push_back(g);
+        uploadingPins.insert(uploadingPins.end(), uploading.begin(), uploading.end());
+    }
+    return g->addresses;
 }
 
 // A replaced hook's target is destroyed after the lock is let go: what its captures release may call into the layer.
@@ -5748,13 +5814,15 @@ void PassImpl::buildTop(const TopBuild& b) {
     const RayFacts& rays = r.dev->facts_.rays;
     const auto slotOf = [&](uint32_t use) { return g.uses[pd.firstUse + use].slot; };
     TopView v;
-    v.desc = b.desc, v.instances = b.instances;
+    const bool written = b.count;  // the records are the graph's own
+    v.desc = b.desc, v.instances = b.instances, v.count = written ? b.count : uint32_t(b.instances.size());
     std::string why;
     StructureSizes z;
     if (!b.desc || !b.desc->top) why = "it has no description of a top-level structure";
     else if (z = r.dev->structureSizes(*b.desc); !z.refusal.empty()) why = z.refusal;
-    else if (b.instances.size() > b.desc->instances)
-        why = std::to_string(b.instances.size()) + " instances where its description allows " + std::to_string(b.desc->instances);
+    else if (written && !b.instances.empty()) why = "it is given both instances and a count of records written before";
+    else if (v.count > b.desc->instances)
+        why = std::to_string(v.count) + " instances where its description allows " + std::to_string(b.desc->instances);
     else if (b.into >= pd.useCount) why = "the structure names no use of the pass";
     if (why.empty()) why = structureAt({b.into, 0, g.slots[slotOf(b.into)].bytes}, true, "the structure", v.into);
     if (why.empty() && v.into.bytes < z.structure)
@@ -5762,33 +5830,36 @@ void PassImpl::buildTop(const TopBuild& b) {
     v.into.top = true;
     if (why.empty()) why = bytesAt(b.scratch, b.scratchOffset, rays.scratchAlign, z.build, "its scratch", true, v.scratch);
     if (why.empty())
-        why = bytesAt(b.records, b.recordsOffset, 16, b.instances.size() * uint64_t(rays.instanceBytes),
+        why = bytesAt(b.records, b.recordsOffset, 16, v.count * uint64_t(rays.instanceBytes),
                       "its instances' records", false, v.records);
-    if (why.empty()) {
+    if (why.empty() && !written) {
         const SlotDecl& sd = g.slots[slotOf(b.records)];
         const SlotBind& sb = r.slots[slotOf(b.records)];
         if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Stream || !sb.cpu)
             why = "its instances' records are not in a Stream slot";
+        else if (!sd.recorded)
+            why = "its instances' records are written as it is recorded, into a slot that is not (SlotDecl::recorded)";
         else v.recordsCpu = sb.cpu + b.recordsOffset;
     }
     const bool product = why.empty() && g.slots[slotOf(b.into)].own == Ownership::SharedDerived;
-    std::vector<StructureView> structures(b.instances.size());
+    const size_t names = written ? b.named.size() : b.instances.size();
+    if (why.empty() && written && !names) why = "it is given records and no structure they name";
+    std::vector<StructureView> structures(names);
     std::set<uint32_t> slotsNamed;
     std::vector<const SlotDecl*> usesNamed(pd.useCount);  // each checked whole where first named, then by its place alone
     std::vector<SlotView> views(pd.useCount);
-    for (size_t i = 0; i < b.instances.size() && why.empty(); ++i) {
-        const Instance& in = b.instances[i];
-        if (in.index >> 24) {
-            why = "instance " + std::to_string(i) + "'s index is " + std::to_string(in.index) + ", past 24 bits";
+    for (size_t i = 0; i < names && why.empty(); ++i) {
+        if (!written && b.instances[i].index >> 24) {
+            why = "instance " + std::to_string(i) + "'s index is " + std::to_string(b.instances[i].index) + ", past 24 bits";
             break;
         }
-        const StructurePlace& at = in.structure;
+        const StructurePlace& at = written ? b.named[i] : b.instances[i].structure;
         if (const SlotDecl* sd = at.use < pd.useCount ? usesNamed[at.use] : nullptr;
             sd && at.offset % rays.structureAlign == 0 && at.bytes && at.offset <= sd->bytes && at.bytes <= sd->bytes - at.offset) {
             structures[i] = {views[at.use], at.offset, at.bytes, false};
             continue;
         }
-        why = structureAt(at, false, "instance #'s structure", structures[i], int64_t(i));
+        why = structureAt(at, false, written ? "named structure #" : "instance #'s structure", structures[i], int64_t(i));
         if (why.empty()) usesNamed[at.use] = &g.slots[slotOf(at.use)], views[at.use] = structures[i].slot;
     }
     for (uint32_t u = 0; u < pd.useCount && why.empty(); ++u)
@@ -5814,6 +5885,32 @@ void PassImpl::buildTop(const TopBuild& b) {
     (void)takeRefusal();
     list->nat->buildTop(v);
     settleBuild("buildTop");
+}
+
+void PassImpl::references(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) {
+    RoleScope role_(Role::Recording);
+    if (!building("references")) return;
+    RecordingImpl& r = *list->rec;
+    const PassDecl& pd = r.graph->passes[pass];
+    std::vector<StructureView> out(from.size());
+    std::string why;
+    for (size_t i = 0; i < from.size() && why.empty(); ++i)
+        why = structureAt(from[i], false, "structure #", out[i], int64_t(i));
+    BuildBytes to;
+    if (why.empty()) why = bytesAt(use, offset, 8, from.size() * 8, "their references", false, to);
+    std::byte* cpu = nullptr;
+    if (why.empty()) {
+        const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
+        if (r.graph->slots[slot].memory != Memory::Stream || !r.slots[slot].cpu) why = "their references are not in a Stream slot";
+        else if (!r.graph->slots[slot].recorded)
+            why = "their references are written as it is recorded, into a slot that is not (SlotDecl::recorded)";
+        else cpu = r.slots[slot].cpu + offset;
+    }
+    if (!why.empty()) return refuseBuild("references", why);
+    if (out.empty() || !list->nat) return;
+    (void)takeRefusal();
+    list->nat->references(out, cpu);
+    settleBuild("references");
 }
 
 void PassImpl::compactedSizes(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) {
@@ -8178,6 +8275,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                     std::lock_guard<LeafMutex> pl(r->pinM_);
                     st.uploads = r->uploadingPins;
                     for (auto& p : r->pins) sr.pinned.push_back(p->alloc.id);
+                    for (auto& g : r->groups) sr.pinnedGroups.push_back(g->allocations);
                 }
                 sr.recording = r->id_, sr.frame = r->frame ? r->frame->seq_ : 0, sr.segment = seg, sr.graph = r->graph;
                 for (const SlotBind& sb : r->slots) sr.slotPlace.push_back({sb.buffer, sb.offset});
@@ -8690,6 +8788,24 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
     r->refused_ = deviceAnswer(guard.entry, at, b, size, 0, nullptr);
     r->refusal_ = r->refused_.never() ? deviceFinal("range '" + r->label_ + "' was") : deviceRefused();
     return r;
+}
+
+std::shared_ptr<ResidentGroup> DeviceImpl::group(std::span<const std::shared_ptr<ResidentRange>> of, std::string* why) {
+    std::vector<std::shared_ptr<RangeImpl>> ranges;
+    ranges.reserve(of.size());
+    const auto refuse = [&](std::string text) {
+        if (why) *why = "a group of ranges: " + std::move(text);
+        return nullptr;
+    };
+    if (of.empty()) return refuse("it names none");
+    for (const auto& range : of) {
+        auto r = std::static_pointer_cast<RangeImpl>(range);
+        if (!r) return refuse("one of them is null");
+        if (r->dev_ != this) return refuse("'" + r->label_ + "' is another device's");
+        if (!r->alloc.id) return refuse("'" + r->label_ + "' has no memory");
+        ranges.push_back(std::move(r));
+    }
+    return std::make_shared<GroupImpl>(this, std::move(ranges));
 }
 
 // As allocate: reserved, made (the texture and its table entry) with no lock held, published.
@@ -9223,6 +9339,8 @@ StructureSizes DeviceImpl::structureSizes(const StructureDesc& d) const {
             if (!t.vertices || !t.triangles) why = "a set of no triangles, or of no vertices";
             else if (t.stride < 12 || t.stride % 4) why = "a stride of " + std::to_string(t.stride) + ": at least 12, a multiple of 4";
             else if (!t.indexed && uint64_t(t.triangles) * 3 > t.vertices) why = "fewer vertices than its triangles have, and no indices";
+            else if (t.transformed && !rays.setTransforms)
+                why = "a set of triangles with a transform of its own, which this device does not take (RayFacts::setTransforms)";
         }
         if (why.empty() && n > rays.maxTriangles)
             why = std::to_string(n) + " triangles, more than the device's " + std::to_string(rays.maxTriangles);

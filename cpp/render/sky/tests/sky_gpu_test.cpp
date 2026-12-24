@@ -1,0 +1,235 @@
+// What of a sky and of a fill arrives, against closed forms: summed in double over the half sphere of a point of the floor,
+// past flat things whose outlines say what they keep out.
+#include <random>
+
+#include "world.h"
+
+namespace palladion::render::sky::test {
+namespace {
+namespace tk = gpu::testkit;
+using V = std::array<double, 3>;
+
+#define PLD_SKY_OPEN(dev)                          \
+  gpu::DeviceOptions dev##Options = tk::options(); \
+  dev##Options.rays = true;                        \
+  PLD_GPU_OPEN(dev, dev##Options);                 \
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+
+const view3d::raster_test::Meshes& meshes() {
+  static const view3d::raster_test::Meshes m;
+  return m;
+}
+regions::ResourceFn resources() {
+  return [](const ir::Hash& h) { return meshes()(h); };
+}
+struct Box {
+  std::array<float, 3> at, half;
+  bool moves = false;
+};
+const Box kFloor{{0, 0, -.5f}, {60, 60, .5f}};
+scene::Draw3 draw_of(const Box& b) {
+  scene::Draw3 w;
+  w.mesh = meshes().cube;
+  w.model = {scene::Mat4{b.half[0], 0, 0, 0, 0, b.half[1], 0, 0, 0, 0, b.half[2], 0, b.at[0], b.at[1], b.at[2], 1}};
+  w.domain = schema::RadiometricDomain::SceneReferred;
+  w.material.base_color = {.5f, .5f, .5f, 1};
+  return w;
+}
+/// Seen from straight above, from `high` over the floor, `tall` metres of it.
+scene::View from(float high, float tall, float x = 0) {
+  scene::View v;
+  v.frame_size = {16, 9};
+  scene::CameraStep c;
+  c.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, 0, -high, 1};
+  c.projection = schema::Projection::Orthographic;
+  c.ortho_height = tall, c.near = .01f, c.far = 100;
+  v.steps = {c};
+  return v;
+}
+/// `keys`: where from the key views see it.
+std::shared_ptr<const scene::FrameDescription> frame(const std::vector<Box>& boxes, const scene::View& view, const std::vector<scene::View>& keys, float weight = 0,
+                                                     float loose = 1) {
+  const auto seen = [&](const scene::View& v, bool all) {
+    scene::DescriptionBuilder b;
+    b.view(v);
+    for (const Box& x : boxes)
+      if (all || !x.moves) b.draw3(draw_of(x));
+    return b.finish();
+  };
+  auto d = std::make_shared<scene::FrameDescription>(*seen(view, true));
+  auto a = std::make_shared<scene::Around>();
+  a->reach = 1.2f, a->weight = weight;
+  for (std::uint32_t i = 0; i < boxes.size(); ++i) {
+    a->still.push_back(!boxes[i].moves);
+    if (boxes[i].moves) a->moving.push_back({i, {-1, -1, -1}, {1, 1, 1}, loose});
+  }
+  if (std::ranges::any_of(a->still, [](auto s) { return s != 0; }))
+    for (const scene::View& v : keys) a->keys.push_back({seen(v, false), {}});
+  d->around = a;
+  return d;
+}
+
+/// What arrives at a point of the floor: `way` meets something at a distance, or nothing (infinity).
+Arrives summed(V at, const std::function<double(V at, V way)>& met) {
+  constexpr int kSide = 400;
+  double got[4]{};
+  for (int j = 0; j < kSide; ++j)
+    for (int i = 0; i < kSide; ++i) {
+      const double u = (i + .5) / kSide, t = 2 * M_PI * (j + .5) / kSide, r = std::sqrt(u);
+      const V way{r * std::cos(t), r * std::sin(t), std::sqrt(1 - u)};
+      const double d = met(at, way);
+      if (std::isinf(d)) got[0] += way[2], got[1] += 1 - way[2];
+      got[3] += d < 1.2f ? .5 * d / 1.2f : 1;
+    }
+  Arrives out;
+  for (int k = 0; k < 4; ++k) out[k] = float(got[k] / (kSide * kSide));
+  return out;
+}
+/// The way to the first of the boxes.
+double nearest(const std::vector<Box>& boxes, V at, V way) {
+  double best = INFINITY;
+  for (const Box& b : boxes) {
+    double in = 0, out = INFINITY;
+    for (int k = 0; k < 3; ++k) {
+      const double lo = (b.at[k] - b.half[k] - at[k]) / way[k], hi = (b.at[k] + b.half[k] - at[k]) / way[k];
+      in = std::max(in, std::min(lo, hi)), out = std::min(out, std::max(lo, hi));
+    }
+    if (in < out) best = std::min(best, in);
+  }
+  return best;
+}
+
+struct Off {
+  double mean[4]{}, worst[4]{}, bias[4]{};
+  U pixels = 0, dimmed = 0;
+};
+/// Every seventh pixel of the floor that `boxes` leave in view of a picture `tall` metres high.
+Off off(const World& w, const std::vector<Arrives>& got, const std::vector<Box>& boxes, double tall, double high) {
+  Off o;
+  for (U y = 3; y < w.height; y += 7)
+    for (U x = 3; x < w.width; x += 7) {
+      const double pixel = tall / w.height;
+      const V at{(x + .5 - w.width / 2.) * pixel, (w.height / 2. - y - .5) * pixel, 0};
+      bool under = false;  // something is between the camera and here, or stands within a pixel
+      for (const Box& b : boxes)
+        under |= b.at[2] - b.half[2] < high && std::abs(at[0] - b.at[0]) < b.half[0] + 2 * pixel && std::abs(at[1] - b.at[1]) < b.half[1] + 2 * pixel;
+      if (under) continue;
+      const Arrives e = summed(at, [&](V p, V way) { return nearest(boxes, p, way); });
+      for (int k = 0; k < 4; ++k) {
+        const double a = got[std::size_t(y) * w.width + x][k] - e[k];
+        o.mean[k] += std::abs(a), o.bias[k] += a, o.worst[k] = std::max(o.worst[k], std::abs(a));
+      }
+      ++o.pixels, o.dimmed += e[0] + e[1] < .9;
+    }
+  for (int k = 0; k < 4; ++k) o.mean[k] /= o.pixels, o.bias[k] /= o.pixels;
+  return o;
+}
+
+// An open floor under a sky gets all of it, whatever few rays were asked and in whichever way it was found.
+TEST(SkyGpu, AnOpenFloorGetsAllOfTheSky) {
+  PLD_SKY_OPEN(dev);
+  std::printf("[sky] device %s\n", tk::validationTag(*dev).c_str());
+  World w(*dev);
+  for (const bool moves : {false, true}) {
+    Box floor = kFloor;
+    floor.moves = moves;
+    std::vector<Arrives> got;
+    ASSERT_NO_FATAL_FAILURE(w(frame({floor}, from(10, 4), {from(10, 4)}), resources(), got));
+    for (const Arrives& a : got) {
+      ASSERT_NEAR(a[0], 2. / 3, 1e-3) << moves;
+      ASSERT_NEAR(a[1], 1. / 3, 1e-3);
+      ASSERT_NEAR(a[2], 0, 1e-3);
+      ASSERT_EQ(a[3], 1);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The foot of a long wall, the gap under a wide roof and the ground about a low block: found in one key view, between two
+// that see it from elsewhere, where none sees half of it, and by each frame for itself.
+TEST(SkyGpu, WhatStandsInTheWayDarkensAsMuchAsItCovers) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  struct Case {
+    const char* name;
+    std::vector<Box> things;
+    float high, tall;
+  };
+  const Case cases[]{{"a wall 2 m high", {{{-1.5f, 0, 1}, {.5f, 50, 1}}}, 10, 3},
+                     {"a corner", {{{-1.5f, 0, 3}, {.5f, 50, 3}}, {{0, 1.6f, 3}, {50, .5f, 3}}}, 10, 3},
+                     {"a roof 1 m up", {{{-10, 0, 1.05f}, {10, 50, .05f}}}, .9f, 1.8f},
+                     {"a block", {{{0, 0, .2f}, {.4f, .4f, .2f}}}, 10, 2.5f}};
+  for (const Case& c : cases) {
+    const auto eye = from(c.high, c.tall);
+    const float aside = .4f * c.tall * 16 / 9;
+    struct How {
+      const char* name;
+      std::vector<scene::View> keys;
+      float weight;
+      int moves;  // 0 nothing, 1 the things and not the floor, 2 all
+      float loose = 1;
+    };
+    for (const How& h : {How{"one key view", {eye}, 0, 0}, How{"two from elsewhere", {from(c.high, c.tall, -.1f * aside), from(c.high, c.tall, .15f * aside)}, .3f, 0},
+                         How{"half unseen", {from(c.high, c.tall, 3 * aside)}, 0, 0}, How{"moving", {eye}, 0, 1}, How{"about to rest", {eye}, 0, 1, 1 / 30.f},
+                         How{"all moving", {}, 0, 2}}) {
+      std::vector<Box> boxes{kFloor};
+      boxes[0].moves = h.moves == 2;
+      for (Box b : c.things) b.moves = h.moves > 0, boxes.push_back(b);
+      std::vector<Arrives> got;
+      ASSERT_NO_FATAL_FAILURE(w(frame(boxes, eye, h.keys, h.weight, h.loose), resources(), got));
+      const Off o = off(w, got, c.things, c.tall, c.high);
+      std::printf("[sky] %-16s %-18s overhead %.4f (%+.4f) horizon %.4f (%+.4f) fill %.4f (%+.4f), at most %.3f %.3f %.3f, of %u, %u dimmed\n", c.name, h.name, o.mean[0],
+                  o.bias[0], o.mean[1], o.bias[1], o.mean[3], o.bias[3], o.worst[0], o.worst[1], o.worst[3], o.pixels, o.dimmed);
+      EXPECT_GT(o.pixels, 300u);
+      for (const int k : {0, 1, 3}) {
+        EXPECT_LT(o.mean[k], .01) << c.name << ", " << h.name << ", part " << k;
+        // A still surface asks nothing about a moving thing that covers little of its half sphere.
+        EXPECT_LT(std::abs(o.bias[k]), h.moves == 1 && h.loose == 1 ? .01 : .005) << c.name << ", " << h.name << ", part " << k;
+        EXPECT_LT(o.worst[k], .1) << c.name << ", " << h.name << ", part " << k;
+      }
+      EXPECT_LT(o.worst[2], 1e-6) << "the ground's light comes from below";
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+/// Boxes in a heap, some of which move.
+std::shared_ptr<const scene::FrameDescription> heap(U seed) {
+  std::mt19937 random(seed);
+  const auto u = [&](float a, float b) { return a + (b - a) * float(random() >> 8) / float(1 << 24); };
+  std::vector<Box> boxes{kFloor};
+  for (U k = 0; k < 60; ++k) boxes.push_back({{u(-1.6f, 1.6f), u(-.9f, .9f), u(0, 1)}, {u(.004f, .2f), u(.004f, .2f), u(.004f, .3f)}, seed % 2 && k % 7 == 3});
+  return frame(boxes, from(10, 2, .1f * float(seed)), {from(10, 2, .3f), from(10, 2, .9f)}, .25f * float(seed));
+}
+
+// The same light from a renderer of its own, after other frames, with key views kept or made again, and after rooms that
+// were too small.
+TEST(SkyGpu, TheSameBytesWhateverCameBefore) {
+  PLD_SKY_OPEN(dev);
+  std::vector<std::vector<Arrives>> alone(4);
+  U tried = 0;
+  for (U k = 0; k < 4; ++k) {
+    World w(*dev);
+    w.width = 640, w.height = 360, w.room = 64;
+    ASSERT_NO_FATAL_FAILURE(w(heap(k), resources(), alone[k]));
+    tried += w.attempts > 1;
+  }
+  EXPECT_EQ(tried, 4u) << "none had more to say than fits in the room it was given";
+  World w(*dev);
+  w.width = 640, w.height = 360;
+  for (const U k : {3, 1, 0, 2, 2, 0, 3, 1}) {
+    std::vector<Arrives> got;
+    ASSERT_NO_FATAL_FAILURE(w(heap(k), resources(), got));
+    U other = 0;
+    float most = 0;
+    for (std::size_t i = 0; i < got.size(); ++i) {
+      other += got[i] != alone[k][i];
+      for (int c = 0; c < 4; ++c) most = std::max(most, std::abs(got[i][c] - alone[k][i][c]));
+    }
+    EXPECT_EQ(other, 0u) << "pixels of frame " << k << ", by " << most << " at most";
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+}  // namespace
+}  // namespace palladion::render::sky::test

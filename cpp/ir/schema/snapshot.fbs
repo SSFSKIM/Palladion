@@ -212,6 +212,8 @@ table Tier1Draw {
   double_sided:bool (id: 7);
   /// Throws a shadow: Surface.casts_shadows, and false for a DisplayReferred draw.
   casts_shadows:bool (id: 8);
+  /// Of a translucent scene-referred one: at no time in the whole scene is it opaque. False for one that only fades now.
+  glass:bool (id: 9);
 }
 
 /// A path resource (PathData) in its local units.
@@ -221,6 +223,7 @@ table PathGeometry { path:Hash256 (id: 0); }
 table InlinePath {
   verbs:[ubyte] (id: 0);
   points:[Vec2f] (id: 1);
+  widths:[float] (id: 2);  // PathData's
 }
 
 union Geometry2D { PathGeometry, InlinePath }

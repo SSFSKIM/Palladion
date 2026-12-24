@@ -103,7 +103,7 @@ class Reader {
           points.resize(g->points()->size());
           if (!points.empty()) std::memcpy(points.data(), g->points()->Data(), points.size() * sizeof(Vec2));
         }
-        r.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
+        r.geometry = GeometryRef::generated(make_path32(verbs, points, g->widths() ? std::vector<float>(g->widths()->begin(), g->widths()->end()) : std::vector<float>{}));
         break;
       }
       default:
@@ -302,7 +302,9 @@ class Reader {
     const auto translucent = flag(table, S::Tier1Draw::VT_TRANSLUCENT, path + ".translucent");
     const auto double_sided = flag(table, S::Tier1Draw::VT_DOUBLE_SIDED, path + ".double_sided");
     const auto casts_shadows = flag(table, S::Tier1Draw::VT_CASTS_SHADOWS, path + ".casts_shadows");
-    if (!translucent || !double_sided || !casts_shadows) return std::nullopt;
+    const auto glass = flag(table, S::Tier1Draw::VT_GLASS, path + ".glass");
+    if (!translucent || !double_sided || !casts_shadows || !glass) return std::nullopt;
+    r.glass = *glass;
     r.casts_shadows = *casts_shadows;
     r.translucent = *translucent;
     r.domain = d.domain();
@@ -372,6 +374,7 @@ std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
     g.verbs.assign(r.geometry.path->verbs.begin(), r.geometry.path->verbs.end());
     g.points.resize(r.geometry.path->points.size());
     if (!g.points.empty()) std::memcpy(g.points.data(), r.geometry.path->points.data(), g.points.size() * sizeof(Vec2));
+    g.widths.assign(r.geometry.path->widths.begin(), r.geometry.path->widths.end());
     d->geometry.Set(std::move(g));
   }
   d->transform = affine2f(r.transform);
@@ -575,6 +578,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       draw->domain = r.domain;
       draw->double_sided = r.double_sided;
       draw->casts_shadows = r.casts_shadows;
+      draw->glass = r.glass;
       s.tier1->draws.push_back(std::move(draw));
     });
     for (const Card& c : t->cards) {

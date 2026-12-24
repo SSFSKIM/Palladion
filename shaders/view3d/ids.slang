@@ -5,20 +5,27 @@
 struct IdOut {
     float4 pos : SV_Position;
     nointerpolation uint id : ID;
+    nointerpolation uint faces : FACES;  // the draw << 2 | whether its back faces are left out << 1 | its front faces
 };
 [shader("vertex")]
 IdOut vsId(uint vid : SV_VertexID) {
-    const DrawRec d = gScene.draws[gScene.draw];
-    const uint base = gScene.indices[vid] * 6u;
-    const float3 at = float3(gScene.vertices[base], gScene.vertices[base + 1], gScene.vertices[base + 2]);
+    const RasterCorner corner = rasterCorner(vid);
     IdOut o;
-    o.pos = mulCols(d.mvp, at, 1.0);
-    o.id = gScene.firstId + vid / 3u;
+    o.id = corner.triangle + 1u;
+    o.pos = kNowhere;
+    o.faces = 0u;
+    if (corner.at == nullptr) return o;
+    const DrawRec d = gScene.draws[corner.draw];
+    o.pos = mulCols(d.mvp, float3(corner.at[0], corner.at[1], corner.at[2]), 1.0);
+    o.faces = corner.draw << 2 | ((d.meta.x & kFlagDoubleSided) != 0u ? 0u : d.meta.y != 0u ? 1u : 2u);
     return o;
 }
 [shader("fragment")]
 uint fsId(IdOut i, bool front : SV_IsFrontFace) : SV_Target0 {
-    if (culled(gScene.draw, front)) discard;
+    if ((i.faces & (front ? 1u : 2u)) != 0u) discard;
+#ifdef VIEW_UNDER
+    if (gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y == (i.faces >> 2) + 1u) discard;
+#endif
     return i.id;
 }
 // Of a draw that an image cuts holes into.
@@ -30,7 +37,10 @@ struct IdCut {
 IdCut fsIdCut(IdOut i, bool front : SV_IsFrontFace) {
     IdCut o;
     o.id = i.id;
-    o.cover = culled(gScene.draw, front) ? 0u : coverAt(i.id - gScene.firstId, i.pos);
+    o.cover = (i.faces & (front ? 1u : 2u)) != 0u ? 0u : coverAt(i.faces >> 2, i.id - 1u, i.pos);
     if (o.cover == 0u) discard;
+#ifdef VIEW_UNDER
+    if (gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y == (i.faces >> 2) + 1u) discard;
+#endif
     return o;
 }

@@ -1,0 +1,114 @@
+// The light from all round: how much of a sky's and of a fill's arrives at each surface that a view shows, with what
+// stands in its way, by rays over the surface's half sphere (shaders/sky/around.slang).
+//
+// A sky is three lights, from overhead, from the horizon and from the ground, and a fill is one more that only near things
+// darken (Around::reach). What arrives of each is kept apart from their colours, so that these change at no cost.
+//
+// Where the light comes from. What stands still is lit in key views, a few instants of the scene that follow from the
+// scene alone (scene::Around): each is a view of the still things, smaller than the frame, whose light is a product of its
+// own (kKeyLight) under a key of its own inputs: what stands still, the camera there, the sides and the rays. A frame
+// takes from the one before it and the one after, by plane and normal, and mixes the two by its time; where neither shows
+// a surface it asks for itself. What moves asks for itself too, and so do the still surfaces near it, for how much it takes
+// from them. So a frame's light is a function of the frame, whoever draws it and whatever is still kept.
+//
+//   const Lit lit = Lit::of(description, preset);  // throws std::invalid_argument for one that cannot be drawn
+//   roots.around = [&](GraphBuilder& b, NodeRef surfaces, std::uint32_t step, bool whole, float opacity) { return lit.add(b, surfaces, step, whole, opacity); };
+//   ... build the graph, make the frame's data, then
+//   described.others = lit.contexts(graph, view, resources, formulas, kept);
+//
+// The kinds are Vulkan's alone, on a device with rays.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "palladion/graph/graph.h"
+#include "palladion/graph/preset.h"
+#include "palladion/graph/registry.h"
+#include "palladion/render/rays/rays.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/view.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::render::exprnodes { class Package; }
+
+namespace palladion::render::sky {
+
+/// A key view's product. Inputs: the key view's surfaces (view3d::key_surfaces) and the structure of what stands still.
+///   k      RG32Uint     a pixel's first surface, as engine.surfaces' k
+///   light  RGBA16Float  what arrives there, as view3d::kAroundForm's
+///   rest   words        by pixel, where its other surfaces begin; then those, k and light, four words each
+inline constexpr char kKeyLight[] = "engine.key_light";
+inline constexpr char kKeyForm[] = "key_light.v1";
+enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyRest };
+/// A frame's, in view3d::kAroundForm, for engine.lit3d. Inputs: its surfaces; its key views' light; and the structures of
+/// all that is in its way (rays::Casters::Choice::blockers) or, where something moves, of all, of what moves and of what
+/// does not.
+inline constexpr char kSkyLight[] = "engine.sky_light";
+
+/// How fine: a key view has the frame's sides divided by the whole number that brings its height nearest to `lines` (0: the
+/// frame's own); a surface asks `shared` rays, which its neighbours use too,
+/// or `own` where it has none to share with. The preset's choice, by the groups that it names for the two kinds: for the
+/// key views that of kKeyLight, for what a frame asks by itself that of kSkyLight; kQualities' first where it names none.
+struct Quality {
+  std::uint32_t lines, shared, own;
+};
+inline constexpr Quality kQualities[] = {{1080, 4, 16}, {0, 4, 16}, {540, 4, 16}, {1080, 4, 32}, {1080, 2, 16}};
+std::string group_of(const Quality&);  // "1080.4.16"
+/// What the key views' sides are divided by under a preset.
+std::uint32_t divide_of(const graph::ResolvedPreset&);
+
+struct KeptViews;
+
+class Lit {
+ public:
+  /// Of a frame with an Around.
+  static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&);
+  /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
+  /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays.
+  std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1);
+  /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
+  /// `formulas`: the scene's, for the key views' own surfaces. `kept`: the key views' data by what they are of, for frames near one another to share.
+  using Contexts = std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>>;
+  Contexts contexts(const graph::Graph&, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn&,
+                    const std::shared_ptr<const exprnodes::Package>& formulas, KeptViews&) const;
+
+ private:
+  struct Key {
+    std::shared_ptr<const scene::FrameDescription> seen;
+    std::shared_ptr<const rays::Casters> casters;
+    std::vector<graph::Input> formulas;
+    std::optional<graph::NodeRef> surfaces, scene, light;
+  };
+  std::shared_ptr<const scene::FrameDescription> d_;
+  schema::PresetSettingsT settings_;
+  std::uint32_t divide_ = 1;
+  std::shared_ptr<const rays::Casters> all_, moving_, still_;
+  bool moved_ = false;
+  std::vector<Key> keys_;
+  std::optional<graph::NodeRef> all_at_, moving_at_, still_at_;
+};
+
+/// The last key views' data. Thread-safe.
+struct KeptViews {
+  std::shared_ptr<const regions::FrameContext> get(const ir::Hash&, const std::function<std::shared_ptr<const regions::FrameContext>()>& make);
+
+ private:
+  struct Entry {
+    ir::Hash what;
+    std::shared_ptr<const regions::FrameContext> data;
+  };
+  std::mutex m_;
+  std::vector<Entry> last_;  // the last used last
+};
+
+/// The kinds and their implementation; after register_lit_kind and register_rays.
+void register_sky(graph::Registry&);
+
+}  // namespace palladion::render::sky

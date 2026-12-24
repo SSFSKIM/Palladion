@@ -49,8 +49,9 @@ std::string path_ops_problem(const S::Path2D& path) {
 
 // Bit equality: a cached result is served only for inputs that yield the same bytes.
 bool same_bits(double x, double y) { return std::bit_cast<std::uint64_t>(x) == std::bit_cast<std::uint64_t>(y); }
-bool same_bits(const std::vector<double>& x, const std::vector<double>& y) {
-  return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(double)) == 0);
+template <class T>
+bool same_bits(const std::vector<T>& x, const std::vector<T>& y) {
+  return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(T)) == 0);
 }
 
 }  // namespace
@@ -136,7 +137,7 @@ bool needs_lengths(const PathOpsPrep& ops) {
 using SourceSpline = PathOpsPrep::SourceSpline;
 
 std::shared_ptr<const SourceSpline> spline_of(const PathOpsPrep& ops, const EvaluatedPath& source) {
-  auto out = std::make_shared<SourceSpline>(SourceSpline{curve::Spline::of(curve::PathD{source.verbs, source.points}), {}});
+  auto out = std::make_shared<SourceSpline>(SourceSpline{curve::Spline::of(path_d(source)), {}});
   if (out->spline.size() && needs_lengths(ops)) out->lengths.emplace(out->spline);
   return out;
 }
@@ -159,6 +160,7 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
   if (!ops.dash && a <= 0 && b >= 1) {  // curve::trim's whole range: the path itself
     out->verbs = source.verbs;
     out->points = source.points;
+    out->widths = source.widths;
     return out;
   }
   if (!prepared) prepared = spline_of(ops, source);
@@ -167,13 +169,13 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
     if (spline.size() == 0) {
       out->verbs = source.verbs;
       out->points = source.points;
+      out->widths = source.widths;
       return out;
     }
     const auto span = curve::trim_span(spline, prepared->lengths ? &*prepared->lengths : nullptr, a, b, ops.mode);
     curve::PathD t;
     spline.extract(span->from, span->to, t);
-    out->verbs = std::move(t.verbs);
-    out->points = std::move(t.points);
+    take(*out, std::move(t));
     return out;
   }
   curve::ManimDash manim = ops.manim_dash;
@@ -204,8 +206,7 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
     }
     curve::PathD drawn;
     curve::draw_dashes(spline, dashes, span ? &*span : nullptr, drawn);
-    out->verbs = std::move(drawn.verbs);
-    out->points = std::move(drawn.points);
+    take(*out, std::move(drawn));
   } catch (const std::length_error&) {
     out->verbs.clear();
     out->points.clear();
@@ -236,6 +237,7 @@ std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
     // source realized anew is compared by its bits.
     if (c.result && same_bits(c.a, a) && same_bits(c.b, b) && same_bits(c.offset, offset) &&
         (c.source == shared || (c.source->verbs == source.verbs && same_bits(c.source->points, source.points) &&
+                                same_bits(c.source->widths, source.widths) &&
                                 c.source->complete == source.complete)))
       return c.result;
   }
@@ -474,10 +476,30 @@ void prepare_ops_source(PathOpsPrep& ops, std::shared_ptr<const EvaluatedPath> s
   ops.sources.push_back({std::move(source), std::move(spline)});
 }
 
+curve::PathD path_d(const EvaluatedPath& path) {
+  curve::PathD out{path.verbs, path.points};
+  if (!path.widths.empty()) out.carries = curve::bit(curve::Number::Width), out.numbers = path.widths;
+  return out;
+}
+
+void take(EvaluatedPath& to, curve::PathD&& path) {
+  to.verbs = std::move(path.verbs);
+  to.points = std::move(path.points);
+  to.widths = std::move(path.numbers);
+}
+
+double widest(const S::PathData& data) {
+  double most = 1;
+  if (data.widths())
+    for (const float w : *data.widths()) most = std::max(most, double(w));
+  return most;
+}
+
 EvaluatedPath evaluated_path(const S::PathData& data) {
   EvaluatedPath p;
   if (data.verbs()) p.verbs.assign(data.verbs()->begin(), data.verbs()->end());
   if (data.points()) p.points.assign(data.points()->begin(), data.points()->end());
+  if (data.widths()) p.widths.assign(data.widths()->begin(), data.widths()->end());
   return p;
 }
 
@@ -496,6 +518,9 @@ template <class Closes>
 curve::PathD raised_to_cubics(const curve::PathD& path, const Closes& closes) {
   using curve::Verb;
   curve::PathD out;
+  out.carries = path.carries;
+  const std::size_t each = std::size_t(path.each());
+  std::vector<double> start(each), at(each), to(each);  // the numbers at the subpath's start and at the pen
   double sx = 0, sy = 0, cx = 0, cy = 0;
   bool open = false, moved = false;
   std::size_t k = 0;
@@ -503,7 +528,26 @@ curve::PathD raised_to_cubics(const curve::PathD& path, const Closes& closes) {
     if (!moved) return;
     out.verbs.push_back(std::uint8_t(Verb::Move));
     out.points.insert(out.points.end(), {sx, sy});
+    out.numbers.insert(out.numbers.end(), start.begin(), start.end());
     moved = false;
+  };
+  // The numbers of the cubic the pen is to draw through those of `points` points, or back to the start with none.
+  auto number = [&](std::size_t points) {
+    if (each == 0) return;
+    if (!open) sx = cx, sy = cy, start = at, open = true, moved = true;
+    owed_move();
+    const double* n = points ? path.numbers.data() + k / 2 * each : start.data();
+    for (const int which : {1, 2, 3})
+      for (std::size_t j = 0; j < each; ++j) {
+        const double from = at[j], q = n[j], last = n[(points ? points - 1 : 0) * each + j];
+        out.numbers.push_back(points == 3    ? n[std::size_t(which - 1) * each + j]
+                              : which == 3   ? last
+                              : points == 2  ? ((which == 1 ? from : last) + q + q) / 3
+                              : which == 1   ? (from + from + last) / 3
+                                             : (from + last + last) / 3);
+        to[j] = last;
+      }
+    at = to;
   };
   auto draw = [&](double ax, double ay, double bx, double by, double ex, double ey) {
     if (!open) sx = cx, sy = cy, open = true, moved = true;
@@ -518,27 +562,34 @@ curve::PathD raised_to_cubics(const curve::PathD& path, const Closes& closes) {
       case Verb::Move:
         owed_move();
         sx = cx = p[0], sy = cy = p[1];
+        for (std::size_t j = 0; j < each; ++j) start[j] = at[j] = path.numbers[k / 2 * each + j];
         open = moved = true;
         k += 2;
         break;
       case Verb::Line:
+        number(1);
         draw((cx + cx + p[0]) / 3, (cy + cy + p[1]) / 3, (cx + p[0] + p[0]) / 3, (cy + p[1] + p[1]) / 3, p[0], p[1]);
         k += 2;
         break;
       case Verb::Quad:
+        number(2);
         draw((cx + p[0] + p[0]) / 3, (cy + p[1] + p[1]) / 3, (p[0] + p[0] + p[2]) / 3, (p[1] + p[1] + p[3]) / 3, p[2],
              p[3]);
         k += 4;
         break;
       case Verb::Cubic:
+        number(3);
         draw(p[0], p[1], p[2], p[3], p[4], p[5]);
         k += 6;
         break;
       case Verb::Close:
         if (!open) break;
         owed_move();
-        if (!closes(sx, sy, cx, cy))
+        if (!closes(sx, sy, cx, cy)) {
+          number(0);
           draw((cx + cx + sx) / 3, (cy + cy + sy) / 3, (cx + sx + sx) / 3, (cy + sy + sy) / 3, sx, sy);
+        }
+        at = start;
         out.verbs.push_back(std::uint8_t(Verb::Close));
         cx = sx, cy = sy;
         open = false;
@@ -572,7 +623,7 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
   EvaluatedPath out;
   out.complete = start.complete;
   out.refusal = start.refusal;
-  curve::PathD in{start.verbs, start.points};
+  curve::PathD in = path_d(start);
   if (finite && s2 > kTau * s1) {
     for (std::size_t k = 0; k + 1 < in.points.size(); k += 2) {
       const double x = in.points[k], y = in.points[k + 1];
@@ -586,8 +637,7 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
       warped.points[k] = (d * x - c * y) / det;
       warped.points[k + 1] = (a * y - b * x) / det;
     }
-    out.verbs = std::move(warped.verbs);
-    out.points = std::move(warped.points);
+    take(out, std::move(warped));
     return out;
   }
   (void)curve::Spline::of(in);  // the path's own checks, as curve::warp makes them
@@ -597,8 +647,7 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
     // No way into the embedding that keeps a displacement: the raised start path (G = 0).
     curve::PathD q = raised_to_cubics(
         in, [](double sx, double sy, double cx, double cy) { return warp_close(sx, cx) && warp_close(sy, cy); });
-    out.verbs = std::move(q.verbs);
-    out.points = std::move(q.points);
+    take(out, std::move(q));
     return out;
   }
   // The close test where curve::warp takes it, on the embedded points, so the verbs agree.
@@ -612,8 +661,7 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
     emb.points[k + 1] = b * x + d * y + f;
   }
   const curve::PathD warped = curve::warp(emb, map, smooth_handles);
-  out.verbs = std::move(q.verbs);
-  out.points = std::move(q.points);
+  take(out, std::move(q));
   if (warped.verbs != out.verbs || warped.points.size() != out.points.size()) return out;  // not reached
   // G = A⁺ of rank 1, v1 u1ᵀ / σ1, as Âᵀ (Â Âᵀ − r² I) / ((1 − r²) σ1) with Â = A / σ1 and
   // r = σ2 / σ1 ≤ τ: the projection onto A's larger singular direction, taken back. Â's entries are

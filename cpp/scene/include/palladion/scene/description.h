@@ -61,16 +61,18 @@ using Mat4 = std::array<float, 16>;
 using Vec3d = std::array<double, 3>;
 
 /// Path data in local float32 coordinates: a generated output (a plot, a trimmed resource),
-/// named by `hash` (path32_hash of its verbs and points). Its arrays are vectors, on the heap or in
+/// named by `hash` (path32_hash of its verbs, points and widths). Its arrays are vectors, on the heap or in
 /// the block of the frame it was made for.
 struct Path32 {
   BlockArray<std::uint8_t> verbs;  // schema::PathVerb
   BlockArray<Vec2> points;
   Hash hash;
+  BlockArray<float> widths{};  // a stroke's at each point, as a share of its width (resources.fbs PathData), or none
 };
 
 /// A Path32 with its hash.
-std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points);
+std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points,
+                                          const std::vector<float>& widths = {});
 /// An inline path's in `block`, which holds all of it. Its hash is still to be made: the writer makes a step's together.
 Path32* place_path32(FrameBlock& block, const schema::InlinePathT& path);
 /// Whether `p` names something and holds nothing: what it names lives in a frame's block.
@@ -161,6 +163,11 @@ struct PictureUse {
   bool tinted = false;     // the draw's colour, times the picture's alpha; else the picture's own colours
   bool inverse = false;    // of a tinted one: one less the alpha
   bool pixelated = false;  // of an image: its pixels are squares, not smoothed
+  /// Of a blurred picture without a blur, not inverse: over 0 where its content holds for so long that its cells are worth
+  /// making once for all the frames that show it (render/coverage2d/layer_view.h); then it is the size that it rests at, of
+  /// one unit of its space in the frame's units. The same for as long as the content holds, so whoever sets it goes by the
+  /// package and the frame alone. 0: drawn on every frame's own pixels.
+  float kept = 0;
   schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // of an image
 };
 
@@ -283,6 +290,7 @@ struct Draw3 {
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
   bool casts_shadows = false;  // it throws a shadow; never a display-referred draw
+  bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
   std::uint32_t entity = 0;
 };
 
@@ -341,6 +349,9 @@ struct Card {
   std::vector<Mat4> plane;  // per shutter step
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   std::shared_ptr<const CardContent> content;
+  /// Its content stands still for so many frames about this one that a picture of it, made once, is worth keeping. Said
+  /// where the frame is described with kept layers (Worker::describe).
+  bool still = false;
   std::uint32_t entity = 0;
   Hash leaf;
 };
@@ -482,6 +493,37 @@ struct OverlayStep {
   Hash hash;
 };
 
+struct FrameDescription;
+
+/// A view of what stands still about a frame, made for the light from all round: a frame whose only content is the still
+/// scene-referred surfaces as the scene's camera sees them at one instant, with no light, no colour and no exposure.
+/// Frames near one another share it.
+struct KeyView {
+  std::shared_ptr<const FrameDescription> seen;
+  Vec3 origin{};  // where the frame's own origin lies in it
+  bool operator==(const KeyView&) const = default;
+};
+
+/// What a frame that a sky, an environment or a fill lights says of that light beside its colours: how much of it arrives
+/// is found in the key views and carried over. Which they are follows from the whole scene (cpp/scene's around.h), never
+/// from the frames asked for.
+struct Around {
+  /// One; or the one before the frame and the one after, where they differ.
+  std::vector<KeyView> keys;
+  float weight = 0;  // how far the frame stands from the first to the second
+  std::vector<std::uint8_t> still;  // by draw of the 3D section: it is in the key views; what moves is not
+  struct Box {
+    std::uint32_t draw = 0;
+    Vec3 lo{}, hi{};  // in the draw's own space, over the whole shutter
+    float loose = 1;  // towards 0 as the frame nears the one at which it comes to rest or left it: it is in the key views
+                      // on the other side, so what little it takes from things has to be all there on this one
+    bool operator==(const Box&) const = default;
+  };
+  std::vector<Box> moving;  // the scene-referred draws that are not still and have triangles, ascending
+  float reach = 0;  // metres: what stands further off takes nothing of a fill
+  Hash hash;
+};
+
 /// A shader of the package as a frame calls it (package.fbs Shader): its code by name, and what its Params holds.
 struct ShaderCall {
   schema::ShaderPoint point = schema::ShaderPoint::FrameEffect;
@@ -519,6 +561,8 @@ struct FrameDescription {
   std::shared_ptr<const Scene3> scene3;
   /// One, or the preset's shutter steps when their hashes differ.
   std::vector<std::shared_ptr<const OverlayStep>> overlay;
+  /// Null where nothing scene-referred is lit from all round.
+  std::shared_ptr<const Around> around;
   /// What is done to the whole frame then, in order, at its first instant. One that changes nothing is not here.
   std::vector<std::shared_ptr<const ShaderCall>> effects;
   /// sections_digest over the above.
@@ -581,7 +625,7 @@ class DescriptionBuilder {
   void origin(const Vec3d& at);
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
-            std::uint32_t entity = 0);
+            std::uint32_t entity = 0, bool still = false);
   /// The next shutter step's overlay, in resolved paint order, with its header.
   /// `over_scene`: whatever 3D the frame has (OverlayStep::over_scene).
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,

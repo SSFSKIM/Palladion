@@ -1,0 +1,507 @@
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
+#include "frame.h"
+#include "palladion/render/rays/rays.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/surfaces.h"
+#include "palladion/shaders/pld_shadows_shaders.h"
+
+namespace palladion::render::shadows {
+namespace {
+
+using namespace graph;
+using U = std::uint32_t;
+using A = std::uint64_t;
+using enum gpu::Access;
+
+enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kOpacity, kMoves, kFrom };  // parameters
+constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest;
+
+// shared_rays.slang's.
+struct Push {
+  A frame, tiles, own, rest, spare, others;
+  A light, between, width, seen, edge;
+  A glass, scene, k, s, more;
+};
+static_assert(sizeof(Push) == 128 && sizeof(Push) == shaders::push::shared_rays::g::size && sizeof(Push) <= gpu::kPushBytes);
+constexpr A kTileHead = 64, kOwnHead = 32;  // bytes
+constexpr U kOwnCount = 3, kOwnRest = 4;    // words of the latter
+
+// What a pass uses, by Push's field or the product's component.
+enum class Of : U { Values, Tiles, Own, Spare, Between, Width, Seen, Edge, Report, K, S, More, Others, Scene, Glass, Light, Rest };
+struct Used {
+  Of what;
+  gpu::Access access;
+  bool sizes = false;  // it holds the dispatch's size too
+};
+struct Step {
+  const char *name, *entry;
+  U over;  // pixels a group's side, or by a list: kList + its arguments' words
+  std::vector<Used> uses;
+};
+constexpr U kList = 1000;
+const std::vector<Step>& steps() {
+  using enum Of;
+  static const std::vector<Step> all{
+      {"first", "csFirst", 8, {{Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}, {Scene, Read}, {Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write},
+                               {Seen, Write}, {Edge, Write}, {Light, Write}, {Rest, Write}}},
+      {"need", "csNeed", 64, {{Values, Read}, {Seen, Read}, {Tiles, ReadWrite}}},
+      {"rest", "csRest", kList, {{Tiles, Read, true}, {Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}, {Scene, Read}, {Spare, Read}, {Width, Read}, {Edge, ReadWrite},
+                                 {Light, ReadWrite}, {Rest, ReadWrite}}},
+      {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}},
+      {"alone", "csAlone", kList + 4, {{Tiles, Read, true}, {Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}}},
+      {"own", "csOwn", kList, {{Own, Read, true}, {Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}, {Scene, Read}, {Spare, Write}, {Width, Write},
+                             {Light, ReadWrite}, {Rest, ReadWrite}}},
+      {"across", "csAcross", kList + 8, {{Tiles, Read, true}, {Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}, {Spare, ReadWrite}, {Width, Read}, {Between, Write},
+                                         {Light, Read}, {Rest, Read}}},
+      {"down", "csDown", kList + 4, {{Tiles, Read, true}, {Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}, {Spare, Read}, {Width, Read}, {Between, Read},
+                                     {Light, ReadWrite}, {Rest, ReadWrite}}}};
+  return all;
+}
+constexpr U kBefore = 2;  // passes that clear the lists' heads
+
+std::vector<SlotTemplate> slots() {
+  const auto texture = [](const char* name, gpu::Format format) {
+    SlotTemplate s{name, gpu::SlotKind::Texture};
+    s.format = format, s.usage = gpu::kTexSampled | gpu::kTexStorage;
+    return s;
+  };
+  return {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles"}, {"own"}, {"spare"}, texture("between", gpu::Format::R32Uint),
+          texture("width", gpu::Format::R32Uint), texture("seen", gpu::Format::R32Uint), texture("edge", gpu::Format::RGBA16Float),
+          {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
+}
+SlotRef slot(Of what) {
+  switch (what) {
+    case Of::K: return SlotRef::input(0, 0, view3d::SurfacesK);
+    case Of::S: return SlotRef::input(0, 0, view3d::SurfacesS);
+    case Of::More: return SlotRef::input(0, 0, view3d::SurfacesMore);
+    case Of::Others: return SlotRef::input(0, 0, view3d::SurfacesRest);
+    case Of::Scene: return SlotRef::input(1, 0);
+    case Of::Glass: return SlotRef::input(1, 1);
+    case Of::Light: return SlotRef::output(Port::Main, kLight);
+    case Of::Rest: return SlotRef::output(Port::Main, kRest);
+    default: return SlotRef::own(U(what));
+  }
+}
+
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
+  const bool both = nodes[0].inputs.at(1).size() == 2;
+  Fragment f;
+  f.cpu = true;
+  f.slots = slots();
+  const auto pass = [&](const char* name, gpu::PassKind kind, std::vector<UseTemplate> uses) {
+    PassTemplate p;
+    p.name = std::string("shadows.") + name, p.kind = kind, p.uses = std::move(uses);
+    f.passes.push_back(std::move(p));
+  };
+  constexpr U copy = gpu::kStageCopy;
+  pass("clear", gpu::PassKind::Fill, {{slot(Of::Tiles), Write, copy}});
+  pass("clear", gpu::PassKind::Fill, {{slot(Of::Own), Write, copy}});
+  for (const Step& s : steps()) {
+    std::vector<UseTemplate> uses;
+    for (const Used& u : s.uses) uses.push_back({slot(u.what), u.access, gpu::kStageCompute | (u.sizes ? U(gpu::kStageIndirect) : 0u)});
+    if (both && std::ranges::any_of(s.uses, [](const Used& u) { return u.what == Of::Scene; })) uses.push_back({slot(Of::Glass), Read, gpu::kStageCompute});
+    pass(s.name, gpu::PassKind::Compute, std::move(uses));
+  }
+  pass("report", gpu::PassKind::Copy, {{slot(Of::Own), Read, copy}, {slot(Of::Report), Write, copy}});
+  f.judged = {{"shadows", {U(Of::Report)}}};
+  f.capacities = {"own", "rest"};
+  return f;
+}
+
+// Surfaces that may ask for themselves, and records of the pixels' other surfaces. The first sizes hold what the study's
+// scenes came to; a frame that needs more is drawn again.
+A own_room(const SizeContext& c) {
+  const A pixels = A(c.width) * c.height;
+  return (std::min(4 * pixels, c.learned[0].value_or(pixels / 4)) + 63) / 64 * 64;
+}
+A rest_room(const SizeContext& c) {
+  const A pixels = A(c.width) * c.height;
+  return std::min(3 * pixels, c.learned[1].value_or(std::max<A>(1, pixels / 8)));
+}
+Asked asked_of(const scene::Scene3& s, const Node& n) {
+  const std::vector<U> lamps = casting_lamps(s);
+  const auto& p = n.params;
+  Asked a;
+  for (std::size_t k = p[kFirst].u; k < lamps.size() && a.lamps.size() < kNodeLamps; ++k) a.lamps.push_back(lamps[k]);
+  if (a.lamps.empty()) throw std::invalid_argument("shadows: the frame's lamps are not the node's");
+  a.step = p[kStep].u, a.whole = p[kWhole].u != 0;
+  return a;
+}
+
+constexpr float kClear = .8f;     // glass that lets by this much or more is asked apart
+constexpr U kGlassRays = 4;       // by a surface that asks for itself
+bool some_glass(const Node& n) { return n.params[kThrough].hash != ir::Hash{}; }
+bool some_moves(const Node& n) { return n.params[kMoves].hash != ir::Hash{}; }
+U variant(const Node& n) { return U(some_glass(n)) + 2 * U(some_moves(n)); }  // of variants()
+std::vector<std::shared_ptr<const gpu::ShaderModule>> variants() { return {shaders::shared_rays(), shaders::shared_rays_glass(), shaders::shared_rays_moves(), shaders::shared_rays_glass_moves()}; }
+const view3d::FrameData& view_of(const void* frame) {
+  const auto* view = regions::FrameContext::from(frame).producers.view.get();
+  if (!view) throw std::invalid_argument("shadows: the frame context holds no view");
+  return *view;
+}
+// What Frame and all that follows it come to.
+A values_room(const Node& n, const void* frame) {
+  const auto& d = *regions::FrameContext::from(frame).description;
+  return sizeof(Frame) + after_bytes(some_glass(n) ? d.scene3->draw_count : 0, some_moves(n) ? movers(d, n.params[kStep].u) : Movers{},
+                                     some_moves(n) ? view3d::chunk_draws(view_of(frame)).size() : 0);
+}
+
+Sizes sizes(const SizeContext& c) {
+  Sizes s;
+  const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8), own = own_room(c), rest = rest_room(c);
+  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 3 * 4 * tiles, kOwnHead + 8 * own, 8 * rest, 0, 0, 0, 0, kOwnHead};
+  s.extents.resize(s.slots.size());
+  for (const Of quarter : {Of::Seen, Of::Edge}) s.extents[U(quarter)] = {(c.width + 3) / 4, (c.height + 3) / 4};
+  if (c.dispatch_limit && tiles > c.dispatch_limit)
+    s.error = "shadows: " + std::to_string(tiles) + " tiles of 8 x 8, past the " + std::to_string(c.dispatch_limit) + " that one dispatch covers here";
+  else if (own > UINT32_MAX || rest > UINT32_MAX)
+    s.error = "shadows: more surfaces than 32 bits count";
+  return s;
+}
+
+// `scenes`: how many of rays::Scenes; `own`: the slot of those that ask for themselves. What it wrote, in bytes.
+A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own) {
+  const auto& d = *regions::FrameContext::from(c.frame).description;
+  const Node& n = *c.nodes[0];
+  const Asked a = asked_of(*d.scene3, n);
+  Frame f{};
+  const auto& views = d.view->steps;
+  const auto& view = view_of(c.frame);
+  f.camera = view3d::surface_camera(views[std::min<std::size_t>(a.step, views.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
+  put_lamps(d, a, f);
+  // A veil's light counts by its opacity, and so does what its shadows are off by.
+  const float opacity = n.params[kOpacity].f[0];
+  f.rays = opacity < .5f ? std::min(rays.shared, 2u) : rays.shared;
+  f.own = std::clamp(U(std::ceil(float(rays.own) * opacity)), 4u, rays.own);
+  put_points(f.rays, f);
+  f.solid = scenes == 2 || !some_glass(n);
+  put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
+  f.board = rays.board;
+  f.room = U(c.sizes.output_bytes[0][kRest] / 4);
+  f.list = U((c.sizes.slots[own] - kOwnHead) / 8);
+  std::vector<U> taken;
+  if (some_glass(n)) {
+    taken = taken_by(*d.scene3);
+    // Clear glass takes little, and what it takes changes slowly over a lamp: a few rays tell it. Asked apart, a sheet that
+    // takes most of the light would leave the picture half as far off again (perf/tools/shadows), and gain a tenth.
+    if (std::ranges::all_of(taken, [](U t) { return t <= takes(1 - kClear); })) f.apart = kGlassRays;
+  }
+  const A more = some_moves(n) ? put_after(d, a.step, taken, movers(d, a.step), view3d::chunk_draws(view), f, c.stream[0].data() + sizeof f)
+                               : put_after(d, a.step, taken, {}, {}, f, c.stream[0].data() + sizeof f);
+  std::memcpy(c.stream[0].data(), &f, sizeof f);
+  return sizeof f + more;
+}
+
+void record(RecordContext& c) {
+  if (c.template_index < kBefore) {
+    c.list.fill(c.pass, 0, c.template_index ? kOwnHead : kTileHead, 0);
+    return;
+  }
+  const U k = c.template_index - kBefore;
+  if (k == steps().size()) {
+    c.list.copy(c.pass, 0, 0, kOwnHead);
+    return;
+  }
+  gpu::PassEncoder* e = c.open();
+  if (!e) return;
+  const Step& s = steps()[k];
+  Push p{};
+  U sizes = 0;
+  for (std::size_t u = 0; u < s.uses.size(); ++u) {
+    const auto& at = c.uses[u];
+    if (s.uses[u].sizes) sizes = at[0];
+    switch (s.uses[u].what) {
+      case Of::Values: p.frame = e->address(at[0]); break;
+      case Of::Tiles: p.tiles = e->address(at[0]); break;
+      case Of::Own: p.own = e->address(at[0]); break;
+      case Of::Spare: p.spare = e->address(at[0]); break;
+      case Of::Between: p.between = e->handle(at[0]); break;
+      case Of::Width: p.width = e->handle(at[0]); break;
+      case Of::Seen: p.seen = e->handle(at[0]); break;
+      case Of::Edge: p.edge = e->handle(at[0]); break;
+      case Of::Report: break;
+      case Of::K: p.k = e->handle(at[0]); break;
+      case Of::S: p.s = e->handle(at[0]); break;
+      case Of::More: p.more = e->handle(at[0]); break;
+      case Of::Others: p.others = e->address(at[0]); break;
+      case Of::Scene: p.scene = p.glass = e->handle(at[0]); break;
+      case Of::Glass: break;
+      case Of::Light: p.light = e->handle(at[0]); break;
+      case Of::Rest: p.rest = e->address(at[0]); break;
+    }
+  }
+  if (c.uses.size() > s.uses.size()) p.glass = e->handle(c.uses.back()[0]);
+  gpu::Pipeline* pipeline = c.pipelines[variant(*c.nodes[0]) * steps().size() + k];
+  if (s.over >= kList) e->dispatchIndirect(pipeline, &p, sizeof p, sizes, 4 * (s.over - kList));
+  else e->dispatch(pipeline, &p, sizeof p, (c.width + s.over - 1) / s.over, (c.height + s.over - 1) / s.over);
+  e->end();
+}
+
+// The head of the list of those that ask for themselves: how many would have, the most of `rest` any pixel names, and,
+// from csFirst, how many of each there was room for.
+Judgement judge(U, std::span<const std::span<const std::byte>> words) {
+  std::array<U, kOwnHead / 4> w{};
+  std::memcpy(w.data(), words[0].data(), kOwnHead);
+  Judgement j;
+  const auto hold = [&](U capacity, U demand, U given) {
+    if (demand > given) j.overflowed(capacity, demand);
+    else j.needed(capacity, demand);
+  };
+  hold(0, w[kOwnCount], w[6]);
+  hold(1, w[kOwnRest], w[7]);
+  return j;
+}
+
+// ---- The second view of a shutter -----------------------------------------------------------------------------------
+
+namespace second {
+
+// from_first.slang's.
+struct Push {
+  A frame, own, rest, others, was_others, was_rest;
+  U after, was_room;
+  A light, was_light, k, s, more, was_k, was_more;
+};
+static_assert(sizeof(Push) == 112 && sizeof(Push) == shaders::push::from_first::gFrom::size && sizeof(Push) <= gpu::kPushBytes);
+enum : U { Seen, First, Taken, Scenes };  // ports
+enum : U { Values, Own, Report };
+enum : U { Clear, FromFirst, Ask, Say };  // passes
+enum : U { UValues, UOwn, UK, US, UMore, UOthers, ULight, URest, UScene, UWasK = UScene, UWasMore, UWasOthers, UWasLight, UWasRest };
+
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
+  const bool both = nodes[0].inputs.at(Scenes).size() == 2;
+  Fragment f;
+  f.cpu = true;
+  f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"own"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
+  constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
+  const auto pass = [&](const char* name, gpu::PassKind kind, std::vector<UseTemplate> uses) {
+    PassTemplate p;
+    p.name = std::string("shadows.") + name, p.kind = kind, p.uses = std::move(uses);
+    f.passes.push_back(std::move(p));
+  };
+  const auto view = [&](U own, gpu::Access light) {
+    return std::vector<UseTemplate>{{SlotRef::own(Values), Read, cs}, {SlotRef::own(Own), ReadWrite, own},
+                                    {SlotRef::input(Seen, 0, view3d::SurfacesK), Read, cs}, {SlotRef::input(Seen, 0, view3d::SurfacesS), Read, cs},
+                                    {SlotRef::input(Seen, 0, view3d::SurfacesMore), Read, cs}, {SlotRef::input(Seen, 0, view3d::SurfacesRest), Read, cs},
+                                    {SlotRef::output(Port::Main, kLight), light, cs}, {SlotRef::output(Port::Main, kRest), light, cs}};
+  };
+  pass("clear", gpu::PassKind::Fill, {{SlotRef::own(Own), Write, copy}});
+  auto uses = view(cs, Write);
+  for (const U component : {view3d::SurfacesK, view3d::SurfacesMore, view3d::SurfacesRest}) uses.push_back({SlotRef::input(First, 0, component), Read, cs});
+  for (const U component : {kLight, kRest}) uses.push_back({SlotRef::input(Taken, 0, component), Read, cs});
+  pass("from_first", gpu::PassKind::Compute, std::move(uses));
+  uses = view(cs | gpu::kStageIndirect, ReadWrite);
+  uses[UOwn].access = Read;
+  for (U k = 0; k < 1u + both; ++k) uses.push_back({SlotRef::input(Scenes, std::int32_t(k)), Read, cs});
+  pass("own", gpu::PassKind::Compute, std::move(uses));
+  pass("report", gpu::PassKind::Copy, {{SlotRef::own(Own), Read, copy}, {SlotRef::own(Report), Write, copy}});
+  f.judged = {{"shadows", {Report}}};
+  f.capacities = {"own", "rest"};
+  return f;
+}
+
+Sizes sizes(const SizeContext& c) {
+  const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
+  const Node& n = *c.nodes[0];
+  const A more = moved(scene, n.params[kStep].u, n.params[kFrom].u) ? A(48) * scene.draw_count + 4 * view3d::chunk_draws(view_of(c.frame)).size() : 0;
+  Sizes s;
+  s.slots = {values_room(n, c.frame) + sizeof(Was) + more, kOwnHead + 8 * own_room(c), kOwnHead};
+  return s;
+}
+
+void record(RecordContext& c) {
+  if (c.template_index == Clear) return void(c.list.fill(c.pass, 0, kOwnHead, 0));
+  if (c.template_index == Say) return void(c.list.copy(c.pass, 0, 0, kOwnHead));
+  gpu::PassEncoder* e = c.open();
+  if (!e) return;
+  const auto address = [&](U use) { return e->address(c.uses[use][0]); };
+  const auto handle = [&](U use) { return e->handle(c.uses[use][0]); };
+  const Node& n = *c.nodes[0];
+  if (c.template_index == FromFirst) {
+    Push p{};
+    p.frame = address(UValues), p.own = address(UOwn), p.rest = address(URest), p.others = address(UOthers);
+    p.was_others = address(UWasOthers), p.was_rest = address(UWasRest);
+    p.after = U(values_room(n, c.frame));
+    p.was_room = U(c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + UWasRest].slot].bytes / 4);
+    p.light = handle(ULight), p.was_light = handle(UWasLight), p.k = handle(UK), p.s = handle(US), p.more = handle(UMore);
+    p.was_k = handle(UWasK), p.was_more = handle(UWasMore);
+    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+  } else {
+    shadows::Push p{};  // no `spare`: nothing is shared after these rays
+    p.frame = address(UValues), p.own = address(UOwn), p.rest = address(URest), p.others = address(UOthers);
+    p.light = handle(ULight), p.k = handle(UK), p.s = handle(US), p.more = handle(UMore);
+    p.scene = p.glass = handle(UScene);
+    if (c.uses.size() > UScene + 1) p.glass = handle(UScene + 1);
+    e->dispatchIndirect(c.pipelines[1 + variant(n)], &p, sizeof p, c.uses[UOwn][0], 0);
+  }
+  e->end();
+}
+
+}  // namespace second
+
+ir::Hash hash_of(const void* data, std::size_t bytes) { return ir::blake3({static_cast<const std::uint8_t*>(data), bytes}); }
+
+}  // namespace
+
+namespace {
+struct Taken {
+  NodeRef surfaces;
+  std::span<const NodeRef> shares;
+  U step;
+};
+std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, const CastScenes& scenes, U step, bool whole,
+                         float opacity, const Taken* taken) {
+  const std::vector<U> lamps = casting_lamps(*d.scene3);
+  if (lamps.size() > kMostNodes * kNodeLamps) throw std::invalid_argument("shadows: more than " + std::to_string(kMostNodes * kNodeLamps) + " lamps that cast");
+  if (!whole && scene::scene3_steps(d) > kMoments)
+    throw std::invalid_argument("shadows: a shutter of " + std::to_string(scene::scene3_steps(d)) + " plain steps, past the " + std::to_string(kMoments) + " moments that rays tell apart");
+  // What takes light counts by what the scene holds, not by what the draws say: a sheet scaled to nothing is in none.
+  const std::vector<U> through = scenes.translucent ? taken_by(*d.scene3) : std::vector<U>{};
+  std::vector<Input> asked;
+  for (const auto& n : {scenes.opaque, scenes.translucent})
+    if (n) asked.push_back(Input::of(*n));
+  if (asked.empty()) throw std::invalid_argument("shadows: no scene of what casts");
+  ir::Hash moving{};
+  if (const Movers m = whole ? movers(d, step) : Movers{}; m.any) {
+    std::vector<scene::Mat4> at;
+    std::vector<std::uint8_t> values(m.draws.size() * 4);
+    std::memcpy(values.data(), m.draws.data(), values.size());
+    for (const U i : m.draws)
+      for (const scene::Pose& place : d.scene3->draw(i).model) at.push_back(seen_from(place, d.scene3->origin));
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(at.data());
+    values.insert(values.end(), bytes, bytes + at.size() * sizeof(scene::Mat4));
+    moving = hash_of(values.data(), values.size());
+  }
+  if (taken && taken->shares.size() * kNodeLamps < lamps.size()) throw std::invalid_argument("shadows: a second view of other lamps than the first");
+  std::vector<NodeRef> out;
+  for (U first = 0; first < lamps.size(); first += kNodeLamps) {
+    Frame f{};
+    Asked a{{lamps.begin() + first, lamps.begin() + std::min<std::size_t>(first + kNodeLamps, lamps.size())}, step, whole};
+    put_lamps(d, a, f);
+    // What put_lamps gives, but for the camera and the points: the mask says which step of how many.
+    std::vector<std::uint8_t> values(sizeof f.lamp + 8);
+    std::memcpy(values.data(), f.lamp, sizeof f.lamp);
+    std::memcpy(values.data() + sizeof f.lamp, &f.mask, 4);
+    std::memcpy(values.data() + sizeof f.lamp + 4, &f.lamps, 4);
+    std::vector<Value> params{Value::of(hash_of(values.data(), values.size())), Value::of(through.empty() ? ir::Hash{} : hash_of(through.data(), through.size() * 4)),
+                              Value::u32(first), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::of(moving)};
+    if (!taken) {
+      out.push_back(b.add(kLampSharesKind, std::move(params), {{Input::of(surfaces)}, asked}));
+      continue;
+    }
+    // Where each draw was, which the two views' own keys leave out.
+    ir::Hash places{};
+    if (moved(*d.scene3, step, taken->step)) {
+      std::vector<scene::Mat4> at;
+      d.scene3->each_draw([&](std::uint32_t, const scene::Draw3& w) {
+        for (const U k : {step, taken->step})
+          at.push_back(w.model.empty() ? scene::Mat4{} : seen_from(w.model[std::min<std::size_t>(k, w.model.size() - 1)], d.scene3->origin));
+      });
+      places = hash_of(at.data(), at.size() * sizeof(scene::Mat4));
+    }
+    params.push_back(Value::u32(taken->step)), params.push_back(Value::of(places));
+    out.push_back(b.add(kLampSharesFromFirst, std::move(params), {{Input::of(surfaces)}, {Input::of(taken->surfaces)}, {Input::of(taken->shares[first / kNodeLamps])}, asked}));
+  }
+  return out;
+}
+}  // namespace
+
+CastScenes add_scenes(GraphBuilder& b, const rays::Scenes& casters) {
+  CastScenes out;
+  if (casters.opaque) out.opaque = rays::add_scene(b, *casters.opaque);
+  if (casters.translucent) out.translucent = rays::add_scene(b, *casters.translucent);
+  return out;
+}
+std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, const CastScenes& scenes, U step, bool whole, float opacity) {
+  return add(b, d, surfaces, scenes, step, whole, opacity, nullptr);
+}
+std::vector<NodeRef> add_shares_from_first(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, U step, NodeRef first,
+                                           std::span<const NodeRef> shares, U from, const CastScenes& scenes, float opacity) {
+  const Taken taken{first, shares, from};
+  return add(b, d, surfaces, scenes, step, true, opacity, &taken);
+}
+
+void register_shadows(Registry& r) {
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shadows: " + error); };
+  NodeKind k;
+  k.id = kLampSharesKind;
+  k.stage = Stage::Data;
+  PortDecl surfaces;
+  surfaces.name = "surfaces";
+  PortDecl scene;
+  scene.name = "scenes", scene.structure = Structure::Records, scene.list = true;
+  k.inputs = {surfaces, scene};
+  const auto param_of = [](NodeKind& of, const char* name, ParamType type) {
+    ParamDecl p;
+    p.name = name, p.type = type;
+    of.params.push_back(p);
+  };
+  const auto param = [&](const char* name, ParamType type) { param_of(k, name, type); };
+  param("lamps", ParamType::Hash), param("through", ParamType::Hash), param("first", ParamType::U32), param("step", ParamType::U32);
+  param("whole", ParamType::Bool), param("opacity", ParamType::F32), param("moves", ParamType::Hash);
+  k.output = as_port(0);  // as large as the surfaces
+  // Its records lie where the surfaces' product has its own, which another making of the same surfaces may order in
+  // another way: the two are read together, so this one is not kept for a frame that would make the surfaces again.
+  k.reuse = Reuse::Frame;
+  NodeKind again = k;
+  require(r.add_kind(std::move(k), &error));
+  again.id = kLampSharesFromFirst;
+  PortDecl was = surfaces, taken;
+  was.name = "first", taken.name = "taken";
+  again.inputs = {surfaces, was, taken, scene};
+  param_of(again, "from", ParamType::U32), param_of(again, "moved", ParamType::Hash);
+  require(r.add_kind(std::move(again), &error));
+
+  for (const Rays& asked : kRays) {
+    Implementation i;
+    i.kind = kLampSharesKind;
+    i.id = group_of(asked);
+    i.classes = {gpu::DeviceClass::VulkanCore};
+    i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
+    i.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}}};
+    auto& x = i.exec;
+    x.modules = variants();
+    for (const auto& module : x.modules)
+      for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{module, asked.board && std::string_view(s.entry) == "csFirst" ? "csFirstHalf" : s.entry, std::string("shadows.") + s.name});
+    x.plan = plan;
+    x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
+    x.cpu = [asked](const CpuContext& c) { upload(c, asked, c.nodes[0]->inputs.at(1).size(), U(Of::Own)); };
+    x.sizes = sizes, x.record = record, x.judge = judge;
+    require(r.add_implementation(std::move(i), &error));
+
+    Implementation again;
+    again.kind = kLampSharesFromFirst;
+    again.id = group_of(asked);
+    again.classes = {gpu::DeviceClass::VulkanCore};
+    again.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
+    again.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm}, {view3d::kSurfacesForm}, {kLampSharesForm}, {rays::kSceneForm}}};
+    auto& y = again.exec;
+    y.modules = variants();
+    y.modules.insert(y.modules.begin(), shaders::from_first());
+    y.pipelines = {gpu::ComputePipelineDesc{y.modules[0], "csFromFirst", "shadows.from_first"}};
+    for (std::size_t v = 1; v < y.modules.size(); ++v) y.pipelines.push_back(gpu::ComputePipelineDesc{y.modules[v], "csOwn", "shadows.own"});
+    y.plan = second::plan;
+    y.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
+    y.cpu = [asked](const CpuContext& c) {
+      const Node& n = *c.nodes[0];
+      const A after = upload(c, asked, n.inputs.at(second::Scenes).size(), second::Own);
+      const auto& d = *regions::FrameContext::from(c.frame).description;
+      const auto& view = view_of(c.frame);
+      const U step = n.params[kStep].u, from = n.params[kFrom].u;
+      const auto camera = view3d::surface_camera(d.view->steps[std::min<std::size_t>(from, d.view->steps.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
+      put_was(camera, *d.scene3, step, from, moved(*d.scene3, step, from) ? view3d::chunk_draws(view) : std::vector<U>{}, c.stream[0].data() + after);
+    };
+    y.sizes = second::sizes, y.record = second::record, y.judge = judge;
+    require(r.add_implementation(std::move(again), &error));
+  }
+  const std::string first = group_of(kRays[0]);
+  for (const char* kind : {kLampSharesKind, kLampSharesFromFirst}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {first}, &error));
+}
+
+}  // namespace palladion::render::shadows

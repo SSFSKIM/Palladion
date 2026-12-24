@@ -29,6 +29,8 @@
 #     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
 # 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
 #     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
-# 49: copies of what a node's children draw, one for each row of a table: Copies.
-version = 49
-fingerprint = "ec4c29248ce9455ebd7fd9c04344cc3e2dc72a8b8eab0868a198960096bab3b0"
+# 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
+# 50: a snapshot's draw says whether it is glass (Tier1Draw.glass).
+# 51: copies of what a node's children draw, one for each row of a table: Copies.
+version = 51
+fingerprint = "f565a250ce3c1178e8fa0ae3b9321e71f517194e40deae143bb1d0607bf7bf44"

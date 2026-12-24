@@ -23,7 +23,9 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/frame_program.h"
+#include "around.h"
 #include "compare.h"
+#include "layers.h"
 #include "program.h"
 #include "readers.h"
 #include "writer.h"
@@ -264,6 +266,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
       return at + "trail";
     if (x.geometry.path && x.geometry.path != y.geometry.path &&
         (x.geometry.path->verbs != y.geometry.path->verbs || !bits(x.geometry.path->points, y.geometry.path->points) ||
+         !bits(x.geometry.path->widths, y.geometry.path->widths) ||
          x.geometry.path->complete != y.geometry.path->complete ||
          (!x.geometry.path->complete && x.geometry.path->refusal != y.geometry.path->refusal)))
       return at + "points";
@@ -289,6 +292,11 @@ bool finite(std::span<const float> v) {
 }  // namespace
 
 struct Worker::State {
+  /// The worker that describes the key views' scenes, made for the first; one of those (`bare`) has none itself.
+  std::unique_ptr<State> keys;
+  bool bare = false;
+  std::vector<detail::Drawn3> drew;  // of the last frame described: its 3D draws, where a light from all round asks
+  std::array<double, 3> origin{};    // and where its space's origin is in the world
   std::shared_ptr<const OpenedScene> scene;
   const OpenedScene::Impl& o;
   detail::Varies::Scratch scratch;
@@ -333,6 +341,7 @@ struct Worker::State {
   std::vector<Gate> gates;
   Leaf4Hasher leaves;  // the Draw2 lists' leaves of four (D18), its accumulators kept across frames
   detail::PathHasher paths;  // the hashes of the paths written into a block (D20), its accumulators likewise
+  std::unique_ptr<detail::LayerRule> layers;  // at the first frame described with them
   detail::ResidentView resident_view;  // the resident scene, read through a view (D6)
   // This worker's hold on the generation of the resident slots it last read (detail::ResidentHold),
   // and that generation's epoch: weak, so emptied slots are freed once no frame or description pins
@@ -386,6 +395,13 @@ struct Worker::State {
   }
   State(const State&) = delete;
   State& operator=(const State&) = delete;
+
+  static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&, bool layers = false);
+  std::shared_ptr<const FrameDescription> oracle(std::int64_t frame, const eval::Shutter&);
+  /// The light from all round of a frame `d` whose 3D draws are `drawn` and whose origin is at `at` in the world; null
+  /// where a key view cannot be described.
+  std::shared_ptr<const Around> around_of(const FrameDescription& d, std::span<const detail::Drawn3> drawn,
+                                          const std::array<double, 3>& at, std::int64_t frame);
 
   /// Runs step s of Impl::order at t in scene ss: a geometry step N1 has the input list of
   /// through the memo, any other as it is; and marks what the step makes the kept records read.
@@ -692,7 +708,7 @@ Worker::StateParts Worker::state_parts() const {
       out.kept_records += n.count;
       for (const Draw2& x : n.records())
         if (const Path32* p = x.geometry.path.get(); once(p))
-          out.record_paths += sizeof(Path32) + p->verbs.capacity() + p->points.capacity() * sizeof(Vec2);
+          out.record_paths += sizeof(Path32) + p->verbs.capacity() + p->points.capacity() * sizeof(Vec2) + p->widths.capacity() * sizeof(float);
     }
   };
   if (const EvaluatedScene* own = s_->own.get()) {  // the one scene: its own nodes only (D6)
@@ -702,7 +718,7 @@ Worker::StateParts Worker::state_parts() const {
                  own->in_frame.size() * (sizeof(eval::Mat4) + 32);
     for (const eval::EvaluatedNode& n : own->nodes)
       if (const eval::EvaluatedPath* p = n.geometry.path.get(); once(p))
-        out.node_paths += sizeof(eval::EvaluatedPath) + p->verbs.capacity() + p->points.capacity() * sizeof(double);
+        out.node_paths += sizeof(eval::EvaluatedPath) + p->verbs.capacity() + (p->points.capacity() + p->widths.capacity()) * sizeof(double);
   }
   const detail::Clock& c = s_->clock;
   out.slots += (c.changed_at.capacity() + c.moved_at.capacity() + c.local_at.capacity()) * sizeof(std::uint64_t) +
@@ -723,14 +739,28 @@ Worker::StateParts Worker::state_parts() const {
                s_->hops.capacity() * sizeof(State::Hop);
   if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(detail::Stretch3);
   for (const State::Hop& h : s_->hops) out.fixed += h.run.capacity() * sizeof(std::uint32_t);  // every hop kept, planned or not
+  if (s_->layers) out.fixed += s_->layers->bytes();
   out.owned_nodes = s_->o.owned.size();
   out.draw_slots = s_->o.draw_slots;
   return out;
 }
 
+namespace {
+
+/// Whether light from all round falls on anything of the frame.
+bool lit_around(const Scene3& s) {
+  return (!s.sky.dark() || !s.fill.dark()) &&
+         std::ranges::any_of(s.runs, [](const Scene3::Placed& p) { return p.run->lit; });
+}
+
+}  // namespace
+
 std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t frame,
                                                                 const eval::Shutter& shutter) const {
-  const OpenedScene::Impl& o = s_->o;
+  return s_->oracle(frame, shutter);
+}
+
+std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame, const eval::Shutter& shutter) {
   const eval::SceneEvaluator& ev = *o.evaluator;
   if (!shutter.fault().empty() || !ev.grid().frame_in_range(frame)) return nullptr;
   const std::vector<std::int64_t> times = ev.step_times(frame, shutter);
@@ -746,16 +776,84 @@ std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t fra
   ctx.counts = &counts;
   ctx.oracle = true;
   detail::Writer w(o, views.size(), [&](std::size_t k) -> const Scene* { return views[k].get(); }, times, ctx);
-  return w.run(s_->scene);
+  auto d = w.run(scene);
+  if (d && !bare && lit_around(*d->scene3)) {
+    d->around = around_of(*d, w.drawn(), w.origin(), frame);
+    if (!d->around) return nullptr;
+    d->digest = digest_with(d->digest, *d->around);
+  }
+  return d;
+}
+
+std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d, std::span<const detail::Drawn3> drawn,
+                                                       const std::array<double, 3>& at, std::int64_t f) {
+  const detail::AroundTimes& times = o.around->times(o);
+  const std::size_t which = times.stretch_at(f);
+  const detail::AroundTimes::Stretch& stretch = times.stretches()[which];
+  const auto still_in = [&](const Scene3& t, std::span<const detail::Drawn3> of) {
+    std::vector<std::uint8_t> out(t.draw_count);
+    t.each_draw([&](std::uint32_t i, const Draw3& draw) {
+      out[i] = draw.domain == schema::RadiometricDomain::SceneReferred && times.still(stretch, of[i].node);
+    });
+    return out;
+  };
+  auto out = std::make_shared<Around>();
+  out->still = still_in(*d.scene3, drawn);
+  out->reach = float(times.reach());
+  d.scene3->each_draw([&](std::uint32_t i, const Draw3& draw) {
+    const eval::Bounds& held = drawn[i].box;
+    if (out->still[i] || draw.domain != schema::RadiometricDomain::SceneReferred || held.empty()) return;
+    Around::Box b{i, {}, {}, times.loose(which, f, drawn[i].node)};
+    for (int k = 0; k < 3; ++k) {
+      // Never smaller than it is.
+      b.lo[k] = std::nextafter(float(held.min[k]), -INFINITY), b.hi[k] = std::nextafter(float(held.max[k]), INFINITY);
+    }
+    out->moving.push_back(b);
+  });
+  if (std::ranges::any_of(out->still, [](std::uint8_t x) { return x != 0; })) {
+    const auto key_at = [&](std::int64_t frame) {
+      auto held = o.around->find(which, frame);
+      if (held) return held;
+      if (!keys) {
+        keys = std::make_unique<State>(scene, WorkerOptions{});
+        keys->bare = true;
+      }
+      ir::Diagnostics none;
+      const auto seen = describe_in(*keys, frame, {}, none);
+      if (!seen) return held;
+      auto made = std::make_shared<detail::KeyScene>();
+      made->seen = detail::only_still(*seen, still_in(*seen->scene3, keys->drew));
+      made->origin = keys->origin;
+      return o.around->keep(which, frame, std::move(made));
+    };
+    const auto between = times.between(stretch, f);
+    const auto add = [&](std::int64_t frame) {
+      const auto key = key_at(frame);
+      if (!key) return false;  // refused as a frame of its own is
+      out->keys.push_back({key->seen, {float(at[0] - key->origin[0]), float(at[1] - key->origin[1]), float(at[2] - key->origin[2])}});
+      return true;
+    };
+    if (!add(between.before) || (between.after != between.before && !add(between.after))) return nullptr;
+    if (out->keys.size() == 2) {
+      if (out->keys[0].seen->digest == out->keys[1].seen->digest && out->keys[0].origin == out->keys[1].origin) out->keys.pop_back();
+      else out->weight = between.weight;
+    }
+  }
+  out->hash = around_hash(*out);
+  return out;
 }
 
 std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, const eval::Shutter& shutter,
-                                                         ir::Diagnostics& diagnostics) {
-  State& s = *s_;
+                                                         ir::Diagnostics& diagnostics, bool layers) {
+  return State::describe_in(*s_, frame, shutter, diagnostics, layers);
+}
+
+std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std::int64_t frame, const eval::Shutter& shutter,
+                                                                   ir::Diagnostics& diagnostics, bool layers) {
   const OpenedScene::Impl& o = s.o;
   const eval::SceneEvaluator& ev = *o.evaluator;
   ir::Diagnostics own;
-  std::shared_ptr<const FrameDescription> out;
+  std::shared_ptr<const FrameDescription> out, layered;
   std::vector<std::int64_t> times;
   const Scene& resident = *s.resident_view.view;
   // SceneEvaluator::snapshot's refusals before any evaluation, with its messages (D15).
@@ -828,6 +926,8 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     if (s.pictures.size() < o.picture_slots) s.pictures.resize(o.picture_slots);
     ctx.pictures = s.pictures;
     ctx.inline_guess = &s.inline_guess;
+    if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o);
+    if (layers) s.layers->under(shutter), ctx.layers = s.layers.get();
     detail::Writer w(o, m, step, times, ctx);
     // The frame's block is the worker's until its next frame, whatever comes of this one, where records are in it.
     struct Last {
@@ -871,7 +971,16 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
           own.add(*x.code, "frame " + std::to_string(frame) + ": " + x.message);
       }
     }
-    if (d && !own.has_errors()) out = std::move(d);
+    if (d && !own.has_errors()) {
+      s.drew = w.drawn(), s.origin = w.origin();
+      if (!s.bare && lit_around(*d->scene3)) {
+        d->around = s.around_of(*d, s.drew, s.origin, frame);
+        if (!d->around) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a view of what stands still about it could not be described");
+        else d->digest = digest_with(d->digest, *d->around);
+      }
+      if (!own.has_errors()) out = std::move(d);
+    }
+    if (out && layers) layered = w.layered(out);
   }
   if (ir::self_check()) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
@@ -888,18 +997,18 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
         // Against production: byte for byte, or after composing where a draw is in view (D18).
         const detail::Comparison c = detail::compare_with_production(*out, *want, shutter.steps, o.view_depth);
         if (!c.difference.empty()) defect(frame, shutter.steps, c.difference);
-        s_->counts.composed_values += c.composed;
-        s_->counts.largest_composed_ratio = std::max(s_->counts.largest_composed_ratio, c.largest_ratio);
+        s.counts.composed_values += c.composed;
+        s.counts.largest_composed_ratio = std::max(s.counts.largest_composed_ratio, c.largest_ratio);
       }
       // Against the description's oracle (D4, D18): the same writer over the full evaluations with
       // nothing kept, equal byte for byte (its digest) and entity for entity.
-      const auto oracle = describe_oracle(frame, shutter);
+      const auto oracle = s.oracle(frame, shutter);
       if (!oracle) defect(frame, shutter.steps, "the description's oracle refused a frame the worker described");
       if (const std::string d = detail::compare_with_oracle(*out, *oracle); !d.empty()) defect(frame, shutter.steps, d);
     }
   }
   for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
-  return out;
+  return layered ? layered : out;
 }
 
 }  // namespace palladion::scene

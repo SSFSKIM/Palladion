@@ -2,23 +2,22 @@
 // (shadows/arrives.slang): engine.lit3d's shading, in the place of shade.slang's, which shades triangles without shadow.
 // Each surface is shaded once, at its own point and normal, with the lamps' own functions (light/lamps.slang).
 #pragma once
-#include "surfaces.slang"
-#include "light/lamps.slang"
-#include "shadows/arrives.slang"
+#include "lamps_of.slang"
 
-// Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
-struct Lit {
-    SurfaceCamera* camera;  // the lamps follow it, with what light comes from all sides in the step's `env`
-    uint lamps;
-    uint pad;
-    float2 depth;           // the raster's depth of a surface: x + y / its depth, or x + y * its depth where nothing is in perspective
-    Surfaces surfaces;
+struct Arriving : IArriving {
     LampShares shares;
+    Surface at;
+    int2 p;
+    bool leans;  // an image leans the surface from its normal
+    float share(uint lamp) { return lampArrives(shares, p, at, lamp); }
+#ifdef VIEW_AROUND
+    float4 around(Lit* lit, float up) {
+        if (uint64_t(lit->aroundRest) == 0u) return float4(openSky(up), 1.0);
+        const float4 part = at.index == kFirstSurface ? lit->aroundFirst.Load(int3(p, 0)) : aroundOf(lit->aroundRest[at.index]);
+        return leans ? leantSky(part, at.normal.z, up) : part;
+    }
+#endif
 };
-Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
-
-// The kinds of lamp that a scene can have so far (prepare.cpp refuses the others): those that need no Lobe.
-static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun;
 
 // Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
 float4 surfaceLight(Lit* lit, Surface f, int2 p) {
@@ -41,14 +40,8 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     const float3 at = surfacePoint(lit->camera, p, f);
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
     const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye);
-    float3 light = s.emitted + evenLight(s, SHADED->step[0].env.rgb * (1.0 - d.params.z)).total();
-    Lamp* lamps = (Lamp*)(lit->camera + 1);
-    const Lobe none = {};
-    for (uint k = 0; k < lit->lamps; ++k) {
-        const LampLight one = lampLight<kLitLamps>(s, none, lamps[k]);
-        if (one.cosine > 0.0) light += one.total() * lampArrives(lit->shares, p, f, k);
-    }
-    return float4(roundHalf3(light), 1.0);
+    const Arriving arriving = { lit->shares, f, p, leansBy(d) };
+    return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, 1.0 - d.params.z, arriving)), 1.0);
 }
 
 // The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And of the

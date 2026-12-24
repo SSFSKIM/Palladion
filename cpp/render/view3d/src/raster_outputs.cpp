@@ -1,9 +1,11 @@
 #include "palladion/render/view3d/raster_outputs.h"
 
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 
 #include "id_step.h"
+#include "images_step.h"
 #include "palladion/render/loop/fused_pass.h"
 #include "palladion/render/regions/composite_step.h"
 #include "palladion/render/view3d/raster_step.h"
@@ -39,9 +41,11 @@ void shade(FusedForm& f, FusedOutput o) {
   constexpr std::uint32_t kTables = tables(true);
   enum Pass : std::uint32_t { Addresses, Raster, Compose };
   const auto kernel = planar(o) ? shaders::shaded_planes() : shaders::shaded_bytes();
+  const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> with_images[]{{kernel, planar(o) ? shaders::shaded_planes_images() : shaders::shaded_bytes_images()}};
   f.exec.modules = {shaders::addresses(), shaders::view_ids(), kernel};
   f.exec.pipelines = {id_step::addresses_pipeline(), id_step::pipeline(f.id + ".view"), raster_step::cut(id_step::pipeline(f.id + ".view"))};
   for (auto& p : fused::pipelines(o, kernel, f.id, fused::Backdrop::Shaded)) f.exec.pipelines.push_back(std::move(p));
+  images_step::with_images(f.exec, with_images);
   f.exec.plan = [o, id = f.id](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment g;
     g.cpu = true;
@@ -57,7 +61,8 @@ void shade(FusedForm& f, FusedOutput o) {
   };
   f.exec.record = [o](RecordContext& c) {
     if (c.template_index == Addresses) return id_step::record_addresses(c, c.pipelines[0]);
-    if (c.template_index == Raster) return id_step::record(c, {c.pipelines[1], c.pipelines[2]});
+    if (c.template_index == Raster) return id_step::record(c, images_step::of_draws(c.pipelines, 1, 2));
+    c.pipelines = images_step::of_frame(c, !regions::FrameContext::from(c.frame).producers.view->view3d.images.empty());
     fused::record(o, c, 3, [](const RecordContext& r, const gpu::PassEncoder& e) {
       auto in = step::raster_inputs(r, e);
       const auto it = std::ranges::find(r.tmpl.uses, SlotRef::own(id_step::kAddresses), &UseTemplate::slot);
@@ -75,6 +80,7 @@ void take_colours(FusedForm& f, FusedOutput o) {
   f.exec.modules = {shaders::view_opaque(), kernel};
   f.exec.pipelines = {raster_step::pipeline(f.id + ".view"), raster_step::cut(raster_step::pipeline(f.id + ".view"))};
   for (auto& p : fused::pipelines(o, kernel, f.id)) f.exec.pipelines.push_back(std::move(p));
+  images_step::with_images(f.exec);
   f.exec.plan = [o, id = f.id](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment g;
     g.cpu = true;
@@ -86,7 +92,7 @@ void take_colours(FusedForm& f, FusedOutput o) {
     return g;
   };
   f.exec.record = [o](RecordContext& c) {
-    if (c.template_index == Raster) raster_step::record(c, {c.pipelines[0], c.pipelines[1]});
+    if (c.template_index == Raster) raster_step::record(c, images_step::of_draws(c.pipelines, 0, 1));
     else fused::record(o, c, 2, step::raster_inputs);
   };
 }
@@ -103,7 +109,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
   f.id = raster_output_id(o, cls);
   f.chain = loop::fused_output(o).chain;
   const std::string view = view_implementation(cls, links);
-  f.chain.insert(f.chain.begin(), ChainLink{"engine.view3d", view, 0, 0, {}, view + ".opaque"});
+  f.chain.insert(f.chain.begin(), ChainLink{"engine.view3d", view, 0, 0, {1}, view + ".opaque"});
   f.classes = {cls};
   f.without_ids = true;  // the view's ids would draw it again
   const bool shaded = id_step::shades(cls);

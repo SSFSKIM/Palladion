@@ -22,6 +22,7 @@
 #include "cpu_corpus.h"
 #include "draws_file.h"
 #include "groups_fixture.h"
+#include "kept_scenes.h"
 #include "node_fixture.h"
 #include "paint_scenes.h"
 #include "palladion/gpu/testkit.h"
@@ -95,6 +96,8 @@ std::vector<Input> made() {
                         {float(i % 11) / 11, float(i % 13) / 13, float(i % 17) / 17, i % 2 ? .01f : .3f}, i + 1));
   one("deep", std::move(deep), {33, 32});
   for (auto& s : testing::PaintScenes::all())
+    out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, testing::scene_images});
+  for (auto& s : testing::KeptScenes::all())
     out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, testing::scene_images});
   for (uint32_t seed = 0; seed < 80; ++seed) {
     const testing::Scene s = testing::random_scene(seed);
@@ -292,12 +295,13 @@ bool rounds_alike(uint32_t a, uint32_t b) {
 }
 
 struct Differences {
-  uint64_t frames = 0, fronted = 0, colour = 0, points = 0, records = 0, ids = 0;
+  uint64_t frames = 0, fronted = 0, stacked = 0, parts = 0, colour = 0, points = 0, records = 0, ids = 0;
   std::string first;
   uint64_t all() const { return colour + points + records + ids; }
 };
 void compare(const std::string& name, const Pixels& got, const Pixels& want, Differences& d) {
   ++d.frames;
+  const uint64_t before = d.all();
   ASSERT_EQ(got.y5.size(), want.y5.size()) << name;
   const auto miss = [&](const char* what, uint64_t pixel, uint32_t a, uint32_t b) {
     if (!d.first.empty()) return;
@@ -310,7 +314,8 @@ void compare(const std::string& name, const Pixels& got, const Pixels& want, Dif
   };
   for (uint64_t i = 0; i < got.y5.size(); ++i)
     if (!rounds_alike(got.y5[i], want.y5[i])) ++(i % 4 < 2 ? d.colour : d.points), miss(i % 4 < 2 ? "colour" : "point alpha", i / 4, got.y5[i], want.y5[i]);
-  ASSERT_EQ(got.records.size(), want.records.size()) << name;
+  if (got.records.empty()) ++d.stacked;
+  else ASSERT_EQ(got.records.size(), want.records.size()) << name;
   for (uint64_t i = 0; i < got.records.size(); ++i)
     if (got.records[i] != want.records[i]) {
       ++d.records;
@@ -320,6 +325,7 @@ void compare(const std::string& name, const Pixels& got, const Pixels& want, Dif
     }
   for (uint64_t i = 0; i < got.ids.size(); ++i)
     if (got.ids[i] != want.ids[i]) ++d.ids, miss("id", i, got.ids[i], want.ids[i]);
+  if (d.all() != before) std::printf("{\"differs\": \"%s\", \"words\": %llu}\n", name.c_str(), (unsigned long long)(d.all() - before));
 }
 
 struct Arm {
@@ -349,18 +355,24 @@ struct Bench {
     ASSERT_TRUE(pipelines) << error;
     NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped, LightSteps::Cpu, store ? &*store : nullptr);
     ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
-    const auto made = graph::instantiate(f.ic);
+    auto made = graph::instantiate(f.ic);
     ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
     std::string why;
-    const Pixels got = run(f, *made.instance, why);
+    Pixels got = run(f, *made.instance, why);
+    if (got.layer_words) {
+      room_for_layers(f, got.layer_words);
+      made = graph::instantiate(f.ic), why.clear();
+      ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
+      got = run(f, *made.instance, why);
+    }
     ASSERT_TRUE(why.empty()) << in.name << ": " << why;
     after(f, *made.instance, got);
   }
 };
 
 void say(const char* arm, const Differences& d, double seconds) {
-  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"fronted\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
-              arm, (unsigned long long)d.frames, (unsigned long long)d.fronted, (unsigned long long)d.colour, (unsigned long long)d.points,
+  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"fronted\": %llu, \"stacked\": %llu, \"layer_parts\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
+              arm, (unsigned long long)d.frames, (unsigned long long)d.fronted, (unsigned long long)d.stacked, (unsigned long long)d.parts, (unsigned long long)d.colour, (unsigned long long)d.points,
               (unsigned long long)d.records,
               (unsigned long long)d.ids, seconds);
   if (!d.first.empty()) std::printf("{\"arm\": \"%s\", \"first\": \"%s\"}\n", arm, d.first.c_str());
@@ -374,7 +386,7 @@ Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, b
   const auto one = [&](const Input& in) {
     bench.frame(in, [&](const NodeFrame& f, const graph::Instance& in_, const Pixels& got) {
       compare(in.name, got, finished(f), d);
-      d.fronted += f.fronted(in_);
+      d.fronted += f.fronted(in_), d.parts += f.parts;
       if (arm.options.members != Options::Members::Both || device.deviceClass() != gpu::DeviceClass::VulkanCore) return;
       for (const auto& step : in.frame->overlay)
         if (const FrontData* front = step ? f.data->find_front(step->hash) : nullptr)  // none for a step that draws nothing
@@ -479,11 +491,17 @@ TEST(CoverageCompose, ARetriedFrameGivesTheSameBytes) {
   for (const Input& in : made()) {
     NodeFrame f(*d, bench.reg, in.frame, in.resources, in.size, in.steps, {}, nullptr, bench.pipelines);
     ASSERT_TRUE(f.error.empty()) << f.error;
-    const auto first = graph::instantiate(f.ic);
+    auto first = graph::instantiate(f.ic);
     ASSERT_TRUE(first.instance) << first.error;
     std::string why;
     std::shared_ptr<gpu::Frame> held;
-    run(f, *first.instance, why, &held);
+    if (const uint64_t words = run(f, *first.instance, why, &held).layer_words) {
+      held->release(), held.reset(), why.clear();
+      room_for_layers(f, words);
+      first = graph::instantiate(f.ic);
+      ASSERT_TRUE(first.instance) << first.error;
+      run(f, *first.instance, why, &held);
+    }
     ASSERT_TRUE(why.empty()) << why;
     graph::UnitOutcome out(first.instance->units[0].graph.segments.size());
     out.at(0).verdict.retry = true;
@@ -516,7 +534,7 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
   const auto one = [&](const Input& in) {
     bench.frame(in, [&](const NodeFrame& f, const graph::Instance& instance, const Pixels& got) {
       compare(in.name, got, finished(f), diff);
-      if (in.steps != 1) return;  // which slot is which step's is not known here
+      if (in.steps != 1 || f.data->cut(in.frame->overlay[0]->hash)) return;  // which slot is which step's or run's is not known here
       ASSERT_EQ(got.found.size(), 1u) << in.name;
       const StepData& s = *f.data->find(in.frame->overlay[0]->hash);
       std::map<std::string, graph::Count> counts;

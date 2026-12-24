@@ -10,6 +10,7 @@
 // others are defined. A frame that needs more of `rest` than it was given is drawn again.
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "palladion/graph/registry.h"
@@ -33,7 +34,7 @@ struct Surfaces {
 static_assert(sizeof(Surfaces) == 32);
 // Its SurfaceCamera is prepare.h's, and surface_camera fills it.
 
-/// Whose draw a triangle of a surface is, for a reader that needs it (surfaceDraw's words, which it uploads): the same in
+/// Whose draw a triangle of a surface is, a front one's too, for a reader that needs it (surfaceDraw's words, which it uploads): the same in
 /// every frame that has the product's key.
 std::vector<std::uint32_t> chunk_draws(const FrameData&);
 
@@ -44,9 +45,39 @@ std::vector<std::uint32_t> chunk_draws(const FrameData&);
 /// Never kept for another frame: only one that moves asks.
 inline constexpr char kWideSurfaces[] = "engine.surfaces.wide";
 
+/// The same of the nearest transparent surface that a sample sees, where nothing opaque is before it: what light arrives at
+/// a pane, or at a thing that fades in, is asked for as at anything else. Only of what is lit and not wholly clear. What
+/// lies behind a sample's nearest is in no list. A frame asks for it only where it draws such a surface
+/// (FrameData::front). One parameter more, the last, says of which draws: 0 of those that only fade now, 1 of those that
+/// are never opaque in the scene (scene::Draw3::glass). Neither kind hides the other here, so that a thing which begins to
+/// fade in before a pane takes no light from it, nor a pane from a thing that turns opaque behind it. The shading of a transparent fragment finds its surface by frontSurface (surfaces.slang).
+inline constexpr char kFrontSurfaces[] = "engine.surfaces.front";
+inline constexpr char kWideFrontSurfaces[] = "engine.surfaces.front.wide";  // as engine.surfaces.wide
+
+/// Of what a pixel of a wide view shows without its nearest draw, in some tiles of 16 pixels alone; elsewhere a pixel has no
+/// surface. engine.shutter asks for it where something is seen that neither of its views shows. engine.surfaces.wide's
+/// ports and parameters, and one port more, `open`, which says where and what is left out: the first two components of a
+/// product in form kOpenForm, of the same size as the node's.
+///   tiles  words: {6, count, 0, 0}, a draw's; {count, 1, 1, 0}, a dispatch's; then each tile's column | row << 16
+///   near   RG32Uint, in y one more than the pixel's nearest draw, 0 for none
+inline constexpr char kWideUnderSurfaces[] = "engine.surfaces.under.wide", kOpenForm[] = "shutter_motion.v1";
+enum OpenComponent : std::uint32_t { OpenTiles, OpenNear };
+inline constexpr std::uint32_t kOpenWords = 8;  // before the tiles
+/// Its kind; and its implementation, for Vulkan alone, once the registry has kOpenForm.
+void register_under_surfaces_kind(graph::Registry&);
+void register_under_surfaces(graph::Registry&);
+
 /// The kinds and their form; after register_today_kinds.
 void register_surfaces_kind(graph::Registry&);
 /// Their implementation, for Vulkan alone.
 void register_surfaces(graph::Registry&);
+
+/// The same nodes under another name, over a view of its own and a grid of its own: the surfaces of a key view
+/// (cpp/render/sky), whose data the frame gives beside its own (loop::Described::others), at 1 / `divide` of the frame's
+/// side. Never kept: what is made from it is.
+inline constexpr char kKeySurfaces[] = "engine.key_surfaces.";
+inline constexpr std::uint32_t kMostDivide = 4;
+std::string key_surfaces(std::uint32_t divide);  // its kind, 1 to kMostDivide
+void register_key_surfaces(graph::Registry&);
 
 }  // namespace palladion::render::view3d

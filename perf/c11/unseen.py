@@ -289,7 +289,8 @@ def settle(record, size, passes):
 
 
 def pack(which, directories, name="reading"):
-    """Readings of the same tree and host, a size or some of its shots each, as the set's record: NAME.json, and pictures.json."""
+    """Readings of the same tree and host, a size or some of its shots each, as the set's record: NAME.json, and pictures.json, named alike."""
+    require(name.startswith("reading"), "a name that starts with reading")
     found = [json.loads((d/"reading.json").read_text()) for d in directories]
     same = lambda r: {k: r.get(k) for k in ("set", "gpu", "flags")}
     require(all(r["complete"] and same(r) == same(found[0]) for r in found), "not one set's readings")
@@ -299,14 +300,16 @@ def pack(which, directories, name="reading"):
     for r in found:
         for size, rows in r["sizes"].items():
             require(record["commits"].setdefault(size, r["commit"]) == r["commit"], f"{size}: two trees")
-            record["sizes"].setdefault(size, {}).update(rows)
+            packed = record["sizes"].setdefault(size, {})
+            require(not packed.keys() & rows.keys(), f"{size}: read twice: {sorted(packed.keys() & rows.keys())}")
+            packed.update(rows)
     settle(record, WHOLE[0], [json.loads(p.read_text()) for d in directories for p in sorted(d.glob("again-*.json"))])
     (SETS/which/f"{name}.json").write_text(json.dumps(record, indent=1) + "\n")
     seen = [json.loads(p.read_text()) for d in directories for p in sorted(d.glob("pictures-*.json"))]
     if seen:
         rows = [dict(shot=n, rows=[r for part in seen for s in part if s["shot"] == n for r in s["rows"]],
                      package_bytes=max((s["package_bytes"] for part in seen for s in part if s["shot"] == n), default=0)) for n in record["shots"]]
-        (SETS/which/"pictures.json").write_text(json.dumps(rows, sort_keys=True, separators=(",", ":")) + "\n")
+        (SETS/which/name.replace("reading", "pictures")).with_suffix(".json").write_text(json.dumps(rows, sort_keys=True, separators=(",", ":")) + "\n")
 
 
 def five_minutes(row):

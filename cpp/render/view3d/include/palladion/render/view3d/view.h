@@ -1,56 +1,137 @@
 #pragma once
+#include <array>
+#include <cstddef>
+#include <functional>
+#include <map>
+#include <mutex>
 #include <span>
 #include <string>
 #include <utility>
 #include <vector>
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/abi.h"
+#include "palladion/render/view3d/card_pictures.h"
 #include "palladion/render/view3d/mesh.h"
 #include "palladion/render/view3d/prepare.h"
 
 namespace palladion::render::view3d {
 
-// The numbers of a frame's opaque triangles, for the devices whose raster holds them and whose kernels shade from them
-// (shaders/view3d/shade.slang). They are counted in chunks of 1 << bits, each draw beginning one, so that a number leads
-// to its draw with one read; as few chunks as 32 bits allow.
+// The numbers of a frame's triangles, by which a draw of many meshes finds each of them and kernels shade what the raster
+// holds (shaders/view3d/shade.slang), in the order of DrawList::order. They are counted in chunks of 1 << bits, each draw
+// beginning one, so that a number leads to its draw with one read. The numbers at the end of a draw's last chunk are no
+// triangle's: a vertex shader still runs for each of them, and a chunk has to be written for each step, so `bits` is
+// what makes the least of both, within the 32 bits of a number.
 struct TriangleIds {
   std::uint32_t bits = 0, chunks = 0;
-  std::vector<std::uint32_t> first;  // per draw: the number of its first triangle, 0 where it is not opaque or empty
+  std::vector<std::uint32_t> first;  // per draw: the number of its first triangle, 0 where it has no numbers
 };
-// `triangles`: how many each opaque draw has, in the order of the frame's, with its number among all draws. Throws where
+// `triangles`: how many each numbered draw has, in their order, with its number among all draws. Throws where
 // they are more than 32 bits can tell apart.
 TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws);
+
+// Chunks that follow one another.
+struct ChunkRange {
+  std::uint32_t first = 0, count = 0;
+};
+
+// What frames keep whose objects only move or change their looks: what they draw, the meshes that is read from, and the
+// chunks of its triangles. Made once and never changed; it holds no memory of the device.
+struct DrawSet {
+  // From the store's set, or one that has all of its meshes; throws std::invalid_argument, by the mesh's name, for one
+  // that is not in it.
+  // `also`: what else the frame reads, in the same set after the meshes.
+  static std::shared_ptr<const DrawSet> of(const scene::Scene3&, std::uint32_t steps3d, const ResourceFn&, loop::ResidentStore&,
+                                           std::vector<loop::ResidentRequest> also = {});
+  static std::shared_ptr<const DrawSet> of(const scene::Scene3&, std::uint32_t steps3d, std::shared_ptr<const loop::ResidentSet>);
+
+  struct Mesh : PackedMesh {
+    std::uint32_t place;  // in `residents`
+  };
+  std::shared_ptr<const DrawList> list;
+  // The meshes the frame reads, each once and in the order of their names, so that frames which draw the same ones in
+  // another order or number read the same set, and then what else it reads. Null: it reads nothing.
+  std::shared_ptr<const loop::ResidentSet> residents;
+  std::vector<Mesh> meshes;  // per draw; nothing for a surface given as a formula
+  std::size_t first_also = 0;  // the meshes' number: where `also`'s contents begin
+  // Where each texture of `residents` is, by how it is read (ResidentKey::layout) and its content.
+  std::map<std::pair<std::string, ir::Hash>, std::uint32_t> textures;
+  TriangleIds ids;
+  std::array<std::uint32_t, 5> parts{};  // the first chunk of each part of DrawList::order, and the end of the last
+  // The chunks of the draws with images, ascending; each range as long as it can be.
+  struct Imaged {
+    ChunkRange chunks;
+    DrawList::Images images;
+  };
+  std::vector<Imaged> imaged;
+  // The chunks of the frame's triangles at a step, ids.chunks * abi::Chunk.
+  void put_chunks(std::uint32_t step, std::byte* to) const;
+  std::uint32_t index_count(std::uint32_t draw) const {
+    const auto* s = list->surface(draw);
+    return s ? s->indices() : meshes.at(draw).index_count;
+  }
+
+ private:
+  static std::shared_ptr<const DrawSet> make(const scene::Scene3&, std::uint32_t, const std::function<std::shared_ptr<const loop::ResidentSet>(std::vector<ir::Hash>)>&);
+  std::vector<std::byte> chunks_;       // a formula's as at step 0
+  std::vector<std::uint32_t> changes_;  // which surfaces have another shape at another step, by DrawList::surfaces
+};
+
+// The sets of the last frames of one scene, whose meshes come from one store. Thread-safe: its frames are made on many.
+class DrawSets {
+ public:
+  std::shared_ptr<const DrawSet> of(const scene::Scene3&, std::uint32_t steps3d, const ResourceFn&, loop::ResidentStore&,
+                                    std::vector<loop::ResidentRequest> also = {});
+
+ private:
+  static constexpr std::size_t kKept = 4;
+  struct Kept {
+    std::vector<loop::ResidentRequest> also;  // with no loaders
+    std::shared_ptr<const DrawSet> set;
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> shared;  // where a run begins that it is known to hold: scene::Run3::serial
+  };
+  std::mutex m_;
+  std::vector<std::shared_ptr<const Kept>> kept_;  // the last used last
+};
 
 // Prepared by the owner only for candidates that need a view. The caller
 // supplies the same description and settings to the shared FrameContext.
 // The recording borrows no worker scratch or device address.
 struct FrameData final {
-  FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&,
-            const ResourceFn&, loop::ResidentStore&, std::vector<loop::ResidentRequest> also = {});
+  // `also`: what else the frame reads, asked for with its meshes, since a frame reads one set. `pictures`: of the cards that
+  // are read as pictures. `kept`: the scene's, for frames that follow one another.
+  FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, loop::ResidentStore&,
+            std::vector<loop::ResidentRequest> also = {}, std::shared_ptr<const CardPictures> pictures = nullptr, DrawSets* kept = nullptr);
+  /// Of another view that reads no mesh or image `of` does not read, from the set that `of` has, so that a frame which draws both
+  /// reads one. Throws std::invalid_argument, by the mesh's name, for one that is not in it.
+  FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, const FrameData& of);
   const std::shared_ptr<const scene::FrameDescription> source;
   const std::uint32_t width, height, steps;
+  const std::shared_ptr<const CardPictures> pictures;  // null: every card is drawn from its paths
+  const std::shared_ptr<const DrawSet> set;
   const PreparedView view3d;
-  // The meshes the frame reads, each once and in the order of their names, so that frames which draw the same ones in
-  // another order or number read the same set; after them `also`, and then the images on its surfaces. Null: it reads none.
-  const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
-  std::size_t first_also() const { return first_also_; }  // of `also`'s contents, among residents()'s
-  struct Mesh : PackedMesh {
-    std::uint32_t place;  // in residents()
-  };
-  const Mesh& mesh(std::size_t draw) const { return meshes_.at(draw); }  // not for a surface given as a formula
-  std::uint32_t index_count(std::uint32_t draw) const {
-    const auto* s = view3d.surface(draw);
-    return s ? s->indices() : mesh(draw).index_count;
-  }
-  const TriangleIds& triangle_ids() const { return ids_; }
+  const std::shared_ptr<const loop::ResidentSet>& residents() const { return set->residents; }
+  const DrawSet::Mesh& mesh(std::size_t draw) const { return set->meshes.at(draw); }  // not for a surface given as a formula
+  std::size_t first_also() const { return set->first_also; }  // of `also`'s contents, among residents()'s
+  std::uint32_t index_count(std::uint32_t draw) const { return set->index_count(draw); }
+  const TriangleIds& triangle_ids() const { return set->ids; }
+  // The chunks of a step, chunk_count() * abi::Chunk: the set's, and one for each card read as a picture, whose number is
+  // card_id's.
+  std::uint32_t chunk_count() const { return set->ids.chunks + (pictures ? std::uint32_t(pictures->cards.size()) : 0); }
+  std::uint32_t card_id(std::uint32_t card) const { return ((set->ids.chunks + card) << set->ids.bits) + 1; }
   // The images' part of a step's records that only the CPU work of a frame's attempt can write (residency.h, handle).
   void put_images(std::span<std::byte> records) const;
+  // The chunks of DrawList's parts. They are numbered whether or not the frame's graph has a node that looks for them, so
+  // one that has it later finds the numbers as they are.
+  ChunkRange opaque() const { return range(0, 1); }
+  ChunkRange front(bool glass) const { return range(1 + glass, 2 + glass); }  // engine.surfaces.front's
+  ChunkRange translucent() const { return range(1, 4); }
 
  private:
-  std::shared_ptr<const loop::ResidentSet> residents_;
-  std::size_t first_also_ = 0;
-  std::vector<Mesh> meshes_;
-  TriangleIds ids_;
+  FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&,
+            const std::function<std::shared_ptr<const DrawSet>(const scene::Scene3&, std::uint32_t steps3d)>&, const loop::ResidentStore&,
+            std::shared_ptr<const CardPictures> = nullptr);
+  ChunkRange range(int from, int to) const { return {set->parts[from], set->parts[to] - set->parts[from]}; }
+  const loop::ResidentStore* store_;  // of the images' samplers
   std::vector<std::pair<std::uint32_t, abi::ImageHead>> heads_;  // by entry
   struct Image {
     std::uint32_t entry, place, bits;
@@ -97,9 +178,10 @@ bool reads_view(std::string_view kind);
 // not pool storage. Oversized bindings require the separate band chain
 // across view and composite; this implementation refuses them by name.
 // First in each group: .opaque, eligible only when neither meshes nor
-// glyphs can build a list. The general member still accepts every view.
+// glyphs can build a list. The general member still accepts every view, and
+// with `cards` (Vulkan alone) those whose cards are read as pictures.
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
-                     CountLinks counts = CountLinks::Granted, TileResolve tiles = TileResolve::PerFrame);
+                     CountLinks counts = CountLinks::Granted, TileResolve tiles = TileResolve::PerFrame, bool cards = false);
 
 // After register_view3d with the same count policy: adds the sort that is not
 // the device's own as a second list member of each identity group, for a

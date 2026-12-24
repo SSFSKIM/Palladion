@@ -58,12 +58,6 @@ struct LoopRefusal : JobError {
   bool of_bits;           // no encoder for a stream of 10 bits, by either renderer: one of 8 may do
 };
 
-/// The other way round, where nobody named a renderer: the package is the loop's (frame_keys.h's loop_only). Thrown before
-/// the present renderer draws a frame of it.
-struct LoopOnly : JobError {
-  using JobError::JobError;
-};
-
 /// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
 /// whose device is loop_request.cpp's.
 Gpu& gpu();
@@ -73,8 +67,7 @@ bool drop_present_renderers();
 /// The other way round (loop_request.cpp): before the present renderer draws. Waits for a picture that the loop draws; while
 /// it makes a video it keeps all.
 void drop_loop_memory();
-/// Whether the loop makes a video, or did a moment ago: then it draws the pictures too, on every platform. The present
-/// renderer would have them wait for a part of the video, or empty the loop's memory. From any thread, as the next two.
+/// Whether the loop makes a video, or did a moment ago. From any thread, as the next two.
 bool loop_draws_pictures();
 /// The queue's answer for the videos' jobs: Now while the loop makes one, ahead of whose frames it draws pictures, and Soon
 /// where the next one is expected to be the loop's.
@@ -83,7 +76,7 @@ Beside loop_beside();
 /// where this daemon's pictures are the loop's. A request that draws meanwhile waits for what is under way. What fails is
 /// dropped, and the first request that draws meets it again.
 void open_ahead(const std::filesystem::path& cache_root, std::string_view build_id);
-void loop_makes_videos(bool);  // who made the last one, or began to: the expectation. At first what the platform's default is.
+void loop_makes_videos(bool);  // who made the last one, or began to: the expectation. At first the loop.
 std::uint32_t backend_errors(Gpu& g);
 /// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).
 bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);
@@ -169,6 +162,12 @@ std::optional<dl::FrameCache> cache_of(const JobRequest& q, bool wanted, const i
 dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& epoch,
                                  const std::optional<dl::FrameCache>& cache);
 void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d);
+/// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device, but for a
+/// Mac's, which has none for this yet.
+bool loop_traces_rays(const std::filesystem::path& cache_root);
+struct PackageFacts;  // frame_keys.h
+/// A warning where a package's lamps cast shadows and its pictures show none.
+void tell_shadows(const JobRequest&, const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
 void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink

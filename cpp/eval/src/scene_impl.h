@@ -239,6 +239,7 @@ struct NodePrep {
   NodeGeometry geometry;
   Bounds local_bounds;
   const S::PathData* path_data = nullptr;  // a PathResource's points, for box reads
+  double widest = 1;                       // how much wider than its StrokeWidth its stroke gets (path_ops.h widest)
   const S::MeshData* mesh = nullptr;       // a mesh Surface's, for box reads
   // A ParametricCurve: sampled at evaluation, at the tolerance its world transform
   // gives (scene.cpp). One that does not vary with time keeps its samplings, one
@@ -629,7 +630,7 @@ class PlacedMemo {
   void set_cap(std::size_t cap) { cap_ = cap; }
   /// A path's bytes as the cap counts them.
   static std::size_t bytes_of(const EvaluatedPath& p) {
-    return sizeof(EvaluatedPath) + p.verbs.size() + p.points.size() * sizeof(double);
+    return sizeof(EvaluatedPath) + p.verbs.size() + (p.points.size() + p.widths.size()) * sizeof(double);
   }
 
  private:
@@ -939,6 +940,9 @@ struct SceneEvaluator::Impl {
   /// A clip's start (from the current value) and end values.
   const Vec4& start_of(const TrackEval& tr, const ClipEval& c) const;
   const Vec4& end_of(const TrackEval& tr, const ClipEval& c) const;
+  /// Whether some opacity that a surface is drawn with, its own or one above it, is below 1 whenever it rests: as it is
+  /// stated, and where each clip on it leaves it. What a formula of time gives is not looked at, and counts as 1.
+  bool never_opaque(std::uint32_t node) const;
   /// A clip's captured read values, parallel to its ClipGraph::Clip::captured.
   const ClipMemo& captures_of(const TrackEval& tr, const ClipEval& c) const;
   /// A clip's captured reads (Composition.reads indices), empty when it has none.

@@ -11,6 +11,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -639,8 +640,8 @@ TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {
   EXPECT_FALSE(fs::exists(daemon.dir / "000002.rgba.link.tmp"));
 }
 
-// What sends a package to the frame loop whatever the platform's default is: each kind of thing that it alone
-// draws, by the node that holds it. Nothing where there is none, or every scene of a Mac's would change its renderer.
+// What sends a package to the frame loop for its `render` and `keys` too: each kind of thing that it alone
+// draws, by the node that holds it. Nothing where there is none, or every scene's keys would change.
 TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   const auto what = [](const std::function<void(et::Package&, std::uint32_t)>& change) {
     et::Package p;
@@ -660,6 +661,90 @@ TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({0.5})); }), "");
   EXPECT_EQ(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({1})); }), "");
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.paint_with(i, false, 0); }).find("is painted by"), std::string::npos);
+}
+
+// Shadows are the loop's where its device traces rays, and nobody's elsewhere: a Mac draws the scene as it did.
+TEST(LoopOnly, ALampThatCastsIsTheLoopsWhereItsDeviceTracesRays) {
+  using namespace palladion::daemon::jobs::detail;
+  const auto facts = [](const std::function<void(et::Package&, S::LightT&)>& change, bool surface = true) {
+    et::Package p;
+    const std::uint32_t sun = p.light(0, S::LightKind::Directional);
+    p.pkg->composition->nodes[sun]->key = "sun";
+    if (surface) p.mesh(0);
+    change(p, *p.pkg->composition->nodes[sun]->kind.AsLight());
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::ScenePackage::Pack(b, p.pkg.get()));
+    const auto& scene = *flatbuffers::GetRoot<S::ScenePackage>(b.GetBufferPointer());
+    PackageFacts f;
+    f.loop_only = loop_only(scene), f.casts = lamp_that_casts(scene);
+    return f;
+  };
+  const auto as_it_is = [](et::Package&, S::LightT&) {};
+  int asked = 0;
+  const auto device = [&](bool rays) { return [&asked, rays] { return ++asked, rays; }; };
+  EXPECT_NE(the_loops_alone(facts(as_it_is), device(true)).find("('sun') is a lamp that casts shadows, which only the frame loop draws"), std::string::npos);
+  EXPECT_EQ(the_loops_alone(facts(as_it_is), device(false)), "");
+  EXPECT_EQ(asked, 2);
+  // No device is opened for a package that has none.
+  EXPECT_EQ(the_loops_alone(facts([](et::Package&, S::LightT& l) { l.casts_shadows = false; }), device(true)), "");
+  EXPECT_EQ(the_loops_alone(facts(as_it_is, false), device(true)), "");
+  // Nor where nothing casts, or all of it is ink, by itself or by what holds it.
+  EXPECT_EQ(the_loops_alone(facts([](et::Package& p, S::LightT&) { p.pkg->composition->nodes.back()->kind.AsSurface()->casts_shadows = false; }), device(true)), "");
+  EXPECT_EQ(the_loops_alone(facts([](et::Package& p, S::LightT&) { p.pkg->composition->nodes.back()->domain = S::RadiometricDomain::DisplayReferred; }), device(true)), "");
+  EXPECT_EQ(the_loops_alone(facts([](et::Package& p, S::LightT&) { p.pkg->composition->nodes[0]->domain = S::RadiometricDomain::DisplayReferred; }), device(true)), "");
+  EXPECT_EQ(asked, 2);
+  const auto wide = [](et::Package&, S::LightT& l) { l.casts_shadows = false, l.angular_size = .1; };
+  EXPECT_NE(the_loops_alone(facts(wide), device(true)).find("a sun of a stated width"), std::string::npos);
+  // Light from all round, whether the lamp beside it casts or not.
+  for (const auto kind : {S::LightKind::Sky, S::LightKind::Environment, S::LightKind::Fill}) {
+    const auto round = [&](et::Package& p, S::LightT& l) { l.casts_shadows = false, p.light(0, kind); };
+    EXPECT_NE(the_loops_alone(facts(round), device(true)).find("is light from all round"), std::string::npos);
+    EXPECT_EQ(the_loops_alone(facts(round), device(false)), "");
+  }
+  // What the loop alone draws anywhere stays its.
+  const auto blends = [](et::Package& p, S::LightT&) { p.pkg->composition->nodes.back()->blend = S::BlendMode::Multiply; };
+  EXPECT_NE(the_loops_alone(facts(blends), device(false)), "");
+}
+
+// What a Mac's choice of the renderer that takes less time counts (sooner_by_present): the 3D that shows through, whoever
+// makes it so, against the surfaces that are given as formulas.
+TEST(Layers3D, CountsWhatShowsThroughAndWhatIsAFormula) {
+  using P = S::PropertyId;
+  const auto count = [](const std::function<void(et::Package&)>& fill) {
+    et::Package p;
+    fill(p);
+    p.pkg->composition->expr = palladion::eval::to_schema(p.b.graph);
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::ScenePackage::Pack(b, p.pkg.get()));
+    const auto n = palladion::daemon::jobs::detail::layers_3d(*flatbuffers::GetRoot<S::ScenePackage>(b.GetBufferPointer()));
+    return std::pair(n.see_through, n.formulas);
+  };
+  const auto formula = [](et::Package& p) { return p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0)); };
+  const auto fades = [&](std::optional<double> from, double to) {
+    return count([&](et::Package& p) {
+      p.tween(p.mesh(0), P::Opacity, 0, from ? et::constant({*from}) : et::from_current(), et::constant({to}));
+    }).first;
+  };
+  using Two = std::pair<std::size_t, std::size_t>;
+  EXPECT_EQ(count([](et::Package&) {}), Two(0, 0));
+  EXPECT_EQ(count([&](et::Package& p) { p.mesh(0), formula(p), p.path(0, et::unit_square()); }), Two(0, 1)) << "solid, and flat";
+  EXPECT_EQ(count([&](et::Package& p) { p.base(p.mesh(0), P::Opacity, et::constant({1})); }), Two(0, 0));
+  EXPECT_EQ(count([&](et::Package& p) { p.base(formula(p), P::Opacity, et::constant({0.4})); }), Two(1, 1));
+  EXPECT_EQ(count([&](et::Package& p) {
+              const std::uint32_t outer = p.group();
+              p.base(outer, P::Opacity, et::constant({0.4}));
+              const std::uint32_t inner = p.group(outer);
+              p.mesh(inner), p.mesh(inner), p.path(inner, et::unit_square());
+            }), Two(2, 0)) << "what an ancestor makes see-through; a path that isn't on a card is not in 3D";
+  EXPECT_EQ(count([&](et::Package& p) {
+              const std::uint32_t card = p.group(0, S::Embedding::PlanarInWorld);
+              p.path(p.group(card), et::unit_square()), p.path(card, et::unit_square());
+            }), Two(2, 0)) << "what a card shows, and not the card";
+  EXPECT_EQ(fades(0, 1), 0u);
+  EXPECT_EQ(fades({}, 0), 0u);
+  EXPECT_EQ(fades({}, 0.4), 1u) << "it stays at 0.4";
+  EXPECT_EQ(fades(0.4, 1), 1u);
+  EXPECT_EQ(count([&](et::Package& p) { p.expr_clip(p.mesh(0), P::Opacity, 0, {p.b.param(0).id}); }), Two(1, 0)) << "a formula's opacity may be anything";
 }
 
 }  // namespace

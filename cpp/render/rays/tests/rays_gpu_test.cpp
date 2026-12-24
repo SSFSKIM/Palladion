@@ -1,0 +1,325 @@
+// The scene's nodes on a GPU that has rays: whatever way a frame builds them, rays meet what the CPU finds in the
+// frame's description.
+#include <atomic>
+#include <mutex>
+#include <set>
+
+#include "oracle.h"
+#include "palladion/render/loop/engine.h"
+#include "scenes.h"
+
+namespace palladion::render::rays::test {
+namespace {
+namespace tk = gpu::testkit;
+
+scene::Mat4 turned(float angle, float x, float y, float z, float size = 1, float mirror = 1) {
+  const float c = std::cos(angle) * size, s = std::sin(angle) * size;
+  return {mirror * c, mirror * s, 0, 0, -s * .8f, c * .8f, .6f * size, 0, s * .6f, -c * .6f, .8f * size, 0, x, y, z, 1};
+}
+
+/// Movers, stills, glass over glass, a mesh in both ways, a mirrored one, one that lies past another's edge, and surfaces
+/// that stand still or bend.
+std::shared_ptr<const scene::FrameDescription> crowd(U steps) {
+  const auto moving = [&](float turn, float x, float y, float z, float size, float mirror = 1) {
+    std::vector<scene::Mat4> out;
+    for (U k = 0; k < steps; ++k) out.push_back(turned(turn + .07f * float(k), x + .11f * float(k), y, z - .05f * float(k), size, mirror));
+    return out;
+  };
+  std::vector<scene::Draw3> draws{draw(meshes().cube, {turned(.4f, -1.8f, .4f, 0, 1.2f)}),
+                                  draw(meshes().cube, moving(1.1f, 1.1f, -.6f, -.7f, 1.4f, -1)),
+                                  draw(meshes().fan, moving(.2f, 0, 0, 1.2f, 3.1f)),
+                                  draw(meshes().cube, moving(.3f, .1f, .2f, 2.6f, .8f), true),
+                                  draw(meshes().cube, {turned(.9f, -.4f, -.3f, 3.4f, .7f)}, true),
+                                  draw(meshes().hills, {turned(.15f, .2f, -.3f, -1, 4.4f)}),
+                                  draw(meshes().hills, moving(.6f, -3, 1, 2, 1.1f), true), ring(steps), ring(1)};
+  const auto turning = moving(.5f, 2.5f, 1.5f, 1, .9f);
+  draws.back().model.assign(turning.begin(), turning.end());
+  // The parts of one still thing and of one moving, among them one mesh twice and one that casts nothing.
+  for (const auto& model : {std::vector{turned(.7f, 1.6f, 1.2f, .3f, 1.3f)}, moving(.4f, -1.2f, -1.4f, .6f, 1.1f)})
+    for (const auto& mesh : {meshes().fan, meshes().cube, meshes().hills, meshes().cube}) draws.push_back(draw(mesh, model));
+  draws[11].casts_shadows = false;
+  draws[1].casts_shadows = false;
+  return frame(std::move(draws));
+}
+
+/// Asks the scene as `w` builds it, and holds it to the CPU's answer.
+void expect_the_scene(World& w, const std::shared_ptr<const scene::FrameDescription>& d, const std::string& how) {
+  SCOPED_TRACE(how);
+  Rays rays(7);
+  const auto first = rays.from_camera(*d->view, 2000);
+  w.ask->rays = first;
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d), 0, true));
+  const Oracle oracle(d, resources(), w.ask->streams, w.steps);
+  const auto met = oracle.ask(first);
+  Compared c = compare(first, w.ask->hits, met, slack_of(w.d));
+  EXPECT_EQ(c.wrong, 0u) << c.first;
+  EXPECT_LT(c.at_edges, c.rays / 20);
+  EXPECT_GT(c.met, c.rays / 8);
+  EXPECT_GT(c.glass, c.rays / 100);
+  w.ask->rays = rays.onward(first, met, {.3, .5, .8});
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d), 1, true));
+  c = compare(w.ask->rays, w.ask->hits, oracle.ask(w.ask->rays), slack_of(w.d));
+  EXPECT_EQ(c.wrong, 0u) << c.first;
+  EXPECT_LT(c.at_edges, c.rays / 20);
+  EXPECT_GT(c.met, c.rays / 20);
+  std::printf("[rays] %s: %u rays onward, %u met, %u through glass, %u at edges\n", how.c_str(), c.rays, c.met, c.glass, c.at_edges);
+}
+
+#define PLD_RAYS_OPEN(dev)                                                          \
+  gpu::DeviceOptions dev##Options = tk::options();                                  \
+  dev##Options.rays = true;                                                         \
+  PLD_GPU_OPEN(dev, dev##Options);                                                  \
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+
+TEST(SceneRaysGpu, RaysMeetWhatTheDescriptionHasHoweverItIsBuilt) {
+  PLD_RAYS_OPEN(dev);
+  std::printf("[rays] device %s\n", tk::validationTag(*dev).c_str());
+  for (const U steps : {1u, 4u, 8u, 16u}) {
+    World w(*dev, nullptr, steps);
+    ASSERT_NO_FATAL_FAILURE(w.open());
+    const auto d = crowd(steps);
+    const std::string s = std::to_string(steps) + " steps";
+    ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, s + ", published"));
+    EXPECT_EQ(w.attempts.size(), 1u) << "the second frame has nothing to find out";
+    w.resolver.forget();
+    w.chooser.name = kRebuilt;
+    ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, s + ", published again, surfaces rebuilt"));
+    w.resolver.forget();
+    w.resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
+    ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, s + ", kept, surfaces rebuilt"));
+    w.chooser.name = kRefitted;
+    ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, s + ", kept, surfaces refitted"));
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Together under one matrix, meshes are met to the bit where each is met alone: so a thing that leaves such a group, or
+// joins it, changes nothing that rays find of the others or of it.
+TEST(SceneRaysGpu, AGroupIsMetWhereItsPartsAre) {
+  PLD_RAYS_OPEN(dev);
+  World w(*dev, nullptr, 8);
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  std::vector<scene::Mat4> moving;
+  for (U k = 0; k < 8; ++k) moving.push_back(turned(.3f + .02f * float(k), .13f, .07f * float(k), -.4f, 1.7f));
+  const std::vector<ir::Hash> things{meshes().hills, meshes().cube, meshes().fan};
+  std::vector<scene::Draw3> draws;
+  for (const auto& m : things) draws.push_back(draw(m, moving));
+  const auto all = frame(draws);
+  ASSERT_EQ(Casters::of(all, 8)->parts.size(), 1u);
+  w.ask->rays = Rays(5).from_camera(*all->view, 20000);
+  ASSERT_NO_FATAL_FAILURE(w.frame(all, resources(), formulas(all)));
+  const std::vector<Hit> together = w.ask->hits;
+  std::vector<Hit> nearest(together.size());
+  for (U k = 0; k < draws.size(); ++k) {
+    const auto one = frame({draws[k]});
+    ASSERT_NO_FATAL_FAILURE(w.frame(one, resources(), formulas(one)));
+    for (std::size_t r = 0; r < nearest.size(); ++r)
+      if (const Hit& h = w.ask->hits[r]; h.draw && (!nearest[r].draw || h.at < nearest[r].at)) nearest[r] = {k + 1, h.at};
+  }
+  U met = 0, other = 0, tied = 0;
+  for (std::size_t r = 0; r < nearest.size(); ++r) {
+    met += together[r].draw != 0;
+    other += (together[r].draw != 0) != (nearest[r].draw != 0) || std::memcmp(&together[r].at, &nearest[r].at, 4) != 0;
+    tied += together[r].draw != nearest[r].draw;
+  }
+  std::printf("[rays] of %zu rays %u meet a group of %zu, %u of them elsewhere than its parts alone, %u another part at the same place\n",
+              nearest.size(), met, draws.size(), other, tied);
+  EXPECT_GT(met, 2000u);
+  EXPECT_EQ(other, 0u);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The first time a mesh is published the frame is made twice; after that its size is known, and it is the same.
+TEST(SceneRaysGpu, AMeshIsCompactedToTheSameSizeEveryTime) {
+  PLD_RAYS_OPEN(dev);
+  World w(*dev, nullptr, 1);
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  w.ask->rays = Rays(1).from_camera(*crowd(1)->view, 64);
+  const auto stored = [&] {
+    std::uint64_t bytes = 0;
+    for (const ProductAnswer& a : w.attempts.back().answers)
+      if (a.product && a.product->component(0).kind == gpu::SlotKind::Structure) bytes = std::max(bytes, a.product->component(0).bytes);
+    return bytes;
+  };
+  const auto d = frame({draw(meshes().hills, {at(0)}), draw(meshes().cube, {at(1)})});
+  std::uint64_t whole = 0, compact = 0;
+  for (U k = 0; k < 8; ++k) {
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    EXPECT_EQ(w.attempts.size(), k ? 1u : 2u);
+    if (!k)
+      for (const ProductAnswer& a : w.attempts.front().answers)
+        if (a.product) whole = std::max(whole, a.product->component(0).bytes);
+    if (!k) compact = stored();
+    EXPECT_EQ(stored(), compact);
+    w.resolver.forget();
+  }
+  EXPECT_LE(compact, whole);
+  if (dev->facts().executor == gpu::Executor::Hardware)  // lavapipe's leave no room
+    EXPECT_LT(compact, whole * (dev->facts().backend == gpu::Backend::Metal ? 9 : 6) / 10);
+  std::printf("[rays] 28,800 triangles: %.2f MiB as built, %.2f MiB kept\n", double(whole) / 1048576, double(compact) / 1048576);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// ---- Through the frame loop -----------------------------------------------------------------------------------------
+
+using Frames = std::vector<std::shared_ptr<const scene::FrameDescription>>;
+
+struct Source final : loop::JobSource {
+  const World& w;
+  std::shared_ptr<loop::ResidentStore> meshes;
+  Frames frames;
+  Source(const World& world, std::shared_ptr<loop::ResidentStore> m, Frames f) : w(world), meshes(std::move(m)), frames(std::move(f)) {}
+  std::shared_ptr<const loop::Described> describe(std::uint32_t, std::uint32_t pos) override {
+    World::Made m;
+    w.make(m, *meshes, frames.at(pos), resources(), formulas(frames.at(pos)), pos, false, kMoments, true);
+    auto d = std::make_shared<loop::Described>();
+    d->context = m.context, d->graph = m.graph, d->canonical = m.canonical, d->plan = m.plan, d->residents = m.residents;
+    d->frameKey = pos + 1;
+    return d;
+  }
+};
+struct Sink final : loop::Sink {
+  std::vector<std::vector<Hit>> hits;
+  std::uint32_t ring() const override { return 0; }
+  bool readsBytes() const override { return true; }
+  std::shared_ptr<gpu::Surface> surface(std::uint32_t) override { return nullptr; }
+  void onRelease(std::function<void(std::uint32_t)>) override {}
+  void commit(const loop::Output& o) override {
+    const auto b = o.bytes->bytes();
+    hits.emplace_back(b.size() / sizeof(Hit));
+    std::memcpy(hits.back().data(), b.data(), b.size());
+  }
+  bool drain() override { return false; }
+  std::uint32_t finish() override { return U(hits.size()); }
+};
+
+struct Loop {
+  World& w;
+  std::atomic<U> retries{0}, builds{0};  // frames made again; productions of a mesh's structure
+  std::mutex m;
+  std::set<std::uint64_t> sizes;  // of the meshes' structures in the store
+  std::unique_ptr<loop::Engine> engine;
+  loop::JobId jobs = 0;
+
+  explicit Loop(World& world) : w(world) {
+    loop::EngineOptions o;
+    o.poolThreads = 6;
+    o.outputSlots = [](loop::AttemptId, std::uint32_t, const Unit& u) {
+      std::vector<std::uint32_t> out;
+      for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+        if (u.slots[s].role == SlotSite::Role::Product && !u.slots[s].shadow && u.graph.slots[s].memory == gpu::Memory::Readback) out.push_back(s);
+      return out;
+    };
+    o.onInstance = [this](loop::JobId, std::uint32_t, bool retry, const Instance& inst) {
+      retries += retry;
+      {
+        std::lock_guard l(m);
+        for (const ProductAnswer& a : inst.answers)
+          if (a.product && a.product->label().starts_with(kPartForm)) sizes.insert(a.product->component(0).bytes);
+      }
+      for (const Unit& u : inst.units)
+        for (const auto k : u.works) builds += inst.works[k].implementation == "mesh_rays";
+    };
+    engine = std::make_unique<loop::Engine>(w.d, o);
+  }
+  ~Loop() { EXPECT_TRUE(engine->settle(std::chrono::seconds(60))); }
+
+  /// The hits of every frame, in order.
+  std::vector<std::vector<Hit>> run(Frames frames, loop::Class cls) {
+    const auto sink = std::make_shared<Sink>();
+    loop::EngineJob job;
+    job.spec.id = ++jobs, job.spec.cls = cls;
+    job.spec.streams.resize(1);
+    job.spec.streams[0].positions = U(frames.size());
+    job.source = std::make_shared<Source>(w, engine->residents(), std::move(frames));
+    job.registry = w.registry, job.preset = std::make_shared<const ResolvedPreset>(*w.preset), job.pipelines = w.pipelines;
+    job.sinks = {sink};
+    engine->add(std::move(job));
+    EXPECT_TRUE(engine->wait(jobs, std::chrono::seconds(60)));
+    EXPECT_EQ(engine->failure(jobs), loop::Failure::None) << engine->failureText(jobs);
+    EXPECT_TRUE(engine->settle(jobs, std::chrono::seconds(60)));
+    return sink->hits;
+  }
+};
+
+std::vector<std::vector<Hit>> alone(World& w, const Frames& frames) {
+  std::vector<std::vector<Hit>> out;
+  for (const auto& d : frames) {
+    w.frame(d, resources(), formulas(d));
+    out.push_back(w.ask->hits);
+  }
+  w.attempts.clear(), w.resolver.forget();
+  w.d.reclaim();
+  return out;
+}
+void expect_same(const std::vector<std::vector<Hit>>& a, const std::vector<std::vector<Hit>>& b) {
+  ASSERT_EQ(a.size(), b.size());
+  for (std::size_t k = 0; k < a.size(); ++k) {
+    ASSERT_EQ(a[k].size(), b[k].size());
+    EXPECT_EQ(std::memcmp(a[k].data(), b[k].data(), a[k].size() * sizeof(Hit)), 0) << "frame " << k;
+  }
+}
+
+// Frames of a job share what they read alike, whichever thread comes first, and each meets what it meets made alone.
+TEST(SceneRaysGpu, TheLoopsFramesMeetWhatEachMeetsAlone) {
+  PLD_RAYS_OPEN(dev);
+  constexpr U steps = 8;
+  World w(*dev, nullptr, steps);
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  Frames frames;
+  for (U k = 0; k < 24; ++k) {
+    std::vector<scene::Mat4> moving;
+    for (U s = 0; s < steps; ++s) moving.push_back(turned(.1f * float(k) + .01f * float(s), .4f, -.6f, .02f * float(k), 1.4f));
+    frames.push_back(frame({draw(meshes().hills, {turned(.15f, .2f, -.3f, -1, 4.4f)}), draw(meshes().cube, {at(-1.8f)}), draw(meshes().cube, moving, true),
+                            draw(meshes().fan, {turned(.2f, 0, 0, 1.2f, 3.1f)}), ring(steps, .01f * float(k / 6))}));
+  }
+  w.ask->rays = Rays(3).from_camera(*frames[0]->view, 2000);
+  const auto want = alone(w, frames);
+  for (const auto cls : {loop::Class::Master, loop::Class::Edit}) {
+    Loop l(w);
+    expect_same(l.run(frames, cls), want);
+    std::printf("[rays] 24 frames: %u made again, %u productions of a mesh's structure\n", l.retries.load(), l.builds.load());
+    EXPECT_GE(l.retries, 1u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A scene's structure stays in the store when a mesh's it names has made room for another's. Asked for again, it is not
+// what the frame may read: its mesh is made anew, and so is it.
+TEST(SceneRaysGpu, AKeptSceneWhoseMeshIsGoneIsMadeAgain) {
+  PLD_RAYS_OPEN(dev);
+  World w(*dev, nullptr, 1);
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const Frames first{frame({draw(meshes().hills, {turned(.15f, .2f, -.3f, -1, 4.4f)})})},
+      second{frame({draw(meshes().hills, {turned(.3f, .2f, -.3f, -1, 4.4f)}, true)})};
+  w.ask->rays = Rays(3).from_camera(*first[0]->view, 500);
+  const auto one = alone(w, first), two = alone(w, second);
+  gpu::Budget& budget = dev->derivedBudget();
+  const std::uint64_t limit = budget.limit();
+  {
+    Loop l(w);
+    expect_same(l.run(first, loop::Class::Edit), one);
+    expect_same(l.run(second, loop::Class::Edit), two);
+    EXPECT_EQ(l.engine->holding().products, 4u);  // of each the mesh's and its own
+    const std::uint64_t used = budget.used();
+    const auto sizes = l.sizes;  // as built, and as compacted
+    l.engine->letGoIdle();
+    EXPECT_TRUE(l.engine->settle(std::chrono::seconds(60)));
+    budget.setLimit(budget.used() + (used - budget.used()) * 7 / 10);  // room for one mesh's, now that their sizes are known
+    expect_same(l.run(first, loop::Class::Edit), one);
+    EXPECT_EQ(l.engine->holding().products, 2u);
+    expect_same(l.run(second, loop::Class::Edit), two);
+    EXPECT_EQ(l.engine->holding().products, 3u) << "the first mesh's structure alone is gone";
+    const U builds = l.builds;
+    expect_same(l.run(first, loop::Class::Edit), one);
+    EXPECT_EQ(l.builds, builds + 1);
+    expect_same(l.run(first, loop::Class::Edit), one);
+    EXPECT_EQ(l.builds, builds + 1) << "and is there for the next";
+    EXPECT_EQ(l.sizes, sizes) << "a size once found is neither lost nor given room to spare";
+  }
+  budget.setLimit(limit);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+}  // namespace
+}  // namespace palladion::render::rays::test

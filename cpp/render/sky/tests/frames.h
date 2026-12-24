@@ -1,0 +1,97 @@
+// A package's frames through the frame loop, with their light from all round: for the tests and for pld-sky-frames.
+#pragma once
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "exact.h"
+#include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/fused_outputs.h"
+#include "palladion/render/loop/outputs.h"
+#include "palladion/render/source/package.h"
+#include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/raster_outputs.h"
+
+namespace palladion::render::sky::test {
+
+struct FramesAsk {
+  std::uint32_t width = 1920, height = 1080, steps = 1;
+  std::string group = group_of(kQualities[0]);  // for both kinds; or "exact.<rays>" (exact.h)
+  std::uint32_t workers = 0, window = 0;        // 0: the engine's
+  bool film = false;  // of more steps than one: blurred as a film's frames are, from two views and over half of each
+  std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
+};
+struct FramesMade {
+  std::string failure;            // "" where all came out
+  double seconds = 0;             // from the job's start to its end
+  std::vector<ir::Hash> bytes;    // of each frame
+  std::uint32_t key_lights = 0;   // key views lit
+  std::uint64_t room = 0;         // bytes of the frame pool that the largest of the frames took, all of its units
+};
+
+inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source::SceneWorkers>& workers, const std::vector<std::int64_t>& frames, const FramesAsk& ask) {
+  using namespace std::chrono_literals;
+  FramesMade out;
+  const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
+  source::Parts parts;
+  parts.lit = true, parts.two_views = ask.film;
+  if (many)
+    parts.outputs = [&](graph::Registry& r) {
+      loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
+      register_exact(r, many);
+    };
+  loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", [&](schema::PresetT& preset) {
+    auto& s = *preset.settings;
+    s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? 180 : s.shutter_angle;
+    for (auto& line : preset.class_preferences)
+      if (line->node == kSkyLight || (!many && line->node == kKeyLight)) line->implementations = {ask.group};
+  }, parts);
+  loop::EngineOptions options;
+  options.poolThreads = ask.workers;
+  std::mutex m;
+  options.onInstance = [&](loop::JobId, std::uint32_t, bool, const graph::Instance& i) {
+    std::uint32_t lit = 0;
+    std::uint64_t room = 0;
+    for (const graph::Unit& u : i.units) room += u.reservation.total();
+    for (const graph::Unit& u : i.units)
+      for (const std::uint32_t w : u.works) lit += !i.works[w].nodes.empty() && i.works[w].nodes[0]->kind->id == kKeyLight;
+    const std::lock_guard lock(m);
+    out.key_lights += lit, out.room = std::max(out.room, room);
+  };
+  loop::Engine engine(device, options);
+  auto source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(),
+                                                        graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, ask.film}, source::ViewBounds::Whole, source::Positions::Frames);
+  out.bytes.resize(frames.size());
+  media::LoopRawSinkOptions raw;
+  raw.format = {ask.width, ask.height, {60, 1}};
+  raw.deliver = [&](std::uint32_t at, std::span<const std::uint8_t> b) {
+    if (at < out.bytes.size()) out.bytes[at] = ir::blake3(b);
+    if (ask.deliver) ask.deliver(at, b);
+    return true;
+  };
+  auto sink = media::createLoopRawSink(raw, &out.failure);
+  if (!sink) return out;
+  out.failure.clear();
+  job.spec.id = 1;
+  job.spec.streams.push_back({source->positions(), 0});
+  if (ask.window) job.spec.window = ask.window;
+  job.source = source;
+  job.sinks.push_back(std::move(sink));
+  const auto start = std::chrono::steady_clock::now();
+  engine.add(std::move(job));
+  if (!engine.wait(1, 3600s) || !engine.settle(60s)) {
+    std::fprintf(stderr, "the job did not end\n");
+    std::_Exit(2);
+  }
+  out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  if (engine.failure(1) != loop::Failure::None) out.failure = engine.failureText(1);
+  return out;
+}
+
+}  // namespace palladion::render::sky::test

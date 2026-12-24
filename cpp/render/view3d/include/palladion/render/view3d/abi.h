@@ -4,35 +4,57 @@
 namespace palladion::render::view3d::abi {
 
 // Per recording only. Handles follow pointers and scalars in both Slang targets.
-// raster.slang: draw is the original mesh draw index, or 6 * first_glyph for cards.
+// raster.slang: `first` is the number of the first triangle, less one, or 6 * first_glyph for cards.
 struct Raster {
-  std::uint64_t step, draws, vertices, indices;
-  std::uint32_t draw, double_sided;
+  std::uint64_t step, draws, chunks, meshes;
+  std::uint32_t first, bits;
   std::uint64_t glyphs, curves, words;
   std::uint64_t heads, counter, nodes;
-  std::uint64_t shaded;
-  std::uint32_t first_id, pad;
+  std::uint64_t shaded;  // of a build whose fragments light what is transparent
   std::uint64_t opaque_depth, opaque_draw;
 };
-static_assert(sizeof(Raster) == 120);
+static_assert(sizeof(Raster) == 112);
 
-// shade.slang: what a view's kernels shade from. `meshes`, by Chunk::mesh, are the frame's resident ones by place and
-// then its surfaces given as a formula, in the order of the view's list.
+// shade.slang: what a view's triangles are drawn and shaded from. `meshes`, by Chunk::mesh, are the frame's resident ones
+// by place and then its surfaces given as a formula, in the order of the view's list.
 struct Chunk {
   std::uint32_t draw, mesh, vertices, indices;  // the last two in words from the mesh's address
+  std::uint32_t triangles;
 };
-static_assert(sizeof(Chunk) == 16);
+static_assert(sizeof(Chunk) == 20);
 struct Shaded {
-  std::uint64_t step, draws, chunks, bits;  // then the meshes' addresses
+  std::uint64_t step, draws, chunks, bits;  // the chunks' count in the high half of `bits`; then the meshes' addresses
 };
 static_assert(sizeof(Shaded) == 32);
-inline constexpr std::uint32_t kAddresses = 14;  // addresses.slang's, a dispatch
-struct Addresses {
-  std::uint64_t to;
-  std::uint32_t first, count;
-  std::uint64_t at[kAddresses];
+inline constexpr std::uint32_t kCardChunk = UINT32_MAX;  // Chunk::mesh of a card's picture, whose CardPicture is `vertices`
+// card_picture.slang: after the chunks, one for each card read as a picture, and then the words of their places.
+struct CardPicture {
+  float plane[4];
+  std::uint32_t draw, id;  // its chunk's first number
+  std::uint32_t place;     // words from the first CardPicture
+  std::uint32_t products;  // of the addresses after Shaded, the first picture's
+  float across[4], from[2];  // cells to pixels
+  std::uint32_t rest, pad;  // of the addresses after Shaded, those that follow the pictures': an indirect draw's four words, the bins, their words
 };
-static_assert(sizeof(Addresses) == 128);
+static_assert(sizeof(CardPicture) == 64);
+// sort_cards.slang: some tiles of one part of one card's picture.
+struct SortCards {
+  std::uint64_t shaded, bins, runs;
+  std::uint32_t card, product;
+  std::uint32_t x0, y0, x1, y1;
+  std::uint32_t x, y, across, pad;
+};
+static_assert(sizeof(SortCards) == 64);
+inline constexpr std::uint32_t kRunTiles = 16;  // the most tiles of one run
+inline constexpr std::uint32_t kRunBytes = 8, kCardDraws = 32;  // of a run, and of what follows the pictures' addresses
+inline constexpr std::uint32_t kBin = 8;  // px
+inline constexpr std::uint32_t kFlatNodes = 8;  // the most nodes that flat things joining a list ask for at once
+struct Addresses {  // addresses.slang's
+  std::uint64_t from, to;
+  std::uint32_t words, pad;  // of 8 bytes
+};
+static_assert(sizeof(Addresses) == 24);
+inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
 // images.slang: a draw's images are entries of this size among the draws' records, the first of them what its corners hold.
 struct ImageHead {

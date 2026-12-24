@@ -301,11 +301,12 @@ Pre draw2_pre(const Draw2& d) {
     for (double v : g.place) p.f64(v);
     p.f64(g.from[0]).f64(g.from[1]).f64(g.to[0]).f64(g.to[1]).f64(g.from_radius).f64(g.to_radius);
   }
-  if (d.picture) {  // blurred 1, tinted 2, inverse 4, pixelated 8, past its edges 16 across and 64 along
+  if (d.picture) {  // blurred 1, tinted 2, inverse 4, pixelated 8, past its edges 16 across and 64 along; of a blurred one, kept 16
     const PictureUse& u = *d.picture;
     p.hash(u.soft ? ir::blake3(soft_picture_pre(*u.soft).bytes()) : u.image);
-    p.u8(std::uint8_t((u.soft ? 1 : 0) + 2 * u.tinted + 4 * u.inverse + 8 * u.pixelated + 16 * int(u.wrap_u) + 64 * int(u.wrap_v)));
+    p.u8(std::uint8_t((u.soft ? 1 : 0) + 2 * u.tinted + 4 * u.inverse + 8 * u.pixelated + 16 * int(u.wrap_u) + 64 * int(u.wrap_v) + 16 * (u.soft && u.kept != 0)));
     for (double v : u.place) p.f64(v);
+    if (u.kept != 0) p.f32(u.kept);
   }
   return p;
 }
@@ -435,6 +436,7 @@ Pre card_pre(const Card& c) {
   p.u64(c.plane.size());
   for (const Mat4& m : c.plane) p.f32s(m);
   p.u8(std::uint8_t(c.domain)).hash(c.content->hash);
+  if (c.still) p.u8(1);
   return p;
 }
 
@@ -504,6 +506,9 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   put("card-content-v3", leaves_pre("palladion.scene.card-content.v3", q_leaves({w.a, w.b})),
       [&](Bytes* b) { return card_content_hash(w.card.content->draws, b); });
   put("card", card_pre(w.card), [&](Bytes* b) { return card_leaf(w.card, b); });
+  Card still = w.card;
+  still.still = true;
+  put("card-still", card_pre(still), [&](Bytes* b) { return card_leaf(still, b); });
   put("view", view_pre(w.v), [&](Bytes* b) { return view_hash(w.v, b); });
   put("scene3-v3", scene3_pre(w.s), [&](Bytes* b) { return scene3_hash(w.s, b); });
   // An overlay step's list over five records (a whole leaf and one past it), and the step's hash
@@ -725,6 +730,13 @@ TEST(SceneHashes, NoHashTellsHowDrawsStandInRuns) {
   }
   std::swap(draws[3], draws[4]);
   EXPECT_NE(hash_in(32, 0), one);
+}
+
+/// What is never opaque is another draw than what fades at this frame. No opaque one says it (ir::validate_snapshot).
+TEST(SceneHashes, GlassIsAnotherDrawThanWhatFades) {
+  Draw3 d = World().m, glass = d;
+  d.translucent = glass.translucent = glass.glass = true;
+  EXPECT_NE(draw3_hash(d), draw3_hash(glass));
 }
 
 /// Every field of an image on a surface makes another draw, and a draw without one is as it was.

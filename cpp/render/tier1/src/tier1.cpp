@@ -16,6 +16,7 @@
 #include "internal.h"
 #include "slug.h"
 #include "palladion/eval/expr_graph.h"
+#include "palladion/ir/light.h"
 #include "palladion/rhi/shader.h"
 #include "palladion/scene/stop_colours.h"
 #include "palladion/shaders/pld_tier1_shaders.h"
@@ -504,12 +505,11 @@ void light_uniforms(const S::Tier1Section& t, std::uint32_t step, double exposur
     const auto* at = light.steps();
     return light.values()->Get(at && at->size() ? at->Get(step) : 0);
   };
-  if (const S::SkyLight* sky = t.sky()) {
-    const S::Vec3f& e = now(*sky)->overhead();
-    u.env[0] = float(double(e.x()) * exposure);
-    u.env[1] = float(double(e.y()) * exposure);
-    u.env[2] = float(double(e.z()) * exposure);
-  }
+  const auto floats = [](const S::Vec3f& v) { return std::array{v.x(), v.y(), v.z()}; };
+  ir::SkyValue around;
+  if (const S::SkyLight* sky = t.sky()) around = {floats(now(*sky)->overhead()), floats(now(*sky)->horizon()), floats(now(*sky)->ground())};
+  const auto open = ir::OpenLight::of(around, t.fill() ? floats(*now(*t.fill())) : std::array<float, 3>{});
+  for (std::size_t c = 0; c < 3; ++c) u.env[c] = float(open.level[c] * exposure), u.lightDir[c][3] = float(open.slope[c] * exposure);
   const std::uint32_t lights = t.lamps() ? t.lamps()->size() : 0;
   for (std::uint32_t l = 0; l < lights; ++l) {
     const S::LampValue* L = now(*t.lamps()->Get(l));
@@ -1167,11 +1167,6 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   for (uint32_t l = 0; l < nlights; ++l)
     if (t1.lamps()->Get(l)->kind() != S::LightKind::Directional)
       refuse(ir::code("NOT_DRAWN_YET"), "tier1.lamps[" + std::to_string(l) + "]: a Rectangle light");
-  if (t1.fill()) refuse(ir::code("NOT_DRAWN_YET"), "tier1.fill: a fill");
-  if (const S::SkyLight* sky = t1.sky())
-    for (const S::SkyValue* v : *sky->values())
-      if (std::memcmp(&v->overhead(), &v->horizon(), sizeof(S::Vec3f)) || std::memcmp(&v->overhead(), &v->ground(), sizeof(S::Vec3f)))
-        refuse(ir::code("NOT_DRAWN_YET"), "tier1.sky: a sky that is not the same on all sides");
   if (nlights > kMaxLights)
     refuse(ir::code("TIER1_LIGHTS_EXCEEDED"), "tier1.lamps: " + std::to_string(nlights) + " lamps, at most " + std::to_string(kMaxLights));
   const uint32_t ndraws = t1.draws() ? t1.draws()->size() : 0;
@@ -1183,7 +1178,8 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
 
   PreparedPtr p(new Prepared);
   p->draw_count = ndraws + ncards;
-  bool per_step = view.steps()->size() > 1 || (t1.sky() && t1.sky()->values()->size() > 1);
+  bool per_step = view.steps()->size() > 1 || (t1.sky() && t1.sky()->values()->size() > 1) ||
+                  (t1.fill() && t1.fill()->values()->size() > 1);
   for (uint32_t l = 0; l < nlights; ++l) per_step = per_step || t1.lamps()->Get(l)->values()->size() > 1;
   for (uint32_t c = 0; c < ncards; ++c) per_step = per_step || t1.cards()->Get(c)->plane()->size() > 1;
   for (uint32_t i = 0; i < ndraws; ++i) {

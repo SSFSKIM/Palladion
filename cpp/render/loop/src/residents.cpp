@@ -36,16 +36,40 @@ struct Residents::Set final : ResidentSet {
   std::uint32_t place(std::size_t i) const override { return places.at(i); }
   const ResidentKey& key(std::uint32_t p) const override { return contents.at(p)->key; }
   const ResidentLayout& layout(std::uint32_t p) const override { return contents.at(p)->layout; }
-  std::vector<gpu::Pin> pin(const graph::RecordContext& ctx) const override {
-    std::vector<gpu::Pin> out;
-    out.reserve(contents.size());
-    for (const auto& c : contents) {
-      if (!c->range)
-        throw std::logic_error("resident content " + c->key.content.hex() + " read by a frame that did not name it");
-      out.push_back(ctx.pin(c->range));
-    }
-    return out;
+  std::span<const std::uint64_t> pin(const graph::RecordContext& ctx) const override { return contents.empty() ? std::span<const std::uint64_t>{} : ctx.pin(group()); }
+  gpu::Pin pin(const graph::RecordContext& ctx, std::uint32_t p) const override {
+    const auto& c = contents.at(p);
+    if (!c->range) unnamed(*c);
+    return ctx.pin(c->range);
   }
+  [[noreturn]] static void unnamed(const Content& c) {
+    throw std::logic_error("resident content " + c.key.content.hex() + " read by a frame that did not name it");
+  }
+  // Every range of the set together, made when it is first read and again after one of them has gone (forget).
+  std::shared_ptr<gpu::ResidentGroup> group() const {
+    std::lock_guard l(groupM);
+    if (!grouped) {
+      std::vector<std::shared_ptr<gpu::ResidentRange>> of;
+      of.reserve(contents.size());
+      for (const auto& c : contents) {
+        if (!c->range) unnamed(*c);
+        of.push_back(c->range);
+      }
+      std::string why;
+      if (!(grouped = store->dev_.group(of, &why))) throw std::logic_error("a set of resident contents: " + why);
+    }
+    return grouped;
+  }
+  // A group keeps the memory of the ranges it names, so it goes with the first of them that the store lets go.
+  template <class F>
+  void forget(F&& gone) const {
+    if (std::ranges::none_of(ranges.needs, [&](const RangeNeed& n) { return gone(n.id); })) return;
+    std::shared_ptr<gpu::ResidentGroup> old;
+    std::lock_guard l(groupM);
+    old.swap(grouped);
+  }
+  mutable std::mutex groupM;
+  mutable std::shared_ptr<gpu::ResidentGroup> grouped;
   std::uint64_t handle(std::uint32_t p) const override {
     const auto& range = contents.at(p)->range;
     if (!range) throw std::logic_error("a handle asked of a set that no attempt has loaded");
@@ -153,6 +177,15 @@ std::shared_ptr<const Residents::Set> Residents::known(std::span<const ResidentR
     others.push_back(std::move(next));
     l.lock();
   }
+}
+
+std::vector<std::shared_ptr<const Residents::Set>> Residents::known() const {
+  std::vector<std::shared_ptr<const Set>> out;
+  for (const auto& [h, s] : sets_)
+    if (auto set = s.lock()) out.push_back(std::move(set));
+  for (const auto& [k, s] : joined_)
+    if (auto set = s.lock()) out.push_back(std::move(set));
+  return out;
 }
 
 void Residents::seal(Set& set, bool unmapped) const {
@@ -362,13 +395,16 @@ bool Residents::commit(RangeId id) {
 
 void Residents::retire(RangeId id) {
   std::shared_ptr<Content> c;
+  std::vector<std::shared_ptr<const Set>> sets;
   {
     std::lock_guard l(m_);
     const auto it = there_.find(id);
     if (it == there_.end()) return;
     c = std::move(it->second);
     there_.erase(it);
+    sets = known();
   }
+  for (const auto& s : sets) s->forget([&](RangeId r) { return r == id; });
   c->staged.reset();
   c->range->retire();
   c->range.reset();
@@ -376,10 +412,13 @@ void Residents::retire(RangeId id) {
 
 void Residents::clear() {
   decltype(there_) there;
+  std::vector<std::shared_ptr<const Set>> sets;
   {
     std::lock_guard l(m_);
     there.swap(there_);
+    sets = known();
   }
+  for (const auto& s : sets) s->forget([](RangeId) { return true; });
   for (auto& [id, c] : there) c->staged.reset(), c->range->retire(), c->range.reset();
 }
 

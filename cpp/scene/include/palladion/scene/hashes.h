@@ -52,6 +52,8 @@ inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
 inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v3";
 inline constexpr std::string_view kDraw2ListDomain = "palladion.scene.draw2-list.v1";
+inline constexpr std::string_view kAroundDomain = "palladion.scene.around.v1";
+inline constexpr std::string_view kLitAroundDomain = "palladion.scene.sections-around.v1";
 inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1";
 inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader-program.v1";
 inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-seed.v1";
@@ -122,13 +124,14 @@ class PieceList {
 void make_pieces(LeafStretch& s);
 
 /// H("palladion.scene.path32.v1", vec(u8 verb), vec(f32 x, f32 y)).
-Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage = nullptr);
+Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage = nullptr,
+                 std::span<const float> widths = {});  // which are in it only where there are any
 
 /// A Draw2's encoding (draw2.v2's parts, no domain): u8 kind, hash, u8 place, then for place 0
 /// (direct) f32x6 transform, for 1 (in view) f64x6 placement, for 2 (own) f32x6 transform and
 /// f32x6 scene_map; then u8 fill_rule, opt(width, u8 join, u8 cap, f32 miter_limit), the width an
 /// f32 for places 0 and 2 and for place 1 the width in view as an f64; u8 paint kind, f32x4
-/// color, f32 opacity; under a picture then its hash, u8 picture_byte (leaf4.h) and f64x6 place. Written part by part by the Encoder: the definition the direct-store
+/// color, f32 opacity; under a picture then its hash, u8 picture_byte (leaf4.h), f64x6 place and, of a kept one, f32 kept. Written part by part by the Encoder: the definition the direct-store
 /// encoder (leaf4.h encode_draw2) is held to.
 Bytes draw2_encoding(const Draw2& d);
 /// A list of stops: its interpolation, whether premultiplied, and each stop's place and colour.
@@ -161,7 +164,7 @@ Hash run3_hash(std::span<const Hash> draws, Bytes* preimage = nullptr);
 /// L2("palladion.scene.card-content.v3", Q(its records in paint order)).
 Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.card.v1", vec(f32x16 plane), u8 domain, content), the content's hash as
+/// H("palladion.scene.card.v1", vec(f32x16 plane), u8 domain, content), and u8 1 where it is `still`; the content's hash as
 /// stored.
 Hash card_leaf(const Card& c, Bytes* preimage = nullptr);
 
@@ -211,5 +214,11 @@ Hash shader_call_hash(const ShaderCall& c, Bytes* preimage = nullptr);
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps,
                      Bytes* preimage = nullptr, schema::Look look = schema::Look::Film,
                      std::span<const std::shared_ptr<const ShaderCall>> effects = {});
+
+/// H("palladion.scene.around.v1", vec(key view's digest, f32x3 origin), f32 weight, vec(u8 still), f32 reach,
+/// vec(u32 draw, f32x3 lo, f32x3 hi)).
+Hash around_hash(const Around& a, Bytes* preimage = nullptr);
+/// Of a frame with an Around: H("palladion.scene.sections-around.v1", sections_digest, around_hash).
+Hash digest_with(const Hash& sections, const Around& a, Bytes* preimage = nullptr);
 
 }  // namespace palladion::scene

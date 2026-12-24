@@ -167,8 +167,11 @@ void record(RecordContext& c, const Impl& im) {
   const FrameData::Call& call = call_of(d, node);
   const Shader& shader = d.package().shaders()[call.shader];
   const bool in_memory = node.params[kInMemory].u;
-  std::vector<gpu::Pin> pins;
-  if (std::any_of(call.images.begin(), call.images.end(), [](std::int64_t p) { return p >= 0; })) pins = d.residents()->pin(c);
+  std::span<const std::uint64_t> held;  // the handles of the pictures the package holds
+  if (std::any_of(call.images.begin(), call.images.end(), [](std::int64_t p) { return p >= 0; })) {
+    held = d.residents()->pin(c);
+    if (held.size() != d.residents()->size()) return;  // refused
+  }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   // The uses in plan()'s order: the picture, a texture for each that a shader makes, the output, the values.
@@ -197,7 +200,7 @@ void record(RecordContext& c, const Impl& im) {
         ++sampler;
       } else if (f->type() == S::ShaderFieldType::Texture || f->type() == S::ShaderFieldType::TextureUint) {
         const std::int64_t place = call.images[texture++];
-        put(place < 0 ? e->handle(c.uses[made++][0]) : pins[std::size_t(place)].handle);
+        put(place < 0 ? e->handle(c.uses[made++][0]) : held[std::size_t(place)]);
       }
     }
   put(e->handle(c.uses[output][0]));
