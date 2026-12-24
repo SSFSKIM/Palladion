@@ -266,7 +266,7 @@ TEST(SkyGpu, WhereASurfaceIsOpen) {
     float high, tall;
   };
   for (const Case& c : {Case{"a wall 2 m high", {{{-1.5f, 0, 1}, {.5f, 50, 1}}}, 10, 3}, Case{"a corner", {{{-1.5f, 0, 3}, {.5f, 50, 3}}, {{0, 1.6f, 3}, {50, .5f, 3}}}, 10, 3},
-                        Case{"a roof 1 m up", {{{-10, 0, 1.05f}, {10, 50, .05f}}}, .9f, 1.8f}, Case{"a lid", {{{0, 0, 1.05f}, {70, 70, .05f}}}, .9f, 1.8f}})
+                        Case{"a roof 1 m up", {{{-10, 0, 1.05f}, {10, 50, .05f}}}, .9f, 1.8f}, Case{"a lid", {{{0, 0, 1.05f}, {7000, 7000, .05f}}}, .9f, 1.8f}})
     for (const int moves : {0, 1, 2}) {  // nothing, the things, all
       std::vector<Box> boxes{kFloor};
       boxes[0].moves = moves == 2;
