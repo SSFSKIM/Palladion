@@ -171,6 +171,7 @@ uint coverAt(uint triangle, float4 pos) {
     model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// Where a triangle's corners are")]
     emit("shading", "#pragma once\n#include \"palladion/mirrored.slang\"\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
+    emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
     for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images", "surface_image"):
         emit(name, (here / f"{name}.slang").read_text())
@@ -261,8 +262,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
 #else
     uint od = loadMS(gBuild.opaqueDraw, p, s);
 #endif
-    if (od == 0u) return true;
     float zo = loadMS(gBuild.opaqueDepth, p, s);
+    if (od == 0u) return zo == 0.0;  // elsewhere the view is not drawn: engine.surfaces.wide's `open`
 #ifdef VIEW_IDS
     return zs > zo || (zs == zo && draw > drawn(od));
 #else

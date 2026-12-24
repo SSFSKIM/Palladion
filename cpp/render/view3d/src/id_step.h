@@ -54,5 +54,8 @@ void record(graph::RecordContext&, const raster_step::Pipelines&, ChunkRange ove
 /// after the pass's own uses come OpenTiles, as above, and OpenNear.
 gpu::RenderPipelineDesc under_pipeline(std::string label), open_pipeline(std::string label);
 void record_under(graph::RecordContext&, const raster_step::Pipelines& pipelines, gpu::Pipeline* open);
+/// `chunks` alone, before the opaque things of a view whose depth the pass's last use is, with this one.
+gpu::RenderPipelineDesc over_pipeline(std::string label);
+void record_over(graph::RecordContext&, const raster_step::Pipelines& pipelines, ChunkRange chunks);
 
 }  // namespace palladion::render::view3d::id_step

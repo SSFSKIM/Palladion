@@ -176,7 +176,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     }
     return out;
   };
-  if (!in.at(Seen).empty()) lit.surfaces = surfaces(Seen, 0);
+  if (std::ranges::contains(c.tmpl.uses, SlotRef::input(Seen, 0, SurfacesRest), &UseTemplate::slot)) lit.surfaces = surfaces(Seen, 0);  // engine.shutter.glass reads their raster alone
   lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
   std::vector<Bytes> words(head_words(*c.nodes.front()));

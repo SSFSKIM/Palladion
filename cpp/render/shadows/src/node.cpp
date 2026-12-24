@@ -504,7 +504,7 @@ void register_shadows(Registry& r) {
     again.id = group_of(asked);
     again.classes = {gpu::DeviceClass::VulkanCore};
     again.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    again.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm}, {view3d::kSurfacesForm}, {kLampSharesForm}, {rays::kSceneForm}}};
+    again.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {kLampSharesForm}, {rays::kSceneForm}}};
     auto& y = again.exec;
     y.modules = variants();
     y.modules.insert(y.modules.begin(), shaders::from_first());

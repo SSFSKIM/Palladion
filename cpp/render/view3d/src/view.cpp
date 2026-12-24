@@ -388,7 +388,7 @@ void FrameData::put_images(std::span<std::byte> records) const {
 }
 
 bool reads_view(std::string_view kind) {
-  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kDrawnSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
+  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kDrawnSurfaces || kind == kWideDrawnSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
          kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
          kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
          kind.starts_with(kKeySurfaces);
@@ -1695,6 +1695,11 @@ gpu::RenderPipelineDesc under_pipeline(std::string label) {
   p.module = shaders::view_ids_under();
   return p;
 }
+gpu::RenderPipelineDesc over_pipeline(std::string label) {
+  auto p = pipeline(std::move(label));
+  p.module = shaders::view_ids_over();
+  return p;
+}
 gpu::RenderPipelineDesc open_pipeline(std::string label) {
   auto p = pipeline(std::move(label));
   p.module = shaders::view_open(), p.vertex = "vsOpenPlace", p.fragment = "fsOpenIds";
@@ -1744,15 +1749,14 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool 
   e->end();
 }
 
-static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std::initializer_list<ChunkRange> chunks, gpu::Pipeline* open, bool keep_depth, bool under) {
+static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std::initializer_list<ChunkRange> chunks, gpu::Pipeline* open, bool keep_depth, bool reads) {
   const auto& f = frame(c.frame);
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
   if (open) targets[1].clearDepth = 1;  // the nearest there is: nothing is drawn but where a tile is opened
-  if (open && keep_depth) targets[0].clear[0] = 1;  // and some triangle's number: what is transparent is kept over a sample of none
   auto* e = c.list.render(c.pass, targets, {});
   if (!e) return;
   if (open) {
-    const U tiles = c.uses[c.uses.size() - (under ? 2 : 1)][0];
+    const U tiles = c.uses[c.uses.size() - (reads ? 2 : 1)][0];
     const raster_step::OpenPush push{{}, c.width, c.height, 0, 0, e->address(tiles) + kOpenWords * sizeof(U)};
     e->drawIndirect(open, &push, sizeof push, tiles, 0);
   }
@@ -1760,7 +1764,7 @@ static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std:
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
-  if (under) push.opaque_depth = e->handle(c.uses.back()[0]);
+  if (reads) push.opaque_depth = e->handle(c.uses.back()[0]);  // or what is nearest: one place
   if (draw_chunks(c, *e, pipelines, push, f, std::span(chunks.begin(), chunks.size()), kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
 
@@ -1768,6 +1772,8 @@ void record(RecordContext& c, const raster_step::Pipelines& pipelines, ChunkRang
   draw(c, pipelines, {frame(c.frame).opaque(), over}, open, keep_depth, false);
 }
 void record_under(RecordContext& c, const raster_step::Pipelines& pipelines, gpu::Pipeline* open) { draw(c, pipelines, {frame(c.frame).opaque()}, open, false, true); }
+
+void record_over(RecordContext& c, const raster_step::Pipelines& pipelines, ChunkRange chunks) { draw(c, pipelines, {chunks}, nullptr, false, true); }
 
 }  // namespace id_step
 

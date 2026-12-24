@@ -331,7 +331,7 @@ void register_shutter_motion(Registry& r, U fits) {
       if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                              {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                              {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
-      i.forms = {kShutterForm, "", {std::vector<std::string>{exprnodes::kForm}, {kSurfacesForm}, {kGlassForm}}};
+      i.forms = {kShutterForm, "", {std::vector<std::string>{exprnodes::kForm}, {kSurfacesForm, kDrawnForm}, {kGlassForm}}};
       if (later) i.forms.inputs.push_back({kShutterForm});
       const auto moved = shaders::view_moved(), lookup = regions::shaders::shutter_motion(), glasses = shaders::view_motion();
       auto& x = i.exec;

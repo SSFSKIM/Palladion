@@ -34,7 +34,10 @@ enum class Of { View, Drawn, Front, Under };  // which surfaces: engine.surfaces
 enum Slot : U { Initial = id_step::kSlots, Pool, Report, Left };
 constexpr U kOpen = 1, kNear = 2;  // a wide view's ports after engine.view3d's
 template <class N>
-bool opened(const N& node) { return node.inputs.size() > kOpen && !node.inputs[kOpen].empty(); }
+bool opened(const N& node, bool front) { return node.inputs.size() > kOpen + front && !node.inputs[kOpen].empty(); }
+// Whether a node of engine.surfaces.front is given the raster of what is opaque, in its last port.
+template <class N>
+bool given(const N& node, bool front) { return front && !node.inputs.back().empty(); }
 enum Pass : U { Addresses, Numbers, Initialize, ClearLeft, FindSurfaces, FindLeft, Keep };
 constexpr U kFound = 2;  // of the last but one's uses, the first that they write
 
@@ -69,7 +72,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
               {"clear left", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Left), Write, copy}}, {}, {}},
               std::move(find), std::move(left),
               {"report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Pool), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}}};
-  if (opened(nodes.front())) f.passes[Numbers].uses.push_back({SlotRef::input(kOpen, 0, OpenTiles), Read, gpu::kStageIndirect | gpu::kStageVertex});
+  if (given(nodes.front(), of == Of::Front)) f.passes[Numbers].uses.push_back({SlotRef::input(U(nodes.front().inputs.size() - 1), 0, DrawnDepth), Read, gpu::kStageFragment});
+  else if (opened(nodes.front(), of == Of::Front)) f.passes[Numbers].uses.push_back({SlotRef::input(kOpen, 0, OpenTiles), Read, gpu::kStageIndirect | gpu::kStageVertex});
   if (of == Of::Under) f.passes[Numbers].uses.push_back({SlotRef::input(kNear, 0, OpenNear), Read, gpu::kStageFragment});
   f.judged = {{"surfaces", {Report}}};
   f.capacities = {"rest"};
@@ -94,8 +98,10 @@ Sizes sizes(const SizeContext& c, Of of) {
   for (int k = 0; k < 3; ++k) s.slots.push_back(sizeof(gpu::BumpCounterWords));
   s.slots.push_back(left_bytes(c.width, c.height));
   s.counts = raster_step::counts(c.frame, c.width, c.height);
-  if (of == Of::Front)
-    std::ranges::find(s.counts, "opaque", &Count::name)->total += Bytes(front_of(c).count) << data_of(c.frame).triangle_ids().bits;
+  if (of == Of::Front) {
+    auto& drawn = std::ranges::find(s.counts, "opaque", &Count::name)->total;
+    drawn = (given(*c.nodes.front(), true) ? 0 : drawn) + (Bytes(front_of(c).count) << data_of(c.frame).triangle_ids().bits);
+  }
   s.counts.push_back({"rows", c.height, 1});
   if (rest_records(c) > (UINT32_MAX - Bytes(gpu::kBumpInFlight) * 3 * kRecordWords) / kRecordWords)
     s.error = "a view's surfaces exceed guarded pool addressing";
@@ -122,7 +128,11 @@ void record(RecordContext& c, Of of) {
     case Numbers: {
       const raster_step::Pipelines pipelines{c.pipelines[1], c.pipelines[3], c.pipelines[1]};
       if (of == Of::Under) return id_step::record_under(c, pipelines, c.pipelines[4]);
-      return id_step::record(c, pipelines, of == Of::Front ? front_of(c) : ChunkRange{}, of == Of::Drawn, opened(*c.nodes.front()) ? c.pipelines[4] : nullptr);
+      if (given(*c.nodes.front(), of == Of::Front)) {
+        const auto over = c.pipelines.last(3);
+        return id_step::record_over(c, {over[0], over[1], over[0]}, front_of(c));
+      }
+      return id_step::record(c, pipelines, of == Of::Front ? front_of(c) : ChunkRange{}, of == Of::Drawn, opened(*c.nodes.front(), of == Of::Front) ? c.pipelines[4] : nullptr);
     }
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
@@ -199,6 +209,9 @@ void add_kind(Registry& r, std::string id, Grid grid, Reuse reuse, bool wide = f
     ParamDecl p;
     p.name = "glass", p.type = ParamType::U32;
     k.params.push_back(p);
+    PortDecl drawn;
+    drawn.name = "drawn", drawn.list = true;
+    k.inputs.push_back(drawn);
   }
   k.reuse = reuse;
   std::string error;
@@ -239,6 +252,7 @@ void register_surfaces_kind(Registry& r) {
   add_kind(r, kSurfaces, Grid::frame(), Reuse::Shared);
   add_kind(r, kDrawnSurfaces, Grid::frame(), Reuse::Frame);
   add_kind(r, kWideSurfaces, Grid::frame(), Reuse::Frame, true);
+  add_kind(r, kWideDrawnSurfaces, Grid::frame(), Reuse::Frame, true);
   add_kind(r, kFrontSurfaces, Grid::frame(), Reuse::Shared, false, true);
   add_kind(r, kWideFrontSurfaces, Grid::frame(), Reuse::Frame, true, true);
 }
@@ -266,6 +280,11 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
   }
   x.pipelines.push_back(raster_step::cut(std::get<gpu::RenderPipelineDesc>(x.pipelines[1])));
   if (wide) x.pipelines.push_back(id_step::open_pipeline("surfaces.open"));
+  if (of == Of::Front) {
+    i.forms.inputs.push_back({kDrawnForm}), x.modules.push_back(shaders::view_ids_over());
+    const auto over = id_step::over_pipeline("surfaces.over");
+    x.pipelines.push_back(over), x.pipelines.push_back(raster_step::cut(over));
+  }
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[2], "csFindLeft", "surfaces.find.left"});
   x.plan = [of](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, of); };
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{0, 0, 0, rest_records(c) * 16}}; };
@@ -280,7 +299,7 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
 }  // namespace
 
 void register_surfaces(Registry& r) {
-  implement(r, kSurfaces), implement(r, kDrawnSurfaces, Of::Drawn), implement(r, kWideSurfaces, Of::View, true);
+  implement(r, kSurfaces), implement(r, kDrawnSurfaces, Of::Drawn), implement(r, kWideSurfaces, Of::View, true), implement(r, kWideDrawnSurfaces, Of::Drawn, true);
   implement(r, kFrontSurfaces, Of::Front), implement(r, kWideFrontSurfaces, Of::Front, true);
 }
 

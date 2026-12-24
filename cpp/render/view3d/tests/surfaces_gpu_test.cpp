@@ -170,6 +170,7 @@ struct Reader {
   std::shared_ptr<const Pipelines> pl;
   TestStore store;
   std::shared_ptr<const FrameData> data;
+  bool over = false;  // engine.surfaces.front has the raster of what is opaque from the view's own surfaces
   U attempts = 0;
   explicit Reader(gpu::Device& device) : d(device), store(device) {
     Registry r;
@@ -206,6 +207,11 @@ struct Reader {
     if (margin) inputs.emplace_back();  // `open`
     if (of == Of::Under || of == Of::Opened) inputs.back().push_back(Input::of(b.add(kOpen, view, {formulas, {}})));
     if (of == Of::Under) inputs.push_back(inputs.back());
+    const char* const own = margin ? kWideDrawnSurfaces : kDrawnSurfaces;
+    if (of == Of::Front || of == Of::Glass) {
+      const Params same(view.begin(), view.end() - 1);
+      inputs.push_back(over ? std::vector<Input>{Input::of(b.add(own, same, inputs))} : std::vector<Input>{});
+    }
     const auto found = b.add(kind, view, inputs);
     b.picture(b.add(kRead, {}, {{Input::of(found)}}));
     f.built = b.build();
@@ -232,7 +238,7 @@ struct Reader {
       std::vector<std::pair<std::string, A>> demands;
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, bytes, nullptr, &demands));
       if (!demands.empty()) {
-        for (const auto& [role, demand] : demands) f.capacities.learn({kind, "surfaces.ids", role, f.preset->key}, demand);
+        for (const auto& [role, demand] : demands) for (const std::string& one : {kind, std::string(own)}) f.capacities.learn({one, "surfaces.ids", role, f.preset->key}, demand);
         continue;
       }
       ASSERT_EQ(bytes.size(), std::size_t(across) * down * sizeof(Pixel));
@@ -381,6 +387,20 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
       return words;
     };
     ASSERT_NO_FATAL_FAILURE(read(describe(meshes, scene, frame_width, frame_height), meshes, frame_width, frame_height, got, ns, margin, of));
+    if (of == Of::Front || of == Of::Glass) {
+      std::vector<Pixel> alone = got;
+      read.over = true;
+      ASSERT_NO_FATAL_FAILURE(read(describe(meshes, scene, frame_width, frame_height), meshes, frame_width, frame_height, got, ns, margin, of));
+      read.over = false;
+      U differ = 0;
+      for (std::size_t i = 0; i < got.size(); ++i) {
+        bool same = got[i].count == alone[i].count;
+        for (U k = 0; same && k < got[i].count; ++k) same = got[i].surfaces[k].samples == alone[i].surfaces[k].samples && got[i].surfaces[k].triangle == alone[i].surfaces[k].triangle;
+        differ += !same;
+      }
+      std::printf("[surfaces] over the view's own raster: %u of %zu pixels differ\n", differ, got.size());
+      EXPECT_LE(differ, got.size() / 1000);  // at one depth with something opaque
+    }
     if (of == Of::Front || of == Of::Glass) {  // of describe()'s six see-through things, by the first one's number
       const U first = read.data->source->scene3->draw_count - 6;
       const ChunkRange range = read.data->front(of == Of::Glass);
