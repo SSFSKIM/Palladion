@@ -311,8 +311,22 @@ class Morphing(ManimAnimation):
                 self._single = Mobject(self._nodes[0])
             self._nodes[0].z_index = band
             self._casting(self._single, self.mobject, self.target_mobject, 0)
+        self._note_stands(ends, grouped)
         self._mark_read_only()
         return pairs
+
+    def _note_stands(self, ends: list, grouped: bool) -> None:
+        """Says whose picture each drawn node goes on with, for the shadows on walls and grounds that are of it."""
+        if self._replaced() is self.target_mobject:  # the source stays: a copy of it is drawn
+            return
+        node = lambda h: getattr(h, "node", None)  # noqa: E731
+        on = bool(self.introduces_at_end())
+        first, last = node(self.mobject), node(self.target_mobject)
+        if grouped and first is not None:
+            _effects.stands(self._group.node, first, last if on else None)
+        for n, (s, t) in zip(self._nodes, ends, strict=True):
+            if not grouped or node(s.handle) is not first:
+                _effects.stands(n, node(s.handle), node(t.handle) if on else None)
 
     def _casting(self, stand, source, target, i: int) -> None:
         for name in ("_casts", "_joined", "_laid_under", "_laid_over"):

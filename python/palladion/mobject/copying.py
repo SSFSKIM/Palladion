@@ -94,9 +94,12 @@ def copy_handle(handle, memo: dict):
 
 
 def _name(memo: dict) -> None:
-    """The copied nodes that name others (a shadow its object, a path its paint) name the copies of those."""
+    """The copied nodes that name others (a shadow its object, a path its paint, a lit shape its lamps) name the copies of
+    those."""
     for n in list(memo.values()):
         if isinstance(n, Node):
+            if (lit := n.__dict__.get("lit")) is not None:
+                n.lit = lit.under(memo)
             for name in n.NAMES:
                 use = getattr(n, name)
                 at = use.node if isinstance(use, PaintUse) else use
