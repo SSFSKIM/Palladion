@@ -230,13 +230,24 @@ class Way:
         return out
 
 
-def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str, float] = 0.06) -> dict:
+#: How animation goes from one stand to another, for `act(push=1)`: this share of the way back before it goes and past where it
+#: stops, the longest those take in seconds, and how long a move has to last to have all of the one before it.
+BACK, PAST, WIND, SETTLE, LONG = .13, .10, .24, .36, .55
+
+
+def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str, float] = 0.06, push: float = 0.0) -> dict:
     """Each control's `Way` through the poses at their seconds, from `start`, which says at 0 all that the keys speak of. A
     control goes through the poses that name it. What stands further out on a limb comes later, by `overlap` seconds a joint:
     a wave runs through the arm, and the act ends when its last joint has come. As a dict `overlap` names chains, for so
-    much a joint, and joints and parts, for how much later they are: `{"mouth": .06}` for a mouth that follows the eyes. A pose at 0 is how the act begins, whole."""
+    much a joint, and joints and parts, for how much later they are: `{"mouth": .06}` for a mouth that follows the eyes. A pose at 0 is how the act begins, whole.
+
+    `push` above 0 moves as animation does: what has stood goes back a little before it goes, and what comes to stand is at its
+    pose on its moment, goes on past it and settles, for which the act goes on after its last pose. Poses it only passes, and
+    those it turns back at, are as they were given. 1 is the usual amount."""
     if not keys:
         raise ValueError("an act has at least one pose at a moment")
+    if not (isinstance(push, (int, float)) and math.isfinite(push) and push >= 0):
+        raise ValueError(f"push: how much it goes back before and past after, 0 for not at all and 1 as usual, not {push!r}")
     moments = sorted(keys)
     if moments[0] < 0:
         raise ValueError(f"an act's first pose is at {moments[0]:g} seconds, before it begins")
@@ -262,9 +273,29 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                     y[0] = keys[t][c]
                 else:
                     x.append(t + behind), y.append(keys[t][c])
+        if push:
+            x, y = _pushed(x, y, push * (1.0 if isinstance(c[1], str) else .5))
         x, y = np.array(x), np.array(y)
         out[c] = Way(x, y, _slopes(x, y))
     return out
+
+
+def _pushed(x: list, y: list, push: float) -> tuple[list, list]:
+    """The moments and values with those before each start and after each stop. A drawing goes half as far as a joint."""
+    n, xs, ys = len(x), [x[0]], [y[0]]
+    for i in range(n - 1):
+        go, long = y[i + 1] - y[i], x[i + 1] - x[i]
+        if go and (i == 0 or y[i] == y[i - 1]):  # it has stood
+            much = min(max((long - .12) / (LONG - .12), 0.0), 1.0)
+            if much:
+                xs.append(x[i] + min(.38 * long, WIND)), ys.append(y[i] - BACK * push * much * go)
+        xs.append(x[i + 1]), ys.append(y[i + 1])
+        if go and (i == n - 2 or y[i + 2] == y[i + 1]):  # it comes to stand
+            room = min(SETTLE, (x[i + 2] - x[i + 1]) * .9 if i < n - 2 else SETTLE)
+            much = min(room / SETTLE, 1.0) * min(long / .3, 1.0)
+            xs += [x[i + 1] + .32 * room, x[i + 1] + room]
+            ys += [y[i + 1] + PAST * push * much * go, y[i + 1]]
+    return xs, ys
 
 
 def depth(skeleton: Skeleton) -> dict[str, tuple[str, int]]:

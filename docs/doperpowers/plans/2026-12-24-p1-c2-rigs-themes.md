@@ -18,6 +18,16 @@ An agent that writes a film needs figures that act: that stand, turn, walk, reac
 
 **D5. Rigs on the SDK wait for `C3`'s first two core steps** (order; places, turns and outlines that follow values), on the owner's word: "avoid building from imperfact base". What is below them, `python/palladion/rig/`, needs the core's nodes only and is written now.
 
+**D6. On the SDK a rig is values, joints that follow them, and drawings that follow the joints** (2026-12-24, on `c3/core` with its order step). The graph is the same from the moment the rig is made; everything that happens to it is a value that changes. So the SDK's own means carry it, with nothing of ours beside them: `.animate`, a line after a play, reads at a line, `.live`, `copy()`, a frame alone.
+
+- *Values.* Each control of a pose is a `ValueTracker` that belongs to the rig (a joint's turn, swing and stretch, a drawing's weight). So is each of the some thirty numbers that a walk says at a moment (`Walk.rows`), and each hand's and foot's reach (how much, where to). A walk is added to the pose, so she walks and waves; the reaches are solved last.
+- *Joints.* `girl["right hand"]` is an object that draws nothing and stands where the joint is, in the figure's coordinates; what follows it, is placed by it or is attached to it needs no rule of its own. Its place and its turn are worked out from the values once a frame (`Skeleton.solve`), and all else reads them there.
+- *Parts.* On a joint: a group with the joint's place and turn, in which the part is an ordinary object at rest. On a chain, or in an imported drawing: the part's own outlines become `LinearPath`s in place, so its node, its paint, its order and its place in the file's tree stay. A bent part keeps the turn and the size of its node for the author.
+- *Acts and walks are animations of values.* `P.Act` works its poses out in numbers (going back before, past and to rest, one joint after another) and writes one table for its length; `P.Walk` writes the walk's numbers along the steps taken. Each begins from what the values are when it starts, whatever left them there. `girl["right hand"].animate.reach(p)` and `girl.animate.set_pose(UP)` are ordinary `.animate` chains.
+- *What has memory* (springs, loose chains) is stepped by clips the compile writes, over the whole film.
+
+`Rig` is an `Owner`, as an imported group is; it becomes a `P.Layer` when `C2-shapes-svg`'s branch is in `c3/core`, and then has a fade, a clip and a shadow of its own.
+
 ## What is there (`c2/drawings` is in `c3/core`; the rest on `c2/face` above it)
 
 | Module of `palladion.rig` | Gives |
