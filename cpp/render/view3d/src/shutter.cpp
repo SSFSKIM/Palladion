@@ -665,7 +665,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
       const U flags = margin | (display_glass(c.frame) ? glass_step::kDisplay : 0) | (one ? glass_step::kOne : 0) |
                       (view ? 0 : glass_step::kSharp);
       RefPush p{address(SlotRef::own(glass.shared(Layers))) + view * kRef, 0, 0, handle(slot(view, Color)), handle(slot(view, Near)), handle(slot(view, Ow)), handle(slot(view, S)),
-                handle(glass.layer(view, Light)), handle(glass.layer(view, Display)), handle(glass.layer(view, GlassNear)), 0, 0, 0, 0,
+                handle(glass.layer(view, Light)), handle(glass.layer(view, Display)), handle(glass.layer(view, GlassNear)), 0, 0,
                 std::bit_cast<float>(c.height << 16 | c.width), std::bit_cast<float>(flags), range};
       if (!view) {
         p.sharp_ow = handle(glass.shared(SharpOw)), p.sharp_s = handle(glass.shared(SharpS));
