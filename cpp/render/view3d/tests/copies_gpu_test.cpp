@@ -252,10 +252,7 @@ class CopiesOnTheGpu : public ::testing::Test {
     producers.rows = std::make_shared<const rows::FrameData>(rows::FrameData{package, works, residents});
     f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
     GraphBuilder b(*reg);
-    std::vector<Input> values;
-    for (const auto& w : works) values.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
-    const auto list = b.add(kCopies, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(c.width), Value::u32(c.height), Value::u32(c.margin)},
-                            {values});
+    const auto list = add_copies(b, *desc, c.width, c.height, c.margin);
     b.picture(b.add(kRead, {}, {{Input::of(list)}}));
     f.built = b.build();
     ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).to_string();
