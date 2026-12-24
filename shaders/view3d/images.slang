@@ -129,7 +129,7 @@ PER_PIXEL float linesCover(float at, float2 by, float width) {
 // A sky's picture (package.fbs, Light.picture) seen from the middle of it along `way`, which changes by wx and wy from this
 // pixel to the next: the middle column lies along +Y, a quarter of the picture further right +X, and the top row +Z. The way
 // has no seam and no poles, so what the place on the picture changes by is worked out from it.
-float3 skyAlong(SurfaceImage m, float3 way, float3 wx, float3 wy) {
+PER_PIXEL float3 skyAlong(SurfaceImage m, float3 way, float3 wx, float3 wy) {
     static const float kTurn = 0.15915494309;  // 1 / 2 pi
     const float flat2 = max(dot(way.xy, way.xy), 1e-20 * way.z * way.z + 1e-30), flat = sqrt(flat2), all2 = flat2 + way.z * way.z;
     const float2 uv = float2(0.5 + atan2(way.x, way.y) * kTurn, atan2(flat, way.z) * (2.0 * kTurn));
@@ -151,7 +151,8 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
     if (head.sky != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
-        d.base.rgb = d.emission.rgb * skyAlong(entry[1], t.point(past), t.point(wx), t.point(wy));
+        const SurfaceImage m = entry[1];
+        d.base.rgb = d.emission.rgb * skyAlong(m, t.point(past), t.point(wx), t.point(wy));
         return false;
     }
     if (head.value != 0u) {
