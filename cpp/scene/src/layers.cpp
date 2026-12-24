@@ -111,7 +111,8 @@ std::int32_t LayerRule::outermost(std::uint32_t node) const {
 
 std::vector<DrawGroup> LayerRule::groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame) const {
   return listed(runs.made([&](std::uint32_t i) -> const EvaluatedNode& { return sc.node(i); },
-                          [&](std::uint32_t i) { return o_.varies->present_at(i, frame) && sc.node(i).visible; }));
+                          [&](std::uint32_t i) { return o_.varies->present_at(i, frame) && sc.node(i).visible; },
+                          [&](std::uint32_t i) { return sc.node(i).within; }));
 }
 
 const Stretch& LayerRule::about(const StillTimes& times, Held& held, std::int64_t frame) {
