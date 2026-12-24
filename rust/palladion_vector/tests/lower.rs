@@ -116,6 +116,79 @@ fn an_inner_shadow_is_the_shape_again_and_needs_no_mask() {
     }
 }
 
+/// As other programs write it: the alpha turned round, blurred, moved, coloured and kept inside the shape.
+#[test]
+fn an_inner_shadow_by_an_alpha_turned_round_is_the_same() {
+    let turns = [
+        r#"<feComponentTransfer in="SourceAlpha"><feFuncA type="table" tableValues="1 0"/></feComponentTransfer>"#,
+        r#"<feComponentTransfer in="SourceAlpha"><feFuncA type="linear" slope="-1" intercept="1"/></feComponentTransfer>"#,
+        r#"<feColorMatrix in="SourceAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -1 1"/>"#,
+    ];
+    let one = r#"<rect x="10" y="10" width="20" height="20" opacity="0.5"/>"#;
+    let two = r#"<rect x="10" y="10" width="20" height="20"/><circle cx="30" cy="30" r="9"/>"#;
+    for turn in turns {
+        for (shapes, body) in [(1, one), (2, two)] {
+            for (region, inverse) in [(r#"x="-20" y="-20" width="90" height="90""#, true), (r#"x="5" y="5" width="90" height="90""#, false)] {
+                let (doc, l) = read(&format!(
+                    r##"<filter id="f" filterUnits="userSpaceOnUse" {region} color-interpolation-filters="sRGB">{turn}
+                    <feGaussianBlur stdDeviation="3"/><feOffset dy="2" result="b"/><feFlood flood-color="red" flood-opacity="0.5"/>
+                    <feComposite in2="b" operator="in"/><feComposite in2="SourceAlpha" operator="in" result="s"/>
+                    <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="s"/></feMerge></filter>
+                    <g id="g" filter="url(#f)">{body}</g>"##
+                ));
+                assert!(l.refused.is_empty() && l.altered.is_empty(), "{:?}", l.refused);
+                let all = draws(&group(&doc, &l, "g").items);
+                assert_eq!(all.len(), shapes + 1);
+                let (shadow, s) = (all[shapes], soft(all[shapes]));
+                // Beside the region's edge the blur reads nothing where the turned alpha ends.
+                assert_eq!((s.sigma, s.tint, s.inverse), ([3.0; 2], Some(Color { r: 255, g: 0, b: 0 }), inverse));
+                assert_eq!((shadow.place, shadow.opacity), (Affine::translate((0.0, 2.0)), 0.5 / (3 - shapes) as f64));
+                assert_eq!(draws(&s.content).len(), if inverse { shapes } else { 1 });
+                let b = (shadow.place * shadow.outline.clone()).bounding_box();
+                assert!((b.y0 - 10.0).abs() < 1e-6 && (b.x1 - if shapes == 1 { 30.0 } else { 39.0 }).abs() < 1e-6, "{b}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_function_of_each_channel_goes_into_the_colours() {
+    let of = |f: &str| {
+        let (doc, l) = read(&format!(
+            r##"<filter id="f" color-interpolation-filters="sRGB"><feComponentTransfer>{f}</feComponentTransfer></filter>
+            <g id="g" filter="url(#f)"><rect width="9" height="9" fill="#336600" opacity="0.5"/></g>"##
+        ));
+        let Some(Item::Group(g)) = item(&doc, &l.items, "g") else { return None };
+        draws(&g.items).first().map(|d| (d.paint.clone(), d.opacity))
+    };
+    let color = |r, g, b| Ground::Color(Color { r, g, b });
+    for (f, want) in [
+        (r#"<feFuncR type="table" tableValues="1 0"/><feFuncB type="linear" intercept="0.2"/>"#, Some((Some(color(204, 102, 51)), 0.5))),
+        (r#"<feFuncG type="discrete" tableValues="0 1"/><feFuncR type="gamma" exponent="2"/>"#, Some((Some(color(10, 0, 0)), 0.5))),
+        (r#"<feFuncR type="table" tableValues="0 0 0.5 1 1 1"/>"#, Some((Some(color(0, 102, 0)), 0.5))),
+        (r#"<feFuncA type="table" tableValues="0 0.5"/>"#, Some((Some(color(51, 102, 0)), 0.25))),
+        // A curve of an alpha that isn't full, and black where nothing was beside a colour.
+        (r#"<feFuncA type="gamma" exponent="2"/>"#, None),
+        (r#"<feFuncA type="table" tableValues="1 0"/>"#, None),
+        // Where nothing was is what they make of black.
+        (r#"<feFuncR type="linear" slope="0" intercept="1"/><feFuncG type="linear" slope="0"/><feFuncB type="linear" slope="0"/>
+            <feFuncA type="table" tableValues="1 0"/>"#, Some((None, 1.0))),
+    ] {
+        let want = want.map(|(paint, opacity)| (paint.unwrap_or(color(255, 0, 0)), opacity));
+        let got = of(f).map(|(paint, opacity)| match paint {
+            Ground::Soft(s) => (Ground::Color(s.tint.unwrap()), opacity),
+            paint => (paint, opacity),
+        });
+        assert_eq!(got, want, "{f}");
+    }
+    // Colours that mix and a function that is no line: near, and said so.
+    let (_, l) = read(
+        r##"<filter id="f" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncR type="gamma" exponent="3"/></feComponentTransfer></filter>
+        <g filter="url(#f)"><rect width="9" height="9" fill="#336600"/><rect width="4" height="9" fill="#ffffff" opacity="0.5"/></g>"##,
+    );
+    assert_eq!(l.altered.len(), 1);
+}
+
 #[test]
 fn blurs_in_a_row_are_one_and_the_filters_region_cuts() {
     let (doc, l) = read(

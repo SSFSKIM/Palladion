@@ -15,8 +15,11 @@ the earlier hook unchanged.
 Importing the package also registers the daemon's measure provider as the default
 (`palladion.runner.default_measure_provider`): a scene script that measures a typeset handle
 before `run` gets it at that first measurement, and a provider the script sets wins over it.
+
+And it registers what lets the process end without taking the scene apart (`_leave_the_scene`).
 """
 
+import atexit as _atexit
 import os as _os
 import sys as _sys
 
@@ -118,3 +121,41 @@ def _register_measure_provider() -> None:
 
 _install_exit_hook()
 _register_measure_provider()
+
+
+# ------------------------------------------------------------------------- the process's end
+
+def _writes_a_file() -> bool:
+    """Whether some file, pipe or terminal but the three standard streams is open for writing:
+    Python may hold data for it that only the freeing of the object that wrote it sends."""
+    import fcntl
+    import stat
+
+    try:
+        numbers = [int(n) for n in _os.listdir("/dev/fd")]
+    except OSError:
+        return True
+    for fd in numbers:
+        try:
+            if fd > 2 and fcntl.fcntl(fd, fcntl.F_GETFL) & _os.O_ACCMODE != _os.O_RDONLY \
+                    and not stat.S_ISSOCK(_os.fstat(fd).st_mode):
+                return True
+        except OSError:  # the one the listing was read through
+            pass
+    return False
+
+
+def _leave_the_scene() -> None:
+    """An exit handler. Python ends by collecting its garbage, which takes every node of a scene apart
+    only to give the memory back: a tenth to a fifth of a script's whole run. What exists by now is left
+    out of that collection (`gc.freeze`), and goes with the process. The rest of the ending is as it was:
+    the exit handlers registered after this one have run, the others follow, the standard streams are
+    flushed, and what the script alone holds is freed. An object in a cycle, a scene's among them, has no
+    `__del__` called, which Python doesn't promise either."""
+    import gc
+
+    if not _writes_a_file():
+        gc.freeze()
+
+
+_atexit.register(_leave_the_scene)

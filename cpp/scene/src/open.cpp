@@ -41,6 +41,10 @@ std::int64_t OpenedScene::duration() const { return impl_->evaluator->duration()
 const ir::Hash& OpenedScene::package_hash() const { return impl_->package->container().package_hash; }
 const OpenStages& OpenedScene::stages() const { return impl_->stages; }
 const OpenCounts& OpenedScene::counts() const { return impl_->counts; }
+// What the arrays counted here point to is about as much again.
+std::size_t OpenedScene::held_bytes() const {
+  return 2 * (impl_->package->held_bytes() + impl_->counts.resident_scene_bytes);
+}
 
 std::vector<ir::Hash> OpenedScene::meshes() const {
   std::vector<ir::Hash> out;
@@ -50,6 +54,8 @@ std::vector<ir::Hash> OpenedScene::meshes() const {
       out.push_back(n.geometry.resource);
   return out;
 }
+
+bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
 
 std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
   std::vector<Formula> out;
@@ -177,15 +183,15 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     const detail::EvalStep& step = e.order[s];
     if (step.kind == detail::EvalStep::Kind::Property &&
         (step.property == schema::PropertyId::ZIndex || step.property == schema::PropertyId::PaintRank) &&
+        e.nodes[step.node].part == schema::Part::Content &&  // a clip's place and a mask's are fixed
         o.varies->step_ever(s))
       rank_varies[step.node] = 1;
     if (step.kind == detail::EvalStep::Kind::Transform && step.node == e.view_group) view_transform = std::int32_t(s);
   }
   {
     auto key = [&](std::uint32_t i) {
-      auto z = [](double v) { return std::isnan(v) ? 0.0 : v; };
       const detail::EvaluatedNode& n = o.resident.nodes[i];
-      return std::pair{z(n[schema::PropertyId::ZIndex][0]), z(n[schema::PropertyId::PaintRank][0])};
+      return eval::paint_key(e.nodes[i].part, n[schema::PropertyId::ZIndex][0], n[schema::PropertyId::PaintRank][0]);
     };
     std::vector<std::uint32_t> skeleton(count, 0), segment_of(count, 0);
     std::uint32_t segment = 0;
@@ -195,6 +201,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       std::vector<std::uint32_t> constant;  // places in `list`
       const std::size_t first_mover = o.movers.size();
       for (std::uint32_t k = 0; k < list.size(); ++k) {
+        if (e.nodes[list[k]].part == schema::Part::Source) continue;  // no frame paints it
         if (!rank_varies[list[k]]) {
           constant.push_back(k);
           continue;
@@ -264,6 +271,9 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   o.draw_slot.assign(count, -1);
   o.geometry_slot.assign(count, -1);
   o.constant_geometry.assign(count, 0);
+  if (e.pictures) o.picture_slot.assign(count, -1);
+  for (std::uint32_t i = 0; e.pictures && i < count; ++i)
+    if (e.nodes[i].pictured) o.picture_slot[i] = std::int32_t(o.picture_slots++);
   o.scene_map_at.assign(count, -1);
   bool overlay_resident = o.order_static;
   for (std::uint32_t i = 0; i < count; ++i) {
@@ -279,7 +289,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (geometry_varies && !warped && !p.surface && e.masked.empty() && !(p.curve && p.in_framed_box) &&
         (p.curve || p.expr_path.per_instant || p.morph || p.ops.any))
       o.geometry_slot[i] = std::int32_t(o.geometry_slots++);
-    if (p.embedding != schema::Embedding::Screen) continue;
+    if (p.embedding != schema::Embedding::Screen || p.sourced) continue;
     o.record_resident[i] = !o.varies->node_varies(i) && !(p.lattice && view_moves);
     overlay_resident = overlay_resident && o.record_resident[i];
     if (o.record_resident[i]) {
@@ -312,6 +322,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   // A resident node under the moving group writes the plain form in view, which K5.d's switch and the
   // header's range decide per step (Writer::exceptions): the overlay is walked, not one realization.
   if (!o.inexact.empty()) overlay_resident = false;
+  // A group whose fade, or whose clip's or mask's visibility, varies is another one per step over draws that hold.
+  for (std::uint32_t i : e.grouped) overlay_resident = overlay_resident && !o.varies->node_varies(i);
   o.overlay_resident = overlay_resident;
   // D18: what a draw in view reads of the view group is its header's, so the group's transform and
   // stroke scale, and what follows from them down the tree, rewrite none of its records.
@@ -391,6 +403,13 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       flush(run_at);
       sg.walk_end = std::uint32_t(o.walk.size());
     }
+    for (std::size_t r = 0; !e.grouped.empty() && r + 1 < o.run_starts.size(); ++r) {
+      o.run_group_starts.push_back(std::uint32_t(o.run_groups.size()));
+      for (std::uint32_t at = o.run_starts[r]; at < o.run_starts[r + 1]; ++at)
+        if (const std::int32_t g = e.group_of[o.run_nodes[at]]; at == o.run_starts[r] || o.run_groups.back().second != g)
+          o.run_groups.emplace_back(at - o.run_starts[r], g);
+    }
+    o.run_group_starts.push_back(std::uint32_t(o.run_groups.size()));
     // D19: the walk's owned nodes that are not exact, in stretches of consecutive items, so a
     // worker decides K5.d's switch for their kept records by one bound per stretch.
     if (!o.inexact.empty()) {

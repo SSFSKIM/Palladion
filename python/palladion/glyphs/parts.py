@@ -123,14 +123,15 @@ class TypesetGlyph(VectorFamily, Mobject):
     def _em(self) -> float:
         return self._equation.node.style.font_size
 
-    def _local_groups(self) -> list:
-        """Its ink box's corners in the equation's coordinates, its own transform applied."""
+    def _local_groups(self, frame=None) -> list:
+        """Its ink box's corners in the equation's coordinates, its own transform (`frame`,
+        where the caller has read it) applied."""
         em, it = self._em(), self.item
         x0, y0, x1, y1 = (v * em for v in it.ink)
         o = np.array([it.origin[0] * em, it.origin[1] * em, 0.0])
         corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]]) - o
         out = []
-        for a, off in frame_of(self).map_groups([(corners, (None, None, None))]):
+        for a, off in (frame or frame_of(self)).map_groups([(corners, (None, None, None))]):
             out.append((a + o, off))
         return out
 
@@ -146,10 +147,10 @@ class TypesetGlyph(VectorFamily, Mobject):
         turned to the scene off a quarter turn (the corners stick out past the outline)."""
         if self.item.ink is None:
             return []
-        eq = self._equation
+        eq, frame = self._equation, frame_of(self)
         if not self.item.rule:  # a rule's ink box is its outline: its turned corners are its extent
-            refuse_turned(self, frame_of(self).M, lambda: f"{type(eq).__name__} {eq.node.source!r}")
-        return self._local_groups()
+            refuse_turned(self, frame.M, lambda: f"{type(eq).__name__} {eq.node.source!r}")
+        return self._local_groups(frame)
 
     def _has_own_points(self) -> bool:
         return self.item.ink is not None

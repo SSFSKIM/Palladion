@@ -7,6 +7,8 @@
 #include <numbers>
 #include <thread>
 
+#include "../src/cpu_flat.h"
+#include "palladion/curve/flatten.h"
 #include "stroke_lists.h"
 
 namespace palladion::render::coverage2d {
@@ -123,8 +125,36 @@ TEST(StrokeOutline, OtherCamerasStayInTheOutline) {
   EXPECT_TRUE(plan(in_view(), noisy).key == plan(in_view(), camera(1.5)).key);
 }
 
-// The pair draws what the renderer's own outline draws: the same vertices,
-// where the closing distance has no say, to within rounding.
+// How far a point of `a` can be from `b`, both drawn in lines; every eighth of a line of `a` is looked at.
+double apart(const std::vector<std::vector<curve::Point>>& a, const std::vector<std::vector<curve::Point>>& b) {
+  double most = 0;
+  for (const auto& c : a) for (size_t i = 0; i < c.size(); ++i) for (int k = 0; k < 8; ++k) {
+    const auto p = c[i], q = c[(i + 1) % c.size()];
+    const double x = p.x + k / 8. * (q.x - p.x), y = p.y + k / 8. * (q.y - p.y);
+    double best = 1e30;
+    for (const auto& d : b) for (size_t j = 0; j < d.size(); ++j) {
+      const auto u = d[j], v = d[(j + 1) % d.size()];
+      const double dx = v.x - u.x, dy = v.y - u.y, l = dx * dx + dy * dy;
+      const double h = l > 0 ? std::clamp(((x - u.x) * dx + (y - u.y) * dy) / l, 0., 1.) : 0;
+      best = std::min(best, std::hypot(u.x + h * dx - x, u.y + h * dy - y));
+    }
+    most = std::max(most, best);
+  }
+  return most;
+}
+std::vector<std::vector<curve::Point>> contours(const curve::Path& p) {
+  std::vector<curve::Segment> segments;
+  std::vector<std::vector<curve::Point>> out;
+  curve::flatten(p, {}, 1e-3f, segments);
+  for (const auto& s : segments) {
+    if (out.empty() || !(out.back().back() == curve::Point{s.x0, s.y0})) out.push_back({{s.x0, s.y0}});
+    out.back().push_back({s.x1, s.y1});
+  }
+  return out;
+}
+
+// The pair draws what the renderer's own outline draws, where the closing distance has no say: the
+// two lie within what each may miss of the true one.
 TEST(StrokeOutline, ThePairIsTodaysOutline) {
   struct Case {
     const char* name;
@@ -147,13 +177,125 @@ TEST(StrokeOutline, ThePairIsTodaysOutline) {
     for (auto q : local.points()) device.push_back(to_px.apply(q));
     const auto today = curve::stroke_draw(local, {u[0], u[1], u[2], u[3], u[4], u[5]}, curve::Path::from(local.verbs(), device),
                                           {composed_width(d, c.camera) * 135, curve::Cap::Round, curve::Join::Miter, 4}, c.tolerance);
-    ASSERT_EQ(ours.points.size(), today.points().size());
-    for (size_t i = 0; i < ours.points.size(); ++i) {
-      const auto q = p.to_px.apply({ours.points[i][0], ours.points[i][1]});
-      EXPECT_NEAR(q.x, today.points()[i].x, 1e-3) << i;
-      EXPECT_NEAR(q.y, today.points()[i].y, 1e-3) << i;
-    }
+    EXPECT_LT(ours.points.size(), today.points().size() / 2);
+    std::vector<curve::Point> placed;
+    for (auto q : ours.points) placed.push_back(p.to_px.apply({q[0], q[1]}));
+    std::vector<curve::Verb> verbs;
+    for (auto v : ours.verbs) verbs.push_back(curve::Verb(v));
+    const auto a = contours(curve::Path::from(verbs, placed)), b = contours(today);
+    EXPECT_EQ(a.size(), b.size());
+    EXPECT_LT(apart(a, b), .04);
+    EXPECT_LT(apart(b, a), .04);
   }
+}
+
+// Where the edges that are drawn lie, against the curve they stand for: as px of the output, so that a full contrast's step
+// of a hundredth is 2.5 codes of 255. An edge that is off to one side everywhere, as chords between points of a curve are,
+// is seen in a picture averaged over many pixels as one that wavers is not, so the mean has a bar of its own.
+struct Off {
+  double sum = 0, square = 0, worst = 0, length = 0;
+  void add(double off, double by) { sum += off * by, square += off * off * by, worst = std::max(worst, std::fabs(off)), length += by; }
+  double mean() const { return std::fabs(sum / length); }
+  double rms() const { return std::sqrt(square / length); }
+};
+using Drawn = std::vector<curve::Segment>;
+Drawn drawn(const Path32& path) {
+  Drawn out;
+  std::vector<curve::Point> buf;
+  cpu::fl::flatten(path, {}, .05f, out, {-1e6f, -1e6f, 1e6f, 1e6f}, buf);
+  return out;
+}
+// `off`: of a point, how far it lies outside; nullopt where the curve says nothing of it.
+template <class F>
+Off edges(const Drawn& segments, F&& off) {
+  Off all;
+  for (const auto& s : segments)
+    for (int k = 0; k < 8; ++k) {
+      const double t = (k + .5) / 8, x = s.x0 + t * (double(s.x1) - s.x0), y = s.y0 + t * (double(s.y1) - s.y0);
+      if (const auto d = off(x, y)) all.add(*d, std::hypot(double(s.x1) - s.x0, double(s.y1) - s.y0) / 8);
+    }
+  return all;
+}
+
+TEST(DrawnEdges, AFillsChordsTakeTheAreaOfItsCurves) {
+  for (double r : {6., 40., 400., 3000.}) {
+    SCOPED_TRACE(r);
+    // Quadratics that touch the circle at both ends of each sixteenth, so near it that they count as it.
+    std::vector<uint8_t> verbs{0};
+    std::vector<Vec2> points{{float(r), 0}};
+    for (int k = 0; k < 16; ++k) {
+      const double a = 2 * std::numbers::pi * (k + .5) / 16, b = 2 * std::numbers::pi * (k + 1) / 16, out = r / std::cos(std::numbers::pi / 16);
+      verbs.push_back(2);
+      points.push_back({float(out * std::cos(a)), float(out * std::sin(a))}), points.push_back({float(r * std::cos(b)), float(r * std::sin(b))});
+    }
+    verbs.push_back(4);
+    const auto segments = drawn(*make_path32(std::move(verbs), std::vector(points)));
+    double chords = 0, curves = 0, length = 0;
+    for (const auto& s : segments) chords += .5 * (double(s.x0) * s.y1 - double(s.x1) * s.y0), length += std::hypot(s.x1 - s.x0, s.y1 - s.y0);
+    const auto cross = [](Vec2 a, Vec2 b) { return double(a[0]) * b[1] - double(a[1]) * b[0]; };
+    for (size_t k = 0; k + 2 < points.size(); k += 2)
+      curves += (2 * cross(points[k], points[k + 1]) + 2 * cross(points[k + 1], points[k + 2]) + cross(points[k], points[k + 2])) / 6;
+    std::printf("fill r %.0f: %zu chords, mean %.5f px\n", r, segments.size(), (chords - curves) / length);
+    EXPECT_LT(std::fabs(chords - curves) / length, .008);  // two or three chords a curve keep a rest
+  }
+}
+
+TEST(DrawnEdges, AStrokesLieWhereItsPathSaysThem) {
+  const std::array<std::array<double, 2>, 4> c{{{0, 0}, {70, -90}, {110, 90}, {200, 10}}};
+  for (double size : {.5, 2., 8.})
+    for (double width : {2., 6., 14.}) {
+      SCOPED_TRACE(::testing::Message() << size << " " << width);
+      curve::Path path;
+      const auto at = [&](int k) { return curve::Point{float(size * c[size_t(k)][0]), float(size * c[size_t(k)][1])}; };
+      path.move_to(at(0));
+      path.cubic_to(at(1), at(2), at(3));
+      constexpr int kDense = 20000;
+      std::vector<std::array<double, 2>> dense(kDense + 1);
+      for (int k = 0; k <= kDense; ++k) {
+        const double t = double(k) / kDense, u = 1 - t, w[4] = {u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t};
+        for (size_t i = 0; i < 2; ++i) dense[size_t(k)][i] = w[0] * at(0).x * (i == 0) + w[0] * at(0).y * (i == 1);
+        for (int j = 1; j < 4; ++j) dense[size_t(k)][0] += w[j] * at(j).x, dense[size_t(k)][1] += w[j] * at(j).y;
+      }
+      // How far a point lies outside the stroke on the left of the path, or on its right.
+      const auto side = [&](bool left) {
+        return [&, left](double x, double y) -> std::optional<double> {
+          int near = 0;
+          double least = 1e300;
+          for (int step = 64, from = 0, to = kDense;; step /= 8) {
+            for (int k = std::max(from, 0); k <= std::min(to, kDense); k += step) {
+              const double d = std::hypot(x - dense[size_t(k)][0], y - dense[size_t(k)][1]);
+              if (d < least) least = d, near = k;
+            }
+            if (step == 1) break;
+            from = near - step, to = near + step;
+          }
+          if (near < 2 || near > kDense - 2) return std::nullopt;  // an end
+          const auto &a = dense[size_t(near) - 1], &b = dense[size_t(near) + 1];
+          const double lx = b[0] - a[0], ly = b[1] - a[1], l = std::hypot(lx, ly), across = (lx * (y - a[1]) - ly * (x - a[0])) / l;
+          if ((across > 0) != left) return std::nullopt;
+          return std::fabs(across) - .5 * width;
+        };
+      };
+      const auto of = [&](bool curves, bool left) {
+        const auto outline = curve::stroke_outline(path, std::array{0u}, 0, {float(width), curve::Cap::Butt, curve::Join::Miter, 4}, .05f, curves);
+        std::vector<uint8_t> verbs;
+        std::vector<Vec2> points;
+        for (auto v : outline.verbs()) verbs.push_back(uint8_t(v));
+        for (auto q : outline.points()) points.push_back({q.x, q.y});
+        const auto segments = drawn(*make_path32(std::move(verbs), std::move(points)));
+        const Off off = edges(segments, side(left));
+        std::printf("size %g width %g %s %s: %zu segments, mean %.4f rms %.4f worst %.4f px\n", size, width, curves ? "curves" : "lines", left ? "left" : "right",
+                    segments.size(), off.mean(), off.rms(), off.worst);
+        return off;
+      };
+      for (bool left : {false, true}) {
+        const Off now = of(true, left);
+        of(false, left);  // for the eye: lines alone, as finely as they stand in for curves
+        EXPECT_LT(now.mean(), .0005);  // chords between points of the curve: .02 and more
+        EXPECT_LT(now.rms(), .014);
+        EXPECT_LT(now.worst, .042);
+      }
+    }
 }
 
 // Far into a zoom, a fill's vertex and an outline's land where binary64 puts

@@ -57,9 +57,9 @@ class Queue {
   }
 
   // Client `conn` asks for `job`, which the test knows as `name`.
-  std::uint32_t ask(std::uint64_t conn, const std::string& job, const std::string& name) {
+  std::uint32_t ask(std::uint64_t conn, const std::string& job, const std::string& name, bool no_edit = false) {
     pd::QueuedJob q;
-    q.conn = conn, q.request = ++request_, q.name = job, q.job = registry_.find(job);
+    q.no_edit = no_edit, q.conn = conn, q.request = ++request_, q.name = job, q.job = registry_.find(job);
     q.payload.assign(name.begin(), name.end());
     if (job == "session") sessions_.push_back(q.session = std::make_shared<pd::SessionChannel>(conn, q.request, [] {}));
     return queue_.push(std::move(q));
@@ -213,6 +213,36 @@ TEST(Turns, AChunkWaitsBetweenTwoRequestsOfAnEdit) {
   EXPECT_FALSE(q.queue().idle()) << "a chunk waits";
   q.hang_up(kEditor);
   q.wait_done("a2");
+}
+
+// A film's scenes that did not change are built beside its master: the present renderer's, or the loop's, whether pictures
+// go beside it or not.
+TEST(Turns, AClientThatIsNoEditHoldsNoMasterUp) {
+  for (const auto& [master, beside] : {std::pair{"chunk", pd::Beside::No}, {"film", pd::Beside::No}, {"film", pd::Beside::Soon},
+                                       {"film", pd::Beside::Now}}) {
+    Queue q({.quiet = kNever, .grace = kNever, .bound = kNever, .work = kNever});
+    q.beside = beside;
+    q.ask(kEditor, "text", "t1", true);
+    q.wait_started("t1");
+    q.ask(kMaster, master, "a1");
+    q.wait_started("a1");
+    EXPECT_EQ(q.waiting(), pd::Waiting::Nobody);
+    q.end("t1");
+    q.wait_done("t1");
+    q.do_at_once(kMaster, "text", "own");
+    q.end("a1");
+    q.wait_done("a1");
+    q.do_at_once(kMaster, master, "a2");  // between two of its requests
+    // Its picture is one that somebody waits for: it goes like any other's.
+    q.ask(kMaster, master, "a3");
+    q.wait_started("a3");
+    q.ask(kEditor, "edit", "sheet", true);
+    EXPECT_EQ(q.waiting(), pd::Waiting::Edit);
+    q.end("a3"), q.end("sheet");
+    q.wait_done("sheet");
+    q.hang_up(kEditor);
+    q.do_at_once(kMaster, master, "a4");
+  }
 }
 
 // An edit under way when the master asks for its first chunk is no other than one that comes later.
