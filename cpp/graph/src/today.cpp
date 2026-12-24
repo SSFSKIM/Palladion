@@ -184,10 +184,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (taken && !*taken) *taken = {seen, std::move(shares), step};
     return out;
   };
-  const auto mirrored = [&](NodeRef seen, const std::vector<Input>& around, std::uint32_t step, std::uint32_t light, bool whole) {
+  const auto mirrored = [&](NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t step, std::uint32_t light, bool whole) {
     std::vector<Input> out;
     if (!around.empty() && roots.mirrored)
-      if (const auto n = roots.mirrored(b, surfaces, seen, around.front().node, step, light, whole)) out.push_back(Input::of(*n));
+      if (const auto n = roots.mirrored(b, surfaces, seen, shares, around.front().node, step, light, whole)) out.push_back(Input::of(*n));
     return out;
   };
   // The same of the nearest transparent surfaces of the view `what`, of those that fade and of glass: the products for
@@ -227,7 +227,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       auto [shares, around] = arriving(seen, step, lamps_alone);
       std::array<std::vector<Input>, 3> front;
       if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", what, step, lamps_alone);
-      auto mirror = mirrored(seen, around, step, step, lamps_alone);
+      auto mirror = mirrored(seen, shares, around, step, step, lamps_alone);
       v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror), std::move(front[0]), std::move(front[1]), std::move(front[2])});
     }
 
@@ -278,7 +278,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
       auto [shares, around] = arriving(seen, step, true, taken);
       shaded = shaded || !shares.empty() || !around.empty();
-      auto mirror = mirrored(seen, around, step, steps / 2, false);
+      auto mirror = mirrored(seen, shares, around, step, steps / 2, false);
       return Input::of(b.add("engine.lit3d.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)},
                              {surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror)}));
     };
