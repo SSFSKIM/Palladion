@@ -23,8 +23,8 @@ std::vector<graph::UseTemplate> raster_uses(U slot, graph::SlotRef raster, const
 graph::Sizes sizes(const graph::SizeContext&);
 /// The bytes of that slot for this frame's view transform, where a kernel that has one adds up the exposure itself.
 std::uint64_t table_bytes(const CompositeFrame&);
-/// The form's CPU work.
-void upload(const graph::CpuContext&, U slot);
+/// The form's CPU work. `spare`: bytes at the slot's end that the form added to it, for itself.
+void upload(const graph::CpuContext&, U slot, std::uint64_t spare = 0);
 /// The values the kernel's push block holds (compose_step.slang says which it names).
 struct Inputs {
   std::uint64_t tables = 0, samples = 0, overlay = 0, overlay_tiles = 0;

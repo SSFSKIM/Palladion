@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <map>
 #include <set>
 #include <string>
@@ -190,6 +191,7 @@ void coverageBudget(WorldConfig& w) {
       {"edit-reserve/none/2", {0, 1'000}},
       {"edit-reserve/standing/2", {0, 1'000}},
       {"empty-after-refusal", {0, 1'000}},
+      {"hosting/too-large", {0, 1'000}},
       {"joint/hold-ends/displaced", {0, 1'000}},
       {"joint/three-jobs", {0, 1'000}},
       {"joint/ticket-in-turn", {0, 1'000}},
@@ -1957,6 +1959,23 @@ TEST(Classes, EditBehindStagedMaster) {
   EXPECT_GT(r.witness.revocations, 0u);
 }
 
+// edit-behind-staged-textures: the same with a mapped range before the staged one, as a set of meshes and textures is on a
+// device that maps its memory; what the master holds is five, which with the edit's four passes a limit of eight.
+WorldConfig editBehindStagedTextures() {
+  WorldConfig w = editBehindStagedMaster();
+  w.name = "edit-behind-staged-textures";
+  w.core.residentLimit = 8;
+  w.jobs[0].positions[0].ranges = {RangeNeed{3, 1, false, 1}, RangeNeed{1, 2, true, 1}};
+  return w;
+}
+TEST(Classes, EditBehindStagedTextures) {
+  const Result r = run(editBehindStagedTextures());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.revocations, 0u);
+}
+
 // staging-returned-at-completion (the second review): a master's first position publishes a staged range of two (its
 // staging returned at its carrier's completion), its second holds a range of one and its staging, gated; an edit's
 // range of four waits to stage four under a limit of eleven. Revoking the gated master covers it only in a view where
@@ -3159,6 +3178,7 @@ TEST(Mutant, PackedAgain) { expectRed(twoRejectionsInAPack(), Mutation::PackedAg
 TEST(Mutant, RefundDebt) { expectRed(debtRide(Debt::Oversized), Mutation::RefundDebt, "credit"); }
 TEST(Mutant, DebtBlocksCarrier) { expectRed(debtRide(Debt::Oversized), Mutation::DebtBlocksCarrier, "progress"); }
 TEST(Mutant, IgnoreRetry) { expectRed(fitsOnlyCold(), Mutation::IgnoreRetry, "clean"); }
+TEST(Mutant, PrepareWhileRunning) { expectRed(fitsOnlyCold(), Mutation::PrepareWhileRunning, "frame data"); }
 TEST(Mutant, PrepareBeforeProducer) {
   expectRed(lateErrorSeedsReader(), Mutation::PrepareBeforeProducer, "order");
 }
@@ -5027,6 +5047,45 @@ TEST(Resident, JudgeBeforeEvicting) {
   expectRed(refusedBesideIdle("frame"), Mutation::JudgeBeforeEvicting, "return: ");
 }
 
+// How a set is shared out among Loads: a task ends at the bytes or the time its ranges' writes take, whichever comes
+// first, and a range that is longer alone goes alone.
+TEST(Resident, TasksEndAtBytesOrTime) {
+  using Tasks = std::vector<std::vector<RangeId>>;
+  const auto tasksOf = [](std::vector<RangeNeed> needs, std::uint64_t loadBytes, std::uint64_t loadNs) {
+    Config c;
+    c.frameLimit = c.residentLimit = 1000;
+    c.loadBytes = loadBytes, c.loadNs = loadNs;
+    Core core(c);
+    Tasks tasks;
+    std::deque<Event> events(1);
+    events[0].kind = Event::Kind::AddJob;
+    events[0].spec.id = 1;
+    events[0].spec.window = 1;
+    events[0].spec.streams.push_back(StreamSpec{1, 0});
+    while (!events.empty()) {
+      std::vector<Effect> out;
+      core.step(events.front(), out);
+      events.pop_front();
+      for (const Effect& x : out) {
+        if (x.kind == Effect::Kind::Load) tasks.push_back(x.ranges);
+        if (x.kind != Effect::Kind::Describe) continue;
+        Event& d = events.emplace_back();
+        d.kind = Event::Kind::Described;
+        d.stream = x.stream, d.pos = x.pos, d.job = x.job;
+        d.set = std::make_shared<RangeSet>(RangeSet{1, needs, ""});
+      }
+    }
+    return tasks;
+  };
+  const auto need = [](RangeId id, std::uint64_t bytes, std::uint64_t ns) { return RangeNeed{id, bytes, false, 0, ns}; };
+  const std::vector<RangeNeed> mixed = {need(1, 4, 0), need(2, 4, 10), need(3, 4, 10), need(4, 1, 30),
+                                        need(5, 1, 0), need(6, 9, 0),  need(7, 1, 0)};
+  EXPECT_EQ(tasksOf(mixed, 8, 20), (Tasks{{1, 2}, {3}, {4}, {5}, {6}, {7}}));
+  EXPECT_EQ(tasksOf(mixed, 0, 20), (Tasks{{1, 2, 3}, {4}, {5, 6, 7}}));
+  EXPECT_EQ(tasksOf(mixed, 8, 0), (Tasks{{1, 2}, {3, 4, 5}, {6}, {7}}));
+  EXPECT_EQ(tasksOf(mixed, 0, 0), (Tasks{{1, 2, 3, 4, 5, 6, 7}}));
+}
+
 // What the core holds of its past: a claim leaves with its last name, its key's next generation is a new one, and a
 // step walks only the ranges being made.
 TEST(Past, KeepFinishedClaims) { expectRed(evictProduct(), Mutation::KeepFinishedClaims, "claims: "); }
@@ -5036,6 +5095,7 @@ TEST(Past, GenerationStartsOver) {
   w.cancels = 1;
   expectRed(w, Mutation::GenerationStartsOver, "single flight:");
 }
+TEST(Past, TakenOverUnnamed) { expectRed(winnerOnProducerWaitingOnClaim(), Mutation::TakenOverUnnamed, "passed: "); }
 TEST(Past, OrderKeepsDead) { expectRed(editInDeviceCreation(), Mutation::OrderKeepsDead, "index: the attempts in their order"); }
 TEST(Past, SettledRangeStaysOpen) { expectRed(deviceWorld(true), Mutation::SettledRangeStaysOpen, "index: the ranges not settled"); }
 
@@ -5170,6 +5230,81 @@ TEST(DeviceRoom, ReaderKeepsFailedBinding) {
   // retaining that old Failed handle after the producer got its replacement (instance.h:154–56).
   expectRed(passOpen(WorldConfig::PassOpen::Once), Mutation::ReaderKeepsFailedBinding, "product: reader kept");
 }
+
+// ---- Products the frame's own unit writes (graph::Resolution::own_unit) ----------------------------------------------
+
+// Two frames of one edit read the same two views. The first to ask hosts both, so its unit is their one producer.
+WorldConfig hosting(const std::string& name, UnitPlan unit, std::set<Key> own = {}) {
+  WorldConfig w = world("hosting/" + name, 6);
+  JobPlan j = editJob(1, 2);
+  for (PositionPlan& p : j.positions) {
+    p.reads = {kK, kK + 1};
+    p.hosting = {unit, own};
+  }
+  w.jobs = {j};
+  w.products[kK] = w.products[kK + 1] = UnitPlan{};
+  return w;
+}
+// A view that overflows rejects the frame's unit, and both are made again: by the frame again, on its frame.
+WorldConfig hostedOverflow() { return hosting("overflow", {.bytes = 2, .overflow = true, .demand = 3}); }
+// ... beside one with a unit of its own (as what that one is made from), whose trust the retry doesn't have yet: it hosts
+// nothing, and needs a frame more than the attempt before it.
+WorldConfig hostedBesideOwn() {
+  WorldConfig w = hosting("beside-own", {.bytes = 2, .overflow = true, .demand = 3}, {kK});
+  w.jobs[0].positions.resize(1);
+  w.jobs[0].spec.streams[0].positions = 1;
+  w.core.keepCleanPackSegments = true;
+  w.productInputs[kK] = {kK + 2};
+  w.products[kK + 2] = UnitPlan{};
+  return w;
+}
+// One that would not fit a frame, hosting: each view has its own unit.
+WorldConfig hostedTooLarge() { return hosting("too-large", {.bytes = 7}); }
+// An encoder that has one surface: the unit that writes the views waits for it as the frame does.
+WorldConfig hostedSurface() {
+  WorldConfig w = hosting("surface", {.bytes = 2, .overflow = true, .demand = 3});
+  w.jobs[0].spec.streams[0].ring = 1;
+  return w;
+}
+// An edit reads a view that a master hosts: a master's frame not submitted yet goes back whole, and the edit makes it.
+WorldConfig hostedTakenOver() {
+  WorldConfig w = hosting("taken-over", {.bytes = 2});
+  w.jobs[0].spec.cls = Class::Master;
+  w.jobs[0].positions.resize(1);
+  w.jobs[0].spec.streams[0].positions = 1;
+  JobPlan e = editJob(2, 1);
+  e.positions[0].reads = {kK + 1};
+  w.jobs.push_back(e);
+  return w;
+}
+// A pass of the frame's unit that fails to open: both its views are made anew, and the producer's beside it stands.
+WorldConfig hostedPassOpen() {
+  WorldConfig w = passOpen(WorldConfig::PassOpen::Once);
+  w.name = "hosting/pass-open";
+  w.jobs[0].positions[0].reads.push_back(kK + 2);
+  w.jobs[0].positions[0].hosting = {UnitPlan{}, {kK}};
+  w.products[kK + 1] = w.products[kK + 2] = UnitPlan{};
+  return w;
+}
+TEST(Hosting, Worlds) {
+  using Count = std::uint64_t Witness::*;
+  const std::vector<std::tuple<WorldConfig, std::string, std::vector<Count>>> cases = {
+      {hostedOverflow(), "none;", {&Witness::hostings, &Witness::hostedAgain, &Witness::readerWaits}},
+      {hostedBesideOwn(), "none;", {&Witness::hostings, &Witness::hostsNothingAgain}},
+      {hostedTooLarge(), "none;", {}},
+      {hostedSurface(), "none;", {&Witness::hostings, &Witness::hostedAgain}},
+      {hostedTakenOver(), "none;none;", {&Witness::hostings, &Witness::editTakeovers}},
+      {hostedPassOpen(), "none;", {&Witness::hostings, &Witness::renewedProducts}}};
+  for (const auto& [w, ends, seen] : cases) {
+    const Result r = run(w);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{ends}) << w.name;
+    for (std::size_t i = 0; i < seen.size(); ++i) EXPECT_GT(r.witness.*seen[i], 0u) << w.name << ", witness " << i;
+    if (seen.empty()) EXPECT_EQ(r.witness.hostings, 0u) << w.name;
+  }
+}
+TEST(Hosting, OneKeyFollows) { expectRed(hostedOverflow(), Mutation::HostsOneKey, "progress"); }
 
 TEST(DeviceRoom, BareWait) { expectRed(deviceWorld(false), Mutation::BareDeviceWait, "return: stranded Device ticket"); }
 TEST(DeviceRoom, CountsResidents) {
@@ -5519,6 +5654,76 @@ TEST(Model, ReadbackHoldsLost) {
     EXPECT_EQ(r.witness.ends, cancel ? (std::set<std::string>{"cancelled;", "none;"}) : std::set<std::string>{"none;"});
     EXPECT_GT(r.witness.holdsDiscarded, 0u);
   }
+}
+
+// ---- A stream whose positions are still being planned (StreamSpec::open) ---------------------------------------------
+
+// It begins with `first` of `most`, gets each other at any step and its end at any, before the last of them too.
+JobPlan openJob(std::uint32_t first, std::uint32_t most, std::uint32_t ring = 0) {
+  JobPlan j = job(1, most, 1, ring);
+  j.spec.streams[0].positions = first;
+  j.spec.streams[0].open = true;
+  return j;
+}
+WorldConfig openStream(const std::string& name, std::uint32_t first, std::uint32_t most, std::uint64_t room) {
+  WorldConfig w = world("open-stream/" + name, room);
+  w.jobs = {openJob(first, most)};
+  return w;
+}
+// Nothing of it is known yet when its job comes.
+WorldConfig openFromNothing() { return openStream("from-nothing", 0, 2, 2); }
+// One frame's room: each waits for the one before it, and the second is made again, larger.
+WorldConfig openTight() {
+  WorldConfig w = openStream("tight", 1, 3, 3);
+  w.jobs[0].positions[1].frame.overflow = true;
+  w.jobs[0].positions[1].frame.demand = 3;
+  return w;
+}
+WorldConfig openCancelled() {
+  WorldConfig w = openStream("cancelled", 0, 2, 2);
+  w.jobCancels = 1;
+  return w;
+}
+// An encoder's one surface, and a product that both its frames read.
+WorldConfig openSurface() {
+  WorldConfig w = openStream("surface", 1, 2, 4);
+  w.jobs = {openJob(1, 2, 1)};
+  for (PositionPlan& p : w.jobs[0].positions) p.reads = {kK};
+  w.products[kK] = UnitPlan{};
+  return w;
+}
+// Two encoders' streams: one runs dry beside the other.
+WorldConfig openPair() {
+  WorldConfig w = openStream("pair", 0, 1, 2);
+  w.jobs[0].spec.streams.push_back(w.jobs[0].spec.streams[0]);
+  return w;
+}
+// A job that comes while the stream is open, an author's edit or another master: nothing of a dry stream holds it up.
+WorldConfig openBeside(Class cls) {
+  WorldConfig w = openStream(cls == Class::Edit ? "beside-edit" : "beside-master", 0, 1, 2);
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  w.jobs.back().spec.cls = cls;
+  return w;
+}
+TEST(OpenStream, Worlds) {
+  using Ends = std::set<std::string>;
+  for (const auto& [w, ends] : std::vector<std::pair<WorldConfig, Ends>>{{openFromNothing(), {"none;"}},
+                                                                        {openTight(), {"none;"}},
+                                                                        {openCancelled(), {"none;", "cancelled;"}},
+                                                                        {openSurface(), {"none;"}},
+                                                                        {openPair(), {"none;"}},
+                                                                        {openBeside(Class::Edit), {"none;none;"}},
+                                                                        {openBeside(Class::Master), {"none;none;"}}}) {
+    const Result r = run(w);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, ends) << w.name;
+    EXPECT_GT(r.witness.extendedDry, 0u) << w.name;
+    EXPECT_GT(r.witness.closedDry, 0u) << w.name;
+  }
+}
+TEST(OpenStream, DryIsNotDone) {
+  expectRed(openFromNothing(), Mutation::DryStreamEnds, "progress: job 1 finished with a stream open");
 }
 
 }  // namespace

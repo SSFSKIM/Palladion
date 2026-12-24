@@ -21,6 +21,8 @@ from palladion.expr import Expr, Graph, Op
 from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
+from .shaders import Shader
+from .tables import Table
 
 ALL = -1  # as an instant: every one of the timeline
 
@@ -201,6 +203,7 @@ class Reached:
             n.children, n._clips = self.children(n), self.written(n)
             stack.extend(n.children)
         self.core._layout_poses = self.poses()
+        self.core.effects = [e for e in self.core.effects if id(e) in self.nodes]
 
     def children(self, n: N.Node) -> list:
         """The children of `n` that are needed."""
@@ -233,9 +236,11 @@ class Reached:
         self._read([x for v in n._props.values() for x in _exprs(v)], t, t)
         self._read(_exprs(*(v for v in (getattr(n, "points", None), getattr(n, "components", None))
                             if isinstance(v, tuple))), t, t)
-        if isinstance(n, (N.Text, N.Equation)):  # a glyph node takes its ink from the text it is in
-            for c in n.children:
+        if isinstance(n, (N.Text, N.Equation, Shader)):  # a glyph node takes its ink from the text it is in
+            for c in (*n.children, *(n.makers() if isinstance(n, Shader) else ())):
                 self.need(c, t)
+        if isinstance(n, Table):
+            self._read(_exprs(n.expressions()), t, t)
         if n.NAMES:  # what paints it; of a picture, all that its source draws
             for c in n.named():
                 self.need(c, t, inside=isinstance(n, N.SoftPicture))
@@ -294,11 +299,11 @@ class Reached:
         walked = self._walked.get((t, captured))
         if walked is None:
             walked = self._walked[t, captured] = Graph()
-        met = len(walked.reads)
+        met, tables = len(walked.reads), len(walked.columns)
         for e in varying:
             walked.index(e)
-        if len(walked.reads) == met:
-            return
+        for c in walked.columns[tables:]:
+            self.need(c.table, t)
         for r in walked.reads[met:]:
             at = captured if r.captured else t
             self.targets.append(r)

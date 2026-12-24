@@ -337,6 +337,7 @@ struct NodeInfo {
   std::string refusal;
   std::span<const std::uint8_t> verbs;  // Resource and Expr: the package's; Sampled and Lattice: polyline's
   std::span<const double> points;
+  double widest = 1;  // how much wider than its width a stroke of the resource gets (path_ops.h widest)
   std::unique_ptr<Source> expr;  // Expr: the varying points' program and reads (no four-component limit)
   EvaluatedPath polyline;  // Sampled; Lattice: the read path; Expr: fixed coordinates
   bool lattice_moves = false;  // Lattice: its drawn lines depend on the view (a marked view group, follows_view)
@@ -817,6 +818,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     p.geo = Geo::Resource;
     if (data->verbs()) p.verbs = {data->verbs()->data(), data->verbs()->size()};
     if (data->points()) p.points = {data->points()->data(), data->points()->size()};
+    p.widest = widest(*data);
   };
   if (warped.count(i))
     return refused(ir::code("LAYOUT_UNSUPPORTED"), "a WarpClip moves its points, and a warp is not enclosed yet");
@@ -831,6 +833,9 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::RadialGradient:
     case S::NodeKind::SoftPicture:
     case S::NodeKind::ImagePaint:
+    case S::NodeKind::Shader:
+    case S::NodeKind::ShaderValue:
+    case S::NodeKind::Table:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
       p.geo = Geo::None;
@@ -1621,6 +1626,8 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::GroundColor:
     case S::PropertyId::LayerOpacity:
     case S::PropertyId::BlurSigma:
+    case S::PropertyId::ShaderElement:
+    case S::PropertyId::ShaderReach:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -1928,6 +1935,8 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::GroundColor:
     case S::PropertyId::LayerOpacity:
     case S::PropertyId::BlurSigma:
+    case S::PropertyId::ShaderElement:
+    case S::PropertyId::ShaderReach:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2819,6 +2828,7 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
       reach = stop == kWorldFrame
                   ? above(width->hi * 0.5)
                   : above(above(std::max(std::abs(width->lo), std::abs(width->hi)) * (1 + 0x1p-22)) * 0.5);
+      if (n.widest > 1) reach = above(reach * n.widest);
       if (!std::isfinite(reach))
         return unsupported(d, m, "its stroke's reach over the range is not finite"), std::nullopt;
     }

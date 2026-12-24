@@ -5,7 +5,11 @@ of planning, on every edit. What takes them, and what removes them?
 
 **The answer.** Three quarters or more is the authors' own NumPy, most of it light baked into meshes. Our part was 2 to
 8 s and is now 1 to 2.5 s; the packages are the same byte for byte. What is left to win is in the authors' part: lamps
-that cast shadows, and results kept between runs (`../specs/2026-12-23-kept-results-design.md`, a proposal).
+that cast shadows, and results kept between runs.
+
+**Decided 2026-12-23** (palladion-advisor, with edit-preview, C3 and palladion-e4): a package may use a result of an
+earlier run where the author marks the function (`@P.cached`) and the result is found by the whole content of what it was
+made from. Built for the forty-ninth: `../specs/2026-12-23-kept-results-design.md`.
 
 **How it was read.** `python3 -m perf.c11.script_time SCRIPT`: the script runs as it always does and its main thread is
 looked at every 4 ms, which adds 3 to 8%. Host `palladion-l4-spot2` (as the L4 host: Xeon at 2.2 GHz, 16 threads), one

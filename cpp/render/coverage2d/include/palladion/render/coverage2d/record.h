@@ -90,6 +90,9 @@ struct Overlay {
   std::vector<Y5> pixels;
   std::vector<uint32_t> entity;
 };
+// A pixel of it: a colour, and what is let through at the four positions of its 3D samples.
+Y5 pack(const C4& colour, const std::array<float, 4>& through);
+Y5 pack_units(const std::array<float, 4>& colour, const std::array<float, 4>& through);  // 0 to 1
 // All 256 pixels of a tile with no edged entry and no gradient. The entries may
 // hold levels.
 struct FlatValue {
@@ -109,6 +112,7 @@ struct CellMean {
   bool colour = false;  // else the alpha alone
   bool linear = false;
   uint32_t encoded = 0;
+  bool points = false;  // instead of a colour, the alphas at the four positions of 3D samples
 };
 Cells cells_of(Coverage coverage, const Paints& paints, const CellMean& how);
 

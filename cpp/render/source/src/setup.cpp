@@ -11,11 +11,14 @@
 #include "palladion/graph/key.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/coverage2d/drawn_cards.h"
+#include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/package/node.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/shutter.h"
@@ -26,7 +29,7 @@
 namespace palladion::render::source {
 namespace {
 
-void register_overlay(graph::Registry& r, const std::string& name) {
+void register_overlay(graph::Registry& r, const std::string& name, bool layers, bool cards) {
   overlay2d::Options today;
   today.line = name == overlay2d::kGroup;
   overlay2d::register_overlay2d(r, today);
@@ -36,9 +39,14 @@ void register_overlay(graph::Registry& r, const std::string& name) {
   else if (name == coverage2d::kFront) n5.front_from = 0;
   else if (name != coverage2d::kGroup) throw std::runtime_error("no 2D function \"" + name + "\"");
   coverage2d::register_coverage2d(r, n5);
+  if (layers) coverage2d::register_layer2d(r, n5);
+  if (layers && cards) coverage2d::register_cards2d(r, n5);
   std::string why;
   for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
+    if (layers && (cards || kind != coverage2d::kCardsKind))
+      if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
 
 }  // namespace
@@ -48,10 +56,12 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   graph::register_today_kinds(r);
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
+  package::register_kinds(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
-                                                                            : view3d::ViewStorage::Stored);
+                                                                            : view3d::ViewStorage::Stored,
+                          view3d::CountLinks::Granted, view3d::TileResolve::PerFrame, parts.cards);
   if (parts.lit) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
@@ -65,7 +75,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
   if (parts.two_views) view3d::register_shutter(r, 64, parts.under);
-  register_overlay(r, parts.overlay);
+  register_overlay(r, parts.overlay, parts.layers, parts.cards);
   if (parts.outputs) {
     parts.outputs(r);
   } else {
@@ -80,6 +90,13 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
                                                            std::shared_ptr<const exprnodes::Package> formulas) {
   graph::Registry r(base);
   exprnodes::add_kernel_evaluator(r, std::move(formulas));
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot& base,
+                                                           std::shared_ptr<const package::Package> shaders) {
+  graph::Registry r(base);
+  package::add_shaders(r, std::move(shaders));
   return r.freeze();
 }
 
@@ -99,21 +116,36 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
     throw std::runtime_error("no built-in preset \"" + std::string(name) + "\" (built-in:" + known + ")");
   }
   if (change) change(*preset);
+  loop::choose_output(*preset);
   std::string why;
   auto resolved = graph::resolve_preset(*preset, registry, device.deviceClass(), device.facts(), &why);
   if (!resolved) throw std::runtime_error(why);
   return std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
 }
 
+namespace {
+std::shared_ptr<const graph::Pipelines> pipelines_by(decltype(graph::Pipelines::warm)& make, const graph::RegistrySnapshot& registry,
+                                                     const graph::ResolvedPreset& preset, gpu::Device& device,
+                                                     const graph::Pipelines* base, std::uint32_t threads) {
+  std::string why;
+  auto pipelines = make(registry, device, base, &why, threads, &preset);
+  if (!pipelines) throw std::runtime_error(why);
+  return pipelines;
+}
+}  // namespace
+
 std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot& registry,
                                                        const graph::ResolvedPreset& preset, gpu::Device& device,
                                                        const graph::Pipelines* base, std::uint32_t threads) {
   // All of them from cold on an M2 Pro: 12.2 s on one thread, 5.1 on four, 3.9 on eight.
-  if (!threads) threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
-  std::string why;
-  auto pipelines = graph::Pipelines::warm(registry, device, base, &why, threads, &preset);
-  if (!pipelines) throw std::runtime_error(why);
-  return pipelines;
+  return pipelines_by(graph::Pipelines::warm, registry, preset, device, base, threads ? threads : std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
+}
+
+std::shared_ptr<const graph::Pipelines> begin_pipelines(const graph::RegistrySnapshot& registry,
+                                                        const graph::ResolvedPreset& preset, gpu::Device& device,
+                                                        const graph::Pipelines* base, std::uint32_t threads) {
+  // Few, for the running frames lose them: on an L4's 16 processors a video drew 1% slower beside 2, and 7% beside 8.
+  return pipelines_by(graph::Pipelines::begin, registry, preset, device, base, threads ? threads : std::max(std::thread::hardware_concurrency() / 8, 1u));
 }
 
 ir::Hash render_epoch(const ir::Hash& build, const graph::RegistrySnapshot& registry, gpu::Device& device) {

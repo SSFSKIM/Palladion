@@ -63,7 +63,8 @@ from palladion.core.nodes import ReadTarget
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import PropertyId
 from palladion.paint import node as _gradients
-from palladion.paint.gradients import Gradient
+from palladion.paint.gradients import Paint
+from palladion.paint.images import ImagePaint
 from palladion.theme import constants as C
 from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
@@ -105,7 +106,8 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_on
                               "_unfilled", "_fill_said",
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
-                              "_members_view", "_own_paint"))
+                              "_members_view", "_own_paint", "_casts", "_said_casts", "_cast_ends", "_cast_nodes", "_says",
+                              "_laid_under", "_laid_over"))
 # The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
 _HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
@@ -1676,7 +1678,7 @@ class _View:
             target = [float(c) for c in _color(color)]
             node = self._real.node
             if any(_gradients.paint_of(node, part) is not None for part in _gradients.PARTS):
-                raise NotImplementedError(f"`.animate.fade_to` on {self._real!r}, which is painted with a gradient: say "
+                raise NotImplementedError(f"`.animate.fade_to` on {self._real!r}, which is painted with a gradient or a picture: say "
                                           "what it becomes, `.animate.set_fill(P.LinearGradient(...))` or a colour")
 
             def now(name, i):
@@ -1745,7 +1747,14 @@ class _View:
             # this one draws, if the timeline plays this one first (`_own_paint_read_before`)
             real.__dict__["_own_cleared"] = frozenset((*real.__dict__.get("_own_cleared", ()), name))
         value = _paint_color(value, real, self.sheen_direction) if name.endswith("color") else _one_value(value, name)
-        if isinstance(value, Gradient) and self._paints():
+        if self._material() and isinstance(value, Paint):
+            raise NotImplementedError(f"{real!r}.animate: the colour of a surface does not change into an image yet. Give it the image "
+                                      "before the scene plays, or show another surface in its place: `P.FadeTransform(it, other)`")
+        pictured = name.endswith("color") and self._paints() and isinstance(
+            _gradients.given(real.node, _gradients.part_of(name)), ImagePaint)
+        if pictured and getattr(self._vs.builder, "_keeps_pictures", False):
+            return
+        if name.endswith("color") and self._paints() and (isinstance(value, Paint) or pictured):
             _gradients.expect(real.node, _gradients.part_of(name), value, self._vs.builder._made_seq)
         if self._paints() or (self._material() and name in MATERIAL_PAINT):
             self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
@@ -1794,10 +1803,37 @@ class _View:
         if "value" in self._values:
             return self._values["value"]
         node = self._real.node
-        return tuple(node.read("value", i, captured=self._vs.captured) for i in range(2))
+        return tuple(node.read("value", i, captured=self._vs.captured) for i in range(type(node).value.components))
 
     def _set_tracked(self, components: tuple) -> None:
         self._values["value"] = tuple(fold(c) for c in components)
+
+    def _get_number(self, name: str):
+        if name in self._values:
+            return self._values[name][0]
+        return self._real.node.read(name, 0, captured=self._vs.captured)
+
+    def _set_number(self, name: str, value) -> None:
+        self._values[name] = (fold(_one_value(value, name)),)
+
+    def _cast_ends_at(self, ends: list, said: tuple) -> None:
+        """What the nodes of the object's shadow, glow or blur end at, and what the author said that is so."""
+        to = self.__dict__.setdefault("_cast_ends", {})
+        for node, prop, value in ends:
+            to[id(node), prop] = node, prop, tuple(map(fold, value))
+        self.__dict__.setdefault("_says", []).append(said)
+
+    # A surface's roughness and metalness (three_d/coloring.py), the same way.
+    def _shine(self, name: str):
+        return self._get_number(name)
+
+    def _set_shine(self, name: str, value) -> None:
+        from palladion.three_d.images import shone
+
+        if self._real._shine(name) is None or shone(self._real.node, name) is not None or not (isinstance(fold(value), (int, float)) or is_expr(fold(value))):
+            raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}: from a number to a number, not from or "
+                                      f"to an image yet. Give it the image before the timeline, `it.set({name}=...)`")
+        self._values[name] = (fold(value),)
 
     # -- the clips ----------------------------------------------------------------------------
     def _changes(self, builder: AnimationBuilder, index: int, count: int) -> list[Change]:
@@ -1811,9 +1847,16 @@ class _View:
             out.extend(_placement_changes(self, node, r_of))
         out += _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()],
                                points=("value",))
+        for cast, prop, target in self.__dict__.get("_cast_ends", {}).values():
+            out += _toward_changes(builder, index, count, cast, [(prop, target)])
         for name, paint in self._paint.items():  # and the colours of its gradient, where it has one
             if name.endswith("color") and not self._material():
-                for stop, prop, target in _gradients.targets(node, _gradients.part_of(name), paint):
+                part = _gradients.part_of(name)
+                turning = _gradients.turning(node, part, paint, r_of)
+                for stop, prop, target in _gradients.targets(node, part, paint):
+                    if prop == "translation" and turning is not None:
+                        out.append(Change(stop, prop, turning, destination=target))
+                        continue
                     out += _toward_changes(builder, index, count, stop, [(prop, tuple(map(fold, target)))])
         return out
 
@@ -1823,12 +1866,15 @@ class _View:
         material = self._material()
         out = []
         for name, v in self._paint.items():
-            if isinstance(v, Gradient):
+            if isinstance(v, Paint):
                 v = _gradients.middle(v)
             target = tuple(fold(c) for c in v) if name.endswith("color") else (fold(v),)
             if material:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
+                    if any(m.kind == "color" for m in self.node.maps):
+                        raise NotImplementedError("a surface's colour is an image, which does not change into one colour yet: "
+                                                  "show another surface in its place (`P.FadeTransform`), or `.set_color(...)` at once")
                     if self.node.color_by is not None:  # its colours give way to the one
                         out.append(("color_by_share", (0.0,)))
                     target = tuple(srgb_to_linear(target))
@@ -1964,7 +2010,7 @@ def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, tar
     arc = getattr(builder, "_path_arc", None)  # an updater's chain has none: straight
     out = []
     for prop, target in targets:
-        if prop in points and arc is not None:
+        if prop in points and arc is not None and len(target) == 2:
             out.append(Change(node, prop, _toward_arc(target, r_of, arc), destination=target))
             continue
         numbers = all(isinstance(c, float) for c in target)
@@ -2049,7 +2095,7 @@ class _LiveView(_View):
         raise TypeError(f"{_caller_name()} edits {self!r}, which is a read of the engine's state: edit "
                         f"{self._real!r} itself (before the timeline), or write its `.animate` form on the timeline")
 
-    _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
+    _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _set_number = _set_casts = _refuse_points = _refuse
     put_start_and_end_on = place_in = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
 
     # `.live`'s reads of the engine, refused in a stepped bake's call when they run: a view made
@@ -2077,6 +2123,10 @@ class _LiveView(_View):
     def _get_tracked(self, *args, **kwargs):
         self._in_call()
         return _View._get_tracked(self, *args, **kwargs)
+
+    def _get_number(self, *args, **kwargs):
+        self._in_call()
+        return _View._get_number(self, *args, **kwargs)
 
     def _set_paint(self, name: str, value) -> None:
         self._refuse()

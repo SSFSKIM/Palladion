@@ -12,7 +12,8 @@
 // the loop's LoopEnd}, then the body, then LoopEnd {counter slot, the body's first
 // instruction, trip count}; LoopIndex {counter slot} reads the counter. A loop's states
 // live in registers that its body reads as LoopState and that hold its LoopResults after
-// it; updates are moved in at the iteration's end.
+// it; updates are moved in at the iteration's end. Behind the instructions are the headers of the columns that Sampled
+// instructions read (columns.h), whose samples whoever holds the tape places.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -34,6 +35,7 @@ struct Tape {
   std::vector<std::uint32_t> words;
   std::uint32_t instructions = 0;
   std::uint32_t registers = 0;
+  std::uint32_t headers() const { return 4 * (instructions + 1); }  // the first column's header, a word of the tape
 };
 
 /// Compiles a lowered expression. Fails when it needs more registers or nested loops
@@ -48,7 +50,8 @@ std::string tape_undefined_read(std::span<const std::uint32_t> tape);
 
 /// The interpreter's semantics on the CPU in f32 (C's float functions): a model of an
 /// exact f32 GPU interpreter, for testing the tape compiler without a GPU. Writes the
-/// position and its two tangents, as the GPU writes them before the normal.
+/// position and its two tangents, as the GPU writes them before the normal. A tape with columns has their samples in it
+/// (put_samples).
 struct TapeResult {
   std::array<float, 3> p{}, du{}, dv{};
 };
