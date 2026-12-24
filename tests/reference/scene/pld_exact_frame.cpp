@@ -24,7 +24,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 11";
+constexpr const char* kRenderer = "exact-3d 12";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -184,7 +184,7 @@ int run(int argc, char** argv) {
         const scene::Vec to = p - c.place.at;
         const double depth = -dot(to, c.place.z), size = c.height * (c.perspective ? depth : 1);
         if (!(depth > c.near)) return {};
-        return std::array{(dot(to, c.place.x) / size + 0.5 * ask.width / ask.height) * ask.height, (0.5 - dot(to, c.place.y) / size) * ask.height};
+        return std::array{(dot(to, c.place.x) / size + c.shift[0] + 0.5 * ask.width / ask.height) * ask.height, (0.5 - dot(to, c.place.y) / size - c.shift[1]) * ask.height};
       };
       std::vector<double> all;
       std::map<std::string, double> by;
@@ -281,7 +281,14 @@ int run(int argc, char** argv) {
   reference::FlatFrame drawing;
   const auto flat_of = [&](int many, const std::vector<std::uint8_t>& some) {
     const auto start = std::chrono::steady_clock::now();
-    drawing = reference::draw_flat(package->container(), *evaluator, times_of(many), ask.width, ask.height, ask.tolerance, some.empty() ? nullptr : some.data(), ask.threads);
+    // Layers in the world move within the shutter as it says, whatever its steps; without them each instant is a picture.
+    const auto& nodes = *package->container().package()->composition()->nodes();
+    const bool layers = std::any_of(nodes.begin(), nodes.end(), [](const auto* n) { return n->world() && n->world()->size(); });
+    const std::uint8_t* wanted = some.empty() ? nullptr : some.data();
+    if (layers || !exact)
+      drawing = reference::draw_flat(package->container(), *evaluator, frame, {.steps = std::uint32_t(exact ? std::max(2, many) : std::max(1, steps)), .angle = std::uint32_t(exact || steps > 1 ? angle : 360)},
+                                     ask.width, ask.height, ask.tolerance, wanted, ask.threads);
+    else drawing = reference::draw_flat(package->container(), *evaluator, times_of(many), ask.width, ask.height, ask.tolerance, wanted, ask.threads);
     scene::Picture p{.width = ask.width, .height = ask.height, .value = drawing.rgb, .error = drawing.error};
     for (std::size_t i = 0; i < pixels; ++i) p.samples.push_back(some.empty() || some[i]);
     p.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -390,9 +397,13 @@ int run(int argc, char** argv) {
     for (const scene::Body& b : stage->world().bodies) {
       const auto past = [](const scene::Vec& c) { return std::min({c.x, c.y, c.z}) < 0 || std::max({c.x, c.y, c.z}) > 1; };
       const auto& corners = b.shape->colors;
-      if (corners.empty() ? past(b.color) : std::any_of(corners.begin(), corners.end(), past)) past_range.insert(b.node);
+      if (corners.empty() ? past(b.color) : std::any_of(corners.begin(), corners.end(), [&](const scene::Vec& c) { return past(b.color * c); })) past_range.insert(b.node);
     }
   j.kv("surfaces_stated_past_range", past_range.size());
+  if (!flat) {
+    const scene::Camera& c = all.stages[0]->world().camera;
+    j.kv("aperture", c.aperture).kv("focus_distance", c.focus);
+  }
   j.kv("mirror", neighbours ? "neighbours" : "sky").kv("mirror_steps", choices.mirror_steps);
   if (ask.places.empty()) j.kv("pixel", "whole");
   else j.kv("pixel", std::to_string(ask.places.size()) + " places");

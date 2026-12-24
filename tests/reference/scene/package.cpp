@@ -235,7 +235,14 @@ std::shared_ptr<Shape> shape_of(const schema::MeshData& mesh) {
   twos(mesh.uvs(), shape->uvs[0]), twos(mesh.uvs2(), shape->uvs[1]);
   if (const auto* t = mesh.tangents())
     for (std::uint32_t i = 0; i + 3 < t->size(); i += 4) shape->tangents.push_back({(*t)[i], (*t)[i + 1], (*t)[i + 2]}), shape->turns.push_back((*t)[i + 3]);
-  threes(mesh.positions(), shape->points), threes(mesh.normals(), shape->normals), threes(mesh.colors(), shape->colors);
+  threes(mesh.positions(), shape->points), threes(mesh.normals(), shape->normals);
+  if (const auto* c = mesh.colors()) {
+    const std::uint32_t each = c->size() == shape->points.size() * 4 ? 4 : 3;
+    for (std::uint32_t i = 0; i + each - 1 < c->size(); i += each) {
+      shape->colors.push_back({(*c)[i], (*c)[i + 1], (*c)[i + 2]});
+      if (each == 4) shape->alphas.push_back((*c)[i + 3]);
+    }
+  }
   if (const auto* t = mesh.indices())
     for (std::uint32_t i = 0; i + 2 < t->size(); i += 3) shape->triangles.push_back({(*t)[i], (*t)[i + 1], (*t)[i + 2]});
   return shape;
@@ -264,6 +271,7 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
     const auto bytes = evaluator.resource(paint.image);
     if (!bytes) throw std::runtime_error("an image the package does not hold");
     const schema::ImageData& data = *flatbuffers::GetRoot<schema::ImageData>(bytes->data());
+    if (!data.pixels()) throw Refused("a picture of numbers on a surface");
     image = std::make_shared<const Image>(Image{data.width(), data.height(), {data.pixels()->begin(), data.pixels()->end()}});
   }
   out.image = image;
@@ -346,7 +354,8 @@ double seen_scale(const reference::Card& card, const Place& place, const Camera&
       if (!(depth >= camera.near) || !(size > 0)) continue;
       const double pixels = unit * choices.height / (2 * size);
       in_front = std::max(in_front, pixels);
-      if (std::fabs(dot(to, camera.place.y)) <= 1.1 * size && std::fabs(dot(to, camera.place.x)) <= 1.1 * size * choices.width / choices.height)
+      if (std::fabs(dot(to, camera.place.y) + 2 * size * camera.shift[1]) <= 1.1 * size &&
+          std::fabs(dot(to, camera.place.x) + 2 * size * camera.shift[0]) <= 1.1 * size * choices.width / choices.height)
         in_view = std::max(in_view, pixels);
     }
   return in_view > 0 ? in_view : in_front;
@@ -492,6 +501,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       c.perspective = node.kind_as_Camera()->projection() == schema::Projection::Perspective;
       c.height = c.perspective ? 2 * std::tan(e[PropertyId::VerticalFov][0] / 2) : e[PropertyId::OrthoHeight][0];
       c.near = e[PropertyId::NearClip][0], c.far = e[PropertyId::FarClip][0], c.ev100 = then[i][PropertyId::ExposureEv100][0];
+      if (c.perspective) c.aperture = e[PropertyId::Aperture][0], c.focus = e[PropertyId::FocusDistance][0];
+      for (std::size_t k = 0; k < 2; ++k) c.shift[k] = e[PropertyId::LensShift][k] / scene.frame_size()->y();
     }
     const bool surface_node = node.kind_type() == schema::NodeKind::Surface;
     // What the opening's values are held of shows as it did then: a surface, and a card's drawings.
@@ -509,6 +520,14 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::StopList:
       case schema::NodeKind::SoftPicture:
       case schema::NodeKind::ImagePaint:
+      case schema::NodeKind::FieldPaint:
+      case schema::NodeKind::FieldSet:
+      case schema::NodeKind::Form:
+      case schema::NodeKind::FormLamp:
+      case schema::NodeKind::FormPaint:
+      case schema::NodeKind::FormLight:
+      case schema::NodeKind::RestMesh:
+      case schema::NodeKind::Table:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
       case schema::NodeKind::Path2D:
@@ -708,7 +727,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   out.formulas = formulas.size();
   if (automatic) {
     const Vec stated = world.fill.radiance;
-    world.fill = automatic_fill(world.lamps, vec(automatic->mean_color()), automatic->area(), now.nodes[automatic_node][PropertyId::Illuminance][0],
+    world.fill = automatic_fill(world.lamps, {vec(automatic->mean_color()), automatic->area(), vec(automatic->middle()), automatic->reach()}, now.nodes[automatic_node][PropertyId::Illuminance][0],
                                 choices.fill_lean);
     const double own = luminance(world.fill.radiance), all = own + luminance(stated);
     world.fill.radiance += stated;

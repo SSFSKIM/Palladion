@@ -69,7 +69,8 @@ struct Shape {
   std::vector<Vec> points;
   std::vector<std::array<std::uint32_t, 3>> triangles;  // counter-clockwise seen from the front
   std::vector<Vec> normals;    // per corner, towards the front, of any length; empty: flat
-  std::vector<Vec> colors;     // per corner, linear, in place of the body's colour; or empty
+  std::vector<Vec> colors;     // per corner, linear, which multiply the body's; or empty
+  std::vector<double> alphas;  // per corner, which multiply the body's opacity where that is under 1; or empty
   std::vector<double> values;  // per corner: what a palette is read by, where there is no formula
   std::shared_ptr<const Formula> formula;     // what the triangles stand for
   std::vector<std::array<double, 2>> places;  // its parameters per corner
@@ -184,8 +185,15 @@ struct World {
   std::string look = "film";
 };
 
-/// An automatic fill (package.fbs Light.automatic): its radiance and lean from the lamps that shine.
-Fill automatic_fill(const std::vector<Lamp>& lamps, const Vec& mean_color, double area, double illuminance, double lean);
+/// An automatic fill (package.fbs Light.automatic): its radiance and lean from the lamps that shine. `sends`: the share of
+/// light that the scene's surfaces send on evenly; their area; the middle of the box about them and how far from it they reach.
+struct Surroundings {
+  Vec sends;
+  double area = 0;
+  Vec middle;
+  double reach = 0;
+};
+Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, double illuminance, double lean);
 
 /// What a sky sends on: `share` of its mean over all directions goes from it to the fill. Of the fill only an automatic one
 /// leans, and the whole of it as much less as that is of its light.

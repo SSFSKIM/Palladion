@@ -14,11 +14,20 @@ namespace {
 Vec held(const Vec& c) { return {std::clamp(c.x, 0.0, 1.0), std::clamp(c.y, 0.0, 1.0), std::clamp(c.z, 0.0, 1.0)}; }
 }  // namespace
 
-Fill automatic_fill(const std::vector<Lamp>& lamps, const Vec& mean, double area, double illuminance, double lean) {
+Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, double illuminance, double lean) {
   Vec falls, way;
   double weights = 0;
+  // Of a lumen of a panel, how much falls on a square metre of the scene: all of it on them where the panel stands among
+  // the surfaces, and from twice as far as they reach what a thing at their middle gets.
+  const auto lands = [&](const Lamp& l) {
+    const Vec to = scene.middle - l.middle;
+    const double d = length(to), all = 1 / scene.area;
+    if (d <= scene.reach) return all;
+    const double cos = dot(l.way, to) / d, far = std::min(all, (l.two_sided ? std::fabs(cos) / 2 : std::max(cos, 0.0)) / (4 * kPi * d * d));
+    return d >= 2 * scene.reach ? far : all + (far - all) * (d / scene.reach - 1);
+  };
   for (const Lamp& l : lamps) {
-    const double falls_here = l.kind == Lamp::Kind::Sun ? l.lux / 4 : l.lumens / area;
+    const double falls_here = l.kind == Lamp::Kind::Sun ? l.lux / 4 : scene.area > 0 ? l.lumens * lands(l) : 0;
     if (!(falls_here > 0)) continue;
     const double w = luminance(l.color) * falls_here;
     falls += l.color * falls_here;
@@ -26,10 +35,7 @@ Fill automatic_fill(const std::vector<Lamp>& lamps, const Vec& mean, double area
     if (l.kind == Lamp::Kind::Sun) way += -l.to * w;
     else if (!l.two_sided) way += l.way * w;
   }
-  const Vec mean_color = held(mean);
-  const double y = luminance(mean_color);
-  const Vec grey{0.35, 0.35, 0.35}, sends = y <= 0 ? grey : y < 0.35 ? mean_color * (0.35 / y) : mean_color;
-  const Vec sent = falls * sends;
+  const Vec sent = falls * scene.sends;
   const double own = luminance(sent);
   const Vec kept = Vec{own, own, own} * 0.75 + sent * 0.25;
   return {.radiance = kept * (illuminance / kPi), .lean = weights > 0 ? way * (lean / weights) : Vec{}};
@@ -114,7 +120,8 @@ std::uint64_t& Stage::rays() {
 namespace {
 void check(const Body& body) {
   const Shape& s = *body.shape;
-  if ((!s.normals.empty() && s.normals.size() != s.points.size()) || (!s.colors.empty() && s.colors.size() != s.points.size()))
+  if ((!s.normals.empty() && s.normals.size() != s.points.size()) || (!s.colors.empty() && s.colors.size() != s.points.size()) ||
+      (!s.alphas.empty() && s.alphas.size() != s.points.size()))
     throw std::runtime_error(body.name + ": normals or colours that are not one for each corner");
   for (const SurfaceImage& i : body.images) {
     if (!i.image || !i.image->width || !i.image->height || i.image->texels.size() != std::size_t(i.image->width) * i.image->height * 4)
@@ -269,6 +276,10 @@ void Stage::walk(const Ray& ray, double reach, F&& met) const {
 
 double Stage::opacity(const Body& body, const Meeting& m) const {
   double o = body.opacity;
+  if (const Shape& s = *body.shape; !s.alphas.empty() && o < 1) {
+    const auto& corner = s.triangles[m.triangle->index];
+    o *= s.alphas[corner[0]] * (1 - m.b - m.c) + s.alphas[corner[1]] * m.b + s.alphas[corner[2]] * m.c;
+  }
   for (const SurfaceImage& i : body.images) {
     if (i.kind == SurfaceImage::Kind::Color && i.alpha) o *= read(*body.shape, i, m)[3];
     if (i.kind == SurfaceImage::Kind::Cut && read(*body.shape, i, m)[3] < body.cut) return 0;
@@ -661,7 +672,7 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v) const {
   g = g * side, n = n * side;
 
   s.body = hit.body, s.at = p + g * (1e-9 * (1 + largest(p))), s.g = g, s.kept = lobes_[hit.body].get();
-  s.color = body.palette ? body.palette->color(value, body.color) : shape.colors.empty() ? body.color : mixed(shape.colors);
+  s.color = body.palette ? body.palette->color(value, body.color) : shape.colors.empty() ? body.color : body.color * mixed(shape.colors);
   s.emission = body.emission;
   double metalness = body.metalness;
   for (const SurfaceImage& i : body.images) {

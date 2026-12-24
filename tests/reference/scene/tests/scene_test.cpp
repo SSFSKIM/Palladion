@@ -740,6 +740,49 @@ TEST(ExactScene, AColourPastTheRange) {
   }
 }
 
+TEST(ExactScene, AnAutomaticFill) {
+  // By hand: a sun gives a quarter of its lux, a panel its lumens over the area where it stands among the surfaces, and
+  // from twice their reach what its cosine and distance leave.
+  const Surroundings scene{{0.5, 0.4, 0.3}, 50, {1, 0, 0}, 2};
+  const Vec warm{1, 0.8, 0.5};
+  const auto check = [&](Lamp lamp, double falls, const Vec& way, const std::string& what) {
+    lamp.color = warm;
+    const Fill got = automatic_fill({lamp}, scene, 1.5, 0.5);
+    const Vec sent = warm * scene.sends * falls;
+    const double y = luminance(sent);
+    const Vec want = (Vec{y, y, y} * 0.75 + sent * 0.25) * (1.5 / kPi);
+    EXPECT_LT(largest(got.radiance - want), 1e-12) << what;
+    EXPECT_LT(largest(got.lean - way * 0.5), 1e-12) << what;
+  };
+  check({.to = unit({1, 1, 2}), .lux = 8}, 2, unit({-1, -1, -2}), "a sun");
+  Lamp panel{.kind = Lamp::Kind::Panel, .middle = {1, 0, 1.9}, .way = {0, 0, 1}, .lumens = 100};
+  check(panel, 2, {0, 0, 1}, "among them, turned away");
+  panel.middle = {1, 0, 5}, panel.way = {0, 0.6, -0.8};
+  check(panel, 100 * 0.8 / (4 * kPi * 25), {0, 0.6, -0.8}, "far off");
+  panel.middle = {1, 0, 3};
+  check(panel, 100 * (0.02 + (0.8 / (4 * kPi * 9) - 0.02) * 0.5), {0, 0.6, -0.8}, "between");
+  panel.way = {0, 0.6, 0.8}, panel.two_sided = true, panel.middle = {1, 0, 5};
+  check(panel, 100 * 0.4 / (4 * kPi * 25), {}, "of two sides");
+  panel.two_sided = false;
+  EXPECT_EQ(automatic_fill({panel}, scene, 1, 0.5).radiance, Vec{}) << "far off, from behind";
+}
+
+TEST(ExactScene, ColoursAndOpacitiesOfCorners) {
+  // They multiply the body's, and the opacity only that of a body that is not opaque by itself.
+  World w;
+  w.background = {0.1, 0.1, 0.1};
+  Body b = quad("sheet", {}, {1, 0, 0}, {0, 1, 0});
+  auto s = std::make_shared<Shape>(*b.shape);
+  s->colors = {{0, 0.4, 1}, {1, 0.4, 1}, {1, 0.4, 1}, {0, 0.4, 1}}, s->alphas = {0, 1, 1, 0};
+  b.shape = s, b.color = {0.8, 0.5, 0.6}, b.display_referred = true;
+  w.bodies = {b};
+  w.camera = looking({0, 0, 1}, 1e-7), w.camera.place.at += Vec{0.5, 0.2, 0};  // three quarters of the way
+  const Vec shown{0.6, 0.2, 0.6};
+  expect_code(one_code(w), shown, "opaque");
+  w.bodies[0].opacity = 0.8;
+  expect_code(one_code(w), shown * 0.6 + w.background * 0.4, "see-through");
+}
+
 TEST(ExactScene, WhatASkySendsOn) {
   const Vec even{0.4, 0.5, 0.3}, up{0.6, 0.5, 0.4}, low{0.2, 0.4, 0.3}, ground{0.02, 0.1, 0.5}, white{1, 1, 1};
   const auto same = [](const Vec& a, const Vec& b) { EXPECT_LT(largest(a - b) + largest(b - a), 1e-12) << a.x << " " << a.y << " " << a.z; };
