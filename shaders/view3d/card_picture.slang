@@ -1,10 +1,10 @@
 // A card read as a picture: the tiles of a kept layer (coverage2d_layer.slang) on the card's plane. After shade.slang,
 // whose Shaded leads to the cards' records, one after the last chunk, and to the products that hold their words.
 #pragma once
-#include "plane_read.slang"
+#include "card_cells.slang"
 static const uint kCardChunk = 0xFFFFFFFFu;  // a Chunk's mesh where it is a card's picture; its record is `vertices`
 struct CardPicture {
-    float4 plane;   // a place in cells on the plane: times xy, plus zw
+    float4 plane;   // a place in cells on the plane: times xy, plus zw; of one that leans, its depth: times xy of a place in the picture, plus z
     uint draw;
     uint id;        // that its opaque tiles are drawn with
     uint place;     // words from the first record
@@ -12,8 +12,9 @@ struct CardPicture {
     float4 across;  // a cell along x, then along y, in pixels
     float2 from;    // the pixel of the first part's corner
     uint rest;      // of the addresses after Shaded, CardDraws
-    float depth;    // everywhere on it; below 0: it leans, and has none of the above but where its PlaneCard is
+    float depth;    // everywhere on it, or below 0 of one that leans
     bool leans() { return depth < 0.0; }
+    float3 depthThere(float2 p) { return leans() ? float3(dot(plane.xy, p) + plane.z, plane.xy) : float3(depth, 0.0, 0.0); }  // and its slopes
 };
 // What sort_cards.slang writes beside the runs.
 struct CardDraws {
@@ -24,7 +25,6 @@ struct CardDraws {
 };
 CardDraws* cardDraws(Shaded* v, CardPicture first) { return (CardDraws*)((uint64_t*)(v + 1) + first.rest); }
 CardPicture* cardPictures(Shaded* v) { return (CardPicture*)(v->more + v->pictures); }
-PlaneCard* cardPlane(CardPicture* all, CardPicture c) { return (PlaneCard*)((uint*)all + c.place); }
 uint64_t* cardProducts(Shaded* v, CardPicture c) { return (uint64_t*)(v + 1) + c.products; }
 
 LayerSpot cardSpot(Shaded* v, CardPicture* all, CardPicture c, uint2 p) { return layerSpot((uint*)all, cardProducts(v, c), c.place, p); }

@@ -26,7 +26,7 @@ struct Shot {
   U pile = 0;         // cards over one another in one place, each letting some light through
   bool turned = false;  // in their own plane; those that change are then drawn from their paths
   U width = 192, height = 108;
-  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded, Leaning, Away, Turning, Pane, Plane, Floor, Crossing } what = Usual;  // of it alone, below
+  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded, Leaning, Away, Turning, Pane, Plane, Floor, Crossing, Paved, Lines } what = Usual;  // of it alone, below
   double yaw = 0;      // of the camera, about the scene's middle, and of the cards with it
   bool ortho = false;
   U steps = 1;         // of the shutter, in which every third card stands and the others go
@@ -205,6 +205,30 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
       leaning(lean, s.spin, at, std::move(letters), 511);  // in one plane
       if (s.what == Shot::Crossing) leaning(-s.lean, s.spin + 20, {.4f, 0, .2f}, content(0), 512), leaning(s.lean, 0, {0, 0, -.4f}, content(4), 513);
       place(content(0), 1.5f, .6f, .5f, true);
+      break;
+    }
+    case Shot::Paved:    // a floor from behind the camera to the horizon: light stones with dark joints, each a draw,
+    case Shot::Lines: {  // or 200 lines each way
+      const float r = float(s.spin * std::numbers::pi / 180), c = std::cos(r), q = std::sin(r);
+      std::vector<scene::Draw2> draws;
+      if (s.what == Shot::Paved) {
+        draws.push_back(shape({box(-40, -40, 40, 40)}, {.2f, .19f, .18f, 1}));
+        for (int y = -40; y < 40; ++y)
+          for (int x = -40; x < 40; ++x) {
+            const float a = float(x) + (y % 2 ? .5f : 0.f), b = float(y), tone = .04f * float((x * 7 + y * 13) & 3);
+            draws.push_back(shape({box(a + .012f, b + .012f, a + .988f, b + .988f)}, {.86f - tone, .82f - tone, .74f - tone, 1}));
+          }
+      } else {
+        for (int k = 0; k <= 200; ++k) {
+          const float at = -50 + .5f * float(k), half = k % 10 ? .012f : .03f;
+          for (const bool across : {false, true}) {
+            auto d = shape({{across ? scene::Vec2{-50, at} : scene::Vec2{at, -50}, across ? scene::Vec2{50, at} : scene::Vec2{at, 50}}}, {.95f, .9f, .8f, 1});
+            d.stroke = scene::Stroke{2 * half};
+            draws.push_back(std::move(d));
+          }
+        }
+      }
+      b.card({{c, 0, -q, 0, -q, 0, -c, 0, 0, 1, 0, 0, .3f, -1.6f, 6, 1}}, schema::RadiometricDomain::DisplayReferred, std::move(draws), 520, false);
       break;
     }
     case Shot::OutOfRange:
@@ -410,6 +434,8 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
                                 {"leaning 85", {.which = Shot::Kept, .cards = 0, .surfaces = false, .what = Shot::Plane, .lean = 85}},
                                 {"from behind", {.which = Shot::Kept, .cards = 3, .what = Shot::Plane, .lean = 140, .spin = 10}},
                                 {"a floor", {.which = Shot::Kept, .cards = 2, .what = Shot::Floor, .spin = 25}},
+                                {"paved to the horizon", {.which = Shot::Drawn, .cards = 0, .surfaces = false, .what = Shot::Paved, .spin = 20}},
+                                {"lines to the horizon", {.which = Shot::Drawn, .cards = 0, .surfaces = false, .what = Shot::Lines, .spin = 20}},
                                 {"cards that cross", {.which = Shot::Kept, .cards = 3, .what = Shot::Crossing, .lean = 50, .spin = 5}},
                                 {"cards that cross, in glass", {.which = Shot::Kept, .cards = 3, .glass = true, .what = Shot::Crossing, .lean = 50, .spin = 5}},
                                 {"out of range", {.which = Shot::Both, .cards = 4, .what = Shot::OutOfRange}},
@@ -423,8 +449,9 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width * s.fine, .height = s.height * s.fine}, fine));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height}, paths));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .cards = Ask::Cards::Pictures}, pictures));
+    const bool leans = s.what == Shot::Leaning || (s.what >= Shot::Plane && s.what <= Shot::Lines);
     EXPECT_EQ(draw.ran.contains("coverage2d.layer"), s.which != Shot::Drawn);
-    EXPECT_EQ(draw.ran.contains("coverage2d.cards"), s.which != Shot::Kept && !s.turned);
+    EXPECT_EQ(draw.ran.contains("coverage2d.cards"), leans || (s.which != Shot::Kept && !s.turned));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .cards = Ask::Cards::PicturesUnordered}, unordered));
     std::vector<Exact> exact(paths.size());
     for (U y = 0; y < s.height; ++y)

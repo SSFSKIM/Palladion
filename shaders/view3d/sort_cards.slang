@@ -35,7 +35,7 @@ void csSortCards(uint3 t : SV_DispatchThreadID) {
         uint now = 0u;
         if (x < end) {
             const uint word = words[y * g.across + x];
-            now = (word & 7u) == LAYER_EMPTY ? 0u : (word & LAYER_OPAQUE) != 0u ? 1u : 2u;
+            now = (word & 7u) == LAYER_EMPTY ? 0u : (word & LAYER_OPAQUE) != 0u && !card.leans() ? 1u : 2u;  // a run has one depth
         }
         if (now == kind) continue;
         const uint2 at = g.at + uint2(from, y);
@@ -65,26 +65,4 @@ void csSortCards(uint3 t : SV_DispatchThreadID) {
         }
         kind = now, from = x;
     }
-}
-
-// The same bits for a card that leans, by the inverse: each 8 x 8 pixels ask whether a tile that one of theirs would read
-// holds something. Of the push block `shown` has the 8 x 8s, from and up to.
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csSortPlanes(uint3 t : SV_DispatchThreadID) {
-    CardPicture* cards = cardPictures(g.shaded);
-    const CardPicture card = cards[g.card];
-    CardDraws* draws = cardDraws(g.shaded, card);
-    if (all(t == 0u)) draws->bins = g.bins;
-    const uint2 block = g.shown.xy + t.xy;
-    if (any(block >= g.shown.zw)) return;
-    PlaneCard* plane = cardPlane(cards, card);
-    if (!planeMeets(plane, planeRows(plane, 0u), cardProducts(g.shaded, card), float2(8u * block), float2(8u * block + 8u))) return;
-    const uint at = block.y * ((g.shaded->step[0].size.x + 7u) / 8u) + block.x, bit = 1u << (g.card & 31u);
-    if (draws->words == 1u) {
-        InterlockedOr(g.bins[at], bit);
-        return;
-    }
-    InterlockedOr(g.bins[at * (draws->words + 1u)], 1u << (g.card / 32u));
-    InterlockedOr(g.bins[at * (draws->words + 1u) + 1u + g.card / 32u], bit);
 }

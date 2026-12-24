@@ -44,8 +44,6 @@ struct Flat {
     uint samples;
     uint draw;
     LayerSpot spot;
-    uint leaning;  // its record's number and one, of a card at an angle to the picture; else 0
-    float2 at;     // and the pixel's middle
     float depth(uint s) { return s < 4u ? sampleDepthAt(z.x, z.yz, s) : z.x; }
 };
 // Its own opaque tiles hold their samples themselves.
@@ -53,32 +51,18 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
     CardPicture* cards = cardPictures(gRes.shaded);
     const CardPicture c = cards[k];
     Flat f;
-    f.z = float3(0), f.samples = 0u, f.draw = c.draw, f.leaning = 0u, f.at = float2(p) + 0.5;
-    if (c.leans()) {
-        PlaneCard* plane = cardPlane(cards, c);
-        f.spot.word = LAYER_EMPTY, f.leaning = k + 1u;
-        if (!planeRows(plane, 0u).shows(f.at)) return f;
-        f.z = planeRows((PlaneCard*)((uint*)plane + plane->depth), 0u).depthThere(f.at);
-    } else {
-        f.spot = cardSpot(gRes.shaded, cards, c, uint2(p));
-        if ((f.spot.word & 7u) == LAYER_EMPTY) return f;
-        f.z = float3(c.depth, 0.0, 0.0);
-    }
+    f.z = float3(0), f.samples = 0u, f.draw = c.draw, f.spot = cardSpot(gRes.shaded, cards, c, uint2(p));
+    if ((f.spot.word & 7u) == LAYER_EMPTY) return f;
+    f.z = c.depthThere(float2(p) + 0.5);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const float at = f.depth(s);
-        if (!(at >= 0.0 && at <= 1.0)) continue;
+        if (!(at >= 0.0 && at <= 1.0)) continue;  // nearer or farther than the camera sees
         if (ground.id[s] == 0u || (ground.id[s] != c.id && (at > ground.depth[s] || (at == ground.depth[s] && c.draw > drawOf(gRes.shaded, ground.id[s]))))) f.samples |= 1u << s;
     }
     return f;
 }
 // Its light times alpha, display-linear, and its alpha.
-float4 flatLight(Flat f) {
-    if (f.leaning == 0u) return cardLight(f.spot);
-    CardPicture* cards = cardPictures(gRes.shaded);
-    const CardPicture c = cards[f.leaning - 1u];
-    PlaneCard* plane = cardPlane(cards, c);
-    return planeLight(plane, planeRows(plane, 0u), cardProducts(gRes.shaded, c), f.at);
-}
+float4 flatLight(Flat f) { return cardLight(f.spot); }
 
 struct FlatFold {
     float3 light[4];

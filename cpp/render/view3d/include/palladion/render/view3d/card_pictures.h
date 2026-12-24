@@ -9,7 +9,6 @@
 #include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/loop/residency.h"
-#include "palladion/render/view3d/plane_view.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::view3d {
@@ -26,12 +25,13 @@ struct CardPictures {
     std::uint32_t card = 0;                 // in the scene
     std::shared_ptr<const coverage2d::LayerView> view;
     std::array<float, 4> plane{};           // a place in cells, from the first part's corner, on the plane: times the first two, plus the others
+    bool leans = false;                     // at an angle to the picture: drawn for the frame through its plane's map, and `plane` has its
+                                            // depth: what that gains by a pixel along x, along y, and its number at the picture's corner
     std::array<double, 6> pixels{};         // the same place to the frame's pixels
     float depth = 0;                        // everywhere on it, as `nearer` moves it
     bool drawn = false;                     // for this frame
     std::uint32_t table = 0;                // the first word of its place (LayerView::table) in `words`
     std::vector<Shown> shown;
-    std::shared_ptr<const PlaneView> leaning;  // one at an angle to the picture, which has none of the above but `card` and `table`
     // For a frame with a shutter: a place in cells to the frame's pixels at each of kMoments moments, the k-th at
     // (k + 0.5) / kMoments of it; and its depth in each of engine.shutter's two views.
     std::array<std::array<double, 6>, 8> moments{};
@@ -51,8 +51,7 @@ struct CardPictures {
   std::size_t products() const { return layers.names.size() + (drawn ? drawn->cards().size() : 0); }
   coverage2d::StepLayers layers;            // the names, in the order of the view's list of pictures
   std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // that they are parts of
-  std::uint64_t tiles = 0;                  // of all that is shown of the upright ones
-  bool shows() const { return tiles || upright < cards.size(); }
+  std::uint64_t tiles = 0;                  // of all that is shown
   std::vector<bool> pictured;               // by the scene's cards
   // How much nearer each of the scene's cards is drawn, times its depth: just so much that of cards in one plane, or about
   // one, each is before those under it whatever a raster's rounding is.
@@ -61,7 +60,7 @@ struct CardPictures {
 };
 
 // Those of the frame's cards that are of display-referred light and lie parallel to the picture, or, in a frame of one step,
-// at any angle to it with a content that stands still. Null: none. A card whose
+// at any angle to it, of solid paints. Null: none. An upright card whose
 // content stands still for long enough (scene::Card::still) is read from kept parts, one that changes is drawn for the
 // frame, or left to its paths where the 2D function's front passes don't take it. `ordered`: false has each pixel put them
 // in order by itself, as cards at an angle to one another need, for a test.
