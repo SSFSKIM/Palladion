@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "palladion/graph/registry.h"
+#include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::view3d {
@@ -25,7 +26,7 @@ graph::Cost raster_cost(bool apple, const char* triangles);
 std::uint64_t edge_records(const graph::SizeContext&, std::uint32_t capacity);  // the fragment's
 std::uint64_t triangles(const FrameData&, std::span<const std::uint32_t> draws);
 void use_surfaces(graph::PassTemplate&, const graph::NodeShape& view, std::uint32_t stage);
-bool draw_meshes(graph::RecordContext&, gpu::PassEncoder&, gpu::Pipeline*, gpu::Pipeline* cut, const abi::Raster&, const FrameData&,
+bool draw_meshes(graph::RecordContext&, gpu::PassEncoder&, const raster_step::Pipelines&, const abi::Raster&, const FrameData&,
                  std::span<const std::uint32_t> draws, std::uint32_t first, std::uint32_t step);
 void count_draw(std::uint32_t vertices);
 bool addressable(std::uint64_t count, std::uint32_t words);

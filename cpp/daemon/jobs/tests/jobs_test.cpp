@@ -36,6 +36,16 @@ using palladion::daemon::Lane;
 using palladion::daemon::Patient;
 using palladion::daemon::jobs::register_jobs;
 using palladion::daemon::jobs::detail::mixed_key;
+using palladion::daemon::jobs::detail::scene_name;
+
+// The names a run of a script gives the package of its first picture and the scene's (python/palladion/runner/first.py).
+TEST(Jobs, APackagesSceneKeepsItsNameThroughEdits) {
+  EXPECT_EQ(scene_name("/a/scene.out/scene.pldn"), "/a/scene.out/scene.pldn");
+  EXPECT_EQ(scene_name("/a/scene.out/.scene.4711.frame.pldn"), "/a/scene.out/scene.pldn");
+  EXPECT_EQ(scene_name("/a/film.out/.film.intro.12.frame.pldn"), "/a/film.out/film.intro.pldn");
+  for (const char* other : {"/a/.frame.pldn", "/a/.12.frame.pldn", "/a/..12.frame.pldn", "/a/.scene.x1.frame.pldn", "/a/scene.12.frame.pldn"})
+    EXPECT_EQ(scene_name(other), other);
+}
 
 TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
   Daemon daemon;
