@@ -361,7 +361,9 @@ class NamedOrder:
         """Why a node has no place in the drawing order of the picture, and what to do; None where it has one."""
         world, flat = "where what is nearer the camera hides the rest", (Node.EMBEDDINGS["inherit"], Node.EMBEDDINGS["screen"])
         if next((m.embedding for m in (n, *_above(n)) if m.embedding != flat[0]), flat[1]) != flat[1]:
-            return f"lies on a plane in the 3D world, {world}", "Move it nearer the camera or away from it"
+            return f"lies on a plane in the 3D world, {world}", (
+                "Move it nearer the camera or away from it; among what one plane holds, `x.set_order(\"front\")` and "
+                "`x.set_z_index(n)` say the order")
         held = _subtree(n)
         if any(m.KIND == fb.NodeKind.Surface or m.embedding not in flat for m in held):
             return f"holds what is drawn in the 3D world, {world}", "Name what is drawn on the screen alone"
@@ -488,10 +490,12 @@ class NamedOrder:
         opacity = a.base("opacity")
         if a.isolate or a.blend != fb.BlendMode.Normal or opacity == 1. and not isinstance(opacity, Expr) and not a.clips("opacity"):
             return
-        mixes = next((m for m in _subtree(a)[1:] if m.blend != fb.BlendMode.Normal and m.casts is None), None)
-        if mixes is not None:
-            raise _refusal(o.said, o.node, f"y lies in {_name(a)}, which fades, and {_name(mixes)} in it is blended with what lies "
-                           "below it, so the two can't fade as one picture.", f"Put what {_name(a)} holds in a `P.Layer(...)`.")
+        for m in _subtree(a)[1:]:
+            solid = m.KIND == fb.NodeKind.Surface
+            if solid or m.blend != fb.BlendMode.Normal and m.casts is None:
+                raise _refusal(o.said, o.node, f"y lies in {_name(a)}, which fades, and {_name(m)} in it is "
+                               f"{'a solid' if solid else 'blended with what lies below it'}, so the two can't fade as one picture.",
+                               f"Take {_name(m)} out of it." if solid else f"Put what {_name(a)} holds in a `P.Layer(...)`.")
         if a.KIND == fb.NodeKind.Group:
             a.isolate = True
         else:
