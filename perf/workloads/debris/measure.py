@@ -3,8 +3,9 @@
     tools/env python3 perf/workloads/debris/measure.py --out DIR [--fields SPEC... [--sizes 1080p 4k] [--steps 1 8 8v]] [--rows REGEX] [--takes 3] [--list]
     tools/env python3 perf/workloads/debris/measure.py --out DIR --table
 
-Every row is one measurement of one field. The machine's lock is held (`tools/measure --quiet-gpu`) for some rows at a
-time, so that other sessions' runs come between them. A row that met another program's work on
+Every row is one measurement of one field. The machine's lock is held (`tools/measure --quiet-gpu`) for one row at a
+time (--minutes N: for as many as begin within N), so that other sessions' runs come between them, and the packages are
+made before it is asked for. A row that met another program's work on
 the CPU (over half a processor), or on the GPU, is taken again and never recorded. DIR/rows.jsonl keeps the rows; a
 second start goes on where the first ended, and a file DIR/stop ends the first after its row. --table prints what is there as Markdown. Needs the release build of
 palladion, palladiond, pld-ir, pld-scene, pld-frame-stages and the SDK's compiled parts.
@@ -43,6 +44,7 @@ PLD_IR = ROOT / "build/release/cpp/ir/pld-ir"
 SIZES = {"1080p": (1920, 1080), "4k": (3840, 2160)}
 SHARP, BLUR, VIEWS = "1", "8", "8v"  # one step; eight plain steps; two views, as finished videos have it since the 48th
 SHUTTER = {SHARP: ["--shutter-steps", "1"], BLUR: ["--shutter-steps", "8"], VIEWS: ["--shutter-angle", "180"]}  # of `palladion`
+WARM = "copies:10,moving=1,seconds=1"
 OTHERS = .5  # processors that other programs may use beside a row
 
 
@@ -358,7 +360,7 @@ def one(row: str, spec: str, options: dict, out: Path) -> dict:
                                     "--out", Path(tmp) / "v.mp4"], env=d.env))["encode"]
                 return {"wall": time.perf_counter() - t, "plan": e["plan_seconds"], "jobs": e["job_seconds"], "drawn": e["rendered"], "frames": e["frames"],
                         "renderer": e.get("renderer"), "refused": e.get("loop_refused")}
-            make(package(out, "copies:10,moving=1,seconds=1"))  # the pipelines and the encoder are up, as in a day's work
+            make(package(out, WARM))  # the pipelines and the encoder are up, as in a day's work
             first, again = make(at), make(at)
             return {**{f"first_{k}": v for k, v in first.items()}, "again_wall": again["wall"], "again_plan": again["plan"], **d.held()}
     assert row == "preview"
@@ -393,11 +395,11 @@ def one(row: str, spec: str, options: dict, out: Path) -> dict:
                 "move": middle(moves, "picture"), "edits": edits, "count": count, **d.held()}
 
 
-def quiet() -> float | None:
-    """What other programs use, once it is little; None if it never is."""
+def quiet(seconds: float) -> float | None:
+    """What other programs use, once it is little; None if it is not within `seconds`."""
     waited = time.monotonic()
     while (o := others(2)) > OTHERS:
-        if time.monotonic() - waited > 120:
+        if time.monotonic() - waited > seconds:
             return None
     return o
 
@@ -413,10 +415,10 @@ def inner(keys: list, out: Path, minutes: float) -> int:
         keep(self, *a)
     Daemon.__exit__ = last
     begun = time.monotonic()
-    for row, spec, options in keys:
-        if time.monotonic() - begun > 60 * minutes or (out / "stop").exists():
+    for n, (row, spec, options) in enumerate(keys):
+        if n and time.monotonic() - begun > 60 * minutes or (out / "stop").exists():
             break
-        if quiet() is None:
+        if quiet(20) is None:
             print("debris: other programs use the processors", file=sys.stderr)
             return 75
         since, live["value"] = (busy(), ours(), time.monotonic()), None
@@ -457,7 +459,7 @@ def main() -> int:
     a.add_argument("--takes", type=int, default=1, help="how often each row is wanted in all")
     a.add_argument("--list", action="store_true")
     a.add_argument("--table", action="store_true")
-    a.add_argument("--minutes", type=float, default=12, help="how long the machine is held at once")
+    a.add_argument("--minutes", type=float, default=0, help="rows go on beginning for so long under one hold; 0: one row a hold")
     a.add_argument("--hold", help=argparse.SUPPRESS)
     o = a.parse_args()
     o.out = o.out.resolve()
@@ -475,12 +477,21 @@ def main() -> int:
         print(table(had))
         return 0
     keyed = lambda r: (r["row"], r["spec"], tuple(sorted((k, r[k]) for k in ("size", "steps") if k in r and (k == "size" or r["row"] != "build"))))  # noqa: E731
-    without = 0  # holds that gave nothing
+    without = tried = 0  # holds that gave nothing
     while without < 200 and not (o.out / "stop").exists():
         left = [k for turn in range(o.takes) for k in rows if sum(keyed(r) == k for r in had) <= turn]
         if not left:
             break
+        if o.minutes == 0:
+            left = left[tried % len(left):][:1]  # one that met another program's work waits for the others
+        for row, spec, _ in left:
+            if row not in ("python", "build", "seen") and "drop=unseen" not in spec:  # which needs the GPU, so the lock
+                package(o.out, spec)
+                if row == "master":
+                    package(o.out, WARM)
+        quiet(1200)  # so that nobody waits at the lock while this waits for a build to end
         got = take(left, o.out, o.minutes)
+        tried = 0 if got else tried + 1
         without = 0 if got else without + 1
         with file.open("a") as f:
             for r in got:
