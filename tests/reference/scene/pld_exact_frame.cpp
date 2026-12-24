@@ -24,7 +24,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 14";
+constexpr const char* kRenderer = "exact-3d 15";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -43,7 +43,7 @@ const char* kUsage =
     "  --seed N              another seed gives an independent picture (1)\n"
     "  --samples-times N     N times the points a pixel was found to need (1; a power of two)\n"
     "  --most N              the most points of a pixel (1048576)\n"
-    "  --least N             the fewest points of a pixel in a round (1024)\n"
+    "  --least N             the fewest points of a pixel in a round (1024; 8192 through an open lens)\n"
     "  --only FILE           one byte a pixel, non-zero: draw it; the others are written as NaN\n"
     "  --crop X,Y,WxH        only these pixels of the picture, from its top left corner, and the files are of that size\n"
     "  --shutter N|exact     the engine's N steps, or every instant (none: the opening alone)\n"
@@ -88,6 +88,7 @@ int run(int argc, char** argv) {
   std::uint32_t most = 1048576;
   bool neighbours = false;
   std::optional<int> mirror_steps;
+  bool least_stated = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     const auto next = [&]() -> std::string {
@@ -109,7 +110,7 @@ int run(int argc, char** argv) {
     else if (a == "--most") most = std::uint32_t(std::stoul(next()));
     else if (a == "--crop") {
       if (std::sscanf(next().c_str(), "%d,%d,%dx%d", &crop[0], &crop[1], &crop[2], &crop[3]) != 4 || crop[2] < 1 || crop[3] < 1) throw std::invalid_argument("--crop takes X,Y,WxH");
-    } else if (a == "--least") ask.least = std::max(16u, std::uint32_t(std::stoul(next())) / scene::kBatches);
+    } else if (a == "--least") ask.least = std::max(16u, std::uint32_t(std::stoul(next())) / scene::kBatches), least_stated = true;
     else if (a == "--unchecked") unchecked = true;
     else if (a == "--only") only = next();
     else if (a == "--threads") ask.threads = std::stoi(next());
@@ -158,6 +159,7 @@ int run(int argc, char** argv) {
   // Powers of two, and all of a pixel's places in each batch.
   ask.least = std::bit_ceil(std::max(ask.least, std::uint32_t(ask.places.size())));
   ask.most = std::max(ask.least, std::bit_floor(std::max(1u, most / scene::kBatches)));
+  if (least_stated) ask.least_open = ask.least;
 
   const auto refuse_with = [&](const ir::Diagnostics& d) {
     std::string s = "the package was refused";
@@ -428,6 +430,9 @@ int run(int argc, char** argv) {
   if (ask.places.empty()) j.kv("pixel", "whole");
   else j.kv("pixel", std::to_string(ask.places.size()) + " places");
   j.kv("least", int(ask.least) * scene::kBatches);
+  // A light that comes to a pixel by less than about so much of the lens, the shutter or its area may be missing from it, and
+  // from the errors stated: the pixels with the fewest points met it with a chance of 19 in 20.
+  if (!flat && drawn) j.kv("least_share", 3.0 / fewest);
   j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
   j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
   j.kv("pixels", drawn).kv("pixels_above_tolerance", above).kv("pixels_not_finite", broken);

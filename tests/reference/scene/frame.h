@@ -47,7 +47,8 @@ struct Ask {
   double tolerance = 0.25;          // the standard error sought, in codes
   std::uint32_t least = 64;         // points of a batch, at least and at most: powers of two
   std::uint32_t most = 16384;
-  std::uint32_t times = 1;          // as many points as were found to be needed, times this
+  std::uint32_t least_open = 512;   // and of a view through an open lens so many: a light may come through a small part of it
+  std::uint32_t times = 1;          // as many points as were found to be needed, times this; at each place its root's times as many
   std::vector<std::uint8_t> only;   // one for each pixel, or empty: the pixels to draw where not all
   std::vector<Pair> places;         // the pixel is the mean of these places, not of its whole square: a power of two of them
   int threads = 1;
@@ -59,7 +60,9 @@ struct Ask {
 struct Picture {
   int width = 0, height = 0;
   std::vector<float> value;              // RGB, sRGB-encoded, 0 to 1; NaN where not asked for
-  std::vector<float> error;              // RGB, the standard error of each in codes, and with it what the look of noisy means may leave
+  // RGB, the standard error of each in codes, and with it what the look of noisy means may leave and what no point met beside
+  // an overlay. A light that comes by less of a pixel's points than about 3 of them may be missing from it.
+  std::vector<float> error;
   std::vector<float> by_pixel, by_pixel_error;  // of LookAt::Place: from the same points the same as LookAt::Pixel has it
   double look_bias = 0, look_bias_most = 0;     // what the look of noisy means may leave, in codes: the mean over the pixels, and the most
   std::vector<std::uint32_t> samples;    // points of each pixel, all batches together

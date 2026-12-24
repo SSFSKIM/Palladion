@@ -795,6 +795,8 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
 
 double Stage::seen_opacity(const Body& body, const Meeting& m, const Eye& eye) const {
   const double o = opacity(body, m);
+  const auto hole = [&](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::Cut && read(*body.shape, i, m)[3] < body.cut; };
+  if (body.lines && o == 0 && std::any_of(body.images.begin(), body.images.end(), hole)) return 0;  // no surface, and no lines on it
   return !body.lines || m.cutter >= 0 || o >= body.fade ? o : o + (body.fade - o) * inked(body, m, eye);
 }
 
