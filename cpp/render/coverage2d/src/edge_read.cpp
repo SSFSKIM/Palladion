@@ -96,6 +96,7 @@ C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, int 
     const uint32_t v = fixed(share);
     return {v, v, v, v};
   }
+  if (!(share > 0.f)) return kClear;  // past the edge's end, whatever its last colour is
 
   float t = .5f * depth_of(share), stretch = .5f * per;  // of t, over the pixel
   if (w[EDGE_GRAIN]) {
