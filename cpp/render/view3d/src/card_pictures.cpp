@@ -7,6 +7,7 @@
 #include <ranges>
 
 #include "palladion/render/coverage2d/maps.h"
+#include "palladion/render/view3d/mesh.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/render/view3d/shutter.h"
 
@@ -152,13 +153,26 @@ CardPictures::Card read_kept(std::shared_ptr<const coverage2d::LayerView> view, 
   return o;
 }
 
-// What a card's box is at a step, between which depths: the greatest is the nearest.
-std::array<double, 2> depths_of(const std::array<double, 16>& m, const std::array<double, 4>& box) {
-  std::array<double, 2> out{1, 0};
-  for (int corner = 0; corner < 4; ++corner) {
-    const double x = box[corner & 1 ? 2 : 0], y = box[corner & 2 ? 3 : 1], w = m[3] * x + m[7] * y + m[15], z = m[2] * x + m[6] * y + m[14];
-    const double at = w > 0 ? std::clamp(z / w, 0., 1.) : 1;
-    out = {std::min(out[0], at), std::max(out[1], at)};
+// Where a box lies in some of a frame's views: its pixels, and the depths between which it is, of which the greater is the
+// nearer. All of them where it reaches behind the camera, and from the start.
+struct Extent {
+  double lo[2] = {-INFINITY, -INFINITY}, hi[2] = {INFINITY, INFINITY}, far = 0, near = 1;
+  bool meets(const Extent& o) const { return lo[0] < o.hi[0] && o.lo[0] < hi[0] && lo[1] < o.hi[1] && o.lo[1] < hi[1]; }
+};
+template <typename Clip>
+Extent extent_of(const regions::Box& box, const std::array<U, 2>& steps, U width, U height, const Clip& clip) {
+  Extent out{{INFINITY, INFINITY}, {-INFINITY, -INFINITY}, 1, 0};
+  for (const U step : steps) {
+    const std::array<double, 16> m = clip(step);
+    for (int corner = 0; corner < 8; ++corner) {
+      const double p[3] = {(corner & 1 ? box.hi : box.lo)[0], (corner & 2 ? box.hi : box.lo)[1], (corner & 4 ? box.hi : box.lo)[2]};
+      const auto row = [&](std::size_t r) { return m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]; };
+      const double w = row(3);
+      if (!(w > 0)) return {};
+      const double at[2] = {(row(0) / w * .5 + .5) * width, (.5 - row(1) / w * .5) * height}, z = std::clamp(row(2) / w, 0., 1.);
+      for (std::size_t a = 0; a < 2; ++a) out.lo[a] = std::min(out.lo[a], at[a] - 1), out.hi[a] = std::max(out.hi[a], at[a] + 1);
+      out.far = std::min(out.far, z), out.near = std::max(out.near, z);
+    }
   }
   return out;
 }
@@ -274,27 +288,55 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
 
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
                                                   const std::shared_ptr<coverage2d::LayerCells>& cells, std::shared_ptr<coverage2d::bin::PathStore> paths,
-                                                  std::shared_ptr<coverage2d::SoftStore> soft, bool ordered, bool shutter) {
+                                                  std::shared_ptr<coverage2d::SoftStore> soft, bool ordered, bool shutter, loop::ResidentStore* store) {
   if (!d.scene3 || d.scene3->cards.empty() || (!shutter && scene::scene3_steps(d) != 1)) return nullptr;
   Barred barred;
   auto out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
   if (shutter) {
-    const U first = shutter_steps(U(scene::scene3_steps(d)))[0];
-    std::array<double, 2> sheet{1, 0};  // the farthest and the nearest depth of what the views draw of cards
-    for (U c = 0; c < d.scene3->cards.size(); ++c) {
-      const auto& card = d.scene3->cards[c];
-      if (out->has(c) || card.content->draws.empty()) continue;
-      const scene::PictureContent content{.draws = card.content->draws, .hash = card.content->hash};
-      const auto box = cells->box(content, resources);
-      if (!box) continue;
-      const auto own = depths_of(card_clip(d, c, width, height, first), *box);
-      sheet = {std::min(sheet[0], own[0]), std::max(sheet[1], own[1])};
+    // The views keep one sheet of what is see-through at a pixel. A card that would lie between two parts of it goes in too.
+    const auto& cards = d.scene3->cards;
+    const auto steps = shutter_steps(U(scene::scene3_steps(d)));
+    std::vector<Extent> sheet;
+    std::vector<ir::Hash> meshes;
+    std::vector<U> of_meshes;
+    d.scene3->each_draw([&](U draw, const scene::Draw3& t) {
+      if (!t.translucent) return;
+      if (t.kind == scene::Draw3::Kind::Mesh && store) meshes.push_back(t.mesh), of_meshes.push_back(draw);
+      else sheet.emplace_back();  // where a surface given as a formula lies, only the device knows
+    });
+    if (!meshes.empty()) {
+      const auto set = resident_meshes(*store, std::move(meshes), resources);
+      for (std::size_t i = 0; i < of_meshes.size(); ++i)
+        sheet.push_back(extent_of(packed_mesh(set->layout(set->place(i))).bounds, steps, width, height, [&](U step) { return draw_clip(d, of_meshes[i], width, height, step); }));
     }
-    bool glass = false;
-    d.scene3->each_draw([&](U, const scene::Draw3& draw) { glass = glass || draw.translucent; });
-    if (glass && sheet[0] <= sheet[1]) sheet[1] = 1;  // the nearest of those may be anywhere
-    for (const auto& o : out->cards)
-      if (o.depth > sheet[0] && o.depth < sheet[1]) barred.resize(d.scene3->cards.size()), barred[o.card] = true;
+    const auto extent = [&](U c) -> std::optional<Extent> {
+      const auto box = cells->box({.draws = cards[c].content->draws, .hash = cards[c].content->hash}, resources);
+      if (!box) return std::nullopt;
+      const auto& b = *box;
+      return extent_of({{float(b[0]), float(b[1]), 0}, {float(b[2]), float(b[3]), 0}}, steps, width, height, [&](U step) { return card_clip(d, c, width, height, step); });
+    };
+    for (U c = 0; c < cards.size(); ++c)
+      if (!out->has(c) && !cards[c].content->draws.empty())
+        if (const auto own = extent(c)) sheet.push_back(*own);
+    struct Picture {
+      U card;
+      Extent at;
+      bool behind = false, before = false;  // some part of the sheet
+    };
+    std::vector<Picture> pictures;
+    if (!sheet.empty())
+      for (const auto& o : out->cards)
+        if (const auto own = extent(o.card)) pictures.push_back({o.card, *own});
+    for (std::size_t i = 0; i < sheet.size(); ++i) {
+      const Extent part = sheet[i];
+      for (auto& p : pictures) {
+        if ((p.behind && p.before) || !part.meets(p.at)) continue;
+        p.behind = p.behind || part.near > p.at.far, p.before = p.before || part.far < p.at.near;
+        if (!p.behind || !p.before) continue;
+        barred.resize(cards.size()), barred[p.card] = true;
+        sheet.push_back(p.at);
+      }
+    }
     if (!barred.empty()) out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
   }
   return out->cards.empty() ? nullptr : out;

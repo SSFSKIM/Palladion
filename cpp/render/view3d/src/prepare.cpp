@@ -560,6 +560,11 @@ std::array<double, 16> card_clip(const scene::FrameDescription& d, size_t card, 
   return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(at_step(d.scene3->cards.at(card).plane, step))).m;
 }
 
+std::array<double, 16> draw_clip(const scene::FrameDescription& d, uint32_t draw, uint32_t width, uint32_t height, uint32_t step) {
+  const auto& cam = at_step(d.view->steps, step);
+  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(seen_from(at_step(d.scene3->draw(draw).model, step), d.scene3->origin))).m;
+}
+
 std::vector<DrawEnds> prepare_ends(const scene::FrameDescription& d, uint32_t width, uint32_t height, std::span<const uint32_t> draws,
                                    uint32_t from, uint32_t to) {
   std::vector<DrawEnds> out(draws.size());

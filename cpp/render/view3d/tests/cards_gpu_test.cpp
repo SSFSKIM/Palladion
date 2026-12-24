@@ -314,24 +314,25 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     }
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = few.steps, .two_views = true}, paths));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = few.steps, .two_views = true, .cards = Ask::Cards::Pictures}, pictures));
-    EXPECT_EQ(draw.ran.contains("shutter.lookup") || draw.ran.contains("shutter.lookup.opaque"), s.what != Shot::Away);
+    EXPECT_EQ(draw.ran.contains("shutter.lookup") || draw.ran.contains("shutter.lookup.opaque"), true);
     EXPECT_EQ(draw.ran.contains("coverage2d.layer"), s.which != Shot::Drawn && s.what != Shot::Away);
-    EXPECT_EQ(draw.ran.contains("coverage2d.cards"), s.which != Shot::Kept && s.what != Shot::Away);
+    EXPECT_EQ(draw.ran.contains("coverage2d.cards"), s.which != Shot::Kept && !s.carried && s.what != Shot::Away);
     const Off today = off(paths, exact[0], s.width), now = off(pictures, exact[1], s.width), two = off(pictures, paths, s.width);
     std::printf("[cards] %-20s of 255, rms / most / far: paths %.3f %.0f %zu, pictures %.3f %.0f %zu at %u,%u; between them %.3f %.0f\n", name, today.rms, today.most,
                 today.far, now.rms, now.most, now.far, now.x, now.y, two.rms, two.most);
     // Neighbouring tiles choose their moments by themselves: no line may show between them.
-    double border[2] = {}, count[2] = {};
+    double border[2][2] = {}, count[2] = {};
     for (std::size_t i = 0; i < pictures.size(); ++i) {
       if (i % 4 == 3) continue;
       const U x = U(i / 4 % s.width) % 16, y = U(i / 4 / s.width) % 16;
       const bool beside = x == 0 || x == 15 || y == 0 || y == 15;
-      const double by = double(pictures[i]) - exact[1][i];
-      border[beside] += by * by, ++count[beside];
+      const double by[2] = {double(paths[i]) - exact[0][i], double(pictures[i]) - exact[1][i]};
+      for (int read = 0; read < 2; ++read) border[read][beside] += by[read] * by[read];
+      ++count[beside];
     }
-    const double inside = std::sqrt(border[0] / count[0]), beside = std::sqrt(border[1] / count[1]);
-    std::printf("[cards] %-20s beside the tiles' borders %.3f, inside %.3f\n", name, beside, inside);
-    EXPECT_LE(beside, 1.25 * inside + .15);
+    const auto rms = [&](int read, int beside) { return std::sqrt(border[read][beside] / count[beside]); };
+    std::printf("[cards] %-20s beside the tiles' borders %.3f, inside %.3f; the paths' %.3f, %.3f\n", name, rms(1, 1), rms(1, 0), rms(0, 1), rms(0, 0));
+    EXPECT_LE(rms(1, 1), std::max(1.25 * rms(1, 0), rms(0, 1)) + .15);  // where edges happen to lie along borders the paths have it too
     if (const char* to = std::getenv("PLD_CARDS_OUT"))
       for (const auto& [what, bytes] : {std::pair{"exact", &exact[1]}, {"exact-paths", &exact[0]}, {"paths", &paths}, {"pictures", &pictures}}) {
         std::string file = std::string(to) + "/blur-" + name + "." + what + ".ppm";
@@ -342,7 +343,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
           std::fclose(f);
         }
       }
-    EXPECT_LE(now.rms, today.rms + 1.2);
+    EXPECT_LE(now.rms, today.rms + .3);
     EXPECT_LE(now.most, today.most + 20);
   }
   EXPECT_TRUE(tk::noErrors(*dev));

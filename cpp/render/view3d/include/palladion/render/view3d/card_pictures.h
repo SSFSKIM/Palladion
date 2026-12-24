@@ -8,6 +8,7 @@
 
 #include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/coverage2d/layer_view.h"
+#include "palladion/render/loop/residency.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::view3d {
@@ -61,10 +62,11 @@ struct CardPictures {
 //
 // `shutter`: for a frame that engine.shutter makes; without it only one whose 3D is the same throughout has them. That
 // node lays what is drawn from paths, and transparent surfaces, as one sheet among the pictures, so a card between two of
-// those is drawn from its paths too.
+// those, or that goes through one, is drawn from its paths too. `store` tells where the surfaces are; without it they may be
+// anywhere.
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                                   const coverage2d::CpuResources&, const std::shared_ptr<coverage2d::LayerCells>&,
                                                   std::shared_ptr<coverage2d::bin::PathStore> = {}, std::shared_ptr<coverage2d::SoftStore> = {}, bool ordered = true,
-                                                  bool shutter = false);
+                                                  bool shutter = false, loop::ResidentStore* store = nullptr);
 
 }  // namespace palladion::render::view3d
