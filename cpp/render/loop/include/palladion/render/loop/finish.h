@@ -117,7 +117,8 @@ struct alignas(16) FinishRow {
   std::uint32_t flags;
   float bloom, level, contrast, pivot, saturation, grain_amount, dither, peak;
   float shadows[4], lights[4];
-  std::uint32_t width, seed, pad[2];
+  std::uint32_t width, seed;
+  std::uint64_t glow_read_at;  // of glow_read, which the shader's struct ends before
   float to_output[3][4], from_output[3][4];
   float glow_read[16][4];
 };

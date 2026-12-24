@@ -26,12 +26,11 @@ struct Finish {
     float saturation, grainAmount, dither, peak;
     float4 shadows, lights;  // three numbers each
     uint width, seed;
-    uint2 pad;
+    // How a pixel reads the glow, by its place in its cell: the sampler's two reads along an axis, in cells from its own, and what
+    // the second counts for. Behind an address, so that no pixel copies all of them.
+    float4* glowRead;
     float4 toOutput[3];   // FINISH_WIDE: the matrix into the output's primaries, by row, and back
     float4 fromOutput[3];
-    // How a pixel reads the glow, by its place in its cell: the sampler's two reads along an axis, in cells from its own, and what
-    // the second counts for.
-    float4 glowRead[16];
 };
 
 float encodeOne(float x) {

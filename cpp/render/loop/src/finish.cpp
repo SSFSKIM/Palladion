@@ -261,6 +261,7 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
     r.glow_shift = U(std::countr_zero(d.cell));
     const auto& read = design_glow_read(d.cell);
     std::memcpy(r.glow_read, read.data(), sizeof r.glow_read);
+    r.glow_read_at = to.address + offsetof(abi::FinishRow, glow_read);
     r.flags |= kSpread;
   }
   if (s.grains) r.grain = e.address(c.uses[use++][0]);
