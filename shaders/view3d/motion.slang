@@ -35,6 +35,7 @@ struct MotionPush {
 
 // What a pixel of the raster holds, and its motion.
 // `store`: false for the motion alone.
+static bool hereChanges = false;  // the pixel shows a draw that changes its shape
 float2 resolve<let one : bool, let store : bool>(int2 xy) {
     float4 c[4];
     for (int k = 0; k < 4; ++k) c[k] = loadMS(g.color, xy, k);
@@ -59,7 +60,8 @@ float2 resolve<let one : bool, let store : bool>(int2 xy) {
     float2 motion = float2(0);
     if (code != 0.0) {
         const DrawMotion d = g.draws[drawOf(code)];
-        if (changes(d)) motion = shapeMotion(g.shapes, xy, code);
+        hereChanges = changes(d);
+        if (hereChanges) motion = shapeMotion(g.shapes, xy, code);
         else motion = motionOf(d, xy, near, g.scale);
     }
     if (!store) return motion;
@@ -110,8 +112,10 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * pixels, 5u * 4096u), ticket, pixel, g.heads[pixel]);
 }
 
-// `fold`: only the tile's motions, and of those with transparent surfaces its pixels too (regions/shutter_fold.slang).
+// `fold`: only the tile's motions, and of those with transparent surfaces its pixels too (regions/shutter_fold.slang), and of
+// those with a draw that changes its shape: another texture's motions stand where its own are when a later pass would ask.
 static const uint kKeeps = 1u << 30u;  // of such a tile's list
+groupshared uint groupChanges;
 void tile<let one : bool, let glass : bool, let fold : bool>(uint2 group, uint2 place, uint i) {
     const uint2 tiles = (g.size + 15u) / 16u;
     if (g.tiles != nullptr) {
@@ -121,16 +125,18 @@ void tile<let one : bool, let glass : bool, let fold : bool>(uint2 group, uint2 
     const uint2 xy = group * 16u + place;
     const bool ours = all(xy < g.size);
     if (i == 0u) sharedGlass = 0u;
+    if (glass && fold && i == 0u) groupChanges = 0u;
     sharedMotion[i] = 0u;
     if (ours) sharedMotion[i] = packed(resolve<one, !fold>(int2(xy)));
     GroupMemoryBarrierWithGroupSync();
+    if (glass && fold && hereChanges) InterlockedOr(groupChanges, 1u);
     const uint at = group.y * tiles.x + group.x;
     if (!fold || !together(i, g.tolerance, g.own + at, (Fit*)(g.own + 4u * tiles.x * tiles.y) + at)) distinct(i, ours, kMost, g.tolerance, g.own + at);
     if (!glass) return;
     // The transparent layer's motions are the solid one's where it has nothing.
     if (i == 0u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
     route(xy, ours, i, at);
-    if (!fold || groupSeen == 0u) return;
+    if (!fold || (groupSeen == 0u && groupChanges == 0u)) return;
     if (ours) resolve<one, true>(int2(xy));
     if (i == 0u) g.own[at].n |= kKeeps;
 }
