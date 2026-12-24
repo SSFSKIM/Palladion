@@ -23,7 +23,7 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
-// Parameters: of a key view's node the first two; of what moves without the last three; of a frame's all.
+// Parameters: of a key view's node the first two; of what moves without the last two; of a frame's all.
 enum : U { kThrough, kReach, kValues, kStep, kWhole, kOpacity, kAlone, kDivide, kFrom, kPlaces };
 enum Port : U { Seen, Scenes, Keys, Now, NowSeen };  // a frame's has all, the others two
 
@@ -70,6 +70,7 @@ constexpr U kAsk = kList, kEdge = kList + 16, kNear = kList + 32;
 enum class Form : U { Key, Moving, Frame };  // of a node: a key view, what moves in a view, a frame's view
 Form form_of(const NodeShape& n) { return n.inputs.size() > 2 ? Form::Frame : n.inputs[Scenes].size() > 1 ? Form::Moving : Form::Key; }
 Form form_of(const Node& n) { return n.inputs.size() > 2 ? Form::Frame : n.inputs[Scenes].size() > 1 ? Form::Moving : Form::Key; }
+U now_by(const Node& n) { return kNowBy * n.params[kDivide].u; }  // of a frame's and of what moves
 const char* name_of(Form f) { return f == Form::Key ? "key_light." : f == Form::Moving ? "sky_now." : "sky_light."; }
 
 using Uses = std::vector<Used>;
@@ -212,7 +213,7 @@ A own_room(const SizeContext& c) {
 }
 A rest_room(const SizeContext& c) {
   // Of what moves too the surfaces' records are those of the whole view.
-  const A by = form_of(*c.nodes[0]) == Form::Moving ? kNowBy : 1, pixels = A(c.width) * c.height * by * by;
+  const A by = form_of(*c.nodes[0]) == Form::Moving ? now_by(*c.nodes[0]) : 1, pixels = A(c.width) * c.height * by * by;
   return std::min(3 * pixels, c.learned[1] ? roomier(*c.learned[1]) : view3d::first_rest(pixels));
 }
 // Of a frame's key views.
@@ -239,8 +240,8 @@ const view3d::FrameData& view_of(const void* frame) {
 U margin_of(const Node& n, U width, const view3d::FrameData& view) {
   const Form form = form_of(n);
   if (form == Form::Key) return 0;
-  const U own = form == Form::Moving ? (view.width + kNowBy - 1) / kNowBy : view.width;
-  return width < own ? 0 : form == Form::Moving ? (width - own) * kNowBy / 2 : (width - own) / 2;
+  const U by = form == Form::Moving ? now_by(n) : 1, own = (view.width + by - 1) / by;
+  return width < own ? 0 : (width - own) * by / 2;
 }
 constexpr std::size_t even(std::size_t words) { return (words + 3) / 4 * 4; }  // what is read in fours begins at one
 bool carries(const Node& n, const scene::Scene3& s) {
@@ -264,7 +265,7 @@ Sizes sizes(const SizeContext& c) {
     const auto& view = view_of(c.frame);
     const Node& n = *c.nodes[0];
     const Form form = form_of(n);
-    const U margin = margin_of(n, c.width, view), by = form == Form::Moving ? kNowBy : 1;
+    const U margin = margin_of(n, c.width, view), by = form == Form::Moving ? now_by(n) : 1;
     if (c.width != (view.width + 2 * margin + by - 1) / by || c.height != (view.height + 2 * margin + by - 1) / by) throw std::invalid_argument("sky: the node's data is of another size");
     if (form != Form::Key && (!view.source->around || (form == Form::Frame && view.source->around->keys.size() < n.inputs[Keys].size())))
       throw std::invalid_argument("sky: the frame's light from all round is not the node's");
@@ -364,7 +365,7 @@ void record(RecordContext& c) {
       from.now_others = address(SlotRef::input(seen, 0, view3d::SurfacesRest));
       from.now_light = handle(SlotRef::input(Now, 0, view3d::AroundLightPart)), from.now_rest = address(SlotRef::input(Now, 0, view3d::AroundRest));
       from.now_a = handle(SlotRef::input(Now, 0, view3d::AroundA)), from.now_b = handle(SlotRef::input(Now, 0, view3d::AroundB));
-      from.now_room = U(bytes_of(SlotRef::input(Now, 0, view3d::AroundRest)) / view3d::kAroundBytes), from.now_by = kNowBy;
+      from.now_room = U(bytes_of(SlotRef::input(Now, 0, view3d::AroundRest)) / view3d::kAroundBytes), from.now_by = now_by(n);
     }
     if (!row.bytes.empty()) std::memcpy(row.bytes.data(), &from, sizeof from);
     p.take = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), row.address};
@@ -437,8 +438,12 @@ void put_frame(const CpuContext& c, const Quality& quality) {
       put_keys(*d.around, w, h, f);
     }
   }
-  const auto less = [&](const view3d::SurfaceCamera& of) { return every(kNowBy, of, (of.width + kNowBy - 1) / kNowBy, (of.height + kNowBy - 1) / kNowBy); };
-  if (form == Form::Moving) f.camera = less(f.camera), f.by = kNowBy, f.flags |= kParts;
+  const auto less = [&](const view3d::SurfaceCamera& of) {
+    const U by = now_by(n);
+    return every(by, of, (of.width + by - 1) / by, (of.height + by - 1) / by);
+  };
+  if (form == Form::Moving) f.camera = less(f.camera), f.by = now_by(n), f.flags |= kParts;
+  if (form == Form::Frame) f.apart = std::min(2 * n.params[kDivide].u, 4u);
   if (form == Form::Frame && !n.inputs[Now].empty()) f.now = place_of(less(camera(n.params[kFrom].u)));
   // A veil's light counts by its opacity, and so does what is wrong with it.
   const float opacity = form == Form::Key ? 1 : n.params[kOpacity].f[0];
@@ -542,16 +547,16 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
     std::ranges::copy(d_->around->still, bytes.begin() + sizeof f);
     return Value::of(hash_of(bytes.data(), bytes.size()));
   };
-  // What moves: the first view's, or a node of its own.
+  // What moves, and see-through surfaces whether they do or not: the first view's, or a node of its own.
   std::optional<Moving> now;
-  if (moved_ && first)
+  if ((moved_ || alone) && first)
     if (const auto it = now_.find(first->surfaces.index); it != now_.end()) now = it->second;
   const bool taken = now.has_value();
-  if (moved_ && !now) {
+  if ((moved_ || alone) && !now) {
     if (moving_ && !moving_at_) moving_at_ = still_ ? rays::add_scene(b, *moving_) : all;
     if (still_ && !still_at_) still_at_ = moving_ ? rays::add_scene(b, *still_) : all;
     // Without one of the two nobody asks it.
-    now = Moving{b.add(kSkyNow, {Value::of(through), Value::f32(d_->around->reach), values(false), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone)},
+    now = Moving{b.add(kSkyNow, {Value::of(through), Value::f32(d_->around->reach), values(false), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_)},
                        {{Input::of(surfaces)}, {Input::of(all), Input::of(moving_at_.value_or(all)), Input::of(still_at_.value_or(all))}}),
                  surfaces, step};
     now_.emplace(surfaces.index, *now);
@@ -692,14 +697,15 @@ void register_sky(Registry& r) {
       k.params.push_back(p);
     };
     param("through", ParamType::Hash), param("reach", ParamType::F32);
-    if (!key) param("values", ParamType::Hash), param("step", ParamType::U32), param("whole", ParamType::Bool), param("opacity", ParamType::F32), param("alone", ParamType::Bool);
-    if (form == Form::Frame) param("divide", ParamType::U32), param("from", ParamType::U32), param("places", ParamType::Hash);
+    if (!key) param("values", ParamType::Hash), param("step", ParamType::U32), param("whole", ParamType::Bool), param("opacity", ParamType::F32), param("alone", ParamType::Bool), param("divide", ParamType::U32);
+    if (form == Form::Frame) param("from", ParamType::U32), param("places", ParamType::Hash);
     k.output = as_port(0);  // as large as the surfaces
     if (form == Form::Moving)
       k.output = [as = as_port(0)](const TypeArgs& a) {
         ProductType t = as(a);
         Grid& of = t.raster.grid;
-        of = of.kind == Grid::Kind::Extent ? Grid::extent((of.width + kNowBy - 1) / kNowBy, (of.height + kNowBy - 1) / kNowBy) : Grid::frame(of.num, of.den * kNowBy);
+        const U by = kNowBy * a.params[kDivide].u;
+        of = of.kind == Grid::Kind::Extent ? Grid::extent((of.width + by - 1) / by, (of.height + by - 1) / by) : Grid::frame(of.num, of.den * by);
         return t;
       };
     // A frame's has records beside its surfaces' own, which another making of them may order in another way: the two are

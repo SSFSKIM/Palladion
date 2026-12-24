@@ -13,7 +13,7 @@ namespace palladion::render::sky {
 
 inline constexpr std::uint32_t kPoints = 256, kBoxes = 64, kMoments = rays::kMoments, kMostKeys = 2;
 inline constexpr std::uint32_t kMoved = 1, kOpen = 2, kParts = 4, kFront = 8;  // Frame::flags
-inline constexpr std::uint32_t kNowBy = 2;  // what moves is asked about at every second pixel each way
+inline constexpr std::uint32_t kNowBy = 2;  // of a key view's pixels, what moves is asked about at every second each way
 
 struct SkyPoint {
   float way[3], x, y, weight, pad[2];
@@ -33,7 +33,7 @@ struct Frame {
   view3d::SurfaceCamera camera;
   std::uint32_t rays, own, mask, room, list, keys, boxes, draws;
   float reach, weight;
-  std::uint32_t through, flags, by, carry, pad[2];
+  std::uint32_t through, flags, by, carry, apart, pad;
   KeyPlace key[kMostKeys], now;
   MoverBox box[kBoxes];
   SkyPoint point[kPoints];

@@ -57,6 +57,7 @@ inline void register_reader(Registry& r) {
       PassTemplate back;
       back.name = "back " + std::to_string(part), back.kind = gpu::PassKind::Copy;
       back.uses = {{SlotRef::input(0, 0, part), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(Port::Main, part), gpu::Access::Write, gpu::kStageCopy}};
+      if (part) back.uses.push_back({SlotRef::input(0, 0, view3d::AroundLightPart), gpu::Access::Read, gpu::kStageCopy});  // which says where it is defined
       f.passes.push_back(back);
     }
     return f;
