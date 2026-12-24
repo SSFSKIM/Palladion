@@ -132,7 +132,7 @@ inline ir::Hash group_hash(const scene::Scene3& s, const Group& g) {
     put(k.kernel.bytes);
     const std::uint32_t counts[] = {std::uint32_t(k.outputs.size()), k.u_samples, k.v_samples, k.leaf_count, std::uint32_t(k.params.size())};
     put(counts);
-    put(outputs_of(s.draws[m.draw], m));
+    put(outputs_of(s.draw(m.draw), m));
     put(k.domain);
     put(k.params);
   }

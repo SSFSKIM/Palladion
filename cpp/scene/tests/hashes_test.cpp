@@ -769,11 +769,11 @@ TEST(SceneHashes, AnImageOnASurfaceIsHashedWhole) {
 TEST(SceneHashes, ColoursOfVerticesAndOfAFormulaAreHashed) {
   Draw3 d = World().m, painted = d;
   painted.vertex_colors = true;
-  EXPECT_NE(draw3_leaf(d), draw3_leaf(painted));
+  EXPECT_NE(draw3_hash(d), draw3_hash(painted));
   d.color_by = ValueColor{S::SurfaceValue::Formula, 0, 1, make_stop_list({{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}}, S::Interpolation::OkLab, false), 1, 3};
   Draw3 other = d;
   other.color_by->output = 4;
-  EXPECT_NE(draw3_leaf(d), draw3_leaf(other));
+  EXPECT_NE(draw3_hash(d), draw3_hash(other));
 }
 
 /// So do the lines on one.
@@ -781,11 +781,11 @@ TEST(SceneHashes, TheLinesOnASurfaceAreHashedWhole) {
   World w;
   Draw3 d = w.m;
   d.lines = SurfaceLines{4, 5, {.1f, .2f, .3f, .4f}, .02f};
-  std::set<Hash> seen{draw3_leaf(w.m), draw3_leaf(d)};
+  std::set<Hash> seen{draw3_hash(w.m), draw3_hash(d)};
   const auto another = [&](auto change) {
     Draw3 x = d;
     change(*x.lines);
-    EXPECT_TRUE(seen.insert(draw3_leaf(x)).second);
+    EXPECT_TRUE(seen.insert(draw3_hash(x)).second);
   };
   another([](SurfaceLines& l) { ++l.u; });
   another([](SurfaceLines& l) { ++l.v; });
