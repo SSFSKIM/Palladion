@@ -863,7 +863,7 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
 #    dispatch and draw, and into <name>.push.json, from which the library's header gives each block's `size`,
 #    `alignment` and `offset::<field>` (push::<module>::<block>) for a C++ mirror to assert;
 #  * each entry records the pointers of its pushed block that its code reads (spirv_read_pointers), without those marked
-#    `[MayBeNull]` (palladion/gpu/push.slang): the layer refuses a dispatch or draw that pushes one of them null.
+#    `[MayBeNull]`, or `[MayBeNullIn]` for that entry (palladion/gpu/push.slang): the layer refuses a dispatch or draw that pushes one of them null.
 # Carried from the default mode: the `//! patch <entry> <kind>` directives that name an entry point, and `//! targets`.
 # A binding patch names a binding, and a module of this mode has none: refused.
 # New directive: `//! mutation-safe`, the author's declaration that no loop bound, index, address or table index in the
@@ -1125,13 +1125,15 @@ def gpu_block_layouts(module: str, spv_refl: dict, msl_refl: dict | None) -> lis
     return out
 
 
-MAY_BE_NULL = "MayBeNull"  # palladion/gpu/push.slang's MayBeNullAttribute, as the reflection names it
+# palladion/gpu/push.slang's MayBeNullAttribute and MayBeNullInAttribute, as the reflection names them.
+MAY_BE_NULL, MAY_BE_NULL_IN = "MayBeNull", "MayBeNullIn"
+EVERY_ENTRY = frozenset({"*"})
 
 
-def gpu_block_pointers(t: dict, path: str = "", at: int = 0, may: bool = False) -> list[dict]:
-    """Every pointer a pushed block holds: its byte offset, its name from the block on (`steps[2].overlay`) and whether it
-    may be null: `[MayBeNull]` on the field, or on the struct or array it lies in. What a pointer points to is memory, and
-    none of the block."""
+def gpu_block_pointers(t: dict, path: str = "", at: int = 0, may: frozenset = frozenset()) -> list[dict]:
+    """Every pointer a pushed block holds: its byte offset, its name from the block on (`steps[2].overlay`) and the entry
+    points for which it may be null: EVERY_ENTRY by `[MayBeNull]` on the field, or on the struct or array it lies in, and
+    those that `[MayBeNullIn("csA csB")]` there names. What a pointer points to is memory, and none of the block."""
     kind = t.get("kind")
     if kind == "pointer":
         return [{"offset": at, "name": path, "may_be_null": may}]
@@ -1143,7 +1145,9 @@ def gpu_block_pointers(t: dict, path: str = "", at: int = 0, may: bool = False) 
         return []
     out = []
     for f in t.get("fields", []):
-        marked = may or any(a.get("name") == MAY_BE_NULL for a in f.get("userAttribs", []))
+        marks = f.get("userAttribs", [])
+        marked = may.union(EVERY_ENTRY if any(a.get("name") == MAY_BE_NULL for a in marks) else (),
+                           *(a["arguments"][0].split() for a in marks if a.get("name") == MAY_BE_NULL_IN))
         out += gpu_block_pointers(f["type"], f"{path}.{f['name']}" if path else f["name"],
                                   at + f.get("binding", {}).get("offset", 0), marked)
     return out
@@ -1263,6 +1267,9 @@ def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | N
     read = spirv_read_pointers(words)
     blocks = [p["name"] for p in spv_refl.get("parameters", [])]
     held = [{x["offset"]: x for x in gpu_block_pointers(p["type"]["elementType"])} for p in spv_refl.get("parameters", [])]
+    named = {e["name"] for e in spv_refl.get("entryPoints", [])}
+    if stray := {n for block in held for x in block.values() for n in x["may_be_null"]} - EVERY_ENTRY - named:
+        raise ShaderError(f"{module}: [MayBeNullIn] names {sorted(stray)}, which are no entry points of the module")
     buffers = {p["name"]: b["index"] for p in (msl_refl or {}).get("parameters", [])
                for b in p.get("bindings", [p.get("binding", {})]) if b.get("kind") == "constantBuffer"}
     entries = []
@@ -1294,7 +1301,8 @@ def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | N
         if stray := read[e["name"]] - known.keys():
             raise ShaderError(f"{module}: {e['name']} reads pointers at bytes {sorted(stray)} of its pushed block, where the "
                               f"reflection has none")
-        pointers = [(at, known[at]["name"]) for at in sorted(read[e["name"]]) if not known[at]["may_be_null"]]
+        pointers = [(at, known[at]["name"]) for at in sorted(read[e["name"]]) 
+                    if not known[at]["may_be_null"] & {"*", e["name"]}]
         entries.append({"name": e["name"], "stage": stage, "threads": [int(x) for x in tpg], "push": index, "pointers": pointers,
                         "block": block, "mask": mask, "bytes": (sizes[block] if used else 0) if sizes is not None else None})
     if not entries:

@@ -463,7 +463,7 @@ struct Push {
     uint64_t raw;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
-struct Other { uint n; uint* only; };
+struct Other { uint n; uint* only; [MayBeNullIn("csNone csOther")] uint* shared; };
 [[vk::push_constant]] ConstantBuffer<Other> gOther;
 uint of(Ref r, uint i) { return r.own[i] + (r.over != nullptr ? r.over[i] : 0u); }
 [noinline] uint third(uint i) { return g.list[2][i]; }
@@ -480,7 +480,9 @@ void csCall(uint3 t : SV_DispatchThreadID) { g.out[t.x] = third(t.x); }
 [shader("compute")] [numthreads(8, 1, 1)]
 void csFar(uint3 t : SV_DispatchThreadID) { g.out[t.x] = g.far.deep[t.x] + ((uint*)g.raw)[t.x]; }
 [shader("compute")] [numthreads(8, 1, 1)]
-void csOther(uint3 t : SV_DispatchThreadID) { gOther.only[t.x] = gOther.n; }
+void csOther(uint3 t : SV_DispatchThreadID) { gOther.only[t.x] = gOther.n + (gOther.shared != nullptr ? gOther.shared[t.x] : 0u); }
+[shader("compute")] [numthreads(8, 1, 1)]
+void csShared(uint3 t : SV_DispatchThreadID) { gOther.shared[t.x] = gOther.n; }
 [shader("compute")] [numthreads(8, 1, 1)]
 void csNone(uint3 t : SV_DispatchThreadID) {}
 """
@@ -499,8 +501,16 @@ def test_an_entry_records_the_pointers_its_code_reads_and_that_may_not_be_null(t
         "csCall": {"out": 0, "list[2]": 40},
         "csFar": {"out": 0, "far": 80},
         "csOther": {"only": 8},
+        "csShared": {"shared": 16},
         "csNone": {},
     }
+
+
+def test_a_mark_for_an_entry_that_the_module_has_none_of_is_refused(tmp_path):
+    src = tmp_path / "mod.slang"
+    src.write_text(POINTERS.replace("csNone csOther", "csNone csGone"))
+    with pytest.raises(shaderc.ShaderError, match=r"\[MayBeNullIn\] names \['csGone'\]"):
+        shaderc.compile_gpu_module(src, tmp_path / "out", "ns", [str(GPU_MODULES)], SLANGC, SPIRV_VAL, None, False)
 
 
 def spirv_of(tmp_path: Path, body: str) -> list[int]:
