@@ -10,6 +10,7 @@
 #include <string>
 
 #include "corpus.h"
+#include "palladion/ir/footage.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/scene/hashes.h"
 
@@ -185,6 +186,35 @@ TEST(SceneShaders, AFieldIsReadAtTheFramesMomentAndNamedByItsSamples) {
     EXPECT_EQ(c.textures[4].sample->hash, at[0]->textures[4].sample->hash);
     EXPECT_EQ(c.hash == at[k ? k - 1 : 0]->hash, k <= 10 || k > 20) << k;
     EXPECT_EQ(c.hash == other[k]->hash, k <= 20) << k << ": another number in one sample changes the frames beside it alone";
+  }
+}
+
+TEST(SceneShaders, ATextureIsTheFrameThatItsFootageStandsAt) {
+  Package s(60, 1);
+  Spans span{s, {}};
+  styled(s, s.path(0, unit_square()));
+  const auto video = s.footage();  // 30 frames a second
+  s.base(video, P::SampleTime, expr({(s.b.time() + 1.0).id}));
+  const auto screen = s.shader(At::FrameEffect, "Screen", "screen");
+  s.shader_texture(screen, "photo", {}, video);
+  s.pkg->composition->effects = {screen};
+  span.finish(12);
+  const auto b = eval::test::build(s, [&](ir::PackageBuild& pb) {
+    std::map<std::string, std::vector<S::ShaderFieldT>> fields;
+    fields["Screen"] = {shader_field("photo", T::Texture)};
+    eval::test::add_shaders(pb, fields, "module shader;", "1");
+  });
+  ASSERT_TRUE(b);
+  expect_same("a texture that is footage", *b);
+  const auto& pkg = *b->container->package();
+  const auto clip = *ir::footage_of(pkg, *pkg.composition()->nodes()->Get(video)->kind_as_Footage());
+  const auto at = frames(*b);
+  ASSERT_EQ(at.size(), 12u);
+  for (std::int64_t f = 0; f < 12; ++f) {
+    const ShaderCall& c = *at[std::size_t(f)]->effects.at(0);
+    ASSERT_EQ(c.textures.size(), 1u);
+    EXPECT_EQ(clip.frame_of(c.textures[0].image), 30 + f / 2) << f;
+    if (f) EXPECT_EQ(c.hash == at[std::size_t(f - 1)]->effects.at(0)->hash, f % 2 == 1) << f;
   }
 }
 
