@@ -186,6 +186,10 @@ pld_library(pld_loop_fused_outputs SOURCES src/fused_outputs.cpp PUBLIC_DEPS pld
   DEPS pld_loop_fused_shaders pld_motion_composite)
 target_compile_options(pld_loop_fused_outputs PRIVATE ${_pld_loop_prefix_map})
 
+# The finish (finish.h): bloom, halation, grade, grain, and its fused forms over the output kinds.
+pld_library(pld_loop_finish SOURCES src/finish.cpp PUBLIC_DEPS pld_loop_outputs DEPS pld_loop_finish_shaders pld_motion_composite)
+target_compile_options(pld_loop_finish PRIVATE ${_pld_loop_prefix_map})
+
 # Two finished pictures mixed, for a film's passages (mix.h).
 pld_library(pld_loop_mix SOURCES src/mix.cpp PUBLIC_DEPS pld_graph pld_gpu DEPS pld_loop_mix_shaders pld_loop_outputs pld_render_context)
 target_compile_options(pld_loop_mix PRIVATE ${_pld_loop_prefix_map})
@@ -230,6 +234,26 @@ set(_pld_loop_metal_validation "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DE
 if(APPLE)
   set_tests_properties(pld_loop_output_gpu_test PROPERTIES ENVIRONMENT "${_pld_loop_metal_validation}")
 endif()
+
+# The finish's own reference (tests/finish_reference.h), in no production library.
+add_library(pld_loop_finish_reference STATIC tests/finish_reference.cpp)
+target_link_libraries(pld_loop_finish_reference PUBLIC pld_loop_finish pld_loop_output_reference PRIVATE Threads::Threads)
+target_compile_options(pld_loop_finish_reference PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
+set(_pld_loop_finish_deps pld_loop_finish pld_loop_finish_reference pld_loop_check_shaders pld_motion_composite pld_render_context pld_gpu_testkit)
+pld_test(pld_loop_finish_test SOURCES tests/finish_test.cpp DEPS ${_pld_loop_finish_deps})
+target_compile_options(pld_loop_finish_test PRIVATE ${_pld_loop_prefix_map})
+pld_test(pld_loop_finish_gpu_test SOURCES tests/finish_gpu_test.cpp DEPS ${_pld_loop_finish_deps} LABELS gpu)
+target_compile_options(pld_loop_finish_gpu_test PRIVATE ${_pld_loop_prefix_map})
+set_tests_properties(pld_loop_finish_gpu_test PROPERTIES TIMEOUT 900)
+if(APPLE)
+  set_tests_properties(pld_loop_finish_gpu_test PROPERTIES ENVIRONMENT "${_pld_loop_metal_validation}")
+endif()
+
+# The finish of a picture from a file, and what each of its passes takes (by hand, on a GPU).
+add_executable(pld-finish-run tests/finish_run.cpp)
+target_link_libraries(pld-finish-run PRIVATE ${_pld_loop_finish_deps})
+target_compile_options(pld-finish-run PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
+set_target_properties(pld-finish-run PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 # The conversion's identity case, the one test here that links the present path (pld_media, and through it cpp/rhi), as
 # a baseline only ("Beside, not on top"): the kinds' matrix rows held to videoTags (gated), and the present Converter's

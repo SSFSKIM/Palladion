@@ -33,17 +33,41 @@
 #include "output_codes.slang"
 #include "row_cells.slang"
 
+#ifdef FINISHED
+// A picture that is finished where it is coded (finish_outputs.slang): the address of a Finish, as an integer, since Metal allows
+// no pointer to textures in a pushed block.
+#include "finish_picture.slang"
+typedef uint64_t PictureWord;
+struct Texels {
+    Finish finish;
+    float3 at(uint2 xy) { return finished(finish, xy); }
+};
+Texels texelsOf(PictureWord w) {
+    const Texels t = { *(Finish*)w };
+    return t;
+}
+#else
 // A picture an earlier pass stored.
+typedef DescriptorHandle<Texture2D<float4>> PictureWord;
+struct Texels {
+    PictureWord texture;
+    float3 at(uint2 xy) { return texture.Load(int3(int2(xy), 0)).rgb; }
+};
+Texels texelsOf(PictureWord w) {
+    const Texels t = { w };
+    return t;
+}
+#endif
 struct Stored : IPicture {
-    DescriptorHandle<Texture2D<float4>> picture;
-    float3 linearAt(uint2 xy) { return picture.Load(int3(int2(xy), 0)).rgb; }
+    Texels texels;
+    float3 linearAt(uint2 xy) { return texels.at(xy); }
     float3 valueAt(uint2 xy) { return finalValue(linearAt(xy)); }
     float3 encodedAt(uint2 xy) { return encodedValue(linearAt(xy)); }
 };
 struct StoredWide : IPicture {
-    DescriptorHandle<Texture2D<float4>> picture;
+    Texels texels;
     OutputBlock output;
-    float3 linearAt(uint2 xy) { return picture.Load(int3(int2(xy), 0)).rgb; }
+    float3 linearAt(uint2 xy) { return texels.at(xy); }
     float3 valueAt(uint2 xy) { return float3(0); }  // no conversion to 10 bits asks for it
     float3 encodedAt(uint2 xy) { return outputValue(output, linearAt(xy)); }
 };
@@ -56,14 +80,14 @@ struct Rgba8Push {
     uint height;
     uint row0;     // the chunk: rows [row0, row0 + rows)
     uint rows;
-    DescriptorHandle<Texture2D<float4>> picture;
+    PictureWord picture;
 };
 [[vk::push_constant]] ConstantBuffer<Rgba8Push> gRgba8;
 
 void rgbaAt(uint3 t) {
     if (t.x >= gRgba8.width || t.y >= gRgba8.rows) return;
     const uint y = gRgba8.row0 + t.y;
-    const Stored picture = { gRgba8.picture };
+    const Stored picture = { texelsOf(gRgba8.picture) };
     gRgba8.bytes[y * gRgba8.width + t.x] = rgba8Word(picture, uint2(t.x, y));
 }
 
@@ -91,7 +115,7 @@ struct Nv12Push {
     uint pad1;
     uint2* cells;    // of a linear plane (row_cells.slang), or null
     float* output;   // csPackWide: the output's block
-    DescriptorHandle<Texture2D<float4>> picture;
+    PictureWord picture;
 };
 [[vk::push_constant]] ConstantBuffer<Nv12Push> gNv12;
 
@@ -100,7 +124,7 @@ struct Nv12Push {
 [numthreads(64, 1, 1)]
 void csNv12(uint3 t : SV_DispatchThreadID) {
     if (t.y >= gNv12.pairs) return;  // the local pair index, before the base
-    const Stored picture = { gNv12.picture };
+    const Stored picture = { texelsOf(gNv12.picture) };
     nv12Word(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows, gNv12.bytes, gNv12.width, gNv12.height,
              gNv12.pair0 + t.y, t.x);
 }
@@ -118,45 +142,48 @@ void csPack32(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thre
     uint2 part = uint2(0u);
     if (blockInside(t.xy, 3u)) {
         const uint stride = gNv12.pitch / 4u, pair = gNv12.pair0 + t.y;
-        const Stored picture = { gNv12.picture };
+        const Stored picture = { texelsOf(gNv12.picture) };
         part = cellPart(uint2(t.x, pair), nv12Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows,
                                                     gNv12.bytes, stride, gNv12.height * stride, pair, t.x));
     }
     closeCell<64>(gNv12.cells, part, thread, cellOf(group.xy));
 }
 
-// csPack32 for 10-bit samples.
-[shader("compute")]
-[numthreads(32, 2, 1)]
-void csPack10(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
+// csPack32 for 10-bit samples (samples10.slang), in groups of eight squares; a chunk starts at a square's first row.
+void pack10<P : IPicture, S : IShown>(P picture, S shown, uint2 t, uint2 group, uint2 place, uint thread) {
+    const uint stride = gNv12.pitch / 4u, pair = gNv12.pair0 + t.y;
+    const bool mine = blockInside(t, 7u);
+    Block42 b;
+    if (mine) {
+        b = block42(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), shown.topLeft(), t.x * 4u, pair * 2u);
+        keep42<64>(gNv12.rows, b, place);
+    }
+    GroupMemoryBarrierWithGroupSync();
     uint2 part = uint2(0u);
-    if (blockInside(t.xy, 7u)) {
-        const uint stride = gNv12.pitch / 4u, pair = gNv12.pair0 + t.y;
-        const Stored picture = { gNv12.picture };
+    if (mine) {
+        const uint2 first = uint2(t.x * 2u, pair) - place * uint2(2u, 1u), whole = uint2(gNv12.width, gNv12.height) / 2u;
         uint2 words[3];
-        p010Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows, gNv12.bytes, stride,
-                  gNv12.height * stride, pair, t.x, words);
+        write42<64>(shown, gNv12.rows, b, place, int2(first), int2(whole), gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
         part = cellPart10(uint2(t.x, pair), words);
     }
-    closeCell<64>(gNv12.cells, part, thread, cellOf(group.xy));
+    const uint across = (gNv12.width + 127u) / 128u, row = gNv12.pair0 / 2u + 4u * group.y;
+    closeCells<64, 4>(gNv12.cells, part, thread, row * across + group.x, across, (gNv12.height + 3u) / 4u - row);
+}
+[shader("compute")]
+[numthreads(32, 8, 1)]
+void csPack10(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 place : SV_GroupThreadID, uint thread : SV_GroupIndex) {
+    const Stored picture = { texelsOf(gNv12.picture) };
+    const ShownSrgb shown = {};
+    pack10(picture, shown, t.xy, group.xy, place.xy, thread);
 }
 
 // csPack10 for the outputs beside sRGB.
 [shader("compute")]
-[numthreads(32, 2, 1)]
-void csPackWide(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
-    uint2 part = uint2(0u);
-    if (blockInside(t.xy, 7u)) {
-        const uint stride = gNv12.pitch / 4u, pair = gNv12.pair0 + t.y;
-        const uint2 source = uint2(gNv12.srcWidth, gNv12.srcHeight);
-        const OutputBlock output = { gNv12.output, 0u };
-        const StoredWide picture = { gNv12.picture, output };
-        uint2 words[3];
-        if (sitedTopLeft(output)) p010Sited(picture, source, gNv12.rows, gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
-        else p010Block(picture, source, gNv12.rows, gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
-        part = cellPart10(uint2(t.x, pair), words);
-    }
-    closeCell<64>(gNv12.cells, part, thread, cellOf(group.xy));
+[numthreads(32, 8, 1)]
+void csPackWide(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 place : SV_GroupThreadID, uint thread : SV_GroupIndex) {
+    const ShownOutput shown = { { gNv12.output, 0u } };
+    const StoredWide picture = { texelsOf(gNv12.picture), shown.o };
+    pack10(picture, shown, t.xy, group.xy, place.xy, thread);
 }
 
 // ---- NV12 into an encoder surface's planes ------------------------------------------------------------------------
@@ -172,7 +199,7 @@ struct PlanesPush {
     uint pad0;
     uint pad1;
     float* output;   // csPlanesWide: the output's block
-    DescriptorHandle<Texture2D<float4>> picture;
+    PictureWord picture;
     DescriptorHandle<RWTexture2D<float>> luma;     // R8Unorm (csPlanes10: R16Unorm), the even extent
     DescriptorHandle<RWTexture2D<float2>> chroma;  // RG8Unorm (csPlanes10: RG16Unorm), Cb and Cr, half of it
 };
@@ -184,29 +211,37 @@ struct PlanesPush {
 void csPlanes(uint3 t : SV_DispatchThreadID) {
     if (t.y >= gPlanes.pairs) return;  // the local pair index, before the base
     if (t.x * 2u >= gPlanes.width) return;
-    const Stored picture = { gPlanes.picture };
+    const Stored picture = { texelsOf(gPlanes.picture) };
     planesBlock(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), gPlanes.rows, gPlanes.luma, gPlanes.chroma,
                 uint2(t.x, gPlanes.pair0 + t.y));
 }
 
-// csPlanes for 10-bit samples.
+// csPlanes for 10-bit samples (samples10.slang): a group is a square, and a chunk starts at one's first row.
+void planes10<P : IPicture, S : IShown>(P picture, S shown, uint2 t, uint2 place) {
+    const bool mine = t.y < gPlanes.pairs && t.x * 2u < gPlanes.width;
+    const uint2 block = uint2(t.x, gPlanes.pair0 + t.y);
+    Block22 b;
+    if (mine) {
+        b = block22(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), shown.topLeft(), block);
+        keepColour<8>(place, colourOf(gPlanes.rows, b.sum * 0.25));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const Place at = { place, int2(block - place), int2(uint2(gPlanes.width, gPlanes.height) / 2u) };
+    if (mine) write22(shown, gPlanes.rows, b, at, gPlanes.luma, gPlanes.chroma, block);
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csPlanes10(uint3 t : SV_DispatchThreadID) {
-    if (t.y >= gPlanes.pairs || t.x * 2u >= gPlanes.width) return;
-    const Stored picture = { gPlanes.picture };
-    planes10Block(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), gPlanes.rows, gPlanes.luma, gPlanes.chroma,
-                  uint2(t.x, gPlanes.pair0 + t.y));
+void csPlanes10(uint3 t : SV_DispatchThreadID, uint3 place : SV_GroupThreadID) {
+    const Stored picture = { texelsOf(gPlanes.picture) };
+    const ShownSrgb shown = {};
+    planes10(picture, shown, t.xy, place.xy);
 }
 
 // csPlanes10 for the outputs beside sRGB.
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csPlanesWide(uint3 t : SV_DispatchThreadID) {
-    if (t.y >= gPlanes.pairs || t.x * 2u >= gPlanes.width) return;
-    const uint2 source = uint2(gPlanes.srcWidth, gPlanes.srcHeight), block = uint2(t.x, gPlanes.pair0 + t.y);
-    const OutputBlock output = { gPlanes.output, 0u };
-    const StoredWide picture = { gPlanes.picture, output };
-    if (sitedTopLeft(output)) planes10Sited(picture, source, gPlanes.rows, gPlanes.luma, gPlanes.chroma, block);
-    else planes10Block(picture, source, gPlanes.rows, gPlanes.luma, gPlanes.chroma, block);
+void csPlanesWide(uint3 t : SV_DispatchThreadID, uint3 place : SV_GroupThreadID) {
+    const ShownOutput shown = { { gPlanes.output, 0u } };
+    const StoredWide picture = { texelsOf(gPlanes.picture), shown.o };
+    planes10(picture, shown, t.xy, place.xy);
 }

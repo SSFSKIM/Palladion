@@ -34,7 +34,7 @@ struct OverlayPush {
   A records;
   U width, height;
   A tiles;
-  U shift = 0, pad = 0;
+  U shift = 0, grey = 0;
 };
 static_assert(sizeof(ViewPush) == check::push::check::gView::size && sizeof(OverlayPush) == check::push::check::gOverlay::size);
 
@@ -72,7 +72,7 @@ void producer(Registry& r, const char* kind, const char* form, const char* entry
 
 // With the surface kinds' two planes, or the linear ones, and engine.out.surface10 as `form` has it; the overlay as
 // motion.overlay.v1, or as v2.
-std::shared_ptr<const RegistrySnapshot> registry(FusedOutput form, bool tiled) {
+std::shared_ptr<const RegistrySnapshot> registry(FusedOutput form, bool tiled, bool grey = false) {
   const bool one_plane = linear(form);
   Registry r;
   register_today_kinds(r);
@@ -117,8 +117,8 @@ std::shared_ptr<const RegistrySnapshot> registry(FusedOutput form, bool tiled) {
     });
     return r.freeze();
   }
-  producer(r, "engine.overlay2d", regions::kOverlay, "csOverlay", [](RecordContext& c, gpu::PassEncoder* e) {
-    const OverlayPush p{e->address(c.uses[0][0]), c.width, c.height, 0};
+  producer(r, "engine.overlay2d", regions::kOverlay, "csOverlay", [grey](RecordContext& c, gpu::PassEncoder* e) {
+    const OverlayPush p{e->address(c.uses[0][0]), c.width, c.height, 0, 0, grey};
     e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   });
   return r.freeze();
@@ -252,7 +252,7 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
   PLD_GPU_OPEN(dev, tk::options());
   std::printf("[outputs] device %s\n", tk::validationTag(*dev).c_str());
   // Whole words, straddling words, padded columns and rows, a frame of one block; a background alone has no input.
-  constexpr std::pair<U, U> extents[] = {{128, 72}, {1366, 11}, {1367, 13}, {1368, 11}, {65, 33}, {1, 1}, {2, 2}, {130, 7}, {17, 9}};
+  constexpr std::pair<U, U> extents[] = {{128, 72}, {1366, 35}, {1367, 37}, {1368, 11}, {65, 33}, {1, 1}, {2, 2}, {130, 7}, {17, 9}};
   constexpr Inputs inputs[] = {{true, true, "AgX"}, {true, false, "AgX"}, {false, true, "AgX"}, {false, false, "AgX"},
                                {true, true, "test:reinhard-w4"}};
   for (FusedOutput form : kFusedOutputs) {
@@ -285,7 +285,7 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
             if (linear(form)) tiles = tight(tiles, form, width, height);
             EXPECT_TRUE(tiles == fused) << "from the overlay's tiles";
           }
-          if (ns && width >= 1366) EXPECT_GT(chunks, 1u);
+          if (ns && width >= 1366 && height > kLumaSquare) EXPECT_GT(chunks, 1u);
           if (in.view && width > 2) {  // of many colours, so that equal bytes say something
             EXPECT_GT(std::set<std::uint8_t>(chain.begin(), chain.end()).size(), 16u);
           }
@@ -309,7 +309,8 @@ TEST(FusedOutputsGpu, AddedLightStopsAtTheBrighterOfWhiteAndWhatIsUnderIt) {
   constexpr U kWidth = 128, kHeight = 72;
   for (const auto& [form, output, white] : {std::tuple{FusedOutput::LinearWide, "PQ", 573u}, {FusedOutput::Linear10, "sRGB", 940u}}) {
     SCOPED_TRACE(output);
-    const auto reg = registry(form, false);
+    // Without hue: luma allows for the chroma about a pixel, which would move it.
+    const auto reg = registry(form, false, true);
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
     ASSERT_TRUE(pl) << why;
