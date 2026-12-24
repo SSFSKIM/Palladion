@@ -5768,11 +5768,14 @@ std::vector<Action> toStartHeavy(const WorldConfig& w, std::uint32_t outstanding
   EXPECT_TRUE(prefix) << w.name;
   return prefix.value_or(std::vector<Action>{});
 }
+std::vector<std::pair<WorldConfig, std::vector<Action>>> heavyStarts() {
+  std::vector<std::pair<WorldConfig, std::vector<Action>>> out;
+  for (const WorldConfig& w : {startHeavy("alone"), startHeavy("ahead"), startHeavy("edit"), startHeavyOfTwo()})
+    out.emplace_back(w, toStartHeavy(w, std::uint32_t(w.core.tq), 3));  // light frames of 1 run, as many as T_q holds
+  return out;
+}
 TEST(Start, LightFramesDoNotKeepItWaiting) {
-  for (const auto& [w, prefix] : {std::pair{startHeavy("alone"), toStartHeavy(startHeavy("alone"), 2, 3)},
-                                  {startHeavy("ahead"), toStartHeavy(startHeavy("ahead"), 3, 3)},
-                                  {startHeavy("edit"), toStartHeavy(startHeavy("edit"), 2, 3)},
-                                  {startHeavyOfTwo(), toStartHeavy(startHeavyOfTwo(), 2, 3)}}) {
+  for (const auto& [w, prefix] : heavyStarts()) {
     SCOPED_TRACE(w.name);
     const Result r = run(w, prefix);
     EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
@@ -5780,8 +5783,10 @@ TEST(Start, LightFramesDoNotKeepItWaiting) {
     EXPECT_EQ(r.witness.ends, std::set<std::string>{w.jobs.size() > 1 ? "none;none;" : "none;"});
     EXPECT_GT(r.witness.startsRefused, 0u);
     EXPECT_GT(r.witness.startsAhead, 0u);
-    expectRed(w, Mutation::StartRefusedIsPassed, "start: position", prefix);
   }
+}
+TEST(Start, RefusedIsPassed) {
+  for (const auto& [w, prefix] : heavyStarts()) expectRed(w, Mutation::StartRefusedIsPassed, "start: position", prefix);
 }
 TEST(Start, Worlds) {
   using Ends = std::set<std::string>;
