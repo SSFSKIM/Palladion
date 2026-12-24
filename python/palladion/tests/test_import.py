@@ -109,3 +109,10 @@ print(json.dumps({"subpackages": len(subs), "names": len(join), "all_is_join": p
     out = json.loads(subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout)
     assert out["subpackages"] >= 10 and out["names"] > 100, out  # the join found the vocabulary
     assert out["all_is_join"] and out["rebound"] == [] and out["run"], out
+
+
+def test_the_scenes_time_is_named_by_the_package_and_hides_no_module():
+    import palladion
+    from palladion import expr
+
+    assert palladion.time is expr.time and "time" not in palladion.__all__

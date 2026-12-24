@@ -131,6 +131,16 @@ def test_what_no_plane_holds_and_what_a_line_has_go_by_a_value_are_refused_by_na
         s.to_wire()
 
 
+def test_points_of_values_that_numbers_tilted_are_refused_by_name() -> None:
+    v = P.ValueTracker(1.)
+    x = P.Line((0, 0, 0), (1, v.value, 0)).rotate(TILT, axis=RIGHT)
+    s = P.Scene(fps=10)
+    s.add(x)
+    s.play(P.Rotate(x, 1., axis=RIGHT))
+    with pytest.raises(NotImplementedError, match="turns <Line>.*Have a value turn it from the start"):
+        s.to_wire()
+
+
 def test_a_tilt_that_nothing_turns_stays_in_the_points() -> None:
     x, y = P.Square().rotate(TILT, axis=RIGHT), P.Square()
     s = P.Scene(fps=10)

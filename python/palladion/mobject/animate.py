@@ -1248,9 +1248,14 @@ class _View:
         node = self._real.node
         c = self._vs.captured
         W = [[node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]
-        pts = []
-        for p in np.asarray(local(which == "anchor"), dtype=float):
-            x = [add(add(add(W[i][0] * p[0] if p[0] else 0.0, W[i][1] * p[1] if p[1] else 0.0), 0.0), W[i][3])
+        pts, own = [], local(which == "anchor")
+        if own.dtype == object and c:  # points of values, as they are then
+            from palladion.animation._warp import captured
+
+            own = np.array(captured([X.lift(v) for v in own.reshape(-1)]), dtype=object).reshape(own.shape)
+        for p in own if own.dtype == object else own.astype(float):
+            p = [fold(v) for v in p]
+            x = [add(add(*(0.0 if not is_expr(v) and v == 0 else W[i][j] * v for j, v in enumerate(p[:2]))), W[i][3])
                  for i in range(3)]  # the path is planar in its node: z is the node's
             for op in ops:
                 if op[0] == "shift":

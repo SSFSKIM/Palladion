@@ -948,15 +948,16 @@ class VMobject(VectorFamily, Mobject):
         self._lower_to_node()
 
     def _has_depth(self) -> bool:
-        """Whether numbers have given its points a depth, which its node, that draws x and y, does not hold."""
-        return self._pts.dtype != object and bool(np.any(np.abs(self._pts[:, 2]) > 1e-12))
+        """Whether its points have a depth, which its node, that draws x and y, does not hold."""
+        z = self._pts[:, 2]
+        return any(is_expr(fold(v)) or abs(v) > 1e-12 for v in z) if z.dtype == object else bool(np.any(np.abs(z) > 1e-12))
 
     def _in_one_plane(self) -> bool:
-        return _flat(self._pts) is not None
+        return self._pts.dtype == object or _flat(self._pts) is not None
 
     def _lie_flat(self) -> None:
         """Before a play turns it in space: its points in a plane of their own, which the node turns, where they lie in one."""
-        if self._live or self._in_layout() or type(self.node) is not Path or not self._in_one_plane():
+        if self._live or self._in_layout() or type(self.node) is not Path or _flat(self._pts) is None:
             return
         self._fold()
         self._stand_apart((), _SPACE)
