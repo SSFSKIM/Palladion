@@ -229,7 +229,10 @@ struct Drawer {
       std::vector<std::pair<std::string, A>> demands;
       out.clear();
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out, nullptr, &demands));
-      if (demands.empty()) return ASSERT_EQ(out.size(), std::size_t(ask.width) * ask.height * 4);
+      if (demands.empty()) {
+        ASSERT_EQ(out.size(), std::size_t(ask.width) * ask.height * 4);
+        return;
+      }
       known.capacities = f.capacities;
     }
   }
@@ -267,7 +270,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
   for (const auto& [name, s] : shots) {
     SCOPED_TRACE(name);
     const auto desc = describe(meshes, s);
-    EXPECT_TRUE(scene::validate_description(*desc, 1).empty());
+    EXPECT_TRUE(scene::validate_description(*desc, 1).items().empty());
     std::vector<std::uint8_t> got;
     const auto from = std::chrono::steady_clock::now();
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .transform = "Khronos PBR Neutral"}, got));
