@@ -10,10 +10,11 @@ import pytest
 from palladion import rate
 from palladion.core import Scene, Tracker
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.rig.paces import mix
 from palladion.rig.skeleton import Skeleton
 from palladion.rig.stance import EASY, Stance, answer, leaned
 from palladion.rig.tests.test_drawings import evaluated, number
-from palladion.rig.walk import GAITS, LONGEST, NATURAL, Gait, Sole, Walk, mix
+from palladion.rig.walk import GAITS, LONGEST, NATURAL, Gait, Sole, Walk
 
 SOLE = Sole(.09, .06, .13)
 

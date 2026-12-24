@@ -301,8 +301,13 @@ class Pose(_Mapping):
         return "<Pose " + ", ".join(one(c, v) for c, v in self._says.items()) + ">"
 
 
-def mix(a: Pose, b: Pose, share: float) -> Pose:
-    """The pose on the way from `a` (0) to `b` (1), or past either; what only one of them says goes to and from its rest."""
+def mix(a, b, share: float):
+    """The pose on the way from `a` (0) to `b` (1), or past either; what only one of them says goes to and from its rest. Or the way of
+    walking between two, a `Gait` or a `Paces`."""
+    if not isinstance(a, Pose):
+        from .paces import mix as between
+
+        return between(a, b, share)
     a._same(b)
     at = a.of.value_at_rest
 

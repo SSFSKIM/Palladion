@@ -6,7 +6,7 @@ a foot on the ground stays where it was put. The foot is held by its sole, not b
 stands, and rolls off over the ball.
 
 A `Gait` says how one walks, in numbers that don't know the figure: lengths are shares of the leg. Between any two gaits
-there are others (`mix`), one gait can be pushed, and each step may have its own, so that a walk grows into a run.
+there are others (`paces.mix`), one gait can be pushed, and each step may have its own, so that a walk grows into a run.
 
 Between walks a figure stands, as it was drawn or in a `stance.Stance`, which the last steps bring it into. `then` and `stand` go
 on from there: it is all one walk along one q, worked out once, in numpy, as one table (`Walk.table`); in a frame a figure
@@ -78,16 +78,11 @@ class Gait:
         return replace(self, **grown, toes_off=min(by * self.toes_off, 1.35), stride=self.stride * by ** .35, drag=self.drag * by ** .5)
 
 
-def mix(a: Gait, b: Gait, share: float) -> Gait:
-    """The gait on the way from `a` (0) to `b` (1)."""
-    return Gait(**{f.name: (1 - share) * getattr(a, f.name) + share * getattr(b, f.name) for f in fields(Gait)})
-
-
 NATURAL = Gait()
 #: What a figure walks like when nothing is said: past life, so that it reads at a glance, and short of a manner (the owner's
 #: choice among six, 2026-12-24).
 USUAL = NATURAL.pushed(1.3)
-#: Ways of walking by name. Each can be pushed further or held back (`pushed`), and any two mixed (`mix`).
+#: Ways of walking by name. Each can be pushed further or held back (`pushed`), and any two mixed (`paces.mix`).
 GAITS: dict[str, Gait] = {
     "usual": USUAL,
     "natural": NATURAL,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import math
 from fractions import Fraction
-from typing import Mapping
+from typing import Mapping, Sequence
 
 import numpy as np
 
@@ -18,7 +18,7 @@ from palladion.timeline.animation import Animation, Change, _Anchor
 
 from . import walk as G
 from .figure import Rig
-from .paces import PACES, Going, Legs, Paces
+from .paces import PACES, Going, Legs, Paces, blend, over
 from .places import is_place
 from .reads import current_value, now
 from .pose import Pose, act
@@ -186,9 +186,13 @@ def _ends_at(item) -> float:
 
 class Walk(Animation):
     """Walks to a place, `to=` a point or an object, or `by=` a distance (below 0 to the left). A foot on the ground does not
-    slide, whatever the distance, the time or the ease. `mood`: a way of walking by name ("tired", "proud", "sneaky", "run", ...) or a
-    `Gait`; `stand="easy"`: it comes to stand at ease on one leg, and not as it was drawn; `stride=`, `bounce=`, `lean=`, `swing=` and any other number of a `Gait` change it, and `push` says the whole of it louder
-    (above 1) or quieter. `ground`: the ground's height at a place x of the figure's own space, or a function plotted there.
+    slide, whatever the distance, the time or the ease. `mood`: a way of walking by name ("tired", "proud", "sneaky", "run", ...), so much
+    of one or several, `{"tired": .4, "sneaky": .3}`, or a `Gait`, and in a list one after the other, `["sneaky", "run"]`; `stand="easy"`: it comes to stand at ease on one leg, and not as it was drawn; `stride=`, `bounce=`, `lean=`, `swing=` and any
+    other number of a `Gait` change it, and `push` says the whole of it louder (above 1) or quieter. `ground`: the ground's height at a
+    place x of the figure's own space, or a function plotted there.
+
+    A figure with two pairs of legs or more, drawn from the side (`P.Rig(profile="right")`), goes on all of them: by "walk", "trot",
+    "canter", "gallop", "bound", by the moods above, or by a `Paces` and its numbers.
 
     It takes the time its steps take, the arms' coming to rest included; `run_time` plays it in another. A walk is added to
     the pose, so she walks and waves; while her feet are on the ground it is the walk that has her legs. One walk begins
@@ -197,24 +201,20 @@ class Walk(Animation):
     _SETS_VALUES = True
     _known = False
 
-    def __init__(self, rig: Rig, to=None, *, by: float | None = None, mood: str | G.Gait = "usual", push: float = 1.0, stand=..., first: str | None = None,
+    def __init__(self, rig: Rig, to=None, *, by: float | None = None, mood: str | Mapping[str, float] | G.Gait | Paces | Sequence = "usual", push: float = 1.0, stand=..., first: str | None = None,
                  ground=None, facing: str | None = None, run_time=None, rate_func=linear, key: str | None = None, **gait):
         if not isinstance(rig, Rig):
             raise TypeError(f"a walk is a rig's, not a {type(rig).__name__}'s")
         if (to is None) == (by is None):
             raise ValueError("a walk goes `to` a place or `by` a distance: say one of them")
         ways, kind = (PACES, Paces) if isinstance(rig.limbs, Legs) else (G.GAITS, G.Gait)
-        if isinstance(mood, str) and mood not in ways:
-            import difflib
-
-            near = difflib.get_close_matches(mood, ways, 3)
-            raise ValueError(f"no way of walking is called {mood!r}: " + (f"did you mean {_list(near)}?" if near else f"there are {_list(ways)}"))
-        how = ways[mood] if isinstance(mood, str) else mood
-        if not isinstance(how, kind):
-            raise TypeError(f"mood: this figure goes on {'four legs, by a `Paces`' if kind is Paces else 'two legs, by a `Gait`'}, not {how!r}")
+        how = [self._manner(m, ways, kind) for m in (mood if isinstance(mood, (list, tuple)) else [mood])]
         if odd := set(gait) - {f.name for f in dataclasses.fields(kind)}:
             raise TypeError(f"Walk({sorted(odd)[0]}=...): a walk takes {_list(f.name for f in dataclasses.fields(kind))}")
-        how = (how if push == 1 else how.pushed(push)).but(**gait)
+        how = [(h if push == 1 else h.pushed(push)).but(**gait) for h in how]
+        if kind is Paces and (facing not in (None, "right" if rig.limbs.s > 0 else "left") or stand not in (..., None, "drawn")):
+            raise ValueError("a figure on four legs goes the way it was drawn to look, and stands as it was drawn: " +
+                             ("leave out stand=, and set a pose where it stops" if stand not in (..., None, "drawn") else "leave out facing=, and turn it by `flip(P.UP)`"))
         if by is None:
             p = to.get_center() if isinstance(to, Mobject) else as_point(to, "Walk.to")
             to = float(rig._inwards(p, captured=False)[0]) - rig.skeleton.rest[rig.skeleton.root][0]
@@ -239,6 +239,31 @@ class Walk(Animation):
         super().__init__(rig, run_time=self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
         self.suspend_mobject_updating = False
 
+    @staticmethod
+    def _manner(mood, ways: Mapping, kind: type):
+        """A way of walking by its name, or by so much of several."""
+        shares = {mood: 1.0} if isinstance(mood, str) else mood if isinstance(mood, Mapping) else {}
+        for name in shares:
+            if name not in ways:
+                import difflib
+
+                near = difflib.get_close_matches(name, ways, 3) if isinstance(name, str) else ()
+                raise ValueError(f"no way of walking is called {name!r}: " + (f"did you mean {_list(near)}?" if near else f"there are {_list(ways)}"))
+        if shares:
+            return blend([(ways["usual"], 1 - sum(shares.values())), *((ways[n], share) for n, share in shares.items())])
+        if not isinstance(mood, kind):
+            raise TypeError(f"mood: this figure goes on {'four legs, by a `Paces`' if kind is Paces else 'two legs, by a `Gait`'}, not by a {type(mood).__name__}")
+        return mood
+
+    def _by_step(self, by: float) -> list:
+        """How it goes, as its legs are told it: on two, of several ways one after the other, a gait for each step."""
+        if len(self._how) == 1 or isinstance(self._rig.limbs, Legs):
+            return self._how
+        steps, far = [], abs(by) / self._rig.limbs.leg
+        while sum(g.stride for g in steps) < far - .5 * self._how[-1].stride or not steps:
+            steps = [over(self._how, (k + .5) / (len(steps) + 1)) for k in range(len(steps) + 1)]
+        return steps
+
     def _stands(self) -> dict:
         """The figure's walking numbers at this line of the script."""
         steps = self._rig._steps
@@ -253,10 +278,10 @@ class Walk(Animation):
         at = before.far if before is not None else row["x"] if off else 0.0
         by = to - at if by is None else by
         if before is not None:
-            walk = before._walk.then(by, self._how, **self._more)
+            walk = before._walk.then(by, self._by_step(by), **self._more)
         else:
             walk = Going(rig.limbs, by, self._how, ground=self._ground, row=row if off else None, first=self._more["first"]) if isinstance(rig.limbs, Legs) else \
-                G.Walk(rig.skeleton, by, self._how, sole=rig._sole, ground=self._ground, begins=None, row=row if off else None, **self._more)
+                G.Walk(rig.skeleton, by, self._by_step(by), sole=rig._sole, ground=self._ground, begins=None, row=row if off else None, **self._more)
         # `far`: how far the figure is then from where it was drawn, along the ground.
         self.__dict__.update(_walk=walk, _from=walk.stops[-2], _was=row, _broke_off=off, far=float(walk.parts[-1].falls[-1]),
                              steps=walk.parts[-1].steps, seconds=walk.seconds(len(walk.parts) - 1))

@@ -7,7 +7,7 @@ A `Paces` says when in a round each foot lands and how much of the round it stay
 its way evenly, each foot is put down where it will have the middle of its stand under its own hip, the hips and the shoulders
 sink and rise over the feet that carry them, and where the two pairs come together under the belly and go apart again, as in a
 gallop, the back rounds and stretches. So a walk, a trot and a gallop are the same few lines, and between two of them there is a
-third (`walk.mix`)."""
+third (`mix`)."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from palladion import expr as X
 
 from .skeleton import SIDES, Moves, Reach, Skeleton
 from .stance import breathing
-from .walk import SOFT, Limbs, Sole, Walk, _Down, _smooth, _through
+from .walk import SOFT, Gait, Limbs, Sole, Walk, _Down, _smooth, _through
 
 #: Rounds after the last foot has come down in which the body comes to rest.
 SETTLE = .5
@@ -44,6 +44,7 @@ class Paces:
     lift: float = .13  #: how high a foot comes in the air
     fold: float = .75  #: how far the paw folds behind there
     toes_off: float = .5  #: how steep the foot stands as it leaves
+    reach: float = 0.0  #: how far a foot in the air is flung behind where it left, and before where it lands
     bounce: float = -.012  #: how far hips and shoulders give over the feet that carry them; below 0 they rise over them
     rock: float = 0.0  #: how far the hips go up as the fore feet are down, and the shoulders over the hind feet, where a pair lands together
     arch: float = 0.0  #: how far the back rounds as the feet come together under the belly, and stretches as they part
@@ -58,14 +59,14 @@ class Paces:
 
     def pushed(self, by: float) -> "Paces":
         """The same said louder (above 1) or quieter."""
-        grown = {n: by * getattr(self, n) for n in ("lift", "fold", "bounce", "rock", "arch", "crouch", "neck", "head", "nod", "slide")}
+        grown = {n: by * getattr(self, n) for n in ("lift", "fold", "bounce", "rock", "arch", "crouch", "neck", "head", "nod", "slide", "reach")}
         return replace(self, **grown, toes_off=min(by * self.toes_off, 1.2), stride=self.stride * by ** .35)
 
 
 NATURAL = Paces()
 TROT = Paces(stride=2.05, pace=1.75, down=.43, hind=(0.0, .5), fore=(.5, 0.0), lift=.22, fold=1.0, toes_off=.6, bounce=.045, neck=-.06, nod=.02, slide=.18)
-GALLOP = Paces(stride=4.0, pace=2.35, down=.25, hind=(0.0, .11), fore=(.43, .55), lift=.34, fold=1.25, toes_off=.8, bounce=.05, rock=.075, arch=.34, crouch=.05,
-               neck=.22, head=-.12, nod=.05, slide=.22)
+GALLOP = Paces(stride=4.0, pace=2.35, down=.25, hind=(0.0, .11), fore=(.43, .55), lift=.36, fold=1.25, toes_off=.9, reach=.2, bounce=.06, rock=.085, arch=.56,
+               crouch=.05, neck=.22, head=-.12, nod=.05, slide=.26)
 #: Ways of going on four legs by name; the names of a walk on two legs that mean the same are the same.
 PACES: dict[str, Paces] = {
     "usual": NATURAL.pushed(1.3),
@@ -73,16 +74,16 @@ PACES: dict[str, Paces] = {
     "walk": NATURAL,
     "trot": TROT,
     "jog": TROT,
-    "canter": Paces(stride=2.7, pace=1.6, down=.37, hind=(0.0, .28), fore=(.30, .58), lift=.27, fold=1.1, toes_off=.7, bounce=.05, rock=.07, arch=.13, neck=0.0,
+    "canter": Paces(stride=2.7, pace=1.6, down=.37, hind=(0.0, .28), fore=(.30, .58), lift=.27, fold=1.1, toes_off=.7, reach=.08, bounce=.05, rock=.07, arch=.2, neck=0.0,
                     nod=.07, slide=.2),
     "gallop": GALLOP,
     "run": GALLOP,
-    "bound": Paces(stride=2.9, pace=1.9, down=.30, hind=(0.0, .03), fore=(.47, .53), lift=.34, fold=1.1, toes_off=.9, bounce=.08, rock=.14, arch=.36, neck=-.05,
+    "bound": Paces(stride=2.9, pace=1.9, down=.30, hind=(0.0, .03), fore=(.47, .53), lift=.34, fold=1.1, toes_off=.9, reach=.12, bounce=.08, rock=.14, arch=.5, neck=-.05,
                    nod=.04, slide=.2),
     "proud": TROT.but(stride=1.5, pace=1.25, down=.44, lift=.42, fold=1.35, bounce=.07, neck=-.32, head=.22, nod=.03),
     "happy": TROT.but(stride=1.8, pace=1.95, down=.38, lift=.32, fold=1.2, bounce=.09, neck=-.22, head=.05, nod=.07),
     "hurried": TROT.but(stride=1.8, pace=2.5, down=.46, lift=.17, bounce=.03, neck=.05),
-    "tired": NATURAL.but(stride=1.0, pace=.7, down=.70, lift=.05, fold=.4, toes_off=.3, crouch=.05, neck=.55, head=-.05, nod=.13, bounce=.015),
+    "tired": NATURAL.but(stride=1.0, pace=.7, down=.70, lift=.05, fold=.4, toes_off=.3, crouch=.05, neck=.8, head=-.1, nod=.13, bounce=.015),
     "sneaky": NATURAL.but(stride=1.15, pace=.55, down=.70, lift=.24, fold=1.2, crouch=.24, neck=.62, head=-.5, nod=.02, slide=.34, bounce=0.0),
 }
 
@@ -98,6 +99,7 @@ class _Step(NamedTuple):
     high: float
     fold: float
     leave: float
+    reach: float
 
 
 class _Stands(dict):
@@ -109,36 +111,46 @@ class _Stands(dict):
 class _Way:
     """From standing to standing, along its own q."""
 
-    def __init__(self, walk: "Going", by: float, gait: Paces, a: dict, start: float):
-        self.walk, self.gait, self.a, self.x0 = walk, gait, a, start
-        L, stride = walk.leg, gait.stride * walk.leg
-        self.falls = np.array([start, start + by])
-        self.ramp = .9 + .2 * max(gait.stride - 2, 0)
-        self.round = max(abs(by) / stride + self.ramp, 1.0)
-        self.ramp = min(self.ramp, self.round / 2)
-        self.way = 1 if by >= 0 else -1
-        self.steps, self.loud = max(1, round(self.round)), min(1.0, abs(by) / (self.round - self.ramp) / stride)
-        when = walk.when(gait)
-        lifts = lambda foot, k: k + when[foot] - (1 - self._down_for(k + when[foot]))  # noqa: E731
-        free = min(when, key=lambda f: (lifts(f, 1) % 1 - lifts(walk.feet[0], 1) % 1) % 1) if walk.first is None else walk.first
-        late = .04 - (lifts(free, 1) - 1)  # the first foot leaves at once
+    def __init__(self, walk: "Going", by: float, gaits: Sequence[Paces], a: dict, start: float):
+        self.walk, self.gaits, self.a, self.x0 = walk, tuple(gaits), a, start
+        L = walk.leg
+        self.falls, self.way = np.array([start, start + by]), 1 if by >= 0 else -1
+        self.ramps = [.9 + .2 * max(g.stride - 2, 0) for g in (gaits[0], gaits[-1])]
+        # As many rounds as its strides take for the way, one at the least; then the strides are what the way leaves for them.
+        few, many = 1.0, 1.0
+        self._pace(many)
+        while self._gone[-1] * L < abs(by):
+            many *= 2
+            self._pace(many)
+        for _ in range(40 if many > 1 else 0):
+            self._pace((few + many) / 2)
+            few, many = (self.round, many) if self._gone[-1] * L < abs(by) else (few, self.round)
+        self._pace(many)
+        self.steps, self.loud = max(1, round(self.round)), min(1.0, abs(by) / (self._gone[-1] * L))
+        lifts = lambda foot, k: k - 1 + self._when(foot, k) + self._down_for(k - 1 + self._when(foot, k))  # noqa: E731
+        free = min(walk.feet, key=lambda f: (lifts(f, 1) % 1 - lifts(walk.feet[0], 1) % 1) % 1) if walk.first is None else walk.first
+        self.late = .04 - (lifts(free, 1) - 1)  # the first foot leaves at once
         self.swings = {}
-        for i, foot in enumerate(walk.feet):
+        for foot in walk.feet:
             out, at = [], a[foot]
             for k in range(-2, 4 * self.steps + 8):
-                on = k + when[foot] + late
-                down = self._down_for(on)
-                off = on - (1 - down)
+                on = k + self._when(foot, k) + self.late
+                off = on - 1 + self._down_for(on - 1)
                 if off < .039 if not out else off < out[-1].on:
                     continue
+                g, down = self.at(on), self._down_for(on)
+                q = np.linspace(max(on - 1, out[-1].on + .02 if out else .04), off, 60)
+                near = np.abs(self.along(q) - at[0]) <= .6 * self._span(g)  # it has stood where it is, and not under the middle of its way
+                off = float(q[max(int(near.sum()) - 1, 0)])
                 x = float(self.along(on + down / 2))
-                last = abs(self.falls[1] - x) < .2 * stride * self.loud
+                last = abs(self.falls[1] - x) < min(.2 * g.stride * self.loud, .4) * L and abs(self.falls[1] - self.along(on)) < .6 * self._span(g)
                 b = walk.lands(foot, self.falls[1] if last else x)
-                far = min(1.0, abs(b.x - at[0]) / stride)
+                far = min(1.0, abs(b.x - at[0]) / (g.stride * L))
                 if last and far < 1e-9 and abs(b.y - at[1]) < 1e-9:
                     break
                 much = .35 + .65 * far
-                out.append(_Step(off, on, at, b, min(ROLLS * down, off), gait.lift * L * much, gait.fold * much, gait.toes_off * much))
+                out.append(_Step(off, on, at, b, min(ROLLS * down, off), g.lift * L * much, g.fold * much, g.toes_off * much,
+                                 self.way * g.reach * L * far * self.loud))
                 at = (b.x, b.y, b.slope)
                 if last:
                     break
@@ -147,26 +159,45 @@ class _Way:
         self.end = self.closed + SETTLE
         self.b = _Stands({f: (s[-1].b.x, s[-1].b.y, s[-1].b.slope) if s else a[f] for f, s in self.swings.items()})
 
+    def _pace(self, rounds: float) -> None:
+        """Has it take so many rounds; `_gone`: how far it has come then, in legs, at each of `_q`."""
+        self.round = rounds
+        self.ramp, self.halt = (r * min(1.0, rounds / sum(self.ramps)) for r in self.ramps)
+        self._q = np.linspace(0, rounds, max(round(480 * rounds), 960) + 1)
+        v = self.fast(self._q) * self.at(self._q).stride
+        self._gone = np.r_[0.0, np.cumsum((v[1:] + v[:-1]) / 2 * np.diff(self._q))]
+
+    def at(self, q) -> Paces:
+        """How it goes at `q`: of several ways one after the other, each an equal share of the rounds, on the way from one to the next."""
+        return over(self.gaits, np.clip(np.asarray(q, float) / self.round, 0, 1))
+
+    def _when(self, foot: str, q) -> float:
+        return self.walk.when(self.at(q))[foot]
+
+    def _span(self, g: Paces) -> float:
+        """How far the body goes while a foot stands, at the most."""
+        return 1.08 * self.walk.leg * max(g.stride * g.down, .8)
+
     def fast(self, q):
         """How fast it goes, 1 at the most."""
-        return _smooth(np.asarray(q, float) / self.ramp) * _smooth((self.round - np.asarray(q, float)) / self.ramp)
+        return _smooth(np.asarray(q, float) / self.ramp) * _smooth((self.round - np.asarray(q, float)) / self.halt)
 
     def _down_for(self, q) -> float:
-        """How much of the round a foot that lands at `q` stays: slow, two feet and more are down."""
-        v, slow = float(self.fast(np.clip(q + .2, 0, self.round))) * self.loud, max(self.gait.down, .62)
-        return slow + (self.gait.down - slow) * v
+        """How much of a round a foot that lands at `q` stays: slow, two feet and more are down; and it leaves before the body has gone
+        farther past it than the leg reaches."""
+        g = self.at(q)
+        v, slow = float(self.fast(np.clip(q + 1.2, 0, self.round))) * self.loud, max(float(g.down), .62)
+        d = np.linspace(.15, slow + (float(g.down) - slow) * v, 80)
+        gone = np.abs(self.along(q + d) - self.along(q)) <= self._span(g)
+        return float(d[gone][-1]) if gone[0] else .15
 
     def along(self, q):
         """How far the body is."""
-        gone = lambda c: self.ramp * (lambda u: u ** 3 - u ** 4 / 2)(np.clip(c / self.ramp, 0, 1)) + np.maximum(c - self.ramp, 0)  # noqa: E731
-        q = np.clip(np.asarray(q, float), 0, self.round)
-        half = self.round / 2
-        s = np.where(q <= half, gone(np.minimum(q, half)), 2 * gone(half) - gone(np.minimum(self.round - q, half)))
-        return self.falls[0] + (self.falls[1] - self.falls[0]) * s / (2 * gone(half))
+        return self.falls[0] + (self.falls[1] - self.falls[0]) * np.interp(np.asarray(q, float), self._q, self._gone) / self._gone[-1]
 
     def seconds(self, q: np.ndarray) -> np.ndarray:
         middle = (q[1:] + q[:-1]) / 2
-        slow = (1 + .7 * (1 - self.fast(middle)) * (middle < self.ramp)) / self.gait.pace
+        slow = (1 + .7 * (1 - self.fast(middle)) * (middle < self.ramp)) / self.at(middle).pace
         return np.r_[0.0, np.cumsum(np.diff(q) * slow)]
 
     def _foot(self, foot: str, q: np.ndarray) -> tuple:
@@ -178,7 +209,8 @@ class _Way:
             roll[before] = s.leave * _smooth((q[before] - s.off + s.rolls) / s.rolls) ** 1.3
             up = (q >= s.off) & (q < s.on)
             u = (q[up] - s.off) / (s.on - s.off)
-            x[up] = s.a[0] + (s.b.x - s.a[0]) * _through([0, .5, 1], [0, .54, 1], u, [.5, 1.5, .1])
+            flung = _through([0, .2, .5, .82, 1], [0, -.8, 0, 1, 0], u, [0, 0, 5, 0, -7])
+            x[up] = s.a[0] + (s.b.x - s.a[0]) * _through([0, .5, 1], [0, .54, 1], u, [.5, 1.5, .1]) + s.reach * flung
             y[up] = s.a[1] + (s.b.y - s.a[1]) * _smooth(1.4 * u if s.b.y > s.a[1] else 1.4 * u - .4) + s.high * _through([0, .42, .78, 1], [0, 1, .5, 0], u, [2.4, 0, -1.7, -.8])
             tilt[up] = s.a[2] + (s.b.slope - s.a[2]) * _smooth(u)
             roll[up] = _through([0, .30, .66, .9, 1], [s.leave, s.leave + s.fold, .3 * s.fold, -.06 * s.fold, 0], u, [1.5 * s.fold, 0, -2.2 * s.fold, 0, 0])
@@ -188,7 +220,7 @@ class _Way:
         return x, y, tilt, -self.walk.s * roll, air
 
     def rows(self, q: np.ndarray) -> dict[str, np.ndarray]:
-        walk, g, L, s = self.walk, self.gait, self.walk.leg, self.walk.s
+        walk, g, L, s = self.walk, self.at(q), self.walk.leg, self.walk.s
         manner = _smooth(np.minimum(q / .8, (self.closed + .25 - q) / .9)) * (.45 + .55 * self.loud)  # all of it under way
         run = self.fast(q) * self.loud
         out = {"x": self.along(q)}
@@ -202,14 +234,14 @@ class _Way:
             for foot in pair:
                 for a, b in zip([None, *self.swings[foot]], [*self.swings[foot], None]):
                     begins, ends = (-.4 if a is None else a.on), (self.closed + .8 if b is None else b.off)
-                    middle = (begins + ends) / 2 if a and b else ends - g.down / 2 if b else begins + g.down / 2
+                    half = self.at(ends if b else begins).down / 2
+                    middle = (begins + ends) / 2 if a and b else ends - half if b else begins + half
                     d = np.abs(q - middle)
                     down += np.where(d < .25, np.cos(2 * math.pi * d) ** 2, 0)
             carried[p] = down
             z = sum(np.exp(2j * math.pi * (when[f] + g.down / 2)) for f in pair) / len(pair)
-            together[p] = abs(z), float(np.angle(z)) / (2 * math.pi)
-        late = next((w[0].on - when[f] for f, w in self.swings.items() if w), 0.0)
-        beat = lambda p: together[p][0] * np.cos(2 * math.pi * (q - late - together[p][1]))  # noqa: E731
+            together[p] = abs(z), np.angle(z) / (2 * math.pi)
+        beat = lambda p: together[p][0] * np.cos(2 * math.pi * (q - self.late - together[p][1]))  # noqa: E731
         ends = {}
         for p, pair in enumerate(walk.pairs):
             fore = p == len(walk.pairs) - 1
@@ -319,7 +351,7 @@ class Legs(Limbs):
     def when(self, g: Paces) -> dict[str, float]:
         """When in a round each foot lands; of more than four, every other pair with the hind feet and the rest across from them."""
         pairs = [g.hind, g.fore] if len(self.pairs) == 2 else [(.5 * (k % 2), .5 - .5 * (k % 2)) for k in range(len(self.pairs))]
-        return {f: float(t) for pair, times in zip(self.pairs, pairs) for f, t in zip(pair, times)}
+        return {f: t for pair, times in zip(self.pairs, pairs) for f, t in zip(pair, times)}
 
     def still(self) -> dict[str, float]:
         out = dict.fromkeys(("x", "y", "slack", "held", "pitch", "arch", "neck", "head"), 0.0) | {"still": 1.0}
@@ -352,10 +384,10 @@ class Legs(Limbs):
 
 
 class Going(Legs, Walk):
-    """The way of a figure on four legs: `by` a distance (below 0 backwards, as it looks) at its `gait`, one of `PACES` or a `Paces`. Used
-    as a `walk.Walk` is."""
+    """The way of a figure on four legs: `by` a distance (below 0 backwards, as it looks) at its `gait`, one of `PACES` or a `Paces`, or
+    several, one after the other. Used as a `walk.Walk` is."""
 
-    def __init__(self, legs: Legs, by: float, gait: Paces | str = "usual", *, ground: Callable[[float], float] | None = None, sole: Sole | None = None,
+    def __init__(self, legs: Legs, by: float, gait: Paces | str | Sequence = "usual", *, ground: Callable[[float], float] | None = None, sole: Sole | None = None,
                  first: str | None = None, row: dict | None = None, **_):
         self.__dict__.update(legs.__dict__)
         self.ground, self._row, self.first, self.parts, self.stance = ground, row, None, (), None
@@ -366,7 +398,7 @@ class Going(Legs, Walk):
             self.first = hits[0]
         self._go(by, gait)
 
-    def then(self, by: float, gait: Paces | str = "usual", **_) -> "Going":
+    def then(self, by: float, gait: Paces | str | Sequence = "usual", **_) -> "Going":
         out = object.__new__(Going)
         out.__dict__.update(self.__dict__)
         out._made = None
@@ -374,15 +406,13 @@ class Going(Legs, Walk):
         return out
 
     def _go(self, by, gait) -> None:
-        if isinstance(gait, str):
-            gait = PACES[gait]
-        if not isinstance(gait, Paces):
-            raise TypeError(f"a figure on four legs goes at a `Paces`, not at {gait!r}")
+        gaits = [PACES[g] if isinstance(g, str) else g for g in ([gait] if isinstance(gait, (str, Paces)) else gait)]
         if not math.isfinite(by):
             raise ValueError(f"a walk goes a distance that is a number, not {by!r}")
-        most = .92 * min(self.long[f] / self.leg for f in self.feet) * 2 / max(gait.down, .2)
-        if gait.stride > most:
-            raise ValueError(f"a round {gait.stride:g} legs long, each foot down for {gait.down:g} of it, is too long for these legs: `stride` {most:.2g} at the most, or a smaller `down`")
+        for g in gaits:
+            most = .92 * min(self.long[f] / self.leg for f in self.feet) * 2 / max(g.down, .2)
+            if g.stride > most:
+                raise ValueError(f"a round {g.stride:g} legs long, each foot down for {g.down:g} of it, is too long for these legs: `stride` {most:.2g} at the most, or a smaller `down`")
         if self.parts:
             start, a = float(self.parts[-1].falls[-1]), self.parts[-1].b
         elif self._row is not None:
@@ -393,7 +423,7 @@ class Going(Legs, Walk):
                 a[f] = float(r[f"{f} x"]) - dx, float(r[f"{f} y"]) - dy, float(r[f"{f} turn"])
         else:
             start, a = 0.0, {f: (d.x, d.y, d.slope) for f in self.feet for d in [self.lands(f, 0.0)]}
-        self._add(_Way(self, float(by), gait, a, start), None)
+        self._add(_Way(self, float(by), gaits, a, start), None)
 
     def lands(self, foot: str, x: float) -> _Down:
         """How a foot stands x from where it was drawn."""
@@ -403,12 +433,34 @@ class Going(Legs, Walk):
         return _Down(x, float(self.ground(at + x)) - float(self.ground(at)), 0.0)
 
 
-def mix(a: Paces, b: Paces, share: float) -> Paces:
-    """The way on the way from `a` (0) to `b` (1)."""
-    def of(x, y):
-        return tuple(of(p, q) for p, q in zip(x, y)) if isinstance(x, tuple) else (1 - share) * x + share * y
+def mix(a: Gait | Paces, b: Gait | Paces, share: float) -> Gait | Paces:
+    """The way of going between `a` (0) and `b` (1)."""
+    if not isinstance(a, (Gait, Paces)) or type(a) is not type(b):
+        raise TypeError(f"two of one kind mix, poses, `Gait`s or `Paces`, and not {a!r} and {b!r}")
+    return blend([(a, 1 - share), (b, share)])
 
-    return Paces(**{f.name: of(getattr(a, f.name), getattr(b, f.name)) for f in fields(Paces)})
+
+def over(gaits: Sequence[Gait | Paces], u) -> Gait | Paces:
+    """The way of going at `u` of the way, from 0 to 1, which begins in the first and goes over into each of the others in turn, an equal part
+    of the way for each."""
+    n = len(gaits)
+    if n == 1:
+        return gaits[0]
+    into = [1.0, *(_smooth((n * u - k) / .8 + .5) for k in range(1, n)), 0.0]
+    return blend([(g, into[k] - into[k + 1]) for k, g in enumerate(gaits)])
+
+
+def blend(parts: Sequence[tuple[Gait | Paces, float]]) -> Gait | Paces:
+    """The way of going that has so much of each. When a foot comes down is a place in a round: from one to another it goes the short way."""
+    kind, first = type(parts[0][0]), parts[0][0]
+
+    def of(name):
+        v = [getattr(g, name) for g, _ in parts]
+        if not isinstance(v[0], tuple):
+            return sum(x * share for x, (_, share) in zip(v, parts))
+        return tuple(sum((x[k] - round(x[k] - at)) * share for x, (_, share) in zip(v, parts)) for k, at in enumerate(getattr(first, name)))
+
+    return kind(**{f.name: of(f.name) for f in fields(kind)})
 
 
 __all__ = ["Paces", "PACES", "Legs", "Going"]
