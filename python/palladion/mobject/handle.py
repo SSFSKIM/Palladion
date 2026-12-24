@@ -213,8 +213,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         Internal code reads `_submobjects`. A handle whose members are declared on demand
         (an equation) declares them here, asking its typeset provider; `members_now(h)` in
         `membership` reads what is there without declaring."""
-        if (state := at_line.regarded(self)) is not None:  # what stands there now
-            return _Members(self, state.facts.holds(self))
+        if (now := at_line.regarded(self)) is not None:  # what stands there now
+            return _Members(self, now)
         members = self._submobjects  # read each time: a view's members catch up with its handle's
         view = self.__dict__.get("_members_view")
         if view is None or view._handle is not self:  # none yet, or a copy's original's
@@ -260,17 +260,6 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
             raise
         finally:
             MEMBERSHIP[0] += 1
-        log = self.__dict__.get("_member_log")
-        if log is not None:
-            log.append(_MEMBER_OP[0] or ("set",))
-
-    def _member_op(self, op: tuple, members: list) -> None:
-        """`_set_members` as Manim's member edit `op` (logged as such)."""
-        _MEMBER_OP[0] = op
-        try:
-            self._set_members(members)
-        finally:
-            _MEMBER_OP[0] = None
 
     def _sync_members_view(self) -> None:
         view = self.__dict__.get("_members_view")
@@ -358,26 +347,25 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
             members = [*old, *new]
         else:
             members = mm.list_update(old, new)
-        self._member_op(("add", parts), members)
+        self._set_members(members)
         return self
 
     def insert(self, index: int, mobject) -> None:
         self._assert_valid_submobjects([mobject])
         members = list(self._submobjects)
         members.insert(index, mobject)
-        self._member_op(("insert", index, mobject), members)
+        self._set_members(members)
 
     def add_to_back(self, *mobjects) -> Mobject:
         mobjects = self._own_values(mobjects)
         self._assert_valid_submobjects(mobjects)
-        self._member_op(("add_to_back", tuple(mobjects)),
-                        list(dict.fromkeys(mobjects)) + _without(self._submobjects, mobjects))
+        self._set_members(list(dict.fromkeys(mobjects)) + _without(self._submobjects, mobjects))
         return self
 
     def remove(self, *mobjects) -> Mobject:
         if any(m is t for m in mobjects for t in self.trackers):
             self.trackers = tuple(t for t in self.trackers if all(t is not m for m in mobjects))
-        self._member_op(("remove", tuple(mobjects)), _without(self._submobjects, mobjects))
+        self._set_members(_without(self._submobjects, mobjects))
         return self
 
     def fix_in_frame(self) -> Mobject:
@@ -413,8 +401,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         """Manim's: itself when it has points of its own, then its members. An owner's
         points are its members' (a group's), so an owner lists only its members."""
         own = self._has_own_points() and not self._owns_members()
-        state = at_line.regarded(self)
-        return ([self] if own else []) + (list(self._submobjects) if state is None else state.facts.holds(self))
+        now = at_line.regarded(self)
+        return ([self] if own else []) + (list(self._submobjects) if now is None else now)
 
     def __getitem__(self, value):
         # Indexing, `len` and iteration read `split()`, which may declare an equation's
@@ -843,10 +831,6 @@ def settling():
 
 
 _EMITTING = [0]  # > 0 while a scene's clips are written, after the hand-over settled its tree
-# The member edit of Manim's in progress (`("add", mobjects)`, ...), else None: a handle with a
-# `_member_log` (one whose members Manim's own lists keep apart, `timeline.scene._ManimLists`)
-# logs each change of its members as that edit, or as ("set",) where none is in progress.
-_MEMBER_OP: list = [None]
 
 
 @contextlib.contextmanager

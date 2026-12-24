@@ -367,7 +367,7 @@ def test_two_writers_of_one_object_in_a_play_compose_without_a_warning(pld_ir, t
 
 
 def _owners_pair():
-    """test_owners' a2 shape in the play form: a replacement beside a Sequential whose removing
+    """A replacement beside a Sequential whose removing
     indication names the group holding the source."""
     from palladion import Circle, Indicate, ReplacementTransform, Triangle, VGroup
 

@@ -113,7 +113,7 @@ def test_a_name_that_is_no_file_names_no_directory(tmp_path, monkeypatch) -> Non
     """A name that is no existing file is its last non-empty component as given: a label with no
     separator is kept, a missing path loses its directories, the working directory is not read."""
     monkeypatch.chdir(tmp_path)
-    for name in ("dash_fixture.py", "author.py", "base_outcomes.py", "-c", "", "<string>", "<unknown>",
+    for name in ("dash_fixture.py", "author.py", "outcomes.py", "-c", "", "<string>", "<unknown>",
                  "<stdin>", "<frozen runpy>"):
         assert S._site_path(name) == name
     assert S._site_path("../local-author/missing.py") == S._site_path(str(tmp_path / "gone" / "missing.py")) \
@@ -231,7 +231,7 @@ def test_the_script_is_the_file_python_started_on_wherever_the_wire_is_written(t
 def test_a_script_handed_another_names_the_other(tmp_path) -> None:
     """A driver that hands over to the script it is given (`sys.argv[0]` set to that script)
     writes that script's name; a name a caller sets that ends the started file's path, as
-    base_outcomes' generator sets `base_outcomes.py`, is the caller's name, not the started file."""
+    a generator that sets `outcomes.py` does, is the caller's name, not the started file."""
     proj = tmp_path / "proj"
     (proj / "tools").mkdir(parents=True)
     (proj / ".git").mkdir()

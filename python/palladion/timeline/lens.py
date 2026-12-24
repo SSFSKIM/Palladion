@@ -20,6 +20,7 @@ from palladion.mobject.membership import members_now
 
 from .members import Members, WhichOne, _said, swaps
 from .members import _family as _in
+from .seats import drawn_now
 
 
 @dataclass(frozen=True, eq=False)
@@ -184,8 +185,8 @@ class Lens:
         items = self.compiler.items
         gone = {id(m) for item in items for source, _ in self.swaps(item) for m in _family(source)}
         waits: list[tuple] = []  # (what changes who stands for whom, whether it does so at its end), in time
-        for item in items if gone else ():
-            if self.swaps(item) or any(id(m) in gone for h in _comes(item) for m in _family(h)):
+        for item in items if gone or any("_grows" in vars(item) for item in items) else ():
+            if self.swaps(item) or "_grows" in vars(item) or any(id(m) in gone for h in _comes(item) for m in _family(h)):
                 self._put(waits, (item, False))
         while waits:
             now = [waits.pop(0)]
@@ -208,6 +209,9 @@ class Lens:
             for item, ends in takes:
                 for h in () if ends else _comes(item):
                     out.take(item, None, h, whens[id(item)])
+            for item, _ in takes:
+                if grows := vars(item).get("_grows"):
+                    out.grow(item, *grows)
             for item, ends in now:
                 if not ends and self.late(item):
                     self._put(waits, (item, True))
@@ -264,6 +268,8 @@ class Lens:
             for source, target in self.swaps(item):
                 for m in _family(source):
                     to.setdefault(id(m), []).append(target)
+            if grows := vars(item).get("_grows"):
+                to.setdefault(id(grows[0]), []).extend(grows[1])
         for k, item in enumerate(self.compiler.items):
             stack, seen, nodes = [*_comes(item), *_goes(item), *(h for pair in self.swaps(item) for h in pair)], set(), set()
             while stack:
@@ -399,7 +405,7 @@ class Lens:
             return [m for m in places if (id(m) in had or id(m) not in its)  # what came into it and is elsewhere in the root
                     and (h.node is not None or seats is None or (s := seats.seat_of(m)) is None or id(s.owner) not in its)]
 
-        def resolve(h):
+        def resolve(h):  # what draws an object that comes later is in it for the whole film, and counts from then on
             key = id(h)
             if key in answers:
                 return answers[key]
@@ -408,7 +414,8 @@ class Lens:
             seen.add(key)
             old = tuple(members_now(h))
             now = tuple(resolve(self._origin(k)) for k in (*inside(h), *shapes.drawn_for(item, h)))
-            if len(old) == len(now) and all(a is b for a, b in zip(old, now)):
+            if len(old) == len(now) and all(a is b for a, b in zip(old, now)) and not (
+                    h.node is not None and h._owns_members() and self._holds_seats(h.node)):
                 view = h
             elif h.node is None or stands_apart(h, item):
                 view = _group(h, now)
@@ -428,6 +435,8 @@ class Lens:
                 view = h  # what came stands beside it, in the scene (`seats.py`)
             else:
                 view = _beside(h, now)
+                if h._owns_members():
+                    view._drawn_now = [(n, alone) for n, _, alone in drawn_now(h, members, when)]
             if view is not h:
                 self._origins[id(view)] = (view, h)
             answers[key] = view
@@ -436,6 +445,10 @@ class Lens:
 
         tree = resolve(members.name(root, when, itself=itself))
         return Stands(tree, tuple(tree.family_nodes()))
+
+    def _holds_seats(self, node) -> bool:
+        seats = self.compiler.__dict__.get("seats")
+        return seats is not None and id(node) in seats.over
 
     def out_of(self, item, top) -> set:
         """The ids of the nodes under `top`, one that `item` brings on, of what isn't in it then: what another took the
@@ -722,34 +735,6 @@ def stands_apart(h, item) -> bool:
     return getattr(h, "LAYS_OUT", False) and not getattr(item, "_layout_calls", None)
 
 
-def can_project_slots(item):
-    # A change of shape reads its objects' families as they are when it begins (`Shapes.tree`).
-    from palladion.morph.morphing import Morphing
-
-    return _can_prepare(item) and not isinstance(item, Morphing)
-
-
-def slot_sources(root, replaced):
-    """Only an enclosing collection can address a changed slot. Naming
-    the original member directly still names that member."""
-    return (m for m in _family(root) if m is not root and id(m) in replaced)
-
-
-def at_script_cut(item, slots):
-    """Re-record a leaf against the projected operands without changing
-    the actual animation or registering the projection as a parent."""
-    from palladion.mobject.handle import settling
-    from palladion.mobject.plain_reads import Off
-
-    if not can_project_slots(item) or getattr(item, "_layout_calls", None):
-        return item  # a key pose sets the slots of the items the layout was made with: the build refuses it
-    views = {id(h): slots.view(h) for h in _operands(item)}
-    if not any(id(v) != k for k, v in views.items()):
-        return item
-    with settling(), Off():
-        return _bound(item, views)
-
-
 def _bound(item, views):
     """`item` with the stand-ins of `views` (by the id of what each stands for) in place of what it names."""
     import copy
@@ -786,12 +771,14 @@ def members_needed(items) -> list:
                     for m in _bound(item, {id(h): x})._members_needed()]
         for source, target in swaps(item):
             over.setdefault(id(source), []).append(target)
+        if grows := vars(item).get("_grows"):
+            over.setdefault(id(grows[0]), []).extend(grows[1])
     return out
 
 
 def prepare_items(items):
-    """Every item's set-up at the hand-over, but that of an item whose object is or holds what another replaces or
-    changes the shape of: that one's is made where the timeline is known (`Lens.prepare`)."""
+    """Every item's set-up at the hand-over, but that of an item whose object is or holds what another replaces, changes
+    the shape of, or gives more parts: that one's is made where the timeline is known (`Lens.prepare`)."""
     from palladion.morph.morphing import Morphing
 
     from .animation import Animation
@@ -801,6 +788,8 @@ def prepare_items(items):
         for source in (*(s for s, _ in swaps(item)), *(() if item._reshapes is None else (item._reshapes,))):
             for m in _family(source):
                 by.setdefault(id(m), {})[id(item)] = None
+        if grows := vars(item).get("_grows"):
+            by.setdefault(id(grows[0]), {})[id(item)] = None
     for item in items:
         item.__dict__.pop("_deferred", None)
         # A change of shape reads its objects as they are when it begins (`Shapes.tree`).

@@ -1,7 +1,6 @@
 """Orders from the build's solve (C3 V3, the solve page `2026-12-12-p1-c3-v3-solve-orders.md`;
 owner V3): the compile asks the build's solver for the timing table once
-the intervals and pins are written (`solve.solved_frames`), and the scene-list model orders
-each `Parallel` by the solved frames. Tests of the solved route need a solver (`needs_solver`:
+the intervals and pins are written (`solve.solved_frames`), where only solved frames may say what comes first. Tests of the solved route need a solver (`needs_solver`:
 skipped on a bare checkout, failed under PALLADION_REQUIRE_PLD_IR=1); those of the windows
 route hide it (`windows_route`)."""
 
@@ -17,7 +16,6 @@ import palladion as P
 from palladion import timeline as TL
 from palladion.mobject.handle import Mobject
 from palladion.timeline import compile as C
-from palladion.timeline import scenelist as SL
 from palladion.timeline import solve
 
 from .test_suspension import Fade, _two_followed
@@ -38,14 +36,6 @@ def _compiled(monkeypatch, scene, **kw):
     return wire, got["c"]
 
 
-def _events(order, item):
-    return {e.kind: e for e in order.events if e.play is not None and any(a.item is item for a in e.play.animations)}
-
-
-def _before(order, a, b) -> bool:
-    return bool(order.anc[b.index] >> a.index & 1)
-
-
 # -- the prototype's measured cases, on the real route ------------------------------------
 def _held_nested():
     a, b, c, d, x = (P.FadeIn(m(), key=k) for m, k in
@@ -56,55 +46,13 @@ def _held_nested():
     return s, (a, b, c, d, x)
 
 
-def test_the_held_nested_group_is_ordered_as_the_build_places_it(monkeypatch, needs_solver) -> None:
+def test_the_held_nested_group_is_placed_as_the_build_places_it(monkeypatch, needs_solver) -> None:
     """The first read's shape (a group held by the pinned end of what follows it): the solve holds the inner
-    Parallel, so D ends (frame 30) before C begins (frame 120); ordered by the solve, the
-    model says so, where the tree proves no order between them."""
+    Parallel, so D ends (frame 30) before C begins (frame 120), which the tree alone does not prove."""
     s, (a, b, c, d, x) = _held_nested()
     _, comp = _compiled(monkeypatch, s)
     assert comp.order_route == "solved"
     assert (comp.solved_frame(d, "end"), comp.solved_frame(c, "start")) == (30, 120)
-    frames = comp.model_frames()
-    order = SL._Order(SL.from_timeline(s.timeline, s.core.frame, solved=frames), 30.0, frames)
-    assert _before(order, _events(order, d)["end"], _events(order, c)["begin"])
-    tree = SL._Order(SL.from_timeline(s.timeline, s.core.frame), 30.0)  # the windows route: no order
-    e, b_ = _events(tree, d)["end"], _events(tree, c)["begin"]
-    assert not _before(tree, e, b_) and not _before(tree, b_, e)
-
-
-def _anchored_twin(pinned: bool):
-    s_, b, c, t = P.Square(), P.Circle(), P.Dot(), P.Triangle()
-    E, m = P.VGroup(s_, b), P.VGroup(b, c)
-    back = P.FadeIn(m)
-    if pinned:
-        back.at(2.5)
-        other = TL.Sequential(back)
-    else:
-        other = TL.Sequential(TL.Wait(2.5), back)
-    sc = TL.Scene(fps=30)
-    sc.add(m, E)
-    rt = P.ReplacementTransform(s_, t)
-    sc.timeline = TL.Sequential(TL.Parallel(TL.Sequential(TL.Wait(1), P.FadeOut(c)), other), rt)
-    return sc, E, s_, b, t, m
-
-
-def test_an_anchored_parallel_decides_as_its_unanchored_twin(monkeypatch, needs_solver) -> None:
-    """`FadeOut(c)` from 1 s to 2 s on one branch, `FadeIn(m)` pinned at 2.5 s on the other,
-    then a replacement whose write depends on their order: refused by the tree's structure
-    (the windows route), and decided by the solve as the same branches written with a wait
-    (timed by the tree) decide: the write goes to the top level."""
-    sc, E, s_, b, t, m = _anchored_twin(True)
-    with pytest.raises(SL.OrderRefused):
-        SL.run(SL.SceneList([m, E]), SL.from_timeline(sc.timeline, sc.core.frame))
-    _, comp = _compiled(monkeypatch, sc)
-    frames = comp.model_frames()
-    got = SL.run(SL.SceneList([m, E]), SL.from_timeline(sc.timeline, sc.core.frame, solved=frames), solved=frames)
-    twin, E2, s2, b2, t2, m2 = _anchored_twin(False)
-    want = SL.run(SL.SceneList([m2, E2]), SL.from_timeline(twin.timeline, twin.core.frame))
-    for r, e, bb in ((got, E, b), (want, E2, b2)):
-        [w] = r[-1].writes
-        assert w.owner is None and r[-1].members(e)[1:] == (bb,)
-    assert got[-1].members(E)[0] is s_ and want[-1].members(E2)[0] is s2  # the write went to the top level
 
 
 # -- B2: declarations never change default-clock timing -------------------------------------
@@ -185,7 +133,7 @@ def test_b3_an_interval_the_later_requirements_move_is_an_internal_error_naming_
         s.to_wire()
     site = f"{fa.site[0]}:{fa.site[1]}"
     assert str(e.value) == (f"Internal error: the solve placed FadeIn at {site} on frames 0–30 before the compile's "
-                            "later requirements and on 1–31 after them; the scene-list model ordered it by the first.")
+                            "later requirements and on 1–31 after them, and it was put in order by the first.")
     assert len(calls) == 2
 
 
@@ -543,21 +491,6 @@ def test_a_build_with_no_solver_is_refused_naming_what_was_looked_for(monkeypatc
                             "client); `pld-ir` named by PALLADION_PLD_IR (unset). A build needs one of them to answer.")
 
 
-def test_a_build_with_no_solver_is_refused_before_the_owners_table_could_refuse_a_valid_scene(
-        monkeypatch, windows_route) -> None:
-    """test_owners' `shared(placed=True)`: on the windows route the owners' table cannot order
-    its two branches (OrderRefused), though the solve does. A build with no solver is
-    refused for the missing solver first, so it never tells the author to change the
-    scene; a compile that is not a build keeps trunk's precedence (the OrderRefused)."""
-    from .test_owners import shared
-
-    monkeypatch.delenv("PALLADION_PLD_IR", raising=False)
-    with pytest.raises(solve.NoSolverAnswered):
-        shared(placed=True)[0].to_wire(for_build=True)
-    with pytest.raises(SL.OrderRefused):
-        shared(placed=True)[0].to_wire()
-
-
 def test_a_build_with_a_solver_of_another_schema_is_refused_naming_its_refusal(monkeypatch, tmp_path) -> None:
     """A `pld-ir` that refuses the wire (another schema) answered nothing: the build's
     refusal names it and its code, not "not found"."""
@@ -710,7 +643,7 @@ def test_require_solve_on_a_scene_with_nothing_to_order_answers_the_solvers_fram
 
 def test_require_solve_writes_nothing(monkeypatch, needs_solver) -> None:
     """A compile that asks `require_solve` writes the wire a compile that does not ask it
-    writes (every recorded case keeps its bytes: test_base_outcomes)."""
+    writes."""
     s, _, probe = _sequential_probe(lambda c: c.require_solve())
     asked = s.to_wire()
     probe.ask = lambda c: None
@@ -745,7 +678,7 @@ def test_a_wire_of_another_schema_version_the_real_solver_cannot_read_is_no_answ
 
     from palladion.ir import container, schema_fb as fb
 
-    def skewed(wire: bytes) -> bytes:  # the ScenePackage's schema_version, as base_outcomes.versionless finds it
+    def skewed(wire: bytes) -> bytes:  # the ScenePackage's schema_version, as test_supported_bytes.versionless finds it
         ir_offset = struct.unpack_from("<4sIIIQQQQ", wire, 0)[4]
         pkg = fb.ScenePackage.GetRootAs(container.read(wire).ir, 0)
         at = ir_offset + pkg._tab.Pos + pkg._tab.Offset(4)
@@ -760,101 +693,6 @@ def test_a_wire_of_another_schema_version_the_real_solver_cannot_read_is_no_answ
     with pytest.raises(solve.SolveRefused) as e:  # outside a build, the tool's refusal, as worded by the C++
         _ordering_scene().to_wire()
     assert solve.unreadable(e.value) and re.match(r"schema version \d+, this build reads \d+$", e.value.message)
-
-
-# -- a Parallel whose branches all start after it: no event is its source --------------------
-def test_branches_pinned_after_their_parallels_start_decide_in_authored_order(monkeypatch, needs_solver) -> None:
-    """`Parallel(Add(a).at(1), FadeIn(b).at(1))`: the Parallel starts at frame 0 and both plays
-    begin at 30, so neither begin is the group's source (a source is an event at the
-    group's own solved start); on one frame, the solved frames order them as authored: the
-    Add's begin, its end, then the fade's begin. The scene builds."""
-    from palladion.animation.add import Add
-
-    s = TL.Scene(fps=30)
-    a, b = P.Square(), P.Circle()
-    add, fade = Add(a).at(1.0), P.FadeIn(b).at(1.0)
-    s.timeline = TL.Parallel(add, fade)
-    _, comp = _compiled(monkeypatch, s)
-    assert comp.order_route == "solved"
-    frames = comp.model_frames()
-    order = SL._Order(SL.from_timeline(s.timeline, s.core.frame, solved=frames), 30.0, frames)
-    ea, ef = _events(order, add), _events(order, fade)
-    assert _before(order, ea["begin"], ea["end"]) and _before(order, ea["end"], ef["begin"])
-
-
-def test_a_succession_finishing_on_the_frame_of_anothers_set_up_keeps_the_solved_order(monkeypatch,
-                                                                                       needs_solver) -> None:
-    """At 30 fps, `AnimationGroup(Succession(Wait(1)), Succession(Wait(1), FadeIn(a)))` beside
-    `FadeIn(b).at(3)`: the first Succession finishes at frame 30, where the second sets up
-    its FadeIn. The finish takes its last member's solved end (30), so the play's events
-    keep their solved frames and the Parallel is ordered by the solve, not the tree."""
-    from palladion.timeline.composition import AnimationGroup, Succession
-
-    s = TL.Scene(fps=30)
-    a, b = P.Square(), P.Circle()
-    group = AnimationGroup(Succession(TL.Wait(1)), Succession(TL.Wait(1), P.FadeIn(a)))
-    late = P.FadeIn(b).at(3.0)
-    par = TL.Parallel(group, late)
-    s.timeline = par
-    _, comp = _compiled(monkeypatch, s)
-    assert comp.order_route == "solved"
-    frames = comp.model_frames()
-    order = SL._Order(SL.from_timeline(s.timeline, s.core.frame, solved=frames), 30.0, frames)
-    assert order.solved_pars, "the Parallel fell back to the tree's order"
-    eg, el = _events(order, group), _events(order, late)
-    assert _before(order, eg["end"], el["begin"])
-
-
-# -- one replay tick, two native cuts ------------------------------------------------------
-def _off_grid():
-    """At 30 fps, two Successions of .52 s and .51 s and a 2 s Wait in one AnimationGroup,
-    beside a 1 s ReplacementTransform of `a` (on scene): Manim's loop finishes both
-    Successions on tick 16 in member order, but `Succession.clock` rounds them to 16 and
-    15. Only the replay of Manim's lists requires them in that order."""
-    from palladion.timeline.composition import AnimationGroup, Succession
-
-    s = TL.Scene(fps=30)
-    a, b = P.Square(), P.Circle()
-    s.add(a)
-    group = AnimationGroup(Succession(TL.Wait(.52)), Succession(TL.Wait(.51)), TL.Wait(2))
-    s.timeline = TL.Parallel(group, P.ReplacementTransform(a, b, run_time=1))
-    return s, group
-
-
-def test_off_grid_releases_follow_the_solve_even_when_replay_stops(
-        monkeypatch, needs_solver) -> None:
-    """Native ownership sees the earlier release first, where the replay stops at the
-    contradiction; the solve and the tree's windows build one package."""
-    s, group = _off_grid()
-    solved, comp = _compiled(monkeypatch, s)
-    assert comp.order_route == "solved"
-    owners = comp.owners.scene_list
-    assert owners.contradicted == [] and owners.applied.solved_pars
-    cuts = comp.model_frames()
-    releases = [ev.data[2].animations[ev.data[3] - 1].item for ev in owners.applied.events if ev.kind == "release"]
-    assert [cuts[id(m)][1] for m in releases] == [15, 16]
-    monkeypatch.setattr(solve, "tool", lambda: None)
-    windows, comp = _compiled(monkeypatch, _off_grid()[0])
-    assert comp.order_route != "solved" and windows == solved
-
-
-def test_a_scene_the_solve_places_in_order_never_takes_the_trees_order(monkeypatch, needs_solver) -> None:
-    """The reverse control: on the solved route, a scene with no play out of its own order
-    has no Parallel ordered by the tree's windows."""
-    from palladion.timeline.composition import AnimationGroup, Succession
-
-    def on_grid():  # the off-grid shape with Successions of whole frames (.5 s and .4 s)
-        s = TL.Scene(fps=30)
-        a, b = P.Square(), P.Circle()
-        s.add(a)
-        s.timeline = TL.Parallel(AnimationGroup(Succession(TL.Wait(.5)), Succession(TL.Wait(.4)), TL.Wait(2)),
-                                 P.ReplacementTransform(a, b, run_time=1))
-        return s
-
-    for s in (on_grid(), _anchored_twin(True)[0]):  # each has a replacement, so the owners' table plays it
-        _, comp = _compiled(monkeypatch, s)
-        assert comp.order_route == "solved" and comp.owners.scene_list is not None
-        assert comp.owners.scene_list.contradicted == []
 
 
 # -- the end check classifies the solver's answer as the first read does ---------------------

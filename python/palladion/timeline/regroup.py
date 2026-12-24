@@ -79,7 +79,7 @@ class Regrouping:
         self.state, self.group = state, group
 
     def __enter__(self):
-        groups = above(self.group)
+        groups = above(self.group, self.state.facts.members)
         for h in groups:
             if h.node is not None and h._owns_members() and ("_taken_by" in vars(h) or self.state.facts.on_stage(h)):
                 refuse_owner(self.group, h)
@@ -138,7 +138,7 @@ def _follow_anew(state, group) -> None:
 
     from .presence import _subtree
 
-    ids = {id(h) for h in above(group) if "_stood" in vars(h)}
+    ids = {id(h) for h in above(group, state.facts.members) if "_stood" in vars(h)}
 
     def anew(e):
         r = e.owner
@@ -199,7 +199,7 @@ def _follow_anew(state, group) -> None:
             scene._at_line(item)
 
 
-def above(group) -> list:
+def above(group, members) -> list:
     """`group` and the groups that hold it, at any depth, from the inside out."""
     out, stack = [], [group]
     while stack:
@@ -207,6 +207,8 @@ def above(group) -> list:
         if any(h is x for x in out):
             continue
         out.append(h)
+        if (owner := members.within.get(id(h))) is not None:
+            stack.append(owner)
         for ref in list(h._parents.values()):
             p = ref()
             if p is not None and any(m is h for m in p._submobjects):
@@ -224,8 +226,8 @@ def _stop(group, why: str):
 def refuse_owner(group, owner) -> None:
     """`group` is `owner`, or in it: an object that draws its members in a node of its own."""
     _stop(group, f"{'it' if owner is group else repr(owner)} is drawn as one, with the members it had at the first play: "
-                 "give it the new one before that, hidden (`x.visible = False`, and `x.visible = True` here), or put "
-                 "it on the scene beside it (`scene.add(x)`, here)")
+                 "give it the new one itself (`x.add(y)`, and `x.remove(y)` takes a part out), or have the group have it "
+                 "before that, hidden (`y.visible = False`, and `y.visible = True` here)")
 
 
 def _set_apart(state, groups: list):
@@ -263,7 +265,6 @@ def _set_apart(state, groups: list):
         _rebind(item, old)
     for name in ("_handles", "_foreground"):
         setattr(scene, name, [old.get(id(h), h) for h in getattr(scene, name)])
-    scene._manim = scene._manim.rebound(old)
     state.regrouped(old)
     earlier = {id(h): (h, old[id(h)]) for h in held}
     for goes_by in state.then:

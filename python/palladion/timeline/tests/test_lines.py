@@ -545,13 +545,55 @@ def test_a_line_draws_each_member_of_a_group_anew_in_its_own_place(pld_ir, tmp_p
     assert wide[2] == [wide[1][1], wide[1][2], wide[1][0]]
 
 
-def test_the_members_of_an_object_drawn_as_one_are_refused_by_name():
+def test_an_object_drawn_as_one_takes_more_parts_at_a_line(pld_ir, tmp_path):
+    ends = []
+    for late in (True, False):
+        s = P.Scene(fps=10)
+        x = {k: P.Square(w, key=k).shift(at) for k, w, at in (("a", 1, LEFT), ("b", 1.2, RIGHT), ("c", .5, 2 * UP), ("d", .7, 3 * UP))}
+        k = P.Layer(x["a"], x["b"])
+        s.add(k)
+
+        def more():
+            k.add(x["c"])
+            k.insert(1, x["d"])
+            k.remove(x["a"])
+
+        if not late:
+            more()
+        s.wait(.1)
+        if late:
+            more()
+        s.wait(.1)
+        s.play(k.animate(run_time=.1).shift(DOWN))
+        k.rotate(.5).scale(1.2)
+        s.wait(.1)
+        ev = film(pld_ir, tmp_path, s, f"late{late}")
+        ends.append([look(ev, f) for f in range(1, len(ev.frames))])
+        if late:
+            assert [round(float(x1 - x0), 2) for (x0, _, x1, _), _ in look(ev, 0)] == [1., 1.2]
+            assert [round(float(x1 - x0), 2) for (x0, _, x1, _), _ in look(ev, 1)] == [.7, 1.2, .5]
+    assert len(ends[0]) == len(ends[1])
+    for one, other in zip(*ends):
+        same(one, other)
+
+
+@pytest.mark.parametrize("edit, said", [
+    (lambda k, x: k.add(x["c"]), r"\.add: <Square key='c'>.*was in the film before this line, by itself.*x\.copy\(\)"),
+    (lambda k, x: k.add(x["in a layer"]), r"\.add: <Square key='d'>.*is or was a part of <Layer.*x\.copy\(\)"),
+    (lambda k, x: (k.remove(x["a"]), k.add(x["a"])), r"\.add: <Square key='a'>.*is or was a part of <Layer.*x\.copy\(\)"),
+    (lambda k, x: k.sort(), r"<Layer>.*drawn as one.*x\.add\(y\)"), (lambda k, x: k.shuffle(), r"<Layer>.*drawn as one"),
+    (lambda k, x: setattr(k, "submobjects", [x["a"]]), r"<Layer>.*drawn as one"),
+    (lambda k, x: x["group"].add(P.Dot()), r"<Layer>.*drawn as one")],
+    ids=["shown before", "another's", "taken out before", "sort", "shuffle", "submobjects", "a group in it"])
+def test_what_an_object_drawn_as_one_cant_do_at_a_line(edit, said):
     s = P.Scene(fps=10)
-    ax = P.Axes()
-    s.add(ax)
-    s.wait(.2)
-    with pytest.raises(DiagnosticError, match=r"SCENE_EDIT_AFTER_PLAY: .*Axes.*drawn as one.*scene\.add\(x\)"):
-        ax.add(P.Dot())
+    x = {k: P.Square(1, key=k) for k in "abcd"}
+    x["in a layer"], x["group"] = x["d"], P.VGroup(x["b"])
+    k = P.Layer(x["a"], x["group"])
+    s.add(k, x["c"], P.Layer(x["d"]))
+    s.wait(.1)
+    with pytest.raises(DiagnosticError, match=rf"SCENE_EDIT_AFTER_PLAY: .*{said}"):
+        edit(k, x)
 
 
 def test_a_layouts_items_at_a_line_are_its_pose():

@@ -164,6 +164,77 @@ def test_the_film_ends_with_both_taken_off(pld_ir) -> None:
     assert Film(pld_ir, x.s).at(-1) == {}
 
 
+# -- what a line gives it, and takes out of it ---------------------------------------------------------
+def on(pld_ir, s, *items) -> Film:
+    for item in items:
+        s.play(item)
+    s.wait(1)
+    return Film(pld_ir, s)
+
+
+@pytest.mark.parametrize("firsts", [[], ["turns", "shrinks", "moves"], ["is stretched"]], ids=" then ".join)
+def test_what_a_line_gives_the_whole_goes_with_it_from_where_it_was_made(firsts, pld_ir) -> None:
+    x = Cast()
+    for k in firsts:
+        x.s.play(MOVES[k](x.face))
+    x.face.add(x.smile)
+    f = on(pld_ir, x.s, P.Rotate(x.face, 1.), x.face.animate.scale(1.5))
+    came = FPS * len(firsts)
+    np.testing.assert_allclose(placed(f, "smile", came), np.eye(4), atol=1e-6)  # as it was made, whatever the face went through
+    goes_with(f, came)
+    assert set(f.at(came - 1)) == {"head", "mouth"} or not came
+    assert set(f.at(came)) == set(f.at(-1)) == {"head", "mouth", "smile"}
+
+
+def test_what_joins_a_whole_that_is_not_shown_comes_on_with_it(pld_ir) -> None:
+    x = Cast(shown=False)
+    x.s.wait(1)
+    x.face.add(x.smile)
+    f = on(pld_ir, x.s, P.FadeIn(x.face), P.FadeOut(x.face))
+    assert f.at(FPS) == {} == f.at(-1) and set(f.at(2 * FPS)) == {"head", "mouth", "smile"}
+
+
+def test_what_leaves_the_whole_is_off_and_the_whole_goes_on_without_it(pld_ir) -> None:
+    x = Cast()
+    x.s.play(R(x.mouth, x.smile))
+    x.face.remove(x.mouth)  # the smile stands for it
+    f = on(pld_ir, x.s, x.face.animate.shift(P.UP))
+    assert set(f.at(FPS - 1)) == {"head", "smile"} and f.at(-1) == {"head": (0., 1.)}
+
+
+def test_the_whole_turns_about_the_middle_of_what_is_in_it_now(pld_ir) -> None:
+    x = Cast()
+    x.face.remove(x.mouth)
+    x.s.wait(1)
+    x.face.add(x.smile.shift(6 * P.RIGHT))  # the box of the two: from -2 to 7.5 or so
+    middle = x.face.get_center()
+    f = on(pld_ir, x.s, P.Rotate(x.face, np.pi))
+    np.testing.assert_allclose(f.at(-1)["head"], 2 * middle[:2], atol=1e-6)
+    assert middle[0] == pytest.approx(2.75)
+
+
+def test_what_goes_by_the_box_of_the_whole_goes_by_what_joined_it_and_left_it(pld_ir) -> None:
+    x, dot = Cast(), P.Square(key="dot", side_length=.2)
+    dot.always.next_to(x.face, P.RIGHT, buff=0)
+    x.s.add(dot)
+    x.s.wait(1)
+    x.face.add(x.smile.shift(3 * P.RIGHT))
+    x.s.wait(1)
+    x.face.remove(x.smile)
+    f = on(pld_ir, x.s)
+    assert [f.at(k)["dot"][0] for k in (FPS - 1, 2 * FPS - 1, -1)] == pytest.approx([2., 4.5, 2.])
+
+
+def test_a_line_that_moves_the_whole_beside_what_joins_it_comes_in_the_order_of_the_lines(pld_ir) -> None:
+    x = Cast()
+    x.s.play(P.Rotate(x.face, 1.))
+    x.face.shift(P.UP)
+    x.face.add(x.smile)
+    x.face.shift(P.UP)
+    f = on(pld_ir, x.s)
+    assert f.at(-1)["head"] == (0., 2.) and f.at(-1)["smile"] == (0., 1.)
+
+
 def test_what_the_film_showed_before_that_cannot_go_with_the_face(pld_ir) -> None:
     def build(*after):
         x = Cast()

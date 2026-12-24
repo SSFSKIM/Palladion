@@ -34,7 +34,7 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
                            if line.strip() and not line.startswith("#")))
 # sha256 of each scene's wire at the base f5d13d3a0, compiled from the repository's root;
 # None: compiled alone. Each digest is of the wire with schema_version's
-# four bytes zeroed (`base_outcomes.versionless`): a bump of the version moves no digest.
+# four bytes zeroed (`versionless`): a bump of the version moves no digest.
 # expr_surface's wire depends on the host's CPU:
 # the hosted unit runs 48851809391 (at 796e15bd) and 48875346196 (at a6d5d2c5), with no change
 # between the two under python/, examples/, rust/, deps.lock, tools/env or tools/bootstrap,
@@ -114,6 +114,20 @@ def test_the_wire_is_taken_on_the_line_the_digests_were() -> None:
         "with the call on its new line and set WIRE_LINE to it")
 
 
+def versionless(wire: bytes) -> bytes:
+    """`wire` with `schema_version`'s four bytes zeroed (in the ScenePackage table, as
+    `core/tests/test_dash_bytes.versionless` locates them)."""
+    import struct
+
+    from palladion.ir import container, schema_fb as fb
+
+    ir_offset = struct.unpack_from("<4sIIIQQQQ", wire, 0)[4]
+    pkg = fb.ScenePackage.GetRootAs(container.read(wire).ir, 0)
+    at = ir_offset + pkg._tab.Pos + pkg._tab.Offset(4)
+    assert struct.unpack_from("<I", wire, at)[0] == pkg.SchemaVersion()
+    return wire[:at] + bytes(4) + wire[at + 4:]
+
+
 def test_every_supported_example_is_listed() -> None:
     assert set(NAMES) == set(DIGESTS["linux"]), "a scene added to examples/SUPPORTED needs its digest here"
 
@@ -121,8 +135,6 @@ def test_every_supported_example_is_listed() -> None:
 @pytest.mark.parametrize("name", NAMES)
 def test_a_supported_example_compiles_to_the_recorded_wire(name, measured, monkeypatch) -> None:
     from palladion.narration.narration import UnboundSpeech
-
-    from .base_outcomes import versionless
 
     monkeypatch.chdir(ROOT)
     monkeypatch.setattr(sys, "argv", [str(ROOT / "examples" / name / "scene.py")])

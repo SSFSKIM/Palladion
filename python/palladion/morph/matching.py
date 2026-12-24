@@ -119,7 +119,6 @@ straight).
 
 from __future__ import annotations
 
-from contextvars import ContextVar
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -137,11 +136,6 @@ from .family import align, group, tree
 from .morphing import Morphing, child_key
 
 _MEMBER_KEYWORDS = ("run_time", "rate_func", "lag_ratio", "path_arc", "path_arc_axis", "reverse_rate_function")
-
-
-# The compile running now (`Scene._to_wire` sets a new token for each): a matching transform's shape
-# maps are made once per compile and read by its hand-over and by the scene-list model alike.
-COMPILE: ContextVar = ContextVar("palladion_matching_compile", default=None)
 
 
 def shape_key(mobject):
@@ -316,16 +310,7 @@ class TransformMatchingShapes(ManimAnimation):
         """Manim's `get_shape_map`: each member with points under its shape key, or, for a
         member whose points Python does not hold, under itself (`_Unkeyed`), which only a
         `key_map` entry naming it pairs. A glyph whose provider reported no signature (one
-        set by hand: the library's providers report one) is refused here. Made once per compile
-        (`COMPILE`), which the scene-list model reads too (`scenelist._sdk_matching_keys`)."""
-        token = COMPILE.get()
-        held = self.__dict__.get("_shape_maps")
-        if held is None or held[0] is not token or token is None:
-            held = self.__dict__["_shape_maps"] = (token, {})
-        made = held[1]
-        got = made.get(id(mobject))
-        if got is not None and got[0] is mobject:  # an id is reused once its object is gone: held with it
-            return dict(got[1])  # a copy: `_set_up` pops a `key_map` pair's members from its maps
+        set by hand: the library's providers report one) is refused here."""
         out: dict = {}
         for part in mobject.family_members_with_points():  # Manim's get_mobject_parts
             k = shape_key(part)  # Manim's get_mobject_key
@@ -337,8 +322,7 @@ class TransformMatchingShapes(ManimAnimation):
                     "daemon's measure and TypesetToolProvider report one), which the glyph keeps. Morph the two "
                     "objects with ReplacementTransform")
             out.setdefault(_Unkeyed(part) if k is None else k, []).append(part)
-        made[id(mobject)] = (mobject, out)
-        return dict(out)
+        return out
 
     def _refuse_split_rules(self, source: dict, target: dict) -> None:
         """Refuses rules that Manim's key may put under one key where their signatures do

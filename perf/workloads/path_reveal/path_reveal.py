@@ -87,7 +87,7 @@ ARMS = ("write_mathtex_p50", "write_mathtex_p90", "write_text_p90", "create_orbi
 
 def versionless(wire: bytes) -> bytes:
     """`wire` with `schema_version`'s four bytes zeroed, located by the running SDK
-    (`palladion/timeline/tests/base_outcomes.versionless`'s rule)."""
+    (`palladion/timeline/tests/test_supported_bytes.versionless`'s rule)."""
     import struct
 
     from palladion.ir import container, schema_fb as fb

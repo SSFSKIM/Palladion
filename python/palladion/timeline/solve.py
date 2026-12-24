@@ -10,9 +10,8 @@ a scene whose timing is good; for any other, `pld-ir` says what is wrong. The sw
 them is this function's alone.
 
 **Without a solver** (a test environment only: every real build has one, since the build
-itself is `pld-ir` or the daemon), the compile answers as before the solve was asked: the
-scene-list model orders a `Parallel` by the windows the tree proves (`scenelist._windows`,
-par-hold's `_pinned`), `Compiler.order_route` is "windows", the end check has nothing to
+itself is `pld-ir` or the daemon), the compile orders by the windows that the tree proves
+(`compile._proved_frames`), `Compiler.order_route` is "windows", the end check has nothing to
 compare, and `Compiler.solved_frame` answers only where the tree proves one frame
 (`WindowsRouteUnanswered` elsewhere). A compile for a build (`for_build=True`) is refused
 there instead (`NoSolverAnswered`)."""

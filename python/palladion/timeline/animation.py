@@ -246,6 +246,7 @@ class Item:
 
     # What few items have, asked of every one: answered here, not by an exception (`Mobject._equation`).
     _native_beat = False
+    _no_play = False  # whether it is what a script does between two plays (an updater put on or taken off, a `Do`)
     _reshapes = None  # the object whose family it leaves drawn otherwise (a `Transform`'s source)
     _layout_calls = None
 
@@ -761,8 +762,8 @@ _STAND_INS: contextvars.ContextVar = contextvars.ContextVar("stand_ins", default
 
 
 def manim_flags(item) -> tuple[bool, bool]:
-    """Manim's `(is_introducer, is_remover)` for a timeline item: the one answer the
-    scene-list model (`scenelist.animation_of`) and presence read (C3 AD17). A class of
+    """Manim's `(is_introducer, is_remover)` for a timeline item: whether it brings its subject on, and whether it
+    takes it off. A class of
     Manim's vocabulary (`palladion.animation`, a group of `ManimGroup`) carries Manim's
     keywords, which decide whatever else it introduces or removes (`FocusOn` introduces its
     dot and is no introducer, as Manim's). An item of the timeline's own vocabulary has

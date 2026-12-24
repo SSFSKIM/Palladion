@@ -785,8 +785,7 @@ class _SwapsAtCheck(P.Wait):
 
 def test_presence_draws_a_replaces_set_at_check() -> None:
     """Presence reads the swap the item declares by then, as it does a group's own `replaces`."""
-    from palladion.timeline.tests.listdiff import Read, solve
-    from palladion.timeline.tests.wiremodel import Model
+    from palladion.timeline.tests.wiremodel import Model, Read, solve
 
     def drawn(item_of) -> list:
         a, b = P.Line(P.LEFT, P.RIGHT, key="a"), P.Line(P.DOWN, P.UP, key="b")

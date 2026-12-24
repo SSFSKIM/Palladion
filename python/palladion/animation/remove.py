@@ -12,7 +12,8 @@ from ._base import ManimAnimation
 
 
 class Remove(ManimAnimation):
-    def __init__(self, *mobjects, key: str | None = None):
+    def __init__(self, *mobjects, key: str | None = None, out_of=None):
+        """`out_of`: an object drawn as one and what is in it no more: these, and what they took the place of."""
         if not mobjects:
             raise TypeError("Remove takes at least one mobject")
         _handles_only(mobjects, "Remove")
@@ -21,6 +22,8 @@ class Remove(ManimAnimation):
         super().__init__(mobjects[0] if len(mobjects) == 1 else Group(*mobjects), run_time=0.0, remover=True,
                          suspend_mobject_updating=False, key=key)
         self._subjects_given = tuple(mobjects)
+        if out_of is not None:
+            self._grows = out_of[0], (), None, out_of[1:]
 
     def removes(self):
         return self._subjects_given

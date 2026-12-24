@@ -17,14 +17,15 @@ from dataclasses import dataclass, replace
 from functools import cached_property, reduce
 
 from palladion import expr as X
-from palladion.core import Group, Node, Tracker
+from palladion.core import Node, Tracker
 from palladion.core.nodes import ReadTarget
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import PropertyId
-from palladion.mobject.membership import SEAT, members_now
+from palladion.mobject.membership import members_now
 
 from .members import _family, _said, which
 from .presence import _above
+from .seats import drawn_now
 
 PAINT = frozenset((PropertyId.FillOpacity, PropertyId.StrokeOpacity, PropertyId.StrokeWidth, PropertyId.FillColor,
                    PropertyId.StrokeColor))
@@ -65,7 +66,7 @@ class _Since:
 
     def __init__(self, members, k: int, node: Node):
         self.known = {id(c): n for n, moment in enumerate(members.moments) for c in moment.changes}
-        self.k, self.node, self.change = k, node, members.moments[min(k, len(members.moments) - 1)].changes[0]
+        self.k, self.node, self.change = k, node, members.moments[min(max(k, 0), len(members.moments) - 1)].changes[0]
 
     def counts(self, change) -> bool:
         return self.known[id(change)] <= self.k
@@ -141,8 +142,9 @@ class Followers:
 
         if isinstance(r, RoleBox):
             return self.members.touches(r.group)
-        return id(r.node) in self.gone and (r.channel.endswith("_box") and r.drawing is None or r.channel == "property"
-                                            and r.property in PAINT)
+        if r.channel.endswith("_box"):
+            return r.drawing is None and (id(r.node) in self.gone or id(r.node) in self.compiler.seats.over)
+        return id(r.node) in self.gone and r.channel == "property" and r.property in PAINT
 
     def _now(self, n: Node, r: ReadTarget):
         """What stands in the place of the read `r` in a value of `n`; None where that stays as it is."""
@@ -165,26 +167,31 @@ class Followers:
                     self._refuse_itself(n, r, h, change)
                 now = reduce(X.minimum if r.component < 3 else X.maximum, (b.edge(r) for b in boxes))
             if now is not out:
-                out = self._over(change, out, now)
+                out = self._over(change, out, now) if change is not None else now
         return None if out is X.read(r) else out
 
     def _handle(self, node):
+        if id(node) in self.compiler.seats.over:
+            return node._palladion_owner
         return next(m for moment in self.members.moments for c in moment.changes for s, _ in c.went
                     for m in _family(s).values() if m.node is node)
 
     # -- what stands there ----------------------------------------------------------------------------------
     def _stages_of(self, n: Node, h) -> list[tuple]:
-        """`(the change, what each box read for `h` is of from there on, by the id of its node)`, in time."""
+        """`(the change, what each box read for `h` is of from there on, by the id of its node)`, in time; the change None
+        for what it is of at first, where what comes into it later is drawn in it."""
         got = self._stages.get(id(h))
         if got is None:
             got, seen, last = [], set(_family(h)), None
+            if any(m.node is not None and id(m.node) in self.compiler.seats.over for m in _family(h).values()):
+                got.append((None, self._stand(h, _Since(self.members, -1, n))))
             for k, moment in enumerate(self.members.moments):
-                change = next((c for c in moment.changes if not seen.isdisjoint((c.over or {}).keys() | c.came | {
-                    i for _, those, _ in c.several for i in those})), None)
+                change = next((c for c in moment.changes if id(c.into) in seen or not seen.isdisjoint(
+                    (c.over or {}).keys() | c.came | {i for _, those, _ in c.several for i in those})), None)
                 if change is None:
                     continue
                 for c in moment.changes:
-                    seen |= c.came
+                    seen |= c.came | (_family_ids(c.joins) if id(c.into) in seen else set())
                 its = self._stand(h, _Since(self.members, k, n))
                 key = {i: [(id(b.node), b.alone) for b in boxes] for i, boxes in its.items()}
                 if key != last:
@@ -218,26 +225,7 @@ class Followers:
 
     def _whole(self, h, when) -> list[_Box]:
         """What the box of `h` is of then."""
-        from .presence import _subtree
-
-        members = self.members
-        if h.node is None:
-            return list({(id(b.node), b.alone): b for m in members.members(h, when) for b in self._whole(m, when)}.values())
-        if getattr(h, "LAYS_OUT", False) or not members.touches(h):
-            return [_Box(h.node, h)]
-        family, stands = _family(h), _family(h, lambda x: members.members(x, when))
-        if family.keys() == stands.keys():
-            return [_Box(h.node, h)]
-        # an object drawn as one, some of whose parts others took the place of
-        away = {id(n) for k, m in family.items() if k not in stands and m.node is not None for n in _subtree(m.node)}
-        away |= {id(n) for x in _subtree(h.node) if getattr(x, SEAT, None) is not None for n in _subtree(x)}
-        out = [_Box(n, alone=bool(n.children)) for n in _subtree(h.node)
-               if id(n) not in away and not isinstance(n, (Group, Tracker))]
-        its = {}
-        for k, m in stands.items():
-            if k not in family and not any(k != o and k in _family(x) for o, x in stands.items() if o not in family):
-                its |= {(id(b.node), b.alone): b for b in self._whole(m, when)}
-        return [*out, *its.values()]
+        return [_Box(*b) for b in drawn_now(h, self.members, when)]
 
     # -- the paint --------------------------------------------------------------------------------------------
     def _paint(self, n: Node, r: ReadTarget):
@@ -252,8 +240,8 @@ class Followers:
             for change in moment.changes:
                 to = next((t for s, t in change.went if s.node is not None and s.node is now), None)
                 if to is None:
-                    if now is not r.node and any(getattr(m, "node", None) is r.node for m in (
-                            change.target, *_family(change.target).values())) and change.source is None:
+                    if now is not r.node and change.source is None and change.target is not None and any(
+                            m.node is r.node for m in _family(change.target).values()):
                         now, to = r.node, change.target
                         out = self._over(change, out, first)
                     continue
@@ -369,6 +357,10 @@ class Followers:
         between = getattr(item, "_between", None)
         return between is not None and any(id(m.node) in above for m in between.submobjects) or not said and any(
             m.node is not None and id(m.node) in above for m in _family(change.target).values())
+
+
+def _family_ids(handles) -> set:
+    return {k for h in handles for k in _family(h)}
 
 
 def warn_left(n: Node, change) -> None:

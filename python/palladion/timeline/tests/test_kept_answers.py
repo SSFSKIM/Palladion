@@ -1,10 +1,9 @@
-"""What the compile keeps, shares or leaves out, against the plain answer: the solve of the timing table, the families of
-the scene list and its top nodes, and what a wire of one frame, or of a scene nothing uses after it, does not do."""
+"""What the compile keeps, shares or leaves out, against the plain answer: the solve of the timing table, the scene's
+top nodes, and what a wire of one frame, or of a scene nothing uses after it, does not do."""
 
 from __future__ import annotations
 
 import dataclasses
-import random
 import warnings
 from fractions import Fraction
 
@@ -14,7 +13,6 @@ import palladion as P
 from palladion.core import Tracker
 from palladion.timeline import compile as C
 from palladion.timeline import oneframe, solve
-from palladion.timeline import scenelist as SL
 from palladion.timeline.animation import Change
 from palladion.timeline.composition import _inside
 
@@ -126,41 +124,6 @@ def test_the_end_check_solves_a_table_that_changed_since(monkeypatch) -> None:
     assert len(calls) == n + 1
 
 
-# -- the scene list ----------------------------------------------------------------------------------
-def _family(sl, m) -> list:
-    """Manim's `get_family` of `m`, with nothing kept."""
-    return SL._remove_list_redundancies([m, *(y for x in sl.submobjects(m) for y in _family(sl, x))])
-
-
-def test_families_kept_across_edits_are_those_read_anew() -> None:
-    rng = random.Random(7)
-    leaves = [P.Dot() for _ in range(12)]
-    groups = [P.VGroup(*rng.sample(leaves, 3)) for _ in range(4)]
-    groups += [P.VGroup(groups[0], groups[1], leaves[0]), P.VGroup(groups[2], leaves[5])]
-    sl, every = SL.SceneList().add(*groups[3:]), [*leaves, *groups]
-    edits = 0
-    for _ in range(300):
-        a, b = rng.sample(every, 2)
-        try:
-            rng.choice((sl.add, sl.remove, sl.add_foreground_mobjects))(a) if rng.random() < .3 else sl.replace(a, b)
-            edits += 1
-        except (SL.ManimRaises, SL.Unported):
-            pass
-        for x in every:
-            assert sl.get_family(x) == (want := _family(sl, x)) and sl.family(x) == set(map(id, want))
-            assert sl.holds(x) == (id(x) in sl.get_mobject_family_members())
-    assert edits > 60
-
-
-def test_what_a_play_adds_is_judged_by_the_scene_as_it_begins() -> None:
-    """Manim reads the scene's families once: a group the play's own add took apart is not added back."""
-    a, b, c = P.Dot(), P.Dot(), P.Dot()
-    whole, other = P.VGroup(a, b), P.VGroup(a, c)
-    sl = SL.SceneList().add(whole)
-    sl.add_mobjects_from_animations([SL.Animation(other), SL.Animation(whole), SL.Animation(c)])
-    assert sl.mobjects == [b, other]
-
-
 # -- one frame's compile -----------------------------------------------------------------------------
 @pytest.mark.usefixtures("needs_solver")
 def test_steps_of_presence_at_one_edge_are_one_interval_for_a_frame_alone(monkeypatch) -> None:
@@ -193,19 +156,6 @@ def test_what_a_group_only_refuses_is_left_to_the_whole_compile() -> None:
     with pytest.raises(Exception, match="reads live"):
         _wire(s)
     assert _wire(s, at=Fraction(1, 2))
-
-
-@pytest.mark.usefixtures("needs_solver")
-def test_the_check_of_edits_the_solve_orders_is_the_whole_compiles(monkeypatch) -> None:
-    asked, real = [], SL._check_order
-    monkeypatch.setattr(SL, "_check_order", lambda *a: asked.append(1) or real(*a))
-    p, q, s = P.Square(), P.Circle(), P.Scene(fps=10)
-    s.add(p, q)
-    s.timeline = P.Parallel(P.ReplacementTransform(p, P.Triangle()), P.Sequential(P.Wait(.5), P.Indicate(q)))
-    _wire(s, at=Fraction(1))
-    assert not asked
-    _wire(s)
-    assert asked
 
 
 @pytest.mark.parametrize("rate", [P.linear, P.smooth, P.there_and_back, P.rush_into, lambda t: t * .5, lambda t: -t,

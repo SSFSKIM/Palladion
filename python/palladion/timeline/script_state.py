@@ -31,6 +31,16 @@ CODE = "PLAY_READ_UNKNOWN"
 _TOL = 1e-12
 
 
+@contextlib.contextmanager
+def settling_reads():
+    """While it is open, what is read is what the shadows hold, and an edit is none of the author's."""
+    from palladion.mobject.handle import settling
+    from palladion.mobject.plain_reads import Off
+
+    with settling(), Off():
+        yield
+
+
 def current():
     """The script state that answers reads now, or None (`plain_reads.HOOK`)."""
     from palladion.mobject import plain_reads
@@ -519,6 +529,8 @@ class ScriptState:
         self.pinned: list = []  # every real a shadow or a mark names, alive as long as the state
         self._standing: dict = {}  # id -> (an object, when it was asked, what stands for it, `_stand_in`'s views)
         self._made: dict[int, object] = {}  # id of a stand-in -> what it stands in for
+        self.frames: dict[int, tuple] = {}  # id of an object drawn as one -> how it is placed, once asked (`_frame`)
+        self.witnesses: list[tuple] = []  # of the play at hand: `(such an object, a shape that goes with it, its corners)`
         self.unknown: dict[int, _Unknown] = {}  # id(real) -> why its state is not known
         # id(layout container) -> why an item's is not. Its other items keep their slots, so
         # only a read of the container itself is refused for it.
@@ -817,10 +829,14 @@ class ScriptState:
             now.update((id(x), m) for x in p.ever())
         if [id(m) for m in its] == [id(m) for m in members_now(h)]:
             del views[id(h)]
+            if h.node is not None and facts.by is not None and self.frames.get(id(h)) is not None:
+                self.witnesses.append((h, h, self._own(h)))
             return h
         if h.node is not None and h._owns_members():  # drawn as one: what is seen of it, part by part
             out = projection(h, its)
             views[id(h)] = h, out
+            if facts.by is not None and self.frames.get(id(h)) is not None:
+                self._witness(h, out)
         else:  # with the class and all that the author keeps on it
             data = {k: v for k, v in vars(h if h.node is None else self.state(h)).items() if k != "_members_view"}
             its_own = {**now, id(h): out}
@@ -886,6 +902,8 @@ class ScriptState:
         self._framed(item, leaves)
         holds = self._holds(leaves)
         order = Order(item, self._scene().core) if len(leaves) > 1 or holds else None
+        for leaf in leaves:
+            self._note_over(leaf.item, item)
         self.facts.play(leaves, order)
         for leaf, its in zip(leaves, self.facts.swaps):
             if its and self._brief(leaf, order or Order(item, self._scene().core)) is not True:
@@ -943,8 +961,104 @@ class ScriptState:
                     cut = self._prepared(leaf, writing)
                     if cut is not None:
                         cut.publish()
+        if self.witnesses:
+            self._went()
         self._answers.clear()
         self._standing.clear()
+
+    def _note_over(self, item, play) -> None:
+        """Notes on `item`, one that starts with `play` and brings something into an object drawn as one, how that is placed
+        at this line, for `timeline.seats`."""
+        from .animation import Parallel
+
+        its = play.items if type(play) is Parallel else [play]
+        owners = [vars(item)["_grows"][0]] if "_grows" in vars(item) else [
+            o for h, _ in swaps(item) for m in self.facts.members.name(h, self.facts).get_family()
+            if (o := self.facts.drawn_in(m)) is not None]
+        if owners and item._at is None and any(item is x for x in its):
+            vars(item)["_over"] = {id(o): self._frame(o) for o in owners if o.node is not None}
+
+    def _own(self, h):
+        """Where `h`, in the coordinates of what holds it, has its own origin and the ends of its x and y units, in the plane; None
+        where that is not known here."""
+        import numpy as np
+
+        from palladion.core import PLACING
+        from palladion.core.properties import linear_part
+        from palladion.mobject.values import fold, is_expr
+
+        by = self.memo.get(id(h.node), h.node)
+        pose = {p: tuple(map(fold, v if isinstance(v := by.base(p), tuple) else (v,))) for p in PLACING}
+        if id(h) in self.unknown or id(h) in self.updated or _carries_updater(h) is not None or \
+                any(is_expr(c) for v in pose.values() for c in v) or max(map(abs, pose["rotation"][:2])) >= _TOL:
+            return None
+        linear = np.array(linear_part(pose["rotation"], pose["angle"][0], pose["skew"], pose["scale"]), float)[:2, :2]
+        return np.array(pose["translation"][:2], float) + np.vstack([np.zeros(2), linear.T])
+
+    def _frame(self, h):
+        """`(A, t)`: how `h`, an object drawn as one, is placed in the scene at this line, in the plane; None where that is not
+        known here. Kept from the first time it is asked, when all is as it was given: after that a play may move its parts in
+        the script and not it, and a shape that lies as they do tells what it did to them all (`_stand_in`)."""
+        import numpy as np
+
+        from palladion.mobject.membership import owner_of
+
+        if id(h) in self.frames:
+            return self.frames[id(h)]
+        up, own, over = owner_of(h), self._own(h), (np.eye(2), np.zeros(2))
+        if up is not None:
+            over = None if any(map(self.facts.members.touches, (h, up))) else self._frame(up)
+        out = None if own is None or over is None else (over[0] @ (own[1:] - own[0]).T, over[0] @ own[0] + over[1])
+        if up is None:
+            self.pinned.append(h)
+            self.frames[id(h)] = out
+        return out
+
+    def _witness(self, h, out) -> None:
+        """Gives `out`, what stands for `h` to a play, a shape that goes with it: the corners of its box."""
+        import numpy as np
+
+        from palladion.mobject.vmobject import VMobject
+
+        try:
+            there = self.answer(out, "get_corner") or out
+            with settling_reads():
+                low, high = (np.asarray(there.get_corner((x, x, 0)), float) for x in (-1, 1))
+        except (DiagnosticError, NotImplementedError, TypeError):  # not known here
+            self.frames[id(h)] = None
+            return
+        if min(high[:2] - low[:2]) < 1e-9:
+            self.frames[id(h)] = None
+            return
+        corners = np.array([low, (high[0], low[1], 0.), (low[0], high[1], 0.)])
+        shape = VMobject()
+        shape.set_points_as_corners([*corners, corners[0]])
+        out._submobjects = [*out._submobjects, shape]
+        self.witnesses.append((h, shape, corners[:, :2]))
+
+    def _went(self) -> None:
+        """Has the objects drawn as one that a play moved as a whole stand where it left them."""
+        import numpy as np
+
+        moved = {}
+        with settling_reads():
+            for h, shape, was in self.witnesses:
+                now = None
+                if shape is h:
+                    now = self._own(h)
+                elif id(shape) not in self.unknown:
+                    now = np.asarray(self.state(shape).get_start_anchors(), float)[:3, :2]
+                if was is not None and now is not None and np.abs(now - was).max() < 1e-12:
+                    continue
+                moved.setdefault(id(h), []).append((was, now))
+        for k, its in moved.items():
+            (was, now), frame = its[0], self.frames.get(k)
+            if len(its) > 1 or was is None or now is None or frame is None:
+                self.frames[k] = None
+                continue
+            to = np.linalg.solve(np.c_[was, np.ones(3)], now)
+            self.frames[k] = to[:2].T @ frame[0], to[:2].T @ frame[1] + to[2]
+        self.witnesses.clear()
 
     def _fits(self, acting, order) -> dict:
         """Checks each motion into an area (`layout/moving_in.py`) that starts from what stands before the play.
@@ -1881,7 +1995,7 @@ class ScriptState:
             except (TypeError, ValueError, NotImplementedError) as e:
                 lost = _Unknown(item, f"draws it anew in a layout, where this line cannot tell its place ({e})")
         was = self.state(h)
-        for shadow in (self.memo.get(id(g)) for g in above(h)[1:]):
+        for shadow in (self.memo.get(id(g)) for g in above(h, self.facts.members)[1:]):
             if shadow is not None:
                 shadow._submobjects = [new if m is was else m for m in shadow._submobjects]
         z, shows = own_z(was), vars(was).get("_visible", True)
@@ -2062,10 +2176,9 @@ class ScriptState:
         if view is not h and (view.node is not None or h.node is None or _category(name) != "paint"):
             its = self.facts.members.name(h, self.facts)
             if its is not view and its.node is not None and its._owns_members() and _category(name) != "box":
-                item = next(p.by.item for p in self.facts.members.places(its, self.facts)[0] if p.by is not None)
+                item, why = self.facts.members.changed(its, self.facts)
                 _refuse_unknown(h, name, h, _Unknown(
-                    item, f"put another object in the place of a part of {which(its)}, "
-                          f"{'a layout' if getattr(its, 'LAYS_OUT', False) else 'which is drawn as one'}",
+                    item, f"{why} {which(its)}, {'a layout' if getattr(its, 'LAYS_OUT', False) else 'which is drawn as one'}",
                     remedy="Read its box, or the parts. "))
             there = self.answer(view, name, inside_edit=inside_edit, copy_memo=copy_memo)
             if copy_memo is not None:

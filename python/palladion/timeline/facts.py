@@ -169,7 +169,7 @@ class Facts:
 
         def its(x) -> list:
             held = _members_as_they_stand(x)
-            if held and members.touches(x):
+            if (held or members.grown(x)) and members.touches(x):
                 held = [p.h for p in members.places(x, self, itself=itself)[0]]
             return [*held, *x._taken_with()]
 
@@ -199,9 +199,20 @@ class Facts:
             stands_for = [x]
             while (old := self.took.get(id(stands_for[-1]))) is not None and all(old is not h for h in stands_for):
                 stands_for.append(old)
-            stack += [p for h in stands_for for ref in h._parents.values() if (p := ref()) is not None and any(
-                m is x for m in self.holds(p))]
+            stack += [p for h in stands_for for p in (*(ref() for ref in h._parents.values()), self.members.within.get(id(h)))
+                      if p is not None and any(m is x for m in self.holds(p))]
         return False
+
+    def drawn_in(self, h):
+        """The object drawn as one that `h`, or what it took the place of, is a part of; None where there is none."""
+        from palladion.mobject.membership import owner_of
+
+        while h is not None:
+            owner = self.members.within.get(id(h)) or (owner_of(h) if h.node is not None else None)
+            if owner is not None:
+                return owner
+            h = self.took.get(id(h))
+        return None
 
     def there(self, h) -> bool:
         """Whether `h` came on and has not left: of a group, whether something in it did."""
@@ -391,6 +402,8 @@ class Facts:
         if front is not _NOTHING:
             its = _family(given) if front is False else {id(h): h for h in given}
             say(1, self._forward, its, given if front else [], sets={**_all("foreground", its, bool(front)), _LISTED: None})
+        if grows := vars(item).get("_grows"):
+            say(2, self._grow, *grows, sets={})
         joins, leaves = item._presence() if getattr(item, "_layout_calls", None) else ((), ())
         if getattr(item, "introducer", False):
             its = self._ever(mobjects)
@@ -424,6 +437,10 @@ class Facts:
         its = self._its(handles, itself=True)
         self._again(handles)
         self._put(given, its)
+
+    def _grow(self, into, joins, before, leaves) -> None:
+        self.members.begin()
+        self.members.grow(self.by, into, joins, before, leaves)
 
     def _put(self, given, family) -> None:
         self.pinned.update(family)

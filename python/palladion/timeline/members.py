@@ -12,6 +12,9 @@ takes it off as `scene.remove` does.
 its own. Else a group that holds all that went has `b` at the first one's place, and one that holds some of it keeps the
 rest, and no action can say what it means there while `b` is on the screen. A group that has `b` already stays as it is.
 
+**What joins an object drawn as one, or leaves it,** at a line after a play (`layer.add(y)`) is in it, or no more, from
+there on.
+
 **At one moment** each replacement finds what was there before it, so `R(a, b)` beside `R(b, c)` sends each on by one, and
 all else that begins then finds what they brought. Two that take the place of one (`R(a, b)` beside `R(a, c)`) both stand
 for it.
@@ -44,6 +47,10 @@ class Change:
     went: list = field(default_factory=list)  # the same as `(what goes, what takes its place)`
     several: tuple = ()  # (the ids of what goes and draws, the ids of that and of what holds it, what takes its place)
     came: frozenset = frozenset()  # the ids of what is on the screen by its own name from here on
+    into: object = None  # the object drawn as one that `joins` are in from here on, before its part `before` (None: last),
+    joins: tuple = ()  # and `leaves` no more
+    before: object = None
+    leaves: tuple = ()
 
 
 class Moment:
@@ -110,7 +117,9 @@ class Members:
     def __init__(self):
         self.moments: list[Moment] = []
         self._of: dict[int, list[int]] = {}  # id of an object -> the moments at which it went or came
-        self.named: set[int] = set()  # the ids of what ever went
+        self.named: set[int] = set()  # the ids of what ever went, and of what something joined or left
+        self._grown: dict[int, list[int]] = {}  # id of what something joined or left -> the moments of that
+        self.within: dict[int, object] = {}  # id of what joined an object -> that one, as the last change has it
 
     def begin(self) -> None:
         """The changes taken from here on begin at a time of their own."""
@@ -160,6 +169,35 @@ class Members:
             if k not in (at := self._of.setdefault(i, [])):
                 at.append(k)
 
+    def grow(self, item, into, joins=(), before=None, leaves=()) -> None:
+        """`joins` are in `into`, an object drawn as one, from where `item` begins, and `leaves` are not."""
+        self.moments[-1].changes.append(Change(item, None, None, vars(item).get("_made_seq") or 0, over={}, into=into,
+                                               joins=tuple(joins), before=before, leaves=tuple(leaves)))
+        self.named.add(id(into))
+        if (k := len(self.moments) - 1) not in (at := self._grown.setdefault(id(into), [])):
+            at.append(k)
+        for h in leaves:
+            self.within.pop(id(h), None)
+        self.within.update((id(h), into) for h in joins)
+
+    def grown(self, h) -> bool:
+        """Whether something ever joined `h`, an object drawn as one, or left it."""
+        return id(h) in self._grown
+
+    def changed(self, h, when) -> tuple:
+        """`(an item, what it did to it)` by which what stands in `h` isn't what stood there first."""
+        return next(((p.by.item, "put another object in the place of a part of") for p in self.places(h, when)[0]
+                     if p.by is not None), None) or (
+            self.moments[self._grown[id(h)][-1]].changes[0].item, "gave another part to, or took one out of,")
+
+    def given(self, h, when) -> list:
+        """What `h`, an object drawn as one, was given: its parts, by whatever stands for them."""
+        its = [Place(m) for m in members_now(h)]
+        for k in self._grown.get(id(h), ()):
+            if when.counts((now := self.moments[k]).changes[0]):
+                its = _grown(its, now, h)
+        return [p.h for p in its]
+
     def touches(self, h) -> bool:
         """Whether something that stands for `h`, or for what it holds, could be another object."""
         return bool(self.named) and any(k in self.named for k in _family(h))
@@ -172,6 +210,8 @@ class Members:
                 continue
             out[id(h)] = h
             stack += members_now(h)
+            for k in self._grown.get(id(h), ()):
+                stack += [x for c in self.moments[k].changes if c.into is h for x in c.joins]
             for k in self._of.get(id(h), ()) if id(h) in self.named else ():
                 if (c := self.moments[k].over.get(id(h))) is not None:
                     stack += [c.over[id(h)]] if id(h) in c.over else [t for _, those, t in c.several if id(h) in those]
@@ -192,7 +232,7 @@ class Members:
                 c.over = None if c.over is None else {id(old[i]) if i in old else i: other(t) for i, t in c.over.items()}
                 c.went = [(other(s), other(t)) for s, t in c.went]
                 c.several = tuple((ids(went), ids(those), other(t)) for went, those, t in c.several)
-                c.came = ids(c.came)
+                c.came, c.joins, c.leaves = ids(c.came), tuple(map(other, c.joins)), tuple(map(other, c.leaves))
             moment.over = {id(old[i]) if i in old else i: c for i, c in moment.over.items()}
             moment.came = ids(moment.came)
         self._of = {id(old[i]) if i in old else i: at for i, at in self._of.items()}
@@ -214,12 +254,12 @@ class Members:
 
     def places(self, h, when, *, itself: bool = False) -> tuple[list[Place], list]:
         """The places in `h` then, and `(what it holds, what took the place of that and more)` for each it holds in part."""
-        its = members_now(h)
-        if not self.named or all(id(m) not in self.named for m in its):
+        its, grown = members_now(h), self._grown.get(id(h))
+        if not self.named or grown is None and all(id(m) not in self.named for m in its):
             return [Place(m) for m in its], []
         line = vars(h).get("_made_turn")
         return self._after([Place(self.name(m, when, itself=itself), given=m) if self._went(m, line) else Place(m)
-                            for m in its], when)
+                            for m in its], when, of=h if grown else None)
 
     def _went(self, h, line: int | None) -> bool:
         """Whether the script had put another in the place of `h` by that line, so that `h`, given there, is a name."""
@@ -259,22 +299,24 @@ class Members:
         """`{id: object}` of `h` and what it holds at any depth, before the moment `end`."""
         def its(x) -> list:
             held = members_now(x)
-            if all(id(m) not in self.named for m in held):
+            if id(x) not in self._grown and all(id(m) not in self.named for m in held):
                 return held
-            return [p.h for p in self._after([Place(m) for m in held], when, end=end)[0]]
+            return [p.h for p in self._after([Place(m) for m in held], when, end=end, of=x)[0]]
 
         return _family(h, its)
 
-    def _after(self, places: list[Place], when, *, group: bool = True, end: int | None = None) -> tuple[list[Place], list]:
-        """`places` after the changes that have begun (`end`: of those before that moment), in turn: only what is named by a
-        change is looked at."""
-        lacks, k = [], -1
-        while (k := min((n for p in places if p.given is None for h in p.ever() if (n := self._next(h, k)) is not None),
-                        default=None)) is not None:
+    def _after(self, places: list[Place], when, *, group: bool = True, end: int | None = None, of=None
+               ) -> tuple[list[Place], list]:
+        """`places`, those of `of`, after the changes that have begun (`end`: of those before that moment), in turn: only
+        what is named by a change is looked at."""
+        lacks, k, grown = [], -1, self._grown.get(id(of), ())
+        while (k := min((n for n in (*(self._next(h, k) for p in places if p.given is None for h in p.ever()),
+                                     next((n for n in grown if n > k), None)) if n is not None), default=None)) is not None:
             if end is not None and k >= end:
                 break
             if when.counts(self.moments[k].changes[0]):
                 places, lacks = self._go(places, lacks, self.moments[k], when, group, k)
+                places = _grown(places, self.moments[k], of) if k in grown else places
         return places, lacks
 
     def _next(self, h, k: int) -> int | None:
@@ -326,6 +368,15 @@ class Members:
                 when.refuse(f"{reach}, and {_said(change.item)} put {which(now)} in the place of that and of more, all at "
                             "once, so it is not known what is meant. Name what came, or give each its own in the "
                             "replacement: a group of as many as went")
+
+
+def _grown(places: list, now: Moment, of) -> list:
+    """`places`, those of `of`, after what joined it and left it at the moment `now`."""
+    for change in (c for c in now.changes if c.into is of):
+        places = [p for p in places if not any(x is m for x in p.ever() for m in change.leaves)]
+        at = next((k for k, p in enumerate(places) if any(x is change.before for x in p.ever())), len(places))
+        places = [*places[:at], *map(Place, change.joins), *places[at:]]
+    return places
 
 
 def _together(*those):
