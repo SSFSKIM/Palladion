@@ -384,7 +384,7 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
     const auto in = graph::instantiate(f.ic);
     ASSERT_TRUE(in.instance) << in.error;
     EXPECT_TRUE(f.fronted(*in.instance));
-    EXPECT_EQ(node_passes(in.instance->units.at(0), "coverage2d.fold").size(), opacity < 1 ? 1u : 0u);
+    EXPECT_EQ(node_passes(in.instance->units.at(0), "coverage2d.lay").size(), opacity < 1 ? 1u : 0u);
   }
   // Nor a tile's segments past what its slowest kernel is let have.
   for (const uint32_t points : {4000u, 40000u}) {
@@ -465,6 +465,33 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
   EXPECT_EQ(found({over, one, shade, one, over}, {{.first = 1, .last = 4, .clipped = true}}), (Found{{0}, {4}, 1}));
   // Past the most runs the lowest are one.
   EXPECT_EQ(found({one, over, one, over, one, over, one, over, one, over, one, over}), (Found{{0, 1, 2, 3}, {5, 1, 1, 1}, 4}));
+}
+
+// Of layers that would take more than a frame's share of memory the largest are drawn in the frame, whoever drew before.
+TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
+  coverage2d::testing::KeptScenes make(7);
+  const std::array contents{make.content(400, 3, true, false), make.content(60, 3, true, false)};
+  std::vector<scene::Draw2> draws;
+  for (uint32_t i = 0; i < 2; ++i) draws.push_back(coverage2d::testing::KeptScenes::layer(contents[i], coverage2d::testing::KeptScenes::even(1, 0, false, 3, 0), 1, i + 1, .5f));
+  const auto f = coverage2d::testing::KeptScenes::frame(std::move(draws), 160, 96);
+  const auto store = std::make_shared<LayerStore>();
+  const auto read = [&](uint64_t most, const std::shared_ptr<LayerStore>& by) {
+    std::vector<ir::Hash> out;
+    if (const auto got = read_layers(*f, 160, 96, coverage2d::testing::scene_images, by, nullptr, nullptr, most); got.layers) {
+      EXPECT_TRUE(got.data);
+      for (const auto& c : got.layers->contents) out.push_back(c->hash);
+    }
+    return out;
+  };
+  EXPECT_EQ(read(kMostLayerBytes, store).size(), 2u);
+  uint64_t bytes = 0;
+  const auto all = read_layers(*f, 160, 96, coverage2d::testing::scene_images, store);
+  for (const LayerName& n : all.layers->steps.at(0).laid.names)
+    if (const auto facts = all.data->facts(n, coverage2d::testing::scene_images)) bytes += 4 * (facts->place.first() + facts->words);
+  EXPECT_EQ(read(bytes, store).size(), 2u);
+  EXPECT_EQ(read(bytes - 1, store), std::vector{contents[1]->hash});
+  EXPECT_EQ(read(bytes - 1, std::make_shared<LayerStore>()), std::vector{contents[1]->hash});
+  EXPECT_TRUE(read(16, store).empty());
 }
 
 // Of what the front passes could draw, the CPU keeps the steps of few points, unless the frame leaves those to the GPU.

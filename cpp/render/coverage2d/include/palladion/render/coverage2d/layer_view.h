@@ -108,8 +108,9 @@ struct FrameLayers {
   size_t parts() const;                                                // that its nodes read, those of two counted twice
 };
 // A function of the package, the frame and its size alone; null: no step reads a layer. `cells` and what `resources`
-// captures must outlive the views. `cut`: off for the tests, every layer is a draw among a step's others.
+// captures must outlive the views. `cut`: off for the tests, every layer is a draw among a step's others. `drawn`: the
+// contents that are drawn in the frame all the same.
 std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
-                                                const std::shared_ptr<LayerCells>& cells, bool cut = true);
+                                                const std::shared_ptr<LayerCells>& cells, bool cut = true, std::span<const ir::Hash> drawn = {});
 
 }  // namespace palladion::render::coverage2d
