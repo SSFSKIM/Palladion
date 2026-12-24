@@ -169,6 +169,23 @@ def test_a_replacement_in_a_group_hands_over_with_no_frame_between(pld_ir, tmp_p
         assert ev.drawn(f) == [*(first if f < (30 if nested else 60) else ["t"]), "c"], f
 
 
+@ORDERS
+@pytest.mark.parametrize("change", [P.ReplacementTransform, P.TransformFromCopy, P.FadeTransform,
+                                    P.TransformMatchingShapes], ids=lambda c: c.__name__)
+def test_an_object_leaves_its_place_as_another_arrives_in_it(pld_ir, tmp_path, change, reverse) -> None:
+    """The square turns into the circle while the star turns into the square: the circle goes from
+    the square's place to its own, and at the end the square stands where it stood."""
+    a, b, x = P.Square(key="a").shift(3 * P.LEFT), P.Circle(key="b").shift(3 * P.RIGHT), P.Star(key="x").shift(P.UP)
+    changes = [P.ReplacementTransform(a, b), change(x, a)]
+    ev = _quiet(lambda: Evaluated(pld_ir.exe, _scene(TL.Sequential(
+        TL.Parallel(*(changes[::-1] if reverse else changes)), TL.Wait(0.5)), a, x), tmp_path))
+    for f in range(len(ev.frames)):
+        assert _box(ev, "b", f)[:2] == pytest.approx([-3 + 6 * P.smooth(min(f / 30, 1)), 0], abs=1e-6), f
+        if f >= 30:
+            assert ev.visible("a", f) and ev.visible("x", f) == (change is P.TransformFromCopy), f
+            assert _box(ev, "a", f) == pytest.approx([-3, 0, 2, 2]), f
+
+
 @pytest.mark.parametrize("form", ["group", "parallel", "flat"])
 def test_an_indication_and_a_fade_of_one_object_compose_whether_apart_or_together(pld_ir, tmp_path, form) -> None:
     """Indicate for 1 s with a FadeOut of the same circle after it (in a Succession or a branch
