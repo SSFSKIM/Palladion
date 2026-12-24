@@ -18,9 +18,14 @@ from palladion.ir import schema_fb as fb
 # in linear light; the lux it gives there; and whether it casts shadows. The fill shines from beside the camera, so it
 # reaches every side the camera sees, and the shadows that it does not throw would lie behind things; the rim, from behind,
 # takes the edge alone.
+#
+# None of the three reaches what faces away from them all: the underside of a thing, seen as a camera goes round it, which
+# a floor would light. For it there is ROUND, a colour and the lux of a fill from all round, darker where things are close.
+# Less than about .15 leaves a black that is read as a hole; at .3 the shaded side of a surface loses its shape.
 LAMPS = (("key", -141.0, 57.0, 2.5, (1.4, 1.4), (1.0, 0.94, 0.86), 4.0, True),
          ("rim", 110.0, 20.0, 2.5, (1.5, 0.6), (0.50, 0.70, 1.0), 1.7, False),
-         ("fill", 15.0, -8.0, 3.9, (2.1, 1.25), (0.70, 0.78, 1.0), 1.2, False))
+         ("fill", 15.0, -8.0, 3.9, (2.1, 1.25), (0.70, 0.78, 1.0), 1.0, False))
+ROUND = (0.92, 0.95, 1.0), 0.2
 KEY = "palladion.default_light."
 
 # The looks of a scene: how its light becomes colour (cpp/ir's look.h).
@@ -92,6 +97,10 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
         lamp.translation = tuple(float(v) for v in middle + (side * math.cos(around), side * math.sin(around), away * size * math.sin(above)))
         lamp.color = color
         out.append(lamp.aim(middle, illuminance=lux))
+    if fill != 0:
+        lamp = N.Light(kind="fill", key=KEY + "round")
+        lamp.color, lamp.illuminance = ROUND
+        out.append(lamp)
     for lamp in out:
         lamp.site = lit.site  # a report on one names the surface it is there for
     return out

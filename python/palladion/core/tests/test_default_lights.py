@@ -32,7 +32,7 @@ def keys(*nodes, **kw) -> list:
 def test_a_surface_with_no_lamp_gets_the_default_ones_and_a_second_wire_the_same():
     s = Scene()
     s.add(Camera(), Group(surface()))
-    assert len(lamps(s)) == 3 and s.to_wire() == s.to_wire()
+    assert len(lamps(s)) == 4 and s.to_wire() == s.to_wire()
     assert all(n.Key().decode().startswith(KEY) for n in lamps(s))
     assert not any(isinstance(n, Light) for n in s.root.children)  # the scene itself is as it was written
 
@@ -46,6 +46,7 @@ def test_no_lamp_where_light_falls_on_nothing_or_none_is_wanted():
     assert keys(Camera()) == []
     assert keys(surface(domain="display"), Group(surface(), domain="display")) == []
     assert keys(surface(), default_lights=False) == []
+    assert keys(surface(), fill_light=0) == [KEY + name for name in ("key", "rim", "fill")]
 
 
 def toward(n) -> tuple:
@@ -119,7 +120,7 @@ def wired(wire: bytes) -> list:
     return [n for n in (c.Nodes(i) for i in range(c.NodesLength())) if n.KindType() == fb.NodeKind.Light]
 
 
-@pytest.mark.parametrize("late, lamps", [("a lamp", 1), ("the surface", 3)])
+@pytest.mark.parametrize("late, lamps", [("a lamp", 1), ("the surface", 4)])
 def test_a_frame_alone_is_lit_as_the_whole_scene_is(late, lamps):
     def scene():
         s = Scene()
@@ -136,7 +137,7 @@ def test_a_frame_alone_is_lit_as_the_whole_scene_is(late, lamps):
     whole, one = wired(scene().to_wire()), wired(scene().to_wire(at=0))
     assert len(whole) == lamps
     ours = [[(n.Key(), toward(n)) for n in of if n.Key().decode().startswith(KEY)] for of in (whole, one)]
-    assert ours[0] == ours[1] and len(ours[0]) == (0 if late == "a lamp" else 3)
+    assert ours[0] == ours[1] and len(ours[0]) == (0 if late == "a lamp" else 4)
     assert len(scene().to_wire(at=0)) < len(scene().to_wire())
 
 
@@ -144,7 +145,7 @@ def test_a_card_that_light_falls_on_is_lit():
     def card(**kw):
         return Group(Path(*SQUARE), embedding="planar_in_world", **kw)
 
-    assert len(keys(card(domain="scene"))) == 3
+    assert len(keys(card(domain="scene"))) == 4
     assert keys(card()) == keys(card(domain="display")) == []
 
 
@@ -167,7 +168,7 @@ def test_the_lamps_fit_what_the_camera_first_sees():
         thing.scale = (1.0, 1.0, 1 / size)
         thing.translation = at
         s.add(c, thing, *also)
-        return [(held(n, fb.PropertyId.Translation), held(n, fb.PropertyId.Power)[0]) for n in lamps(s)]
+        return [(held(n, fb.PropertyId.Translation), held(n, fb.PropertyId.Power)[0]) for n in lamps(s)[:3]]
 
     one, small, large = set_of(1.0), set_of(0.01), set_of(1000.0)
     for k, size in ((small, 0.01), (large, 1000.0)):
@@ -187,7 +188,7 @@ def test_the_key_alone_casts_shadows():
         light = fb.Light()
         light.Init(n.Kind().Bytes, n.Kind().Pos)
         casts[n.Key().decode()] = light.Kind() == fb.LightKind.Rectangle and light.CastsShadows()
-    assert casts == {KEY + "key": True, KEY + "rim": False, KEY + "fill": False}
+    assert casts == {KEY + "key": True, KEY + "rim": False, KEY + "fill": False, KEY + "round": False}
 
 
 def test_the_lamps_fit_the_whole_of_a_surface_that_create_uncovers():
