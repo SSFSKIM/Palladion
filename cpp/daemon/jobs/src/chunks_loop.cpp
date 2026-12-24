@@ -296,7 +296,7 @@ class LoopChunks final : public ChunkPath {
     source::FilmSource::With with;
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
     with.roots = {{kind}, false, false, by_.drawing.two_views};
-    with.kept = g_.overlay;
+    with.kept = g_.overlay, with.whose = by.kept;
     out.source = std::make_shared<source::FilmSource>(std::move(shots), std::move(with), std::move(passages));
     // Where each file's frames came from: a run of equal frames is drawn at its first.
     std::size_t file = 0;

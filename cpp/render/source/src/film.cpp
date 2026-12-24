@@ -88,7 +88,7 @@ FilmSource::Opened FilmSource::open(std::size_t shot) const {
   const auto source = [&](const std::vector<std::int64_t>& frames, Positions positions, std::span<const ir::Hash> keys) {
     return frames.empty() ? nullptr
                           : std::make_shared<PackageSource>(workers, frames, with_.registry, with_.preset, with_.store, with_.roots,
-                                                            ViewBounds::Whole, positions, keys, kept, plans_, with_.flat);
+                                                            ViewBounds::Whole, positions, keys, kept, plans_, with_.flat, with_.whose);
   };
   return {source(s.frames, Positions::Runs, s.keys), source(asked_[shot], Positions::Frames, {})};
 }

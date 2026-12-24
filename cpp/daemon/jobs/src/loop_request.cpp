@@ -165,16 +165,21 @@ LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const
 }
 
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
-Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views) {
-  const Drawing* const steps = two_views ? &drawing_of(g, overlay, false) : nullptr;  // whose implementations the other shares
+// `world`: with the nodes that draw layers in the world.
+Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views, bool world = false) {
+  // Whose implementations the other shares, and so its pipelines.
+  const Drawing* const base = world ? &drawing_of(g, overlay, two_views) : two_views ? &drawing_of(g, overlay, false) : nullptr;
+  // One world's nodes for both forms of blur, or each would have pipelines of its own.
+  const Drawing* const steps = world && two_views ? &drawing_of(g, overlay, false, true) : nullptr;
   const std::lock_guard l(g.m);
-  if (const auto it = g.drawings.find({overlay, two_views}); it != g.drawings.end()) return it->second;
-  if (steps) {
+  const Drawing::Name name{overlay, two_views, world};
+  if (const auto it = g.drawings.find(name); it != g.drawings.end()) return it->second;
+  if (base) {
     Drawing d;
-    d.two_views = true;
-    d.registry = source::add_two_views(*steps->registry);
+    d.two_views = two_views;
+    d.registry = steps ? source::add_two_views(*steps->registry) : world ? source::add_world(*base->registry) : source::add_two_views(*base->registry);
     d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
-    return g.drawings.emplace(std::pair(overlay, true), std::move(d)).first->second;
+    return g.drawings.emplace(name, std::move(d)).first->second;
   }
   // Not one of N5's members either: the epoch does not tell them apart.
   if (overlay != ipc::kTodaysOverlay && overlay != render::coverage2d::kGroup)
@@ -186,7 +191,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views) {
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);
   d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
-  return g.drawings.emplace(std::pair(overlay, false), std::move(d)).first->second;
+  return g.drawings.emplace(name, std::move(d)).first->second;
 }
 
 // Into the log: what the backend reported since it had counted `before` errors.
@@ -383,7 +388,10 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
   render_epoch = source::render_epoch(build_id(q), *drawing.registry, *g.device);
   device = gpu::backendName(g.device->facts().backend) + (" " + g.device->facts().adapter);
-  blur = {eval::Shutter::of(*preset->table.settings), how.only_3d, source::keeps_layers(*preset)};
+  // Layers in the world are Vulkan's, by N5's 2D function; elsewhere a frame that shows one is refused by name.
+  const bool worlds = g.device->deviceClass() == gpu::DeviceClass::VulkanCore && preset->group("engine.overlay2d") == render::coverage2d::kGroup;
+  blur = {eval::Shutter::of(*preset->table.settings), how.only_3d,
+          source::keeps_layers(*preset) ? source::Kept::All : worlds ? source::Kept::Worlds : source::Kept::None};
   lap("preset");
 }
 
@@ -407,10 +415,13 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
   }
 }
 
-std::shared_ptr<const graph::Pipelines> LoopRequest::pipelines() const {
-  if (!how.only_3d || draws_3d_) return pipelines_for(g, drawing, *preset);
+std::shared_ptr<const graph::Pipelines> LoopRequest::pipelines(bool world) const {
+  if (!how.only_3d || draws_3d_) {
+    Drawing& all = world ? drawing_of(g, overlay_of(settings), how.two_views, true) : drawing;
+    return pipelines_for(g, all, world ? *preset_on(*all.plain) : *preset);
+  }
   // No frame of it is drawn from two views, whose pipelines are as many again and take longer than all the others.
-  Drawing& steps = drawing_of(g, overlay_of(settings), false);
+  Drawing& steps = drawing_of(g, overlay_of(settings), false, world);
   return pipelines_for(g, steps, *preset_on(*steps.plain, true));
 }
 
@@ -431,11 +442,14 @@ void LoopRequest::warm() { pipelines(); }
 
 LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;
-  out.pipelines = pipelines();
+  const bool world = brought.world && blur.kept != source::Kept::None;
+  out.pipelines = pipelines(world);
   lap("pipelines");
-  out.registry = drawing.plain, out.preset = preset;
+  const Drawing& by = world ? drawing_of(g, overlay_of(settings), how.two_views, true) : drawing;
+  out.registry = by.plain, out.preset = world ? preset_on(*by.plain) : preset;
+  out.kept = blur.kept;
   if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !brought.formulas->surfaces().empty()) {
-    out.registry = source::add_kernels(*drawing.registry, brought.formulas);
+    out.registry = source::add_kernels(*by.registry, brought.formulas);
     out.preset = preset_on(*out.registry);  // the same key: a preset names the kernels' group, whichever scene's
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
@@ -445,23 +459,17 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     lap("formulas");
   }
   out.epoch = render::package::render_epoch(render_epoch, brought.shaders.get());
-  const auto with_scenes = [&](std::shared_ptr<const graph::RegistrySnapshot> r) {
-    if (brought.shaders) r = source::add_shaders(*r, brought.shaders);
-    return brought.world ? source::add_world(*r) : r;
-  };
-  if (brought.shaders || brought.world) {
-    out.registry = with_scenes(out.registry);
+  if (brought.shaders) {
+    out.registry = source::add_shaders(*out.registry, brought.shaders);
     out.preset = preset_on(*out.registry);
     // As in pipelines(): for frames that are all flat, by a preset that names no two views.
-    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with_scenes(drawing_of(g, overlay_of(settings), false).plain), true) : out.preset;
+    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*source::add_shaders(*drawing_of(g, overlay_of(settings), false, world).plain, brought.shaders), true) : out.preset;
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
-    when_made(g, *out.pipelines, before, [made = out.pipelines->created(), what = brought.shaders ? "the package's shaders'" : "the layers in the world's"](double seconds) {
-      std::fprintf(stderr, "palladiond: %s %zu pipelines were ready in %.3f s\n", what, made, seconds);
+    when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
+      std::fprintf(stderr, "palladiond: the package's shaders' %zu pipelines were ready in %.3f s\n", made, seconds);
     });
     lap("shaders");
-  }
-  if (brought.shaders) {
     std::string names;
     std::set<std::string> had;
     for (const auto& s : brought.shaders->shaders())

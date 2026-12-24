@@ -63,6 +63,7 @@ class FilmSource final : public loop::JobSource {
     std::shared_ptr<loop::ResidentStore> store;
     graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false};
     OverlayStores kept = {};
+    Kept whose = Kept::All;  // as PackageSource has it
     // A shot is opened once a position at most so far before it is described: the job's window and what opening takes.
     std::uint32_t ahead = 64;
     std::uint32_t shots = 4;  // and no more than so many of them ahead: a still one is a single position

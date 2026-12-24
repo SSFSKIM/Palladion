@@ -79,10 +79,10 @@ struct Scene {
                                          out.c_str(), 4, 2, 32, hash.c_str(), true, nullptr, false, 1, 0, -1, nullptr, renderer));
     return daemon.call<W::SheetReply>("sheet", b);
   }
-  const W::ChunkPlanReply* chunk_plan(const char* renderer) {
+  const W::ChunkPlanReply* chunk_plan(const char* renderer, const char* preset = "preview") {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
-                                             W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback", renderer));
+                                             W::CreateRenderSettingsDirect(b, preset, kW, kH), "readback", renderer));
     return daemon.call<W::ChunkPlanReply>("chunk_plan", b);
   }
   // All of a plan's chunks, under `out`.
@@ -646,12 +646,18 @@ TEST(CacheJobsGpu, APackageThatOnlyTheLoopDrawsIsTheLoops) {
   } catch (const std::exception& e) {
     EXPECT_NE(std::string(e.what()).find("painted by a gradient"), std::string::npos) << e.what();
   }
-  // Where the loop refuses it too, the author reads both reasons.
+  // Where the loop refuses it, nobody draws it, and the author reads both reasons.
   try {
     const auto* drawn = s.frame(3, out, true, "", "shared");
     EXPECT_FALSE(drawn->outcome()->ok());
   } catch (const std::exception& e) {
-    for (const char* why : {"painted by a gradient", "; and the frame loop: ", "preset shared"})
+    for (const char* why : {"painted by a gradient", "which only the frame loop draws", "preset shared"})
+      EXPECT_NE(std::string(e.what()).find(why), std::string::npos) << why << ": " << e.what();
+  }
+  try {  // nor the files of a video
+    EXPECT_FALSE(s.chunk_plan("", "shared")->outcome()->ok());
+  } catch (const std::exception& e) {
+    for (const char* why : {"painted by a gradient", "which only the frame loop draws", "preset shared"})
       EXPECT_NE(std::string(e.what()).find(why), std::string::npos) << why << ": " << e.what();
   }
 }
