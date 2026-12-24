@@ -8,11 +8,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
-#include <iterator>
 #include <map>
 #include <random>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -20,18 +22,31 @@
 
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/lint/lint.h"
+#include "palladion/daemon/lint/storyboard.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/eval/frame_of.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
+#include "palladion/ir/look.h"
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "palladion/render/delegate/frame_bound.h"
+#include "box_filter.h"
+#include "caption.h"
 #include "encode_seam.h"
 #include "frame_files.h"
+#include "frame_keys.h"
+#include "mixed.h"
 #include "png.h"
+#include "publish_order.h"
+#include "render_job.h"
+#include "hang_report.h"
+#include "opened_packages.h"
+#include "picture_path.h"
 
 namespace palladion::daemon::jobs {
 
@@ -44,22 +59,9 @@ namespace media = palladion::media;
 
 std::string_view jobs_schema_id() noexcept { return kJobsSchemaId; }
 
-
-namespace {
+namespace detail {
 
 // ------------------------------------------------------------------ the daemon's GPU
-
-struct Gpu {
-  std::atomic<std::uint32_t> errors{0};
-  std::unique_ptr<rhi::Device> device;
-  // Renderers by preset key, the most recently used first: each holds its compiled pipelines,
-  // frame slots at the preset's output size and its own Tier-0 workers, so only the last few
-  // stay (a run alternates a preview and a master preset; each --size is another key). A
-  // renderer outlives its job: once K2.g makes FrameRenderer::finish and read throw
-  // frame::FrameFailed for a failed submission, the job that meets it drops that renderer.
-  static constexpr std::size_t kDelegates = 2;
-  std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
-};
 
 bool env_on(const char* name) {
   const char* v = std::getenv(name);
@@ -69,8 +71,26 @@ bool env_on(const char* name) {
 // Never destroyed: at exit the GPU driver's own teardown may already have run (the L4's
 // Vulkan driver segfaulted under a static Gpu's destructor), and the daemon is crash-only, so
 // the process's end releases the device.
-Gpu& gpu() {
+Gpu& present_gpu() {
   static Gpu& g = *new Gpu;
+  return g;
+}
+
+bool drop_present_renderers() {
+  Gpu& g = present_gpu();
+  const std::lock_guard l(g.use);
+  if (g.delegates.empty()) return false;
+  g.delegates.clear();
+  return true;
+}
+
+Gpu& gpu() {
+  if (ipc::frame_path_from_env() == ipc::FramePath::Loop)
+    throw JobError("this daemon draws through the frame loop (PALLADION_FRAME_PATH=loop), which has no pick and no encode "
+                   "of its own yet: unset the variable for this command");
+  static Gpu& g = present_gpu();
+  static std::mutex making;
+  const std::lock_guard l(making);
   if (!g.device) {
 #ifdef __APPLE__
     const rhi::Backend backend = rhi::Backend::Metal;
@@ -85,7 +105,9 @@ Gpu& gpu() {
       if (g.errors.fetch_add(1) < 20) std::fprintf(stderr, "palladiond: backend error: %s\n", m);
     };
     g.device = rhi::createDevice(backend, o);
-    if (!g.device) throw JobError(std::string("no ") + rhi::backendName(backend) + " device on this host");
+    if (!g.device)
+      throw JobError(std::string("no ") + rhi::backendName(backend) +
+                     " device on this host can be used: palladiond's log, beside its socket, says what each one lacks");
     // A device whose creation reported an error is not used: a job's baseline would absorb it.
     if (const std::uint32_t e = std::max(g.errors.load(), g.device->errorCount()); e != 0) {
       g.device.reset();
@@ -142,31 +164,75 @@ void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job) {
 std::string preset_name(const W::RenderSettings* s) {
   return s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
 }
+bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
 
-// #360: an output of another aspect than the package's frame is refused from the request alone,
+std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
+
+// A 2D function that the request's renderer does not have. And #360: an output of another aspect than the package's frame is
+// refused from the request alone,
 // before the device is opened, a renderer is made or anything is written (an old manifest stays).
 // The delegate decides (output_matches_frame), and its render_frames holds callers that do not
 // come through here to the same check. An unknown preset is resolve_builtin's to refuse.
-void require_output_aspect(const W::RenderSettings* s, const dl::PackageFrames& pkg) {
+void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop, bool video) {
+  if (const ir::OutputTransform output = output_name(s); output != ir::OutputTransform::Srgb && !video)
+    throw JobError("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: " + std::string(ir::name(output)) +
+                   " is for a finished video of 10 bits, by palladion master or chunks; every other picture is sRGB");
+  if (const std::string overlay = overlay_name(s); !by_loop && !overlay.empty() && overlay != ipc::kTodaysOverlay)
+    throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + ": the present renderer has one 2D function, " +
+                   ipc::kTodaysOverlay + "; another is the frame loop's to draw with");
   const std::string name = preset_name(s);
   const std::optional<std::array<std::uint32_t, 2>> size =
       dl::builtin_output_size(name, s ? s->width() : 0, s ? s->height() : 0);
   std::string error;
-  if (size && !dl::output_matches_frame(pkg.frame_size(), (*size)[0], (*size)[1], &error))
+  if (size && !dl::output_matches_frame(frame_size, (*size)[0], (*size)[1], &error))
     throw JobError("preset " + name + ": " + error);
 }
+
+// The package's, asked of it once.
+PackageFacts known_facts(const dl::PackageFrames& pkg) {
+  const std::optional<PackageFacts> known = facts_of(pkg.container().package_hash);
+  return known ? *known : facts_of(pkg);
+}
+
+void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
+  const std::uint32_t steps = s ? s->shutter_steps() : 0, angle = s ? s->shutter_angle() : 0;
+  if (steps > 8) throw JobError("shutter steps: from 1 to 8, not " + std::to_string(steps));
+  if (angle > 360) throw JobError("shutter angle: from 1 to 360 degrees, not " + std::to_string(angle));
+  eval::choose_shutter(settings, steps, angle);
+}
+
+void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
+  const std::string look = s && s->look() ? s->look()->str() : "";
+  if (look.empty()) return;
+  const std::string_view view = ir::look_view_transform(look);
+  if (view.empty()) throw JobError("no look \"" + look.substr(0, 40) + "\": " + std::string(ir::kLookNames));
+  settings.view_transform = view;
+}
+
+ir::OutputTransform output_name(const W::RenderSettings* s) {
+  const std::string output = s && s->output_transform() ? s->output_transform()->str() : "";
+  if (output.empty()) return ir::OutputTransform::Srgb;
+  const std::optional<ir::OutputTransform> t = ir::output_transform_of(output);
+  if (!t) throw JobError("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: no output \"" + output.substr(0, 40) + "\": " +
+                         std::string(ir::kOutputTransformNames));
+  return *t;
+}
+
+void set_output(schema::PresetSettingsT& settings, const W::RenderSettings* s) { settings.output_transform = ir::name(output_name(s)); }
 
 // The request's preset resolved against this device, before any renderer is made for it.
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s) {
   const std::string name = preset_name(s);
   const std::uint32_t w = s ? s->width() : 0, h = s ? s->height() : 0;
   std::string error;
-  std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(name, g.device->caps(), w, h, &error);
+  std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(
+      name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) { set_shutter(p, s), set_look(p, s); });
   if (!preset) throw JobError("preset " + name + ": " + error);
   return std::move(*preset);
 }
 
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d) {
+  drop_loop_memory();  // one that is kept takes more as it draws, too
   const std::string key = preset.key.hex();
   auto it = std::find_if(g.delegates.begin(), g.delegates.end(), [&](const auto& e) { return e.first == key; });
   if (it != g.delegates.end()) {
@@ -181,17 +247,6 @@ dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnos
 }
 
 // ------------------------------------------------------------------ requests and replies
-
-template <class T>
-const T& request(const JobRequest& q) {
-  const T& r = *flatbuffers::GetRoot<T>(q.payload.data());
-  const std::string_view id = r.jobs_schema() ? r.jobs_schema()->string_view() : std::string_view();
-  if (id != jobs_schema_id())
-    throw JobError("the request was written for jobs schema " + std::string(id.empty() ? "(none)" : id) +
-                   "; this daemon reads " + std::string(jobs_schema_id()) +
-                   ": the client's source tree and the daemon come from different builds");
-  return r;
-}
 
 fs::path resolve(const JobRequest& q, const flatbuffers::String* p, const char* what) {
   if (p == nullptr || p->size() == 0) throw JobError(std::string("the request names no ") + what);
@@ -214,14 +269,6 @@ flatbuffers::Offset<W::Outcome> outcome(flatbuffers::FlatBufferBuilder& fbb, boo
   return W::CreateOutcome(fbb, ok, fbb.CreateVectorOfStrings(j));
 }
 
-template <class T>
-JobReply reply_of(flatbuffers::FlatBufferBuilder& fbb, flatbuffers::Offset<T> root) {
-  fbb.Finish(root);
-  JobReply r;
-  r.payload.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
-  return r;
-}
-
 void write(const fs::path& path, std::span<const std::uint8_t> bytes) {
   std::string error;
   std::error_code ec;
@@ -229,9 +276,9 @@ void write(const fs::path& path, std::span<const std::uint8_t> bytes) {
   if (!ir::write_file_atomic(path, bytes, error)) throw JobError("writing " + path.string() + ": " + error);
 }
 
-}  // namespace
-
-namespace detail {
+void write_in_order(const JobRequest& q, const fs::path& path, std::span<const std::uint8_t> bytes) {
+  publish_in_order(q.arrival, path, [&] { write(path, bytes); });
+}
 
 EncodeSinkWrapper& encode_sink_wrapper() {
   static EncodeSinkWrapper w;
@@ -263,13 +310,180 @@ void link_frame(const fs::path& existing, const fs::path& path, std::span<const 
   }
 }
 
+std::string device_name(const rhi::Device& dev) {
+  return std::string(rhi::backendName(dev.caps().backend)) + " " + dev.caps().adapter;
+}
+
+double seconds_since(std::chrono::steady_clock::time_point t0) {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+}
+
+void Laps::operator()(const char* part) {
+  const auto now = std::chrono::steady_clock::now();
+  char ms[32];
+  std::snprintf(ms, sizeof ms, " %.1f", std::chrono::duration<double, std::milli>(now - last_).count());
+  text_ += (text_.empty() ? "" : ", ") + std::string(part) + ms;
+  last_ = now;
+}
+
+ir::Hash build_id(const JobRequest& q) {
+  std::optional<ir::Hash> h = ir::Hash::from_hex(q.build_id);
+  if (!h) throw JobError("the daemon's build id is not 64 hex digits");
+  return *h;
+}
+
+// Y8: a replayable job's effects are fixed by its request, not by what the file holds when the
+// job runs (on replay, or after the queue), so a request names its package's hash too.
+bool same_package(const flatbuffers::String* want, const ir::Hash& have, ir::Diagnostics& d) {
+  const std::string_view w = want ? want->string_view() : std::string_view();
+  if (w == have.hex()) return true;
+  d.add(ir::code("PACKAGE_CHANGED"), w.empty() ? "the request names no package hash"
+                                               : "the request names package " + std::string(w) +
+                                                     "; the file now holds package " + have.hex());
+  return false;
+}
+
+// The frame cache a render-side request uses: its cache root's frames/, under this process's
+// epoch, unless the request turned it off or names no cache root.
+std::optional<dl::FrameCache> cache_of(const JobRequest& q, bool wanted, const ir::Hash& epoch) {
+  if (!wanted || q.roots.cache.empty()) return std::nullopt;
+  dl::frame_cache_grew(q.roots.cache / "frames", 0);
+  return dl::FrameCache(q.roots.cache / "frames", epoch);
+}
+
+// The options every render-side job passes: the cache (when any), and the job's guard against
+// publishing a frame of a job whose GPU reported an error: an entry is published, in frame order,
+// only while the backend's error count is still the job's baseline (dl::EntryWriter).
+dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& epoch,
+                                 const std::optional<dl::FrameCache>& cache) {
+  dl::RenderOptions o;
+  o.epoch = epoch;
+  o.cache = cache ? &*cache : nullptr;
+  o.may_store = [&g, errors](std::int64_t) { return backend_errors(g) == errors; };
+  return o;
+}
+
+void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d) {
+  if (s.store_errors)
+    d.add(ir::code("FRAME_CACHE_WRITE_FAILED"), std::to_string(s.store_errors) +
+                                                    " frame cache entr" + (s.store_errors == 1 ? "y" : "ies") +
+                                                    " could not be written (each is only a later miss): " + s.store_error);
+}
+
+// Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
+void require_frames(const dl::PackageFrames& pkg, const char* job) {
+  if (pkg.frame_count() <= 0) throw JobError(std::string(job) + ": the package has no frames (its scene lasts 0 frames)");
+}
+
+// ------------------------------------------------------------------ frames into a sink
+
+std::array<std::int64_t, 2> rate_of(const dl::PackageFrames& pkg) {
+  const S::Rational* rate = pkg.container().package()->frame_rate();
+  return rate ? std::array<std::int64_t, 2>{rate->num(), rate->den()} : std::array<std::int64_t, 2>{0, 0};
+}
+
+media::VideoFormat video_format(const dl::PackageFrames& pkg, const schema::PresetSettingsT& settings, const char* job) {
+  return video_format(rate_of(pkg), settings, job);
+}
+
+media::VideoFormat video_format(std::array<std::int64_t, 2> rate, const schema::PresetSettingsT& settings, const char* job) {
+  if (rate[0] <= 0 || rate[1] <= 0 || rate[0] > 0xFFFFFFFFll || rate[1] > 0xFFFFFFFFll)
+    throw JobError(std::string(job) + ": the package's frame rate is not one a stream can carry");
+  media::VideoFormat format;
+  format.width = settings.output_width;
+  format.height = settings.output_height;
+  format.rate = {std::uint32_t(rate[0]), std::uint32_t(rate[1])};
+  if (const std::string why = media::validate(format); !why.empty()) throw JobError(std::string(job) + ": " + why);
+  return format;
+}
+
+// The way out when an encode finds the device holding an open encoder it cannot end. Every later
+// job on this device would be refused, and the daemon is crash-only: it ends, with the jobs beside
+// this one, and their clients start a fresh one. `last_words` runs first (a temporary to remove), since no
+// unwinding will, and nothing here touches the device, which may never answer.
+// _Exit, not abort: SIGABRT would have the system write a crash report or a core before the
+// socket closes, delaying the client's recovery (the server's own abrupt exit does the same).
+[[noreturn]] void end_daemon_on_open_encoder(const std::function<void()>& last_words, const char* what,
+                                             const char* detail) {
+  if (last_words) last_words();
+  if (detail) std::fprintf(stderr, "palladiond: %s (%s); exiting\n", what, detail);
+  else std::fprintf(stderr, "palladiond: %s; exiting\n", what);
+  std::fflush(stderr);
+  std::_Exit(EXIT_FAILURE);
+}
+
+SinkFeed::SinkFeed(Gpu& g, const media::VideoFormat& format, std::function<void()> last_words)
+    : g_(g), format_(format), last_words_(std::move(last_words)) {}
+
+void SinkFeed::release() {
+  if (upload_) g_.device->destroy(upload_);
+  upload_ = nullptr;
+  upload_holds_.reset();
+}
+
+void SinkFeed::feed(media::FrameSink& sink, const dl::FrameResult& f, const char* job) {
+  rhi::Texture* target = f.output ? f.output->target : nullptr;
+  if (!target) {
+    // A frame that is not on the GPU (served from the cache) is uploaded into one texture for the
+    // sink. One is enough: an upload is ordered after every submission made before it, so the
+    // sink's pass over the previous frame has read it first.
+    if (!upload_) {
+      rhi::TextureDesc t;
+      t.format = rhi::Format::RGBA8Unorm;
+      t.width = format_.width;
+      t.height = format_.height;
+      t.usage = rhi::kTexSampled | rhi::kTexCopyDst | rhi::kTexCopySrc;
+      t.label = "encode upload";
+      upload_ = g_.device->createTexture(t);
+      if (!upload_) throw JobError(std::string(job) + ": the upload texture cannot be made");
+    }
+    // A hold of a cached frame uploads it once: every frame of the hold is still submitted.
+    if (upload_holds_ != f.render_key) {
+      g_.device->writeTexture(upload_, f.pixels().rgba8.data(), format_.width * 4);
+      upload_holds_ = f.render_key;
+    }
+    target = upload_;
+  }
+  rhi::CommandEncoder* enc = g_.device->beginCommands();
+  // Null only while another encoder is open on the device: jobs of its lane run one at a time, so one
+  // was left open (a submit that threw before ending it, say).
+  if (!enc)
+    end_daemon_on_open_encoder(last_words_, "the device refused an encode's command encoder (one was left open)",
+                               nullptr);
+  bool ok = false;
+  try {
+    ok = sink.record(*enc, *target);
+  } catch (...) {
+    // A device records one encoder at a time and only submit ends one: the open encoder is
+    // submitted (with whatever record left in it) before the sink and its tickets go, or the
+    // next job's beginCommands is refused. A submit that throws here leaves it open.
+    try {
+      g_.device->submit(enc);
+    } catch (const std::exception& e) {
+      end_daemon_on_open_encoder(last_words_, "an encode's open encoder could not be submitted", e.what());
+    } catch (...) {
+      end_daemon_on_open_encoder(last_words_, "an encode's open encoder could not be submitted", nullptr);
+    }
+    throw;
+  }
+  const rhi::SubmitSerial serial = g_.device->submit(enc);
+  if (!ok) throw JobError(std::string(job) + ": frame " + std::to_string(f.frame) + ": " + sink.error());
+  sink.submitted(serial);
+}
+
 }  // namespace detail
+
+using namespace detail;
 
 namespace {
 
-void write(const fs::path& path, const std::string& text) {
-  write(path, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
+using detail::write;  // beside the one for text below
+
+std::span<const std::uint8_t> bytes_of(const std::string& text) {
+  return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
 }
+
+void write(const fs::path& path, const std::string& text) { write(path, bytes_of(text)); }
 
 std::string json_escape(std::string_view s) {
   std::string o = "\"";
@@ -331,19 +545,136 @@ std::optional<std::vector<std::int64_t>> resolve_descriptors(
   return out;
 }
 
-std::string device_name(const rhi::Device& dev) {
-  return std::string(rhi::backendName(dev.caps().backend)) + " " + dev.caps().adapter;
-}
-
 std::string frame_name(std::int64_t f) {
   char b[32];
   std::snprintf(b, sizeof b, "%06lld", static_cast<long long>(f));
   return b;
 }
 
-std::string source_name(const dl::FrameResult& f) {
-  if (f.repeats >= 0) return "repeated";
-  switch (f.source) {
+enum class Painter { Present, Loop };
+
+std::unique_ptr<PicturePath> pictures(Painter by, const PictureAsk& a) {
+  return by == Painter::Loop ? loop_pictures(a) : present_pictures(a);
+}
+
+bool loop_alone() { return ipc::frame_path_from_env() == ipc::FramePath::Loop; }
+
+Painter daemons_own() { return loop_alone() ? Painter::Loop : Painter::Present; }
+
+const char* name(Painter by) { return by == Painter::Loop ? "loop" : "present"; }
+
+// The present renderer's picture, drawn beside the frame loop's video: its memory is the video's again once it is over.
+JobReply beside_the_video(const JobRequest& q, JobReply (*job)(const JobRequest&)) {
+  const auto leave = [] {
+    if (loop_beside() == Beside::Now) drop_present_renderers();
+  };
+  try {
+    JobReply reply = job(q);
+    leave();
+    return reply;
+  } catch (...) {
+    leave();
+    throw;
+  }
+}
+
+// Who draws a package's pictures where nobody named a renderer. While the loop makes a video the present one would have them
+// wait for a part of it, or empty its memory.
+Painter usual_painter(const dl::PackageFrames& pkg, const W::RenderSettings* s) {
+  const std::string overlay = overlay_name(s);
+  return known_facts(pkg).sooner_by_present && !loop_draws_pictures() && (overlay.empty() || overlay == ipc::kTodaysOverlay)
+             ? Painter::Present : Painter::Loop;
+}
+
+// Whose frames `render` writes and `keys` names, so that the two agree: whom the request names, else the loop where it alone
+// can draw the package, else the daemon's own.
+Painter frames_painter(const char* job, const flatbuffers::String* asked, const dl::PackageFrames& pkg) {
+  const std::string by = asked ? asked->str() : "";
+  if (!by.empty() && by != name(Painter::Loop) && by != name(Painter::Present))
+    throw JobError(std::string(job) + ": renderer " + by.substr(0, 40) + " is not \"loop\" or \"present\"");
+  if (by == name(Painter::Loop) || (by.empty() && !known_facts(pkg).loop_only.empty())) return Painter::Loop;
+  return daemons_own();
+}
+
+bool mixes(const W::FrameRequest& r) { return r.mixed() != nullptr; }
+bool mixes(const W::SheetPart& p) { return p.mixed() && p.mixed()->size(); }
+bool mixes(const W::SheetRequest& r) {
+  return r.parts() && std::ranges::any_of(*r.parts(), [](const W::SheetPart* p) { return mixes(*p); });
+}
+
+// One of a request's several packages. Its diagnostics name it.
+std::unique_ptr<dl::PackageFrames> open_named(const JobRequest& q, const flatbuffers::String* path, const flatbuffers::String* hash,
+                                              ir::Diagnostics& d) {
+  ir::Diagnostics said;
+  std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(opened_packages().open(resolve(q, path, "package"), said), said);
+  if (pkg && !same_package(hash, pkg->container().package_hash, said)) pkg.reset();
+  const std::string name = path->str();
+  for (const ir::Diagnostic& i : said.items()) {
+    ir::Diagnostic& to = d.add(*i.code, {});
+    to = i;
+    if (to.message.find(name) == std::string::npos) to.message = name + ": " + to.message;
+  }
+  return pkg;
+}
+
+// The packages of frames that are each made of two pictures. None where one could not be opened, and `d` says why. JobError,
+// opening with `what`, where the frames are not of them, or the loop does not draw one.
+using Packages = std::vector<std::unique_ptr<dl::PackageFrames>>;
+Packages open_mixed(const JobRequest& q, const std::string& what, const flatbuffers::Vector<flatbuffers::Offset<W::PackageRef>>* refs,
+                    std::span<const W::MixedFrame> mixed, const W::RenderSettings* settings, ir::Diagnostics& d) {
+  check_mixed(what, mixed, refs ? refs->size() : 0);
+  Packages out;
+  std::vector<std::int64_t> frames;
+  for (const W::PackageRef* p : *refs) {
+    if (!p->path() || !p->path()->size()) throw JobError(what + " names a package with no path");
+    out.push_back(open_named(q, p->path(), p->hash(), d));
+    if (!out.back()) return {};
+    try {
+      require_drawable(settings, *out.back(), true);
+    } catch (const JobError& e) {
+      throw JobError(p->path()->str() + ": " + e.what());
+    }
+    frames.push_back(out.back()->frame_count());
+  }
+  check_mixed(what, mixed, std::uint32_t(out.size()), frames);
+  return out;
+}
+
+// A picture that somebody waits for, with who draws it (ipc/frame_path.h): whom the request names, and else each package's
+// usual_painter. What the loop refuses by default the present renderer draws: the job begins again, and writes over what it
+// had written. Of a sheet with a film's passages on it, every cell but theirs.
+template <class Request, JobReply (*Job)(const JobRequest&, std::optional<Painter>)>
+JobReply painted(const JobRequest& q) {
+  const Request& r = request<Request>(q);
+  if (mixes(r) && r.renderer() && r.renderer()->string_view() == name(Painter::Present))
+    throw JobError("only the frame loop makes a frame of two pictures, as a film's passage has them");
+  const std::string_view by = r.renderer() ? r.renderer()->string_view() : std::string_view();
+  if (!by.empty() && by != name(Painter::Loop) && by != name(Painter::Present))
+    throw JobError("renderer " + std::string(by.substr(0, 40)) + " is not \"loop\" or \"present\"");
+  if (loop_alone() || by == name(Painter::Loop)) return Job(q, Painter::Loop);
+  std::string refused;
+  if (by.empty()) try {
+      return Job(q, std::nullopt);
+    } catch (const LoopRefusal& e) {
+      // A frame made of two pictures is the loop's or nobody's, and so is a 2D function that was asked for by name.
+      if (e.of_mixed) throw;
+      if (const std::string overlay = overlay_name(r.settings()); !overlay.empty() && overlay != ipc::kTodaysOverlay) throw;
+      refused = e.what();
+      std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this picture: %s\n", refused.c_str());
+    }
+  try {
+    return beside_the_video(q, [](const JobRequest& r) { return Job(r, Painter::Present); });
+  } catch (const LoopRefusal&) {  // of a passage's cell, now that the others are drawn
+    throw;
+  } catch (const JobError& e) {
+    if (refused.empty()) throw;
+    throw JobError(std::string(e.what()) + "; and the frame loop: " + refused);
+  }
+}
+
+std::string source_name(dl::FrameSource source, std::int64_t repeats) {
+  if (repeats >= 0) return "repeated";
+  switch (source) {
     case dl::FrameSource::Rendered: return "rendered";
     case dl::FrameSource::Reused: return "reused";
     case dl::FrameSource::Cached: return "cached";
@@ -351,20 +682,10 @@ std::string source_name(const dl::FrameResult& f) {
   return "";
 }
 
-double seconds_since(std::chrono::steady_clock::time_point t0) {
-  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-}
-
-ir::Hash build_id(const JobRequest& q) {
-  std::optional<ir::Hash> h = ir::Hash::from_hex(q.build_id);
-  if (!h) throw JobError("the daemon's build id is not 64 hex digits");
-  return *h;
-}
-
-std::vector<std::int64_t> spread(std::int64_t n, std::uint32_t cells) {
+std::vector<std::int64_t> spread(std::int64_t n, std::uint32_t cells, std::int64_t first = 0) {
   std::vector<std::int64_t> frames;
   for (std::uint32_t k = 0; k < cells; ++k)
-    frames.push_back(cells == 1 || n <= 1 ? 0 : std::int64_t(std::llround(double(k) * double(n - 1) / double(cells - 1))));
+    frames.push_back(first + (cells == 1 || n <= 1 ? 0 : std::int64_t(std::llround(double(k) * double(n - 1) / double(cells - 1)))));
   return frames;
 }
 
@@ -375,13 +696,14 @@ JobReply build_job(const JobRequest& q) {
   const W::BuildRequest& r = request<W::BuildRequest>(q);
   if (q.resources.size() != 1) throw JobError("build takes the wire container as its one resource");
   const fs::path out = resolve(q, r.package(), "package");
-  const std::uint64_t calls = typeset_calls();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   BuildOptions o;
   o.threads = r.threads();
   o.blob_root = q.roots.blobs;
   std::vector<std::pair<std::string, double>> stage_seconds;
   o.stage_seconds = &stage_seconds;
+  const detail::HangReport hang(q.hung);
   std::optional<ir::BuiltPackage> built = build_package(q.resources[0], d, o);
   flatbuffers::FlatBufferBuilder fbb;
   auto stages = [&] {
@@ -396,25 +718,22 @@ JobReply build_job(const JobRequest& q) {
     b.add_stages(st);
     b.add_outcome(oc);
     b.add_job_seconds(seconds_since(job_start));
-    b.add_typeset_calls(typeset_calls() - calls);
+    b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
     return reply_of(fbb, b.Finish());
   }
+  const auto opened = detail::opened_packages().built(std::move(built->file));
   const auto write_start = std::chrono::steady_clock::now();
-  write(out, built->file);
+  write_in_order(q, out, opened->container().file);
   const double write_seconds = seconds_since(write_start);
   std::int64_t frames = 0, num = 0, den = 1;
-  {
-    ir::Diagnostics dd;
-    std::optional<ir::Container> c = ir::parse_container(built->file, ir::Verify::Structure, dd);
-    if (c && c->package()->frame_rate()) {
-      num = c->package()->frame_rate()->num();
-      den = c->package()->frame_rate()->den();
-    }
-    if (const auto* b = c ? c->package()->baked() : nullptr; b && b->solved() && c->package()->composition() &&
-                                                              c->package()->composition()->timing()) {
-      const std::uint32_t root = c->package()->composition()->timing()->root();
-      if (root < b->solved()->size()) frames = b->solved()->Get(root)->end();
-    }
+  const schema::ScenePackage& package = *opened->container().package();
+  if (package.frame_rate()) {
+    num = package.frame_rate()->num();
+    den = package.frame_rate()->den();
+  }
+  if (const auto* b = package.baked(); b && b->solved() && package.composition() && package.composition()->timing()) {
+    const std::uint32_t root = package.composition()->timing()->root();
+    if (root < b->solved()->size()) frames = b->solved()->Get(root)->end();
   }
   const auto oc = outcome(fbb, true, d);
   const auto path = fbb.CreateString(out.string());
@@ -432,66 +751,17 @@ JobReply build_job(const JobRequest& q) {
   b.add_frames(frames);
   b.add_rate_num(num);
   b.add_rate_den(den);
-  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   return reply_of(fbb, b.Finish());
-}
-
-// Y8: a replayable job's effects are fixed by its request, not by what the file holds when the
-// job runs (on replay, or after the queue), so a request names its package's hash too.
-bool same_package(const flatbuffers::String* want, const ir::Hash& have, ir::Diagnostics& d) {
-  const std::string_view w = want ? want->string_view() : std::string_view();
-  if (w == have.hex()) return true;
-  d.add(ir::code("PACKAGE_CHANGED"), w.empty() ? "the request names no package hash"
-                                               : "the request names package " + std::string(w) +
-                                                     "; the file now holds package " + have.hex());
-  return false;
-}
-
-// The package of a render-side request, or the outcome that says why there is none.
-template <class R>
-std::unique_ptr<dl::PackageFrames> open_package(const JobRequest& q, const R& r, ir::Diagnostics& d) {
-  std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(resolve(q, r.package(), "package"), d);
-  if (pkg && !same_package(r.package_hash(), pkg->container().package_hash, d)) return nullptr;
-  return pkg;
-}
-
-// The frame cache a render-side request uses: its cache root's frames/, under this process's
-// epoch, unless the request turned it off or names no cache root.
-std::optional<dl::FrameCache> cache_of(const JobRequest& q, bool wanted, const ir::Hash& epoch) {
-  if (!wanted || q.roots.cache.empty()) return std::nullopt;
-  return dl::FrameCache(q.roots.cache / "frames", epoch);
-}
-
-// The options every render-side job passes: the cache (when any), and the job's guard against
-// publishing a frame of a job whose GPU reported an error: an entry is published, in frame order,
-// only while the backend's error count is still the job's baseline (dl::EntryWriter).
-dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& epoch,
-                                 const std::optional<dl::FrameCache>& cache) {
-  dl::RenderOptions o;
-  o.epoch = epoch;
-  o.cache = cache ? &*cache : nullptr;
-  o.may_store = [&g, errors](std::int64_t) { return backend_errors(g) == errors; };
-  return o;
-}
-
-void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d) {
-  if (s.store_errors)
-    d.add(ir::code("FRAME_CACHE_WRITE_FAILED"), std::to_string(s.store_errors) +
-                                                    " frame cache entr" + (s.store_errors == 1 ? "y" : "ies") +
-                                                    " could not be written (each is only a later miss): " + s.store_error);
-}
-
-// Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
-void require_frames(const dl::PackageFrames& pkg, const char* job) {
-  if (pkg.frame_count() <= 0) throw JobError(std::string(job) + ": the package has no frames (its scene lasts 0 frames)");
 }
 
 // ------------------------------------------------------------------ render
 
+// By the daemon's own renderer, whatever runs beside it: the frames are named by the keys that `keys` gives.
 JobReply render_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::RenderRequest& r = request<W::RenderRequest>(q);
-  const std::uint64_t calls = typeset_calls();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
@@ -503,13 +773,13 @@ JobReply render_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   require_frames(*pkg, "render");
+  const Painter by = r.entity() ? daemons_own() : frames_painter("render", r.renderer(), *pkg);
   const fs::path out = resolve(q, r.out(), "output directory");
-  require_output_aspect(r.settings(), *pkg);
-  Gpu& g = gpu();
-  const std::uint32_t errors = backend_errors(g);
-  dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
+  require_drawable(r.settings(), *pkg, by == Painter::Loop);
+  const std::unique_ptr<PicturePath> path = pictures(by, {q, "render", *pkg, r.settings(), r.entity()});
+  const PictureMaker& maker = path->maker();
   const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
-  const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
+  path->ready(d);
 
   // An older manifest names files this render overwrites: it goes before the first frame does,
   // and the new one appears by rename once every frame it names is written.
@@ -519,13 +789,6 @@ JobReply render_job(const JobRequest& q) {
     if (ec) throw JobError("removing the old " + (out / "frames.json").string() + ": " + ec.message());
   }
   std::string manifest;
-  std::uint32_t width = 0, height = 0;
-  dl::RenderStats stats;
-  const std::optional<dl::FrameCache> cache = cache_of(q, r.cache(), epoch);
-  dl::RenderOptions opts = render_options(g, errors, epoch, cache);
-  opts.entity = r.entity();
-  opts.reuse = r.reuse();
-  opts.repeat = true;  // with reuse: a frame key seen earlier renders once, its later frames link to its file
   // A frame not rendered is its render key's one file: another name for the frame it repeats,
   // so an output directory costs its distinct frames, not its length.
   std::string previous;
@@ -533,80 +796,71 @@ JobReply render_job(const JobRequest& q) {
   // "tier1" (palladion frame's: FrameOutput.stats.tier1, the frame ran the 3D pass) on every line when no frame can
   // come from the cache (no cache, or entity ids, which the cache never serves), so the manifest stays fixed by the
   // request; a repeat carries its first frame's.
-  const bool classed = !cache || r.entity();
+  const bool classed = !r.cache() || q.roots.cache.empty() || r.entity();
   std::map<std::int64_t, bool> tier1_of;
-  try {
-    stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
-      const std::string name = frame_name(f.frame);
-      std::string digest;
-      std::int64_t same_as = -1;  // the frame whose file this one's is (a function of the request)
-      if (f.repeats >= 0) {
-        same_as = f.repeats;
-        detail::link_frame(out / "frames" / (frame_name(f.repeats) + ".rgba"), out / "frames" / (name + ".rgba"), {});
-        digest = digest_of.at(f.repeats);
+  const auto deliver = [&](const Picture& f) {
+    const std::string name = frame_name(f.frame);
+    std::string digest;
+    std::int64_t same_as = -1;  // the frame whose file this one's is (a function of the request)
+    if (f.repeats >= 0) {
+      same_as = f.repeats;
+      detail::link_frame(out / "frames" / (frame_name(f.repeats) + ".rgba"), out / "frames" / (name + ".rgba"), {});
+      digest = digest_of.at(f.repeats);
+    } else {
+      const Pixels px = f.pixels();
+      if (f.source == dl::FrameSource::Reused && !previous.empty()) {
+        detail::link_frame(out / "frames" / (previous + ".rgba"), out / "frames" / (name + ".rgba"), px.rgba8);
+        if (r.entity())
+          detail::link_frame(out / "frames" / (previous + ".entity"), out / "frames" / (name + ".entity"),
+                             std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(px.entity.data()),
+                                                           px.entity.size() * 4));
+        same_as = std::stoll(previous);
+        digest = digest_of.at(same_as);
       } else {
-        const render::frame::CpuFrame& px = f.pixels();
-        width = px.width;
-        height = px.height;
-        if (f.source == dl::FrameSource::Reused && !previous.empty()) {
-          detail::link_frame(out / "frames" / (previous + ".rgba"), out / "frames" / (name + ".rgba"), px.rgba8);
-          if (r.entity())
-            detail::link_frame(out / "frames" / (previous + ".entity"), out / "frames" / (name + ".entity"),
-                               std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(px.entity.data()),
-                                                             px.entity.size() * 4));
-          same_as = std::stoll(previous);
-          digest = digest_of.at(same_as);
-        } else {
-          write(out / "frames" / (name + ".rgba"), px.rgba8);
-          if (r.entity())
-            write(out / "frames" / (name + ".entity"),
-                  std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(px.entity.data()),
-                                                px.entity.size() * 4));
-          digest = (f.digest ? *f.digest : ir::blake3(px.rgba8)).hex();
-        }
-        previous = name;
+        write(out / "frames" / (name + ".rgba"), px.rgba8);
+        if (r.entity())
+          write(out / "frames" / (name + ".entity"),
+                std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(px.entity.data()),
+                                              px.entity.size() * 4));
+        digest = (f.digest ? *f.digest : ir::blake3(px.rgba8)).hex();
       }
-      digest_of.emplace(f.frame, digest);
-      const bool tier1 = same_as >= 0 && !f.output ? tier1_of.at(same_as) : f.output && f.output->stats.tier1;
-      tier1_of.emplace(f.frame, tier1);
-      if (!manifest.empty()) manifest += ",\n";
-      manifest += "    {\"frame\": " + std::to_string(f.frame) + ", \"file\": \"frames/" + name +
-                  ".rgba\", \"frame_key\": \"" + f.frame_key.hex() + "\", \"render_key\": \"" + f.render_key.hex() +
-                  "\", \"blake3\": \"" + digest + "\"" +
-                  (same_as >= 0 ? ", \"same_as\": " + std::to_string(same_as) : std::string()) +
-                  (classed ? std::string(", \"tier1\": ") + (tier1 ? "true" : "false") : std::string()) + "}";
-    }, opts);
-  } catch (const render::frame::Refused& e) {
-    drop_renderers_on_backend_errors(g, errors);
-    throw JobError(std::string("the renderer refused a frame: ") + e.what());
-  } catch (const std::runtime_error& e) {
-    drop_renderers_on_backend_errors(g, errors);
-    throw JobError(e.what());
-  }
-  refuse_on_backend_errors(g, errors, "render");  // the frames written stay unnamed by any manifest
-  report_store_errors(stats, d);
+      previous = name;
+    }
+    digest_of.emplace(f.frame, digest);
+    const bool tier1 = f.repeats >= 0 ? tier1_of.at(f.repeats) : f.has_3d;
+    tier1_of.emplace(f.frame, tier1);
+    if (!manifest.empty()) manifest += ",\n";
+    manifest += "    {\"frame\": " + std::to_string(f.frame) + ", \"file\": \"frames/" + name +
+                ".rgba\", \"frame_key\": \"" + f.frame_key.hex() + "\", \"render_key\": \"" + f.render_key.hex() +
+                "\", \"blake3\": \"" + digest + "\"" +
+                (same_as >= 0 ? ", \"same_as\": " + std::to_string(same_as) : std::string()) +
+                (classed ? std::string(", \"tier1\": ") + (tier1 ? "true" : "false") : std::string()) + "}";
+  };
+  // Where it fails, no manifest names the files written.
+  const dl::RenderStats stats =
+      path->draw(frames, {.reuse = r.reuse(), .repeat = true, .cache = r.cache(), .many = true}, deliver, d);
   write(out / "frames.json", "{\n  \"format\": \"palladion.raw-frames/0\",\n  \"layout\": \"rgba8\",\n  \"width\": " +
-                                 std::to_string(width) + ",\n  \"height\": " + std::to_string(height) +
-                                 ",\n  \"preset_key\": \"" + delegate.preset().key.hex() + "\",\n  \"render_epoch\": \"" +
-                                 epoch.hex() + "\",\n  \"device\": " + json_escape(device_name(*g.device)) +
+                                 std::to_string(maker.width) + ",\n  \"height\": " + std::to_string(maker.height) +
+                                 ",\n  \"preset_key\": \"" + maker.preset_key.hex() + "\",\n  \"render_epoch\": \"" +
+                                 maker.render_epoch.hex() + "\",\n  \"device\": " + json_escape(maker.device) +
                                  ",\n  \"frames\": [\n" + manifest + "\n  ]\n}\n");
   const auto oc = outcome(fbb, true, d);
-  const auto ep = fbb.CreateString(epoch.hex());
-  const auto pk = fbb.CreateString(delegate.preset().key.hex());
-  const auto dev = fbb.CreateString(device_name(*g.device));
+  const auto ep = fbb.CreateString(maker.render_epoch.hex());
+  const auto pk = fbb.CreateString(maker.preset_key.hex());
+  const auto dev = fbb.CreateString(maker.device);
   W::RenderReplyBuilder b(fbb);
   b.add_outcome(oc);
   b.add_job_seconds(seconds_since(job_start));
   b.add_frames(stats.frames);
   b.add_rendered(stats.rendered);
   b.add_reused(stats.reused);
-  b.add_width(width);
-  b.add_height(height);
+  b.add_width(maker.width);
+  b.add_height(maker.height);
   b.add_render_epoch(ep);
   b.add_preset_key(pk);
   b.add_device(dev);
-  b.add_typeset_calls(typeset_calls() - calls);
-  b.add_backend_errors(backend_errors(g) - errors);
+  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
+  b.add_backend_errors(path->errors());
   b.add_cached(stats.cached);
   b.add_cache_stored(stats.stored);
   b.add_cache_errors(stats.store_errors);
@@ -618,86 +872,199 @@ JobReply render_job(const JobRequest& q) {
 constexpr std::uint32_t kSheetCells = 1024, kSheetSide = 16384;
 constexpr std::uint64_t kSheetPixels = std::uint64_t(1) << 26;  // 64 Mpx, 192 MiB of RGB
 
-// The cell's pixels: the frame box-filtered down to cw x ch (sRGB-encoded values averaged as
-// they are stored; a review artifact).
-void downscale(const render::frame::CpuFrame& f, std::uint32_t cw, std::uint32_t ch, std::vector<std::uint8_t>& sheet,
-               std::uint32_t sheet_w, std::uint32_t x0, std::uint32_t y0) {
-  for (std::uint32_t y = 0; y < ch; ++y) {
-    const std::uint32_t sy0 = std::uint32_t(std::uint64_t(y) * f.height / ch);
-    const std::uint32_t sy1 = std::max(sy0 + 1, std::uint32_t(std::uint64_t(y + 1) * f.height / ch));
-    for (std::uint32_t x = 0; x < cw; ++x) {
-      const std::uint32_t sx0 = std::uint32_t(std::uint64_t(x) * f.width / cw);
-      const std::uint32_t sx1 = std::max(sx0 + 1, std::uint32_t(std::uint64_t(x + 1) * f.width / cw));
-      std::uint32_t acc[3] = {0, 0, 0}, n = 0;
-      for (std::uint32_t sy = sy0; sy < sy1; ++sy)
-        for (std::uint32_t sx = sx0; sx < sx1; ++sx, ++n)
-          for (int c = 0; c < 3; ++c) acc[c] += f.rgba8[(std::size_t(sy) * f.width + sx) * 4 + c];
-      std::uint8_t* dst = &sheet[(std::size_t(y0 + y) * sheet_w + x0 + x) * 3];
-      for (int c = 0; c < 3; ++c) dst[c] = std::uint8_t((acc[c] + n / 2) / n);
-    }
+// Runs `f`; a JobError of it names the part's package first. No part: the request's one package. Of a part whose frames are
+// made of two pictures the loop's refusal names the package itself.
+template <class F>
+auto naming(const W::SheetPart* part, F&& f) {
+  if (!part || mixes(*part)) return f();
+  try {
+    return f();
+  } catch (const LoopRefusal& e) {
+    throw LoopRefusal(part->package()->str() + ": " + e.what());
+  } catch (const JobError& e) {
+    throw JobError(part->package()->str() + ": " + e.what());
   }
 }
 
-JobReply sheet_job(const JobRequest& q) {
+// What a sheet of parts is refused for before a package is opened. A field of one package's request is set where it
+// differs from the schema's default.
+void require_parts(const W::SheetRequest& r) {
+  const char* set = r.package() && r.package()->size()             ? "package"
+                    : r.package_hash() && r.package_hash()->size() ? "package_hash"
+                    : r.cells() != 12                              ? "cells"
+                    : r.frames() && r.frames()->size()             ? "frames"
+                    : r.first_frame() != 0                         ? "first_frame"
+                    : r.last_frame() != -1                         ? "last_frame"
+                                                                   : nullptr;
+  if (set) throw JobError(std::string("a sheet's request with parts sets ") + set + " too, which is one package's");
+  for (std::uint32_t k = 0; k < r.parts()->size(); ++k) {
+    const W::SheetPart& p = *r.parts()->Get(k);
+    const std::string which = "part " + std::to_string(k + 1) + " of the sheet";
+    if (mixes(p)) {
+      if ((p.package() && p.package()->size()) || (p.frames() && p.frames()->size()))
+        throw JobError(which + " has frames made of two pictures, and frames of one package");
+      check_mixed(which, frames_in(*p.mixed()), p.packages() ? p.packages()->size() : 0);
+      if (p.labels() && p.labels()->size() != p.mixed()->size())
+        throw JobError(which + " has " + std::to_string(p.labels()->size()) + " labels for " + std::to_string(p.mixed()->size()) + " frames");
+      continue;
+    }
+    if (!p.package() || !p.package()->size()) throw JobError(which + " names no package");
+    const std::uint32_t frames = p.frames() ? p.frames()->size() : 0;
+    if (!frames) throw JobError(which + " (" + p.package()->str() + ") names no frames");
+    if (p.labels() && p.labels()->size() != frames)
+      throw JobError(which + " (" + p.package()->str() + ") has " + std::to_string(p.labels()->size()) + " labels for " +
+                     std::to_string(frames) + " frames");
+  }
+}
+
+// Where a sheet's cells lie, in pixels.
+struct SheetGrid {
+  std::uint32_t columns = 1, cell_w = 0, cell_h = 0, strip = 0, width = 0, height = 0;
+  static constexpr std::uint32_t kGap = 4;
+
+  SheetGrid(std::uint32_t cells, std::uint32_t columns_, std::uint32_t cell_w_, std::uint32_t strip_, const PictureMaker& maker)
+      : columns(columns_), cell_w(cell_w_), strip(strip_) {
+    // In 64 bits, and bounded before anything is allocated: the cell's height follows the output's
+    // aspect, which a narrow portrait size makes as large as it likes.
+    const std::uint32_t rows = (cells + columns - 1) / columns;
+    const double tall = std::max(1.0, std::round(double(cell_w) * maker.height / std::max(1u, maker.width)));
+    const std::uint64_t w = std::uint64_t(columns) * cell_w + (columns + 1) * kGap,
+                        h = tall > kSheetSide ? ~std::uint64_t(0) : rows * (std::uint64_t(tall) + strip) + (rows + 1) * kGap;
+    if (w > kSheetSide || h > kSheetSide || w * h > kSheetPixels)
+      throw JobError("the sheet would be larger than " + std::to_string(kSheetSide) + " pixels a side or " +
+                     std::to_string(kSheetPixels) + " pixels: ask for fewer or narrower cells");
+    cell_h = std::uint32_t(tall), width = std::uint32_t(w), height = std::uint32_t(h);
+  }
+  std::uint32_t x(std::uint32_t cell) const { return kGap + cell % columns * (cell_w + kGap); }
+  std::uint32_t y(std::uint32_t cell) const { return kGap + cell / columns * (cell_h + strip + kGap); }
+};
+
+JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::SheetRequest& r = request<W::SheetRequest>(q);
-  const std::uint64_t calls = typeset_calls();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
-  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
-  if (!pkg) {
+  const auto* parts = r.parts() && r.parts()->size() ? r.parts() : nullptr;
+  if (parts) require_parts(r);
+  // The package open now, or those of a part's mixed frames, and what draws it: one is closed before the next is opened.
+  Packages open_now;
+  std::unique_ptr<PicturePath> path;
+  const auto open = [&](const W::SheetPart* part) {
+    path.reset();
+    open_now.clear();
+    if (part && mixes(*part)) {
+      open_now = open_mixed(q, "the sheet", part->packages(), frames_in(*part->mixed()), r.settings(), d);
+      return !open_now.empty();
+    }
+    std::unique_ptr<dl::PackageFrames> pkg = part ? open_named(q, part->package(), part->package_hash(), d) : open_package(q, r, d);
+    if (!pkg) return false;
+    naming(part, [&] { require_frames(*pkg, "sheet"); });
+    open_now.push_back(std::move(pkg));
+    return true;
+  };
+  const auto refused = [&] {
     const auto oc = outcome(fbb, false, d);
     W::SheetReplyBuilder b(fbb);
     b.add_outcome(oc);
     b.add_job_seconds(seconds_since(job_start));
     return reply_of(fbb, b.Finish());
-  }
-  require_frames(*pkg, "sheet");
+  };
+  if (!open(parts ? parts->Get(0) : nullptr)) return refused();
   const fs::path out = resolve(q, r.out(), "sheet");
-  const std::uint32_t cells = std::max(1u, r.cells()), columns = std::max(1u, std::min(r.columns(), cells));
-  const std::uint32_t rows = (cells + columns - 1) / columns, cw = std::max(8u, r.cell_width());
-  if (cells > kSheetCells || cw > kSheetSide)
-    throw JobError("a sheet takes at most " + std::to_string(kSheetCells) + " cells of at most " +
-                   std::to_string(kSheetSide) + " pixels wide; the request asks for " + std::to_string(r.cells()) +
-                   " of " + std::to_string(r.cell_width()));
-  const std::vector<std::int64_t> frames = spread(pkg->frame_count(), cells);
 
-  require_output_aspect(r.settings(), *pkg);
-  Gpu& g = gpu();
-  const std::uint32_t errors = backend_errors(g);
-  rhi::ResolvedPreset preset = resolve_preset(g, r.settings());
-  const auto& settings = *preset.table.settings;
-  // In 64 bits, and bounded before anything is allocated: the cell's height follows the output's
-  // aspect, which a narrow portrait size makes as large as it likes.
-  const double cell_h = std::max(1.0, std::round(double(cw) * settings.output_height / std::max(1u, settings.output_width)));
-  const std::uint64_t gap = 4, sw64 = std::uint64_t(columns) * cw + (columns + 1) * gap,
-                      sh64 = cell_h > kSheetSide ? ~std::uint64_t(0) : rows * std::uint64_t(cell_h) + (rows + 1) * gap;
-  if (sw64 > kSheetSide || sh64 > kSheetSide || sw64 * sh64 > kSheetPixels)
-    throw JobError("the sheet would be larger than " + std::to_string(kSheetSide) + " pixels a side or " +
-                   std::to_string(kSheetPixels) + " pixels: ask for fewer or narrower cells");
-  const std::uint32_t ch = std::uint32_t(cell_h), sw = std::uint32_t(sw64), sh = std::uint32_t(sh64);
-  // Only a sheet that can be made takes (or evicts) a renderer.
-  dl::RenderDelegate& delegate = delegate_for(g, std::move(preset), d);
-  std::vector<std::uint8_t> sheet(std::size_t(sw) * sh * 3, 48);
-  std::uint32_t index = 0;
-  const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
-  const std::optional<dl::FrameCache> cache = cache_of(q, r.cache(), epoch);
-  dl::RenderStats stats;
-  try {
-    stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
-      const std::uint32_t col = index % columns, row = index / columns;
-      downscale(f.pixels(), cw, ch, sheet, sw, std::uint32_t(gap + col * (cw + gap)), std::uint32_t(gap + row * (ch + gap)));
-      ++index;
-    }, render_options(g, errors, epoch, cache));
-  } catch (const render::frame::Refused& e) {
-    drop_renderers_on_backend_errors(g, errors);
-    throw JobError(std::string("the renderer refused a frame: ") + e.what());
-  } catch (const std::runtime_error& e) {
-    drop_renderers_on_backend_errors(g, errors);
-    throw JobError(e.what());
+  const bool named = r.frames() && r.frames()->size();
+  std::int64_t first = 0, last = open_now[0]->frame_count() - 1;  // of the even cells
+  std::uint64_t asked = 0;
+  if (parts) {
+    for (const W::SheetPart* p : *parts) asked += mixes(*p) ? p->mixed()->size() : p->frames()->size();
+  } else {
+    const bool ranged = !named && (r.first_frame() != 0 || r.last_frame() != -1);
+    if (ranged) first = r.first_frame();
+    if (ranged && r.last_frame() != -1) last = r.last_frame();
+    if (first < 0 || last < first || last >= open_now[0]->frame_count())
+      throw JobError("frames " + std::to_string(first) + " to " + std::to_string(last) + " are not a run of the scene's " +
+                     std::to_string(open_now[0]->frame_count()) + " frames");
+    const std::uint32_t even = std::max(1u, r.cells());
+    asked = named ? r.frames()->size() : ranged ? std::uint64_t(std::min<std::int64_t>(even, last - first + 1)) : even;
   }
-  refuse_on_backend_errors(g, errors, "sheet");
-  report_store_errors(stats, d);
+  const std::uint32_t cw = std::max(8u, r.cell_width());
+  if (asked > kSheetCells || cw > kSheetSide)
+    throw JobError("a sheet takes at most " + std::to_string(kSheetCells) + " cells of at most " +
+                   std::to_string(kSheetSide) + " pixels wide; the request asks for " + std::to_string(asked) +
+                   " of " + std::to_string(r.cell_width()));
+  const std::uint32_t cells = std::uint32_t(asked), columns = std::max(1u, std::min(r.columns(), cells));
+
+  std::optional<SheetGrid> grid;
+  std::vector<std::uint8_t> sheet;
+  std::vector<std::int64_t> frames;  // each cell's, of the packages so far
+  std::string cells_json;
+  std::uint64_t rendered = 0, cached = 0;
+  std::uint32_t errors = 0;  // of the packages closed
+  Painter by = Painter::Loop;  // the open package's
+  std::set<std::string_view> painters;
+  for (std::uint32_t k = 0; k < (parts ? parts->size() : 1); ++k) {
+    const W::SheetPart* part = parts ? parts->Get(k) : nullptr;
+    if (k) {
+      errors += path->errors();
+      if (!open(part)) return refused();
+    }
+    const dl::PackageFrames& pkg = *open_now[0];
+    PictureAsk ask{q, "sheet", pkg, r.settings()};
+    if (part && mixes(*part)) ask.mixed = frames_in(*part->mixed()), ask.packages = open_now;
+    // Each cell's frame, or the first picture's of one that is made of two, and the path's name for it.
+    std::vector<std::int64_t> shown, by_path;
+    for (const W::MixedFrame& m : ask.mixed) by_path.push_back(std::int64_t(shown.size())), shown.push_back(m.frame());
+    if (!ask.mixed.empty()) by = Painter::Loop;
+    else
+      by_path = shown = naming(part, [&] {
+        std::vector<std::int64_t> f = part    ? frames_of(part->frames(), pkg)
+                                      : named ? frames_of(r.frames(), pkg)
+                                              : spread(last - first + 1, cells, first);
+        by = asked_for.value_or(usual_painter(pkg, r.settings()));
+        require_drawable(r.settings(), pkg, by == Painter::Loop);
+        return f;
+      });
+    painters.insert(name(by));
+    path = pictures(by, ask);
+    if (!grid) grid.emplace(cells, columns, cw, r.captions() ? caption_height() : 0, path->maker());
+    naming(part, [&] { path->ready(d); });  // only a sheet that can be made takes (or evicts) a renderer
+    if (sheet.empty()) sheet.assign(std::size_t(grid->width) * grid->height * 3, 48);
+
+    const auto package = [&](std::size_t i) { return ask.mixed.empty() ? 0 : ask.mixed[i].package(); };
+    const auto seconds = [&](std::size_t i) {
+      return eval::FrameGrid::seconds(open_now[package(i)]->evaluator().grid().frame_start(shown[i]));
+    };
+    const auto* labels = part ? part->labels() : nullptr;
+    const std::uint32_t before = std::uint32_t(frames.size());
+    std::uint32_t index = 0;
+    const auto deliver = [&](const Picture& f) {
+      const std::uint32_t cell = before + index;
+      const Pixels p = f.pixels();
+      constexpr std::uint32_t kBands = 8;
+      path->threads().parallel_for(kBands, [&](int i, int) {
+        box_filter(p.rgba8, p.width, p.height, cw, grid->cell_h, sheet, grid->width, grid->x(cell), grid->y(cell),
+                   grid->cell_h * i / kBands, grid->cell_h * (i + 1) / kBands);
+      });
+      if (grid->strip)
+        draw_caption(labels ? labels->Get(index)->str()
+                            : caption_text(r.first_cell() + cell, shown[index], seconds(index)),
+                     sheet, grid->width, grid->x(cell), grid->y(cell) + grid->cell_h, cw);
+      ++index;
+    };
+    const dl::RenderStats stats = naming(part, [&] { return path->draw(by_path, {.cache = r.cache()}, deliver, d); });
+    rendered += stats.rendered, cached += stats.cached;
+    for (std::uint32_t i = 0; i < shown.size(); ++i) {
+      char t[64];
+      std::snprintf(t, sizeof t, "%.4f", seconds(i));
+      cells_json += (before + i ? ",\n" : "") + ("    {\"cell\": " + std::to_string(before + i)) + ", \"frame\": " +
+                    std::to_string(shown[i]) + ", \"seconds\": " + t;
+      if (part) cells_json += ", \"package\": " + json_escape((ask.mixed.empty() ? part->package() : part->packages()->Get(package(i))->path())->string_view());
+      if (labels) cells_json += ", \"label\": " + json_escape(labels->Get(i)->string_view());
+      cells_json += "}";
+    }
+    frames.insert(frames.end(), shown.begin(), shown.end());
+  }
   // The old sidecar names the old image's frames: it goes before the image is replaced, and the
   // new one is written after it.
   const fs::path sidecar(out.string() + ".json");
@@ -706,30 +1073,23 @@ JobReply sheet_job(const JobRequest& q) {
     fs::remove(sidecar, ec);
     if (ec) throw JobError("removing the old " + sidecar.string() + ": " + ec.message());
   }
-  write(out, encode_png(sheet, sw, sh, 3));
-  std::string cells_json;
-  const auto& grid = pkg->evaluator().grid();
-  for (std::uint32_t k = 0; k < cells; ++k) {
-    if (k) cells_json += ",\n";
-    char t[64];
-    std::snprintf(t, sizeof t, "%.4f", eval::FrameGrid::seconds(grid.frame_start(frames[k])));
-    cells_json += "    {\"cell\": " + std::to_string(k) + ", \"frame\": " + std::to_string(frames[k]) +
-                  ", \"seconds\": " + t + "}";
-  }
+  write(out, encode_png(sheet, grid->width, grid->height, 3, &path->threads()));
   write(sidecar, "{\n  \"format\": \"palladion.sheet/0\",\n  \"columns\": " + std::to_string(columns) +
                      ",\n  \"cells\": [\n" + cells_json + "\n  ]\n}\n");
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
   const auto fv = fbb.CreateVector(frames);
+  const auto painter = fbb.CreateString(painters.size() > 1 ? "both" : name(by));
   W::SheetReplyBuilder b(fbb);
   b.add_outcome(oc);
+  b.add_renderer(painter);
   b.add_job_seconds(seconds_since(job_start));
   b.add_out(o);
   b.add_frames(fv);
-  b.add_typeset_calls(typeset_calls() - calls);
-  b.add_backend_errors(backend_errors(g) - errors);
-  b.add_rendered(stats.rendered);
-  b.add_cached(stats.cached);
+  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
+  b.add_backend_errors(errors + path->errors());
+  b.add_rendered(rendered);
+  b.add_cached(cached);
   return reply_of(fbb, b.Finish());
 }
 
@@ -744,25 +1104,10 @@ fs::path temporary_beside(const fs::path& out) {
   return out.parent_path() / ("." + out.stem().string() + "." + b + ".tmp" + out.extension().string());
 }
 
-// The way out when an encode finds the device holding an open encoder it cannot end. The queue
-// is serial, so every later job on this device would be refused, and the daemon is crash-only:
-// it ends, and its client starts a fresh one. The job's temporary is removed first, since no
-// unwinding will run its guard, and nothing here touches the device, which may never answer.
-// _Exit, not abort: SIGABRT would have the system write a crash report or a core before the
-// socket closes, delaying the client's recovery (the server's own abrupt exit does the same).
-[[noreturn]] void end_daemon_on_open_encoder(const fs::path& tmp, const char* what, const char* detail) {
-  std::error_code e;
-  fs::remove(tmp, e);
-  if (detail) std::fprintf(stderr, "palladiond: %s (%s); exiting\n", what, detail);
-  else std::fprintf(stderr, "palladiond: %s; exiting\n", what);
-  std::fflush(stderr);
-  std::_Exit(EXIT_FAILURE);
-}
-
 JobReply encode_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::EncodeRequest& r = request<W::EncodeRequest>(q);
-  const std::uint64_t calls = typeset_calls();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
@@ -778,19 +1123,12 @@ JobReply encode_job(const JobRequest& q) {
   const std::string sink_kind = r.sink() && r.sink()->size() ? r.sink()->str() : "hardware";
   if (sink_kind != "hardware" && sink_kind != "readback" && sink_kind != "nv12")
     throw JobError("encode: sink " + sink_kind + " is not \"hardware\", \"readback\" or \"nv12\"");
-  const S::Rational* rate = pkg->container().package()->frame_rate();
-  if (!rate || rate->num() <= 0 || rate->den() <= 0 || rate->num() > 0xFFFFFFFFll || rate->den() > 0xFFFFFFFFll)
-    throw JobError("encode: the package's frame rate is not one a stream can carry");
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
+  const std::lock_guard alone(g.use);
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
-  const auto& settings = *delegate.preset().table.settings;
-  media::VideoFormat format;
-  format.width = settings.output_width;
-  format.height = settings.output_height;
-  format.rate = {std::uint32_t(rate->num()), std::uint32_t(rate->den())};
-  if (const std::string why = media::validate(format); !why.empty()) throw JobError("encode: " + why);
+  const media::VideoFormat format = video_format(*pkg, *delegate.preset().table.settings, "encode");
   const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
   const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
   const std::optional<dl::FrameCache> cache = cache_of(q, r.cache(), epoch);
@@ -838,15 +1176,10 @@ JobReply encode_job(const JobRequest& q) {
   if (sink && detail::encode_sink_wrapper()) sink = detail::encode_sink_wrapper()(std::move(sink));
   if (!sink) throw JobError("encode: no " + sink_kind + " sink on this device: " + error);
 
-  // A frame that is not on the GPU (served from the cache) is uploaded into this texture for the
-  // sink. One is enough: an upload is ordered after every submission made before it, so the
-  // sink's pass over the previous frame has read it first.
-  rhi::Texture* upload = nullptr;
-  std::optional<ir::Hash> upload_holds;  // the render key of the frame in `upload`
-  auto release = [&] {
-    if (upload) g.device->destroy(upload);
-    upload = nullptr;
-  };
+  SinkFeed feed(g, format, [&tmp] {
+    std::error_code e;
+    fs::remove(tmp, e);
+  });
   const std::uint64_t cpu_bytes = media::frameBytesReadOnCpu();
   const std::uint64_t host_barriers = g.device->syncCounters().hostBarriers;
   std::string listing;
@@ -856,63 +1189,20 @@ JobReply encode_job(const JobRequest& q) {
   std::uint64_t readbacks = 0;
   try {
     stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
-      rhi::Texture* target = f.output ? f.output->target : nullptr;
-      if (!target) {
-        if (!upload) {
-          rhi::TextureDesc t;
-          t.format = rhi::Format::RGBA8Unorm;
-          t.width = format.width;
-          t.height = format.height;
-          t.usage = rhi::kTexSampled | rhi::kTexCopyDst | rhi::kTexCopySrc;
-          t.label = "encode upload";
-          upload = g.device->createTexture(t);
-          if (!upload) throw JobError("encode: the upload texture cannot be made");
-        }
-        // A hold of a cached frame uploads it once: every frame of the hold is still submitted.
-        if (upload_holds != f.render_key) {
-          g.device->writeTexture(upload, f.pixels().rgba8.data(), format.width * 4);
-          upload_holds = f.render_key;
-        }
-        target = upload;
-      }
-      rhi::CommandEncoder* enc = g.device->beginCommands();
-      // Null only while another encoder is open on the device: the job queue is serial, so one
-      // was left open (a submit that threw before ending it, say).
-      if (!enc)
-        end_daemon_on_open_encoder(tmp, "the device refused an encode's command encoder (one was left open)",
-                                   nullptr);
-      bool ok = false;
-      try {
-        ok = sink->record(*enc, *target);
-      } catch (...) {
-        // A device records one encoder at a time and only submit ends one: the open encoder is
-        // submitted (with whatever record left in it) before the sink and its tickets go, or the
-        // next job's beginCommands is refused. A submit that throws here leaves it open.
-        try {
-          g.device->submit(enc);
-        } catch (const std::exception& e) {
-          end_daemon_on_open_encoder(tmp, "an encode's open encoder could not be submitted", e.what());
-        } catch (...) {
-          end_daemon_on_open_encoder(tmp, "an encode's open encoder could not be submitted", nullptr);
-        }
-        throw;
-      }
-      const rhi::SubmitSerial serial = g.device->submit(enc);
-      if (!ok) throw JobError("encode: frame " + std::to_string(f.frame) + ": " + sink->error());
-      sink->submitted(serial);
+      feed.feed(*sink, f, "encode");
       if (f.source == dl::FrameSource::Rendered && opts.cache && opts.cache_write) ++readbacks;  // read for its entry
       if (!listing.empty()) listing += ",\n";
       listing += "    {\"frame\": " + std::to_string(f.frame) + ", \"render_key\": \"" + f.render_key.hex() +
-                 "\", \"source\": \"" + source_name(f) + "\"}";
+                 "\", \"source\": \"" + source_name(f.source, f.repeats) + "\"}";
     }, opts);
   } catch (const render::frame::Refused& e) {
     sink.reset();
-    release();
+    feed.release();
     drop_renderers_on_backend_errors(g, errors);
     throw JobError(std::string("the renderer refused a frame: ") + e.what());
   } catch (const std::runtime_error& e) {
     sink.reset();
-    release();
+    feed.release();
     drop_renderers_on_backend_errors(g, errors);
     throw JobError(e.what());
   }
@@ -920,7 +1210,7 @@ JobReply encode_job(const JobRequest& q) {
   const media::SinkStats ss = sink->stats();
   std::string sink_error = sink->error();
   sink.reset();
-  release();
+  feed.release();
   if (nv12) {
     nv12->close();
     if (!*nv12) finished = false, sink_error = "writing " + tmp.string() + " failed";
@@ -978,94 +1268,88 @@ JobReply encode_job(const JobRequest& q) {
   b.add_render_epoch(ep);
   b.add_preset_key(pk);
   b.add_device(dev);
-  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   b.add_backend_errors(backend_errors(g) - errors);
   return reply_of(fbb, b.Finish());
 }
 
 // ------------------------------------------------------------------ frame
 
-JobReply frame_job(const JobRequest& q) {
+JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for) {
   const auto job_start = std::chrono::steady_clock::now();
+  Laps laps;
   const W::FrameRequest& r = request<W::FrameRequest>(q);
-  const std::uint64_t calls = typeset_calls();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
-  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
-  if (!pkg) {
-    const auto oc = outcome(fbb, false, d);
-    W::FrameReplyBuilder b(fbb);
-    b.add_outcome(oc);
-    b.add_job_seconds(seconds_since(job_start));
-    return reply_of(fbb, b.Finish());
-  }
+  Packages packages;  // one, or those of a frame that is made of two pictures
+  if (mixes(r)) packages = open_mixed(q, "frame", r.packages(), {r.mixed(), 1}, r.settings(), d);
+  else if (std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d)) packages.push_back(std::move(pkg));
   // The index resolved as keys resolves a descriptor's (eval::frame_of), so the two agree; a
   // frameless scene is refused there too, naming the index and the count.
-  if (!eval::frame_of(*pkg->container().package(), r.frame(), d)) {
+  if (packages.empty() || (!mixes(r) && !eval::frame_of(*packages[0]->container().package(), r.frame(), d))) {
     const auto oc = outcome(fbb, false, d);
     W::FrameReplyBuilder b(fbb);
     b.add_outcome(oc);
     b.add_job_seconds(seconds_since(job_start));
     return reply_of(fbb, b.Finish());
   }
+  const std::int64_t shown = mixes(r) ? r.mixed()->frame() : r.frame();
   const fs::path out = resolve(q, r.out(), "PNG");
-  require_output_aspect(r.settings(), *pkg);
-  Gpu& g = gpu();
-  const std::uint32_t errors = backend_errors(g);
-  dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
-  const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
-  const std::optional<dl::FrameCache> cache = cache_of(q, r.cache(), epoch);
+  const Painter by = mixes(r) ? Painter::Loop : asked_for.value_or(usual_painter(*packages[0], r.settings()));
+  if (!mixes(r)) require_drawable(r.settings(), *packages[0], by == Painter::Loop);
+  laps("package");
+  PictureAsk ask{.q = q, .job = "frame", .package = *packages[0], .settings = r.settings(), .laps = &laps};
+  if (mixes(r)) ask.mixed = {r.mixed(), 1}, ask.packages = packages;
+  const std::unique_ptr<PicturePath> path = pictures(by, ask);
+  const PictureMaker& maker = path->maker();
+  path->ready(d);
   std::vector<std::uint8_t> png;
   ir::Hash frame_key, render_key;
   std::string source;
-  std::uint32_t width = 0, height = 0;
   bool tier1 = false;
-  dl::RenderStats stats;
-  try {
-    const std::int64_t frames[] = {r.frame()};
-    stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
-      const render::frame::CpuFrame& px = f.pixels();
-      width = px.width;
-      height = px.height;
-      png = encode_png(px.rgba8, px.width, px.height, 4);
-      frame_key = f.frame_key;
-      render_key = f.render_key;
-      source = source_name(f);
-      tier1 = f.output && f.output->stats.tier1;
-    }, render_options(g, errors, epoch, cache));
-  } catch (const render::frame::Refused& e) {
-    drop_renderers_on_backend_errors(g, errors);
-    throw JobError(std::string("the renderer refused a frame: ") + e.what());
-  } catch (const std::runtime_error& e) {
-    drop_renderers_on_backend_errors(g, errors);
-    throw JobError(e.what());
-  }
-  refuse_on_backend_errors(g, errors, "frame");
-  report_store_errors(stats, d);
+  const std::int64_t frames[] = {mixes(r) ? 0 : r.frame()};
+  std::function<void()> later;
+  path->draw(frames, {.cache = r.cache(), .later = &later}, [&](const Picture& f) {
+    const Pixels px = f.pixels();
+    laps("picture");
+    png = encode_png(px.rgba8, px.width, px.height, 4, &path->threads());
+    laps("PNG");
+    frame_key = f.frame_key;
+    render_key = f.render_key;
+    source = source_name(f.source, f.repeats);
+    tier1 = f.has_3d;
+  }, d);
   write(out, png);
+  laps("file");
+  std::fprintf(stderr, "palladiond: frame %lld in %.1f ms: %s\n", static_cast<long long>(shown), 1e3 * seconds_since(job_start),
+               laps.text().c_str());
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
   const auto fk = fbb.CreateString(frame_key.hex());
   const auto rk = fbb.CreateString(render_key.hex());
-  const auto ep = fbb.CreateString(epoch.hex());
-  const auto pk = fbb.CreateString(delegate.preset().key.hex());
-  const auto src = fbb.CreateString(source);
+  const auto ep = fbb.CreateString(maker.render_epoch.hex());
+  const auto pk = fbb.CreateString(maker.preset_key.hex());
+  const auto src = fbb.CreateString(source), painter = fbb.CreateString(name(by));
   W::FrameReplyBuilder b(fbb);
   b.add_outcome(oc);
   b.add_job_seconds(seconds_since(job_start));
   b.add_out(o);
-  b.add_frame(r.frame());
+  b.add_frame(shown);
   b.add_frame_key(fk);
   b.add_render_key(rk);
   b.add_render_epoch(ep);
   b.add_preset_key(pk);
   b.add_source(src);
   b.add_tier1(tier1);
-  b.add_width(width);
-  b.add_height(height);
-  b.add_typeset_calls(typeset_calls() - calls);
-  b.add_backend_errors(backend_errors(g) - errors);
-  return reply_of(fbb, b.Finish());
+  b.add_width(maker.width);
+  b.add_height(maker.height);
+  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
+  b.add_backend_errors(path->errors());
+  b.add_renderer(painter);
+  JobReply reply = reply_of(fbb, b.Finish());
+  reply.after = std::move(later);
+  return reply;
 }
 
 // ------------------------------------------------------------------ keys
@@ -1090,38 +1374,31 @@ JobReply keys_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const std::vector<std::int64_t>& frames = *resolved;
-  require_output_aspect(r.settings(), *pkg);
-  Gpu& g = gpu();
-  // The preset is resolved for this device without building a renderer: keys render nothing.
-  const W::RenderSettings* s = r.settings();
-  const std::string name = preset_name(s);
-  std::string error;
-  std::optional<rhi::ResolvedPreset> preset =
-      dl::resolve_builtin(name, g.device->caps(), s ? s->width() : 0, s ? s->height() : 0, &error);
-  if (!preset) throw JobError("preset " + name + ": " + error);
-  const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
-  const std::uint32_t steps = preset->table.settings ? std::max(1u, preset->table.settings->shutter_steps) : 1u;
+  const Painter by = frames_painter("keys", r.renderer(), *pkg);
+  require_drawable(r.settings(), *pkg, by == Painter::Loop);
+  // Keys draw nothing, so path->ready() is not asked.
+  const std::unique_ptr<PicturePath> path = pictures(by, {q, "keys", *pkg, r.settings()});
+  const PictureMaker& maker = path->maker();
+  const std::optional<std::vector<ir::Hash>> keys = path->keys(frames, d);
+  if (!keys) {
+    const auto oc = outcome(fbb, false, d);
+    W::KeysReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    return reply_of(fbb, b.Finish());
+  }
   std::vector<std::string> fk, rk;
   std::vector<flatbuffers::Offset<W::ClipKeys>> within;
-  for (std::int64_t f : frames) {
-    std::optional<std::vector<std::uint8_t>> snap = pkg->snapshot(f, steps, d);
-    if (!snap) {
-      const auto oc = outcome(fbb, false, d);
-      W::KeysReplyBuilder b(fbb);
-      b.add_outcome(oc);
-      return reply_of(fbb, b.Finish());
-    }
-    const ir::Hash k = *ir::frame_key(*snap);
-    fk.push_back(k.hex());
-    rk.push_back(ir::render_key(k, preset->key, epoch).hex());
-    std::vector<flatbuffers::Offset<flatbuffers::String>> keys;
-    for (std::string_view key : eval::clips_within(*pkg->container().package(), f))
-      keys.push_back(fbb.CreateString(key.data(), key.size()));
-    within.push_back(W::CreateClipKeys(fbb, fbb.CreateVector(keys)));
+  for (std::size_t k = 0; k < frames.size(); ++k) {
+    fk.push_back((*keys)[k].hex());
+    rk.push_back(ir::render_key((*keys)[k], maker.preset_key, maker.render_epoch).hex());
+    std::vector<flatbuffers::Offset<flatbuffers::String>> clips;
+    for (std::string_view clip : eval::clips_within(*pkg->container().package(), frames[k]))
+      clips.push_back(fbb.CreateString(clip.data(), clip.size()));
+    within.push_back(W::CreateClipKeys(fbb, fbb.CreateVector(clips)));
   }
   const auto oc = outcome(fbb, true, d);
-  const auto ep = fbb.CreateString(epoch.hex());
-  const auto pk = fbb.CreateString(preset->key.hex());
+  const auto ep = fbb.CreateString(maker.render_epoch.hex());
+  const auto pk = fbb.CreateString(maker.preset_key.hex());
   const auto fv = fbb.CreateVector(frames);
   const auto fkv = fbb.CreateVectorOfStrings(fk);
   const auto rkv = fbb.CreateVectorOfStrings(rk);
@@ -1157,6 +1434,33 @@ JobReply lint_job(const JobRequest& q) {
   return reply_of(fbb, b.Finish());
 }
 
+JobReply storyboard_job(const JobRequest& q) {
+  const auto job_start = std::chrono::steady_clock::now();
+  const W::StoryboardRequest& r = request<W::StoryboardRequest>(q);
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
+  fs::path out;
+  lint::Storyboard board;
+  if (pkg) {
+    require_frames(*pkg, "storyboard");
+    out = resolve(q, r.out(), "storyboard");
+    if (!(r.every() >= 0 && std::isfinite(r.every()))) throw std::invalid_argument("storyboard: `every` is not a number of seconds");
+    board = lint::storyboard(pkg->container(), pkg->evaluator(), r.every());
+    write_in_order(q, out, bytes_of(board.markdown));
+  }
+  const auto oc = outcome(fbb, pkg != nullptr, d);
+  const auto o = fbb.CreateString(out.string());
+  const auto fv = fbb.CreateVector(board.frames);
+  W::StoryboardReplyBuilder b(fbb);
+  b.add_outcome(oc);
+  b.add_out(o);
+  b.add_frames(fv);
+  b.add_page(lint::kStoryboardPage);
+  b.add_job_seconds(seconds_since(job_start));
+  return reply_of(fbb, b.Finish());
+}
+
 JobReply dump_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::DumpRequest& r = request<W::DumpRequest>(q);
@@ -1174,7 +1478,7 @@ JobReply dump_job(const JobRequest& q) {
   const fs::path out = resolve(q, r.out(), "dump");
   const std::vector<std::int64_t> frames =
       r.frames() && r.frames()->size() ? frames_of(r.frames(), *pkg) : spread(pkg->frame_count(), 12);
-  write(out, lint::layout_dump(pkg->container(), pkg->evaluator(), frames));
+  write_in_order(q, out, bytes_of(lint::layout_dump(pkg->container(), pkg->evaluator(), frames)));
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
   const auto fv = fbb.CreateVector(frames);
@@ -1190,7 +1494,7 @@ JobReply dump_job(const JobRequest& q) {
 
 JobReply pick_job(const JobRequest& q) {
   const W::PickRequest& r = request<W::PickRequest>(q);
-  const std::uint64_t calls = typeset_calls();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
@@ -1205,8 +1509,9 @@ JobReply pick_job(const JobRequest& q) {
     throw JobError("frame " + std::to_string(r.frame()) + " is not a frame of the package (0 to " +
                    std::to_string(pkg->frame_count() - 1) + ")");
   if (!r.points() || r.points()->size() % 2) throw JobError("pick takes points as x, y pairs");
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
+  const std::lock_guard alone(g.use);
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
   const auto& settings = *delegate.preset().table.settings;
@@ -1284,7 +1589,7 @@ JobReply pick_job(const JobRequest& q) {
   b.add_width(width);
   b.add_height(height);
   b.add_picked(v);
-  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   b.add_backend_errors(backend_errors(g) - errors);
   return reply_of(fbb, b.Finish());
 }
@@ -1299,9 +1604,10 @@ JobReply blobs_job(const JobRequest& q) {
   std::vector<std::uint8_t> bytes;
   {
     const fs::path path = resolve(q, r.package(), "package");
-    std::ifstream in(path, std::ios::binary);
-    if (!in) throw JobError("cannot read the package " + path.string());
-    bytes.assign(std::istreambuf_iterator<char>(in), {});
+    std::string error;
+    std::optional<std::vector<std::uint8_t>> read = ir::read_file(path, error);
+    if (!read) throw JobError("cannot read the package " + path.string());
+    bytes = std::move(*read);
     // Full: a built container whose package hash describes its IR, as the other readers require.
     c = ir::parse_container(bytes, ir::Verify::Full, d);
     if (c && !c->built()) {
@@ -1340,20 +1646,28 @@ void register_k9_jobs(JobRegistry& registry) { register_jobs(registry); }
 
 }  // namespace
 
+// Lane::Processor is said of what opens no device; the rest need it. `keys` and `chunk_plan` draw nothing, but a render epoch
+// holds what the device says of itself. What an author waits for is Lane::Picture; `render` and `encode` may be a whole
+// video, so they take turns with the masters.
 void register_jobs(JobRegistry& registry) {
-  registry.add_flatbuffer<W::BuildRequest>("build", Replay::Yes, build_job);
-  registry.add_flatbuffer<W::RenderRequest>("render", Replay::Yes, render_job);
-  registry.add_flatbuffer<W::SheetRequest>("sheet", Replay::Yes, sheet_job);
-  registry.add_flatbuffer<W::KeysRequest>("keys", Replay::Yes, keys_job);
-  registry.add_flatbuffer<W::LintRequest>("lint", Replay::Yes, lint_job);
+  registry.add_flatbuffer<W::BuildRequest>("build", Replay::Yes, build_job, Lane::Processor);
+  registry.pictures_beside(loop_beside);
+  registry.beside_the_first_job(open_ahead);
+  registry.add_flatbuffer<W::RenderRequest>("render", Replay::Yes, render_job, Calls::No, Patient::Yes);
+  registry.add_flatbuffer<W::SheetRequest>("sheet", Replay::Yes, painted<W::SheetRequest, sheet_job>, Lane::Picture);
+  registry.add_flatbuffer<W::KeysRequest>("keys", Replay::Yes, keys_job, Lane::Picture);
+  registry.add_flatbuffer<W::LintRequest>("lint", Replay::Yes, lint_job, Lane::Processor);
   // No: a dump writes each node's provenance (file, line), which the package hash leaves out,
   // so the request's hash does not fix the bytes it writes (Y8's condition for Replay::Yes).
-  registry.add_flatbuffer<W::DumpRequest>("dump", Replay::No, dump_job);
-  registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job);
-  registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes, pick_job);
+  registry.add_flatbuffer<W::DumpRequest>("dump", Replay::No, dump_job, Lane::Processor);
+  registry.add_flatbuffer<W::StoryboardRequest>("storyboard", Replay::No, storyboard_job, Lane::Processor);  // as a dump
+  registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job, Lane::Processor);
+  registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes,
+                                             [](const JobRequest& q) { return beside_the_video(q, pick_job); }, Lane::Picture);
   // No: a hardware encoder's bytes are not fixed by the request.
-  registry.add_flatbuffer<W::EncodeRequest>("encode", Replay::No, encode_job);
-  registry.add_flatbuffer<W::FrameRequest>("frame", Replay::Yes, frame_job);
+  registry.add_flatbuffer<W::EncodeRequest>("encode", Replay::No, encode_job, Calls::No, Patient::Yes);
+  detail::register_chunk_jobs(registry);
+  registry.add_flatbuffer<W::FrameRequest>("frame", Replay::Yes, painted<W::FrameRequest, frame_job>, Lane::Picture);
 }
 
 PALLADION_DAEMON_JOBS(register_k9_jobs);

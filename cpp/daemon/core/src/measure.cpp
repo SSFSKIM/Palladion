@@ -10,9 +10,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstring>
-#include <fstream>
 #include <memory>
-#include <iterator>
 #include <random>
 #include <system_error>
 #include <unordered_map>
@@ -20,6 +18,7 @@
 
 #include "palladion/daemon/core/build_id.h"
 #include "palladion/daemon/core/item_outline.h"
+#include "palladion/ir/container.h"
 #include "palladion_typeset.h"
 
 namespace palladion::daemon {
@@ -281,9 +280,10 @@ std::filesystem::path TypesetCache::path_of(const CacheKey& key) const {
 }
 
 std::optional<MeasureValue> TypesetCache::load(const CacheKey& key, const MeasureInput& input) const {
-  std::ifstream in(path_of(key), std::ios::binary);
-  if (!in) return std::nullopt;
-  const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  std::string error;
+  const std::optional<std::vector<std::uint8_t>> read = ir::read_file(path_of(key), error);
+  if (!read) return std::nullopt;
+  const std::vector<std::uint8_t>& bytes = *read;
   if (!ipc::verify_root<wire::TypesetCacheEntry>(bytes)) return std::nullopt;
   const auto* entry = flatbuffers::GetRoot<wire::TypesetCacheEntry>(bytes.data());
   if (!entry->key() || entry->key()->size() != key.size() ||
@@ -560,7 +560,7 @@ void register_measure_job(JobRegistry& registry) {
     JobReply reply;
     reply.payload.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
     return reply;
-  });
+  }, Lane::Processor);
 }
 
 }  // namespace palladion::daemon

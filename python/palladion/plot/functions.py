@@ -38,8 +38,8 @@ reveal.
 control points Manim's construction gives (the function at Manim's sample parameters,
 joined as corners and smoothed), computed in Python when first read and carried through
 the node's transform as edits move it (`mobject/frame.py`). A function that reads a
-tracker has no constant points: such a read raises, naming `axes.i2gp(x, graph)`, a
-point that follows the tracker. For sampled curves, distance and dashes instead
+tracker has no constant points: such a read raises, naming `axes.live.i2gp(x, graph)`,
+a point that follows the tracker. For sampled curves, distance and dashes instead
 use the captured straight segments; the placement grid is not their path.
 """
 
@@ -75,7 +75,7 @@ class _ZRefused(NotImplementedError):
 
 
 def _z_refused(name: str) -> _ZRefused:
-    return _ZRefused(f"{name}: a 3D curve (z set) needs Curve3D, which is not evaluated yet")
+    return _ZRefused(f"{name}: a curve that leaves the plane (its z is not 0) is a P.Curve3D(function, t_range=...), or ax.plot_parametric_curve of a P.ThreeDAxes")
 
 
 def _planar(p, name: str) -> tuple:
@@ -284,7 +284,7 @@ class ParametricFunction(Mobject):
         self._init_style(**style)
 
     def _init_style(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
-                    stroke_width=None, *, color=None, z_index=0) -> None:
+                    stroke_width=None, *, color=None, z_index=0, blend: str = "normal", shadow=None, glow=None) -> None:
         """VMobject's keywords and defaults (the current theme's paint)."""
         theme = current_theme()
         self.set_color(theme.color if color is None else color, family=False)
@@ -293,6 +293,7 @@ class ParametricFunction(Mobject):
                         theme.stroke_opacity if stroke_opacity is None else stroke_opacity, family=False)
         if z_index:
             self.z_index = z_index
+        self._first_effects(shadow, glow, blend)
 
     # -- the node ------------------------------------------------------------------------
     def _boundary_times(self) -> list:
@@ -408,6 +409,13 @@ class ParametricFunction(Mobject):
         return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key, type_name=name,
                             **stroke)
 
+    def _settle_form(self, compiler) -> None:
+        """Settles nothing: says of a filled curve the engine would fill in pieces."""
+        if isinstance(self.node, CoreCurve):
+            from ._area_edge import check_fill
+
+            check_fill(self, compiler)
+
     # -- the reveal (C3 AD8; the kernel's `_reveal`, V5's reveals) -------------------------
     def _has_own_points(self) -> bool:
         """A plot draws its curve whatever its points read (a value that varies leaves no
@@ -454,6 +462,11 @@ class ParametricFunction(Mobject):
         from palladion.ir import schema_fb as fb
         from palladion.timeline.animation import Change
 
+        if getattr(self, "_windowed", False):
+            # Parameterized over the visible interval, so a trim already measures
+            # the proportion drawn, even while the window changes.
+            return [Change(self.node, prop, lambda p, cur, f=f: (_clamped(f(p)),))
+                    for prop, f in (("trim_start", start), ("trim_end", end)) if f is not None]
         if self._ranged():
             raise NotImplementedError(
                 f"a reveal of {self!r}: its range reads a value that varies, which already shows the part of the "
@@ -554,7 +567,7 @@ class ParametricFunction(Mobject):
         made); a string saying why there are none where the function or the range reads
         a value that varies."""
         varying = (f"{type(self).__name__}: its function or its range reads a value that varies, so its points "
-                   "are not numbers in Python: read a point of it as axes.i2gp(x, graph), which follows the value")
+                   "are not numbers in Python: read a point of it as axes.live.i2gp(x, graph), which follows the value")
         if self._reads_varying:
             return varying
         name = type(self).__name__

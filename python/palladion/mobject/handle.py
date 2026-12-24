@@ -43,23 +43,28 @@ import contextlib
 import random
 import sys
 import weakref
+from types import MappingProxyType
 
 import numpy as np
 
 from palladion.compat import idioms
 from palladion.core import Node
+from palladion.core.nodes import Morph, _Path2D
 
+from . import in_frame
 from . import manim_math as mm
+from .effects import EffectsMixin
+from .membership import linked
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
-from .style import StyleMixin
+from .style import StyleMixin, _is_zero
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
 
 
-class Mobject(Placement, StyleMixin):
+class Mobject(Placement, StyleMixin, EffectsMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
     A wrapped node's geometry is the build's: Python edits its transform (a shift
@@ -72,6 +77,13 @@ class Mobject(Placement, StyleMixin):
     # The attributes a read of its place may settle on it (a typeset's centring and ink),
     # which an undone edit that read elsewhere in its layout puts back (`membership._Undo`).
     _READ_SETTLED: tuple[str, ...] = ()
+    # What few handles have, asked of every one: its absence is an answer here, since a name no class has goes
+    # through `__getattr__` (`compat.idioms`) and an exception to be told so.
+    _equation = None
+    _settle_form = None
+    _base_warp_scene = None
+    _layout_method = None
+    _held_handles = MappingProxyType({})
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
         """`Mobject(node)` wraps a core node. Manim's bare `Mobject()`, a container, is
@@ -84,6 +96,8 @@ class Mobject(Placement, StyleMixin):
             raise TypeError(f"Mobject(node) wraps a core node and takes nothing else, not {sorted(manim_kwargs)}")
         self.node = node
         self._init_family()
+        if isinstance(node, _Path2D) and not isinstance(node, Morph) and _is_zero(node.base("fill_opacity")):
+            self._unfilled = True  # until a statement gives it a fill (`StyleMixin._unfilled`)
 
     def _init_family(self) -> None:
         self._submobjects: list[Mobject] = []
@@ -132,7 +146,7 @@ class Mobject(Placement, StyleMixin):
             call.refuse_edit(self, "visible")
         guard_family(self)  # a base edit: refused once the timeline has taken the family, before it changes
         if self.node is not None:
-            self.node.visible = base
+            self.node.visible, self.node.waits = base, False
         for m in self._submobjects if self.node is None else ():
             m.visible = value
         self._visible = value
@@ -210,6 +224,7 @@ class Mobject(Placement, StyleMixin):
             call.refuse_members(self, self._submobjects, members)
         _guard_edit(self, membership=True)
         MEMBERSHIP[0] += 1  # before and after: a read in between keys on neither count
+        note_change(self)
         if _EMITTING[0]:
             raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
                                "written; members (an equation's glyphs) are declared before emission starts, at "
@@ -302,8 +317,12 @@ class Mobject(Placement, StyleMixin):
 
     def add(self, *mobjects) -> Mobject:
         self._assert_valid_submobjects(mobjects)
-        self._member_op(("add", tuple(mobjects)),
-                        mm.list_update(self._submobjects, mm.remove_list_redundancies(list(mobjects))))
+        old, new = self._submobjects, mm.remove_list_redundancies(list(mobjects))
+        if linked(self, old) and not any([id(self) in m._parents for m in new]):  # none is a member yet
+            members = [*old, *new]
+        else:
+            members = mm.list_update(old, new)
+        self._member_op(("add", tuple(mobjects)), members)
         return self
 
     def insert(self, index: int, mobject) -> None:
@@ -320,6 +339,16 @@ class Mobject(Placement, StyleMixin):
 
     def remove(self, *mobjects) -> Mobject:
         self._member_op(("remove", tuple(mobjects)), _without(self._submobjects, mobjects))
+        return self
+
+    def fix_in_frame(self) -> Mobject:
+        """Holds the object where it stands on screen while the 2D camera moves and zooms (a title, a
+        counter in a corner), over the picture and for the whole scene: `title.to_corner(UL).fix_in_frame()`.
+        A group holds its members, those it takes later included. What is made of it or about it (`Brace`,
+        `SurroundingRectangle`, `DashedVMobject`, `Cutout`, `Flash`) is held with it, and so is what held axes
+        draw and label (`ax.plot(f)`, `ax.get_area(...)`). What is made of a point, `P.Dot(ax.c2p(1, 2))`, is
+        not: call it there too."""
+        in_frame.fix(self)
         return self
 
     def replace_submobject(self, index: int, new_submob) -> Mobject:
@@ -365,6 +394,8 @@ class Mobject(Placement, StyleMixin):
         return Group
 
     def get_family(self, recurse: bool = True) -> list:
+        if not self._submobjects:
+            return [self]
         return mm.remove_list_redundancies([self] + [m for s in self._submobjects for m in s.get_family()])
 
     def family_members_with_points(self) -> list:
@@ -447,6 +478,23 @@ class Mobject(Placement, StyleMixin):
 
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
+
+    # A number of its node's that is neither paint nor place (a layer's opacity), through one pair of names whichever way
+    # it is read or set: as the script stands, in a view (`animate._View`), and in a baked call.
+    def _get_number(self, name: str):
+        if _IN_CALL and (call := CALL.get()) is not None:
+            return call.number(self, name)
+        return self.node.base(name)
+
+    def _set_number(self, name: str, value) -> None:
+        from .style import _one_value
+
+        value = _one_value(value, name)
+        if _IN_CALL and (call := CALL.get()) is not None:
+            call.set_number(self, name, value)
+            return
+        _guard_edit(self)
+        setattr(self.node, name, value)
 
     def _own_depths(self) -> np.ndarray:
         """The depths of the points this handle's node draws, in the node's coordinates
@@ -714,6 +762,17 @@ class _Members(list):
 # refuses a read); a layout item group's `_parents` (an object's parents, not its family: a reader
 # keys the chain of owners above from the state itself, never from this count).
 MEMBERSHIP = [0]
+# The handles whose members changed since the list was begun, by id: what a scene asks to know that what it
+# holds is as it left it (`timeline.scene._Beside`). A full list is dropped for a new one, and whoever kept
+# the old one no longer knows.
+CHANGED: list = [[]]
+
+
+def note_change(handle) -> None:
+    if len(CHANGED[0]) >= 4096:
+        CHANGED[0] = []
+    CHANGED[0].append(id(handle))
+
 
 # -- the timeline takes a handle's base (AD2, BASE_EDIT_AFTER_TIMELINE) ---------------------
 _QUIET = [0]  # > 0 while the SDK itself settles a base (the hand-over, a typeset node's centring)
@@ -772,12 +831,16 @@ def take(handles, item) -> None:
 # mark lives while any of them does (its item holds it) and never keeps a node or a dead
 # scene alive, as `_READ_ONLY_NODES`.
 _TAKEN_NODES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# The ids of the nodes that were ever marked, here or as read-only. A node whose id is not among them has no mark;
+# one whose id is may be another, made where a marked one died: the marks themselves say.
+_MARKED_NODES: set[int] = set()
 
 
 def _register_taker(h) -> None:
     """Records `h` as a taker of its node, after the live ones; a taker's record goes when
     the taker does (its weak reference's callback), so the list holds only live takers."""
     node = h.node
+    _MARKED_NODES.add(id(node))
     refs = _TAKEN_NODES.get(node)
     if refs is None:
         refs = _TAKEN_NODES[node] = []
@@ -811,9 +874,7 @@ def is_view(handle) -> bool:
     `at_start(mob)`. A method that reads differently through a view than on the real
     handle (a view's reads are expressions of the engine's state, the real one's are its
     base) asks this; the real handle is the view's `_real`."""
-    from .animate import _View
-
-    return isinstance(handle, _View)
+    return getattr(type(handle), "_IS_VIEW", False)
 
 
 def take_with(owner, *handles) -> None:
@@ -845,6 +906,7 @@ def read_only(handle, *, owner, why: str) -> None:
         seen.add(id(h))
         h._read_only = (owner, why)
         if h.node is not None:
+            _MARKED_NODES.add(id(h.node))
             _READ_ONLY_NODES[h.node] = weakref.ref(h)
         stack.extend(h._taken_with())
         if not h.__dict__.get("_lazy"):
@@ -863,6 +925,8 @@ def read_only_by(handle):
 
 def read_only_node(node):
     """The read-only handle whose family holds `node` (`read_only`), else None."""
+    if id(node) not in _MARKED_NODES:
+        return None
     ref = _READ_ONLY_NODES.get(node)
     h = ref() if ref is not None else None
     return h if h is not None and "_read_only" in h.__dict__ else None
@@ -910,7 +974,12 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         call.refuse_edit(handle, "the members" if membership else f"the base ({_authored_method()})")
     if _QUIET[0]:
         return
-    ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
+    held = handle.__dict__
+    if "_taken_by" not in held and "_read_only" not in held and (
+            (node := held.get("node")) is None or id(node) not in _MARKED_NODES):
+        ro = taken = None  # as `_marked` finds of a node that never was
+    else:
+        ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
     if ro is None and taken is None:
         _record_named(handle, membership)
         return
@@ -989,6 +1058,9 @@ _NOT_RECORDED = {
                 "animation of it is made"),
     "z_index": "z_index is not interpolated: set it before the first animation of it is made",
     "set_z_index": "z_index is not interpolated: set it before the first animation of it is made",
+    "set_blend": "a blend mode does not change during the scene: set it before the first animation of it is made",
+    "fix_in_frame": ("an object is held in the frame for the whole scene: call fix_in_frame() where the object is "
+                     "made, before the first animation of it is made"),
     "avoid": ("avoidance is stated for the whole scene, not at a point of it: give `avoid(label, ...)` every candidate "
               "the label may take, and its obstacles, before the timeline names it, and to move it to another "
               "candidate at a point of the timeline, write `Rechoose(label)` there, which takes the first candidate "
@@ -996,10 +1068,11 @@ _NOT_RECORDED = {
 }
 # Manim's attribute forms (a property assignment): the call `.animate` records for it, as the
 # setter makes it (the setters of the paint's opacity and width reach the handle alone).
-_RECORDED_AS = {"color": "set_color(...)", "fill_color": "set_fill(...)", "stroke_color": "set_stroke(...)",
+_RECORDED_AS = {"setattr": "set(name=...)", "color": "set_color(...)", "fill_color": "set_fill(...)", "stroke_color": "set_stroke(...)",
                 "fill_opacity": "set_fill(opacity=..., family=False)",
                 "stroke_opacity": "set_stroke(opacity=..., family=False)",
                 "stroke_width": "set_stroke(width=..., family=False)",
+                "place": "place_in(area)",  # `area.place(mob)`
                 "width": "set_width(...)", "height": "set_height(...)", "depth": "set_depth(...)"}
 
 
@@ -1055,7 +1128,9 @@ def _without(members: list, mobjects) -> list:
 
 def _walk(m: Mobject, out: list) -> None:
     if m.node is not None:
+        out += m.__dict__.get("_laid_under", ())  # what is drawn beside it: a shadow, a blurred picture of it
         out.append(m.node)
+        out += m.__dict__.get("_laid_over", ())
     if not m._owns_members():
         for s in m._submobjects:
             _walk(s, out)
@@ -1082,5 +1157,11 @@ def family_nodes(mobjects, what: str) -> list[Node]:
     return kept[::-1]
 
 
-__all__ = ["Mobject", "family_nodes", "is_taken", "is_view", "read_only", "read_only_by", "read_only_node", "take", "take_with",
+def own_nodes(mobjects, what: str) -> list[Node]:
+    """`family_nodes` without what the objects cast (`effects`), which follows them by itself: what a map moves, and what
+    says how an object is ordered."""
+    return [n for n in family_nodes(mobjects, what) if n.casts is None]
+
+
+__all__ = ["Mobject", "family_nodes", "own_nodes", "is_taken", "is_view", "read_only", "read_only_by", "read_only_node", "take", "take_with",
            "settling"]

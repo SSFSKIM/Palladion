@@ -9,6 +9,7 @@
 #include "palladion/daemon/ipc/frame.h"
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/wire/measure_generated.h"
+#include "hang_report.h"
 
 namespace palladion::daemon::jobs {
 namespace {
@@ -23,7 +24,7 @@ void check_tree(const S::ScenePackage& pkg, std::uint32_t root) {
   const auto& c = *pkg.composition();
   const auto any = [](const auto* v) { return v && v->size(); };
   if (any(pkg.blobs()) || any(c.tracks()) || any(c.layout_poses()) ||
-      any(c.reads()) || any(c.narrations()) || any(c.generated()))
+      any(c.reads()) || any(c.narrations()) || any(c.generated()) || any(c.sounds()))
     throw JobError("layout_boxes takes a static layout tree without animation, reads or assets");
   if (c.expr() && c.expr()->nodes())
     for (const auto* e : *c.expr()->nodes())
@@ -101,6 +102,7 @@ JobReply layout_boxes(const JobRequest& q) {
   ir::Diagnostics d;
   std::vector<W::MeasuredBox> boxes;
   std::vector<W::LayoutInk> ink;
+  const detail::HangReport hang(q.hung);
   if (auto build = ir::PackageBuild::from_wire(q.resources[0], d)) boxes = measure(*build, *nodes, d, ink);
   flatbuffers::FlatBufferBuilder fbb;
   std::vector<std::string> diagnostics;
@@ -114,7 +116,7 @@ JobReply layout_boxes(const JobRequest& q) {
 }
 
 void register_layout_boxes(JobRegistry& registry) {
-  registry.add_flatbuffer<W::LayoutRequest>("layout_boxes", Replay::Yes, layout_boxes);
+  registry.add_flatbuffer<W::LayoutRequest>("layout_boxes", Replay::Yes, layout_boxes, Lane::Processor);
 }
 
 }  // namespace

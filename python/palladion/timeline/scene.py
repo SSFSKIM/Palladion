@@ -29,7 +29,7 @@ from pathlib import Path
 from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
-from palladion.core.invocation import scene_scope, scene_script
+from palladion.core.invocation import named, scene_scope, scene_script
 from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping as _stepping
@@ -58,6 +58,18 @@ def scenes() -> list:
 
 
 class Scene:
+    """What a script fills and `P.run(scene)` renders.
+
+        scene = P.Scene(fps=30, background="#0f1622")
+        scene.add(title)                                  # there from the first frame
+        scene.play(P.Create(curve), P.FadeIn(note))       # together
+        scene.wait(1)
+        P.run(scene)
+
+    `add` is for before the first play; after it, bring things on in a play (`P.Add(mob)` at once).
+    `scene.camera.frame` is what is in view, `P.config.frame_width` by `P.config.frame_height`
+    units at first. In place of `play` and `wait` a scene may set `scene.timeline`."""
+
     # The SDK's declarations and settings are part of the score. A scene subclass
     # can still carry its author's own Python state between callbacks.
     _SETTINGS = ("plane_lines", "frame_clock", "core", "lock_dir", "blob_store", "rehearse", "narrations", "generated")
@@ -73,7 +85,9 @@ class Scene:
         super().__delattr__(name)
 
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
-                 key: str | None = None, plane_lines: str = "lattice", frame_clock: str | None = None):
+                 key: str | None = None, plane_lines: str = "lattice", frame_clock: str | None = None,
+                 default_lights: bool = True, look: str | None = None, fill_light: float | None = None,
+                 camera=None):
         """`background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
@@ -83,7 +97,12 @@ class Scene:
         Manim's fixed lines for every plane. The default frame clock ("exact") places
         both `play`/`wait` and an explicit `timeline` on the solved timeline. Explicit
         `frame_clock="manim"` is retained for historical comparisons only: each root
-        child takes the release's frame count (`Compiler.frames`)."""
+        child takes the release's frame count (`Compiler.frames`). A scene with surfaces and
+        no `Light` gets a set of lamps for its first view (`core/lighting.py`); stating any
+        lamp, or `default_lights=False`, leaves the light to you. `look` is how the light of its
+        3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
+        "soft"; not given, its film's, else "film". `fill_light=0` leaves out the even light that a scene
+        with a lamp gets (none does yet). `camera` is a `Camera` to see it by; without one it has its own."""
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
                              f"{', '.join(repr(v) for v in _PLANE_LINES)}")
@@ -115,11 +134,19 @@ class Scene:
         frame_height = theme.frame_height
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
-                              key=key)
+                              key=key, default_lights=default_lights, look=look, fill_light=fill_light)
+        from palladion.three_d.camera import Camera, default_pose
+
+        self.core.default_camera = default_pose
+        if camera is not None:
+            if not isinstance(camera, Camera):
+                raise TypeError(f"Scene(camera={camera!r}): a Camera, as Camera(look_at=..., azimuth=...)")
+            self._camera_handle = camera._give(self)
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
         self.narrations: list = _ScoreList()
         self.generated: list = _ScoreList()  # images and videos (`image`, `video`), in declaration order
+        self._sounds: list = _ScoreList()  # `add_sound`, in script order
         self._declared: list = []  # narrations and generated assets, in declaration order
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
         # Manim's own lists and the members its replace edits (`_ManimLists`), kept apart from
@@ -129,6 +156,7 @@ class Scene:
         self._manim = _ManimLists()
         self._foreground: list = []  # Manim's foreground mobjects: painted above the rest of their z_index
         self._placed: set[int] = set()  # the root's children those handles put there
+        self._beside = None  # what the last `add` left settled (`_Beside`)
         self._view = None  # the 2D camera's view group, once the camera is touched (`view.py`)
         script = scene_script()  # the scene script, as the runner and the materializer name it
         file = str(script) if script is not None else call_site()[0]
@@ -137,7 +165,7 @@ class Scene:
         # before `narrate` to read another.
         self._lock_read = False
         self._explicit_lock = False
-        self._lock_dir = Path(file).with_name(Path(file).stem + ".lock") if file != "<unknown>" else Path("scene.lock")
+        self._lock_dir = named(Path(file)).with_suffix(".lock") if file != "<unknown>" else Path("scene.lock")
         self._dir = Path(file).absolute().parent if file != "<unknown>" else Path.cwd()  # where lock paths are named from
         # Where a bound narration's audio must be (C6's local store); set it before `narrate`.
         # The materializer is imported only by a scene that narrates, so core-only callers
@@ -151,8 +179,8 @@ class Scene:
 
     @property
     def camera(self):
-        """Manim's `self.camera`: the 2D camera; its `frame` is the author's handle (V7, `plot/camera.py`)."""
-        from palladion.plot.camera import camera_of
+        """What the scene is seen by (`three_d/camera.py`): its `frame` is the 2D view, Manim's (`plot/camera.py`)."""
+        from palladion.three_d.camera import camera_of
         return camera_of(self)
 
     @property
@@ -272,7 +300,7 @@ class Scene:
         _guard_score("Scene.play")  # before overriding even the first argument's length or rate
         from palladion.mobject.handle import Mobject
 
-        from .animation import Animation, Parallel, Sequential, _length
+        from .animation import Animation, Parallel, Sequential, _length, refuse_passage
         from .composition import AnimationGroup
 
         self._require_active_script("play")  # before applying overrides to the arguments
@@ -290,6 +318,7 @@ class Scene:
             if isinstance(a, Mobject):
                 raise TypeError(f"s.play({a!r}): play takes animations; to change {a!r}, write `{a!r}.animate.<method>(...)`")
             if not isinstance(a, Item):
+                refuse_passage(a)
                 raise TypeError(f"s.play takes animations, Sequential and Parallel, not {type(a).__name__}")
             if (run_time is not None or rate_func is not None) and not isinstance(a, Animation):
                 given = "run_time=" if run_time is not None else "rate_func="
@@ -353,7 +382,7 @@ class Scene:
             stack.extend(getattr(it, "items", ()))
             stack.extend(getattr(it, "animations", ()))
         _take_tree(item)
-        take(list(self._handles), item)  # what is on screen plays too: an edit after this is the timeline's
+        take([*self._handles, *self._effect_handles()], item)  # what is on screen plays too: an edit after this is the timeline's
         if self._script is None:
             self._script = ScriptState(self)
         if plain_reads.HOOK[0] is not self._script:  # this scene's script takes over: another's is dropped, named
@@ -379,12 +408,16 @@ class Scene:
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
         # Manim's `add`: the foreground mobjects go back on top with them, after the list is
         # restructured without the families of all of them.
+        if self._beside is not None and self._beside.add(self, mobjects):
+            return self
         moved = [m for m in mobjects if not any(m is f for f in self._foreground)] + list(self._foreground)
         manim = self._manim.copy()
         manim.add(*mobjects)
-        self._edit(_restructured(self._handles, _families(moved)) + moved, "Scene.add")
+        reached: list = []
+        self._edit(_restructured(self._handles, _families(moved)) + moved, "Scene.add", reached=reached)
         manim.settle()
         self._manim = manim
+        self._beside = _Beside.of(self, reached)
         return self
 
     # -- layers (Manim's `Scene` methods, ported from Manim CE 0.20.1, `scene/scene.py`) ----
@@ -562,6 +595,9 @@ class Scene:
         if _IN_CALL and (call := _stepping.CALL.get()) is not None:
             call.refuse_scene_edit(method, mobjects)
         _guard_score(f"Scene.{method}")
+        from palladion.shader.effects import refuse_as_object
+
+        refuse_as_object(f"scene.{method}", mobjects)
         if not self._plays or plain_reads._OFF:
             return
         first = self._plays[0]._play_site
@@ -595,7 +631,8 @@ class Scene:
         """Manim's `scene.foreground_mobjects` (`_ManimLists`)."""
         return list(self._manim.foreground)
 
-    def _edit(self, handles: list, what: str, members=(), *, foreground: list | None = None) -> Scene:
+    def _edit(self, handles: list, what: str, members=(), *, foreground: list | None = None,
+              reached: list | None = None) -> Scene:
         """One edit of the scene: the handles' members (`members`, pairs of a handle and
         its new members), the scene's own handles and its foreground list (`foreground`,
         when given), applied together or not at all."""
@@ -608,7 +645,7 @@ class Scene:
             self._handles = handles
             if foreground is not None:
                 self._foreground = foreground
-            self._sync_root(what)
+            self._sync_root(what, reached)
         except BaseException:
             self._handles, self._foreground = old_handles, old_foreground
             for h, old in reversed(done):
@@ -616,11 +653,16 @@ class Scene:
             raise
         return self
 
-    def _sync_root(self, what: str = "Scene.add") -> None:
+    def _sync_root(self, what: str = "Scene.add", reached: list | None = None) -> None:
         from palladion.mobject.membership import settle
 
+        self._beside = None
         self._placed = settle(self._handles, root=self.core.root, placed=self._placed, also=self._timeline_handles(),
-                              what=what)
+                              what=what, reached=reached)
+
+    def _effect_handles(self) -> list:
+        """The effects of the camera, on or not at the script's line, and the textures they read."""
+        return [h for at in self.__dict__.get("_effects", {}).values() for h in at.effect._with_textures()]
 
     def _timeline_handles(self) -> list:
         """What the timeline's items animate, and the groups given to animation groups
@@ -732,6 +774,36 @@ class Scene:
 
         return ConditioningFrame(self, anchor, edge, offset)
 
+    def add_sound(self, sound_file, time_offset=0, gain=None, *, at=None) -> None:
+        """A sound effect: `sound_file`, a path from the script's directory, is heard from the current point of the
+        script, or from `at`, plus `time_offset` seconds, which may be negative (so that a sound's hit, not its first
+        sample, meets the event). `gain` is in dB, from -100 to 40, as `P.Music`'s `gain_db`.
+
+        `at` is what an item's `.at()` takes, `fade.start`, `fade.end - .1`, `voice.cue("falls")`, seconds of the
+        scene, or an item for its start; a scene with a declared timeline has no current point, so it says one. The
+        sound goes along when an edit moves that. It is there exactly: it waits for nothing, nothing waits for it, and
+        it may sound over other sounds, speech and the cut to a film's next shot. It adds no time to the scene."""
+        from palladion.sound import Sound, sound_path
+
+        from .animation import TimePoint, _point, _seconds
+
+        _guard_score("Scene.add_sound")
+        path = sound_path(sound_file, "add_sound's first argument")
+        gain = 0. if gain is None else gain
+        if isinstance(gain, bool) or not isinstance(gain, (int, float)) or not -100 <= gain <= 40:
+            raise ValueError(f"add_sound({path!r}): gain is a number of decibels from -100 to 40, not {gain!r}")
+        if isinstance(time_offset, bool) or not isinstance(time_offset, (int, float, Fraction)):
+            raise TypeError(f"add_sound({path!r}): time_offset is a number of seconds, not {time_offset!r}")
+        _seconds(abs(time_offset), f"add_sound({path!r}): time_offset")
+        if isinstance(at, Item):
+            at = at.start
+        elif at is not None:
+            _point(at, None, f"add_sound({path!r}, at=)")
+        elif self._plays:
+            at = TimePoint(self._plays[-1], "end")
+        self.blob_store  # selected here, as by a narration, so the run looks for the file where this puts it
+        self._sounds.append(Sound(path, at, time_offset, float(gain), call_site()))
+
     def _unique(self, asset_id: str) -> None:
         """Asset ids are unique across every kind of request in a scene: a second one is C6's
         MANIFEST_INVALID, raised at the author's line (the runner's diagnostic exit)."""
@@ -769,30 +841,41 @@ class Scene:
         blob that is not honoured (C6-D7: approval and local blob)."""
         return [n.asset_id for n in self.narrations if not n.bound]
 
-    def to_wire(self, *, for_build: bool = False) -> bytes:
+    def to_wire(self, *, for_build: bool = False, at=None, last: bool = False) -> bytes:
         """The scene's wire. `for_build=True` (the runner's build): a compile whose order the
         build's solve must give and that finds no solver to answer is refused
         (`solve.NoSolverAnswered`), where a compile for a test answers from the tree.
         Only the build materializes missing external TeX at hand-over.
         This ends the active play script. Serializing again is fine; append
-        all plays and waits before the first hand-over."""
+        all plays and waits before the first hand-over.
+        `at` (a `Fraction` of seconds) asks for the wire of the frame on screen then and
+        nothing else, sooner (`timeline/oneframe.py`). What refuses or warns is left to the
+        whole wire, and what the script gives once (its random draws, a take of `bake.provide`,
+        the edits it is warned of) is spent: ask in a copy of the process (`runner/first.py`).
+        `last=True`, of such a copy: nothing asks the scene for anything after it, so it is not put
+        back as it was."""
         with scene_scope(self):
-            return self._to_wire(for_build=for_build)
+            return self._to_wire(for_build=for_build, at=at, **({"last": True} if last else {}))
 
-    def _to_wire(self, arm=None, *, for_build: bool = False) -> bytes:
+    def _to_wire(self, arm=None, *, for_build: bool = False, at=None, last: bool = False) -> bytes:
         """`to_wire`, with presence drawn by `arm` (`compile.wire`): a test's way to run both
         arms of presence over one scene (C3 AD17); `to_wire` always takes the default."""
         self._refuse_incomplete()
         self._run_construct()
+        from palladion.layout.fitting import refuse_misfits
+        from palladion.layout.moving_in import check_timeline
         from palladion.mobject import plain_reads
 
         try:
             with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
-                return self._handed_over(arm, for_build=for_build)
+                refuse_misfits(lambda: [*self._handles, *self._timeline_handles()])
+                if self._timeline is not None:
+                    check_timeline(self)
+                return self._handed_over(arm, for_build=for_build, at=at, last=last)
         finally:  # the script is over: another scene's reads are its own
             self._let_script_go()
 
-    def _handed_over(self, arm, *, for_build: bool) -> bytes:
+    def _handed_over(self, arm, *, for_build: bool, at=None, last: bool = False) -> bytes:
         from palladion.narration.narration import MalformedLockEntry, UnboundSpeech
 
         malformed = [d for d in self._declared if d.malformed is not None]
@@ -811,7 +894,8 @@ class Scene:
 
         from .compile import wire
 
-        edits.check(self)  # names a base edit made after an animation of its family that the timeline plays
+        if at is None:
+            edits.check(self)  # names a base edit made after an animation of its family that the timeline plays
 
         from palladion.morph.matching import COMPILE
 
@@ -820,7 +904,7 @@ class Scene:
         try:
             self._hand_over(adopted, for_build=for_build)
             with emitting():
-                out = wire(self, arm, for_build=for_build)
+                out = wire(self, arm, for_build=for_build, at=at, last=last)
         except BaseException as e:  # a failed compile changes nothing: what this hand-over adopted is let go
             for err in self._let_go(adopted):
                 e.add_note(f"and undoing an adoption after it failed raised {err!r}")
@@ -830,7 +914,8 @@ class Scene:
         for item in adopted:  # kept: an adoption's undo is for a compile that fails
             item.__dict__.pop("_layout_undo", None)
             item.__dict__.pop("_members_before", None)
-        edits.handed_over(self)
+        if not last:
+            edits.handed_over(self)
         return out
 
     # -- Manim's scene class: `construct` as the body, run at the hand-over -----------------
@@ -943,10 +1028,14 @@ class Scene:
         or the timeline names and every owner whose node is emitted above one (`_emitted`:
         a part introduced alone hands its whole over, as adding the whole would); then
         refuses a depth an in-world plane would not draw, over the same handles."""
+        from palladion.mobject.effects import tie
         from palladion.mobject.embed import refuse_off_plane
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
 
+        camera = self.__dict__.get("_camera_handle")
+        if camera is not None and camera._posed and not any(m is camera for m in self._handles):
+            self._handles.append(camera)  # there from the first frame, as the scene's own camera is
         with settling():
             if "palladion.tex.external" in sys.modules:
                 from palladion.tex.external import prepare
@@ -977,21 +1066,29 @@ class Scene:
             handles = _emitted(list(self._handles) + self._timeline_handles())
             for m in handles:
                 m._hand_over()
+            for m in handles:
+                if (seen := getattr(m, "_seen_by", None)) is not None:  # words that face the camera
+                    seen(camera if camera is not None and camera._posed else None)
             from .lens import prepare_items
 
             prepare_items(self._timeline_items())
             handles = _emitted(list(self._handles) + self._timeline_handles())  # with what a prepare declared
+            for m in handles:
+                if "_casts" in m.__dict__:
+                    tie(m)
         for m in handles:
             refuse_off_plane(m)
 
     def _timeline_items(self) -> list:
         """The timeline's items in authored order (preorder, left to right): the order the
         hand-over applies adoptions in."""
+        from .animation import held
+
         out, items = [], [self.timeline] if self.timeline is not None else []
         while items:
             it = items.pop()
             out.append(it)
-            items.extend(reversed([*getattr(it, "items", ()), *getattr(it, "animations", ())]))
+            items.extend(reversed(held(it)))
         return out
 
     def write_wire(self, path) -> None:
@@ -1029,8 +1126,7 @@ def _drop_script(new, site=None) -> None:
     of `new`) as `new`'s script takes over the reads at that play. Where a scene that played
     and was not handed over still answers reads (`plain_reads.HOOK`), its reads after this
     line answer the bases, not where its plays leave its objects: named once, at that line."""
-    import warnings
-
+    from palladion.ir.diagnostics import warn_at
     from palladion.mobject import plain_reads
 
     state = plain_reads.HOOK[0]
@@ -1053,7 +1149,7 @@ def _drop_script(new, site=None) -> None:
                f"handed over: from here, a plain read of that scene's objects answers where they are before its "
                f"timeline, not where its plays leave them, as one scene's script is read at a time. Build one scene "
                f"per script, or hand the first over (first.to_wire(), or run it) before making the next")
-    warnings.warn_explicit(ScriptDroppedWarning(message), ScriptDroppedWarning, file, line)
+    warn_at(ScriptDroppedWarning(message), file, line)
 
 
 def run_construct(scene) -> bool:
@@ -1115,6 +1211,81 @@ __all__ = ["Scene"]
 
 def _families(mobjects) -> set[int]:
     return {id(f) for m in mobjects for f in m.get_family()}
+
+
+class _Beside:
+    """What an `add` left settled, so that the next one costs what it adds and not what the scene holds.
+
+    An `add` of handles that share nothing with what the scene holds, neither a handle nor a node, changes nothing
+    of that: no collection is dissolved, and the root's children stay and get the new ones after them. This is so
+    while what the scene holds is as it was left: `_set_members` tells of a change (`handle.CHANGED`) of every handle
+    whose members are its own list (`membership.followed`), the others are asked, and a glance at the end of the
+    root's children tells of a node put there or taken away. Anything else goes the long way, which looks at
+    everything, refuses what is to be refused, and leaves a new one of these."""
+
+    __slots__ = ("known", "asked", "changed", "at", "children", "last")
+
+    def __init__(self):
+        self.known: set = set()  # the ids of the handles the scene reaches: alive while this holds
+        self.asked: list = []  # (a handle whose changes nothing tells of, what it placed)
+
+    @staticmethod
+    def of(scene, reached: list) -> _Beside | None:
+        manim = scene._manim
+        if (scene._timeline is not None or scene._plays or scene._foreground or manim.foreground or manim.members
+                or len(manim.mobjects) != len(scene._handles)
+                or not all(a is b for a, b in zip(manim.mobjects, scene._handles, strict=True))
+                or any(map(_external, reached))):
+            return None
+        out = _Beside()
+        out.take(scene, reached)
+        return out
+
+    def take(self, scene, reached: list) -> None:
+        from palladion.mobject.handle import CHANGED
+        from palladion.mobject.membership import followed
+
+        self.known.update(map(id, reached))
+        self.asked += [(h, list(h._placed_members())) for h in reached if not followed(h)]
+        children = scene.core.root.children
+        self.changed, self.at = CHANGED[0], len(CHANGED[0])
+        self.children, self.last = len(children), children[-1] if children else None
+
+    def holds(self, scene) -> bool:
+        from palladion.mobject.handle import CHANGED
+
+        children = scene.core.root.children
+        return (scene._timeline is None and not scene._plays and not scene._foreground and self.changed is CHANGED[0]
+                and self.known.isdisjoint(self.changed[self.at:]) and len(children) == self.children
+                and (not children or children[-1] is self.last)
+                and all([h._placed_members() == placed for h, placed in self.asked]))
+
+    def add(self, scene, mobjects: tuple) -> bool:
+        """Whether `mobjects` went on `scene` beside what it holds; if not, nothing changed."""
+        from palladion.mobject.membership import reachable, settle
+
+        try:
+            if not self.holds(scene):
+                return False
+            reached = reachable(mobjects)
+            nodes = {id(h.node) for h in reached if h.node is not None}
+            if not self.known.isdisjoint(map(id, reached)) or any(  # or a node of them is on the root, or under what is
+                    [_external(h) or h.node is not None and h.node.parent is not None and id(h.node.parent) not in nodes
+                     for h in reached]):
+                return False
+            placed = settle(mobjects, root=scene.core.root, what="Scene.add", beside=True)
+        except Exception:  # said by the long way, which looks at everything
+            return False
+        scene._handles.extend(mobjects)
+        scene._manim.mobjects.extend(mobjects)
+        scene._placed |= placed
+        self.take(scene, reached)
+        return True
+
+
+def _external(h) -> bool:
+    """Whether `h` is an equation of an external TeX or of its glyphs, whose page every look at its family checks."""
+    return bool((getattr(h, "_equation", None) or h).__dict__.get("_external_tex"))
 
 
 class _ManimLists:

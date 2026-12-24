@@ -11,7 +11,8 @@ NOTICE.md): relative coordinates become absolute by adding the current
 point, as it adds them. Each segment becomes one cubic curve as Manim converts it
 (a straight segment with its handles at thirds, and a closing line where the path
 does not end at its start). The brace is then flipped, stretched to the target's width
-and put `buff` below it, all in the frame turned so that `direction` points down.
+and put `buff` below it, all in the frame turned so that `direction` points down. Where a
+sloped brace's label goes is ours, not Manim's (`put_at_tip`).
 
 Manim turns the target there and back; here a copy is turned, so the author's target
 is left as it was (an expression path's copy too). A live view takes no turn: with
@@ -36,6 +37,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.mobject import VMobject
+from palladion.mobject.in_frame import goes_with
 from palladion.mobject.values import Vector, as_point, split_constant
 from palladion.mobject.values import point as point_of
 from palladion.theme.colors import BLACK
@@ -59,6 +61,7 @@ _PATH_TEMPLATE = (
     "-0.002538-0.004467-0.002563-0.01091-0.002563z"
 )
 _DEFAULT_MIN_WIDTH = 0.90552
+_SHOULDERS = 19, 35  # the points of a brace as far to one side of its tip (28) as to the other, where the cusp starts
 
 # svgelements' lexical patterns: a command, and a number, a close or a separator.
 _FLOAT = r"[-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?"
@@ -287,16 +290,50 @@ class Brace(VMobject):
         self.generate_points()
 
     def put_at_tip(self, mob, use_next_to: bool = True, **kwargs):
-        """Puts `mob` beyond the brace's tip: `next_to` the tip in the rounded direction,
-        or centred on the tip and moved out by half its width plus `buff`."""
+        """Puts `mob` beyond the brace's tip, straight out from it, with `buff` between; where the
+        brace turns or grows, `mob` follows. With `use_next_to=False` it is centred on the tip and
+        moved out by half its width plus `buff`.
+
+        Differs from Manim, named: Manim puts `mob` `next_to` the tip in the rounded direction, so
+        beside a sloped brace it stands above, below or cornerwise from the tip, off the middle."""
         if use_next_to:
-            mob.next_to(self.get_tip(), self._rounded_direction(), **kwargs)
+            at = None if kwargs.keys() - {"buff"} else self._beyond(
+                [mob.length_over_dim(i) / 2 for i in range(3)], kwargs.get("buff", DEFAULT_MOBJECT_TO_MOBJECT_BUFFER))
+            if at is None:
+                mob.next_to(self.get_tip(), self._rounded_direction(), **kwargs)
+            else:
+                mob.move_to(at)
         else:
             mob.move_to(self.get_tip())
             buff = kwargs.get("buff", DEFAULT_MOBJECT_TO_MOBJECT_BUFFER)
             shift_distance = mob.width / 2.0 + buff
             mob.shift(self.get_direction() * shift_distance)
+        goes_with(mob, self)
         return self
+
+    def _beyond(self, half, buff):
+        """Where the middle of a box of half sizes `half` is, straight out from the tip and as far as
+        Manim's `next_to` would put it; None for a brace along an axis, where that is Manim's place."""
+        if self._along_an_axis():
+            return None
+        points = self.points
+        tip = points[28]
+        out = point_of([(_difference(t, a) + _difference(t, b)) / 2 for t, a, b in zip(
+            tip, points[_SHOULDERS[0]], points[_SHOULDERS[1]], strict=True)])  # from between two points on either side
+        out = out / norm(out)
+        if not varies(out) and np.count_nonzero(np.abs(out) > 1e-9) == 1:
+            return None
+        far = sum(np.abs(o) * (h + buff) for o, h in zip(out, half) if varies(o) or o)
+        return tip + point_of([o * far for o in out])
+
+    def _along_an_axis(self) -> bool:
+        """Whether the brace was built along an axis, and only its size and place can vary."""
+        from palladion.mobject.membership import owner_of
+        from palladion.mobject.vmobject import _identity
+
+        return (self._built_axis is not None and self._pts is self._built_pts and _identity(self.node)
+                and not self._submobjects and owner_of(self) is None
+                and type(self).generate_points is Brace.generate_points)
 
     def _rounded_direction(self) -> np.ndarray:
         """Manim's `np.round(get_direction())`, which picks the side of a mobject put at
@@ -316,12 +353,7 @@ class Brace(VMobject):
             if not np.any(np.abs(np.abs(d) - 0.5) < 1e-9):
                 return np.round(d)
         else:
-            from palladion.mobject.membership import owner_of
-            from palladion.mobject.vmobject import _identity
-
-            if (self._built_axis is not None and self._pts is self._built_pts and _identity(self.node)
-                    and not self._submobjects and owner_of(self) is None
-                    and type(self).generate_points is Brace.generate_points):
+            if self._along_an_axis():
                 return self._built_axis.copy()
         raise TypeError(f"{type(self).__name__}.put_at_tip: the brace's direction varies here, and its rounding "
                         "decides which side of the mobject meets the tip, which is fixed when the scene is written; "

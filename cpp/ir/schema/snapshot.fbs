@@ -19,14 +19,15 @@
 // a collapsed step's entity ids are those of the first step.
 //
 // Required fields (binding, same reason): the three sections are always present.
-// An empty Tier-1 section is present with no lights, draws or cards and a zero
-// environment (lights and environment light nothing without draws or cards), and
+// A Tier-1 section without scene-referred draws or cards holds no lamps, sky or fill, since
+// ink is drawn unlit. An empty one is present with no draws and no cards either, and
 // the view then holds a zero exposure_ev100 and one sentinel camera step: an
 // identity view_from_world (a zero matrix would be malformed), Perspective, and
 // zero for every other field, since no camera is observable. An empty overlay is
 // present with one step and no draws. Every struct, sub-table and
 // union field below is required too, except Draw2D.stroke, whose absence means a
-// fill: an absent field would encode the same pixels as some present value. Absent
+// fill, LampValue.place, and Tier1Section's sky and fill, absent where they give no light:
+// an absent field would encode the same pixels as some present value. Absent
 // scalars, strings and vectors need no rule: the canonical encoding already reads
 // them as their default and as empty. These are not `(required)` attributes, since
 // the FlatBuffers verifier would then refuse the buffer before the validator could
@@ -55,8 +56,15 @@
 //
 // The instant of everything else: a field that is not per step holds its value at
 // the frame's time, which is the first step's time (the shutter's opening). That
-// covers the background, frame size and exposure_ev100, the lights and environment,
-// materials, a card's draws, and every other field outside the vectors above.
+// covers the background, frame size and exposure_ev100, materials, a card's draws, and
+// every other field outside the vectors above and the light's.
+//
+// Light within the shutter: a lamp, the sky and the fill each hold the distinct values
+// they take, in the order in which the steps first take them, and `steps` holds each
+// step's place among them. With one value `steps` is empty: that light is still. A step
+// of the frame is so the same as another exactly where the values it names are. What
+// gives no light at a step holds zero in every field there, and what gives none at any
+// step is not in the frame.
 //
 // Tier-1 coordinates: a view-relative world frame, the world's axes (Z-up, metres)
 // with its origin at the camera's position at step 0, so float32 holds precision.
@@ -93,12 +101,43 @@ table ViewSection {
   exposure_ev100:float (id: 2);
   /// Per shutter step (collapsed: header).
   steps:[CameraStep] (id: 3);
+  /// The composition's. Film in a frame without scene-referred 3D content, which alone has a look.
+  look:Look (id: 4);
 }
 
-table DirectionalLight {
-  direction:Vec3f (id: 0);      // unit, towards the light
-  color:Vec3f (id: 1);          // linear
-  illuminance:float (id: 2);    // lux
+table LampValue {
+  /// Directional: unit, towards the light. Zero otherwise.
+  direction:Vec3f (id: 0);
+  /// Rectangle, and only there: its local coordinates -> view-relative world. Its size is Lamp.width and height by the
+  /// lengths of the first two columns, which are at right angles.
+  place:Mat4f (id: 1);
+  color:Vec3f (id: 2);          // linear
+  strength:float (id: 3);       // lux of a Directional, lumens of a Rectangle
+}
+
+/// A Directional or a Rectangle light (common.fbs LightKind, package.fbs Light).
+table Lamp {
+  kind:LightKind (id: 0);
+  angular_size:float (id: 1);   // radians; zero but for a Directional
+  width:float (id: 2);          // metres; zero but for a Rectangle, as height
+  height:float (id: 3);
+  two_sided:bool (id: 4);       // false but for a Rectangle
+  casts_shadows:bool (id: 5);
+  values:[LampValue] (id: 6);
+  steps:[ushort] (id: 7);
+}
+
+/// Scene-linear radiance overhead, at the horizon and from below it; the same three for a constant environment.
+struct SkyValue { overhead:Vec3f; horizon:Vec3f; ground:Vec3f; }
+table SkyLight {
+  values:[SkyValue] (id: 0);
+  steps:[ushort] (id: 1);
+}
+
+/// Scene-linear radiance from every side.
+table FillLight {
+  values:[Vec3f] (id: 0);
+  steps:[ushort] (id: 1);
 }
 
 /// A Tier-1 mesh resource (MeshData).
@@ -131,11 +170,23 @@ table KernelGeometry {
 
 union Tier1Geometry { MeshGeometry, KernelGeometry }
 
+/// package.fbs ColorBy as a frame holds it; `Formula` is the kernel's fourth output. Its colour is mixed with
+/// base_color by `share`, over 0 and at most 1, in linear light; absent at 0.
+table ValueColor {
+  value:SurfaceValue (id: 0);
+  low:float (id: 1);
+  high:float (id: 2);
+  stops:GradientStops (id: 3);
+  share:float (id: 4);
+}
+
 table Material {
   base_color:Vec4f (id: 0);     // linear, straight alpha
   metalness:float (id: 1);
   roughness:float (id: 2);
   emission:Vec3f (id: 3);       // scene-linear radiance
+  /// The colour in place of base_color's rgb, which is zero where `share` is 1.
+  color_by:ValueColor (id: 4);
 }
 
 /// At equal depth as computed the later draw is in front (Tier1Section.draws,
@@ -146,7 +197,7 @@ table Material {
 /// matrices differ, two tilted coplanar meshes) compare their depths as each is
 /// rounded, which may decide differently on different devices. A DisplayReferred draw shows
 /// material.base_color.rgb as display-linear colour with alpha base_color.a, unlit,
-/// emission ignored. A scene-referred draw with no light and a zero environment
+/// emission ignored. A scene-referred draw with no lamp, sky or fill
 /// shows its emission, with straight alpha base_color.a.
 table Tier1Draw {
   /// Index into the package's entity table (0: none).
@@ -159,6 +210,8 @@ table Tier1Draw {
   domain:RadiometricDomain (id: 6);
   /// Draw back faces too (Surface.double_sided); otherwise back faces are culled.
   double_sided:bool (id: 7);
+  /// Throws a shadow: Surface.casts_shadows, and false for a DisplayReferred draw.
+  casts_shadows:bool (id: 8);
 }
 
 /// A path resource (PathData) in its local units.
@@ -168,6 +221,7 @@ table PathGeometry { path:Hash256 (id: 0); }
 table InlinePath {
   verbs:[ubyte] (id: 0);
   points:[Vec2f] (id: 1);
+  widths:[float] (id: 2);  // PathData's
 }
 
 union Geometry2D { PathGeometry, InlinePath }
@@ -175,8 +229,31 @@ union Geometry2D { PathGeometry, InlinePath }
 /// An sRGB-encoded colour with straight alpha.
 table SolidPaint { color:Vec4f (id: 0); }
 
-/// Paints are an extensible union: gradients (C2) are appended members.
-union Paint2D { SolidPaint }
+/// A gradient's colours by place (scene/description.h StopList): sRGB-encoded with straight alpha, a colour a place.
+table GradientStops {
+  places:[float] (id: 0);
+  colors:[Vec4f] (id: 1);
+  interpolation:Interpolation (id: 2);
+  premultiplied:bool (id: 3);
+}
+
+/// Where a gradient lies: coordinate 0 at `from`, 1 at `to`, circles of these radii for a radial one (0 for a
+/// linear); `place` takes its coordinates to the path's local ones. `alpha` multiplies its colours'.
+table GradientPaint {
+  stops:GradientStops (id: 0);
+  spread:Spread (id: 1);
+  place:Affine2d (id: 2);
+  from:Vec2 (id: 3);
+  to:Vec2 (id: 4);
+  from_radius:double (id: 5);
+  to_radius:double (id: 6);
+  alpha:float (id: 7);
+}
+table LinearPaint { gradient:GradientPaint (id: 0); }
+table RadialPaint { gradient:GradientPaint (id: 0); }
+
+/// Paints are an extensible union.
+union Paint2D { SolidPaint, LinearPaint, RadialPaint }
 
 // LineJoin and LineCap are common.fbs's: a package's Path2D names them too.
 
@@ -204,6 +281,8 @@ table Draw2D {
   /// draw. Absent, `transform` is that map. What the stroke's test of coincident ends
   /// reads (curve::scene_map; C1 K5.c).
   scene_map:Affine2f (id: 9);
+  /// Never Normal, which is absent.
+  blend:BlendMode = null (id: 10);
 }
 
 /// 2D content on a plane in the world (PlanarInWorld), drawn by Tier 1.
@@ -219,13 +298,35 @@ table InWorldCard {
 /// cards (its empty form: header) runs no 3D pass: that choice comes from the
 /// snapshot, never from a flag.
 table Tier1Section {
-  lights:[DirectionalLight] (id: 0);
-  environment:Vec3f (id: 1);    // constant environment radiance, scene-linear
+  lamps:[Lamp] (id: 0);         // in node order
+  sky:SkyLight (id: 1);
   draws:[Tier1Draw] (id: 2);
   cards:[InWorldCard] (id: 3);
+  fill:FillLight (id: 4);
 }
 
-table OverlayStep { draws:[Draw2D] (id: 0); }
+/// A run of a step's draws, [first, last), that shows as one (scene/description.h DrawGroup): its picture is faded,
+/// blended, clipped and masked whole. A clip is its first draw, a fill whose paint shows nowhere; a mask its last draws,
+/// from `mask_first` on (0 without a mask).
+struct DrawGroup {
+  first:uint;
+  last:uint;
+  mask_first:uint;
+  mask:MaskKind;
+  clipped:bool;
+  isolate:bool;
+  blend:BlendMode;
+  opacity:float;
+}
+
+/// `base`, the sRGB-encoded background, is present exactly when the frame has no 3D draw and no card and a draw or a
+/// group of any of its steps blends otherwise than normally outside every isolated group: the draws then lie on it.
+/// `groups`: in paint order, an outer one before those inside it, none without a draw or without an effect.
+table OverlayStep {
+  draws:[Draw2D] (id: 0);
+  base:Vec3f (id: 1);
+  groups:[DrawGroup] (id: 2);
+}
 
 /// Screen content, display-referred, in frame units (origin at the centre, +Y up).
 table OverlaySection {

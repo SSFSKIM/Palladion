@@ -747,7 +747,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
+surface = "builds"
 
 table = {builds = "pixels"}
 
@@ -975,7 +975,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
+surface = "builds"
 
 table = "builds"
 
@@ -995,11 +995,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
+"flex layout" = "builds"
 
 graph = "builds"
 
-"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
+"grid layout" = "builds"
 
 group = "builds"
 
@@ -1013,7 +1013,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
+surface = "builds"
 
 table = "builds"
 
@@ -1811,7 +1811,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
+surface = "builds"
 
 table = "builds"
 
@@ -1849,7 +1849,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
+surface = "builds"
 
 table = "builds"
 
@@ -2305,7 +2305,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
+surface = "builds"
 
 table = "builds"
 

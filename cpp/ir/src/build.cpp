@@ -4,10 +4,16 @@
 #include <cstring>
 #include <functional>
 #include <numeric>
+#include <optional>
+#include <utility>
 
 #include "palladion/eval/bake.h"
+#include "palladion/eval/color_range.h"
+#include "palladion/eval/lights.h"
 #include "palladion/eval/morph_bake.h"
+#include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/time.h"
 #include "palladion/eval/timing.h"
@@ -127,7 +133,8 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     if (count(pkg.entities()) ||
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
                    count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
-                   count(baked->morphs()) || count(baked->trails())))) {
+                   count(baked->morphs()) || count(baked->trails()) || count(baked->color_ranges()) ||
+                   count(baked->shaders()) || baked->shader_build()))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
@@ -209,18 +216,25 @@ std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics
     invalid(diagnostics, "a resource reference is out of range");
     return std::nullopt;
   }
-  std::vector<Hash> hashes(count);
   std::vector<std::uint32_t> order;
   for (std::uint32_t i = 0; i < count; ++i)
-    if (used[i]) {
-      hashes[i] = blake3(resources_[i]);
-      order.push_back(i);
+    if (used[i]) order.push_back(i);
+  hashes_.resize(count);
+  std::vector<std::uint32_t> fresh;
+  std::vector<std::span<const std::uint8_t>> parts;
+  for (std::uint32_t i : order)
+    if (!hashes_[i]) {
+      fresh.push_back(i);
+      parts.push_back(resources_[i]);
     }
-  std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) { return hashes[a] < hashes[b]; });
+  const std::vector<Hash> made = blake3_each(parts);
+  for (std::size_t k = 0; k < fresh.size(); ++k) hashes_[fresh[k]] = made[k];
+  const auto hash = [&](std::uint32_t i) -> const Hash& { return *hashes_[i]; };
+  std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) { return hash(a) < hash(b); });
   std::vector<std::uint32_t> remap(count);
   std::vector<std::uint32_t> kept;  // old index of each new resource
   for (std::uint32_t old : order) {
-    if (kept.empty() || hashes[kept.back()] != hashes[old]) kept.push_back(old);
+    if (kept.empty() || hash(kept.back()) != hash(old)) kept.push_back(old);
     remap[old] = static_cast<std::uint32_t>(kept.size() - 1);
   }
   // On a copy: the build keeps its package and its resource indices.
@@ -232,11 +246,11 @@ std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics
   std::vector<Hash> sorted_hashes;
   for (std::uint32_t old : kept) {
     auto entry = std::make_unique<schema::ResourceEntryT>();
-    entry->hash = std::make_unique<schema::Hash256>(flatbuffers::span<const std::uint8_t, 32>(hashes[old].bytes));
+    entry->hash = std::make_unique<schema::Hash256>(flatbuffers::span<const std::uint8_t, 32>(hash(old).bytes));
     entry->size = resources_[old].size();
     closed->resources.push_back(std::move(entry));
     resources.push_back(resources_[old]);
-    sorted_hashes.push_back(hashes[old]);
+    sorted_hashes.push_back(hash(old));
   }
   ir = pack(*closed, ir.size());
   BuiltPackage out;
@@ -255,6 +269,20 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
                                        std::uint32_t(resource_count()), &points};
     if (!eval::check_redraw_slots(view(), diagnostics, &bytes)) return std::nullopt;
   }
+  const auto ranges = eval::plan_color_ranges(view());
+  if (ranges.size() != (package_->baked ? package_->baked->color_ranges.size() : 0)) {
+    diagnostics.add(code("PACKAGE_INVALID"), "node " + std::to_string(ranges.empty() ? 0 : ranges.front()) +
+                                                 " is coloured over a range that no stage of this build found; the bake stage "
+                                                 "(ir::bake_stage) finds every one");
+    return std::nullopt;
+  }
+  // What a shader's source declares is known once it is compiled; the scene is held to it then.
+  for (std::uint32_t i = 0; i < package_->composition->nodes.size(); ++i)
+    if (package_->composition->nodes[i]->kind.AsShader() && eval::baked_shader(view(), i) < 0) {
+      diagnostics.add(code("PACKAGE_INVALID"), "node " + std::to_string(i) + " is a shader that no stage of this build compiled");
+      return std::nullopt;
+    }
+  if (!eval::check_shaders(view(), diagnostics)) return std::nullopt;
   // A Morph draws its bake and nothing else (C3 AD8), and an evaluator takes one without a
   // bake as not baked yet (the bake stage's own packages hold such), so a package closed
   // without one would draw nothing and say nothing.
@@ -355,18 +383,23 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const eval::PathPointsMemo points = redraw_points_memo(build);
   const eval::PackageResources bytes{[&](std::uint32_t i) { return build.resource(i); },
                                      std::uint32_t(build.resource_count()), &points};
-  const bool expressions = eval::validate_expressions(build.view(), diagnostics, bytes, &build.deferred_choices);
+  std::optional<eval::ReadGraph> order;
+  const bool expressions =
+      eval::validate_expressions(build.view(), diagnostics, bytes, &build.deferred_choices, &order);
+  build.read_order = order ? std::make_shared<eval::ReadGraph>(std::move(*order)) : nullptr;
   const bool tracks = eval::check_tracks(build.view(), diagnostics);
   const bool resources = eval::check_geometry_resources(
       build.view(), std::uint32_t(build.resource_count()), [&](std::uint32_t i) { return build.resource(i); },
       diagnostics);
   const bool narrations = eval::check_narrations(build.view(), diagnostics);
   const bool generated = eval::check_generated(build.view(), diagnostics);
+  const bool sounds = eval::check_sounds(build.view(), diagnostics);
   // Before any bake: a spring's track that reads a morph (C3 AD8) or a stepped value (C3 AD13):
   // springs bake before both.
   const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);
   const bool steps = eval::check_springs_before_steps(build.view(), diagnostics);
-  return expressions && tracks && resources && narrations && generated && springs && steps;
+  const bool drawn = build.allow_undrawn || eval::check_drawn(build.view(), diagnostics);
+  return expressions && tracks && resources && narrations && generated && sounds && springs && steps && drawn;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
@@ -378,7 +411,9 @@ bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
 
 bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const schema::ScenePackage& pkg = build.view();
-  const auto from = eval::resolve_tracks(pkg, solved_of(pkg), diagnostics);
+  std::optional<eval::ReadGraph> order;
+  if (const auto made = std::exchange(build.read_order, nullptr)) order = std::move(*made);
+  const auto from = eval::resolve_tracks(pkg, solved_of(pkg), diagnostics, std::move(order));
   if (!from) return false;
   auto& out = baked(build).resolved_from;
   out.clear();
@@ -489,6 +524,39 @@ bool morph_bakes(PackageBuild& build, Diagnostics& diagnostics) {
   return true;
 }
 
+/// The ranges of surfaces coloured by value (color_range.h), on the package with every other bake: writes
+/// `baked.color_ranges`, by node.
+bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
+  const std::vector<std::uint32_t> nodes = eval::plan_color_ranges(build.view());
+  if (nodes.empty()) return true;
+  const auto so_far = build.closed_so_far(diagnostics);
+  if (!so_far) return false;
+  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
+  if (!package) return false;
+  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
+  const auto ranges = eval::bake_color_ranges(*package, nodes, diagnostics);
+  if (!ranges) return false;
+  auto& out = baked(build).color_ranges;
+  out.clear();
+  for (const eval::ColorRangeBaked& r : *ranges) out.push_back(schema::ColorRange(r.node, r.low, r.high));
+  return true;
+}
+
+/// Whether every Rectangle light keeps its sides at right angles (lights.h), on the package with every bake.
+bool rectangles(PackageBuild& build, Diagnostics& diagnostics) {
+  const auto* nodes = build.view().composition()->nodes();
+  bool any = false;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i)
+    if (const auto* l = nodes->Get(i)->kind_as_Light()) any = any || l->kind() == schema::LightKind::Rectangle;
+  if (!any) return true;
+  const auto so_far = build.closed_so_far(diagnostics);
+  if (!so_far) return false;
+  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
+  if (!package) return false;
+  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
+  return eval::check_rectangles(*package, diagnostics);
+}
+
 }  // namespace
 
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout,
@@ -502,6 +570,8 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   // The trails from the step clips' rows, before the morphs, whose evaluator draws them (C3 V7).
   if (!trail_bakes(build, diagnostics)) return false;
   if (!morph_bakes(build, diagnostics)) return false;
+  if (!color_ranges(build, diagnostics)) return false;
+  if (!rectangles(build, diagnostics)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.
@@ -548,6 +618,7 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
                                           const BuildOptions& options) {
   std::optional<PackageBuild> build = PackageBuild::from_wire(wire, diagnostics);
   if (!build) return std::nullopt;
+  build->allow_undrawn = options.allow_undrawn;
   if (!validate_stage(*build, diagnostics)) return std::nullopt;
   if (!solve_stage(*build, diagnostics)) return std::nullopt;
   if (!resolve_stage(*build, diagnostics)) return std::nullopt;

@@ -202,10 +202,9 @@ def test_animation_arguments_come_once_before_the_methods() -> None:
 @pytest.mark.parametrize("write, match", [
     (lambda sq: sq.animate.get_start(), "reads the points"),
     (lambda sq: sq.animate.apply_function(lambda p: p), "a map of the points.*ApplyPointwiseFunction"),
-    (lambda sq: sq.animate.rotate(1.0, C.UP), "about an axis other than OUT"),
     (lambda sq: sq.animate.set_z_index(2), "z_index"),
     (lambda sq: sq.animate.rotate(0.5).stretch(2, 0, about_point=C.ORIGIN), "shear"),
-], ids=["a point read", "a function of the points", "a turn out of the plane",
+], ids=["a point read", "a function of the points",
         "z_index", "a stretch after a turn"])
 def test_what_is_not_a_value_of_progress_is_refused_at_the_authors_line(write, match) -> None:
     sq = square()
@@ -533,16 +532,6 @@ def test_a_move_inside_a_container_collapsed_by_a_clip_is_refused_naming_it() ->
     move = a.animate(rate_func=linear, key="move").shift(C.RIGHT)
     s.timeline = TL.Sequential(squash, move)
     with pytest.raises(NotImplementedError, match="collapsed to a scale of 0 by AnimationBuilder 'squash'"):
-        s.to_wire()
-
-
-def test_a_turn_or_scale_of_a_layout_item_under_animate_stays_refused() -> None:
-    a = square()
-    row = LayoutStub(a)
-    s = TL.Scene(fps=30)
-    s.add(row)
-    with pytest.raises((NotImplementedError, TypeError), match="layout"):
-        s.timeline = a.animate.scale(2.0)
         s.to_wire()
 
 
@@ -979,7 +968,7 @@ def test_a_compile_that_succeeds_keeps_its_adoption() -> None:
 
 
 def test_a_later_call_of_the_chain_reaches_what_an_earlier_call_adopted() -> None:
-    x, y = square(), square(at=(2.0, 0.0))
+    x, y = (m.set_fill(opacity=1) for m in (square(), square(at=(2.0, 0.0))))
     x.node.key, y.node.key = "x", "y"
     row = PosedContainer(y)
     s = TL.Scene(fps=30)
@@ -1120,11 +1109,11 @@ def test_a_stretch_before_every_turn_in_a_sequential_is_kept() -> None:
     lambda sq: TL.AnimationGroup(sq.animate.stretch(2, 0), sq.animate.rotate(0.5), lag_ratio=0.5),
     lambda sq: TL.LaggedStart(sq.animate.rotate(0.5), sq.animate.stretch(2, 0), lag_ratio=1),
     lambda sq: TL.Succession(sq.animate.rotate(0.5), sq.animate.stretch(2, 0), rate_func=smooth),
-    lambda sq: TL.Parallel(sq.animate.stretch(2, 0), sq.animate.rotate(0.5).at(1)),
+    lambda sq: TL.Parallel(sq.animate.stretch(2, 0), sq.animate.rotate(0.5).at(0.5)),
     lambda sq: TL.Sequential(TL.Parallel(sq.animate.stretch(2, 0), TL.Wait(1)), sq.animate.rotate(0.5),
                              sq.animate.stretch(3, 1)),
 ], ids=["groups in a Sequential", "a group", "an overlapping lagged group", "a lag-one group turning first",
-        "a remapped Succession", "a Parallel", "a stretch after the turn"])
+        "a remapped Succession", "an overlap in a Parallel", "a stretch after the turn"])
 def test_a_stretch_whose_order_before_the_turns_is_not_proved_is_refused(timeline) -> None:
     sq = square()
     s = TL.Scene(fps=30)
@@ -1164,6 +1153,23 @@ def test_a_stretch_before_the_turn_in_a_lag_one_group_is_kept_in_turn(lag, pld_i
     join = int(lag * 30)
     for f, w, angle in [(15, 1.5, 0), (30, 2, 0), (join, 2, 0), (join + 15, 2, 0.25), (join + 30, 2, 0.5)]:
         np.testing.assert_allclose(drawn(f), turned(w, angle), atol=1e-9, err_msg=str(f))
+
+
+def test_a_stretch_that_ends_before_the_turn_starts_in_a_parallel_is_the_sequentials(pld_ir, tmp_path) -> None:
+    from palladion.animation.tests.golden import Evaluated
+
+    def drawn(name, timeline):
+        sq = square()
+        sq.node.key = "sq"
+        s = TL.Scene(fps=30)
+        s.add(sq)
+        s.timeline = timeline(sq.animate.stretch(2, 0), sq.animate.rotate(0.5))
+        return Evaluated(pld_ir.exe, s, tmp_path, name=name)
+
+    one = drawn("parallel", lambda a, b: TL.Parallel(a, b.at(1)))
+    two = drawn("sequential", TL.Sequential)
+    for f in (0, 15, 30, 45, 59):
+        np.testing.assert_allclose(one.points("sq", f), two.points("sq", f), atol=1e-9, err_msg=str(f))
 
 
 def test_a_stretch_before_the_turn_in_a_remapped_succession_is_kept() -> None:
@@ -1732,16 +1738,23 @@ def test_a_nested_release_is_scoped_to_its_membership_edge() -> None:
     assert not clips or clips[-1].end == (1.0,)  # back with the owner it never left
 
 
-def test_a_release_the_tree_does_not_order_against_an_introduction_is_refused() -> None:
+def test_a_release_ordered_against_an_introduction_by_its_time_is_the_sequentials() -> None:
     from palladion.animation import FadeIn
 
-    a, b = square(), square(at=(2.0, 0.0))
-    row = PosedContainer(a, b)
-    s = TL.Scene(fps=30)
-    s.add(row)
-    s.timeline = TL.Parallel(row.animate.remove(b).at(0.0), FadeIn(row).at(3.0))
+    def shown(at):
+        a, b = square(), square(at=(2.0, 0.0))
+        a.node.key, b.node.key = "a", "b"
+        row = PosedContainer(a, b)
+        s = TL.Scene(fps=30)
+        s.add(row)
+        release, back = row.animate.remove(b), FadeIn(row)
+        s.timeline = TL.Sequential(release, back) if at is None else TL.Parallel(release.at(0.0), back.at(at))
+        model = Model(s.to_wire())
+        return [[(c.start, c.end) for c in model.clips(model.node(k), P.Visible)] for k in "ab"]
+
+    assert shown(1.0) == shown(None) and shown(1.0)[1]  # b is out, and the row comes on without it
     with pytest.raises(NotImplementedError, match="Sequential"):
-        s.to_wire()
+        shown(0.5)  # they overlap
 
 
 # -- final verification (215a7f7e) ----------------------------------------------------------------
@@ -1832,7 +1845,7 @@ def test_a_surfaces_fill_is_animated_on_its_material() -> None:
     from palladion.three_d import ParametricSurface
     from palladion.theme.colors import srgb_to_linear
 
-    s = ParametricSurface(lambda u, v: (u, v, 0))
+    s = ParametricSurface(lambda u, v: (u, v, 0), color=BLUE)
     s.set_fill(opacity=0.6)
     targets = {c.prop: c.tween[1] for c in s.animate.set_fill(RED, opacity=0.2).changes()}
     assert targets == {"base_color": pytest.approx(srgb_to_linear(RED)), "opacity": 0.2}
@@ -2044,19 +2057,6 @@ def test_a_line_whose_own_scale_also_sets_its_stroke_refuses_put_start_and_end_o
 def test_a_line_and_an_arced_line_take_put_start_and_end_on() -> None:
     for ln in (_geometry_line(C.LEFT, C.RIGHT), _geometry_line(C.LEFT, C.RIGHT, path_arc=1.0)):
         ln.animate.put_start_and_end_on(C.DOWN, C.UP)
-
-
-def test_a_lines_ends_inside_an_owner_are_refused_until_its_owners_frame_is_taken() -> None:
-    from palladion.core import Group as CoreGroup
-
-    ln = _geometry_line(C.LEFT, C.RIGHT)
-    owner = M.Owner(CoreGroup(), ln)
-    owner.node.translation = (0.5, 0.0, 0.0)
-    s = TL.Scene(fps=30)
-    s.add(owner)
-    s.timeline = TL.Sequential(ln.animate.put_start_and_end_on(C.DOWN, C.UP))
-    with pytest.raises(NotImplementedError, match="drawn inside another's"):
-        s.to_wire()
 
 
 @pytest.mark.parametrize("order", ["warp first", "warp after"])

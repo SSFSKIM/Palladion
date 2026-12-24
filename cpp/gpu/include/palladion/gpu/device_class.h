@@ -56,8 +56,10 @@ struct DeviceLimits {
     // Vulkan: kMaxDrawIndexValue where the device has fullDrawIndexUint32 (the layer enables it where present), else
     // maxDrawIndexedIndexValue (at least 2^24 - 1), never above kMaxDrawIndexValue.
     uint32_t maxDrawIndexValue = 0;
-    uint64_t memoryBudget = 0;  // what the device reports it can hold (Metal: recommendedMaxWorkingSetSize, MTLDevice.h;
-                                // Vulkan: the device-local heap's budget, VK_EXT_memory_budget, else its size)
+    // How much memory the device has for the GPU's work, whatever holds it now (Metal: recommendedMaxWorkingSetSize,
+    // MTLDevice.h; Vulkan: the size of the device-local heap). What the system leaves this process of it moves, and is met
+    // elsewhere (gpu.h, Room, "The system's budget").
+    uint64_t memoryBudget = 0;
     bool operator==(const DeviceLimits&) const = default;
 };
 
@@ -89,6 +91,25 @@ struct MsaaFacts {
     bool operator==(const MsaaFacts&) const = default;
 };
 
+// Acceleration structures and ray queries in compute kernels (gpu.h, "Rays"): a capability, which no class has. A device
+// is opened for it (DeviceOptions::rays); the calls work where `enabled` says so and are refused by name everywhere
+// else. A pass that asks rays states the need as a predicate over `enabled` when its preset is resolved.
+//  - Vulkan: VK_KHR_acceleration_structure and VK_KHR_ray_query, with their features.
+//  - Metal: MTLDevice supportsRaytracing.
+//  - The trace device supports it on both classes.
+struct RayFacts {
+    bool supported = false;       // the device can, whether or not it was opened for it
+    bool enabled = false;         // supported, and asked for as it opened. The figures below are zero otherwise.
+    uint32_t structureAlign = 0;  // a structure's offset in its slot is a multiple of it (at most 256 on Vulkan)
+    uint32_t scratchAlign = 0;    // so is a build's scratch offset
+    uint32_t instanceBytes = 0;   // one instance's record in a top-level build's Stream slot
+    uint32_t maxGeometries = 0;   // sets of triangles in one bottom-level structure
+    uint64_t maxTriangles = 0;    // in one bottom-level structure
+    uint64_t maxInstances = 0;    // in one top-level structure
+    bool setTransforms = false;   // TriangleDesc::transformed. Metal: no (matrices by their rows need Apple9).
+    bool operator==(const RayFacts&) const = default;
+};
+
 // What a device reports beside its class. A fact may set tuning and splits only, and neither changes a bit: where a
 // frame target lives, the upload route by size, frames per submission, frames in flight, the transfer queue, and,
 // where a limit forces structure (a band count from the largest binding), the split size. Each is a tuning field of the
@@ -112,6 +133,7 @@ struct DeviceFacts {
     uint32_t subgroupSize = 0;
     uint32_t sampleCounts = 1;  // bit n: 2^n samples per pixel supported for a colour target (by format and use: msaa)
     MsaaFacts msaa;
+    RayFacts rays;
     uint32_t encoderInterop = 0;  // EncoderInterop bits
     // A Vulkan device on an Apple GPU (KosmicKrisp) reports none, by the layer's decision: its timestamps do not bracket
     // the work (cpp/rhi measured it), so none is given out rather than a wrong one.

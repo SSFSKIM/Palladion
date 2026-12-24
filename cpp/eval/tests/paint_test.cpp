@@ -1,0 +1,629 @@
+// Gradients and blend modes (C2; package.fbs LinearGradient, PaintUse, Node.blend) from a package to a frame's
+// snapshot: what a use resolves to at an instant, SVG 2's degenerate gradients, what an animation of a definition
+// changes, what a definition is invisible to, and what is refused by name.
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cmath>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "../src/scene_impl.h"
+#include "palladion/ir/snapshot.h"
+#include "scene_build.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+using C = S::ReadChannel;
+using V = S::PathVerb;
+using Three = std::array<double, 3>;
+using Six = std::array<double, 6>;
+using Linear = S::LinearGradientT;
+using Radial = S::RadialGradientT;
+
+constexpr Three kRed{1, 0, 0}, kBlue{0, 0, 1};
+
+std::vector<Package::Stop> red_to_blue() { return {{0, kRed}, {1, kBlue}}; }
+
+/// A path showing a fill of this opacity, and a stroke where `width` is not 0.
+void shown(Package& s, std::uint32_t n, double fill = 1, double width = 0) {
+  s.base(n, P::FillColor, constant({0.2, 0.4, 0.8}));
+  s.base(n, P::FillOpacity, constant({fill}));
+  s.base(n, P::StrokeColor, constant({0.9, 0.8, 0.7}));
+  s.base(n, P::StrokeOpacity, constant({width > 0 ? 1.0 : 0.0}));
+  s.base(n, P::StrokeWidth, constant({width}));
+}
+
+std::uint32_t square(Package& s, std::uint32_t parent = 0, double fill = 1, double width = 0) {
+  const std::uint32_t n = s.path(parent, unit_square());
+  shown(s, n, fill, width);
+  return n;
+}
+
+void with_mesh(Package& s) {
+  s.mesh(0);
+  s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+}
+
+using Bytes = std::vector<std::uint8_t>;
+
+/// The snapshots of frames [0, frames) of a package of that many.
+std::vector<Bytes> snapshots(Package& s, std::int64_t frames = 1) {
+  if (s.t().intervals.empty()) s.t().root = s.frames(frames);
+  std::vector<Bytes> out;
+  const auto b = build(s);
+  if (!b) return std::vector<Bytes>(std::size_t(frames));
+  const auto e = evaluator(*b);
+  for (std::int64_t f = 0; e && f < frames; ++f) {
+    out.push_back(snapshot_of(*e, f));
+    EXPECT_EQ(messages(ir::validate_snapshot(out.back(), 1)), "") << "frame " << f;
+  }
+  out.resize(std::size_t(frames));
+  return out;
+}
+
+std::vector<const S::Draw2D*> draws(const Bytes& snapshot) {
+  std::vector<const S::Draw2D*> out;
+  const auto* steps = snapshot.empty() || !root(snapshot).overlay() ? nullptr : root(snapshot).overlay()->steps();
+  if (steps && steps->size() && steps->Get(0)->draws())
+    for (const S::Draw2D* d : *steps->Get(0)->draws()) out.push_back(d);
+  return out;
+}
+const S::GradientPaint* gradient_in(const S::Draw2D* d) {
+  if (const auto* l = d->paint_as_LinearPaint()) return l->gradient();
+  if (const auto* r = d->paint_as_RadialPaint()) return r->gradient();
+  ADD_FAILURE() << "the draw is painted by no gradient";
+  return nullptr;
+}
+Six place_of(const S::GradientPaint& g) {
+  Six m;
+  std::copy_n(g.place()->m()->data(), 6, m.begin());
+  return m;
+}
+std::array<double, 2> at(const Six& m, double x, double y) {
+  return {m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]};
+}
+std::vector<float> places(const S::GradientPaint& g) {
+  return {g.stops()->places()->begin(), g.stops()->places()->end()};
+}
+
+TEST(Paints, AGradientPaintsItsUserAndItsDefinitionDrawsNothing) {
+  Package s;
+  const auto n = square(s, 0, 0.5, 0.25);
+  const auto stops = s.stop_list({{0.25, kRed}, {0.75, kBlue, 0.5}});
+  const auto axis = s.gradient<Linear>(stops, {-1, 0, 9}, {1, 0.5, 9}, S::Spread::Reflect);
+  const auto rings = s.gradient<Radial>(stops, {0, 0, 0.125}, {0.5, 0, 2}, S::Spread::Repeat);
+  auto& g = *s.pkg->composition->nodes[rings]->kind.AsRadialGradient();
+  g.interpolation = S::Interpolation::OkLab;
+  g.premultiplied = true;
+  s.paint_with(n, true, axis, S::PaintUnit::User, Six{2, 0, 0, 3, 0.5, -0.5});
+  s.paint_with(n, false, rings);
+  const auto f = snapshots(s);
+  const auto d = draws(f[0]);
+  ASSERT_EQ(d.size(), 2u);
+  ASSERT_EQ(d[0]->paint_type(), S::Paint2D::LinearPaint);
+  const S::GradientPaint& fill = *gradient_in(d[0]);
+  EXPECT_EQ(places(fill), (std::vector<float>{0.25f, 0.75f}));
+  EXPECT_EQ(fill.stops()->colors()->Get(0)->x(), 1.0f);
+  EXPECT_EQ(fill.stops()->colors()->Get(1)->w(), 0.5f);  // the stop's own, not the user's
+  EXPECT_EQ(fill.stops()->interpolation(), S::Interpolation::Encoded);
+  EXPECT_FALSE(fill.stops()->premultiplied());
+  EXPECT_EQ(fill.spread(), S::Spread::Reflect);
+  EXPECT_EQ(place_of(fill), (Six{2, 0, 0, 3, 0.5, -0.5}));
+  EXPECT_EQ(fill.from()->x(), -1.0);
+  EXPECT_EQ(fill.to()->y(), 0.5);
+  EXPECT_EQ(fill.to_radius(), 0.0);  // a LinearGradient's third component is read by nothing
+  EXPECT_EQ(fill.alpha(), 0.5f);     // fill_opacity
+  ASSERT_EQ(d[1]->paint_type(), S::Paint2D::RadialPaint);
+  const S::GradientPaint& stroke = *gradient_in(d[1]);
+  EXPECT_EQ(stroke.from_radius(), 0.125);
+  EXPECT_EQ(stroke.to_radius(), 2.0);
+  EXPECT_EQ(stroke.stops()->interpolation(), S::Interpolation::OkLab);
+  EXPECT_TRUE(stroke.stops()->premultiplied());
+  EXPECT_EQ(stroke.alpha(), 1.0f);
+}
+
+/// What the build says of a package with one square that `with` paints; its group is node 0.
+std::string said_of(const std::function<void(Package&, std::uint32_t)>& with) {
+  Package s;
+  const auto n = square(s);
+  with(s, n);
+  if (s.t().intervals.empty()) s.t().root = s.frames(1);
+  ir::Diagnostics d;
+  ir::build_package(s.wire(), d);
+  return messages(d);
+}
+
+TEST(Pictures, WhatAPictureCannotBeOfIsRefusedByName) {
+  const auto says = [](const std::string& what, const std::function<void(Package&, std::uint32_t)>& with) {
+    const std::string said = said_of(with);
+    if (what.empty())
+      EXPECT_EQ(said, "");
+    else
+      EXPECT_NE(said.find(what), std::string::npos) << what << "\nsaid: " << said;
+  };
+  using Pkg = Package;
+  const auto of = [](Pkg& s, std::uint32_t user, std::uint32_t source, bool tinted = false, bool inverse = false) {
+    const auto p = s.soft_picture(source, {0.1, 0.1}, tinted, inverse);
+    s.paint_with(user, true, p);
+    return p;
+  };
+  says("", [&](Pkg& s, std::uint32_t n) { of(s, n, square(s)); });
+  says("which holds a path painted with it", [&](Pkg& s, std::uint32_t n) { of(s, n, n); });
+  says("which holds a path painted with it", [&](Pkg& s, std::uint32_t) {
+    const auto g = s.group(), h = s.group();
+    of(s, square(s, g), h), of(s, square(s, h), g);
+  });
+  says("", [&](Pkg& s, std::uint32_t n) { of(s, n, square(s, n)); });  // the user may hold its source
+  says("draws nothing in 2D", [&](Pkg& s, std::uint32_t n) { of(s, n, 99); });
+  says("a clip, which shows nowhere", [&](Pkg& s, std::uint32_t n) {
+    const auto clip = square(s, s.group());
+    s.pkg->composition->nodes[clip]->part = S::Part::Clip;
+    of(s, n, clip);
+  });
+  says("holds 3D content", [&](Pkg& s, std::uint32_t n) {
+    const auto g = s.group();
+    s.mesh(g);
+    s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+    of(s, n, g);
+  });
+  says("an inverse that is not tinted", [&](Pkg& s, std::uint32_t n) { of(s, n, square(s), false, true); });
+  says("is blurred in OkLab", [&](Pkg& s, std::uint32_t n) {
+    s.pkg->composition->nodes[of(s, n, square(s))]->kind.AsSoftPicture()->interpolation = S::Interpolation::OkLab;
+  });
+  says("a blur_sigma below 0", [&](Pkg& s, std::uint32_t n) { s.paint_with(n, true, s.soft_picture(square(s), {-1, 0})); });
+  says("its unit is User", [&](Pkg& s, std::uint32_t n) { s.paint_with(n, true, s.soft_picture(square(s), {1, 0}), S::PaintUnit::Box); });
+  says("a Path2D with no source", [&](Pkg& s, std::uint32_t) { s.whole_picture(0, s.soft_picture(square(s), {1, 1}, true, true)); });
+  says("", [&](Pkg& s, std::uint32_t) { s.whole_picture(0, s.soft_picture(square(s), {1, 1})); });
+  says("has no path to paint", [&](Pkg& s, std::uint32_t) {
+    const auto p = s.soft_picture(square(s), {1, 1});
+    s.paint_with(s.whole_picture(0, p), false, p);
+  });
+  says("on an in-world card", [&](Pkg& s, std::uint32_t) {
+    const auto card = s.path(0, unit_square(), S::FillRule::NonZero, S::Embedding::PlanarInWorld);
+    s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+    s.paint_with(card, true, s.soft_picture(square(s), {1, 1}));
+  });
+  says("4 bytes for 2 x 1 pixels", [&](Pkg& s, std::uint32_t n) { s.paint_with(n, true, s.image_paint(image_data(2, 1, {1, 2, 3, 4}))); });
+  says("draws nothing in 2D", [&](Pkg& s, std::uint32_t) {
+    const auto stops = s.stop_list({{0, kRed}});
+    s.pkg->composition->nodes[stops]->part = S::Part::Source;
+  });
+  says("a source for pictures, holds 3D content", [&](Pkg& s, std::uint32_t) {
+    const auto g = s.group();
+    s.pkg->composition->nodes[g]->part = S::Part::Source;
+    s.mesh(g);
+    s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+  });
+  says("is no one path", [&](Pkg& s, std::uint32_t) {
+    const auto g = s.group();
+    s.pkg->composition->nodes[s.whole_picture(g, s.soft_picture(square(s), {1, 1}))]->part = S::Part::Clip;
+  });
+  says("it is a root, or a child of a Group", [&](Pkg& s, std::uint32_t n) {
+    s.pkg->composition->nodes[square(s, n)]->part = S::Part::Source;
+  });
+}
+
+// The picture lies where its source lies, whatever turns and scales either of them, and a frame of it is no snapshot.
+TEST(Pictures, APictureIsCarriedFromItsSourceToItsUser) {
+  Package s;
+  const auto stage = s.group(), left = s.group(stage), right = s.group(stage);
+  s.base(stage, P::Scale, constant({7, 7, 1}));  // above both: no part of it
+  const auto of = square(s, left), user = square(s, right);
+  s.base(left, P::Translation, constant({3, 1, 0}));
+  s.base(of, P::Scale, constant({2, 4, 1}));
+  s.base(of, P::Opacity, constant({0.5}));
+  s.base(left, P::LayerOpacity, constant({0.5}));
+  s.base(stage, P::Opacity, constant({0.25}));
+  s.base(right, P::Angle, constant({std::acos(-1.0) / 2}));
+  s.paint_with(user, true, s.soft_picture(of, {0.5, 0}), S::PaintUnit::User, Six{1, 0, 0, 1, 10, 0});
+  s.t().root = s.frames(1);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedPaint p = *e->evaluate(0).nodes[user].paints->fill;
+  EXPECT_EQ(p.kind, EvaluatedPaint::Kind::Soft);
+  EXPECT_EQ(p.source, of);
+  EXPECT_EQ(p.alpha, 0.25);
+  EXPECT_EQ(p.sigma, (std::array<double, 2>{0.5, 0}));
+  // (1, 1) of the source is (5, 5) on the stage, which the user, turned a quarter, has at (5, -5); then ten to the right.
+  const auto x = at(p.place, 1, 1);
+  EXPECT_NEAR(x[0], 15, 1e-12);
+  EXPECT_NEAR(x[1], -5, 1e-12);
+  ir::Diagnostics d;
+  EXPECT_FALSE(e->snapshot(0, {1}, d));
+  EXPECT_NE(messages(d).find("holds no SoftPicture"), std::string::npos);
+}
+
+TEST(Paints, StopsOutOfOrderOrOutsideAreClamped) {
+  Package s;
+  const auto n = square(s);
+  s.paint_with(n, true, s.gradient<Linear>(s.stop_list({{-1, kRed}, {0.6, kBlue}, {0.2, kRed}, {7, kBlue, 3}}),
+                                           {0, 0, 0}, {1, 0, 0}));
+  const auto f = snapshots(s);
+  ASSERT_EQ(draws(f[0]).size(), 1u);
+  const S::GradientPaint* g = gradient_in(draws(f[0])[0]);
+  ASSERT_TRUE(g);
+  EXPECT_EQ(places(*g), (std::vector<float>{0, 0.6f, 0.6f, 1}));
+  EXPECT_EQ(g->stops()->colors()->Get(3)->w(), 1.0f);
+}
+
+// SVG 2, 14.2: one stop, a vector of no length or a circle of no radius paints the last stop's colour; no stop, or
+// two circles that are one, paints nothing. One colour at every point is written as the plain colour is, byte for byte.
+// A rate that overshoots takes a colour past its range: it is painted as far as the range goes.
+TEST(Paints, AColourPastItsRangeIsHeld) {
+  Package s;
+  const auto a = square(s, 0, 1, 0.1);
+  const auto in = s.frames(4);
+  s.t().root = in;
+  s.tween(a, P::FillColor, in, constant({0.5, 0.5, 0.5}), constant({3, -2, 0.5}));
+  s.tween(a, P::StrokeColor, in, constant({0.5, 0.5, 0.5}), constant({-2, 0.5, 3}));
+  const auto f = snapshots(s, 4);
+  const auto d = draws(f[3]);
+  ASSERT_EQ(d.size(), 2u);
+  const auto& fill = *d[0]->paint_as_SolidPaint()->color();
+  const auto& stroke = *d[1]->paint_as_SolidPaint()->color();
+  EXPECT_EQ((Three{fill.x(), fill.y(), fill.z()}), (Three{1, 0, 0.5}));
+  EXPECT_EQ((Three{stroke.x(), stroke.y(), stroke.z()}), (Three{0, 0.5, 1}));
+}
+
+TEST(Paints, ADegenerateGradientIsAPlainColourOrNothing) {
+  using Make = std::function<std::uint32_t(Package&)>;
+  const auto frame = [](const Make& gradient, S::PaintUnit unit, bool flat, std::optional<Six> place = std::nullopt) {
+    Package s;
+    const auto n = flat ? s.path(0, path_data({V::MoveTo, V::LineTo}, {-1, 0, 1, 0})) : s.path(0, unit_square());
+    s.base(n, P::FillOpacity, constant({flat ? 0.0 : 0.5}));
+    s.base(n, P::StrokeOpacity, constant({flat ? 1.0 : 0.0}));
+    s.base(n, P::StrokeWidth, constant({flat ? 0.25 : 0.0}));
+    s.base(n, P::FillColor, constant({0, 0, 1}));
+    s.base(n, P::StrokeColor, constant({0, 0, 1}));
+    if (gradient) s.paint_with(n, !flat, gradient(s), unit, place);
+    return snapshots(s)[0];
+  };
+  const auto user = S::PaintUnit::User, box = S::PaintUnit::Box;
+  const Bytes blue = frame(nullptr, user, false), blue_line = frame(nullptr, user, true);
+  ASSERT_EQ(draws(blue).size(), 1u);
+  ASSERT_EQ(draws(blue_line).size(), 1u);
+  const auto linear = [](std::vector<Package::Stop> stops, Three to) -> Make {
+    return [=](Package& s) { return s.gradient<Linear>(s.stop_list(stops), {0, 0, 0}, to); };
+  };
+  const auto radial = [](std::vector<Package::Stop> stops, Three from, Three to) -> Make {
+    return [=](Package& s) { return s.gradient<Radial>(s.stop_list(stops), from, to); };
+  };
+  EXPECT_EQ(frame(linear({{0.5, kBlue}}, {1, 0, 0}), user, false), blue) << "one stop";
+  EXPECT_EQ(frame(linear(red_to_blue(), {0, 0, 0}), user, false), blue) << "a vector of no length";
+  EXPECT_EQ(frame(radial(red_to_blue(), {0, 0, 0}, {1, 0, 0}), user, false), blue) << "a circle of no radius";
+  EXPECT_TRUE(draws(frame(radial(red_to_blue(), {0, 0, 1}, {0, 0, 1}), user, false)).empty()) << "two equal circles";
+  EXPECT_EQ(frame(radial({{0.5, kBlue}}, {0, 0, 1}, {0, 0, 1}), user, false), blue) << "one stop on them";
+  EXPECT_EQ(frame(linear({{0, kBlue}, {1, kBlue}}, {1, 0, 0}), box, false), blue) << "stops that agree";
+  EXPECT_EQ(frame(radial({{0, kBlue}, {1, kBlue}}, {0, 0, 0}, {0, 0, 1}), user, false), blue) << "stops that agree";
+  EXPECT_EQ(frame(linear(red_to_blue(), {0, 0, 0}), user, true), blue_line);
+  // Circles beside one another reach no point outside their cone, whatever the colours.
+  const Bytes cone = frame(radial({{0, kBlue}, {1, kBlue}}, {-1, 0, 0.1}, {1, 0, 0.1}), user, false);
+  ASSERT_EQ(draws(cone).size(), 1u);
+  EXPECT_EQ(draws(cone)[0]->paint_type(), S::Paint2D::RadialPaint);
+  EXPECT_TRUE(draws(frame(linear({}, {1, 0, 0}), user, false)).empty()) << "no stops";
+  EXPECT_FALSE(draws(frame(linear({{0, kBlue}}, {1, 0, 0}), box, true)).empty()) << "a box without height is as high as wide";
+  EXPECT_TRUE(draws(frame(linear(red_to_blue(), {1, 0, 0}), user, false, Six{1, 0, 0, 0, 0, 0})).empty())
+      << "a place without an inverse";
+}
+
+/// A Morph of `source` into `target` over `interval`.
+std::uint32_t morph(Package& s, std::uint32_t source, std::uint32_t target, std::uint32_t interval) {
+  S::MorphT m;
+  m.source = source;
+  m.target = target;
+  m.interval = interval;
+  S::Path2DT p;
+  p.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  return s.add(std::move(k), 0, "Morph");
+}
+
+TEST(Paints, ABoxFollowsItsUsersShapeAndTwoUsersShareOneDefinition) {
+  constexpr std::int64_t kFrames = 11;
+  Package s;
+  const auto small = square(s), still = square(s);
+  const auto wide = s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, {2, 1, 8, 1, 8, 3, 2, 3}));
+  shown(s, wide);
+  const auto run = s.frames(kFrames - 1);
+  s.t().root = s.seq({run, s.frames(1)});
+  const auto m = morph(s, small, wide, run);
+  s.tween(m, P::MorphProgress, run, constant({0}), constant({1}));
+  const auto shared = s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0});
+  for (const auto n : {small, wide}) s.base(n, P::Visible, constant({0}));
+  s.paint_with(m, true, shared, S::PaintUnit::Box);
+  s.paint_with(still, true, shared, S::PaintUnit::Box);
+  const auto frames = snapshots(s, kFrames);
+  for (std::int64_t f = 0; f < kFrames; ++f) {
+    SCOPED_TRACE(f);
+    const auto d = draws(frames[std::size_t(f)]);
+    ASSERT_EQ(d.size(), 2u);
+    const S::GradientPaint &a = *gradient_in(d[0]), &b = *gradient_in(d[1]);
+    EXPECT_EQ(place_of(a), (Six{2, 0, 0, 2, -1, -1}));  // the still user's box
+    // The morphing one's box is the box of the points it draws in this frame.
+    const auto* path = d[1]->geometry_as_InlinePath();
+    if (path) {
+      float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
+      for (const S::Vec2f* q : *path->points()) {
+        lo[0] = std::min(lo[0], q->x()), hi[0] = std::max(hi[0], q->x());
+        lo[1] = std::min(lo[1], q->y()), hi[1] = std::max(hi[1], q->y());
+      }
+      const auto low = at(place_of(b), 0, 0), high = at(place_of(b), 1, 1);
+      EXPECT_NEAR(low[0], lo[0], 1e-6);
+      EXPECT_NEAR(low[1], lo[1], 1e-6);
+      EXPECT_NEAR(high[0], hi[0], 1e-6);
+      EXPECT_NEAR(high[1], hi[1], 1e-6);
+    }
+    EXPECT_EQ(places(a), places(b));
+  }
+  const auto width = [&](std::int64_t f) { return place_of(*gradient_in(draws(frames[std::size_t(f)])[1]))[0]; };
+  EXPECT_NEAR(width(0), 2, 1e-9);
+  EXPECT_GT(width(5), 3);
+  EXPECT_NEAR(width(kFrames - 1), 6, 1e-9);
+}
+
+TEST(Paints, ABoxIsTheCurvesOwnAndNotItsHandles) {
+  Package s;  // a cubic whose handles stand at y = 1 and whose curve rises to 0.75
+  const auto n = s.path(0, path_data({V::MoveTo, V::CubicTo, V::Close}, {0, 0, 0, 1, 1, 1, 1, 0}));
+  shown(s, n);
+  s.paint_with(n, true, s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {0, 1, 0}), S::PaintUnit::Box);
+  const auto f = snapshots(s);
+  ASSERT_EQ(draws(f[0]).size(), 1u);
+  const Six m = place_of(*gradient_in(draws(f[0])[0]));
+  EXPECT_NEAR(m[0], 1, 1e-12);
+  EXPECT_NEAR(m[3], 0.75, 1e-12);
+}
+
+TEST(Paints, ABoxGoesOnFromTheStartOfAClosedSubpath) {
+  Package s;  // the second curve starts at (0, 0), where the triangle did, and turns back at x = -0.5
+  const auto n = s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close, V::QuadTo}, {0, 0, 1, 0, 1, 1, -1, 0.5, 0, 1}));
+  shown(s, n);
+  s.paint_with(n, true, s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0}), S::PaintUnit::Box);
+  const auto f = snapshots(s);
+  ASSERT_EQ(draws(f[0]).size(), 1u);
+  const Six m = place_of(*gradient_in(draws(f[0])[0]));
+  EXPECT_NEAR(m[4], -0.5, 1e-12);
+  EXPECT_NEAR(m[0], 1.5, 1e-12);
+}
+
+TEST(Paints, DrawingAPathOnMovesNoGradient) {
+  constexpr std::int64_t kFrames = 8;
+  Package s;
+  const auto n = square(s, 0, 0, 0.25);
+  const auto run = s.frames(kFrames);
+  s.t().root = run;
+  s.tween(n, P::TrimEnd, run, constant({0.2}), constant({1}));
+  s.paint_with(n, false, s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0}), S::PaintUnit::Box);
+  const auto frames = snapshots(s, kFrames);
+  for (const Bytes& f : frames) {
+    ASSERT_EQ(draws(f).size(), 1u);
+    EXPECT_EQ(place_of(*gradient_in(draws(f)[0])), (Six{2, 0, 0, 2, -1, -1}));
+  }
+}
+
+// Every number of a gradient animates; what changes is its users' draws, and a definition whose animation holds one
+// value gives the bytes of a definition that states it.
+TEST(Paints, AnAnimatedDefinitionChangesItsUsersDraws) {
+  constexpr std::int64_t kFrames = 6;
+  struct Case {
+    const char* name;
+    P property;
+    std::size_t node;  // 0 the gradient, 1 its second stop
+    std::vector<double> from, to;
+  };
+  const std::vector<Case> cases = {{"an end", P::GradientFrom, 0, {-1, 0, 0}, {0, 0.5, 0.25}},
+                                   {"the other", P::GradientTo, 0, {1, 0, 3}, {2, 1, 2}},
+                                   {"a stop's place", P::StopOffset, 1, {0.25}, {0.75}},
+                                   {"a stop's colour", P::FillColor, 1, {0, 0, 1}, {0, 1, 0}},
+                                   {"a stop's alpha", P::Opacity, 1, {1}, {0.25}}};
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.name);
+    const auto run = [&](const std::vector<double>& to, bool animated) {
+      Package s;
+      const auto n = square(s);
+      square(s);  // it uses no gradient
+      const auto stops = s.stop_list({{0, kRed}, {0.5, kBlue}, {1, {1, 1, 1}}});
+      const auto g = s.gradient<Radial>(stops, {0, 0, 0}, {0, 0, 3});
+      s.paint_with(n, true, g);
+      const std::uint32_t of = c.node == 0 ? g : stops + 2;
+      auto& own = s.pkg->composition->nodes[of]->properties;
+      std::erase_if(own, [&](const auto& p) { return p->id == c.property; });
+      s.base(of, c.property, constant(std::vector<double>(c.from)));
+      s.t().root = s.frames(kFrames);
+      if (animated)
+        s.tween(of, c.property, s.t().root, constant(std::vector<double>(c.from)), constant(std::vector<double>(to)));
+      return snapshots(s, kFrames);
+    };
+    const auto moving = run(c.to, true), held = run(c.from, true), constant_ = run(c.from, false);
+    EXPECT_EQ(held, constant_);
+    for (std::size_t f = 1; f < moving.size(); ++f) {
+      ASSERT_EQ(draws(moving[f]).size(), 2u);
+      EXPECT_NE(ir::frame_key(root(moving[f])), ir::frame_key(root(moving[f - 1]))) << "frame " << f;
+      EXPECT_EQ(constant_[f], constant_[0]);
+      // Nothing else moves: with the gradients taken out, the two frames are one.
+      const auto without = [&](const Bytes& b) {
+        std::unique_ptr<S::FrameSnapshotT> x(root(b).UnPack());
+        x->overlay->steps[0]->draws[0]->paint.Reset();
+        flatbuffers::FlatBufferBuilder fbb;
+        fbb.Finish(S::FrameSnapshot::Pack(fbb, x.get()));
+        return Bytes(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+      };
+      EXPECT_EQ(without(moving[f]), without(moving[0]));
+    }
+  }
+}
+
+E read(Package& s, std::uint32_t node, C channel, std::uint32_t component) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node;
+  r->channel = channel;
+  r->component = component;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+TEST(Paints, ADefinitionIsInTheBoxOfNothing) {
+  const auto frame = [](bool defined) {
+    Package s;
+    const auto g = s.group();
+    square(s, g);
+    if (defined) {  // under the group, with a transform and stops of their own
+      const auto of = s.gradient<Linear>(s.stop_list(red_to_blue(), g), {50, 50, 0}, {90, 90, 0}, S::Spread::Pad, g);
+      s.base(of, P::Translation, constant({40, 0, 0}));
+    }
+    const auto dot = square(s);
+    s.base(dot, P::Translation, expr({read(s, g, C::AnchorBox, 0).id, read(s, g, C::PointsBox, 4).id,
+                                      s.b.constant(0).id}));
+    return snapshots(s)[0];
+  };
+  const Bytes with = frame(true), plain = frame(false);
+  EXPECT_EQ(ir::frame_key(root(with)), ir::frame_key(root(plain)));
+  EXPECT_EQ(draws(with).size(), 2u);
+}
+
+// A gradient whose end reads its user's box is no cycle: the gradient is taken after the geometry it paints.
+TEST(Paints, AGradientMayReadItsUser) {
+  Package s;
+  const auto n = square(s);
+  s.base(n, P::Translation, constant({3, 0, 0}));
+  const auto g = s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0});
+  s.pkg->composition->nodes[g]->properties.clear();
+  s.base(g, P::GradientFrom, constant({0, 0, 0}));
+  s.base(g, P::GradientTo, expr({read(s, n, C::AnchorBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.paint_with(n, true, g);
+  const auto f = snapshots(s);
+  ASSERT_EQ(draws(f[0]).size(), 1u);
+  EXPECT_EQ(gradient_in(draws(f[0])[0])->to()->x(), 4.0);
+}
+
+// K5.d: a draw past the switch is written about a point of its own, and its gradient with it, so the colour of each
+// point of the shape stays.
+TEST(Paints, ARebasedDrawKeepsTheColourOfItsPoints) {
+  Package s;
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.base(view, P::Scale, constant({2000, 2000, 1}));
+  s.base(view, P::Translation, constant({-2000 * 5.0, -2000 * 7.0, 0}));
+  const auto n = s.path(view, path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                        {4.999, 6.999, 5.001, 6.999, 5.001, 7.001, 4.999, 7.001}));
+  shown(s, n);
+  const Six place{0.5, 0.25, -0.25, 0.5, 5, 7};
+  s.paint_with(n, true, s.gradient<Radial>(s.stop_list(red_to_blue()), {0, 0, 0}, {0, 0, 0.001}), S::PaintUnit::User, place);
+  s.t().root = s.frames(1);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const Bytes f = snapshot_of(*e, 0);
+  ASSERT_GT(switched_draws(*e), 0u) << "the frame is not past the switch";
+  ASSERT_EQ(draws(f).size(), 1u);
+  const auto* path = draws(f)[0]->geometry_as_InlinePath();
+  ASSERT_TRUE(path);
+  const Six m = place_of(*gradient_in(draws(f)[0]));
+  EXPECT_EQ((std::array<double, 4>{m[0], m[1], m[2], m[3]}), (std::array<double, 4>{0.5, 0.25, -0.25, 0.5}));
+  // The path's first point, (4.999, 6.999), less the gradient's own (5, 7): the same way apart as before.
+  EXPECT_NEAR(path->points()->Get(0)->x() - m[4], -0.001, 1e-9);
+  EXPECT_NEAR(path->points()->Get(0)->y() - m[5], -0.001, 1e-9);
+}
+
+TEST(Paints, AFrameThatBlendsLiesOnItsBackground) {
+  const auto frame = [](S::BlendMode mode, bool solid) {
+    Package s;
+    s.pkg->composition->background = std::make_unique<S::Vec3>(0.125, 0.25, 0.5);
+    square(s);
+    const auto n = square(s);
+    s.pkg->composition->nodes[n]->blend = mode;
+    if (solid) with_mesh(s);
+    return snapshots(s)[0];
+  };
+  const auto step = [](const Bytes& b) { return root(b).overlay()->steps()->Get(0); };
+  const Bytes normal = frame(S::BlendMode::Normal, false), multiply = frame(S::BlendMode::Multiply, false);
+  EXPECT_FALSE(step(normal)->base());
+  EXPECT_FALSE(draws(normal)[1]->blend());
+  EXPECT_EQ(draws(multiply)[1]->blend(), S::BlendMode::Multiply);
+  EXPECT_FALSE(draws(multiply)[0]->blend());
+  ASSERT_TRUE(step(multiply)->base());
+  EXPECT_EQ(step(multiply)->base()->y(), 0.25f);
+  // Beside 3D content a Plus draw has no background to lie on: what is below it is the picture of the 3D.
+  const Bytes over = frame(S::BlendMode::Plus, true);
+  EXPECT_EQ(draws(over)[1]->blend(), S::BlendMode::Plus);
+  EXPECT_FALSE(step(over)->base());
+  // The base is in the frame's key (scene_test.cpp's flips every other stored byte).
+  std::unique_ptr<S::FrameSnapshotT> x(root(multiply).UnPack());
+  x->overlay->steps[0]->base = std::make_unique<S::Vec3f>(0.125f, 0.25f, 0.75f);
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, x.get()));
+  const Bytes moved(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  EXPECT_NE(ir::frame_key(root(moved)), ir::frame_key(root(multiply)));
+}
+
+TEST(Paints, WhatCannotBeDrawnIsRefusedByName) {
+  struct Case {
+    const char* name;
+    const char* code;
+    const char* says;  // a part of the message
+    std::function<void(Package&)> make;
+  };
+  const auto blend = [](Package& s, std::uint32_t n, S::BlendMode m) { s.pkg->composition->nodes[n]->blend = m; };
+  const auto linear = [](Package& s, std::uint32_t parent = 0) {
+    return s.gradient<Linear>(s.stop_list(red_to_blue(), parent), {0, 0, 0}, {1, 0, 0}, S::Spread::Pad, parent);
+  };
+  const std::vector<Case> cases = {
+      {"a use of a path", "PAINT_INVALID", "which is no gradient",
+       [&](Package& s) { const auto a = square(s), b = square(s); s.paint_with(a, true, b); }},
+      {"a use of itself", "PAINT_INVALID", "which is no gradient",
+       [&](Package& s) { const auto a = square(s); s.paint_with(a, false, a); }},
+      {"a use of nothing", "PAINT_INVALID", "which the composition does not have",
+       [&](Package& s) { s.paint_with(square(s), true, 99); }},
+      {"stops from a gradient", "PAINT_INVALID", "a gradient's stops are a StopList",
+       [&](Package& s) { s.gradient<Linear>(linear(s), {0, 0, 0}, {1, 0, 0}); }},
+      {"a stop outside a list", "PAINT_INVALID", "lies under no StopList",
+       [&](Package& s) { S::NodeKindUnion k; k.Set(S::GradientStopT{}); s.add(std::move(k), 0, "GradientStop"); }},
+      {"a path in a list", "PAINT_INVALID", "which holds GradientStops alone",
+       [&](Package& s) { square(s, s.stop_list({})); }},
+      {"a place that is no number", "PAINT_INVALID", "not finite",
+       [&](Package& s) {
+         const auto a = square(s);
+         s.paint_with(a, true, linear(s), S::PaintUnit::User, Six{1, 0, 0, 1, std::nan(""), 0});
+       }},
+      {"a gradient on a card", "PAINT_UNSUPPORTED", "in-world card",
+       [&](Package& s) { const auto a = square(s, s.group(0, S::Embedding::PlanarInWorld)); s.paint_with(a, true, linear(s)); }},
+      {"a blend of a stop list", "BLEND_UNSUPPORTED", "draws nothing in 2D",
+       [&](Package& s) { blend(s, s.stop_list({}), S::BlendMode::Screen); }},
+      {"a blend on a card", "BLEND_UNSUPPORTED", "in-world card",
+       [&](Package& s) { blend(s, square(s, s.group(0, S::Embedding::PlanarInWorld)), S::BlendMode::Plus); }},
+      {"a blend beside 3D", "BLEND_UNSUPPORTED", "3D content",
+       [&](Package& s) { s.mesh(0); blend(s, square(s), S::BlendMode::Screen); }},
+      {"a stop's place on a path", "PACKAGE_INVALID", "a GradientStop's place",
+       [&](Package& s) { s.base(square(s), P::StopOffset, constant({0.5})); }},
+      {"an end on a stop list", "PACKAGE_INVALID", "an end of a LinearGradient",
+       [&](Package& s) { s.base(s.stop_list({}), P::GradientTo, constant({1, 0, 0})); }},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.name);
+    Package s;
+    c.make(s);
+    s.t().root = s.frames(1);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d));
+    EXPECT_TRUE(d.contains(c.code)) << messages(d);
+    EXPECT_NE(messages(d).find(c.says), std::string::npos) << messages(d);
+  }
+  // What the rules above leave: a gradient and a blend on one path that shows a fill alone, Plus beside 3D.
+  Package s;
+  const auto n = square(s);
+  with_mesh(s);
+  s.paint_with(n, true, linear(s));
+  blend(s, n, S::BlendMode::Plus);
+  EXPECT_EQ(draws(snapshots(s)[0]).size(), 1u);
+}
+
+}  // namespace
+}  // namespace palladion::eval::test

@@ -58,12 +58,12 @@ def _held_nested():
                      ((P.Square, "A"), (P.Circle, "B"), (P.Dot, "C"), (P.Star, "D"), (P.Triangle, "X")))
     x.at(5.0)
     s = TL.Scene(fps=30)
-    s.timeline = TL.Sequential(TL.Parallel(TL.Sequential(TL.Parallel(a, b), c), d), x)
+    s.timeline = TL.Sequential(TL.Parallel(TL.Sequential(TL.Parallel(a, b), c.until(5.0)), d), x)
     return s, (a, b, c, d, x)
 
 
 def test_the_held_nested_group_is_ordered_as_the_build_places_it(monkeypatch, needs_solver) -> None:
-    """The first read's shape (a group held by a later pin): the solve holds the inner
+    """The first read's shape (a group held by the pinned end of what follows it): the solve holds the inner
     Parallel, so D ends (frame 30) before C begins (frame 120); ordered by the solve, the
     model says so, where the tree proves no order between them."""
     s, (a, b, c, d, x) = _held_nested()
@@ -483,7 +483,7 @@ def _lists_and_compiler(monkeypatch, scene, *handles):
 
 def _held_merged():
     """The held-nested shape with the inner `Parallel`'s leaves taking `a` and `b` off: those
-    two leaves are one play, whose parent the solve holds for the pin after it."""
+    two leaves are one play, whose parent the solve holds for the end pinned after it."""
     s = TL.Scene(fps=30)
     a, b, c, d, x = P.Square(), P.Circle(), P.Dot(), P.Star(), P.Triangle()
     s.add(a, b)
@@ -491,7 +491,7 @@ def _held_merged():
     inner = TL.Parallel(fa, fb)
     late = P.FadeIn(x)
     late.at(5.0)
-    s.timeline = TL.Sequential(TL.Parallel(TL.Sequential(inner, P.FadeIn(c)), P.FadeIn(d)), late)
+    s.timeline = TL.Sequential(TL.Parallel(TL.Sequential(inner, P.FadeIn(c).until(5.0)), P.FadeIn(d)), late)
     return s, a, inner, fa
 
 

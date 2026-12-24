@@ -87,6 +87,7 @@ const char* pass_kind_name(gpu::PassKind k) {
     case gpu::PassKind::Native: return "native";
     case gpu::PassKind::HandOff: return "handoff";
     case gpu::PassKind::Timestamp: return "timestamp";
+    case gpu::PassKind::BuildStructures: return "build";
   }
   return "?";
 }
@@ -139,8 +140,9 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
     o += indent + "slot " + std::to_string(i) + " " + t.role + " " +
          (t.kind == gpu::SlotKind::Texture ? "texture fmt " + std::to_string(std::uint32_t(t.format)) + " usage " +
                                                   std::to_string(t.usage) + " samples " + std::to_string(t.samples)
-                                            : std::string("bytes mem ") + std::to_string(std::uint32_t(t.memory))) +
-         (t.lifetime_local ? " lifetime-local" : "") + "\n";
+          : t.kind == gpu::SlotKind::Structure ? std::string("structures")
+                                               : std::string("bytes mem ") + std::to_string(std::uint32_t(t.memory))) +
+         (t.lifetime_local ? " lifetime-local" : "") + (t.recorded ? " recorded" : "") + "\n";
   }
   for (std::size_t i = 0; i < f.passes.size(); ++i) {
     const PassTemplate& p = f.passes[i];
@@ -171,6 +173,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
       o += " cut " + p.cut->extent + "/" + std::to_string(p.cut->finest);
       if (p.cut->combine) o += " combine " + std::to_string(*p.cut->combine);
     }
+    if (p.table) o += " table own" + std::to_string(*p.table);
     o += "\n";
   }
   for (const JudgedPoint& j : f.judged) {
@@ -187,7 +190,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
     o += "\n";
   }
   if (!f.capacities.empty()) {
-    o += indent + "capacities:";
+    o += indent + (f.node_capacities ? "capacities of the node:" : "capacities:");
     for (const std::string& c : f.capacities) o += " " + c;
     o += "\n";
   }
@@ -197,7 +200,126 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
 
 // ---- Lowering helpers -----------------------------------------------------------------------------------------
 
-/// What a fragment names that it has not, or "".
+/// Whether port `port` of link `link` (of `links`) is where a fused form reads a product it elides. A reduction's
+/// producers are siblings, not a chain: only the last link reads an elided port, and every producer input is from
+/// outside.
+bool elided_port(const FusedForm& F, std::size_t links, std::uint32_t link, std::uint32_t port) {
+  return F.reduction_steps ? link + 1 == links && port == F.chain[1].port : link > 0 && port == F.chain[link].port;
+}
+
+/// The present input from outside its chain that a fused form's fragment names no read of, or "". The form would compute
+/// its output without that input and report nothing. A list's element counts as read through any element with the same
+/// producer (InputShape::first_same). A use of the step's element (SlotRef::kStep) reads as many elements as its pass has
+/// repetitions on the Step axis, and element 0 alone on any other: how many bands or tiles there are is the frame's, not
+/// the list's. An input's ids alone, or a write of it, are no read of it.
+std::string unread_input(const Fragment& f, std::span<const NodeShape> shapes, std::span<const NodeKind* const> kinds,
+                         const FusedForm& F) {
+  for (std::uint32_t l = 0; l < shapes.size(); ++l)
+    for (std::uint32_t p = 0; p < shapes[l].inputs.size(); ++p) {
+      if (elided_port(F, shapes.size(), l, p)) continue;
+      const std::vector<InputShape>& port = shapes[l].inputs[p];
+      for (std::uint32_t e = 0; e < port.size(); ++e) {
+        if (!port[e].type || port[e].first_same != e) continue;
+        const auto reads = [&](const PassTemplate& pt) {
+          const std::uint32_t repetitions = pt.repeat == Axis::Step ? shapes.back().steps : 1;
+          return std::any_of(pt.uses.begin(), pt.uses.end(), [&](const UseTemplate& u) {
+            const SlotRef& r = u.slot;
+            if (r.space != SlotRef::Space::Input || r.link != l || r.index != p || r.product != Port::Main ||
+                u.access == gpu::Access::Write)
+              return false;
+            if (r.element == SlotRef::kStep) return e < repetitions;
+            return std::size_t(r.element) < port.size() && port[std::size_t(r.element)].first_same == e;
+          });
+        };
+        if (std::none_of(f.passes.begin(), f.passes.end(), reads))
+          return "it names no read of element " + std::to_string(e) + " of port '" + kinds[l]->inputs[p].name + "' of link " +
+                 std::to_string(l) + " (" + shapes[l].kind + "), a present input from outside the chain, so it would " +
+                 "ignore it and report nothing: read it, or list the port in the link's `absent` (ChainLink)";
+      }
+    }
+  return {};
+}
+
+/// The component of an input's main product that a pass reads without naming the one that says where it is defined
+/// (Component::defined_by), or "". Named by its index, of the same element in the same repetition: a use of the step's
+/// element is element r in repetition r, as it is bound (element 0 of a list of one), and elements with one producer are
+/// one product (InputShape::first_same). How many bands or tiles there are is the frame's, so on those axes every
+/// element counts. An accumulator writes in the first repetition and reads in each later one. A use of every component
+/// reads both and names neither: a form written for another layout reads its input so.
+std::string undefined_read(const PassTemplate& pt, std::span<const NodeShape> shapes,
+                           std::span<const NodeKind* const> kinds, const RegistrySnapshot& reg) {
+  const auto reads = [](const UseTemplate& u, std::uint32_t rep) {
+    return u.slot.space == SlotRef::Space::Input && u.slot.product == Port::Main &&
+           (u.accumulate ? rep > 0 : u.access != gpu::Access::Write);
+  };
+  for (const UseTemplate& u : pt.uses) {
+    if (u.slot.space != SlotRef::Space::Input) continue;
+    const std::vector<InputShape>& port = shapes[u.slot.link].inputs[u.slot.index];
+    const auto producer = [&](const SlotRef& r, std::uint32_t rep) {
+      const std::size_t e = r.element == SlotRef::kStep ? (port.size() == 1 ? 0 : rep) : std::size_t(r.element);
+      return e < port.size() ? port[e].first_same : ~0u;
+    };
+    const std::uint32_t repetitions = pt.repeat == Axis::None   ? 1
+                                      : pt.repeat == Axis::Step ? shapes.back().steps
+                                                                : std::max(std::uint32_t(port.size()), 2u);
+    for (std::uint32_t rep = 0; rep < repetitions; ++rep) {
+      if (!reads(u, rep)) continue;
+      const std::uint32_t e = producer(u.slot, rep);
+      const Form* form = e == ~0u ? nullptr : reg.form(port[e].form);
+      if (!form) continue;
+      for (std::size_t k = 0; k < form->components.size(); ++k) {
+        const Component& c = form->components[k];
+        if (c.defined_by.empty() || (u.slot.component != SlotRef::kAll && u.slot.component != k)) continue;
+        const bool named = std::any_of(pt.uses.begin(), pt.uses.end(), [&](const UseTemplate& v) {
+          return reads(v, rep) && v.slot.link == u.slot.link && v.slot.index == u.slot.index && producer(v.slot, rep) == e &&
+                 v.slot.component < form->components.size() && form->components[v.slot.component].name == c.defined_by;
+        });
+        if (!named)
+          return "reads component '" + c.name + "' of form '" + form->id + "' (element " + std::to_string(e) + " of port '" +
+                 kinds[u.slot.link]->inputs[u.slot.index].name + "'" +
+                 (shapes.size() > 1 ? " of link " + std::to_string(u.slot.link) : std::string()) + ") and does not name '" +
+                 c.defined_by + "', which says where it is defined (Component::defined_by): elsewhere its content is undefined";
+      }
+    }
+  }
+  return {};
+}
+
+/// What a fragment's tables break of their declaration (exec.h, PassTemplate::table), or "": each is an own Stream slot,
+/// read by the passes that name it, each with one use of it, and by no other pass.
+std::string check_tables(const Fragment& f) {
+  std::vector<std::uint8_t> table(f.slots.size());
+  for (std::size_t p = 0; p < f.passes.size(); ++p) {
+    const PassTemplate& pt = f.passes[p];
+    if (!pt.table) continue;
+    const std::string where = "pass " + std::to_string(p) + " '" + pt.name + "' names own slot " + std::to_string(*pt.table) +
+                              " as its table";
+    if (*pt.table >= f.slots.size()) return where + ", and the fragment has " + std::to_string(f.slots.size());
+    const SlotTemplate& s = f.slots[*pt.table];
+    if (s.kind != gpu::SlotKind::Bytes || s.memory != gpu::Memory::Stream) return where + ", which is no Stream slot";
+    if (pt.kind == gpu::PassKind::Copy || pt.kind == gpu::PassKind::Fill)
+      return where + ", and a " + pass_kind_name(pt.kind) + " pass has no kernel to read it";
+    if (pt.flags & gpu::kPassNoAddress) return where + ", and the pass is handed no address (kPassNoAddress)";
+    table[*pt.table] = 1;
+  }
+  for (std::size_t p = 0; p < f.passes.size(); ++p) {
+    const PassTemplate& pt = f.passes[p];
+    const std::string where = "pass " + std::to_string(p) + " '" + pt.name + "'";
+    std::size_t reads = 0;
+    for (const UseTemplate& u : pt.uses) {
+      if (u.slot.space != SlotRef::Space::Own || u.slot.index >= table.size() || !table[u.slot.index]) continue;
+      if (pt.table != u.slot.index)
+        return where + " uses own slot " + std::to_string(u.slot.index) + ", a table it does not name as its own";
+      if (u.access != gpu::Access::Read) return where + " writes its table, which only its record callback does";
+      ++reads;
+    }
+    if (pt.table && reads != 1)
+      return where + " has " + std::to_string(reads) + " uses of its table, own slot " + std::to_string(*pt.table) + ", not one Read";
+  }
+  return {};
+}
+
+/// What a fragment names that it has not, or, of a fused form's, a present input it does not read; or "".
 std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes, std::span<const NodeKind* const> kinds,
                            std::span<const PortForms* const> forms, const RegistrySnapshot& reg, const FusedForm* fusion) {
   const auto comps = [&](const std::string& form) -> std::size_t {
@@ -208,6 +330,10 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
     const SlotTemplate& t = f.slots[s];
     if (t.kind == gpu::SlotKind::Texture && t.format == gpu::Format::Undefined)
       return "own slot " + std::to_string(s) + " '" + t.role + "' is a texture with no format";
+    if (t.recorded && (t.kind != gpu::SlotKind::Bytes || t.memory != gpu::Memory::Stream))
+      return "own slot " + std::to_string(s) + " '" + t.role + "' is written as it is recorded, which only a Stream slot is";
+    if (t.kind == gpu::SlotKind::Structure && t.memory != gpu::Memory::Scratch)
+      return "own slot " + std::to_string(s) + " '" + t.role + "' holds structures in other memory than Scratch";
   }
   for (std::size_t p = 0; p < f.passes.size(); ++p) {
     const PassTemplate& pt = f.passes[p];
@@ -224,10 +350,7 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
           break;
         case SlotRef::Space::Input: {
           if (r.index >= sh.inputs.size()) return where + " names input port " + std::to_string(r.index);
-          // A reduction's producers are siblings, not a chain. Only the last
-          // link reads an elided port; all producer inputs remain available.
-          if (fusion && (fusion->reduction_steps ? r.link + 1 == shapes.size() && r.index == fusion->chain[1].port
-                                                 : r.link > 0 && r.index == fusion->chain[r.link].port))
+          if (fusion && elided_port(*fusion, shapes.size(), r.link, r.index))
             return where + " reads the product the fused form elides (link " + std::to_string(r.link) + ", port " +
                    std::to_string(r.index) + ")";
           const auto& port = sh.inputs[r.index];
@@ -259,7 +382,9 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
       if ((u.parts != 0 || u.accumulate) && u.access == gpu::Access::Read)
         return where + " declares a read as a part or an accumulator";
     }
+    if (std::string e = undefined_read(pt, shapes, kinds, reg); !e.empty()) return where + " " + e;
   }
+  if (std::string e = check_tables(f); !e.empty()) return e;
   for (const JudgedPoint& j : f.judged) {
     if (j.readbacks.empty()) return "judged point '" + j.name + "' reads no readback slot";
     if (j.readbacks.size() > kMaxReadbacksPerPoint)
@@ -275,7 +400,9 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
     return "it names " + std::to_string(f.capacities.size()) + " capacities, past the " +
            std::to_string(kMaxCapacitiesPerFragment) +
            " a judgement holds without allocating";
-  return {};
+  // Here, over the fragment made for this match: which inputs are present is the graph's, and which a form reads is its
+  // fragment's for that shape, so the registry can see neither.
+  return fusion ? unread_input(f, shapes, kinds, *fusion) : std::string();
 }
 
 /// Whether a pass of a fragment is a compute dispatch for the bound on one dispatch: a Compute pass, or a Native one with
@@ -497,6 +624,7 @@ Canonical canonical(const Graph& g) {
       }
     }
     e.u32(std::uint32_t(x.frame)).u8(offset_read[i]).u8(x.place_read);
+    if (x.context) e.u32(x.context);
     reach[i] = e.done();
   }
 
@@ -580,6 +708,7 @@ Canonical canonical(const Graph& g) {
     sn.type = x.type;
     sn.ids = ids[v] && x.kind->ids;
     sn.frame = x.frame;
+    sn.context = x.context;
     sn.offset_read = offset_read[v];
     sn.place_read = x.place_read;
     for (const auto& port : x.inputs) {
@@ -625,6 +754,12 @@ Canonical canonical(const Graph& g) {
   e.u64(s.roots.size());
   for (const Root& r : s.roots) e.u8(std::uint8_t(r.kind)).u32(r.node);
   e.u32(s.picture);
+  // Only where there are any, so that every other shape has the hash it had.
+  if (const auto others = std::ranges::count_if(s.nodes, [](const ShapeNode& x) { return x.context != 0; })) {
+    e.u64(std::uint64_t(others));
+    for (std::uint32_t i = 0; i < s.nodes.size(); ++i)
+      if (s.nodes[i].context) e.u32(i).u32(s.nodes[i].context);
+  }
   s.hash = e.done();
   return c;
 }
@@ -645,7 +780,8 @@ std::string Plan::print() const {
     const PlanNode& n = nodes[i];
     o += "node " + std::to_string(i) + " " + n.shape.kind + " group " + n.group + " steps " +
          std::to_string(n.shape.steps) + (n.shape.ids ? " ids" : "") +
-         (n.frame ? " frame " + std::to_string(n.frame) : std::string()) + " type " + to_string(n.shape.type);
+         (n.frame ? " frame " + std::to_string(n.frame) : std::string()) +
+         (n.context ? " context " + std::to_string(n.context) : std::string()) + " type " + to_string(n.shape.type);
     for (const auto& [k, v] : n.shape.shape) o += " " + k + "=" + fmt_value(v);
     o += " inputs";
     for (std::size_t p = 0; p < n.wiring.size(); ++p) {
@@ -676,6 +812,10 @@ std::string Plan::print() const {
         o += "  member " + n.members[m] + " with ids\n";
         print_fragment(o, n.ids_fragments[m], "    ");
       }
+      if (m < n.published_fragments.size() && n.published_fragments[m]) {
+        o += "  member " + n.members[m] + " published\n";
+        print_fragment(o, *n.published_fragments[m], "    ");
+      }
     }
   }
   for (std::size_t i = 0; i < products.size(); ++i) {
@@ -683,7 +823,7 @@ std::string Plan::print() const {
     o += "product " + std::to_string(i) + " node " + std::to_string(p.node) + (p.port == Port::Ids ? " ids" : " main") +
          " form " + p.form + " " + storage_name(p.storage) + " reads " + std::to_string(p.reads) +
          (p.root ? " root" : "") + (p.offset_read ? " offset-read" : "") + (p.place_read ? " place-read" : "") +
-         (p.recyclable ? " recyclable" : "") + "\n";
+         (p.context_read ? " context-read" : "") + (p.recyclable ? " recyclable" : "") + "\n";
   }
   for (std::size_t i = 0; i < chains.size(); ++i) {
     o += "chain " + std::to_string(i) + " " + chains[i].id + " nodes";
@@ -798,7 +938,7 @@ void runs(Plan& P, const GraphShape& s, const std::vector<const NodeKind*>& kind
     for (std::size_t k = 0; k + 1 < nodes.size(); ++k) {
       const std::uint32_t q = *P.nodes[nodes[k]].main;
       const PlanProduct& pp = P.products[q];
-      if (pp.reads != 1 || pp.root || pp.offset_read) continue;
+      if (pp.reads != 1 || pp.root || pp.offset_read || pp.context_read) continue;
       run.order.push_back(q);
       if (pp.storage == Storage::Shared) run.shared.push_back(q);
     }
@@ -836,8 +976,9 @@ void runs(Plan& P, const GraphShape& s, const std::vector<const NodeKind*>& kind
 std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, gpu::DeviceClass cls) {
   std::vector<std::string> out;
   // A shape of `kind` read by an implementation whose input forms are `forms`: every port present, one element of its
-  // declared type, each parameter at its first value.
-  const auto shape_of = [&](const NodeKind& kind, const std::vector<std::vector<std::string>>& forms) {
+  // declared type (none on a port of `absent`), each parameter at its first value.
+  const auto shape_of = [&](const NodeKind& kind, const std::vector<std::vector<std::string>>& forms,
+                            const std::vector<std::uint32_t>& absent = {}) {
     NodeShape s;
     s.kind = kind.id;
     Params params;
@@ -852,6 +993,11 @@ std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, 
     std::vector<std::vector<std::optional<ProductType>>> types;
     for (std::size_t p = 0; p < kind.inputs.size(); ++p) {
       const PortDecl& d = kind.inputs[p];
+      if (std::find(absent.begin(), absent.end(), p) != absent.end()) {
+        s.inputs.push_back({InputShape{}});
+        types.push_back({std::nullopt});
+        continue;
+      }
       ProductType t;
       t.domain = d.domain;
       t.structure = d.structure;
@@ -868,11 +1014,14 @@ std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, 
     return s;
   };
   const PlanContext ctx{cls, 1, 1, {}};
-  const auto check = [&](const std::string& who, const Executable& exec, const std::vector<NodeShape>& shapes) {
+  const auto check = [&](const std::string& who, const Executable& exec, const std::vector<NodeShape>& shapes,
+                         const std::vector<const NodeKind*>& kinds, const FusedForm* fusion) {
     if (!exec.plan) return;
     try {
       const Fragment f = exec.plan(shapes, ctx);
       if (std::string e = check_cost(f, exec.regional, cls); !e.empty()) out.push_back(who + ": " + e);
+      if (fusion)
+        if (std::string e = unread_input(f, shapes, kinds, *fusion); !e.empty()) out.push_back(who + ": " + e);
     } catch (const std::exception& x) {
       out.push_back(who + ": its fragment callback threw on the synthesized shape: " + x.what());
     } catch (...) {
@@ -884,11 +1033,12 @@ std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, 
     const NodeKind* kind = registry.kind(impl->kind);
     if (!kind) continue;
     check("implementation '" + impl->id + "' of '" + impl->kind + "'", impl->exec,
-          {shape_of(*kind, impl->forms.inputs)});
+          {shape_of(*kind, impl->forms.inputs)}, {kind}, nullptr);
   }
   for (const FusedForm* f : registry.fused_forms()) {
     if (!f->runs_on(cls)) continue;
     std::vector<NodeShape> shapes;
+    std::vector<const NodeKind*> kinds;
     bool known = true;
     for (std::size_t l = 0; l < f->chain.size(); ++l) {
       const NodeKind* kind = registry.kind(f->chain[l].kind);
@@ -898,9 +1048,12 @@ std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, 
       }
       // A reduction's producer link stands for each of its producers.
       const std::size_t times = f->reduction_steps && l + 1 < f->chain.size() ? f->reduction_steps : 1;
-      for (std::size_t k = 0; k < times; ++k) shapes.push_back(shape_of(*kind, {}));
+      for (std::size_t k = 0; k < times; ++k) {
+        shapes.push_back(shape_of(*kind, {}, f->chain[l].absent));
+        kinds.push_back(kind);
+      }
     }
-    if (known) check("fused form '" + f->id + "'", f->exec, shapes);
+    if (known) check("fused form '" + f->id + "'", f->exec, shapes, kinds, f);
   }
   return out;
 }
@@ -923,6 +1076,8 @@ std::vector<ProvisionalCost> Plan::provisional_costs() const {
     const PlanNode& n = nodes[v];
     for (std::size_t m = 0; m < n.fragments.size(); ++m) add(v, n.members[m], false, n.fragments[m]);
     for (std::size_t m = 0; m < n.ids_fragments.size(); ++m) add(v, n.members[m], true, n.ids_fragments[m]);
+    for (std::size_t m = 0; m < n.published_fragments.size(); ++m)
+      if (n.published_fragments[m]) add(v, n.members[m], false, *n.published_fragments[m]);
   }
   for (const PlanChain& c : chains) {
     add(c.nodes.back(), c.id, false, c.fragment);
@@ -991,6 +1146,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     if (!kinds[i]) return fail(who(i) + ": the kind is not registered", i);
     pn.group = std::string(preset.group(sn.kind));
     pn.frame = sn.frame;
+    pn.context = sn.context;
     if (pn.group.empty())
       return fail(who(i) + ": the preset resolved no implementation of the kind on " + gpu::className(cls), i);
     for (const Implementation* impl : reg.members(sn.kind, pn.group)) {
@@ -1075,7 +1231,8 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     m.reads = std::uint32_t(readers[i].size());
     m.offset_read = sn.offset_read;
     m.place_read = sn.place_read;
-    const bool shared = kinds[i]->reuse == Reuse::Shared || sn.offset_read || sn.place_read;
+    for (const auto& [r, p, e] : readers[i]) m.context_read |= kinds[r]->inputs[p].other_contexts;
+    const bool shared = kinds[i]->reuse == Reuse::Shared || sn.offset_read || sn.place_read || m.context_read;
     m.storage = shared ? Storage::Shared : Storage::Local;
     if (const Form* f = reg.form(m.form); f && f->surface) m.storage = Storage::Local;
     pn.main = std::uint32_t(P.products.size());
@@ -1105,7 +1262,8 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
       const auto q = *P.nodes[node].main;
       const auto& product = P.products[q];
       const Form* form = reg.form(product.form);
-      if (product.reads != 1 || product.root || product.offset_read || !form || form->surface || form->rounding.empty())
+      if (product.reads != 1 || product.root || product.offset_read || product.context_read || !form || form->surface ||
+          form->rounding.empty())
         return false;
       c.elides.push_back(q);
       if (product.storage == Storage::Shared) c.shared.push_back(q);
@@ -1113,24 +1271,29 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     };
     for (const FusedForm* F : reg.fused_forms()) {
       if (!F->runs_on(cls)) continue;
-      // A link written for a step count (ChainLink::steps) matches a node of exactly that count, its own shape's.
-      const auto steps_hold = [&](const ChainLink& link, std::uint32_t node) {
-        return link.steps == 0 || P.nodes[node].shape.steps == link.steps;
+      // A link holds a node of its kind and group; written for a step count (ChainLink::steps), one of exactly that
+      // count, its own shape's; with ports it needs absent (ChainLink::absent), one with no product on any of them; of
+      // a form without ids (FusedForm::without_ids), one whose ids nothing demands.
+      const auto holds = [&](const ChainLink& link, std::uint32_t node) {
+        const PlanNode& n = P.nodes[node];
+        return n.shape.kind == link.kind && n.group == link.group && (link.steps == 0 || n.shape.steps == link.steps) &&
+               !(F->without_ids && n.shape.ids) &&
+               std::all_of(link.absent.begin(), link.absent.end(), [&](std::uint32_t p) {
+                 return std::none_of(n.shape.inputs[p].begin(), n.shape.inputs[p].end(),
+                                     [](const InputShape& in) { return in.type.has_value(); });
+               });
       };
       if (F->reduction_steps) {
         const auto& source = F->chain[0];
         const auto& sink = F->chain[1];
         for (std::uint32_t r = 0; r < N; ++r) {
-          if (s.nodes[r].kind != sink.kind || P.nodes[r].group != sink.group ||
-              P.nodes[r].shape.steps != F->reduction_steps || !steps_hold(sink, r)) continue;
+          if (P.nodes[r].shape.steps != F->reduction_steps || !holds(sink, r)) continue;
           const auto& list = s.nodes[r].inputs[sink.port];
           if (list.size() != F->reduction_steps) continue;
           PlanChain c;
           c.id = F->id;
           for (const auto& input : list) {
-            if (input.from != InputShape::From::Node || s.nodes[input.node].kind != source.kind ||
-                P.nodes[input.node].group != source.group || !steps_hold(source, input.node) || !elide(c, input.node))
-              break;
+            if (input.from != InputShape::From::Node || !holds(source, input.node) || !elide(c, input.node)) break;
             c.nodes.push_back(input.node);
           }
           if (c.nodes.size() != list.size()) continue;
@@ -1140,9 +1303,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         continue;
       }
       for (std::uint32_t n0 = 0; n0 < N; ++n0) {
-        if (s.nodes[n0].kind != F->chain[0].kind || P.nodes[n0].group != F->chain[0].group ||
-            !steps_hold(F->chain[0], n0))
-          continue;
+        if (!holds(F->chain[0], n0)) continue;
         PlanChain c;
         c.id = F->id;
         c.nodes = {n0};
@@ -1152,8 +1313,8 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
           ok = elide(c, prev);
           if (!ok) break;
           const auto& [r, port, element] = readers[prev][0];
-          ok = s.nodes[r].inputs[port][element].from == InputShape::From::Node && s.nodes[r].kind == F->chain[l].kind &&
-               P.nodes[r].group == F->chain[l].group && port == F->chain[l].port && steps_hold(F->chain[l], r);
+          ok = s.nodes[r].inputs[port][element].from == InputShape::From::Node && port == F->chain[l].port &&
+               holds(F->chain[l], r);
           // A list link elides the whole port. Even one distinct reader per view cannot turn
           // a reduction into a chain. The reader above witnesses presence; steps counts the
           // longest list or the composite's full exposure, even for a held input.
@@ -1188,6 +1349,21 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
           return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e, i);
         (with_ids ? pn.ids_fragments : pn.fragments).push_back(std::move(f));
       }
+    }
+    // Where the node may be published, and with nothing but its main product (Executable::plan_published).
+    if (P.products[*pn.main].storage != Storage::Shared || pn.shape.ids) continue;
+    for (std::size_t m = 0; m < impls[i].size(); ++m) {
+      const Implementation* impl = impls[i][m];
+      if (!impl->exec.plan_published) continue;
+      Fragment f = impl->exec.plan_published({&pn.shape, 1}, P.context);
+      const PortForms* forms = &impl->forms;
+      std::string e = check_fragment(f, {&pn.shape, 1}, {&k, 1}, {&forms, 1}, reg, nullptr);
+      if (e.empty()) e = check_cost(f, impl->exec.regional, cls);
+      if (e.empty() && (impl->exec.regional || f.recyclable))
+        e = "a published product's own fragment is of no regional implementation, and it recycles nothing";
+      if (!e.empty()) return fail(who(i) + ", implementation '" + impl->id + "' published: " + e, i);
+      pn.published_fragments.resize(impls[i].size());
+      pn.published_fragments[m] = std::move(f);
     }
   }
   // A main product a member declares recyclable is marked (Fragment::recyclable), with or without its ids.

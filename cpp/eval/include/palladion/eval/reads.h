@@ -63,12 +63,15 @@
 // captures. They are computed to a fixpoint over the graph.
 #pragma once
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
@@ -141,8 +144,12 @@ struct ReadSource {
 /// For any read by what it names (in range: read_entry_invalid).
 std::vector<ReadSource> read_sources(const schema::Composition& composition, const ReadAt& read);
 
-/// The Read leaves an expression reaches, by Composition.reads index (sorted, unique).
-std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots);
+/// The Read leaves an expression reaches, by Composition.reads index (sorted, unique). With `reading`, reading_nodes of
+/// the graph, only what holds one is walked: for a caller that asks of every expression of a package.
+std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots,
+                                    std::span<const char> reading = {});
+/// Per node of the graph, whether it is a Read or reaches one.
+std::vector<char> reading_nodes(const Graph& graph);
 
 /// The binding time of a ProgressClip's value over its span, for the static path
 /// (K1.e): Time when its expression (`outputs`, on a property of `components`)
@@ -155,13 +162,35 @@ bool progress_clip_varies(const schema::ScenePackage& package, const Graph& grap
 
 /// A step of evaluation at an instant (the header).
 struct EvalStep {
-  enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry };
+  /// Gradient: the gradients a node's fill and stroke use (scene.h NodePaints), which follow their definitions'
+  /// properties and the node's geometry; nothing but a Content step waits for it. Evaluation drops it on a node that uses
+  /// none. One that uses a SoftPicture follows the Content step of its source too, and what places the source to it.
+  /// Content: what the picture of a node and its subtree shows, in the node's own space. It computes nothing: it varies
+  /// where that does. Evaluation drops it on a node no SoftPicture names.
+  enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry, Gradient, Content };
   Kind kind = Kind::Property;
   std::uint32_t node = 0;
   schema::PropertyId property = schema::PropertyId::Translation;  // Kind::Property only
   /// The live reads its expressions read: their values are taken before it runs.
   std::vector<std::uint32_t> reads;
+  bool operator==(const EvalStep&) const = default;
 };
+
+/// Lists of steps in one table, for the thousands of steps of a scene.
+struct StepLists {
+  std::vector<std::uint32_t> starts, steps;  // list i is steps[starts[i]] up to steps[starts[i + 1]]
+  std::size_t size() const { return starts.empty() ? 0 : starts.size() - 1; }
+  bool empty() const { return size() == 0; }
+  std::span<const std::uint32_t> operator[](std::size_t i) const {
+    return {steps.data() + starts[i], steps.data() + starts[i + 1]};
+  }
+  bool operator==(const StepLists&) const = default;
+};
+
+/// Kahn's order of the steps `deps` lists (with `users`, its transpose): among the steps ready, the earliest first, as a
+/// heap of them gives it, in about linear time where nearly every step becomes ready in its natural place. Fewer than
+/// every step where the lists hold a cycle.
+std::vector<std::uint32_t> earliest_ready_order(const StepLists& deps, const StepLists& users);
 
 struct ReadGraph {
   /// Every step, dependencies first.
@@ -173,7 +202,7 @@ struct ReadGraph {
   /// position by step_index. Empty when the package has no read, no Geometry
   /// track, no Morph path and no external StepClip (the steps then run node by node,
   /// and nothing runs part of a scene: captures.h).
-  std::vector<std::vector<std::uint32_t>> waits;
+  StepLists waits;
   std::vector<std::vector<std::uint32_t>> read_steps;
   std::vector<std::uint32_t> position;
   /// Per node, whether its geometry step does not wait for its transform step: a node
@@ -192,6 +221,7 @@ struct ReadGraph {
   /// so it waits for its geometry step's waits but its transform step (whose world holds the
   /// camera), and for warp_waits. Empty when no node is.
   std::vector<char> capture_in_view;
+  bool operator==(const ReadGraph&) const = default;
 };
 
 /// A node a read reaches, and the frame its ancestors stop at: those strictly below
@@ -232,6 +262,61 @@ void read_targets(const schema::Composition& comp, const schema::Read& read,
 
 /// A step's index in node-major order: per node, its properties by id, then its
 /// transform, paint and geometry (`property` counts for Kind::Property only).
+/// What a node's Gradient step reads of the gradient it uses, and of each stop of that one's list.
+inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo};
+/// An ImagePaint's, which move it before a use's place.
+inline constexpr schema::PropertyId kImageProps[] = {schema::PropertyId::Translation, schema::PropertyId::Angle, schema::PropertyId::Scale};
+inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
+                                                    schema::PropertyId::Opacity};
+/// A shader of the package, or a value of one (package.fbs Shader).
+inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue; }
+/// A node that only what uses it sees (package.fbs LinearGradient).
+inline bool is_definition(schema::NodeKind k) {
+  return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
+         k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
+         k == schema::NodeKind::Table || is_shader(k);
+}
+/// Whether a node counts in its parent's box and layout (package.fbs Part).
+inline bool takes_room(schema::Part part) { return part == schema::Part::Content || part == schema::Part::Source; }
+/// The nearest node that is `user` or above it and also `source` or above it (each parent before its children), or -1.
+template <class Parent>
+std::int32_t common_above(std::uint32_t user, std::uint32_t source, Parent&& parent) {
+  std::int32_t a = std::int32_t(user), b = std::int32_t(source);
+  while (a != b) (a > b ? a : b) = parent(std::uint32_t(a > b ? a : b));
+  return a;
+}
+/// A sibling's key in the 2D paint order (its ZIndex, then its PaintRank, a NaN as 0; ties by node order): a clip below
+/// its siblings and a mask above them, whatever they hold (package.fbs Part).
+inline std::pair<double, double> paint_key(schema::Part part, double z, double rank) {
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  if (part == schema::Part::Clip) return {-inf, -inf};
+  if (part == schema::Part::Mask) return {inf, inf};
+  return {std::isnan(z) ? 0.0 : z, std::isnan(rank) ? 0.0 : rank};
+}
+/// Whether a node paints with a definition (package.fbs PaintUse).
+inline bool uses_paint(const schema::Node& n) {
+  if (const schema::Surface* s = n.kind_as_Surface()) return s->maps() && s->maps()->size();
+  const schema::Path2D* path = n.kind_as_Path2D();
+  return path && (path->fill_paint() || path->stroke_paint());
+}
+/// Those uses.
+inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
+  std::vector<const schema::PaintUse*> out;
+  if (const schema::Path2D* path = n.kind_as_Path2D())
+    for (const schema::PaintUse* use : {path->fill_paint(), path->stroke_paint()})
+      if (use) out.push_back(use);
+  if (const schema::Surface* s = n.kind_as_Surface(); s && s->maps())
+    for (const schema::SurfaceMap* m : *s->maps())
+      if (m->paint()) out.push_back(m->paint());
+  return out;
+}
+/// The StopList of a gradient node; 0xFFFFFFFF for none, and for any other node.
+inline std::uint32_t stops_of(const schema::Node& n) {
+  if (const auto* g = n.kind_as_LinearGradient()) return g->stops();
+  if (const auto* g = n.kind_as_RadialGradient()) return g->stops();
+  return 0xFFFFFFFFu;
+}
+
 std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, schema::PropertyId property = {});
 /// Why a read of `node` on `channel` (`property`, `component`, in `frame`) is malformed, or
 /// nothing: the rule each Composition.reads entry is held to, and a read first met at the
@@ -307,6 +392,7 @@ class NodeReach {
 struct LocalPath {
   std::span<const std::uint8_t> verbs;
   std::span<const double> points;
+  std::span<const double> solid = {};  // a surface's points instead: x, y and z of each
 };
 
 /// The box of node `node`'s subtree in `scene` (the header): over every control
@@ -314,8 +400,11 @@ struct LocalPath {
 /// world transform, or through `in_frame(m)` when it is given (R(m) of a read in a
 /// frame); min x, y, z then max x, y, z, and zeros when the subtree has no point.
 /// `children` lists each node's children; `path(i)` gives node i's path, or nothing
-/// for a node without one, whose bounds' corners stand in (a surface): its world
-/// bounds, or its local bounds through `in_frame(m)`. For a StepTrail (trail.h) it gives
+/// for a node without one, whose bounds' corners stand in: its world
+/// bounds, or its local bounds through `in_frame(m)`. For a surface it gives the points it
+/// is drawn by (`solid`: a mesh's, asked for only under a transform that turns it, or a
+/// formula's over its grid), since the box of a turned box is larger than the turned solid's;
+/// with none given, its local bounds stand in. For a StepTrail (trail.h) it gives
 /// the whole polyline's points (no verbs), which the box indexes by segment: the drawn
 /// window's box carried through serves where each output coordinate takes one input
 /// coordinate, and those points, the window's and the head, under any other transform.

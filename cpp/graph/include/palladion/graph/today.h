@@ -3,16 +3,25 @@
 // keys and nothing else.
 //
 //   engine.overlay2d  per distinct overlay step with draws: the step's section hash; the view's frame_size by value, so
-//                     that an overlay under a moving 3D camera keeps its hash.
+//                     that an overlay under a moving 3D camera keeps its hash. Its inputs are two lists, empty for most: the
+//                     parts of kept layers that the step reads (engine.layer2d, cpp/render/coverage2d's kind); and, of a step
+//                     that is laid of layers and of runs of its other draws, those runs' own engine.overlay2d nodes.
 //   engine.view3d     when the 3D section is not empty: the view section's hash, the 3D section's hash, and a step
-//                     selector (0 when scene3_steps is 1, else the step's index).
-//   engine.composite  always: the background and frame_size by value (two blank frames under a 2D zoom keep two
+//                     selector (0 when scene3_steps is 1, else the step's index; under two_views also scene3_steps
+//                     itself, the mean of the steps' light). Its one input is a list of the products that hold the
+//                     surfaces given as a formula, one element per group of them (cpp/render/exprnodes' groups.h).
+//   engine.expr_surface
+//                     per group: what its evaluation reads, over all shutter steps, so every step's view reads one node,
+//                     and surfaces that only move keep their product. The kind is cpp/render/exprnodes'; a registry
+//                     without it refuses a frame that has such a surface.
+//   engine.composite  always: the background, frame_size and look by value (two blank frames under a 2D zoom keep two
 //                     keys), and per shutter step the 3D view's node and the overlay's node, each optional; a list of
 //                     one holds for every step. The picture node. It reads the ids of each port's first element only:
 //                     the entity buffer is composited at the shutter's first step.
-//   engine.out.rgba8, engine.out.nv12, engine.out.surface
+//   engine.out.rgba8, engine.out.nv12, engine.out.surface, engine.out.surface10
 //                     the output kinds, each a root reading the picture and nothing else, with no parameter; one fixed
-//                     form each (N4's): RGBA8 sRGB-encoded, NV12, an encoder's NV12 surface. engine.out.rgba8's product
+//                     form each (N4's): RGBA8 sRGB-encoded, NV12, an encoder's NV12 surface, an encoder's surface of
+//                     10-bit samples. engine.out.rgba8's product
 //                     is the frame cache's stored layout, so a cache write roots it (NodeKind::frame_cache). Which
 //                     outputs are asked for is outside the frame key and the render key.
 //
@@ -22,14 +31,16 @@
 #include <cstdint>
 #include <optional>
 #include <set>
+#include <span>
+#include <vector>
 
 #include "palladion/graph/graph.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::graph {
 
-/// The output kinds: engine.out.rgba8, engine.out.nv12, engine.out.surface.
-enum class OutputKind : std::uint8_t { Rgba8, Nv12, Surface };
+/// The output kinds: engine.out.rgba8, engine.out.nv12, engine.out.surface, engine.out.surface10.
+enum class OutputKind : std::uint8_t { Rgba8, Nv12, Surface, Surface10 };
 /// The output kind's id.
 const char* output_kind_id(OutputKind k);
 
@@ -43,9 +54,55 @@ struct TodayRoots {
   std::set<OutputKind> outputs;
   bool cache_write = false;
   bool ids = false;
+  /// A shutter whose 3D view moves is looked up in two views of the scene (engine.shutter, cpp/render/view3d/shutter.h)
+  /// instead of adding one for each step, where the description is one that takes it: four steps or a multiple of it, one
+  /// overlay at most or eight steps at most with one for each, and no ids asked for. What the node can draw beside is the
+  /// caller's to ask first (view3d::shutter_draws). Where only the light changes, under an overlay that holds still, one
+  /// engine.view3d is enough: under the steps' mean light, or the middle step's where a lamp turns or moves. Under one that
+  /// changes too, each step's light has its own view, as without two views.
+  bool two_views = false;
+  /// The 3D views are engine.lit3d's, which can be in shadow (cpp/render/view3d/lit.h), each over an engine.surfaces of its
+  /// own; not those of engine.shutter.
+  bool lit = false;
+  /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
+  /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
+  bool cards = false;
 };
 
-/// Today's graph of a description, with the roots asked for.
-BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {});
+/// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids, of `ids` where that
+/// is another: a picture that shaders of the package changed since.
+void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::optional<NodeRef> ids = {});
+
+/// Adds the nodes of the surfaces given as a formula: the list that every reader of them takes as its input.
+std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
+
+/// The kinds of a package's shaders (cpp/render/package registers and runs them): what one does to the whole picture from
+/// each pixel alone and from those round it, and the texture one makes, a kind for each form it may be stored in.
+inline constexpr char kPackageEffect[] = "package.effect", kPackageFilter[] = "package.filter";
+const char* package_texel_kind(schema::TexelFormat f);
+/// Whether a call's values are read from memory, as they and its handles are more than a pushed block has room for
+/// (cpp/shaderc/src/wrapper.h block_of).
+bool package_values_in_memory(const scene::ShaderCall& call);
+/// A call's parameters, in its kind's order: its hash, whether its values are in memory, and a texture's extent.
+Params package_params(const scene::ShaderCall& call);
+
+/// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, and the runs that it is cut
+/// into, each a step of draws with layers of its own (coverage2d::layered_steps).
+struct LayeredStep {
+  std::vector<Params> layers;
+  struct Run {
+    ir::Hash step;
+    std::vector<Params> layers;
+  };
+  std::vector<Run> runs;
+};
+
+/// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
+/// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
+/// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view of a description of one
+/// 3D step reads, and `drawn` the parameters of the engine.cards2d that draws the rest of them, which comes after.
+BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
+                        std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
+                        const Params* drawn = nullptr);
 
 }  // namespace palladion::graph

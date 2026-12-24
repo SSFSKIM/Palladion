@@ -23,10 +23,11 @@ import math
 from fractions import Fraction
 
 from palladion import expr as X
+from palladion.core.nodes import one_frame
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
-from .animation import Animation, Change, Wait, played
+from .animation import Animation, Change, Wait, played, refuse_passage
 
 
 class LiveMemberRefused(DiagnosticError, NotImplementedError):
@@ -73,6 +74,7 @@ class AnimationGroup(Animation):
         anims = _flatten(animations)
         for a in anims:
             if not isinstance(a, Animation):
+                refuse_passage(a)
                 raise TypeError(f"{type(self).__name__} plays animations, not {type(a).__name__}: a Sequential or a "
                                 "Parallel is a group of the timeline, and an animation group holds animations")
         self.animations = anims
@@ -336,12 +338,14 @@ class AnimationGroup(Animation):
                     f"{_node_name(node)}.{prop} has two writers sharing one clip in {type(self).__name__}: "
                     f"{_written(a)} and {_written(b)}; use a Succession to play them in turn",
                     *(b.site or (None, None)))
-            for k, c in ws:
-                self._holds(k, c)
+            if not one_frame():  # a refusal: the whole compile's
+                for k, c in ws:
+                    self._holds(k, c)
             by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (members[k],))))
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
                               stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
-                              deepens=any(c.deepens for _, c in ws),
+                              deepens=any(c.deepens for _, c in ws), rigid=any(c.rigid for _, c in ws),
+                              level=all(c.level for _, c in ws),
                               chain=_one_chain_of(ws), by=by, conflict=conflict))
         return out
 
@@ -375,7 +379,7 @@ class AnimationGroup(Animation):
         a rate function that never turns back) is asked throughout. The scene's time is
         live state too."""
         s, e = (_exact(x) for x in self.timings[k])
-        if (s == 0 and e == self.max_end_time and (self._linear() or _inside(self.rate_func))) or not _live(c):
+        if (s == 0 and e == self.max_end_time and (self._linear() or self._keeps_inside())) or not _live(c):
             return
         from palladion.expr import call_site
 
@@ -418,6 +422,13 @@ class AnimationGroup(Animation):
             "MANIM_FORM_UNSUPPORTED",
             f"{why} Put the member beside the group in a Parallel: `Parallel({group}({others}), {member})` in place "
             f"of the {group}, the member as written", file, line)
+
+    def _keeps_inside(self) -> bool:
+        """`_inside` of its rate function, asked for every change of every member."""
+        known = self.__dict__.get("_inside_of")
+        if known is None or known[0] is not self.rate_func:
+            known = self.__dict__["_inside_of"] = self.rate_func, _inside(self.rate_func)
+        return known[1]
 
     def _composed(self, ws: list):
         """A single writer on the group's clock. Only the explicit legacy clock
@@ -668,8 +679,11 @@ def _inside(rate) -> bool:
     """Whether a group's rate function keeps a member that spans the group inside its
     window until the end: it never turns back, starts at 0 and stays below 1 before
     progress 1 (where it reaches 1, Manim finishes the member and asks it no more)."""
-    ys = [float(rate(i / 1024)) for i in range(1025)]
-    return ys[0] >= 0 and all(y < 1 for y in ys[:-1]) and all(b >= a for a, b in zip(ys, ys[1:]))
+    def holds(step: int) -> bool:
+        ys = [float(rate(i / 1024)) for i in range(0, 1025, step)]
+        return ys[0] >= 0 and all(y < 1 for y in ys[:-1]) and all(b >= a for a, b in zip(ys, ys[1:]))
+
+    return holds(64) and holds(1)  # nearly every one that does not shows it at a few points
 
 
 def _live(c: Change) -> bool:
@@ -737,7 +751,7 @@ def _node_name(n) -> str:
 
 def _reads_live(exprs) -> bool:
     """Whether any of `exprs` reads live state: a read not captured at a clip's start, or
-    the scene's time."""
+    the scene's time. A constant the compile finds (`Tracker.found_at_build`) is not live."""
     from palladion.ir.schema_fb import ExprOp
 
     stack, seen = list(exprs), set()
@@ -746,7 +760,8 @@ def _reads_live(exprs) -> bool:
         if id(e) in seen:
             continue
         seen.add(id(e))
-        if e.op == ExprOp.Time or (e.op == ExprOp.Read and not e.owner.captured):
+        if e.op == ExprOp.Time or (
+                e.op == ExprOp.Read and not e.owner.captured and not getattr(e.owner.node, "found_at_build", False)):
             return True
         stack.extend(e.args)
     return False

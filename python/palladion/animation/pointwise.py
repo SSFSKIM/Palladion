@@ -30,7 +30,8 @@ handles equal Manim's interpolation of each handle between the subject and the t
 - **Handles** are carried with their anchors, as `VMobject.apply_function` carries them;
   the settings are the subject's, for its whole family, as Manim applies the function to
   the subject (`_warp.receiver_smooths`). A subject that smooths after applying functions
-  (`make_smooth_after_applying_functions`, a plotted graph's default) is refused: Manim
+  (`make_smooth_after_applying_functions`, a plane's and a plotted graph's default) builds where it is
+  straight lines cut finely (`_warp.finely_cut_lines`: a prepared plane), and is refused elsewhere: Manim
   moves its family's handles toward the smoothed target's, which no map of each point
   gives; the same frames come from `ReplacementTransform(subject,
   subject.copy().apply_function(f))`. A handle factor other than Manim's 0.01 is refused,
@@ -57,12 +58,13 @@ import math
 import numpy as np
 
 from palladion import expr as X
+from palladion.mobject.lag import lagged
 from palladion.rate import smooth
 
 from ._base import ManimAnimation
 from ._complex import Traced, traced_complex
-from ._warp import (WarpRefused, Z, affine_map, bind, captured, check_depth, keeps_z, live_reads, point_map, reads,
-                    receiver_smooths, smoothing_keeps, warped, zero)
+from ._warp import (WarpRefused, Z, affine_map, bind, captured, check_depth, finely_cut_lines, keeps_z, live_reads,
+                    point_map, reads, receiver_smooths, smoothing_keeps, warped, zero)
 from .recorded import Recorded
 
 # Manim's (utils/paths.py, constants.py).
@@ -223,21 +225,26 @@ class _PointwiseWarp(ManimAnimation):
         # smooths its handles after a function is refused (the module's docstring).
         what = type(self).__name__
         if receiver_smooths(self.mobject, what, affine=self._affine, site=self.site) and not (
-                self._affine and smoothing_keeps(self.mobject.family_members_with_points())):
+                (smoothing_keeps if self._affine else finely_cut_lines)(self.mobject.family_members_with_points())):
             args, note = self._remedy_args()
+            cut = ("Cut its lines first, before the timeline, and it builds: `mob.prepare_for_nonlinear_transform()`. "
+                   if not self._affine and hasattr(self.mobject, "prepare_for_nonlinear_transform")
+                   and all(len(m.points) == 4 for m in self.mobject.family_members_with_points()
+                           if getattr(m, "_PATH", False)) else "")
             raise WarpRefused(
                 "MANIM_FORM_UNSUPPORTED",
                 f"{what}: {self.mobject!r} smooths its handles after applying a function "
                 "(make_smooth_after_applying_functions), and smoothing changes them (a corner, a curve, a glyph), so "
                 "Manim moves its family's handles toward the smoothed target's, which no map of each point gives. "
-                "The same frames come from a morph to a copy mapped and smoothed as Manim's target is: "
+                f"{cut}To move each point as the function sends it, corners kept, make it with "
+                "`make_smooth_after_applying_functions=False`. The same frames as Manim's come from a morph to a copy mapped and smoothed as its target is: "
                 f"`target = mob.copy()`, then `VGroup(*target.family_members_with_points()).{self._remedy_map()}"
                 f".make_smooth()`, then `ReplacementTransform(mob, target, {args})` in its place (mob being "
                 f"{self.mobject!r}; later reads read `target`{note}). The copy is of mob as authored, where Manim "
                 "copies it when the animation begins: where the timeline changed mob before this animation, make "
                 "the same changes on the copy before mapping it (after `mob.animate.shift(v)`, "
                 "`target = mob.copy().shift(v)`)", *self.site)
-        return warped(self, self.mobject.family_members_with_points())
+        return lagged(self.mobject, warped(self, self.mobject.family_members_with_points()), self.lag_ratio)
 
     def _remedy_map(self) -> str:
         """The map, as the call that applies it to a copy's members (the smoothing refusal)."""
@@ -278,9 +285,8 @@ class _PointwiseWarp(ManimAnimation):
                                       "warp with a Homotopy, whose map Manim applies at every frame")
         image = captured(self._image)
         path = path_map(image, self.path_arc, self._sign)
-        n = len(members)
-        for i, member in enumerate(members):
-            def fn(p, x, y, i=i, member=member):  # the traced path, its progress the member's alpha
+        for member, i, n in members:
+            def fn(p, x, y, i=i, n=n, member=member):  # the traced path, its progress the member's alpha
                 return point_map(path, member, x, y, {2: self.alpha(p, i, n)}, type(self).__name__)
 
             compiler.warp(member.node, fn, during=compiler.clock(self))

@@ -10,6 +10,8 @@
 #include <cmath>
 #include <functional>
 #include <numbers>
+#include <queue>
+#include <random>
 #include <string_view>
 #include <thread>
 
@@ -420,7 +422,7 @@ TEST(Reads, ReadDependentClipEndsGiveTheSameFramesInAnyOrder) {
       pool.emplace_back([&, k] {
         for (std::int64_t f = frames - 1 - k; f >= 0; f -= 4) {
           ir::Diagnostics d;
-          if (auto bytes = shared->snapshot(f, steps, d)) threaded[std::size_t(f)] = std::move(*bytes);
+          if (auto bytes = shared->snapshot(f, {steps}, d)) threaded[std::size_t(f)] = std::move(*bytes);
         }
       });
     for (auto& th : pool) th.join();
@@ -1441,7 +1443,7 @@ TEST(ExprPaths, ATrackerDrivenPathIsTheSamePathComputedOutsideAtFramesAndBetween
     ASSERT_EQ(draw->geometry_type(), S::Geometry2D::InlinePath);
     const auto* in = draw->geometry_as_InlinePath();
     EXPECT_EQ(std::vector<std::uint8_t>(in->verbs()->begin(), in->verbs()->end()), verbs_of(TrackedPath::kVerbs));
-    const double v = tp.value(e->step_times(20, 4)[k]);
+    const double v = tp.value(e->step_times(20, {4})[k]);
     EXPECT_EQ(in->points()->Get(1)->x(), float(v));
     EXPECT_EQ(in->points()->Get(2)->y(), float(v * v));
   }
@@ -1659,7 +1661,7 @@ TEST(ExprPaths, FramesAreTheSameBytesInAnyOrderOnAnyThreadWithOrWithoutTheSelfCh
       pool.emplace_back([&, k] {
         for (std::int64_t f = frames - 1 - k; f >= 0; f -= 4) {
           ir::Diagnostics d;
-          if (auto bytes = shared->snapshot(f, steps, d)) threaded[std::size_t(f)] = std::move(*bytes);
+          if (auto bytes = shared->snapshot(f, {steps}, d)) threaded[std::size_t(f)] = std::move(*bytes);
         }
       });
     for (auto& th : pool) th.join();
@@ -1861,6 +1863,42 @@ TEST(ExprPaths, AClosedPathWithEveryPointFiniteKeepsItsClose) {
   std::vector<std::pair<float, float>> pts;
   for (const S::Vec2f* q : *in->points()) pts.emplace_back(q->x(), q->y());
   EXPECT_EQ(pts, (std::vector<std::pair<float, float>>{{0, 0}, {1, 1}, {2, 0}, {1, -1}, {0, 0}, {3, 3}}));
+}
+
+TEST(Reads, TheEarliestReadyOrderIsTheOrderAHeapGives) {
+  // Graphs whose dependencies nearly all come before their step, a few after it by any distance, which can close a
+  // cycle: the order is the one a min-heap of the ready steps gives, stopped short where it stops.
+  std::mt19937 rng(11);
+  for (int round = 0; round < 300; ++round) {
+    const std::uint32_t steps = 1 + std::uint32_t(rng() % 700);
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> waits;  // (step, what it waits for)
+    for (std::uint32_t s = 1; s < steps; ++s)
+      for (std::uint32_t k = rng() % 3; k-- > 0;) waits.emplace_back(s, std::uint32_t(rng() % s));
+    for (std::uint32_t k = rng() % 12; k-- > 0;)
+      if (const std::uint32_t s = rng() % steps, dep = rng() % steps; dep > s) waits.emplace_back(s, dep);
+    StepLists deps, users;
+    for (StepLists* l : {&deps, &users}) {
+      const bool by_dep = l == &users;
+      l->starts.assign(steps + 1, 0);
+      for (const auto& [s, dep] : waits) ++l->starts[(by_dep ? dep : s) + 1];
+      for (std::uint32_t i = 0; i < steps; ++i) l->starts[i + 1] += l->starts[i];
+      std::vector<std::uint32_t> at(l->starts.begin(), l->starts.end() - 1);
+      l->steps.resize(waits.size());
+      for (const auto& [s, dep] : waits) l->steps[at[by_dep ? dep : s]++] = by_dep ? s : dep;
+    }
+    std::vector<std::uint32_t> pending(steps), want;
+    std::priority_queue<std::uint32_t, std::vector<std::uint32_t>, std::greater<>> ready;
+    for (std::uint32_t i = 0; i < steps; ++i)
+      if ((pending[i] = std::uint32_t(deps[i].size())) == 0) ready.push(i);
+    while (!ready.empty()) {
+      const std::uint32_t i = ready.top();
+      ready.pop();
+      want.push_back(i);
+      for (const std::uint32_t u : users[i])
+        if (--pending[u] == 0) ready.push(u);
+    }
+    EXPECT_EQ(earliest_ready_order(deps, users), want) << "round " << round << ", " << steps << " steps";
+  }
 }
 
 }  // namespace

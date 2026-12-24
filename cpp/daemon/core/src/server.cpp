@@ -1,6 +1,6 @@
 // palladiond's socket loop (owner K3). The loop owns every socket: it accepts, reads and
 // verifies frames, answers handshakes, queues and withdraws requests, and writes
-// replies. Job lifecycle lives in JobQueue (job_queue.h), which runs on one worker.
+// replies. Job lifecycle lives in JobQueue (job_queue.h), which has the worker threads.
 #include "palladion/daemon/core/server.h"
 
 #include <fcntl.h>
@@ -96,6 +96,7 @@ struct Pending {  // a Submit waiting for its resource frames
 struct Conn {
   int fd = -1;
   bool greeted = false;
+  bool no_edit = false;  // Hello's
   std::optional<std::uint64_t> request;  // queued or running, not yet answered
   bool withdrew = false;  // a Withdraw of `request` has been read (the cancel is admitted once in a session)
   bool closing = false;  // after a protocol error or refusal: read nothing more, close once flushed
@@ -118,7 +119,11 @@ struct Conn {
 
 class Server {
  public:
-  explicit Server(const ServerOptions& o) : o_(o), jobs_(o.build_id, [this] { wake(); }) {}
+  explicit Server(const ServerOptions& o)
+      : o_(o),
+        jobs_(o.build_id, [this] { wake(); }, o.processors ? o.processors : JobQueue::processors_here(), {},
+              [&registry = *o.jobs] { return registry.pictures_beside(); }),
+        gates_(jobs_.workers()) {}
   int run();
 
  private:
@@ -139,7 +144,7 @@ class Server {
   void pump_sessions();
   void judge_sessions();
   int poll_timeout_ms() const;
-  void check_gate();
+  void check_gates();
   bool socket_is_ours() const;
   void wake();
 
@@ -155,16 +160,21 @@ class Server {
   std::uint64_t next_conn_ = 1;
   Clock::time_point last_activity_ = Clock::now();
   bool stopping_ = false;
+  bool begun_ = false;  // JobRegistry::beside_the_first_job
+  const char* stopping_why_ = "the shutdown job";
+  // After a job that did not end: how long its client may take to read the answer. The daemon must
+  // go, since what is stuck in it still uses a core.
+  std::optional<Clock::time_point> stop_by_;
   std::optional<std::uint64_t> shutdown_conn_;
-  // What the worker waits for on a socket: the whole Started of the admitted job before
-  // it runs, or the first byte of the finished job's Result before the next is admitted.
+  // What a worker waits for on a socket: the whole Started of its admitted job before
+  // it runs, or the first byte of its finished job's Result before it takes the next.
   // Only the worker's own jobs set or release it: a parked job's Result never does.
   struct Gate {
     std::uint64_t conn;
     std::uint64_t until;  // the connection's flushed_total once that much is written
     bool announce;        // Started (announced()), else Result (handed_off())
   };
-  std::optional<Gate> gate_;
+  std::vector<std::optional<Gate>> gates_;  // by worker
 };
 
 void Server::wake() {
@@ -252,12 +262,16 @@ void Server::dispatch(std::uint64_t id, Conn& c, Pending p) {
       return;
     }
   }
+  if (!begun_ && !p.roots.cache.empty()) {
+    begun_ = true;
+    if (const auto& begin = o_.jobs->at_first_job()) begin(p.roots.cache, o_.build_id);
+  }
   c.request = p.request;
   c.withdrew = false;
   const std::uint64_t request = p.request;
   if (job->calls == Calls::Yes) c.session = std::make_shared<SessionChannel>(id, request, [this] { wake(); });
   const std::uint32_t ahead = jobs_.push(QueuedJob{id, request, std::move(p.job), job, std::move(p.roots),
-                                                   std::move(p.payload), std::move(p.resources), c.session});
+                                                   std::move(p.payload), std::move(p.resources), c.session, c.no_edit});
   flatbuffers::FlatBufferBuilder fbb;
   const auto body = wire::CreateQueued(fbb, request, ahead);
   fbb.Finish(wire::CreateMessage(fbb, wire::Body::Queued, body.Union()), wire::MessageIdentifier());
@@ -295,6 +309,7 @@ void Server::on_message(std::uint64_t id, Conn& c, const wire::Message& m) {
     fbb.Finish(wire::CreateMessage(fbb, wire::Body::Welcome, welcome.Union()), wire::MessageIdentifier());
     send(c, fbb);
     c.greeted = true;
+    c.no_edit = hello->no_edit();
     return;
   }
   if (const wire::Withdraw* w = m.body_as_Withdraw()) {
@@ -456,7 +471,7 @@ void Server::close_conn(std::uint64_t id) {
   ::close(it->second.fd);
   conns_.erase(it);
   jobs_.drop(id);  // what it still had queued never runs; a running job finishes unanswered
-  check_gate();
+  check_gates();
 }
 
 void Server::on_turn(Conn& c, const wire::Turn& t) {
@@ -526,22 +541,19 @@ int Server::poll_timeout_ms() const {
   return static_cast<int>(std::clamp<long long>(left, 0, 1000));
 }
 
-void Server::check_gate() {
-  if (!gate_) return;
-  const auto it = conns_.find(gate_->conn);
-  const bool gone = it == conns_.end() || it->second.closing;  // closed, failed, or broke the protocol
-  if (gate_->announce) {
+void Server::check_gates() {
+  for (std::size_t worker = 0; worker < gates_.size(); ++worker) {
+    std::optional<Gate>& gate = gates_[worker];
+    if (!gate) continue;
+    const auto it = conns_.find(gate->conn);
+    const bool gone = it == conns_.end() || it->second.closing;  // closed, failed, or broke the protocol
+    const bool written = !gone && it->second.flushed_total >= gate->until;
+    if (!gone && !written) continue;
+    const bool announce = gate->announce;
+    gate.reset();
     // A job runs only once its client has its Started; it is dropped if it never will.
-    if (gone) {
-      gate_.reset();
-      jobs_.announced(false);
-    } else if (it->second.flushed_total >= gate_->until) {
-      gate_.reset();
-      jobs_.announced(true);
-    }
-  } else if (gone || it->second.flushed_total >= gate_->until) {
-    gate_.reset();
-    jobs_.handed_off();
+    if (announce) jobs_.announced(worker, written);
+    else jobs_.handed_off(worker);
   }
 }
 
@@ -567,16 +579,16 @@ void Server::handle_events() {
     const auto it = conns_.find(e.conn);
     if (e.started) {
       if (it == conns_.end()) {
-        jobs_.announced(false);  // its client is gone before it could be told
+        jobs_.announced(e.worker, false);  // its client is gone before it could be told
         continue;
       }
       flatbuffers::FlatBufferBuilder fbb;
       const auto body = wire::CreateStarted(fbb, e.request);
       fbb.Finish(wire::CreateMessage(fbb, wire::Body::Started, body.Union()), wire::MessageIdentifier());
       send(it->second, fbb);
-      gate_ = Gate{e.conn, it->second.queued_total, true};
+      gates_[e.worker] = Gate{e.conn, it->second.queued_total, true};
       flush(it->second);
-      check_gate();
+      check_gates();
       continue;
     }
     last_activity_ = Clock::now();
@@ -584,30 +596,34 @@ void Server::handle_events() {
       say("request %llu: %s: %s", static_cast<unsigned long long>(e.request), wire::EnumNameJobStatus(e.status),
           e.message.c_str());
     }
-    if (e.reply.shutdown && e.status == wire::JobStatus::Ok) {
+    if (e.reply.shutdown) {
       stopping_ = true;
+      if (e.status != wire::JobStatus::Ok) {
+        stopping_why_ = "a job that did not end";
+        stop_by_ = Clock::now() + std::chrono::seconds(5);
+      }
       if (it != conns_.end()) shutdown_conn_ = e.conn;
     }
     if (it == conns_.end()) {
-      if (!e.parked) jobs_.handed_off();  // a parked job never releases the worker's gate
+      if (!e.parked) jobs_.handed_off(e.worker);  // a parked job never releases the worker's gate
       continue;
     }
     it->second.request.reset();
     it->second.session.reset();  // a Turn from here on is a protocol error
     if (e.parked) {
-      // The worker is not waiting on this Result (the job gave it up at its first call):
+      // No worker is waiting on this Result (the job gave its own up at its first call):
       // it is sent, and no gate is set, replaced or released.
       send_result(it->second, e.request, e.status, e.message, e.status == wire::JobStatus::Ok ? &e.reply : nullptr);
       flush(it->second);
       continue;
     }
-    // The next job is admitted once the first byte of this Result is on the socket: from
+    // The worker takes its next job once the first byte of this Result is on the socket: from
     // then on the client sees its answer waiting (FD14's kill rule), and a client slow to
-    // read the rest of a large answer does not hold the queue.
-    gate_ = Gate{e.conn, it->second.queued_total + 1, false};
+    // read the rest of a large answer does not hold the worker.
+    gates_[e.worker] = Gate{e.conn, it->second.queued_total + 1, false};
     send_result(it->second, e.request, e.status, e.message, e.status == wire::JobStatus::Ok ? &e.reply : nullptr);
     flush(it->second);
-    check_gate();
+    check_gates();
   }
 }
 
@@ -636,9 +652,10 @@ int Server::run() {
   ::signal(SIGTERM, on_signal);
   ::signal(SIGINT, on_signal);
 
-  std::thread worker([this] { jobs_.work(); });
-  say("serving build %s at %s, idle exit %lld s (%s)", o_.build_id.c_str(), o_.socket.c_str(),
-      static_cast<long long>(o_.idle_exit.count()), o_.idle_exit_source.c_str());
+  std::vector<std::thread> workers;
+  for (std::size_t i = 0; i < jobs_.workers(); ++i) workers.emplace_back([this, i] { jobs_.work(i); });
+  say("serving build %s at %s, idle exit %lld s (%s), frame path %s", o_.build_id.c_str(), o_.socket.c_str(),
+      static_cast<long long>(o_.idle_exit.count()), o_.idle_exit_source.c_str(), o_.frame_path.c_str());
   if (o_.ready_fd >= 0) {
     const std::string line = "ready " + std::to_string(::getpid()) + " idle-exit " +
                              std::to_string(o_.idle_exit.count()) + " " + o_.idle_exit_source + "\n";
@@ -733,7 +750,7 @@ int Server::run() {
       else if (it->second.closing && (rev & (POLLHUP | POLLERR))) close_conn(id);
     }
     // Write what is waiting (the sessions' frames included), close what is finished, judge
-    // the sessions' clocks, and open the worker's gate.
+    // the sessions' clocks, and open the workers' gates.
     pump_sessions();
     for (auto it = conns_.begin(); it != conns_.end();) {
       Conn& c = it->second;
@@ -743,7 +760,7 @@ int Server::run() {
       if (c.closing && c.out_pos >= c.out.size()) close_conn(id);
     }
     judge_sessions();
-    check_gate();
+    check_gates();
 
     if (stopping_) {
       if (listening) {
@@ -758,8 +775,8 @@ int Server::run() {
         for (std::uint64_t id : others) close_conn(id);
       }
       const auto it = shutdown_conn_ ? conns_.find(*shutdown_conn_) : conns_.end();
-      if (it == conns_.end() || it->second.out_pos >= it->second.out.size()) {
-        why = "the shutdown job";
+      if (it == conns_.end() || it->second.out_pos >= it->second.out.size() || (stop_by_ && Clock::now() >= *stop_by_)) {
+        why = stopping_why_;
         break;
       }
       continue;
@@ -793,7 +810,7 @@ int Server::run() {
     std::fflush(stderr);
     std::_Exit(0);
   }
-  worker.join();
+  for (std::thread& t : workers) t.join();
   for (auto& [id, c] : conns_) ::close(c.fd);
   conns_.clear();
   return 0;

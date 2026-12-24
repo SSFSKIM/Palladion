@@ -141,6 +141,7 @@ class ScriptBuilder:
     python: str
     env: Mapping[str, str] | None = None
     args: tuple[str, ...] = ()
+    scene: str | None = None  # the one scene of a film's script that is built (the script's `--scene`)
     builds: int = field(default=0, init=False)
 
     def build(self) -> Build:
@@ -148,7 +149,8 @@ class ScriptBuilder:
         self.out.mkdir(parents=True, exist_ok=True)
         for name in ("report.json", "requests.json"):  # what is read is this build's alone
             (self.out / name).unlink(missing_ok=True)
-        proc = subprocess.run([self.python, str(self.script), "--build", "--out", str(self.out), *self.args],
+        one = ["--scene", self.scene] if self.scene is not None else []
+        proc = subprocess.run([self.python, str(self.script), "--build", "--out", str(self.out), *one, *self.args],
                               env=dict(self.env) if self.env is not None else None, cwd=self.script.parent,
                               capture_output=True, text=True)
         try:  # the runner's report (its timings are JSON floats), not a C6 format
@@ -158,12 +160,58 @@ class ScriptBuilder:
         manifest = manifest_id = None
         if proc.returncode in (EXIT_OK, EXIT_UNBOUND):
             manifest, manifest_id = _read_manifest(self.out / "requests.json")
+            if self.scene is not None and manifest:
+                mine = self.script.with_name(f"{self.script.stem}.{self.scene}.lock")
+                its = (report.get("requests") or {}).get("lock_dir")
+                if manifest.get("scene") != mine.stem or its is not None and its != os.path.realpath(mine):
+                    # a shot that is a file: its lock directory is that file's, not the film's
+                    raise EngineError(f"--scene {self.scene} of {self.script.name} reads its speech from "
+                                      f"{its or manifest.get('scene') + '.lock'}: it is a script of its own, so run this "
+                                      "command on that script")
         # The package this build's report names (a file left by an earlier build is not this one's).
         built = [j for j in report.get("jobs", []) if j.get("job") == "build" and j.get("ok") and j.get("package")]
         package = Path(built[-1]["package"]) if proc.returncode == EXIT_OK and built else None
         if package is not None and not package.is_file():  # reported, then moved or removed: not a package
             package = None
         return Build(proc.returncode, manifest, report, package, _tail(proc.stderr), manifest_id)
+
+
+@dataclass(frozen=True)
+class FilmScene:
+    """One scene of a film, as a run of its own takes it."""
+
+    name: str  # in the film, and of its directory in the film's output
+    script: Path
+    scene: str | None  # the `--scene` that picks it in its script
+    environment: Mapping[str, str]  # what the film gives its scenes: its look, for one that states none
+
+    @property
+    def named(self) -> Path:
+        """What its lock directory is named after; the path need not exist."""
+        return self.script if self.scene is None else self.script.with_name(f"{self.script.stem}.{self.scene}.py")
+
+
+def film_scenes(script: Path, out: Path) -> list[FilmScene]:
+    """The scenes of the film whose run left its report in ``out``, each once and in order. Nothing when the script
+    made a scene, or left no report."""
+    try:
+        report = json.loads((out / "report.json").read_text())
+    except FileNotFoundError:
+        return []
+    look = {"PALLADION_FILM_LOOK": report.get("film_look", "")}
+    scenes = {}
+    for shot in report.get("shots") or []:
+        name = Path(shot["report"]).parent.name
+        its = FilmScene(name, Path(os.path.realpath(script.parent / shot["script"])), shot["scene"], look)
+        try:  # a scene that a second film's script lists as a file is that file's: its speech is locked beside it
+            lock = json.loads((out / shot["report"]).read_text()).get("requests", {}).get("lock_dir")
+        except FileNotFoundError:
+            lock = None
+        own = Path(lock).with_suffix(".py") if lock else its.named
+        if own != its.named and own.is_file():
+            its = FilmScene(name, own, None, look)
+        scenes.setdefault(name, its)
+    return list(scenes.values())
 
 
 def _read_manifest(path: Path) -> tuple[Any, str | None]:

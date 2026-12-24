@@ -13,14 +13,6 @@
 
 namespace palladion::eval {
 
-std::vector<std::uint32_t> ExprNode::operands() const {
-  if (!args.empty()) return args;
-  std::vector<std::uint32_t> out;
-  for (std::uint32_t o : {a, b, c})
-    if (o != kNone) out.push_back(o);
-  return out;
-}
-
 // ------------------------------------------------------------------ marks
 
 namespace {
@@ -72,17 +64,78 @@ Graph from_schema(const schema::ExprGraph* graph) {
     if (n->resource()) e.resource = n->resource()->index();
     g.nodes.push_back(std::move(e));
   }
+  if (const auto* tables = graph->tables())
+    for (const schema::Hash256* h : *tables) std::copy(h->bytes()->begin(), h->bytes()->end(), g.contents.emplace_back().bytes.begin());
+  return g;
+}
+
+std::optional<Graph> kernel_graph(std::span<const std::uint8_t> bytes,
+                                  const std::function<std::span<const std::uint8_t>(const ir::Hash&)>& resource, TablesByContent& tables) {
+  if (bytes.empty()) return std::nullopt;
+  flatbuffers::Verifier v(bytes.data(), bytes.size());
+  if (!v.VerifyBuffer<schema::ExprGraph>(nullptr)) return std::nullopt;
+  Graph g = from_schema(flatbuffers::GetRoot<schema::ExprGraph>(bytes.data()));
+  for (std::uint32_t i = 0; i < g.contents.size(); ++i) {
+    const auto [at, first] = tables.try_emplace(g.contents[i]);
+    if (first)
+      if (auto t = sampled_table(resource(g.contents[i]))) at->second = std::make_shared<const SampledTable>(std::move(*t));
+    if (at->second) g.tables.emplace(i, at->second);
+  }
   return g;
 }
 
 Graph package_graph(const schema::ScenePackage& package, const PackageResources& resources) {
   Graph g = from_schema(package.composition() ? package.composition()->expr() : nullptr);
+  bind_tables(g, resources);
+  return g;
+}
+
+void bind_tables(Graph& g, const PackageResources& resources) {
   for (const ExprNode& n : g.nodes) {
     if (n.op != ExprOp::Sampled || n.resource >= resources.count || g.tables.count(n.resource)) continue;
     if (auto t = sampled_table(resources.bytes(n.resource)))
       g.tables.emplace(n.resource, std::make_shared<const SampledTable>(std::move(*t)));
   }
-  return g;
+}
+
+Graph part_of(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered,
+              const std::function<void(ExprNode&)>& leaf,
+              const std::function<std::optional<ExprNode>(std::uint32_t)>& instead) {
+  NodeMarks placed(graph.nodes.size());  // each with its place in the part
+  std::vector<std::uint32_t> stack;
+  Graph out;
+  constexpr std::uint32_t kWaits = kNone;  // met, its operands not yet all placed
+  for (std::uint32_t output : outputs) {
+    stack.push_back(output);
+    while (!stack.empty()) {
+      const std::uint32_t x = stack.back();
+      const ExprNode& from = graph.nodes[x];
+      if (placed.mark(x)) {
+        if (std::optional<ExprNode> n = instead ? instead(x) : std::nullopt) {
+          stack.pop_back();
+          placed.value(x) = std::uint32_t(out.nodes.size());
+          out.nodes.push_back(std::move(*n));
+          continue;
+        }
+        placed.value(x) = kWaits;
+        const ExprNode::Operands operands = from.operands();
+        for (std::size_t k = operands.size(); k-- > 0;) stack.push_back(operands[k]);  // the first on top
+        continue;
+      }
+      stack.pop_back();
+      if (placed.value(x) != kWaits) continue;
+      placed.value(x) = std::uint32_t(out.nodes.size());
+      ExprNode n = from;
+      for (std::uint32_t* o : {&n.a, &n.b, &n.c})
+        if (*o != kNone) *o = placed.value(*o);
+      for (std::uint32_t& o : n.args) o = placed.value(o);
+      leaf(n);
+      out.nodes.push_back(std::move(n));
+    }
+  }
+  renumbered.clear();
+  for (std::uint32_t o : outputs) renumbered.push_back(placed.value(o));
+  return out;
 }
 
 std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph) {
@@ -100,6 +153,7 @@ std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph) {
     if (n.resource != kNone) t->resource = std::make_unique<schema::ResourceRef>(n.resource);
     out->nodes.push_back(std::move(t));
   }
+  for (const ir::Hash& h : graph.contents) out->tables.emplace_back(flatbuffers::span<const std::uint8_t, 32>(h.bytes));
   return out;
 }
 
@@ -130,7 +184,23 @@ std::string at(std::uint32_t i, const ExprNode& n) {
   return "expression node " + std::to_string(i) + " (" + (name && *name ? name : "unknown op") + ")";
 }
 
+/// A Sampled node that reads a component its bound table does not have.
+std::string component_error(const Graph& graph, std::uint32_t i) {
+  const ExprNode& n = graph.nodes[i];
+  if (n.op != ExprOp::Sampled) return {};
+  const auto t = graph.tables.find(n.resource);
+  if (t == graph.tables.end() || !t->second || n.index < t->second->dims) return {};
+  return at(i, n) + ": reads component " + std::to_string(n.index) + " of a sampled function of " +
+         std::to_string(t->second->dims);
+}
+
 }  // namespace
+
+std::string sampled_error(const Graph& graph) {
+  for (std::uint32_t i = 0; i < graph.nodes.size(); ++i)
+    if (std::string e = component_error(graph, i); !e.empty()) return e;
+  return {};
+}
 
 std::string shape_error(const ExprNode& n, std::uint32_t i) {
   const OpRow* row = find_op(static_cast<std::uint32_t>(n.op));
@@ -142,7 +212,7 @@ std::string shape_error(const ExprNode& n, std::uint32_t i) {
   } else {
     if (!n.args.empty()) return fail("only a loop has args");
     const std::uint32_t slots[3] = {n.a, n.b, n.c};
-    for (std::uint32_t k = 0; k < 3; ++k)
+    for (std::uint32_t k = row->flags & kOfRow ? 1 : 0; k < 3; ++k)
       if ((k < row->arity) != (slots[k] != kNone))
         return fail("takes " + std::to_string(row->arity) + " operand(s) in a, b, c");
   }
@@ -176,7 +246,7 @@ std::vector<NodeFacts> validate(const Graph& graph, std::string& error) {
       if (n.index >= (1u << 24)) return fail(i, "the trip count is 2^24 or more (f32 counts below 2^24 exactly)");
       f.states = static_cast<std::uint32_t>(n.args.size() / 2);
     }
-    const std::vector<std::uint32_t> ops = n.operands();
+    const ExprNode::Operands ops = n.operands();
 
     // Types.
     if (row->flags & kVariadic) {
@@ -186,6 +256,7 @@ std::vector<NodeFacts> validate(const Graph& graph, std::string& error) {
           return fail(i, "state " + std::to_string(j) + "'s initial value and update differ in type or are not scalars");
       }
     } else {
+      if ((row->flags & kOfRow) && n.a != kNone && !operand_fits(Operand::F64, nodes[n.a])) return fail(i, "operand 0 has the wrong type");
       for (std::uint32_t k = 0; k < row->arity; ++k)
         if (!operand_fits(row->operands[k], nodes[ops[k]])) return fail(i, "operand " + std::to_string(k) + " has the wrong type");
       switch (n.op) {
@@ -211,18 +282,20 @@ std::vector<NodeFacts> validate(const Graph& graph, std::string& error) {
           if (row->result == Operand::Bool && n.type != ExprType::Bool) return fail(i, "the result is Bool");
       }
     }
-    if (n.op == ExprOp::Sampled)
-      if (auto t = graph.tables.find(n.resource); t != graph.tables.end() && t->second && n.index >= t->second->dims)
-        return fail(i, "reads component " + std::to_string(n.index) + " of a sampled function of " +
-                           std::to_string(t->second->dims));
+    if (std::string e = component_error(graph, i); !e.empty()) {
+      error = std::move(e);
+      return {};
+    }
 
     // Facts.
     f.has_time = n.op == ExprOp::Time;
-    f.has_read = n.op == ExprOp::Read;
+    f.has_read = n.op == ExprOp::Read || n.op == ExprOp::Column;
+    f.sampled = n.op == ExprOp::Sampled;
     f.params = n.op == ExprOp::Param ? n.index + 1 : 0;
     for (std::uint32_t o : ops) {
       f.has_time |= facts[o].has_time;
       f.has_read |= facts[o].has_read;
+      f.sampled |= facts[o].sampled;
       f.params = std::max(f.params, facts[o].params);
     }
     if (n.op == ExprOp::LoopIndex || n.op == ExprOp::LoopState) {
@@ -279,6 +352,8 @@ Builder::E Builder::boolean(bool v) {
 Builder::E Builder::time() { return add({.op = ExprOp::Time}); }
 Builder::E Builder::param(std::uint32_t i) { return add({.op = ExprOp::Param, .index = i}); }
 Builder::E Builder::read(std::uint32_t index) { return add({.op = ExprOp::Read, .index = index}); }
+Builder::E Builder::column(std::uint32_t index) { return add({.op = ExprOp::Column, .index = index}); }
+Builder::E Builder::column(std::uint32_t index, E row) { return add({.op = ExprOp::Column, .a = row.id, .index = index}); }
 Builder::E Builder::sampled(std::shared_ptr<const SampledTable> table, std::uint32_t resource, E x, std::uint32_t component) {
   // A resource index names one table, the first bound; none bound: unbound, which a
   // program refuses.

@@ -6,5 +6,29 @@
 # schema flatc builds from the schema files.
 # 36: ExprOp.RuntimeInput, RuntimeInputSlot and ScenePackage.runtime_inputs are gone
 #     (the ids after each close up); StepClip.step is no baked_sink.
-version = 36
-fingerprint = "d167012e04bdc35c43b7cdeab11d0893df88c7f6ab82649efa74fec1ca1106a0"
+# 37: NarrationClip holds the spoken text, its words with their times, and whether those
+#     are cue-grade (SpokenWord).
+# 38: GeneratedClip.blob became `file` (ClipFile: the bound file's frames, rate, size, colour and
+#     whether it has sound), and the clip gained `interpolated`, `first` and `last`.
+# 39: PresetSettings.shutter_angle: the share of the frame its shutter steps cover, the whole when absent.
+# 40: gradients as nodes (GradientStop, StopList, LinearGradient, RadialGradient and their three properties), their
+#     use as a Path2D's fill and stroke (PaintUse), and Node.blend.
+# 41: light on 3D scenes. Lamps with a size, skies and fills (LightKind, Light, Power, HorizonColor, GroundColor), what
+#     casts shadows (casts_shadows of a Light and a Surface) and the look (Composition.look); a surface's colour by value
+#     (ColorBy, SurfaceValue, PaletteStop, ColorByShare, Baked.color_ranges), its lines, and a mesh's values and colours
+#     per vertex. A frame's light holds its distinct values within the shutter (snapshot.fbs Lamp, SkyLight, FillLight).
+# 42: groups that show as one: Node.part (a clip or a mask), Node.isolate, Node.mask_kind and LayerOpacity, Node.blend
+#     on any 2D node, and a snapshot step's groups.
+# 43: pictures as paint: SoftPicture (the blurred picture of a node, by BlurSigma), ImagePaint with its ImageData, a node
+#     that only pictures show (Part.Source), and a Path2D without a source.
+# 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
+# 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
+#     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
+# 46: ExprGraph.tables: a surface's kernel names the tables that it reads along the surface. SampledFunction.corners.
+# 47: images on surfaces: Surface.maps (SurfaceMap, SurfaceMapKind) and cut, a mesh's second u, v and its tangents, what
+#     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
+# 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
+#     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
+# 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
+version = 49
+fingerprint = "e90d8006050f62c304f2c73f09019adb8db1284d0cd4edc2399cb8317956a6de"

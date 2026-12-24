@@ -14,7 +14,11 @@
 // the two offset lines when it lies on both, and routed through the vertex otherwise. Vertices
 // where two pieces meet with one tangent take a round join whatever the style says.
 #pragma once
+#include <array>
 #include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
 #include <vector>
 
 #include "palladion/curve/path.h"
@@ -30,7 +34,16 @@ struct StrokeStyle {
   Join join = Join::Miter;
   // SVG's: a miter join whose length over the width exceeds the limit is bevelled; below 1 is 1.
   float miter_limit = 4;
+  // The width at each of the path's points, control points included, as a share of `width`; empty:
+  // whole everywhere, and the outline is the one it is without this field, bit for bit.
+  std::span<const float> widths{};
 };
+
+// A line whose width varies is what a round pen draws that is pressed more and less: the union of
+// the circles along the centre line, whose diameters go from point to point as the curves of
+// `widths` do. Its sides are the circles' common tangent lines, so a side leans where the width
+// grows; joins and caps stand on the sides, and a butt or a square cap cuts across at the end. A
+// closed subpath whose width at its end is not that at its start is not joined there.
 
 // The outline of `path` stroked with `style`, in the path's own units, made of lines only and
 // within `tolerance` of the exact stroke. A subpath whose points all coincide draws a dot with
@@ -124,5 +137,48 @@ std::vector<SubpathClosure> stroker_closures(const Path& local, const Affine& to
 // it with the draw.
 Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, const StrokeStyle& style,
                  float tolerance);
+
+// The strokes of N5's 2D function (C12; the design's *Strokes*). There a stroke's outline does not
+// depend on where the draw is, so what stroke_draw decides at once comes in two parts, with the
+// rest of the work in stroke():
+//
+// closed_subpaths: which subpaths close, stroker_closures' own decision, one bit per subpath that
+// draws something (bit n % 32 of word n / 32). It reads verbs and end points only. Throws
+// std::invalid_argument for arrays that are not a path; it does not look for non-finite points.
+void closed_subpaths(std::span<const uint8_t> verbs, std::span<const std::array<float, 2>> points,
+                     const Affine& to_scene, std::vector<uint32_t>& closed);
+// stroke_outline: the outline of `path`, which carries the linear part of its map and no
+// translation. A closing subpath's last point, and any control point of its last curve as near,
+// moves onto its first when they are at most `closing` apart in each axis. (stroke_draw's test, one
+// step of Cairo's 1/256 px grid, depends on where the path lies on that grid; this one does not.)
+// Throws as stroke() does, and std::invalid_argument when a subpath has no bit in `closed`.
+// `curves`: a curve's sides and an arc are quadratics, each within a fifth of the tolerance and in
+// place of several lines. Lines remain where the path has them, where a curve stops, and where it
+// turns as tight as half the width or nearly.
+Path stroke_outline(const Path& path, std::span<const uint32_t> closed, float closing, const StrokeStyle& style,
+                    float tolerance, bool curves = true);
+
+// An outline as it is made: closed contours, the points of contour i up to `ends[i]`. A point with
+// `controls` set, never a contour's first or last, is the control point of a quadratic between its
+// neighbours; lines join the others, and the last to the first where they differ.
+struct Contours {
+  std::vector<Point> points;
+  std::vector<uint8_t> controls;
+  std::vector<uint32_t> ends;
+};
+// stroke_outline of a path given by its arrays and the linear part (a, b, c, d) of its map, into
+// memory kept from one outline to the next: the result holds until then. Of one thread.
+class Stroker {
+ public:
+  Stroker();
+  ~Stroker();
+  const Contours& outline(std::span<const uint8_t> verbs, std::span<const std::array<float, 2>> points,
+                          const std::array<float, 4>& linear, std::span<const uint32_t> closed, float closing,
+                          const StrokeStyle& style, float tolerance);
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
 
 }  // namespace palladion::curve

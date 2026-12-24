@@ -35,10 +35,22 @@ ALLOWED: dict[tuple[str, str], str] = {
     # #84's `frame.authored`: the object a node stores for a property, whose identity tells a
     # typeset's centring from a later write of equal numbers (`Node.base` builds a new value).
     ("mobject/frame.py", "_props"): "a public read of the object a node stores for a property (C1)",
+    # What a room of a changing item was measured from: the stored objects, whose identity tells an edit.
+    ("layout/rooms.py", "_props"): "a public read of the object a node stores for a property (C1)",
     # The freeze's motion check: where a pose of the layout may move a node a path's points read.
     ("timeline/compile.py", "_layout_poses"): "a public read of the scene's layout poses (C1)",
+    # A trail's: where a pose of the layout puts a row's items elsewhere at once.
+    ("timeline/trails.py", "_layout_poses"): "a public read of the scene's layout poses (C1)",
+    # The copy of a row that an instant's edit measures by: the poses that lay out the row, for the copy.
+    ("timeline/mapped.py", "_layout_poses"): "a public way to lay out a copy of a row as the row (C1)",
+    # The edits of live places and instants, taken in the order their intervals were listed.
+    ("timeline/mapped.py", "_intervals"): "a public order of the scene's intervals (C1)",
+    # Whether anything in the scene is held to a time, which can squeeze a short step to no frame.
+    ("timeline/mapped.py", "_constraints"): "a public read of the scene's constraints (C1)",
     # Presence's check of an object kept off: where a pose of the layout may move a node it reads.
     ("timeline/presence.py", "_layout_poses"): "a public read of the scene's layout poses (C1)",
+    # A text written on its own lines for the wire: the poses that name it name its group.
+    ("layout/lettered.py", "_layout_poses"): "a public way to name another node in the scene's layout poses (C1)",
 }
 
 # Private names of one C3 lane read from another, pinned so that a rename fails here, with

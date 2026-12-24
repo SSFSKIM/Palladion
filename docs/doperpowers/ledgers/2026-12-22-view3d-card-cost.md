@@ -1,12 +1,8 @@
 # N4: paired cost of display-card support
 
-On the same code run
-`tools/gate run n4-view3d-card-cost --host l4` and separately
-`--host mac`, each alone on its device. The job first validates
-`ViewControl.CardCost`, including the census, then runs
-`ViewCost.CardCost` without validation under `tools/measure --quiet-gpu`.
-A failed validation, skip, missing interval, competing GPU client or
-failed comparison invalidates the run.
+The job `n4-view3d-card-cost` and its harness (`tests/card_cost.h`) answered the one question below and
+are not in the tree; both are at `0a957158f`. The job first validated `ViewControl.CardCost`, including
+the census, then ran `ViewCost.CardCost` without validation under `tools/measure --quiet-gpu`.
 
 ## Read the rows
 
@@ -61,4 +57,4 @@ GPU ones are paired and are used. Laps 1–6, medians, ms a frame:
 * CPU: the target of half the upload holds at frame 321 and is missed at 317 (0.68). It is accepted:
   it is 2.5% of that frame's preparation in a stress case, and 0.6% for real labels.
 
-The L4 supports the default. The mini's run is outstanding.
+The L4 supports the default. It was not timed on the mini.

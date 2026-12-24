@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/eval/reads.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 
@@ -46,6 +47,7 @@ struct Field;
 }  // namespace reflection
 
 namespace palladion::eval {
+
 
 /// What a read may not name beyond its shape (read_entry_invalid, reads.h): the one rule for a
 /// Composition.reads entry (validate_expressions refuses it by name) and for a read the external
@@ -67,14 +69,23 @@ ReadRule read_rule(const schema::Composition& comp, std::uint32_t node, schema::
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 /// The same with the package's resources, which bind its Sampled tables where a value is
 /// evaluated at build (a constant Choice, check_choices); with `deferred`, the glyphs whose
-/// constant Choice it could not evaluate there (check_choices), for check_deferred_choices.
+/// constant Choice it could not evaluate there (check_choices), for check_deferred_choices; and with
+/// `order`, the read graph it made, as below.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
-                          const PackageResources& resources, std::vector<std::uint32_t>* deferred = nullptr);
-/// The same, keeping in `through` the graph's facts through reads it computed
-/// (facts_through_reads; the evaluator's binding times, K1.e). Left empty when the
-/// package has no composition or fails before they are computed.
+                          const PackageResources& resources, std::vector<std::uint32_t>* deferred = nullptr,
+                          std::optional<ReadGraph>* order = nullptr);
+/// What validation makes of a package's expressions on its way, for the evaluator, which needs the same: the graph,
+/// its tables not bound (bind_tables), and what its check found of each node (validate); the facts through reads
+/// (facts_through_reads: the binding times, K1.e); and the read graph (read_graph). Each a pure function of the
+/// package's composition. Empty where the package has none or fails before they are made.
+struct CheckedExpressions {
+  Graph graph;
+  std::vector<NodeFacts> facts, through;
+  std::optional<ReadGraph> order;
+};
+/// The same, keeping them in `made`.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
-                          std::vector<NodeFacts>& through, const PackageResources* resources = nullptr);
+                          CheckedExpressions& made, const PackageResources* resources = nullptr);
 
 /// The narration clips (Composition.narrations, C1 K9): each names a blob in range whose role
 /// is "narration", and a Leaf interval under Timing.root whose min, preferred and max are its
@@ -90,9 +101,15 @@ bool check_narration_overlap(const schema::ScenePackage& package, std::span<cons
 /// The generated video clips (Composition.generated, C3 AD12): each has a `key` in C6's asset
 /// id grammar (is_asset_id) that no other clip has, a duration > 0, a Leaf interval under
 /// Timing.root whose min, preferred and max are that duration rounded up to the frame grid, and,
-/// when bound (`blob` not 0xFFFFFFFF), a blob in range whose role is "generated-video". Adds
-/// PACKAGE_INVALID naming the clip's index and key; true when none. Clips may overlap.
+/// when bound (`file` present), a file whose blob is in range with the role "generated-video", whose
+/// frames, rate and size are positive and whose colour is specified (H.273's 2 and 0 are not). `interpolated`
+/// is such a file of the role "interpolated-video" with no sound, `first` and `last` blobs of the role
+/// "conditioning-frame", and each only beside `file`. Adds PACKAGE_INVALID naming the clip's index and key; true when none. Clips may overlap.
 bool check_generated(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
+/// The sound effects (Composition.sounds, C7): each names a blob in range and an interval under Timing.root, at an offset
+/// and a gain a mix can take. Otherwise PACKAGE_INVALID, one diagnostic for each.
+bool check_sounds(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
 /// C6's asset id grammar (the materializer's `Checker.asset_id`, formats/_check.py): one or more
 /// '/'-separated segments of [a-z0-9][a-z0-9._-]*, at most 200 characters in all, no segment

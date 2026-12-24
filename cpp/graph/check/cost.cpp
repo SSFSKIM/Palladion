@@ -50,6 +50,7 @@
 #include "kinds.h"
 #include "graph_open.h"
 #include "take.h"
+#include "timed_graph.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_graph_control_shaders.h"
 #include "palladion/shaders/pld_graph_hw_shaders.h"
@@ -69,122 +70,16 @@ namespace sh = palladion::graph::shaders;
 using gpu::Access;
 
 constexpr std::uint32_t kReps = 20, kRounds = 7;
-constexpr std::uint32_t kTex = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopyDst | gpu::kTexCopySrc;
 
 bool wanted() {
   const char* v = std::getenv("PALLADION_GRAPH_COST");
   return v && std::string(v) == "1";
 }
 
-/// A graph of one list and one segment, slots keyed by their index.
-struct Graph {
-  gpu::PassGraph g;
-  std::uint32_t texture(gpu::Format f, std::uint32_t w, std::uint32_t h) {
-    gpu::SlotDecl s;
-    s.kind = gpu::SlotKind::Texture;
-    s.texture = {f, w, h, 1, 1, 1, kTex};
-    return add(s);
-  }
-  std::uint32_t bytes(std::uint64_t n, gpu::Memory m = gpu::Memory::Scratch) {
-    gpu::SlotDecl s;
-    s.memory = m;
-    s.bytes = n;
-    return add(s);
-  }
-  std::uint32_t add(gpu::SlotDecl s) {
-    s.key = std::uint32_t(g.slots.size() + 1);
-    g.slots.push_back(s);
-    return std::uint32_t(g.slots.size() - 1);
-  }
-  std::uint32_t pass(gpu::PassKind k, std::vector<gpu::UseDecl> uses, std::uint32_t flags = 0) {
-    gpu::PassDecl p;
-    p.kind = k;
-    p.firstUse = std::uint32_t(g.uses.size());
-    p.useCount = std::uint32_t(uses.size());
-    p.flags = flags;
-    g.uses.insert(g.uses.end(), uses.begin(), uses.end());
-    g.passes.push_back(p);
-    return std::uint32_t(g.passes.size() - 1);
-  }
-  gpu::PassGraph done() {
-    g.lists = {{0, std::uint32_t(g.passes.size())}};
-    g.segments = {{0, 1}};
-    return g;
-  }
-};
-
-/// Records a pass of the graph: the case's own calls. Timestamps and copies are recorded by `time_graph`.
-using Recorder = std::function<void(gpu::List&, std::uint32_t pass, gpu::PassEncoder* e)>;
-
-/// Runs the graph once: the nanoseconds between its first and last Timestamp pass, per kernel (over kReps), judged
-/// (take.h, stampInterval), or why there are none. `waits`: the rounds its admission and placement waited for room.
-Measured<double> time_graph_once(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
-                                 const std::function<void(gpu::Frame&)>& stream, std::uint64_t& waits) {
-  using M = Measured<double>;
-  Admitted adm = admitWaiting(d, d.frameBudget(), d.need(g), "the cost graph");
-  waits = adm.waits;
-  if (!adm.frame) return M::failed(adm.error);
-  std::shared_ptr<gpu::Frame> f = adm.frame;
-  std::shared_ptr<gpu::Recording> r;
-  struct LetGo {
-    std::shared_ptr<gpu::Recording>& r;
-    std::shared_ptr<gpu::Frame>& f;
-    ~LetGo() {
-      r.reset();
-      if (f) f->release();
-    }
-  } let_go{r, f};
-  if (stream) stream(*f);
-  const Readmit again{&d.frameBudget(), d.need(g), nullptr, stream};
-  Recorded recorded = recordWaiting(d, f, g, {}, {}, "the cost graph", &again);
-  waits += recorded.waits;
-  if (!recorded.rec) return M::failed(recorded.error);
-  r = std::move(recorded.rec);
-  gpu::List* l = r->list(0);
-  std::vector<std::uint32_t> stamps;
-  for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
-    switch (g.passes[p].kind) {
-      case gpu::PassKind::Timestamp:
-        l->timestamp(p);
-        stamps.push_back(p);
-        break;
-      case gpu::PassKind::Copy: rec(*l, p, nullptr); break;
-      default: {
-        gpu::PassEncoder* e = l->compute(p);
-        if (!e) break;
-        rec(*l, p, e);
-        e->end();
-      }
-    }
-  }
-  if (!l->end()) return M::failed("the cost graph's list did not end: " + r->refusal());
-  if (stamps.size() < 2) return M::failed("the cost graph has fewer than two Timestamp passes");
-  const gpu::SegmentRef ref{r, 0};
-  // A refused submission has no serial (0): nothing to wait for, and the refusal named.
-  const gpu::Serial serial = d.submit({&ref, 1});
-  if (!serial) return M::failed("the cost graph's segment was not submitted: " + r->refusal());
-  try {
-    d.wait(serial);
-  } catch (const gpu::SubmissionFailed& e) {
-    return M::failed(std::string("the cost graph's segment failed: ") + e.what());
-  }
-  const Measured<std::uint64_t> t = stampInterval("the cost graph", BracketKind::Work, r->timestamp(stamps.front()),
-                                                  r->timestamp(stamps.back()), gpu::kTimestampNotYet);
-  if (!t.value) return M::failed(t.error);
-  return M::ok(double(*t.value) / kReps);
-}
-
-/// One timed sample of the graph (take.h): accepted, or failed by name; a sample that waited for room is void and
-/// re-taken, and the voided count is printed beside the case's timing.
-Taken<double> time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
-                         const std::function<void(gpu::Frame&)>& stream = {}) {
-  Taken<double> t = take<double>("graph-cost timed sample", [&](std::uint64_t& waits) {
-    return time_graph_once(d, g, rec, stream, waits);
-  });
-  if (t.voided) {
-    std::printf("graph-cost timed sample: %u voided (its admission or placement waited for room), re-taken\n", t.voided);
-    std::fflush(stdout);
-  }
+/// One timed sample of the graph, per repetition of its kernel.
+Taken<double> time_reps(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec, const std::function<void(gpu::Frame&)>& stream = {}) {
+  Taken<double> t = time_graph(d, g, rec, stream);
+  if (t.value) *t.value /= kReps;
   return t;
 }
 
@@ -281,7 +176,7 @@ Taken<double> one_kernel(gpu::Device& d, Pipes& pipes, gpu::Pipeline* source, gp
     b.g.pass(gpu::PassKind::Compute, {{b.a, Access::Read, gpu::kStageCompute}, {o, Access::Write, gpu::kStageCompute}}, flags);
   b.t1 = b.g.pass(gpu::PassKind::Timestamp, {});
   const gpu::PassGraph g = b.g.done();
-  return time_graph(d, g, [&](gpu::List&, std::uint32_t p, gpu::PassEncoder* e) {
+  return time_reps(d, g, [&](gpu::List&, std::uint32_t p, gpu::PassEncoder* e) {
     if (p == 0) {
       SourcePush s{{0, 0}, {w, h}, 1, 0, e->handle(0)};
       e->dispatch(source, &s, sizeof s, pipes.gx(source, w), pipes.gy(source, h));
@@ -390,7 +285,7 @@ TEST_P(GraphCost, ParamsInThePushedBlockOrATexture) {
                                           {o, Access::Write, gpu::kStageCompute}}, gpu::kPassNoAddress);
       b.t1 = b.g.pass(gpu::PassKind::Timestamp, {});
       const gpu::PassGraph g = b.g.done();
-      return time_graph(
+      return time_reps(
           *d, g,
           [&](gpu::List& l, std::uint32_t p, gpu::PassEncoder* e) {
             if (p == up) {
@@ -447,7 +342,7 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
       if (!separate) b.g.pass(gpu::PassKind::Compute, {{mid, Access::Write, gpu::kStageCompute}});  // every slot has a use
       b.t1 = b.g.pass(gpu::PassKind::Timestamp, {});
       const gpu::PassGraph g = b.g.done();
-      return time_graph(*d, g, [&](gpu::List&, std::uint32_t p, gpu::PassEncoder* e) {
+      return time_reps(*d, g, [&](gpu::List&, std::uint32_t p, gpu::PassEncoder* e) {
         if (p == 0) {
           SourcePush s{{0, 0}, {w, h}, 1, 0, e->handle(0)};
           e->dispatch(src, &s, sizeof s, pp.gx(src, w), pp.gy(src, h));
@@ -459,7 +354,7 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
           PackagePush<TintParams> q{{0, 0}, {w, h}, {w, h}, 0, 0, tp, e->handle(1), e->handle(0)};
           e->dispatch(effect, &q, sizeof q, pp.gx(effect, w), pp.gy(effect, h));
         } else {
-          // n records in ranges the device takes (its maxDispatch in x; 4K at 64 a group is 129,600 groups, past
+          // n records in ranges the device takes (its maxDispatch in x; at 64 a group 4K would be 129,600 groups, past
           // Vulkan's guaranteed 65,535), each from its first record with its output advanced to it. The ranges are
           // cut for the smaller of the two entries' groups, so both sides do the same ranges, the same work.
           for (const RecordRange& r : ranges) {
@@ -468,7 +363,7 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
               RecordsPush q{at, w, r.first, r.count, 0, e->handle(0), 0};
               e->dispatch(encode, &q, sizeof q, groups(r.count, pp.line_threads(encode)));
             } else {
-              EffectEncodePush<TintParams> q{at, w, r.first, r.count, 0, 0, 0, tp, e->handle(0)};
+              EffectEncodePush<TintParams> q{at, w, r.first, r.count, 0, h, 0, tp, e->handle(0)};
               e->dispatch(fused, &q, sizeof q, groups(r.count, pp.line_threads(fused)));
             }
           }
@@ -633,14 +528,14 @@ ArmWorld arm_world() {
   return a;
 }
 
-/// For an unsalted arm: whether its kernel text is the text cf709b7d1's run warmed (salt.h), so a first unsalted line
-/// on a rebuilt binary says whether Apple's cache answers text it has seen from another binary.
+/// For an unsalted arm: whether its kernel text is the pinned one (salt.h), so two runs' unsalted lines say whether they
+/// warmed the same text.
 std::string text_note(const std::vector<PipelineDecl>& decls, const ArmWorld& w) {
   if (w.registry != world()) return "";
   const std::uint64_t h = text_hash(decls);
   char line[200];
-  std::snprintf(line, sizeof line, "; the shipped modules' text hash %016llx, %s cf709b7d1's build's", (unsigned long long)h,
-                h == kShippedTextAtCf709b7d1 ? "the same as" : "NOT");
+  std::snprintf(line, sizeof line, "; the shipped modules' text hash %016llx, %s the pinned text's", (unsigned long long)h,
+                h == kShippedText ? "the same as" : "NOT");
   return line;
 }
 
@@ -676,7 +571,7 @@ std::string dispatched(gpu::Device& d, const std::shared_ptr<const Pipelines>& s
   ex.registry = w.registry;
   const Dispatched u = dispatch_every(ex);
   EXPECT_EQ(u.error, "");
-  EXPECT_EQ(u.distinct, u.held) << "pipelines shared between entries of the set";
+  EXPECT_EQ(u.distinct, set->created()) << "a pipeline of the set that no entry of it holds";
   std::string missing;
   for (const std::string& l : u.undispatched) missing += (missing.empty() ? "" : ", ") + l;
   EXPECT_TRUE(u.undispatched.empty()) << "pipelines no run dispatched: " << missing;
@@ -693,15 +588,11 @@ double ms_since(std::chrono::steady_clock::time_point t0) {
 }
 
 /// A wall time of work that admits no frame (pipeline or library creation), as one take (take.h), so that every printed
-/// figure is a take's: it asks for no room, so its waits are 0 and nothing voids it, and it is never re-taken (bound 0:
-/// a second creation would be warm). `fn` does the work and answers its wall time, or its failure by name, every check
-/// made inside it.
+/// figure is a take's: it asks for no room, so it waits for none. `fn` does the work and answers its wall time, or its
+/// failure by name, every check made inside it.
 template <class M>
 Taken<M> take_creation(const std::string& what, const std::function<Measured<M>()>& fn) {
-  return take<M>(what, [&](std::uint64_t& waits) {
-    waits = 0;  // no frame is admitted or recorded: there is no room to wait for
-    return fn();
-  }, 0);
+  return take<M>(what, [&](std::uint64_t&) { return fn(); });
 }
 
 /// Pipelines::warm of `w`'s registry on `d`, timed as a creation take.
@@ -786,34 +677,19 @@ TEST(GraphCostWarmCache, PersistentCacheAcrossProcesses) {
     const double ms = warmed.value->ms;
     // Read before the dispatches: what the warm found, not what running the job looked up.
     const testkit::CacheStats c = testkit::pipelineCacheStats(*d);
-    // The label is the counts': an empty directory finds nothing, and every later process finds every pipeline. On
-    // Vulkan a first process also finds each pipeline the declarations name again (the same module, entry and layout
-    // as one made earlier in the process: the application cache holds the first by then); on Metal (whose counts are
-    // archive lookups) it finds none, and a disagreement fails the case. On Vulkan any other count is a line that says
-    // so, not a failure.
-    const bool first = std::string(launch) == "first";
-    const std::vector<RepeatedPipeline> again =
-        first && testkit::executor() == "vulkan" ? repeated_pipelines(*w.registry, *d) : std::vector<RepeatedPipeline>{};
-    const bool agree = first ? c.hits == again.size() && c.misses + again.size() == all->created()
-                             : c.misses == 0 && c.hits == all->created();
+    // The label is the counts': an empty directory finds nothing (what several items declare alike is made once), and
+    // every later process finds every pipeline. On Metal (whose counts are archive lookups) a disagreement fails the
+    // case. On Vulkan any other count is a line that says so, not a failure.
+    const bool agree = std::string(launch) == "first" ? c.hits == 0 && c.misses == all->created()
+                                                      : c.misses == 0 && c.hits == all->created();
     if (testkit::executor() == "metal") EXPECT_TRUE(agree) << "found " << c.hits << ", missing " << c.misses;
-    std::string repeats;
-    for (const RepeatedPipeline& r : again)
-      repeats += (repeats.empty() ? "" : "; ") + r.again + " and " + r.first + " both " + module_stem(r.module) +
-                 "::" + r.entry;
-    const std::string found =
-        std::to_string(c.hits) +
-        (again.empty() ? ""
-                       : std::string(" (") + (again.size() == 1 ? "a pipeline" : "pipelines") +
-                             " the same as one made earlier in this process: " + repeats + ")");
     const std::string which = std::string(launch) == "first"    ? "layer cache on, first process (empty directory)"
                               : std::string(launch) == "second" ? "layer cache on, second process"
                               : std::string(launch) == "third"  ? "layer cache on, a fresh process after both exited"
                                                                 : "layer cache on, launch unnamed";
     warming_line(which.c_str(), *d, w, distinct_modules(decls), all->created(), ms, salted_count(decls, w),
-                 "on (found " + found + ", missing " + std::to_string(c.misses) +
-                     (agree ? (again.empty() ? ", as the launch's name says)" : ", as expected)")
-                            : ": NOT what the launch's name says)"),
+                 "on (found " + std::to_string(c.hits) + ", missing " + std::to_string(c.misses) +
+                     (agree ? ", as the launch's name says)" : ": NOT what the launch's name says)"),
                  dispatched(*d, all, w));
   }
   EXPECT_TRUE(testkit::noErrors(*d));

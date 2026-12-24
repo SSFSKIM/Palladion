@@ -10,9 +10,23 @@
 //    (newTextureWithDescriptor:offset:, its size and alignment from heapTextureSizeAndAlignWithDescriptor:). A
 //    transient texture is memoryless (tile memory). Every buffer, heap and texture joins one MTLResidencySet attached
 //    to the queue (a Metal 4 command buffer makes nothing resident), committed at once when it is made (an admitted
-//    frame's memory is resident before admit returns). Its removals and their commit happen only in the core's reclaim
+//    frame's memory is resident before admit returns), and so does a texture over an imported IOSurface's plane
+//    (import.h), whose memory is not the device's. Its removals and their commit happen only in the core's reclaim
 //    step (free, then reclaim), never on a frame's path; each commit is timed (residencyStats). The backend keeps
 //    nothing back: the core's pools recycle memory.
+//  * Rays (gpu.h, "Rays"). On a device opened for them an allocation of a kind that may hold structures (rayMemory) is a
+//    placement heap with one buffer over the whole of it, in private storage, which alone takes structures: the CPU
+//    does not see that memory, as on a discrete GPU, and all else of it is as before. A structure is an
+//    MTLAccelerationStructure placed in that heap at its slot's bytes, a handle with no memory of its own
+//    (src/structures.h). The heap alone joins the residency set, and with it whatever is placed there. A structure's
+//    reference in an instance record and in a pushed block is its gpuResourceID. Queries run on the Metal 4 queue like any kernel. Builds cannot below Apple9 ("Metal Feature Set
+//    Tables", address-driven acceleration structure builds), so on every family what a Build pass records goes into a
+//    command buffer of a second queue of Metal's older kind, which ends the list's own as a Timestamp pass does
+//    (Piece::built); consecutive Build passes share one, and one that records nothing for the GPU takes none. Two values
+//    of an event put it in its place among the commits (Turn): the Metal 4 queue signals before it and waits after it,
+//    so nothing overlaps it and no barrier crosses it. A queued wait runs out after some seconds (src/brackets.h), so a
+//    submission with builds is not queued behind long ones (keepsBack); and since one that ran out would let work past a
+//    build without a word, each submission's GPU times are held to that order (brackets::Turns) and one that broke it fails.
 //  * Binding. A pushed block is copied into shared memory the list holds and its address set in the list's
 //    MTL4ArgumentTable at every buffer index its entry point takes (ShaderEntry::pushMask: Slang gives an entry every
 //    pushed block of its module). Metal snapshots the table at each dispatch and draw (MTL4ArgumentTable.h), so one
@@ -51,9 +65,16 @@
 #include "../src/backends.h"
 #include "../src/brackets.h"
 #include "../src/pools.h"
+#include "../src/structures.h"
 #include "../src/watchdog.h"
+#include "palladion/gpu/import.h"
 
+#import <CoreVideo/CVPixelBuffer.h>
+#import <IOSurface/IOSurfaceRef.h>
+#include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
+#include <objc/runtime.h>
+#include <sys/sysctl.h>
 
 #include <algorithm>
 #include <atomic>
@@ -189,6 +210,7 @@ constexpr MTLStages kWriterStages = MTLStageVertex | MTLStageFragment | MTLStage
 constexpr MTLStages kComputeStages = MTLStageDispatch | MTLStageBlit;
 constexpr MTLStages kRenderStages = MTLStageVertex | MTLStageFragment | MTLStageTile;
 
+// kStageStructure has none here: no build runs on this queue, and the turn it takes orders it (Turn).
 MTLStages mtlStages(uint32_t s) {
     MTLStages m = 0;
     if (s & kStageCompute) m |= MTLStageDispatch;
@@ -211,6 +233,7 @@ MTLPixelFormat toMtl(Format f) {
         case Format::R8Unorm: return MTLPixelFormatR8Unorm;
         case Format::RG8Unorm: return MTLPixelFormatRG8Unorm;
         case Format::RGBA8Unorm: return MTLPixelFormatRGBA8Unorm;
+        case Format::RGBA8UnormSrgb: return MTLPixelFormatRGBA8Unorm_sRGB;
         case Format::BGRA8Unorm: return MTLPixelFormatBGRA8Unorm;
         case Format::R16Unorm: return MTLPixelFormatR16Unorm;
         case Format::RG16Unorm: return MTLPixelFormatRG16Unorm;
@@ -218,6 +241,8 @@ MTLPixelFormat toMtl(Format f) {
         case Format::RG16Float: return MTLPixelFormatRG16Float;
         case Format::RGBA16Float: return MTLPixelFormatRGBA16Float;
         case Format::R32Uint: return MTLPixelFormatR32Uint;
+        case Format::RG32Uint: return MTLPixelFormatRG32Uint;
+        case Format::RGBA32Uint: return MTLPixelFormatRGBA32Uint;
         case Format::R32Float: return MTLPixelFormatR32Float;
         case Format::RG32Float: return MTLPixelFormatRG32Float;
         case Format::RGBA32Float: return MTLPixelFormatRGBA32Float;
@@ -282,9 +307,18 @@ struct PldFill { device uint* dst; uint count; uint value; };
 
 class MtlBackend;
 
+// The memory that may hold a structure, on a device opened for rays (as Vulkan's rayUsage).
+bool rayMemory(MemKind k) { return k == MemKind::Scratch || k == MemKind::Product; }
+
+struct MtlStructure {  // src/structures.h
+    ~MtlStructure() { countDriver(DriverOp::Released, DriverClass::Structure); }
+    id<MTLAccelerationStructure> object;
+    uint64_t id = 0;  // its gpuResourceID
+};
+
 struct MtlMem {
     id<MTLBuffer> buffer;  // or
-    id<MTLHeap> heap;      // an arena of MemKind::Textures
+    id<MTLHeap> heap;      // an arena of MemKind::Textures; or both, the buffer over the whole heap (rayMemory)
     MemKind kind = MemKind::Scratch;
     uint64_t size = 0;
 };
@@ -311,11 +345,20 @@ public:
     uint32_t slots = 0;  // the buffer indices its entry points take
 };
 
+// An event and the last value given of it: a command buffer of builds waits for the next and signals the one after
+// (its queue's own order says nothing of the Metal 4 queue's).
+struct Turn {
+    id<MTLEvent> event;
+    uint64_t at = 0;
+};
+
 struct Piece {
-    id<MTL4CommandBuffer> cmd;
+    id<MTL4CommandBuffer> cmd;  // nil for one of builds
     bool timestamp = false;  // a Timestamp pass ended it: later work waits for it (the file's header comment)
     bool empty = false;      // nothing encoded in it: not committed (a commit's GPU times are of work it holds)
     bool committed = false;  // submit committed it: only then is it reused (an empty one never is)
+    id<MTLCommandBuffer> built = nil;  // what Build passes recorded, in place of `cmd` (the file's header comment, Rays)
+    Turn turn = {};
 };
 
 class MtlList final : public NativeList {
@@ -335,6 +378,20 @@ public:
     void* native() override { return nativeOpen ? (__bridge void*)encoder : nullptr; }
     void close() override { nativeOpen = false; }
     void end() override;
+    void buildBottom(std::span<const BottomView>) override;
+    void buildTop(const TopView&) override;
+    void references(std::span<const StructureView>, std::byte* to) override;
+    void compactedSizes(std::span<const StructureView>, const BuildBytes& to) override;
+    void compact(const StructureView& from, const StructureView& into) override;
+    uint64_t structureHandle(const StructureView&) override;
+    // The object over a structure's range, held by the list; null (noted) when the device makes none.
+    MtlStructure* structure(const StructureView&);
+    // The open Build pass's encoder, on the command buffer of builds, which it begins (ending the list's own) where the
+    // pass before it was not one.
+    id<MTLAccelerationStructureCommandEncoder> buildEncoder();
+    void endBuildEncoder();
+    void endBuilds();  // the command buffer of builds, into `pieces`
+    void dropUncommitted();  // of `pieces`
 
     void beginEncoder(Encoder kind, const PassOpen&);
     void endEncoder();
@@ -354,8 +411,12 @@ public:
     std::vector<id<MTLBuffer>> chunks;
     uint64_t chunkUsed = kPushChunk;
     bool nativeOpen = false, ended = false;
-    bool encoded = false;    // an encoder was opened in `cmd`
+    bool encoded = false;    // `cmd` holds work: more than an encoder that a Build pass opened for its barriers alone
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, entry)
+    ListStructures<MtlStructure> structures;                // the objects its commands name
+    id<MTLCommandBuffer> built;                             // open between Build passes: `cmd` is nil meanwhile
+    id<MTLAccelerationStructureCommandEncoder> building;    // a Build pass's
+    Turn turn;
 };
 
 class MtlBackend final : public BackendImpl {
@@ -366,6 +427,7 @@ public:
     DeviceFacts facts() const override { return facts_; }
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
+    std::string importPlane(void* object, size_t plane, const TextureDesc&, Allocation& out) override;
     Serial free(const Allocation&) override;
     void reclaim() override;
     FeedbackHold feedbackHold() const override {
@@ -373,6 +435,7 @@ public:
         return hold;
     }
     void observeDeviceEnds() override;
+    void watchSystemMemory() override;
     std::vector<int64_t> observerLateness() const override {
         std::lock_guard<std::mutex> ll(lateM);
         return lateness;
@@ -390,13 +453,16 @@ public:
     TableIndex tableEntry(const Allocation&) override;
     void releaseTableEntry(TableIndex) override;
     std::unique_ptr<NativeList> list(const ListContext&) override { return std::make_unique<MtlList>(*this); }
+    StructureSizes structureSizes(const StructureDesc&) const override;
+    std::shared_ptr<MtlStructure> structureOver(const StructureView&);
+    bool rays() const { return facts_.rays.enabled; }
     bool suspendsRenderPasses() const override { return true; }  // MTL4RenderEncoderOptionSuspending, ...Resuming
     void submit(const std::shared_ptr<const SubmissionRec>&) override;
     void drain(Serial) override;
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) override;
     uint64_t textureHandle(uint64_t texture, bool storage) override;
-    uint64_t timestamp(Serial, uint32_t pass) override;
+    uint64_t timestamp(const StampKey&) override;
     void shutdown() override;
     bool armNext(Hook h) override {
         std::lock_guard<std::mutex> l(m);
@@ -414,6 +480,9 @@ public:
             case Hook::LoseObservedEnd:
             case Hook::LoseCounterRead:
             case Hook::FailTextureView: return false;  // Vulkan's
+            case Hook::FailStructure:
+                armStructureFail = facts_.rays.enabled;
+                return armStructureFail;
         }
         return false;
     }
@@ -422,6 +491,7 @@ public:
     std::string manifest() const override { return manifest_; }
     ValidationState validationState() const override { return validationRead; }
     uint64_t tableAddress() const override { return resourceTable.gpuAddress; }
+    uint64_t samplerHandle(const SamplerDesc& s) const override { return samplers[samplerIndex(s)].gpuResourceID._impl; }
     CacheStats cacheStats() const override {
         CacheStats c;
         c.hits = cacheHits.load(), c.misses = cacheMisses.load();
@@ -459,6 +529,12 @@ public:
 
     id<MTLDevice> device;
     id<MTL4CommandQueue> queue;
+    id<MTLCommandQueue> builds;  // of a device opened for rays (the file's header comment)
+    Turn takeTurn();
+    void giveBack(const Turn& t) {
+        std::lock_guard<std::mutex> l(m);
+        freeTurns.push_back(t);
+    }
     id<MTL4Compiler> compiler;
     id<MTLComputePipelineState> fill32, tsWait;
     id<MTL4CounterHeap> tsHeaps[kTimestampHeaps];
@@ -521,6 +597,7 @@ private:
             double committedAt = 0;     // host seconds
             double start = 0, end = 0;  // host seconds
             std::vector<std::pair<double, double>> times;  // per commit, its GPU start and end (0: not reported)
+            std::vector<uint8_t> built;                    // per commit, whether it is one of builds
         };
         std::map<Serial, Commits> pending;
         uint64_t commitsIn = 0;
@@ -634,6 +711,8 @@ private:
     uint64_t resAdded = 0, resRemoved = 0;  // since the last commit
     ResidencyStats resStats;
     // Under resM: adds `a` to the residency set and commits it (an allocation is resident before it is handed out).
+    // The allocation of a texture of its own in the residency set, `bytes` of it the device's memory.
+    void publishTexture(id<MTLTexture> t, const TextureDesc& d, uint64_t bytes, Allocation& out);
     void addResident(id<MTLAllocation> a) {
         [residency addAllocation:a];
         countDriver(DriverOp::Residency, DriverClass::ResidencySet);
@@ -691,8 +770,18 @@ private:
     std::map<std::string, std::shared_ptr<LibraryCompile>> libraries;
     std::atomic<uint64_t> nextId{0};
     std::unordered_map<uint64_t, MtlMem> mems;
+    // The structures' objects, by the buffer over their heap; a leaf lock.
+    struct HeapStructures {
+        id<MTLHeap> heap;
+        BufferStructures<MtlStructure> made;
+    };
+    std::mutex structuresM;
+    std::unordered_map<uint64_t, HeapStructures> structures;  // under structuresM
+    uint64_t structureUses = 0;                               // under structuresM: BufferStructures::Entry::used
+    std::atomic<bool> armStructureFail{false};  // testing (Hook::FailStructure): the next structure's object
     std::unordered_map<uint64_t, std::unique_ptr<MtlTex>> textures;  // by texture id (its address)
     id<MTLBuffer> resourceTable;  // the table of resource ids (TableIndex)
+    id<MTLSamplerState> samplers[kSamplers];
     // The free lists (src/pools.h: a second give is a named fatal), all under m.
     struct ObjKey {
         uint64_t operator()(id o) const { return uint64_t(uintptr_t((__bridge void*)o)); }
@@ -720,9 +809,21 @@ private:
     Objects<id<MTL4ArgumentTable>> freeTables[2] = {Objects<id<MTL4ArgumentTable>>("metal argument tables"),
                                                     Objects<id<MTL4ArgumentTable>>("metal render argument tables")};
     Objects<id<MTLBuffer>> freeChunks{"metal push chunks"};
+    std::vector<Turn> freeTurns;  // under m
     uint32_t tsCurrent = 0, tsUsed[kTimestampHeaps] = {}, tsLive[kTimestampHeaps] = {};
     uint64_t tsEventValue = 0;
+    // Command buffers committed at once: a run of them, ending at a piece a timestamp ended or before one of builds.
+    struct Commit {
+        std::vector<id<MTL4CommandBuffer>> cmds;
+        bool timestamp = false;  // ends at one
+        id<MTLCommandBuffer> built;  // or a command buffer of builds, alone, and its turn
+        Turn turn;
+    };
     struct Flight {
+        // A submission kept back (keepsBack): the completion thread commits these once all before it have ended.
+        bool kept = false;       // under m; false again once they are committed
+        std::vector<Commit> commits;
+        bool lose = false;       // testing: its completion signal (armNext)
         Serial serial = 0;
         std::shared_ptr<const SubmissionRec> rec;
         id<MTL4CommandAllocator> headAllocator;
@@ -731,20 +832,23 @@ private:
         Inject inject = Inject::None;  // testing: the error its feedback is taken to carry (armNext)
         bool allocatorFirst = false;   // testing: its gives in the order before the allocator's rule (armNext)
     };
+    void commit(Serial, const std::vector<Commit>&, bool lose);
+    bool keepsBack(const std::vector<Commit>&) const;  // under m
     void retire(Flight&&);   // gives a finished flight's pieces back; no lock held
     std::deque<Flight> flights;
-    std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
-    // The bracket check (src/brackets.h): each submission from its commit, with its timestamps' raw values (pass,
+    std::map<StampKey, uint64_t> stampsDone;
+    // The bracket check (src/brackets.h): each submission from its commit, with its timestamps' raw values (whose,
     // value in ns, commit index) until it is settled; kept without timestamps only while an older one is unsettled.
     struct Tracked {
         brackets::Submission sub;
-        std::vector<uint32_t> passes;
+        std::vector<StampKey> stamps;
         std::vector<uint64_t> values;
         bool settled = false;
     };
     std::map<Serial, Tracked> tracked;
     std::map<Serial, std::vector<std::pair<double, double>>> recentTimes;  // the last 64 completed (testkit's hook)
     void settleBrackets();  // under m
+    brackets::Turns turns;  // the completion thread's: whether builds ran in their place, by the commits' GPU times
     bool armFail = false, armLose = false, armDrop = false, armLoseDevice = false;
     enum class Throw : uint8_t { None, BeforeCommit, AfterCommit };
     Throw armThrow = Throw::None;  // testing (Hook::ThrowSubmission, ThrowSubmissionAfterCommit): submit throws there
@@ -765,6 +869,9 @@ private:
     // lost between a submit and its wait), so submit carries nothing of it.
     EndStamps<4096> endStamps;
     std::atomic<bool> observerOn{false}, obsStop{false};
+    // The system's memory pressure (watchSystemMemory): the source, on a queue of its own, and its end's signal.
+    dispatch_source_t memorySource;
+    dispatch_semaphore_t memorySourceEnded;
     std::mutex obsM;  // starting and joining it
     std::thread observer;
     void observe();
@@ -853,6 +960,22 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
     tsEvent = [device newEvent];
     resourceTable = [device newBufferWithLength:kResourceTable * 8 options:MTLResourceStorageModeShared];
     freeEntries.limit(0, kResourceTable);
+    for (uint32_t i = 0; i < kSamplers; ++i) {
+        const SamplerDesc d = samplerAt(i);
+        const auto wrap = [](Wrap w) {
+            return w == Wrap::Clamp ? MTLSamplerAddressModeClampToEdge
+                                    : w == Wrap::Repeat ? MTLSamplerAddressModeRepeat : MTLSamplerAddressModeMirrorRepeat;
+        };
+        MTLSamplerDescriptor* sd = [MTLSamplerDescriptor new];
+        sd.magFilter = d.squares ? MTLSamplerMinMagFilterNearest : MTLSamplerMinMagFilterLinear;
+        sd.minFilter = MTLSamplerMinMagFilterLinear;
+        sd.mipFilter = MTLSamplerMipFilterLinear;
+        sd.sAddressMode = wrap(d.u), sd.tAddressMode = wrap(d.v);
+        sd.maxAnisotropy = 16;
+        sd.supportArgumentBuffers = YES;
+        samplers[i] = [device newSamplerStateWithDescriptor:sd];
+        if (!samplers[i]) return fail("no sampler");
+    }
     {
         std::lock_guard<std::mutex> rl(resM);
         addResident(resourceTable);
@@ -919,6 +1042,22 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
         for (int i = 0; i < 4; ++i) standard = standard && pos[i].x == kStd[i][0] && pos[i].y == kStd[i][1];
         F.msaa.standardSampleLocations = standard;
     }
+    F.rays.supported = device.supportsRaytracing;
+    if (F.rays.supported && opt.rays) {
+        // A list not yet submitted holds its command buffers of builds: far more of them than Metal's default of 64.
+        builds = [device newCommandQueueWithMaxCommandBufferCount:4096];
+        if (!builds) return fail("no command queue for acceleration structure builds");
+        [builds addResidencySet:residency];
+        F.rays.enabled = true;
+        F.rays.structureAlign = uint32_t(std::max<NSUInteger>(256, [device heapAccelerationStructureSizeAndAlignWithSize:1].align));
+        F.rays.scratchAlign = 256;  // Metal states none
+        F.rays.instanceBytes = sizeof(MTLIndirectAccelerationStructureInstanceDescriptor);
+        // The standard limits, as Apple documents them beside MTLAccelerationStructureUsageExtendedLimits (which costs
+        // speed); Metal has no query for them.
+        F.rays.maxGeometries = 1u << 24;
+        F.rays.maxTriangles = 1ull << 28;
+        F.rays.maxInstances = 1ull << 24;
+    }
     F.encoderInterop = kInteropVideoToolbox;
     F.timestamps = freq != 0;
     F.limits.maxSlotBytes = device.maxBufferLength;
@@ -947,6 +1086,8 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
           << ",\"sampledTargetR32Uint\":" << F.msaa.sampledTargetR32Uint
           << ",\"sampledTargetDepth32Float\":" << F.msaa.sampledTargetDepth32Float
           << ",\"standardSampleLocations\":" << (F.msaa.standardSampleLocations ? "true" : "false") << "}"
+          << ",\"rays\":{\"supported\":" << (F.rays.supported ? "true" : "false") << ",\"enabled\":"
+          << (F.rays.enabled ? "true" : "false") << ",\"structureAlign\":" << F.rays.structureAlign << "}"
           << ",\"apiValidation\":" << (apiValidation ? "true" : "false")
           << ",\"validation\":{\"api\":" << (validationRead.api ? "true" : "false")
           << ",\"shader\":" << (validationRead.shader ? "true" : "false") << ",\"detail\":\""
@@ -983,6 +1124,7 @@ MtlBackend::~MtlBackend() {
         // submission is left to complete, and the set goes below.
         removing.clear(), removingHeld.clear(), removingBytes = 0, removingSpeculative = 0;
         parked.clear(), heldFrees.clear();
+        structures.clear();
         mems.clear();
         textures.clear();
         libraries.clear();
@@ -995,11 +1137,18 @@ MtlBackend::~MtlBackend() {
         for (auto& h : tsHeaps) h = nil;
         archive = nil, serializer = nil, taskOptions = nil;
         fill32 = nil, tsWait = nil, tsEvent = nil, event = nil, resourceTable = nil;
+        for (size_t k = 0; k < std::size(samplers); ++k) samplers[k] = nil;
+        freeTurns.clear(), builds = nil;
         residency = nil, compiler = nil, queue = nil, device = nil;
     }
 }
 
 void MtlBackend::shutdown() {
+    if (memorySource) {
+        dispatch_source_cancel(memorySource);
+        dispatch_semaphore_wait(memorySourceEnded, DISPATCH_TIME_FOREVER);
+        memorySource = nil;
+    }
     {
         std::unique_lock<std::mutex> l(m);
         if (stopping) return;
@@ -1019,6 +1168,40 @@ void MtlBackend::shutdown() {
         std::lock_guard<std::mutex> ol(obsM);
         if (observer.joinable()) observer.join();
     }
+}
+
+// The source reports changes only, and only once it is registered, which dispatch_activate does not wait for: the level
+// the system is at already is read in the registration handler, so no change falls between the two. The handlers run one
+// at a time on the source's queue; once its cancellation is signalled (shutdown) none runs again. A read that fails
+// reports nothing, and the device then hears the first change.
+void MtlBackend::watchSystemMemory() {
+    dispatch_queue_t q = dispatch_queue_create("palladion.gpu.system-memory", DISPATCH_QUEUE_SERIAL);
+    dispatch_source_t s = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
+        DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, q);
+    if (!s) return;
+    const auto report = [this](unsigned long level) {
+        core->systemMemory(level & DISPATCH_MEMORYPRESSURE_CRITICAL ? SystemMemory::Critical
+                           : level & DISPATCH_MEMORYPRESSURE_WARN   ? SystemMemory::Warning
+                                                                    : SystemMemory::Normal);
+    };
+    memorySourceEnded = dispatch_semaphore_create(0);
+    dispatch_semaphore_t ended = memorySourceEnded;
+    __unsafe_unretained dispatch_source_t self = s;  // the source keeps its handler: no cycle
+    dispatch_source_set_event_handler(s, ^{ report(dispatch_source_get_data(self)); });
+    dispatch_source_set_cancel_handler(s, ^{ dispatch_semaphore_signal(ended); });
+    dispatch_semaphore_t opened = dispatch_semaphore_create(0);
+    dispatch_source_set_registration_handler(s, ^{
+        int level = 0;  // the values are the source's: 1 normal, 2 warning, 4 critical
+        size_t size = sizeof level;
+        if (sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nullptr, 0) == 0)
+            report((unsigned long)level);
+        dispatch_semaphore_signal(opened);
+    });
+    memorySource = s;
+    dispatch_activate(s);
+    // The device opens knowing its level. Bounded: a registration that is late, or never comes, costs no open device.
+    dispatch_semaphore_wait(opened, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
 }
 
 void MtlBackend::observeDeviceEnds() {
@@ -1068,6 +1251,27 @@ bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
         if (!mem.heap) return false;
         std::lock_guard<std::mutex> rl(resM);
         addResident(mem.heap);
+    } else if (rays() && rayMemory(kind)) {
+        // A structure is made in a private heap only (a shared one makes none: the mini, macOS 27.0).
+        const MTLResourceOptions options = MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked;
+        MTLHeapDescriptor* hd = [MTLHeapDescriptor new];
+        hd.type = MTLHeapTypePlacement;
+        hd.resourceOptions = options;
+        hd.size = [device heapBufferSizeAndAlignWithLength:size options:options].size;
+        mem.heap = [device newHeapWithDescriptor:hd];
+        mem.buffer = [mem.heap newBufferWithLength:size options:options offset:0];
+        if (!mem.buffer) return false;
+        if (mem.buffer.gpuAddress % facts_.rays.structureAlign) {
+            std::fprintf(stderr, "palladion gpu: a buffer for acceleration structures starts at 0x%llx, no multiple of %u\n",
+                         (unsigned long long)mem.buffer.gpuAddress, facts_.rays.structureAlign);
+            std::abort();
+        }
+        {
+            std::lock_guard<std::mutex> sl(structuresM);
+            structures[toId(mem.buffer)].heap = mem.heap;
+        }
+        std::lock_guard<std::mutex> rl(resM);
+        addResident(mem.heap);
     } else {
         mem.buffer = [device newBufferWithLength:size
                                          options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
@@ -1080,7 +1284,7 @@ bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
     if (mem.buffer) {
         out.buffer = toId(mem.buffer);
         out.address = mem.buffer.gpuAddress;
-        out.cpu = static_cast<std::byte*>(mem.buffer.contents);
+        out.cpu = mem.heap ? nullptr : static_cast<std::byte*>(mem.buffer.contents);  // private: not mapped
     }
     out.bytes = bytes;
     std::lock_guard<std::mutex> l(m);
@@ -1094,6 +1298,11 @@ bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out)
     countDriver(DriverOp::Made, DriverClass::Texture);
     id<MTLTexture> t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModePrivate)];
     if (!t) return false;
+    publishTexture(t, d, textureBytes(d), out);
+    return true;
+}
+
+void MtlBackend::publishTexture(id<MTLTexture> t, const TextureDesc& d, uint64_t bytes, Allocation& out) {
     {
         std::lock_guard<std::mutex> rl(resM);
         addResident(t);
@@ -1102,10 +1311,37 @@ bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out)
     out.id = ++nextId;
     out.texture = reinterpret_cast<uint64_t>(x.get());
     out.buffer = toId(t);
-    out.bytes = textureBytes(d);
+    out.bytes = bytes;
     std::lock_guard<std::mutex> l(m);
     textures[out.texture] = std::move(x);
-    return true;
+}
+
+// newTextureWithDescriptor:iosurface:plane: (MTLDevice.h). Shared storage: the CPU and the encoder read what the GPU
+// wrote after completion, as with every buffer here (MTLStorageModeShared, MTLResource.h: coherent at command buffer
+// boundaries). What the call would assert on under the debug layer is asked first, so it is a refusal by name.
+std::string MtlBackend::importPlane(void* object, size_t plane, const TextureDesc& d, Allocation& out) {
+    Pool pool;
+    IOSurfaceRef io = static_cast<IOSurfaceRef>(object);
+    const uint32_t most = facts_.limits.maxTextureExtent;
+    if (!d.width || !d.height || d.width > most || d.height > most)
+        return std::to_string(d.width) + "x" + std::to_string(d.height) + " texels: this device's textures are 1 to " +
+               std::to_string(most) + " a side";
+    const size_t row = IOSurfaceGetBytesPerRowOfPlane(io, plane);
+    const NSUInteger align = [device minimumLinearTextureAlignmentForPixelFormat:toMtl(d.format)];
+    if (align && row % align)
+        return "rows of " + std::to_string(row) + " bytes, which this device takes only in multiples of " +
+               std::to_string(align);
+    countDriver(DriverOp::Made, DriverClass::Texture);
+    id<MTLTexture> t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModeShared)
+                                              iosurface:io
+                                                  plane:plane];
+    if (!t) return "Metal makes no texture over it";
+    // A texture does not keep its IOSurface (cpp/media's finding), whose id names the surface while it lives (the core's
+    // key), so it is made to: the reference goes with the texture, wherever that is let go.
+    static const char kMemory = 0;
+    objc_setAssociatedObject(t, &kMemory, (__bridge id)io, OBJC_ASSOCIATION_RETAIN);
+    publishTexture(t, d, 0, out);
+    return {};
 }
 
 Serial MtlBackend::free(const Allocation& a) {
@@ -1146,10 +1382,16 @@ Serial MtlBackend::free(const Allocation& a) {
         mem = it->second;
         mems.erase(it);
     }
+    if (mem.buffer && mem.heap) {  // its structures' objects first: nothing in flight names them any more
+        HeapStructures gone;
+        std::lock_guard<std::mutex> sl(structuresM);
+        if (auto it = structures.find(toId(mem.buffer)); it != structures.end()) gone = std::move(it->second), structures.erase(it);
+    }
     // It leaves the residency set at the reclaim step's commit (reclaim), and its memory then.
     countDriver(DriverOp::Released, DriverClass::Memory);
     std::lock_guard<std::mutex> rl(resM);
-    if (mem.buffer) [residency removeAllocation:mem.buffer], removing.push_back(mem.buffer);
+    if (mem.buffer) removing.push_back(mem.buffer);
+    if (mem.buffer && !mem.heap) [residency removeAllocation:mem.buffer];
     if (mem.heap) [residency removeAllocation:mem.heap], removing.push_back(mem.heap);
     removingBytes += a.bytes;
     if (a.speculative) removingSpeculative += a.bytes;
@@ -1290,6 +1532,10 @@ id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) 
         MTLCompileOptions* co = [MTLCompileOptions new];
         co.mathMode = MTLMathModeSafe;  // results must not depend on reassociation
         co.preserveInvariance = YES;
+        // The front end takes most of its time over the texture classes of <metal_stdlib>, and from 3.1 on they grow with
+        // each version: the engine's 175 modules took 57.6 s on an M2 Pro at the default version, and 12.5 s at this one,
+        // from which it makes the same arithmetic. A module that needs a later one would name it.
+        co.languageVersion = MTLLanguageVersion3_0;
         ld.options = co;
         ld.name = str(mod.id);
         NSError* err = nil;
@@ -1505,6 +1751,17 @@ void MtlBackend::settleAllocators() {
         settling.erase(settling.begin() + ptrdiff_t(i));
     }
 }
+Turn MtlBackend::takeTurn() {
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (!freeTurns.empty()) {
+            const Turn t = freeTurns.back();
+            freeTurns.pop_back();
+            return t;
+        }
+    }
+    return {[device newEvent], 0};
+}
 id<MTL4ArgumentTable> MtlBackend::takeTable(bool render) {
     if (!apiValidation) {
         std::lock_guard<std::mutex> l(m);
@@ -1540,6 +1797,10 @@ void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces
         std::lock_guard<std::mutex> l(m);
         if (a && allocatorFirst) poolAllocator(a, true);  // testing: the order before the allocator's rule
         for (Piece& p : pieces) {
+            if (p.built) {
+                freeTurns.push_back(p.turn);
+                continue;
+            }
             recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
             if (!freeCommandBuffers.give(p.cmd)) countDriver(DriverOp::Released, DriverClass::ValidationCommandBuffer);
             if (holding) held.push_back(p.cmd);  // testing (testkit::holdCommandBuffers): as Metal may keep one
@@ -1595,20 +1856,22 @@ MtlList::MtlList(MtlBackend& backend) : b(backend) {
     if (!b.apiValidation) table = b.takeTable(false);
 }
 
+void MtlList::dropUncommitted() {
+    for (const Piece& p : pieces)
+        if (!p.committed && p.built) b.giveBack(p.turn);  // nothing waited for it: as good as before
+    std::erase_if(pieces, [](const Piece& p) { return !p.committed; });
+}
+
 MtlList::~MtlList() {
     Pool pool;
-    if (!ended) {
-        endEncoder();
-        [cmd endCommandBuffer];
-        pieces.push_back({cmd, false});
-    }
+    if (!ended) end();
     // A command buffer never committed (a list refused or dropped, or a submitted list's empty piece, which submit
     // skips) is not given back: it is released here, before its allocator goes back, as cpp/rhi reuses a command buffer
     // only once committed. When this backend reused dropped lists' ended, never committed command buffers, the next
     // list's first commit ran zero-length and its timestamp read unwritten (the mini, gate run 20261212-043330): the
     // suspected cause, which Timestamps.AListNeverSubmittedGivesItsEntriesBack confirms or refutes.
     cmd = nil;  // the last piece's, which `pieces` holds: none stays here once the allocator is back
-    std::erase_if(pieces, [](const Piece& p) { return !p.committed; });
+    dropUncommitted();
     b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks);
     allocator = nil;
     if (b.apiValidation && table) countDriver(DriverOp::Released, DriverClass::ValidationArgumentTable);
@@ -1620,8 +1883,9 @@ MtlList::~MtlList() {
 void MtlList::giveBack(bool allocatorFirst) {
     if (!ended) return;
     Pool pool;
+    structures.clear();
     cmd = nil;  // as ~MtlList
-    std::erase_if(pieces, [](const Piece& p) { return !p.committed; });  // released, not reused (as ~MtlList)
+    dropUncommitted();  // released, not reused (as ~MtlList)
     b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks, allocatorFirst);
     if (b.apiValidation && table) countDriver(DriverOp::Released, DriverClass::ValidationArgumentTable);
     allocator = nil, table = nil;
@@ -1637,7 +1901,6 @@ void MtlList::endEncoder() {
 
 void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
     endEncoder();
-    encoded = true;
     countEncoder();
     if (b.apiValidation) {  // a fresh one: nothing left bound by another pass; the last one's reference goes
         if (table) countDriver(DriverOp::Released, DriverClass::ValidationArgumentTable);
@@ -1668,7 +1931,7 @@ void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
                 if (a.poisonClear) {
                     // The pattern as the target's clear value (Vulkan's poisonClear, the same values).
                     const uint32_t p = a.poisonPattern;
-                    if (d.format == Format::R32Uint) {
+                    if (d.format == Format::R32Uint || d.format == Format::RG32Uint || d.format == Format::RGBA32Uint) {
                         c = MTLClearColorMake(double(p), double(p), double(p), double(p));
                     } else if (d.format == Format::R32Float || d.format == Format::RG32Float ||
                                d.format == Format::RGBA32Float) {
@@ -1717,6 +1980,7 @@ void MtlList::barrier(const Barrier& br) {
         if (after) [encoder barrierAfterQueueStages:after beforeStages:before visibilityOptions:vis];
     } else if (br.kind == Barrier::Encoder) {
         MTLStages after = mtlStages(br.dep.srcStages) & own;
+        if (!after && br.dep.srcStages == kStageStructure) return;  // the builds' turn came between
         if (!after) after = own;
         [encoder barrierAfterEncoderStages:after beforeEncoderStages:before visibilityOptions:vis];
     }
@@ -1724,10 +1988,11 @@ void MtlList::barrier(const Barrier& br) {
 
 id<MTL4ComputeCommandEncoder> MtlList::computeEncoder() {
     if (kind != Encoder::Compute) {
-        // Not expected: the derivation opens a compute encoder ahead of every copy and fill.
+        // After builds, which ended the encoder that the derivation counts on; it opens one ahead of all else.
         PassOpen none;
         beginEncoder(Encoder::Compute, none);
     }
+    encoded = true;
     return (id<MTL4ComputeCommandEncoder>)encoder;
 }
 
@@ -1792,13 +2057,22 @@ void MtlList::writeTimestamp(uint32_t pass) {
 
 void MtlList::open(const PassOpen& po) {
     Pool pool;
+    endBuildEncoder();
+    if (po.kind != PassKind::BuildStructures) endBuilds();
+    // After another Build pass, which the encoder's own barrier orders (buildEncoder), there is no encoder of the
+    // Metal 4 queue to say it in; what follows the builds begins one anew, after their turn.
     for (const Command& c : po.lowered) {
+        if (built) break;
         if (c.kind == Command::BeginEncoder) beginEncoder(c.encoder, po);
         else if (c.kind == Command::Barrier) barrier(c.barrier);
     }
+    // Builds take a turn that everything before them has ended by, so barriers alone ahead of it are not committed: such
+    // a commit's GPU times are of nothing, and were seen past the start of what came after it.
+    if (po.kind != PassKind::BuildStructures && encoder) encoded = true;
     switch (po.kind) {
         case PassKind::Compute:
-        case PassKind::Render: break;
+        case PassKind::Render:
+        case PassKind::BuildStructures: break;
         case PassKind::Native: nativeOpen = encoder != nil; break;
         case PassKind::Copy: {
             id<MTL4ComputeCommandEncoder> ce = computeEncoder();
@@ -1840,7 +2114,7 @@ void MtlList::open(const PassOpen& po) {
             break;
         }
         case PassKind::Fill: fill(po.dst, po.dstOffset, po.size, po.value); break;
-        case PassKind::HandOff: break;  // encoder surfaces are M5's
+        case PassKind::HandOff: break;  // completion makes the writes visible outside (import.h)
         case PassKind::Timestamp: writeTimestamp(po.pass); break;
     }
 }
@@ -1901,8 +2175,243 @@ void MtlList::drawIndexed(Pipeline& p, const void* push, uint32_t bytes, const S
                 instanceCount:instances];
 }
 
+// ---- Rays (gpu.h, "Rays") -------------------------------------------------------------------------------------------
+
+namespace {
+using MtlInstance = MTLIndirectAccelerationStructureInstanceDescriptor;
+// A kernel writes the same words (shaders/gpu/palladion/gpu/rays.slang).
+static_assert(sizeof(MtlInstance) == 72 && offsetof(MtlInstance, transformationMatrix) == 0 &&
+              offsetof(MtlInstance, options) == 48 && offsetof(MtlInstance, mask) == 52 &&
+              offsetof(MtlInstance, intersectionFunctionTableOffset) == 56 && offsetof(MtlInstance, userID) == 60 &&
+              offsetof(MtlInstance, accelerationStructureID) == 64 && sizeof(MTLResourceID) == 8);
+static_assert(MTLAccelerationStructureInstanceOptionDisableTriangleCulling == 1 &&
+              MTLAccelerationStructureInstanceOptionOpaque == 4 && MTLAccelerationStructureInstanceOptionNonOpaque == 8,
+              "gpu.h's instanceFlags");
+
+MTLAccelerationStructureUsage usageOf(const StructureDesc& d) {
+    return (d.refit ? MTLAccelerationStructureUsageRefit : MTLAccelerationStructureUsageNone) |
+           (d.fastBuild ? MTLAccelerationStructureUsagePreferFastBuild : MTLAccelerationStructureUsageNone);
+}
+// What a description says, with the data a build reads (`data`) or none, for its sizes.
+MTLPrimitiveAccelerationStructureDescriptor* bottomDescriptor(const StructureDesc& d, const std::vector<TriangleView>* data) {
+    NSMutableArray* sets = [NSMutableArray arrayWithCapacity:d.triangles.size()];
+    for (size_t i = 0; i < d.triangles.size(); ++i) {
+        const TriangleDesc& t = d.triangles[i];
+        MTLAccelerationStructureTriangleGeometryDescriptor* g = [MTLAccelerationStructureTriangleGeometryDescriptor new];
+        g.vertexFormat = MTLAttributeFormatFloat3;
+        g.vertexStride = t.stride;
+        g.indexType = MTLIndexTypeUInt32;
+        g.triangleCount = t.triangles;
+        g.opaque = t.opaque;
+        // A query is offered a triangle that is not opaque once a ray at most (as Vulkan's NO_DUPLICATE_ANY_HIT).
+        g.allowDuplicateIntersectionFunctionInvocation = NO;
+        if (data) {
+            const TriangleView& v = (*data)[i];
+            g.vertexBuffer = bufferOf(v.vertices.slot.buffer);
+            g.vertexBufferOffset = v.vertices.slot.offset + v.vertices.offset;
+            if (t.indexed) {
+                g.indexBuffer = bufferOf(v.indices.slot.buffer);
+                g.indexBufferOffset = v.indices.slot.offset + v.indices.offset;
+            }
+        }
+        [sets addObject:g];
+    }
+    MTLPrimitiveAccelerationStructureDescriptor* p = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+    p.geometryDescriptors = sets;
+    p.usage = usageOf(d);
+    return p;
+}
+MTLInstanceAccelerationStructureDescriptor* topDescriptor(const StructureDesc& d, uint32_t count) {
+    MTLInstanceAccelerationStructureDescriptor* p = [MTLInstanceAccelerationStructureDescriptor descriptor];
+    p.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeIndirect;
+    p.instanceDescriptorStride = sizeof(MtlInstance);
+    p.instanceCount = count;
+    p.usage = usageOf(d);
+    return p;
+}
+}  // namespace
+
+StructureSizes MtlBackend::structureSizes(const StructureDesc& d) const {
+    Pool pool;
+    const MTLAccelerationStructureSizes z = [device
+        accelerationStructureSizesWithDescriptor:d.top ? (MTLAccelerationStructureDescriptor*)topDescriptor(d, d.instances)
+                                                       : bottomDescriptor(d, nullptr)];
+    // What it takes of its heap.
+    const uint64_t placed = [device heapAccelerationStructureSizeAndAlignWithSize:z.accelerationStructureSize].size;
+    return {placed, z.buildScratchBufferSize, d.refit ? z.refitScratchBufferSize : 0, {}};
+}
+
+// Made with no lock held, then published; a thread that lost the race lets its own go.
+std::shared_ptr<MtlStructure> MtlBackend::structureOver(const StructureView& v) {
+    const StructureKey key{v.slot.offset + v.offset, v.bytes, v.top};
+    id<MTLHeap> heap;
+    {
+        std::lock_guard<std::mutex> l(structuresM);
+        HeapStructures& h = structures[v.slot.buffer];
+        if (auto it = h.made.of.find(key); it != h.made.of.end()) {
+            it->second.used = ++structureUses;
+            return it->second.s;
+        }
+        heap = h.heap;
+    }
+    // testing (FailStructure): refused as a device out of memory would be; Metal is not called.
+    id<MTLAccelerationStructure> object =
+        armStructureFail.exchange(false) ? nil : [heap newAccelerationStructureWithSize:key.bytes offset:key.offset];
+    if (!object) {
+        noteRefusal("an acceleration structure (Metal made none in its heap)", true);
+        return nullptr;
+    }
+    countDriver(DriverOp::Made, DriverClass::Structure);
+    auto made = std::make_shared<MtlStructure>();
+    made->object = object, made->id = object.gpuResourceID._impl;
+    std::vector<std::shared_ptr<MtlStructure>> gone;  // let go of after the lock
+    std::lock_guard<std::mutex> l(structuresM);
+    BufferStructures<MtlStructure>& bs = structures[v.slot.buffer].made;
+    auto& e = bs.of.emplace(key, BufferStructures<MtlStructure>::Entry{made, 0}).first->second;
+    e.used = ++structureUses;
+    const std::shared_ptr<MtlStructure> s = e.s;
+    if (bs.of.size() >= bs.sweepAt) bs.sweep(gone);
+    return s;
+}
+
+MtlStructure* MtlList::structure(const StructureView& v) {
+    return structures.find(v, [&] { return b.structureOver(v); });
+}
+
+uint64_t MtlList::structureHandle(const StructureView& v) {
+    // Slang 2026.23.1's DescriptorHandle<RaytracingAccelerationStructure> is, in Metal, the structure's resource id.
+    Pool pool;
+    const MtlStructure* s = structure(v);
+    return s ? s->id : 0;
+}
+
+id<MTLAccelerationStructureCommandEncoder> MtlList::buildEncoder() {
+    if (building) return building;
+    const bool first = !built;
+    if (first) {
+        endEncoder();
+        [cmd endCommandBuffer];
+        pieces.push_back({cmd, false, !encoded});
+        cmd = nil, encoded = false;
+        turn = b.takeTurn();
+        built = [b.builds commandBufferWithUnretainedReferences];  // the list and its frame hold what it names
+        [built encodeWaitForEvent:turn.event value:turn.at + 1];
+    }
+    countEncoder();
+    building = [built accelerationStructureCommandEncoder];
+    // A Build pass after another: all of that one first, whatever stage Metal builds a structure in.
+    constexpr MTLStages all = MTLStageAccelerationStructure | MTLStageDispatch | MTLStageBlit;
+    if (!first) [building barrierAfterQueueStages:all beforeStages:all];
+    return building;
+}
+void MtlList::endBuildEncoder() {
+    [building endEncoding];
+    building = nil;
+}
+void MtlList::endBuilds() {
+    if (!built) return;
+    endBuildEncoder();
+    [built encodeSignalEvent:turn.event value:turn.at + 2];
+    Piece p;
+    p.built = built, p.turn = turn;
+    pieces.push_back(p);
+    built = nil, turn = {};
+    cmd = b.beginCommandBuffer(allocator);
+}
+
+void MtlList::buildBottom(std::span<const BottomView> builds) {
+    Pool pool;
+    std::vector<std::pair<const MtlStructure*, const MtlStructure*>> objects;  // into, from
+    for (const BottomView& v : builds) {
+        objects.push_back({structure(v.into), v.from ? structure(*v.from) : nullptr});
+        if (!objects.back().first || (v.from && !objects.back().second)) return;  // noted: the core refuses the recording
+    }
+    id<MTLAccelerationStructureCommandEncoder> e = buildEncoder();
+    // A refit is in place, after a copy where the structure goes elsewhere: Metal's own refit into another structure
+    // gave, in one frame out of three and whatever the barriers, structures that rays go through (the mini's M2 Pro,
+    // macOS 27.0, seven refitted from one).
+    bool copied = false;
+    for (const auto& [into, from] : objects)
+        if (from && from != into) [e copyAccelerationStructure:from->object toAccelerationStructure:into->object], copied = true;
+    if (copied) endBuildEncoder(), e = buildEncoder();
+    for (size_t i = 0; i < builds.size(); ++i) {
+        const BottomView& v = builds[i];
+        const auto [into, from] = objects[i];
+        MTLAccelerationStructureDescriptor* d = bottomDescriptor(*v.desc, &v.triangles);
+        id<MTLBuffer> scratch = bufferOf(v.scratch.slot.buffer);
+        const uint64_t at = v.scratch.slot.offset + v.scratch.offset;
+        if (from)
+            [e refitAccelerationStructure:into->object descriptor:d destination:into->object scratchBuffer:scratch scratchBufferOffset:at];
+        else
+            [e buildAccelerationStructure:into->object descriptor:d scratchBuffer:scratch scratchBufferOffset:at];
+    }
+}
+
+void MtlList::buildTop(const TopView& v) {
+    Pool pool;
+    const MtlStructure* s = nullptr;
+    for (size_t i = 0; i < v.instances.size(); ++i) {
+        const Instance& in = v.instances[i];
+        // Instances of one mesh mostly follow one another.
+        if (!s || !samePlace(v.structures[i], v.structures[i - 1])) s = structure(v.structures[i]);
+        if (!s) return;  // noted
+        MtlInstance r{};
+        for (int row = 0; row < 3; ++row)  // by columns: Metal takes a matrix by its rows from Apple9 on
+            for (int column = 0; column < 4; ++column)
+                r.transformationMatrix.columns[column].elements[row] = in.transform[4 * row + column];
+        r.options = MTLAccelerationStructureInstanceOptions(instanceFlags(in.opacity));
+        r.mask = in.mask;
+        r.userID = in.index;
+        std::memcpy(&r.accelerationStructureID, &s->id, 8);
+        std::memcpy(v.recordsCpu + i * sizeof r, &r, sizeof r);
+    }
+    if (!v.recordsCpu)
+        for (const StructureView& x : v.structures)
+            if (!structure(x)) return;  // noted; the list keeps each until its submission has ended
+    const MtlStructure* into = structure(v.into);
+    if (!into) return;
+    MTLInstanceAccelerationStructureDescriptor* d = topDescriptor(*v.desc, v.count);
+    d.instanceDescriptorBuffer = bufferOf(v.records.slot.buffer);
+    d.instanceDescriptorBufferOffset = v.records.slot.offset + v.records.offset;
+    [buildEncoder() buildAccelerationStructure:into->object
+                                    descriptor:d
+                                 scratchBuffer:bufferOf(v.scratch.slot.buffer)
+                           scratchBufferOffset:v.scratch.slot.offset + v.scratch.offset];
+}
+
+void MtlList::references(std::span<const StructureView> from, std::byte* to) {
+    Pool pool;
+    for (const StructureView& v : from) {
+        const MtlStructure* s = structure(v);
+        if (!s) return;
+        std::memcpy(to, &s->id, 8), to += 8;
+    }
+}
+
+void MtlList::compactedSizes(std::span<const StructureView> from, const BuildBytes& to) {
+    Pool pool;
+    uint64_t at = to.slot.offset + to.offset;
+    for (const StructureView& v : from) {
+        const MtlStructure* s = structure(v);
+        if (!s) return;
+        [buildEncoder() writeCompactedAccelerationStructureSize:s->object
+                                                       toBuffer:bufferOf(to.slot.buffer)
+                                                         offset:at
+                                                   sizeDataType:MTLDataTypeULong];
+        at += 8;
+    }
+}
+
+void MtlList::compact(const StructureView& from, const StructureView& into) {
+    Pool pool;
+    const MtlStructure *s = structure(from), *d = structure(into);
+    if (!s || !d) return;
+    [buildEncoder() copyAndCompactAccelerationStructure:s->object toAccelerationStructure:d->object];
+}
+
 void MtlList::end() {
     Pool pool;
+    endBuilds();
     endEncoder();
     [cmd endCommandBuffer];
     pieces.push_back({cmd, false, !encoded});
@@ -1966,6 +2475,7 @@ void MtlBackend::recordCopies(id<MTL4ComputeCommandEncoder> ce, std::span<const 
             countBarrier(c.barrier);
             const MTLStages after = c.barrier.dep == kFullDep ? kWriterStages : mtlStages(c.barrier.dep.srcStages);
             const MTLStages before = mtlStages(c.barrier.dep.dstStages);
+            if (!before) continue;  // builds alone wait for it: their turn comes after this
             if (c.barrier.kind == Barrier::Producer)
                 [ce barrierAfterStages:after beforeQueueStages:before visibilityOptions:MTL4VisibilityOptionDevice];
             else if (c.barrier.kind == Barrier::Consumer)
@@ -1977,18 +2487,22 @@ void MtlBackend::recordCopies(id<MTL4ComputeCommandEncoder> ce, std::span<const 
             if (u.texture) {
                 id<MTLTexture> t = tex(u.target.texture);
                 if (!t) continue;
-                const uint32_t w = std::max(1u, u.desc.width), h = std::max(1u, u.desc.height);
-                const uint64_t row = w * texelBytes(u.desc.format);
-                for (uint32_t layer = 0; layer < std::max(1u, u.desc.layers); ++layer)
+                uint64_t at = 0;
+                for (uint32_t i = 0; i < std::max(1u, u.desc.levels) * std::max(1u, u.desc.layers); ++i) {
+                    const uint32_t layer = i % std::max(1u, u.desc.layers), level = i / std::max(1u, u.desc.layers);
+                    const uint32_t w = std::max(1u, u.desc.width >> level), h = std::max(1u, u.desc.height >> level);
+                    const uint64_t row = w * texelBytes(u.desc.format);
                     [ce copyFromBuffer:bufferOf(u.staging.buffer)
-                               sourceOffset:row * h * layer
+                               sourceOffset:at
                           sourceBytesPerRow:row
                         sourceBytesPerImage:row * h
                                  sourceSize:MTLSizeMake(w, h, 1)
                                   toTexture:t
                            destinationSlice:layer
-                           destinationLevel:0
+                           destinationLevel:level
                           destinationOrigin:MTLOriginMake(0, 0, 0)];
+                    at += row * h;
+                }
             } else {
                 [ce copyFromBuffer:bufferOf(u.staging.buffer)
                          sourceOffset:0
@@ -2020,11 +2534,9 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         [hc endCommandBuffer];
         f.head.push_back({hc, false});
     }
-    // The commits: runs of command buffers, each ending at a piece a timestamp ended.
-    std::vector<std::vector<id<MTL4CommandBuffer>>> commits(1);
-    std::vector<bool> afterTimestamp(1, false);
+    std::vector<Commit> commits(1);
     Tracked t;  // the bracket check's record: which commit each timestamp ends
-    for (Piece& p : f.head) commits.back().push_back(p.cmd), p.committed = true;
+    for (Piece& p : f.head) commits.back().cmds.push_back(p.cmd), p.committed = true;
     for (const auto& n : rec->nativeUploads) static_cast<MtlUpload&>(*n).committed = true;
     for (const SegmentRec& s : rec->segments)
         for (const auto& n : s.native) {
@@ -2032,24 +2544,30 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             MtlList& list = static_cast<MtlList&>(*n);
             size_t stamp = 0;
             for (Piece& p : list.pieces) {
-                if (!p.empty) commits.back().push_back(p.cmd), p.committed = true;
-                if (p.timestamp) {
-                    t.passes.push_back(list.timestamps[stamp++].first);
-                    t.sub.stampCommits.push_back(uint32_t(commits.size() - 1));
-                    afterTimestamp.back() = true;
+                if (p.built) {
+                    if (commits.back().cmds.empty()) commits.pop_back();
+                    commits.push_back({.built = p.built, .turn = p.turn});
+                    p.turn.at += 2, p.committed = true;  // the values it takes, for the event's next user
                     commits.emplace_back();
-                    afterTimestamp.push_back(false);
+                    continue;
+                }
+                if (!p.empty) commits.back().cmds.push_back(p.cmd), p.committed = true;
+                if (p.timestamp) {
+                    t.stamps.push_back({rec->serial, s.recording, list.timestamps[stamp++].first});
+                    t.sub.stampCommits.push_back(uint32_t(commits.size() - 1));
+                    commits.back().timestamp = true;
+                    commits.emplace_back();
                 }
             }
         }
-    if (commits.back().empty()) commits.pop_back(), afterTimestamp.pop_back();
+    if (commits.back().cmds.empty()) commits.pop_back();
     // One command buffer at two places of one commit is a pool defect (the debug layer stops on it; without it the
     // object would be begun and committed twice): a named fatal on every run. A sort of the commit's addresses, n log n
     // in its command buffers (one per list piece and staged copy), into a list kept across submissions (one submitter
     // at a time), so nothing is allocated once warmed.
     for (const auto& c : commits) {
         commitCheck.clear();
-        for (id<MTL4CommandBuffer> x : c) commitCheck.push_back(uintptr_t((__bridge void*)x));
+        for (id<MTL4CommandBuffer> x : c.cmds) commitCheck.push_back(uintptr_t((__bridge void*)x));
         std::sort(commitCheck.begin(), commitCheck.end());
         if (auto at = std::adjacent_find(commitCheck.begin(), commitCheck.end()); at != commitCheck.end())
             poolFatal("metal commit", "committed at two places of one commit", *at);
@@ -2077,6 +2595,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         c.left = uint32_t(commits.size());
         c.dropped = drop;
         c.times.assign(commits.size(), {0.0, 0.0});
+        for (const Commit& x : commits) c.built.push_back(x.built != nil);
         c.committedAt = committedAt;
         if (f.inject == Inject::Loss) {
             Feedback::Error e;
@@ -2087,75 +2606,117 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         }
     }
     const Serial serial = rec->serial;
-    const bool timing = submissionTiming;
     // Before its commits: a removal committed from here on is parked under this serial or a later one, so it outlives
     // every commit of this submission (item G), whichever of the two commits comes first.
     lastSubmitted.store(serial, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_seq_cst);  // pairs with commitResidency's (D6)
     if (throwAt == Throw::BeforeCommit) throw std::runtime_error("the Metal submit threw before its commit (testing: ThrowSubmission)");
+    bool kept;
+    {
+        std::lock_guard<std::mutex> l(m);
+        f.kept = kept = keepsBack(commits);
+        if (kept) {
+            f.commits = std::move(commits), f.lose = lose;
+            flights.push_back(std::move(f));
+        }
+    }
+    if (!kept) {
+        commit(serial, commits, lose);
+        if (throwAt == Throw::AfterCommit)
+            throw std::runtime_error("the Metal submit threw after its commit (testing: ThrowSubmissionAfterCommit)");
+        commits.clear();  // this submit's references to the command buffers, gone before the completion can give them back
+        std::lock_guard<std::mutex> l(m);
+        flights.push_back(std::move(f));
+    }
+    cv.notify_all();
+}
+
+// A queued wait runs out 4 s after it is queued on the Metal 4 queue, a command buffer of builds that waits 5 s after
+// its commit (the mini's M2 Pro, macOS 27.0), however long the work before them takes. So where a submission with
+// builds would wait near that, it is not queued behind the others: it is committed when they have ended, and so is
+// whatever comes after it meanwhile. By then the queue's idle moment is nothing beside its work.
+bool MtlBackend::keepsBack(const std::vector<Commit>& commits) const {
+    if (flights.empty()) return false;
+    if (flights.back().kept) return true;
+    if (std::none_of(commits.begin(), commits.end(), [](const Commit& c) { return c.built != nil; })) return false;
+    double longest = 0;  // of the last eight submissions
+    int seen = 0;
+    for (auto it = recentTimes.rbegin(); it != recentTimes.rend() && seen < 8; ++it, ++seen) {
+        double from = 0, to = 0;
+        for (const auto& [start, end] : it->second)
+            if (start > 0) from = from > 0 ? std::min(from, start) : start, to = std::max(to, end);
+        longest = std::max(longest, to - from);
+    }
+    return !seen || longest * double(flights.size() + 1) > 2.0;
+}
+
+void MtlBackend::commit(Serial serial, const std::vector<Commit>& commits, bool lose) {
+    const bool timing = submissionTiming;
+    const std::shared_ptr<Feedback> fb = feedback;
+    // What a commit's end says, on Metal's thread: its error, if it has one, and its GPU start and end.
+    const auto ended = [fb, serial, timing](size_t i, NSError* e, double start, double end) {
+        const auto domainOf = [&] {
+            return [e.domain isEqualToString:MTL4CommandQueueErrorDomain]   ? FeedbackDomain::Queue
+                   : [e.domain isEqualToString:MTLCommandBufferErrorDomain] ? FeedbackDomain::CommandBuffer
+                                                                            : FeedbackDomain::Other;
+        };
+        // A loss from any commit of the submission ends the process here, as it arrives, before any lock, lookup or
+        // formatting: whatever an earlier commit reported, however late (past the feedback's bound, its entry gone),
+        // and whoever holds the feedback lock (gpu.h, kDeviceLostExit).
+        if (e)
+            if (const FeedbackClass k = classifyFeedback(domainOf(), long(e.code)); k.lost)
+                metalLost(k.name, domainOf(), long(e.code), serial, "a commit's feedback reported a loss");
+        std::lock_guard<std::mutex> l(fb->m);
+        auto it = fb->pending.find(serial);
+        if (it == fb->pending.end() || it->second.dropped) return;
+        if (e) {  // every commit's error, each its own incident
+            Feedback::Error x;
+            x.description = e.localizedDescription.UTF8String ? e.localizedDescription.UTF8String : "";
+            x.domainName = e.domain.UTF8String ? e.domain.UTF8String : "";
+            x.domain = domainOf();
+            x.code = long(e.code);
+            x.at = hostSeconds();  // as it arrives, not as the completion thread reads it
+            x.start = start, x.end = end;
+            x.commit = int(i);
+            it->second.errors.push_back(std::move(x));
+        }
+        if (i < it->second.times.size()) it->second.times[i] = {start, end};
+        if (timing) {  // the submission's interval (DeviceOptions::submissionTiming); per-commit times always
+            if (start > 0 && (it->second.start == 0 || start < it->second.start)) it->second.start = start;
+            it->second.end = std::max(it->second.end, end);
+        }
+        if (it->second.left) --it->second.left;
+        ++fb->commitsIn;
+        fb->cv.notify_all();
+    };
     for (size_t i = 0; i < commits.size(); ++i) {
-        std::shared_ptr<Feedback> fb = feedback;
+        if (id<MTLCommandBuffer> built = commits[i].built) {
+            [built addCompletedHandler:^(id<MTLCommandBuffer> r) {
+              @autoreleasepool {
+                  ended(i, r.error, r.GPUStartTime, r.GPUEndTime);
+              }
+            }];
+            const Turn& turn = commits[i].turn;
+            [queue signalEvent:turn.event value:turn.at + 1];
+            [built commit];
+            [queue waitForEvent:turn.event value:turn.at + 2];
+            continue;
+        }
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
         [opts addFeedbackHandler:^(id<MTL4CommitFeedback> r) {
           @autoreleasepool {  // on Metal's thread, which has none: r.error is autoreleased
-              // A loss from any commit of the submission ends the process here, as it arrives, before any lock, lookup
-              // or formatting: whatever an earlier commit reported, however late (past the feedback's bound, its entry
-              // gone), and whoever holds the feedback lock (gpu.h, kDeviceLostExit).
-              if (NSError* e = r.error) {
-                  const bool queueErr = [e.domain isEqualToString:MTL4CommandQueueErrorDomain];
-                  const bool bufferErr = [e.domain isEqualToString:MTLCommandBufferErrorDomain];
-                  const FeedbackDomain domain = queueErr    ? FeedbackDomain::Queue
-                                                : bufferErr ? FeedbackDomain::CommandBuffer
-                                                            : FeedbackDomain::Other;
-                  if (const FeedbackClass k = classifyFeedback(domain, long(e.code)); k.lost)
-                      metalLost(k.name, domain, long(e.code), serial, "a commit's feedback reported a loss");
-              }
-              std::lock_guard<std::mutex> l(fb->m);
-              auto it = fb->pending.find(serial);
-              if (it == fb->pending.end() || it->second.dropped) return;
-              if (NSError* e = r.error) {  // every commit's error, each its own incident
-                  Feedback::Error x;
-                  x.description = e.localizedDescription.UTF8String ? e.localizedDescription.UTF8String : "";
-                  x.domainName = e.domain.UTF8String ? e.domain.UTF8String : "";
-                  const bool queueErr = [e.domain isEqualToString:MTL4CommandQueueErrorDomain];
-                  const bool bufferErr = [e.domain isEqualToString:MTLCommandBufferErrorDomain];
-                  x.domain = queueErr    ? FeedbackDomain::Queue
-                             : bufferErr ? FeedbackDomain::CommandBuffer
-                                         : FeedbackDomain::Other;
-                  x.code = long(e.code);
-                  x.at = hostSeconds();  // as it arrives, not as the completion thread reads it
-                  x.start = r.GPUStartTime, x.end = r.GPUEndTime;
-                  x.commit = int(i);
-                  it->second.errors.push_back(std::move(x));
-              }
-              if (i < it->second.times.size()) it->second.times[i] = {r.GPUStartTime, r.GPUEndTime};
-              if (timing) {  // the submission's interval (DeviceOptions::submissionTiming); per-commit times always
-                  if (r.GPUStartTime > 0 && (it->second.start == 0 || r.GPUStartTime < it->second.start))
-                      it->second.start = r.GPUStartTime;
-                  it->second.end = std::max(it->second.end, r.GPUEndTime);
-              }
-              if (it->second.left) --it->second.left;
-              ++fb->commitsIn;
-              fb->cv.notify_all();
+              ended(i, r.error, r.GPUStartTime, r.GPUEndTime);
           }
         }];
-        [queue commit:commits[i].data() count:commits[i].size() options:opts];
-        if (afterTimestamp[i]) {
+        [queue commit:commits[i].cmds.data() count:commits[i].cmds.size() options:opts];
+        if (commits[i].timestamp) {
             // Nothing after the timestamp starts before its sample is written (the file's header comment).
             std::lock_guard<std::mutex> l(m);
             [queue signalEvent:tsEvent value:++tsEventValue];
             [queue waitForEvent:tsEvent value:tsEventValue];
         }
     }
-    if (throwAt == Throw::AfterCommit)
-        throw std::runtime_error("the Metal submit threw after its commit (testing: ThrowSubmissionAfterCommit)");
     if (!lose) [queue signalEvent:event value:serial];  // testing: a lost completion signal (the watchdog's case)
-    commits.clear();  // this submit's references to the command buffers, gone before the completion can give them back
-    {
-        std::lock_guard<std::mutex> l(m);
-        flights.push_back(std::move(f));
-    }
-    cv.notify_all();
 }
 
 void MtlBackend::drain(Serial serial) {
@@ -2163,10 +2724,10 @@ void MtlBackend::drain(Serial serial) {
     cv.wait(l, [&] { return doneSerial.load() >= serial || stopping; });
 }
 
-uint64_t MtlBackend::timestamp(Serial serial, uint32_t pass) {
+uint64_t MtlBackend::timestamp(const StampKey& k) {
     std::lock_guard<std::mutex> l(m);
-    if (auto it = stampsDone.find({serial, pass}); it != stampsDone.end()) return it->second;
-    auto t = tracked.find(serial);
+    if (auto it = stampsDone.find(k); it != stampsDone.end()) return it->second;
+    auto t = tracked.find(k.serial);
     return t != tracked.end() && !t->second.settled ? kTimestampNotYet : 0;
 }
 
@@ -2176,7 +2737,7 @@ void MtlBackend::settleBrackets() {
     Serial oldestOpen = ~Serial(0);
     for (auto it = tracked.begin(); it != tracked.end(); ++it) {
         Tracked& t = it->second;
-        if (t.settled || t.passes.empty()) continue;
+        if (t.settled || t.stamps.empty()) continue;
         if (!t.sub.complete) {
             oldestOpen = std::min(oldestOpen, it->first);
             continue;
@@ -2189,12 +2750,12 @@ void MtlBackend::settleBrackets() {
             oldestOpen = std::min(oldestOpen, it->first);
             continue;
         }
-        for (size_t i = 0; i < t.passes.size(); ++i)
-            if (!(*refused)[i] && t.values[i]) stampsDone[{it->first, t.passes[i]}] = t.values[i];
+        for (size_t i = 0; i < t.stamps.size(); ++i)
+            if (!(*refused)[i] && t.values[i]) stampsDone[t.stamps[i]] = t.values[i];
         t.settled = true;
     }
     for (auto it = tracked.begin(); it != tracked.end() && it->first < oldestOpen;)
-        it = it->second.sub.complete && (it->second.settled || it->second.passes.empty()) ? tracked.erase(it)
+        it = it->second.sub.complete && (it->second.settled || it->second.stamps.empty()) ? tracked.erase(it)
                                                                                            : std::next(it);
     while (stampsDone.size() > 4096) stampsDone.erase(stampsDone.begin());
 }
@@ -2210,6 +2771,22 @@ void MtlBackend::complete() {
             f = &flights.front();
         }
         const Serial serial = f->serial;
+        if (f->kept) {  // read here alone while it is true; all before it have ended
+            const double now = hostSeconds();
+            {
+                std::lock_guard<std::mutex> l(m);
+                brackets::Submission& x = tracked[serial].sub;
+                x.committedAt = now, x.doneAtCommit = doneSerial.load();
+            }
+            {
+                std::lock_guard<std::mutex> l(feedback->m);
+                feedback->pending[serial].committedAt = now;
+            }
+            commit(serial, f->commits, f->lose);
+            f->commits.clear();
+            std::lock_guard<std::mutex> l(m);
+            f->kept = false;  // what is submitted from here on follows it in the queue
+        }
         // A loss reported by any pending submission's feedback (an injected one: the feedback handler ends the process
         // on a real one as it arrives) ends the process here: the queue is one, and a revoked queue may never signal
         // the event. Under feedback->m; the map holds the submissions in flight.
@@ -2275,26 +2852,36 @@ void MtlBackend::complete() {
                      std::to_string(kFeedbackBound.count()) + " s, so its outcome is unknown";
             errs.push_back(std::move(x));
         }
+        if (rays() && !late && !turns.kept(c.committedAt, c.times, c.built) && errs.empty()) {
+            Incident x;
+            x.source = IncidentSource::Backend, x.domain = IncidentDomain::Layer;
+            x.code = int64_t(LayerRule::TurnLost), x.codeName = layerRuleName(LayerRule::TurnLost);
+            x.text = "submission " + std::to_string(serial) +
+                     ": its acceleration structure builds did not run in their place among its other work (a wait between "
+                     "Metal's two queues ran out)";
+            errs.push_back(std::move(x));
+        }
         const bool failed = !errs.empty();
         // Its timestamps, read before the core reads them at delivery.
-        std::vector<std::pair<uint32_t, uint32_t>> entries;
+        std::vector<std::pair<StampKey, uint32_t>> entries;
         for (const SegmentRec& s : f->rec->segments)
             for (const auto& n : s.native)
-                if (n) entries.insert(entries.end(), static_cast<MtlList&>(*n).timestamps.begin(),
-                                      static_cast<MtlList&>(*n).timestamps.end());
+                if (n)
+                    for (auto [pass, e] : static_cast<MtlList&>(*n).timestamps)
+                        entries.push_back({{serial, s.recording, pass}, e});
         {
             // Read, then given out only once their brackets are checked (settleBrackets): none for a failed one.
             std::lock_guard<std::mutex> l(m);
             Tracked& t = tracked[serial];
-            std::map<uint32_t, uint64_t> byPass;
+            std::map<StampKey, uint64_t> read;
             size_t unwritten = 0;
-            for (auto [pass, e] : entries) {
+            for (const auto& [key, e] : entries) {
                 NSData* d = [tsHeaps[e / kHeapEntries] resolveCounterRange:NSMakeRange(e % kHeapEntries, 1)];
                 uint64_t v = 0;
                 if (d.length >= sizeof(MTL4TimestampHeapEntry))
                     v = static_cast<const MTL4TimestampHeapEntry*>(d.bytes)->timestamp;
                 unwritten += v == 0;  // an invalidated entry reads 0: never written (cpp/rhi's rule, carried)
-                byPass[pass] = v && !failed ? uint64_t(double(v) * nsPerTick) : 0;
+                read[key] = v && !failed ? uint64_t(double(v) * nsPerTick) : 0;
             }
             // A submission whose timestamps were not all written publishes none of them, and the device reports it
             // (an error counted against the submission, which still completes): a bracket check that holds says
@@ -2307,15 +2894,15 @@ void MtlBackend::complete() {
                 x.text = std::to_string(unwritten) + " of the " + std::to_string(entries.size()) +
                        " timestamps of submission " + std::to_string(serial) + " were not written";
                 errs.push_back(std::move(x));
-                for (auto& [pass, v] : byPass) v = 0;
+                for (auto& [key, v] : read) v = 0;
             }
             t.values.clear();
-            for (uint32_t pass : t.passes) t.values.push_back(byPass.count(pass) ? byPass[pass] : 0);
-            t.sub.times = c.times;
+            for (const StampKey& key : t.stamps) t.values.push_back(read.count(key) ? read[key] : 0);
+            t.sub.times = c.times, t.sub.built = c.built;
             t.sub.complete = true;
             recentTimes[serial] = c.times;
             while (recentTimes.size() > 64) recentTimes.erase(recentTimes.begin());
-            if (failed) t.passes.clear(), t.values.clear(), t.settled = true;  // none; its times still count for others
+            if (failed) t.stamps.clear(), t.values.clear(), t.settled = true;  // none; its times still count for others
             settleBrackets();
         }
         // The feedback's host times are seconds of the host clock steady_clock reads (mach absolute time).
@@ -2410,3 +2997,58 @@ std::unique_ptr<BackendImpl> makeMetalBackend(const DeviceOptions& opt, std::str
 }
 
 }  // namespace palladion::gpu::detail
+
+namespace palladion::gpu {
+
+// The planes read from the IOSurface itself; what this device's Metal does not take is the backend's to say (importPlane).
+ImportedSurface importSurface(Device& d, IOSurfaceRef memory, std::string label) {
+    ImportedSurface out;
+    auto never = [&](const std::string& why) {
+        out.refused = detail::neverRefusal();
+        out.what = "surface '" + label + "': " + why;
+        return out;
+    };
+    if (!(d.facts().encoderInterop & kInteropVideoToolbox)) return never("this device imports no IOSurface");
+    if (!memory) return never("no IOSurface");
+    const OSType format = IOSurfaceGetPixelFormat(memory);
+    const bool ten = format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange;
+    if (!ten && format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
+        format != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) {
+        std::string name;
+        for (int shift = 24; shift >= 0; shift -= 8) {
+            const char c = char(format >> shift & 0xff);
+            name += c >= 0x20 && c < 0x7f ? c : '?';
+        }
+        return never("an IOSurface of pixel format '" + name + "' (" + std::to_string(format) +
+                     "); it takes '420v', '420f' and 'x420'");
+    }
+    if (const size_t n = IOSurfaceGetPlaneCount(memory); n != 2)
+        return never("an IOSurface of " + std::to_string(n) + " planes, not two");
+    detail::Core::SurfaceImport in;
+    const Format formats[] = {ten ? Format::R16Unorm : Format::R8Unorm, ten ? Format::RG16Unorm : Format::RG8Unorm};
+    const size_t width = IOSurfaceGetWidth(memory), height = IOSurfaceGetHeight(memory);
+    for (size_t i = 0; i < 2; ++i) {
+        // The format's planes, which the IOSurface's maker states apart from it.
+        const size_t w = i ? (width + 1) / 2 : width, h = i ? (height + 1) / 2 : height, element = (i + 1) * (ten ? 2 : 1);
+        const size_t pw = IOSurfaceGetWidthOfPlane(memory, i), ph = IOSurfaceGetHeightOfPlane(memory, i);
+        const size_t pe = IOSurfaceGetBytesPerElementOfPlane(memory, i), row = IOSurfaceGetBytesPerRowOfPlane(memory, i);
+        if (!w || !h || pw != w || ph != h || pe != element || row < w * element)
+            return never("plane " + std::to_string(i) + " is " + std::to_string(pw) + "x" + std::to_string(ph) + " of " +
+                         std::to_string(pe) + "-byte elements in rows of " + std::to_string(row) + " bytes, where an IOSurface of " +
+                         std::to_string(width) + "x" + std::to_string(height) + " has " + std::to_string(w) + "x" +
+                         std::to_string(h) + " of " + std::to_string(element));
+        PlaneDesc p;
+        p.texture.format = formats[i];
+        p.texture.width = uint32_t(IOSurfaceGetWidthOfPlane(memory, i));
+        p.texture.height = uint32_t(IOSurfaceGetHeightOfPlane(memory, i));
+        p.texture.usage = kTexSampled | kTexStorage | kTexColorTarget | kTexCopySrc | kTexCopyDst;
+        in.planes.push_back(p);
+    }
+    in.key = IOSurfaceGetID(memory), in.object = memory, in.bytes = IOSurfaceGetAllocSize(memory);
+    in.label = std::move(label);
+    detail::SurfaceAnswer a = detail::coreOf(d).importSurface(std::move(in));
+    out.surface = std::move(a.surface), out.refused = std::move(a.refused), out.what = std::move(a.what);
+    return out;
+}
+
+}  // namespace palladion::gpu

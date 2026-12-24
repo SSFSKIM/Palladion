@@ -1,0 +1,179 @@
+// One stream of package frames, served in arbitrary order by the loop's
+// demand pass. A position is an index, not a scene frame number: it stands
+// for a run of the frames asked for that the scene proves equal, so the
+// job's stream is positions() long and not one for each frame.
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "palladion/graph/today.h"
+#include "palladion/render/loop/engine.h"
+#include "palladion/render/loop/residency.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/scene/frame_program.h"
+
+namespace palladion::render::coverage2d {
+class CpuReuse;
+class LayerStore;
+class OutlineStore;
+class PictureHistory;
+class SoftStore;
+namespace bin { class PathStore; }
+}  // namespace palladion::render::coverage2d
+namespace palladion::render::exprnodes { class Package; }
+namespace palladion::render::package { class Package; }
+
+namespace palladion::render::source {
+
+enum class ViewBounds { Whole, Swept };
+// Runs: neighbours the scene proves equal, or whose keys are equal where the
+// caller has them, are one position, drawn once.
+// Frames: each frame is a position of its own (what a run is checked against).
+enum class Positions { Runs, Frames };
+// What a scene brings that is drawn by code of its own, made once when it opens: what a registry for its frames is made of
+// beside the engine's.
+struct Brought {
+  std::shared_ptr<const exprnodes::Package> formulas;  // its surfaces given as a formula, lowered; never null once made
+  std::shared_ptr<const package::Package> shaders;     // its shaders; null for none
+};
+Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
+// Of all of them, each once: for the one registry of a job over several scenes.
+Brought join(std::span<const Brought> all);
+
+// What a frame is described under: the shutter, or, `only_3d`, the frame's start alone where nothing lies in the 3D pass
+// there. Then 2D stays sharp but for what lies over 3D that may be blurred. `layers`: what stands still in a space that
+// moves is a kept picture (scene::Worker::describe), as the frames of a preset are that keeps_layers.
+struct Blur {
+  eval::Shutter shutter;
+  bool only_3d = false;
+  bool layers = false;
+  bool operator==(const Blur&) const = default;
+};
+bool has_3d(const scene::FrameDescription&);
+bool keeps_layers(const graph::ResolvedPreset&);
+
+// A worker that describes frames so. Which of the two a frame takes follows from the frame alone.
+class Describer {
+ public:
+  explicit Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options = {});
+  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur&, ir::Diagnostics&);
+
+ private:
+  std::shared_ptr<const scene::OpenedScene> scene_;
+  scene::Worker worker_;
+  bool flat_ = false;  // the last frame had nothing in the 3D pass: tried first at the next
+};
+
+// Share one of these between jobs using the same opened scene. Workers
+// are exclusive during N1 evaluation, not tied to an OS thread. At most
+// the high-water mark of concurrent evaluations survives for reuse.
+class SceneWorkers final {
+ public:
+  // `made`: brought_by() the same scene, by who has it already.
+  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {});
+  const std::shared_ptr<const scene::OpenedScene> scene;
+  // brought_by(scene), once.
+  const Brought brought;
+  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics);
+
+ private:
+  std::mutex mutex_;
+  std::vector<Describer> idle_;
+};
+
+// The strokes' outlines, the packed paths, the blurred pictures and what is known of the kept layers that N5's overlay has made, named by content alone: a
+// program that lives on keeps one set for all its sources, of any package and size, beside each other too, and then an edit's first picture
+// makes only what is new in it. Bounded (32, 128 and 256 MB, and 512 MB of images), what was not used lately leaving first. The same bytes with or
+// without them.
+struct OverlayStores {
+  std::shared_ptr<coverage2d::OutlineStore> outlines;
+  std::shared_ptr<coverage2d::bin::PathStore> paths;
+  std::shared_ptr<coverage2d::SoftStore> soft;
+  std::shared_ptr<coverage2d::LayerStore> layers;
+  static OverlayStores make();
+  std::size_t bytes() const;  // held now
+};
+
+// From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
+// CPU. The one way there, for a package's frames (PackageSource) and for a description that no package gave, such as a
+// closed-form fixture's (tests/closedform.cpp). Any thread.
+class FrameMaker final {
+ public:
+  // As PackageSource takes them, `flat` too: what it draws a frame with nothing in the 3D pass by.
+  FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry, std::shared_ptr<const graph::ResolvedPreset> preset,
+             std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds = ViewBounds::Whole,
+             OverlayStores kept = {}, std::shared_ptr<graph::PlanMemo> plans = {},
+             std::shared_ptr<const graph::ResolvedPreset> flat = {});
+
+  // `name`: the frame to a person. `describe` gives its description, or null or an error in the diagnostics.
+  // `resources`: the content that the description names by hash. `brought`: the code of its own that it is drawn by.
+  std::shared_ptr<loop::Described> make(
+      std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
+      regions::ResourceFn resources, const Brought& brought) const;
+
+  const graph::TodayRoots& roots() const { return roots_; }
+  const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
+  bool keeps() const { return layers_ != nullptr; }  // whether frames read kept layers (keeps_layers)
+  bool flat() const { return flat_ != nullptr; }  // whether frames with nothing in the 3D pass have a preset of their own
+  const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
+
+ private:
+  const std::shared_ptr<const graph::RegistrySnapshot> registry_;
+  const std::shared_ptr<const graph::ResolvedPreset> preset_, flat_;
+  const std::shared_ptr<loop::ResidentStore> store_;
+  const graph::TodayRoots roots_;
+  const ViewBounds bounds_;
+  const std::shared_ptr<graph::PlanMemo> plans_;  // the caller's for several sources, or its own
+  // The caller's, or made with this, because several workers describe at once. One reuse, since a source is one stream.
+  std::shared_ptr<coverage2d::OutlineStore> outlines_;
+  std::shared_ptr<coverage2d::CpuReuse> reuse_;
+  std::shared_ptr<coverage2d::bin::PathStore> paths_;
+  std::shared_ptr<coverage2d::SoftStore> soft_;
+  std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class draws no kept layers
+  std::shared_ptr<coverage2d::PictureHistory> pictures_;
+};
+
+// Supply the same frozen registry and resolved preset as the EngineJob.
+// The store is the engine's (loop::Engine::residents), so the engine is made
+// first. Describing a frame loads nothing.
+// `keys`: one for each of `frames`, equal only where the pictures are, such as
+// the descriptions' digests. They join more than the scene can prove: one that
+// reads its clock could change at any frame. No key says which entity a pixel
+// shows, since two like objects may trade places, so with entity ids asked for
+// only the scene's proof joins.
+// `flat`: the job's preset with one shutter step. The preset's shutter is then for frames with something in the 3D pass
+// alone (Blur::only_3d), and the others are drawn by this one, as in a job of it.
+class PackageSource final : public loop::JobSource {
+ public:
+  PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
+                std::shared_ptr<const graph::RegistrySnapshot> registry,
+                std::shared_ptr<const graph::ResolvedPreset> preset, std::shared_ptr<loop::ResidentStore> store,
+                graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false},
+                ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs,
+                std::span<const ir::Hash> keys = {}, OverlayStores kept = {},
+                std::shared_ptr<graph::PlanMemo> plans = {}, std::shared_ptr<const graph::ResolvedPreset> flat = {});
+
+  // The positions of `frames` where their keys say which are equal, with nothing opened: `duration` is the scene's.
+  static std::vector<scene::OpenedScene::Run> runs_of(std::span<const std::int64_t> frames, std::span<const ir::Hash> keys,
+                                                      std::int64_t duration);
+
+  std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
+  std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;
+  // Frames that don't follow one another in the scene never share a position.
+  std::uint32_t positions() const { return std::uint32_t(runs_.size()); }
+  // The strokes' outlines this source's frames share, the caller's where it gave them. Null unless the preset resolved
+  // the overlay to N5's group.
+  const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return maker_.outlines(); }
+
+ private:
+  const std::shared_ptr<SceneWorkers> workers_;
+  const FrameMaker maker_;
+  std::vector<scene::OpenedScene::Run> runs_;
+};
+
+}  // namespace palladion::render::source

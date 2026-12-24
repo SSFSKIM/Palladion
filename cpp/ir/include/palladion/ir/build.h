@@ -36,6 +36,7 @@
 namespace palladion::eval {
 class StepCallout;  // step_bake.h: the builder the step stage calls for external StepClips
 struct ExternalOutcome;
+struct ReadGraph;  // reads.h
 }  // namespace palladion::eval
 
 namespace palladion::ir {
@@ -91,6 +92,13 @@ class PackageBuild {
   /// out and typeset, which keeps only those it could not check yet (a glyph not yet bound). Empty, the bake stage does no such work.
   std::vector<std::uint32_t> deferred_choices;
 
+  /// The read graph validate_stage made, which resolve_stage takes: no stage between them changes what it is made of
+  /// (the nodes, tracks, reads and expressions). A build under the self-check makes it again and compares.
+  std::shared_ptr<eval::ReadGraph> read_order;
+
+  /// Tests only: validate_stage lets through what the format holds and no renderer draws yet (eval::check_drawn).
+  bool allow_undrawn = false;
+
   /// Whether the layout stage (jobs::layout_stage) has placed the scene: set by that stage when it
   /// succeeds, whether or not it found anything to place; a test that writes Baked.layout by hand
   /// in its place sets it. ir runs no layout stage (it does not link the typesetting library).
@@ -106,6 +114,7 @@ class PackageBuild {
   std::unique_ptr<schema::ScenePackageT> package_;
   std::vector<std::span<const std::uint8_t>> resources_;  // the wire's, then added ones
   std::deque<std::vector<std::uint8_t>> owned_;            // the added resources' bytes
+  std::vector<std::optional<Hash>> hashes_;                // by index, those closed_so_far has made: a resource never changes
   std::vector<std::uint8_t> packed_;
   bool stale_ = true;
 };
@@ -158,6 +167,7 @@ struct BuildOptions {
   unsigned threads = 0;
   eval::StepCallout* step_callout = nullptr;      // bake_stage's
   eval::ExternalOutcome* step_outcome = nullptr;  // bake_stage's
+  bool allow_undrawn = false;                      // PackageBuild::allow_undrawn
 };
 
 /// K1's stages in order, from the wire to the package.

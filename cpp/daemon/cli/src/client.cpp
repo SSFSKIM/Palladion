@@ -30,6 +30,7 @@
 #include <string_view>
 
 #include "palladion/daemon/ipc/frame.h"
+#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/ipc/socket.h"
 #include "palladion/daemon/ipc/wire.h"
 
@@ -113,6 +114,8 @@ bool peer(int fd, int& pid, uid_t& uid) {
 #endif
 }
 
+}  // namespace
+
 fs::path self_path() {
 #ifdef __APPLE__
   char buf[4096];
@@ -124,6 +127,8 @@ fs::path self_path() {
   return fs::read_symlink("/proc/self/exe", ec);
 #endif
 }
+
+namespace {
 
 std::vector<std::uint8_t> message(const std::function<flatbuffers::Offset<wire::Message>(flatbuffers::FlatBufferBuilder&)>& make) {
   flatbuffers::FlatBufferBuilder fbb;
@@ -451,7 +456,11 @@ fs::path runtime_dir() {
 }
 
 fs::path socket_path(const std::string& build_id, const fs::path& directory) {
-  return (directory.empty() ? runtime_dir() : directory) / ("palladiond-" + build_id.substr(0, 32) + ".sock");
+  try {
+    return (directory.empty() ? runtime_dir() : directory) / ipc::socket_name(build_id, ipc::frame_path_from_env());
+  } catch (const std::invalid_argument& e) {
+    throw DaemonError(e.what());
+  }
 }
 
 // ------------------------------------------------------------------ Client
@@ -492,6 +501,18 @@ std::string Client::log_tail() const {
   if (t.size() > 2000) t = t.substr(t.size() - 2000);
   while (!t.empty() && (t.back() == '\n' || t.back() == ' ')) t.pop_back();
   return t;
+}
+
+std::string Client::lost_the_gpu() const {
+  static constexpr std::string_view kDrawsWith = "palladiond: drawing with the package's shaders ";
+  std::stringstream all(log_tail());
+  std::string with, lost;
+  for (std::string line; std::getline(all, line);) {
+    if (line.find(": serving build ") != line.npos) with.clear(), lost.clear();
+    if (line.starts_with(kDrawsWith)) with = " while it drew with the shaders " + line.substr(kDrawsWith.size());
+    if (line.starts_with("[gpu] device lost: ")) lost = line;
+  }
+  return lost.empty() ? "" : "; it lost the GPU" + with + " (" + lost + ")";
 }
 
 void Client::check_runtime_dir(bool create) {
@@ -1019,10 +1040,11 @@ Reply Client::call(const std::string& job, std::span<const std::uint8_t> payload
       continue;
     }
     died_running.push_back(dead);
+    const std::string gone = lost_the_gpu();
     const bool replayable = std::find(replayable_.begin(), replayable_.end(), job) != replayable_.end();
     if (died_running.size() == 1 && o_.replay && replayable) {
       report("palladiond pid " + std::to_string(dead) + " went away while running job " + job +
-             ", which may have executed; the job is replayable, so running it again");
+             ", which may have executed; the job is replayable, so running it again" + gone);
       continue;
     }
     connect();  // the daemon others need; its start is reported
@@ -1031,7 +1053,7 @@ Reply Client::call(const std::string& job, std::span<const std::uint8_t> payload
                             : !o_.replay ? "this client does not replay jobs"
                                          : "the job is not replayable";
     throw DaemonError(K::DaemonDied, "palladiond pid " + std::to_string(dead) + " went away while running job " +
-                                         job + "; not run again: " + why + "; see " + log_path().string());
+                                         job + gone + "; not run again: " + why + "; see " + log_path().string());
   }
 }
 

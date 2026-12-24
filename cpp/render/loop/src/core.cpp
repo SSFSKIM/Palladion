@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cassert>
 #include <tuple>
+#include <utility>
 
 namespace palladion::render::loop {
 
@@ -44,6 +45,7 @@ const char* name(Mutation m) {
     case Mutation::ColdOnPassOpen: return "cold-on-pass-open";
     case Mutation::BothWait: return "both-wait";
     case Mutation::DisplacedPlacementWaits: return "displaced-placement-waits";
+    case Mutation::AgeEndsWithReplay: return "age-ends-with-replay";
     case Mutation::ReAgeReplays: return "re-age-replays";
     case Mutation::DoubleCountPlacement: return "double-count-placement";
     case Mutation::PassingLimitFinal: return "passing-limit-final";
@@ -82,14 +84,12 @@ const char* name(Mutation m) {
     case Mutation::UnpinResolving: return "unpin-resolving";
     case Mutation::KeepOldRead: return "keep-old-read";
     case Mutation::OvertakeAdmission: return "overtake-admission";
-    case Mutation::ReplaceSharedGeneration: return "replace-shared-generation";
     case Mutation::WarmRolesOnly: return "warm-roles-only";
     case Mutation::InflateProductHeld: return "inflate-product-held";
     case Mutation::EqualProductFinal: return "equal-product-final";
     case Mutation::ReplayWarmAgain: return "replay-warm-again";
     case Mutation::ClaimExactReplay: return "claim-exact-replay";
     case Mutation::KeepPartialClaims: return "keep-partial-claims";
-    case Mutation::RetakePartialClaims: return "retake-partial-claims";
     case Mutation::PlacementEvictionOnly: return "placement-eviction-only";
     case Mutation::KeepProducts: return "keep-products";
     case Mutation::ReturnOnEmission: return "return-on-emission";
@@ -98,6 +98,57 @@ const char* name(Mutation m) {
     case Mutation::RevokeDespiteFree: return "revoke-despite-free";
     case Mutation::DeviceTurnEndsAtRoom: return "device-turn-ends-at-room";
     case Mutation::DeviceTurnUntilService: return "device-turn-until-service";
+    case Mutation::LoserReturnsEarly: return "loser-returns-early";
+    case Mutation::ParkedReturnsEarly: return "parked-returns-early";
+    case Mutation::LastAskUnsaid: return "last-ask-unsaid";
+    case Mutation::ViewsByNumber: return "views-by-number";
+    case Mutation::HoldNamesAttempt: return "hold-names-attempt";
+    case Mutation::HoldOutlivesWinner: return "hold-outlives-winner";
+    case Mutation::HeldClaimKept: return "held-claim-kept";
+    case Mutation::ProductTicketPassesTurn: return "product-ticket-passes-turn";
+    case Mutation::CoverSkipsPlacement: return "cover-skips-placement";
+    case Mutation::AdmitInProductTurn: return "admit-in-product-turn";
+    case Mutation::DerivedTicketNoTurn: return "derived-ticket-no-turn";
+    case Mutation::WaitSkipsDevice: return "wait-skips-device";
+    case Mutation::WaitSkipsDeviceRetry: return "wait-skips-device-retry";
+    case Mutation::WaitSkipsProducts: return "wait-skips-products";
+    case Mutation::WalkBesideDerivedWait: return "walk-beside-derived-wait";
+    case Mutation::WaitSkipsChild: return "wait-skips-child";
+    case Mutation::SupersededLosesTurn: return "superseded-loses-turn";
+    case Mutation::LayoutEndsJob: return "layout-ends-job";
+    case Mutation::SpareEndsJob: return "spare-ends-job";
+    case Mutation::WaitSkipsRestart: return "wait-skips-restart";
+    case Mutation::HostsOneKey: return "hosts-one-key";
+    case Mutation::PrepareWhileRunning: return "prepare-while-running";
+    case Mutation::DryStreamEnds: return "dry-stream-ends";
+    case Mutation::KeepFinishedClaims: return "keep-finished-claims";
+    case Mutation::GenerationStartsOver: return "generation-starts-over";
+    case Mutation::TakenOverUnnamed: return "taken-over-unnamed";
+    case Mutation::LoadRefusedAsBudget: return "load-refused-as-budget";
+    case Mutation::LoadBesideFrames: return "load-beside-frames";
+    case Mutation::EvictPinnedRange: return "evict-pinned-range";
+    case Mutation::EvictNearerSet: return "evict-nearer-set";
+    case Mutation::PinBesideShortWinner: return "pin-beside-short-winner";
+    case Mutation::HalfSetLoaded: return "half-set-loaded";
+    case Mutation::LoadBesideRefused: return "load-beside-refused";
+    case Mutation::WinnerMissingUncounted: return "winner-missing-uncounted";
+    case Mutation::UndescribedAheadUncounted: return "undescribed-ahead-uncounted";
+    case Mutation::RefusedLoaderKeeps: return "refused-loader-keeps";
+    case Mutation::UnpinAtDeath: return "unpin-at-death";
+    case Mutation::PinSetUntilCommit: return "pin-set-until-commit";
+    case Mutation::RangeTrustedEarly: return "range-trusted-early";
+    case Mutation::FailedRangeStays: return "failed-range-stays";
+    case Mutation::JudgeBeforeEvicting: return "judge-before-evicting";
+    case Mutation::SettledRangeStaysOpen: return "settled-range-stays-open";
+    case Mutation::RoomNotLookedAtAgain: return "room-not-looked-at-again";
+    case Mutation::AttemptSearchesRecords: return "attempt-searches-records";
+    case Mutation::OrderKeepsDead: return "order-keeps-dead";
+    case Mutation::DeviceTurnOutlivesWinner: return "device-turn-outlives-winner";
+    case Mutation::ProductTurnOutlivesWinner: return "product-turn-outlives-winner";
+    case Mutation::DeviceAdmitAsRoom: return "device-admit-as-room";
+    case Mutation::JudgeBesideReturns: return "judge-beside-returns";
+    case Mutation::LayerSaysNever: return "layer-says-never";
+    case Mutation::JudgeFirstAsk: return "judge-first-ask";
     case Mutation::ImmediateReplay: return "immediate-replay";
     case Mutation::ReadmitTogether: return "readmit-together";
     case Mutation::ReleasedTicket: return "released-ticket";
@@ -115,7 +166,6 @@ const char* name(Mutation m) {
     case Mutation::ReclaimForLiveOnly: return "reclaim-for-live-only";
     case Mutation::LentSkipsCredit: return "lent-skips-credit";
     case Mutation::StagingKeptAfterCarrier: return "staging-kept-after-carrier";
-    case Mutation::CoverOwnRangesOnly: return "cover-own-ranges-only";
     case Mutation::ReadmitWithoutCover: return "readmit-without-cover";
     case Mutation::LostOnOwnStream: return "lost-on-own-stream";
     case Mutation::LearnRootRoom: return "learn-root-room";
@@ -131,7 +181,30 @@ const char* name(Mutation m) {
     case Mutation::CancelKillsCommitting: return "cancel-kills-committing";
     case Mutation::StopLeavesRefusedOpen: return "stop-leaves-refused-open";
     case Mutation::StopRefusalUnstamped: return "stop-refusal-unstamped";
+    case Mutation::HoldUncounted: return "hold-uncounted";
+    case Mutation::HoldAsReturning: return "hold-as-returning";
+    case Mutation::HoldForgottenAtCommit: return "hold-forgotten-at-commit";
+    case Mutation::HoldDropStale: return "hold-drop-stale";
+    case Mutation::HoldSummedPerHold: return "hold-summed-per-hold";
+    case Mutation::HoldMayBorrow: return "hold-may-borrow";
+    case Mutation::HoldNoSibling: return "hold-no-sibling";
     case Mutation::LostDeliveredOnStop: return "lost-delivered-on-stop";
+    case Mutation::GpuDoneOfDead: return "gpu-done-of-dead";
+    case Mutation::LastCauseWins: return "last-cause-wins";
+    case Mutation::CreationUnreported: return "creation-unreported";
+    case Mutation::WindowOpensAtOnce: return "window-opens-at-once";
+    case Mutation::WindowOpensAtSubmit: return "window-opens-at-submit";
+    case Mutation::WindowOpensAtRetry: return "window-opens-at-retry";
+    case Mutation::SecondWaits: return "second-waits";
+    case Mutation::WaitsBesideEdit: return "waits-beside-edit";
+    case Mutation::WaitsInQuiet: return "waits-in-quiet";
+    case Mutation::RetryHidesRejection: return "retry-hides-rejection";
+    case Mutation::RetryLostToEarlierRound: return "retry-lost-to-earlier-round";
+    case Mutation::CopyLostToRejection: return "copy-lost-to-rejection";
+    case Mutation::ResizedEveryAsk: return "resized-every-ask";
+    case Mutation::LaterFrameFirst: return "later-frame-first";
+    case Mutation::FallbackBesideDead: return "fallback-beside-dead";
+    case Mutation::PackedAgain: return "packed-again";
   }
   return "?";
 }
@@ -156,6 +229,8 @@ const char* name(Failure f) {
     case Failure::DrainFailed: return "drain-failed";
     case Failure::Instantiation: return "instantiation";
     case Failure::Cancelled: return "cancelled";
+    case Failure::HoldRefused: return "hold-refused";
+    case Failure::Sink: return "sink";
   }
   return "?";
 }
@@ -230,6 +305,7 @@ const char* name(Cause c) {
     case Cause::RecordTooLarge: return "record-too-large";
     case Cause::HolderEnds: return "holder-ends";
     case Cause::LoansEnd: return "loans-end";
+    case Cause::HoldRefused: return "hold-refused";
 
     case Cause::Superseded: return "superseded";
   }
@@ -247,10 +323,7 @@ const char* name(Effect::Kind k) {
     case Effect::Kind::Drop: return "drop";
     case Effect::Kind::ReadCount: return "read-count";
     case Effect::Kind::MarkTrust: return "mark-trust";
-    case Effect::Kind::Allocate: return "allocate";
-    case Effect::Kind::Stage: return "stage";
     case Effect::Kind::CommitCopy: return "commit-copy";
-    case Effect::Kind::MappedWrite: return "mapped-write";
     case Effect::Kind::Flush: return "flush";
     case Effect::Kind::RetireRange: return "retire-range";
     case Effect::Kind::ReturnSurface: return "return-surface";
@@ -261,6 +334,7 @@ const char* name(Effect::Kind k) {
     case Effect::Kind::Retry: return "retry";
     case Effect::Kind::Prepare: return "prepare";
     case Effect::Kind::Record: return "record";
+    case Effect::Kind::Load: return "load";
     case Effect::Kind::Submit: return "submit";
     case Effect::Kind::Commit: return "commit";
     case Effect::Kind::DiscardHold: return "discard-hold";
@@ -294,16 +368,18 @@ const char* name(Event::Kind k) {
     case Event::Kind::DrainAnswer: return "drain-answer";
     case Event::Kind::Finished: return "finished";
     case Event::Kind::Released: return "released";
-    case Event::Kind::RangeAnswer: return "range-answer";
-    case Event::Kind::StageAnswer: return "stage-answer";
+    case Event::Kind::Loaded: return "loaded";
     case Event::Kind::CopyQueued: return "copy-queued";
     case Event::Kind::Flushed: return "flushed";
     case Event::Kind::Revoke: return "revoke";
     case Event::Kind::CancelAttempt: return "cancel-attempt";
     case Event::Kind::Reclaimed: return "reclaimed";
     case Event::Kind::LoadSampled: return "load-sampled";
-    case Event::Kind::RangeRetired: return "range-retired";
+    case Event::Kind::Fail: return "fail";
+    case Event::Kind::HoldReleased: return "hold-released";
     case Event::Kind::Tick: return "tick";
+    case Event::Kind::LetGoIdle: return "let-go-idle";
+    case Event::Kind::Extend: return "extend";
   }
   return "?";
 }
@@ -316,8 +392,8 @@ bool Ledger::fits(Class c, std::uint64_t charged) const {
   return backlog == 0 || backlog + charged <= tq;            // S6, no backfill: master work, lent an edit's class or not
 }
 
-void Ledger::grant(Req r, std::uint64_t charged, bool debt) {
-  grants[r] = Grant{charged, 0, debt};
+void Ledger::grant(Req r, std::uint64_t charged, bool debt, Req submission) {
+  grants[r] = Grant{charged, 0, debt, submission};
   backlog += charged;
 }
 
@@ -351,6 +427,20 @@ std::uint64_t Ledger::uncarriedDebt() const {
   return d;
 }
 
+std::uint32_t Ledger::submissions() const {
+  std::uint32_t n = 0;
+  Req last;  // a submission's grants are made together, so they stand together
+  for (const auto& [r, g] : grants)
+    if (g.submission && g.submission != last) ++n, last = g.submission;
+  return n;
+}
+
+std::uint64_t Ledger::debt() const {
+  std::uint64_t d = 0;
+  for (const auto& [r, g] : grants) d += g.debt ? g.estimate : 0;
+  return d;
+}
+
 // ---- The core ----------------------------------------------------------------------------------------------------
 
 Core::Core(Config config) : config_(config) { ledger_.tq = config.tq; }
@@ -371,6 +461,7 @@ void Core::emit(Effect e) {
     case Effect::Kind::Retry:
     case Effect::Kind::Prepare:
     case Effect::Kind::Record:
+    case Effect::Kind::Load:
     case Effect::Kind::Submit: e.lane = Lane::Pool; break;
     case Effect::Kind::Commit:
     case Effect::Kind::DiscardHold:
@@ -389,7 +480,7 @@ void Core::note(const Attempt& a, StageNote::Stage s, std::uint32_t unit, bool d
 
 void Core::cause(const Attempt& a, Cause c) {
   AttemptRecord& r = attRecords_[a.id];
-  if (r.cause == Cause::None) r.cause = c;
+  if (r.cause == Cause::None || config_.mutation == Mutation::LastCauseWins) r.cause = c;
 }
 
 void Core::guard(Attempt& a, bool cancelled) {
@@ -422,9 +513,39 @@ void Core::readCount() {
   emit(e);
 }
 
+std::uint64_t Core::HoldRec::bytes() const {
+  std::uint64_t b = 0;
+  for (const auto& [f, h] : frames) b += h.bytes;
+  return b;
+}
+
+std::uint64_t Core::HoldRec::childBytes() const {
+  std::uint64_t b = 0;
+  for (const auto& [f, h] : frames)
+    if (h.child) b += h.bytes;
+  return b;
+}
+
 std::uint64_t Core::heldBytes() const {
   std::uint64_t b = 0;
   for (const auto& [id, f] : frames_) b += f.bytes;
+  for (const auto& [id, h] : holds_) b += h.bytes();
+  return b;
+}
+
+std::uint64_t Core::childHeldBytes() const {
+  std::uint64_t b = 0;
+  for (const auto& [id, f] : frames_)
+    if (f.child) b += f.bytes;
+  for (const auto& [id, h] : holds_) b += h.childBytes();
+  return b;
+}
+
+std::uint64_t Core::childHeldBy(const Attempt& a) const {
+  std::uint64_t b = 0;
+  for (const auto& [id, f] : frames_)
+    if (f.att == a.id && f.child) b += f.bytes;
+  if (const auto it = holds_.find(a.id); it != holds_.end()) b += it->second.childBytes();
   return b;
 }
 
@@ -453,6 +574,7 @@ std::uint64_t Core::heldBy(const Attempt& a) const {
   std::uint64_t b = 0;
   for (const auto& [id, f] : frames_)
     if (f.att == a.id) b += f.bytes;
+  if (const auto it = holds_.find(a.id); it != holds_.end()) b += it->second.bytes();
   return b;
 }
 
@@ -461,7 +583,9 @@ bool Core::revocableAttempt(const Attempt& a) const {
   if (a.death != Death::None) return false;
   if (a.commitReq) return false;  // its commit is out: only its own answer decides
   if (a.phase == Phase::Eligible) return config_.mutation != Mutation::EligibleHeld;
-  if (a.phase == Phase::Final || a.phase >= Phase::Committing) return false;
+  // Its work is final and it waits for trust: what it keeps then is its output's hold, revocable as when Eligible.
+  if (a.phase == Phase::Final) return holds_.count(a.id) && config_.mutation != Mutation::EligibleHeld;
+  if (a.phase >= Phase::Committing) return false;
   // Its submitted work drains first. A retry round whose earlier rounds are final holds only what it took before its
   // own first submit (the holdings table: an admitted frame and unsubmitted recordings are revocable, only what a
   // submitted recording uses drains), so it is revocable like a first round.
@@ -480,27 +604,13 @@ bool Core::revocableAttempt(const Attempt& a) const {
 
 std::uint64_t Core::revocable(const Attempt& a) const { return revocableAttempt(a) ? heldBy(a) : 0; }
 
-std::uint64_t Core::residentHeld() const {
-  std::uint64_t b = 0;
-  for (const auto& [id, r] : ranges_) {
-    if (r.state == Range::State::Absent || r.state == Range::State::Failed) continue;
-    if (r.state == Range::State::Allocating && !r.waiting) {
-      b += r.need.bytes;  // asked for
-      continue;
-    }
-    if (r.state == Range::State::Allocating) continue;
-    b += r.need.bytes + r.stagingHeld;
-  }
-  return b;
-}
-
 std::optional<std::pair<JobId, std::uint32_t>> Core::winnerHead() const {
   std::optional<std::tuple<Class, std::uint64_t, std::uint32_t, std::uint32_t>> best;
   std::optional<std::pair<JobId, std::uint32_t>> out;
-  for (std::uint32_t s = 0; s < streams_.size(); ++s) {
+  for (const std::uint32_t s : openStreams_) {
     const Stream& st = streams_[s];
     const Job& j = jobs_.at(st.job);
-    if (j.stopped || st.finished || st.finishing || st.head >= st.positions.size()) continue;
+    if (j.stopped || st.finishing || st.head >= st.positions.size()) continue;
     const auto k = std::make_tuple(j.spec.cls, j.order, st.head, s);
     if (!best || k < *best) {
       best = k;
@@ -521,7 +631,7 @@ bool Core::isWinner(const Attempt& a) const {
   return winnerAttempt() == a.id;
 }
 
-std::vector<AttemptId> Core::priority() const {
+std::vector<AttemptId> Core::orderNow() const {
   std::vector<std::tuple<int, Class, std::uint32_t, std::uint64_t, AttemptId>> v;
   const AttemptId w = winnerAttempt();
   for (const auto& [id, a] : attempts_) {
@@ -535,15 +645,34 @@ std::vector<AttemptId> Core::priority() const {
   return out;
 }
 
+const std::vector<AttemptId>& Core::priority() const {
+  const AttemptId w = winnerAttempt();
+  // A lent class (Inherit) follows the claims' states, which change in many places.
+  if (!orderStands_ || orderOf_ != w || config_.editDependency == EditDependency::Inherit) {
+    order_ = orderNow();
+    orderOf_ = w;
+    orderStands_ = true;
+  }
+  return order_;
+}
+
+template <class Act> void Core::eachPublished(Attempt& a, const Unit& u, Act act) {
+  for (const auto& [key, gen] : a.claims) {
+    if (!writes(u, key) || (config_.mutation == Mutation::HostsOneKey && key != u.spec.publishes.front())) continue;
+    if (Claim& c = claims_.at(key); c.gen == gen && c.producer == a.id) act(key, c);
+  }
+}
+
 Resolved Core::resolve(AttemptId att, Key key) {
   Attempt* a = attempt(att);
   ++returnsEpoch_;  // the resolver can pin or replace a generation between scheduler steps
-  Claim& c = claims_[key];
+  const auto [at, fresh] = claims_.try_emplace(key);
+  Claim& c = at->second;
   const PositionKey pk = a ? pkey(*a) : PositionKey{};
   const auto claim = [&] {
-    if (c.gen && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned)
-      ;  // a takeover: the generation moves below
-    if (c.gen) pastReaders_.push_back(ReaderCount{key, c.gen, std::uint32_t(c.consumers.size())});
+    if (config_.mutation != Mutation::TakenOverUnnamed) pass(key, c, c.state);  // a takeover ends one that stood
+    if (fresh) c.gen = genFloor_;
+    else pastReaders_.push_back(ReaderCount{key, c.gen, std::uint32_t(c.consumers.size())});
     ++c.gen;
     c.state = ClaimState::Claimed;
     c.producer = att;
@@ -551,7 +680,7 @@ Resolved Core::resolve(AttemptId att, Key key) {
     if (a) a->claims.emplace_back(key, c.gen);
     return Resolved::Publish;
   };
-  if (!c.gen || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return claim();
+  if (fresh || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return claim();
   // A claim it took over: produce it. The adoption stands until an instance of it stands (onInstantiated), so a
   // restart of the winner never gives the claim back.
   if (c.producer == att && a && a->adopted.count(key)) return Resolved::Publish;
@@ -590,7 +719,9 @@ ProductStep Core::productAsk(AttemptId att, ProductWalk& walk, Key key, ProductO
   const Attempt* a = attempt(att);
   if (offer.fresh || !a || a->death != Death::None) return {};
   if (offer.renewing) {
-    if (claims_.at(key).producer != att) return {};
+    // Taken over since its first walk, and perhaps ended since then: its claim has another producer, or has left.
+    const auto c = claims_.find(key);
+    if (c == claims_.end() || c->second.producer != att) return {};
   } else {
     if ((a->req != walk.epoch || a->reresolve) && config_.mutation != Mutation::SupersededVerdict) return {};
     // Keep walks the inputs in this unit; it must not make another claim
@@ -603,10 +734,18 @@ ProductStep Core::productAsk(AttemptId att, ProductWalk& walk, Key key, ProductO
   s.gen = claims_.at(key).gen;
   s.acquire = offer.stored != s.gen;
   if (!s.acquire && s.answer == Resolved::Publish && !offer.sameLayout) {
-    // A reader may have bound this generation before its producer.
     s.answer = Resolved::Keep;
-    s.explain = !walk.error;
-    walk.error = true;
+    if (config_.mutation == Mutation::LayoutEndsJob) {
+      s.explain = !walk.error;
+      walk.error = true;
+      return s;
+    }
+    // A generation nobody has produced is its producer's to size. One made at another layout (an earlier walk of its
+    // own, before a larger size was learned, or a reader's) is left for a new one, and the caller asks again. A position's
+    // sizes only grow, but for the spare on them, which it gives up once: so this ends.
+    s.reopened = s.gen;
+    s.gen = openAnew(*attempt(att), key, ClaimState::Abandoned, claims_.at(key).state);
+    tally_.add(&CoreCounters::generationsResized);
   }
   s.pin = s.answer != Resolved::Keep;
   return s;
@@ -658,15 +797,19 @@ std::uint64_t Core::renewFailedProducer(AttemptId att, Key key) {
   Attempt* a = attempt(att);
   auto it = claims_.find(key);
   if (!a || a->death != Death::None || it == claims_.end() || it->second.producer != att) return 0;
-  Claim& c = it->second;
-  const auto old = std::pair{key, c.gen};
   // Only the rejected unit's own production failed. Other recorded units keep their generations.
-  c.state = ClaimState::Failed;
+  return openAnew(*a, key, ClaimState::Failed, ClaimState::Admitted);
+}
+
+std::uint64_t Core::openAnew(Attempt& a, Key key, ClaimState left, ClaimState next) {
+  Claim& c = claims_.at(key);
+  const auto old = std::pair{key, c.gen};
+  pass(key, c, left);
   wakeWaiters(c);
-  std::erase(a->claims, old);
-  resolve(att, key);  // Failed -> a new Publish, preserving the old generation's reader count
-  c.state = ClaimState::Admitted;
-  for (auto& kg : a->ownReads)
+  std::erase(a.claims, old);
+  resolve(a.id, key);  // failed or abandoned: a new Publish, preserving the old generation's reader count
+  c.state = next;
+  for (auto& kg : a.ownReads)
     if (kg == old) kg.second = c.gen;
   return c.gen;
 }
@@ -695,15 +838,29 @@ bool Core::evictProduct(Key key, std::uint64_t generation) {
   }
   // The next resolve publishes a new generation. Never leave a Trusted claim naming an empty store slot.
   // This eviction is part of the probe, before its outstanding sample.
-  it->second.state = ClaimState::Abandoned;
+  pass(key, it->second, ClaimState::Abandoned);
+  loose_.push_back(key);
   return true;
 }
 
 std::vector<ReaderCount> Core::readers() const {
   std::vector<ReaderCount> out = pastReaders_;
   for (const auto& [k, c] : claims_)
-    if (c.gen) out.push_back(ReaderCount{k, c.gen, std::uint32_t(c.consumers.size())});
+    out.push_back(ReaderCount{k, c.gen, std::uint32_t(c.consumers.size())});
   return out;
+}
+
+Visits Core::visits() const {
+  Visits v{attRecords_.visited(),  posRecords_.visited(), claims_.visited(), ranges_.visited(),
+           submissions_.visited(), jobs_.visited(),       streams_.visited()};
+  for (const Stream& s : streams_.uncounted()) v.positions += s.positions.visited();
+  v.live = attempts_.visited();
+  return v;
+}
+
+void Core::pass(Key key, Claim& c, ClaimState state) {
+  if (c.gen && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned) passed_.emplace_back(key, c.gen);
+  c.state = state;
 }
 
 void Core::wakeWaiters(Claim& c) {
@@ -731,12 +888,42 @@ void Core::abandonClaims(Attempt& a) {
     Claim& c = it->second;
     if (c.gen != gen || c.producer != a.id) continue;
     if (c.state == ClaimState::Trusted || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) continue;
-    c.state = ClaimState::Abandoned;
+    pass(key, c, ClaimState::Abandoned);
     tally_.add(&CoreCounters::abandoned);
     wakeWaiters(c);
   }
-  if (config_.mutation != Mutation::KeepClaimWaiter)
-    for (auto& [key, c] : claims_) std::erase(c.waiters, a.id);
+  if (config_.mutation != Mutation::KeepClaimWaiter) stopWaiting(a);
+}
+
+void Core::stopWaiting(const Attempt& a) {
+  for (const auto& [key, gen] : a.reads) std::erase(claims_.at(key).waiters, a.id);
+}
+
+void Core::letNames(const Attempt& a) {
+  for (const auto* named : {&a.claims, &a.reads, &a.ownReads})
+    for (const auto& [key, gen] : *named) loose_.push_back(key);
+}
+
+void Core::discardHold(Attempt& a) {
+  const auto h = holds_.find(a.id);
+  if (!a.holdsOutput && (h == holds_.end() || h->second.discarding)) return;
+  Effect e;
+  e.kind = Effect::Kind::DiscardHold;
+  e.stream = a.stream;
+  e.att = a.id;
+  emit(e);
+  a.holdsOutput = false;
+  if (h != holds_.end()) h->second.discarding = true;
+}
+
+// Independent of the winner: a commit out ends with its sink's I/O, and a discard with its own effect.
+bool Core::holdReturning() const {
+  for (const auto& [id, h] : holds_) {
+    if (config_.mutation == Mutation::HoldAsReturning) return true;
+    const Attempt* a = attempt(id);
+    if (h.discarding || !a || a->death != Death::None || a->commitReq || a->phase >= Phase::Committing) return true;
+  }
+  return false;
 }
 
 void Core::releaseFrames(Attempt& a) {
@@ -759,6 +946,7 @@ void Core::kill(Attempt& a, Death d) {
     // Reuse the finished output's last frame instead of instantiating a fresh successor.
     Effect x;
     x.kind = Effect::Kind::Record;
+    x.job = a.job;
     x.att = a.id;
     x.frame = round(a).units.back().frame;
     x.waitOnRefusal = true;
@@ -767,8 +955,10 @@ void Core::kill(Attempt& a, Death d) {
   }
   ++returnsEpoch_;
   a.death = d;
-  if (deviceTurn_ == a.id) deviceTurn_ = 0;
-  if (productTurn_ == a.id) productTurn_ = 0;
+  editsAlive_ -= a.cls == Class::Edit;
+  if (config_.mutation != Mutation::OrderKeepsDead) orderStands_ = false;
+  if (lead_.deviceTurn == a.id && config_.mutation != Mutation::DeviceTurnOutlivesWinner) lead_.deviceTurn = 0;
+  if (lead_.productTurn == a.id) lead_.productTurn = 0;
   // A new refusal preserves its original turn even if another wake arrives before Released.
   // A genuinely independent end frees the turn; Release is dispatched before the next admission.
   served(a.id);
@@ -777,8 +967,9 @@ void Core::kill(Attempt& a, Death d) {
   Position& p = st.positions[a.pos];
   if (p.current == a.id && !p.committed) p.current = 0;
   if (d == Death::Revoked && deviceWait() && config_.mutation != Mutation::ReturnOnEmission) p.returning = a.id;
+  if (config_.mutation == Mutation::HoldNamesAttempt && lead_.of == std::pair{JobId(a.stream), a.pos}) letGo(true);
   guard(a, true);
-  abandonClaims(a);
+  if (config_.mutation != Mutation::HeldClaimKept || !lead_.heldOut.contains({a.stream, a.pos})) abandonClaims(a);
   if (a.phase == Phase::Draining) {
     for (std::uint32_t ri = 0; ri < a.rounds.size(); ++ri)
       for (std::uint32_t i = 0; i < a.rounds[ri].units.size(); ++i) {
@@ -788,42 +979,9 @@ void Core::kill(Attempt& a, Death d) {
   }
   releaseFrames(a);
   returnSurfaceIfIdle(a);  // now, unless a submit in flight or an outstanding serial may still write it
-  if (a.holdsOutput && !a.commitReq) {
-    Effect e;
-    e.kind = Effect::Kind::DiscardHold;
-    e.stream = a.stream;
-    e.att = a.id;
-    emit(e);
-    a.holdsOutput = false;
-  }
-  // Ranges it was making and that carry no copy yet go; pins go.
-  for (auto& [rid, r] : ranges_) {
-    if (r.maker != a.id) continue;
-    if (r.state == Range::State::Allocating || r.state == Range::State::Allocated || r.state == Range::State::Staging ||
-        r.state == Range::State::Staged) {
-      bool pinnedByOther = false;
-      for (const auto& [oid, o] : attempts_)
-        if (oid != a.id && o.death == Death::None && o.pinned.count(rid)) pinnedByOther = true;
-      if (r.state == Range::State::Allocating && r.req) continue;  // its answer frees it
-      if (!pinnedByOther) {
-        Effect e;
-        e.kind = Effect::Kind::RetireRange;
-        if (p.returning == a.id) {
-          e.att = a.id;
-          ++a.leases;
-        }
-        e.range = rid;
-        emit(e);
-        r.state = Range::State::Absent;
-        r.stagingHeld = 0;
-        r.maker = 0;
-        r.waiting = false;  // its old request's waiter, when it runs, is stale (onRoom drops it)
-        r.roomSeen = false;
-        r.req = Req{};
-      }
-    }
-  }
-  a.pinned.clear();
+  if (!a.commitReq) discardHold(a);
+  endLoadWait(a);
+  if (config_.mutation == Mutation::UnpinAtDeath) unpin(a);  // else once its last work is done (maybeGone)
   if (d == Death::Revoked) {
     tally_.add(&CoreCounters::revocations);
     tally_.job(a.job, &JobCounts::revoked);
@@ -887,19 +1045,137 @@ void Core::maybeGone(Attempt& a) {
       if (!f.releasing) releaseFrames(a);
       return;
     }
-  if (a.surface >= 0 || a.holdsOutput) return;
-  for (auto& [key, c] : claims_) std::erase(c.waiters, a.id);
+  if (a.surface >= 0 || a.holdsOutput || holds_.count(a.id)) return;
+  stopWaiting(a);
+  letNames(a);
+  unpin(a);
   Position& p = streams_[a.stream].positions[a.pos];
   if (p.returning == a.id) p.returning = 0;
   ++returnsEpoch_;
   a.phase = Phase::Gone;
-  if (productWaiters_) reclaimDue_ = true;  // its last reader or producer pin can now go
+  if (ticketWaiters_) reclaimDue_ = true;  // its last reader or producer pin can now go
   gone_.push_back(a.id);  // erased when the step ends: callers up the stack may still hold the reference
 }
 
 void Core::collect() {
-  for (const AttemptId id : gone_) attempts_.erase(id);
+  for (const AttemptId id : gone_) {
+    const Attempt& a = attempts_.at(id);
+    editsAlive_ -= a.cls == Class::Edit && a.death == Death::None;
+    attempts_.erase(id);
+  }
+  if (!gone_.empty()) orderStands_ = false;
   gone_.clear();
+  if (config_.mutation == Mutation::KeepFinishedClaims) loose_.clear();
+  for (const Key key : loose_) {
+    const auto it = claims_.find(key);
+    if (it == claims_.end()) continue;
+    const Claim& c = it->second;
+    if (c.state != ClaimState::Failed && c.state != ClaimState::Abandoned) continue;
+    if (std::ranges::any_of(attempts_, [&](const auto& x) { return names(x.second, key); })) continue;
+    pastReaders_.push_back(ReaderCount{key, c.gen, std::uint32_t(c.consumers.size())});
+    if (config_.mutation != Mutation::GenerationStartsOver) genFloor_ = std::max(genFloor_, c.gen);
+    claims_.erase(it);
+  }
+  loose_.clear();
+}
+
+bool Core::names(const Attempt& a, Key key) {
+  const auto is = [&](const auto& kg) { return kg.first == key; };
+  return a.adopted.contains(key) || std::ranges::any_of(a.claims, is) || std::ranges::any_of(a.reads, is) ||
+         std::ranges::any_of(a.ownReads, is);
+}
+
+std::string Core::indexFault() const {
+  std::set<JobId> jobs;
+  std::set<std::uint32_t> streams;
+  std::set<RangeId> open;
+  std::set<Serial> serials;
+  std::uint64_t held = 0, idle = 0;
+  for (const auto& [id, j] : jobs_)
+    if (!j.finished) jobs.insert(id);
+  for (std::uint32_t s = 0; s < streams_.size(); ++s) {
+    if (!streams_[s].finished) streams.insert(s);
+    std::uint32_t committed = 0;
+    for (const Position& p : streams_[s].positions) committed += p.committed;
+    if (committed != streams_[s].committed) return "the committed positions of stream " + std::to_string(s);
+  }
+  std::map<SetId, Set> sets;
+  for (const auto& [id, s] : sets_) sets[id].of = s.of;
+  for (const auto& [id, a] : attempts_)
+    if (a.pinned) ++sets[streams_[a.stream].positions[a.pos].set].pins;
+  for (std::uint32_t s = 0; s < streams_.size(); ++s)
+    for (std::uint32_t p = 0; p < streams_[s].positions.size(); ++p) {
+      const Position& pos = streams_[s].positions[p];
+      if (pos.set && !pos.committed && !pos.stopped) sets[pos.set].named.insert({s, p});
+    }
+  for (auto& [id, s] : sets) {
+    const auto it = sets_.find(id);
+    if (it == sets_.end()) return "a set in use and forgotten";
+    for (const RangeNeed& n : s.of->needs) {
+      const auto rit = ranges_.find(n.id);
+      if (rit == ranges_.end() || !std::ranges::count(rit->second.sets, id)) return "the sets of range " + std::to_string(n.id);
+      const Range& r = rit->second;
+      s.missing += !r.there();
+      s.untrusted += r.there() && !r.trusted;
+      s.failed += r.state == Range::State::Failed;
+      s.absent += r.state == Range::State::Absent ? r.need.bytes : 0;
+      s.settled += r.settled() ? r.need.bytes : 0;
+    }
+    const Set& c = it->second;
+    if (s.named != c.named || s.pins != c.pins || s.missing != c.missing || s.untrusted != c.untrusted ||
+        s.failed != c.failed || s.absent != c.absent || s.settled != c.settled)
+      return "what set " + std::to_string(id) + " counts";
+    if (s.named.empty() && !s.pins) return "set " + std::to_string(id) + " is in no use and live";
+  }
+  for (const auto& [id, r] : ranges_) {
+    using S = Range::State;
+    if (r.state != S::Absent) held += r.need.bytes + r.staging;
+    if (r.settled() && r.sets.empty()) idle += r.need.bytes;
+    if (r.state == S::Absent && r.sets.empty()) return "range " + std::to_string(id) + " is not there and in no live set";
+    if (r.state != S::Absent && r.state != S::Loading && !(r.state == S::Published && r.trusted)) open.insert(id);
+  }
+  for (const auto& [s, sub] : submissions_)
+    if (!sub.final) serials.insert(s);
+  std::set<PositionKey> tried;
+  for (const auto& [id, r] : attRecords_) tried.insert(positionKey(r.job, r.stream, r.pos));
+  for (const Stream& s : streams_)
+    for (std::uint32_t p = 0; p < s.positions.size(); ++p) {
+      if (s.positions[p].tried != tried.contains(positionKey(s.job, s.index, p)))
+        return "the tried positions of stream " + std::to_string(s.index) + " of job " + std::to_string(s.job);
+    }
+  for (const auto& [id, a] : attempts_) {
+    if (a.death != Death::None || a.loadWait || a.noRoomAt != roomEpoch_ || winnerHead() != roomWinner_) continue;
+    const Set& s = sets_.at(streams_[a.stream].positions[a.pos].set);
+    if (s.absent && !s.failed && (roomNeed(s) != a.noRoomNeed || couldHaveRoom(a, s, isWinner(a))))
+      return "refusals of room that no longer hold";
+  }
+  if (keptPins_ && keptPins_->at == roomEpoch_ && winnerHead() == roomWinner_)
+    if (const auto it = attempts_.find(keptPins_->by); it != attempts_.end() && it->second.death == Death::None) {
+      const Set& s = sets_.at(streams_[it->second.stream].positions[it->second.pos].set);
+      std::uint64_t walked = 0;
+      if (revocableSets(it->second, s) == keptPins_->free && pinToRevoke(it->second, s, keptPins_->need, keptPins_->free, walked))
+        return "pins kept that would make the winner's room";
+    }
+  std::uint32_t edits = 0;
+  for (const auto& [id, a] : attempts_) edits += a.death == Death::None && a.cls == Class::Edit;
+  if (edits != editsAlive_) return "the edits' attempts alive";
+  if (jobs != openJobs_) return "the open jobs";
+  if (streams != openStreams_) return "the open streams";
+  if (open != openRanges_) return "the ranges not settled";
+  if (held != residentHeld_ || idle != idleSettled_) return "the resident bytes held";
+  if (serials != unfinished_) return "the submissions not final";
+  if (priority() != orderNow()) return "the attempts in their order";
+  return {};
+}
+
+std::vector<Key> Core::finishedClaims() const {
+  std::vector<Key> out;
+  for (const auto& [key, c] : claims_)
+    if ((c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) &&
+        std::ranges::find(loose_, key) == loose_.end() &&
+        std::ranges::none_of(attempts_, [&](const auto& x) { return names(x.second, key); }))
+      out.push_back(key);
+  return out;
 }
 
 void Core::stopJob(Job& j, Failure f, const std::string& text) {
@@ -947,6 +1223,7 @@ void Core::stopEnds(const Job& j, std::uint32_t stream, std::uint32_t p) {
   Position& pos = streams_[stream].positions[p];
   if (pos.committed) return;
   pos.stopped = true;
+  unnameSet(stream, p);
   posRecords_[positionKey(j.spec.id, streams_[stream].index, p)].end = End::Abandoned;
 }
 
@@ -955,7 +1232,7 @@ void Core::stopEnds(const Job& j, std::uint32_t stream, std::uint32_t p) {
 bool Core::refusedPast(Attempt& a) {
   Position& p = streams_[a.stream].positions[a.pos];
   if (++p.refusals <= config_.retryLimit) return false;
-  failJob(jobs_.at(a.job), Failure::RetryLimit, "a position was refused before recording past the retry bound");
+  failJob(a, Failure::RetryLimit, "a position was refused before recording past the retry bound");
   return true;
 }
 
@@ -975,15 +1252,8 @@ bool Core::winnerCover(Attempt& w, std::uint64_t need) {
   // Under the edit reserve a master winner's frames are on the master class's child: its wait is covered only if the
   // child can also return `need` (from master frames), besides the frame budget.
   const bool child = config_.reserveForm != ReserveForm::None && effClass(w) == Class::Master;
-  const auto onChild = [&](const Attempt& a) {
-    std::uint64_t b = 0;
-    for (const auto& [id, f] : frames_)
-      if (f.att == a.id && f.child) b += f.bytes;
-    return b;
-  };
-  std::uint64_t childHeld = 0;
-  for (const auto& [id, f] : frames_)
-    if (f.child) childHeld += f.bytes;
+  const auto onChild = [&](const Attempt& a) { return childHeldBy(a); };
+  const std::uint64_t childHeld = childHeldBytes();
   const std::uint64_t held = heldBytes();
   const std::uint64_t free = config_.frameLimit > held ? config_.frameLimit - held : 0;
   // The child's room after `back` of its charge returns: a lowered limit can sit below its charge, and returns pay that
@@ -999,7 +1269,8 @@ bool Core::winnerCover(Attempt& w, std::uint64_t need) {
     if (id == w.id) continue;
     const std::uint64_t b = heldBy(a);
     if (!b) continue;
-    if (a.death != Death::None || (a.phase >= Phase::Submitted && a.phase != Phase::Eligible) || !revocableAttempt(a)) {
+    if (a.death != Death::None || (a.phase >= Phase::Submitted && a.phase != Phase::Final && a.phase != Phase::Eligible) ||
+        !revocableAttempt(a)) {
       draining += b;  // submitted work completes; dead attempts release; partly submitted work returns with it
       drainingC += onChild(a);
       continue;
@@ -1038,55 +1309,6 @@ bool Core::winnerCover(Attempt& w, std::uint64_t need) {
   return true;
 }
 
-// The winner's wait for `need` bytes of resident memory (S4), as winnerCover: what is free, the staging of copies a
-// carrier returns, then the ranges revocable attempts are making and have not committed (a range and its staging that a
-// staged copy not yet committed holds: under the edit gate a master's copy is never committed while an edit waits, so
-// only its revocation returns them), the lowest class and the furthest from its head first.
-bool Core::residentCover(Attempt& w, std::uint64_t need) {
-  const std::uint64_t held = residentHeld();
-  std::uint64_t covered = config_.residentLimit > held ? config_.residentLimit - held : 0;
-  if (covered >= need) return true;
-  for (const auto& [rid, r] : ranges_)
-    if (r.state == Range::State::Queued || r.state == Range::State::Carried) covered += r.stagingHeld;
-  if (covered >= need) return true;
-  const auto making = [&](const Attempt& a) {
-    std::uint64_t b = 0;
-    for (const auto& [rid, r] : ranges_) {
-      if (r.maker != a.id || (r.state != Range::State::Allocated && r.state != Range::State::Staging &&
-                              r.state != Range::State::Staged))
-        continue;
-      bool pinnedByOther = false;
-      for (const auto& [oid, o] : attempts_) pinnedByOther |= oid != a.id && o.death == Death::None && o.pinned.count(rid);
-      if (!pinnedByOther) b += r.need.bytes + r.stagingHeld;
-    }
-    return b;
-  };
-  std::vector<std::tuple<Class, std::uint32_t, std::uint64_t, AttemptId>> victims;
-  std::uint64_t total = covered;
-  for (const auto& [id, a] : attempts_) {
-    if (id == w.id || !revocableAttempt(a)) continue;
-    const std::uint64_t b = making(a);
-    if (!b) continue;
-    total += b;
-    victims.emplace_back(effClass(a), std::uint32_t(~0u - (a.pos - streams_[a.stream].head)), ~jobs_.at(a.job).order, id);
-  }
-  if (total < need) return false;
-  std::sort(victims.begin(), victims.end(), [](const auto& x, const auto& y) {
-    if (std::get<0>(x) != std::get<0>(y)) return std::get<0>(x) > std::get<0>(y);
-    return std::make_tuple(std::get<1>(x), std::get<2>(x), std::get<3>(x)) <
-           std::make_tuple(std::get<1>(y), std::get<2>(y), std::get<3>(y));
-  });
-  for (const auto& v : victims) {
-    if (covered >= need) break;
-    Attempt* a = attempt(std::get<3>(v));
-    covered += making(*a);
-    lostToWinner(*a);
-    cause(*a, Cause::Revoked);
-    kill(*a, Death::Revoked);
-  }
-  return true;
-}
-
 // The winner's outstanding waits, judged again each time the pump runs (S4), not only when a wait is answered: an
 // attempt that waited as a non-winner may since have become the winner, and a holder that was draining then may since
 // have become revocable (a retry round whose earlier rounds are final). The edit gate (S5) holds a master's admitted
@@ -1109,7 +1331,6 @@ void Core::coverWinner() {
            a->phase != Phase::Instantiating && a->phase != Phase::WaitingClaims) ||
           (a->claims.empty() && a->reads.empty() && a->ownReads.empty() &&
            !(w->productObstacle == Obstacle::Device && heldBy(*a)))) continue;
-      if (config_.mutation != Mutation::RetakePartialClaims) productTurn_ = w->id;
       lostToWinner(*a);
       cause(*a, Cause::Revoked);
       kill(*a, Death::Revoked);
@@ -1119,7 +1340,9 @@ void Core::coverWinner() {
   const std::vector<Unit> units = w->rounds.empty() ? std::vector<Unit>{} : w->rounds.back().units;
   for (std::uint32_t i = 0; i < units.size(); ++i) {
     const Unit& u = units[i];
-    if (u.wait == Unit::Wait::Room) {
+    if (u.wait == Unit::Wait::Room && u.obstacle == Obstacle::Device) {
+      continue;  // the frame budget's room is not what it waits for
+    } else if (u.wait == Unit::Wait::Room) {
       if (!jointLimit(*w, u, false) && !winnerCover(*w, u.spec.bytes) && heldBy(*w) > 0) {
         markNoLoan(*w);
         unwindCold(*w);
@@ -1132,37 +1355,6 @@ void Core::coverWinner() {
     }
     if (w->death != Death::None) return;
   }
-  // The first range the winner's position still needs, whoever makes it: a range another attempt started is waited on
-  // as the winner's own (its maker is a victim like any other holder).
-  for (const RangeNeed& n : streams_[w->stream].positions[w->pos].ranges) {
-    if (w->pinned.count(n.id)) continue;
-    auto it = ranges_.find(n.id);
-    if (it != ranges_.end() && it->second.waiting &&
-        (config_.mutation != Mutation::CoverOwnRangesOnly || it->second.maker == w->id))
-      residentCover(*w, it->second.need.bytes);
-    break;
-  }
-}
-
-// Only the winner may wait on its own frame. A displaced growth would gate the new winner's admissions;
-// a displaced placement would leave a second waiting holder in the layer.
-void Core::unwindDisplacedWaiters() {
-  const AttemptId w = winnerAttempt();
-  std::vector<AttemptId> displaced;
-  for (const auto& [id, a] : attempts_) {
-    if (id == w || a.death != Death::None || a.rounds.empty()) continue;
-    for (const Unit& u : a.rounds.back().units)
-      if (u.wait == Unit::Wait::GrowDone ||
-          (u.kept && config_.mutation != Mutation::DisplacedPlacementWaits)) {
-        displaced.push_back(id);
-        break;
-      }
-  }
-  for (AttemptId id : displaced)
-    if (Attempt* a = attempt(id); a && a->death == Death::None) {
-      tally_.add(&CoreCounters::displacedUnwinds);
-      unwindCold(*a);
-    }
 }
 
 // ---- Events ------------------------------------------------------------------------------------------------------
@@ -1179,7 +1371,6 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
   std::uint64_t chargedBefore = 0;
   if (charged)
     if (auto it = frames_.find(charged); it != frames_.end()) chargedBefore = it->second.bytes;
-  const auto beforeHead = bindWaiting_.empty() ? std::nullopt : winnerHead();
   AttemptId releasedOwner = 0;  // a released frame's attempt, found before the handler forgets the frame
   if (e.kind == Event::Kind::Released)
     if (auto it = frames_.find(e.frame); it != frames_.end()) releasedOwner = it->second.att;
@@ -1190,6 +1381,7 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
     case Event::Kind::Released:
     case Event::Kind::SerialFinal:
     case Event::Kind::RecordingDone: reclaimDue_ = true; break;
+    case Event::Kind::HoldReleased: reclaimDue_ |= config_.mutation != Mutation::HoldDropStale; break;
     default: break;
   }
   // A prior answer still in the inbox can retire a lease or pin, change a charge,
@@ -1198,7 +1390,8 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
   // The kept refusal's own onDone merely closes that recording: the frame,
   // pin set and ticket all stay put (an actual retirement is counted below).
   if (e.kind != Event::Kind::Reclaimed && e.kind != Event::Kind::Tick && e.kind != Event::Kind::LoadSampled &&
-      !(e.kind == Event::Kind::RecordingDone && e.att == winnerAttempt() && deviceWait()))
+      !(e.kind == Event::Kind::RecordingDone && e.att == winnerAttempt() && deviceWait()) &&
+      !(e.kind == Event::Kind::HoldReleased && config_.mutation == Mutation::HoldDropStale))
     ++returnsEpoch_;
   if (config_.log) {
     LogLine l{processed_, e.ns, e.kind, e.job, e.stream, e.pos, e.att, e.req};
@@ -1232,25 +1425,24 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
     case Event::Kind::DrainAnswer: onDrainAnswer(e); break;
     case Event::Kind::Finished: onFinished(e); break;
     case Event::Kind::Released: onReleased(e); break;
-    case Event::Kind::RangeAnswer: onRangeAnswer(e); break;
-    case Event::Kind::StageAnswer: onStageAnswer(e); break;
+    case Event::Kind::Loaded: onLoaded(e); break;
     case Event::Kind::CopyQueued: onCopyQueued(e); break;
     case Event::Kind::Flushed: onFlushed(e); break;
     case Event::Kind::Revoke: onRevoke(e); break;
     case Event::Kind::CancelAttempt: onCancelAttempt(e); break;
     case Event::Kind::Reclaimed: onReclaimed(e); break;
-    case Event::Kind::RangeRetired:
-      if (Attempt* a = attempt(e.att)) {
-        if (a->leases) --a->leases;
-        maybeGone(*a);
-      }
-      break;
     case Event::Kind::LoadSampled: onLoad(e); break;
     case Event::Kind::Tick: break;  // the pump's reserve step reads the new time
+    case Event::Kind::Fail: onFail(e); break;
+    case Event::Kind::HoldReleased: onHoldReleased(e); break;
+    case Event::Kind::LetGoIdle: letGoIdle(); break;
+    case Event::Kind::Extend: onExtend(e); break;
   }
   // A frame-less effect can finish a return too. Recheck a parked Device judgement on its answer.
-  if ((!bindPending_.empty() || productWaiters_) && e.kind != Event::Kind::Reclaimed && e.kind != Event::Kind::Tick &&
-      e.kind != Event::Kind::LoadSampled && deviceWait()) reclaimDue_ = true;
+  if ((!bindPending_.empty() || ticketWaiters_) && e.kind != Event::Kind::Reclaimed && e.kind != Event::Kind::Tick &&
+      e.kind != Event::Kind::LoadSampled &&
+      !(e.kind == Event::Kind::HoldReleased && config_.mutation == Mutation::HoldDropStale) && deviceWait())
+    reclaimDue_ = true;
   if (charged && config_.mutation != Mutation::ForecastCharges)
     if (auto it = frames_.find(charged); it != frames_.end()) it->second.bytes = std::max(chargedBefore, e.reserved);
   for (const auto& [st, ps] : bindPending_)
@@ -1260,12 +1452,12 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
     // has one: a bind wait does not end on its own attempt's returns).
     switch (e.kind) {
       case Event::Kind::Released: bindWake(releasedOwner); break;
+      case Event::Kind::HoldReleased: bindWake(e.att); break;
       case Event::Kind::SerialFinal: bindWake(0); break;
       case Event::Kind::Reclaimed: if (e.flag) bindWake(0, true); break;
       default: break;
     }
   }
-  if (beforeHead && !bindWaiting_.empty() && beforeHead != winnerHead()) bindWake(0);
   pump();
   collect();
   out_ = nullptr;
@@ -1281,12 +1473,28 @@ void Core::onAddJob(const Event& e) {
     st.index = s;
     st.positions.resize(e.spec.streams[s].positions);
     st.ring = e.spec.streams[s].ring;
+    st.open = e.spec.streams[s].open;
     st.surfaces.assign(st.ring, Stream::Surf::Free);
     st.surfaceOwner.assign(st.ring, 0);
     j.streams.push_back(std::uint32_t(streams_.size()));
+    openStreams_.insert(std::uint32_t(streams_.size()));
     streams_.push_back(std::move(st));
   }
   jobs_[e.spec.id] = std::move(j);
+  openJobs_.insert(e.spec.id);
+}
+
+// The engine's own failure by name (S2's hold, S7's sinks). A hold refused for good on an attempt already dead (being
+// discarded or stopped) needs nothing: that attempt would never commit.
+void Core::onFail(const Event& e) {
+  if (e.att) {
+    const Attempt* a = attempt(e.att);
+    if (!a || a->death != Death::None) return;
+  }
+  auto it = jobs_.find(e.job);
+  if (it == jobs_.end()) return;
+  if (e.flag && e.stream < streams_.size()) failAt(it->second, streams_[e.stream].index, e.pos, Failure(e.value), e.text);
+  else failJob(it->second, Failure(e.value), e.text);
 }
 
 void Core::onCancel(const Event& e) {
@@ -1294,21 +1502,51 @@ void Core::onCancel(const Event& e) {
   if (it != jobs_.end()) stopJob(it->second, Failure::Cancelled, "cancelled");
 }
 
+// More of an open stream. The job may have ended meanwhile, or be ending: then nobody draws them.
+void Core::onExtend(const Event& e) {
+  const auto it = jobs_.find(e.job);
+  if (it == jobs_.end() || it->second.stopped || e.stream >= it->second.streams.size()) return;
+  Stream& st = streams_[it->second.streams[e.stream]];
+  if (!st.open) return;
+  if (e.value > st.positions.size()) {
+    st.positions.resize(e.value);
+    orderStands_ = false;
+  }
+  st.open = !e.flag;
+}
+
 void Core::onDescribed(const Event& e) {
   if (e.stream >= streams_.size()) return;
   Position& p = streams_[e.stream].positions[e.pos];
   p.describing = false;
   p.described = true;
-  p.ranges = e.ranges;
+  roomChanged();
   posRecords_[positionKey(streams_[e.stream].job, streams_[e.stream].index, e.pos)].stages.push_back(
       StageNote{StageNote::Stage::Describe, 0, 0, true, {}});
+  if (!e.set || p.committed || p.stopped) return;
+  // Room for all of it at once, and for the staging of one copy beside it, is what it can never do without.
+  std::uint64_t bytes = 0, staging = 0;
+  if (sets_.contains(e.set->id)) return nameSet(e.stream, e.pos, e.set);  // asked when it came
+  for (const RangeNeed& n : e.set->needs) {
+    bytes += n.bytes;
+    if (n.staged) staging = std::max(staging, n.bytes);
+  }
+  if (bytes + staging > config_.residentLimit) {
+    failAt(jobs_.at(streams_[e.stream].job), streams_[e.stream].index, e.pos, Failure::Impossible,
+            "position " + std::to_string(e.pos) + (e.text.empty() ? "" : " (" + e.text + ")") + " needs " +
+                std::to_string(bytes) + " resident bytes in " + std::to_string(e.set->needs.size()) + " ranges" +
+                (staging ? " and " + std::to_string(staging) + " to stage them" : "") + ", over the resident limit of " +
+                std::to_string(config_.residentLimit) + (e.set->what.empty() ? "" : "; the largest: " + e.set->what));
+    return;
+  }
+  nameSet(e.stream, e.pos, e.set);
 }
 
 // A takeover can precede the worker answer, race its Room, or come
 // after the answer while it is parked. The invalidated walk must not
 // wait for a return: the unmade claim itself may have nothing to drop.
-void Core::restartSuperseded(Attempt& a, Effect::Kind kind, Req obsolete) {
-  if (productWaiters_) reclaimDue_ = true;
+void Core::restartSuperseded(Attempt& a, Effect::Kind kind, Req obsolete, Obstacle refused) {
+  if (ticketWaiters_) reclaimDue_ = true;
   if (obsolete) {
     if (config_.mutation == Mutation::EraseBeforeDetach) pending_.erase(obsolete);
     else pending_.at(obsolete).att = 0;  // drain separately from this attempt
@@ -1319,19 +1557,25 @@ void Core::restartSuperseded(Attempt& a, Effect::Kind kind, Req obsolete) {
   // The winner may have queued its own refusal already. Do not
   // re-take the returned products ahead of that pending walk.
   if (const Attempt* head = attempt(winnerAttempt());
-      head && head != &a && head->phase == Phase::Instantiating)
-    productTurn_ = head->id;
+      head && head != &a && head->phase == Phase::Instantiating) {
+    passLead();
+    if (lead_.productTurn != head->id) lead_.productTurnDevice = bool(deviceWait());
+    lead_.productTurn = head->id;
+  }
   if (kind == Effect::Kind::Retry) {
     cause(a, Cause::LostSource);
     tally_.add(&CoreCounters::cold);
     kill(a, Death::Cold);  // a fresh round cannot inherit the carry
   } else {
     a.reresolve = false;
+    if (config_.mutation != Mutation::KeepClaimWaiter) stopWaiting(a);
+    letNames(a);
     if (config_.mutation != Mutation::KeepSupersededReads) a.reads.clear();
     a.ownReads.clear();
     if (config_.mutation == Mutation::AbandonAdoptions) a.adopted.clear();
     dropClaimsKeepingAdopted(a);
     a.phase = Phase::Candidate;
+    a.askAgain = refused;
   }
 }
 
@@ -1346,10 +1590,10 @@ void Core::onInstantiated(const Event& e) {
     Pending w;
     w.att = e.att;
     w.kind = kind;
-    w.deviceProduct = e.obstacle == Obstacle::Device;
+    w.onDevice = e.obstacle == Obstacle::Device;
     w.roomWait = true;
     pending_[e.req] = w;
-    ++productWaiters_;
+    ++ticketWaiters_;
     reclaimDue_ = true;
   }
   Attempt* a = attempt(e.att);
@@ -1357,27 +1601,30 @@ void Core::onInstantiated(const Event& e) {
   if (a->leases) --a->leases;
   const bool superseded = a->req != e.req || a->reresolve;
   if (a->req == e.req) a->req = Req{};
-  if (productTurn_ == a->id && e.answer != Answer::Wait) productTurn_ = 0;
+  if (lead_.productTurn == a->id && e.answer != Answer::Wait) lead_.productTurn = 0;
   // S3: the subset visited by a resolution changes at a takeover. A
   // previous walk may have followed a producer edge that is now a hit.
   // Its registered ticket still drains but cannot answer another walk.
   if (a->death == Death::None && superseded && config_.mutation != Mutation::SupersededVerdict) {
-    restartSuperseded(*a, kind, e.answer == Answer::Wait ? e.req : Req{});
+    restartSuperseded(*a, kind, e.answer == Answer::Wait ? e.req : Req{},
+                      e.answer == Answer::Wait ? e.obstacle : Obstacle::None);
     return;
   }
+  const bool spared = e.flag && config_.mutation != Mutation::SpareEndsJob;
   if (e.answer == Answer::Wait && a->death == Death::None) {
     // M2 “An instance’s finality”: only the direct derived root is a hard
     // limit. A temporary reduction, if introduced, must wait as WhileLive does.
     if (e.obstacle == Obstacle::Root && e.value &&
         (e.productHeld > e.productLimit || e.value > e.productLimit - e.productHeld ||
          (config_.mutation == Mutation::EqualProductFinal && e.value == e.productLimit - e.productHeld))) {
+      if (spared && askOnceMore(*a)) return;
       const std::string why = "the loop judged the instance final: a product of " + std::to_string(e.value) +
           " bytes beside " + std::to_string(e.productHeld) + " required product bytes for position " +
           std::to_string(a->pos) + " of job " + std::to_string(a->job) + " exceeds the derived root limit of " +
           std::to_string(e.productLimit) + " bytes";
       note(*a, StageNote::Stage::Instantiate, 0, false, why);
       cause(*a, Cause::RecordTooLarge);
-      failJob(jobs_.at(a->job), Failure::Impossible, why);
+      failJob(*a, Failure::Impossible, why);
       return;
     }
     note(*a, StageNote::Stage::Instantiate, 0, false, "a derived product waits for room");
@@ -1397,8 +1644,9 @@ void Core::onInstantiated(const Event& e) {
     return;
   }
   if (!e.text.empty()) {
+    if (spared && askOnceMore(*a)) return;
     note(*a, StageNote::Stage::Instantiate, 0, false, e.text);
-    failJob(jobs_.at(a->job), Failure::Instantiation, e.text);
+    failJob(*a, Failure::Instantiation, e.text);
     return;
   }
   note(*a, StageNote::Stage::Instantiate, 0, true);
@@ -1450,7 +1698,7 @@ void Core::onInstantiated(const Event& e) {
     // with (only the winner waits while holding, and never on a claim): it goes cold, and the cold attempt waits for the
     // claim holding nothing.
     for (const auto& [key, gen] : a->reads) {
-      const Claim& c = claims_[key];
+      const Claim& c = claims_.at(key);
       if (c.gen != gen || c.state != ClaimState::Trusted) {
         cause(*a, Cause::LostSource);
         tally_.add(&CoreCounters::cold);
@@ -1464,7 +1712,7 @@ void Core::onInstantiated(const Event& e) {
   for (const Unit& u : a->rounds.back().units)
     if (u.spec.continues < 0) total += u.spec.bytes;
   if (config_.frameLimit && total > config_.frameLimit && a->rounds.size() == 1) {
-    failJob(jobs_.at(a->job), Failure::Impossible,
+    failJob(*a, Failure::Impossible,
             "a frame of " + std::to_string(total) + " bytes is larger than the frame budget could ever hold");
     return;
   }
@@ -1472,16 +1720,17 @@ void Core::onInstantiated(const Event& e) {
   // abandoned, its readers woken.
   for (Key key : a->adopted) {
     bool published = false;
-    for (const Unit& u : a->rounds.back().units) published |= u.spec.publishes && *u.spec.publishes == key;
+    for (const Unit& u : a->rounds.back().units) published |= writes(u, key);
     if (published) continue;
-    Claim& c = claims_[key];
+    Claim& c = claims_.at(key);
     if (c.producer == a->id && c.state != ClaimState::Abandoned && c.state != ClaimState::Failed &&
         c.state != ClaimState::Trusted) {
-      c.state = ClaimState::Abandoned;
+      pass(key, c, ClaimState::Abandoned);
       tally_.add(&CoreCounters::abandoned);
       wakeWaiters(c);
     }
     std::erase_if(a->claims, [&](const auto& kg) { return kg.first == key; });
+    loose_.push_back(key);
   }
   a->adopted.clear();
   a->phase = a->reads.empty() ? Phase::Admitting : Phase::WaitingClaims;
@@ -1495,10 +1744,30 @@ void Core::onAdmitted(const Event& e) {
   tally_.coverAnswered(e.req);
   const bool early = earlyRoom_.erase(e.req) > 0;
   Attempt* a = attempt(pd.att);
+  if (e.outgrown) {
+    // Nothing was asked for: its walk starts over (advance), and what it published is claimed anew at the new sizes.
+    if (!a || pd.round >= a->rounds.size()) return;
+    a->rounds[pd.round].units[pd.unit].wait = Unit::Wait::None;
+    if (a->death != Death::None) {
+      maybeGone(*a);
+      return;
+    }
+    tally_.add(&CoreCounters::resizes);
+    a->resized = a->reresolve = true;
+    return;
+  }
+  if (a && pd.round < a->rounds.size())
+    if (Unit& u = a->rounds[pd.round].units[pd.unit]; std::exchange(u.deviceAsk, false) && lead_.deviceTurn == a->id)
+      lead_.deviceTurn = 0;  // the retry of an admission the device had refused is answered
   if (e.answer == Answer::Granted) {
-    frames_[e.frame] = FrameRec{pd.att, e.value, false, false, 0};
-    if (a && pd.round < a->rounds.size() && pd.unit < a->rounds[pd.round].units.size())
-      frames_[e.frame].child = a->rounds[pd.round].units[pd.unit].onChild;
+    FrameRec& fr = frames_[e.frame];
+    fr = FrameRec{};
+    fr.att = pd.att;
+    fr.bytes = e.value;
+    if (a && pd.round < a->rounds.size() && pd.unit < a->rounds[pd.round].units.size()) {
+      fr.child = a->rounds[pd.round].units[pd.unit].onChild;
+      fr.noLoan = a->rounds[pd.round].units[pd.unit].noLoanAsked;
+    }
     if (!a || a->death != Death::None || pd.round + 1 != a->rounds.size()) {
       // Admitted for an attempt that died meanwhile: give it back.
       frames_[e.frame].releasing = true;
@@ -1516,23 +1785,27 @@ void Core::onAdmitted(const Event& e) {
     Unit& u = a->rounds[pd.round].units[pd.unit];
     u.wait = Unit::Wait::None;
     u.admitted = true;
+    a->resized = false;
     u.frame = e.frame;
+    u.postponed = {};
     streams_[a->stream].positions[a->pos].lostToWinner = false;  // readmitted: the cover rule's wait is over
-    if (u.spec.publishes)
-      for (const auto& [key, gen] : a->claims)
-        if (key == *u.spec.publishes) {
-          Claim& c = claims_[key];
-          if (c.gen == gen && c.producer == a->id && c.state == ClaimState::Claimed) c.state = ClaimState::Admitted;
-        }
+    eachPublished(*a, u, [](Key, Claim& c) {
+      if (c.state == ClaimState::Claimed) c.state = ClaimState::Admitted;
+    });
     return;
   }
   // A "wait" leaves a room waiter with the layer whether or not its attempt still lives: it is kept (and a reclaim asked
   // for it) until it runs, since the engine is quiescent only once every callback it registered has run.
   const auto keepWaiter = [&] {
     if (e.answer != Answer::Wait || early) return;
-    pending_[e.req] = pd;
-    pending_[e.req].kind = Effect::Kind::Admit;
-    pending_[e.req].roomWait = true;
+    Pending& w = pending_[e.req] = pd;
+    w.kind = Effect::Kind::Admit;
+    w.roomWait = true;
+    if (e.obstacle != Obstacle::Device || config_.mutation == Mutation::DeviceAdmitAsRoom) return;
+    w.onDevice = true;  // nothing may ever call it: detached once its attempt is dead
+    tally_.add(&CoreCounters::deviceAdmitWaits);
+    ++ticketWaiters_;
+    reclaimDue_ = true;
   };
   if (!a || pd.round >= a->rounds.size()) {
     keepWaiter();
@@ -1548,11 +1821,13 @@ void Core::onAdmitted(const Event& e) {
   }
   if (e.answer == Answer::Never) {
     u.wait = Unit::Wait::None;
-    failJob(jobs_.at(a->job), Failure::Impossible, e.text.empty() ? "an admission the budget could never hold" : e.text);
+    if (askOnceMore(*a)) return;
+    failJob(*a, Failure::Impossible, e.text.empty() ? "an admission the budget could never hold" : e.text);
     return;
   }
   // Wait.
   tally_.staleOutcome(a->id, 2);
+  a->resized = false;  // it asks again in another turn
   u.req = e.req;
   if (early || u.roomSeen) {
     u.roomSeen = false;
@@ -1560,11 +1835,18 @@ void Core::onAdmitted(const Event& e) {
     return;
   }
   u.wait = Unit::Wait::Room;
+  u.obstacle = config_.mutation == Mutation::DeviceAdmitAsRoom ? Obstacle::Root : e.obstacle;
   u.requestBytes = e.value;
-  pending_[e.req] = pd;  // the room waiter's answer
-  pending_[e.req].kind = Effect::Kind::Admit;
-  pending_[e.req].roomWait = true;
-  if (isWinner(*a)) {
+  keepWaiter();
+  if (isWinner(*a) && u.obstacle == Obstacle::Device) {
+    // Room under the frame budget would not help it: judged as a placement the device refused (judgeDevice). As there,
+    // a pending free buys one retry, and a retry refused again revokes what holds the device.
+    if (u.postponed && u.postponed != e.req && config_.mutation != Mutation::PostponeEveryFree) {
+      u.postponed = {};
+      poolFallback();
+      if (a->death == Death::None) revokeDeviceHolders(*a);
+    }
+  } else if (isWinner(*a)) {
     if (!jointLimit(*a, u, false) && !winnerCover(*a, u.spec.bytes)) {
       // Nothing independent can cover it: unwind its own partial set and go cold, unless it holds nothing (then the
       // layer's own return covers it, or the layer answers never).
@@ -1582,8 +1864,7 @@ void Core::onAdmitted(const Event& e) {
 // Nothing of the device is in flight: no submission not yet final, none being made, no flush out.
 bool Core::inFlight() const {
   if (flushOut_) return true;
-  for (const auto& [s, sub] : submissions_)
-    if (!sub.final) return true;
+  if (!unfinished_.empty()) return true;
   for (const auto& [id, a] : attempts_)
     for (const Round& r : a.rounds)
       for (const Unit& u : r.units)
@@ -1600,19 +1881,19 @@ void Core::maybeReclaim() {
   // reclaim evidence: fallback for the winner and a genuine return for a parked non-winner.
   // No layer thread can evict store-only products. A Device ticket can
   // originate at creation as well as placement, before any frame exists.
-  if (config_.reclaimThread && !productWaiters_ && !winnerRoomWait() && bindWaiting_.empty()) return;
+  if (config_.reclaimThread && !ticketWaiters_ && !winnerRoomWait() && bindWaiting_.empty()) return;
   if (inFlight()) return;
   reclaimOut_ = true;
   reclaimDue_ = false;  // asked again only after something could have made idle memory (or a fresh refusal)
   tally_.add(&CoreCounters::reclaims);
   Effect r;
   r.kind = Effect::Kind::Reclaim;
-  r.productPressure = productWaiters_ && config_.mutation != Mutation::PlacementEvictionOnly;
+  r.productPressure = ticketWaiters_ && config_.mutation != Mutation::PlacementEvictionOnly;
   // A published resident may never be retired (M2). Detach the owner's
   // interest only after death or supersession; the layer can still call.
-  if (productWaiters_ && config_.mutation != Mutation::NoProductDetach)
+  if (ticketWaiters_ && config_.mutation != Mutation::NoProductDetach)
     for (const auto& [req, wait] : pending_)
-      if (wait.deviceProduct && (attemptDead(wait.att) || config_.mutation == Mutation::DetachLiveProduct))
+      if (wait.onDevice && (attemptDead(wait.att) || config_.mutation == Mutation::DetachLiveProduct))
         r.detach.push_back(req);
   r.req = next();
   Pending p;
@@ -1635,7 +1916,10 @@ void Core::onReclaimed(const Event& e) {
   pending_.erase(it);
   reclaimOut_ = false;
   for (Req q : e.detached)
-    if (pending_.erase(q)) --productWaiters_;
+    if (auto w = pending_.find(q); w != pending_.end()) {
+      pending_.erase(w);
+      --ticketWaiters_;
+    }
   // Something freed is not this waiter's retry getting further: asked again (while a wait remains) until a reclaim
   // frees nothing, which then reaches the pool fallback.
   if (e.flag) reclaimDue_ = true;
@@ -1644,6 +1928,7 @@ void Core::onReclaimed(const Event& e) {
     Position& p = streams_[it->first].positions[it->second];
     bool back = p.unwindWait;
     for (const auto& [id, f] : frames_) back &= f.att != p.bindWait;
+    back &= !holds_.count(p.bindWait);
     if (!back) {  // its frames are not all back yet: the reclaim it waits for comes after them
       ++it;
       continue;
@@ -1661,7 +1946,7 @@ void Core::onReclaimed(const Event& e) {
       if (e.room->makersInFlight && config_.mutation == Mutation::PostponeOnMaker) return;
       if (e.room->pendingFrees && config_.mutation != Mutation::RevokeDespiteFree &&
           config_.mutation != Mutation::PendingIsPermanent) {
-        if (attempt(winnerAttempt())->productWait == probe) return;
+        if (attempt(winnerAttempt())->productWait == probe || deviceLoad()) return;
         for (Unit& unit : attempt(winnerAttempt())->rounds.back().units)
           if (unit.req == probe) {
             if (!unit.postponed) unit.postponed = probe;
@@ -1686,36 +1971,44 @@ void Core::onReclaimed(const Event& e) {
 }
 
 Req Core::deviceWait() const {
-  if (productWaiters_) {
+  if (ticketWaiters_) {
     const Attempt* w = attempt(winnerAttempt());
     if (w && w->death == Death::None && !w->reresolve && w->productObstacle == Obstacle::Device)
       return w->productWait;
   }
-  if (const Unit* u = devicePlacement()) return u->req;
+  if (const Unit* u = deviceUnit()) return u->req;
+  if (const Attempt* a = deviceLoad()) return a->loadWait;
   return {};
 }
 
-const Core::Unit* Core::devicePlacement() const {
-  if (bindPending_.empty()) return nullptr;
+const Core::Attempt* Core::deviceLoad() const {
+  const Attempt* w = ticketWaiters_ ? attempt(winnerAttempt()) : nullptr;
+  return w && w->death == Death::None && w->loadWait && w->loadObstacle == Obstacle::Device ? w : nullptr;
+}
+
+const Core::Unit* Core::deviceUnit() const {
+  if (bindPending_.empty() && !ticketWaiters_) return nullptr;
   const Attempt* w = attempt(winnerAttempt());
   if (!w || w->death != Death::None || w->rounds.empty()) return nullptr;
   for (const Unit& u : w->rounds.back().units)
-    if (u.obstacle == Obstacle::Device && u.wait == Unit::Wait::Placement) return &u;
+    if (u.obstacle == Obstacle::Device && (u.wait == Unit::Wait::Placement || u.wait == Unit::Wait::Room)) return &u;
   return nullptr;
 }
 
-// Device pressure crosses roots. A parked, unsubmitted maker may hold an unpublished range or an instance
-// pinning an otherwise evictable product, with no frame charged at all. A published range stays until M3.
+// Device pressure crosses roots. A parked, unsubmitted attempt may hold its set of ranges, or an instance
+// pinning an otherwise evictable product, with no frame charged at all.
 bool Core::revokeDeviceHolders(Attempt& w) {
   bool revoked = false;
+  const SetId mine = streams_[w.stream].positions[w.pos].set;
   auto order = priority();
   for (auto it = order.rbegin(); it != order.rend(); ++it) {
     Attempt* a = attempt(*it);
     if (!a || a == &w || !revocableAttempt(*a)) continue;
-    bool holds = needsInstance(a->id) && (!a->claims.empty() || !a->reads.empty() || !a->ownReads.empty());
-    for (const auto& [rid, r] : ranges_)
-      if (r.maker == a->id && (r.state == Range::State::Allocated || r.state == Range::State::Staging ||
-                               r.state == Range::State::Staged)) holds = true;
+    bool holds = holds_.count(a->id) != 0;
+    holds |= needsInstance(a->id) && (!a->claims.empty() || !a->reads.empty() || !a->ownReads.empty());
+    holds |= a->pinned && streams_[a->stream].positions[a->pos].set != mine;
+    // An edit's gate can keep a frame from its submission for as long as the edit waits for its load.
+    holds |= deviceLoad() && heldBy(*a) > 0 && config_.mutation != Mutation::LoadBesideFrames;
     if (!holds) continue;
     lostToWinner(*a);
     cause(*a, Cause::Revoked);
@@ -1729,7 +2022,7 @@ bool Core::revokeDeviceHolders(Attempt& w) {
 // requirement. This is a verdict about a still-waiting ticket, never a layer Never.
 void Core::instanceFinal(Attempt& w, const Unit& u, const std::string& detail) {
   const std::string why = "the loop judged the instance final: " + detail;
-  if (w.cold)
+  if (w.lastAsk)
     note(w, u.wait == Unit::Wait::Room ? StageNote::Stage::Admit : StageNote::Stage::Record,
          pending_.at(u.req).unit, false, why);
   placementFinal(w, why);
@@ -1739,13 +2032,35 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   if (deviceWait() != probe || inFlight()) return;
   Attempt& w = *attempt(winnerAttempt());
   const bool creation = w.productWait == probe;
-  const Unit* u = creation ? nullptr : devicePlacement();
-  if (!creation && (!u || !frames_.contains(u->frame))) return;
+  const Unit* u = creation ? nullptr : deviceUnit();
+  const bool load = !creation && !u && deviceLoad() == &w;
+  const bool admission = u && u->wait == Unit::Wait::Room;
+  const bool placement = u && !admission;  // the one of the four with a frame of its own
+  if (!creation && !u && !load) return;
+  if (placement && !frames_.contains(u->frame)) return;
+  // A range nobody holds goes before anybody is revoked, and before any verdict.
+  const std::uint64_t refused = creation ? w.productRequest : load ? w.loadRequest : u->requestBytes;
+  const SetId mine = streams_[w.stream].positions[w.pos].set;
+  const auto live = sets_.find(mine);
+  if (config_.mutation != Mutation::JudgeBeforeEvicting &&
+      evict(w.id, refused, live == sets_.end() ? nullptr : &live->second, {}, true)) {
+    reclaimDue_ = true;
+    return;
+  }
+  // For a load the frames others hold are revoked with the rest, unless one is on its way back already.
+  if (load && !holdReturning() && std::ranges::none_of(frames_, [](const auto& f) { return f.second.releasing; }) &&
+      revokeDeviceHolders(w)) {
+    reclaimDue_ = true;
+    return;
+  }
   // S3 records the entire round before submitting any unit. Its sibling frames cannot
   // return independently. A frame outside this set (even one draining) still can.
   for (const auto& [id, f] : frames_)
-    if (f.att != w.id || f.releasing) return;
-  const bool joint = frames_.size() > (creation ? 0u : 1u);
+    if ((f.att != w.id || f.releasing) && config_.mutation != Mutation::JudgeBesideReturns) return;
+  if (holdReturning()) return;  // a kept hold on its way back; one that is not is revoked below
+  // What it keeps for its output out of a frame its retry no longer needs is a sibling holding too.
+  const bool ownHold = holds_.count(w.id);
+  const bool joint = frames_.size() > (placement ? 1u : 0u) || ownHold;
   if (config_.mutation == Mutation::ReturnOwnHoldings && (joint || room.pinnedProducts)) return;
   if (config_.mutation == Mutation::BareDeviceWait) return;
   if (revokeDeviceHolders(w)) {
@@ -1755,52 +2070,54 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   // A grant or an allocation already made but still in the inbox is a possible return too. A queued
   // upload's staging is drained by the pump; an in-progress revocation can still own an effect lease.
   for (const auto& [id, a] : attempts_)
-    if (id != w.id && (a.leases || a.commitReq || a.phase == Phase::Final)) return;
+    if (id != w.id && (a.leases || a.commitReq || a.phase == Phase::Final ||
+                       (a.pinned && streams_[a.stream].positions[a.pos].set != mine)) &&
+        config_.mutation != Mutation::JudgeBesideReturns) return;
   for (const auto& [req, p] : pending_)
-    if (!p.roomWait && (p.kind == Effect::Kind::Admit || p.kind == Effect::Kind::Allocate ||
-                        p.kind == Effect::Kind::CommitCopy || p.kind == Effect::Kind::Stage)) return;
+    if (!p.roomWait && (p.kind == Effect::Kind::Admit || p.kind == Effect::Kind::Load ||
+                        p.kind == Effect::Kind::CommitCopy)) return;
   if (ledger_.uncarriedDebt()) return;
   if (room.outstanding() && config_.mutation != Mutation::PendingIsPermanent) return;
-  std::uint64_t residents = 0;
-  std::string published;
-  for (const auto& [id, r] : ranges_) {
-    if (r.state != Range::State::Published) continue;
-    residents += r.need.bytes;
-    auto maker = attRecords_.find(r.maker);
-    if (maker != attRecords_.end() && maker->second.job != w.job)
-      published += " range " + std::to_string(id) + " of job " + std::to_string(maker->second.job) +
-                   " (" + std::to_string(r.need.bytes) + " bytes)";
-  }
+  const std::uint64_t residents = residentHeld_;
   if (residents && config_.mutation == Mutation::ResidentsCanReturn) return;
-  // Only a lone frame without permanent holdings can get the layer's own nothing-back verdict.
-  if (!joint && !residents && !room.pinnedProducts) return;
+  if (config_.mutation == Mutation::LayerSaysNever && !joint && !residents && !room.pinnedProducts) return;
+  // Nothing in flight, nothing of the loop's left to give back or evict: the refusal stands if it repeats on a fresh ask.
+  // The cold round's asks are that. A position that was cold already gets one more round. What memory the loop does not
+  // own is on the device is not known here and changes no verdict (its use is told in the text).
+  Position& p = streams_[w.stream].positions[w.pos];
+  const bool again = w.cold && !w.lastAsk && config_.mutation != Mutation::JudgeFirstAsk;
+  if (!w.cold || again) p.lastAsk = true;
   // Between attempts an unpinned hit can be evicted. The cold replay must
   // admit even a newly required producer without loans: it gets one cold turn.
-  if (!w.cold && config_.noLoanAdmission && config_.mutation != Mutation::WarmRolesOnly)
-    streams_[w.stream].positions[w.pos].exactReplay = true;
-  if (creation && !w.cold) {
-    // A product refusal has no owning frame. Retire the failed walk's
+  if ((!w.cold || again) && config_.noLoanAdmission && config_.mutation != Mutation::WarmRolesOnly)
+    p.exactReplay = true;
+  if ((creation || load) && (!w.cold || again)) {
+    // A product's or a load's refusal has no owning frame. Retire the failed walk's
     // partial charges before the fresh cold walk, including a retry's carry.
     cause(w, Cause::BindRefused);
     selfUnwind(w);
     return;
   }
-  if (joint && !coldWithoutLoans(w)) {
+  if (again || (joint && !coldWithoutLoans(w))) {
     selfUnwind(w);  // discard carry and any sibling loans before judging the joint requirement
     return;
   }
-  const std::uint64_t siblings = heldBy(w) - (creation ? 0 : frameCharged(u->frame));
-  const std::string reported = config_.reportedBudget
-      ? std::to_string(config_.reportedBudget) + " bytes (as the device reported it at open)"
+  const std::uint64_t kept = holdCharged(w.id);
+  const std::uint64_t siblings = heldBy(w) - kept - (placement ? frameCharged(u->frame) : 0);
+  const std::string reported = creation && config_.mutation == Mutation::CreationUnreported ? std::string("(left out)")
+      : config_.reportedBudget ? std::to_string(config_.reportedBudget) + " bytes (as the device reported it at open)"
       : "not reported by the device";
-  std::string why = (creation ? "a product creation of " : "a placement of ") +
-      std::to_string(creation ? w.productRequest : u->requestBytes) +
-      " bytes with " + std::to_string(siblings) + " sibling frame bytes for position " + std::to_string(w.pos) +
+  const std::string others = room.residentUsed > residents ? std::to_string(room.residentUsed - residents) +
+      " resident bytes that are not the loop's, " : "";
+  std::string why = (creation ? "a product creation of " : admission ? "an admission of " : placement ? "a placement of "
+                     : "a load of ") +
+      std::to_string(refused) + " bytes" + (load && !w.loadText.empty() ? " (" + w.loadText + ")" : "") + " with " + std::to_string(siblings) + " sibling frame bytes" +
+      (kept ? " and " + std::to_string(kept) + " bytes of its output's kept readback holds" : "") + " for position " +
+      std::to_string(w.pos) +
       " of job " + std::to_string(w.job) + " cannot fit with its permanent holdings (the device's reported budget: " +
-      reported + ", residents " + std::to_string(residents) + " bytes, pinned products " +
+      reported + ", residents " + std::to_string(residents) + " bytes, " + others + "pinned products " +
       std::to_string(room.pinnedProducts) + " bytes; the layer cannot judge these holdings permanent)";
-  if (!published.empty()) why += "; published ranges have no eviction until the store's:" + published;
-  if (creation) {
+  if (!u) {
     const auto detail = "the loop judged the instance final: " + why;
     note(w, StageNote::Stage::Instantiate, 0, false, detail);
     placementFinal(w, detail);
@@ -1812,13 +2129,15 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
 // S5's edit reserve: held always (Standing), or while an edit job is live and for the linger after the last one ends
 // (WhileLive, on the events' time); lowering and raising the master class's limit are effects (Budget::setLimit).
 void Core::reserveStep() {
-  if (config_.reserveForm == ReserveForm::None || !config_.reserveBytes) return;
+  const bool reserve = config_.reserveForm != ReserveForm::None && config_.reserveBytes;
+  if (!reserve && !config_.mastersAhead) return;
   bool editLive = false;
-  for (const auto& [id, j] : jobs_) editLive |= j.spec.cls == Class::Edit && !j.finished;
+  for (const JobId id : openJobs_) editLive |= jobs_.at(id).spec.cls == Class::Edit;
   // The linger runs from the step at which the last edit job ended (its own event's time), not from the last step
   // that saw one live.
   if (editLive || editLive_) lastEditNs_ = std::max(lastEditNs_, nowNs_ ? nowNs_ : 1);
   editLive_ = editLive;
+  if (!reserve) return;
   const bool want = config_.reserveForm == ReserveForm::Standing || editLive ||
                     (lastEditNs_ && nowNs_ < lastEditNs_ + config_.reserveLingerNs);
   if (want == reserveHeld_) return;
@@ -1837,12 +2156,12 @@ void Core::reserveStep() {
 // the lead, or ends. The edit-over-master block (editAdmissible) is the same reading across classes.
 bool Core::parkedBehindBind(const Attempt& a) const {
   if (bindPending_.empty()) return false;
-  const std::vector<AttemptId> order = priority();
+  const std::vector<AttemptId>& order = priority();
   for (const auto& [s, p] : bindPending_) {
     if (s == a.stream && p == a.pos) continue;  // its own (a position refused too waits behind one ahead of it)
     const Position& pos = streams_[s].positions[p];
     if (jobs_.at(streams_[s].job).stopped) continue;
-    if (pos.current == winnerAttempt() && deviceWait() && coverMet(a)) continue;
+    if (pos.current == winnerAttempt() && winnerWait().device && coverMet(a)) continue;
     const Position& mine = streams_[a.stream].positions[a.pos];
     // Two replays of the same priority class: serve the older refused frame first. The progress winner
     // comes ahead of either, and a replay already asking for room keeps the turn until service or end.
@@ -1887,6 +2206,8 @@ int Core::bindPark(Attempt& a, bool grow) {
   if (heldBy(a) == 0 || config_.mutation == Mutation::ParkHolding) return 1;
   tally_.job(a.job, &JobCounts::parkUnwinds);
   tally_.add(&CoreCounters::parkUnwinds);
+  // Beside the winner's wait on the device it lost to the winner, as one revoked or refused there did.
+  if (config_.mutation != Mutation::ParkedReturnsEarly) holdOut(a);
   unwindCold(a);
   if (a.death == Death::None) kill(a, Death::Cold);
   return 2;
@@ -1913,7 +2234,8 @@ std::vector<Req> Core::winnerWaitReqs() const {
   const Attempt* w = attempt(winnerAttempt());
   if (!w || w->death != Death::None || w->rounds.empty()) return out;
   for (const Unit& u : w->rounds.back().units)
-    if (u.wait == Unit::Wait::Room || u.wait == Unit::Wait::GrowDone) out.push_back(u.req);
+    if ((u.wait == Unit::Wait::Room && u.obstacle != Obstacle::Device) || u.wait == Unit::Wait::GrowDone)
+      out.push_back(u.req);
   return out;
 }
 
@@ -1922,29 +2244,213 @@ std::vector<std::uint64_t> Core::winnerRoomNeeds() const {
   const Attempt* w = attempt(winnerAttempt());
   if (!w || w->death != Death::None || w->rounds.empty()) return out;
   for (const Unit& u : w->rounds.back().units)
-    if (u.wait == Unit::Wait::Room || u.wait == Unit::Wait::GrowDone) out.push_back(u.spec.bytes);
+    if ((u.wait == Unit::Wait::Room && u.obstacle != Obstacle::Device) || u.wait == Unit::Wait::GrowDone)
+      out.push_back(u.spec.bytes);
+  return out;
+}
+
+void Core::holdOut(const Attempt& a) {
+  if (config_.mutation == Mutation::LoserReturnsEarly || holdOff(config_.mutation)) return;
+  if (const WinnerWait w = winnerWait(); !w.device && !w.deviceRetry) return;
+  passLead();
+  if (lead_.heldOut.insert({a.stream, a.pos}).second) tally_.held(pkey(a), nowNs_);
+}
+
+void Core::letGo(bool all) {
+  std::erase_if(lead_.heldOut, [&](const auto& h) {
+    if (!all && !jobs_.at(streams_[h.first].job).stopped) return false;
+    tally_.letGo(keyOf(h.first, h.second), nowNs_);
+    return true;
+  });
+}
+
+void Core::passLead() {
+  const auto head = winnerHead();
+  if (lead_.of == head) return;
+  const Lead was = lead_;
+  lead_ = {};
+  lead_.of = head;
+  if (config_.mutation == Mutation::DeviceTurnOutlivesWinner) lead_.deviceTurn = was.deviceTurn;
+  if (config_.mutation == Mutation::ProductTurnOutlivesWinner) {
+    lead_.productTurn = was.productTurn;
+    lead_.productTurnDevice = was.productTurnDevice;
+  }
+  if (config_.mutation == Mutation::HoldOutlivesWinner && !was.heldOut.empty()) {
+    lead_.of = was.of;
+    lead_.heldOut = was.heldOut;
+  } else {
+    for (const auto& [s, p] : was.heldOut) tally_.letGo(keyOf(s, p), nowNs_);
+  }
+  bindWake(0);  // a refused bind waited for room beside the winner before
+}
+
+void Core::beginProducts(const Attempt& winner, bool device) {
+  passLead();
+  lead_.productTurn = winner.id;
+  lead_.productTurnDevice = device;
+}
+
+void Core::settleLead() {
+  passLead();
+  letGo(false);
+  if (config_.mutation == Mutation::CoverAtAnswerOnly) return;
+  // Only the winner may wait on its own frame. A displaced growth would gate the new winner's admissions;
+  // a displaced placement would leave a second waiting holder in the layer.
+  const AttemptId w = winnerAttempt();
+  std::vector<AttemptId> displaced;
+  for (const auto& [id, a] : attempts_) {
+    if (id == w || a.death != Death::None || a.rounds.empty()) continue;
+    if (std::ranges::any_of(a.rounds.back().units, [&](const Unit& u) {
+          return (u.wait == Unit::Wait::GrowDone && config_.mutation != Mutation::DisplacedGrowerWaits) ||
+                 (u.kept && config_.mutation != Mutation::DisplacedPlacementWaits);
+        }))
+      displaced.push_back(id);
+  }
+  for (AttemptId id : displaced)
+    if (Attempt* a = attempt(id); a && a->death == Death::None) {
+      tally_.add(&CoreCounters::displacedUnwinds);
+      unwindCold(*a);
+    }
+}
+
+std::vector<std::pair<Core::PositionKey, std::string>> Core::leadHolds() const {
+  std::vector<std::pair<PositionKey, std::string>> out;
+  const auto of = [&](AttemptId id) {
+    const Attempt* a = attempt(id);
+    return a ? pkey(*a) : PositionKey{};
+  };
+  Lead bare;
+  bare.of = lead_.of;
+  if (lead_.of && lead_ != bare) out.emplace_back(keyOf(lead_.of->first, lead_.of->second), "its lead's record");
+  if (lead_.deviceTurn) out.emplace_back(of(lead_.deviceTurn), "the device's turn");
+  if (lead_.productTurn) out.emplace_back(of(lead_.productTurn), "the products' turn");
+  for (const auto& [id, a] : attempts_) {
+    if (a.death != Death::None || a.rounds.empty()) continue;
+    for (const Unit& u : a.rounds.back().units) {
+      if (u.kept) out.emplace_back(pkey(a), "a kept placement");
+      if (u.wait == Unit::Wait::GrowDone && heldBy(a) > 0) out.emplace_back(pkey(a), "a growth waited for while holding");
+    }
+  }
+  return out;
+}
+
+std::optional<Core::PositionKey> Core::heldFor() const {
+  return lead_.of && !lead_.heldOut.empty() ? std::optional(keyOf(lead_.of->first, lead_.of->second)) : std::nullopt;
+}
+
+Core::PositionKey Core::keyOf(std::uint32_t stream, std::uint32_t pos) const {
+  return positionKey(streams_[stream].job, streams_[stream].index, pos);
+}
+
+std::vector<Core::PositionKey> Core::heldOut() const {
+  std::vector<PositionKey> out;
+  for (const auto& [s, p] : lead_.heldOut) out.push_back(keyOf(s, p));
   return out;
 }
 
 void Core::lostToWinner(Attempt& a) {
+  holdOut(a);
   Position& p = streams_[a.stream].positions[a.pos];
   p.lostToWinner = true;
   // What its units were charged: its own need, learned (a revoked record's charge counts its record-time charges).
   if (!a.rounds.empty())
     for (std::uint32_t i = 0; i < a.rounds.back().units.size(); ++i)
       if (const Unit& u = a.rounds.back().units[i]; u.admitted && u.frame) {
-        std::uint64_t& n = p.lostNeeds[i];
+        std::uint64_t& n = p.lostNeeds[unitRole(u)];
         n = std::max(n, frameCharged(u.frame));
       }
 }
 
+Core::WinnerWait Core::winnerWait() const {
+  WinnerWait w;
+  const AttemptId id = winnerAttempt();
+  w.frame = winnerNextNeed(&w.at, &w.from);
+  w.device = config_.mutation != Mutation::WaitSkipsDevice && deviceWait();
+  w.deviceRetry = config_.mutation != Mutation::WaitSkipsDeviceRetry && id &&
+                  (lead_.deviceTurn == id || (lead_.productTurn == id && lead_.productTurnDevice));
+  const Attempt* a = attempt(id);
+  w.resident = a && a->death == Death::None &&
+               (a->roomShort || (a->loadWait && a->loadObstacle != Obstacle::Device) ||
+                (a->loadRefused && config_.mutation != Mutation::LoadBesideRefused));
+  w.products = config_.mutation != Mutation::WaitSkipsProducts &&
+               (lead_.deviceTurn || lead_.productTurn ||
+                // superseded, it has still to ask again, and may be held up before it can
+                (a && a->death == Death::None && a->askAgain != Obstacle::None &&
+                 config_.mutation != Mutation::WaitSkipsRestart) ||
+                (a && a->productWait && a->productObstacle == Obstacle::Root &&
+                 config_.mutation != Mutation::WalkBesideDerivedWait));
+  return w;
+}
+
+// Whether the room `a` would take is needed by frames ahead of it that are still being described or made: work on the CPU
+// that ends by itself, and they then wait for `a` or revoke it. One that waits for something, a claim or a product's
+// room, holds nobody back: `a` may be what ends that wait. Nor does one whose size nothing has shown yet. What has been
+// asked for and not answered counts as taken: the answer may be that a frame ahead is to be made again.
+bool Core::neededAhead(const Attempt& a) const {
+  if (!config_.leaveRoomAhead || config_.mutation == Mutation::LaterFrameFirst) return false;
+  std::uint64_t ahead = 0;
+  bool asked = false;  // a frame ahead has its first ask out
+  const auto of = [](const Stream& st, const Position& p) { return std::max(p.learned, st.lastRound); };
+  for (AttemptId id : priority()) {
+    if (id == a.id) break;
+    const Attempt* o = attempt(id);
+    if (o->death == Death::None && o->phase == Phase::Instantiating && !o->productWait && (o->rounds.empty() || o->resized))
+      ahead += of(streams_[o->stream], streams_[o->stream].positions[o->pos]);
+    asked |= !o->rounds.empty() && o->rounds.back().units.front().wait == Unit::Wait::Admit;
+  }
+  const Stream& st = streams_[a.stream];
+  for (std::uint32_t p = st.head; p < a.pos; ++p)
+    if (const Position& q = st.positions[p]; q.describing && !q.current) ahead += of(st, q);
+  if (!ahead && !asked) return false;
+  std::uint64_t taken = heldBytes();
+  for (const Unit& u : a.rounds.back().units)
+    if (!u.admitted) taken += u.spec.bytes;
+  for (const auto& [id, o] : attempts_)
+    if (id != a.id && !o.rounds.empty())
+      for (const Unit& u : o.rounds.back().units)
+        if (u.wait == Unit::Wait::Admit) taken += u.spec.bytes;  // asked for, its answer on its way
+  return taken + ahead > config_.frameLimit;
+}
+
+bool Core::mayTake(const Attempt& a, Take t, std::uint64_t bytes) const {
+  const WinnerWait w = winnerWait();
+  switch (t) {
+    case Take::Walk:  // a loser on the device waits the winner's round out
+      return !w.products && !lead_.heldOut.contains({a.stream, a.pos});
+    case Take::Product: return !w.products || config_.mutation == Mutation::ProductTicketPassesTurn;
+    case Take::Range:  // what the device or the resident budget has goes to the winner while it waits on it
+      return !w.device && !w.deviceRetry && (!w.resident || config_.mutation == Mutation::PinBesideShortWinner) &&
+             !lead_.heldOut.contains({a.stream, a.pos});
+    case Take::Admit: {
+      if (w.deviceRetry && config_.mutation != Mutation::AdmitInProductTurn) return false;
+      // Head of the line: while an attempt ahead of this one waits for room, it asks for none.
+      for (AttemptId id : priority()) {
+        if (id == a.id) break;
+        const Attempt* o = attempt(id);
+        if (!o->rounds.empty() &&
+            std::ranges::any_of(o->rounds.back().units, [](const Unit& u) { return u.wait == Unit::Wait::Room; }))
+          return false;
+      }
+      return !neededAhead(a);
+    }
+    case Take::Grow: {  // only the winner waits to grow
+      const std::uint64_t held = heldBytes();
+      return config_.frameLimit >= held && config_.frameLimit - held >= bytes;
+    }
+  }
+  return true;
+}
+
 std::optional<std::uint64_t> Core::winnerNextNeed(std::pair<std::uint32_t, std::uint32_t>* at, AttemptId* from) const {
   if (from) *from = 0;
-  // What a round has still to take, at the loop's forecast: units not admitted, growths not granted.
-  const auto remainder = [](const std::vector<Unit>& units) {
+  // What a round has still to take, at the loop's forecast: units not admitted, growths not granted, and, until its
+  // retry is answered, what a refused placement asks beyond its frame's charge.
+  const auto remainder = [this](const std::vector<Unit>& units) {
     std::uint64_t need = 0;
     for (const Unit& u : units)
       if (!u.admitted || !u.grownOk) need += u.spec.bytes;  // a regrowth after a refusal counts while it drains
+      else if (u.kept && config_.mutation != Mutation::CoverSkipsPlacement)
+        need += u.requestBytes - std::min(u.requestBytes, frameCharged(u.frame));
     return need;
   };
   const auto wh = winnerHead();
@@ -1981,12 +2487,11 @@ std::optional<std::uint64_t> Core::winnerNextNeed(std::pair<std::uint32_t, std::
 }
 
 bool Core::coverMet(const Attempt& a, bool countAsks, bool exclude) const {
-  std::pair<std::uint32_t, std::uint32_t> at{~0u, ~0u};
-  AttemptId from = 0;
-  const std::optional<std::uint64_t> wn = winnerNextNeed(&at, &from);
+  const WinnerWait w = winnerWait();
+  const std::optional<std::uint64_t>& wn = w.frame;
   if (!wn) return false;  // the winner's forecast is not known yet: its instantiation re-evaluates
   // The forecast may be its own position's (the winner's stream's next, a window over one): one need, not two.
-  const bool same = at.first == a.stream && at.second == a.pos;
+  const bool same = w.at == std::pair{a.stream, a.pos};
   // Its own need: what its round has still to take, each unit at the larger of its forecast and what the position
   // learned it needed when it lost.
   const Position& p = streams_[a.stream].positions[a.pos];
@@ -1995,7 +2500,7 @@ bool Core::coverMet(const Attempt& a, bool countAsks, bool exclude) const {
     for (std::uint32_t i = 0; i < a.rounds.back().units.size(); ++i) {
       const Unit& u = a.rounds.back().units[i];
       if (u.admitted && u.grownOk) continue;
-      const auto ln = p.lostNeeds.find(i);
+      const auto ln = p.lostNeeds.find(unitRole(u));
       own += std::max(u.spec.bytes, ln == p.lostNeeds.end() ? 0 : ln->second);
     }
   // The room is what the layer may still place: the frames held, and every other attempt's admission or growth asked
@@ -2007,7 +2512,7 @@ bool Core::coverMet(const Attempt& a, bool countAsks, bool exclude) const {
   if (countAsks) {
     for (const auto& [id, o] : attempts_) {
       if (id == a.id || o.rounds.empty()) continue;
-      if (id == from && exclude) continue;
+      if (id == w.from && exclude) continue;
       for (const Unit& x : o.rounds.back().units)
         if (x.wait == Unit::Wait::Admit || x.wait == Unit::Wait::Grow) {
           asked += x.spec.bytes;
@@ -2018,13 +2523,12 @@ bool Core::coverMet(const Attempt& a, bool countAsks, bool exclude) const {
   const std::uint64_t held = heldBytes() + asked;
   const std::uint64_t free = config_.frameLimit > held ? config_.frameLimit - held : 0;
   if (free < (same ? std::max(own, *wn) : own + *wn)) return false;
-  if (effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None) {
+  if (effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None &&
+      config_.mutation != Mutation::WaitSkipsChild) {
     // Both on the master class's child: its room must cover both there too (a winner off it needs none there).
-    std::uint64_t childHeld = askedC;
-    for (const auto& [id, f] : frames_)
-      if (f.child) childHeld += f.bytes;
-    const Attempt* w = attempt(winnerAttempt());
-    const std::uint64_t wc = w && effClass(*w) == Class::Master ? *wn : 0;
+    const std::uint64_t childHeld = askedC + childHeldBytes();
+    const Attempt* o = attempt(winnerAttempt());
+    const std::uint64_t wc = o && effClass(*o) == Class::Master ? *wn : 0;
     const std::uint64_t room = masterLimit() > childHeld ? masterLimit() - childHeld : 0;
     if (room < (same ? std::max(own, wc) : own + wc)) return false;
   }
@@ -2047,15 +2551,17 @@ bool Core::unwindReclaimDue() const {
     if (!pos.unwindWait) continue;
     bool back = true;
     for (const auto& [id, f] : frames_) back &= f.att != pos.bindWait;
+    back &= !holds_.count(pos.bindWait);
     if (back) return true;
   }
   return false;
 }
 
-// A replay owns the turn until service or end. A wake alone is not service.
+// A replay owns the turn until service or end. A wake alone is not service. Its position's age outlives the turn: it ends
+// where the whole round is recorded, and a replay that ends before (its own loans end, an edit passes it) leaves it.
 void Core::served(AttemptId id) {
   if (readmitting_ == id) {
-    if (const Attempt* a = attempt(id)) {
+    if (const Attempt* a = attempt(id); a && config_.mutation == Mutation::AgeEndsWithReplay) {
       Position& p = streams_[a->stream].positions[a->pos];
       if (p.bindWait != id) p.refused = 0;
     }
@@ -2102,18 +2608,22 @@ bool Core::winnerRoomWait() const {
 // sibling can still change the requirement: give it a fresh admission before declaring failure.
 bool Core::coldWithoutLoans(const Attempt& w) const {
   if (!config_.noLoanAdmission || !w.cold || w.rounds.size() != 1) return false;
-  const auto& exact = streams_[w.stream].positions[w.pos].noLoanUnits;
+  const Position& p = streams_[w.stream].positions[w.pos];
   for (const Unit& u : w.rounds.back().units)
-    if (u.admitted && !exact.contains(unitRole(u))) return false;
+    if (u.admitted && !noLoanRole(p, unitRole(u))) return false;
   return true;
 }
 
 // Refusal::bytes() is the admission's whole charge or includes the placement's existing
 // reservation. Add only the simultaneous sibling charges on the root or standing child.
 // A passing reserve can be raised. Products are charged to the independent derived root.
+// What the winner's output still holds of an earlier round's frame isn't counted, and needn't be: the hold exists only
+// from the second round on, where the verdict is never final (coldWithoutLoans). The answer there decides only whether
+// the winner waits for one more reclaim before it unwinds, and its unwind lets the hold go.
 bool Core::jointLimit(Attempt& w, const Unit& u, bool reclaimed) {
   const bool admission = u.wait == Unit::Wait::Room;
   if (!u.requestBytes || config_.mutation == Mutation::PerFrameOnly) return false;
+  if (u.obstacle == Obstacle::Device) return false;  // no limit of the loop's refused it
   if (admission && config_.mutation == Mutation::SkipJointAdmission) return false;
   if (!admission && (u.obstacle != Obstacle::Root || u.remake)) return false;
   const auto own = frames_.find(u.frame);
@@ -2139,6 +2649,7 @@ bool Core::jointLimit(Attempt& w, const Unit& u, bool reclaimed) {
   // Keep the request for a reclaim instead of immediately unwinding on failed cover.
   if (!reclaimed) return true;
   if (!coldWithoutLoans(w)) {
+    streams_[w.stream].positions[w.pos].lastAsk = true;  // what its own frames need together is over the limit
     // Either request can lose on replay: a producer's record may race a later admission.
     if (admission) streams_[w.stream].positions[w.pos].noLoanUnits.insert(unitRole(u));
     return false;
@@ -2160,23 +2671,29 @@ void Core::poolFallback() {
   if (config_.mutation == Mutation::NoPoolFallback || config_.mutation == Mutation::CoverAtAnswerOnly ||
       !winnerRoomWait() || inFlight())
     return;
+  // A return is under way: also a dead attempt's, which may have to wait for an effect's lease first. One revoked by the
+  // winner's cover while it was prepared is such, and the next answer decides whether the others go too.
   for (const auto& [id, f] : frames_)
-    if (f.releasing) return;  // a return is under way
+    if (f.releasing || (attemptDead(f.att) && config_.mutation != Mutation::FallbackBesideDead)) return;
+  if (holdReturning()) return;
   Attempt* w = attempt(winnerAttempt());
   std::vector<AttemptId> victims;
   for (const auto& [id, a] : attempts_)
     if (id != w->id && revocableAttempt(a) && heldBy(a) > 0) victims.push_back(id);
   if (victims.empty()) {
-    // Only when every frame held is the winner's own (none of a dead attempt still to return).
+    // Only when every frame and kept hold is the winner's own (none of a dead attempt still to return).
     bool own = heldBy(*w) > 0;
     for (const auto& [id, f] : frames_) own &= f.att == w->id;
+    const bool ownHold = holds_.count(w->id) != 0;
+    own &= holds_.size() == std::size_t(ownHold);
+    if (config_.mutation == Mutation::HoldNoSibling) own &= !ownHold;
     if (!own || w->rounds.empty()) return;
     // The layer decides the lone case. Device waits need the matching post-reclaim
     // sample in judgeDevice, not an unconditional unwind of their siblings.
     for (const Unit& u : w->rounds.back().units) {
-      if (u.wait == Unit::Wait::Room && jointLimit(*w, u, true)) return;
+      if (u.wait == Unit::Wait::Room && (u.obstacle == Obstacle::Device || jointLimit(*w, u, true))) return;
       if (u.wait == Unit::Wait::Placement &&
-          (frames_.size() == 1 || u.obstacle == Obstacle::Device || jointLimit(*w, u, true))) return;
+          ((frames_.size() == 1 && !ownHold) || u.obstacle == Obstacle::Device || jointLimit(*w, u, true))) return;
     }
     selfUnwind(*w);
     return;
@@ -2213,6 +2730,20 @@ void Tally::coverDeferred(AttemptId a, JobId j, AttemptId winner, std::uint64_t 
     ++c_.coverReasks;
     if (needSeen != c.askNeed) ++c_.coverReasksNeed;
   }
+}
+
+void Tally::held(const PositionKey& p, std::uint64_t ns) {
+  held_[p] = ns;
+  ++jobs_[std::get<0>(p)].deviceHolds;
+  ++c_.deviceHolds;
+}
+
+void Tally::letGo(const PositionKey& p, std::uint64_t ns) {
+  const auto it = held_.find(p);
+  if (it == held_.end()) return;
+  jobs_[std::get<0>(p)].deviceHoldNs += ns - it->second;
+  c_.deviceHoldNs += ns - it->second;
+  held_.erase(it);
 }
 
 void Tally::coverPassed(AttemptId a, bool isWinner, AttemptId winner, std::uint64_t needSeen) {
@@ -2263,9 +2794,9 @@ void Tally::coverAsked(AttemptId a, std::uint64_t needSeen, Req r) {
 // while the attempt's other units hold the room): the units it had admitted, the refused one (`refused`) aside, replay
 // without a loan (the pool's third form, #455). Under the pool's bound the refused sibling's exact match comes back with
 // the unwind, so the pool retires nothing for it; a unit replayed first that borrowed a larger idle chunk would borrow it
-// again, and the pair would cycle. A unit is named by its role (the product it publishes, or the frame's own), since a
+// again, and the pair would cycle. A unit is named by its role (the product it is made for, or the frame's own), since a
 // cold replay's round may hold other units at other indices. Kept until the position records a round.
-std::uint64_t Core::unitRole(const Unit& u) { return u.spec.publishes ? *u.spec.publishes : ~std::uint64_t(0); }
+std::uint64_t Core::unitRole(const Unit& u) { return u.spec.producer ? u.spec.publishes.front() : ~std::uint64_t(0); }
 
 void Core::markNoLoan(Attempt& a, std::optional<std::uint32_t> refused) {
   if (!config_.noLoanAdmission || config_.mutation == Mutation::ReplayMayBorrow || a.rounds.empty()) return;
@@ -2316,6 +2847,7 @@ void Core::reinstantiate(Attempt& a, Effect::Kind kind) {
   x.pos = a.pos;
   if (kind == Effect::Kind::Instantiate) {
     x.flag = a.cold;
+    x.lastAsk = a.lastAsk && config_.mutation != Mutation::LastAskUnsaid;
     x.value = streams_[a.stream].positions[a.pos].learned;
   }
   Pending pd;
@@ -2336,14 +2868,19 @@ void Core::onRoom(const Event& e) {
   if (pd.kind == Effect::Kind::Instantiate || pd.kind == Effect::Kind::Retry) {
     // A derived product's ticket: the waiting attempt instantiates again; a waiter whose attempt is gone has run.
     Attempt* a = attempt(pd.att);
-    if (config_.mutation != Mutation::SkipSupersededRoomCount || (a && !a->reresolve)) --productWaiters_;
+    if (config_.mutation != Mutation::SkipSupersededRoomCount || (a && !a->reresolve)) --ticketWaiters_;
     pending_.erase(pit);
     if (a && a->death == Death::None && a->productWait == e.req && a->phase == Phase::Instantiating && !a->req) {
-      if (a->reresolve && config_.mutation != Mutation::KeepParkedProduct) {
-        restartSuperseded(*a, pd.kind, {});
+      // Asked again in the winner's turn, a non-winner would make its product in the room the winner's retry asks for.
+      // It lets its walk go, as a superseded one does, and waits the turn out as any other candidate.
+      const bool winner = isWinner(*a);
+      if ((a->reresolve && config_.mutation != Mutation::KeepParkedProduct) ||
+          (!winner && !mayTake(*a, Take::Product))) {
+        restartSuperseded(*a, pd.kind, {}, a->productObstacle);
         return;
       }
-      if (a->productObstacle == Obstacle::Device && isWinner(*a)) productTurn_ = a->id;
+      const bool device = a->productObstacle == Obstacle::Device;
+      if (winner && (device || config_.mutation != Mutation::DerivedTicketNoTurn)) beginProducts(*a, device);
       a->productWait = {};
       a->productObstacle = Obstacle::None;
       a->productRequest = 0;
@@ -2360,34 +2897,39 @@ void Core::onRoom(const Event& e) {
         u.wait = Unit::Wait::None;
         // Protect only the interval from the ticket's call to the answer of the queued retry. Even
         // a standing Wait ends it: candidates then run under the cover rule, not behind a device gate.
-        if (u.obstacle == Obstacle::Device && isWinner(*a) && config_.mutation != Mutation::DeviceTurnEndsAtRoom)
-          deviceTurn_ = a->id;
+        if (u.obstacle == Obstacle::Device && isWinner(*a) && config_.mutation != Mutation::DeviceTurnEndsAtRoom) {
+          passLead();
+          lead_.deviceTurn = a->id;
+        }
         u.obstacle = Obstacle::None;
-        u.requestBytes = 0;
         // Still revocable if displaced between the wake and the actual retry.
         tally_.add(&CoreCounters::bindWakes);
       }
     }
     return;
   }
-  if (pd.kind == Effect::Kind::Allocate || pd.kind == Effect::Kind::Stage) {
-    auto rit = ranges_.find(pd.range);
-    if (rit != ranges_.end() && rit->second.req == e.req) {
-      if (rit->second.waiting) {
-        rit->second.waiting = false;
-        rit->second.req = Req{};
-        pending_.erase(pit);
-        if (rit->second.state == Range::State::Allocating) rit->second.state = Range::State::Absent;
-        if (rit->second.state == Range::State::Staging) rit->second.state = Range::State::Allocated;
-      } else {
-        rit->second.roomSeen = true;
-        earlyRoom_[e.req] = true;  // by request too: a retirement before the answer clears the range's flag
+  if (pd.kind == Effect::Kind::Load) {
+    if (!pd.roomWait) {
+      earlyRoom_[e.req] = true;  // before the answer it belongs to
+      return;
+    }
+    if (pd.onDevice) --ticketWaiters_;
+    pending_.erase(pit);
+    if (Attempt* a = attempt(pd.att); a && a->death == Death::None && a->loadWait == e.req) {
+      // As an admission's: the turn is the winner's until its retry is answered.
+      if (a->loadObstacle == Obstacle::Device && isWinner(*a) && config_.mutation != Mutation::DeviceTurnEndsAtRoom) {
+        passLead();
+        lead_.deviceTurn = a->id;
+        a->loadAsk = true;
       }
-    } else {
-      pending_.erase(pit);  // a waiter of a request the range no longer carries (retired and asked again)
+      a->loadWait = Req{};
+      a->noRoomAt = 0;
+      a->loadObstacle = Obstacle::None;
+      a->loadRequest = 0;
     }
     return;
   }
+  if (pd.onDevice) --ticketWaiters_;
   Attempt* a = attempt(pd.att);
   if (!a || pd.round >= a->rounds.size() || pd.unit >= a->rounds[pd.round].units.size() ||
       a->rounds[pd.round].units[pd.unit].req != e.req) {
@@ -2396,7 +2938,15 @@ void Core::onRoom(const Event& e) {
   }
   Unit& u = a->rounds[pd.round].units[pd.unit];
   if (u.wait == Unit::Wait::Room) {
+    // As a placement's: the turn is the winner's until its retry is answered.
+    if (u.obstacle == Obstacle::Device && isWinner(*a) && a->death == Death::None &&
+        config_.mutation != Mutation::DeviceTurnEndsAtRoom) {
+      passLead();
+      lead_.deviceTurn = a->id;
+      u.deviceAsk = true;
+    }
     u.wait = Unit::Wait::None;
+    u.obstacle = Obstacle::None;
     u.requestBytes = 0;
     pending_.erase(pit);
   } else if (u.wait == Unit::Wait::Admit) {
@@ -2525,16 +3075,20 @@ void Core::onPrepared(const Event& e) {
 }
 
 // A final answer about the warm frame is not an answer about its cold replacement.
+bool Core::askOnceMore(Attempt& a) {
+  if (a.lastAsk || (a.cold && config_.mutation == Mutation::JudgeFirstAsk)) return false;
+  streams_[a.stream].positions[a.pos].lastAsk = true;
+  cause(a, Cause::BindRefused);
+  markNoLoan(a);
+  unwindCold(a);
+  return true;
+}
+
 void Core::placementFinal(Attempt& a, const std::string& text) {
-  if (!a.cold) {
-    cause(a, Cause::BindRefused);
-    markNoLoan(a);
-    unwindCold(a);
-    return;
-  }
+  if (askOnceMore(a)) return;
   cause(a, Cause::RecordTooLarge);
   tally_.job(a.job, &JobCounts::recordTooLarge);
-  failJob(jobs_.at(a.job), Failure::Impossible, text.empty() ? "a placement was refused for good" : text);
+  failJob(a, Failure::Impossible, text.empty() ? "a placement was refused for good" : text);
 }
 
 void Core::onRecorded(const Event& e) {
@@ -2554,8 +3108,10 @@ void Core::onRecorded(const Event& e) {
   if (a->leases) --a->leases;
   Unit& u = a->rounds[pd.round].units[pd.unit];
   u.recording = false;
-  if (deviceTurn_ == a->id && (e.refusal != Refusal::Bind || config_.mutation != Mutation::DeviceTurnUntilService))
-    deviceTurn_ = 0;
+  // The turn of another unit's admission may end here before its answer. Nothing is lost: that ask ran in the very step
+  // its ticket was called, so the memory was the admission's, or refused again, before this event.
+  if (lead_.deviceTurn == a->id && (e.refusal != Refusal::Bind || config_.mutation != Mutation::DeviceTurnUntilService))
+    lead_.deviceTurn = 0;
   // A replacement product may itself have been refused. It made no recording and has no onDone.
   if (e.answer != Answer::Granted || e.refusal == Refusal::Skipped || e.refusal == Refusal::BeforeRecord) {
     if (auto f = frames_.find(u.frame); f != frames_.end() && f->second.recordings) --f->second.recordings;
@@ -2584,13 +3140,9 @@ void Core::onRecorded(const Event& e) {
   switch (e.refusal) {
     case Refusal::None:
       note(*a, StageNote::Stage::Record, pd.unit, true);
-
-      if (u.spec.publishes)
-        for (const auto& [key, gen] : a->claims)
-          if (key == *u.spec.publishes) {
-            Claim& c = claims_[key];
-            if (c.gen == gen && c.producer == a->id && c.state <= ClaimState::Admitted) c.state = ClaimState::Bound;
-          }
+      eachPublished(*a, u, [](Key, Claim& c) {
+        if (c.state <= ClaimState::Admitted) c.state = ClaimState::Bound;
+      });
       break;
     case Refusal::BindNever:
       // Refused for good (the layer's Never: the device's final refusal, or larger than its budget can ever hold).
@@ -2639,11 +3191,15 @@ void Core::onRecorded(const Event& e) {
       // returning), or an admission or growth the winner has asked for and not yet had answered (the layer may already
       // have placed it). It lost to the winner (S4's cover rule).
       if (const auto wh = winnerHead(); wh && !(a->stream == wh->first && a->pos == wh->second)) {
+        holdOut(*a);  // on the device whether the winner holds a frame or not
         bool holds = false;
         for (const auto& [fid, f] : frames_)
           if (const Attempt* o = attempt(f.att);
               o && o->stream == wh->first &&
               (config_.mutation == Mutation::LostOnOwnStream || (o->id != a->id && o->pos <= wh->second)))
+            holds = true;
+        for (const auto& [id, h] : holds_)
+          if (const Attempt* o = attempt(id); o && o->stream == wh->first && o->id != a->id && o->pos <= wh->second)
             holds = true;
         bool growthWaits = false;
         // The winner's asks the layer may already have placed (not room for the waiter), on the root and, for a unit on
@@ -2675,9 +3231,7 @@ void Core::onRecorded(const Event& e) {
           const std::uint64_t rootRoom = config_.frameLimit > held ? config_.frameLimit - held : 0;
           std::uint64_t childRoom = rootRoom;
           if (onChild) {
-            std::uint64_t childHeld = askedC;
-            for (const auto& [fid, f] : frames_)
-              if (f.child) childHeld += f.bytes;
+            const std::uint64_t childHeld = askedC + childHeldBytes();
             childRoom = masterLimit() > childHeld ? masterLimit() - childHeld : 0;
           }
           const bool byChild = onChild && childRoom < rootRoom;  // the budget whose room bounds it
@@ -2691,7 +3245,7 @@ void Core::onRecorded(const Event& e) {
           // left to the impossible-request path, not learned.
           if (fresh > limit && (byChild ? winnerChild : winnerRoot) > 0) tally_.add(&CoreCounters::coverNeedsAbove);
           if (fresh <= limit || config_.mutation == Mutation::LearnRootRoom) {
-            std::uint64_t& n = p.lostNeeds[pd.unit];
+            std::uint64_t& n = p.lostNeeds[unitRole(u)];
             n = std::max(n, fresh);
           }
           tally_.add(&CoreCounters::lossesAtBind);
@@ -2699,14 +3253,14 @@ void Core::onRecorded(const Event& e) {
         }
       }
       if (config_.mutation == Mutation::NonWinnerFinal && !isWinner(*a) && e.obstacle == Obstacle::Device) {
-        failJob(jobs_.at(a->job), Failure::Impossible, "a non-winner judged its own device refusal");
+        failJob(*a, Failure::Impossible, "a non-winner judged its own device refusal");
         break;
       }
       if (config_.mutation == Mutation::CountFinal && isWinner(*a) && frames_.size() == 1) {
         // Restore the old judgement exactly here: release, wait for our own reclaim, readmit once,
         // then end by name even though an asynchronous free may still be pending.
         if (p.countedReplay) {
-          failJob(jobs_.at(a->job), Failure::Impossible, "a recording refused again after one cold readmission");
+          failJob(*a, Failure::Impossible, "a recording refused again after one cold readmission");
         } else {
           p.countedReplay = true;
           selfUnwind(*a);
@@ -2760,7 +3314,7 @@ void Core::onRecorded(const Event& e) {
       note(*a, StageNote::Stage::Record, pd.unit, false, "refused, counted");
       cause(*a, Cause::BackendFault);
       readCount();
-      failJob(jobs_.at(a->job), Failure::Incident, "a recording was refused: " + e.text);
+      failJob(*a, Failure::Incident, "a recording was refused: " + e.text);
       break;
     case Refusal::BeforeRecord:
     case Refusal::Skipped:
@@ -2801,12 +3355,18 @@ void Core::onSubmitted(const Event& e) {
     a->outstanding.insert(e.serial);
     a->serials.insert(e.serial);
     jobs.insert(a->job);
-    if (u.spec.publishes)
-      for (const auto& [key, gen] : a->claims)
-        if (key == *u.spec.publishes) {
-          Claim& c = claims_[key];
-          if (c.gen == gen && c.producer == a->id && c.state <= ClaimState::Bound) c.state = ClaimState::Submitted;
-        }
+    if (config_.mutation == Mutation::PrepareWhileRunning) {
+      Effect x;
+      x.kind = Effect::Kind::Prepare;
+      x.att = en.att, x.unit = en.unit, x.round = en.round;
+      x.frame = u.frame;
+      x.req = next();
+      ++a->leases;
+      emit(x);
+    }
+    eachPublished(*a, u, [](Key, Claim& c) {
+      if (c.state <= ClaimState::Bound) c.state = ClaimState::Submitted;
+    });
   }
   for (AttemptId id : seen)
     if (Attempt* a = attempt(id)) {
@@ -2821,22 +3381,18 @@ void Core::onSubmitted(const Event& e) {
         if (e.refusal == Refusal::Counted) {
           readCount();
           cause(*a, Cause::BackendFault);
-          failJob(jobs_.at(a->job), Failure::Incident, "a submission was refused: " + e.text);
+          failJob(*a, Failure::Incident, "a submission was refused: " + e.text);
         } else if (a->phase == Phase::Submitted) {
           a->phase = Phase::Recorded;
         }
       }
     }
   if (e.serial) {
-    Submission& s = submissions_[e.serial];
+    Submission& s = submission(e.serial);
     s.entries.insert(s.entries.end(), pd.entries.begin(), pd.entries.end());
     s.jobs.insert(jobs.begin(), jobs.end());
     for (Req c : e.copies) ledger_.bind(c, e.serial);
-    for (auto& [rid, r] : ranges_)
-      if (r.state == Range::State::Queued && std::find(e.copies.begin(), e.copies.end(), r.debt) != e.copies.end()) {
-        r.state = Range::State::Carried;
-        r.carrier = e.serial;
-      }
+    carryCopies(e);
     if (pendingNext_) {
       // The pending incident rides it: its attempts are Affected from now, so its jobs stop before any later commit
       // check (S7); its completion reports it again uncounted.
@@ -2858,21 +3414,19 @@ void Core::onSegmentDone(const Event& e) {
   ++u.segsDone;
   if (e.outcome > u.outcome) u.outcome = e.outcome;
   u.errors += e.errors;
-  u.retry |= e.retry && !(config_.mutation == Mutation::IgnoreRetry && !u.spec.publishes);
+  u.retry |= e.retry && !(config_.mutation == Mutation::IgnoreRetry && !u.spec.producer);
   u.reject |= e.reject;
   u.demand = std::max(u.demand, e.demand);
+  if (e.holdRefused) u.holdRefused = e.text.empty() ? "a readback hold was refused" : e.text;
   if (e.errors) readCount();
-  if (config_.mutation == Mutation::TrustFromHook && u.spec.publishes && e.outcome == Outcome::Completed &&
-      !e.retry && u.segsDone == u.spec.segments)
-    for (const auto& [key, gen] : a->claims)
-      if (key == *u.spec.publishes) {
-        Claim& c = claims_[key];
-        if (c.gen == gen && c.producer == a->id && c.state != ClaimState::Trusted) {
-          c.state = ClaimState::Trusted;
-          u.trusted = true;
-          wakeWaiters(c);
-        }
-      }
+  if (config_.mutation == Mutation::TrustFromHook && e.outcome == Outcome::Completed && !e.retry &&
+      u.segsDone == u.spec.segments)
+    eachPublished(*a, u, [&](Key, Claim& c) {
+      if (c.state == ClaimState::Trusted) return;
+      c.state = ClaimState::Trusted;
+      u.trusted = true;
+      wakeWaiters(c);
+    });
 }
 
 void Core::onRecordingDone(const Event& e) {
@@ -2914,19 +3468,19 @@ void Core::onSerialFinal(const Event& e) {
   if (sit == submissions_.end()) return;
   Submission& s = sit->second;
   s.final = true;
+  unfinished_.erase(e.serial);
   s.outcome = e.outcome;
   s.errors = e.errors;
   // Copies it carried: published once it completed clean, trusted by the count interval (S10).
-  for (auto& [rid, r] : ranges_) {
+  for (const RangeId rid : std::vector(openRanges_.begin(), openRanges_.end())) {
+    Range& r = ranges_.at(rid);
     if (r.state != Range::State::Carried || r.carrier != e.serial) continue;
-    if (config_.mutation != Mutation::StagingKeptAfterCarrier) r.stagingHeld = 0;  // returned at its carrier's end
-    if (e.outcome == Outcome::Completed && !e.errors && config_.settlement == Settlement::Final) {
-      r.state = Range::State::Published;
-      r.trusted = true;
-      for (auto& [id, a] : attempts_)
-        if (a.pinned.count(rid)) finalCheck(a);
-    } else if (e.outcome == Outcome::Completed && !e.errors) {
-      r.state = Range::State::Published;
+    if (config_.mutation != Mutation::StagingKeptAfterCarrier) residentHeld_ -= std::exchange(r.staging, 0);
+    roomChanged();
+    // As the layer settles a copy: by the errors counted, and never by a rejection, which is about a unit (gpu.h, Staged).
+    const bool clean = !e.errors && (e.outcome == Outcome::Completed || config_.mutation != Mutation::CopyLostToRejection);
+    if (clean && config_.settlement != Settlement::Final) {
+      rangeState(r, Range::State::Published, config_.mutation == Mutation::RangeTrustedEarly);
       Effect m;
       m.kind = Effect::Kind::MarkTrust;
       m.req = next();
@@ -2936,13 +3490,17 @@ void Core::onSerialFinal(const Event& e) {
       p.range = rid;
       pending_[m.req] = p;
       emit(m);
-    } else {
-      r.state = Range::State::Failed;
-      for (auto& [id, a] : attempts_)
-        if (a.death == Death::None && a.pinned.count(rid)) a.sourcesLost = true;
+      continue;
     }
+    if (clean) rangeState(r, Range::State::Published, true);
+    else failRange(r);
+    settleReaders(r);
   }
   const bool rejectedClean = e.outcome != Outcome::Completed && e.errors == 0;
+  std::set<AttemptId> rejecting;  // whose units were rejected in it: verdicts of dead attempts too
+  if (rejectedClean)
+    for (const Effect::Entry& en : s.entries)
+      if (const Attempt* a = attempt(en.att); a && a->rounds[en.round].units[en.unit].reject) rejecting.insert(en.att);
   std::set<AttemptId> seen;
   for (const Effect::Entry& en : s.entries) {
     if (!seen.insert(en.att).second) continue;
@@ -2950,22 +3508,25 @@ void Core::onSerialFinal(const Event& e) {
     if (!a) continue;
     a->outstanding.erase(e.serial);
     liveDown(a->job);
-    if (a->death == Death::None) prec(*a).gpuDoneNs = e.ns;  // the GPU queue's completion, apart from the sink's
+    if (a->death == Death::None || config_.mutation == Mutation::GpuDoneOfDead)
+      prec(*a).gpuDoneNs = e.ns;  // the GPU queue's completion, apart from the sink's
     if (a->death != Death::None) returnSurfaceIfIdle(*a);  // finished in a serial, never given
     if (a->death != Death::None) {
       maybeGone(*a);
       continue;
     }
     if (rejectedClean) {
-      // A pack's rejection with no incident: every attempt with work in it but the rejecting unit's own is Affected
-      // (cold, without the pack); its outputs are quarantined (S7).
-      bool ownReject = false;
-      for (const Effect::Entry& x : s.entries)
-        if (x.att == a->id) {
-          const Unit& u = a->rounds[x.round].units[x.unit];
-          ownReject |= u.reject || u.retry;
-        }
+      // A pack's rejection with no incident: every attempt with work in it is Affected (cold, without the pack), and its
+      // outputs are quarantined (S7). Only the one attempt whose units alone were rejected keeps its frames for a retry.
+      // An overflow private to its frame rejects nothing, so with it alone something else ended the submission.
+      bool ownReject = rejecting.size() == 1 && rejecting.contains(a->id);
+      if (config_.mutation == Mutation::RetryHidesRejection)
+        for (const Effect::Entry& x : s.entries)
+          if (x.att == a->id) ownReject |= a->rounds[x.round].units[x.unit].reject || a->rounds[x.round].units[x.unit].retry;
       if (!ownReject && !config_.keepCleanPackSegments && config_.mutation != Mutation::CommitAfterPackRejection) {
+        // Alone from now on, so one that overflowed too does so again with nobody beside it, and may retry: only a retry
+        // teaches the engine a size, or ends the job of a frame no size helps.
+        streams_[a->stream].positions[a->pos].alone = config_.mutation != Mutation::PackedAgain;
         cause(*a, Cause::PackRejection);
         tally_.add(&CoreCounters::cold);
         kill(*a, Death::Affected);
@@ -2996,6 +3557,12 @@ void Core::judge(Attempt& a) {
     if (auto it = submissions_.find(s); it != submissions_.end()) {
       errors += it->second.errors;
       const bool rejection = it->second.outcome != Outcome::Completed && it->second.errors == 0;
+      // One of an earlier round was ended by this attempt's own rejection, which this round answers: any other sent the
+      // attempt cold as it ended (onSerialFinal). What this round reads of that one is what its frame kept, from segments
+      // that completed before the rejected one (graph::cutoff; a rejection doesn't reach back). A product it reads, its
+      // own or another's, is trusted before the commit (finalCheck).
+      const bool earlier = std::ranges::none_of(r.units, [&](const Unit& u) { return u.serial == s; });
+      if (rejection && earlier && config_.mutation != Mutation::RetryLostToEarlierRound) continue;
       if (!(rejection && (config_.keepCleanPackSegments || config_.mutation == Mutation::CommitAfterPackRejection)))
         failed |= it->second.outcome != Outcome::Completed && !(retry || reject);
     }
@@ -3003,27 +3570,44 @@ void Core::judge(Attempt& a) {
     // Interim (S8): every counted error is terminal for the jobs it is attributed to.
     cause(a, Cause::BackendFault);
     readCount();
-    failJob(jobs_.at(a.job), Failure::Incident, "a counted error reached its submission");
+    failJob(a, Failure::Incident, "a counted error reached its submission");
     return;
   }
+  // A readback hold refused in the hook (S4): a room condition, never a count toward the retry bound. Its chunk was lent
+  // beyond the frame's charge, and a warm retry would keep that chunk, so the position goes cold once, with the unit
+  // admitted without a loan until the position commits. Refused in an attempt admitted without one, the job ends.
+  if (!failed)
+    for (const Unit& u : r.units) {
+      if (u.holdRefused.empty()) continue;
+      const auto fit = frames_.find(u.frame);
+      if (fit == frames_.end() || fit->second.noLoan) {
+        failJob(a, Failure::HoldRefused,
+                "a readback hold was refused in an attempt admitted without loans: " + u.holdRefused);
+        return;
+      }
+      if (config_.mutation != Mutation::HoldMayBorrow)
+        streams_[a.stream].positions[a.pos].holdNoLoan.insert(unitRole(u));
+      for (std::uint32_t i = 0; i < r.units.size(); ++i)
+        if (r.units[i].demand) a.demands[i] = std::max(a.demands[i], r.units[i].demand);
+      askTrust(a, std::uint32_t(a.rounds.size() - 1));  // its clean producers stand
+      cause(a, Cause::HoldRefused);
+      unwindCold(a);
+      return;
+    }
   if (retry || reject) {
     if (++a.retries > config_.retryLimit) {
-      failJob(jobs_.at(a.job), Failure::RetryLimit, "a frame retried past its bound");
+      failJob(a, Failure::RetryLimit, "a frame retried past its bound");
       return;
     }
     tally_.add(&CoreCounters::retries);
     for (std::uint32_t i = 0; i < r.units.size(); ++i) {
       const Unit& u = r.units[i];
       if (u.demand) a.demands[i] = std::max(a.demands[i], u.demand);
-      if (u.reject && u.spec.publishes)
-        for (const auto& [key, gen] : a.claims)
-          if (key == *u.spec.publishes) {
-            Claim& c = claims_[key];
-            if (c.gen == gen && c.producer == a.id) {
-              c.state = ClaimState::Failed;
-              wakeWaiters(c);
-            }
-          }
+      if (u.reject)
+        eachPublished(a, u, [&](Key key, Claim& c) {
+          pass(key, c, ClaimState::Failed);
+          wakeWaiters(c);
+        });
     }
     Position& p = streams_[a.stream].positions[a.pos];
     for (const auto& [u, d] : a.demands) p.learned = std::max(p.learned, d);
@@ -3033,16 +3617,12 @@ void Core::judge(Attempt& a) {
     // A producer quarantined with its submission (a pack's rejection) is not trusted: its generation fails, its readers
     // re-resolve, and the retry produces it again (resolve claims a new generation).
     for (const Unit& u : r.units)
-      if (u.spec.publishes && !u.trusted && !u.trustAsked)
-        for (const auto& [key, gen] : a.claims)
-          if (key == *u.spec.publishes) {
-            Claim& c = claims_[key];
-            if (c.gen == gen && c.producer == a.id && c.state != ClaimState::Failed &&
-                c.state != ClaimState::Abandoned) {
-              c.state = ClaimState::Failed;
-              wakeWaiters(c);
-            }
-          }
+      if (!u.trusted && !u.trustAsked)
+        eachPublished(a, u, [&](Key key, Claim& c) {
+          if (c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return;
+          pass(key, c, ClaimState::Failed);
+          wakeWaiters(c);
+        });
     a.phase = Phase::Instantiating;
     a.req = next();
     Effect x;
@@ -3099,20 +3679,17 @@ void Core::askTrust(Attempt& a, std::uint32_t ri) {
   Round& r = a.rounds[ri];
   for (std::uint32_t i = 0; i < r.units.size(); ++i) {
     Unit& u = r.units[i];
-    if (!u.spec.publishes || u.trusted || u.trustAsked) continue;
+    if (u.spec.publishes.empty() || u.trusted || u.trustAsked) continue;
     if (!u.done || u.outcome != Outcome::Completed || u.retry || u.reject || u.errors) continue;  // not clean
     if (!serialClean(u.serial)) continue;  // its submission did not end clean (a pack's rejection): quarantined
     if (config_.settlement == Settlement::Final) {
       // Its outcome is final at its final completion: nothing counted later lands in it (S10 under final settlement).
       u.trusted = true;
-      for (const auto& [key, gen] : a.claims)
-        if (key == *u.spec.publishes) {
-          Claim& c = claims_[key];
-          if (c.gen == gen && c.producer == a.id && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned) {
-            c.state = ClaimState::Trusted;
-            wakeWaiters(c);
-          }
-        }
+      eachPublished(a, u, [&](Key, Claim& c) {
+        if (c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return;
+        c.state = ClaimState::Trusted;
+        wakeWaiters(c);
+      });
       continue;
     }
     u.trustAsked = true;
@@ -3142,9 +3719,9 @@ void Core::finalCheck(Attempt& a) {
     return;
   }
   for (const Unit& u : round(a).units)
-    if (u.spec.publishes && !u.trusted) return;
+    if (!u.spec.publishes.empty() && !u.trusted) return;
   for (const auto& [key, gen] : a.ownReads) {
-    const Claim& c = claims_[key];
+    const Claim& c = claims_.at(key);
     if (c.gen != gen || c.state != ClaimState::Trusted) {
       if (c.gen != gen || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) {
         cause(a, Cause::LostSource);
@@ -3154,7 +3731,7 @@ void Core::finalCheck(Attempt& a) {
     }
   }
   for (const auto& [key, gen] : a.reads) {
-    const Claim& c = claims_[key];
+    const Claim& c = claims_.at(key);
     if (c.gen != gen || c.state != ClaimState::Trusted) {
       if (config_.mutation == Mutation::ReadBeforeTrust && c.gen == gen && c.state != ClaimState::Failed &&
           c.state != ClaimState::Abandoned)
@@ -3164,22 +3741,12 @@ void Core::finalCheck(Attempt& a) {
       return;
     }
   }
-  for (const RangeNeed& need : streams_[a.stream].positions[a.pos].ranges)
-    if (!a.pinned.count(need.id)) return;  // every declared range, not only those pinned so far
-  for (RangeId rid : a.pinned) {
-    const Range& r = ranges_[rid];
-    if (!r.trusted) {
-      if (r.state == Range::State::Failed) {
-        cause(a, Cause::LostSource);
-        kill(a, Death::Affected);
-      }
-      return;
-    }
-  }
+  if (a.pinned && sets_.at(streams_[a.stream].positions[a.pos].set).untrusted) return;
   ++returnsEpoch_;
   a.phase = Phase::Eligible;
+  if (config_.mutation != Mutation::PinSetUntilCommit) unpin(a);  // nothing of it reads them any more
   a.holdsOutput = true;
-  if (productWaiters_) reclaimDue_ = true;
+  if (ticketWaiters_) reclaimDue_ = true;
 }
 
 void Core::onTrustCount(const Event& e) {
@@ -3192,34 +3759,28 @@ void Core::onTrustCount(const Event& e) {
     if (rit == ranges_.end()) return;
     Range& r = rit->second;
     if (e.value == r.countBefore) {
-      r.trusted = true;
+      rangeState(r, Range::State::Published, true);
     } else {
       tally_.add(&CoreCounters::trustWithheld);
-      r.state = Range::State::Failed;
-      for (auto& [id, a] : attempts_)
-        if (a.death == Death::None && a.pinned.count(pd.range)) a.sourcesLost = true;
+      failRange(r);
     }
-    for (auto& [id, a] : attempts_)
-      if (a.pinned.count(pd.range)) finalCheck(a);
+    settleReaders(r);
     return;
   }
   Attempt* a = attempt(pd.att);
   if (!a || pd.round >= a->rounds.size()) return;
   Unit& u = a->rounds[pd.round].units[pd.unit];
   const bool clean = e.value == u.countBefore;
-  for (const auto& [key, gen] : a->claims)
-    if (u.spec.publishes && key == *u.spec.publishes) {
-      Claim& c = claims_[key];
-      if (c.gen != gen || c.producer != a->id) continue;
-      if (clean && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned) {
-        c.state = ClaimState::Trusted;
-        u.trusted = true;
-      } else if (!clean) {
-        tally_.add(&CoreCounters::trustWithheld);
-        c.state = ClaimState::Failed;  // retired: losing a valid hit is safe
-      }
-      wakeWaiters(c);
+  eachPublished(*a, u, [&](Key key, Claim& c) {
+    if (clean && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned) {
+      c.state = ClaimState::Trusted;
+      u.trusted = true;
+    } else if (!clean) {
+      tally_.add(&CoreCounters::trustWithheld);
+      pass(key, c, ClaimState::Failed);  // retired: losing a valid hit is safe
     }
+    wakeWaiters(c);
+  });
   if (a->death != Death::None) return;
   if (!clean) {
     cause(*a, Cause::LostSource);
@@ -3324,7 +3885,11 @@ void Core::onCommitted(const Event& e) {
       tally_.add(&CoreCounters::cancelsLostToCommit);
       tally_.job(a->job, &JobCounts::cancelsLostToCommit);
     }
+    if (!p.committed) ++st.committed;
     p.committed = true;
+    unnameSet(pd.stream, pos);
+    p.holdNoLoan.clear();
+    if (config_.mutation == Mutation::HoldForgottenAtCommit) holds_.erase(pd.att);
     bindPending_.erase({pd.stream, pos});
     PositionRecord& pr = posRecords_[positionKey(st.job, st.index, pos)];
     pr.end = End::Committed;
@@ -3338,6 +3903,7 @@ void Core::onCommitted(const Event& e) {
       }
     p.current = pd.att;
     while (st.head < st.positions.size() && st.positions[st.head].committed) ++st.head;
+    orderStands_ = false;
     if (a) {
       a->phase = Phase::Committed;
       a->holdsOutput = false;  // the sink holds it now; a surface is the consumer's
@@ -3376,14 +3942,7 @@ void Core::onCommitted(const Event& e) {
   if (a->death != Death::None || e.commit != CommitResult::Gate) {
     // It lost: what it held for the commit goes now.
     if (a->death == Death::None) kill(*a, Death::Superseded);
-    if (a->holdsOutput) {
-      Effect d;
-      d.kind = Effect::Kind::DiscardHold;
-      d.stream = a->stream;
-      d.att = a->id;
-      emit(d);
-      a->holdsOutput = false;
-    }
+    discardHold(*a);
     if (a->surface >= 0) {
       Effect r;
       r.kind = Effect::Kind::ReturnSurface;
@@ -3401,13 +3960,14 @@ void Core::onCommitted(const Event& e) {
 }
 
 void Core::onDelivered(const Event& e) {
-  for (auto& [k, pr] : posRecords_)
-    if (pr.by == e.att && pr.end == End::Committed) {
-      if (config_.mutation == Mutation::LostDeliveredOnStop)
-        if (auto jit = jobs_.find(std::get<0>(k)); jit != jobs_.end() && jit->second.stopped) continue;
-      pr.end = End::Delivered;
-      pr.sinkDoneNs = e.ns;
-    }
+  const auto ait = attRecords_.find(e.att);
+  if (ait == attRecords_.end()) return;
+  const AttemptRecord& r = ait->second;
+  const auto it = posRecords_.find(positionKey(r.job, r.stream, r.pos));
+  if (it == posRecords_.end() || it->second.by != e.att || it->second.end != End::Committed) return;
+  if (config_.mutation == Mutation::LostDeliveredOnStop && jobs_.at(r.job).stopped) return;
+  it->second.end = End::Delivered;
+  it->second.sinkDoneNs = e.ns;
 }
 
 void Core::onSurfaceReleased(const Event& e) {
@@ -3436,18 +3996,40 @@ void Core::onFinished(const Event& e) {
   Stream& st = streams_[e.stream];
   st.finishing = false;
   st.finished = true;
+  openStreams_.erase(e.stream);
   Job& j = jobs_.at(st.job);
   bool all = true;
   for (std::uint32_t s : j.streams) all &= streams_[s].finished;
   j.finished = all;
+  if (all) openJobs_.erase(st.job);
 }
 
 void Core::onReleased(const Event& e) {
   auto fit = frames_.find(e.frame);
   if (fit == frames_.end()) return;
   const AttemptId owner = fit->second.att;
+  const bool child = fit->second.child;
   frames_.erase(fit);
-  if (Attempt* a = attempt(owner)) maybeGone(*a);
+  Attempt* a = attempt(owner);
+  // The chunks its output's holds keep outlive the frame: from here they are counted as the attempt's, where the
+  // frame's own figure counted them until now (S4), and until their drop is reported (HoldReleased).
+  if (a && e.value && config_.mutation != Mutation::HoldUncounted) {
+    HoldRec& h = holds_[owner];
+    h.frames[e.frame] = HoldRec::Of{e.value, child};
+    if (a->death != Death::None && !a->commitReq) {  // it died before its frame was back
+      h.discarding = false;
+      discardHold(*a);
+    }
+  }
+  if (a) maybeGone(*a);
+}
+
+void Core::onHoldReleased(const Event& e) {
+  if (auto it = holds_.find(e.att); it != holds_.end()) {
+    it->second.frames.erase(e.frame);
+    if (it->second.frames.empty()) holds_.erase(it);
+  }
+  if (Attempt* a = attempt(e.att)) maybeGone(*a);
 }
 
 void Core::onRevoke(const Event& e) {
@@ -3476,134 +4058,653 @@ void Core::onCancelAttempt(const Event& e) {
 
 // ---- Residency (NX9) ------------------------------------------------------------------------------------------
 
-void Core::onRangeAnswer(const Event& e) {
-  auto pit = pending_.find(e.req);
-  if (pit == pending_.end()) return;
-  const Pending pd = pit->second;
-  auto rit = ranges_.find(pd.range);
-  if (rit == ranges_.end()) {
-    pending_.erase(pit);
-    return;
-  }
-  Range& r = rit->second;
-  Attempt* maker = attempt(r.maker);
-  if (e.answer == Answer::Granted) {
-    pending_.erase(pit);
-    r.req = Req{};
-    r.state = Range::State::Allocated;
-    if (!maker || maker->death != Death::None) {
-      bool pinned = false;
-      for (const auto& [id, a] : attempts_) pinned |= a.death == Death::None && a.pinned.count(pd.range);
-      if (!pinned) {
-        Effect x;
-        x.kind = Effect::Kind::RetireRange;
-        x.range = pd.range;
-        emit(x);
-        r.state = Range::State::Absent;
-        r.maker = 0;
-        r.waiting = false;
-        r.roomSeen = false;
-      }
+void Core::rangeState(Range& r, Range::State s, bool trusted) {
+  using S = Range::State;
+  const auto count = [&](std::uint32_t one) {  // 1, or its negative
+    for (const SetId id : r.sets) {
+      Set& c = sets_.at(id);
+      if (!r.there()) c.missing += one;
+      if (r.there() && !r.trusted) c.untrusted += one;
+      if (r.state == S::Failed) c.failed += one;
+      if (r.state == S::Absent) c.absent = one == 1 ? c.absent + r.need.bytes : c.absent - r.need.bytes;
+      if (r.settled()) c.settled = one == 1 ? c.settled + r.need.bytes : c.settled - r.need.bytes;
     }
-    return;
+    if (r.settled() && r.sets.empty()) idleSettled_ = one == 1 ? idleSettled_ + r.need.bytes : idleSettled_ - r.need.bytes;
+  };
+  count(~0u);
+  if (r.state == S::Absent && s != S::Absent) residentHeld_ += r.need.bytes;
+  if (r.state != S::Absent && s == S::Absent) residentHeld_ -= r.need.bytes + std::exchange(r.staging, 0);
+  if ((r.state == S::Absent) != (s == S::Absent) || (s == S::Published && trusted)) roomChanged();
+  r.state = s;
+  r.trusted = trusted;
+  count(1);
+  const bool settled = s == S::Absent || s == S::Loading || (s == S::Published && trusted);
+  if (settled && config_.mutation != Mutation::SettledRangeStaysOpen) openRanges_.erase(r.need.id);
+  else openRanges_.insert(r.need.id);
+}
+
+// A described position names its set until it is committed or stopped.
+void Core::nameSet(std::uint32_t stream, std::uint32_t pos, const std::shared_ptr<const RangeSet>& of) {
+  streams_[stream].positions[pos].set = of->id;
+  const auto [it, fresh] = sets_.try_emplace(of->id);
+  Set& s = it->second;
+  s.named.insert({stream, pos});
+  if (!fresh) return;
+  s.of = of;
+  if (const auto was = std::ranges::find(idle_, of->id, &IdleSet::id); was != idle_.end()) {
+    idleEntries_ -= was->left.size();
+    idle_.erase(was);
   }
-  if (e.answer == Answer::Never) {
-    pending_.erase(pit);
-    r.state = Range::State::Absent;
-    r.req = Req{};
-    if (maker) failJob(jobs_.at(maker->job), Failure::Impossible,
-                       e.text.empty() ? "a resident range larger than its budget's limit" : e.text);
-    return;
-  }
-  // Wait.
-  if (r.roomSeen) {
-    r.roomSeen = false;
-    earlyRoom_.erase(e.req);
-    pending_.erase(pit);
-    r.req = Req{};
-    r.state = Range::State::Absent;
-    return;
-  }
-  r.waiting = true;
-  pit->second.roomWait = true;  // kept until its waiter runs, the range retired or not
-  if (maker && isWinner(*maker)) {
-    // The winner's resident wait: flush queued copies a wait would strand; revoke others' unpinned ranges.
-    if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
-      Effect f;
-      f.kind = Effect::Kind::Flush;
-      f.req = next();
-      Pending p;
-      p.kind = Effect::Kind::Flush;
-      pending_[f.req] = p;
-      flushOut_ = true;
-      tally_.add(&CoreCounters::flushes);
-      emit(f);
+  for (const RangeNeed& n : of->needs) {
+    Range& r = ranges_[n.id];
+    if (!r.need.id) r.need = n;
+    if (r.settled()) {
+      s.settled += n.bytes;
+      if (r.sets.empty()) idleSettled_ -= n.bytes;
     }
-    for (auto& [id, a] : attempts_)
-      if (id != maker->id && revocableAttempt(a) && !a.pinned.empty()) {
-        lostToWinner(a);
-        cause(a, Cause::Revoked);
-        kill(a, Death::Revoked);
-        break;
-      }
+    r.sets.push_back(of->id);
+    s.bytes += n.bytes;
+    s.missing += !r.there();
+    s.untrusted += r.there() && !r.trusted;
+    s.failed += r.state == Range::State::Failed;
+    if (r.state == Range::State::Absent) s.absent += n.bytes;
+    else tally_.add(&CoreCounters::rangeHits);
   }
 }
 
-void Core::onStageAnswer(const Event& e) {
-  auto pit = pending_.find(e.req);
+void Core::unnameSet(std::uint32_t stream, std::uint32_t pos) {
+  roomChanged();
+  const SetId id = streams_[stream].positions[pos].set;
+  const auto it = sets_.find(id);
+  if (it == sets_.end() || !it->second.named.erase({stream, pos})) return;
+  maybeIdle(id);
+}
+
+void Core::pin(Attempt& a) {
+  if (std::exchange(a.pinned, true)) return;
+  ++sets_.at(streams_[a.stream].positions[a.pos].set).pins;
+}
+
+void Core::unpin(Attempt& a) {
+  if (!std::exchange(a.pinned, false)) return;
+  const SetId id = streams_[a.stream].positions[a.pos].set;
+  if (!--sets_.at(id).pins) roomChanged();
+  maybeIdle(id);
+}
+
+// A set in no use leaves, and what it has there is listed for eviction as last used now.
+void Core::maybeIdle(SetId id) {
+  const auto it = sets_.find(id);
+  if (!it->second.named.empty() || it->second.pins) return;
+  const std::shared_ptr<const RangeSet> of = it->second.of;
+  const bool taken = it->second.taken;
+  sets_.erase(it);
+  IdleSet idle{id, {}};
+  for (const RangeNeed& n : of->needs) {
+    const auto rit = ranges_.find(n.id);
+    Range& r = rit->second;
+    std::erase(r.sets, id);
+    if (r.sets.empty() && r.settled()) idleSettled_ += n.bytes;
+    r.used |= taken;
+    if (r.state != Range::State::Absent) {
+      r.idleIn = id;
+      idle.left.push_back(n.id);
+    } else if (r.sets.empty()) {
+      ranges_.erase(rit);
+    }
+  }
+  if (idle.left.empty()) return;
+  idleEntries_ += idle.left.size();
+  idle_.push_back(std::move(idle));
+  // Jobs that differ in a few meshes each list them all: past a bound, a range stays with its latest set alone.
+  if (idleEntries_ > 4 * ranges_.size() + 64) compactIdle();
+}
+
+// Not once it went, or came to use again: the set that lets it go next lists it anew.
+bool Core::listedIn(const IdleSet& i, RangeId id) const {
+  const auto it = ranges_.find(id);
+  return it != ranges_.end() && it->second.idleIn == i.id && it->second.sets.empty();
+}
+
+void Core::compactIdle() {
+  idleEntries_ = 0;
+  for (IdleSet& i : idle_) {
+    std::erase_if(i.left, [&](RangeId rid) { return !listedIn(i, rid); });
+    idleEntries_ += i.left.size();
+  }
+  std::erase_if(idle_, [](const IdleSet& i) { return i.left.empty(); });
+}
+
+bool Core::rangePinned(const Range& r) const {
+  return std::ranges::any_of(r.sets, [&](SetId id) { return sets_.at(id).pins > 0; });
+}
+
+bool Core::setOfWinner(SetId id) const {
+  const auto w = winnerHead();
+  return w && streams_[w->first].positions[w->second].set == id;
+}
+
+Req Core::loadWaitOf(AttemptId id) const {
+  const Attempt* a = attempt(id);
+  return a ? a->loadWait : Req{};
+}
+
+bool Core::pinsSet(AttemptId id) const {
+  const Attempt* a = attempt(id);
+  return a && a->pinned;
+}
+
+std::vector<RangeId> Core::unpinnedRanges() const {
+  std::vector<RangeId> out;
+  for (const auto& [id, r] : ranges_)
+    if (r.state == Range::State::Published && r.trusted && !rangePinned(r)) out.push_back(id);
+  return out;
+}
+
+void Core::retire(Range& r, AttemptId by) {
+  Effect x;
+  x.kind = Effect::Kind::RetireRange;
+  x.att = by;
+  x.range = r.need.id;
+  emit(x);
+  ++returnsEpoch_;
+  rangeState(r, Range::State::Absent);
+  r.used = false;
+  if (r.sets.empty()) ranges_.erase(x.range);
+}
+
+// What a client asks between two jobs; one it comes amid keeps all it names. A range not trusted yet stays, as for evict().
+void Core::letGoIdle() {
+  std::vector<RangeId> idle;
+  for (const IdleSet& i : idle_)
+    for (const RangeId id : i.left)
+      if (listedIn(i, id) && ranges_.at(id).settled()) idle.push_back(id);
+  for (const RangeId id : idle) {
+    Range& r = ranges_.at(id);
+    tally_.add(&CoreCounters::rangeEvictions);
+    if (!r.used) tally_.add(&CoreCounters::rangesUnused);
+    retire(r);
+  }
+  compactIdle();
+  if (!idle.empty()) reclaimDue_ = true;
+}
+
+// A range that was written and never committed, or whose copy failed, goes once no attempt holds it.
+void Core::settleRanges() {
+  for (const RangeId id : std::vector(openRanges_.begin(), openRanges_.end())) {
+    const auto it = ranges_.find(id);
+    if (it == ranges_.end()) continue;
+    Range& r = it->second;
+    const bool goes = r.state == Range::State::Staged ||
+                      (r.state == Range::State::Failed && config_.mutation != Mutation::FailedRangeStays);
+    if (goes && !rangePinned(r)) retire(r);
+  }
+}
+
+// The order positions are served in, for one that may have no attempt yet: the winner, then priority()'s keys.
+Core::Rank Core::rankOf(std::uint32_t stream, std::uint32_t pos) const {
+  const auto w = winnerHead();
+  const Stream& st = streams_[stream];
+  const Job& j = jobs_.at(st.job);
+  return {w && w->first == stream && w->second == pos ? 0 : 1, j.spec.cls, pos - st.head, j.order, stream};
+}
+
+Core::Rank Core::rankOf(const Set& s) const {
+  Rank best{2, Class::Master, 0, 0, 0};
+  for (const auto& [stream, pos] : s.named) best = std::min(best, rankOf(stream, pos));
+  return best;
+}
+
+// The room `a` may not take: what sets needed before its own, or already begun, still miss. A range that several of them
+// miss counts for each, so a loser may wait where it need not; it is one range once anybody loads it.
+std::uint64_t Core::claimed(const Attempt& a, const Set& mine) const {
+  if (config_.mutation == Mutation::WinnerMissingUncounted) return 0;
+  const Rank rank = rankOf(a.stream, a.pos);
+  std::uint64_t b = 0;
+  for (const auto& [id, s] : sets_)
+    if (&s != &mine && s.absent && (s.pins || rankOf(s) < rank)) b += s.absent;
+  return b;
+}
+
+std::uint64_t Core::evict(AttemptId by, std::uint64_t bytes, const Set* keep, std::optional<Rank> behind, bool all) {
+  // The sets it may take from, those needed last first; one with nothing to give is not looked into.
+  std::vector<std::pair<Rank, SetId>> order;
+  std::uint64_t most = idleSettled_;
+  for (const auto& [id, s] : sets_) {
+    if (&s == keep || !s.settled || (s.pins && config_.mutation != Mutation::EvictPinnedRange)) continue;
+    const Rank rank = rankOf(s);
+    if (behind && rank <= *behind && config_.mutation != Mutation::EvictNearerSet) continue;
+    order.emplace_back(rank, id);
+    most += s.settled;
+  }
+  if (!most || (most < bytes && !all)) return 0;
+  std::vector<RangeId> victims;
+  std::uint64_t got = 0;
+  for (IdleSet& i : idle_) {
+    if (got >= bytes) break;
+    std::size_t at = 0, stay = 0;
+    for (; at < i.left.size() && got < bytes; ++at) {
+      const RangeId id = i.left[at];
+      tally_.add(&CoreCounters::evictionWalk);
+      if (!listedIn(i, id)) continue;
+      i.left[stay++] = id;
+      const Range& r = ranges_.at(id);
+      if (!r.settled()) continue;
+      victims.push_back(id);
+      got += r.need.bytes;
+    }
+    i.left.erase(i.left.begin() + stay, i.left.begin() + at);
+    idleEntries_ -= at - stay;
+  }
+  std::erase_if(idle_, [](const IdleSet& i) { return i.left.empty(); });
+  if (got < bytes) std::sort(order.begin(), order.end(), std::greater<>());
+  // A range two sets share goes with the nearer of them, or stays with one that may not be touched.
+  std::set<SetId> passed;
+  for (const auto& [rank, id] : order) {
+    if (got >= bytes) break;
+    passed.insert(id);
+    for (const RangeNeed& n : sets_.at(id).of->needs) {
+      if (got >= bytes) break;
+      tally_.add(&CoreCounters::evictionWalk);
+      const Range& r = ranges_.at(n.id);
+      if (!r.settled() || !std::ranges::all_of(r.sets, [&](SetId x) { return passed.contains(x); })) continue;
+      victims.push_back(n.id);
+      got += n.bytes;
+    }
+  }
+  if (got < bytes && !all) return 0;
+  for (const RangeId id : victims) {
+    Range& r = ranges_.at(id);
+    bool used = r.used;
+    for (const SetId x : r.sets) used |= sets_.at(x).taken;
+    tally_.add(&CoreCounters::rangeEvictions);
+    if (!used) tally_.add(&CoreCounters::rangesUnused);
+    retire(r, by);
+  }
+  return got;
+}
+
+// Descriptions end in any order, and one still being made may name the very ranges that are there. It is work on the CPU,
+// which ends by itself.
+std::uint64_t Core::undescribedAhead(const Attempt& a) const {
+  if (config_.mutation == Mutation::UndescribedAheadUncounted) return 0;
+  const Stream& st = streams_[a.stream];
+  std::uint64_t n = 0;
+  for (std::uint32_t p = st.head; p < a.pos; ++p) n += st.positions[p].describing;
+  return n;
+}
+
+// Room for `need` bytes. A loser takes what is free beyond what sets ahead of it still miss, and evicts only what is
+// needed after it. While positions ahead are being described it evicts nothing, and leaves each as much again as it needs
+// itself. The winner evicts whatever no attempt holds, then revokes those that have submitted nothing; the rest let their
+// sets go as their work ends. A refusal stands until roomChanged(): it walks every set behind.
+bool Core::makeRoom(Attempt& a, bool winner, const Set& s, std::uint64_t need) {
+  const std::uint64_t unknown = winner ? 0 : undescribedAhead(a);
+  const std::uint64_t taken = residentHeld_ + (winner ? 0 : claimed(a, s)) + need * (1 + unknown);
+  if (taken <= config_.residentLimit) return true;
+  if (config_.mutation == Mutation::HalfSetLoaded && !winner) return true;
+  if (!unknown &&
+      evict(a.id, taken - config_.residentLimit, &s, winner ? std::nullopt : std::optional(rankOf(a.stream, a.pos)), false))
+    return true;
+  a.noRoomAt = roomEpoch_;
+  a.noRoomNeed = need;
+  if (winner) revokePins(a, s, need);
+  return false;
+}
+
+// What makeRoom() refused `a` for, from nothing kept: the model's check that the refusal still holds.
+bool Core::couldHaveRoom(const Attempt& a, const Set& s, bool winner) const {
+  const std::uint64_t unknown = winner ? 0 : undescribedAhead(a);
+  std::uint64_t taken = residentHeld_ + (winner ? 0 : claimed(a, s)) + roomNeed(s) * (1 + unknown);
+  if (unknown) return taken <= config_.residentLimit;
+  const Rank rank = rankOf(a.stream, a.pos);
+  for (const auto& [id, r] : ranges_)
+    if (r.settled() && std::ranges::all_of(r.sets, [&](SetId x) {
+          const Set& o = sets_.at(x);
+          return &o != &s && !o.pins && (winner || rankOf(o) > rank);
+        }))
+      taken -= std::min(taken, r.need.bytes);
+  return taken <= config_.residentLimit;
+}
+
+// Something that a refusal of room rests on is another: a range or a hold gone, a position described, committed or stopped.
+void Core::roomChanged() {
+  if (config_.mutation != Mutation::RoomNotLookedAtAgain) ++roomEpoch_;
+}
+
+// What its set asks room for: all of it that nobody loads, and the staging of the first of that, if it takes one.
+std::uint64_t Core::roomNeed(const Set& s) const {
+  for (const RangeNeed& n : s.of->needs)
+    if (ranges_.at(n.id).state == Range::State::Absent) return s.absent + (n.staged ? n.bytes : 0);
+  return s.absent;
+}
+
+// The attempt whose pins the winner takes next for its `need` beside what it has: the last in line of those that can be
+// revoked, while that is what the room is short of. `free`: the sets they hold.
+AttemptId Core::pinToRevoke(const Attempt& w, const Set& s, std::uint64_t need, const std::map<SetId, std::uint32_t>& free,
+                            std::uint64_t& walked) const {
+  const std::uint64_t mine = s.bytes - s.absent + need;
+  std::uint64_t most = mine;
+  for (const auto& [id, n] : free) {
+    const Set& x = sets_.at(id);
+    // A set may hold both kinds: a device that maps its memory has a texture staged all the same.
+    most += (x.bytes - x.absent) * (std::ranges::any_of(x.of->needs, &RangeNeed::staged) ? 2 : 1);
+  }
+  if (most <= config_.residentLimit) return 0;
+  std::uint64_t bytes = 0;
+  std::set<SetId> gives;
+  for (const auto& [id, n] : free)
+    for (const RangeNeed& r : sets_.at(id).of->needs) {
+      ++walked;
+      const Range& x = ranges_.at(r.id);
+      if (x.state == Range::State::Absent) continue;
+      SetId first = 0;  // of those that pin it, which counts it
+      if (std::ranges::any_of(x.sets, [&](SetId o) {
+            if (!sets_.at(o).pins && &sets_.at(o) != &s) return false;
+            if (!first) first = o;
+            return !free.contains(o);
+          }))
+        continue;
+      gives.insert(id);
+      if (first == id) bytes += r.bytes + x.staging;
+    }
+  if (!bytes || bytes + mine <= config_.residentLimit) return 0;
+  AttemptId last = 0;
+  std::tuple<Class, std::uint32_t, std::uint64_t, AttemptId> lowest{};
+  for (const auto& [id, a] : attempts_) {
+    if (!a.pinned || id == w.id || !gives.contains(streams_[a.stream].positions[a.pos].set)) continue;
+    const auto key = std::make_tuple(effClass(a), a.pos - streams_[a.stream].head, jobs_.at(a.job).order, id);
+    if (!last || key > lowest) lowest = key, last = id;
+  }
+  return last;
+}
+
+// The pinned sets that no attempt holds but those that can be revoked, and by how many; never the winner's own.
+std::map<SetId, std::uint32_t> Core::revocableSets(const Attempt& w, const Set& s) const {
+  std::map<SetId, std::uint32_t> free;
+  for (const auto& [id, a] : attempts_)
+    if (a.pinned && id != w.id && revocableAttempt(a)) ++free[streams_[a.stream].positions[a.pos].set];
+  std::erase_if(free, [&](const auto& f) { return f.second != sets_.at(f.first).pins || &sets_.at(f.first) == &s; });
+  return free;
+}
+
+void Core::revokePins(Attempt& w, const Set& s, std::uint64_t need) {
+  for (;;) {
+    std::map<SetId, std::uint32_t> free = revocableSets(w, s);
+    if (keptPins_ && keptPins_->by == w.id && keptPins_->at == roomEpoch_ && keptPins_->need == need && keptPins_->free == free) return;
+    std::uint64_t walked = 0;
+    const AttemptId last = pinToRevoke(w, s, need, free, walked);
+    tally_.add(&CoreCounters::evictionWalk, walked);
+    if (!last) {
+      keptPins_ = KeptPins{w.id, roomEpoch_, need, std::move(free)};
+      return;
+    }
+    Attempt& a = *attempt(last);
+    lostToWinner(a);
+    cause(a, Cause::Revoked);
+    kill(a, Death::Revoked);
+  }
+}
+
+// Pins a candidate's set, and has what it misses loaded. True once every range of it is there; a copy still queued is,
+// since the layer orders a reader behind it. An attempt asks only when the whole set fits, so none waits holding a part.
+bool Core::takeSet(Attempt& a, bool winner) {
+  if (haveSet(a, winner)) return true;
+  if (a.pinned) commitStaged(a, sets_.at(streams_[a.stream].positions[a.pos].set));
+  return false;
+}
+
+bool Core::haveSet(Attempt& a, bool winner) {
+  const SetId id = streams_[a.stream].positions[a.pos].set;
+  a.roomShort = false;
+  if (!id) return true;
+  if (const auto w = winnerHead(); w != roomWinner_) {
+    roomWinner_ = w;
+    roomChanged();
+  }
+  Set& s = sets_.at(id);
+  if (s.failed) {  // it is loaded again once its last reader has let it go
+    unpin(a);
+    return false;
+  }
+  // Nobody takes hold of another set while the winner waits for the room it would keep.
+  if (!winner && !a.pinned && !setOfWinner(id) && !mayTake(a, Take::Range)) return false;
+  if (!s.missing) {
+    pin(a);
+    s.taken = true;
+    endLoadWait(a);
+    return true;
+  }
+  if (a.loadWait) {
+    // The budget refused what the core counted as free: memory of the loop's is still on its way back, or is another's.
+    if (winner && a.loadObstacle != Obstacle::Device && a.loadRequest) {
+      if (a.noRoomAt != roomEpoch_ && evict(a.id, a.loadRequest, &s, {}, true)) {
+        a.loadRequest = 0;
+      } else {
+        a.noRoomAt = roomEpoch_;
+        revokePins(a, s, config_.residentLimit);
+      }
+    }
+    return false;
+  }
+  if (s.absent) {
+    if (!winner && !mayTake(a, Take::Range)) return false;
+    bool room = false;
+    if (a.noRoomAt != roomEpoch_) room = makeRoom(a, winner, s, roomNeed(s));
+    else if (winner) revokePins(a, s, a.noRoomNeed);
+    if (!room) {
+      if (winner) pin(a);
+      a.roomShort = a.pinned;
+      return false;
+    }
+  }
+  pin(a);
+  if (s.absent) askLoads(a, s);
+  return false;
+}
+
+// Every range nobody loads yet, in tasks of Config::loadBytes and loadNs. Staging is taken as far as it fits beside all of the set.
+void Core::askLoads(Attempt& a, const Set& s) {
+  const std::uint64_t all = residentHeld_ + s.absent;
+  std::uint64_t spare = config_.residentLimit > all ? config_.residentLimit - all : 0;
+  std::uint64_t bytes = 0, ns = 0;
+  Effect x;
+  const auto send = [&] {
+    if (x.ranges.empty()) return;
+    x.kind = Effect::Kind::Load;
+    x.att = a.id;
+    x.job = a.job;
+    x.stream = a.stream;
+    x.pos = a.pos;
+    x.req = next();
+    Pending pd;
+    pd.kind = Effect::Kind::Load;
+    pd.att = a.id;
+    pd.ranges = x.ranges;
+    pending_[x.req] = pd;
+    ++a.leases;
+    ++a.loads;
+    tally_.add(&CoreCounters::loadTasks);
+    emit(x);
+    x = Effect{};
+    bytes = ns = 0;
+  };
+  for (const RangeNeed& n : s.of->needs) {
+    Range& r = ranges_.at(n.id);
+    if (r.state != Range::State::Absent) continue;
+    const std::uint64_t staging = n.staged ? n.bytes : 0;
+    if (staging > spare) {
+      a.roomShort = true;
+      break;
+    }
+    spare -= staging;
+    if ((config_.loadBytes && bytes + n.bytes > config_.loadBytes) ||
+        (config_.loadNs && ns + n.writeNs > config_.loadNs))
+      send();
+    r.staging = staging;
+    residentHeld_ += staging;
+    rangeState(r, Range::State::Loading);
+    x.ranges.push_back(n.id);
+    bytes += n.bytes;
+    ns += n.writeNs;
+  }
+  send();
+}
+
+void Core::onLoaded(const Event& e) {
+  const auto pit = pending_.find(e.req);
   if (pit == pending_.end()) return;
-  const Pending pd = pit->second;
-  auto rit = ranges_.find(pd.range);
-  if (rit == ranges_.end()) {
-    pending_.erase(pit);
+  Pending pd = std::move(pit->second);
+  pending_.erase(pit);
+  const std::vector<RangeId> asked = std::exchange(pd.ranges, {});
+  for (std::size_t i = 0; i < asked.size(); ++i) {
+    Range& r = ranges_.at(asked[i]);
+    if (i < e.value) {
+      tally_.add(&CoreCounters::rangeLoads);
+      tally_.add(&CoreCounters::loadBytes, r.need.bytes);
+      if (r.need.staged) rangeState(r, Range::State::Staged);
+      else rangeState(r, Range::State::Published, true);  // written by the CPU: nothing on the GPU produced it
+    } else {
+      rangeState(r, Range::State::Absent);
+      if (r.sets.empty()) ranges_.erase(asked[i]);
+    }
+  }
+  Attempt* a = attempt(pd.att);
+  if (a) {
+    --a->leases;
+    if (!--a->loads && std::exchange(a->loadAsk, false) && lead_.deviceTurn == a->id) lead_.deviceTurn = 0;
+  }
+  const bool live = a && a->death == Death::None;
+  if (e.answer == Answer::Wait) {
+    tally_.add(&CoreCounters::loadRefusals);
+    if (live && e.obstacle != Obstacle::Device) a->loadRefused = true;
+    // Its waiter runs whether or not anybody still waits for it, and one of the device's may never: detached then.
+    if (!earlyRoom_.erase(e.req)) {
+      const bool device = e.obstacle == Obstacle::Device && config_.mutation != Mutation::LoadRefusedAsBudget;
+      const bool waits = live && !a->loadWait;
+      if (waits) {
+        a->loadWait = e.req;
+        a->noRoomAt = 0;
+        a->loadObstacle = device ? Obstacle::Device : Obstacle::None;
+        a->loadRequest = e.demand;
+        a->loadText = e.text;
+      }
+      pd.att = waits ? a->id : 0;
+      pd.roomWait = true;
+      pd.onDevice = device;
+      pending_[e.req] = pd;
+      if (device) {
+        ++ticketWaiters_;
+        reclaimDue_ = true;
+      }
+    }
+    // A loser waits holding nothing. What it loaded stays, held by nobody.
+    if (live && !isWinner(*a) && config_.mutation != Mutation::RefusedLoaderKeeps) unpin(*a);
+  } else if (live && (e.flag || e.answer == Answer::Never)) {
+    note(*a, StageNote::Stage::Instantiate, 0, false, e.text);
+    failJob(*a, e.flag ? Failure::Instantiation : Failure::Impossible,
+            e.text.empty() ? "a resident range that can never be allocated" : e.text);
     return;
   }
-  Range& r = rit->second;
-  if (r.req != e.req || r.state != Range::State::Staging) {
-    // An answer for a request the range no longer carries (retired and asked again). A "wait" left a room waiter with
-    // the layer: kept until it runs (onRoom drops it then), as an admission's is.
-    if (e.answer == Answer::Wait && !earlyRoom_.erase(e.req)) pit->second.roomWait = true;
-    else pending_.erase(pit);
-    return;
+  if (a && !live) maybeGone(*a);
+}
+
+// The wait is over with nothing asked: its set is there, or the attempt is dead. The layer keeps the waiter.
+void Core::endLoadWait(Attempt& a) {
+  if (std::exchange(a.loadAsk, false) && lead_.deviceTurn == a.id) lead_.deviceTurn = 0;
+  if (a.loadWait) {
+    if (const auto it = pending_.find(a.loadWait); it != pending_.end()) it->second.att = 0;
+    if (ticketWaiters_) reclaimDue_ = true;
   }
-  Attempt* maker = attempt(r.maker);
-  if (e.answer == Answer::Granted) {
-    pending_.erase(pit);
-    r.req = Req{};
-    r.state = Range::State::Staged;
-    r.stagingHeld = r.need.bytes;
-    return;
+  a.loadWait = Req{};
+  a.noRoomAt = 0;
+  a.loadObstacle = Obstacle::None;
+  a.loadRequest = 0;
+  a.loadRefused = false;
+  a.roomShort = false;
+}
+
+// The staged copies of its set, by whoever wrote them. A copy's commit is an irreversible master act: a grant, which
+// becomes prepaid debt once queued (S6). Its class is the highest among the live attempts whose sets have the range
+// (priority follows dependency): an edit waiting on a master's copy never waits behind the gate it holds closed itself.
+void Core::commitStaged(Attempt& a, const Set& s) {
+  for (const RangeId id : std::vector(openRanges_.begin(), openRanges_.end())) {
+    Range& r = ranges_.at(id);
+    if (r.state != Range::State::Staged || !std::ranges::count(r.sets, s.of->id)) continue;
+    const auto reads = [&](const Attempt& o) { return std::ranges::count(r.sets, streams_[o.stream].positions[o.pos].set) > 0; };
+    Class cls = effClass(a);
+    for (const auto& [oid, o] : attempts_)
+      if (o.death == Death::None && reads(o)) cls = std::min(cls, effClass(o));
+    // The backlog carries the copy when master work reads it (the work it runs ahead of an edit is master work).
+    bool master = a.cls == Class::Master;
+    for (const SetId sid : r.sets)
+      for (const auto& [stream, pos] : sets_.at(sid).named) master |= jobs_.at(streams_[stream].job).spec.cls == Class::Master;
+    ledger_.editWaiting = editUnsubmitted();
+    if (cls == Class::Master && config_.mutation == Mutation::MasterSubmitUnderEdit) ledger_.editWaiting = 0;
+    if (cls == Class::Master && loadPaused_ && config_.mutation != Mutation::LoadGuardIgnored) return;
+    // A copy goes ahead where a frame may (else the frames behind it would, one after another), and the copies ahead
+    // are bounded as the backlog is, by themselves.
+    const std::uint64_t estimate = master ? r.need.estimate : 0, debt = ledger_.debt();
+    if (!ledger_.fits(cls, estimate) && !(mastersMayWait() && (!debt || debt + r.need.estimate <= ledger_.tq))) {
+      tally_.add(&CoreCounters::creditWaits);
+      flushDebt();
+      return;
+    }
+    const Req q = next();
+    ledger_.grant(q, estimate, true);
+    tally_.add(&CoreCounters::grants);
+    rangeState(r, Range::State::Committing);  // in flight; CopyQueued says where it went
+    r.debt = q;
+    Effect x;
+    x.kind = Effect::Kind::CommitCopy;
+    x.req = q;
+    x.range = id;
+    Pending pd;
+    pd.kind = Effect::Kind::CommitCopy;
+    pd.range = id;
+    pd.att = a.id;
+    pending_[q] = pd;
+    emit(x);
   }
-  if (e.answer == Answer::Never) {
-    pending_.erase(pit);
-    r.state = Range::State::Allocated;
-    if (maker) failJob(jobs_.at(maker->job), Failure::Impossible,
-                       e.text.empty() ? "staging larger than the resident budget's limit" : e.text);
-    return;
+}
+
+// A queued copy holds staging that only its carrier returns: a flush carries it, and needs no grant.
+void Core::flushDebt() {
+  if (!ledger_.uncarriedDebt() || flushOut_ || config_.mutation == Mutation::DebtBlocksCarrier) return;
+  Effect f;
+  f.kind = Effect::Kind::Flush;
+  f.req = next();
+  Pending p;
+  p.kind = Effect::Kind::Flush;
+  pending_[f.req] = p;
+  flushOut_ = true;
+  tally_.add(&CoreCounters::flushes);
+  emit(f);
+}
+
+// Its copy failed. Who has submitted nothing with it starts again; the rest are judged as their work ends.
+void Core::failRange(Range& r) {
+  rangeState(r, Range::State::Failed);
+  std::vector<AttemptId> readers;
+  for (const auto& [id, a] : attempts_)
+    if (a.death == Death::None && a.pinned && a.phase != Phase::Candidate &&
+        std::ranges::count(r.sets, streams_[a.stream].positions[a.pos].set))
+      readers.push_back(id);
+  for (const AttemptId id : readers) {
+    Attempt& a = *attempt(id);
+    a.sourcesLost = true;
+    if (!revocableAttempt(a)) continue;
+    cause(a, Cause::LostSource);
+    tally_.add(&CoreCounters::cold);
+    kill(a, Death::Cold);
   }
-  if (r.roomSeen) {
-    r.roomSeen = false;
-    earlyRoom_.erase(e.req);
-    pending_.erase(pit);
-    r.req = Req{};
-    r.state = Range::State::Allocated;
-    return;
-  }
-  r.waiting = true;
-  pit->second.roomWait = true;
-  if (maker && isWinner(*maker) && ledger_.uncarriedDebt() && !flushOut_ &&
-      config_.mutation != Mutation::DebtBlocksCarrier) {
-    // A queued copy holds staging that only its carrier returns: flush it (no grant needed).
-    Effect f;
-    f.kind = Effect::Kind::Flush;
-    f.req = next();
-    Pending p;
-    p.kind = Effect::Kind::Flush;
-    pending_[f.req] = p;
-    flushOut_ = true;
-    tally_.add(&CoreCounters::flushes);
-    emit(f);
-  }
+}
+
+void Core::settleReaders(const Range& r) {
+  std::vector<AttemptId> readers;
+  for (const auto& [id, a] : attempts_)
+    if (a.pinned && std::ranges::count(r.sets, streams_[a.stream].positions[a.pos].set)) readers.push_back(id);
+  for (const AttemptId id : readers) finalCheck(*attempt(id));
 }
 
 void Core::onCopyQueued(const Event& e) {
@@ -3616,21 +4717,22 @@ void Core::onCopyQueued(const Event& e) {
   Range& r = rit->second;
   if (!e.flag) {
     ledger_.refund(e.req);  // nothing to commit: an unused grant
-    r.state = Range::State::Staged;
+    rangeState(r, Range::State::Staged);
     return;
   }
+  reclaimDue_ |= ticketWaiters_ > 0;  // a walk that stood at it goes on to its next range, which the device may have refused
   r.countBefore = e.value;
   r.debt = e.req;
   if (config_.mutation == Mutation::RefundDebt) ledger_.refund(e.req);
   if (e.serial) {
     // The transfer queue took it at once: the debt is that copy's own submission's.
     ledger_.bind(e.req, e.serial);
-    r.state = Range::State::Carried;
+    rangeState(r, Range::State::Carried);
     r.carrier = e.serial;
-    submissions_[e.serial];
+    submission(e.serial);
     pendingNext_ = 0;  // a non-mark submission: a pending incident rides it, and the copy fails with it
   } else {
-    r.state = Range::State::Queued;
+    rangeState(r, Range::State::Queued);
   }
 }
 
@@ -3642,156 +4744,27 @@ void Core::onFlushed(const Event& e) {
     flushOut_ = false;
     return;
   }
-  submissions_[e.serial];  // a flush carrying copies: its final completion settles them
+  submission(e.serial);  // a flush carrying copies: its final completion settles them
   pendingNext_ = 0;  // a pending incident rides it: the copies it carries fail with it (no attempt has work in it)
   for (Req c : e.copies) ledger_.bind(c, e.serial);
-  for (auto& [rid, r] : ranges_)
-    if (r.state == Range::State::Queued && std::find(e.copies.begin(), e.copies.end(), r.debt) != e.copies.end()) {
-      r.state = Range::State::Carried;
-      r.carrier = e.serial;
-    }
+  carryCopies(e);
 }
 
-// The ranges a candidate needs (NX9): requested when it becomes a candidate; while an earlier attempt waits for room,
-// later ones request none. True once every range it needs is pinned (Uploading or Published).
-bool Core::takeRanges(Attempt& a, bool winner) {
-  const Position& p = streams_[a.stream].positions[a.pos];
-  bool all = true;
-  for (const RangeNeed& need : p.ranges) {
-    Range& r = ranges_[need.id];
-    if (r.need.id == 0) r.need = need;
-    switch (r.state) {
-      case Range::State::Queued:
-      case Range::State::Carried:
-      case Range::State::Published:
-        a.pinned.insert(need.id);
-        continue;
-      case Range::State::Failed:
-        r.state = Range::State::Absent;
-        r.trusted = false;
-        [[fallthrough]];
-      case Range::State::Absent: {
-        all = false;
-        // Another attempt's residency wait comes first.
-        bool earlier = false;
-        for (const auto& [rid, o] : ranges_) earlier |= o.waiting;
-        if (earlier && !winner) break;
-        if (need.staged && need.bytes * 2 > config_.residentLimit) {
-          if (!need.mappable) {
-            failJob(jobs_.at(a.job), Failure::Impossible,
-                    "a staged range whose peak (the range and its staging) exceeds the resident limit");
-            return false;
-          }
-          r.need.staged = false;  // a mapped write where its memory allows one
-        }
-        r.state = Range::State::Allocating;
-        r.maker = a.id;
-        r.req = next();
-        Effect x;
-        x.kind = Effect::Kind::Allocate;
-        x.req = r.req;
-        x.range = need.id;
-        x.value = need.bytes;
-        x.att = a.id;
-        Pending pd;
-        pd.kind = Effect::Kind::Allocate;
-        pd.range = need.id;
-        pd.att = a.id;
-        pending_[x.req] = pd;
-        emit(x);
-        break;
-      }
-      case Range::State::Allocated:
-        if (r.maker != a.id) {
-          all = false;
-          break;
-        }
-        if (!r.need.staged) {
-          Effect x;
-          x.kind = Effect::Kind::MappedWrite;
-          x.range = need.id;
-          emit(x);
-          r.state = Range::State::Published;
-          r.trusted = true;  // a mapped write is complete from the CPU: nothing on the GPU produced it
-          a.pinned.insert(need.id);  // ready now: what earlier needs left pending stays pending
-        } else {
-          all = false;
-          r.state = Range::State::Staging;
-          r.req = next();
-          Effect x;
-          x.kind = Effect::Kind::Stage;
-          x.req = r.req;
-          x.range = need.id;
-          Pending pd;
-          pd.kind = Effect::Kind::Stage;
-          pd.range = need.id;
-          pd.att = a.id;
-          pending_[x.req] = pd;
-          emit(x);
-        }
-        break;
-      case Range::State::Staged: {
-        all = false;
-        if (r.maker != a.id) break;
-        // The copy's commit is an irreversible master act: a grant, which becomes prepaid debt once queued (S6). Its
-        // class is the highest among the live attempts whose positions need the range (priority follows dependency):
-        // an edit waiting on a master's copy never waits behind the gate the edit itself holds closed.
-        Class copyCls = effClass(a);
-        for (const auto& [oid, o] : attempts_) {
-          if (o.death != Death::None) continue;
-          for (const RangeNeed& n : streams_[o.stream].positions[o.pos].ranges)
-            if (n.id == need.id) copyCls = std::min(copyCls, effClass(o));
-        }
-        // The backlog carries the copy when master work reads it (the work it runs ahead of an edit is master work).
-        bool masterCharge = a.cls == Class::Master;
-        for (const Stream& st : streams_)
-          if (jobs_.at(st.job).spec.cls == Class::Master)
-            for (const Position& pp : st.positions)
-              for (const RangeNeed& n : pp.ranges) masterCharge |= n.id == need.id;
-        ledger_.editWaiting = editUnsubmitted();
-        if (copyCls == Class::Master && config_.mutation == Mutation::MasterSubmitUnderEdit) ledger_.editWaiting = 0;
-        if (copyCls == Class::Master && loadPaused_ && config_.mutation != Mutation::LoadGuardIgnored) break;
-        if (!ledger_.fits(copyCls, masterCharge ? need.estimate : 0)) {
-          tally_.add(&CoreCounters::creditWaits);
-          if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
-            Effect f;
-            f.kind = Effect::Kind::Flush;
-            f.req = next();
-            Pending pp;
-            pp.kind = Effect::Kind::Flush;
-            pending_[f.req] = pp;
-            flushOut_ = true;
-            tally_.add(&CoreCounters::flushes);
-            emit(f);
-          }
-          break;
-        }
-        const Req q = next();
-        ledger_.grant(q, masterCharge ? need.estimate : 0, true);
-        tally_.add(&CoreCounters::grants);
-        r.state = Range::State::Committing;  // in flight; CopyQueued says where it went
-        r.debt = q;
-        Effect x;
-        x.kind = Effect::Kind::CommitCopy;
-        x.req = q;
-        x.range = need.id;
-        Pending pd;
-        pd.kind = Effect::Kind::CommitCopy;
-        pd.range = need.id;
-        pd.att = a.id;
-        pending_[q] = pd;
-        emit(x);
-        break;
-      }
-      case Range::State::Allocating:
-      case Range::State::Staging:
-      case Range::State::Committing:
-        all = false;
-        break;
-    }
-    if (!all) break;  // one range at a time, in order: a later allocation never strands an earlier staging
+// The queued copies a submission or a flush says it carries.
+void Core::carryCopies(const Event& e) {
+  if (e.copies.empty()) return;
+  for (const RangeId rid : std::vector(openRanges_.begin(), openRanges_.end())) {
+    Range& r = ranges_.at(rid);
+    if (r.state != Range::State::Queued || std::find(e.copies.begin(), e.copies.end(), r.debt) == e.copies.end()) continue;
+    rangeState(r, Range::State::Carried, r.trusted);
+    r.carrier = e.serial;
   }
-  return all;
+}
+
+Core::Submission& Core::submission(Serial s) {
+  const auto [it, fresh] = submissions_.try_emplace(s);
+  if (fresh) unfinished_.insert(s);
+  return it->second;
 }
 
 // ---- Decisions ---------------------------------------------------------------------------------------------------
@@ -3883,7 +4856,8 @@ bool Core::admitUnits(Attempt& a, bool winner) {
         }
         if (round > masterLimit() && config_.mutation != Mutation::ReserveNotPrechecked) {
           if (config_.reserveForm == ReserveForm::Standing) {
-            failJob(jobs_.at(a.job), Failure::Impossible,
+            if (askOnceMore(a)) return true;
+            failJob(a, Failure::Impossible,
                     "a master round larger than its class's limit under the standing edit reserve");
             return true;
           }
@@ -3902,7 +4876,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       // the room returning, the winner ending or its need changing ends the deferral at that step.
       Position& lp = streams_[a.stream].positions[a.pos];
       if (lp.lostToWinner && config_.mutation != Mutation::ReadmitWithoutCover) {
-        const std::optional<std::uint64_t> wn = winnerNextNeed();
+        const std::optional<std::uint64_t> wn = winnerWait().frame;
         const std::uint64_t needSeen = wn ? *wn + 1 : 0;
         if (!winner && !coverMet(a)) {
           a.coverDeferred = true;
@@ -3916,15 +4890,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
         if (!winner && coverMet(a, false, true) && !coverMet(a, true, true)) tally_.coverStalePass(a.id);
         if (!winner && coverMet(a, true, true) && !coverMet(a, true, false)) tally_.add(&CoreCounters::coverExclusionPasses);
       }
-      if (!winner) {
-        // Head of the line: while an attempt ahead of this one waits for room, it asks for none.
-        for (AttemptId id : priority()) {
-          if (id == a.id) break;
-          const Attempt* o = attempt(id);
-          for (const Unit& ou : o->rounds.empty() ? std::vector<Unit>{} : o->rounds.back().units)
-            if (ou.wait == Unit::Wait::Room) return changed;
-        }
-      }
+      if (!winner && !mayTake(a, Take::Admit)) return changed;
       if (lp.refused && config_.mutation != Mutation::ReadmitTogether) {
         if (readmitting_ && readmitting_ != a.id) {
           // A later edit can pass the replay. Do not make the new winner depend on a master it gates.
@@ -3939,13 +4905,14 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       u.req = next();
       u.wait = Unit::Wait::Admit;
       if (lp.lostToWinner) {
-        const std::optional<std::uint64_t> wn = winnerNextNeed();
+        const std::optional<std::uint64_t> wn = winnerWait().frame;
         tally_.coverAsked(a.id, wn ? *wn + 1 : 0, u.req);
       }
       if (underEdit) tally_.add(&CoreCounters::masterAdmitsUnderEdit);
       tally_.add(effClass(a) == Class::Edit ? &CoreCounters::editAdmits : &CoreCounters::masterAdmits);
       Effect x;
       x.kind = Effect::Kind::Admit;
+      x.job = a.job;
       x.att = a.id;
       x.req = u.req;
       x.unit = i;
@@ -3953,7 +4920,11 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       x.value = u.spec.bytes;
       x.flag = effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None;  // on the master class's child
       u.onChild = x.flag;
-      x.noLoan = lp.noLoanUnits.count(unitRole(u)) > 0 && config_.mutation != Mutation::ClaimExactReplay;
+      // In the winner's turn on the device the room is its own only until this ask is answered: it asks.
+      x.mayOutgrow = i == 0 && a.rounds.size() == 1 && !u.deviceAsk && !a.lastAsk &&
+                     (!a.resized || config_.mutation == Mutation::ResizedEveryAsk);
+      x.noLoan = noLoanRole(lp, unitRole(u)) && config_.mutation != Mutation::ClaimExactReplay;
+      u.noLoanAsked = x.noLoan;
       if (x.noLoan) {
         tally_.add(&CoreCounters::noLoanAdmits);
         tally_.job(a.job, &JobCounts::noLoanAdmits);
@@ -3981,9 +4952,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       const bool paused = effClass(a) == Class::Master && loadPaused_;
       if (paused && config_.mutation != Mutation::LoadGuardIgnored) return changed;
       if (paused) tally_.add(&CoreCounters::masterAdmitsPaused);
-      const std::uint64_t held = heldBytes();
-      const std::uint64_t free = config_.frameLimit > held ? config_.frameLimit - held : 0;
-      if (!winner && free < u.spec.bytes) {
+      if (!winner && !mayTake(a, Take::Grow, u.spec.bytes)) {
         // Only the winner waits to grow; any other attempt whose growth does not fit now goes cold.
         unwindCold(a);
         return true;
@@ -4057,6 +5026,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       x.kind = Effect::Kind::Record;
       x.waitOnRefusal = winner && u.kept;
       x.remake = u.remake;
+      x.job = a.job;
       x.att = a.id;
       x.req = next();
       x.unit = i;
@@ -4077,12 +5047,14 @@ bool Core::admitUnits(Attempt& a, bool winner) {
   }
   if (allRecorded) {
     a.phase = Phase::Recorded;
+    if (lead_.of == std::pair{JobId(a.stream), a.pos}) letGo(true);
     // The whole round recorded, the refused unit with it: the position's bind markers end.
     Position& p = streams_[a.stream].positions[a.pos];
     p.refused = 0;
     p.countedReplay = false;
     p.noLoanUnits.clear();
     p.exactReplay = false;
+    p.lastAsk = false;
     p.reclaimWoke = p.reclaimDeaf = false;
     bindPending_.erase({a.stream, a.pos});
     return true;
@@ -4090,16 +5062,28 @@ bool Core::admitUnits(Attempt& a, bool winner) {
   return changed;
 }
 
+// S6 beyond T_q: whether master work may be granted behind what the GPU runs, whatever the estimates.
+bool Core::mastersMayWait() const {
+  if (!config_.mastersAhead || ledger_.editWaiting) return false;
+  if (editLive_) {
+    if (config_.mutation != Mutation::WaitsBesideEdit) return false;
+  } else if (lastEditNs_ && nowNs_ < lastEditNs_ + config_.editQuietNs) {
+    if (config_.mutation != Mutation::WaitsInQuiet) return false;
+  }
+  return ledger_.submissions() <= config_.mastersAhead + (config_.mutation == Mutation::SecondWaits);
+}
+
 // Every unit of the round in one submission, in unit order, after one credit decision (S6); with packMax above one,
 // recorded rounds of other attempts join it.
 bool Core::submitUnits(Attempt& a) {
   Round& r = round(a);
-  const std::uint32_t packMax = config_.conservative ? 1 : config_.packMax;
+  const auto alone = [&](const Attempt& x) { return streams_[x.stream].positions[x.pos].alone; };
+  const std::uint32_t packMax = config_.conservative || alone(a) ? 1 : config_.packMax;
   if (packMax > 1) {
     // A pack forms from attempts recorded together: wait for one that has everything admitted and is only preparing
     // or recording (finite work that waits on nothing), while the pack has room for it.
     for (const auto& [id, o] : attempts_) {
-      if (id == a.id || o.death != Death::None || o.phase != Phase::Admitting || o.rounds.empty()) continue;
+      if (id == a.id || o.death != Death::None || o.phase != Phase::Admitting || o.rounds.empty() || alone(o)) continue;
       bool ready = true;
       for (const Unit& u : o.rounds.back().units) ready &= u.admitted && u.grownOk;
       if (ready && r.units.size() + o.rounds.back().units.size() <= packMax) return false;
@@ -4125,7 +5109,7 @@ bool Core::submitUnits(Attempt& a) {
   ledger_.editWaiting = editUnsubmitted();
   const bool underEdit = cls == Class::Master && ledger_.editWaiting > 0;
   if (config_.mutation == Mutation::MasterSubmitUnderEdit) ledger_.editWaiting = 0;
-  if (!ledger_.fits(cls, charged)) {
+  if (!ledger_.fits(cls, charged) && !mastersMayWait()) {
     tally_.add(&CoreCounters::creditWaits);
     if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
       // Uncarried debt stops the grant, and its backlog has no serial to complete: flush it (no grant needed).
@@ -4147,7 +5131,7 @@ bool Core::submitUnits(Attempt& a) {
     for (AttemptId id : priority()) {
       if (units >= packMax) break;
       Attempt* o = attempt(id);
-      if (o == &a || o->phase != Phase::Recorded || o->death != Death::None) continue;
+      if (o == &a || o->phase != Phase::Recorded || o->death != Death::None || alone(*o)) continue;
       const std::uint64_t oc = chargeOf(*o);
       if (units + round(*o).units.size() > packMax) continue;
       if (!ledger_.fits(effClass(*o), charged + oc)) continue;
@@ -4173,7 +5157,7 @@ bool Core::submitUnits(Attempt& a) {
       u.submitting = true;
       u.grant = next();
       // The backlog carries a master job's estimate whatever class it was decided at; an edit's is counted apart.
-      ledger_.grant(u.grant, g->cls == Class::Master ? u.spec.estimate : 0);
+      ledger_.grant(u.grant, g->cls == Class::Master ? u.spec.estimate : 0, false, g->cls == Class::Master ? x.req : Req{});
       tally_.add(&CoreCounters::grants);
       if (lent) tally_.add(&CoreCounters::inheritedEstimate, u.spec.estimate);
       x.entries.push_back(Effect::Entry{g->id, i, ri});
@@ -4193,7 +5177,7 @@ bool Core::submitUnits(Attempt& a) {
 bool Core::advance(Attempt& a, bool winner) {
   if (a.death != Death::None) return false;
   if (a.reresolve && a.productWait && config_.mutation != Mutation::KeepParkedProduct) {
-    restartSuperseded(a, pending_.at(a.productWait).kind, a.productWait);
+    restartSuperseded(a, pending_.at(a.productWait).kind, a.productWait, a.productObstacle);
     return true;
   }
   if (a.reresolve && (a.phase == Phase::WaitingClaims || a.phase == Phase::Candidate || a.phase == Phase::Admitting)) {
@@ -4212,6 +5196,7 @@ bool Core::advance(Attempt& a, bool winner) {
         if (u.wait == Unit::Wait::Admit) return false;
     a.reresolve = false;
     a.rounds.clear();
+    letNames(a);
     dropClaimsKeepingAdopted(a);
     a.reads.clear();
     a.ownReads.clear();
@@ -4221,10 +5206,12 @@ bool Core::advance(Attempt& a, bool winner) {
     case Phase::Candidate: {
       // Authorize the new walk only once the failed walk's pins were
       // reaped. The admission guard alone is too late for product creation.
-      if (productWaiters_ && streams_[a.stream].positions[a.pos].unwindWait) return false;
-      if (!winner && (deviceTurn_ || productTurn_)) return false;  // a revoked maker cannot re-take the winner's device room
+      // The winner no more, it waits holding nothing.
+      if (!winner && a.loadWait && config_.mutation != Mutation::RefusedLoaderKeeps) unpin(a);
+      if (ticketWaiters_ && streams_[a.stream].positions[a.pos].unwindWait) return false;
+      if (!winner && !mayTake(a, Take::Walk)) return false;
       if (!takeSurface(a, winner)) return false;
-      if (!takeRanges(a, winner)) return false;
+      if (!takeSet(a, winner)) return false;
       a.phase = Phase::Instantiating;
       a.req = next();
       Effect x;
@@ -4235,19 +5222,25 @@ bool Core::advance(Attempt& a, bool winner) {
       x.stream = a.stream;
       x.pos = a.pos;
       x.flag = a.cold;
+      x.lastAsk = a.lastAsk && config_.mutation != Mutation::LastAskUnsaid;
       x.value = streams_[a.stream].positions[a.pos].learned;
       Pending pd;
       pd.att = a.id;
       pd.kind = Effect::Kind::Instantiate;
       pending_[x.req] = pd;
       ++a.leases;
+      // The winner asks again for what its superseded walk was refused. The room is still its own: no neighbour's walk
+      // starts before the answer, which is what ends the turn.
+      if (const Obstacle refused = std::exchange(a.askAgain, Obstacle::None);
+          winner && refused != Obstacle::None && config_.mutation != Mutation::SupersededLosesTurn)
+        beginProducts(a, refused == Obstacle::Device);
       emit(x);
       return true;
     }
     case Phase::WaitingClaims: {
       bool ready = true;
       for (const auto& [key, gen] : a.reads) {
-        Claim& c = claims_[key];
+        Claim& c = claims_.at(key);
         if (c.gen == gen && c.state == ClaimState::Trusted) continue;
         if (c.gen != gen || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) {
           a.reresolve = true;
@@ -4259,7 +5252,8 @@ bool Core::advance(Attempt& a, bool winner) {
             former->reresolve = true;
             std::erase_if(former->claims, [&](const auto& k) { return k.first == key; });
           }
-          c.state = ClaimState::Abandoned;
+          pass(key, c, ClaimState::Abandoned);
+          loose_.push_back(key);
           tally_.add(&CoreCounters::takeovers);
           a.reresolve = true;
           return true;
@@ -4282,6 +5276,27 @@ bool Core::advance(Attempt& a, bool winner) {
     default:
       return false;
   }
+}
+
+Core::Head Core::head(std::uint32_t stream) const {
+  const Stream& st = streams_.at(stream);
+  const Attempt* a = st.head < st.positions.size() ? attempt(st.positions[st.head].current) : nullptr;
+  if (!a || a->death != Death::None) return {st.head};
+  return {st.head, a->phase};
+}
+
+// Read from what is there: the first position's last round is clean (each retry before it may have met one more size
+// nobody had learned) or committed, or a later one has begun (so the window was open).
+bool Core::windowOpen(const Stream& st, std::uint32_t end) const {
+  if (!config_.firstAlone || config_.mutation == Mutation::WindowOpensAtOnce) return true;
+  if (st.head) return true;
+  const Attempt* a = attempt(st.positions[0].current);
+  const Phase opens = config_.mutation == Mutation::WindowOpensAtSubmit ? Phase::Submitted : Phase::Final;
+  if (a && a->death == Death::None &&
+      (a->phase >= opens || (config_.mutation == Mutation::WindowOpensAtRetry && a->rounds.size() > 1))) return true;
+  for (std::uint32_t p = 1; p < end; ++p)
+    if (const Position& later = st.positions[p]; later.describing || later.described) return true;
+  return false;
 }
 
 void Core::startAttempts() {
@@ -4308,14 +5323,17 @@ void Core::startAttempts() {
     a.stream = si;
     a.pos = p;
     a.cls = jobs_.at(jid).spec.cls;
-    bool cold = false;
-    for (const auto& [k, r] : attRecords_)
-      if (r.job == jid && r.stream == st.index && r.pos == p) cold = true;  // a re-admission is cold
-    a.cold = (cold || pos.learned > 0) && config_.mutation != Mutation::ReplayWarmAgain;
+    bool again = std::exchange(pos.tried, true);  // a re-admission is cold
+    if (config_.mutation == Mutation::AttemptSearchesRecords)
+      for (const auto& [id, r] : attRecords_) again |= r.job == jid && r.stream == st.index && r.pos == p;
+    a.cold = (again || pos.learned > 0) && config_.mutation != Mutation::ReplayWarmAgain;
+    a.lastAsk = pos.lastAsk;
     attRecords_[a.id] = AttemptRecord{jid, st.index, p, a.cold, Cause::None};
     pos.current = a.id;
     tally_.add(&CoreCounters::attempts);
+    editsAlive_ += a.cls == Class::Edit;
     attempts_[a.id] = std::move(a);
+    orderStands_ = false;
     guard(attempts_[pos.current], false);
   };
   if (config_.conservative) {
@@ -4337,21 +5355,23 @@ void Core::startAttempts() {
     if (w) startAt(streams_[w->first].job, w->first, w->second);
     return;
   }
-  for (auto& [jid, j] : jobs_) {
+  for (const JobId jid : openJobs_) {
+    const Job& j = jobs_.at(jid);
     if (j.stopped) continue;
     for (std::uint32_t si : j.streams) {
       Stream& st = streams_[si];
       if (st.finishing || st.finished) continue;
-      const std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
+      std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
+      if (st.head + 1 < end && !windowOpen(st, end)) end = st.head + 1;
       for (std::uint32_t p = st.head; p < end; ++p) startAt(jid, si, p);
     }
   }
 }
 
 void Core::commitHeads() {
-  for (std::uint32_t si = 0; si < streams_.size(); ++si) {
+  for (const std::uint32_t si : openStreams_) {
     Stream& st = streams_[si];
-    if (st.committing || st.finished || st.finishing) continue;
+    if (st.committing || st.finishing) continue;
     Job& j = jobs_.at(st.job);
     if (j.stopped) continue;
     if (st.head >= st.positions.size()) continue;
@@ -4379,11 +5399,11 @@ void Core::commitHeads() {
 }
 
 void Core::finishStreams() {
-  for (std::uint32_t si = 0; si < streams_.size(); ++si) {
+  for (const std::uint32_t si : openStreams_) {
     Stream& st = streams_[si];
-    if (st.finished || st.finishing || st.committing) continue;
+    if (st.finishing || st.committing) continue;
     const Job& j = jobs_.at(st.job);
-    const bool complete = st.head >= st.positions.size();
+    const bool complete = st.head >= st.positions.size() && (!st.open || config_.mutation == Mutation::DryStreamEnds);
     if (!complete && !j.stopped) continue;
     st.finishing = true;
     Effect f;
@@ -4405,7 +5425,7 @@ bool Core::producerRunnable(const Attempt& p, Key key) const {
   const Round& r = p.rounds.back();
   std::optional<std::uint32_t> k;
   for (std::uint32_t i = 0; i < r.units.size(); ++i)
-    if (r.units[i].spec.publishes && *r.units[i].spec.publishes == key) k = i;
+    if (writes(r.units[i], key)) k = i;
   if (!k) return false;
   const Unit& pu = r.units[*k];
   // The last write is submitted, and no verdict asks for it again: its completion ends the wait.
@@ -4483,13 +5503,13 @@ void Core::takeOver(Attempt& w, AttemptId victim) {
   if (!p || p->death != Death::None) return;
   std::vector<Key> keys;
   for (const auto& [key, gen] : w.reads)
-    if (claims_[key].gen == gen && claims_[key].producer == victim) keys.push_back(key);
+    if (claims_.at(key).gen == gen && claims_.at(key).producer == victim) keys.push_back(key);
   tally_.add(&CoreCounters::takeovers);
   if (isWinner(w)) lostToWinner(*p);
   cause(*p, Cause::Revoked);
   kill(*p, Death::Revoked);  // abandons its unsubmitted claims and wakes `w` to re-resolve
   for (Key key : keys) {
-    Claim& c = claims_[key];
+    Claim& c = claims_.at(key);
     if (c.state != ClaimState::Abandoned) continue;
     pastReaders_.push_back(ReaderCount{key, c.gen, std::uint32_t(c.consumers.size())});
     ++c.gen;
@@ -4513,6 +5533,7 @@ void Core::takeOver(Attempt& w, AttemptId victim) {
 std::set<AttemptId> Core::lentEdit() const {
   std::set<AttemptId> lent;
   if (config_.editDependency != EditDependency::Inherit || config_.mutation == Mutation::NoEditDependency) return lent;
+  if (!editsAlive_) return lent;
   for (bool grew = true; grew;) {
     grew = false;
     for (const auto& [id, a] : attempts_) {
@@ -4538,6 +5559,7 @@ Class Core::effClass(const Attempt& a) const {
 // Edit attempts (or masters lent an edit's class) whose current round is not yet submitted: while any is, no master
 // unit is granted (S5, S6).
 std::uint32_t Core::editUnsubmitted() const {
+  if (!editsAlive_) return 0;
   const std::set<AttemptId> lent = lentEdit();
   std::uint32_t n = 0;
   for (const auto& [id, a] : attempts_) {
@@ -4570,7 +5592,7 @@ bool Core::editAdmissible() const {
 bool Core::unitSubmittedOrSubmitting(const Attempt& p, Key key) const {
   if (p.rounds.empty()) return false;
   for (const Unit& u : p.rounds.back().units)
-    if (u.spec.publishes && *u.spec.publishes == key) return u.submitted || u.submitting;
+    if (writes(u, key)) return u.submitted || u.submitting;
   return false;
 }
 
@@ -4580,7 +5602,8 @@ bool Core::unitSubmittedOrSubmitting(const Attempt& p, Key key) const {
 // submitted is waited on (that ends without the edit). The rework is the producer's unsubmitted round, counted.
 void Core::editClaims() {
   if (config_.editDependency != EditDependency::Takeover || config_.mutation == Mutation::NoEditDependency) return;
-  for (AttemptId id : priority()) {
+  if (std::ranges::none_of(openJobs_, [&](JobId id) { return jobs_.at(id).spec.cls == Class::Edit; })) return;
+  for (const AttemptId id : std::vector(priority())) {  // a copy: a takeover ends attempts
     Attempt* e = attempt(id);
     if (!e || e->death != Death::None || e->cls != Class::Edit) continue;
     std::vector<AttemptId> victims;
@@ -4605,23 +5628,22 @@ void Core::editClaims() {
 void Core::pump() {
   for (int pass = 0; pass < 256; ++pass) {
     const std::size_t before = out_->size();
+    const auto head = winnerHead();
     reserveStep();
-    if (config_.mutation != Mutation::CoverAtAnswerOnly && config_.mutation != Mutation::DisplacedGrowerWaits)
-      unwindDisplacedWaiters();
+    settleLead();
     coverWinner();
     editClaims();
     winnerClaims();
     finishStreams();
     commitHeads();
+    settleRanges();
     startAttempts();
     bool changed = false;
     const AttemptId w = winnerAttempt();
-    for (AttemptId id : priority()) {
-      Attempt* a = attempt(id);
-      if (!a) continue;
-      changed |= advance(*a, id == w);
-    }
-    if (!changed && out_->size() == before) break;
+    const std::vector<AttemptId> order = priority();  // a copy: a step of one attempt can have the order made again
+    for (AttemptId id : order)
+      if (Attempt* a = attempt(id)) changed |= advance(*a, id == w);
+    if (!changed && out_->size() == before && head == winnerHead()) break;  // a lead passed in this pass is settled
   }
   // An admission waiting at the pool's bound with nothing in flight: no completion will call its waiter (the layer calls
   // it only once its retry gets further), so the reclaim step is asked now (gpu.h, "Release").
@@ -4631,7 +5653,7 @@ void Core::pump() {
     reclaimDue_ = true;
     maybeReclaim();
   } else if (config_.reclaimThread) {
-    if (productWaiters_ || winnerRoomWait() || !bindWaiting_.empty()) maybeReclaim();
+    if (ticketWaiters_ || winnerRoomWait() || !bindWaiting_.empty()) maybeReclaim();
   } else {
     bool waiting = false;
     for (const auto& [id, a] : attempts_)
@@ -4640,28 +5662,18 @@ void Core::pump() {
     for (const auto& [req, p] : pending_)
       waiting |= p.roomWait && config_.mutation != Mutation::ReclaimForLiveOnly &&
                  !(p.kind == Effect::Kind::Record && config_.mutation == Mutation::BindAloneNoReclaim);
-    for (const auto& [rid, r] : ranges_) waiting |= r.waiting;
+    for (const auto& [id, a] : attempts_) waiting |= a.death == Death::None && a.loadWait;
     waiting |= winnerRoomWait() || !bindWaiting_.empty();  // a refused bind's room condition included
     if (waiting) maybeReclaim();
   }
   // A queued copy whose debt no attempt will carry (its job stopped or cancelled, nothing left to submit) is drained by
   // a flush, which needs no grant: no debt is left without a serial to retire it (S6).
-  if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
+  if (ledger_.uncarriedDebt()) {
     // ... and when a resident wait would strand it: its staging returns only once a serial carries it.
     bool carrier = false, residentWait = false;
     for (const auto& [id, a] : attempts_) carrier |= a.death == Death::None && a.phase != Phase::Committed;
-    for (const auto& [rid, r] : ranges_) residentWait |= r.waiting;
-    if (!carrier || deviceWait() || (residentWait && config_.mutation != Mutation::ResidentWaitStrandsDebt)) {
-      Effect f;
-      f.kind = Effect::Kind::Flush;
-      f.req = next();
-      Pending pp;
-      pp.kind = Effect::Kind::Flush;
-      pending_[f.req] = pp;
-      flushOut_ = true;
-      tally_.add(&CoreCounters::flushes);
-      emit(f);
-    }
+    for (const auto& [id, a] : attempts_) residentWait |= a.death == Death::None && (a.roomShort || a.loadWait);
+    if (!carrier || deviceWait() || (residentWait && config_.mutation != Mutation::ResidentWaitStrandsDebt)) flushDebt();
   }
 }
 
@@ -4682,17 +5694,31 @@ std::string Core::failureText(JobId id) const {
   return it == jobs_.end() ? std::string{} : it->second.text;
 }
 
+std::optional<std::pair<std::uint32_t, std::uint32_t>> Core::failedAt(JobId id) const {
+  auto it = jobs_.find(id);
+  return it == jobs_.end() ? std::nullopt : it->second.failedAt;
+}
+
 std::uint32_t Core::committed(JobId id, std::uint32_t stream) const {
   auto it = jobs_.find(id);
   if (it == jobs_.end() || stream >= it->second.streams.size()) return 0;
-  std::uint32_t n = 0;
-  for (const Position& p : streams_[it->second.streams[stream]].positions) n += p.committed;
-  return n;
+  return streams_[it->second.streams[stream]].committed;
+}
+
+std::uint32_t Core::positions(JobId id, std::uint32_t stream) const {
+  const auto it = jobs_.find(id);
+  if (it == jobs_.end() || stream >= it->second.streams.size()) return 0;
+  return std::uint32_t(streams_[it->second.streams[stream]].positions.size());
 }
 
 bool Core::attemptDead(AttemptId id) const {
   const Attempt* a = attempt(id);
   return !a || a->death != Death::None;
+}
+
+std::uint64_t Core::lastRound(AttemptId id) const {
+  const Attempt* a = attempt(id);
+  return a ? streams_[a->stream].lastRound : 0;
 }
 
 Phase Core::phase(AttemptId id) const {
@@ -4745,13 +5771,7 @@ std::string Core::waitHolds() const {
       continue;
     }
     bool room = false;
-    for (const Unit& u : a.rounds.back().units) {
-      if (u.kept) return "wait-hold (i): a non-winner kept a refused placement";
-      // (i) A growth asked while its attempt holds frames: only the winner waits so (a displaced grower unwinds).
-      if (u.wait == Unit::Wait::GrowDone && heldBy(a) > 0)
-        return "wait-hold (i): attempt " + std::to_string(id) + " waits to grow while holding, and is not the winner";
-      room |= u.wait == Unit::Wait::Room;
-    }
+    for (const Unit& u : a.rounds.back().units) room |= u.wait == Unit::Wait::Room;
     // (ii) A parked admission is not (i): its ask is a separate request that holds nothing. What its attempt holds
     // meanwhile is revocable, or is a frame its own submitted work uses, which drains at that work's completion.
     if (room && heldBy(a) > 0 && !revocableAttempt(a))
@@ -4764,51 +5784,31 @@ std::string Core::waitHolds() const {
                  ", neither revocable nor used by its submitted work";
       }
   }
-  // (ii), resident: a non-winner's range waiting for room is a park in both scopes. Its maker is a candidate (ranges are
-  // taken before instantiation; a candidate holds no frame) that is revocable, and its resident holding is its own
-  // unpublished range, retired at its death. An allocating range holds nothing (its refused allocation is the ask); a
-  // staging one holds its allocation. Neither is (i): that clause is about frames; resident and staged requests answer
-  // only none, wait or never, so a resident wait cannot draw a holder-ends refusal; and growth-first orders frame growth
-  // only.
+  // (ii), resident: a loser whose load was refused waits holding nothing. Its set was let go with the refusal, and it is
+  // a candidate, which holds no frame.
   bool residentWait = false;
-  for (const auto& [rid, r] : ranges_) {
-    residentWait |= r.waiting;
-    if (r.waiting && r.maker && r.maker != w)
-      if (const Attempt* m = attempt(r.maker); m && m->death == Death::None)
-        if (m->phase != Phase::Candidate || heldBy(*m) > 0 || !revocableAttempt(*m))
-          return "wait-hold (ii): range " + std::to_string(rid) + " waits for resident room for attempt " +
-                 std::to_string(r.maker) + ", a non-winner past its candidate step, holding pool memory or not revocable";
+  for (const auto& [id, a] : attempts_) {
+    if (a.death != Death::None) continue;
+    residentWait |= a.roomShort || a.loadWait;
+    if (a.loadWait && id != w && a.pinned)
+      return "wait-hold (ii): attempt " + std::to_string(id) + " waits for a load that was refused and holds its set";
   }
-  if (!residentWait) return {};
-  // (iii) While a range waits for resident room, every resident return comes by an event that needs no pool request: a
-  // queued copy's staging has a flush in flight (ResidentWaitStrandsDebt leaves it to a later submission); a carried
-  // copy's staging returns at its carrier's completion on the GPU; an unpublished range's live maker is a candidate
-  // holding nothing in the pool (its return is its death or its own copy's carrier). A published range has no return
-  // (resident-wait-behind-published: point (1)'s open item, which point (3)'s eviction closes).
-  if (ledger_.uncarriedDebt() && !flushOut_)
-    return "resident (iii): a queued copy's staging returns only with a later submission while a range waits for room";
-  for (const auto& [rid, r] : ranges_) {
-    if (r.state != Range::State::Allocated && r.state != Range::State::Staging && r.state != Range::State::Staged &&
-        !(r.state == Range::State::Allocating && !r.waiting))
-      continue;
-    const Attempt* m = attempt(r.maker);
-    if (!m || m->death != Death::None) continue;  // its answer retires it
-    if (m->phase != Phase::Candidate || heldBy(*m) > 0)
-      return "resident (iii): range " + std::to_string(rid) + " holds resident memory for attempt " +
-             std::to_string(r.maker) + ", which is past its candidate step or holds pool memory";
-  }
+  // (iii) While an attempt waits for resident room, every resident return comes by an event that needs no pool request:
+  // a queued copy's staging has a flush in flight (ResidentWaitStrandsDebt leaves it to a later submission), a carried
+  // one's returns at its carrier's completion, and a set is let go by its attempts' own ends or the winner's revocation.
+  if (residentWait && ledger_.uncarriedDebt() && !flushOut_)
+    return "resident (iii): a queued copy's staging returns only with a later submission while an attempt waits for room";
   return {};
 }
 
-bool Core::quiescent() const {
-  for (const auto& [id, j] : jobs_)
-    if (!j.finished) return false;
+bool Core::quiescent() const { return openJobs_.empty() && atRest(); }
+
+bool Core::atRest() const {
   // Every request answered (trust marks, room waiters, allocations, flushes) and every submission final: nothing the
   // layer or a sink can still call back about.
-  if (!pending_.empty()) return false;
+  if (!pending_.empty() || !holds_.empty()) return false;
   if (ledger_.backlog || !ledger_.grants.empty()) return false;  // credit or debt not yet returned
-  for (const auto& [s, sub] : submissions_)
-    if (!sub.final) return false;
+  if (!unfinished_.empty()) return false;
   return attempts_.empty() || std::all_of(attempts_.begin(), attempts_.end(), [](const auto& kv) {
            return kv.second.phase == Phase::Committed && kv.second.leases == 0;
          });
@@ -4831,6 +5831,10 @@ std::string Core::describe() const {
             std::to_string(int(u.wait)) + (u.recorded ? " rec" : "") + (u.submitted ? " sub" : "") + "]");
     add("\n");
   }
+  for (const auto& [id, h] : holds_)
+    for (const auto& [f, of] : h.frames)
+      add("  hold of att " + std::to_string(id) + " from frame " + std::to_string(f) + " " + std::to_string(of.bytes) +
+          (of.child ? " child" : "") + (h.discarding ? " discarding" : "") + "\n");
   return o;
 }
 
@@ -4860,8 +5864,12 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   h(pendingNext_);
   h(countAsked_);
   h(flushOut_);
-  h(deviceTurn_);
-  h(productTurn_);
+  h(lead_.deviceTurn);
+  h(lead_.productTurn);
+  h(lead_.productTurn && lead_.productTurnDevice);
+  // The position is the winner's (passLead), hashed for the mutants that keep it.
+  if (!lead_.heldOut.empty()) h(std::uint64_t(lead_.of->first) << 32 ^ lead_.of->second ^ 0x401d000000000000ull);
+  for (const auto& [s, p] : lead_.heldOut) h(std::uint64_t(s) << 32 ^ p ^ 0x401e000000000000ull);
   h(readmitting_);
   h(reclaimOut_);
   h(reclaimDue_);
@@ -4874,12 +5882,14 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   }
   for (const Stream& st : streams_) {
     h(st.head);
+    h(std::uint64_t(st.positions.size()) << 1 | st.open);
     h(st.committing | st.draining << 1 | st.finishing << 2 | st.finished << 3);
     h(st.lastRound ^ 0x1a570000ull);
     h(st.drainReq);
     for (const Position& p : st.positions)
       h(std::uint64_t(p.current) << 8 | p.described | p.describing << 1 | p.committed << 2 | p.stopped << 3 |
-        std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.bindWait != 0) << 39 |
+        std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.alone) << 38 |
+        std::uint64_t(p.bindWait != 0) << 39 |
         std::uint64_t(p.unwindWait) << 36 |
         std::uint64_t(p.countedReplay) << 34 | std::uint64_t(p.reclaimWoke) << 32 | std::uint64_t(p.reclaimDeaf) << 33);
     for (const Position& p : st.positions) {
@@ -4887,15 +5897,20 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
       h(p.bindWait);
       h(p.refused);
       h(p.returning);
-      for (const auto& [i, n] : p.lostNeeds) h(std::uint64_t(i) << 48 ^ n ^ 0x10580000ull);
+      for (const auto& [i, n] : p.lostNeeds) h(i << 48 ^ n ^ 0x10580000ull);
       if (p.exactReplay) h(0x105a0000ull);
+      if (p.lastAsk) h(0x105b1000ull);
+      if (p.tried) h(0x105d0000ull);
       for (std::uint64_t r : p.noLoanUnits) h(r ^ 0x10590000ull);
+      for (std::uint64_t r : p.holdNoLoan) h(r ^ 0x10560000ull);
     }
     for (auto s : st.surfaces) h(std::uint64_t(s));
     for (auto o : st.surfaceOwner) h(o);
   }
   for (const auto& [id, a] : attempts_) {
     h(id);
+    if (a.lastAsk) h(0x105b2000ull);
+    if (a.resized) h(0x105b3000ull);
     h(std::uint64_t(a.phase) | std::uint64_t(a.death) << 8 | std::uint64_t(a.leases) << 16 | std::uint64_t(a.cold) << 32 |
       std::uint64_t(a.reresolve) << 33 | std::uint64_t(a.holdsOutput) << 34 |
       std::uint64_t(a.sourcesLost) << 36 | std::uint64_t(a.coverDeferred) << 37 | std::uint64_t(bool(a.productWait)) << 38 |
@@ -4905,6 +5920,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     if (config_.mutation == Mutation::CoverWaitLatched) h(a.coverLatch);
     h(a.retries);
     for (Key k : a.adopted) h(k ^ 0xad00000000ull);
+    if (a.askAgain != Obstacle::None) h(std::uint64_t(a.askAgain) ^ 0xad10000000ull);
     h(a.req);
     if (a.productWait) {
       h(a.productWait);
@@ -4917,7 +5933,11 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
       h(0xabcd);
       for (const Unit& u : r.units) {
         h(u.frame);
-        if (u.wait == Unit::Wait::Room) h(u.requestBytes);
+        if (u.wait == Unit::Wait::Room) {
+          h(u.requestBytes);
+          h(std::uint64_t(u.obstacle));
+          h(u.postponed);
+        }
         if (u.kept) {
           h(0x4b45505400000000ull | std::uint64_t(u.obstacle));
           h(u.requestBytes);
@@ -4927,16 +5947,21 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
         h(u.req);
         h(u.grant);
         h(u.trustReq);
+        if (u.deviceAsk) h(0x105c0000ull);
         h(std::uint64_t(u.wait) | u.admitted << 8 | u.grownOk << 9 | u.roomSeen << 10 | u.prepared << 11 |
           u.preparing << 12 | u.recording << 13 | u.recorded << 14 | u.recLive << 15 | u.submitting << 16 |
           u.submitted << 17 | u.done << 18 | u.dropped << 19 | u.retry << 20 | u.reject << 21 | u.trustAsked << 22 |
           u.trusted << 23 | std::uint64_t(u.growDone ? 1 + *u.growDone : 0) << 24 | std::uint64_t(u.outcome) << 28);
+        if (!u.holdRefused.empty()) h(0x105e0000ull);
+        if (u.noLoanAsked && !u.admitted) h(0x105f0000ull);  // from the admission on, its frame's (above)
         h(u.serial);
         h(u.segsDone);
         h(u.errors);
         h(u.demand);
         h(u.countBefore);
         h(u.spec.bytes);
+        if (!u.spec.producer)
+          for (const Key k : u.spec.publishes) h(k ^ 0x40570000ull);
         h(std::uint64_t(u.regrows) | std::uint64_t(u.refusedDone) << 8 | std::uint64_t(u.granted) << 9 |
           std::uint64_t(u.onChild) << 10);
       }
@@ -4944,11 +5969,15 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     for (const auto& [k, g] : a.claims) h(k << 20 ^ g);
     for (const auto& [k, g] : a.reads) h(k << 21 ^ g);
     for (const auto& [k, g] : a.ownReads) h(k << 22 ^ g);
-    for (RangeId r : a.pinned) h(r);
+    h(std::uint64_t(a.pinned) | std::uint64_t(a.roomShort) << 1 | std::uint64_t(a.loadAsk) << 2 |
+      std::uint64_t(a.loadRefused) << 3 |
+      std::uint64_t(a.loadObstacle) << 4 | std::uint64_t(a.loads) << 8 | a.loadRequest << 16);
+    h(a.loadWait);
     for (Serial s : a.outstanding) h(s);
     for (Serial s : a.serials) h(s ^ 0x5555);
     for (const auto& [u, d] : a.demands) h(std::uint64_t(u) << 48 ^ d);
   }
+  h(genFloor_);
   for (const auto& [k, c] : claims_) {
     h(k);
     h(c.gen << 8 | std::uint64_t(c.state));
@@ -4957,14 +5986,23 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   }
   for (const auto& [id, r] : ranges_) {
     h(id);
-    h(std::uint64_t(r.state) | std::uint64_t(r.waiting) << 8 | std::uint64_t(r.roomSeen) << 9 |
-      std::uint64_t(r.trusted) << 10 | std::uint64_t(r.need.staged) << 11);
-    h(r.maker);
-    h(r.req);
+    h(std::uint64_t(r.state) | std::uint64_t(r.trusted) << 8 | r.staging << 16);
+    h(r.idleIn);
     h(r.carrier);
     h(r.debt);
     h(r.countBefore);
-    h(r.stagingHeld);
+  }
+  for (const auto& [id, c] : sets_) {
+    h(id << 8 | c.pins);
+    for (const auto& [stream, pos] : c.named) h(std::uint64_t(stream) << 32 | pos);
+  }
+  for (const IdleSet& i : idle_) {
+    bool any = false;
+    for (const RangeId id : i.left) {
+      if (!listedIn(i, id)) continue;
+      if (!std::exchange(any, true)) h(0x1d1e000000000000ull ^ i.id);
+      h(id);
+    }
   }
   for (const auto& [s, sub] : submissions_) {
     h(s);
@@ -4976,11 +6014,20 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     h(f.att);
     h(f.bytes);
     h(f.releasing | std::uint64_t(f.recordings) << 2 | std::uint64_t(f.child) << 40);
+    if (f.noLoan) h(0x105c0000ull);
+  }
+  for (const auto& [id, x] : holds_) {
+    h(id ^ 0x105d0000ull);
+    h(x.discarding | x.frames.size() << 1);
+    for (const auto& [f, of] : x.frames) {
+      h(f);
+      h(of.bytes << 1 | of.child);
+    }
   }
   for (const auto& [r, p] : pending_) {
     h(r);
-    h(std::uint64_t(p.kind) | std::uint64_t(p.roomWait) << 8 | std::uint64_t(p.deviceProduct) << 9);
-    if (p.deviceProduct) h(p.att);
+    h(std::uint64_t(p.kind) | std::uint64_t(p.roomWait) << 8 | std::uint64_t(p.onDevice) << 9);
+    if (p.onDevice) h(p.att);
     if (p.kind == Effect::Kind::Reclaim) {
       h(p.probe);
       if (p.probe) h(p.returnsEpoch != returnsEpoch_);  // equality matters, not the absolute epoch
@@ -4994,12 +6041,14 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   h(reserveHeld_);
   h(lastEditNs_ ? 1 : 0);
   h(editLive_);
+  if (config_.mastersAhead) h(lastEditNs_ && nowNs_ < lastEditNs_ + config_.editQuietNs);
   for (const auto& [st, ps] : bindPending_) h(std::uint64_t(st) << 32 | ps | std::uint64_t(1) << 63);
   for (const auto& [r, g] : ledger_.grants) {
     h(r);
     h(g.estimate);
     h(g.serial);
     h(g.debt);
+    if (config_.mastersAhead) h(g.submission);
   }
 }
 

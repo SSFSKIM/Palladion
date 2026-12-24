@@ -10,14 +10,17 @@ the corresponding copies.
 
 from __future__ import annotations
 
+import contextlib
 import weakref
+from dataclasses import replace
 
 import numpy as np
 
-from palladion.core import Node
+from palladion.core import Node, PaintUse
 
 from . import stepping as _stepping
 from .stepping import CALL
+from .handle import Mobject
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -40,6 +43,7 @@ def copy_node(node: Node, memo: dict) -> Node:
         if got is not None:  # copied before (a member first, in one deep copy): that copy goes here
             b.parent.children[b.parent.children.index(b)] = got
             got.parent = b.parent
+            memo[id(b)], memo["dropped", id(b)] = got, b  # what the copy names is that one too (`_name`)
             continue
         memo[id(a)] = b
         b.__dict__.pop("_palladion_owner", None)
@@ -48,8 +52,6 @@ def copy_node(node: Node, memo: dict) -> Node:
 
 
 def _copy_value(v, memo: dict):
-    from .handle import Mobject
-
     if isinstance(v, Mobject):
         return _copy_handle(v, memo)
     if isinstance(v, Node):
@@ -72,9 +74,34 @@ def _copy_value(v, memo: dict):
     return v
 
 
+SHADOW = [0]  # > 0 while a copy is made that nothing draws, to be read and thrown away: a copy no author has
+
+
+@contextlib.contextmanager
+def shadowing():
+    SHADOW[0] += 1
+    try:
+        yield
+    finally:
+        SHADOW[0] -= 1
+
+
 def copy_handle(handle, memo: dict):
     _prepare(handle, memo)
-    return _copy_handle(handle, memo)
+    new = _copy_handle(handle, memo)
+    _name(memo)
+    return new
+
+
+def _name(memo: dict) -> None:
+    """The copied nodes that name others (a shadow its object, a path its paint) name the copies of those."""
+    for n in list(memo.values()):
+        if isinstance(n, Node):
+            for name in n.NAMES:
+                use = getattr(n, name)
+                at = use.node if isinstance(use, PaintUse) else use
+                if at is not None and (new := memo.get(id(at))) is not None and new is not at:
+                    setattr(n, name, replace(use, node=new) if isinstance(use, PaintUse) else new)
 
 
 def _prepare(handle, memo: dict, family=None):
@@ -83,6 +110,9 @@ def _prepare(handle, memo: dict, family=None):
         call.refuse_copy(handle)
     if family is None:
         family = _handles(handle)
+    for h in family:
+        if (keep := getattr(h, "keep_room", None)) is not None:
+            keep()  # the room of an item that changes, as its copy is laid out in it
     if memo:
         _share_declarations(family, memo)
     _copy_top_nodes(family, memo)
@@ -98,6 +128,8 @@ def _copy_handle(handle, memo: dict):
     new.__dict__["_parents"] = {}  # first: a copy reached again through its own values links to it
     for name, v in list(vars(handle).items()):
         if name in ("_members_view", "_slot_owner", "_cut_view"):  # no cached views or external slot links
+            continue
+        if name == "_fill_said":  # by the timeline's statements of the original (`animate.fills`)
             continue
         if name in ("_taken_by", "_read_only", "_named", "_edits"):  # a copy is a new handle: not taken, named
             # by no item, and the author's to write
@@ -122,8 +154,17 @@ def _copy_handle(handle, memo: dict):
 
         current = c[1] is authored(handle.node, "translation")
         new.__dict__["_correction"] = (_copy_value(c[0], memo), authored(new.node, "translation")) if current else None
+    if new.__dict__.get("_updaters"):
+        from palladion.animation.updaters import link
+
+        new.__dict__["_updaters_copied"] = True
+        link(new)
     for m in new.__dict__.get("_submobjects", ()):
         m._parents[id(new)] = weakref.ref(new)
+    if new.node is not None and handle.node is not new.node:
+        from palladion.paint.node import copied
+
+        copied(handle.node, new.node, memo, SHADOW[0] > 0)
     if new.node is not None and new._owns_members():
         from .membership import register_owner
 
@@ -154,9 +195,18 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     still maps. `memo` is `copy.deepcopy`'s, shared across one deep copy."""
     from .frame import affine_vector
     from .membership import held, owner_of, scene_affine
+    from .owner import LayoutOwner
+    from .slots import copy_slot, shifted
+    from .typeset import Typeset
     from .values import point
 
+    from .layer import line_scale, widen
+
     memo = {} if memo is None else memo
+    family = _handles(handle) if family is None else family
+    for h in family:  # an item's own transform is its offset from its slot, whatever a read of it centred before
+        if isinstance(h, Typeset) and h._in_container():
+            h._uncentre()
     family = _prepare(handle, memo, family)
     before = {id(h) for h in family if id(h) in memo}
     new = _copy_handle(handle, memo)
@@ -174,13 +224,28 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
             if baked is not None:
                 A, b = baked
                 Ai = np.linalg.inv(A)
+                item, back = isinstance(o, LayoutOwner), memo[id(orig)]
+                if item and isinstance(orig, Typeset) and "_correction" not in orig.__dict__:
+                    back.__dict__.pop("_correction", None)
                 _bake(orig, memo, Ai, point(affine_vector(Ai, [-c for c in b], np.zeros(3))), held)
+                if (wider := line_scale(o)) != 1:
+                    widen(back, 1 / wider, Ai)
+                if item:  # an item again, in the copy of its container
+                    copy_slot(back, orig, shifted(orig))
             continue
-        if o is None or id(o) in memo:
+        if o is None or id(o) in memo or id(orig) not in memo:  # not in it: a part of what a Transform replaced
             continue
         A, b = scene_affine(orig)
+        item, new_item = isinstance(o, LayoutOwner), memo[id(orig)]
+        if item and isinstance(orig, Typeset):
+            new_item._leave_container(orig)
         _bake(orig, memo, A, point(b), held)
+        if (wider := line_scale(o)) != 1:
+            widen(new_item, wider, A)
+        if item:  # a container the copy joins places it anew
+            copy_slot(new_item, None, affine_vector(A, shifted(orig), np.zeros(3)))
         memo[("placed", id(orig))] = (A, b)
+    _name(memo)
     return new
 
 
@@ -210,16 +275,21 @@ def _share_declarations(family, memo: dict):
             _alias(glyph, copied, memo)
 
 
-def copy_at_poses(handle, family, poses: dict, memo: dict):
+def copy_at_poses(handle, family, poses: dict, memo: dict, line: int):
     """Copy the played parts of a graph first, then assemble the rest around them.
     Both names of a placed object (the authored handle and its shadow) designate
-    one copy, including its node. No copy ever imports the shadow itself."""
+    one copy, including its node. No copy ever imports the shadow itself. `line` is
+    where the plays stand in the order the script made things."""
+    from .animate import fills
+    from .slots import copied_at_pose
+
     for real in family:
         shadow = poses.get(id(real))
         if shadow is None:
             continue
         if id(shadow) not in memo:
             copy_placed(shadow, memo)
+            copied_at_pose(memo[id(shadow)], real, shadow)
         new = memo[id(shadow)]
         # A member played via a collection may already be in scene coordinates
         # in the shadow graph. Rejoining its real owner must undo that bake too.
@@ -227,6 +297,7 @@ def copy_at_poses(handle, family, poses: dict, memo: dict):
         if id(real) not in memo and placed in poses:
             memo[placed] = poses[placed]
         _alias(real, new, memo)
+        new._unfilled = not fills(real, line)
 
     return copy_placed(handle, memo, family=family)
 
@@ -328,6 +399,8 @@ def _handles(handle) -> list:
 
 
 def _bake(orig, memo: dict, A: np.ndarray, b, held) -> None:
+    from .slots import note_shift
+
     new = memo[id(orig)]
     if new._carries():
         try:
@@ -339,6 +412,7 @@ def _bake(orig, memo: dict, A: np.ndarray, b, held) -> None:
                             "own node has a shear, which a node's transform cannot hold: copy the outer owner "
                             "instead") from e
         new._shift_own(b)
+        note_shift(new)
     elif new._owns_members():  # a grouping owner holds no transform: its members take the mapping
         for h in held(orig):
             _bake(h, memo, A, b, held)

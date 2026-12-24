@@ -34,8 +34,15 @@ def generate(old, out):
     (out / "palladion").mkdir(exist_ok=True)
     emit("palladion/msaa", (old / "../common/palladion/msaa.slang").read_text())
     emit("half16", (old / "half16.slang").read_text())
-    for name in ("list", "depth", "card_map"):
+    for name in ("depth", "card_map"):
         emit("tier1_" + name, read(name))
+    # The glass of engine.shutter wants the nearest layer's depth beside its draw: the depth as a half above the draw's
+    # code, so that the largest is the nearest, and of equal ones the later draw.
+    emit("tier1_list", replace(read("list"), "    if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;", """#if defined(VIEW_GLASS) && defined(VIEW_RESOLVE)
+    if (acc.front == kNoDraw) acc.front = f2h(keptDepth(f.z, gScene.layer->range)) << 16 | (draw + 0x400u);
+#else
+    if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;
+#endif"""))
 
     card = read("card")
     glyph = card[card.index("struct CardGlyph {"):card.index("struct CardParams {")]
@@ -48,7 +55,10 @@ import palladion.gpu.bump;
 #else
 """ + glyph + '#include "raster.slang"\n#endif\n'
     emit("tier1_scene", section(read("scene"), "struct SceneParams {", "ParameterBlock<SceneParams> gScene;", bindings))
-    for name in ("raster", "resolve"):
+    # A kernel of another library that shades from triangle numbers (shade.slang) has the records, and its own push block.
+    scene = read("scene")
+    emit("scene_types", "#pragma once\n" + scene[scene.index("static const uint kFlagTranslucent"):scene.index("struct SceneParams {")])
+    for name in ("raster", "resolve", "shade"):
         emit(name, (here / f"{name}.slang").read_text())
 
     geom = replace(read("geometry"), "VSOut vsMesh(VSIn i, uint draw : SV_VulkanInstanceID) {", """VSOut vsMesh(uint vid : SV_VertexID) {
@@ -57,18 +67,89 @@ import palladion.gpu.bump;
     VSIn i;
     i.pos = float3(gScene.vertices[base], gScene.vertices[base + 1], gScene.vertices[base + 2]);
     i.nrm = float3(gScene.vertices[base + 3], gScene.vertices[base + 4], gScene.vertices[base + 5]);""")
-    emit("tier1_geometry", geom)
-    emit("view_opaque", replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;"))
+    # A fragment knows its draw from the pushed block, and carries its triangle instead: what the images on it need.
+    geom = replace(geom, "    nointerpolation uint draw : DRAWIDX;", "    nointerpolation uint triangle : TRIANGLE;  // of the draw's")
+    geom = replace(geom, "    o.draw = draw;", "    o.triangle = vid / 3u;")
+    geom = replace(geom, '#include "tier1_scene.slang"', '#include "tier1_scene.slang"\n#include "images.slang"')
+    geom = replace(geom, "// A fragment's premultiplied colour:", """// What the images on the draw make of its record and of the normal at a fragment.
+void wearAt(inout DrawRec d, inout VSOut i) {
+    if (!hasImages(d)) return;
+    uint* at = gScene.indices + 3u * i.triangle;
+    const Corners t = cornersAt((uint*)gScene.vertices, uint3(at[0], at[1], at[2]), d);
+    float3 n;
+    if (wearImages(d, gScene.draws, t, floor(i.pos.xy) + 0.5, float2(gScene.step.size.xy), n)) i.nrm = n;
+}
+
+// Which of a pixel's samples see this triangle, of a draw that an image cuts holes into.
+uint coverAt(uint triangle, float4 pos) {
+    const DrawRec d = gScene.draws[gScene.draw];
+    uint* at = gScene.indices + 3u * triangle;
+    return cutCover(d, gScene.draws, cornersAt((uint*)gScene.vertices, uint3(at[0], at[1], at[2]), d), uint2(pos.xy), float2(gScene.step.size.xy), gScene.draw, triangle);
+}
+
+// A fragment's premultiplied colour:""")
+    geom = replace(geom, """    float alpha = d.base.a;
+    d.base.rgb = surfaceColour(d, i.value);
+""", """    d.base.rgb = surfaceColour(d, i.value);
+    wearAt(d, i);
+    float alpha = d.base.a;
+""")
+    emit("tier1_geometry", geom.replace("i.draw", "gScene.draw"))
+    # The one shading model, for kernels: from its first function to where fragments begin.
+    model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// What the images on the draw")]
+    emit("shading", "#pragma once\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
+    emit("view_ids", (here / "ids.slang").read_text())
+    for name in ("surfaces", "find_surfaces", "lit", "corners", "images"):
+        emit(name, (here / f"{name}.slang").read_text())
+    opaque = replace(read("opaque"), "    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
+    opaque = opaque.replace("i.draw", "gScene.draw") + """
+struct CutOut {
+    float4 color : SV_Target0;
+    uint draw : SV_Target1;
+    uint cover : SV_Coverage;
+};
+[shader("fragment")]
+CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
+    CutOut o;
+    o.cover = coverAt(i.triangle, i.pos);
+    if (o.cover == 0u) discard;
+    const OpaqueOut c = opaque<kLightsDynamic>(i, front);
+    o.color = c.color;
+    o.draw = c.draw;
+    return o;
+}
+"""
+    emit("view_opaque", replace(opaque, "    OpaqueOut o;", "    if (culled(gScene.draw, front)) discard;\n    OpaqueOut o;"))
+    # The views of engine.shutter: one target, the draw's number in its alpha.
+    coded = replace(opaque, "    OpaqueOut o;", "    if (culled(gScene.draw, front)) discard;\n    OpaqueOut o;")
+    coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
+    coded = replace(replace(coded, "    uint draw : SV_Target1;\n", ""), "    o.draw = c.draw;\n", "")
+    coded = replace(coded, "    o.draw = gScene.draw + 1u;\n", "    o.color.a = drawCode(gScene.draw, (d.meta.x & kFlagDisplay) != 0);\n")
+    emit("view_coded", coded + '\n#include "draw_code.slang"\n')
+    # The surfaces under each pixel's nearest one.
+    under = replace(coded, "    OpaqueOut o;", "    if (drawOf(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y) == gScene.draw) discard;\n    OpaqueOut o;")
+    emit("view_under", "#define VIEW_UNDER\n" + under + '\n#include "draw_code.slang"\n')
+    emit("view_open", (here / "open.slang").read_text())
+    emit("draw_code", (here / "draw_code.slang").read_text())
+    distinct = (here / "../regions/distinct.slang").read_text()
+    emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
+    emit("view_motion", (here / "motion.slang").read_text())
+    emit("view_shape", (here / "shape.slang").read_text())
+    emit("overlay_record", (here / "../regions/overlay_record.slang").read_text())
+    emit("glass_pixel", (here / "glass_pixel.slang").read_text())
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
-    build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p =")
+    build = replace(read("build"), "    int2 p =", """    if (culled(i.draw, front)) return;
+    if (isCut(gScene.draws[i.draw])) coverage &= coverAt(i.triangle, i.pos);
+    int2 p =""").replace("i.draw", "gScene.draw")
     cards = read("card_build")
-    def variants(name, text):
+    def variants(name, text, ids=""):
         emit(f"view_{name}", text)
-        emit(f"view_count_{name}", "#define VIEW_COUNT_LINKS\n" + text)
+        emit(f"view_count_{name}", ids + "#define VIEW_COUNT_LINKS\n" + text)
+        emit(f"view_requested_{name}", ids + "#define VIEW_REQUESTED_LINKS\n" + text)
 
-        emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
-
+    # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers.
+    ids = "#define VIEW_IDS\n"
     variants("build_metal", build)
     variants("card_build_metal", cards)
     mesh_gate = build.index('    [shader("fragment")] void fsBuildGated')
@@ -76,8 +157,10 @@ import palladion.gpu.bump;
     cards = cards[:cards.index("// Metal: the node")]
     if "SV_SampleIndex" in build or "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
-    variants("build", build)
-    variants("card_build", cards)
+    variants("build", build, ids)
+    variants("card_build", cards, ids)
+    emit("view_glass_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + build)
+    emit("view_glass_card_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + cards)
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
@@ -91,6 +174,22 @@ import palladion.gpu.bump;
     abuf = replace(abuf, "uint prev = gBuild.heads[cell].exchange(idx);", """uint prev = gBuild.heads[cell].exchange(idx);
 #ifdef VIEW_COUNT_LINKS
     gBuild.heads[gScene.step.size.x * gScene.step.size.y + cell].add(1u);
+#endif""")
+    abuf = '#ifdef VIEW_GLASS\n#include "draw_code.slang"\n#endif\n' + replace(abuf, """    uint od = loadMS(gBuild.opaqueDraw, p, s);
+    if (od == 0u) return true;
+    float zo = loadMS(gBuild.opaqueDepth, p, s);
+    return zs > zo || (zs == zo && draw + 1u > od);""", """#ifdef VIEW_GLASS
+    const float code = loadMS(gBuild.opaqueDraw, p, s).w;
+    uint od = code == 0.0 ? 0u : drawOf(code) + 1u;
+#else
+    uint od = loadMS(gBuild.opaqueDraw, p, s);
+#endif
+    if (od == 0u) return true;
+    float zo = loadMS(gBuild.opaqueDepth, p, s);
+#ifdef VIEW_IDS
+    return zs > zo || (zs == zo && draw > drawOf(gScene.shaded, od));
+#else
+    return zs > zo || (zs == zo && draw + 1u > od);
 #endif""")
     emit("tier1_abuf", replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;"))
 
@@ -110,16 +209,50 @@ import palladion.gpu.bump;
     ]:
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)
-    for name in ("tail_order", "tail_route", "tail_enqueue", "resolve_store", "shallow"):
+    for name in ("tail_order", "fours_order", "tail_route", "tail_enqueue", "resolve_pixel", "resolve_store",
+                 "pixels", "lists", "samples"):
         emit(name, (here / f"{name}.slang").read_text())
-    shallow = resolve[:resolve.index("// A 32-lane group")] + '#include "shallow.slang"\n'
+    shallow = resolve[:resolve.index("// A 32-lane group")] + '#include "pixels.slang"\n'
     shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
     shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
-    emit("view_shallow", "#define VIEW_RESOLVE\n" + shallow)
+    lists = shallow + '#include "lists.slang"\n'
+    emit("view_shallow", "#define VIEW_RESOLVE\n" + lists)
+    emit("view_shade", ids + "#define VIEW_RESOLVE\n" + shallow)
+    emit("view_shaded_lists", ids + "#define VIEW_RESOLVE\n" + lists)
+    emit("view_opaque_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
+    # The same where some of the surfaces are opaque tiles of cards' pictures, and what draws those and the others.
+    emit("view_shade_cards", ids + "#define VIEW_CARDS\n#define VIEW_RESOLVE\n" + shallow)
+    layout = here / "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
+    emit("layer_layout", layout.read_text())
+    emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
+                                     '"../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"', '"layer_layout.slang"'))
+    emit("card_picture", (here / "card_picture.slang").read_text())
+    emit("flat_walk", (here / "flat_walk.slang").read_text())
+    emit("sort_cards", (here / "sort_cards.slang").read_text())
+    tiles = (here / "card_tiles.slang").read_text()
+    emit("view_card_ids", tiles)
+    # The same two over a view's surfaces and lamps' light (lit.slang).
+    emit("view_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n" + shallow)
+    emit("view_opaque_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
+    emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
+    emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
+    emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
-    emit("view_tail_parallel32", "#define TAIL_LIMIT 32u\n#define TAIL_PARALLEL32\n" + tail)
+        emit(f"view_shaded_tail_{limit}", ids + f"#define TAIL_LIMIT {limit}u\n" + tail)
+    fours = (here / "tail_fours.slang").read_text()
+    middle = "#define TAIL_LINKS 128\n#define TAIL_PIXELS 1\n" + fours  # tail_args.slang's kMiddlePixels
+    emit("view_tail_parallel128", middle)
+    emit("view_shaded_tail_parallel128", ids + middle)
+    emit("view_tail_parallel32", fours)
+    emit("view_shaded_tail_parallel32", ids + fours)
+    # The same lists of a view of engine.shutter: only what a pixel keeps differs.
+    for limit in (512, 4096):
+        emit(f"view_glass_tail_{limit}", f"#define VIEW_GLASS\n#define TAIL_LIMIT {limit}u\n" + tail)
+    emit("view_glass_tail_32", "#define VIEW_GLASS\n" + fours)
+    emit("view_glass_tail_128", "#define VIEW_GLASS\n" + middle)
+    emit("view_glass_lists", "#define VIEW_GLASS\n#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
 
 
 if __name__ == "__main__":

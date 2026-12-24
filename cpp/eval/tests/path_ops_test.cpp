@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "../../curve/tests/json_lite.h"
+#include "../src/scene_impl.h"
 #include "palladion/curve/shape_key.h"
 #include "palladion/curve/trim.h"
 #include "palladion/eval/path_ops.h"
@@ -83,6 +84,67 @@ TEST(PathOps, ATweenedTrimRevealsByProportionOfCurves) {
   // After the clip the whole square: the resource itself, closed, drawn by its hash.
   for (std::int64_t f : {12, 14})
     EXPECT_EQ(e->evaluate(f * s.frame).nodes[i].geometry.kind, NodeGeometry::Kind::PathResource) << f;
+}
+
+// A stroke's width at each point goes with the points through whatever cuts and bends them (C2).
+TEST(PathWidths, FollowTheirPoints) {
+  const auto bent = path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 4, 0, 4, 4}, {0, 1, 0.5f});
+  Package s;
+  const auto iv = s.frames(4);
+  s.t().root = s.seq({iv});
+  const auto still = s.path(0, bent), cut = s.path(0, bent);
+  for (const auto i : {still, cut}) s.base(i, P::StrokeWidth, constant({0.1})), s.base(i, P::StrokeOpacity, constant({1}));
+  s.tween(cut, P::TrimEnd, iv, constant({0}), constant({1}));
+  S::DashT dash;
+  dash.pattern = {1, 1};
+  const auto dashed = dashed_path(s, bent, dash);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  EXPECT_EQ(e->evaluate(s.frame).nodes[still].geometry.kind, NodeGeometry::Kind::PathResource);
+  EXPECT_EQ(geometry(e->evaluate(s.frame), cut).widths, (std::vector<double>{0, 0.5}));
+  EXPECT_EQ(geometry(e->evaluate(3 * s.frame), cut).widths, (std::vector<double>{0, 1, 0.75}));
+  const EvaluatedPath& d = geometry(e->evaluate(0), dashed);
+  ASSERT_EQ(d.widths.size() * 2, d.points.size());
+  EXPECT_EQ((std::vector<double>(d.widths.begin(), d.widths.begin() + 4)), (std::vector<double>{0, 0.25, 0.5, 0.75}));
+  // The snapshot holds them too, and one whose points float32 can't hold loses their widths with them.
+  EvaluatedPath hole{{0, 1, 1, 1, 4}, {0, 0, 1, 0, std::numeric_limits<double>::infinity(), 0, 0, 1}};
+  hole.widths = {0.25, 0.5, 0.75, 1};
+  const S::InlinePathT g = narrowed_path(hole);
+  ASSERT_EQ(g.points.size(), g.widths.size());
+  for (std::size_t k = 0; k < g.points.size(); ++k) {
+    const auto& q = g.points[k];
+    EXPECT_EQ(g.widths[k], q.y() == 1 ? 1.f : q.x() == 1 ? 0.5f : 0.25f) << k;
+  }
+}
+
+TEST(PathWidths, AWarpKeepsThem) {
+  EvaluatedPath p{{0, 1, 2, 4}, {0, 0, 3, 0, 3, 3, 0, 3}};
+  p.widths = {0, 3, 6, 0.5};
+  const WarpMap same = [](double x, double y) { return std::array<double, 2>{x, y}; };
+  const Mat4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, flat{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1},
+      line{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  for (const Mat4& m : {identity, flat, line}) {
+    const EvaluatedPath got = apply_warp(p, m, same, false);
+    ASSERT_EQ(got.widths.size() * 2, got.points.size());
+    const std::vector<double> want{0, 1, 2, 3, 5, 25. / 6, 0.5};
+    for (std::size_t k = 0; k < want.size(); ++k) EXPECT_NEAR(got.widths[k], want[k], 1e-12) << k;
+  }
+}
+
+TEST(PathWidths, WhatTheyCannotBeIsRefused) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  for (const auto& [widths, says] : {std::pair{std::vector<float>{1, 1}, "not one for each of its points"},
+                                     {std::vector<float>{1, 1, -1}, "no number of 0 or more"},
+                                     {std::vector<float>{1, nan, 1}, "no number of 0 or more"}}) {
+    Package s;
+    s.t().root = s.frames(1);
+    s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 4, 0, 4, 4}, widths));
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d));
+    EXPECT_NE(messages(d).find(says), std::string::npos) << messages(d);
+  }
 }
 
 TEST(PathOps, ArcLengthTrimOfASetRange) {
@@ -665,7 +727,7 @@ TEST(DashLength, ACountAboveTheLimitDrawsNoDashAndTheFrameIsDrawn) {
   EXPECT_TRUE(p.points.empty());
   EXPECT_TRUE(p.complete);
   EXPECT_EQ(dashes_of(geometry(scene, other)), 2u);
-  const auto frame = e->snapshot(0, 1, d);
+  const auto frame = e->snapshot(0, {1}, d);
   ASSERT_TRUE(frame) << messages(d);
   EXPECT_FALSE(frame->empty());
   EXPECT_TRUE(d.items().empty()) << messages(d);

@@ -18,7 +18,7 @@ namespace palladion::scene {
 
 struct VerifyMode {
   std::string name;
-  std::uint32_t steps = 1;  // shutter steps
+  eval::Shutter shutter;
   /// The frames asked: each once in order, each once shuffled, or as many drawn at random.
   enum class Order { InOrder, Shuffled, Random } order = Order::InOrder;
   bool every_step_varies = false;  // OpenOptions::every_step_varies
@@ -30,11 +30,13 @@ struct VerifyMode {
   std::uint32_t memo_cap = 0;      // entries per memo, 0 for WorkerOptions' default
   bool memos = true;               // false: every memo off
   bool empty_memos = false;        // each worker's memos emptied between its frames
+  bool formulas = true;            // WorkerOptions::formulas
+  std::uint32_t expect = 0;        // a worker is told its next this many frames at a time (Worker::expect)
 };
 
 /// The ten runs of `--all-modes` (the plan's Acceptance section): 1 and 8 shutter steps, each in
 /// order, shuffled and at random access; 8 steps at random access on 4 threads with every memo
-/// capped at one entry; 1 step with every step treated as varying on 3 threads; 1 step with the
+/// capped at one entry; those of 1 step in order and shuffled, and of 8 at random, name their next frames; 1 step with every step treated as varying on 3 threads; 1 step with the
 /// repeat-frame shortcut off; 8 steps in order with the memos off. The threaded variants deal the
 /// frames in turn, so a run asks every worker the same frames each time.
 std::vector<VerifyMode> all_modes();
@@ -60,13 +62,19 @@ struct VerifyResult {
   std::string largest_composed_at;  // its frame and entity
   std::uint64_t merged = 0;  // digests whose frames have more than one production key
   std::uint64_t shortcut = 0;  // frames given by the repeat-frame shortcut
+  /// Frames where OpenedScene::runs and holds_between disagree: whether a frame joins the one before it, and whether
+  /// a whole run holds from its first frame to its last.
+  std::uint64_t runs_differing = 0;
   std::uint64_t scene_copies = 0, steps_run = 0;  // over every worker
   std::uint64_t records_made = 0, records_kept = 0;
   std::uint64_t own_by_range = 0;  // draws in view written own at exceptional values (WorkerCounts::own_by_range)
   MemoCounts geometry, narrow, cut, lattice;  // over every worker
   std::size_t max_state_bytes = 0;       // the largest worker's
   std::vector<std::string> examples;  // the first few differences, for the reader
-  bool ok() const { return differing == 0 && refused_one_side == 0 && split == 0 && merged == 0; }
+  /// What fails the tool: a differing frame, a one-sided refusal, a merge or a run that disagrees. A split is a lost
+  /// reuse and never a wrong picture (two digests for one production key, as compose.h allows a composed product to
+  /// differ in its last place), so it is counted and printed and does not fail it; the corpus asserts it apart.
+  bool ok() const { return differing == 0 && refused_one_side == 0 && merged == 0 && runs_differing == 0; }
 };
 
 /// Runs `mode` over frames [first, last) of the package (`last` < 0: the scene's duration, at
@@ -104,10 +112,10 @@ struct SheetResult {
            realized_paths == referenced_paths && same_scene && opened_again == 0 && realized_again == 0;
   }
 };
-/// Nothing, with a SNAPSHOT_INVALID error, for 0 frames or 0 shutter steps; nothing, with the
+/// Nothing, with a SNAPSHOT_INVALID error, for 0 frames or a shutter at fault; nothing, with the
 /// opening's diagnostics, for a package that does not open.
 std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, std::uint32_t frames,
-                                         std::uint32_t shutter_steps, ir::Diagnostics& diagnostics);
+                                         const eval::Shutter& shutter, ir::Diagnostics& diagnostics);
 
 /// D18's second figure, untimed (C-C): every draw written in view, at every shutter step of the
 /// frames asked, taken both ways: production's form, from the node's world, and the composed
@@ -128,7 +136,7 @@ struct ViewFormCounts {
   std::uint64_t not_finite = 0;  // values where either narrowing is not finite (not compared)
 };
 /// Nothing, with the package's diagnostics, when it does not open; zeros without a view group.
-std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> package, std::uint32_t shutter_steps,
+std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> package, const eval::Shutter& shutter,
                                                std::int64_t first, std::int64_t last, ir::Diagnostics& diagnostics);
 
 }  // namespace palladion::scene

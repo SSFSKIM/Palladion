@@ -1,0 +1,42 @@
+[package]
+name = "palladion_vector"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Shape operations on curves and SVG import (Phase 1, C2)."
+
+[lib]
+# A Rust library only: palladion_typeset depends on this crate and exports it to C (its src/vector.rs), so that no
+# binary links two Rust static libraries.
+crate-type = ["rlib"]
+
+[[bin]]
+name = "pld-vector"
+path = "src/bin/pld-vector.rs"
+
+[dependencies]
+base64 = "0.23"
+# feTurbulence as resvg computes it.
+filtra_kernels = { version = "0.1.1", default-features = false, features = ["turbulence"] }
+# The picture files an SVG may hold.
+gif = "0.14"
+image-webp = "0.2.4"
+kurbo = "=0.13.2"
+linesweeper = "=0.5.0"
+png = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+skrifa = "0.50"
+smallvec = "1"
+simplecss = "0.2.2"
+svgtypes = "0.16.2"
+usvg = { version = "=0.51.0", default-features = false, features = ["fontdb", "svgz"] }
+zune-jpeg = "0.5.12"
+
+[workspace]
+
+# One wrong clamp fixed (vendor/linesweeper/PATCHES.md).
+[patch.crates-io]
+linesweeper = { path = "vendor/linesweeper" }
+# Keeps what the source names, which usvg resolves away (vendor/usvg/PATCHES.md).
+usvg = { path = "vendor/usvg" }

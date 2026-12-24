@@ -9,17 +9,17 @@ object by `angle` times its progress about that axis and point. Here that is a t
 each node (AD7) from its values when the animation starts: about OUT (or IN) its
 translation on the arc and its angle, recorded on the kernel's view (`recorded.py`);
 about any other axis its translation on the arc and its rotation, the quaternion of
-the turn composed onto the node's own, written directly (`_direct.py`).
+the turn composed onto the node's own (`mobject.spin`), as `.animate.rotate` writes it.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-from palladion import expr as X
+from palladion.mobject import spin
 from palladion.rate import linear
 from palladion.theme import constants as C
-from palladion.timeline.animation import Change
+from palladion.timeline.animation import Change, moved
 
 from . import _direct as D
 from ._base import ScoreValue
@@ -31,16 +31,17 @@ _TOL = 1e-12
 class _Turn(Recorded):
     """A turn by `angle` about `axis` through a point read when the animation starts:
     `about_point`, else the critical point of the subject's box toward `edge` (its centre
-    when that is None too). `staggered`: whether Manim's lag reaches the turn."""
+    when that is None too). `reverses`: whether `reverse_rate_function` reaches the turn."""
 
+    _mapped_props = ("translation", "angle", "rotation")
     axis = ScoreValue(vector=True)
     about_point = ScoreValue(vector=True)
     about_edge = ScoreValue(vector=True)
     _edge = ScoreValue(vector=True)
 
-    def __init__(self, mobject, angle, axis, about_point, edge, *, staggered: bool, **kwargs):
+    def __init__(self, mobject, angle, axis, about_point, edge, *, reverses: bool, **kwargs):
         super().__init__(mobject, **kwargs)
-        self.staggered = staggered
+        self.reverses = reverses
         self._translation_offset = about_point is None
         self.angle, self.axis, self.about_point = angle, axis, about_point
         self._edge = edge
@@ -50,9 +51,6 @@ class _Turn(Recorded):
         # About OUT or IN the recorded chain turns each node's angle; about any other axis
         # the turn is written directly (`changes`).
         self._axis = a / np.linalg.norm(a) if abs(a[0]) > _TOL or abs(a[1]) > _TOL else None
-
-    def _chain_lag(self) -> float:
-        return self.lag_ratio if self.staggered else 0.0
 
     def _record(self, target) -> None:
         if self._axis is None:  # about OUT or IN: the turn on the chain
@@ -71,7 +69,7 @@ class _Turn(Recorded):
             centre = list(as_point(self.about_point, "about_point"))
         else:
             centre = D.captured_point(self.target, h, C.ORIGIN if self._edge is None else self._edge)
-        members = D.drawn(h, self.lag_ratio if self.staggered else 0)
+        members = D.drawn(h, self.lag_ratio)
         return {"centre": centre, "nodes": D.placed(h, type(self).__name__, members, tilts=True)}
 
     def changes(self) -> list[Change]:
@@ -80,19 +78,13 @@ class _Turn(Recorded):
             return super().changes()
         centre, u, theta = made["centre"], self._axis, float(self.angle)
         out = []
-        for node, i, n, _ in made["nodes"]:  # at the scene's root (`tilts`: a member under an owner refuses)
+        for node, i, n, frame in made["nodes"]:
             def phi(p, i=i, n=n):
-                return self.alpha(p, i, n) * theta if self.staggered else self.rate_func(p) * theta  # Rotating's own
+                lag = self.lag_ratio
+                return self._shape(p * ((n - 1) * lag + 1) - i * lag if lag and n > 1 else p) * theta
 
-            def translation(p, cur, phi=phi):
-                return D.about(D.turn_matrix(u, phi(p)), cur, centre)
-
-            def rotation(p, cur, phi=phi):
-                half = 0.5 * phi(p)
-                s = X.sin(half)
-                return D.compose((s * float(u[0]), s * float(u[1]), s * float(u[2]), X.cos(half)), cur)
-
-            out += [Change(node, "translation", translation), Change(node, "rotation", rotation)]
+            out += spin.changes(node, frame.read, u, centre, phi)
+        self._moved = moved(out)
         return out
 
 
@@ -104,26 +96,26 @@ class Rotate(_Turn):
     the centre as the point when none is given, and a point given wins over an edge."""
 
     def __init__(self, mobject, angle: float = C.PI, axis=C.OUT, about_point=None, about_edge=None, **kwargs):
-        super().__init__(mobject, angle, axis, about_point, None, staggered=True, **kwargs)
+        super().__init__(mobject, angle, axis, about_point, None, reverses=True, **kwargs)
         self.about_edge = about_edge
 
 
 class Rotating(_Turn):
     """Turns `mobject` by `angle` about `axis` through `about_point`, else through the
     point of its box toward `about_edge`, else its centre: a whole turn in five seconds
-    at a steady rate by default. Manim turns the whole object at the rate function of
-    its progress, so a `lag_ratio` is kept and staggers nothing, and a
-    `reverse_rate_function` is kept and reverses nothing."""
+    at a steady rate by default. A `lag_ratio` starts the members' turns one after another
+    about that one point (Manim turns the whole object and ignores its lag); a
+    `reverse_rate_function` is kept and reverses nothing, as there."""
 
     def __init__(self, mobject, angle: float = C.TAU, axis=C.OUT, about_point=None, about_edge=None, run_time=5,
                  rate_func=linear, **kwargs):
         super().__init__(mobject, angle, axis, about_point, about_edge, run_time=run_time, rate_func=rate_func,
-                         staggered=False, **kwargs)
+                         reverses=False, **kwargs)
         self.about_edge = about_edge
 
     def _shape(self, t):
-        """Manim's `Rotating` turns by `rate_func(alpha)` itself: its lag and
-        `reverse_rate_function` reach nothing."""
+        """Manim's `Rotating` turns by `rate_func(alpha)` itself: `reverse_rate_function`
+        reaches nothing."""
         return self.rate_func(t)
 
 

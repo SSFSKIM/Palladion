@@ -1,0 +1,194 @@
+#include "palladion/render/view3d/surfaces.h"
+
+#include <algorithm>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
+#include "id_step.h"
+#include "palladion/graph/graph.h"
+#include "palladion/render/exprnodes/form.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/render/regions/counters.h"
+#include "palladion/shaders/pld_view3d_shaders.h"
+
+namespace palladion::render::view3d {
+namespace {
+using namespace graph;
+using U = std::uint32_t;
+using Bytes = std::uint64_t;
+using enum gpu::Access;
+
+// find_surfaces.slang's.
+struct Find {
+  Bytes shaded, pool, rest;
+  U origin[2], end[2];
+  Bytes ids, k, s, more;
+};
+static_assert(sizeof(Find) == shaders::push::find_surfaces::g::size && sizeof(Find) <= gpu::kPushBytes);
+constexpr U kRecordWords = 4;
+
+enum Slot : U { Initial = id_step::kSlots, Pool, Report };
+enum Pass : U { Addresses, Numbers, Initialize, FindSurfaces, Keep };
+
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
+  constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
+  Fragment f;
+  f.cpu = true;
+  f.slots = id_step::slots();
+  f.slots.push_back({"initial", gpu::SlotKind::Bytes, gpu::Memory::Stream});
+  f.slots.push_back({"pool"});
+  f.slots.push_back({"report", gpu::SlotKind::Bytes, gpu::Memory::Readback});
+  PassTemplate find{"surfaces", gpu::PassKind::Compute, 0, Axis::None,
+                    {{SlotRef::own(id_step::kIds), Read, cs}, {SlotRef::own(Pool), ReadWrite, cs}, {SlotRef::output(), Write, cs}}, {}, {}};
+  for (auto& use : id_step::uses(nodes.front())) find.uses.push_back(use);
+  find.cut = CutAxis{"rows", 1, std::nullopt};
+  // Twice what an L4 took, raster included, for Classroom at 4K: 1.73 ms, which is 209 ps a pixel.
+  find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(400'000)}}};
+  f.passes = {id_step::addresses_pass(nodes.front()), id_step::pass(pc.device_class, nodes.front()),
+              {"initialize pool", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Initial), Read, copy}, {SlotRef::own(Pool), Write, copy}}, {}, {}},
+              std::move(find),
+              {"report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Pool), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}}};
+  f.judged = {{"surfaces", {Report}}};
+  f.capacities = {"rest"};
+  return f;
+}
+
+// The records of the pixels' other surfaces: three a pixel at most.
+Bytes rest_records(const SizeContext& c) {
+  const Bytes pixels = Bytes(c.width) * c.height;
+  return std::min(3 * pixels, c.learned[0].value_or(std::max<Bytes>(1, pixels / 8)));
+}
+
+Sizes sizes(const SizeContext& c) {
+  Sizes s = id_step::sizes(c);
+  if (!s.error.empty()) return s;
+  s.slots[0] += sizeof(SurfaceCamera);
+  for (int k = 0; k < 3; ++k) s.slots.push_back(sizeof(gpu::BumpCounterWords));
+  s.counts = raster_step::counts(c.frame, c.width, c.height);
+  s.counts.push_back({"rows", c.height, 1});
+  if (rest_records(c) > (UINT32_MAX - Bytes(gpu::kBumpInFlight) * 3 * kRecordWords) / kRecordWords)
+    s.error = "a view's surfaces exceed guarded pool addressing";
+  if (c.slot_bytes_limit && rest_records(c) * kRecordWords * 4 > c.slot_bytes_limit)
+    s.error = "a view's surfaces need banding: a slot exceeds the contiguous byte limit";
+  return s;
+}
+
+void upload(const CpuContext& c) {
+  id_step::upload(c);
+  const auto& f = *regions::FrameContext::from(c.frame).producers.view;
+  const auto& steps = f.source->view->steps;
+  const U k = c.nodes.front()->params[2].u;
+  const SurfaceCamera camera = surface_camera(steps[std::min<std::size_t>(k, steps.size() - 1)], f.width, f.height, raster_step::target_of(f, c.width, c.height).margin);
+  std::memcpy(c.stream[0].data() + sizeof(StepUniforms), &camera, sizeof camera);
+  const gpu::BumpCounterWords pool{0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 0, 0};
+  std::memcpy(c.stream[Initial].data(), &pool, sizeof pool);
+  if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += sizeof camera + sizeof pool;
+}
+
+void record(RecordContext& c) {
+  switch (c.template_index) {
+    case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
+    case Numbers: return id_step::record(c, {c.pipelines[1], c.pipelines[3]});
+    case Initialize:
+    case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
+    default: break;
+  }
+  auto* e = c.open();
+  if (!e) return;
+  const auto& out = c.uses[2];
+  const U begin = U(c.chunk.begin), end = U(c.chunk.end);
+  e->bump({1, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
+  const Find push{e->address(c.uses[3][0]), e->address(c.uses[1][0]), e->address(out[SurfacesRest]), {0, begin}, {c.width, end},
+                  e->handle(c.uses[0][0]), e->handle(out[SurfacesK]), e->handle(out[SurfacesS]), e->handle(out[SurfacesMore])};
+  e->dispatch(c.pipelines[2], &push, sizeof push, (c.width + 7) / 8, (end - begin + 7) / 8);
+  e->end();
+}
+
+Judgement judge(U, std::span<const std::span<const std::byte>> words) {
+  Judgement j;
+  gpu::BumpCounterWords pool;
+  if (!words.empty() && words[0].size() >= sizeof pool) std::memcpy(&pool, words[0].data(), sizeof pool);
+  const Bytes demand = pool.demand(gpu::BumpForm::Guarded) / kRecordWords;
+  if (!pool.capacity) j.exceeded("invalid report of a view's surfaces", 0, 1);
+  else if (pool.overflowed(gpu::BumpForm::Guarded)) j.overflowed(0, demand);
+  else j.needed(0, demand);
+  return j;
+}
+
+}  // namespace
+
+std::vector<std::uint32_t> chunk_draws(const FrameData& f) {
+  const auto& ids = f.triangle_ids();
+  std::vector<U> out{ids.bits};
+  out.reserve(1 + ids.chunks);
+  for (const U draw : f.view3d.opaque) out.insert(out.end(), (Bytes(f.index_count(draw) / 3) + (1u << ids.bits) - 1) >> ids.bits, draw);
+  return out;
+}
+
+void register_surfaces_kind(Registry& r) {
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_surfaces_kind: " + error); };
+  const NodeKind* view = r.kind("engine.view3d");
+  if (!view) throw std::logic_error("register_surfaces_kind: after the engine's kinds");
+  const auto texture = [](const char* name, gpu::Format format, const char* defined_by) {
+    return Component{name, gpu::SlotKind::Texture, format, gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc, 0, gpu::Memory::Scratch, defined_by};
+  };
+  require(r.add_form({kSurfacesForm,
+                      {texture("k", gpu::Format::RG32Uint, ""), texture("s", gpu::Format::RG32Uint, "k"), texture("more", gpu::Format::R32Uint, "k"),
+                       {"rest", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 16, gpu::Memory::Scratch, "k"}},
+                      "", false}, &error));
+  NodeKind k;
+  k.id = kSurfaces;
+  k.stage = Stage::Data;
+  k.inputs = {view->inputs.at(0)};  // no pictures of cards
+  k.params = view->params;
+  Raster raster;
+  raster.grid = Grid::frame();
+  k.output = fixed({Domain::Data, Structure::PerPixel, Coverage::None, raster});
+  k.reuse = Reuse::Shared;
+  NodeKind wide = k;
+  require(r.add_kind(std::move(k), &error));
+  wide.id = kWideSurfaces;
+  for (const char* side : {"width", "height"}) {
+    ParamDecl p;
+    p.name = side, p.type = ParamType::U32, p.shape = true;
+    wide.params.push_back(p);
+  }
+  wide.output = [raster](const TypeArgs& a) {
+    ProductType t{Domain::Data, Structure::PerPixel, Coverage::None, raster};
+    t.raster.grid = Grid::extent(a.params[3].u, a.params[4].u);
+    return t;
+  };
+  wide.reuse = Reuse::Frame;
+  require(r.add_kind(std::move(wide), &error));
+}
+
+void register_surfaces(Registry& r) {
+  exprnodes::ensure_streams_form(r);
+  Implementation i;
+  i.id = "surfaces.ids";
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
+             {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
+             {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
+  i.forms = {kSurfacesForm, "", {std::vector<std::string>{exprnodes::kForm}}};
+  auto& x = i.exec;
+  x.modules = {shaders::addresses(), shaders::view_ids(), shaders::find_surfaces()};
+  x.pipelines = {id_step::addresses_pipeline(), id_step::pipeline("surfaces.view"),
+                 gpu::ComputePipelineDesc{x.modules[2], "csFindSurfaces", "surfaces.find"}, raster_step::cut(id_step::pipeline("surfaces.view"))};
+  x.plan = plan;
+  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{0, 0, 0, rest_records(c) * 16}}; };
+  x.sizes = sizes;
+  x.cpu = upload;
+  x.record = record;
+  x.judge = judge;
+  for (const char* kind : {kSurfaces, kWideSurfaces}) {
+    i.kind = kind;
+    std::string error;
+    if (!r.add_implementation(i, &error) || !r.prefer(kind, gpu::DeviceClass::VulkanCore, {"surfaces.ids"}, &error))
+      throw std::logic_error("register_surfaces: " + error);
+  }
+}
+
+}  // namespace palladion::render::view3d

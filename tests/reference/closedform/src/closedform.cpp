@@ -84,7 +84,23 @@ constexpr OcioView kOcioViews[] = {
      "Linear Rec.709 (sRGB)"},
     // The AgX config Palladion writes (K6; C1 FD10), as the frame pipeline's build reads it.
     {"AgX", "cpp/render/frame/colour/agx.ocio", "sRGB - Display", "AgX", "Linear Rec.709 (sRGB)"},
+    {"AgX film", "cpp/render/frame/colour/agx.ocio", "sRGB - Display", "AgX film", "Linear Rec.709 (sRGB)"},
 };
+
+constexpr const char* kNeutral = "Khronos PBR Neutral";
+
+// Khronos's PBR Neutral as its specification states it, in float64: display-linear.
+Rgb pbr_neutral(Rgb c) {
+  for (double& v : c) v = std::max(v, 0.0);
+  const double x = std::min({c[0], c[1], c[2]}), f90 = 0.04, ks = 0.8 - f90, kd = 0.15;
+  const double f = x <= 2 * f90 ? x - x * x / (4 * f90) : f90;
+  for (double& v : c) v -= f;
+  const double p = std::max({c[0], c[1], c[2]});
+  if (p <= ks) return c;
+  const double pn = 1 - (1 - ks) * (1 - ks) / (p + 1 - 2 * ks), g = 1 / (kd * (p - pn) + 1);
+  for (double& v : c) v = std::clamp(v * pn / p * g + pn * (1 - g), 0.0, 1.0);
+  return c;
+}
 
 std::string config_path(const char* config) {
   if (std::string_view(config).starts_with("ocio://")) return config;
@@ -99,12 +115,14 @@ const OcioView* find_ocio(const std::string& name) {
 
 }  // namespace
 
-bool known_view_transform(const std::string& name) { return name == kReinhard || find_ocio(name) != nullptr; }
+bool known_view_transform(const std::string& name) { return name == kReinhard || name == kNeutral || find_ocio(name) != nullptr; }
 
 ToneMap tone_map(const std::string& name, float exposure_ev100) {
   const double scale = exposure_scale(double(exposure_ev100));
   if (name == kReinhard)
     return [scale](const Rgb& L) { return Rgb{reinhard_w4(L[0] * scale), reinhard_w4(L[1] * scale), reinhard_w4(L[2] * scale)}; };
+  if (name == kNeutral)
+    return [scale](const Rgb& L) { return pbr_neutral({L[0] * scale, L[1] * scale, L[2] * scale}); };
   const OcioView* v = find_ocio(name);
   if (!v) throw std::runtime_error("view transform '" + name + "' has no tone map in the closed-form runner");
   // As pld-ocio-check evaluates it: float32 in and out, lossless optimisation, with the
@@ -237,7 +255,8 @@ Result prepare(const Fixture& f, const Built& b) {
     return r;
   }
   const size_t px = size_t(b.expect.width) * b.expect.height;
-  if (px == 0 || b.expect.linear.size() != px || (!b.expect.entity.empty() && b.expect.entity.size() != px)) {
+  if (px == 0 || b.expect.linear.size() != px || (!b.expect.entity.empty() && b.expect.entity.size() != px) ||
+      (!b.expect.exact.empty() && b.expect.exact.size() != px)) {
     r.error = "the expectation's arrays do not match its size";
     return r;
   }
@@ -303,7 +322,7 @@ Result judge(Result r, const Expectation& e, const Rendered& out) {
         const int got = out.rgba8[i * 4 + size_t(c)];
         const double d = std::abs(got - want);
         r.max_code_diff = std::max(r.max_code_diff, d);
-        if (d > e.tolerance_codes) beyond = true;
+        if (d > (!e.exact.empty() && e.exact[i] ? 0 : e.tolerance_codes)) beyond = true;
         if (d > 0) keep_worst({x, y, c, code[c], want, got});
       }
       if (beyond) ++r.pixels_beyond_tolerance;

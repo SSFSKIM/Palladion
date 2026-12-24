@@ -19,8 +19,9 @@ from palladion.ir.container import read
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline import Parallel, Scene, Sequential, Wait
 from palladion_materializer.blobstore.local import BlobStore
+from palladion_materializer.ingest import UNTAGGED_COLOUR
 
-UNBOUND = 0xFFFFFFFF
+NONE = 0xFFFFFFFF
 
 
 def scene(tmp_path: Path) -> Scene:
@@ -79,16 +80,63 @@ def test_a_bound_and_an_unbound_video_write_their_records_with_the_same_timing(t
         iv = t.Intervals(c.Interval())
         assert (iv.Min(), iv.Preferred(), iv.Max(), iv.Group()) == (seconds * FLICKS_PER_SECOND,) * 3 + (
             fb.IntervalGroup.Leaf,)
-    assert clips[0].Blob() != UNBOUND and clips[1].Blob() == UNBOUND
-    assert [c.Blob() for c in uclips] == [UNBOUND, UNBOUND]
+    assert clips[0].File() is not None and clips[1].File() is None
+    assert [c.File() for c in uclips] == [None, None]
     assert s.to_wire() == s.to_wire()  # a compile writes its records afresh, never twice
+
+
+def test_a_bound_video_states_what_its_file_is_and_what_it_was_conditioned_on(tmp_path) -> None:
+    s = scene(tmp_path)
+    pin = "sha256:" + "5c" * 32
+    _bind(s, s.blob_store, _request("video", "gen/clip", "draft", prompt="push in", duration_s=5), tier="draft",
+          rendition={"resolution": "480p"},
+          media={"container": "mp4", "codec": "h264", "width": 854, "height": 480, "frame_rate": [30, 1], "frames": 150,
+                 "duration_flicks": 5 * FLICKS_PER_SECOND, "colour": {**UNTAGGED_COLOUR, "tagged": False},
+                 "audio": {"codec": "aac", "sample_rate": 44100, "channels": 2}})
+    s.timeline = s.video("gen/clip", "push in", duration_s=5)
+    pkg, _, [clip] = package(s)
+    f = clip.File()
+    assert (f.Frames(), f.Rate().Num(), f.Rate().Den(), f.Width(), f.Height(), f.Sound()) == (150, 30, 1, 854, 480, True)
+    assert (f.Primaries(), f.Transfer(), f.Matrix(), f.ChromaLocation(), f.FullRange()) == (1, 13, 6, 1, False)
+    assert (clip.First(), clip.Last(), clip.Interpolated()) == (NONE, NONE, None)
+    video = s._declared[0]
+    video.entry = {**video.entry, "conditioning": [{"role": "last_frame", "kind": "render", "key": "k", "blob": pin}]}
+    pkg, _, [clip] = package(s)
+    assert clip.First() == NONE and blobs(pkg)[clip.Last()] == (pin, 0, "conditioning-frame")
+
+
+@pytest.mark.parametrize("media,why", [
+    ({"irregular": ["a variable frame rate"]}, "the file has a variable frame rate"),
+    ({"colour": {**UNTAGGED_COLOUR, "transfer": "smpte2084"}}, "its transfer, 'smpte2084', is not one of bt709"),
+    ({"colour": {**UNTAGGED_COLOUR, "matrix": "gbr"}}, "its matrix, 'gbr', is not one of"),
+])
+def test_a_file_the_engine_cannot_decode_is_refused_at_the_videos_line(tmp_path, media, why) -> None:
+    s = scene(tmp_path)
+    _bind(s, s.blob_store, _request("video", "gen/clip", "draft", prompt="push in", duration_s=5), tier="draft",
+          rendition={"resolution": "480p"},
+          media={"container": "mp4", "codec": "h264", "width": 854, "height": 480, "frame_rate": [30, 1], "frames": 150,
+                 "duration_flicks": 5 * FLICKS_PER_SECOND, "audio": None, **media})
+    line = here(1)
+    s.timeline = s.video("gen/clip", "push in", duration_s=5)
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    assert (e.value.code, e.value.line) == ("CLIP_NOT_READABLE", line)
+    assert "gen/clip" in str(e.value) and why in str(e.value)
+
+
+def test_an_entry_from_before_with_a_range_alone_still_binds() -> None:
+    from palladion.generation.generation import clip_media
+
+    old = {"matrix": "unknown", "range": "full", "transfer": "srgb", "primaries": "bt709", "tagged": True}
+    media = clip_media({"width": 2, "height": 2, "frame_rate": [30, 1], "frames": 1, "colour": old, "audio": None})
+    assert (media.matrix, media.full_range, media.chroma_location) == (6, True, 0)
 
 
 def test_the_bound_videos_blob_is_in_the_blob_table_as_a_generated_video(tmp_path) -> None:
     s, intro, _, entry = two_videos(tmp_path, bind=True)
     pkg, _, clips = package(s)
     table = blobs(pkg)
-    assert table[clips[0].Blob()] == (entry["blob"], entry["size"], "generated-video") == (intro.blob,
+    assert table[clips[0].File().Blob()] == (entry["blob"], entry["size"], "generated-video") == (intro.blob,
                                                                                            entry["size"],
                                                                                            "generated-video")
     assert len(table) == 1  # the unbound one names none (its plate is the player's, not the package's)

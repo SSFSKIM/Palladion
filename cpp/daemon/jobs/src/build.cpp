@@ -11,14 +11,21 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
 #include <span>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 #include <flatbuffers/flatbuffers.h>
@@ -27,6 +34,7 @@
 #include "palladion/daemon/core/item_outline.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion_typeset.h"
+#include "shader_stage.h"
 #include "typeset_call.h"
 
 namespace palladion::daemon::jobs {
@@ -42,10 +50,113 @@ thread_local std::uint64_t t_typeset_calls = 0;
 
 namespace detail {
 
-std::int32_t typeset(const PldTsRequest* requests, std::size_t count, PldTsResults** out) {
+namespace {
+std::int32_t library_call(const PldTsRequest* requests, std::size_t count, PldTsResults** out) {
+  return pld_typeset_batch(requests, count, out);
+}
+std::atomic<TypesetCall> g_call{&library_call};
+std::atomic<TypesetRunning> g_running{&pld_typeset_running};
+thread_local const std::function<void(std::string)>* t_hang_report = nullptr;
+
+std::chrono::duration<double> call_limit(std::size_t count) {
+  // Taken only as a whole: "1m" is not one second.
+  if (const char* s = std::getenv("PALLADION_TYPESET_LIMIT")) {
+    char* end = nullptr;
+    if (const double v = std::strtod(s, &end); end != s && *end == '\0' && v > 0 && v < 1e6)
+      return std::chrono::duration<double>(v);
+  }
+  return std::chrono::seconds(60) * double((count + 63) / 64);
+}
+
+// Watches one call from a thread of its own. The limit is the library's time for the call, so it runs from when
+// one of its requests is first being set: until then they wait for the threads every call shares. The requests belong to the caller, whose finish() waits
+// for that thread, so nothing outlives them: a call that never returns keeps them.
+class CallWatch {
+ public:
+  CallWatch(const PldTsRequest* requests, std::size_t count, const RequestName& name,
+            const std::function<void(std::string)>& report)
+      : requests_(requests), count_(count), name_(name), report_(report), thread_([this] { watch(); }) {}
+  ~CallWatch() { finish(); }
+
+  // The call has returned. True when it was reported first: the job has then been answered for.
+  bool finish() {
+    {
+      const std::lock_guard lock(m_);
+      returned_ = true;
+    }
+    cv_.notify_all();
+    if (thread_.joinable()) thread_.join();
+    return reported_;
+  }
+
+ private:
+  static constexpr std::chrono::milliseconds kAsk{20};  // between two looks at whether it is being set
+
+  void watch() {
+    const std::chrono::duration<double> limit = call_limit(count_);
+    {
+      std::unique_lock lock(m_);
+      const auto returned = [&] { return returned_; };
+      while (g_running.load()(requests_, nullptr, 0) == 0)
+        if (cv_.wait_for(lock, std::min<std::chrono::duration<double>>(kAsk, limit), returned)) return;
+      if (cv_.wait_for(lock, limit, returned)) return;
+      reported_ = true;  // decided here: a return from now on is too late (finish)
+    }
+    report_(message(limit));
+  }
+
+  std::string message(std::chrono::duration<double> limit) const {
+    std::array<std::uint32_t, 3> setting{};
+    const std::size_t n = g_running.load()(requests_, setting.data(), setting.size());
+    char seconds[32];
+    std::snprintf(seconds, sizeof seconds, "%g", limit.count());
+    std::string s = std::string("typesetting did not end within ") + seconds +
+                    " s (PALLADION_TYPESET_LIMIT), and only stopping the daemon ends it. ";
+    if (n == 0) return s + "It was given " + std::to_string(count_) + " requests, the first " + describe(0);
+    s += "It was setting ";
+    for (std::size_t i = 0; i < std::min(n, setting.size()); ++i) s += (i ? "; " : "") + describe(setting[i]);
+    return n > setting.size() ? s + "; and " + std::to_string(n - setting.size()) + " more" : s;
+  }
+
+  std::string describe(std::size_t i) const {
+    const PldTsRequest& r = requests_[i];
+    std::string s = name_ ? name_(i) : r.kind == PLD_TS_LAYOUT ? "a layout tree of " + std::to_string(r.node_count) + " nodes" : "";
+    const std::string_view source(r.source.ptr ? r.source.ptr : "", r.source.len);
+    if (source.empty()) return s;
+    std::size_t end = std::min<std::size_t>(source.size(), 120);
+    while (end < source.size() && end > 0 && (static_cast<unsigned char>(source[end]) & 0xC0) == 0x80) --end;  // a whole character
+    return s + (s.empty() ? "" : " ") + std::string(source.substr(0, end)) + (end < source.size() ? "..." : "");
+  }
+
+  const PldTsRequest* const requests_;
+  const std::size_t count_;
+  const RequestName& name_;
+  const std::function<void(std::string)>& report_;
+  std::mutex m_;
+  std::condition_variable cv_;
+  bool returned_ = false;
+  bool reported_ = false;
+  std::thread thread_;  // last: it reads the members above
+};
+}  // namespace
+
+std::int32_t typeset(const PldTsRequest* requests, std::size_t count, PldTsResults** out, const RequestName& name) {
   g_typeset_calls.fetch_add(1, std::memory_order_relaxed);
   ++t_typeset_calls;
-  return pld_typeset_batch(requests, count, out);
+  if (!t_hang_report || count == 0) return g_call.load()(requests, count, out);
+  CallWatch watch(requests, count, name, *t_hang_report);
+  const std::int32_t status = g_call.load()(requests, count, out);
+  // Its client has been told that the job failed: it goes no further, and publishes nothing.
+  if (watch.finish()) throw std::runtime_error("typesetting ended after it was reported as not ending");
+  return status;
+}
+
+HangReport::HangReport(const std::function<void(std::string)>* report) : before_(t_hang_report) { t_hang_report = report; }
+HangReport::~HangReport() { t_hang_report = before_; }
+
+void set_typeset_call(TypesetCall call, TypesetRunning running) {
+  g_call = call ? call : &library_call;
+  g_running = running ? running : &pld_typeset_running;
 }
 
 const ir::DiagnosticCode& code_of(std::int32_t status) {
@@ -368,10 +479,7 @@ bool rewrite_typeset_results(ir::PackageBuild& build, std::span<const TypesetRew
 
 std::uint64_t typeset_calls() { return g_typeset_calls.load(std::memory_order_relaxed); }
 
-namespace detail {
-// Declared in session_build.h (the session build reports its own count, C3 bake session).
 std::uint64_t typeset_calls_on_this_thread() { return t_typeset_calls; }
-}  // namespace detail
 
 bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
   std::vector<Job> jobs;
@@ -413,7 +521,10 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
   if (!ok) return false;
 
   Arena arena;
-  const std::int32_t status = typeset(requests.data(), requests.size(), &arena.r);
+  const std::int32_t status = typeset(requests.data(), requests.size(), &arena.r, [&](std::size_t q) {
+    const Job& j = jobs[sent[q]];
+    return j.type_name + (j.file.empty() ? "" : " (" + j.file + ":" + std::to_string(j.line) + ")");
+  });
   if (status != PLD_TS_OK || arena.r == nullptr || arena.r->result_count != requests.size()) {
     diagnostics.add(ir::code("TYPESET_INTERNAL"),
                     std::string("the typesetting batch failed (") + status_name(status) + ")");
@@ -715,16 +826,21 @@ std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire
   };
   std::optional<ir::PackageBuild> build = timed("from_wire", [&] { return ir::PackageBuild::from_wire(wire, d); });
   if (!build) return std::nullopt;
+  build->allow_undrawn = options.allow_undrawn;
   if (!timed("validate", [&] { return ir::validate_stage(*build, d); })) return std::nullopt;
+  detail::ShaderStage shaders(*build);  // compiled beside the stages below, which read nothing of it
   if (!timed("typeset", [&] { return typeset_stage(*build, d); })) return std::nullopt;
   if (!timed("glyph", [&] { return glyph_stage(*build, d); })) return std::nullopt;
   if (!timed("solve", [&] { return ir::solve_stage(*build, d); })) return std::nullopt;
   if (!timed("resolve", [&] { return ir::resolve_stage(*build, d); })) return std::nullopt;
   if (!timed("layout", [&] { return layout_stage(*build, d); })) return std::nullopt;
   if (!timed("bake", [&] { return ir::bake_stage(*build, d, options.threads); })) return std::nullopt;
+  if (!timed("shaders", [&] { return shaders.write(*build, d); })) return std::nullopt;
   if (!timed("blob", [&] { return blob_stage(*build, options.blob_root, d); })) return std::nullopt;
   if (!timed("entity", [&] { return ir::entity_stage(*build, d); })) return std::nullopt;
-  return timed("finish", [&] { return build->finish(d); });
+  std::optional<ir::BuiltPackage> built = timed("finish", [&] { return build->finish(d); });
+  if (built && !timed("shader check", [&] { return shaders.check(*built, d); })) return std::nullopt;
+  return built;
 }
 
 }  // namespace palladion::daemon::jobs

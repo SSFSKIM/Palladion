@@ -68,6 +68,8 @@ class ShaderError(Exception):
 
 OP_NAME, OP_EXTENSION, OP_MEMORY_MODEL, OP_ENTRY_POINT, OP_EXECUTION_MODE, OP_CAPABILITY = 5, 10, 14, 15, 16, 17
 OP_DECORATE = 71
+OP_TYPE_INT, OP_CONSTANT, OP_FUNCTION, OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN = 21, 43, 54, 67, 70
+OP_COPY_OBJECT, OP_SCONVERT, OP_BITCAST, OP_SNEGATE, OP_ISUB, OP_IMUL, OP_SDIV = 83, 114, 124, 126, 130, 132, 135
 DEC_COHERENT, DEC_BINDING, DEC_DESCRIPTOR_SET = 23, 33, 34
 EXEC_MODEL_STAGE = {0: "vertex", 4: "fragment", 5: "compute"}
 CAP_SAMPLE_MASK_POST_DEPTH_COVERAGE = 4447
@@ -117,6 +119,39 @@ def spirv_interface(words: list[int]) -> dict[str, dict]:
     for e in entries.values():
         e["bindings"] = {(sets[v], bindings[v]) for v in e["interface"] if v in sets and v in bindings}
     return entries
+
+
+def check_pointer_steps(module: str, words: list[int]) -> None:
+    """Refuses a step back from a pointer, `p - 4` or `p - n`, which Slang writes as an access chain whose Element is a
+    negative constant or a negated value: valid SPIR-V, for which NVIDIA's driver reaches other memory (kernels hung an L4
+    by each)."""
+    names = spirv_names(words)
+    widths, negative, zeros, function = {}, {}, set(), None
+    for _, op, ops in spirv_instructions(words):
+        if op == OP_ENTRY_POINT:
+            names[ops[1]] = spirv_string(ops[2:])[0]
+        elif op == OP_TYPE_INT:
+            widths[ops[0]] = ops[1]
+        elif op == OP_CONSTANT and ops[0] in widths:
+            # Element is read as signed whatever its type's signedness; a narrow literal is in the low bits.
+            bits = widths[ops[0]]
+            value = sum(w << (32 * i) for i, w in enumerate(ops[2:])) & ((1 << bits) - 1)
+            if value >> (bits - 1):
+                negative[ops[1]] = value - (1 << bits)
+            elif not value:
+                zeros.add(ops[1])
+        # What -O2 makes of a negation: -(n + 1) is -1 - n, -(n * 4) is n * -4, and of a signed n, -(n / 2) is n / -2.
+        elif (op == OP_SNEGATE or (op == OP_ISUB and (ops[2] in zeros or ops[2] in negative))
+              or (op in (OP_IMUL, OP_SDIV) and (ops[2] in negative or ops[3] in negative))
+              or (op in (OP_COPY_OBJECT, OP_SCONVERT, OP_BITCAST) and ops[2] in negative)):
+            negative[ops[1]] = None  # by a number that only the run knows
+        elif op == OP_FUNCTION:
+            function = names.get(ops[1], f"%{ops[1]}")
+        elif op in (OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN) and ops[3] in negative:
+            by = "back by a value" if negative[ops[3]] is None else f"by {negative[ops[3]]} elements"
+            raise ShaderError(f"{module}: {function} steps a pointer {by}: NVIDIA's driver reaches other memory for a "
+                              f"negative step (p - n, p[-n]); subtract within one index that is not negative, p[m - n], or "
+                              f"work the address out as a number, in bytes: (T*)(uint64_t(p) - 16ull)")
 
 
 def instruction(op: int, operands: list[int]) -> list[int]:
@@ -394,6 +429,33 @@ def build_layout(module: str, spv_refl: dict, msl_refl: dict | None, interface: 
 
 
 # ----------------------------------------------------------------------------------------------- MSL patches
+
+def asks_rays(words: list[int]) -> bool:
+    """Whether a module's SPIR-V has ray queries (OpCapability RayQueryKHR)."""
+    return any(op == 17 and args[0] == 4472 for _, op, args in spirv_instructions(words))
+
+
+RAY_FLAGS = "raytracing::intersection_params _slang_ray_flags_to_intersection_params(uint flags){"
+RAY_PARAMS = "raytracing::intersection_params params;\n"
+
+
+def patch_ray_flags(text: str, module: str) -> str:
+    """Slang 2026.23.1's helper that turns RAY_FLAG_* into Metal's intersection_params passes over
+    RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH (0x04): a query that asks only whether anything is hit then looks for the
+    nearest hit, the same answer later. The line it lacks is added."""
+    start = text.find(RAY_FLAGS)
+    if start < 0:
+        return text
+    end = text.find("return params;", start)
+    if end >= 0 and "accept_any_intersection" in text[start:end]:
+        return text
+    at = text.find(RAY_PARAMS, start)
+    if at < 0 or end < at:
+        raise ShaderError(f"{module}: Slang's helper for the flags of a ray query has another form: see patch_ray_flags")
+    at += len(RAY_PARAMS)
+    return (text[:at] + "                if (flags & 0x04) /* RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH */\n"
+            "                    params.accept_any_intersection(true);\n" + text[at:])
+
 
 def patch_msl(text: str, module: str, entry_patches: dict, binding_patches: dict, groups: list,
               cross: bool = False) -> str:
@@ -732,6 +794,7 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
     spv_refl = json.loads(refl.read_text())
     msl_refl = json.loads(mrefl.read_text()) if "metal" in targets else None
     words = spirv_words(spv.read_bytes())
+    check_pointer_steps(name, words)
     groups, entries = build_layout(name, spv_refl, msl_refl, spirv_interface(words))
     if "metal" in targets:
         check_target_uses(name, entries, {e["name"]: metal_entry_groups(common, base, out_dir, e) for e in entries})
@@ -1075,12 +1138,16 @@ def gpu_entry_buffers(module: str, text: str, entry: str) -> list[int]:
 
 
 def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | None,
-                sizes: list[int] | None = None) -> list[dict]:
+                sizes: list[int] | None = None, msl_refl: dict | None = None) -> list[dict]:
     """Entry points: name, stage, threads per group, (Metal) the pushed block it reads and every one it takes, and the
-    bytes a caller pushes to it (`sizes`: each block's, in declaration order; 0 when it reads none)."""
+    bytes a caller pushes to it (`sizes`: each block's, in declaration order; 0 when it reads none). "block" is the
+    block's place in declaration order and "push" its Metal buffer, which differ after a block that holds an
+    acceleration structure's handle: Slang counts that handle as a buffer of its own."""
     interface = spirv_interface(words)
     names = spirv_names(words)
     blocks = [p["name"] for p in spv_refl.get("parameters", [])]
+    buffers = {p["name"]: b["index"] for p in (msl_refl or {}).get("parameters", [])
+               for b in p.get("bindings", [p.get("binding", {})]) if b.get("kind") == "constantBuffer"}
     entries = []
     for e in spv_refl.get("entryPoints", []):
         stage = e["stage"]
@@ -1099,14 +1166,15 @@ def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | N
         if len(used) > 1:
             raise ShaderError(f"{module}: entry point {e['name']!r} reads pushed blocks {[blocks[i] for i in used]}; a "
                               f"draw or dispatch takes one")
-        mask, index = 0, used[0] if used else 0
+        mask, block = 0, used[0] if used else 0
+        index = buffers.get(blocks[block], block) if used else 0
         if msl_text:
             takes = gpu_entry_buffers(module, msl_text, e["name"])
             mask = sum(1 << i for i in takes)
             if used and not mask & (1 << index):
                 raise ShaderError(f"{module}: {e['name']}'s Metal function does not take buffer {index}, its pushed block")
         entries.append({"name": e["name"], "stage": stage, "threads": [int(x) for x in tpg], "push": index,
-                        "mask": mask, "bytes": (sizes[index] if used else 0) if sizes is not None else None})
+                        "block": block, "mask": mask, "bytes": (sizes[block] if used else 0) if sizes is not None else None})
     if not entries:
         raise ShaderError(f"{module}: no [shader(...)] entry points")
     return entries
@@ -1201,13 +1269,16 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
                           f"none (only patches that name an entry point apply)")
     run(common + ["-target", "spirv", "-o", str(spv), "-reflection-json", str(refl), "-depfile", str(dep)], base)
     if "metal" in targets:
-        run(common + ["-target", "metal", "-o", str(msl), "-reflection-json", str(mrefl)], base)
+        # With no capability named, Slang 2026.23.1 takes RayDesc for a type Metal has, and defines none.
+        named = ["-capability", "metal"] if asks_rays(spirv_words(spv.read_bytes())) else []
+        run(common + named + ["-target", "metal", "-o", str(msl), "-reflection-json", str(mrefl)], base)
     else:
         msl.write_text("")
     version = run([slangc, "-version"]).strip()
     spv_refl = json.loads(refl.read_text())
     msl_refl = json.loads(mrefl.read_text()) if "metal" in targets else None
     words = spirv_words(spv.read_bytes())
+    check_pointer_steps(name, words)
     gpu_check_descriptors(name, words)
     gpu_check_layouts(name, spv_refl, msl_refl)
     gpu_check_handle_sizes(name, spv_refl, msl_refl)
@@ -1219,14 +1290,14 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
     run([spirv_val, "--target-env", "vulkan1.3", str(spv)], out_dir)
     msl_text = ""
     if "metal" in targets:
-        msl_text = patch_msl(msl.read_text(), name, entry_patches, {}, [])
+        msl_text = patch_ray_flags(patch_msl(msl.read_text(), name, entry_patches, {}, []), name)
         if no_contract:
             msl_text = METAL_CONTRACT_OFF + msl_text
         msl.write_text(msl_text)
     blocks = gpu_block_layouts(name, spv_refl, msl_refl)
-    entries = gpu_entries(name, spv_refl, words, msl_text or None, [b["size"] for b in blocks])
+    entries = gpu_entries(name, spv_refl, words, msl_text or None, [b["size"] for b in blocks], msl_refl)
     for b in blocks:
-        b["entries"] = [e["name"] for e in entries if e["bytes"] and e["push"] == blocks.index(b)]
+        b["entries"] = [e["name"] for e in entries if e["bytes"] and e["block"] == blocks.index(b)]
     layout = json.dumps({"blocks": blocks, "entries": {e["name"]: e["bytes"] for e in entries}}, indent=1) + "\n"
     push = out_dir / f"{name}.push.json"
     if not push.exists() or push.read_text() != layout:

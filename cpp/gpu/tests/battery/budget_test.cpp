@@ -16,6 +16,10 @@
 #include <mutex>
 #include <thread>
 
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
+
 namespace palladion::gpu::battery {
 namespace {
 
@@ -135,7 +139,8 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
         Admission a = d->admit(budget, need);
         if (!a.frame) {
             ASSERT_FALSE(a.refused.never()) << a.what;
-            ASSERT_TRUE(a.what.empty()) << "the device refused memory the budget had room for: " << a.what;
+            // The budget, or the pool's bound on a card that others fill.
+            ASSERT_NE(a.refused.obstacle(), RoomObstacle::Device) << "the device refused memory the budget had room for: " << a.what;
             refusedAt = a.refused.ticket();
             break;
         }
@@ -314,6 +319,13 @@ TEST(Budget, TwoFramesThatFillABudgetAndBothGrowTheYoungerIsRefusedAndTheElderGr
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// A product's bytes let go beside work in flight are kept for the next product, not freed: a lowered limit sends them to
+// their free, which these cases are about.
+void giveBackKept(Budget& b) {
+    const uint64_t limit = b.limit();
+    b.setLimit(1), b.setLimit(limit);
+}
+
 // Memory an owner drops is released by the reclaim step that frees it, not held for a submission that may never come
 // (Metal: what leaves the residency set, item G). With nothing in flight, the step that commits the removal releases
 // it; with a submission in flight, that submission's completion does. No later submission is made in either.
@@ -332,6 +344,7 @@ TEST(Budget, MemoryDroppedIsReleasedWithoutALaterSubmission) {
     ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
     p.reset();
     ASSERT_TRUE(d->reclaim());
+    EXPECT_EQ(d->outstanding().spareRanges, 0u) << "kept: the case says nothing of its release";
     EXPECT_EQ(testkit::removalsHeld(*d), 0u) << "dropped with nothing in flight, and held after the reclaim step";
     auto again = d->product(d->derivedBudget(), {bytes}, "again");
     EXPECT_EQ(again->state(), ProductState::Empty) << again->refusal();
@@ -342,7 +355,9 @@ TEST(Budget, MemoryDroppedIsReleasedWithoutALaterSubmission) {
     const Busy busy = submitBusy(*d, *write, 1u << 16, 2000);
     ASSERT_NE(busy.serial, 0u);
     q.reset();
+    giveBackKept(d->derivedBudget());
     ASSERT_TRUE(d->reclaim());
+    EXPECT_EQ(d->outstanding().spareRanges, 0u) << "kept: the case says nothing of its release";
     d->wait(busy.serial);
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     while (testkit::removalsHeld(*d) && std::chrono::steady_clock::now() < until)
@@ -400,6 +415,7 @@ TEST(Budget, MemoryDroppedUnderWorkInFlightIsHeldUntilItEndsThenAWaiterIsCalled)
     ASSERT_NE(second.serial, 0u);
     const uint64_t retired0 = testkit::reclaim(*d).retired;
     p.reset();
+    giveBackKept(d->derivedBudget());
     ASSERT_TRUE(d->reclaim());
     EXPECT_GT(testkit::reclaim(*d).retired, retired0) << "dropped under work in flight, and counted freed at once";
     EXPECT_GT(testkit::removalsHeld(*d), 0u);
@@ -427,10 +443,15 @@ TEST(Budget, MemoryDroppedUnderWorkInFlightIsHeldUntilItEndsThenAWaiterIsCalled)
 
 // A held texture's free is known by its allocation, not by the C++ wrapper its first free destroys (D7): a texture made
 // after that free may get the same wrapper address, and its own free must remove it, not be taken for the first one's
-// answer. Each round: texture A dropped under work in flight (held), that work ended, then texture B of another size
-// made and dropped at the idle point before the step that asks A again. B's free must release B there and then (its
-// driver release counted), and once A is asked again nothing stays held. Red only in a round where the allocator gives
-// B A's old wrapper address, which reuse of a just-freed block of the same size makes likely within the rounds.
+// answer. Each round: texture A dropped under work in flight (held under the last submission), that submission ended
+// on the backend (A's objects are released as its serial ends, and the backend keeps A's held record until A is
+// asked again) but held in its segment hook, so the core has not delivered it and A is not yet due to be asked
+// again. There texture B of another size is made and dropped (queued: a drop frees nothing on its thread), and the
+// reclaim step asks B alone: B's free must release B in that step (its driver release counted). A backend that knew
+// a held free by its wrapper's address would answer B as A there, done and nothing released, and release B only
+// when A is asked again, after the count is read. Then the delivery ends, and A asked again leaves nothing held. Red
+// only in a round where the allocator gives B A's old wrapper address, which reuse of a just-freed block of the
+// same size makes likely within the rounds.
 TEST(Budget, AHeldTexturesFreeIsNotTakenForALaterTextureMadeAtItsWrappersAddress) {
     DeviceOptions o = testkit::options();
     o.reclaimThread = false;  // the case's reclaim calls are the steps
@@ -447,6 +468,7 @@ TEST(Budget, AHeldTexturesFreeIsNotTakenForALaterTextureMadeAtItsWrappersAddress
     for (uint32_t round = 0; round < kRounds; ++round) {
         auto a = d->allocateTexture(d->residentBudget(), ta, "A");
         ASSERT_EQ(a->state(), RangeState::Allocated) << a->refusal();
+        Serial last = 0;
         {
             struct Hold {
                 std::mutex m;
@@ -458,40 +480,55 @@ TEST(Budget, AHeldTexturesFreeIsNotTakenForALaterTextureMadeAtItsWrappersAddress
                     cv.notify_all();
                 }
             };
-            auto hold = std::make_shared<Hold>();
+            const auto holding = [](const std::shared_ptr<Hold>& h) {
+                return [h](SegmentEvent&) {
+                    std::unique_lock<std::mutex> l(h->m);
+                    h->in = true;
+                    h->cv.notify_all();
+                    h->cv.wait(l, [&] { return h->let; });
+                };
+            };
+            const auto entered = [](const std::shared_ptr<Hold>& h) {
+                std::unique_lock<std::mutex> l(h->m);
+                return h->cv.wait_for(l, std::chrono::seconds(10), [&] { return h->in; });
+            };
+            auto hold = std::make_shared<Hold>(), hold2 = std::make_shared<Hold>();
             struct Let {
                 std::shared_ptr<Hold> h;
                 ~Let() { h->open(); }
-            } let{hold};
-            const Busy first = submitBusy(*d, *write, 1u << 12, 10, [hold](SegmentEvent&) {
-                std::unique_lock<std::mutex> l(hold->m);
-                hold->in = true;
-                hold->cv.notify_all();
-                hold->cv.wait(l, [&] { return hold->let; });
-            });
+            } let{hold}, let2{hold2};
+            const Busy first = submitBusy(*d, *write, 1u << 12, 10, holding(hold));
             ASSERT_NE(first.serial, 0u);
-            {
-                std::unique_lock<std::mutex> l(hold->m);
-                ASSERT_TRUE(hold->cv.wait_for(l, std::chrono::seconds(10), [&] { return hold->in; }));
-            }
-            const Busy second = submitBusy(*d, *write, 1u << 12, 10);
+            ASSERT_TRUE(entered(hold));
+            const Busy second = submitBusy(*d, *write, 1u << 12, 10, holding(hold2));
             ASSERT_NE(second.serial, 0u);
+            last = second.serial;
             a.reset();
             ASSERT_TRUE(d->reclaim());
             ASSERT_GT(testkit::removalsHeld(*d), 0u) << "round " << round << ": A was not held";
             hold->open();
-            d->wait(second.serial);
+            // In the second submission's hook: the backend has ended it and released what was parked under it (A's
+            // objects), and the core has not delivered it, so A is not asked again by the step below.
+            ASSERT_TRUE(entered(hold2)) << "round " << round << ": the second submission's hook was not reached";
+            ASSERT_EQ(testkit::removalsHeld(*d), 0u) << "round " << round << ": A's objects were not released at its end";
+            testkit::resetDriverCounts();
+            auto b = d->allocateTexture(d->residentBudget(), tb, "B");
+            ASSERT_EQ(b->state(), RangeState::Allocated) << b->refusal();
+            const auto releasedTextures = [] {
+                const testkit::DriverCounts c = testkit::driverCounts();
+                uint64_t n = 0;
+                for (size_t r = 0; r < testkit::kRoles; ++r)
+                    n += c.releasedOf[size_t(testkit::DriverClass::Texture)][r];
+                return n;
+            };
+            b.reset();  // queued: a drop frees nothing on its thread
+            EXPECT_EQ(releasedTextures(), 0u) << "round " << round << ": B's drop released on the dropping thread";
+            ASSERT_TRUE(d->reclaim());  // B's first ask; A is not due
+            EXPECT_EQ(releasedTextures(), 1u)
+                << "round " << round << ": B's free was answered as A's, and B not released by its own step";
+            hold2->open();
         }
-        ASSERT_EQ(testkit::reclaim(*d).framesInFlight, 0u) << "round " << round << ": not at an idle point";
-        testkit::resetDriverCounts();
-        auto b = d->allocateTexture(d->residentBudget(), tb, "B");
-        ASSERT_EQ(b->state(), RangeState::Allocated) << b->refusal();
-        b.reset();  // at an idle point: freed at once
-        const testkit::DriverCounts c = testkit::driverCounts();
-        uint64_t releasedTextures = 0;
-        for (size_t r = 0; r < testkit::kRoles; ++r)
-            releasedTextures += c.releasedOf[size_t(testkit::DriverClass::Texture)][r];
-        EXPECT_GE(releasedTextures, 1u) << "round " << round << ": B's free was answered as A's, and B not released";
+        d->wait(last);
         ASSERT_TRUE(d->reclaim());  // A asked again
         EXPECT_EQ(testkit::removalsHeld(*d), 0u) << "round " << round;
         if (::testing::Test::HasFailure()) break;
@@ -506,7 +543,7 @@ TEST(Budget, AHeldTexturesFreeIsNotTakenForALaterTextureMadeAtItsWrappersAddress
 constexpr uint64_t kKiB = 1024, kMiB = kKiB * kKiB;
 
 // The reservations whose figure the cases check, each admitted on a fresh child budget: the figure must be what the
-// budget and the frame are charged, part by part across the frame pool's exact sizes and its 12.5% steps.
+// budget and the frame are charged, part by part across the frame pool's powers of two and its 12.5% steps.
 std::vector<std::pair<std::string, Reservation>> chargeTable() {
     std::vector<std::pair<std::string, Reservation>> t;
     auto add = [&](std::string name, uint64_t scratch, uint64_t stream, uint64_t readback, uint64_t textures) {
@@ -516,7 +553,7 @@ std::vector<std::pair<std::string, Reservation>> chargeTable() {
     };
     add("no parts", 0, 0, 0, 0);
     add("one byte", 1, 0, 0, 0);
-    add("exact sizes at or under 1 MiB", 256, 1000, 64 * kKiB + 1, 1 * kMiB);
+    add("powers of two at or under 1 MiB", 256, 1000, 64 * kKiB + 1, 1 * kMiB);
     add("1 MiB + 1", 1 * kMiB + 1, 0, 0, 0);
     add("each side of 1 MiB + 128 KiB", 1 * kMiB + 128 * kKiB, 1 * kMiB + 128 * kKiB + 1, 0, 0);
     add("each side of 2 MiB", 2 * kMiB - 1, 2 * kMiB, 2 * kMiB + 1, 0);
@@ -528,6 +565,75 @@ std::vector<std::pair<std::string, Reservation>> chargeTable() {
     return t;
 }
 
+// A Metal device follows the system's memory level from its opening (gpu.h, "Release"); no other backend hears one.
+TEST(Budget, AMetalDeviceHearsTheSystemsMemoryLevel) {
+    PLD_GPU_OPEN(d, testkit::options());
+    const auto heard = [&] { return detail::coreOf(*d).systemMemoryHeard(); };
+    if (d->facts().backend != Backend::Metal || !testkit::runsKernels(*d)) {
+        EXPECT_FALSE(heard());
+        return;
+    }
+#if defined(__APPLE__)
+    const auto system = [] {
+        int level = 0;
+        size_t size = sizeof level;
+        EXPECT_EQ(sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nullptr, 0), 0);
+        return level == 4   ? detail::SystemMemory::Critical
+               : level == 2 ? detail::SystemMemory::Warning
+                            : detail::SystemMemory::Normal;
+    };
+    // The system may change its level between the two reads: they agree within the time it takes to say so.
+    bool agree = false;
+    for (int i = 0; i < 500 && !agree; ++i) {
+        agree = heard() == system();  // none heard is no level of the system's
+        if (!agree) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_TRUE(agree) << "the device's level is not the system's";
+#endif
+}
+
+// A Vulkan device whose driver has VK_EXT_memory_budget reads the budget at a reclaim step, and memory it makes shows in
+// what the process holds; no other backend says one. What a reading does to the pool is the trace device's to show
+// (core_test.cpp, FramePool.ItsBound...), where the case says what the system gives.
+TEST(Budget, AReclaimStepReadsWhatTheSystemLetsTheProcessHold) {
+    PLD_GPU_OPEN(d, testkit::options());
+    auto read = [&] {
+        EXPECT_TRUE(d->reclaim());
+        const auto s = detail::coreOf(*d).reclaimStats();
+        return std::pair(s.systemBudget, s.systemUsed);
+    };
+    const auto [budget, used] = read();
+    // The manifest's word for the extension is the driver's list, not what the backend made of it.
+    const bool told = d->facts().backend == Backend::Vulkan && testkit::runsKernels(*d) &&
+                      testkit::manifest(*d).find("\"VK_EXT_memory_budget\":true") != std::string::npos;
+    if (!told) {
+        EXPECT_EQ(budget + used, 0u);
+        return;
+    }
+    ASSERT_GT(budget, 0u) << "the driver has the extension and the step read nothing";
+    constexpr uint64_t kHeld = 64 * kMiB, kGrain = 4 * kMiB;  // a driver counts in its own blocks
+    auto held = d->product(d->derivedBudget(), {{SlotKind::Bytes, kHeld, {}, "a"}}, "held");
+    ASSERT_NE(held->state(), ProductState::Refused);
+    const auto [later, more] = read();
+    std::printf("[ budget   ] %s: %.1f of %.1f MiB held, then with 64 MiB made %.1f of %.1f MiB\n",
+                d->facts().adapter.c_str(), double(used) / double(kMiB), double(budget) / double(kMiB),
+                double(more) / double(kMiB), double(later) / double(kMiB));
+    // What a warning is read from: how much the budget leaves, beside the default's sixteenth of the heap.
+    const uint64_t heap = detail::coreOf(*d).reclaimStats().systemHeap;
+    std::printf("[ budget   ] %.1f MiB left of a heap of %.1f MiB; under %.1f MiB is a warning\n",
+                double(later - std::min(later, more)) / double(kMiB), double(heap) / double(kMiB),
+                double(heap / 16) / double(kMiB));
+    EXPECT_GE(heap, later) << "a budget larger than its heap";
+    // The default limits are of the heap, not of what others left of it as the device opened.
+    EXPECT_EQ(d->facts().limits.memoryBudget, heap);
+    EXPECT_GT(later, 0u);
+    // lavapipe reports the whole machine's memory in use, and memory no page of which is touched is not in use yet: an
+    // allocation need not show there, and others' do.
+    if (d->facts().executor == Executor::Cpu) std::printf("[ budget   ] a CPU driver: its use is the machine's, not compared\n");
+    else EXPECT_GE(more + kGrain, used + kHeld) << "memory the device made is not in what the process holds";
+    EXPECT_EQ(d->errorCount(), 0u);
+}
+
 // The reclaim step runs only where the case calls it: between cases, at an idle point. On the device's reclaim thread
 // an idle step may run while an admission makes its chunks outside the lock, take those fresh chunks with the earlier
 // cases' idle ones, and hold them counted in the pool until they are freed; a first ask may then meet the pool's bound
@@ -535,6 +641,7 @@ std::vector<std::pair<std::string, Reservation>> chargeTable() {
 TEST(Budget, AnAdmissionChargesTheBudgetAndTheFrameExactlyItsFrameCharge) {
     DeviceOptions o = budgetOptions();
     o.reclaimThread = false;
+    o.reclaimIdleMs = 0;  // each reclaim below trims
     PLD_GPU_OPEN(d, o);
     const auto table = chargeTable();
     for (const auto& [name, r] : table) {

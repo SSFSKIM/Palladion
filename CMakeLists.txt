@@ -13,22 +13,34 @@ include(cmake/Palladion.cmake)
 set(PALLADION_DIRECTORIES
   tools/shaders                                     # K2
   cpp/ir cpp/eval                                   # K1
+  cpp/pywire                                        # the SDK's compiled wire writer (edit-preview)
+  cpp/pyexpr                                        # its expression nodes (edit-preview)
+  cpp/pysolve                                       # its timing solve (edit-preview)
   cpp/scene                                         # N1 (C12)
   cpp/rhi                                           # K2
   cpp/gpu                                           # N2
   cpp/graph                                         # N3 (C12)
+  cpp/shaderc                                       # N6 (C12)
   cpp/render/regions                                # N4 motion (C12)
   cpp/curve cpp/render/tier0                        # K5
   cpp/render/tier1 cpp/render/frame                 # K6
   cpp/render/view3d                                 # N4 3D producer (C12)
+  cpp/render/rays                                   # C5 the scene for rays
+  cpp/render/light                                  # C5 lamps
+  cpp/render/overlay2d                              # N4 2D nodes (C12)
   cpp/render/coverage2d                             # N5 2D function (C12)
   cpp/render/loop                                   # N4 frame loop (C12)
+  cpp/render/source                                 # N4 job source (C12)
   cpp/render/expr                                   # K8
+  cpp/render/exprnodes                              # N4 expression nodes (C12)
+  cpp/render/pictures                               # a package's pictures as textures (C12 N6)
+  cpp/render/package                                # a package's shaders as nodes (C12 N6)
   cpp/render/delegate                               # K9
   cpp/media                                         # K7
   cpp/daemon/core cpp/daemon/ipc                    # K3
   cpp/daemon/jobs cpp/daemon/lint cpp/daemon/cli    # K9
   rust/palladion_typeset                            # K3
+  rust/palladion_vector                             # C2
   shaders/common                                    # K2
   shaders/gpu                                       # N2
   shaders/graph                                     # N3 (C12)
@@ -37,12 +49,20 @@ set(PALLADION_DIRECTORIES
   shaders/regions                                   # N4 motion (C12)
   shaders/media                                     # K7
   shaders/view3d                                    # N4 3D producer (C12)
+  shaders/rays                                      # C5
+  shaders/light                                     # C5 lamps
+  shaders/overlay2d                                 # N4 2D nodes (C12)
+  shaders/coverage2d                                # N5 2D function (C12)
   shaders/loop                                      # N4 frame loop (C12)
   shaders/expr                                      # K8
+  shaders/exprnodes                                 # N4 expression nodes (C12)
   tests/reference                                   # K4
   tests/deps tests/gpu tests/sanitize              # K0
+  tests/fuzz                                        # C9
   perf/tools/pdl                                    # K5
   perf/tools/w3d                                    # K6
+  perf/tools/motionblur                             # the motion blur study (C12)
+  perf/tools/softeffects                            # C2 study: blurs kept on a coarse grid (on demand)
   perf                                              # K9
 )
 foreach(dir IN LISTS PALLADION_DIRECTORIES)

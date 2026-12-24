@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <map>
 #include <set>
 
 #include "palladion/gpu/trace.h"
@@ -20,6 +21,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
@@ -193,7 +195,7 @@ void check_other_reader(InstanceContext ctx, const scene::FrameDescription& desc
   std::vector<Input> views;
   for (U i = 0; i < 8; ++i)
     views.push_back(Input::of(b.add("engine.view3d", {Value::of(desc.view->hash),
-        Value::of(desc.scene3->hash), Value::u32(i)})));
+        Value::of(desc.scene3->hash), Value::u32(i)}, {{}})));
   const auto params = ctx.graph->picture().params;
   // Either share with another reader or repeat within this very list.
   // In both cases, other distinct inputs do not make the fourth private.
@@ -216,6 +218,8 @@ void check_other_reader(InstanceContext ctx, const scene::FrameDescription& desc
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.recycling.views, 0u);
   ASSERT_NE(u.recycling.declined.find("2 readers"), std::string::npos) << u.recycling.declined;
+  ASSERT_FALSE(u.needed.empty());
+  for (const auto& in : u.needed) EXPECT_NE(in.verdict, NeededInput::Verdict::Granted);
   U pieces = 0;
   for (U i = 0; i < u.slots.size(); ++i) {
     const auto& slot = u.slots[i];
@@ -233,6 +237,7 @@ struct Pools {
   bool restart = false;
   U failed = UINT32_MAX, nodes = 0, edges = 0, tickets = 0;
   U carried = 3;  // the views a stored retry carries (check_replay's carried_views)
+  U chunks = 0;   // of triangle numbers, after the records where a kernel shades
 
   void inject(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance,
               const PreparedView& view, bool replay) {
@@ -249,7 +254,7 @@ struct Pools {
       rendered[k] = true;
       ASSERT_EQ(j.readbacks.size(), 1u);
       auto b = trace.bytes(rec, j.readbacks.front());
-      std::array<U, 26> report{};
+      std::array<U, 30> report{};
       ASSERT_GE(b.size(), sizeof report);
       // A correct dependency on view k is insufficient if the upload always
       // uses the first pose. Check the actual bytes the draw will consume.
@@ -267,8 +272,8 @@ struct Pools {
               ? std::as_bytes(std::span(view.steps).subspan(k, 1))
               : std::as_bytes(std::span(view.records).subspan(std::size_t(k) * view.record_count, view.record_count));
           const auto actual = trace.bytes(rec, i);
-          ASSERT_EQ(actual.size(), expected.size());
-          EXPECT_EQ(std::memcmp(actual.data(), expected.data(), actual.size()), 0) << role << " of step " << k;
+          ASSERT_EQ(actual.size(), expected.size() + (role == "draws" ? chunks * sizeof(abi::Chunk) : 0));
+          EXPECT_EQ(std::memcmp(actual.data(), expected.data(), expected.size()), 0) << role << " of step " << k;
           ++uploads;
         }
       }
@@ -281,7 +286,7 @@ struct Pools {
       }
       if (fault == Fault::Queue && replay) EXPECT_EQ(report[11], tickets);
       if (fault == Fault::Deferred) {
-        // Both large queues start at zero under 50 us. Only tail4096
+        // Both large queues start at zero under 30 us. Only tail4096
         // gets a request. Read the headers uploaded for every reissued view.
         EXPECT_EQ(report[19], 0u);
         EXPECT_EQ(report[23], replay ? 6u : 0u);
@@ -359,6 +364,12 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
     }
     EXPECT_EQ(answered, 8u);
     const auto& host = instance.units.back();
+    ASSERT_EQ(host.needed.size(), 8u);
+    for (const auto& in : host.needed) {
+      EXPECT_NE(in.verdict, NeededInput::Verdict::Granted);
+      if (ctx.plan->products[in.product].recyclable)
+        EXPECT_EQ(in.verdict, NeededInput::Verdict::ProducedElsewhere);
+    }
     U shadow = 0;
     for (U w : host.works) {
       const auto& work = instance.works[w];
@@ -378,7 +389,7 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
       ASSERT_TRUE(record(instance, ui, *rec, d, ctx, &why)) << why;
       for (const auto& j : unit.judged) {
         ASSERT_EQ(j.readbacks.size(), 1u);
-        const std::array<U, 26> report{0, 8, 0, 0, 0, 16, 0, 0, 0, 0};
+        const std::array<U, 30> report{0, 8, 0, 0, 0, 16, 0, 0, 0, 0};
         auto b = trace.bytes(*rec, j.readbacks.front());
         ASSERT_GE(b.size(), sizeof report);
         std::memcpy(b.data(), report.data(), sizeof report);
@@ -399,7 +410,51 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
   }
 }
 
-TEST(View3dRecord, ParallelTailIsOptInWithinTheSamePreset) {
+// The label of the pipeline that orders 9 to 32 links.
+std::string tail32_label(const RegistrySnapshot& r, const std::string& id) {
+  const auto* member = r.implementation("engine.view3d", id);
+  if (!member) return "no member " + id;
+  for (const auto& p : member->exec.pipelines)
+    if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&p); c && c->label.starts_with("view3d.tail")) return c->label;
+  return "no tail";
+}
+
+// Every number leads back to its draw and triangle the way shade.slang takes it, in as few chunks as 32 bits allow.
+TEST(TriangleIds, ANumberLeadsToItsDrawAndTriangle) {
+  using Draws = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
+  const auto check = [](const Draws& draws, std::size_t count) {
+    const TriangleIds ids = number_triangles(draws, count);
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> chunks;  // the draw, and its first triangle there
+    for (const auto& [draw, n] : draws)
+      for (std::uint64_t t = 0; t < n; t += std::uint64_t(1) << ids.bits) chunks.emplace_back(draw, t);
+    EXPECT_EQ(chunks.size(), ids.chunks);
+    for (const auto& [draw, n] : draws) {
+      if (!n) EXPECT_EQ(ids.first[draw], 0u);
+      for (const std::uint64_t t : {std::uint64_t(0), std::uint64_t(n / 2), std::uint64_t(n) - 1}) {
+        if (t >= n) continue;
+        const std::uint64_t id = ids.first[draw] + t;
+        EXPECT_GT(id, 0u);
+        EXPECT_LE(id, UINT32_MAX);
+        const auto [owner, first] = chunks.at((id - 1) >> ids.bits);
+        EXPECT_EQ(owner, draw);
+        EXPECT_EQ(first + ((id - 1) & ((1u << ids.bits) - 1)), t);
+      }
+    }
+    return ids;
+  };
+  EXPECT_EQ(check({}, 0).chunks, 0u);
+  EXPECT_EQ(check({{0, 1}}, 1).bits, 0u);
+  EXPECT_EQ(check({{2, 12}, {0, 1}, {3, 0}, {1, 4096}}, 5).chunks, 3u) << "a chunk each";
+  // One draw has so many triangles that a chunk of its size for every other one would pass 32 bits: they share it out.
+  Draws many{{0, 40'000'000}};
+  for (std::uint32_t k = 1; k < 5000; ++k) many.emplace_back(k, 2);
+  const auto ids = check(many, many.size());
+  EXPECT_LT(ids.bits, 26u);
+  EXPECT_GT(ids.chunks, 5000u);
+  EXPECT_THROW(check({{0, 3'000'000'000u}, {1, 3'000'000'000u}}, 2), std::invalid_argument);
+}
+
+TEST(View3dRecord, TailSortFollowsTheDeviceWithinTheSamePreset) {
   for (auto count : {CountLinks::Granted, CountLinks::Requested}) {
     Registry r;
     register_today_kinds(r);
@@ -407,10 +462,12 @@ TEST(View3dRecord, ParallelTailIsOptInWithinTheSamePreset) {
     register_graph_tuning(r);
     register_view3d(r, ViewStorage::Recyclable, count);
     const auto base = r.freeze();
-    register_parallel_tail32(r, count);
+    register_other_tail_sort(r, count);
     const auto expanded = r.freeze();
     for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
-      const auto id = view_implementation(cls, count);
+      const bool vulkan = cls == gpu::DeviceClass::VulkanCore;
+      const std::string id = view_implementation(cls, count);
+      const std::string other = vulkan ? ".serial" : ".parallel";
       const auto facts = gpu::trace::factsFor(cls);
       const auto p = builtin_preset("preview", *base);
       ASSERT_TRUE(p);
@@ -422,9 +479,53 @@ TEST(View3dRecord, ParallelTailIsOptInWithinTheSamePreset) {
       EXPECT_EQ(before->key, after->key);
       ASSERT_EQ(before->runnable.size(), 1u);
       ASSERT_EQ(after->runnable.size(), 1u);
-      EXPECT_EQ(before->runnable.front().second, std::vector<std::string>{id});
-      EXPECT_EQ(after->runnable.front().second, (std::vector<std::string>{id, std::string(id) + ".parallel32"}));
+      const std::string opaque = id + ".opaque";
+      EXPECT_EQ(before->runnable.front().second, (std::vector<std::string>{opaque, id}));
+      EXPECT_EQ(after->runnable.front().second, (std::vector<std::string>{opaque, id, id + other}));
+      // One list member by default, so one set of its pipelines is warmed: parallel on Vulkan, serial on Apple.
+      const auto serial = "view3d.tail0", parallel = "view3d.tail.parallel32";
+      EXPECT_EQ(tail32_label(*base, id), vulkan ? parallel : serial);
+      EXPECT_EQ(tail32_label(*expanded, id), vulkan ? parallel : serial);
+      EXPECT_EQ(tail32_label(*expanded, id + other), vulkan ? serial : parallel);
+      EXPECT_EQ(tail_implementation(cls, count, TailSort::Serial), vulkan ? id + other : id);
+      EXPECT_EQ(tail_implementation(cls, count, TailSort::Parallel), vulkan ? id : id + other);
+      const auto* lean = base->implementation("engine.view3d", opaque);
+      ASSERT_TRUE(lean && lean->exec.fits && lean->exec.judge);
+      // A sample pool overrun grows only its own record count.
+      std::array<U, 6> data{16, 16, 32};
+      const std::span<const std::byte> words[]{std::as_bytes(std::span(data))};
+      const auto verdict = lean->exec.judge(0, words);
+      ASSERT_EQ(verdict.count, 1u);
+      EXPECT_EQ(verdict.overflows[0].capacity, 0u);
+      EXPECT_EQ(verdict.overflows[0].demand, 3u);
     }
+  }
+}
+
+// A thread a pixel on Vulkan and one a sample on Apple, and the groups that record counts are the kernels' own.
+TEST(View3dRecord, TheOpaqueResolveStartsAThreadAPixelOnVulkanAlone) {
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_view3d(r);
+  const auto built = r.freeze();
+  using Group = std::array<U, 3>;
+  const std::tuple<gpu::DeviceClass, Group, Group> cases[] = {
+      {gpu::DeviceClass::VulkanCore, {abi::kPixelsSide, abi::kPixelsSide, 1}, {abi::kPixelsSide, abi::kPixelsSide, 1}},
+      {gpu::DeviceClass::AppleTile, {32, 1, 1}, {32, 1, 1}}};
+  for (const auto& [cls, whole, tiles] : cases) {
+    const std::string id = view_implementation(cls, CountLinks::Granted);
+    const auto* member = built->implementation("engine.view3d", id + ".opaque");
+    ASSERT_TRUE(member);
+    std::map<std::string, Group> got;
+    for (const auto& p : member->exec.pipelines)
+      if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&p)) {
+        const auto e = std::ranges::find(c->module->entries, c->entry, &gpu::ShaderEntry::name);
+        ASSERT_NE(e, c->module->entries.end()) << c->entry;
+        got[c->label] = {e->threads[0], e->threads[1], e->threads[2]};
+      }
+    EXPECT_EQ(got["view3d.resolve.opaque"], whole) << gpu::className(cls);
+    EXPECT_EQ(got["view3d.resolve.opaque.tiles"], tiles) << gpu::className(cls);
   }
 }
 
@@ -517,9 +618,9 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
     draw.model = {identity};
     b.draw3(draw);  // same mesh, different draw: not part of the change
     draw.model.assign(3, identity);
-    draw.model[0][12] = -3.5f;
-    draw.model[1][12] = -1;
-    draw.model[2][12] = 2.5f;
+    draw.model[0].at[0] = -3.5f;
+    draw.model[1].at[0] = -1;
+    draw.model[2].at[0] = 2.5f;
     b.draw3(draw);
     b.overlay_step({});
     const auto desc = b.finish();
@@ -547,6 +648,129 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
     EXPECT_FALSE(active(72, 40));
     EXPECT_FALSE(active(152, 40));
   }
+}
+
+// Under an orbiting camera every draw moves on screen, cards included. Each vertex the GPU will
+// place, at every pose, must land on an active tile; the background beyond them must not be one.
+TEST(View3dRecord, OrbitKeepsTheBackgroundHeldAndEveryDrawAndCardActive) {
+  const perf::w3d::Workload workload({.frames = 417});
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  schema::PresetSettingsT settings;
+  constexpr U width = 3840, height = 2160, cols = width / 8;
+  const auto preset = workload.preset(width, height);
+  flatbuffers::GetRoot<schema::Preset>(preset.data())->settings()->UnPackTo(&settings);
+  const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  TestStore cache(trace->device());
+  std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(workload.snapshot(317).data())->UnPack());
+  snap->overlay->steps.resize(1);
+  snap->overlay->steps.front()->draws.clear();
+  flatbuffers::FlatBufferBuilder fb;
+  fb.ForceDefaults(true);
+  fb.Finish(schema::FrameSnapshot::Pack(fb, snap.get()));
+  ir::Diagnostics diagnostics;
+  const auto desc = scene::describe_snapshot(std::span(fb.GetBufferPointer(), fb.GetSize()), diagnostics);
+  ASSERT_TRUE(desc);
+  ASSERT_EQ(desc->view->steps.size(), 8u);
+  regions::Producers data;
+  data.view = std::make_shared<const FrameData>(desc, settings, resources, cache);
+  const auto bounds = footprint(data.view);
+  const regions::FrameContext frame(desc, settings, resources, data, bounds, true);
+  ASSERT_TRUE(frame.local());
+  const double share = double(frame.active()) / (cols * (height / 8));
+  EXPECT_GT(share, .55);  // 59.1% of the tiles hold some triangle
+  EXPECT_LT(share, .67);  // the draws' rectangles cover all of them
+  const auto& v = data.view->view3d;
+  for (U k = 0; k < 8; ++k) {
+    auto place = [&](U draw, float x, float y, float z) {
+      const float* m = v.records[std::size_t(k) * v.record_count + draw].mvp;
+      const float w = m[3] * x + m[7] * y + m[11] * z + m[15];
+      const float px = (.5f + .5f * (m[0] * x + m[4] * y + m[8] * z + m[12]) / w) * width;
+      const float py = (.5f - .5f * (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) * height;
+      return !(px >= 0 && py >= 0 && px < width && py < height) || frame.tiles()[U(py) / 8 * cols + U(px) / 8] != 0;
+    };
+    for (U draw = 0; draw < v.meshes.size(); ++draw) {
+      const auto& p = *flatbuffers::GetRoot<schema::MeshData>(resources(v.meshes[draw]).data())->positions();
+      U missed = 0;
+      for (U i = 0; i < p.size(); i += 3) missed += !place(draw, float(p[i]), float(p[i + 1]), float(p[i + 2]));
+      ASSERT_EQ(missed, 0u) << "draw " << draw << " step " << k;
+    }
+    for (const auto& g : v.glyphs) for (U corner = 0; corner < 4; ++corner) {
+      const float a = g.box[corner & 1 ? 2 : 0], b = g.box[corner & 2 ? 3 : 1];
+      ASSERT_TRUE(place(g.meta[0], g.xf[0] * a + g.xf[2] * b + g.xfe[0], g.xf[1] * a + g.xf[3] * b + g.xfe[1], 0)) << "step " << k;
+    }
+  }
+  regions::Region out;
+  EXPECT_TRUE(bounds(v.meshes.size(), out));
+  EXPECT_FALSE(out.empty());                      // the first card has glyphs
+  EXPECT_FALSE(bounds(v.draw_count, out));     // no such draw: unbounded, not empty
+  // A device may flush the shear and lose what it adds to the quad. No bound then, not a narrow one.
+  auto copy = std::make_shared<scene::FrameDescription>(*desc);
+  auto scene3 = std::make_shared<scene::Scene3>(*desc->scene3);
+  auto content = std::make_shared<scene::CardContent>(*scene3->cards.front().content);
+  content->draws.front().transform[2] = 0x1p-127f;
+  scene3->cards.front().content = content;
+  copy->scene3 = scene3;
+  const auto sheared = std::make_shared<const FrameData>(copy, settings, resources, cache);
+  ASSERT_EQ(sheared->view3d.glyphs.front().xf[2], 0x1p-127f);
+  EXPECT_FALSE(footprint(sheared)(v.meshes.size(), out));
+}
+
+// Bounding draws must stay cheap next to the fold it shortens: this raster allows 64 silhouettes.
+TEST(View3dRecord, CrowdsFallBackToRectanglesOrUnderAMovingCameraToTheWholeFrame) {
+  constexpr scene::Mat4 identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+  schema::PresetSettingsT settings;
+  settings.output_width = 256;
+  settings.output_height = 128;
+  settings.shutter_steps = 3;
+  settings.samples_3d = 4;
+  flatbuffers::FlatBufferBuilder fb;
+  const std::vector<double> positions{-1.5,-.01,0, 1.5,-.01,0, 1.5,.01,0};
+  const std::vector<U> indices{0,1,2};
+  fb.Finish(schema::CreateMeshDataDirect(fb, &positions, nullptr, nullptr, &indices));
+  const std::span<const std::uint8_t> bytes(fb.GetBufferPointer(), fb.GetSize());
+  const ResourceFn resources = [&](const ir::Hash&) { return bytes; };
+  const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  TestStore cache(trace->device());
+  auto covered = [&](U movers, U still, bool orbit) {
+    scene::View view;
+    view.frame_size = {8, 4};
+    auto& cam = view.steps.emplace_back();
+    cam.view_from_world = identity;
+    cam.view_from_world[14] = -5;
+    cam.projection = schema::Projection::Orthographic;
+    cam.ortho_height = 4;
+    cam.near = 1;
+    cam.far = 9;
+    if (orbit) {
+      const auto held = cam;  // assign must not be given an element of the vector it fills
+      view.steps.assign(3, held);
+      view.steps[2].view_from_world[12] = .01f;
+    }
+    scene::DescriptionBuilder b;
+    b.view(view);
+    scene::Draw3 draw;
+    draw.mesh = ir::blake3(bytes);
+    scene::Mat4 slant = identity;  // a thin diagonal: its rectangle is mostly empty
+    slant[0] = slant[1] = slant[5] = std::sqrt(.5f);
+    slant[4] = -slant[0];
+    draw.model = {slant};
+    for (U i = 0; i < still; ++i) b.draw3(draw);
+    draw.model.assign(3, slant);
+    draw.model[1].at[0] = .01f;
+    for (U i = 0; i < movers; ++i) b.draw3(draw);
+    b.overlay_step({});
+    regions::Producers data;
+    const auto desc = b.finish();
+    data.view = std::make_shared<const FrameData>(desc, settings, resources, cache);
+    return regions::FrameContext(desc, settings, resources, data, footprint(data.view), true).active();
+  };
+  const U silhouette = covered(1, 0, false), rectangle = covered(65, 0, false);
+  EXPECT_LT(2 * silhouette, rectangle);
+  EXPECT_LT(rectangle, 32u * 16);
+  EXPECT_EQ(covered(64, 0, false), silhouette);
+  EXPECT_EQ(covered(64, 5, false), silhouette);  // held draws are never projected
+  EXPECT_EQ(covered(0, 64, true), silhouette);
+  EXPECT_EQ(covered(0, 65, true), 0u);           // no tile list: dense
 }
 
 // No estimate of mesh density decides a frame. CPU only: even a packed
@@ -619,7 +843,9 @@ TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
         }
         ++pages;
       }
-      EXPECT_EQ(pages, 3 + tickets);  // one page for each smaller class
+      // One page for each smaller class; the short lists' own pages follow.
+      const auto& lists = *std::ranges::find(work.sizes.counts, "lists", &Count::name);
+      EXPECT_EQ(pages, 3 + tickets + (lists.total + *lists.worst - 1) / *lists.worst);
       if (tickets) {
         EXPECT_GE(instance.over_bound_chunks, pages);
       }
@@ -637,8 +863,9 @@ TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
     const auto& work = cold.instance->works.at(point.work);
     // Synthetic guarded report for 97 stacks of 513 links; no shader
     // ran. Feed the actual ticket grant to the production judge.
-    std::array<U, 26> data{97 * 513 * 8, 320 * 180 * 8, 0, 0, 0, 3600 * 16};
+    std::array<U, 30> data{97 * 513 * 8, 320 * 180 * 8, 0, 0, 0, 3600 * 16};
     for (U i = 0; i < 4; ++i) data[11 + i * 4] = 2 * U(work.sizes.counts.at(i).total);
+    data[27] = 2 * 7200;  // the short lists' queue, empty
     ASSERT_LT(data[23], 2 * 97u);
     data[22] = data[23];
     data[24] = 2 * 97u - data[23];
@@ -799,8 +1026,9 @@ TEST(CapacityForecast, ColdEdgesDoNotPayTwiceForTheSameDeepStack) {
 
 TEST(CapacityForecast, OnlyCurrentOverTargetTicketsConsumeSlotBudget) {
   // At 100 us the smaller queues get 57, 8 and 1 cold tickets. There
-  // is room for those after the two pixel planes but no large ticket.
-  PoolLimits limits{57600, (57600 + 66) * 8, 100'000'000, 65535, true};
+  // is room for those and the short lists' 7200 after the two pixel
+  // planes but no large ticket.
+  PoolLimits limits{57600, (57600 + 66 + 7200) * 8, 100'000'000, 65535, true};
   const PoolLimits::Records counts{100, 3600, 0, 0, 0, 97};
   EXPECT_EQ(limits.active_pages()[3], 0u);
   EXPECT_TRUE(limits.fit(counts));  // the old 97 is ignored
@@ -818,12 +1046,12 @@ TEST(CapacityForecast, OnePageComesFromTheActualDispatchAndTheSlotsAreJointlyBou
   EXPECT_EQ(caps[0], 32768u);
   EXPECT_EQ(caps[1], 16384u);
   EXPECT_EQ(bounds.active_pages()[1], 693u);
-  EXPECT_TRUE(bounds.fit({32768, 16384, 40000, 30000, 1, 1}));
+  EXPECT_TRUE(bounds.fit({32768, 16384, 32800, 30000, 1, 1}));
   EXPECT_FALSE(bounds.fit({32769, 16384}));
   EXPECT_FALSE(bounds.fit({32768, 16385}));
-  EXPECT_FALSE(bounds.fit({32768, 16384, 40000, 35000, 1, 1}));
-  // Unspecified roles still use space: 1800 + 113 + 8 + 1 cold tickets.
-  bounds.slot_bytes = (57600 + 1922) * 8;
+  EXPECT_FALSE(bounds.fit({32768, 16384, 32800, 35000, 1, 1}));
+  // Unspecified roles still use space: 1800 + 113 + 8 + 1 cold tickets, and the short lists' 7200.
+  bounds.slot_bytes = (57600 + 1922 + 7200) * 8;
   EXPECT_TRUE(bounds.fit({100}));
   --bounds.slot_bytes;
   EXPECT_FALSE(bounds.fit({100}));
@@ -836,7 +1064,7 @@ TEST(CapacityForecast, OnePageComesFromTheActualDispatchAndTheSlotsAreJointlyBou
   // One ticket per page: the indirect arguments can exceed the
   // limit even when all tickets and both pixel planes fit.
   bounds.dispatch_limit = 1;
-  bounds.slot_bytes = (57600 + 4 * 40000) * 8;
+  bounds.slot_bytes = (57600 + 7200 + 4 * 40000) * 8;
   EXPECT_TRUE(bounds.fit({100, 0, 40000, 40000, 40000, 20000}));
   EXPECT_FALSE(bounds.fit({100, 0, 40000, 40000, 40000, 40000}));
 }
@@ -905,9 +1133,9 @@ TEST(View3dRecord, DeepColourChecksTheBackOfTheStackAndEveryOpeningId) {
   const auto shot = testing::deep_colour(w, h);
   ASSERT_FALSE(scene::validate_description(*shot.frame, 8).has_errors());
   ASSERT_EQ(scene::scene3_steps(*shot.frame), 1u);
-  auto draws = shot.frame->scene3->draws;
+  auto draws = shot.frame->scene3->runs.front().run->draws;
   ASSERT_EQ(draws.size(), 64u);
-  std::ranges::sort(draws, std::greater{}, [](const auto& d) { return d.model.front()[14]; });
+  std::ranges::sort(draws, std::greater{}, [](const auto& d) { return d.model.front().at[2]; });
   ASSERT_EQ(draws.front().entity, 16u);
   // Independent serial reference for the actual materials, rounded at Y10.
   float rgb[3]{}, t = 1;
@@ -1034,6 +1262,12 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
           EXPECT_EQ(pass.name, "tail");
           EXPECT_FALSE(instance.reports.empty());
         }
+        if (pass.name == "addresses") {  // before anything that reads them
+          EXPECT_TRUE(vulkan);
+          EXPECT_EQ(site.tmpl, 0u);
+          EXPECT_EQ(row, 0u);
+          continue;
+        }
         if (pass.name != "resolve") {
           EXPECT_EQ(row, work.height);
           continue;
@@ -1090,10 +1324,11 @@ struct Cut {
   bool recycle = false;
   U step = 3;
   U moving_frame = 0;
+  bool check_region = false;
 };
 void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool control = false,
                   Cut cut = {}) {
-  const auto [restart, failed_step, moving] = cut;
+  const auto [restart, failed_step, moving, check_region] = cut;
   const bool edges_only = fault == Fault::Edge;
   // How many views a stored retry carries (set from the first instance below): with ids asked, the pick is a
   // Readback root whose last write lies in the unit's last segment (graph's L4), so the views judged after it share
@@ -1103,7 +1338,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   const bool large = schedule == Schedule::Large;
   const bool tight = schedule == Schedule::Tight;
   // Drop only the screen overlay (N5); keep the actual 3D cards and glyphs.
-  const perf::w3d::Workload workload({.frames = 317});
+  const perf::w3d::Workload workload({.frames = check_region ? 417u : 317u});
   const auto bytes = workload.snapshot(moving ? moving : 17);
   std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
   if (moving) {
@@ -1130,9 +1365,10 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     ASSERT_TRUE(large);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
   } else {
-    register_view3d(r, restart ? ViewStorage::Recyclable : ViewStorage::Stored);
+    // Without a list of tiles after the step's record, whose bytes are compared.
+    register_view3d(r, restart ? ViewStorage::Recyclable : ViewStorage::Stored, CountLinks::Granted, TileResolve::Never);
   }
-  regions::register_composite(r);
+  regions::register_composite(r, regions::ViewReads::ActiveTiles);
   const auto registry = r.freeze();
   auto preset = builtin_preset("preview", *registry);
   ASSERT_TRUE(preset);
@@ -1148,7 +1384,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   if (tight) {
     auto limit = std::make_unique<schema::TuningEntryT>();
     limit->name = "dispatch_ns";
-    limit->value = 50'000;
+    limit->value = 30'000;
     preset->tuning->entries.push_back(std::move(limit));
   }
   const auto built = build_today(*desc, *registry, {.outputs = {}, .cache_write = false, .ids = !edges_only});
@@ -1197,7 +1433,9 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       // data must not pass as ours, even with identical colour sections.
       auto changed = std::make_shared<scene::FrameDescription>(*desc);
       auto scene3 = std::make_shared<scene::Scene3>(*desc->scene3);
-      ++scene3->draws.at(0).entity;
+      auto draws = scene3->runs.front().run->draws;
+      ++draws.at(0).entity;
+      scene3->runs.front().run = scene::make_run3(std::move(draws));
       changed->scene3 = scene3;
       const regions::FrameContext wrong(changed, s, resources, frame->producers);
       auto mismatched = ctx;
@@ -1219,6 +1457,18 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       ASSERT_EQ(inst.instance->units.front().judged.size(), 8u);
       const bool apple = cls == gpu::DeviceClass::AppleTile;
       ASSERT_NO_FATAL_FAILURE(check_rows(*inst.instance, apple ? 8'000'000'000ull : 0, apple, control));
+      if (check_region) {
+        const auto& u = inst.instance->units.front();
+        const auto r = frame->middle_bounds();
+        const auto active = std::uint64_t(r.x1 - r.x0) * (r.y1 - r.y0);
+        ASSERT_GT(active, 0u);
+        ASSERT_LT(active, 3840u * 2160);
+        ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), 6);
+        std::cout << "4K view frame=" << moving << " rect=" << r.x0 << "," << r.y0 << " to "
+                  << r.x1 << "," << r.y1 << " active_pixels=" << active
+                  << " active_tiles=" << frame->active() << "\n";
+        continue;
+      }
       if (moving) {
         if (!apple) continue;
         const auto& old = inst.instance->units.front();
@@ -1288,6 +1538,18 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       continue;
     }
     if (!failed_step || (!restart && failed_step == 3)) ASSERT_NO_FATAL_FAILURE(check_pick(*trace, ctx, *desc));
+    if (moving && restart) {
+      ASSERT_TRUE(frame->local());
+      ASSERT_NO_FATAL_FAILURE(check_other_reader(ctx, *desc));
+      ASSERT_NO_FATAL_FAILURE(check_other_reader(ctx, *desc, true));
+      auto off = ctx;
+      off.reuse_scratch = false;
+      auto staged = instantiate(off);
+      ASSERT_TRUE(staged.instance) << staged.error;
+      const auto& unit = staged.instance->units.front();
+      ASSERT_EQ(unit.needed.size(), 8u);
+      for (const auto& in : unit.needed) EXPECT_EQ(in.verdict, NeededInput::Verdict::NotRecycled);
+    }
     auto inst = instantiate(ctx);
     ASSERT_TRUE(inst.instance) << inst.error;
     ASSERT_EQ(inst.instance->units.size(), 1u);
@@ -1297,6 +1559,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     carried_views = std::min(failed_step, before_pick);
     Pools pools{fault, failed_step, restart};
     pools.carried = carried_views;
+    if (cls == gpu::DeviceClass::VulkanCore) pools.chunks = frame->producers.view->triangle_ids().chunks;
     for (bool replay : {false, true}) {
       SCOPED_TRACE(replay ? "replay" : "original");
       const auto& instance = *inst.instance;
@@ -1318,7 +1581,8 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       // but carry view 0's opening IDs if their segment succeeded.
       const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
                         sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
-                        sizeof(U) * view.words.size() + 26 * sizeof(U);  // six guarded counters and diagnostics
+                        sizeof(U) * view.words.size() + 30 * sizeof(U) +  // seven guarded counters and diagnostics
+                        pools.chunks * sizeof(abi::Chunk);
       EXPECT_EQ(attempt.view_stream_bytes, each * (8 - prefix) +
                 (edges_only || (replay && failed_step > 0 && before_pick > 0) ? 0 : sizeof(U) * view.entities.size()));
       EXPECT_EQ(attempt.view_prepares, 0u);
@@ -1329,6 +1593,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       if (edges_only) EXPECT_EQ(attempt.composite_stream_bytes == 0, replay);
       auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
+      EXPECT_EQ(attempt.restricted_views, moving && restart ? 6u : 0u);
 
       // The retry may record the same geometry without preparing it again.
       // Count actual calls including the single batched draw of all glyphs.
@@ -1343,7 +1608,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
                   << " draws=" << attempt.view_draws << " triangles=" << attempt.view_triangles
                   << " stream=" << attempt.view_stream_bytes << " charge=" << a.frame->reserved() << "\n";
 
-      if (tight) ASSERT_NO_FATAL_FAILURE(check_rows(instance, 50'000'000, true));
+      if (tight) ASSERT_NO_FATAL_FAILURE(check_rows(instance, 30'000'000, true));
       if (restart) {
         ASSERT_NO_FATAL_FAILURE(check_recycled(instance, *ctx.plan));
         if (replay && !edges_only) {
@@ -1431,6 +1696,10 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
   check_replay(Fault::NodeAndEdge);
 }
 
+TEST(View3dRecord, OnlyPrivateMiddlesGetAGrantIncludingOnQueueReplay) {
+  check_replay(Fault::Queue, Schedule::Default, false, {true, 0, 17});
+}
+
 TEST(View3dRecord, EdgeOnlyGrowthRewritesTheGuardWithoutResizingPrivateSlots) {
   check_replay(Fault::Edge);
 }
@@ -1469,6 +1738,11 @@ TEST(View3dRecord, ColdRetryAndReadmissionAtZeroCutHaveTheSameLayout) {
   for (U frame : {195u, 196u, 197u, 198u})
     for (bool recycle : {false, true})
       ASSERT_NO_FATAL_FAILURE(check_replay(Fault::NodeAndEdge, Schedule::Large, false, {recycle, 0, frame}));
+}
+
+TEST(View3dRecord, PairedPositionsActuallyGrantSixScissorsAtNativeExtent) {
+  for (U frame : {317u, 321u})
+    ASSERT_NO_FATAL_FAILURE(check_replay(Fault::NodeAndEdge, Schedule::Large, false, {true, 0, frame, true}));
 }
 
 TEST(View3dRecord, DefaultBoundCutsOnlyTheResolveAt4KOnApple) {
@@ -1575,7 +1849,7 @@ TEST(View3dRecord, APicksMergedViewsStayWithinTheJudgesCapacityLimit) {
   std::cout << "pick frames: at most " << most << " distinct capacities in a judged segment, of "
             << kMaxCapacitiesPerSegment << ", with up to " << merged << " views judged in the last segment\n";
   EXPECT_GT(merged, 8u);  // the sweep reached a segment judging many views
-  EXPECT_EQ(most, 6u);
+  EXPECT_EQ(most, 7u);
 }
 
 TEST(View3dRecord, RefusedLinksStillClassifyTheRequestedStack) {
@@ -1587,7 +1861,7 @@ TEST(View3dRecord, RefusedLinksStillClassifyTheRequestedStack) {
   ASSERT_TRUE(impl && impl->exec.judge);
   // Only 8 links fit. Request-counting still knows a 513-link stack
   // needs a tail4096 ticket, even if the cold target reserved none.
-  std::array<U, 26> data{64,64,(513 - 8) * 8,0, 0,16,0,0, 0,0};
+  std::array<U, 30> data{64,64,(513 - 8) * 8,0, 0,16,0,0, 0,0};
   // Edges from partial shallow lists are not a proven lower bound.
   // Even an overflow there must not poison the next fit.
   data[4] = 16;
@@ -1620,7 +1894,7 @@ TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {
   register_view3d(r);
   const auto* impl = r.implementation("engine.view3d", "abuf_px_cs");
   ASSERT_TRUE(impl && impl->exec.judge);
-  std::array<U, 26> data{80,80,24,0, 160,160,16,0, 5,0};
+  std::array<U, 30> data{80,80,24,0, 160,160,16,0, 5,0};
   const std::span<const std::byte> words[]{std::as_bytes(std::span(data))};
   auto v = impl->exec.judge(0, words);
   // Complementary coverage can erase every edge once the missing
@@ -1643,6 +1917,13 @@ TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {
   EXPECT_EQ(q.overflows[0].capacity, 2u);
   EXPECT_EQ(q.overflows[0].demand, 14u);
   data[12] = 0;
+  data[27] = 32;  // the short lists' queue: sixteen tickets of room, 21 asked for
+  data[28] = 10;
+  q = impl->exec.judge(0, words);
+  ASSERT_EQ(q.count, 1u);
+  EXPECT_EQ(q.overflows[0].capacity, 6u);
+  EXPECT_EQ(q.overflows[0].demand, 21u);
+  data[28] = 0;
   data[24] = 2;  // injected zero grant on Vulkan: not an Apple deferral
   q = impl->exec.judge(0, words);
   ASSERT_EQ(q.count, 1u);

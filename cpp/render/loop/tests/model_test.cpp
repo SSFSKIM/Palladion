@@ -9,8 +9,10 @@
 // beyond the modelled arena rule; histories longer than its depth.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <map>
 #include <set>
 #include <string>
@@ -34,6 +36,13 @@ JobPlan job(JobId id, std::uint32_t positions, std::uint64_t bytes = 1, std::uin
     pp.frame.bytes = bytes;
     j.positions.push_back(pp);
   }
+  return j;
+}
+
+JobPlan editJob(JobId id, std::uint32_t positions, std::uint64_t bytes = 1, bool late = false) {
+  JobPlan j = job(id, positions, bytes);
+  j.spec.cls = Class::Edit;
+  j.late = late;
   return j;
 }
 
@@ -158,54 +167,80 @@ WorldConfig world(std::string name, std::uint64_t frameLimit) {
 }
 
 // The coverage run's raised budgets (the coordinator's ruling: a world that cannot meet its coverage assertion inside
-// the default budget gets its budget raised, never the assertion dropped). Each is the smallest tried (30 thousand,
-// 100 thousand, 300 thousand, a million transitions; 300 or 3,000 walks) under which the world takes every transition
-// kind its release run takes; the kinds these worlds miss below it come late in a run (room, reclaim, a dropped or
-// discarded hold), which the depth-first budget reaches only past its early branchings and the walks rarely.
-// edit-parks-behind-master's budget is its whole space (3.33 million transitions): it takes a discarded hold only there;
-// so is empty-after-refusal's (354 thousand), and edit-reserve/none/2's is its release run's bound (a million): below
-// those, walks included, they miss a dropped schedule (empty-after-refusal) or a discarded hold (edit-reserve/none/2).
-// cover-same-stream's reclaim (its Reclaim, the Reclaimed answer and the Room after it) lies past two million
-// transitions depth first and past 300,000 walks; three million reach it. edit-reserve/standing/2's dropped recording
-// and winner-on-two-neighbours' reclaim are past 300 thousand (since the rank form's digest: 5e41aa909's run takes them).
+// the default budget gets its budget raised, never the assertion dropped). The kinds these worlds miss below it come late
+// in a run and need somebody to be late for long (room, reclaim, a dropped schedule or recording, a discarded hold): the
+// depth-first budget reaches them only past its early branchings, up to a million transitions and more in, and even
+// walks rarely. Walks that keep one actor waiting (WorldConfig::starvedWalks) reach them in 1,000 or 3,000. Two worlds
+// keep a depth-first budget, because even 6,000 of those walks miss the recording dropped after its attempt's end.
+// cover-same-stream has no line: its late kinds need three million from the start, so its coverage run also starts from
+// walks to them (coverLate).
 // Keyed by the world's name up to its first " (".
 void coverageBudget(WorldConfig& w) {
-  static const std::map<std::string, std::pair<std::uint64_t, std::uint32_t>> budgets = {
-      {"bind-block-ends-with-the-edit", {100'000, 0}},
-      {"carried-arena-order/4", {100'000, 0}},
-      {"cover-same-stream", {3'000'000, 0}},
-      {"cross-instance-reader/before-bind", {300'000, 0}},
+  struct Budget {
+    std::uint64_t states = 0;
+    std::uint32_t starved = 0;
+  };
+  static const std::map<std::string, Budget> budgets = {
+      {"bind-block-ends-with-the-edit", {0, 1'000}},
+      {"carried-arena-order/4", {0, 3'000}},
+      {"cross-instance-reader/before-bind", {0, 1'000}},
       {"cross-instance-reader/after-bind", {300'000, 0}},
-      {"cross-instance-reader/after-submit", {300'000, 0}},
-      {"device/covered-neighbour", {100'000, 0}},  // admission beside the standing Device wait
-      {"edit-parks-behind-master", {3'400'000, 0}},
-      {"edit-reserve/none/2", {1'000'000, 0}},
-      {"edit-reserve/standing/2", {0, 3'000}},
-      {"empty-after-refusal", {360'000, 0}},
-      {"lent-master-over-backlog", {300'000, 0}},
-      {"pack-quarantine-retry", {300'000, 0}},
-      {"parked-holder/pooled", {100'000, 0}},
-      {"pool-lends-larger-chunk", {300'000, 0}},
-      {"pool-lends-larger-chunk/reclaim-thread", {300'000, 0}},
-      {"producer-parks-under-waiting-winner", {300'000, 0}},
-      {"queued-x-stage-y/early-room-retired", {1'000'000, 0}},
-      {"shared-claim-two-classes/takeover", {0, 3'000}},
-      {"winner-on-producer-waiting-on-claim", {400'000, 0}},  // kind 263 first reached at transition 333,516
-      {"winner-on-two-neighbours", {1'000'000, 0}},
-      {"winner-reads-submitted-sibling/three-jobs/keep-clean/from-window", {100'000, 0}},
+      {"cross-instance-reader/after-submit", {0, 1'000}},
+      {"device/covered-neighbour", {0, 1'000}},
+      {"edit-parks-behind-master", {0, 3'000}},
+      {"edit-reserve/none/2", {0, 1'000}},
+      {"edit-reserve/standing/2", {0, 1'000}},
+      {"empty-after-refusal", {0, 1'000}},
+      {"hosting/too-large", {0, 1'000}},
+      {"joint/hold-ends/displaced", {0, 1'000}},
+      {"joint/three-jobs", {0, 1'000}},
+      {"joint/ticket-in-turn", {0, 1'000}},
+      {"lead/edit-in-placement-turn", {0, 1'000}},
+      {"lent-master-over-backlog", {200'000, 1'000}},
+      {"non-winner-own-reclaim", {0, 1'000}},
+      {"pack-quarantine-retry", {400'000, 0}},
+      {"parked-holder/pooled", {0, 1'000}},
+      {"pool-lends-larger-chunk", {0, 1'000}},
+      {"pool-lends-larger-chunk/reclaim-thread", {0, 1'000}},
+      {"producer-parks-under-waiting-winner", {0, 1'000}},
+      {"queued-x-stage-y/early-room-retired", {0, 3'000}},
+      {"resident/anothers", {0, 1'000}},
+      {"resident/undescribed/room", {100'000, 0}},
+      {"revoked-under-a-lease", {0, 1'000}},
+      {"shared-claim-two-classes/takeover", {0, 1'000}},
+      {"two-rejections-in-a-pack", {0, 1'000}},
+      {"winner-on-producer-waiting-on-claim", {0, 3'000}},
+      {"winner-on-two-neighbours", {0, 3'000}},
+      {"winner-reads-submitted-sibling/4", {0, 1'000}},
+      {"winner-reads-submitted-sibling/three-jobs/keep-clean/from-window", {0, 1'000}},
   };
   const auto it = budgets.find(w.name.substr(0, w.name.find(" (")));
   if (it == budgets.end()) return;
-  if (!w.coverageStates) w.coverageStates = it->second.first;
-  if (!w.coverageWalks) w.coverageWalks = it->second.second;
+  if (!w.coverageStates) w.coverageStates = it->second.states;
+  if (!w.starvedWalks) w.starvedWalks = it->second.starved;
 }
 
 // Runs a world (from the end of a walk, when given one) and reports it: its states, depth, whether the space closed,
-// its end states. Every world goes through here: the coverage budget is looked up and the manifest checked.
-Result run(const WorldConfig& world, const std::vector<Action>& prefix = {}) {
+// its end states. Every world goes through here: the coverage budget is looked up and the manifest checked. `late`: walks
+// to where the world's late kinds lie, from which the coverage run explores too, each to the world's budget, in place of
+// one budget deep enough to reach them from the start; the manifest is checked against all of them together. The release
+// run does not take them: it explores from `prefix` alone.
+Result run(const WorldConfig& world, const std::vector<Action>& prefix = {},
+           const std::vector<std::vector<Action>>& late = {}) {
   WorldConfig w = world;
   coverageBudget(w);
   Result r = explore(w, prefix);
+  for (std::size_t i = 0; r.ok && coverageRun() && i < late.size(); ++i) {
+    const Result more = explore(w, late[i]);
+    r.ok = more.ok;
+    r.violation = more.violation;
+    r.kinds.insert(more.kinds.begin(), more.kinds.end());
+    r.witness.merge(more.witness);
+    r.states += more.states;
+    r.unique += more.unique;
+    r.finals += more.finals;
+    r.maxDepth = std::max(r.maxDepth, more.maxDepth);
+  }
   checkKinds(w, r);
   std::printf("[model] %-34s states %8llu transitions %9llu finals %6llu depth %4llu %s", w.name.c_str(),
               static_cast<unsigned long long>(r.unique), static_cast<unsigned long long>(r.states),
@@ -216,6 +251,9 @@ Result run(const WorldConfig& world, const std::vector<Action>& prefix = {}) {
   for (const std::string& e : r.witness.ends) std::printf(" {%s}", e.c_str());
   if (r.walks) std::printf("  (coverage: walks seeded 1..%u)", r.walks);
   if (r.witness.displacedUnwinds) std::printf("  (displaced growers unwound)");
+  if (r.witness.ownSteps)
+    std::printf("  (the reclaim thread freed idle chunks %llu, by the time alone %llu)", (unsigned long long)r.witness.ownSteps,
+                (unsigned long long)r.witness.idlePoints);
   if (r.witness.lostReadmitsRevoked) std::printf("  (lost readmits revoked %llu)", (unsigned long long)r.witness.lostReadmitsRevoked);
   if (r.witness.coverStalePasses)
     std::printf("  (stale passes %llu: recorded %llu, revoked %llu, wait %llu, other %llu)",
@@ -241,7 +279,7 @@ Result run(const WorldConfig& world, const std::vector<Action>& prefix = {}) {
 }
 
 // A mutant of a case's world: it must turn the named check red.
-void expectRed(WorldConfig w, Mutation m, const std::string& check) {
+void expectRed(WorldConfig w, Mutation m, const std::string& check, const std::vector<Action>& prefix = {}) {
 #ifdef PLD_LOOP_MODEL_SKIP_MUTANTS  // the sanitize build's (CMakeLists.txt)
   GTEST_SKIP() << "mutants are the release run's: they check the checker, not memory";
 #endif
@@ -249,7 +287,7 @@ void expectRed(WorldConfig w, Mutation m, const std::string& check) {
   if (coverageRun()) GTEST_SKIP() << "mutants are the release run's: they check the checker, not memory";
   w.core.mutation = m;
   w.name += std::string("/") + name(m);
-  const Result r = explore(w);
+  const Result r = explore(w, prefix);
   const std::string first = r.violation.substr(0, r.violation.find('\n'));
   std::printf("[mutant] %-48s -> %s\n", w.name.c_str(), r.ok ? "GREEN (not caught)" : first.c_str());
   EXPECT_FALSE(r.ok) << "mutant " << name(m) << " was not caught";
@@ -302,7 +340,11 @@ TEST(Model, ThreePositionsInAWindowOfTwoUnderOneFrameOfBudget) {
 // S4 revokes it (Phase::Eligible is revocable), which answers #455's caller contract (a frame holding memory and waiting
 // on no ticket is ended by its owner without any waiting frame progressing). Held instead, the winner waits on bytes a
 // revocable holder keeps: the cover check names it before the stall becomes a progress failure.
-TEST(Mutant, EligibleHeld) { expectRed(threePositionsBudget1(), Mutation::EligibleHeld, "cover"); }
+TEST(Mutant, EligibleHeld) {
+  WorldConfig w = threePositionsBudget1();
+  w.core.leaveRoomAhead = false;  // a later frame finishes first
+  expectRed(w, Mutation::EligibleHeld, "cover");
+}
 
 // The checker's cycle rule, on its own: a world with no job whose one action flips a bit, so its only run goes round two
 // states for ever. Red as progress ("a run returns to a state it passed"), whatever mutants the suite holds.
@@ -323,6 +365,93 @@ TEST(Model, TwoJobsShareOneDevice) {
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
 }
+
+// first-alone (Config::firstAlone, the engine's setting): a stream's first position is described and made alone, and the
+// next one begins at its clean verdict. An overflow of the first, whose retry goes alone too, and an edit that arrives at
+// any point, before that verdict too, find the same end.
+WorldConfig firstAlone(bool edit) {
+  WorldConfig w = world(edit ? "first-alone/edit" : "first-alone/overflow", 2);
+  w.core.firstAlone = true;
+  w.jobs.push_back(job(1, 2, 1, 0, 2));
+  if (edit) {
+    w.jobs.push_back(editJob(2, 1, 1, true));
+  } else {
+    w.jobs[0].positions[0].frame.overflow = true;
+    w.jobs[0].positions[0].frame.demand = 2;
+  }
+  return w;
+}
+TEST(Model, AStreamsFirstPositionStartsAlone) {
+  for (const bool edit : {false, true}) {
+    const Result r = run(firstAlone(edit));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_GT(edit ? r.witness.lateJobs : r.witness.retries, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{edit ? "none;none;" : "none;"});
+  }
+}
+TEST(Mutant, WindowOpensAtOnce) { expectRed(firstAlone(false), Mutation::WindowOpensAtOnce, "window:"); }
+TEST(Mutant, WindowOpensAtSubmit) { expectRed(firstAlone(false), Mutation::WindowOpensAtSubmit, "window:"); }
+TEST(Mutant, WindowOpensAtRetry) { expectRed(firstAlone(false), Mutation::WindowOpensAtRetry, "window:"); }
+
+// frame-waits (Config::mastersAhead, the engine's setting): frames of 3 against a T_q of 4, so that T_q alone sends one
+// at a time. One waits behind the one that runs, and never two (three); a copy goes ahead likewise, one of 5 alone (copy);
+// and beside an edit (edit), or before the quiet after it is over (quiet), T_q alone decides. Each explored from the
+// state it is about: the first frame that waits; the edit that comes then, or once that frame is granted and not yet
+// submitted (granted); an edit just over, the first frame committed.
+WorldConfig frameWaits(const std::string& what) {
+  const bool edit = what == "edit" || what == "granted", quiet = what == "quiet";
+  const std::uint32_t window = what == "three" ? 3 : 2;
+  WorldConfig w = world("frame-waits/" + what, window + edit);
+  w.core.firstAlone = true;  // the engine's
+  w.core.mastersAhead = 1;
+  w.core.editQuietNs = 100'000;  // steps; only the action ends it
+  JobPlan m = job(1, edit ? 4 : window + 1, 1, 0, window);
+  for (PositionPlan& p : m.positions) p.frame.estimate = 3;
+  if (what == "copy") m.positions[2].ranges = {RangeNeed{11, 1, true, 5}};
+  w.jobs.push_back(std::move(m));
+  if (edit || quiet) w.jobs.push_back(editJob(2, edit, 1, edit));
+  return w;
+}
+std::vector<Action> toFrameWaits(const std::string& what) {
+  const auto grantedBehindOne = [](const World& x) {
+    return std::ranges::any_of(x.subs, [](const auto& s) { return s.master && !s.final; }) &&
+           std::ranges::any_of(x.pool, [](const Effect& e) { return e.kind == Effect::Kind::Submit; });
+  };
+  const Pick pick = [&](const World& x, const Core&, const std::vector<Action>& acts) {
+    const auto of = [&](Action::Kind k) { return std::size_t(std::ranges::find(acts, k, &Action::kind) - acts.begin()); };
+    if (x.witness().waitsPastBound || (what == "granted" && grantedBehindOne(x)))
+      return of(of(Action::Kind::AddJob) < acts.size() ? Action::Kind::AddJob : Action::Kind::CoreStep);
+    std::size_t i = 0;
+    while (i < acts.size() && (acts[i].kind == Action::Kind::AddJob || acts[i].kind == Action::Kind::EndQuiet)) ++i;
+    return i;
+  };
+  const auto prefix = steer(frameWaits(what), pick, [&](const World& x, const Core& core) {
+    if (what == "quiet") return core.committed(1, 0) > 0 && core.jobDone(2);
+    if (what == "granted") return !x.editsLive.empty() && grantedBehindOne(x);
+    return (what == "edit" ? x.witness().editsBehindTwo : x.witness().waitsPastBound) > 0;
+  });
+  EXPECT_TRUE(prefix) << what;
+  return prefix.value_or(std::vector<Action>{});
+}
+TEST(Credit, OneFrameWaitsBehindTheRunningOne) {
+  for (const std::string what : {"three", "copy", "edit", "granted", "quiet"}) {
+    SCOPED_TRACE(what);
+    const Result r = run(frameWaits(what), toFrameWaits(what));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_GT(r.witness.waitsPastBound, 0u);
+    if (what == "copy") EXPECT_GT(r.witness.copiesPastBound, 0u);
+    if (what == "edit") EXPECT_GT(r.witness.editsBehindTwo, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{what == "three" || what == "copy" ? "none;" : "none;none;"});
+  }
+}
+TEST(Mutant, SecondWaits) { expectRed(frameWaits("three"), Mutation::SecondWaits, "credit:", toFrameWaits("three")); }
+TEST(Mutant, WaitsBesideEdit) {
+  for (const char* what : {"edit", "granted"})
+    expectRed(frameWaits(what), Mutation::WaitsBesideEdit, "credit:", toFrameWaits(what));
+}
+TEST(Mutant, WaitsInQuiet) { expectRed(frameWaits("quiet"), Mutation::WaitsInQuiet, "credit:", toFrameWaits("quiet")); }
 
 // ---- The named cases (M1) ----------------------------------------------------------------------------------------
 
@@ -526,24 +655,8 @@ TEST(NamedCase, ParkInPrepareAndAfterGrant) {
   EXPECT_GT(r.witness.freshAfterRevoke, 0u);
   EXPECT_GT(r.witness.revokedWhilePreparing, 0u);
   EXPECT_GT(r.witness.revokedAfterGrant, 0u);
-  // S4's cover, condition 4: a lost position passes on the room its own ask in flight will take, which the winner's
-  // forecast already counts once (the exclusion); counting it again as held would have deferred it.
-  if (!coverageRun()) EXPECT_GT(r.witness.coverExclusionPasses, 0u);
 }
 TEST(Mutant, RetryAfterEligible) { expectRed(parks(), Mutation::RetryAfterEligible, "retired instance:"); }
-// The same world counting the excluded ask twice: the pass the exclusion makes defers instead (0 by construction: the
-// counter is the pass the rule makes and this read refuses; not evidence on its own, the clean run's count above is).
-TEST(Mutant, CoverAsksCountedTwice) {
-  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
-  WorldConfig m = parks();
-  m.core.mutation = Mutation::CoverAsksCountedTwice;
-  m.name += "/cover-asks-counted-twice";
-  const Result r = explore(m);
-  ASSERT_TRUE(r.ok) << r.violation;
-  std::printf("[mutant] %-48s -> witness: exclusion passes %llu, cover deferrals %llu\n", m.name.c_str(),
-              (unsigned long long)r.witness.coverExclusionPasses, (unsigned long long)r.witness.coverDeferrals);
-  EXPECT_EQ(r.witness.coverExclusionPasses, 0u);
-}
 TEST(NamedCase, ParksWhenEffectsDoNotReadTheMark) {
   WorldConfig w = parks();
   w.name += "/no-mark-read";
@@ -590,25 +703,24 @@ TEST(NamedCase, WinnerSelfWait) {
   EXPECT_TRUE(r.witness.ends.count("none;"));
 }
 
-// range-plus-staging (core read, 3): a two-unit range with two units of staging under a limit of three: a mapped
-// write where its memory allows one, else it fails by name before it allocates.
-WorldConfig rangePlusStaging(bool mappable) {
-  WorldConfig w = world(mappable ? "range-plus-staging" : "range-plus-staging/unmappable", 2);
-  w.core.residentLimit = 3;
+// range-plus-staging (core read, 3): a two-unit range and two units of staging beside it: loaded under a limit of four,
+// and under three its job fails by name before anything is asked for.
+WorldConfig rangePlusStaging(bool fits) {
+  WorldConfig w = world(fits ? "range-plus-staging" : "range-plus-staging/over", 2);
+  w.core.residentLimit = fits ? 4 : 3;
   JobPlan j = job(1, 1);
-  j.positions[0].ranges = {RangeNeed{1, 2, true, mappable, 1}};
+  j.positions[0].ranges = {RangeNeed{1, 2, true, 1}};
   w.jobs.push_back(j);
-  w.impossibleAllowed = !mappable;
+  w.impossibleAllowed = !fits;
   return w;
 }
 TEST(NamedCase, RangePlusStaging) {
-  const Result r = run(rangePlusStaging(true));
-  ASSERT_TRUE(r.ok) << r.violation;
-  expectComplete(r);
-  EXPECT_GT(r.witness.mappedFallbacks, 0u);
-  const Result u = run(rangePlusStaging(false));
-  ASSERT_TRUE(u.ok) << u.violation;
-  EXPECT_TRUE(u.witness.ends.count("impossible;"));
+  for (const bool fits : {true, false}) {
+    const Result r = run(rangePlusStaging(fits));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{fits ? "none;" : "impossible;"});
+  }
 }
 
 // two-half-heads (first read, 7; advisor, 1): two equal-class heads each holding half of what both need.
@@ -634,25 +746,10 @@ WorldConfig queuedXStageY() {
   WorldConfig w = world("queued-x-stage-y", 2);
   w.core.residentLimit = 6;
   JobPlan j = job(1, 2);
-  j.positions[0].ranges = {RangeNeed{1, 2, true, false, 1}};
-  j.positions[1].ranges = {RangeNeed{2, 2, true, false, 1}};
+  j.positions[0].ranges = {RangeNeed{1, 2, true, 1}};
+  j.positions[1].ranges = {RangeNeed{2, 2, true, 1}};
   w.jobs.push_back(j);
   return w;
-}
-// queued-x-stage-y/early-room-retired (the third review): resident waits whose waiter runs before the answer is
-// processed, with a cancel in any order. The ordering the review named (the range retired between the room and its
-// answer: nothing must stay pending) is not reached within the unit bound, since events are processed in order and a
-// cancel queued before the room retires the range before either; the core keeps the early room by request for it.
-TEST(NamedCase, QueuedXStageYEarlyRoomRetired) {
-  WorldConfig w = queuedXStageY();
-  w.name += "/early-room-retired";
-  w.earlyRooms = 1;
-  w.cancels = 1;
-  w.name += " (bounded by design)";
-  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
-  const Result r = run(w);
-  ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_GT(r.witness.earlyRooms, 0u);
 }
 TEST(NamedCase, QueuedXStageY) {
   const Result r = run(queuedXStageY());
@@ -724,7 +821,7 @@ WorldConfig debtRide(Debt d) {
   w.core.residentLimit = 8;
   w.core.transferQueue = d == Debt::Transfer;
   JobPlan j = job(1, d == Debt::Cancelled ? 1 : 2);
-  j.positions[0].ranges = {RangeNeed{1, 2, true, false, 5}};  // an oversized copy: granted only on an empty ledger
+  j.positions[0].ranges = {RangeNeed{1, 2, true, 5}};  // an oversized copy: granted only on an empty ledger
   for (PositionPlan& pp : j.positions) pp.frame.estimate = 2;
   w.jobs.push_back(j);
   if (d == Debt::Oversized) w.uncommittableCopies = 1;  // and a commit() that finds nothing to commit
@@ -770,6 +867,13 @@ TEST(NamedCase, PackedTimeout) {
   ASSERT_TRUE(c.ok) << c.violation;
   expectClosed(c, true);
   EXPECT_GT(c.witness.lateVerdicts, 0u);
+}
+// A dead attempt's late GPU completion stamped on its position's record: only the interleavings where it comes after
+// the position's commit show a fault. The digest keeps which timestamps are present, not their values, so their order is
+// judged in the step that writes the stamp.
+TEST(Mutant, GpuDoneOfDead) {
+  expectRed(packedTimeout(true), Mutation::GpuDoneOfDead,
+            "record: position 0 of job 1: its GPU completion, commit and sink completion are out of order");
 }
 
 // empty-after-refusal (2D read, 3): a refusal before recording leaves the product Empty; its readers wait, then
@@ -905,6 +1009,7 @@ WorldConfig winnerOnAdmittedProducer() {
   w.jobs.push_back(j);
   w.products[kK] = UnitPlan{1, 1, 1};
   w.products[kK + 1] = UnitPlan{1, 1, 1};
+  w.core.leaveRoomAhead = false;  // positions 1 and 2 hold memory first
   return w;
 }
 // winner-on-admitted-producer (the plan defect found in M1's review, ruled 2026-12-14: S3's claim row): the head reads
@@ -1141,14 +1246,91 @@ TEST(NamedCase, PackQuarantineRetry) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
-// staged-then-mapped (the review): a staged unmappable range, then two mapped ranges, under a resident limit of three:
-// taken one at a time in order, the staging is carried before the later allocations need its room.
+// producer-rejected-alone: a frame's product overflows and is rejected. The retry answers it, and is not judged by the
+// submission its own rejection ended: the frame is drawn twice, never a third time.
+WorldConfig producerRejectedAlone() {
+  WorldConfig w = world("producer-rejected-alone", 4);
+  JobPlan j = job(1, 1);
+  j.positions[0].reads = {kK};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1, true, 2};
+  return w;
+}
+TEST(NamedCase, ProducerRejectedAlone) {
+  const Result r = run(producerRejectedAlone());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.packRejections, 0u);
+  EXPECT_EQ(r.witness.colds, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+// overflow-beside-rejection: a frame that overflows in private, in a pack with another frame's producer that is
+// rejected. What its retry would read of that pack is quarantined, so it goes cold, whatever it could have kept. Alone
+// from then on, it overflows again, and that retry is delivered.
+WorldConfig overflowBesideRejection() {
+  WorldConfig w = world("overflow-beside-rejection", 6);  // room for all of it: nothing waits
+  w.core.packMax = 3;
+  w.core.tq = 100;
+  JobPlan j = job(1, 2);
+  j.positions[0].frame = UnitPlan{1, 1, 1, true, 2};
+  j.positions[1].reads = {kK};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1, true, 2};
+  return w;
+}
+// two-rejections-in-a-pack: the same with both rejected. Each lay beside the other's.
+WorldConfig twoRejectionsInAPack() {
+  WorldConfig w = world("two-rejections-in-a-pack (bounded by design)", 6);
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
+  w.core.packMax = 4;
+  w.core.tq = 100;
+  JobPlan j = job(1, 2);
+  j.positions[0].reads = {kK};
+  j.positions[1].reads = {kK + 1};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1, true, 2};
+  w.products[kK + 1] = UnitPlan{1, 1, 1, true, 2};
+  return w;
+}
+// rejection-under-a-copy: the frame's submission also carries the copy of its mesh. The rejection is about the product
+// alone, so the mesh stays and the retry stands.
+WorldConfig rejectionUnderACopy(Settlement s) {
+  WorldConfig w = producerRejectedAlone();
+  w.name = std::string("rejection-under-a-copy") + (s == Settlement::Final ? "/final" : "/interim");
+  w.core.settlement = s;
+  w.jobs[0].positions[0].ranges = {RangeNeed{1, 1, true, 1}};
+  return w;
+}
+TEST(NamedCase, RejectionUnderACopy) {
+  for (const Settlement s : {Settlement::Final, Settlement::Interim}) {
+    const Result r = run(rejectionUnderACopy(s));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_GT(r.witness.packRejections, 0u);
+    EXPECT_EQ(r.witness.colds, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  }
+}
+TEST(NamedCase, RetryBesideAnothersRejection) {
+  for (const WorldConfig& w : {overflowBesideRejection(), twoRejectionsInAPack()}) {
+    SCOPED_TRACE(w.name);
+    const Result r = run(w);
+    ASSERT_TRUE(r.ok) << r.violation;
+    if (w.name.find("bounded") == std::string::npos) expectComplete(r);
+    EXPECT_GT(r.witness.sharedRejections, 0u);
+    EXPECT_GT(r.witness.colds, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  }
+}
+
+// staged-then-mapped (the review): a staged range and two mapped ones, with room for all three and one staging copy.
 WorldConfig stagedThenMapped() {
   WorldConfig w = world("staged-then-mapped", 2);
-  w.core.residentLimit = 3;
+  w.core.residentLimit = 4;
   JobPlan j = job(1, 1);
-  j.positions[0].ranges = {RangeNeed{1, 1, true, false, 1}, RangeNeed{2, 1, false, true, 1},
-                           RangeNeed{3, 1, false, true, 1}};
+  j.positions[0].ranges = {RangeNeed{1, 1, true, 1}, RangeNeed{2, 1, false, 1},
+                           RangeNeed{3, 1, false, 1}};
   w.jobs.push_back(j);
   return w;
 }
@@ -1175,15 +1357,15 @@ TEST(NamedCase, RingCancelRecordInFlight) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
-// shared-range-maker (the third review): position 0 needs staged ranges X then Y, position 1 needs Y; position 1 can
-// become Y's maker while the winner stages X, and Y's staging then waits for room X's queued copy holds: a resident wait
-// that would strand queued debt flushes it. With a cancellation, a stale room waiter of the retired request is dropped.
+// shared-range-maker (the third review): position 0 needs staged ranges X then Y, position 1 needs Y, and there is room
+// for both and Y's staging. X's queued copy keeps its staging until something carries it, and Y's staging waits for that:
+// a resident wait that would strand queued debt flushes it. With a cancellation too.
 WorldConfig sharedRangeMaker(bool cancel) {
   WorldConfig w = world(cancel ? "shared-range-maker/cancel" : "shared-range-maker", 4);
   w.core.residentLimit = 5;
   JobPlan j = job(1, 2);
-  j.positions[0].ranges = {RangeNeed{1, 1, true, false, 1}, RangeNeed{2, 2, true, false, 1}};
-  j.positions[1].ranges = {RangeNeed{2, 2, true, false, 1}};
+  j.positions[0].ranges = {RangeNeed{1, 1, true, 1}, RangeNeed{2, 2, true, 1}};
+  j.positions[1].ranges = {RangeNeed{2, 2, true, 1}};
   w.jobs.push_back(j);
   w.cancels = cancel ? 1 : 0;
   return w;
@@ -1215,6 +1397,7 @@ WorldConfig winnerOnTwoNeighbours() {
   w.jobs.push_back(j);
   w.products[kK] = UnitPlan{1, 1, 1};
   w.products[kK + 1] = UnitPlan{1, 1, 1};
+  w.core.leaveRoomAhead = false;  // the neighbours are admitted first
   return w;
 }
 TEST(NamedCase, WinnerOnTwoNeighbours) {
@@ -1311,13 +1494,6 @@ TEST(NamedCase, FitsOnlyCold) {
 
 // ---- M2: several jobs on one device -------------------------------------------------------------------------------
 
-JobPlan editJob(JobId id, std::uint32_t positions, std::uint64_t bytes = 1, bool late = false) {
-  JobPlan j = job(id, positions, bytes);
-  j.spec.cls = Class::Edit;
-  j.late = late;
-  return j;
-}
-
 // Prints a world's rework figures (the edit dependency's forms are chosen on them).
 void reportRework(const char* what, const Result& r) {
   std::printf("  %s: edit takeovers %llu, recordings dropped %llu (estimate %llu), lent submissions %llu (estimate %llu)\n",
@@ -1332,6 +1508,7 @@ void reportRework(const char* what, const Result& r) {
 // and at submission (B17: the class check after every step), every head committing in its turn.
 WorldConfig twoClasses(bool editLate) {
   WorldConfig w = world(editLate ? "two-classes/edit-arrives" : "two-classes", 1);
+  w.core.leaveRoomAhead = editLate;  // jobs that start together: the classes' own rules order their asks
   w.jobs.push_back(job(1, 2));
   w.jobs.push_back(editJob(2, 1, 1, editLate));
   return w;
@@ -1346,7 +1523,13 @@ TEST(Classes, EditBeforeMasterUnderOneFrame) {
     if (late) EXPECT_GT(r.witness.lateJobs, 0u);
     // Both master positions lost to the edit, their asks in flight at once: each counts the other's as held only until
     // its answer, which is an event at which every deferral is judged again, so neither holds the other (S4's cover).
-    if (late && !coverageRun()) EXPECT_GE(r.witness.coverLostAsksTogether, 2u);
+    // The second asks beside the first only where it leaves it no room.
+    if (late && !coverageRun()) {
+      w.core.leaveRoomAhead = false;
+      const Result beside = explore(longWorld(w));
+      ASSERT_TRUE(beside.ok) << beside.violation;
+      EXPECT_GE(beside.witness.coverLostAsksTogether, 2u);
+    }
     // A stale pass answered Wait: 0 by construction under the rule (its read counts the asks in flight, so the pass the
     // frames-held-only read would make defers instead); not evidence on its own. The pre-fix read reaches one here.
     if (!late) EXPECT_EQ(r.witness.staleWaited, 0u);
@@ -1579,6 +1762,7 @@ WorldConfig siblingThreeJobsKeepClean() {
   WorldConfig w = world("winner-reads-submitted-sibling/three-jobs/keep-clean", 7);
   w.core.keepCleanPackSegments = true;
   w.core.tq = 100;  // credit orders nothing here: the walk orders the submissions
+  w.core.leaveRoomAhead = false;  // so does it the frames' asks
   w.jobs.push_back(job(3, 1));  // older
   JobPlan j = job(1, 2);
   j.positions[0].reads = {kK, kK + 1};
@@ -1755,22 +1939,37 @@ TEST(Classes, EditNeedsParkedMasterTight) {
 
 // edit-behind-staged-master: a master allocates a range of two and stages two; an edit arriving at any point makes
 // another range of two and stages two under a resident limit of seven. The master's copy is a master act the gate
-// holds, so its range and staging return only by revoking the master. (A published range stays resident, so a world
-// where the edit's own range could not be allocated beside the master's peak could not finish the master afterwards
-// either: the edit's staging is what waits here.)
+// holds, so its range and staging return only by revoking the master.
 WorldConfig editBehindStagedMaster() {
   WorldConfig w = world("edit-behind-staged-master", 2);
   w.core.residentLimit = 7;
   JobPlan m = job(1, 1);
-  m.positions[0].ranges = {RangeNeed{1, 2, true, false, 1}};
+  m.positions[0].ranges = {RangeNeed{1, 2, true, 1}};
   w.jobs.push_back(m);
   JobPlan e = editJob(2, 1, 1, true);
-  e.positions[0].ranges = {RangeNeed{2, 2, true, false, 1}};
+  e.positions[0].ranges = {RangeNeed{2, 2, true, 1}};
   w.jobs.push_back(e);
   return w;
 }
 TEST(Classes, EditBehindStagedMaster) {
   const Result r = run(editBehindStagedMaster());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.revocations, 0u);
+}
+
+// edit-behind-staged-textures: the same with a mapped range before the staged one, as a set of meshes and textures is on a
+// device that maps its memory; what the master holds is five, which with the edit's four passes a limit of eight.
+WorldConfig editBehindStagedTextures() {
+  WorldConfig w = editBehindStagedMaster();
+  w.name = "edit-behind-staged-textures";
+  w.core.residentLimit = 8;
+  w.jobs[0].positions[0].ranges = {RangeNeed{3, 1, false, 1}, RangeNeed{1, 2, true, 1}};
+  return w;
+}
+TEST(Classes, EditBehindStagedTextures) {
+  const Result r = run(editBehindStagedTextures());
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
@@ -1785,11 +1984,11 @@ WorldConfig stagingReturnedAtCompletion() {
   WorldConfig w = world("staging-returned-at-completion", 2);
   w.core.residentLimit = 11;
   JobPlan m = job(1, 2, 1, 0, 1);  // a window of one: the first position's copy completes before the second starts
-  m.positions[0].ranges = {RangeNeed{10, 2, true, false, 1}};
-  m.positions[1].ranges = {RangeNeed{1, 1, true, false, 1}};
+  m.positions[0].ranges = {RangeNeed{10, 2, true, 1}};
+  m.positions[1].ranges = {RangeNeed{1, 1, true, 1}};
   w.jobs.push_back(m);
   JobPlan e = editJob(2, 1, 1, true);
-  e.positions[0].ranges = {RangeNeed{2, 4, true, false, 1}};
+  e.positions[0].ranges = {RangeNeed{2, 4, true, 1}};
   w.jobs.push_back(e);
   return w;
 }
@@ -1809,11 +2008,11 @@ WorldConfig editOnSharedRange() {
   WorldConfig w = world("edit-on-shared-range", 3);
   w.core.residentLimit = 7;
   JobPlan m = job(1, 2);
-  m.positions[0].ranges = {RangeNeed{1, 2, true, false, 1}};
-  m.positions[1].ranges = {RangeNeed{2, 2, true, false, 1}};
+  m.positions[0].ranges = {RangeNeed{1, 2, true, 1}};
+  m.positions[1].ranges = {RangeNeed{2, 2, true, 1}};
   w.jobs.push_back(m);
   JobPlan e = editJob(2, 1, 1, false);
-  e.positions[0].ranges = {RangeNeed{2, 2, true, false, 1}};
+  e.positions[0].ranges = {RangeNeed{2, 2, true, 1}};
   w.jobs.push_back(e);
   return w;
 }
@@ -1853,23 +2052,20 @@ TEST(Classes, DisplacedGrower) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
 }
 
-// resident-wait-behind-published (the review's allocation-wait shape; the store's stopping point, SP3, owns it): a
-// master allocates a range of three and stages three; an edit arriving at any point needs another range of three
-// (mapped) under a resident limit of eight. Revoking the gated master lets the edit through, but its range, once
-// published, stays resident: with no eviction the master's next attempt can never fit its range and staging beside it.
-// Disabled until the store evicts a published range no live attempt reads (then it closes, every job committed); a
-// request no eviction could ever satisfy fails by name instead of waiting.
+// resident-wait-behind-published (the review's allocation-wait shape): a master's range of three with three of staging; an
+// edit arriving at any point needs another range of three (mapped) under a resident limit of eight. Revoking the gated
+// master lets the edit through, and the edit's range, once nobody holds it, goes for the master's next attempt.
 WorldConfig residentWaitBehindPublished() {
   WorldConfig w = world("resident-wait-behind-published", 2);
   JobPlan m = job(1, 1);
-  m.positions[0].ranges = {RangeNeed{1, 3, true, false, 1}};
+  m.positions[0].ranges = {RangeNeed{1, 3, true, 1}};
   w.jobs.push_back(m);
   JobPlan e = editJob(2, 1, 1, true);
-  e.positions[0].ranges = {RangeNeed{2, 3, false, true, 0}};
+  e.positions[0].ranges = {RangeNeed{2, 3, false, 0}};
   w.jobs.push_back(e);
   return w;
 }
-TEST(Classes, DISABLED_ResidentWaitBehindPublished) {
+TEST(Classes, ResidentWaitBehindPublished) {
   const Result r = run(residentWaitBehindPublished());
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
@@ -1938,15 +2134,16 @@ TEST(Classes, LentMasterOverBacklog) {
 }
 TEST(Mutant, CoverAtAnswerOnly) {
   expectRed(editParksBehindMaster(), Mutation::CoverAtAnswerOnly, "cover");
-  expectRed(editBehindStagedMaster(), Mutation::CoverAtAnswerOnly, "progress");
 }
 TEST(Mutant, ReclaimForLiveOnly) { expectRed(cancelledRoomWaiter(), Mutation::ReclaimForLiveOnly, "no leak"); }
+// An attempt revoked and then cancelled keeps its first cause. A record that kept the last shows only on the
+// interleavings where both come: a stamp is judged in the step that makes it.
+TEST(Mutant, LastCauseWins) { expectRed(cancelledRoomWaiter(), Mutation::LastCauseWins, "cause:"); }
 TEST(Mutant, LentSkipsCredit) { expectRed(lentMasterOverBacklog(), Mutation::LentSkipsCredit, "credit"); }
 TEST(Mutant, StagingKeptAfterCarrier) {
-  expectRed(stagingReturnedAtCompletion(), Mutation::StagingKeptAfterCarrier, "progress");
+  expectRed(stagingReturnedAtCompletion(), Mutation::StagingKeptAfterCarrier, "charge");
 }
-TEST(Mutant, CoverOwnRangesOnly) { expectRed(editOnSharedRange(), Mutation::CoverOwnRangesOnly, "progress"); }
-// Caught on S4's (i), a safety red, within the unit bound: 392,286 states, a trace of 45 actions (its progress
+// Caught by the lead's check, a safety red, within the unit bound: 392,286 states, a trace of 45 actions (its progress
 // failure was not reached in 150M transitions). No smaller form closes: with the edit there from the start no growth is
 // displaced, and the clean world does not close in 20M transitions.
 TEST(Mutant, DisplacedGrowerWaits) {
@@ -1961,7 +2158,7 @@ TEST(Mutant, DisplacedGrowerWaits) {
   std::printf("[mutant] %-48s -> %s (states %llu, %s)\n", w.name.c_str(), r.ok ? "GREEN (not caught)" : first.c_str(),
               (unsigned long long)r.unique, trace.c_str());
   EXPECT_FALSE(r.ok) << "mutant displaced-grower-waits was not caught";
-  EXPECT_EQ(first.rfind("wait-hold (i)", 0), 0u) << "mutant displaced-grower-waits broke " << first;
+  EXPECT_EQ(first.rfind("lead: a growth waited for while holding", 0), 0u) << "mutant displaced-grower-waits broke " << first;
 }
 
 // ---- M2, point 2: credit and classes measured ------------------------------------------------------------------
@@ -2079,6 +2276,81 @@ TEST(Credit, PoolLendsLargerChunk) {
     EXPECT_GT(r.witness.poolFallbacks, 0u);
   }
 }
+// resized: frames that find their sizes outgrown when their turn for memory comes, and are made again: alone, and where
+// one publishes what another reads.
+WorldConfig resizedInTurn(bool product) {
+  WorldConfig w = world(product ? "resized/product" : "resized", 2);
+  w.resizes = 2;
+  JobPlan j = job(1, 3, 1, 0, 3);
+  if (product) {
+    j.positions[0].reads = j.positions[1].reads = {kK};
+    j.positions.pop_back();
+    j.spec.streams[0].positions = 2;
+    w.products[kK] = UnitPlan{};
+  }
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, ResizedInTurn) {
+  for (bool product : {false, true}) {
+    const Result r = run(resizedInTurn(product));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_GT(r.witness.resizes, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  }
+}
+TEST(Mutant, ResizedEveryAsk) { expectRed(resizedInTurn(false), Mutation::ResizedEveryAsk, "turn"); }
+// waits-ahead: a frame ahead waits for a product that one behind it makes, which is not held back for it.
+WorldConfig waitsAhead() {
+  WorldConfig w = world("waits-ahead", 2);
+  JobPlan j = job(1, 3, 1, 0, 3);
+  j.positions[1].reads = j.positions[2].reads = {kK};
+  w.products[kK] = UnitPlan{};
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, WaitsAhead) {
+  const Result r = run(waitsAhead());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+TEST(Mutant, LaterFrameFirst) { expectRed(resizedInTurn(false), Mutation::LaterFrameFirst, "turn"); }
+// revoked-under-a-lease: the holders of the whole budget are still being prepared when the frame ahead of them waits for
+// room, more of it than was foreseen. One of them covers it, and gives its frame back only once its work on the CPU ends.
+// The others stay.
+WorldConfig revokedUnderALease() {
+  WorldConfig w = world("revoked-under-a-lease", 3);
+  JobPlan j = job(1, 3, 1, 0, 3);
+  j.positions[0].frame.bytes = 2;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, RevokedUnderALease) {
+  const Result r = run(revokedUnderALease());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.revocations, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  // S4's cover, condition 4: a lost position passes on the room its own ask in flight will take, which the winner's
+  // forecast already counts once (the exclusion); counting it again as held would have deferred it.
+  if (!coverageRun()) EXPECT_GT(r.witness.coverExclusionPasses, 0u);
+}
+// The same world counting the excluded ask twice: the pass the exclusion makes defers instead (0 by construction: the
+// counter is the pass the rule makes and this read refuses; not evidence on its own, the clean run's count above is).
+TEST(Mutant, CoverAsksCountedTwice) {
+  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
+  WorldConfig m = revokedUnderALease();
+  m.core.mutation = Mutation::CoverAsksCountedTwice;
+  m.name += "/cover-asks-counted-twice";
+  const Result r = explore(m);
+  ASSERT_TRUE(r.ok) << r.violation;
+  std::printf("[mutant] %-48s -> witness: exclusion passes %llu, cover deferrals %llu\n", m.name.c_str(),
+              (unsigned long long)r.witness.coverExclusionPasses, (unsigned long long)r.witness.coverDeferrals);
+  EXPECT_EQ(r.witness.coverExclusionPasses, 0u);
+}
+TEST(Mutant, FallbackBesideDead) { expectRed(revokedUnderALease(), Mutation::FallbackBesideDead, "return"); }
 TEST(Mutant, NoPoolFallback) { expectRed(poolLendsLargerChunk(false), Mutation::NoPoolFallback, "return: stranded frame ticket"); }
 
 // bind-past-part-charges-chunk (the coordinator's ruling on point 2; N2's exactness condition): a frame is charged past
@@ -2172,7 +2444,7 @@ TEST(Mutant, CoverWaitLatched) { expectRed(bindRefusedWaits(false), Mutation::Co
 // attempt's own frames as the winner's (lost-on-own-stream) takes it for one. Asserted on the losses a refused bind
 // marks, not on deferrals: deeper runs (reached within the bound once tokens are hashed by rank) revoke job 2's frame by
 // the pool fallback, a loss by revocation whose readmission the rule rightly defers. Bounded: the world does not close
-// in minutes; the revert's loss comes within a million transitions, so it runs at four.
+// in minutes, so it runs to four million transitions. The revert runs from the walk to the refusal (coverLate).
 // Not reached at the unit bound (reported by the long stage: cover re-asks): a lost waiter's ask answered Wait, then a
 // rise of the winner's forecast before the wake, which needs a third job's grant the layer has made and the core not.
 WorldConfig coverSameStream() {
@@ -2187,8 +2459,54 @@ WorldConfig coverSameStream() {
   w.jobs.push_back(job(2, 1, 1));
   return w;
 }
+// The walks to its late kinds. In both, position 1 claims K. Refused: job 2's frame is admitted beside position 1's, and
+// is done on the device but not yet released when position 1's frame is about to record, which is then refused; its
+// unwinding leaves only idle memory, so the core reclaims. Not refused: position 1 records first, and job 2's admission
+// waits for the room its release makes.
+std::optional<std::vector<Action>> coverLate(const WorldConfig& w, bool refused) {
+  const Pick pick = [refused](const World& world, const Core& core, const std::vector<Action>& acts) -> std::size_t {
+    const AttemptId p = core.current(1, 0, 1);
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      const Action& a = acts[i];
+      switch (a.kind) {
+        case Action::Kind::CoreStep:
+        case Action::Kind::Sched:
+        case Action::Kind::PoolEnd:
+        case Action::Kind::Deliver:
+        case Action::Kind::Finalize: return i;
+        case Action::Kind::Pool: {
+          const Effect& e = world.pool[a.index];
+          if (e.kind == Effect::Kind::Instantiate && e.job == 1 && e.pos == 0) {
+            const auto it = core.claims().find(kK);
+            if (it == core.claims().end() || it->second.state < ClaimState::Admitted) continue;
+          }
+          if (refused && e.kind == Effect::Kind::Record && e.att == p && e.unit == 1) continue;
+          if (!refused && e.kind == Effect::Kind::Instantiate && e.job == 2 && (!p || core.phase(p) < Phase::Recorded))
+            continue;
+          return i;
+        }
+        default: continue;
+      }
+    }
+    return acts.size();
+  };
+  const Goal goal = [refused](const World& world, const Core& core) {
+    const AttemptId b = core.current(2, 0, 0);
+    if (!b) return false;
+    if (refused) return core.phase(b) >= Phase::Final;
+    return core.phase(b) == Phase::Admitting && world.events.empty() && world.sched.empty();
+  };
+  return steer(w, pick, goal);
+}
 TEST(Review4, CoverSameStream) {
-  const Result r = run(coverSameStream());
+  std::vector<std::vector<Action>> late;  // the coverage run's alone: the release run's search needs no walk
+  if (coverageRun())
+    for (bool refused : {true, false}) {
+      const auto walk = coverLate(coverSameStream(), refused);
+      ASSERT_TRUE(walk) << "the walk to the " << (refused ? "refusal" : "wait") << " did not reach it";
+      late.push_back(*walk);
+    }
+  const Result r = run(coverSameStream(), {}, late);
   ASSERT_TRUE(r.ok) << r.violation;
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(r.witness.bindRefusals, 0u);
@@ -2197,7 +2515,10 @@ TEST(Review4, CoverSameStream) {
   WorldConfig m = coverSameStream();
   m.core.mutation = Mutation::LostOnOwnStream;
   m.name += "/lost-on-own-stream";
-  const Result rm = explore(m);
+  m.maxStates = std::min<std::uint64_t>(m.maxStates, 100'000);  // the refusal is a step from the walk's end
+  const auto refused = coverLate(coverSameStream(), true);
+  ASSERT_TRUE(refused) << "the walk to the refusal did not reach it";
+  const Result rm = explore(m, *refused);
   ASSERT_TRUE(rm.ok) << rm.violation;
   std::printf("[mutant] %-48s -> witness: losses at bind %llu\n", m.name.c_str(),
               (unsigned long long)rm.witness.lossesAtBind);
@@ -2446,7 +2767,6 @@ TEST(Review2, ConservativeEditNotParkedBehindMastersBind) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;none;none;"});
   EXPECT_EQ(r.witness.recordTooLarge, 1u);
 }
-TEST(Mutant, WinnerRoomTaken) { expectRed(twoRefusedBinds(), Mutation::WinnerRoomTaken, "return: non-winner admitted into the winner's room"); }
 
 // parked-holder (the low read of the second read's fixes): the winner's frame of two meets a record-time charge of two
 // in a budget of four, beside a younger master of one whose first try overflows (its retry carries the frame and grows
@@ -2593,6 +2913,7 @@ TEST(PoolThird, ReplayWithoutLoans) {
     EXPECT_GT(r.witness.selfUnwinds, 0u) << "no run unwound the producer";
     EXPECT_GT(r.witness.noLoanAdmits, 0u) << "no replay asked without a loan";
     EXPECT_GT(r.witness.retirements, 0u) << "no need retired an idle chunk";
+    EXPECT_EQ(r.witness.lastAsks, 0u) << "a loan's end is no judgement: the frame fits as it was made";
   }
 }
 // The replay borrows again, repeating the same refusal without an independent return.
@@ -2847,9 +3168,17 @@ TEST(Mutant, WinnerWaitsOnSelf) { expectRed(winnerSelfWait(), Mutation::WinnerWa
 TEST(Mutant, CommitAfterPackRejection) {
   expectRed(mixedPackInnocentHead(), Mutation::CommitAfterPackRejection, "clean");
 }
+TEST(Mutant, RetryHidesRejection) { expectRed(overflowBesideRejection(), Mutation::RetryHidesRejection, "clean"); }
+TEST(Mutant, RetryHidesTheOtherRejection) { expectRed(twoRejectionsInAPack(), Mutation::RetryHidesRejection, "clean"); }
+TEST(Mutant, RetryLostToEarlierRound) { expectRed(producerRejectedAlone(), Mutation::RetryLostToEarlierRound, "lost"); }
+TEST(Mutant, CopyLostToRejection) {
+  expectRed(rejectionUnderACopy(Settlement::Final), Mutation::CopyLostToRejection, "lost");
+}
+TEST(Mutant, PackedAgain) { expectRed(twoRejectionsInAPack(), Mutation::PackedAgain, "progress"); }
 TEST(Mutant, RefundDebt) { expectRed(debtRide(Debt::Oversized), Mutation::RefundDebt, "credit"); }
 TEST(Mutant, DebtBlocksCarrier) { expectRed(debtRide(Debt::Oversized), Mutation::DebtBlocksCarrier, "progress"); }
 TEST(Mutant, IgnoreRetry) { expectRed(fitsOnlyCold(), Mutation::IgnoreRetry, "clean"); }
+TEST(Mutant, PrepareWhileRunning) { expectRed(fitsOnlyCold(), Mutation::PrepareWhileRunning, "frame data"); }
 TEST(Mutant, PrepareBeforeProducer) {
   expectRed(lateErrorSeedsReader(), Mutation::PrepareBeforeProducer, "order");
 }
@@ -2861,6 +3190,7 @@ WorldConfig replayOrder() {
   WorldConfig w = world("yield/replay-order", 3);
   w.checkReplayOrder = true;
   w.pooled = true;
+  w.attemptBound = 10;  // the most a position takes, over the whole space: it closes (33,628,096 states) with no cycle
   JobPlan j = job(1, 3, 1, 0, 3);
   j.positions[0].frame.bytes = 2;
   j.positions[0].frame.parts = {{0, 2}};
@@ -2869,6 +3199,15 @@ WorldConfig replayOrder() {
     j.positions[p].frame.bindCharge = 2;
   }
   w.jobs.push_back(j);
+  return w;
+}
+// An edit that arrives at any point and takes the replays' room: a replay it revokes was refused before the other
+// position, and its position still goes first. Bounded by design (six million states without closing).
+WorldConfig replayOrderPassed() {
+  WorldConfig w = replayOrder();
+  w.name = "yield/replay-passed (bounded by design)";
+  w.jobs.push_back(editJob(2, 1, 2, true));
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 300'000);
   return w;
 }
 WorldConfig waitingWinner() {
@@ -2898,7 +3237,7 @@ TEST(Stall, DisplacedPlacement) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
 }
 TEST(Stall, DisplacedPlacementWaits) {
-  expectRed(displacedPlacement(), Mutation::DisplacedPlacementWaits, "wait-hold (i)");
+  expectRed(displacedPlacement(), Mutation::DisplacedPlacementWaits, "lead: a kept placement");
 }
 
 TEST(Stall, NeighbourYieldsBesideKeptRetry) {
@@ -2935,6 +3274,16 @@ TEST(Stall, GrowthAndPlacement) {
 }
 TEST(Stall, BothWait) { expectRed(growthAndPlacement(), Mutation::BothWait, "two waits"); }
 TEST(Stall, ReAgeReplays) { expectRed(replayOrder(), Mutation::ReAgeReplays, "progress"); }
+TEST(Stall, AgeEndsWithReplay) {
+  expectRed(replayOrderPassed(), Mutation::AgeEndsWithReplay, "progress: a younger replay overtook");
+}
+TEST(Stall, ReplayPassedByAnEdit) {
+  const Result r = run(replayOrderPassed());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.lateJobs, 0u);
+  EXPECT_GT(r.witness.bindRefusals, 0u);
+}
 TEST(Stall, ReadmitTogether) { expectRed(replayOrder(), Mutation::ReadmitTogether, "progress"); }
 TEST(Stall, TwoRefusedPlacements) {
   WorldConfig w = replayOrder();
@@ -3020,6 +3369,490 @@ TEST(DeviceRoom, JointAdmission) {
 TEST(DeviceRoom, SkipJointAdmission) {
   expectRed(grownBeforeAdmit(), Mutation::SkipJointAdmission, "return: stranded frame ticket");
 }
+// A master parked behind an edit's gate, its product made and no frame admitted, holds device memory the edit's
+// placement needs. Revoked for it, it starts again only once the edit has recorded: sooner, it makes the product again
+// in the room it was revoked for.
+WorldConfig pinsRevoked() {
+  WorldConfig w = jointPinnedProduct();
+  w.name = "joint/pins-revoked";
+  w.deviceLimit = 5;  // the master's round fits
+  w.impossibleAllowed = false;
+  JobPlan edit = editJob(2, 1, 1, true);
+  edit.positions[0].frame.bindCharge = 4;  // the whole device
+  w.jobs.push_back(edit);
+  return w;
+}
+TEST(DeviceRoom, PinsRevoked) {
+  const Result r = run(pinsRevoked());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.heldRevoked, 0u);
+  EXPECT_GT(r.witness.holdsServed, 0u);
+}
+// The walk to the first position held out, and to the winner's revocation in a world that has one. A late job comes
+// when `arrive` says so; of the pool's work, the lowest `order` goes first (by default an instance's, then job 1's).
+using Arrive = std::function<bool(const World&, const Core&)>;
+using Order = std::function<int(const Effect&, const Core&)>;
+int jobOneFirst(const Effect& e, const Core& c) {
+  return e.kind == Effect::Kind::Instantiate || e.kind == Effect::Kind::Submit ? 0 : c.jobOf(e.att) == 1 ? 1 : 2;
+}
+std::optional<std::vector<Action>> toTheFirstHold(const WorldConfig& w, const Arrive& arrive = {},
+                                                  const Order& order = jobOneFirst) {
+  return steer(w, [&](const World& x, const Core& c, const std::vector<Action>& acts) {
+    std::size_t work = acts.size();
+    int best = 0;
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      const Action::Kind k = acts[i].kind;
+      if (k == Action::Kind::AddJob && arrive && arrive(x, c)) return i;
+      if (k == Action::Kind::Revoke && x.witness().heldRevoked && acts[i].index == c.winnerAttempt()) return i;
+      if (k == Action::Kind::AddJob || k == Action::Kind::EvictProduct || k == Action::Kind::Revoke ||
+          k == Action::Kind::CancelJob || k == Action::Kind::DeviceLost) continue;
+      const int rank = k == Action::Kind::Pool ? order(x.pool[acts[i].index], c) :
+                       k == Action::Kind::PoolEnd ? order(x.preparing[acts[i].index], c) : 0;
+      if (work == acts.size() || rank < best) work = i, best = rank;
+    }
+    return work;
+  }, [&](const World& x, const Core&) {
+    return x.witness().heldRevoked + x.witness().heldAtBind > 0 && (!arrive || x.witness().lateJobs > 0) &&
+           x.usedRevokes == w.revokes;
+  });
+}
+TEST(DeviceRoom, LoserReturnsEarly) { expectRed(pinsRevoked(), Mutation::LoserReturnsEarly, "hold: "); }
+// Three jobs of one class and no product: the first needs the whole device. The other two do not take turns in the room
+// each other's end returns.
+WorldConfig threeJobs() {
+  WorldConfig w = world("joint/three-jobs", 16);
+  w.pooled = true;
+  w.deviceLimit = 5;
+  w.jobs = {editJob(1, 1, 1, false), editJob(2, 1, 1, false), editJob(3, 1, 1, false)};
+  w.jobs[0].positions[0].frame.bindCharge = 4;
+  return w;
+}
+TEST(DeviceRoom, ThreeJobs) {
+  WorldConfig w = threeJobs();
+  const auto prefix = toTheFirstHold(w);
+  ASSERT_TRUE(prefix);
+  const Result r = run(longWorld(w), *prefix);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectClosed(r, true);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
+  EXPECT_GT(r.witness.heldRevoked, 0u);
+}
+// Two edits, each needing the master's memory: it is revoked at most once for each.
+WorldConfig editStream() {
+  WorldConfig w = pinsRevoked();
+  w.name = "joint/edit-stream";
+  w.core.frameLimit = 16;  // the device alone is short
+  w.countRevocations = true;
+  w.jobs.push_back(w.jobs[1]);
+  w.jobs[2].spec.id = 3;
+  return w;
+}
+TEST(DeviceRoom, EditStream) {
+  WorldConfig w = editStream();
+  // The walk to the first turn, both edits arrived by then.
+  const auto prefix = steer(w, [](const World& x, const Core&, const std::vector<Action>& acts) {
+    std::size_t work = acts.size();
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      const bool arrival = acts[i].kind == Action::Kind::AddJob;
+      if (arrival && !x.products.empty()) return i;
+      if (work == acts.size() && !arrival && acts[i].kind != Action::Kind::EvictProduct) work = i;
+    }
+    return work;
+  }, [](const World& x, const Core&) { return x.witness().deviceTurns > 0; });
+  ASSERT_TRUE(prefix) << "the walk did not reach the first turn";
+  const Result r = run(longWorld(w), *prefix);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectClosed(r, true);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
+  EXPECT_EQ(r.witness.mostRevocations, 2u);
+  EXPECT_EQ(r.witness.revokedAgain, 0u);
+}
+// The winner never depends on a position held out. Here the loser made the product the winner reads.
+//  - trusted: the loser read the only trusted generation, which goes once the winner's own attempt has been revoked:
+//    the winner's cold replay makes the next.
+//  - producing: the winner waits to create a second product while it reads the one the loser was making: the loser's
+//    claim is abandoned and the winner makes both. (A placement waits only with every read trusted, so a claim still in
+//    the making is met by a creation's wait alone.)
+WorldConfig heldMaker(bool trusted) {
+  WorldConfig w = world(trusted ? "joint/held-trusted" : "joint/held-producing", 16);
+  w.pooled = true;
+  w.productBytes = 1;
+  w.products[kK] = w.products[kK + 1] = UnitPlan{};
+  JobPlan maker = job(1, trusted ? 2 : 1), edit = editJob(2, 1, 1, true);
+  edit.positions[0].reads = {kK};
+  if (trusted) {
+    for (PositionPlan& p : maker.positions) p.reads = {kK};
+    maker.positions[1].reads.push_back(kK + 1);
+    maker.spec.window = 1;
+    edit.positions[0].frame.bindCharge = 2;
+    w.deviceLimit = 5;  // the edit's cold round: two frames of one, the placement's two, the product
+    w.revokes = 1;
+  } else {
+    maker.positions[0].reads = {kK};
+    maker.positions[0].frame.bytes = 3;
+    edit.positions[0].reads.push_back(kK + 1);
+    w.productSizes[kK + 1] = 2;
+    w.deviceLimit = 6;  // three frames and the two products
+  }
+  w.jobs = {maker, edit};
+  return w;
+}
+// The maker's last position has made every product it reads and records nothing yet.
+bool makerHolds(const World& x, const Core& c) {
+  const std::vector<PositionPlan>& p = x.cfg.jobs[0].positions;
+  return c.committed(1, 0) + 1 == p.size() && x.products.size() == p.back().reads.size();
+}
+void expectHeldRed(const WorldConfig& world, const std::optional<std::vector<Action>>& prefix, Mutation m,
+                   const std::string& check) {
+  if (coverageRun()) return;
+  ASSERT_TRUE(prefix);
+  WorldConfig w = world;
+  w.core.mutation = m;
+  const Result r = explore(w, *prefix);
+  std::printf("[mutant] %s/%s -> %s\n", w.name.c_str(), name(m), r.violation.substr(0, r.violation.find('\n')).c_str());
+  EXPECT_TRUE(r.violation.starts_with(check)) << r.violation.substr(0, 1400);
+}
+TEST(DeviceRoom, HeldMaker) {
+  for (const bool trusted : {true, false}) {
+    const WorldConfig w = heldMaker(trusted);
+    const auto prefix = toTheFirstHold(w, makerHolds);
+    ASSERT_TRUE(prefix);
+    const Result r = run(w, *prefix);
+    ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+    EXPECT_GT(r.witness.heldRevoked, 0u);
+    EXPECT_GT(r.witness.holdsServed, 0u);
+    EXPECT_GT(r.witness.madeByWinner, 0u);
+  }
+}
+TEST(DeviceRoom, HeldClaimKept) { expectRed(heldMaker(false), Mutation::HeldClaimKept, "progress: "); }
+TEST(DeviceRoom, HoldNamesAttempt) {
+  expectHeldRed(heldMaker(true), toTheFirstHold(heldMaker(true), makerHolds), Mutation::HoldNamesAttempt, "hold: ");
+}
+// A neighbour that has not lost waits to create a product when the winner's turn comes: its ticket, called in that
+// turn, does not make the product in the room the winner's retry asks for.
+WorldConfig ticketInTurn() {
+  WorldConfig w = heldMaker(false);
+  w.name = "joint/ticket-in-turn";
+  w.deviceLimit = 5;
+  w.productSizes[kK + 1] = 3;
+  JobPlan maker = job(1, 1), neighbour = job(3, 1), edit = editJob(2, 1, 1, true);
+  maker.positions[0].reads = {kK};
+  neighbour.positions[0].reads = {kK + 1};
+  edit.positions[0].frame.bindCharge = 4;  // the whole device
+  w.jobs = {maker, neighbour, edit};
+  return w;
+}
+std::optional<std::vector<Action>> neighbourWaits() {
+  return toTheFirstHold(ticketInTurn(), [](const World& x, const Core&) { return !x.productWaiters.empty(); });
+}
+TEST(DeviceRoom, TicketInTurn) {
+  const auto prefix = neighbourWaits();
+  ASSERT_TRUE(prefix);
+  const Result r = run(ticketInTurn(), *prefix);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
+}
+TEST(DeviceRoom, ProductTicketPassesTurn) {
+  expectHeldRed(ticketInTurn(), neighbourWaits(), Mutation::ProductTicketPassesTurn, "return: ");
+}
+// The edit done, the maker leads and waits to create its product; the neighbour's walk ends in that creation's turn.
+TEST(DeviceRoom, AdmitInProductTurn) {
+  expectHeldRed(ticketInTurn(), neighbourWaits(), Mutation::AdmitInProductTurn, "return: ");
+}
+// Every way of ceasing to be the winner lets its losers go in that step: a higher class arriving, a cancel, an end by
+// name, a lost device.
+enum class HoldEnd { Displaced, Cancelled, ByName, DeviceLost };
+WorldConfig holdEnds(HoldEnd end) {
+  const char* const names[] = {"displaced", "cancelled", "by-name", "device-lost"};
+  WorldConfig w = world(std::string("joint/hold-ends/") + names[int(end)], 16);
+  w.pooled = true;
+  w.deviceLimit = 5;
+  w.jobs = {job(1, end == HoldEnd::DeviceLost ? 2 : 1), job(2, 1)};
+  w.jobs[0].positions[0].frame.bindCharge = 4;
+  if (end == HoldEnd::ByName) {  // its product, two frames and the placement never fit together
+    w.jobs[0].positions[0].reads = {kK};
+    w.products[kK] = UnitPlan{};
+    w.productBytes = 1;
+  }
+  if (end == HoldEnd::DeviceLost) w.jobs[1].positions[0].frame.bindCharge = 3;  // refused beside the submitted position
+  if (end == HoldEnd::Displaced) {
+    w.jobs.push_back(editJob(3, 1, 1, true));
+    w.attemptBound = 40;  // as lead/edit-in-placement-turn
+  }
+  if (end == HoldEnd::Cancelled) w.jobCancels = w.cancelOnly = 1;
+  w.impossibleAllowed = end == HoldEnd::ByName;
+  w.deliveryWithheld = w.watchdog = end == HoldEnd::DeviceLost;
+  return w;
+}
+auto toTheHold(HoldEnd end) {
+  if (end == HoldEnd::DeviceLost)  // job 1's second position is submitted before its first is refused, and job 2 last
+    return toTheFirstHold(holdEnds(end), {}, [](const Effect& e, const Core& c) {
+      return e.kind == Effect::Kind::Instantiate || e.kind == Effect::Kind::Submit ? 0 :
+             c.jobOf(e.att) == 1 ? 2 - int(c.attemptRecords().at(e.att).pos) : 3;
+    });
+  if (end != HoldEnd::Displaced) return toTheFirstHold(holdEnds(end));
+  return toTheFirstHold(holdEnds(end), [](const World& x, const Core&) { return x.witness().heldRevoked > 0; });
+}
+TEST(DeviceRoom, HoldEnds) {
+  for (const HoldEnd end : {HoldEnd::Displaced, HoldEnd::Cancelled, HoldEnd::ByName, HoldEnd::DeviceLost}) {
+    WorldConfig world = holdEnds(end);
+    const auto prefix = toTheHold(end);
+    EXPECT_TRUE(prefix) << int(end);
+    if (!prefix) continue;
+    const bool displaced = end == HoldEnd::Displaced;
+    const Result r = run(displaced ? longWorld(world) : world, *prefix);
+    ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectClosed(r, displaced);
+    const Witness& w = r.witness;
+    if (end == HoldEnd::DeviceLost) EXPECT_GT(w.heldAtBind, 0u);
+    EXPECT_GT(end == HoldEnd::Displaced ? w.holdsDisplaced : end == HoldEnd::Cancelled ? w.holdsCancelled :
+              end == HoldEnd::ByName ? w.holdsEndedByName : w.holdsStopped, 0u);
+  }
+}
+TEST(DeviceRoom, HoldOutlivesWinner) {
+  for (const HoldEnd end : {HoldEnd::Displaced, HoldEnd::Cancelled, HoldEnd::ByName, HoldEnd::DeviceLost})
+    expectHeldRed(holdEnds(end), toTheHold(end), Mutation::HoldOutlivesWinner, "lead: its lead's record");
+}
+// An admission the device refuses is judged as a placement it refuses (S4): what the loop can give back is given back,
+// and the job ends by name only when the refusal repeats on a fresh ask with nothing left to come.
+WorldConfig deviceAdmit(const char* name, std::uint64_t device) {
+  WorldConfig w = world(std::string("admit/") + name, 16);  // the frame root never refuses here
+  w.pooled = true;
+  w.deviceLimit = device;
+  w.productBytes = 1;
+  return w;
+}
+// The second position's frame, whole, beside the first's product: pinned when the position reads it (no return can admit
+// the frame), evicted when it does not.
+WorldConfig admitBesideProduct(bool pinned) {
+  WorldConfig w = deviceAdmit(pinned ? "pinned-product" : "evicted-product", 3);
+  w.jobs = {job(1, 2, 1, 0, 1)};
+  w.products[kK] = UnitPlan{};
+  w.jobs[0].positions[0].reads = {kK};
+  if (pinned) w.jobs[0].positions[1].reads = {kK};
+  w.jobs[0].positions[1].frame.bytes = 3;
+  w.impossibleAllowed = pinned;
+  return w;
+}
+// Memory the loop knows nothing of (a store's outside it) holds what the frame needs, for good.
+WorldConfig admitBesideForeign() {
+  WorldConfig w = deviceAdmit("foreign-memory", 3);
+  w.foreignBytes = 1;
+  w.jobs = {job(1, 1, 3)};
+  w.impossibleAllowed = true;
+  return w;
+}
+// The producer's frame is in and the frame unit's is refused, beside the product both units are for.
+WorldConfig admitSecondUnit() {
+  WorldConfig w = deviceAdmit("second-unit", 2);
+  w.products[kK] = UnitPlan{};
+  w.jobs = {job(1, 1)};
+  w.jobs[0].positions[0].reads = {kK};
+  w.impossibleAllowed = true;
+  return w;
+}
+// Another job's memory comes back: its frame drains; or the edit gate holds it admitted and not submitted; or it is
+// parked with a product pinned. Each time the edit's admission is refused first and every job finishes.
+WorldConfig admitBesideJob(const char* name, bool pins) {
+  WorldConfig w = deviceAdmit(name, 3);
+  w.jobs = {job(1, 1, pins ? 1 : 2), editJob(2, 1, 1, true)};
+  w.jobs[1].positions[0].frame.bytes = pins ? 3 : 2;
+  if (!pins) return w;
+  w.products[kK] = UnitPlan{};
+  w.jobs[0].positions[0].reads = {kK};
+  return w;
+}
+// The master is cold before it is ever judged: the edit's admission revoked it for the product it pins, while its second
+// product, which no room can hold beside the first, was refused. Its first refusal after that is not a fresh ask, so it
+// asks once more before it ends by name.
+WorldConfig admitColdAlready() {
+  WorldConfig w = deviceAdmit("cold-already", 3);
+  w.products[kK] = w.products[kK + 1] = UnitPlan{};
+  w.productSizes[kK + 1] = 3;
+  w.jobs = {job(1, 1), editJob(2, 1, 1, true)};
+  w.jobs[0].positions[0].reads = {kK, kK + 1};
+  w.jobs[1].positions[0].frame.bytes = 3;
+  w.impossibleAllowed = true;
+  return w;
+}
+// The device can never hold the frame as it was made first, and holds it made with the implementations that need the least:
+// the engine makes it so when the core says that a refusal of it would end the job. `room` is what the least needs.
+WorldConfig admitLeast(bool enough) {
+  WorldConfig w = deviceAdmit(enough ? "least-fits" : "least-refused", 3);
+  w.foreignBytes = 1;
+  w.jobs = {job(1, 2)};
+  for (PositionPlan& p : w.jobs[0].positions) {
+    p.frame.bytes = 3;
+    p.least = UnitPlan{};
+    p.least->bytes = enough ? 2 : 3;
+  }
+  w.impossibleAllowed = !enough;
+  return w;
+}
+// Two masters: the later one's admission is refused beside the winner's frame. It is never judged, and it runs later.
+WorldConfig admitNonWinner() {
+  WorldConfig w = deviceAdmit("non-winner", 3);
+  w.jobs = {job(1, 1, 2), job(2, 1, 2)};
+  return w;
+}
+TEST(DeviceAdmit, Worlds) {
+  for (const auto& [w, ends] : std::vector<std::pair<WorldConfig, std::set<std::string>>>{
+           {admitBesideProduct(true), {"impossible;"}},
+           {admitBesideProduct(false), {"none;"}},
+           {admitBesideForeign(), {"impossible;"}},
+           {admitSecondUnit(), {"impossible;"}},
+           {admitBesideJob("draining-frame", false), {"none;none;"}},
+           {admitBesideJob("parked-pins", true), {"none;none;"}},
+           {admitColdAlready(), {"impossible;none;"}},
+           {admitNonWinner(), {"none;none;"}}}) {
+    const Result r = run(w);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, ends) << w.name;
+    EXPECT_GT(r.witness.deviceAdmitWaits, 0u) << w.name;
+    // The master's frame that the edit gate held unsubmitted came back: revoked, its recording dropped.
+    if (w.name == "admit/draining-frame") EXPECT_GT(r.witness.droppedUnits, 0u);
+  }
+}
+TEST(DeviceAdmit, AsRoom) {
+  expectRed(admitBesideForeign(), Mutation::DeviceAdmitAsRoom, "return: stranded Device ticket");
+  expectRed(admitBesideProduct(false), Mutation::DeviceAdmitAsRoom, "return: stranded Device ticket");
+}
+TEST(DeviceAdmit, JudgeBesideReturns) {
+  expectRed(admitBesideJob("draining-frame", false), Mutation::JudgeBesideReturns, "return: false Device judgement");
+}
+TEST(DeviceAdmit, LayerSaysNever) {
+  expectRed(admitBesideForeign(), Mutation::LayerSaysNever, "return: stranded Device ticket");
+}
+TEST(DeviceAdmit, LeastFits) {
+  for (const bool enough : {true, false}) {
+    const Result r = run(admitLeast(enough));
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{enough ? "none;" : "impossible;"});
+    EXPECT_GT(r.witness.lastAsks, 0u);
+  }
+}
+TEST(DeviceAdmit, LastAskUnsaid) {
+  expectRed(admitLeast(true), Mutation::LastAskUnsaid, "progress");
+  expectRed(admitLeast(false), Mutation::LastAskUnsaid, "device finality: the engine was not told");
+}
+TEST(DeviceAdmit, JudgeFirstAsk) {
+  expectRed(admitColdAlready(), Mutation::JudgeFirstAsk, "device finality: the position did not have exactly one fresh ask");
+}
+WorldConfig stagedDevice(bool edit);
+WorldConfig evictProduct();
+// A range, or its staging copy, that the device and not the resident budget refuses. It is judged as an admission is: what
+// others hold comes back first, the position asks once more on a cold round, and only then does its job end by name.
+// Nothing can come back: two bytes that are not the loop's, or the range itself, beside its staging copy.
+WorldConfig rangeAlone(bool staging) {
+  WorldConfig w = world(staging ? "range/staging-impossible" : "range/impossible", 8);
+  w.pooled = true;
+  w.deviceLimit = 3;
+  w.foreignBytes = staging ? 0 : 2;
+  w.impossibleAllowed = true;
+  JobPlan j = job(1, 1);
+  j.positions[0].ranges = {RangeNeed{11, 2, staging, 1}};
+  w.jobs = {j};
+  return w;
+}
+// A free under way returns what it lacks.
+WorldConfig rangePending(bool staging) {
+  WorldConfig w = rangeAlone(staging);
+  w.name = staging ? "range/staging-return" : "range/return";
+  w.foreignBytes = 0;
+  w.initialPending = staging ? 1 : 2;
+  w.deviceLimit = staging ? 4 : 3;
+  w.impossibleAllowed = false;
+  return w;
+}
+// The position before it leaves its product in the store and its chunks idle.
+WorldConfig rangeBesideProduct() {
+  WorldConfig w = evictProduct();
+  w.name = "range/evict-product";
+  auto& p = w.jobs.front().positions[1];
+  p.frame.bindCharge = 0;
+  p.ranges = {RangeNeed{11, 3}};
+  return w;
+}
+// The master's staged range holds what the edit's range needs, and the edit gate keeps its copy from its commit: only
+// revoking its maker returns it.
+WorldConfig rangeBesideRange() {
+  WorldConfig w = stagedDevice(true);
+  w.name = "range/revoke-unpublished";
+  w.deviceLimit = 5;
+  w.jobs[1].positions[0].frame.bindCharge = 0;
+  w.jobs[1].positions[0].ranges = {RangeNeed{12, 2}};
+  return w;
+}
+// The master's frame is admitted, and the edit's gate keeps it from its submission: only revoking it returns its bytes.
+WorldConfig rangeBesideFrame() {
+  WorldConfig w = world("range/revoke-frame", 8);
+  w.pooled = true;
+  w.deviceLimit = 4;
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].ranges = {RangeNeed{12, 3}};
+  w.jobs = {job(1, 1, 2), e};
+  return w;
+}
+// The master asked for the range the edit needs too, and was refused. The edit is judged on its own ask, which is its own
+// always: a refused load leaves nothing of itself.
+WorldConfig rangeShared(bool returns, bool staging = false) {
+  WorldConfig w = returns ? rangePending(staging) : rangeAlone(staging);
+  w.name = staging ? "range/shared-staging" : returns ? "range/shared-return" : "range/shared-impossible";
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].ranges = w.jobs[0].positions[0].ranges;
+  w.jobs.push_back(e);
+  return w;
+}
+// The edit's frame then fits beside nothing.
+WorldConfig rangeTakenOver() {
+  WorldConfig w = rangeShared(true, true);
+  w.name = "range/taken-over";
+  w.jobs[1].positions[0].frame.bytes = 3;
+  w.impossibleAllowed = true;
+  return w;
+}
+// Its job is cancelled at any point of the wait, which nothing calls: the request is detached.
+WorldConfig rangeCancelled() {
+  WorldConfig w = rangeShared(false);
+  w.name = "range/cancelled";
+  w.jobCancels = 1;
+  w.cancelOnly = 1;
+  return w;
+}
+TEST(DeviceRange, Worlds) {
+  for (const auto& [w, ends] : std::vector<std::pair<WorldConfig, std::set<std::string>>>{
+           {rangeAlone(false), {"impossible;"}},
+           {rangeAlone(true), {"impossible;"}},
+           {rangePending(false), {"none;"}},
+           {rangePending(true), {"none;"}},
+           {rangeBesideProduct(), {"none;"}},
+           {rangeBesideRange(), {"none;none;"}},
+           {rangeShared(false), {"impossible;impossible;"}},
+           {rangeShared(true), {"none;none;"}},
+           {rangeShared(true, true), {"none;none;"}},
+           {rangeTakenOver(), {"none;impossible;"}},
+           {rangeBesideFrame(), {"none;none;"}},
+           {rangeCancelled(), {"cancelled;impossible;", "impossible;impossible;"}}}) {
+    const Result r = run(w);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, ends) << w.name;
+    EXPECT_GT(r.witness.deviceLoadWaits, 0u) << w.name;
+  }
+}
+TEST(DeviceRange, AsResident) {
+  expectRed(rangeAlone(false), Mutation::LoadRefusedAsBudget, "return: stranded Device ticket");
+  expectRed(rangeAlone(true), Mutation::LoadRefusedAsBudget, "return: stranded Device ticket");
+}
+TEST(DeviceRange, BesideFrames) { expectRed(rangeBesideFrame(), Mutation::LoadBesideFrames, "return: stranded Device ticket"); }
+TEST(DeviceRange, TurnEndsAtRoom) { expectRed(rangeBesideRange(), Mutation::DeviceTurnEndsAtRoom, "return: non-winner admitted"); }
 TEST(DeviceRoom, JointRoot) {
   const Result r = run(siblingPlacement(false));
   ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);
@@ -3028,6 +3861,22 @@ TEST(DeviceRoom, JointRoot) {
   EXPECT_EQ(r.witness.colds, 1u);
   EXPECT_EQ(r.witness.recordTooLarge, 1u);
 }
+// The frame as it was made first is over the loop's own limit beside its sibling, and made with the least it is not.
+WorldConfig jointLeast() {
+  WorldConfig w = siblingPlacement(false);
+  w.name = "joint/least-fits";
+  w.jobs[0].positions[0].least = UnitPlan{};
+  w.impossibleAllowed = false;
+  return w;
+}
+TEST(DeviceRoom, JointLeastFits) {
+  const Result r = run(jointLeast());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.lastAsks, 0u);
+}
+TEST(DeviceRoom, JointLastAskUnsaid) { expectRed(jointLeast(), Mutation::LastAskUnsaid, "progress"); }
 TEST(DeviceRoom, JointStandingReserve) {
   WorldConfig w = siblingPlacement(false);
   w.name = "joint/standing-reserve";
@@ -3140,7 +3989,7 @@ WorldConfig stagedDevice(bool edit) {
   w.pooled = true;
   w.deviceLimit = 6;
   JobPlan m = job(1, 1);
-  m.positions[0].ranges = {RangeNeed{11, 2, true, false, 1}};
+  m.positions[0].ranges = {RangeNeed{11, 2, true, 1}};
   JobPlan p = edit ? editJob(2, 1, 1, true) : job(2, 1);
   p.positions[0].frame.bindCharge = 2;
   w.jobs = {m, p};
@@ -3154,33 +4003,31 @@ TEST(DeviceRoom, DeviceTurnEndsAtRetryAnswer) {
   w.name = "device/standing-wait-reopens";
   w.deviceLimit = 7;
   w.jobs[1].positions[0].frame.bindCharge = 5;
+  w.jobs.push_back(job(3, 1));  // a candidate that has not lost: the revoked one is held until the edit has recorded
+  w.jobs[2].late = true;
   w.checkDeviceTurn = true;
   const Pick pick = [](const World& x, const Core&, const std::vector<Action>& acts) {
-    if (!x.sched.empty() && x.sched.front().kind == Effect::Kind::Allocate)
+    if (x.witness().deviceTurns ||
+        (!x.witness().lateJobs && std::ranges::any_of(x.pool, [](const Effect& e) { return e.kind == Effect::Kind::Load; })))
       for (std::size_t i = 0; i < acts.size(); ++i)
         if (acts[i].kind == Action::Kind::AddJob) return i;
     for (std::size_t i = 0; i < acts.size(); ++i)
       if (acts[i].kind != Action::Kind::FreeDone && acts[i].kind != Action::Kind::AddJob) return i;
     return acts.size();
   };
-  const auto prefix = steer(w, pick, [](const World& x, const Core&) { return x.witness().deviceRevokedRange > 0; });
+  const auto prefix = steer(w, pick, [](const World& x, const Core&) { return x.witness().lateJobs == 2; });
   ASSERT_TRUE(prefix);
-  const Result r = run(w, *prefix);
+  const Result r = run(longWorld(w), *prefix);
   ASSERT_TRUE(r.ok) << r.violation;
-  expectComplete(r);
+  expectClosed(r, true);
   EXPECT_GT(r.witness.reopenedOnWait, 0u);
-  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
   if (!coverageRun()) {
     w.core.mutation = Mutation::DeviceTurnUntilService;
     const Result mutant = explore(w, *prefix);
     EXPECT_FALSE(mutant.ok);
     EXPECT_TRUE(mutant.violation.starts_with("device turn:")) << mutant.violation;
     std::printf("[mutant] device-turn-until-service -> %s\n", mutant.violation.substr(0, mutant.violation.find('\n')).c_str());
-    w.core.mutation = Mutation::RevokeDespiteFree;
-    const Result churn = explore(w, *prefix);
-    EXPECT_FALSE(churn.ok);
-    EXPECT_TRUE(churn.violation.starts_with("progress: position 0")) << churn.violation;
-    std::printf("[mutant] revoke-despite-free -> %s\n", churn.violation.substr(0, churn.violation.find('\n')).c_str());
   }
 }
 // Boundary of M2 “An instance’s finality” (frame-loop plan, c2d7bdb2d): one Engine
@@ -3203,9 +4050,58 @@ TEST(DeviceRoom, ForeignStream) {
     EXPECT_GT(r.witness.deviceRevokedRange, 0u);
     if (frees) EXPECT_GE(r.witness.foreignReturns, 2u);
   }
+  // With S4's hold off (holdOff).
+  expectRed(foreignStream(true), Mutation::RevokeDespiteFree, "return: a position was revoked");
 }
 TEST(DeviceRoom, PostponeEveryFree) { expectRed(foreignStream(true), Mutation::PostponeEveryFree, "progress:"); }
 TEST(DeviceRoom, PostponeOnMaker) { expectRed(foreignStream(false), Mutation::PostponeOnMaker, "progress:"); }
+// A placement waits on the device, and the frame root has no room for what it asks and a neighbour's frame as well.
+// Admitted, the neighbour keeps the placement's retry out at the root, is revoked for it, and comes back beside the
+// next wait on the device: so again and again.
+WorldConfig rootBesideDeviceWait() {
+  WorldConfig w = deviceWorld(true);
+  w.name = "device/root-beside-wait";
+  w.core.frameLimit = 3;
+  w.jobs.push_back(job(2, 1));
+  return w;
+}
+TEST(DeviceRoom, RootBesideDeviceWait) {
+  const Result r = run(rootBesideDeviceWait());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+}
+TEST(DeviceRoom, CoverSkipsPlacement) {
+  expectRed(rootBesideDeviceWait(), Mutation::CoverSkipsPlacement, "return: non-winner admitted into the winner's");
+}
+WorldConfig besideDerivedWait();
+// The same under the master class's child, where the root has room for both.
+WorldConfig childBesideDeviceWait() {
+  WorldConfig w = rootBesideDeviceWait();
+  w.name = "device/child-beside-wait";
+  w.core.frameLimit = 6;
+  w.core.reserveForm = ReserveForm::Standing;
+  w.core.reserveBytes = 3;  // the child holds three
+  return w;
+}
+TEST(DeviceRoom, ChildBesideDeviceWait) {
+  const Result r = run(childBesideDeviceWait());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+}
+// What the winner waits to be given (Core::WinnerWait), one term left out at a time.
+TEST(DeviceRoom, WaitTerms) {
+  expectRed(pinsRevoked(), Mutation::WaitSkipsDevice, "hold");
+  expectRed(editStream(), Mutation::WaitSkipsDeviceRetry, "hold");
+  expectRed(besideDerivedWait(), Mutation::WaitSkipsProducts, "progress: position 0 of job 3 took more than 6 attempts");
+  expectRed(childBesideDeviceWait(), Mutation::WaitSkipsChild, "return: non-winner admitted into the winner's room");
+}
+// (two-refused-binds no longer shows it: what the winner's placement still asks counts there, so the cover rule keeps the
+// loser out by itself.)
+TEST(Mutant, WinnerRoomTaken) {
+  expectRed(rootBesideDeviceWait(), Mutation::WinnerRoomTaken, "return: non-winner admitted into the winner's room");
+}
 TEST(DeviceRoom, CoveredNeighbourCanEnter) {
   WorldConfig w = deviceWorld(true);
   w.name = "device/covered-neighbour";
@@ -3216,6 +4112,7 @@ TEST(DeviceRoom, CoveredNeighbourCanEnter) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(r.witness.admittedBesideDeviceWait, 0u);
 }
+// S4's hold is off here (holdOff): with it on the loser is not let back at all, and this rule's fault does not show.
 TEST(DeviceRoom, ReturnOnEmission) {
   WorldConfig w = deviceWorld(true);
   w.name = "device/return-on-emission";
@@ -3223,6 +4120,7 @@ TEST(DeviceRoom, ReturnOnEmission) {
   w.jobs.push_back(job(2, 1));
   expectRed(w, Mutation::ReturnOnEmission, "progress: position 0");
 }
+// The hold is off here too, for the same reason.
 TEST(DeviceRoom, DeviceTurnEndsAtRoom) {
   expectRed(stagedDevice(true), Mutation::DeviceTurnEndsAtRoom, "progress: position 0");
 }
@@ -3242,8 +4140,8 @@ TEST(DeviceRoom, NonWinner) {
   EXPECT_GT(r.witness.deviceWhileLone, 0u);
 }
 
-// X publishes before Y arrives. The store has no published-range eviction until M3: X ending does not
-// free that range. When eviction lands the expected end changes from named failure to completion.
+// X publishes its range before Y arrives, and Y's frame does not fit beside it. X ending does not free the range: the
+// loop evicts it for Y once nobody holds it.
 TEST(DeviceRoom, PublishedByOtherJob) {
   WorldConfig w = deviceWorld(false);
   w.name = "device/published-by-other-job";
@@ -3263,7 +4161,7 @@ TEST(DeviceRoom, PublishedByOtherJob) {
   const Result r = run(w, *prefix);
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
-  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;impossible;"});
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
 }
 
 // The resolver runs under the lock per key, not for the entire graph. Both
@@ -3292,8 +4190,8 @@ WorldConfig productDevice(bool returns) {
   auto w = splitProducts(true);
   w.name = returns ? "product/device-return" : "product/device-impossible";
   w.derivedLimit = 2;
-  w.deviceLimit = returns ? 2 : 1;
-  w.initialPending = returns ? 1 : 0;
+  w.deviceLimit = returns ? 5 : 1;  // two products and a frame for each unit, or one product
+  w.initialPending = returns ? 4 : 0;
   w.impossibleAllowed = !returns;
   return w;
 }
@@ -3305,6 +4203,30 @@ TEST(DeviceRoom, ProductCreation) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
   EXPECT_EQ(r.witness.colds, 1u);
   EXPECT_GE(r.witness.productWaits, 2u);
+}
+// The device refuses the edit's product beside the master's admitted frame, which the edit's gate keeps from its submission:
+// only revoking it returns its bytes.
+WorldConfig creationBesideFrame() {
+  WorldConfig w = world("product/revoke-frame", 8);
+  w.pooled = true;
+  w.deviceLimit = 5;
+  w.productBytes = 3;
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].reads = {kK};
+  w.products[kK] = UnitPlan{};
+  w.jobs = {job(1, 1, 3), e};
+  return w;
+}
+TEST(DeviceRoom, CreationBesideFrame) {
+  const auto r = run(creationBesideFrame());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.productWaits, 0u);
+}
+// The owner's judgement is a failed job's text, which the digest leaves out: it is judged in the step that fails the job.
+TEST(DeviceRoom, CreationUnreported) {
+  expectRed(productDevice(false), Mutation::CreationUnreported, "device finality: missing device report");
 }
 TEST(DeviceRoom, ProductCreationReturn) {
   const auto r = run(productDevice(true));
@@ -3347,13 +4269,13 @@ TEST(DeviceRoom, SplitProducts) {
   EXPECT_GT(r.witness.revocations, 0u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
   if (!coverageRun()) {
-    for (Mutation m : {Mutation::KeepPartialClaims, Mutation::RetakePartialClaims}) {
+    for (Mutation m : {Mutation::KeepPartialClaims, Mutation::WaitSkipsProducts}) {
       w.core.mutation = m;
       const Result fault = explore(w, *prefix);
       const std::string first = fault.violation.substr(0, fault.violation.find('\n'));
       std::printf("[mutant] %s -> %s\n", name(m), first.c_str());
       EXPECT_TRUE(first.starts_with(m == Mutation::KeepPartialClaims ? "return: stranded product ticket" :
-                                    "return: non-winner admitted into the winner's room")) << first;
+                                    "progress: position 1 of job 1 took more than 6 attempts")) << first;
     }
   }
 }
@@ -3388,6 +4310,240 @@ TEST(DeviceRoom, DerivedPressure) {
     if (overlap) EXPECT_GT(r.witness.pinnedDuringPressure, 0u);
   }
 }
+// The winner's creation waits at the derived budget while a submitted reader pins what fills it. A neighbour's product
+// that fits beside the reader alone would take the room the winner waits for. From the reader's submission on (a walk).
+WorldConfig besideDerivedWait() {
+  WorldConfig w = world("product/beside-derived-wait", 16);
+  w.pooled = true;
+  w.derivedLimit = 2;
+  w.productBytes = 1;
+  w.productSizes[kK + 1] = 2;
+  w.jobs = {job(1, 1), editJob(2, 1, 1, true), editJob(3, 1, 1, true)};
+  for (int i : {0, 1, 2}) {
+    w.jobs[i].positions[0].reads = {kK + i};
+    w.products[kK + i] = UnitPlan{};
+  }
+  return w;
+}
+TEST(DeviceRoom, BesideDerivedWait) {
+  const WorldConfig w = besideDerivedWait();
+  const auto prefix = steer(w, [](const World&, const Core&, const std::vector<Action>&) { return std::size_t(0); },
+                            [](const World& x, const Core&) { return !x.subs.empty(); });
+  ASSERT_TRUE(prefix);
+  const Result r = run(w, *prefix);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
+}
+// What the winner has by leading goes with the lead: an edit may arrive at any step, inside the winner's turn among
+// them, for each kind of turn (a placement's, an admission's, a creation's at the device, a creation's at the derived
+// budget). A master whose turn stayed with it would be judged against its own turn at its ticket's next call.
+WorldConfig editInPlacementTurn() {
+  WorldConfig w = deviceWorld(true);
+  w.name = "lead/edit-in-placement-turn";
+  // The displaced position is let back at each return, and refused again while the edit's returned chunk stands idle on
+  // the device. How often is not this bound's to say (the hash leaves it out, so runs that meet are one): the space
+  // closes without a cycle.
+  w.attemptBound = 40;
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+WorldConfig editInAdmission() {
+  WorldConfig w = deviceAdmit("", 3);
+  w.name = "lead/edit-in-admission";
+  w.initialPending = 2;  // comes back during the turn, before it or after it
+  w.jobs = {job(1, 1, 2), editJob(2, 1, 1, true)};
+  return w;
+}
+WorldConfig editInDeviceCreation() {
+  WorldConfig w = productDevice(true);
+  w.name = "lead/edit-in-device-creation";
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+WorldConfig editInCreation() {
+  WorldConfig w = besideDerivedWait();
+  w.name = "lead/edit-in-creation";
+  JobPlan waits = job(2, 1);
+  waits.positions[0].reads = {kK + 1};
+  w.jobs[1] = waits;
+  return w;
+}
+// The walk to the refused creation, no edit arrived yet: the turn begins at its ticket's call.
+std::optional<std::vector<Action>> toTheRefusedCreation(const WorldConfig& w) {
+  return steer(w, [](const World&, const Core&, const std::vector<Action>& acts) {
+    return std::size_t(std::ranges::find_if(acts, [](const Action& a) { return a.kind != Action::Kind::AddJob && a.kind != Action::Kind::Learn; }) - acts.begin());
+  }, [](const World& x, const Core&) { return !x.productWaiters.empty(); });
+}
+TEST(Lead, EditInATurn) {
+  struct Case {
+    WorldConfig world;
+    std::uint64_t Witness::*passed;
+    const char* ends;
+    bool walk = false, closesOnlyLong = false;
+  };
+  for (const Case& c : {Case{editInPlacementTurn(), &Witness::leadPassedInPlacement, "none;none;", false, true},
+                        Case{editInAdmission(), &Witness::leadPassedInAdmission, "none;none;"},
+                        Case{editInDeviceCreation(), &Witness::leadPassedInDeviceCreation, "none;none;"},
+                        Case{editInCreation(), &Witness::leadPassedInCreation, "none;none;none;", true}}) {
+    const auto prefix = c.walk ? toTheRefusedCreation(c.world) : std::optional(std::vector<Action>{});
+    ASSERT_TRUE(prefix) << c.world.name;
+    WorldConfig world = c.world;
+    const Result r = run(c.closesOnlyLong ? longWorld(world) : world, *prefix);
+    ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectClosed(r, c.closesOnlyLong);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{c.ends});
+    EXPECT_GT(r.witness.*c.passed, 0u) << c.world.name << ": no edit arrived inside the turn";
+  }
+}
+TEST(Lead, TurnOutlivesWinner) {
+  expectRed(editInPlacementTurn(), Mutation::DeviceTurnOutlivesWinner, "lead: the device's turn");
+  expectRed(editInAdmission(), Mutation::DeviceTurnOutlivesWinner, "lead: the device's turn");
+  expectRed(editInDeviceCreation(), Mutation::ProductTurnOutlivesWinner, "lead: the products' turn");
+  expectRed(editInCreation(), Mutation::ProductTurnOutlivesWinner, "lead: the products' turn");
+}
+TEST(DeviceRoom, DerivedTicketNoTurn) {
+  expectRed(besideDerivedWait(), Mutation::DerivedTicketNoTurn, "return: non-winner's product walk started");
+}
+TEST(DeviceRoom, WalkBesideDerivedWait) {
+  expectRed(besideDerivedWait(), Mutation::WalkBesideDerivedWait, "return: non-winner's product walk started");
+}
+// The winner's walk is refused at the derived budget and then superseded: what it read goes with the later position that
+// made it, revoked for the room. The walk it starts instead asks for the same room, and no neighbour's starts beside it.
+// From the later position's walk having come first, the earlier one refused and the head submitted.
+WorldConfig supersededWalk() {
+  WorldConfig w = world("product/superseded-walk", 16);
+  w.pooled = true;
+  w.derivedLimit = 3;
+  w.productBytes = 1;
+  w.productSizes[kK] = 2;
+  w.jobs = {job(1, 3, 1, 0, 3)};
+  for (Key k : {kK, kK + 1, kK + 2}) w.products[k] = UnitPlan{};
+  w.jobs[0].positions[0].reads = {kK};
+  w.jobs[0].positions[1].reads = {kK + 1, kK + 2};
+  w.jobs[0].positions[2].reads = {kK + 1};
+  return w;
+}
+std::optional<std::vector<Action>> toTheSupersededWalk() {
+  return steer(supersededWalk(), [](const World& x, const Core& c, const std::vector<Action>& acts) {
+    for (std::size_t i = 0; i < acts.size(); ++i)  // the second position's walk waits for the third's
+      if (acts[i].kind != Action::Kind::Pool || x.pool[acts[i].index].kind != Effect::Kind::Instantiate ||
+          x.pool[acts[i].index].att != 2 || c.phase(3) > Phase::Instantiating) return i;
+    return acts.size();
+  }, [](const World& x, const Core& c) { return !x.productWaiters.empty() && c.phase(1) == Phase::Submitted; });
+}
+TEST(DeviceRoom, SupersededWalk) {
+  const WorldConfig w = supersededWalk();
+  const auto prefix = toTheSupersededWalk();
+  ASSERT_TRUE(prefix);
+  const Result r = run(w, *prefix);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  expectHeldRed(w, prefix, Mutation::SupersededLosesTurn, "return: non-winner's product walk started");
+}
+
+// A larger size is learned while a producer waits for the room of its next product: the first, made at the old size, is
+// left for a new generation, and its room is back before the new one is asked for (the store holds the new sizes and
+// nothing more). `reader`: another position reads the first product, holds it, and has to let it go.
+WorldConfig resized(bool reader) {
+  WorldConfig w = world(reader ? "layout/reader" : "layout/own", 16);
+  w.pooled = true;
+  w.derivedLimit = 3;
+  w.productBytes = 1;
+  w.productSizes[kK] = 2;          // an earlier frame's, which leaves room for one product of the next
+  w.learnedSizes[kK + 1] = 2;
+  w.jobs = {job(1, reader ? 3 : 2, 1, 0, reader ? 3 : 2)};
+  for (Key k : {kK, kK + 1, kK + 2}) w.products[k] = UnitPlan{};
+  w.jobs[0].positions[0].reads = {kK};
+  w.jobs[0].positions[1].reads = {kK + 1, kK + 2};
+  if (reader) w.jobs[0].positions[2].reads = {kK + 1};
+  return w;
+}
+TEST(Layout, Resized) {
+  for (const bool reader : {false, true}) {
+    const WorldConfig w = resized(reader);
+    // The reader's from the refused creation, the size not learned yet.
+    const auto prefix = reader ? toTheRefusedCreation(w) : std::optional(std::vector<Action>{});
+    ASSERT_TRUE(prefix);
+    const Result r = run(w, *prefix);
+    ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+    EXPECT_GT(r.witness.generationsResized, 0u);
+  }
+}
+// The size of the walk's second product is learned while the walk stands between the two: it goes on at the sizes it
+// began with.
+TEST(Layout, LearnedInsideAWalk) {
+  WorldConfig w = resized(false);
+  w.name = "layout/inside-a-walk";
+  w.splitProducts = true;
+  w.learnedSizes = {{kK + 2, 2}};
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+// The generation left was the device's memory too, and its return calls whoever waits on the device.
+TEST(Layout, LeftBesideADeviceWait) {
+  WorldConfig w = deviceAdmit("left-product", 6);
+  w.name = "layout/beside-device-wait";
+  w.initialPending = 1;
+  w.learnedSizes[kK + 1] = 2;
+  w.jobs = {job(1, 2, 4)};
+  w.jobs[0].positions[0].frame.bindCharge = 2;  // its placement waits; the second product's creation is refused too
+  for (Key k : {kK + 1, kK + 2}) w.products[k] = UnitPlan{};
+  w.jobs[0].positions[1].reads = {kK + 1, kK + 2};
+  w.jobs[0].positions[1].frame.bytes = 1;
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.leftBesideDeviceWait, 0u);
+}
+// The store holds just what a frame's products need, and one is asked for with room to spare until its position's last
+// ask: the refusal of that is no verdict on the frame. `beside`: it waits beside the frame's other product, which no
+// return can change; else it is alone larger than the store, and refused for good. Another job reads it too, so the two
+// sizes meet at one claim.
+WorldConfig spared(bool beside) {
+  WorldConfig w = world(beside ? "layout/spare-beside" : "layout/spare-alone", 16);
+  w.pooled = true;
+  w.productBytes = 1;
+  w.derivedLimit = beside ? 2 : 1;
+  w.jobs = {job(1, 1), job(2, 1)};
+  const Key spared = beside ? kK + 1 : kK;
+  if (beside) w.jobs[0].positions[0].reads = {kK}, w.products[kK] = UnitPlan{};
+  w.products[spared] = UnitPlan{};
+  for (JobPlan& j : w.jobs) j.positions[0].reads.push_back(spared);
+  w.spareSizes[spared] = 2;
+  return w;
+}
+TEST(Layout, SpareRefused) {
+  for (const bool beside : {false, true}) {
+    const Result r = run(spared(beside));
+    ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+    EXPECT_GT(r.witness.lastAsks, 0u);
+  }
+}
+TEST(Layout, SpareEndsJob) {
+  expectRed(spared(false), Mutation::SpareEndsJob, "progress: a job failed by");
+  expectRed(spared(true), Mutation::SpareEndsJob, "progress: a job failed as impossible");
+}
+// With both products read by both jobs (a world too large to close), the job behind can hold what the winner waits for;
+// the winner takes it over, and its walk starts again.
+TEST(Layout, WaitSkipsRestart) {
+  WorldConfig w = spared(true);
+  w.jobs[1].positions[0].reads = w.jobs[0].positions[0].reads;
+  expectRed(w, Mutation::WaitSkipsRestart, "return: non-winner's product walk started");
+}
+TEST(Layout, EndsJob) {
+  expectRed(resized(false), Mutation::LayoutEndsJob, "progress: a job failed");
+  expectRed(resized(true), Mutation::LayoutEndsJob, "progress: a job failed");
+}
+
 // The later worker has resolved K but not its next key. The head takes
 // K over, making the first generation obsolete, while the old lease is out.
 TEST(DeviceRoom, ResolvingLease) {
@@ -3453,14 +4609,14 @@ void checkProductFix(WorldConfig w, const std::vector<Action>& prefix, Mutation 
   EXPECT_TRUE(first.starts_with(check)) << first;
 }
 
-// The master's FIRST claim is refused behind a published resident.
+// The master's FIRST claim is refused behind memory that is not the loop's.
 // The edit takes the unmade generation after the master's Wait has been
 // consumed. No first product can be dropped to wake the stale ticket.
 TEST(DeviceRoom, TakenParkedProduct) {
   auto w = productDevice(false);
   w.name = "product/parked-product";
   w.jobs.front().positions.front().reads.resize(1);
-  w.jobs.front().positions.front().ranges = {RangeNeed{11, 1}};
+  w.foreignBytes += 1;
   w.jobs.push_back(editJob(2, 1, 1, true));
   w.jobs.back().positions.front().reads = {kK};
   const auto prefix = steer(w, [](const World& x, const Core&, const std::vector<Action>& acts) {
@@ -3580,9 +4736,6 @@ TEST(DeviceRoom, KeepOldRead) {
 TEST(DeviceRoom, OvertakeAdmission) {
   expectRed(replayOrder(), Mutation::OvertakeAdmission, "return: non-winner admitted into the winner's room");
 }
-TEST(DeviceRoom, ReplaceSharedGeneration) {
-  expectRed(derivedPressure(true), Mutation::ReplaceSharedGeneration, "return: non-winner admitted into the winner's room");
-}
 TEST(DeviceRoom, EqualProductFinal) {
   expectRed(derivedPressure(false), Mutation::EqualProductFinal, "return: false product finality");
 }
@@ -3663,10 +4816,288 @@ TEST(DeviceRoom, StaleProduct) {
       const Result fault = explore(w, *prefix);
       const std::string first = fault.violation.substr(0, fault.violation.find('\n'));
       std::printf("[mutant] %s -> %s\n", name(m), first.c_str());
-      EXPECT_TRUE(first.starts_with("return: false Device finality")) << first;
+      EXPECT_TRUE(first.starts_with("return: false Device judgement")) << first;
     }
   }
 }
+
+// The head's placement waits on the device. The position behind it, let in between two of the head's asks, takes that room
+// with its first unit and is unwound at its second, for holding memory behind a refused bind. It lost to the head as a
+// revoked position does, and waits the head's round out. Started again at once it was back before every ask, for ever;
+// its product's generation grew with each attempt, so no state repeated and the run went on to the depth bound.
+WorldConfig parkedLoser() {
+  WorldConfig w = staleProduct();
+  w.name = "device/parked-loser";
+  w.cancels = 0;
+  w.delayTrust = false;
+  return w;
+}
+TEST(DeviceRoom, ParkedLoserWaits) {
+  const Result r = run(parkedLoser());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.heldParked, 0u);
+}
+TEST(DeviceRoom, ParkedReturnsEarly) { expectRed(parkedLoser(), Mutation::ParkedReturnsEarly, "hold: "); }
+
+// ---- The resident store (NX9) --------------------------------------------------------------------------------------
+
+using Sets = std::vector<std::vector<RangeNeed>>;
+JobPlan needs(JobPlan j, const Sets& sets) {
+  for (std::size_t p = 0; p < sets.size(); ++p) j.positions[p].ranges = sets[p];
+  return j;
+}
+constexpr RangeNeed kA{1, 2}, kB{2, 2}, kC{3, 2};
+WorldConfig resident(const std::string& name, std::uint64_t limit) {
+  WorldConfig w = world("resident/" + name, 4);
+  w.core.residentLimit = limit;
+  return w;
+}
+// Two sets that do not fit together, turn about in one window. Each comes back as often as it is needed again, and none
+// goes before a frame has read it.
+WorldConfig setsAlternate() {
+  WorldConfig w = resident("alternate", 3);
+  w.jobs = {needs(job(1, 4), {{kA}, {kB}, {kA}, {kB}})};
+  w.loadsAtMost = 4;
+  w.noWaste = true;
+  return w;
+}
+// ... in a window of three, where the last position's would fit beside the first's: the room it takes is not the second's.
+WorldConfig setsAhead() {
+  WorldConfig w = resident("ahead", 5);
+  w.jobs = {needs(job(1, 3, 1, 0, 3), {{kA}, {RangeNeed{2, 4}}, {RangeNeed{3, 1}}})};
+  return w;
+}
+// The second position is described at any point: what the later ones take is neither the room its set turns out to need
+// nor a set it reads.
+WorldConfig setsUndescribed(bool room) {
+  WorldConfig w = resident(room ? "undescribed/room" : "undescribed/full", room ? 4 : 2);
+  w.jobs = {needs(job(1, 3, 1, 0, 3), room ? Sets{{kA}, {kB}, {kC}} : Sets{{kA}, {kA}, {kB}})};
+  w.jobs[0].positions[1].describedLate = true;
+  w.loadsAtMost = room ? 3 : 2;
+  w.noWaste = true;
+  return w;
+}
+// Two sets with a range in common: only the other goes.
+WorldConfig setsShare() {
+  WorldConfig w = resident("shared", 4);
+  w.jobs = {needs(job(1, 3), {{kA, kB}, {kB, kC}, {kA, kB}})};
+  w.loadsAtMost = 4;
+  return w;
+}
+// An edit comes at any point of a master whose sets take all the room: loading, recorded behind the gate, on the device.
+WorldConfig editTakesRoom(bool staged) {
+  WorldConfig w = resident(staged ? "edit/staged" : "edit", staged ? 4 : 3);
+  JobPlan m = needs(job(1, 1), {{RangeNeed{1, 2, staged, 1}}});
+  w.jobs = {m, needs(editJob(2, 1, 1, true), {{RangeNeed{2, 2, staged, 1}}})};
+  return w;
+}
+// One job's loader fails on a range that another's waits for: only the first ends, and the other loads it itself.
+WorldConfig loaderFails() {
+  WorldConfig w = resident("loader-fails", 8);
+  w.jobs = {needs(job(1, 1), {{kA, kB}}), needs(job(2, 1), {{kB}})};
+  w.badWriter = 1;
+  w.badRange = 2;
+  return w;
+}
+// A cancel of an attempt, a cancel of the other job and a revocation, at any point of the loads.
+WorldConfig endsInLoad(const std::string& how) {
+  WorldConfig w = resident("ends/" + how, 3);
+  w.core.loadBytes = 1;
+  w.jobs = {needs(job(1, 2), {{RangeNeed{1, 1}, RangeNeed{2, 1}}, {kC}})};
+  w.cancels = how == "cancel";
+  w.revokes = how == "revoke";
+  if (how == "job") {
+    w.jobs.push_back(needs(job(2, 1), {{kC}}));
+    w.jobCancels = 1;
+    w.cancelOnly = 1;
+  }
+  return w;
+}
+// A staged copy whose submission fails, with two jobs that read it, and one that comes later and needs it again.
+WorldConfig copyFails(Settlement s, bool late) {
+  WorldConfig w = resident(std::string("copy-fails") + (s == Settlement::Final ? "/final" : "/interim") + (late ? "/again" : ""), 8);
+  w.core.settlement = s;
+  const RangeNeed copied{1, 2, true, 1};
+  w.jobs = {needs(job(1, 1), {{copied}}), needs(job(2, 1), {{copied}})};
+  w.jobs[1].late = late;
+  if (s == Settlement::Final) w.submissionFaults = 1;
+  else w.lateFaults = 1;
+  return w;
+}
+// The device refuses with room in the budget, while a range stands that only a finished position needed: for a load, a
+// frame and a product. It goes, and nothing ends by name.
+WorldConfig refusedBesideIdle(const std::string& what) {
+  WorldConfig w = world("resident/device/" + what, 8);
+  w.pooled = true;
+  w.deviceLimit = 5;
+  w.jobs = {needs(job(1, 2, 1, 0, 1), {{RangeNeed{1, 3}}})};
+  PositionPlan& p = w.jobs[0].positions[1];
+  if (what == "load") p.ranges = {RangeNeed{2, 3}};
+  if (what == "frame") p.frame.bytes = 4;
+  if (what == "product") {
+    p.reads = {kK};
+    w.products[kK] = UnitPlan{};
+    w.derivedLimit = 8;
+    w.productBytes = 3;
+  }
+  return w;
+}
+// A loser's set of three in three tasks, of which the device has room for some: it lets go of them all and waits.
+WorldConfig loserRefusedHalfway() {
+  WorldConfig w = world("resident/device/halfway", 8);
+  w.pooled = true;
+  w.deviceLimit = 4;
+  w.core.loadBytes = 1;
+  w.jobs = {needs(job(1, 2), {{RangeNeed{1, 1}}, {RangeNeed{2, 1}, RangeNeed{3, 1}, RangeNeed{4, 1}}})};
+  return w;
+}
+// A set over the limit ends its job, with nothing asked for, beside one that goes on.
+WorldConfig setOverLimit() {
+  WorldConfig w = resident("over-limit", 3);
+  w.jobs = {needs(job(1, 1), {{kA, kB}}), needs(job(2, 1), {{kA}})};
+  w.impossibleAllowed = true;
+  w.loadsAtMost = 1;
+  return w;
+}
+// A second job that needs what the first left, whenever it comes: it loads nothing.
+WorldConfig secondJob() {
+  WorldConfig w = resident("second-job", 4);
+  w.jobs = {needs(job(1, 1), {{kA, kB}}), needs(job(2, 1), {{kA, kB}})};
+  w.jobs[1].late = true;
+  w.loadsAtMost = 2;
+  return w;
+}
+// Resident memory that is another's, and comes back at any point: the budget refuses what the core counts as free.
+WorldConfig anothersMemory() {
+  WorldConfig w = resident("anothers", 4);
+  w.jobs = {needs(job(1, 2), {{kA}, {kB}})};
+  w.foreignResident = 2;
+  return w;
+}
+// A client has every range in no use let go, at any point of one job, between it and the next, and of the next.
+WorldConfig letsGo() {
+  WorldConfig w = resident("lets-go", 8);
+  w.jobs = {needs(job(1, 1), {{kA}}), needs(job(2, 1), {{kA}})};
+  w.jobs[1].late = true;
+  w.letGoes = 1;
+  w.loadsAtMost = 2;
+  return w;
+}
+TEST(Resident, Worlds) {
+  for (const auto& [w, ends] : std::vector<std::pair<WorldConfig, std::set<std::string>>>{
+           {setsAlternate(), {"none;"}},
+           {setsAhead(), {"none;"}},
+           {setsUndescribed(false), {"none;"}},
+           {setsUndescribed(true), {"none;"}},
+           {setsShare(), {"none;"}},
+           {editTakesRoom(false), {"none;none;"}},
+           {editTakesRoom(true), {"none;none;"}},
+           {letsGo(), {"none;none;"}},
+           {loaderFails(), {"instantiation;none;"}},
+           {endsInLoad("cancel"), {"none;"}},
+           {endsInLoad("revoke"), {"none;"}},
+           {endsInLoad("job"), {"cancelled;none;", "none;none;"}},
+           {refusedBesideIdle("load"), {"none;"}},
+           {refusedBesideIdle("frame"), {"none;"}},
+           {refusedBesideIdle("product"), {"none;"}},
+           {loserRefusedHalfway(), {"none;"}},
+           {setOverLimit(), {"impossible;none;"}},
+           {secondJob(), {"none;none;"}},
+           {anothersMemory(), {"none;"}}}) {
+    const Result r = run(w);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, ends) << w.name;
+  }
+}
+TEST(Resident, Witnesses) {
+  EXPECT_GT(run(setsAlternate()).witness.reloads, 0u);
+  EXPECT_GT(run(loserRefusedHalfway()).witness.deviceLoadWaits, 0u);
+  EXPECT_GT(run(anothersMemory()).witness.budgetLoadWaits, 0u);
+  EXPECT_GT(run(loaderFails()).witness.badWrites, 0u);
+}
+TEST(Resident, CopyFails) {
+  for (const Settlement s : {Settlement::Interim, Settlement::Final})
+    for (const bool late : {false, true}) {
+      const Result r = run(copyFails(s, late));
+      EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+      expectComplete(r);
+      if (late) EXPECT_GT(r.witness.reloads, 0u);
+    }
+}
+TEST(Resident, EvictPinnedRange) { expectRed(editTakesRoom(false), Mutation::EvictPinnedRange, "lease: a range retired"); }
+TEST(Resident, RoomNotLookedAtAgain) { expectRed(setsAhead(), Mutation::RoomNotLookedAtAgain, "index: refusals of room"); }
+TEST(Resident, EvictNearerSet) { expectRed(setsAhead(), Mutation::EvictNearerSet, "evict: a range went"); }
+TEST(Resident, PinBesideShortWinner) { expectRed(editTakesRoom(false), Mutation::PinBesideShortWinner, "progress"); }
+TEST(Resident, HalfSetLoaded) { expectRed(setsAhead(), Mutation::HalfSetLoaded, "room: the budget refused"); }
+TEST(Resident, WinnerMissingUncounted) { expectRed(setsAhead(), Mutation::WinnerMissingUncounted, "evict: a load took"); }
+TEST(Resident, UndescribedAheadUncounted) {
+  for (const bool room : {false, true}) expectRed(setsUndescribed(room), Mutation::UndescribedAheadUncounted, "resident: ");
+}
+TEST(Resident, LoadBesideRefused) { expectRed(anothersMemory(), Mutation::LoadBesideRefused, "progress"); }
+TEST(Resident, RefusedLoaderKeeps) { expectRed(loserRefusedHalfway(), Mutation::RefusedLoaderKeeps, "wait-hold (ii)"); }
+TEST(Resident, UnpinAtDeath) { expectRed(endsInLoad("cancel"), Mutation::UnpinAtDeath, "lease: a range retired"); }
+TEST(Resident, PinSetUntilCommit) { expectRed(setsAlternate(), Mutation::PinSetUntilCommit, "resident: attempt"); }
+TEST(Resident, RangeTrustedEarly) { expectRed(copyFails(Settlement::Interim, false), Mutation::RangeTrustedEarly, "trust: "); }
+TEST(Resident, FailedRangeStays) { expectRed(copyFails(Settlement::Final, true), Mutation::FailedRangeStays, "progress"); }
+TEST(Resident, JudgeBeforeEvicting) {
+  expectRed(refusedBesideIdle("load"), Mutation::JudgeBeforeEvicting, "return: ");
+  expectRed(refusedBesideIdle("frame"), Mutation::JudgeBeforeEvicting, "return: ");
+}
+
+// How a set is shared out among Loads: a task ends at the bytes or the time its ranges' writes take, whichever comes
+// first, and a range that is longer alone goes alone.
+TEST(Resident, TasksEndAtBytesOrTime) {
+  using Tasks = std::vector<std::vector<RangeId>>;
+  const auto tasksOf = [](std::vector<RangeNeed> needs, std::uint64_t loadBytes, std::uint64_t loadNs) {
+    Config c;
+    c.frameLimit = c.residentLimit = 1000;
+    c.loadBytes = loadBytes, c.loadNs = loadNs;
+    Core core(c);
+    Tasks tasks;
+    std::deque<Event> events(1);
+    events[0].kind = Event::Kind::AddJob;
+    events[0].spec.id = 1;
+    events[0].spec.window = 1;
+    events[0].spec.streams.push_back(StreamSpec{1, 0});
+    while (!events.empty()) {
+      std::vector<Effect> out;
+      core.step(events.front(), out);
+      events.pop_front();
+      for (const Effect& x : out) {
+        if (x.kind == Effect::Kind::Load) tasks.push_back(x.ranges);
+        if (x.kind != Effect::Kind::Describe) continue;
+        Event& d = events.emplace_back();
+        d.kind = Event::Kind::Described;
+        d.stream = x.stream, d.pos = x.pos, d.job = x.job;
+        d.set = std::make_shared<RangeSet>(RangeSet{1, needs, ""});
+      }
+    }
+    return tasks;
+  };
+  const auto need = [](RangeId id, std::uint64_t bytes, std::uint64_t ns) { return RangeNeed{id, bytes, false, 0, ns}; };
+  const std::vector<RangeNeed> mixed = {need(1, 4, 0), need(2, 4, 10), need(3, 4, 10), need(4, 1, 30),
+                                        need(5, 1, 0), need(6, 9, 0),  need(7, 1, 0)};
+  EXPECT_EQ(tasksOf(mixed, 8, 20), (Tasks{{1, 2}, {3}, {4}, {5}, {6}, {7}}));
+  EXPECT_EQ(tasksOf(mixed, 0, 20), (Tasks{{1, 2, 3}, {4}, {5, 6, 7}}));
+  EXPECT_EQ(tasksOf(mixed, 8, 0), (Tasks{{1, 2}, {3, 4, 5}, {6}, {7}}));
+  EXPECT_EQ(tasksOf(mixed, 0, 0), (Tasks{{1, 2, 3, 4, 5, 6, 7}}));
+}
+
+// What the core holds of its past: a claim leaves with its last name, its key's next generation is a new one, and a
+// step walks only the ranges being made.
+TEST(Past, KeepFinishedClaims) { expectRed(evictProduct(), Mutation::KeepFinishedClaims, "claims: "); }
+TEST(Past, GenerationStartsOver) {
+  WorldConfig w = evictProduct();
+  w.name = "device/evict-product-again";
+  w.cancels = 1;
+  expectRed(w, Mutation::GenerationStartsOver, "single flight:");
+}
+TEST(Past, TakenOverUnnamed) { expectRed(winnerOnProducerWaitingOnClaim(), Mutation::TakenOverUnnamed, "passed: "); }
+TEST(Past, OrderKeepsDead) { expectRed(editInDeviceCreation(), Mutation::OrderKeepsDead, "index: the attempts in their order"); }
+TEST(Past, SettledRangeStaysOpen) { expectRed(deviceWorld(true), Mutation::SettledRangeStaysOpen, "index: the ranges not settled"); }
 
 // Both one-byte chunks are reused. Only dropping K makes the placement fit beside the permanent
 // resident. With no layer reclaim to report, the drop's Room must beat the finality judgement.
@@ -3730,7 +5161,7 @@ TEST(DeviceRoom, LiveReaderPinsProduct) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
 }
 TEST(DeviceRoom, WarmRolesOnly) {
-  expectRed(pinnedProduct(), Mutation::WarmRolesOnly, "device finality: the position did not have exactly one cold");
+  expectRed(pinnedProduct(), Mutation::WarmRolesOnly, "device finality: the position did not have exactly one fresh ask");
 }
 TEST(DeviceRoom, ReturnOwnPins) { expectRed(pinnedProduct(), Mutation::ReturnOwnHoldings, "return: stranded Device ticket"); }
 TEST(DeviceRoom, EvictsLiveRead) { expectRed(pinnedProduct(), Mutation::EvictPinned, "product: pressure evicted"); }
@@ -3800,6 +5231,81 @@ TEST(DeviceRoom, ReaderKeepsFailedBinding) {
   expectRed(passOpen(WorldConfig::PassOpen::Once), Mutation::ReaderKeepsFailedBinding, "product: reader kept");
 }
 
+// ---- Products the frame's own unit writes (graph::Resolution::own_unit) ----------------------------------------------
+
+// Two frames of one edit read the same two views. The first to ask hosts both, so its unit is their one producer.
+WorldConfig hosting(const std::string& name, UnitPlan unit, std::set<Key> own = {}) {
+  WorldConfig w = world("hosting/" + name, 6);
+  JobPlan j = editJob(1, 2);
+  for (PositionPlan& p : j.positions) {
+    p.reads = {kK, kK + 1};
+    p.hosting = {unit, own};
+  }
+  w.jobs = {j};
+  w.products[kK] = w.products[kK + 1] = UnitPlan{};
+  return w;
+}
+// A view that overflows rejects the frame's unit, and both are made again: by the frame again, on its frame.
+WorldConfig hostedOverflow() { return hosting("overflow", {.bytes = 2, .overflow = true, .demand = 3}); }
+// ... beside one with a unit of its own (as what that one is made from), whose trust the retry doesn't have yet: it hosts
+// nothing, and needs a frame more than the attempt before it.
+WorldConfig hostedBesideOwn() {
+  WorldConfig w = hosting("beside-own", {.bytes = 2, .overflow = true, .demand = 3}, {kK});
+  w.jobs[0].positions.resize(1);
+  w.jobs[0].spec.streams[0].positions = 1;
+  w.core.keepCleanPackSegments = true;
+  w.productInputs[kK] = {kK + 2};
+  w.products[kK + 2] = UnitPlan{};
+  return w;
+}
+// One that would not fit a frame, hosting: each view has its own unit.
+WorldConfig hostedTooLarge() { return hosting("too-large", {.bytes = 7}); }
+// An encoder that has one surface: the unit that writes the views waits for it as the frame does.
+WorldConfig hostedSurface() {
+  WorldConfig w = hosting("surface", {.bytes = 2, .overflow = true, .demand = 3});
+  w.jobs[0].spec.streams[0].ring = 1;
+  return w;
+}
+// An edit reads a view that a master hosts: a master's frame not submitted yet goes back whole, and the edit makes it.
+WorldConfig hostedTakenOver() {
+  WorldConfig w = hosting("taken-over", {.bytes = 2});
+  w.jobs[0].spec.cls = Class::Master;
+  w.jobs[0].positions.resize(1);
+  w.jobs[0].spec.streams[0].positions = 1;
+  JobPlan e = editJob(2, 1);
+  e.positions[0].reads = {kK + 1};
+  w.jobs.push_back(e);
+  return w;
+}
+// A pass of the frame's unit that fails to open: both its views are made anew, and the producer's beside it stands.
+WorldConfig hostedPassOpen() {
+  WorldConfig w = passOpen(WorldConfig::PassOpen::Once);
+  w.name = "hosting/pass-open";
+  w.jobs[0].positions[0].reads.push_back(kK + 2);
+  w.jobs[0].positions[0].hosting = {UnitPlan{}, {kK}};
+  w.products[kK + 1] = w.products[kK + 2] = UnitPlan{};
+  return w;
+}
+TEST(Hosting, Worlds) {
+  using Count = std::uint64_t Witness::*;
+  const std::vector<std::tuple<WorldConfig, std::string, std::vector<Count>>> cases = {
+      {hostedOverflow(), "none;", {&Witness::hostings, &Witness::hostedAgain, &Witness::readerWaits}},
+      {hostedBesideOwn(), "none;", {&Witness::hostings, &Witness::hostsNothingAgain}},
+      {hostedTooLarge(), "none;", {}},
+      {hostedSurface(), "none;", {&Witness::hostings, &Witness::hostedAgain}},
+      {hostedTakenOver(), "none;none;", {&Witness::hostings, &Witness::editTakeovers}},
+      {hostedPassOpen(), "none;", {&Witness::hostings, &Witness::renewedProducts}}};
+  for (const auto& [w, ends, seen] : cases) {
+    const Result r = run(w);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{ends}) << w.name;
+    for (std::size_t i = 0; i < seen.size(); ++i) EXPECT_GT(r.witness.*seen[i], 0u) << w.name << ", witness " << i;
+    if (seen.empty()) EXPECT_EQ(r.witness.hostings, 0u) << w.name;
+  }
+}
+TEST(Hosting, OneKeyFollows) { expectRed(hostedOverflow(), Mutation::HostsOneKey, "progress"); }
+
 TEST(DeviceRoom, BareWait) { expectRed(deviceWorld(false), Mutation::BareDeviceWait, "return: stranded Device ticket"); }
 TEST(DeviceRoom, CountsResidents) {
   expectRed(deviceWorld(false), Mutation::ResidentsCanReturn, "return: stranded Device ticket");
@@ -3823,7 +5329,7 @@ TEST(DeviceRoom, ReleasedTicket) {
   expectRed(stagedDevice(false), Mutation::ReleasedTicket, "progress: position 0");
 }
 TEST(DeviceRoom, KeepsProducts) {
-  expectRed(evictProduct(), Mutation::KeepProducts, "return: false Device finality");
+  expectRed(evictProduct(), Mutation::KeepProducts, "return: false Device judgement");
 }
 
 // The hang guard: a GPU that never completes. Without the layer's watchdog the run's wait has no exit, and the progress
@@ -3847,6 +5353,377 @@ TEST(Hang, DeliveryNeverComes) {
   EXPECT_GT(lost.witness.deviceLosts, 0u) << "no run took the watchdog's exit";
   EXPECT_EQ(lost.witness.ends.count("none;"), 0u) << "a hung submission's job completed";
   for (const std::string& e : lost.witness.ends) std::printf("[hang] watchdog end %s\n", e.c_str());
+}
+
+// ---- The readback holds the loop keeps (S4) ------------------------------------------------------------------------
+// The loop keeps a position's output hold from its segment's hook until the position's I/O ends, and a commit waits on
+// every position before it. The hold's chunk stays charged past its frame, so the core counts it as the attempt's.
+
+// readback-hold-kept-until-commit: position 1 finishes first, returns its frame and keeps one byte of it for its
+// commit; position 0's first try overflows, and its retry grows by two in a budget of three, which only that byte can
+// make room for. S4 revokes position 1: its hold is discarded and its output produced again.
+WorldConfig keptHold() {
+  WorldConfig w = world("readback-hold-kept-until-commit", 3);
+  JobPlan j = job(1, 2, 1, 0, 2);
+  j.positions[0].frame.overflow = true;
+  j.positions[0].frame.demand = 3;
+  j.positions[1].frame.bytes = 2;
+  j.positions[1].frame.outputs = {{0, 1}};
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, ReadbackHoldKeptUntilCommitIsRevoked) {
+  const Result r = run(keptHold());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.holdsDiscarded, 0u) << "no kept hold was revoked";
+}
+TEST(Mutant, ReadbackHoldKeptUntilCommit) { expectRed(keptHold(), Mutation::EligibleHeld, "cover"); }
+TEST(Mutant, HoldUncounted) { expectRed(keptHold(), Mutation::HoldUncounted, "return: stranded frame ticket"); }
+
+// ... two holds of one chunk are one charge.
+WorldConfig keptHoldsShareAChunk() {
+  WorldConfig w = keptHold();
+  w.name = "readback-holds-share-a-chunk";
+  w.jobs[0].positions[1].frame.outputs = {{0, 1}, {0, 1}};
+  return w;
+}
+TEST(Credit, ReadbackHoldsShareAChunk) {
+  const Result r = run(keptHoldsShareAChunk());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+TEST(Mutant, HoldSummedPerHold) { expectRed(keptHoldsShareAChunk(), Mutation::HoldSummedPerHold, "charge"); }
+
+// ... kept while the attempt is Final, its own product not trusted yet (position 2's submission, made before its mark,
+// is still in flight): its frame is back and its hold is a holding.
+WorldConfig keptHoldAtFinal() {
+  WorldConfig w = keptHold();
+  w.name = "readback-hold-kept-at-final";
+  w.core.frameLimit = 4;
+  JobPlan& j = w.jobs[0];
+  j.spec.window = 3;
+  j.spec.streams[0].positions = 3;
+  j.positions[0].frame.demand = 4;
+  j.positions[1].frame.bytes = 1;
+  j.positions[1].reads = {kK};
+  j.positions.push_back(PositionPlan{});
+  w.products[kK] = UnitPlan{};
+  return w;
+}
+TEST(Credit, ReadbackHoldKeptAtFinal) {
+  const WorldConfig w = keptHoldAtFinal();
+  // Position 1 recorded and submitted first, position 2 last; then position 1 completes and returns its frame.
+  const Pick pick = [](const World& x, const Core& c, const std::vector<Action>& acts) {
+    std::size_t best = acts.size();
+    std::uint32_t rank = ~0u;
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      std::uint32_t r = 0;
+      if (acts[i].kind == Action::Kind::Pool) {
+        const Effect& e = x.pool[acts[i].index];
+        const AttemptId att = e.kind == Effect::Kind::Submit ? e.entries.front().att : e.att;
+        const std::uint32_t pos = c.attemptRecords().at(att).pos;
+        r = 1 + (pos == 1 ? 0 : pos == 0 ? 1 : 2);
+      } else if (acts[i].kind == Action::Kind::Deliver) {
+        r = 9;
+      }
+      if (r < rank) rank = r, best = i;
+    }
+    return best;
+  };
+  const auto prefix = steer(w, pick, [](const World&, const Core& c) {
+    for (const auto& [id, a] : c.attemptRecords())
+      if (a.pos == 1 && c.phase(id) == Phase::Final && c.holdCharged(id)) return true;
+    return false;
+  });
+  ASSERT_TRUE(prefix) << "position 1 was never final with its hold counted";
+  const Result r = run(w, *prefix);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.revokedAtFinal, 0u) << "no hold was revoked while its attempt waited for trust";
+  if (coverageRun()) return;
+  WorldConfig m = w;
+  m.core.mutation = Mutation::EligibleHeld;
+  const Result kept = explore(m, *prefix);
+  EXPECT_FALSE(kept.ok);
+  EXPECT_TRUE(kept.violation.starts_with("cover:")) << kept.violation.substr(0, 200);
+}
+
+// ... and against a wait the core's figures do not cover, the device's: position 0's placement asks two bytes more, in
+// a device of three, beside the byte position 1 keeps.
+WorldConfig keptHoldOnTheDevice() {
+  WorldConfig w = world("device/readback-hold-kept", 8);
+  w.pooled = true;
+  w.deviceLimit = 3;
+  JobPlan j = job(1, 2, 1, 0, 2);
+  j.positions[0].frame.bindCharge = 2;
+  j.positions[1].frame.outputs = {{0, 1}};
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(DeviceRoom, ReadbackHoldKept) {
+  const Result r = run(keptHoldOnTheDevice());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.holdsDiscarded, 0u);
+}
+TEST(Mutant, HoldAsReturning) { expectRed(keptHoldOnTheDevice(), Mutation::HoldAsReturning, "return: stranded Device ticket"); }
+
+// The winner's own hold is a sibling holding of its retry: position 0's output is held and its frame back, and what
+// overflowed is a product beside it (an ids root's), whose retry on its frame of one byte needs two more in a limit of
+// three. No other holder can return anything: the attempt is unwound, its hold with it, and made again cold.
+enum class RetryNeeds { DevicePlacement, RootPlacement, Growth };
+WorldConfig ownHoldBesideARetry(RetryNeeds what) {
+  const char* const names[] = {"device/readback-hold-beside-its-own-retry", "readback-hold-beside-its-own-retry/placement",
+                               "readback-hold-beside-its-own-retry/growth"};
+  const bool device = what == RetryNeeds::DevicePlacement;
+  WorldConfig w = world(names[int(what)], device ? 8 : 3);
+  w.pooled = device;
+  w.deviceLimit = device ? 3 : 0;
+  JobPlan j = job(1, 2, 1, 0, 1);
+  j.positions[0].frame.outputs = {{0, 1}};
+  j.positions[0].reads = {kK};
+  j.positions[0].beside = {kK};
+  UnitPlan ids;
+  ids.overflow = true;
+  ids.demand = what == RetryNeeds::Growth ? 3 : 1;
+  ids.carryCharge = what == RetryNeeds::Growth ? 0 : 2;
+  w.products[kK] = ids;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, ReadbackHoldBesideItsOwnRetry) {
+  for (RetryNeeds what : {RetryNeeds::DevicePlacement, RetryNeeds::RootPlacement, RetryNeeds::Growth}) {
+    const Result r = run(ownHoldBesideARetry(what));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+    EXPECT_GT(r.witness.holdsDiscarded, 0u) << "the winner's own hold was never in its way";
+  }
+}
+// The pool fallback, which ends such a wait at the frame budget, cannot do without the hold. (The Device judgement unwinds
+// a warm attempt whatever it holds.)
+TEST(Mutant, HoldNoSibling) {
+  expectRed(ownHoldBesideARetry(RetryNeeds::RootPlacement), Mutation::HoldNoSibling, "return: stranded frame ticket");
+}
+
+// Holds out of two frames of one attempt, each charged where its frame was and returned for itself.
+TEST(Credit, ReadbackHoldsOfTwoFrames) {
+  WorldConfig w = keptHold();
+  w.name = "readback-holds-of-two-frames";
+  w.core.frameLimit = 4;
+  w.jobs[0].positions[0].frame.demand = 4;
+  w.jobs[0].positions[1].frame.bytes = 1;
+  w.jobs[0].positions[1].reads = {kK};
+  w.products[kK].outputs = {{0, 1}};
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.holdsDiscarded, 0u);
+}
+// ... both dropped by the commit while the core has yet to hear that either frame went (trust needs no count here).
+TEST(Credit, ReadbackHoldsOfTwoFramesOutrunTheirReleases) {
+  WorldConfig w = world("readback-holds-of-two-frames/commit-first", 4);
+  w.core.settlement = Settlement::Final;
+  JobPlan j = job(1, 1, 1, 0, 1);
+  j.positions[0].frame.outputs = {{0, 1}};
+  j.positions[0].reads = {kK};
+  w.products[kK] = UnitPlan{};
+  w.products[kK].outputs = {{0, 1}};
+  w.jobs.push_back(j);
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+// A committed position's hold returns by itself, when its sink's I/O ends: position 1's reader and producer need four
+// bytes of a device of four, and nothing is judged final while position 0's byte is with its sink.
+WorldConfig holdInItsSink() {
+  WorldConfig w = world("device/readback-hold-in-its-sink", 8);
+  w.pooled = true;
+  w.deviceLimit = 4;
+  JobPlan j = job(1, 2, 1, 0, 2);
+  j.positions[0].frame.outputs = {{0, 1}};
+  j.positions[1].frame.bindCharge = 2;
+  j.positions[1].reads = {kK};
+  w.products[kK] = UnitPlan{};
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(DeviceRoom, ReadbackHoldInItsSink) {
+  const Result r = run(holdInItsSink());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+TEST(Mutant, HoldForgottenAtCommit) {
+  expectRed(holdInItsSink(), Mutation::HoldForgottenAtCommit, "return: false Device judgement");
+}
+
+// ... and its drop is fresh evidence: position 1 waits for the whole pool, which holds that chunk, of another size, and
+// with no reclaim thread only the core's reclaim after the drop gives it up.
+WorldConfig holdDropMakesIdle() {
+  WorldConfig w = world("readback-hold-drop-makes-idle", 3);
+  w.pooled = true;
+  w.core.reclaimThread = false;
+  JobPlan j = job(1, 2, 2, 0, 2);
+  j.positions[0].frame.parts = {{0, 1}, {2, 1}};
+  j.positions[0].frame.outputs = {{1, 1}};
+  j.positions[1].frame.bytes = 3;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, ReadbackHoldDropMakesIdle) {
+  const Result r = run(holdDropMakesIdle());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.reclaims, 0u);
+}
+TEST(Mutant, HoldDropStale) { expectRed(holdDropMakesIdle(), Mutation::HoldDropStale, "return: stranded frame ticket"); }
+
+// readback-hold-of-a-lent-chunk: the frame's one-byte readback part is lent an idle chunk of three, and the hold must
+// charge the rest, which the master class's child has no room for: refused in the hook (gpu.h, ReadsInHook). The
+// position goes cold once and takes no loan, so its chunk is charged whole at admission and the hold is granted.
+WorldConfig lentHold() {
+  WorldConfig w = world("readback-hold-of-a-lent-chunk", 4);
+  w.pooled = true;
+  w.core.reserveForm = ReserveForm::Standing;
+  w.core.reserveBytes = 1;
+  w.initialIdle = {{2, 3}};
+  JobPlan j = job(1, 2, 2, 0, 2);
+  j.positions[0].frame.parts = {{0, 1}, {2, 1}};
+  j.positions[0].frame.outputs = {{1, 1}};
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, ReadbackHoldOfALentChunk) {
+  const Result r = run(lentHold());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.holdRefusals, 0u);
+  EXPECT_EQ(r.witness.unlentHoldRefusals, 0u);
+}
+TEST(Mutant, HoldMayBorrow) { expectRed(lentHold(), Mutation::HoldMayBorrow, "progress"); }
+// ... its no-loan attempt revoked anywhere, before its hook too: the mark is the position's until it commits.
+TEST(Credit, ReadbackHoldOfALentChunkRevoked) {
+  WorldConfig w = lentHold();
+  w.name = "readback-hold-of-a-lent-chunk/revoked";
+  w.jobs[0].spec.streams[0].positions = 1;
+  w.jobs[0].positions.resize(1);
+  w.revokes = 1;
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.holdRefusals, 0u);
+  EXPECT_EQ(r.witness.unlentHoldRefusals, 0u);
+}
+// ... refused without a loan too: the job ends by name after the one turn.
+TEST(Credit, ReadbackHoldRefusedWithoutALoan) {
+  WorldConfig w = lentHold();
+  w.name = "readback-hold-refused-without-a-loan";
+  w.refuseHolds = true;
+  w.attemptBound = 2;
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"hold-refused;"});
+  EXPECT_GT(r.witness.unlentHoldRefusals, 0u);
+}
+
+// Holds kept, committed and discarded against a client's cancel of the job, or a revocation at any point: none leaks,
+// and no commit is without its output.
+TEST(Model, ReadbackHoldsLost) {
+  for (bool cancel : {true, false}) {
+    WorldConfig w = world(std::string("readback-holds-lost/") + (cancel ? "cancel" : "revoke"), 2);
+    JobPlan j = job(1, 2, 1, 0, 2);
+    for (PositionPlan& p : j.positions) p.frame.outputs = {{0, 1}};
+    w.jobs.push_back(j);
+    (cancel ? w.jobCancels : w.revokes) = 1;
+    const Result r = run(w);
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, cancel ? (std::set<std::string>{"cancelled;", "none;"}) : std::set<std::string>{"none;"});
+    EXPECT_GT(r.witness.holdsDiscarded, 0u);
+  }
+}
+
+// ---- A stream whose positions are still being planned (StreamSpec::open) ---------------------------------------------
+
+// It begins with `first` of `most`, gets each other at any step and its end at any, before the last of them too.
+JobPlan openJob(std::uint32_t first, std::uint32_t most, std::uint32_t ring = 0) {
+  JobPlan j = job(1, most, 1, ring);
+  j.spec.streams[0].positions = first;
+  j.spec.streams[0].open = true;
+  return j;
+}
+WorldConfig openStream(const std::string& name, std::uint32_t first, std::uint32_t most, std::uint64_t room) {
+  WorldConfig w = world("open-stream/" + name, room);
+  w.jobs = {openJob(first, most)};
+  return w;
+}
+// Nothing of it is known yet when its job comes.
+WorldConfig openFromNothing() { return openStream("from-nothing", 0, 2, 2); }
+// One frame's room: each waits for the one before it, and the second is made again, larger.
+WorldConfig openTight() {
+  WorldConfig w = openStream("tight", 1, 3, 3);
+  w.jobs[0].positions[1].frame.overflow = true;
+  w.jobs[0].positions[1].frame.demand = 3;
+  return w;
+}
+WorldConfig openCancelled() {
+  WorldConfig w = openStream("cancelled", 0, 2, 2);
+  w.jobCancels = 1;
+  return w;
+}
+// An encoder's one surface, and a product that both its frames read.
+WorldConfig openSurface() {
+  WorldConfig w = openStream("surface", 1, 2, 4);
+  w.jobs = {openJob(1, 2, 1)};
+  for (PositionPlan& p : w.jobs[0].positions) p.reads = {kK};
+  w.products[kK] = UnitPlan{};
+  return w;
+}
+// Two encoders' streams: one runs dry beside the other.
+WorldConfig openPair() {
+  WorldConfig w = openStream("pair", 0, 1, 2);
+  w.jobs[0].spec.streams.push_back(w.jobs[0].spec.streams[0]);
+  return w;
+}
+// A job that comes while the stream is open, an author's edit or another master: nothing of a dry stream holds it up.
+WorldConfig openBeside(Class cls) {
+  WorldConfig w = openStream(cls == Class::Edit ? "beside-edit" : "beside-master", 0, 1, 2);
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  w.jobs.back().spec.cls = cls;
+  return w;
+}
+TEST(OpenStream, Worlds) {
+  using Ends = std::set<std::string>;
+  for (const auto& [w, ends] : std::vector<std::pair<WorldConfig, Ends>>{{openFromNothing(), {"none;"}},
+                                                                        {openTight(), {"none;"}},
+                                                                        {openCancelled(), {"none;", "cancelled;"}},
+                                                                        {openSurface(), {"none;"}},
+                                                                        {openPair(), {"none;"}},
+                                                                        {openBeside(Class::Edit), {"none;none;"}},
+                                                                        {openBeside(Class::Master), {"none;none;"}}}) {
+    const Result r = run(w);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, ends) << w.name;
+    EXPECT_GT(r.witness.extendedDry, 0u) << w.name;
+    EXPECT_GT(r.witness.closedDry, 0u) << w.name;
+  }
+}
+TEST(OpenStream, DryIsNotDone) {
+  expectRed(openFromNothing(), Mutation::DryStreamEnds, "progress: job 1 finished with a stream open");
 }
 
 }  // namespace

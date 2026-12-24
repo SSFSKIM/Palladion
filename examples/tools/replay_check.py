@@ -8,7 +8,7 @@ environment with no Python on the path and no Python variables; and require
 - the replay's raw frames bit-identical to the first run's, every frame rendered in the
   replay (no reuse, no frame cache) so the path under test ran;
 - the first run's frames are the package's, every one in order (the build job's frame count);
-- G6's cache rows: the first run (its sheet and render together) writes the frame cache (a
+- G6's cache rows: the first run (its render, and its sheet where the present renderer draws it) writes the frame cache (a
   private cache root in the scratch directory), and a third pass, the native binary again
   with the cache on, renders nothing,
   serves every frame it does not reuse from the cache, and leaves frames bit-identical to the
@@ -73,6 +73,16 @@ from picks import check as pick_check  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "build" / "release" / "bin"
+
+
+def settings_of(report: dict) -> list[str]:
+    """The options that ask a `palladion` command for the pictures of the run `report` tells of."""
+    size = report.get("size") or [0, 0]
+    out = ["--preset", report["preset"]] + (["--size", f"{size[0]}x{size[1]}"] if size[0] else [])
+    for name in ("look", "shutter_angle", "shutter_steps"):
+        if report.get(name):
+            out += [f"--{name.replace('_', '-')}", str(report[name])]
+    return out
 
 
 def validation_env() -> dict[str, str]:
@@ -303,8 +313,7 @@ def carry(run: Path, dest: Path, env: dict[str, str], scratch: Path, result: dic
         result["failures"].append(f"xbackend frames: the kept render ran on {kept.get('device')!r}; the reference is "
                                   "Metal's")
         return
-    size = report.get("size") or [0, 0]
-    sized = ["--preset", report["preset"]] + (["--size", f"{size[0]}x{size[1]}"] if size[0] else [])
+    sized = settings_of(report)
     xbackend_frames(run / "scene.pldn", len(kept.get("frames", [])), sized, env, scratch, dest, result)
 
 
@@ -325,7 +334,7 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
     report = json.loads((first / "report.json").read_text())
     jobs = {j["job"]: j for j in report["jobs"]}
     # The entries the first run as a whole wrote: its sheet and its render share the private
-    # cache, and the sheet may store every key before the render runs (and its reply has no
+    # cache, and a sheet of the present renderer's may store every key before the render runs (and its reply has no
     # stored count), so the entries on disk are counted, not the render's reply.
     first_entries = sum(1 for _ in (scratch / "cache").rglob("*.frame"))
     result["client"] = report["client"]
@@ -348,8 +357,7 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
     if stop.returncode != 0 or pid(bare) is not None:
         fail(f"the first run's daemon did not stop: {stop.stderr.strip()[-2000:]}")
         return
-    size = report.get("size") or [0, 0]
-    sized = ["--preset", report["preset"]] + (["--size", f"{size[0]}x{size[1]}"] if size[0] else [])
+    sized = settings_of(report)
     q = subprocess.run([str(BIN / "palladion"), "render", str(first / "scene.pldn"), "--out", str(replay),
                         "--no-reuse", "--no-cache", *sized], cwd="/", env=bare, capture_output=True, text=True)
     result["replay_status"] = q.returncode

@@ -14,6 +14,12 @@ class Result(Mobject):
     def __init__(self, transform, index, node):
         super().__init__(node)
         self.transform, self.index = transform, index
+        for stand, i in transform._cast:  # what the two ends cast goes on with it
+            if stand.node is node:
+                for name in ("_casts", "_laid_under", "_laid_over"):
+                    self.__dict__[name] = stand.__dict__[name]
+                target = transform._ready()[i].target.handle
+                self.__dict__["_said_casts"] = {} if target is None else target.__dict__.get("_said_casts", {})
 
     def _has_own_points(self):
         return True
@@ -28,6 +34,21 @@ class Result(Mobject):
     def _refuses_point_reads(self):
         return ("TRANSFORM_POINTS: a result's aligned points are baked after layout. "
                 "Use ReplacementTransform and read the target's points.")
+
+    # What it shows is the end the rate leaves it at, its target's look as a rule: it has a fill where that has.
+    @property
+    def _unfilled(self) -> bool:
+        from palladion.mobject.animate import fills
+
+        t = self.transform
+        pr = t._ready()[self.index]
+        r = float(t._progress(1.0, self.index, len(t._ready())))
+        shown = [e.handle for e, share in ((pr.source, 1 - r), (pr.target, r)) if abs(share) > 1e-9]
+        shown = [getattr(h, "handle", h) for h in shown]  # a faded copy's member
+        return all(h is not None and not fills(h, t._made_seq) for h in shown)
+
+    def _stroked(self) -> bool:
+        return self.paint("stroke_width") != 0
 
     def paint(self, prop: str):
         """The paint `prop` the bake holds at the morph's last progress: the pair's two

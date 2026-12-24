@@ -79,7 +79,7 @@ std::uint32_t node_seed(const ir::Hash& node_hash);
 
 /// What the harness gives every record callback and CPU work as the frame's data (InstanceContext::frame).
 struct CheckFrame {
-  std::uint32_t width = 0, height = 0;  // the frame's extent (CPU work has no raster of its own: CpuContext)
+  std::uint32_t width = 0, height = 0;  // the frame's extent
 };
 
 // ---- Threads per group -------------------------------------------------------------------------------------------
@@ -117,6 +117,14 @@ const std::vector<Chain>& chains();
 /// g.layers (moving coverage and ordered over), g.shutter (list resolve), and their singleton fused form.
 void register_shutter(Registry& r);
 
+/// g.fit {seed, load}: g.field's group under a fit check (Executable::fits), an extension of the world like the
+/// shutter's. Member g.fit.gpu declares `load` units of work it does not do, at kFitLoadPs each beside the placeholder's
+/// fixed term, and says it fits where that is within the device's hard ceiling, or, on a device with none, within
+/// kFitOwnPs, a limit of its own; g.fit.cpu always fits. Equal bytes: g.field's.
+void register_fit(Registry& r);
+inline constexpr std::uint64_t kFitLoadPs = 1'000'000;
+inline constexpr std::uint64_t kFitOwnPs = 25'000'000'000;
+
 /// The per-lifetime fill's kinds (InstanceContext::lifetime_fill), an extension of the world like the shutter's:
 ///   g.lifetime        {in}: a picture through own scratch declared lifetime-local (SlotTemplate::lifetime_local),
 ///                     written whole ("stage", csToBytes), rewritten under a ReadWrite use ("touch") and read back
@@ -125,19 +133,45 @@ void register_shutter(Registry& r);
 ///                     reads, so its output depends on what the slot held before its lifetime (the negative control)
 ///   g.cutstage        {in}: a picture through undeclared own scratch written by one whole Write the time rule cuts
 ///                     into chunks (CutAxis "records"), read back whole: reuse shares it under the cut-Write rule
+///   g.ink             {seed}: 16x16 tiles, one in eight stored, over shaders/graph/defined.slang; the pixels of the
+///                     others are left unwritten, as the form says (Component::defined_by)
+///   g.inked           {in, ink}: in + ink where the ink's tile is stored, in elsewhere
+///   g.inked.false     the same without the test (the negative control)
+///   g.sum             {pictures: a list}: their sum, in one Write cut like g.cutstage's, over shaders/graph/
+///                     table.slang; each chunk's range and the pictures' handles are in its row of the pass's table
+///                     (PassTemplate::table)
+///   g.sum.false       the same, a word its kernel adds left out of every row (the negative control)
 void register_lifetime(Registry& r);
+/// What g.ink {seed} says of a texel of a picture `width` wide: the ink of a stored tile, zeros in an empty one.
+std::array<float, 4> ink_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t seed);
 
 /// The recycle arm's kinds (recycle_arm.h), an extension of the world like the lifetime's, over shaders/graph/
 /// recycle.slang, with y10.v1 (register_engine_forms):
 ///   g.rview, g.rview.cut  {step, demand}: y10.v1 written whole, its four textures by "render" (the cut kind's render
 ///                         heavy and cut on its own axis "pixels") and its store by "resolve", which writes the judged
 ///                         report of the capacity "store": `demand` where it exceeds the store's records, else 0.
-///                         Their main product is declared recyclable (Fragment::recyclable) with `declare`.
+///                         Their main product is declared recyclable (Fragment::recyclable) with `declare`. "render"
+///                         writes nothing outside what is needed of the view (RecordContext::needed).
 ///   g.rfold               {views: a list}: regional, a pass per step summing view k into an accumulator, in step order,
 ///                         the picture written at the last step
+///   g.rfold.4, g.rfold.8  the same with that many views a pass: a pass writes each view's term, the next sums them
 ///   g.rfold.acc           the same in one pass on the Step axis, accumulating into the picture
 ///   g.rsep, g.rpost       {gain}: input * gain + 1/8; g.rpost regional, g.rsep not
-void register_recycle(Registry& r, bool declare);
+/// `reads`: what the folds read of each view, and state that they read (Executable::input_region).
+enum class RecycleReads : std::uint8_t {
+  Whole,     // each view whole, and nothing stated
+  Unstated,  // recycle_read's rectangle of each step, a pixel outside it adding nothing; and nothing stated
+  Honest,    // the same, stated
+  Lying,     // the same, and recycle_stated's smaller rectangle stated
+};
+/// `shared`: the views' kinds are Reuse::Shared.
+void register_recycle(Registry& r, bool declare, RecycleReads reads = RecycleReads::Whole, bool shared = false);
+/// The rectangle a fold reads of step `step`'s view of a frame of width by height (at least 64 by 64), but under
+/// RecycleReads::Whole: the whole at step 0, nothing at step 1, a rectangle of its own at each later one.
+Region recycle_read(std::uint32_t step, std::uint32_t width, std::uint32_t height);
+/// What a lying fold states of it: the same with a margin left out on each side but the top, inside it; nothing where it
+/// reads nothing.
+Region recycle_stated(std::uint32_t step, std::uint32_t width, std::uint32_t height);
 /// The seed g.rview's kernels take at `step`.
 std::uint32_t recycle_view_seed(std::uint32_t step);
 

@@ -82,7 +82,14 @@ std::vector<std::uint8_t> serialize_container(std::span<const std::uint8_t> ir,
 Hash package_hash(const Hash& ir_hash);
 
 std::optional<std::vector<std::uint8_t>> read_file(const std::filesystem::path& path, std::string& error);
-/// Writes beside the target and renames over it, so a reader never sees a partial file.
+/// Whether the file holds exactly these bytes, by reading it. False too where it cannot be read.
+bool file_holds(const std::filesystem::path& path, std::span<const std::uint8_t> bytes);
+/// Puts the file `from` at `to`, in one step for a reader of `to`, as rename does (false, errno its own). Where a file is
+/// there already Linux exchanges the two and the old one is removed, because ext4 writes a file's data to the disk before
+/// it is renamed over another: half a second for 200 MB. So this is for what can be made again: a power cut within
+/// seconds may leave it short, as it may a file that had none before it.
+bool move_over(const std::filesystem::path& from, const std::filesystem::path& to);
+/// Writes beside the target and moves over it, so a reader never sees a partial file.
 bool write_file_atomic(const std::filesystem::path& path, std::span<const std::uint8_t> bytes,
                        std::string& error);
 

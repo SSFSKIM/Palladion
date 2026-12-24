@@ -44,6 +44,9 @@ class Owner(Mobject):
     # Set by an owner whose members stay where they were drawn as they come and go (a
     # Manim mobject's points are absolute): it converts them in `_members_moving`.
     KEEPS_MEMBERS_PLACED = False
+    # Set by an owner whose node draws nothing and only says where what it holds stands: a
+    # layout container, and the group it makes over an item of several nodes.
+    LAYS_OUT = False
 
     def __init__(self, node: Node, *members: Mobject):
         super().__init__(node)
@@ -115,12 +118,18 @@ class Owner(Mobject):
         nodes): that owner reads and moves it, through its transform."""
         return skip if self.RIGID else skip | drawn_through(self)
 
+    def _boxed(self, member: Mobject) -> bool:
+        """Whether `member`, a handle this owner's node holds, counts in its box: a layer's clip and mask do not."""
+        return True
+
     def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:
         """The point groups of what this owner's node holds, each mapped through
         `_member_groups`: in the coordinates this owner is drawn in. `placed`: as
         placement reads take them, a member that gives a box (`_base_box`) by its box."""
         out = []
         for h in held(self):
+            if not self._boxed(h):
+                continue
             if not (h._owns_members() and not h.RIGID) and not (h._reads_own(anchors) if placed else h._carries()):
                 continue
             out.extend(self._read_member(h, anchors, placed))
@@ -152,15 +161,17 @@ class Owner(Mobject):
 
     def _gives_boxes(self) -> bool:
         """Its own box, or one a member it draws gives (through grouping owners)."""
-        return super()._gives_boxes() or any(h._gives_boxes() for h in held(self))
+        return super()._gives_boxes() or any(h._gives_boxes() for h in held(self) if self._boxed(h))
 
     def _has_own_points(self) -> bool:
-        return self.RIGID and any(h._carriers() for h in held(self))
+        return self.RIGID and any(h._carriers() for h in held(self) if self._boxed(h))
 
 
 class LayoutOwner(Owner):
     """A layout container: its items are placed at build, each in a slot the layout
     translates it to."""
+
+    LAYS_OUT = True
 
     def _member_groups(self, member: Mobject, groups: list) -> list:
         raise TypeError(f"{member!r} is an item of a layout container, which places it at build: read where it is "
@@ -175,6 +186,10 @@ class LayoutOwner(Owner):
     def _member_linear(self, member: Mobject) -> np.ndarray:
         """A slot is a translation: a vector maps through the container's node alone."""
         return frame_of(self).M
+
+    def _placed_local_groups(self, anchors: bool) -> list:
+        """Its own box, padding and stated size in it, whatever its items give."""
+        return self._point_groups(anchors)
 
     def _has_own_points(self) -> bool:
         return bool(self._submobjects)

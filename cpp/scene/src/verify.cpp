@@ -57,24 +57,26 @@ std::vector<VerifyMode> all_modes() {
   for (std::uint32_t steps : {1u, 8u})
     for (O order : {O::InOrder, O::Shuffled, O::Random}) {
       VerifyMode m;
-      m.steps = steps;
+      m.shutter = {steps};
       m.order = order;
+      if (steps == 1) m.expect = order == O::InOrder ? 5 : order == O::Shuffled ? 9 : 0;
+      else if (order == O::Random) m.expect = 2;
       m.name = std::string(order == O::InOrder ? "in-order" : order == O::Shuffled ? "shuffled" : "random") + "-s" +
                std::to_string(steps);
       out.push_back(m);
     }
-  VerifyMode capped{"random-s8-threads4-memo1", 8, O::Random};
+  VerifyMode capped{"random-s8-threads4-memo1", {8}, O::Random};
   capped.threads = 4;
   capped.memo_cap = 1;
   out.push_back(capped);
-  VerifyMode every{"every-step-s1-threads3", 1, O::InOrder};
+  VerifyMode every{"every-step-s1-threads3", {1}, O::InOrder};
   every.every_step_varies = true;
   every.threads = 3;
   out.push_back(every);
-  VerifyMode plain{"no-shortcut-s1", 1, O::InOrder};
+  VerifyMode plain{"no-shortcut-s1", {1}, O::InOrder};
   plain.shortcut = false;
   out.push_back(plain);
-  VerifyMode nomemo{"in-order-s8-no-memo", 8, O::InOrder};
+  VerifyMode nomemo{"in-order-s8-no-memo", {8}, O::InOrder};
   nomemo.memos = false;
   out.push_back(nomemo);
   return out;
@@ -119,6 +121,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
   WorkerOptions worker_options;
   if (!mode.memos) worker_options.memo_entries = 0;
   else if (mode.memo_cap) worker_options.memo_entries = mode.memo_cap;
+  worker_options.formulas = mode.formulas;
   const std::uint32_t lanes = std::max<std::uint32_t>(1, mode.threads);
   struct Lane {
     VerifyResult r;
@@ -135,23 +138,35 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     Worker worker(opened, worker_options);
     std::shared_ptr<const FrameDescription> previous;
     std::int64_t previous_frame = -1;
+    std::uint64_t taken = 0;
     auto take = [&](std::size_t pos) {
       const std::int64_t f = frames[pos];
+      if (mode.expect && taken++ % mode.expect == 0) {  // a hint: dealt otherwise, it names frames never asked
+        std::vector<std::int64_t> ahead;
+        for (std::size_t k = pos; k < frames.size() && ahead.size() < mode.expect; k += lanes) ahead.push_back(frames[k]);
+        worker.expect(ahead, mode.shutter);
+      }
       ++r.frames;
       ir::Diagnostics got_d, want_d;
       std::shared_ptr<const FrameDescription> got;
-      if (mode.shortcut && previous && opened->holds_between(previous_frame, f, mode.steps)) {
+      if (mode.shortcut && previous && opened->holds_between(previous_frame, f, mode.shutter)) {
         got = previous;
         ++r.shortcut;
       } else {
-        got = worker.describe(f, mode.steps, got_d);
+        got = worker.describe(f, mode.shutter, got_d);
         if (mode.empty_memos) worker.empty_memos();
       }
       previous = got;
       previous_frame = f;
-      const auto want = oracle->snapshot(f, mode.steps, want_d);
+      const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.shutter.steps) + " steps";
       ++r.oracle_frames;
-      const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.steps) + " steps";
+      if (!opened->impl().e->has_snapshots()) {  // no snapshot holds them: the same writer over full evaluations, nothing kept
+        const auto whole = got ? worker.describe_oracle(f, mode.shutter) : nullptr;
+        const std::string d = !got ? "refused\n" + messages(got_d) : !whole ? "refused by the oracle only" : detail::compare_with_oracle(*got, *whole);
+        if (!d.empty()) ++r.differing, example(at + ": " + d);
+        return;
+      }
+      const auto want = oracle->snapshot(f, mode.shutter, want_d);
       if (!got || !want) {
         if (!got != !want) {
           ++r.refused_one_side;
@@ -166,7 +181,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         return;
       }
       // Against production: byte for byte, or after composing where a draw is in view (D18).
-      const detail::Comparison c = detail::compare_with_production(*got, *want, mode.steps, opened->impl().view_depth);
+      const detail::Comparison c = detail::compare_with_production(*got, *want, mode.shutter.steps, opened->impl().view_depth);
       if (!c.difference.empty()) {
         ++r.differing;
         example(at + ": " + c.difference);
@@ -182,7 +197,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         // With a view group, the description's own definition is its oracle's (D18): the same
         // writer over the full evaluations with nothing kept, digest and entities equal; on every
         // frame, those whose steps hold no draw in view (and so carry no header) included.
-        const auto oracle = worker.describe_oracle(f, mode.steps);
+        const auto oracle = worker.describe_oracle(f, mode.shutter);
         const std::string d = oracle ? detail::compare_with_oracle(*got, *oracle) : "its oracle refused the frame";
         if (!d.empty()) {
           ++r.differing;
@@ -194,7 +209,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         std::vector<ir::Hash> lists;
         for (const auto& st : got->overlay) lists.push_back(st->list);
         if (std::all_of(lists.begin(), lists.end(), [&](const ir::Hash& h) { return h == lists[0]; })) lists.resize(1);
-        contents[pos] = sections_digest(got->view->hash, got->scene3->hash, lists);
+        contents[pos] = sections_digest(got->view->hash, got->scene3->hash, lists, nullptr, got->view->look, got->effects);
       }
       keys[pos] = ir::frame_key(*flatbuffers::GetRoot<schema::FrameSnapshot>(want->data()));
       described[pos] = 1;
@@ -223,6 +238,17 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
 
   VerifyResult r;
   r.mode = mode.name;
+  std::int64_t at = first;
+  for (const OpenedScene::Run& run : opened->runs(first, last, mode.shutter)) {
+    const std::int64_t end = at + run.length;
+    bool same = run.first == at && run.length > 0 && end <= last;
+    if (run.length > 1) same = same && opened->holds_between(at, end - 1, mode.shutter);
+    for (std::int64_t f = std::max(at, first + 1); same && f < end; ++f)
+      same = opened->holds_between(f - 1, f, mode.shutter) == (f > at);
+    r.runs_differing += !same;
+    at += run.length;
+  }
+  r.runs_differing += at != std::max(first, last);
   auto add = [](MemoCounts& a, const MemoCounts& b) {
     a.made += b.made;
     a.hits += b.hits;
@@ -279,7 +305,8 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
   // The description's key is finer than production's in one case (D18): a camera that moves by less
   // than a float32 step of every transform, so that the frames differ by their overlay headers
   // alone, every frame holding a draw in view (a header is carried only over one). Such a split is
-  // counted apart and allowed; any other split fails, and so does a merge.
+  // counted apart; any other is `split`, a lost reuse the tool prints without failing (VerifyResult::ok). A merge
+  // fails.
   for (const auto& [key, ds] : by_key)
     if (ds.size() > 1) {
       const bool headers_only = key_contents[key].size() == 1 && key_in_view[key];
@@ -294,7 +321,7 @@ std::string summary(const VerifyResult& r) {
   return r.mode + ": frames " + std::to_string(r.frames) + ", differing " + std::to_string(r.differing) +
          ", refused_one_side " + std::to_string(r.refused_one_side) + ", split " + std::to_string(r.split) +
          (r.split_view ? " (and " + std::to_string(r.split_view) + " by overlay headers alone, allowed)" : std::string()) +
-         ", merged " + std::to_string(r.merged) +
+         ", merged " + std::to_string(r.merged) + ", runs_differing " + std::to_string(r.runs_differing) +
          " (refused by both " + std::to_string(r.refused_both) +
          ", by the shortcut " + std::to_string(r.shortcut) + ", scene copies " + std::to_string(r.scene_copies) +
          ", steps run " + std::to_string(r.steps_run) + ", records made " + std::to_string(r.records_made) +
@@ -308,11 +335,10 @@ std::string summary(const VerifyResult& r) {
 }
 
 std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, std::uint32_t frames,
-                                         std::uint32_t shutter_steps, ir::Diagnostics& diagnostics) {
-  if (frames == 0 || shutter_steps == 0) {
+                                         const eval::Shutter& shutter, ir::Diagnostics& diagnostics) {
+  if (const std::string fault = shutter.fault(); frames == 0 || !fault.empty()) {
     diagnostics.add(ir::code("SNAPSHOT_INVALID"), std::string("contact sheet: ") +
-                                                      (frames == 0 ? "0 frames" : "shutter_steps: 0") +
-                                                      "; a sheet has at least one frame and one shutter step");
+                                                      (frames == 0 ? "0 frames; a sheet has at least one" : fault));
     return std::nullopt;
   }
   const auto t0 = std::chrono::steady_clock::now();
@@ -333,7 +359,7 @@ std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, 
     Worker w(opened);
     for (std::int64_t f : r.frames) {
       ir::Diagnostics x;
-      if (auto d = w.describe(f, shutter_steps, x))
+      if (auto d = w.describe(f, shutter, x))
         held.push_back(std::move(d));
       else
         r.refused.emplace_back(f, messages(x));
@@ -364,7 +390,7 @@ std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, 
     Worker w(again);
     for (std::int64_t f : r.frames) {
       ir::Diagnostics x;
-      w.describe(f, shutter_steps, x);
+      w.describe(f, shutter, x);
     }
   }
   r.opened_again = cache.counts().opened - opened_before;

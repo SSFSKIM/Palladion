@@ -37,7 +37,9 @@
 //    shader-access heuristic, without its message limit (cpp/rhi's settings, carried); every error message is raised
 //    against what is in scope (Core::raise).
 #include "../src/backends.h"
+#include "../src/cache_file.h"
 #include "../src/pools.h"
+#include "../src/structures.h"
 #include "../src/watchdog.h"
 
 #include <vulkan/vulkan.h>
@@ -45,18 +47,20 @@
 #include <fnmatch.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
 #include <set>
 #include <sstream>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
@@ -66,7 +70,7 @@
 namespace palladion::gpu::detail {
 namespace {
 
-constexpr uint32_t kQueriesPerList = 64;  // timestamps a list may write
+constexpr uint32_t kMarksPerPool = 1024;  // Marks: a pool's queries; a longer list takes more pools
 
 // A driver call refused for want of memory (device or host): physical, as the core reports it (noteRefusal).
 bool outOfMemory(VkResult r) { return r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY; }
@@ -118,13 +122,16 @@ struct Feats {
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT mut{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT};
     VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR uni{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR};
-    void chain(bool mutExt, bool uniExt) {
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR structures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+    VkPhysicalDeviceRayQueryFeaturesKHR rayQuery{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    void chain(bool mutExt, bool uniExt, bool rayExts) {
         f2.pNext = &f11;
         f11.pNext = &f12;
         f12.pNext = &f13;
         void** tail = &f13.pNext;
         if (mutExt) *tail = &mut, tail = &mut.pNext;
         if (uniExt) *tail = &uni, tail = &uni.pNext;
+        if (rayExts) *tail = &structures, structures.pNext = &rayQuery, tail = &rayQuery.pNext;
         *tail = nullptr;
     }
 };
@@ -168,6 +175,7 @@ const Feature kFeatures[] = {
     // Read into the manifest; which of these join the class is fixed from what every vulkan_core executor has.
     PLD_FE(vertexPipelineStoresAndAtomics),  // the differential generator's vertex-stage writes
     PLD_FE(fullDrawIndexUint32),  // index values up to kMaxDrawIndexValue (DeviceLimits::maxDrawIndexValue)
+    PLD_FE(samplerAnisotropy),  // SamplerDesc
     PLD_F0(independentBlend, false),
     PLD_F0(sampleRateShading, false),
     PLD_F0(multiDrawIndirect, false),
@@ -176,7 +184,6 @@ const Feature kFeatures[] = {
     PLD_F0(shaderFloat64, false),
     PLD_F0(imageCubeArray, false),
     PLD_F0(depthClamp, false),
-    PLD_F0(samplerAnisotropy, false),
     PLD_F(f11, storageBuffer16BitAccess, false),
     PLD_F(f12, storageBuffer8BitAccess, false),
     PLD_F(f12, shaderInt8, false),
@@ -202,6 +209,7 @@ VkFormat toVk(Format f) {
         case Format::R8Unorm: return VK_FORMAT_R8_UNORM;
         case Format::RG8Unorm: return VK_FORMAT_R8G8_UNORM;
         case Format::RGBA8Unorm: return VK_FORMAT_R8G8B8A8_UNORM;
+        case Format::RGBA8UnormSrgb: return VK_FORMAT_R8G8B8A8_SRGB;
         case Format::BGRA8Unorm: return VK_FORMAT_B8G8R8A8_UNORM;
         case Format::R16Unorm: return VK_FORMAT_R16_UNORM;
         case Format::RG16Unorm: return VK_FORMAT_R16G16_UNORM;
@@ -209,6 +217,8 @@ VkFormat toVk(Format f) {
         case Format::RG16Float: return VK_FORMAT_R16G16_SFLOAT;
         case Format::RGBA16Float: return VK_FORMAT_R16G16B16A16_SFLOAT;
         case Format::R32Uint: return VK_FORMAT_R32_UINT;
+        case Format::RG32Uint: return VK_FORMAT_R32G32_UINT;
+        case Format::RGBA32Uint: return VK_FORMAT_R32G32B32A32_UINT;
         case Format::R32Float: return VK_FORMAT_R32_SFLOAT;
         case Format::RG32Float: return VK_FORMAT_R32G32_SFLOAT;
         case Format::RGBA32Float: return VK_FORMAT_R32G32B32A32_SFLOAT;
@@ -218,7 +228,7 @@ VkFormat toVk(Format f) {
     return VK_FORMAT_UNDEFINED;
 }
 bool isDepth(Format f) { return f == Format::Depth32Float; }
-bool isUint(Format f) { return f == Format::R32Uint; }
+bool isUint(Format f) { return f == Format::R32Uint || f == Format::RG32Uint || f == Format::RGBA32Uint; }
 
 VkImageUsageFlags imageUsage(const TextureDesc& d) {
     VkImageUsageFlags u = 0;
@@ -265,6 +275,8 @@ VkPipelineStageFlags2 vkStages(uint32_t s) {
     if (s & kStageIndirect) v |= VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
     if (s & kStageHost) v |= VK_PIPELINE_STAGE_2_HOST_BIT;
     if (s & kStageIndex) v |= VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT;
+    // Builds, refits and, without VK_KHR_ray_tracing_maintenance1's own stage for them, structure copies.
+    if (s & kStageStructure) v |= VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
     return v;
 }
 VkAccessFlags2 vkAccess(uint32_t a) {
@@ -280,6 +292,8 @@ VkAccessFlags2 vkAccess(uint32_t a) {
     if (a & kAccIndirectRead) v |= VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
     if (a & kAccHostRead) v |= VK_ACCESS_2_HOST_READ_BIT;
     if (a & kAccIndexRead) v |= VK_ACCESS_2_INDEX_READ_BIT;
+    if (a & kAccStructureRead) v |= VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    if (a & kAccStructureWrite) v |= VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
     return v;
 }
 // Every access a stage mask can make, so that no access bit names a stage the mask lacks (VUID-VkMemoryBarrier2-*).
@@ -294,6 +308,12 @@ VkAccessFlags2 accessesOf(uint32_t stages, VkAccessFlags2 want) {
     if (stages & kStageIndirect) ok |= VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
     if (stages & kStageHost) ok |= VK_ACCESS_2_HOST_READ_BIT;
     if (stages & kStageIndex) ok |= VK_ACCESS_2_INDEX_READ_BIT;
+    if (stages & kStageCompute) ok |= VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    if (stages & kStageStructure) {
+        ok |= VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+        // A build's vertices, indices, transforms and records are read as SHADER_READ, the only shader read its stage has.
+        if (want & VK_ACCESS_2_SHADER_STORAGE_READ_BIT) want |= VK_ACCESS_2_SHADER_READ_BIT, ok |= VK_ACCESS_2_SHADER_READ_BIT;
+    }
     return want & ok;
 }
 
@@ -348,6 +368,60 @@ void pinDrivers(VkInstanceCreateFlags flags, const std::vector<const char*>& ext
     if (vkCreateInstance(&ici, nullptr, &pin) != VK_SUCCESS) pin = VK_NULL_HANDLE;
 }
 
+// Every buffer's usage (a ResidentIndex one adds the index usage).
+constexpr VkBufferUsageFlags kBufferUsage =
+    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+    VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+
+// On a device opened for rays (gpu.h, "Rays"), added to the buffers of the kinds that may hold a structure or feed a
+// build. Nothing of today's has them otherwise.
+VkBufferUsageFlags rayUsage(MemKind k) {
+    constexpr VkBufferUsageFlags kFeeds = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+                                 kHolds = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
+    switch (k) {
+        case MemKind::Scratch:
+        case MemKind::Product: return kFeeds | kHolds;
+        case MemKind::Stream:
+        case MemKind::Resident:
+        case MemKind::ResidentIndex: return kFeeds;
+        default: return 0;
+    }
+}
+
+// The entry points of VK_KHR_acceleration_structure, which the loader does not export: null on a device not opened for
+// rays.
+struct RayCalls {
+    PFN_vkCreateAccelerationStructureKHR create = nullptr;
+    PFN_vkDestroyAccelerationStructureKHR destroy = nullptr;
+    PFN_vkGetAccelerationStructureBuildSizesKHR sizes = nullptr;
+    PFN_vkGetAccelerationStructureDeviceAddressKHR address = nullptr;
+    PFN_vkCmdBuildAccelerationStructuresKHR build = nullptr;
+    PFN_vkCmdCopyAccelerationStructureKHR copy = nullptr;
+    PFN_vkCmdWriteAccelerationStructuresPropertiesKHR properties = nullptr;
+    bool load(VkDevice dev) {
+        const auto get = [&](auto& f, const char* name) {
+            f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(vkGetDeviceProcAddr(dev, name));
+            return f != nullptr;
+        };
+        return get(create, "vkCreateAccelerationStructureKHR") && get(destroy, "vkDestroyAccelerationStructureKHR") &&
+               get(sizes, "vkGetAccelerationStructureBuildSizesKHR") &&
+               get(address, "vkGetAccelerationStructureDeviceAddressKHR") &&
+               get(build, "vkCmdBuildAccelerationStructuresKHR") && get(copy, "vkCmdCopyAccelerationStructureKHR") &&
+               get(properties, "vkCmdWriteAccelerationStructuresPropertiesKHR");
+    }
+};
+
+// A VkAccelerationStructureKHR: a handle over a range of a buffer, with no memory of its own (src/structures.h).
+struct VkStructure {
+    ~VkStructure() {
+        countDriver(DriverOp::Released, DriverClass::Structure);
+        destroy(dev, object, nullptr);
+    }
+    VkDevice dev = VK_NULL_HANDLE;
+    PFN_vkDestroyAccelerationStructureKHR destroy = nullptr;
+    VkAccelerationStructureKHR object = VK_NULL_HANDLE;
+    VkDeviceAddress address = 0;
+};
 class VkBackend;
 
 struct VkBuf {
@@ -355,6 +429,7 @@ struct VkBuf {
     VkDeviceMemory memory = VK_NULL_HANDLE;
     void* map = nullptr;
     uint64_t size = 0, address = 0;
+    uint64_t allocated = 0;  // an exportable buffer's allocation (its requirement's size); 0: not exportable
     MemKind kind = MemKind::Scratch;
     bool images = false;  // an arena of MemKind::Textures: memory only
 };
@@ -386,11 +461,21 @@ public:
     uint32_t threads_ = 0;
 };
 
+// PALLADION_MARKS=1 (watchdog.h, marksAsked): a command buffer's marks. Mark i is a timestamp written once all work
+// recorded before it has completed; what the watchdog reads is whether it was written.
+struct Marks {
+    std::vector<VkQueryPool> pools;  // kMarksPerPool each
+    std::vector<std::string> names;  // mark i's work; its size, the marks recorded
+    uint64_t leftOut = 0;            // work after the driver refused a further pool
+};
+
 // A command pool with one primary command buffer and a small timestamp pool: a list's, or a submission's glue.
 struct CmdSet {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer cb = VK_NULL_HANDLE;
     VkQueryPool queries = VK_NULL_HANDLE;
+    VkQueryPool sizes = VK_NULL_HANDLE;  // compacted sizes, made by the first list that asks for one
+    Marks* marks = nullptr;  // the set's own, kept with it (~VkBackend frees it); null unless marks are on
 };
 
 class VkList final : public NativeList {
@@ -406,12 +491,22 @@ public:
     void draw(Pipeline&, const void*, uint32_t, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
     void drawIndexed(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t, uint32_t, uint32_t) override;
+    void buildBottom(std::span<const BottomView>) override;
+    void buildTop(const TopView&) override;
+    void references(std::span<const StructureView>, std::byte* to) override;
+    void compactedSizes(std::span<const StructureView>, const BuildBytes& to) override;
+    void compact(const StructureView& from, const StructureView& into) override;
+    uint64_t structureHandle(const StructureView&) override;
+    // The object over a structure's range, held by the list; null (noted) when the driver refuses one.
+    VkStructure* structure(const StructureView&);
     void* native() override { return nativeOpen ? reinterpret_cast<void*>(set.cb) : nullptr; }
     void close() override;
     void end() override;
 
     void barriers(std::span<const Command>);
     void bind(VkPipe&, const void* push, uint32_t bytes);
+    void mark(const VkPipe&);
+    void markIndexed();
 
     VkBackend& b;
     CmdSet set;
@@ -420,6 +515,11 @@ public:
     VkPipeline bound = VK_NULL_HANDLE;
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, query)
     uint32_t queries = 0;
+    uint32_t sizesAsked = 0;                            // of set.sizes
+    ListStructures<VkStructure> structures;  // the objects its commands name
+    // Marks on only: the open pass, and its indexed draws since the last mark, all of one pipeline (markIndexed).
+    uint32_t pass = 0, indexedDraws = 0;
+    const VkPipe* indexedPipe = nullptr;
 };
 
 class VkBackend final : public BackendImpl {
@@ -428,9 +528,30 @@ public:
     bool init(const DeviceOptions&, std::string* error);
 
     DeviceFacts facts() const override { return facts_; }
+    // Of the heap scratch memory comes from. The kinds beside it on the heap are those whose first choice of memory type
+    // is there: on a discrete GPU not the staging and readback memory, which is the host's.
+    bool tellsMemoryBudget() const override { return tellsBudget; }
+    std::optional<MemoryBudget> memoryBudget() override {
+        if (!tellsBudget) return std::nullopt;
+        const auto heapOf = [&](MemKind k) {
+            const uint32_t t = bufferType(k, ~0u);
+            return t == ~0u ? ~0u : memProps.memoryTypes[t].heapIndex;
+        };
+        const uint32_t heap = heapOf(MemKind::Scratch);
+        if (heap == ~0u) return std::nullopt;
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT bp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 mp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+        mp.pNext = &bp;
+        vkGetPhysicalDeviceMemoryProperties2(phys, &mp);
+        MemoryBudget b{bp.heapBudget[heap], bp.heapUsage[heap], 0, memProps.memoryHeaps[heap].size};
+        for (size_t k = 0; k < kMemKinds; ++k) b.kinds |= heapOf(MemKind(k)) == heap ? 1u << k : 0;
+        return b;
+    }
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
     Serial free(const Allocation&) override;
+    ExportFacts exportFacts() const override { return exportFacts_; }
+    ExportedPlane exportMemory(const Allocation&) override;
     bool countsReleases() const override { return true; }  // its free releases at once (vkFreeMemory, vkDestroy*)
     void reuseTexture(uint64_t) override;
     std::shared_ptr<NativeUpload> recordUpload(const UploadRec&, std::span<const Command> lowered) override;
@@ -442,13 +563,15 @@ public:
     TableIndex tableEntry(const Allocation&) override;
     void releaseTableEntry(TableIndex) override {}  // the texture's own slot, freed with it
     std::unique_ptr<NativeList> list(const ListContext& c) override { return std::make_unique<VkList>(*this, c); }
+    StructureSizes structureSizes(const StructureDesc&) const override;
+    std::shared_ptr<VkStructure> structureOver(const StructureView&);
     bool suspendsRenderPasses() const override { return true; }  // dynamic rendering's suspending and resuming flags
     void submit(const std::shared_ptr<const SubmissionRec>&) override;
     void drain(Serial) override;
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) override;
     uint64_t textureHandle(uint64_t texture, bool storage) override;
-    uint64_t timestamp(Serial, uint32_t pass) override;
+    uint64_t timestamp(const StampKey&) override;
     void shutdown() override;
     void observeDeviceEnds() override;
     bool armNext(Hook h) override {
@@ -467,6 +590,10 @@ public:
                 return true;
             case Hook::LoseCounterRead: armCounterLoss = true; return true;
             case Hook::FailTextureView: armViewFail = true; return true;
+            case Hook::FailStructure:
+                if (!facts_.rays.enabled) return false;
+                armStructureFail = true;
+                return true;
             case Hook::DropFeedback: return false;  // Metal's: Vulkan has no commit feedback
             case Hook::ThrowSubmission: armThrow = true; return true;
             case Hook::DropSubmission: return false;  // the trace device's
@@ -483,6 +610,7 @@ public:
     }
     std::string manifest() const override { return manifest_; }
     ValidationState validationState() const override { return validationRead; }
+    bool savePipelines() override;
     CacheStats cacheStats() const override {
         CacheStats c;
         c.hits = cacheHits.load(), c.misses = cacheMisses.load();
@@ -503,6 +631,10 @@ public:
     VkImageView attachView(VkTex&, uint32_t level, uint32_t layer);
     CmdSet takeSet();
     void giveSet(CmdSet);
+    bool marksOn = false;  // PALLADION_MARKS=1, on a device that can (init)
+    // Marks the work recorded into `s` so far. Only where marksOn: a caller asks first, so that no name is made for
+    // nothing.
+    void mark(const CmdSet& s, std::string name);
     void recordBarrier(VkCommandBuffer, const Barrier&);
     // A validation message. One raised while the device opens, before the core exists, is counted against the first
     // submission; one raised as it closes, after the core has gone (what vkDestroyDevice finds), has nothing to count
@@ -549,13 +681,20 @@ public:
     uint32_t family = 0;
     VkPhysicalDeviceProperties props{};
     VkPhysicalDeviceMemoryProperties memProps{};
+    bool tellsBudget = false;  // VK_EXT_memory_budget
     VkDescriptorSetLayout tableLayout = VK_NULL_HANDLE;
     VkDescriptorPool tablePool = VK_NULL_HANDLE;
+    std::array<VkSampler, kSamplers> samplers{};
     VkDescriptorSet tableSet = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipelineCache cache = VK_NULL_HANDLE;
     VkSemaphore timeline = VK_NULL_HANDLE;
+    ExportFacts exportFacts_;                    // whether MemKind::Surface buffers are exportable
+    PFN_vkGetMemoryFdKHR getMemoryFd = nullptr;  // set exactly when they are
     std::string cachePath;
+    std::atomic<uint64_t> cacheAdded{0};  // pipelines the cache did not have
+    std::mutex cacheSaveM;                // savePipelines': one at a time
+    uint64_t cacheSaved = 0;              // cacheAdded as of the file, under cacheSaveM
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
     // testkit::CacheStats' costs. A shader module is made for each pipeline and destroyed once it is made (it is not
     // kept), so the front end counts per pipeline here, per module on Metal. The creation feedback is read only when its
@@ -571,15 +710,25 @@ public:
     // Times the module's creation, the pipeline's and the driver's own figure for it.
     VkShaderModule timedModule(const ShaderModule& m);
     void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb);
+    // Whether the pipeline cache had it. A driver that does not say is taken to have added it.
+    void countLookup(const VkPipelineCreationFeedback& fb) {
+        const bool said = fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
+        const bool hit = said && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
+        if (said && !cachePath.empty()) ++(hit ? cacheHits : cacheMisses);
+        if (!hit) ++cacheAdded;
+    }
+    RayCalls ray;
     double tsPeriod = 1.0;
     bool validation = false;
     bool submissionTiming = false;           // DeviceOptions::submissionTiming
+    uint32_t queriesPerList = 0;             // DeviceOptions::timestampsPerList
     bool poison = false;                     // DeviceOptions::poison: GPU-only buffers keep a host view (makeBuffer)
     std::atomic<uint64_t> timingWork{0};     // submissions recorded with timing work of their own
     ValidationState validationRead;
 
 private:
     uint32_t memoryType(uint32_t bits, std::initializer_list<VkMemoryPropertyFlags> prefs) const;
+    uint32_t bufferType(MemKind, uint32_t bits) const;  // the memory type a buffer of the kind takes among `bits`
     bool makeBuffer(MemKind, uint64_t bytes, VkBuf& out);
     void destroyBuffer(VkBuf&);
     uint32_t takeSlot();
@@ -595,6 +744,8 @@ private:
     void destroyTexture(VkTex&);
     void complete();  // the completion thread
     void watch();     // the watchdog thread
+    void reportMarks();
+    void readMarks(const std::function<void(std::string)>& say);
 
     DeviceFacts facts_;
     std::string manifest_;
@@ -603,7 +754,10 @@ private:
     // that makes or frees memory, a queue submission or a call into the core. setsM (the free command sets), tableM
     // (the table's slots and descriptor writes) and viewsM (attachment views) are leaves of their own, so that a list
     // recorded on any thread takes no lock a submission, an allocation or the completion thread holds while it works.
-    mutable std::mutex m, setsM, tableM, viewsM;
+    // structuresM (the structures' objects) is another.
+    mutable std::mutex m, setsM, tableM, viewsM, structuresM;
+    std::unordered_map<VkBuffer, BufferStructures<VkStructure>> structures;  // under structuresM
+    uint64_t structureUses = 0;                                 // under structuresM: BufferStructures::Entry::used
     std::atomic<uint64_t> nextId{0};
     std::unordered_map<uint64_t, VkBuf> buffers;  // by allocation id
     std::unordered_map<uint64_t, std::unique_ptr<VkTex>> textures;  // by texture id (its address)
@@ -663,7 +817,7 @@ private:
         std::string what;  // a failure's verdict
     };
     std::deque<Flight> flights;
-    std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
+    std::map<StampKey, uint64_t> stampsDone;
     bool armFail = false, armLose = false, armRefuse = false;
     bool armThrow = false;  // testing (Hook::ThrowSubmission): submit throws before its batch reaches the queue
     VkResult armLoseDevice = VK_SUCCESS;
@@ -689,6 +843,7 @@ private:
     std::atomic<bool> armObservedLoss{false};  // testing (Hook::LoseObservedEnd): the observer's next wait fails
     std::atomic<bool> armViewFail{false};  // testing (Hook::FailTextureView): the next view creation fails (a texture's
                                            // or an attachment's)
+    std::atomic<bool> armStructureFail{false};  // testing (Hook::FailStructure): the next structure's object
     std::atomic<bool> armCounterLoss{false};   // testing (Hook::LoseCounterRead): the watchdog's next read fails
     std::mutex obsM;  // starting and joining it
     std::thread observer;
@@ -748,7 +903,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     for (auto& l : layers) haveValidation |= std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0;
     if (opt.validation && !haveValidation) return fail("validation asked for, and VK_LAYER_KHRONOS_validation is not found");
     validation = opt.validation;
-    submissionTiming = opt.submissionTiming;
+    submissionTiming = opt.submissionTiming, queriesPerList = std::max(2u, opt.timestampsPerList);
     poison = opt.poison;
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> iexts(n);
@@ -880,6 +1035,10 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     const bool unifiedExt = hasExt(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
     const bool budgetExt = hasExt(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     const bool portabilitySubset = hasExt("VK_KHR_portability_subset");
+    // Rays (RayFacts): the extensions; VK_KHR_deferred_host_operations is only what the first of them requires.
+    const char* const rayExts[] = {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                                   VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
+    const bool haveRayExts = hasExt(rayExts[0]) && hasExt(rayExts[1]) && hasExt(rayExts[2]);
 
     VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
     VkPhysicalDeviceVulkan11Properties p11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES};
@@ -890,15 +1049,20 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     driver.pNext = &p11;
     p11.pNext = &p12;
     p12.pNext = &p13;
+    VkPhysicalDeviceAccelerationStructurePropertiesKHR pRay{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+    if (haveRayExts) p13.pNext = &pRay;
     vkGetPhysicalDeviceProperties2(phys, &props2);
     props = props2.properties;
     vkGetPhysicalDeviceMemoryProperties(phys, &memProps);
 
     Feats have;
-    have.chain(mutableExt, unifiedExt);
+    have.chain(mutableExt, unifiedExt, haveRayExts);
     vkGetPhysicalDeviceFeatures2(phys, &have.f2);
     Feats want;
-    want.chain(mutableExt, unifiedExt && have.uni.unifiedImageLayouts);
+    const bool canRay = haveRayExts && have.structures.accelerationStructure && have.rayQuery.rayQuery;
+    const bool rays = canRay && opt.rays;
+    want.chain(mutableExt, unifiedExt && have.uni.unifiedImageLayouts, rays);
+    if (rays) want.structures.accelerationStructure = want.rayQuery.rayQuery = VK_TRUE;
     std::string missing;
     bool all = true;
     for (const Feature& f : kFeatures) {
@@ -920,7 +1084,6 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
             transferFamily = true;
     }
     if (family == n) return fail(std::string("no graphics and compute queue on ") + props.deviceName);
-
     // The facts (NX8), and the manifest.
     DeviceFacts& F = facts_;
     F.backend = Backend::Vulkan;
@@ -977,9 +1140,41 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         F.msaa.sampledTargetDepth32Float = counts(Format::Depth32Float, kTexDepthTarget | kTexSampled);
         F.msaa.standardSampleLocations = props.limits.standardSampleLocations == VK_TRUE;
     }
-    F.encoderInterop = props.vendorID == 0x10DE && hasExt(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) ? kInteropNvenc : 0;
+    F.rays.supported = canRay;
+    if (rays) {
+        F.rays.enabled = true;
+        // A structure's offset in its buffer (VkAccelerationStructureCreateInfoKHR::offset); slots are placed so
+        // (kAlign) and components start a buffer. A scratch's alignment is at most as much (the limit's bound).
+        F.rays.structureAlign = 256;
+        F.rays.scratchAlign = std::max(4u, pRay.minAccelerationStructureScratchOffsetAlignment);
+        F.rays.instanceBytes = sizeof(VkAccelerationStructureInstanceKHR);
+        F.rays.maxGeometries = uint32_t(std::min<uint64_t>(pRay.maxGeometryCount, ~0u));
+        F.rays.maxTriangles = pRay.maxPrimitiveCount;
+        F.rays.maxInstances = pRay.maxInstanceCount;
+        F.rays.setTransforms = true;
+    }
+    // Surfaces another API reads (export.h): the buffers makeBuffer makes for them, exportable as opaque descriptors.
+    if (hasExt(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) {
+        VkPhysicalDeviceExternalBufferInfo bi{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO};
+        bi.usage = kBufferUsage;
+        bi.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+        VkExternalBufferProperties bp{VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
+        vkGetPhysicalDeviceExternalBufferProperties(phys, &bi, &bp);
+        exportFacts_.surfaces =
+            bp.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT;
+        std::copy(p11.deviceUUID, p11.deviceUUID + VK_UUID_SIZE, exportFacts_.deviceUuid.begin());
+    }
+    F.encoderInterop = props.vendorID == 0x10DE && exportFacts_.surfaces ? kInteropNvenc : 0;
     // KosmicKrisp's timestamps do not bracket the work (cpp/rhi measured it): a device of an Apple GPU reports none.
     F.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0 && !F.appleGpu;
+    if (marksAsked()) {
+        // A mark's query is reset on the host: a reset recorded in the command buffer would not have run where the
+        // device stalled before it, and the query would still read as its last use left it, written.
+        marksOn = F.timestamps && have.f12.hostQueryReset;
+        if (marksOn) want.f12.hostQueryReset = VK_TRUE;
+        else std::fprintf(stderr, "[gpu][vulkan] marks: PALLADION_MARKS is ignored: %s has no timestamps that tell what "
+                                  "has ended, or no hostQueryReset\n", props.deviceName);
+    }
     tsPeriod = props.limits.timestampPeriod;
     F.shaderFloat16 = have.f12.shaderFloat16 == VK_TRUE;  // read, never enabled
     F.roundingModeRTEFloat16 = p12.shaderRoundingModeRTEFloat16 == VK_TRUE;
@@ -990,19 +1185,19 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.limits.maxDrawIndexValue = want.f2.features.fullDrawIndexUint32
                                      ? kMaxDrawIndexValue
                                      : std::min(props.limits.maxDrawIndexedIndexValue, kMaxDrawIndexValue);
-    F.limits.timestampsPerSubmission = F.timestamps ? kQueriesPerList : 0;
+    F.limits.timestampsPerSubmission = F.timestamps ? queriesPerList : 0;
     F.limits.timestampsInFlight = F.timestamps ? 1024 : 0;
-    F.limits.memoryBudget = localHeap;
+    F.limits.memoryBudget = localHeap;  // never the budget extension's reading: it is of one moment (memoryBudget())
+    uint64_t budgetNow = 0;
     if (budgetExt) {
-        // VK_EXT_memory_budget: the device-local heap's budget, what the process may use of it now.
+        tellsBudget = true;
         VkPhysicalDeviceMemoryBudgetPropertiesEXT bp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
         VkPhysicalDeviceMemoryProperties2 mp2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
         mp2.pNext = &bp;
         vkGetPhysicalDeviceMemoryProperties2(phys, &mp2);
-        uint64_t b = 0;
         for (uint32_t h = 0; h < memProps.memoryHeapCount; ++h)
-            if (memProps.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) b = std::max<uint64_t>(b, bp.heapBudget[h]);
-        if (b) F.limits.memoryBudget = b;
+            if (memProps.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+                budgetNow = std::max<uint64_t>(budgetNow, bp.heapBudget[h]);
     }
     {
         std::ostringstream o;
@@ -1026,7 +1221,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         const char* exts[] = {VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME, VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME,
                               VK_EXT_MEMORY_BUDGET_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME,
                               VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
-                              "VK_EXT_descriptor_heap", "VK_KHR_portability_subset"};
+                              "VK_EXT_descriptor_heap", "VK_KHR_portability_subset", rayExts[0], rayExts[1]};
         first = true;
         for (const char* e : exts) o << (first ? "" : ",") << "\"" << e << "\":" << (hasExt(e) ? "true" : "false"), first = false;
         o << "},\"limits\":{\"maxPushConstantsSize\":" << props.limits.maxPushConstantsSize
@@ -1035,7 +1230,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
           << ",\"maxDrawIndexedIndexValue\":" << props.limits.maxDrawIndexedIndexValue
           << ",\"timestampPeriod\":" << props.limits.timestampPeriod
           << ",\"timestampValidBits\":" << qf[family].timestampValidBits << "},\"memory\":{\"deviceLocalHeap\":" << localHeap
-          << ",\"deviceLocalMapped\":" << mappedLocal << ",\"budget\":" << F.limits.memoryBudget << "}"
+          << ",\"deviceLocalMapped\":" << mappedLocal << ",\"budgetAtOpen\":" << budgetNow << "}"
           << ",\"floatControls\":{\"shaderRoundingModeRTEFloat16\":" << (F.roundingModeRTEFloat16 ? "true" : "false")
           << ",\"shaderDenormPreserveFloat16\":" << (F.denormPreserveFloat16 ? "true" : "false") << "}"
           << ",\"sampleCounts\":" << F.sampleCounts << ",\"msaa\":{\"targetDepth32Float\":" << F.msaa.targetDepth32Float
@@ -1043,6 +1238,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
           << ",\"sampledTargetR32Uint\":" << F.msaa.sampledTargetR32Uint
           << ",\"sampledTargetDepth32Float\":" << F.msaa.sampledTargetDepth32Float
           << ",\"standardSampleLocations\":" << (F.msaa.standardSampleLocations ? "true" : "false") << "}"
+          << ",\"rays\":{\"supported\":" << (F.rays.supported ? "true" : "false")
+          << ",\"enabled\":" << (F.rays.enabled ? "true" : "false") << ",\"scratchAlign\":" << F.rays.scratchAlign << "}"
           << ",\"class\":\"" << (F.requiredFeatures && props.apiVersion >= VK_API_VERSION_1_3 ? "vulkan_core" : "none")
           << "\",\"missing\":\"" << missing << "\",\"exclusions\":{";
         // What this executor cannot do that the battery would otherwise test, each with its reason: the cases that
@@ -1055,6 +1252,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         if (!F.timestamps && props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0)
             exclude("timestamps", "a Vulkan driver on an Apple GPU (KosmicKrisp): its timestamps do not bracket the "
                                   "work between them (cpp/rhi measured it), so the device reports none");
+        if (!F.rays.supported) exclude("rays", "no VK_KHR_acceleration_structure and VK_KHR_ray_query with their features");
         if (!F.transferQueue) exclude("transferQueue", "one queue family: no transfer queue (M4's cases)");
         if (driver.driverID == VK_DRIVER_ID_MESA_LLVMPIPE) {
             // Its driverVersion is 1 whatever the release; the release is in driverInfo ("Mesa 23.2.1 (LLVM ...)"),
@@ -1083,7 +1281,9 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     std::vector<const char*> dext = {VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME};
     if (portabilitySubset) dext.push_back("VK_KHR_portability_subset");
     if (budgetExt) dext.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (exportFacts_.surfaces) dext.push_back(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
     if (want.uni.unifiedImageLayouts) dext.push_back(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
+    if (F.rays.enabled) dext.insert(dext.end(), std::begin(rayExts), std::end(rayExts));
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = family;
@@ -1098,6 +1298,11 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     if (const VkResult r = vkCreateDevice(phys, &dci, nullptr, &dev); r != VK_SUCCESS)
         return fail("vkCreateDevice failed (" + std::to_string(int(r)) + ")");
     vkGetDeviceQueue(dev, family, 0, &queue);
+    if (exportFacts_.surfaces) {
+        getMemoryFd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(dev, "vkGetMemoryFdKHR"));
+        if (!getMemoryFd) return fail("no vkGetMemoryFdKHR on a device that exports memory");
+    }
+    if (F.rays.enabled && !ray.load(dev)) return fail("a device with VK_KHR_acceleration_structure lacks its entry points");
     handles_ = {instance, phys, dev, family};
 
     // The global table (set 0: samplers at binding 0, the mutable image binding at 2).
@@ -1165,14 +1370,38 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     pli.pPushConstantRanges = &range;
     if (vkCreatePipelineLayout(dev, &pli, nullptr, &layout) != VK_SUCCESS) return fail("no pipeline layout");
 
+    // The samplers there are, for good, each at its index (samplerIndex).
+    if (samplerCap < kSamplers) return fail(std::string(props.deviceName) + " has too few samplers");
+    for (uint32_t i = 0; i < kSamplers; ++i) {
+        const SamplerDesc d = samplerAt(i);
+        const auto wrap = [](Wrap w) {
+            return w == Wrap::Clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+                                    : w == Wrap::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+        };
+        VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        si.magFilter = d.squares ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        si.minFilter = VK_FILTER_LINEAR;
+        si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        si.addressModeU = wrap(d.u), si.addressModeV = wrap(d.v), si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        si.anisotropyEnable = want.f2.features.samplerAnisotropy;
+        si.maxAnisotropy = si.anisotropyEnable ? std::min(16.0f, props.limits.maxSamplerAnisotropy) : 1.0f;
+        si.maxLod = VK_LOD_CLAMP_NONE;
+        if (vkCreateSampler(dev, &si, nullptr, &samplers[i]) != VK_SUCCESS) return fail("no sampler");
+        const VkDescriptorImageInfo ii{samplers[i], VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w.dstSet = tableSet, w.dstBinding = 0, w.dstArrayElement = i;
+        w.descriptorCount = 1, w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER, w.pImageInfo = &ii;
+        vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
+    }
+
     // The memory types an optimal image of the layer's formats may take (a frame's texture arena is one of them).
     for (Format f : {Format::R8Unorm, Format::RG8Unorm, Format::RGBA8Unorm, Format::RGBA16Float, Format::R32Uint,
-                     Format::R32Float, Format::RGBA32Float, Format::Depth32Float}) {
+                     Format::R32Float, Format::RGBA32Float, Format::Depth32Float, Format::RGBA8UnormSrgb}) {
         TextureDesc d;
         d.format = f, d.width = d.height = 64;
         d.usage = isDepth(f) ? kTexDepthTarget | kTexSampled | kTexCopySrc
                              : kTexSampled | kTexColorTarget | kTexCopySrc | kTexCopyDst |
-                                   (f == Format::R8Unorm || f == Format::RG8Unorm ? 0 : kTexStorage);
+                                   (f == Format::R8Unorm || f == Format::RG8Unorm || f == Format::RGBA8UnormSrgb ? 0 : kTexStorage);
         const VkImageCreateInfo ci = imageInfo(d);
         VkDeviceImageMemoryRequirements q{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
         q.pCreateInfo = &ci;
@@ -1191,8 +1420,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
 
     // The pipeline cache (DeviceOptions::pipelineCache): one file per device and driver (its pipelineCacheUUID).
     // It is made without VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT, so the driver synchronizes it and
-    // pipelines may be created into it from many threads at once with no lock of ours; it is read back and saved to
-    // the file only at close, after the device is idle.
+    // pipelines may be created into it from many threads at once with no lock of ours, and read back beside them
+    // (savePipelines, which the close calls too).
     VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     std::vector<char> blob;
     if (!opt.pipelineCache.empty()) {
@@ -1200,8 +1429,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         for (int i = 0; i < 16; ++i) std::snprintf(uuid + 2 * i, 3, "%02x", props.pipelineCacheUUID[i]);
         cachePath = opt.pipelineCache + "/vulkan-" + std::to_string(props.vendorID) + "-" +
                     std::to_string(props.deviceID) + "-" + uuid + ".bin";
-        std::ifstream in(cachePath, std::ios::binary);
-        blob.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        blob = readCacheFile(cachePath);
         pci.initialDataSize = blob.size();
         pci.pInitialData = blob.empty() ? nullptr : blob.data();
     }
@@ -1236,19 +1464,13 @@ VkBackend::~VkBackend() {
         return;
     }
     lostOnError(vkDeviceWaitIdle(dev), 0, "the close's wait for the device to go idle failed");
-    if (cache && !cachePath.empty()) {
-        size_t size = 0;
-        vkGetPipelineCacheData(dev, cache, &size, nullptr);
-        std::vector<char> data(size);
-        if (size && vkGetPipelineCacheData(dev, cache, &size, data.data()) == VK_SUCCESS) {
-            // Written beside, then moved over the old file: a reader never sees half of one.
-            const std::string tmp = cachePath + ".tmp" + std::to_string(uint64_t(this));
-            std::ofstream(tmp, std::ios::binary).write(data.data(), std::streamsize(size));
-            if (std::rename(tmp.c_str(), cachePath.c_str()) != 0) std::remove(tmp.c_str());
-        }
-    }
+    savePipelines();
     for (CmdSet& s : freeSets) {
         if (s.queries) vkDestroyQueryPool(dev, s.queries, nullptr);
+        if (s.sizes) vkDestroyQueryPool(dev, s.sizes, nullptr);
+        if (s.marks)
+            for (VkQueryPool q : s.marks->pools) vkDestroyQueryPool(dev, q, nullptr);
+        delete s.marks;
         vkDestroyCommandPool(dev, s.pool, nullptr);
     }
     for (auto& [id, t] : textures) destroyTexture(*t);
@@ -1258,6 +1480,7 @@ VkBackend::~VkBackend() {
     vkDestroyPipelineLayout(dev, layout, nullptr);
     vkDestroyDescriptorPool(dev, tablePool, nullptr);
     vkDestroyDescriptorSetLayout(dev, tableLayout, nullptr);
+    for (VkSampler s : samplers) vkDestroySampler(dev, s, nullptr);
     vkDestroyDevice(dev, nullptr);
     if (messenger) {
         auto destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
@@ -1265,6 +1488,27 @@ VkBackend::~VkBackend() {
         if (destroy) destroy(instance, messenger, nullptr);
     }
     vkDestroyInstance(instance, nullptr);
+}
+
+bool VkBackend::savePipelines() {
+    if (!cache || cachePath.empty()) return false;
+    std::lock_guard<std::mutex> l(cacheSaveM);
+    const uint64_t added = cacheAdded.load();  // read before the data, so what is added meanwhile counts as new again
+    if (added == cacheSaved) return true;
+    // Another thread's pipeline may come between the size and the data (VK_INCOMPLETE), hence the room and the tries.
+    std::vector<char> data;
+    VkResult r = VK_INCOMPLETE;
+    for (int i = 0; i < 4 && r == VK_INCOMPLETE; ++i) {
+        size_t size = 0;
+        if (vkGetPipelineCacheData(dev, cache, &size, nullptr) != VK_SUCCESS || !size) return false;
+        data.resize(size + size / 4);
+        size = data.size();
+        r = vkGetPipelineCacheData(dev, cache, &size, data.data());
+        data.resize(size);
+    }
+    if (r != VK_SUCCESS || !writeCacheFile(cachePath, data)) return false;
+    cacheSaved = added;
+    return true;
 }
 
 void VkBackend::shutdown() {
@@ -1302,11 +1546,30 @@ uint32_t VkBackend::memoryType(uint32_t bits, std::initializer_list<VkMemoryProp
     return ~0u;
 }
 
+uint32_t VkBackend::bufferType(MemKind kind, uint32_t bits) const {
+    constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+                                    C = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, H = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    switch (kind) {
+        case MemKind::Readback: return memoryType(bits, {V | C | H, V | C});
+        case MemKind::Staging: return memoryType(bits, {V | C});
+        case MemKind::Stream: return memoryType(bits, {L | V | C, V | C});
+        // What the host writes (Resident: ResidentRange::cpu, a staged copy's target) keeps the host-visible
+        // device-local type. What only the GPU touches (scratch, products, surfaces) takes plain device-local memory:
+        // the driver gives the host-visible device-local type about 10.5 GB of a 24.15 GB heap on the L4 (driver
+        // 615.71.10), reported by neither the heap size nor the budget extension, so a frame budget of half the heap
+        // was refused inside it. Under poison they keep a host view, which the binding's fill writes. On unified
+        // memory (lavapipe, KosmicKrisp) every device-local type is host-visible, so nothing changes there.
+        case MemKind::Resident:
+        case MemKind::ResidentIndex: return memoryType(bits, {L | V | C, L});
+        default:
+            return poison ? memoryType(bits, {L | V | C, L}) : memoryType(bits, {L});
+    }
+}
+
 bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     const uint64_t size = std::max<uint64_t>(bytes, 256);
     out.kind = kind, out.size = size;
-    constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
-                                    C = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, H = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
     VkMemoryRequirements req;
     if (kind == MemKind::Textures) {
         out.images = true;
@@ -1319,31 +1582,20 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     }
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.size = size;
-    bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    bci.usage = kBufferUsage;
     // An Index range (ResidentUsage::Index) is a buffer of its own, so the usage lands on no memory another range uses.
     if (kind == MemKind::ResidentIndex) bci.usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+    if (facts_.rays.enabled) bci.usage |= rayUsage(kind);
     bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    // A surface's: exportable where the device can, in the dedicated allocation an export needs (export.h).
+    const bool exported = kind == MemKind::Surface && exportFacts_.surfaces;
+    VkExternalMemoryBufferCreateInfo ebi{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+    ebi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    if (exported) bci.pNext = &ebi;
     countDriver(DriverOp::Made, DriverClass::Buffer);
     if (vkCreateBuffer(dev, &bci, nullptr, &out.buffer) != VK_SUCCESS) return false;
     vkGetBufferMemoryRequirements(dev, out.buffer, &req);
-    uint32_t type = ~0u;
-    switch (kind) {
-        case MemKind::Readback: type = memoryType(req.memoryTypeBits, {V | C | H, V | C}); break;
-        case MemKind::Staging: type = memoryType(req.memoryTypeBits, {V | C}); break;
-        case MemKind::Stream: type = memoryType(req.memoryTypeBits, {L | V | C, V | C}); break;
-        // What the host writes (Resident: ResidentRange::cpu, a staged copy's target) keeps the host-visible
-        // device-local type. What only the GPU touches (scratch, products, surfaces) takes plain device-local memory:
-        // the driver gives the host-visible device-local type about 10.5 GB of a 24.15 GB heap on the L4 (driver
-        // 615.71.10), reported by neither the heap size nor the budget extension, so a frame budget of half the heap
-        // was refused inside it. Under poison they keep a host view, which the binding's fill writes. On unified
-        // memory (lavapipe, KosmicKrisp) every device-local type is host-visible, so nothing changes there.
-        case MemKind::Resident:
-        case MemKind::ResidentIndex: type = memoryType(req.memoryTypeBits, {L | V | C, L}); break;
-        default:
-            type = poison ? memoryType(req.memoryTypeBits, {L | V | C, L}) : memoryType(req.memoryTypeBits, {L});
-            break;
-    }
+    const uint32_t type = bufferType(kind, req.memoryTypeBits);
     if (type == ~0u) {
         vkDestroyBuffer(dev, out.buffer, nullptr);
         out.buffer = VK_NULL_HANDLE;
@@ -1353,6 +1605,12 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     fi.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
     VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     mai.pNext = &fi;
+    VkMemoryDedicatedAllocateInfo di{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+    di.buffer = out.buffer;
+    VkExportMemoryAllocateInfo emi{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
+    emi.pNext = &di;
+    emi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    if (exported) fi.pNext = &emi, out.allocated = req.size;
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = type;
     countDriver(DriverOp::Made, DriverClass::Memory);
@@ -1366,10 +1624,23 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     VkBufferDeviceAddressInfo ai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     ai.buffer = out.buffer;
     out.address = vkGetBufferDeviceAddress(dev, &ai);
+    // What gpu.h ("Rays", Buffers) says of every slot and component rests on it: a build's scratch and its instances'
+    // records are aligned by their addresses, and a slot's place is aligned in its buffer.
+    // Memory of its own starts at a page on every driver met, so another answer is a driver to look at.
+    if (facts_.rays.enabled && rayUsage(kind) && out.address % facts_.rays.structureAlign) {
+        std::fprintf(stderr, "palladion gpu: a buffer for acceleration structures starts at 0x%llx, no multiple of %u\n",
+                     (unsigned long long)out.address, facts_.rays.structureAlign);
+        std::abort();
+    }
     return true;
 }
 
 void VkBackend::destroyBuffer(VkBuf& b) {
+    if (facts_.rays.enabled && b.buffer) {  // its structures' objects first: nothing in flight names them any more
+        BufferStructures<VkStructure> gone;
+        std::lock_guard<std::mutex> l(structuresM);
+        if (auto it = structures.find(b.buffer); it != structures.end()) gone = std::move(it->second), structures.erase(it);
+    }
     countDriver(DriverOp::Released, DriverClass::Buffer, b.buffer != VK_NULL_HANDLE);
     // Unmapped and freed: both the memory's.
     countDriver(DriverOp::Released, DriverClass::Memory, uint64_t(b.map != nullptr) + (b.memory != VK_NULL_HANDLE));
@@ -1377,6 +1648,22 @@ void VkBackend::destroyBuffer(VkBuf& b) {
     if (b.buffer) vkDestroyBuffer(dev, b.buffer, nullptr);
     if (b.memory) vkFreeMemory(dev, b.memory, nullptr);
     b = {};
+}
+
+ExportedPlane VkBackend::exportMemory(const Allocation& a) {
+    ExportedPlane out;
+    VkMemoryGetFdInfoKHR gi{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR};
+    gi.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    uint64_t allocated = 0;
+    {
+        std::lock_guard<std::mutex> l(m);
+        auto it = buffers.find(a.id);
+        if (it == buffers.end() || !it->second.allocated) return out;
+        gi.memory = it->second.memory, allocated = it->second.allocated;
+    }
+    if (getMemoryFd(dev, &gi, &out.fd) != VK_SUCCESS) out.fd = -1;
+    out.allocationBytes = allocated;
+    return out;
 }
 
 bool VkBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
@@ -1456,6 +1743,7 @@ public:
 std::shared_ptr<NativeUpload> VkBackend::recordUpload(const UploadRec& up, std::span<const Command> lowered) {
     CmdSet s = takeSet();
     recordCopies(s.cb, lowered, {&up, 1});
+    if (marksOn) mark(s, "upload, " + up.label);
     vkEndCommandBuffer(s.cb);
     return std::make_shared<VkUpload>(*this, s);
 }
@@ -1470,10 +1758,18 @@ void VkBackend::recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, 
             if (u.texture) {
                 VkTex* t = tex(u.target.texture);
                 if (!t) continue;
-                VkBufferImageCopy r{};
-                r.imageSubresource = {aspectOf(u.desc.format), 0, 0, std::max(1u, u.desc.layers)};
-                r.imageExtent = {std::max(1u, u.desc.width), std::max(1u, u.desc.height), 1};
-                vkCmdCopyBufferToImage(cb, src, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+                std::vector<VkBufferImageCopy> levels(std::max(1u, u.desc.levels));
+                TextureDesc one = u.desc;  // a level by itself
+                one.levels = 1;
+                VkDeviceSize at = 0;
+                for (uint32_t l = 0; l < levels.size(); ++l) {
+                    one.width = std::max(1u, u.desc.width >> l), one.height = std::max(1u, u.desc.height >> l);
+                    levels[l].bufferOffset = at;
+                    levels[l].imageSubresource = {aspectOf(one.format), l, 0, std::max(1u, one.layers)};
+                    levels[l].imageExtent = {one.width, one.height, 1};
+                    at += textureBytes(one);
+                }
+                vkCmdCopyBufferToImage(cb, src, t->image, VK_IMAGE_LAYOUT_GENERAL, uint32_t(levels.size()), levels.data());
             } else {
                 const VkBufferCopy r{0, u.offset, u.bytes};
                 vkCmdCopyBuffer(cb, src, reinterpret_cast<VkBuffer>(u.target.buffer), 1, &r);
@@ -1793,8 +2089,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         error = "compute pipeline '" + d.label + "': vkCreateComputePipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
-    if (!cachePath.empty() && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT))
-        ++((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
+    countLookup(fb);
     return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, groupThreadsOf(*d.module, d.entry));
 }
 
@@ -1890,8 +2185,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
         error = "render pipeline '" + d.label + "': vkCreateGraphicsPipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
-    if (!cachePath.empty() && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT))
-        ++((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
+    countLookup(fb);
     return std::make_shared<VkPipe>(d.module, d.label, p, false, dev);
 }
 
@@ -1920,6 +2214,13 @@ CmdSet VkBackend::takeSet() {
     } else {
         vkResetCommandPool(dev, s.pool, 0);
     }
+    if (marksOn && !s.marks) s.marks = new Marks;
+    if (s.marks) {  // the device has ended their last use, as it has the command buffer's
+        for (size_t at = 0; at < s.marks->names.size(); at += kMarksPerPool)
+            vkResetQueryPool(dev, s.marks->pools[at / kMarksPerPool], 0,
+                             uint32_t(std::min<size_t>(kMarksPerPool, s.marks->names.size() - at)));
+        s.marks->names.clear(), s.marks->leftOut = 0;
+    }
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(s.cb, &bi);
@@ -1930,6 +2231,27 @@ void VkBackend::giveSet(CmdSet s) {
     if (!s.pool) return;
     std::lock_guard<std::mutex> l(setsM);
     freeSets.give(s);
+}
+
+void VkBackend::mark(const CmdSet& s, std::string name) {
+    Marks& k = *s.marks;
+    const size_t i = k.names.size();
+    if (i == k.pools.size() * kMarksPerPool) {
+        VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qi.queryCount = kMarksPerPool;
+        VkQueryPool q = VK_NULL_HANDLE;
+        countDriver(DriverOp::Made, DriverClass::QueryPool);
+        if (k.leftOut || vkCreateQueryPool(dev, &qi, nullptr, &q) != VK_SUCCESS) {
+            ++k.leftOut;
+            return;
+        }
+        vkResetQueryPool(dev, q, 0, kMarksPerPool);
+        k.pools.push_back(q);
+    }
+    vkCmdWriteTimestamp2(s.cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, k.pools[i / kMarksPerPool],
+                         uint32_t(i % kMarksPerPool));
+    k.names.push_back(std::move(name));
 }
 
 void VkBackend::recordBarrier(VkCommandBuffer cb, const Barrier& br) {
@@ -1963,7 +2285,9 @@ VkList::~VkList() {
 }
 
 void VkList::giveBack() {
-    if (ended) b.giveSet(std::exchange(set, CmdSet{}));
+    if (!ended) return;
+    b.giveSet(std::exchange(set, CmdSet{}));
+    structures.clear();
 }
 
 void VkList::barriers(std::span<const Command> cmds) {
@@ -1984,11 +2308,24 @@ void VkList::bind(VkPipe& p, const void* push, uint32_t bytes) {
     if (bytes) vkCmdPushConstants(set.cb, b.layout, VK_SHADER_STAGE_ALL, 0, bytes, push);
 }
 
+void VkList::mark(const VkPipe& p) {
+    if (b.marksOn) b.mark(set, p.label());
+}
+// Indexed draws take one mark for each run of one pipeline's in a pass, not one each: a pass has hundreds of them, one
+// an object, and a stall in one is told by its pipeline.
+void VkList::markIndexed() {
+    if (!indexedDraws) return;
+    b.mark(set, indexedPipe->label() + " (" + std::to_string(indexedDraws) + " indexed draws)");
+    indexedDraws = 0;
+}
+
 void VkList::open(const PassOpen& po) {
+    pass = po.pass;
     barriers(po.lowered);
     VkCommandBuffer cb = set.cb;
     switch (po.kind) {
-        case PassKind::Compute: break;
+        case PassKind::Compute:
+        case PassKind::BuildStructures: break;
         case PassKind::Native: nativeOpen = true; break;
         case PassKind::Render: {
             std::vector<VkRenderingAttachmentInfo> colors;
@@ -2061,22 +2398,47 @@ void VkList::open(const PassOpen& po) {
                 else
                     vkCmdCopyBufferToImage(cb, reinterpret_cast<VkBuffer>(bv.buffer), t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
             }
+            if (b.marksOn) b.mark(set, "copy, pass " + std::to_string(pass));
             break;
         }
         case PassKind::Fill:
             vkCmdFillBuffer(cb, reinterpret_cast<VkBuffer>(po.dst.buffer), po.dst.offset + po.dstOffset, po.size, po.value);
+            if (b.marksOn) b.mark(set, "fill, pass " + std::to_string(pass));
             break;
-        case PassKind::HandOff: break;  // encoder surfaces are M5's: the timeline already orders an outside reader
+        case PassKind::HandOff: {
+            // The linear planes leave for the API that imported them (export.h): released to it, their writes made
+            // available. They are never taken back: the next graph to hold them writes them whole, contents discarded.
+            if (!b.exportFacts_.surfaces) break;
+            std::vector<VkBufferMemoryBarrier2> out;
+            for (const SlotView& s : po.surfaces) {
+                if (s.isTexture()) continue;
+                VkBufferMemoryBarrier2 r{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+                r.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                r.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+                r.srcQueueFamilyIndex = b.family;
+                r.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+                r.buffer = reinterpret_cast<VkBuffer>(s.buffer);
+                r.offset = s.offset;
+                r.size = s.bytes;
+                out.push_back(r);
+            }
+            if (out.empty()) break;
+            VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            d.bufferMemoryBarrierCount = uint32_t(out.size());
+            d.pBufferMemoryBarriers = out.data();
+            vkCmdPipelineBarrier2(cb, &d);
+            break;
+        }
         case PassKind::Timestamp: {
-            if (b.facts().timestamps && queries < kQueriesPerList) {
+            if (b.facts().timestamps && queries < b.queriesPerList) {
                 if (!set.queries) {
                     VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
                     qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-                    qi.queryCount = kQueriesPerList;
+                    qi.queryCount = b.queriesPerList;
                     countDriver(DriverOp::Made, DriverClass::QueryPool);
                     vkCreateQueryPool(b.dev, &qi, nullptr, &set.queries);
                 }
-                if (queries == 0) vkCmdResetQueryPool(cb, set.queries, 0, kQueriesPerList);
+                if (queries == 0) vkCmdResetQueryPool(cb, set.queries, 0, b.queriesPerList);
                 // A timestamp at ALL_COMMANDS is written once every command before it has completed
                 // (vkCmdWriteTimestamp2).
                 vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, set.queries, queries);
@@ -2102,30 +2464,258 @@ void VkList::open(const PassOpen& po) {
 void VkList::dispatch(Pipeline& p, const void* push, uint32_t bytes, uint32_t x, uint32_t y, uint32_t z) {
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDispatch(set.cb, x, y, z);
+    mark(static_cast<VkPipe&>(p));
 }
 void VkList::dispatchIndirect(Pipeline& p, const void* push, uint32_t bytes, const SlotView& a, uint64_t offset) {
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDispatchIndirect(set.cb, reinterpret_cast<VkBuffer>(a.buffer), a.offset + offset);
+    mark(static_cast<VkPipe&>(p));
 }
 void VkList::draw(Pipeline& p, const void* push, uint32_t bytes, uint32_t vertices, uint32_t instances) {
+    markIndexed();
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDraw(set.cb, vertices, instances, 0, 0);
+    mark(static_cast<VkPipe&>(p));
 }
 void VkList::drawIndirect(Pipeline& p, const void* push, uint32_t bytes, const SlotView& a, uint64_t offset) {
+    markIndexed();
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDrawIndirect(set.cb, reinterpret_cast<VkBuffer>(a.buffer), a.offset + offset, 1, 16);
+    mark(static_cast<VkPipe&>(p));
 }
 // The offset is a multiple of 4 and the indices lie inside the buffer (the core's checks): VUID-vkCmdBindIndexBuffer-
 // offset-08783 and -08784. No vertex offset, first index or first instance; the pipeline has no primitive restart.
 void VkList::drawIndexed(Pipeline& p, const void* push, uint32_t bytes, const SlotView& indices, uint64_t offset,
                          uint32_t count, uint32_t instances) {
+    if (indexedPipe != &p) markIndexed();
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdBindIndexBuffer(set.cb, reinterpret_cast<VkBuffer>(indices.buffer), indices.offset + offset,
                          VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexed(set.cb, count, instances, 0, 0, 0);
+    if (b.marksOn) indexedPipe = &static_cast<VkPipe&>(p), ++indexedDraws;
+}
+
+// ---- Rays (gpu.h, "Rays") -------------------------------------------------------------------------------------------
+
+namespace {
+VkBuildAccelerationStructureFlagsKHR buildFlags(const StructureDesc& d) {
+    VkBuildAccelerationStructureFlagsKHR f = d.fastBuild ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR
+                                                         : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    if (d.refit) f |= VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+    if (d.compact) f |= VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
+    return f;
+}
+// The geometry a description says, with no data (its sizes' question), which a build then points at some.
+VkAccelerationStructureGeometryKHR triangleGeometry(const TriangleDesc& t) {
+    VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+    g.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+    // A query is offered a triangle that is not opaque once a ray at most: a kernel that multiplies what each layer lets
+    // through counts none twice.
+    g.flags = t.opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR;
+    auto& x = g.geometry.triangles = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR};
+    x.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+    x.vertexStride = t.stride;
+    x.maxVertex = t.vertices - 1;
+    x.indexType = t.indexed ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_NONE_KHR;
+    // Whether there is a transform is part of the sizes' question; which is not.
+    x.transformData.deviceAddress = t.transformed ? 16 : 0;
+    return g;
+}
+VkAccelerationStructureGeometryKHR instanceGeometry(VkDeviceAddress records) {
+    VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+    g.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+    g.geometry.instances = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR};
+    g.geometry.instances.data.deviceAddress = records;
+    return g;
+}
+VkAccelerationStructureBuildGeometryInfoKHR buildInfo(const StructureDesc& d, const VkAccelerationStructureGeometryKHR* g,
+                                                      uint32_t n) {
+    VkAccelerationStructureBuildGeometryInfoKHR i{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+    i.type = d.top ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+    i.flags = buildFlags(d);
+    i.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    i.geometryCount = n;
+    i.pGeometries = g;
+    return i;
+}
+}  // namespace
+
+StructureSizes VkBackend::structureSizes(const StructureDesc& d) const {
+    std::vector<VkAccelerationStructureGeometryKHR> g;
+    std::vector<uint32_t> counts;
+    if (d.top) {
+        g.push_back(instanceGeometry(0)), counts.push_back(d.instances);
+    } else {
+        for (const TriangleDesc& t : d.triangles) g.push_back(triangleGeometry(t)), counts.push_back(t.triangles);
+    }
+    const VkAccelerationStructureBuildGeometryInfoKHR info = buildInfo(d, g.data(), uint32_t(g.size()));
+    VkAccelerationStructureBuildSizesInfoKHR z{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+    ray.sizes(dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, counts.data(), &z);
+    return {z.accelerationStructureSize, z.buildScratchSize, d.refit ? z.updateScratchSize : 0, {}};
+}
+
+// Made with no lock held (the driver may raise a validation message, which reaches the core), then published; a thread
+// that lost the race lets its own go.
+std::shared_ptr<VkStructure> VkBackend::structureOver(const StructureView& v) {
+    const VkBuffer buffer = reinterpret_cast<VkBuffer>(v.slot.buffer);
+    const StructureKey key{v.slot.offset + v.offset, v.bytes, v.top};
+    {
+        std::lock_guard<std::mutex> l(structuresM);
+        auto& of = structures[buffer].of;
+        if (auto it = of.find(key); it != of.end()) {
+            it->second.used = ++structureUses;
+            return it->second.s;
+        }
+    }
+    VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
+    ci.buffer = buffer;
+    ci.offset = key.offset;
+    ci.size = key.bytes;
+    ci.type = v.top ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+    VkAccelerationStructureKHR object = VK_NULL_HANDLE;
+    // testing (FailStructure): refused as a driver out of memory would be; the driver is not called.
+    const VkResult r = armStructureFail.exchange(false) ? VK_ERROR_OUT_OF_DEVICE_MEMORY : ray.create(dev, &ci, nullptr, &object);
+    if (r == VK_ERROR_DEVICE_LOST) lostOnError(r, 0, "an acceleration structure's creation failed");
+    if (r != VK_SUCCESS) {
+        noteRefusal(std::string("an acceleration structure (vkCreateAccelerationStructureKHR returned ") + vkResultName(r) + ")",
+                    outOfMemory(r));
+        return nullptr;
+    }
+    countDriver(DriverOp::Made, DriverClass::Structure);
+    auto made = std::make_shared<VkStructure>();
+    made->dev = dev, made->destroy = ray.destroy, made->object = object;
+    VkAccelerationStructureDeviceAddressInfoKHR ai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
+    ai.accelerationStructure = object;
+    made->address = ray.address(dev, &ai);
+    std::vector<std::shared_ptr<VkStructure>> gone;  // let go of after the lock
+    std::lock_guard<std::mutex> l(structuresM);
+    BufferStructures<VkStructure>& bs = structures[buffer];
+    auto& e = bs.of.emplace(key, BufferStructures<VkStructure>::Entry{made, 0}).first->second;
+    e.used = ++structureUses;
+    const std::shared_ptr<VkStructure> s = e.s;
+    if (bs.of.size() >= bs.sweepAt) bs.sweep(gone);
+    return s;
+}
+
+VkStructure* VkList::structure(const StructureView& v) {
+    return structures.find(v, [&] { return b.structureOver(v); });
+}
+
+uint64_t VkList::structureHandle(const StructureView& v) {
+    // Slang 2026.23.1's DescriptorHandle<RaytracingAccelerationStructure> is, in SPIR-V, the structure's device address
+    // (OpConvertUToAccelerationStructureKHR): no descriptor names one, and the table has none.
+    const VkStructure* s = structure(v);
+    return s ? s->address : 0;
+}
+
+void VkList::buildBottom(std::span<const BottomView> builds) {
+    std::vector<std::vector<VkAccelerationStructureGeometryKHR>> geometry(builds.size());
+    std::vector<std::vector<VkAccelerationStructureBuildRangeInfoKHR>> ranges(builds.size());
+    std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos;
+    std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> rangesOf;
+    for (size_t i = 0; i < builds.size(); ++i) {
+        const BottomView& v = builds[i];
+        for (size_t k = 0; k < v.triangles.size(); ++k) {
+            const TriangleDesc& t = v.desc->triangles[k];
+            VkAccelerationStructureGeometryKHR g = triangleGeometry(t);
+            auto& x = g.geometry.triangles;
+            x.vertexData.deviceAddress = v.triangles[k].vertices.address();
+            x.indexData.deviceAddress = t.indexed ? v.triangles[k].indices.address() : 0;
+            x.transformData.deviceAddress = t.transformed ? v.triangles[k].transform.address() : 0;
+            geometry[i].push_back(g);
+            ranges[i].push_back({t.triangles, 0, 0, 0});
+        }
+        VkAccelerationStructureBuildGeometryInfoKHR info = buildInfo(*v.desc, geometry[i].data(), uint32_t(geometry[i].size()));
+        const VkStructure *into = structure(v.into), *from = v.from ? structure(*v.from) : nullptr;
+        if (!into || (v.from && !from)) return;  // noted: the core refuses the recording
+        if (from) info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR, info.srcAccelerationStructure = from->object;
+        info.dstAccelerationStructure = into->object;
+        info.scratchData.deviceAddress = v.scratch.address();
+        infos.push_back(info), rangesOf.push_back(ranges[i].data());
+    }
+    b.ray.build(set.cb, uint32_t(infos.size()), infos.data(), rangesOf.data());
+}
+
+void VkList::buildTop(const TopView& v) {
+    static_assert(sizeof(VkAccelerationStructureInstanceKHR) == sizeof(InstanceRecord) &&
+                  offsetof(VkAccelerationStructureInstanceKHR, accelerationStructureReference) ==
+                      offsetof(InstanceRecord, structure) &&
+                  VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR == 1 &&
+                  VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR == 4 && VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR == 8);
+    const VkStructure* s = nullptr;
+    for (size_t i = 0; i < v.instances.size(); ++i) {
+        const Instance& in = v.instances[i];
+        // Instances of one mesh mostly follow one another.
+        if (!s || !samePlace(v.structures[i], v.structures[i - 1])) s = structure(v.structures[i]);
+        if (!s) return;  // noted
+        InstanceRecord r;
+        std::memcpy(r.transform, in.transform, sizeof r.transform);
+        r.index = in.index | uint32_t(in.mask) << 24;
+        r.flags = instanceFlags(in.opacity) << 24;
+        r.structure = s->address;
+        std::memcpy(v.recordsCpu + i * sizeof r, &r, sizeof r);
+    }
+    if (!v.recordsCpu)
+        for (const StructureView& x : v.structures)
+            if (!structure(x)) return;  // noted; the list keeps each until its submission has ended
+    const VkStructure* into = structure(v.into);
+    if (!into) return;
+    const VkAccelerationStructureGeometryKHR g = instanceGeometry(v.records.address());
+    VkAccelerationStructureBuildGeometryInfoKHR info = buildInfo(*v.desc, &g, 1);
+    info.dstAccelerationStructure = into->object;
+    info.scratchData.deviceAddress = v.scratch.address();
+    const VkAccelerationStructureBuildRangeInfoKHR range{v.count, 0, 0, 0};
+    const VkAccelerationStructureBuildRangeInfoKHR* ranges = &range;
+    b.ray.build(set.cb, 1, &info, &ranges);
+}
+
+void VkList::references(std::span<const StructureView> from, std::byte* to) {
+    for (const StructureView& v : from) {
+        const VkStructure* s = structure(v);
+        if (!s) return;
+        std::memcpy(to, &s->address, 8), to += 8;
+    }
+}
+
+void VkList::compactedSizes(std::span<const StructureView> from, const BuildBytes& to) {
+    std::vector<VkAccelerationStructureKHR> objects;
+    for (const StructureView& v : from) {
+        const VkStructure* s = structure(v);
+        if (!s) return;
+        objects.push_back(s->object);
+    }
+    if (!set.sizes) {
+        VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qi.queryType = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR;
+        qi.queryCount = kCompactedSizesPerList;
+        countDriver(DriverOp::Made, DriverClass::QueryPool);
+        if (const VkResult r = vkCreateQueryPool(b.dev, &qi, nullptr, &set.sizes); r != VK_SUCCESS) {
+            set.sizes = VK_NULL_HANDLE;
+            return noteRefusal(std::string("the query of compacted sizes (vkCreateQueryPool returned ") + vkResultName(r) + ")",
+                               outOfMemory(r));
+        }
+    }
+    const uint32_t first = sizesAsked, n = uint32_t(from.size());
+    sizesAsked += n;
+    vkCmdResetQueryPool(set.cb, set.sizes, first, n);
+    b.ray.properties(set.cb, n, objects.data(), VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, set.sizes, first);
+    // The copy waits for the queries itself (WAIT), a transfer whose write the pass declares at the copy stage.
+    vkCmdCopyQueryPoolResults(set.cb, set.sizes, first, n, reinterpret_cast<VkBuffer>(to.slot.buffer),
+                              to.slot.offset + to.offset, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+}
+
+void VkList::compact(const StructureView& from, const StructureView& into) {
+    const VkStructure *s = structure(from), *d = structure(into);
+    if (!s || !d) return;
+    VkCopyAccelerationStructureInfoKHR ci{VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR};
+    ci.src = s->object, ci.dst = d->object;
+    ci.mode = VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR;
+    b.ray.copy(set.cb, &ci);
 }
 
 void VkList::close() {
+    markIndexed();  // inside the render pass: nothing may be recorded after one that suspends
+    if (b.marksOn && nativeOpen) b.mark(set, "native, pass " + std::to_string(pass));
     if (rendering) vkCmdEndRendering(set.cb);
     rendering = nativeOpen = false;
     bound = VK_NULL_HANDLE;
@@ -2178,7 +2768,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         if (!timingSet.queries) {
             VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
             qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-            qi.queryCount = kQueriesPerList;
+            qi.queryCount = queriesPerList;
             countDriver(DriverOp::Made, DriverClass::QueryPool);
             vkCreateQueryPool(dev, &qi, nullptr, &timingSet.queries);
         }
@@ -2212,6 +2802,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             vkCmdPipelineBarrier2(g.cb, &di);
         }
         if (!uploadsRecorded) recordCopies(g.cb, rec->head, rec->uploads);
+        if (marksOn) mark(g, "the submission's head");
         vkEndCommandBuffer(g.cb);
         add(g.cb);
         f.glue.push_back(g);
@@ -2274,9 +2865,9 @@ void VkBackend::drain(Serial serial) {
     cv.wait(l, [&] { return doneSerial.load() >= serial || stopping; });
 }
 
-uint64_t VkBackend::timestamp(Serial serial, uint32_t pass) {
+uint64_t VkBackend::timestamp(const StampKey& k) {
     std::lock_guard<std::mutex> l(m);
-    auto it = stampsDone.find({serial, pass});
+    auto it = stampsDone.find(k);
     return it == stampsDone.end() ? 0 : it->second;
 }
 
@@ -2326,7 +2917,7 @@ void VkBackend::complete() {
             unpin(serial);  // it ended: what its head initialises is no longer named by it
         }
         // Its timestamps (ns), read before the core reads them at delivery.
-        std::map<std::pair<Serial, uint32_t>, uint64_t> stamps;
+        std::map<StampKey, uint64_t> stamps;
         if (facts_.timestamps)
             for (const SegmentRec& s : f->rec->segments)
                 for (const auto& n : s.native) {
@@ -2337,14 +2928,14 @@ void VkBackend::complete() {
                         if (lostOnError(vkGetQueryPoolResults(dev, vl.set.queries, q, 1, sizeof v, &v, sizeof v,
                                                               VK_QUERY_RESULT_64_BIT),
                                         serial, "reading a pass's timestamp failed") == VK_SUCCESS)
-                            stamps[{serial, pass}] = uint64_t(double(v) * tsPeriod);
+                            stamps[{serial, s.recording, pass}] = uint64_t(double(v) * tsPeriod);
                     }
                 }
         const bool failed = f->fail;
         {
             std::lock_guard<std::mutex> l(m);
             for (auto& x : stamps) stampsDone.insert(x);
-            while (stampsDone.size() > 4096) stampsDone.erase(stampsDone.begin());
+            while (stampsDone.size() > 64 * size_t(queriesPerList)) stampsDone.erase(stampsDone.begin());
         }
         uint64_t start = 0, end = 0;
         if (f->timing && !failed) {
@@ -2425,6 +3016,83 @@ void VkBackend::observe() {
     }
 }
 
+// The marks of what is outstanding, on the watchdog's way to its abort. They are read on a thread of their own, given two
+// seconds: that thread takes `m` and calls the driver, and either may be held by whatever is stuck, while this one must
+// go on to abort whatever they do. It alone writes, what the other has read by then: two writers would race for the mode
+// of fd 2 (watchdogWrite), and one of them could then wait on a full pipe.
+void VkBackend::reportMarks() {
+    struct Read {
+        std::mutex m;  // held for an append or a move only
+        std::string text;
+        bool done = false;
+    };
+    const auto read = std::make_shared<Read>();
+    try {
+        std::thread([this, read] {
+            readMarks([&](std::string s) {
+                std::lock_guard<std::mutex> l(read->m);
+                read->text += s;
+            });
+            std::lock_guard<std::mutex> l(read->m);
+            read->done = true;
+        }).detach();
+    } catch (const std::system_error&) {
+        return;  // no thread to be had: the abort's own line alone
+    }
+    std::string text;
+    bool done = false;
+    for (int i = 0; i < 40 && !done; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        std::lock_guard<std::mutex> l(read->m);
+        done = read->done;
+        if (done || i == 39) text = std::move(read->text);
+    }
+    if (!done) text += "[gpu][vulkan] marks: not read within 2 s (the backend's lock or the driver)\n";
+    watchdogWrite(text.data(), text.size());
+}
+
+void VkBackend::readMarks(const std::function<void(std::string)>& say) {
+    // Under `m` a flight whose serial the timeline has not reached still has its command sets: the completion thread
+    // takes `m` between its wait and their return (complete()). One it has reached is left out: its sets may be another
+    // list's by now.
+    std::lock_guard<std::mutex> l(m);
+    uint64_t ended = 0;
+    if (vkGetSemaphoreCounterValue(dev, timeline, &ended) != VK_SUCCESS)
+        return say("[gpu][vulkan] marks: not read: the device is lost\n");
+    size_t outstanding = 0;
+    for (const Flight& f : flights) {
+        if (f.serial <= ended) continue;
+        ++outstanding;
+        std::vector<MarkState> marks;
+        uint64_t leftOut = 0;
+        VkResult r = VK_SUCCESS;
+        const auto add = [&](const CmdSet& s) {
+            if (!s.marks) return;
+            const Marks& k = *s.marks;
+            leftOut += k.leftOut;
+            for (size_t at = 0; at < k.names.size(); at += kMarksPerPool) {
+                const size_t n = std::min<size_t>(kMarksPerPool, k.names.size() - at);
+                std::vector<std::array<uint64_t, 2>> v(n);  // the timestamp, and whether it was written
+                const VkResult q = vkGetQueryPoolResults(
+                    dev, k.pools[at / kMarksPerPool], 0, uint32_t(n), n * sizeof v[0], v.data(), sizeof v[0],
+                    VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+                if (q < 0) r = q;
+                for (size_t i = 0; i < n; ++i) marks.push_back({&k.names[at + i], v[i][1] != 0});
+            }
+        };
+        // In the order the submission runs them (submit()); of its glue only the head's has marks.
+        for (const CmdSet& g : f.glue) add(g);
+        for (const auto& n : f.rec->nativeUploads) add(static_cast<VkUpload&>(*n).set);
+        for (const SegmentRec& s : f.rec->segments)
+            for (const auto& n : s.native)
+                if (n) add(static_cast<VkList&>(*n).set);
+        say(r == VK_SUCCESS ? marksReport("vulkan", f.serial, marks, leftOut)
+                            : "[gpu][vulkan] marks: submission " + std::to_string(f.serial) + ": not read: " +
+                                  vkResultName(r) + "\n");
+    }
+    if (!outstanding) say("[gpu][vulkan] marks: no submission is outstanding on the device\n");
+}
+
 void VkBackend::watch() {
     // The bound is on delivery (DeliveryWatch). What the device has ended is the timeline semaphore's value, read with
     // no lock.
@@ -2440,7 +3108,10 @@ void VkBackend::watch() {
         ended = std::max<uint64_t>(ended, doneSerial.load());
         char line[1024];
         const auto now = DeliveryWatch::Clock::now();
-        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan")) stallAbort("%s", line);
+        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan")) {
+            if (marksOn) reportMarks();
+            stallAbort("%s", line);
+        }
         if (lines && watch.periodic(delivery, now, line, sizeof line, "vulkan")) watchdogWrite(line, std::strlen(line));
     }
 }

@@ -23,8 +23,12 @@
 //              registered default, band heights giving at most 1, 2, 7 and 64 bands, one-row bands, bands shorter than
 //              the chain's summed reach; on every device, each stage's passes on exactly the rows L8 gives each band
 //              (the last band to the frame's end). Over register_runs' extension (runs_exec), like the shutter's
+//   fit        g.fit's declared work swept across the device's limit to the picosecond (its hard ceiling, or the
+//              member's own where it has none): the GPU member runs up to it where it is chosen, the CPU member past it
+//              whichever is, no frame is refused at the dispatch limits after a check said it fits, and the bytes are
+//              g.field's
 // Every arm requires one picture of the picture's size from each of its runs before it compares anything.
-// Not here (they need N2's M3, part 2): reuse, the four-way comparison across a shared product, other frames.
+// Part 2's arms, reuse and other frames, are in reuse_arms.h.
 #pragma once
 #include <cstdint>
 #include <map>
@@ -45,6 +49,8 @@ void shutter_arm(const Exec& base, std::vector<std::vector<std::uint8_t>>* captu
 void fusion_arm(const Exec& ex);
 void insertion_arm(const Exec& ex);
 void identity_arm(const Exec& ex);
+/// Over register_fit's extension, warmed on `base`'s device.
+void fit_arm(const Exec& base);
 void roots_arm(const Exec& ex);
 void entity_arm(const Exec& ex);
 void tuning_arm(const Exec& ex);
@@ -158,10 +164,21 @@ void lifetime_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>*
 /// picture's size, dispatch_ns 25 us cutting each stage into chunks. Under reuse its two staging slots are one, each
 /// lifetime begins with a fill, and its bytes equal reuse off's under two per-lifetime fills.
 void cut_write_arm(const Exec& base);
+/// A component defined only where another says so, on real kernels: g.source, then two inks added to it, each leaving
+/// the pixels of its empty tiles unwritten. The reader that tests the tile gives the CPU's words with reuse off and on,
+/// with no per-lifetime fill and with each of two; the one that skips the test gives other bytes under one fill than
+/// under the other.
+void defined_arm(const Exec& base);
+/// A table a pass writes as it is recorded (PassTemplate::table), on real kernels: 14 pictures summed by a pass cut into
+/// chunks, each reading its range and the pictures from its own row. The sum is the CPU's with no per-lifetime fill and
+/// with each of two; where the callback leaves a word of its row out, one fill gives other bytes than the other.
+void table_arm(const Exec& base);
 
 /// The recycle arm (recycle_arm.cpp): the world extended by register_recycle, its views' main products declared
-/// recyclable with `declare`, warmed on `base`'s device.
-Exec recycle_exec(const Exec& base, bool declare, std::string* error);
+/// recyclable with `declare`, its folds reading and stating `reads`, warmed on `base`'s device.
+/// With `shared`, the views' products are of a shared kind, which the resolver answers for.
+Exec recycle_exec(const Exec& base, bool declare, std::string* error, RecycleReads reads = RecycleReads::Whole,
+                  bool shared = false);
 /// Called in each judged segment's onSegment hook before the judge, with the attempt (0 the first instance, each retry
 /// the next): where the trace device's test writes the report a view's kernel writes on a GPU (the trace device runs no
 /// kernel). Unset on a GPU.
@@ -176,18 +193,36 @@ struct Recycled {
   std::vector<Recycling> recycling;                   // per attempt: the frame unit's
   std::vector<std::optional<std::uint32_t>> cutoffs;  // per attempt: the frame unit's cutoff
   std::vector<std::uint32_t> joined;                  // per attempt: the frame unit's runs of two or more stages
+  std::vector<std::vector<NeededInput>> needed;       // per attempt: the frame unit's
+  std::vector<std::uint32_t> units, segments;         // per attempt: the instance's units, the frame unit's segments
+  std::vector<std::uint32_t> hosted;                  // per attempt: the products the frame unit hosts
+  std::vector<std::uint32_t> fills;                   // per attempt: the frame unit's per-lifetime fills
+  std::vector<std::uint32_t> view_fills;              // per attempt: of those, the ones of a view's product
 };
 /// `before_retry`, when given, may change an attempt's outcomes before retry() reads them: a test's seam (one that drops
 /// the verdicts' demands retries on a store that did not grow).
 Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, const RecycleHook& hook = {},
                      const std::function<void(std::vector<UnitOutcome>&)>& before_retry = {});
-/// Every gpu_subset() cell of the device's class (recycle_cells.h), its overflow at the view of its step, run recycled
-/// (declared) and staged (not): each attempt of the recycled run recycles every view in one group, declining nothing;
+/// Every gpu_subset() and batch_cells() cell of the device's class (recycle_cells.h), its overflow at the view of its step, run recycled (declared) and staged (not): each attempt of the recycled
+/// run recycles every view in one group that holds the cell's batch at a time, declining nothing (but a cell whose fold
+/// reads every view in one pass, which is recycled for a grant alone, and nothing is stated here);
 /// a banded cell joins the two regional posts into a run and a whole one joins no stages;
 /// the staged run recycles none; an overflow cell is retried once; and, where the device runs kernels (Exec::kernels),
-/// the two pictures are equal, byte for byte. With
+/// the two pictures are equal, byte for byte, and a batch cell's equals the same cell's folded a view a pass. With
 /// `force_off` the recycled run's world declares nothing: the arm's negative control, which must fail.
 void recycle_arm(const Exec& base, const RecycleHook& hook = {}, bool force_off = false);
+/// The same cells with every view a shared product the frame's unit hosts (Resolution::own_unit), against the views kept
+/// and staged: one unit of one segment in each attempt, an overflow at either end rejecting every view and retried once,
+/// and, where the device runs kernels, equal pictures.
+void hosted_arm(const Exec& base, const RecycleHook& hook = {});
+/// What is needed of a view (Executable::input_region, RecordContext::needed), over every gpu_subset() and
+/// batch_cells() cell of the class:
+/// views that write nothing outside what they are granted, under a fold that reads a rectangle of each. Its honest
+/// form, which states what it reads, gives the bytes of the same fold stating nothing (every view whole), with the
+/// per-lifetime fill off and under two fills, and those of a batch cell are the same cell's folded a view a pass. Its lying form states less than it reads: under each fill the picture is
+/// wrong at every pixel it read and did not state, and at no other. Nothing is asked of the lying form with no fill,
+/// whose unwritten texels are undefined. Where the device runs no kernel, the grants and the fills alone are checked.
+void needed_arm(const Exec& base, const RecycleHook& hook = {});
 
 /// Every run over the base snapshot, in arm order. The shutter runs use a separate extension (shutter_arm).
 /// The hardware-rounding record's runs are not among them (recorded, failing nothing).

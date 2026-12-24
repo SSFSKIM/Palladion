@@ -15,10 +15,34 @@ the earlier hook unchanged.
 Importing the package also registers the daemon's measure provider as the default
 (`palladion.runner.default_measure_provider`): a scene script that measures a typeset handle
 before `run` gets it at that first measurement, and a provider the script sets wins over it.
+
+And it registers what lets the process end without taking the scene apart (`_leave_the_scene`), and in a process
+started on a scene script it begins to look where the script's time goes (palladion/core/watch.py).
 """
 
+import atexit as _atexit
 import os as _os
 import sys as _sys
+
+
+def _runs_a_film() -> bool:
+    """Whether Python was started on a film's script, by its text, and not for one scene of it. A
+    guess: at worst a process loads the SDK for nothing, or a film's does so later."""
+    main = _sys.modules.get("__main__")
+    file = getattr(main, "__file__", None)
+    if not isinstance(file, str) or not file.endswith(".py") or getattr(main, "__spec__", None) is not None:
+        return False
+    try:
+        with open(file, "rb") as f:
+            return b"Film(" in f.read() and not any(a.startswith("--scene") for a in _sys.argv)
+    except OSError:
+        return False
+
+
+if _runs_a_film():  # before the rest of this import, which it runs beside
+    from palladion import copies as _copies
+
+    _copies.begin()
 
 from palladion.vocabulary import *  # noqa: E402,F401,F403 (C3's export list, AD1)
 from palladion.vocabulary import __all__ as _vocabulary_all  # noqa: E402
@@ -27,7 +51,11 @@ __all__ = [*_vocabulary_all, "run"]  # `import *` gives the vocabulary and the r
 
 
 def run(scene, argv=None, **kw):
-    """Builds and renders `scene` from a script's command line (palladion.runner.run)."""
+    """Builds and renders `scene` from a script's command line (palladion.runner.run).
+
+    A run whose script took more than 5 s before the build says which of its functions the time went to. One
+    that only computes numbers, a simulation or the light of a mesh, is computed once if it is marked
+    `@P.cached`: later runs read what it gave, until something it computes from changes."""
     from palladion.runner import run as _run
 
     return _run(scene, argv, **kw)
@@ -77,6 +105,10 @@ def _install_exit_hook() -> None:
                 from palladion.runner import exit_on_diagnostic
 
                 exit_on_diagnostic(error, scenes)  # does not return
+        if isinstance(error, ValueError) and "read-only" in str(error):
+            from palladion.results import explain
+
+            explain(error)
         previous(kind, error, tb)
 
     _sys.excepthook = excepthook
@@ -96,5 +128,52 @@ def _register_measure_provider() -> None:
     register_default_measure_provider(_daemon_measure_provider)
 
 
+def _watch_the_script() -> None:
+    from palladion.core import watch
+    from palladion.core.invocation import scene_script
+
+    if scene_script() is not None:
+        watch.begin()
+
+
 _install_exit_hook()
 _register_measure_provider()
+_watch_the_script()
+
+
+# ------------------------------------------------------------------------- the process's end
+
+def _writes_a_file() -> bool:
+    """Whether some file, pipe or terminal but the three standard streams is open for writing:
+    Python may hold data for it that only the freeing of the object that wrote it sends."""
+    import fcntl
+    import stat
+
+    try:
+        numbers = [int(n) for n in _os.listdir("/dev/fd")]
+    except OSError:
+        return True
+    for fd in numbers:
+        try:
+            if fd > 2 and fcntl.fcntl(fd, fcntl.F_GETFL) & _os.O_ACCMODE != _os.O_RDONLY \
+                    and not stat.S_ISSOCK(_os.fstat(fd).st_mode):
+                return True
+        except OSError:  # the one the listing was read through
+            pass
+    return False
+
+
+def _leave_the_scene() -> None:
+    """An exit handler. Python ends by collecting its garbage, which takes every node of a scene apart
+    only to give the memory back: a tenth to a fifth of a script's whole run. What exists by now is left
+    out of that collection (`gc.freeze`), and goes with the process. The rest of the ending is as it was:
+    the exit handlers registered after this one have run, the others follow, the standard streams are
+    flushed, and what the script alone holds is freed. An object in a cycle, a scene's among them, has no
+    `__del__` called, which Python doesn't promise either."""
+    import gc
+
+    if not _writes_a_file():
+        gc.freeze()
+
+
+_atexit.register(_leave_the_scene)

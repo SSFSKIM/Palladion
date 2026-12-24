@@ -1,5 +1,5 @@
 // The payloads of palladiond's jobs (C1 FD14, contract Y8 extended): those src/jobs.cpp registers,
-// build, render, sheet, keys, lint, dump, blobs, pick, encode and frame; and `solve` and
+// build, render, sheet, keys, lint, dump, blobs, pick, encode and frame; storyboard; and `solve` and
 // `session.build`, which register themselves from src/solve.cpp and src/session_build.cpp (C3,
 // on leave: `solve` touches no device, renderer or frame state).
 //
@@ -26,11 +26,45 @@
 namespace palladion.daemon.jobs.wire;
 
 // What renders: a built-in preset (K2.c) resolved for the daemon's device, its output size
-// replaced when width and height are both given.
+// replaced when width and height are both given. The shutter is what the caller gave, and 0 what
+// it did not: the daemon chooses what is drawn for it (eval::choose_shutter).
 table RenderSettings {
   preset: string;     // "preview" when empty
   width: uint;
   height: uint;
+  // Which 2D function draws ($PALLADION_2D). "coverage2d", N5's, is the frame loop's alone and what it draws with when
+  // this is empty; "tier0", today's, is the present renderer's only one.
+  overlay: string;
+  shutter_angle: uint;  // motion blur of this shutter length, 1 to 360 degrees; 360 is the whole frame
+  shutter_steps: uint;  // plain steps, 1 to 8
+  // The look of scene light (palladion/ir/look.h: "film", "vivid", "soft"), over each package's own; empty for those.
+  look: string;
+  // The video's output (palladion/ir/output_transform.h: "sRGB", "Rec.709", "Display P3", "PQ"); empty is sRGB. The others
+  // are for the chunk jobs' hardware sink alone, in samples of 10 bits, by the frame loop; every other job refuses them.
+  output_transform: string;
+}
+
+// A package by its file. `hash` as BuildReply.package_hash reports it.
+table PackageRef {
+  path: string;
+  hash: string;
+}
+
+// One frame made of two pictures, as a passage from one shot of a film to the next shows it: `weight_num / weight_den` of
+// the second over the rest of the first. Both are drawn as they are alone, and mixed as a viewer sees them, in the
+// display's encoded values (sRGB's curve) in floats, before any dither or rounding. The second may be a
+// plain colour. The packages are by their places in the list that stands beside the frames in a request, all at one rate
+// and of one frame shape. Only the frame loop draws these, whatever a request's `renderer` leaves open.
+enum Over : ubyte { Picture = 0, Color = 1 }
+struct MixedFrame {
+  frame: long;         // the first picture's, on its package's own frame grid
+  over_frame: long;    // the second's, likewise; 0 for a colour
+  weight_num: long;    // above 0 and at most weight_den: 1 is the second alone
+  weight_den: long;
+  package: uint;
+  over_package: uint;  // 0 for a colour
+  color: uint;         // 0xRRGGBB, sRGB-encoded; 0 for a picture
+  over: Over;
 }
 
 // What every reply carries: whether the job did what it was asked, and the diagnostics (C1
@@ -82,6 +116,8 @@ table RenderRequest {
   package_hash: string;
   cache: bool = true;  // the frame cache (above); with `reuse`, a frame key seen earlier in the
                        // request is rendered once and its later frames are links to that file
+  // Whose frames: "loop", "present", or empty: the loop's where it alone can draw the package, else the daemon's own renderer's.
+  renderer: string;
 }
 table RenderReply {
   outcome: Outcome;
@@ -102,8 +138,23 @@ table RenderReply {
 }
 
 // sheet: a contact sheet of `cells` frames spread evenly from the first to the last, in a grid
-// of `columns`, each cell `cell_width` wide, as a PNG at `out` (and `out` + ".json" naming each
+// of `columns`, each cell `cell_width` wide, or over `first_frame` to `last_frame`, or of the frames `frames` names, as a PNG at `out` (and `out` + ".json" naming each
 // cell's frame), by atomic rename. Replay::Yes.
+//
+// With `parts` the cells are frames of several packages: the parts' frames, in order, part after part. `package`,
+// `package_hash`, `cells`, `frames`, `first_frame` and `last_frame` are then left out; a request that sets one is
+// refused. The packages are opened one at a time and drawn at one output size, which must have the shape of every one's
+// frame. A part that cannot be shown refuses the whole sheet. The .json names each cell's package too, as asked for,
+// and its label.
+table SheetPart {
+  package: string;      // one package may be in several parts
+  package_hash: string;
+  frames: [long];       // at least one, on the package's own frame grid
+  labels: [string];     // one a frame, or absent: what the cell's caption says in place of its number, frame and time
+  // In place of `package`, `package_hash` and `frames`: cells that are each made of two pictures of these packages.
+  packages: [PackageRef];
+  mixed: [MixedFrame];
+}
 table SheetRequest {
   jobs_schema: string;
   package: string;
@@ -114,6 +165,13 @@ table SheetRequest {
   cell_width: uint = 480;
   package_hash: string;
   cache: bool = true;
+  frames: [long];          // the frames of the cells, in order, in place of `cells` even ones
+  captions: bool = false;  // a strip under each cell: its number, frame and time
+  first_cell: uint = 1;    // the number of the first cell in a caption (a later page's go on)
+  first_frame: long = 0;   // with last_frame: the even cells run over these frames, both shown, and
+  last_frame: long = -1;   // are no more than there are frames; -1: the scene's last. Read when `frames` is absent
+  parts: [SheetPart];
+  renderer: string;        // as FrameRequest's
 }
 table SheetReply {
   outcome: Outcome;
@@ -124,6 +182,7 @@ table SheetReply {
   rendered: ulong;
   cached: ulong;
   job_seconds: double;   // the whole job in the daemon
+  renderer: string;      // who drew it: "loop", "present", or "both" for parts of several packages
 }
 
 // A frame descriptor (C1 FD14), resolved by the daemon through eval::frame_of: the index form
@@ -149,6 +208,8 @@ table KeysRequest {
   settings: RenderSettings;
   frames: [FrameDescriptor];  // empty: every frame
   package_hash: string;
+  // Whose keys: FrameReply's `renderer`, to compare with that picture's. Empty: those `render` gives its frames.
+  renderer: string;
 }
 table KeysReply {
   outcome: Outcome;
@@ -175,7 +236,7 @@ table LintReply {
   job_seconds: double;   // the whole job in the daemon
 }
 
-// dump: the layout dump palladion.layout/0 at `frames` (empty: the sheet's twelve, spread
+// dump: the layout dump palladion.layout/1 at `frames` (empty: the sheet's twelve, spread
 // evenly from the first frame to the last) to `out`, by atomic rename; no device. Replay::Yes.
 table DumpRequest {
   jobs_schema: string;
@@ -298,9 +359,10 @@ table EncodeReply {
 }
 
 // frame: one frame, by its index on the package's frame grid (an anchor is resolved by keys,
-// never here), as a PNG (RGBA, sRGB-encoded) at `out`, by atomic rename: what C6 conditions a
-// provider call on. Replay::Yes. The reply's render key is the request's arithmetic (frame key,
-// preset, epoch), whether the frame was rendered or served from the cache.
+// never here), as a PNG (8-bit, sRGB-encoded; RGB when every pixel is opaque, else RGBA) at `out`,
+// by atomic rename: what C6 conditions a provider call on. Replay::Yes. The reply's render key is
+// the request's arithmetic (frame key, preset, epoch), whether the frame was rendered or served
+// from the cache.
 table FrameRequest {
   jobs_schema: string;
   package: string;
@@ -309,6 +371,13 @@ table FrameRequest {
   frame: long;
   out: string;
   cache: bool = true;
+  // Who draws ($PALLADION_FRAME_PATH): "loop", the frame loop, or "present", the present renderer. Empty: the daemon's
+  // choice (ipc/frame_path.h), which takes the present one for what the loop refuses.
+  renderer: string;
+  // In place of `package`, `package_hash` and `frame`: a frame made of two pictures of these packages. Its frame_key is
+  // that of both and their weight, and the reply's `frame` is the first picture's.
+  packages: [PackageRef];
+  mixed: MixedFrame;
 }
 table FrameReply {
   outcome: Outcome;
@@ -318,13 +387,14 @@ table FrameReply {
   render_key: string;
   render_epoch: string;
   preset_key: string;
-  source: string;    // "rendered" or "cached"
+  source: string;    // "rendered" or "cached" (the present renderer's: the loop keeps no frames)
   tier1: bool;       // the frame ran the 3D pass (its Tier-1 section has content); false when not rendered
   width: uint;
   height: uint;
   typeset_calls: ulong;
   backend_errors: uint;
   job_seconds: double;   // the whole job in the daemon
+  renderer: string;      // who drew it, and named its keys: "loop" or "present"
 }
 
 // solve: the timing solve alone of the wire container (resource 0), as `pld-ir solve` gives
@@ -376,4 +446,143 @@ table SessionBuildReply {
   rebuild_asked: bool;        // the named outcome "a rebuild was asked": the builder answered Rebuild, nothing was committed
   rebuild_moves: [ubyte];     // the Rebuild answer's bytes
   queries_per_call: [uint];   // queries served in each call, in call order (its length the calls made)
+}
+
+// storyboard: what a scene shows and when, to be read beside contact sheets of the frames it
+// names (cpp/daemon/lint, storyboard.h): Markdown to `out`, by atomic rename; no device. The
+// reply's `frames` are the settled frames, or with `every` one each that many seconds and the last,
+// one per cell, for `sheet` jobs with `captions`.
+// Replay::No: it writes source lines, which the package hash leaves out.
+table StoryboardRequest {
+  jobs_schema: string;
+  package: string;
+  out: string;
+  package_hash: string;
+  every: double;           // seconds; 0: the settled frames
+}
+table StoryboardReply {
+  outcome: Outcome;        // of writing it; what lint finds is in the text, not here
+  out: string;
+  frames: [long];
+  page: uint;              // cells of a sheet, as the text divides them
+  job_seconds: double;
+}
+
+// A video in chunks (C7): what `palladion master` asks for in place of `encode`.
+//
+// chunk_plan: where the package's video is cut and what each chunk is called (media/chunks.h),
+// with what every frame shows (a digest). It draws nothing. Replay::Yes.
+table ChunkSpec {
+  first: long;
+  count: long;
+  key: string;           // 64 hex digits (media::chunkKey)
+  package: uint;         // an encode request's: whose frames these are, by its `packages`
+  // An encode request's too, where each of the chunk's frames is made of two pictures: `count` of them, by its `packages`.
+  // `first` and `package` are not read then.
+  mixed: [MixedFrame];
+}
+table ChunkPlanRequest {
+  jobs_schema: string;
+  package: string;
+  package_hash: string;
+  settings: RenderSettings;
+  sink: string;          // "hardware" when empty (HEVC), or "readback" (FFV1, lossless)
+  // Who draws ($PALLADION_FRAME_PATH): "loop", the frame loop, or "present", the present renderer. Empty: the daemon's
+  // choice (ipc/frame_path.h), which takes the present one where the loop refuses, or for cache_write.
+  renderer: string;
+  cache_write: bool = false;  // the encode request's
+  // The frames planned, [first, end), as a video of their own: a shot of a film may be cut. 0 and 0: all.
+  first: long;
+  end: long;
+  // Of the video's samples: 8, or 10 (HEVC Main 10, from the frame loop's hardware sink). 0: the daemon's choice, 10 for
+  // the hardware video of a finished preset, else 8. The present renderer's pictures have 8 bits in a stream
+  // of 10 too, and on a Mac in one of 8.
+  bits: ubyte = 0;
+  // In place of `package`, `package_hash`, `first` and `end`: a video of frames that are each made of two pictures of these
+  // packages, a passage between a film's shots. Refused, with the reason, where the frame loop does not draw it. A chunk's
+  // `first` counts from the first of them.
+  packages: [PackageRef];
+  mixed: [MixedFrame];
+  passages: bool = false;  // it is of a film that has such frames: the daemon's choice is the loop however long that takes
+}
+table ChunkPlanReply {
+  outcome: Outcome;
+  render_epoch: string;
+  preset_key: string;
+  width: uint;
+  height: uint;
+  rate_num: uint;
+  rate_den: uint;
+  device: string;
+  frame_keys: [ubyte];   // 32 bytes for each frame planned, in order: its description's digest (cpp/scene)
+  chunks: [ChunkSpec];   // in order, covering every frame planned once; `first` counts from the package's own frame 0
+  job_seconds: double;
+  // What a chunk made here records of its maker (media/store.h's facts): a chunk made elsewhere
+  // joins with these only when the same (D8).
+  backend: string;
+  shader_pack: string;
+  colour_config: string;
+  renderer: string;      // who draws: "loop" or "present"
+  refused: string;       // why the frame loop does not, where the daemon's choice fell on it first; else empty
+  bits: ubyte;           // of the video's samples: 8 or 10
+}
+
+// chunk_encode: makes `chunks` (of a plan of the same package, settings, sink and bits) entries of the
+// directory `out` (media/store.h), which is there and the caller's own, and of the store at `store` too when one is given. One that
+// either already holds is not made again. A chunk is published when all its frames were delivered
+// and the backend reported no error, and stays when a later one fails, or the daemon goes.
+// When another job waits, the job returns after the chunk it is on: the client asks for the rest.
+// Replay::Yes: every effect is content-addressed.
+// The chunks of a film's shots are one request, each shot's plan having been asked for (chunk_plan) with the same settings
+// and sink: neither the frame loop nor its encoder stops at a cut then. The present renderer takes one package a request.
+table ChunkEncodeRequest {
+  jobs_schema: string;
+  package: string;
+  package_hash: string;
+  settings: RenderSettings;
+  sink: string;
+  render_epoch: string;  // the plan's; refused under another
+  chunks: [ChunkSpec];
+  out: string;
+  store: string;         // <cache root>/chunks, or empty: neither looked in nor written
+  cache: bool = true;    // the frame cache, as in EncodeRequest
+  cache_write: bool = false;
+  renderer: string;      // as in the plan's request
+  // Where not empty, in place of `package` and `package_hash`: all at one rate, each fitting the settings' size.
+  packages: [PackageRef];
+  bits: ubyte = 0;       // as in the plan's request; 8 where the plan has 8
+  passages: bool = false;  // as in the plan's request
+}
+enum ChunkFrameSource : ubyte { Rendered, Reused, Cached }
+table ChunkDone {
+  key: string;
+  found: bool;           // already there: not made by this job, and not read
+  sources: [ChunkFrameSource];  // where each frame came from; empty when found
+}
+table ChunkEncodeReply {
+  outcome: Outcome;
+  done: [ChunkDone];     // in the request's order, without those that were not made: it made room, or was refused
+  frames: ulong;         // of the chunks made
+  rendered: ulong;
+  reused: ulong;
+  cached: ulong;
+  bitstream_bytes: ulong;
+  frame_bytes_read_on_cpu: ulong;
+  host_barriers: ulong;
+  readbacks: ulong;
+  cache_readback_bytes: ulong;
+  typeset_calls: ulong;
+  backend_errors: uint;
+  store_error: string;   // the first chunk the store did not take (only a later miss), and why
+  job_seconds: double;
+  // Not empty: the frame loop, the daemon's choice, refuses frames of the package that refused_package names in the
+  // request, and says why. They are the present renderer's then, and the client asks for that one's plan: a video is one
+  // renderer's from its first frame to its last, and a film's shot is a video in this. `done` has what was made before.
+  refused: string;
+  refused_package: uint;
+  // It refuses only the 10 bits, which were the daemon's choice: the client asks for the plan of 8.
+  refused_bits: bool;
+  // The key of the chunk with the frame it refuses, where it is one frame's. Of a chunk whose frames are made of two
+  // pictures, which nobody else draws, `refused` is about that one, and nothing of either package's own frames.
+  refused_chunk: string;
 }

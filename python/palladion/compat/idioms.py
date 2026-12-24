@@ -12,6 +12,7 @@ each into that place:
   keeps it, and the error is an `AttributeError` too (`IdiomError`): `hasattr`,
   `getattr(m, name, default)` and `inspect` see the name as absent, while a script's
   `m.add_updater(...)` reports MANIM_IDIOM and its form at its line;
+- a name the SDK does not have yet (`missing.py`), in the two ways above;
 - a hook an author's subclass defines with Manim's meaning: diagnosed where the subclass
   is used, not where it is defined (`hook_in_use`), so a helper that happens to share
   a hook's name is never refused.
@@ -22,11 +23,14 @@ The diagnostic names the row's form to write, at the author's line
 
 from __future__ import annotations
 
+import functools
 import importlib
 
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 
+from . import camera
+from .missing import MISSING
 from .row import Row
 from .table import ROWS
 
@@ -38,8 +42,13 @@ class IdiomError(DiagnosticError, AttributeError):
     probe of the name sees it absent."""
 
 
-def rows_at(receiver: str, check: str = "raise") -> dict[str, Row]:
+@functools.cache  # the table is a constant; every animation made asks it
+def _rows_at(receiver: str, check: str) -> dict[str, Row]:
     return {r.name: r for r in ROWS if r.receiver == receiver and r.check == check}
+
+
+def rows_at(receiver: str, check: str = "raise") -> dict[str, Row]:
+    return _rows_at(receiver, check).copy()
 
 
 def row(receiver: str, name: str) -> Row:
@@ -82,6 +91,9 @@ def _written(r: Row) -> str:
 
 def _message(r: Row) -> str:
     form = r.form if r.form.endswith(".") else r.form + "."
+    if r.section == "missing":
+        spoken = "" if r.receiver == "top" else f"{_SPOKEN[r.receiver]}."
+        return f"`{spoken}{r.name}` is Manim's, and Palladion has no such name here: {form}"
     return f"{_written(r)} is Manim's, with no counterpart of that shape here ({r.counterpart}): {form}"
 
 
@@ -95,16 +107,23 @@ def idiom(receiver: str, name: str) -> None:
     raise_idiom(row(receiver, name))
 
 
+def _converted(scene, r: Row, *args, **kwargs) -> None:
+    form = camera.form(scene, r.name, args, kwargs)
+    raise_idiom(r if form is None else r._replace(form=form), IdiomError)
+
+
 # -- methods and attributes of a receiver ------------------------------------------------
 def install(cls: type, receiver: str) -> None:
     """Gives `cls` a `__getattr__` that diagnoses `receiver`'s rows once normal lookup has
     failed (a name the class or its bases define is theirs); any other missing name is
     the AttributeError Python gives."""
-    rows = rows_at(receiver)
+    rows = {**MISSING.get(receiver, {}), **rows_at(receiver)}
     inherited = next((b.__dict__["__getattr__"] for b in cls.__mro__ if "__getattr__" in b.__dict__), None)
 
     def __getattr__(self, name: str):
         r = rows.get(name)
+        if r is not None and receiver == "Scene" and name in camera.CONVERTED:
+            return functools.partial(_converted, self, r)
         if r is not None:
             raise_idiom(scene_row(self, r) if receiver == "Scene" else r, IdiomError)
         if inherited is not None:
@@ -120,7 +139,7 @@ def hook_in_use(obj, receiver: str, *, unless=None) -> None:
     (an animation that writes its clips, a scene with a timeline)."""
     if unless is not None and unless(type(obj)):
         return
-    for name, r in rows_at(f"subclass:{receiver}", "hook").items():
+    for name, r in _rows_at(f"subclass:{receiver}", "hook").items():
         if hasattr(type(obj), name):
             raise_idiom(r)
 
@@ -219,7 +238,7 @@ class _Config:
 def top_level() -> dict[str, object]:
     """The idiom names of `from palladion import *`, each a stand-in that raises."""
     out: dict[str, object] = {}
-    for name, r in rows_at("top").items():
+    for name, r in {**MISSING["top"], **rows_at("top")}.items():
         if name == "config":
             out[name] = _Config()
         elif r.section == "names":

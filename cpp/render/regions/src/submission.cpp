@@ -9,16 +9,25 @@ MeshSchedule::MeshSchedule(const scene::FrameDescription& d, const schema::Prese
                            const Clip& clip, bool preserve)
     : extent_{0, 0, s.output_width, s.output_height}, sweep_(extent_), steps_(s.shutter_steps) {
   if (!steps_ || extent_.empty() || !d.view || !d.scene3) throw std::invalid_argument("invalid mesh frame");
-  const auto& draws = d.scene3->draws;
+  const std::size_t count = d.scene3->draw_count;
   std::vector<const MeshClusters*> meshes;
-  meshes.reserve(draws.size());
-  for (const auto& draw : draws)
+  std::vector<char> holds;  // the draws that stand still over the shutter
+  meshes.reserve(count);
+  holds.reserve(count);
+  d.scene3->each_draw([&](U, const scene::Draw3& draw) {
     meshes.push_back(draw.kind == scene::Draw3::Kind::Mesh && lookup && clip ? lookup(draw.mesh) : nullptr);
+    holds.push_back(draw.model.size() == 1);
+  });
 
   if (preserve && steps_ > 1) {
-    const auto coverage = changes(d, s, [&](std::size_t i, U k) -> std::optional<Rect> {
-      if (!meshes[i]) return std::nullopt;
-      return project(meshes[i]->bounds(), clip(i, k), extent_.x1, extent_.y1);
+    const auto coverage = changes(d, s, [&](std::size_t i, Region& out) {
+      if (i >= meshes.size() || !meshes[i]) return false;  // no bounds for a card here
+      for (U k = 0; k < steps_; ++k) {
+        const auto r = project(meshes[i]->bounds(), clip(i, k), extent_.x1, extent_.y1);
+        if (!r) return false;
+        if (!r->empty()) out.push_back(*r);
+      }
+      return true;
     });
     // Single-scissor raster variant: include static surfaces in the gaps between
     // disconnected footprints. Only the composite can skip those gaps independently.
@@ -32,13 +41,13 @@ MeshSchedule::MeshSchedule(const scene::FrameDescription& d, const schema::Prese
     if (sweep_.empty()) sweep_ = {};
   }
 
-  draws_.reserve(draws.size());
-  runs_.reserve(draws.size());
-  for (std::size_t i = 0; i < draws.size(); ++i) {
-    const bool fixed = d.view->steps.size() == 1 && draws[i].model.size() == 1;
-    const U count = !meshes[i] ? 1u : !fixed ? steps_ : (sweep_ == extent_ ? 1u : 2u);
-    draws_.push_back({runs_.size(), count});
-    for (U k = 0; k < count; ++k) {
+  draws_.reserve(count);
+  runs_.reserve(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    const bool fixed = d.view->steps.size() == 1 && holds[i];
+    const U poses = !meshes[i] ? 1u : !fixed ? steps_ : (sweep_ == extent_ ? 1u : 2u);
+    draws_.push_back({runs_.size(), poses});
+    for (U k = 0; k < poses; ++k) {
       auto& run = runs_.emplace_back();
       if (!meshes[i]) continue;
       const Rect target = scissor(k);

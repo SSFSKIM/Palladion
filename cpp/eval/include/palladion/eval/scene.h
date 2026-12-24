@@ -86,6 +86,29 @@ namespace palladion::eval {
 /// Column-major 4x4 acting on column vectors: m[column * 4 + row].
 using Mat4 = std::array<double, 16>;
 
+/// A frame's shutter as it is drawn: `steps` instants, spread evenly over the first `angle` / 360 of the frame. They
+/// travel together, since steps alone do not say when they are.
+struct Shutter {
+  std::uint32_t steps = 1;
+  std::uint32_t angle = 360;  // whole degrees, 1 to 360; 360 is the whole frame
+  static Shutter of(const schema::PresetSettingsT& settings);
+  /// Why no frame can be drawn with it; empty when one can.
+  std::string fault() const;
+  bool operator==(const Shutter&) const = default;
+};
+
+/// Writes into a preset's settings what is drawn for the shutter a caller asks for, 0 being "not given". The one place
+/// that chooses the steps of motion blur: called where a preset is resolved, before its key is taken, so the key covers
+/// what is drawn. An angle alone leaves the method to the engine: eight steps, whose moving 3D the frame loop on Linux
+/// looks up in two views (daemon/jobs/src/loop_request.cpp, which has a finished video's default too). Steps alone cover
+/// 180 degrees. One step shows the frame's start whatever the angle, so it is always the whole frame's, and has the key of
+/// no blur.
+void choose_shutter(schema::PresetSettingsT& settings, std::uint32_t steps, std::uint32_t angle);
+
+/// When step `step` of `frame`'s shutter opens: floor(step * angle * frame length / (360 * steps)) after the frame's
+/// start. Step 0 opens at the start whatever the shutter: the static path and a StepClip's hold rest on it.
+std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter& shutter, std::uint32_t step);
+
 inline constexpr std::size_t kPropertyCount = std::size_t(schema::PropertyId::MAX) + 1;
 
 /// An axis-aligned box in world coordinates (frame units for Screen content). Empty
@@ -124,6 +147,8 @@ struct EvaluatedPath {
     TrimUnderWarp,
   };
   Refusal refusal = Refusal::Unresolved;  // read only where `complete` is false
+  /// None, or for each point the stroke's width there as a share of StrokeWidth (resources.fbs PathData).
+  std::vector<double> widths = {};
 };
 
 /// The diagnostic a frame is refused with where it draws a path that is not complete, for `why`
@@ -166,6 +191,45 @@ struct NodeGeometry {
   Bounds window_bounds{};
 };
 
+/// A definition as its user paints with it at an instant (package.fbs PaintUse), a gradient's degenerate cases taken as
+/// SVG 2 has them.
+struct EvaluatedPaint {
+  enum class Kind : std::uint8_t {
+    None,   // nothing is painted
+    Solid,  // one colour everywhere: `color`
+    Linear,
+    Radial,
+    Soft,   // the blurred picture of node `source`, whose space `place` takes on
+    Image,  // the image `image`, whose unit square `place` takes on
+  };
+  struct Stop {
+    double place = 0;              // in [0, 1], never falling
+    std::array<double, 4> color{};  // sRGB-encoded, straight alpha
+    bool operator==(const Stop&) const = default;
+  };
+  Kind kind = Kind::None;
+  std::array<double, 4> color{};
+  std::vector<Stop> stops;
+  schema::Spread spread = schema::Spread::Pad;
+  schema::Interpolation interpolation = schema::Interpolation::Encoded;
+  bool premultiplied = false;
+  std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // the gradient's coordinates to the node's local ones
+  std::array<double, 3> from{}, to{};              // x, y, radius (0 for a Linear)
+  // Of a Soft and an Image. `interpolation` is a Soft's too.
+  std::uint32_t source = 0;
+  std::array<double, 2> sigma{};
+  double alpha = 1;  // what its source's fades leave of it
+  bool tinted = false, inverse = false, pixelated = false;
+  ir::Hash image;
+  std::array<std::uint32_t, 2> size{};  // the image's, in pixels
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past the image's edges
+};
+/// What a node's fill and stroke use, each absent where its own colour paints it, and what a surface's maps do, by kind.
+struct NodePaints {
+  std::optional<EvaluatedPaint> fill, stroke;
+  std::vector<EvaluatedPaint> maps;
+};
+
 struct EvaluatedNode {
   Mat4 world{};
   /// The node's transform in its parent's frame (its layout origin and a Glyph's item
@@ -176,6 +240,9 @@ struct EvaluatedNode {
   std::array<std::array<double, 4>, kPropertyCount> properties{};
   bool visible = true;
   double opacity = 1;
+  /// The part of `opacity` that its own draws have, or as a group its picture: the product from below the nearest node
+  /// above that is a group of its own (package.fbs Opacity), which has the rest.
+  double within = 1;
   /// The product of StrokeScale over the node and its ancestors, root-down as
   /// opacity's: what its stroke width is multiplied by (stroke_width).
   double stroke_scale = 1;
@@ -189,6 +256,11 @@ struct EvaluatedNode {
   /// this box carried through `world` (world_bounds), and a read in a frame carries it
   /// through the frame's product.
   Bounds local_bounds;
+  /// Of a node that uses a gradient in its box (package.fbs PaintUnit::Box): that box, x and y of its lowest corner and
+  /// then of its highest; empty (lowest above highest) where it has no point. Zeros on any other node.
+  std::array<double, 4> paint_box{};
+  /// Of a node that uses a gradient; null on any other.
+  std::shared_ptr<const NodePaints> paints;
 
   const std::array<double, 4>& operator[](schema::PropertyId id) const { return properties[std::size_t(id)]; }
 };
@@ -311,6 +383,8 @@ class SceneEvaluator {
   const FrameGrid& grid() const;
   /// The scene's length in frames: the solved end of its root interval.
   std::int64_t duration() const;
+  /// Whether it has a node that is drawn in the 3D pass: a surface, or a card.
+  bool draws_3d() const;
 
   /// The entity a frame's entity buffer and its snapshot's draws hold for `node` (FD5; the
   /// entries are package.fbs's table Entity): the lowest entry naming the node with sub_element
@@ -362,23 +436,32 @@ class SceneEvaluator {
   /// bake (as bakes_available for that node).
   std::optional<ClipMemoValue> clip_memo(const Memo& memo, ir::Diagnostics& diagnostics) const;
 
-  /// The times of a frame's shutter steps: step s of n opens at
-  /// frame_start(frame) + floor(s * frame length / n), so the steps spread evenly
-  /// over the frame from its start. `frame` is in range (FrameGrid::frame_in_range).
-  std::vector<std::int64_t> step_times(std::int64_t frame, std::uint32_t shutter_steps) const;
+  /// The times of a frame's shutter steps, in order (step_time). `frame` is in range
+  /// (FrameGrid::frame_in_range).
+  std::vector<std::int64_t> step_times(std::int64_t frame, const Shutter& shutter) const;
 
-  /// The FrameSnapshot of `frame` under the preset's `shutter_steps`, serialized
+  /// The FrameSnapshot of `frame` under the preset's `shutter`, serialized
   /// (root FrameSnapshot), which validate_snapshot accepts; nothing, with the
-  /// diagnostics, otherwise: a frame out of range or zero steps (SNAPSHOT_INVALID),
+  /// diagnostics, otherwise: a frame out of range or a shutter at fault (SNAPSHOT_INVALID),
   /// a plot not resolved (PLOT_UNRESOLVED), a transform that is not finite at this
   /// frame (an overflowing scale, a camera of zero scale; SNAPSHOT_INVALID naming
   /// the field), or else a defect of the evaluator.
-  std::optional<std::vector<std::uint8_t>> snapshot(std::int64_t frame, std::uint32_t shutter_steps,
+  std::optional<std::vector<std::uint8_t>> snapshot(std::int64_t frame, const Shutter& shutter,
                                                     ir::Diagnostics& diagnostics) const;
 
   /// Bytes a snapshot names by hash: a resource of the package, or a kernel the
   /// evaluator derived from it (an ExprGraph buffer). Nothing for any other hash.
   std::optional<std::span<const std::uint8_t>> resource(const ir::Hash& hash) const;
+
+  /// What the points of `node`'s surface are computed from in `scene` beside its own parameters: the time and the values
+  /// it reads, in its kernel's order. Empty for any other node. The kernel itself names none of them: surfaces of one
+  /// function have one kernel, whatever each reads.
+  std::vector<double> surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+
+  /// Lets go of the storage kept for the next frames (their steps' scenes, the builders, the instants' states), which grows
+  /// with the scene and the steps: hundreds of MB for a large one. For an evaluator kept with nobody asking it. It changes
+  /// no value, and is safe beside other calls, which keep what they hold.
+  void release_scratch() const;
 
   struct Impl;
   friend const Impl& impl_of(const SceneEvaluator&);  // for tests (scene_impl.h)

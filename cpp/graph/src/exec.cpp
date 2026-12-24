@@ -2,8 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
-#include <type_traits>
+#include <memory>
 
 #include "palladion/graph/registry.h"
 
@@ -58,6 +59,7 @@ gpu::PassEncoder* RecordContext::open() const {
   switch (p.kind) {
     case gpu::PassKind::Compute: return list.compute(pass);
     case gpu::PassKind::Native: return list.native(pass);
+    case gpu::PassKind::BuildStructures: return list.build(pass);
     case gpu::PassKind::Render: {
       // In fixed storage: recording runs on many threads at once, and a pass has at most one attachment per use.
       std::array<gpu::Attachment, 16> fixed;
@@ -84,74 +86,24 @@ gpu::PassEncoder* RecordContext::open() const {
   }
 }
 
-std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registry, gpu::Device& device, const Pipelines* base,
-                                                 std::string* error) {
-  const auto fail = [&](std::string m) -> std::shared_ptr<const Pipelines> {
-    if (error) *error = std::move(m);
-    return nullptr;
-  };
-  if (base && base->device_ != &device) return fail("the base set was warmed on another device");
-  auto out = std::make_shared<Pipelines>();
-  out->device_ = &device;
-  const gpu::DeviceClass cls = device.deviceClass();
-  // What `base` made is shared only for the same registered item: an implementation or fused form is immutable once
-  // registered and shared by pointer between every snapshot made from the builder that registered it, so the item is
-  // the executable's identity (its modules, entries, render state and pipeline order included). A set holds its items,
-  // so an item's address is never another's while a set that names it lives.
-  const auto make = [&](std::shared_ptr<const void> item, const Executable& e, std::string kind, std::string id,
-                        const std::string& who) {
-    Entry entry;
-    entry.item = std::move(item);
-    const Entry* old = nullptr;
-    if (base)
-      if (auto it = base->entries_.find(std::pair(kind, id)); it != base->entries_.end() && it->second.item == entry.item)
-        old = &it->second;
-    if (old) {
-      entry.made = old->made;
-    } else {
-      for (std::size_t k = 0; k < e.pipelines.size(); ++k) {
-        std::shared_ptr<gpu::Pipeline> p = std::visit(
-            [&](const auto& d) -> std::shared_ptr<gpu::Pipeline> {
-              if constexpr (std::is_same_v<std::decay_t<decltype(d)>, gpu::ComputePipelineDesc>) return device.computePipeline(d);
-              else return device.renderPipeline(d);
-            },
-            e.pipelines[k]);
-        if (!p) return who + ": its pipeline " + std::to_string(k) + " was refused by the device";
-        entry.made.push_back(std::move(p));
-        ++out->created_;
-      }
-    }
-    for (const auto& p : entry.made) entry.raw.push_back(p.get());
-    out->held_ += entry.made.size();
-    out->entries_.emplace(std::pair(std::move(kind), std::move(id)), std::move(entry));
-    return std::string();
-  };
-  for (const auto& ip : registry.implementations()) {
-    const Implementation& i = *ip;
-    if (!i.runs_on(cls)) continue;
-    if (!std::all_of(i.needs.begin(), i.needs.end(), [&](const Need& n) { return n.holds(device.facts()); })) continue;
-    if (std::string e = make(ip, i.exec, i.kind, i.id, "implementation '" + i.id + "' of kind '" + i.kind + "'"); !e.empty())
-      return fail(e);
+TableRow RecordContext::table(const gpu::PassEncoder& encoder) const {
+  if (!tmpl.table) return {};
+  if (recording.pretends_) {  // memory of the context's own: an empty row would say that there is nothing to record
+    const std::uint64_t bytes = sizes.slots[*tmpl.table];
+    recording.row_.resize(bytes + kTableAlign);
+    void* first = recording.row_.data();
+    std::size_t room = recording.row_.size();
+    return {{static_cast<std::byte*>(std::align(kTableAlign, bytes, first, room)), bytes}, 1u << 16};
   }
-  for (const auto& [fid, f] : registry.fused_)
-    if (f->runs_on(cls))
-      if (std::string e = make(f, f->exec, "", f->id, "fused form '" + f->id + "'"); !e.empty()) return fail(e);
-  return out;
-}
-
-const std::vector<gpu::Pipeline*>* Pipelines::of(std::string_view kind, std::string_view id) const {
-  auto it = entries_.find(std::pair(std::string(kind), std::string(id)));
-  return it == entries_.end() ? nullptr : &it->second.raw;
-}
-
-const std::vector<gpu::Pipeline*>* Pipelines::of(const Implementation& i) const {
-  auto it = entries_.find(std::pair(i.kind, i.id));
-  return it == entries_.end() || it->second.item.get() != &i ? nullptr : &it->second.raw;
-}
-
-const std::vector<gpu::Pipeline*>* Pipelines::of(const FusedForm& f) const {
-  auto it = entries_.find(std::pair(std::string(), f.id));
-  return it == entries_.end() || it->second.item.get() != &f ? nullptr : &it->second.raw;
+  for (std::size_t u = 0; u < tmpl.uses.size(); ++u) {
+    const SlotRef& s = tmpl.uses[u].slot;
+    if (s.space != SlotRef::Space::Own || s.index != *tmpl.table || uses[u].empty()) continue;
+    const std::span<std::byte> rows = encoder.stream(uses[u][0]);
+    const std::uint64_t bytes = sizes.slots[s.index], at = row * table_stride(bytes);
+    if (rows.size() < at + bytes) return {};  // a stopped recording's: empty
+    return {rows.subspan(at, bytes), encoder.address(uses[u][0]) + at};
+  }
+  return {};
 }
 
 std::uint32_t parts_of(std::uint64_t bytes, std::uint32_t record_bytes, std::uint64_t limit) {

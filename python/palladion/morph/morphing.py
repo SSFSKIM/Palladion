@@ -72,13 +72,16 @@ import numpy as np
 from palladion.animation._base import ManimAnimation
 from palladion.core import Group as CoreGroup
 from palladion.core import Morph, Path
-from palladion.core.nodes import _Shape
+from palladion.core.nodes import _Shape, Tracked
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject.handle import Mobject, family_nodes, read_only
+from palladion.mobject.handle import Mobject, own_nodes, read_only
 from palladion.mobject.membership import _is_root, _top
 from palladion.theme.constants import OUT
 from palladion.timeline.animation import Change
+
+from palladion.mobject import effects as _effects
+from palladion.paint import node as _gradients
 
 from .family import End, align, tree
 
@@ -241,7 +244,7 @@ class Morphing(ManimAnimation):
             self.morph  # noqa: B018 (made, read only)
         while len(self._nodes) < len(ends):
             self._nodes.append(Morph(_ANY, _ANY, during=None, path_arc=self._path_arc()))
-        replaced = family_nodes([self._replaced()], what)
+        replaced = own_nodes([self._replaced()], what)
         band = replaced[0].base("z_index") if replaced else 0.0
         if grouped:
             self._one_band(replaced)
@@ -262,6 +265,15 @@ class Morphing(ManimAnimation):
             for attr in ("fill_rule", "join", "cap", "miter_limit"):  # the stroke the bake does not carry
                 if drawn is not None and hasattr(drawn, attr):
                     setattr(node, attr, getattr(drawn, attr))
+            blends = {m.blend for m in (_drawn_node(s), _drawn_node(t)) if m is not None}
+            if len(blends) > 1:
+                raise NotImplementedError(f"{what} at {self.site[0]}:{self.site[1]}: its shapes have different blend modes, "
+                                          "and one shape that turns into another has one all through: give both the same, or "
+                                          "fade from one to the other")
+            node.blend = blends.pop() if blends else node.blend
+            for part in _gradients.PARTS:
+                _gradients.join(node, node.source, node.target, part, f"{what} at {self.site[0]}:{self.site[1]}",
+                                self._made_seq)
             if grouped:  # its member's band, among the pairs
                 node.z_index = _band(self._subject(s, t))
             pairs.append(_Pair(s, t, node.source, node.target, node))
@@ -270,17 +282,42 @@ class Morphing(ManimAnimation):
                 node.parent.children.remove(node)
                 node.parent = None
         del self._nodes[len(ends):]
+        if self._group is not None:
+            self._group.node.children[:] = [c for c in self._group.node.children if c.casts is None]
+        self._cast = []  # (a stand-in that casts what the two ends do, the pair whose progress it follows)
         if grouped:
             g = self._group.node
             g.key = child_key(self.key, "morph")
-            g.add(*self._nodes)
+            # What two objects cast is of the whole; what a collection's members cast is of each, given to one pair only
+            # where a member, or the one shape at the other end, is in several.
+            whole, cast = self.mobject.node is not None and self.target_mobject.node is not None, set()
+            for i, (s, t) in enumerate(ends):
+                stand = Mobject(self._nodes[i])
+                if not whole or s.handle is not self.mobject and t.handle is not self.target_mobject:
+                    pair = [None if id(h) in cast else h for h in (s.handle, t.handle)]
+                    cast.update(map(id, (s.handle, t.handle)))
+                    self._casting(stand, *pair, i)
+                g.add(*stand.__dict__.get("_laid_under", ()), self._nodes[i], *stand.__dict__.get("_laid_over", ()))
+            if whole:
+                self._casting(self._group, self.mobject, self.target_mobject, 0)
             g.z_index = band  # the replaced handle's band: the slot passes a rank, not a band
         else:
             if self._single is None or self._single.node is not self._nodes[0]:
                 self._single = Mobject(self._nodes[0])
             self._nodes[0].z_index = band
+            self._casting(self._single, self.mobject, self.target_mobject, 0)
         self._mark_read_only()
         return pairs
+
+    def _casting(self, stand, source, target, i: int) -> None:
+        for name in ("_casts", "_joined", "_laid_under", "_laid_over"):
+            stand.__dict__.pop(name, None)
+        if stand.node is None:
+            return
+        _effects.join(stand, source, target)
+        if "_casts" in stand.__dict__:
+            _effects.tie(stand)
+            self._cast.append((stand, i))
 
     def _mark_read_only(self) -> None:
         """Marks each pair's node read only, owned by the item that writes it (`_owner`),
@@ -495,12 +532,21 @@ class Morphing(ManimAnimation):
                            rate=lambda p, i=i: X.lift(self._progress(p, i, n)))
 
     def changes(self) -> list[Change]:
-        """Each pair's opacity, where it is not 1: `_opacity`'s factor at the pair's progress."""
+        """Each pair's opacity, where it is not 1: `_opacity`'s factor at the pair's progress; and what its gradients
+        hold, from the source's to the target's."""
         pairs = self._ready()
         n = len(pairs)
         out = []
         self._read = {}
+        for stand, i in self._cast:
+            for node, prop, a, b in _effects.joined(stand):
+                out.append(Change(node, prop, lambda p, cur, i=i, a=a, b=b: tuple(
+                    x + (y - x) * self._progress(p, i, n) for x, y in zip(a, b, strict=True))))
         for i, pr in enumerate(pairs):
+            for part in _gradients.PARTS:
+                for node, prop, a, b in _gradients.joined(pr.node, pr.source_node, pr.target_node, part):
+                    out.append(Change(node, prop, lambda p, cur, i=i, a=a, b=b: tuple(
+                        x + (y - x) * self._progress(p, i, n) for x, y in zip(a, b, strict=True))))
             factor = self._opacity_plan(pr, self._read)[0]
             if factor is None:
                 continue
@@ -704,7 +750,7 @@ class Morphing(ManimAnimation):
                         raise NotImplementedError(
                             f"{what} at {site[0]}:{site[1]}: {type(w).__name__} changes its {role}'s opacity "
                             "while it plays; a morph's opacity changing during it is not supported yet. Fade before "
-                            "the morph, or fade the result after it")
+                            f"the morph, or fade the result after it: {compiler.put_in_order(item, w)}")
                     if id(node) in self._read:  # the number its changes read: is it what the timeline holds?
                         held = compiler.held(node, "opacity", at=item)
                         if held is None or float(held[0]) != self._read[id(node)]:
@@ -779,7 +825,7 @@ class Morphing(ManimAnimation):
                     f"{what} at {site[0]}:{site[1]}: {_named(w)} changes the {words} of {end.handle!r} while the "
                     f"morph plays, and across ends of different opacity (Manim's faded copy of a repeated member, "
                     f"or a fade) the morph draws Manim's opacity from each end's {words} where it samples it: play "
-                    f"{_named(w, the=True)} after the morph")
+                    f"{_named(w, the=True)} after the morph: {compiler.put_in_order(item, w)}")
             earlier.append(w)
         if not earlier and not node.clips(prop):
             return
@@ -1265,8 +1311,6 @@ def _ancestors_opacity(node, held=None, record: dict | None = None) -> float | N
 def _faded_by_clip(node) -> bool:
     """Whether a clip written so far writes `node`'s opacity (the property then reads as
     the core's `Tracked`)."""
-    from palladion.core.nodes import Tracked
-
     return isinstance(node.opacity, Tracked)
 
 

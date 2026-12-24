@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Hardware validation first. Only the explicit tail and card-cost jobs
-# then measure; never inherit cost, churn, sharding or a software executor.
+# No inherited cost, churn, sharded or software-executor selection.
 unset PALLADION_GPU_HANG_TESTS PALLADION_GPU_FRAME_CHURN PALLADION_GPU_PIPELINED_RATE \
   PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY PALLADION_GPU_COST \
   PALLADION_GPU_MUTATIONS PALLADION_GPU_EXECUTOR PALLADION_VIEW_TIMING \
@@ -19,13 +18,26 @@ case "${PALLADION_GATE_HOST-}" in
 esac
 suite=ViewControl
 case "${3-pixels}" in
-  pixels) cases=(LegacyOverlayAfterOverlayFree FourMoversWithFixedCameraAndCards DeepColourAndOpeningPick) ;;
+  pixels) cases=(LegacyOverlayAfterOverlayFree FourMoversWithFixedCameraAndCards DeepColourAndOpeningPick Opacity) ;;
   forecast) cases=(ForecastViews) ;;
   capacity) cases=(CapacityViews) ;;
   policy) cases=(PolicyViews) ;;
   requested) cases=(RequestedViews) ;;
   colour) cases=(LargeColour) ;;
-  cards|card-cost) cases=(CardCost) ;;
+  regions) cases=(ViewRegions LargeColour RegionPairs) ;;
+  breakdown) cases=(Breakdown) ;;
+  foldgroup) suite=FoldGroup cases=(Validated) ;;
+  # The gate requires the validated job first and holds the measurement
+  # lock. Do not use the battery here: it would enable Metal validation.
+  regions-time|breakdown-time|foldgroup-time)
+    timing=ViewTiming.LargeColour
+    if [[ $3 == breakdown-time ]]; then timing=ViewTiming.Breakdown; fi
+    if [[ $3 == foldgroup-time ]]; then timing=FoldGroupTiming.Passes; fi
+    export PALLADION_GPU_EXECUTOR="$PALLADION_BATTERY_EXECUTORS" PALLADION_REQUIRE_GPU=1
+    export PALLADION_GPU_NO_VALIDATION=1 PALLADION_VIEW_TIMING=1
+    "$1" --gtest_filter="$timing" --gtest_repeat=1 --gtest_fail_if_no_test_selected |
+      awk -v test="$timing" '/^\[ +OK +\]/ && $4 == test { ok++ } { print } END { if (ok != 1) exit 1 }'
+    exit 0 ;;
   tail) cases=(ParallelTail ParallelTailLarge) ;;
   cycle) cases=(RecycledViews) ;;
   learn) cases=(LearnedViews) ;;
@@ -47,22 +59,14 @@ for test in "${cases[@]}"; do
       }'
 done
 
-case "${3-pixels}" in
-  tail) cost=ParallelTail ;;
-  card-cost) cost=CardCost ;;
-  *) cost= ;;
-esac
-if [[ -n $cost ]]; then
-  # check.sh and the battery run in separate processes: no validation
-  # environment from the first device can leak into the cost device.
+if [[ ${3-} == tail ]]; then
   unset GTEST_FILTER
   mkdir -p "$2/cost"
   # The NVIDIA utilization sample can still include the validation run.
-  # Let that interval expire before (not instead of) the quiet check.
   if [[ $PALLADION_GATE_HOST == l4 ]]; then sleep 2; fi
   tools/measure --quiet-gpu env PALLADION_GPU_EXECUTOR="$PALLADION_BATTERY_EXECUTORS" \
     PALLADION_REQUIRE_GPU=1 PALLADION_GPU_NO_VALIDATION=1 PALLADION_VIEW_TIMING=1 \
-    PALLADION_GPU_ARTIFACTS="$2/cost" "$1" --gtest_filter="ViewCost.$cost" \
+    PALLADION_GPU_ARTIFACTS="$2/cost" "$1" --gtest_filter=ViewCost.ParallelTail \
     --gtest_repeat=1 --gtest_fail_if_no_test_selected 2>&1 | tee "$2/cost.log"
-  grep -q "^\[       OK \] ViewCost\.$cost " "$2/cost.log"
+  grep -q '^\[       OK \] ViewCost\.ParallelTail ' "$2/cost.log"
 fi

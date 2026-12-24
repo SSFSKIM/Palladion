@@ -1,0 +1,147 @@
+// N5 G.1: the overlay node's CPU half for one frame, in the shared frame
+// context (regions::Producers::coverage). The source makes it with the
+// context, giving it the job's outline store and the stream's reuse; the
+// node builds from `sizes` and reads in its CPU work and record.
+//
+// One entry per distinct overlay step, by the step's hash, drawn from the
+// first step that has it, so the ids are the opening step's (an entity
+// enters no hash). An entry is made once, whoever asks, and kept through
+// retries: the streams' contents, or why there are none.
+#pragma once
+#include <array>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+
+#include "palladion/ir/hash.h"
+#include "palladion/render/coverage2d/bin.h"
+#include "palladion/render/coverage2d/layer_view.h"
+#include "palladion/render/coverage2d/streams.h"
+
+namespace palladion::render::regions {
+class FrameContext;
+}
+
+namespace palladion::render::loop {
+class ResidentSet;
+class ResidentStore;
+}
+
+namespace palladion::render::coverage2d {
+
+// The identity group of engine.overlay2d that reads this data. The source
+// makes it only for frames whose preset resolved this group.
+inline constexpr char kGroup[] = "coverage2d";
+
+struct StepData {
+  uint32_t step = 0;  // of the description
+  // Not empty: the step could not be drawn. Nothing below is set then.
+  std::string error;
+  const CpuStep* drawn = nullptr;
+  TileLists lists;
+  bool fresh_executor = false;  // no worker's executor was at hand
+};
+
+// The step as the front passes take it (bin.h), for the member that draws
+// the coverage on the GPU too. Its refusal says why another member has to.
+struct FrontData {
+  uint32_t step = 0;
+  bin::Upload upload;
+};
+
+// Who draws the steps of a frame of fewer path points than CostRow::front_from, where the
+// front passes could. The pixels are the same. Cpu: where the frame's 3D view
+// is what the GPU is busy with.
+enum class LightSteps : uint8_t { Cpu, Gpu };
+
+// Which picture each draw of the frame described last was painted by. The frames of a job share one.
+class PictureHistory {
+ public:
+  using Draw = std::array<uint32_t, 4>;  // the step, the entity, which of its pictures, and which of that one's words
+  // Whether each stands still: its draw isn't known to have had another. They are the last from here on.
+  std::vector<bool> standing(const std::vector<std::pair<Draw, ir::Hash>>& now);
+
+ private:
+  std::mutex mutex_;
+  std::map<Draw, ir::Hash> last_;
+};
+// To keep a frame's standing pictures in the device's resident memory, where each is written once and not with every
+// frame. One that has just changed goes with the frame, as all do without this; the pixels are the same.
+struct KeepPictures {
+  loop::ResidentStore& store;
+  PictureHistory& history;
+  int width, height;
+  CpuResources resources;
+  uint64_t room = uint64_t(1) << 30;  // bytes of that memory they may take; the others go with the frame too
+};
+
+class FrameData {
+ public:
+  // Any store may be missing: strokes are then expanded, tiles drawn, paths
+  // laid out or blurred pictures made afresh, to the same bytes. `layers`: the
+  // frame's, as its nodes name them (frame_layers); without them kept pictures
+  // are drawn on the frame's own pixels. With them the steps below are those
+  // of FrameLayers::drawn, but for `cut` and `laid`.
+  static std::shared_ptr<const FrameData> make(std::shared_ptr<const scene::FrameDescription> frame,
+                                               std::shared_ptr<OutlineStore> outlines = nullptr,
+                                               std::shared_ptr<CpuReuse> reuse = nullptr,
+                                               std::shared_ptr<bin::PathStore> paths = nullptr,
+                                               LightSteps light = LightSteps::Cpu,
+                                               std::shared_ptr<SoftStore> soft = nullptr, const KeepPictures* keep = nullptr,
+                                               std::shared_ptr<const FrameLayers> layers = nullptr);
+  ~FrameData();
+
+  // Draws the step on the first call, with this worker's executor
+  // (regions::WorkerLease) or one made for the call; every call gives the
+  // same entry. `context` must be the frame's own. Null: no such step.
+  const StepData* build(const ir::Hash& step, const regions::FrameContext& context) const;
+  // The entry if it has been built, else null.
+  const StepData* find(const ir::Hash& step) const;
+  // The same for the front passes' input, which draws nothing on the CPU.
+  // Content that cannot be drawn at all is a refusal too: the other member
+  // then names the error.
+  const FrontData* front(const ir::Hash& step, const regions::FrameContext& context) const;
+  const FrontData* find_front(const ir::Hash& step) const;
+  // What a step of the frame is laid of, if it is cut (LayerStack); null: it is drawn as it is.
+  const FrameLayers::Step* cut(const ir::Hash& step) const;
+  // bin::drawn_points of a step; 0 for one the frame does not have.
+  uint64_t points(const ir::Hash& step, const regions::FrameContext& context) const;
+  uint64_t points(const regions::FrameContext& context) const;  // of all of its steps, equal ones once
+  // The finished pixels of a built step, for the member that needs no GPU
+  // coverage. Made on the first call. Null: not built, or built with an error.
+  const Overlay* finished(const ir::Hash& step) const;
+  // The same of a step that is cut, its runs built first, for the tests; nullopt: one has an error, or the step isn't cut.
+  std::optional<Overlay> laid(const ir::Hash& step, const regions::FrameContext& context) const;
+
+  // The description that the steps are of.
+  const std::shared_ptr<const scene::FrameDescription>& drawn() const { return layers_ ? layers_->drawn : frame_; }
+  LightSteps light_steps() const { return light_; }
+  // The pictures that the frame reads from resident memory; null: none.
+  const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
+  size_t steps() const;
+  size_t bytes() const;  // host memory held now
+
+ private:
+  struct Slot;
+  FrameData();
+  Slot* slot(const ir::Hash& step) const;
+
+  std::shared_ptr<const scene::FrameDescription> frame_;
+  std::shared_ptr<OutlineStore> outlines_;
+  std::shared_ptr<CpuReuse> reuse_;
+  std::shared_ptr<bin::PathStore> paths_;
+  std::shared_ptr<SoftStore> soft_;
+  const StepLayers* read(uint32_t step) const { return layers_ ? &layers_->read[step] : nullptr; }
+  std::shared_ptr<const FrameLayers> layers_;
+  std::shared_ptr<const loop::ResidentSet> residents_;
+  ResidentPlaces resident_;
+  LightSteps light_ = LightSteps::Cpu;
+  mutable std::once_flag once_, points_once_;
+  mutable uint64_t points_ = 0;
+  mutable std::unique_ptr<const CpuFrame> drawn_;  // needs the context's extent
+  std::vector<std::unique_ptr<Slot>> slots_;
+};
+
+}  // namespace palladion::render::coverage2d

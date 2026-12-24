@@ -39,6 +39,7 @@ void cover_card(std::span<CardGlyph> glyphs, std::span<const Outline* const> out
 
 // prepare_view without the pass above: Tier 1's own records, byte for byte. For comparisons.
 PreparedView prepare_tier1(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&);
-void cover_cards(PreparedView&, const scene::FrameDescription&);
+// A card read as a picture has no glyphs here, and so keeps out of it.
+void cover_cards(PreparedView&, const scene::FrameDescription&, const Pictured& = {});
 
 }  // namespace palladion::render::view3d::detail

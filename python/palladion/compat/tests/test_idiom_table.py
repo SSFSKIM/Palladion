@@ -8,7 +8,8 @@ import pytest
 import palladion
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401 (fixture)
 from palladion.compat import regen
-from palladion.compat.idioms import top_level
+from palladion.compat.idioms import rows_at, top_level
+from palladion.compat.missing import MISSING
 from palladion.compat.table import ROWS
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VGroup, VMobject
@@ -325,3 +326,39 @@ def test_a_copy_for_become_after_an_animation_of_other_takes_the_changes_it_made
     for f in range(10, len(ev.frames)):
         np.testing.assert_allclose(ev.points("dst", f), ev.points("other", f), atol=1e-9)
         np.testing.assert_allclose(ev.style("dst", f)[:4], ev.style("other", f)[:4], atol=1e-9)
+
+
+@pytest.mark.parametrize("name", sorted(MISSING["top"]))
+def test_a_name_palladion_does_not_have_says_so_and_names_what_it_has(name):
+    """Each form written for a missing name reaches for names that exist."""
+    import re
+
+    from palladion import chart
+
+    call = getattr(palladion, name)
+    with pytest.raises(DiagnosticError, match=f"`{name}` is Manim's, and Palladion has no such name here") as e:
+        call("a.png")
+    assert (e.value.code, e.value.file) == ("MANIM_IDIOM", __file__)
+    named = set(re.findall(r"\b[A-Z][A-Za-z]*[a-z][A-Za-z]*(?=\()|(?<=import )[A-Z]\w+", MISSING["top"][name].form))
+    assert all(hasattr(palladion, n) and n not in MISSING["top"] or hasattr(chart, n) for n in named), named
+
+
+def test_a_missing_scene_class_and_a_missing_scene_method_say_so():
+    with pytest.raises(DiagnosticError, match="ZoomedScene.*camera.frame.animate"):
+        type("Zoom", (palladion.ZoomedScene,), {})
+    with pytest.raises(AttributeError, match="scene.activate_zooming.*camera.frame.animate"):
+        Scene().activate_zooming()
+
+
+@pytest.mark.parametrize("name, form", [("gradient", "set_color_by_gradient"), ("t2c", r"text\.chars\[i:j\]\.set_color")])
+def test_manims_arguments_of_a_text_name_the_form_here(name, form):
+    with pytest.raises(TypeError, match=f"no {name}=.*{form}"):
+        palladion.Text("abc", **{name: {}})
+    with pytest.raises(TypeError, match="no colour=$"):
+        palladion.Text("abc", colour="red")
+
+
+def test_the_rows_of_a_receiver_are_the_askers_own():
+    want = {r.name: r for r in ROWS if (r.receiver, r.check) == ("Mobject", "raise")}
+    rows_at("Mobject").clear()
+    assert rows_at("Mobject") == want and want

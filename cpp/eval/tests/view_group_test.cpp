@@ -1435,7 +1435,7 @@ void expect_invariant(const Variant& v, const std::function<std::vector<std::uin
   for (std::int64_t f = 0; f <= e0->duration(); ++f)
     for (std::uint32_t steps : {1u, 3u}) {
       const auto a = snapshot_of(*e0, f, steps), b = snapshot_of(*e1, f, steps);
-      const auto times = e0->step_times(f, steps);
+      const auto times = e0->step_times(f, {steps});
       for (std::uint32_t k = 0; k < steps; ++k) {
         std::vector<std::uint32_t> out = left_out;
         if (form == RebaseForm::Switch) {
@@ -1625,7 +1625,7 @@ TEST(ViewGroup, AStaticCurveThroughAZoomOf256IsSampledAtMostNineTimes) {
   std::shared_ptr<const EvaluatedPath> at_zero;
   for (std::int64_t f = 0; f <= e->duration(); ++f)
     for (std::uint32_t steps : {1u, 4u, 8u})
-      for (const std::int64_t t : e->step_times(f, steps)) {
+      for (const std::int64_t t : e->step_times(f, {steps})) {
         const auto path = e->evaluate(t).nodes[c.curve].geometry.path;
         ASSERT_TRUE(path);
         if (t == 0) at_zero = path;
@@ -1665,7 +1665,7 @@ TEST(ViewGroup, AMovingCameraRerunsNoPlainPathsGeometry) {
   // In the second interval, where the camera's zoom runs from 1 to 40: frame 27's shutter steps run
   // from a zoom of 14.65 to 16.36, across the octave at 16, so the curve's sampling changes within it.
   const std::int64_t f = 27;
-  const auto times = e->step_times(f, 8);
+  const auto times = e->step_times(f, {8});
   const auto rerun = impl.varying_steps(times.front(), times.back());
   auto reruns = [&](std::uint32_t node, EvalStep::Kind kind) {
     const auto k = step_of(node, kind);
@@ -1725,7 +1725,7 @@ TEST(ViewGroup, AHeldWarpThroughAPanRerunsNoGeometry) {
     return 0u;
   };
   for (std::int64_t f = 11; f < 20; ++f) {
-    const auto times = e->step_times(f, 8);
+    const auto times = e->step_times(f, {8});
     const auto rerun = impl.varying_steps(times.front(), times.back());
     EXPECT_TRUE(std::count(rerun.begin(), rerun.end(), step_of(EvalStep::Kind::Transform))) << f;
     EXPECT_FALSE(std::count(rerun.begin(), rerun.end(), step_of(EvalStep::Kind::Geometry))) << f;
@@ -1777,7 +1777,7 @@ TEST(ViewGroup, AWarpsCaptureDoesNotWaitForTheCamera) {
     // The capture is in the group's coordinates, the inner group's 1.5 included: the square's
     // corners (+-1, +-1) are mapped there and carried back, so at the end each moves by
     // 0.2 * 1.5 * y^2 = 0.3 (0.2 with the scale dropped).
-    const auto path = e->evaluate(e->step_times(15, 1).front()).nodes[warped].geometry.path;
+    const auto path = e->evaluate(e->step_times(15, {1}).front()).nodes[warped].geometry.path;
     ASSERT_TRUE(path);
     std::size_t at = 0, anchors = 0;
     for (const std::uint8_t v : path->verbs) {

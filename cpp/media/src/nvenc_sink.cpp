@@ -3,12 +3,14 @@
 // newer driver accepts). On Linux NVENC runs in synchronous mode: a bitstream is collected with a blocking lock, in
 // encode order. The hand-off contract is in palladion/media/sink.h.
 #include "convert.h"
-#include "mux.h"
+#include "output.h"
 #include "palladion/media/sink.h"
+#include "quantizer.h"
 
 #include <ffnvcodec/dynlink_loader.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 
 #include <unistd.h>
@@ -19,16 +21,22 @@ using namespace palladion::rhi;
 
 namespace {
 
+// What the GPU writes: the renderer's pictures have 8 bits whatever the video's samples have.
+VideoFormat eightBits(VideoFormat f) {
+    f.bits = 8;
+    return f;
+}
+
 class NvencSink final : public FrameSink {
 public:
     NvencSink(Device& dev, const HardwareSinkOptions& o)
-        : dev_(dev), o_(o), pitch_((o.format.width + 255) / 256 * 256), convert_(dev, o.format, pitch_) {
+        : dev_(dev), o_(o), pitch_((o.format.width + 255) / 256 * 256), convert_(dev, eightBits(o.format), pitch_) {
         if (!convert_.ok()) {
             fail(convert_.error);
             return;
         }
         if (!open()) return;
-        mux_ = startMp4Muxer(o.ffmpeg, o.format, o.output, &error_);
+        out_ = BitstreamOutput::open(o, &error_);
     }
     ~NvencSink() override {
         if (!finished_) finish();
@@ -103,7 +111,8 @@ public:
             nv("nvEncEncodePicture (end of stream)", fl_.nvEncEncodePicture(enc_, &eos));
             pop();
         }
-        if (mux_ && !mux_->close()) fail(mux_->diagnostics());
+        if (out_ && !out_->close()) fail(out_->diagnostics());
+        const auto closed = std::chrono::steady_clock::now();
         if (ok() && stats_.frames != next_)
             fail("the encoder returned " + std::to_string(stats_.frames) + " of " + std::to_string(next_) + " frames");
         // NVENC and CUDA let go of every buffer (whatever is still queued after a failure completes or is abandoned
@@ -118,6 +127,7 @@ public:
                 s.handedOff = 0;
             }
         if (enc) dev_.settle(dev_.submit(enc));
+        stats_.afterFileNs = uint64_t(std::chrono::nanoseconds(std::chrono::steady_clock::now() - closed).count());
         return ok();
     }
 
@@ -207,27 +217,33 @@ private:
             return false;
         const uint32_t gop = o_.keyframeInterval ? o_.keyframeInterval : std::max(1u, 2 * f.rate.num / f.rate.den);
         NV_ENC_CONFIG& c = pc.presetCfg;
-        c.profileGUID = NV_ENC_HEVC_PROFILE_MAIN_GUID;
+        // A video of 10 bits: NVENC reads the NV12 and codes each sample as four times its value.
+        const bool ten = f.bits == 10;
+        c.profileGUID = ten ? NV_ENC_HEVC_PROFILE_MAIN10_GUID : NV_ENC_HEVC_PROFILE_MAIN_GUID;
         c.gopLength = gop;
         c.frameIntervalP = 1;  // I and P only: frames leave in presentation order
         c.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CONSTQP;
-        c.rcParams.constQP = {o_.qp, o_.qp, o_.qp};
+        const Quantizer q = quantizer(o_.qp, f);
+        c.rcParams.constQP = {q.qp, q.qp, q.qp};
+        c.rcParams.cbQPIndexOffset = c.rcParams.crQPIndexOffset = q.chroma;
         c.rcParams.enableLookahead = 0;
         auto& h = c.encodeCodecConfig.hevcConfig;
         h.idrPeriod = gop;
         h.repeatSPSPPS = 1;  // parameter sets before every IDR: the elementary stream stands alone
         h.chromaFormatIDC = 1;
-        h.inputBitDepth = h.outputBitDepth = NV_ENC_BIT_DEPTH_8;
+        h.inputBitDepth = NV_ENC_BIT_DEPTH_8;
+        h.outputBitDepth = ten ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
+        const ColourTags& tags = videoTags(f.output);
         auto& v = h.hevcVUIParameters;
         v.videoSignalTypePresentFlag = 1;
         v.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
-        v.videoFullRangeFlag = kVideoTags.fullRange ? 1 : 0;
+        v.videoFullRangeFlag = tags.fullRange ? 1 : 0;
         v.colourDescriptionPresentFlag = 1;
-        v.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES(kVideoTags.primaries);
-        v.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC(kVideoTags.transfer);
-        v.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS(kVideoTags.matrix);
+        v.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES(tags.primaries);
+        v.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC(tags.transfer);
+        v.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS(tags.matrix);
         v.chromaSampleLocationFlag = 1;
-        v.chromaSampleLocationTop = v.chromaSampleLocationBot = kVideoTags.chromaLocation;
+        v.chromaSampleLocationTop = v.chromaSampleLocationBot = tags.chromaLocation;
         NV_ENC_INITIALIZE_PARAMS ip{NV_ENC_INITIALIZE_PARAMS_VER};
         ip.encodeGUID = codec;
         ip.presetGUID = preset;
@@ -322,6 +338,7 @@ private:
             pp.outputBitstream = f.slot->bitstream;
             pp.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
             pp.inputTimeStamp = f.frame;
+            if (out_->startsPart(f.frame)) pp.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
             ok = nv("nvEncEncodePicture", fl_.nvEncEncodePicture(enc_, &pp));
             f.slot->encoding = ok;
             f.slot->encodedFrom = f.serial;
@@ -344,6 +361,7 @@ private:
         if (ok) {
             const auto* b = static_cast<const uint8_t*>(lb.bitstreamBufferPtr);
             std::vector<uint8_t> bytes(b, b + lb.bitstreamSizeInBytes);
+            const bool key = lb.pictureType == NV_ENC_PIC_TYPE_IDR;
             ok = nv("nvEncUnlockBitstream", fl_.nvEncUnlockBitstream(enc_, s.bitstream));
             // NVENC read the buffer behind CUDA's wait on the timeline, which a failed submission passes too (C1
             // K2.g): its frame's bitstream is not written, and the stream fails (later frames may predict from it).
@@ -358,7 +376,7 @@ private:
             if (ok && error_.empty()) {
                 stats_.bitstreamBytes += bytes.size();
                 ++stats_.frames;
-                if (mux_ && !mux_->write(std::move(bytes))) ok = fail("the muxer stopped reading: " + mux_->diagnostics());
+                if (out_ && !out_->write(std::move(bytes), key)) ok = fail("the output failed: " + out_->diagnostics());
             }
         }
         if (s.mapped) {
@@ -424,7 +442,7 @@ private:
     CUexternalSemaphore timeline_ = nullptr;
     void* enc_ = nullptr;
     std::vector<Slot> slots_;
-    std::unique_ptr<ChildProcess> mux_;
+    std::unique_ptr<BitstreamOutput> out_;
     Pending open_, deferred_;
     uint64_t next_ = 0;
     bool finished_ = false;

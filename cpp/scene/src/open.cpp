@@ -8,11 +8,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
+#include <set>
 #include <span>
 
 #include "palladion/ir/container.h"
 #include "palladion/scene/frame_program.h"
 #include "program.h"
+#include "shaders.h"
 #include "writer.h"
 
 namespace palladion::scene {
@@ -36,9 +39,56 @@ OpenedScene::~OpenedScene() = default;
 
 const eval::SceneEvaluator& OpenedScene::evaluator() const { return *impl_->evaluator; }
 std::int64_t OpenedScene::duration() const { return impl_->evaluator->duration(); }
-const ir::Hash& OpenedScene::package_hash() const { return impl_->container.package_hash; }
+const ir::Hash& OpenedScene::package_hash() const { return impl_->package->container().package_hash; }
+const ir::Container& OpenedScene::container() const { return impl_->package->container(); }
 const OpenStages& OpenedScene::stages() const { return impl_->stages; }
 const OpenCounts& OpenedScene::counts() const { return impl_->counts; }
+// What the arrays counted here point to is about as much again.
+std::size_t OpenedScene::held_bytes() const {
+  return 2 * (impl_->package->held_bytes() + impl_->counts.resident_scene_bytes);
+}
+
+std::vector<ir::Hash> OpenedScene::meshes() const {
+  std::vector<ir::Hash> out;
+  std::set<ir::Hash> seen;
+  for (const auto& n : impl_->e->nodes)
+    if (n.geometry.kind == eval::NodeGeometry::Kind::Mesh && seen.insert(n.geometry.resource).second)
+      out.push_back(n.geometry.resource);
+  return out;
+}
+
+bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
+
+std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
+  std::vector<Formula> out;
+  std::set<Formula> seen;
+  for (const auto& n : impl_->e->nodes) {
+    if (n.geometry.kind != eval::NodeGeometry::Kind::Kernel) continue;
+    Formula f{n.kernel.hash, {n.kernel.outputs.begin(), n.kernel.outputs.end()}};
+    if (seen.insert(f).second) out.push_back(std::move(f));
+  }
+  return out;
+}
+
+OpenedScene::FormulaCounts OpenedScene::formula_counts() const {
+  FormulaCounts out;
+  auto t = Clock::now();
+  const eval::Formulas& f = *impl_->formulas();
+  out.index_ms = ms_since(t);
+  t = Clock::now();
+  const eval::Formulas::Counts c = f.counts();
+  out.make_ms = ms_since(t);
+  out.programs = c.groups, out.formulas = c.formulas, out.refused = c.refused, out.nodes = c.nodes;
+  out.ops = c.ops, out.runs = c.runs, out.bytes = c.bytes;
+  return out;
+}
+
+const std::shared_ptr<const eval::Formulas>& OpenedScene::Impl::formulas() const {
+  std::call_once(formulas_once, [&] {
+    formulas_made = std::make_shared<const eval::Formulas>(*e, resident.nodes, varies->labels());
+  });
+  return formulas_made;
+}
 
 std::shared_ptr<const OpenedScene> OpenedScene::open_file(const std::filesystem::path& path,
                                                           ir::Diagnostics& diagnostics, const OpenOptions& options) {
@@ -57,7 +107,13 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_file(const std::filesystem:
 
 std::shared_ptr<const OpenedScene> OpenedScene::open(std::vector<std::uint8_t> bytes, ir::Diagnostics& diagnostics,
                                                      const OpenOptions& options) {
-  return open_bytes(std::move(bytes), false, diagnostics, options);
+  const auto t = Clock::now();
+  auto package = eval::OpenedPackage::open(std::move(bytes), diagnostics);
+  if (!package) return nullptr;
+  const double verify_ms = ms_since(t);
+  auto out = open(std::move(package), diagnostics, options);
+  if (out) const_cast<OpenStages&>(out->impl_->stages).verify_ms = verify_ms;  // before anyone shares it
+  return out;
 }
 
 namespace detail {
@@ -82,22 +138,14 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned) {
 
 }  // namespace detail
 
-std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint8_t> bytes, bool verified,
-                                                           ir::Diagnostics& diagnostics, const OpenOptions& options) {
+std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval::OpenedPackage> package,
+                                                     ir::Diagnostics& diagnostics, const OpenOptions& options) {
   std::shared_ptr<OpenedScene> out(new OpenedScene());
   Impl& o = *out->impl_;
-  o.bytes = std::move(bytes);
+  o.package = std::move(package);
 
   auto t = Clock::now();
-  auto container = ir::parse_container(o.bytes, verified ? ir::Verify::Structure : ir::Verify::Full, diagnostics);
-  if (!container) return nullptr;
-  o.container = std::move(*container);
-  // The same bytes a full verification accepted: the evaluator need not verify them again.
-  if (verified && o.container.built()) o.container.verified = ir::Verify::Full;
-  o.stages.verify_ms = ms_since(t);
-
-  t = Clock::now();
-  o.evaluator = eval::SceneEvaluator::create(o.container, diagnostics);
+  o.evaluator = o.package->evaluator(diagnostics);
   if (!o.evaluator) return nullptr;
   o.stages.create_ms = ms_since(t);
   o.e = &eval::impl_of(*o.evaluator);
@@ -107,13 +155,19 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
     return nullptr;
   }
 
+  if (e.effects) {
+    auto plan = detail::shader_plan(e, diagnostics);
+    if (!plan) return nullptr;
+    o.shaders = std::make_shared<const detail::ShaderPlan>(std::move(*plan));
+  }
+
   t = Clock::now();
   const detail::Carry carry = detail::carry_of(e, options);
   o.varies = std::make_unique<detail::Varies>(e, options.every_step_varies, &carry, options.unknown_read);
   o.stages.analysis_ms = ms_since(t);
 
   t = Clock::now();
-  o.resident_time = o.evaluator->step_times(0, 1)[0];
+  o.resident_time = o.evaluator->step_times(0, {})[0];
   o.resident = e.evaluate(o.resident_time);
   o.resident.in_frame.clear();
   o.stages.resident_ms = ms_since(t);
@@ -122,9 +176,15 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
   const std::size_t count = e.nodes.size();
   for (std::uint32_t i = 0; i < count; ++i) {
     const eval::NodePrep& p = e.nodes[i];
-    if (p.kind == schema::NodeKind::Surface || p.card == std::int32_t(i)) o.tier1_nodes.push_back(i);
+    if (p.kind == schema::NodeKind::Surface) o.parts3.nodes.push_back(i);
+    if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
   }
+  o.parts3.part(o.varies->nodes_varying());
+  o.varies->index_presence(o.resident, &o.parts3);
+  o.stages.presence_ms = ms_since(t);
+
+  t = Clock::now();
   // The paint order (D6): a node whose ZIndex or PaintRank step can vary is a mover; every other
   // node's rank is the resident scene's at every instant.
   std::int32_t view_transform = -1;  // the view group's transform step
@@ -133,15 +193,15 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
     const detail::EvalStep& step = e.order[s];
     if (step.kind == detail::EvalStep::Kind::Property &&
         (step.property == schema::PropertyId::ZIndex || step.property == schema::PropertyId::PaintRank) &&
+        e.nodes[step.node].part == schema::Part::Content &&  // a clip's place and a mask's are fixed
         o.varies->step_ever(s))
       rank_varies[step.node] = 1;
     if (step.kind == detail::EvalStep::Kind::Transform && step.node == e.view_group) view_transform = std::int32_t(s);
   }
   {
     auto key = [&](std::uint32_t i) {
-      auto z = [](double v) { return std::isnan(v) ? 0.0 : v; };
       const detail::EvaluatedNode& n = o.resident.nodes[i];
-      return std::pair{z(n[schema::PropertyId::ZIndex][0]), z(n[schema::PropertyId::PaintRank][0])};
+      return eval::paint_key(e.nodes[i].part, n[schema::PropertyId::ZIndex][0], n[schema::PropertyId::PaintRank][0]);
     };
     std::vector<std::uint32_t> skeleton(count, 0), segment_of(count, 0);
     std::uint32_t segment = 0;
@@ -151,6 +211,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
       std::vector<std::uint32_t> constant;  // places in `list`
       const std::size_t first_mover = o.movers.size();
       for (std::uint32_t k = 0; k < list.size(); ++k) {
+        if (e.nodes[list[k]].part == schema::Part::Source) continue;  // no frame paints it
         if (!rank_varies[list[k]]) {
           constant.push_back(k);
           continue;
@@ -220,6 +281,9 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
   o.draw_slot.assign(count, -1);
   o.geometry_slot.assign(count, -1);
   o.constant_geometry.assign(count, 0);
+  if (e.pictures) o.picture_slot.assign(count, -1);
+  for (std::uint32_t i = 0; e.pictures && i < count; ++i)
+    if (e.nodes[i].pictured) o.picture_slot[i] = std::int32_t(o.picture_slots++);
   o.scene_map_at.assign(count, -1);
   bool overlay_resident = o.order_static;
   for (std::uint32_t i = 0; i < count; ++i) {
@@ -235,7 +299,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
     if (geometry_varies && !warped && !p.surface && e.masked.empty() && !(p.curve && p.in_framed_box) &&
         (p.curve || p.expr_path.per_instant || p.morph || p.ops.any))
       o.geometry_slot[i] = std::int32_t(o.geometry_slots++);
-    if (p.embedding != schema::Embedding::Screen) continue;
+    if (p.embedding != schema::Embedding::Screen || p.sourced) continue;
     o.record_resident[i] = !o.varies->node_varies(i) && !(p.lattice && view_moves);
     overlay_resident = overlay_resident && o.record_resident[i];
     if (o.record_resident[i]) {
@@ -268,6 +332,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
   // A resident node under the moving group writes the plain form in view, which K5.d's switch and the
   // header's range decide per step (Writer::exceptions): the overlay is walked, not one realization.
   if (!o.inexact.empty()) overlay_resident = false;
+  // A group whose fade, or whose clip's or mask's visibility, varies is another one per step over draws that hold.
+  for (std::uint32_t i : e.grouped) overlay_resident = overlay_resident && !o.varies->node_varies(i);
   o.overlay_resident = overlay_resident;
   // D18: what a draw in view reads of the view group is its header's, so the group's transform and
   // stroke scale, and what follows from them down the tree, rewrite none of its records.
@@ -347,6 +413,13 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
       flush(run_at);
       sg.walk_end = std::uint32_t(o.walk.size());
     }
+    for (std::size_t r = 0; !e.grouped.empty() && r + 1 < o.run_starts.size(); ++r) {
+      o.run_group_starts.push_back(std::uint32_t(o.run_groups.size()));
+      for (std::uint32_t at = o.run_starts[r]; at < o.run_starts[r + 1]; ++at)
+        if (const std::int32_t g = e.group_of[o.run_nodes[at]]; at == o.run_starts[r] || o.run_groups.back().second != g)
+          o.run_groups.emplace_back(at - o.run_starts[r], g);
+    }
+    o.run_group_starts.push_back(std::uint32_t(o.run_groups.size()));
     // D19: the walk's owned nodes that are not exact, in stretches of consecutive items, so a
     // worker decides K5.d's switch for their kept records by one bound per stretch.
     if (!o.inexact.empty()) {
@@ -370,6 +443,119 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
       close();
     }
   }
+  // The presence row's walk (Impl::walk_ranges, Impl::walk_movers): per epoch of the outermost Check items' presence
+  // and the movers', every item but those of them absent over it, each with its subtree, and the movers present.
+  {
+    using Walk = Impl::Walk;
+    using Range = Impl::WalkRange;
+    constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min(), kMax = std::numeric_limits<std::int64_t>::max();
+    std::vector<std::uint32_t> outer;  // the outermost Check items, in walk order
+    std::vector<Range> gaps;           // the stretches of items between them, always visited
+    const bool on = o.varies->presence();
+    if (on)
+      for (const Impl::Segment& sg : o.segments)
+        for (std::uint32_t w = sg.walk_begin; w < sg.walk_end;) {
+          if (o.walk[w].kind == Walk::Kind::Check) {
+            outer.push_back(w);
+            w = o.walk[w].end;
+            continue;
+          }
+          if (!gaps.empty() && gaps.back().end == w)
+            ++gaps.back().end;
+          else
+            gaps.push_back({w, w + 1});
+          ++w;
+        }
+    // Items 0 .. outer.size() - 1 are the outermost checks, then the movers.
+    const std::uint32_t movers = std::uint32_t(o.movers.size()), shown_count = std::uint32_t(outer.size()) + movers;
+    struct Event {
+      std::int64_t frame;
+      std::uint32_t item;
+      bool on;
+    };
+    std::vector<Event> events;
+    std::vector<char> shown(shown_count, on ? 0 : 1);
+    if (on) {
+      auto spans = [&](std::uint32_t item, const detail::Varies::Frames& f) {
+        for (const auto& [a, b] : f) {
+          if (a == kMin)
+            shown[item] = 1;
+          else
+            events.push_back({a, item, true});
+          if (b != kMax) events.push_back({b, item, false});
+        }
+      };
+      for (std::uint32_t k = 0; k < outer.size(); ++k) spans(k, o.varies->present(o.walk[outer[k]].index));
+      for (std::uint32_t m = 0; m < movers; ++m) spans(std::uint32_t(outer.size()) + m, o.varies->present(o.movers[m].node));
+    }
+    std::sort(events.begin(), events.end(), [](const Event& x, const Event& y) { return x.frame < y.frame; });
+    std::set<std::uint32_t> present;
+    for (std::uint32_t k = 0; k < shown_count; ++k)
+      if (shown[k]) present.insert(k);
+    o.walk_epoch_at.assign(1, 0);
+    o.walk_mover_at.assign(1, 0);
+    auto add = [](std::vector<Range>& to, std::size_t begin, std::uint32_t a, std::uint32_t b) {
+      if (to.size() > begin && to.back().end == a)
+        to.back().end = b;
+      else
+        to.push_back({a, b});
+    };
+    auto same = [](const std::vector<Range>& v, std::size_t a, std::size_t b, std::size_t end) {
+      return end - b == b - a && std::equal(v.begin() + std::ptrdiff_t(b), v.begin() + std::ptrdiff_t(end),
+                                            v.begin() + std::ptrdiff_t(a),
+                                            [](const Range& x, const Range& y) { return x.begin == y.begin && x.end == y.end; });
+    };
+    auto emit = [&](std::int64_t frame) {
+      const std::size_t wb = o.walk_ranges.size(), mb = o.walk_movers.size();
+      if (outer.empty()) {
+        if (!o.walk.empty()) o.walk_ranges.push_back({0, std::uint32_t(o.walk.size())});
+      } else {
+        auto g = gaps.begin();
+        for (auto it = present.begin(); it != present.end() && *it < outer.size(); ++it) {
+          const std::uint32_t w = outer[*it];
+          for (; g != gaps.end() && g->begin < w; ++g) add(o.walk_ranges, wb, g->begin, g->end);
+          add(o.walk_ranges, wb, w, o.walk[w].end);
+        }
+        for (; g != gaps.end(); ++g) add(o.walk_ranges, wb, g->begin, g->end);
+      }
+      for (auto it = present.lower_bound(std::uint32_t(outer.size())); it != present.end(); ++it) {
+        const std::uint32_t m = *it - std::uint32_t(outer.size());
+        add(o.walk_movers, mb, m, m + 1);
+      }
+      if (frame != kMin) {
+        const std::size_t e = o.walk_epoch_at.size() - 2;  // the epoch before
+        if (same(o.walk_ranges, o.walk_epoch_at[e], wb, o.walk_ranges.size()) &&
+            same(o.walk_movers, o.walk_mover_at[e], mb, o.walk_movers.size())) {
+          o.walk_ranges.resize(wb);
+          o.walk_movers.resize(mb);
+          return;
+        }
+        o.walk_epoch_first.push_back(frame);
+      }
+      o.walk_epoch_at.push_back(std::uint32_t(o.walk_ranges.size()));
+      o.walk_mover_at.push_back(std::uint32_t(o.walk_movers.size()));
+    };
+    o.walk_epoch_first.assign(1, kMin);
+    emit(kMin);
+    constexpr std::size_t kMostRanges = std::size_t(1) << 24;  // as Varies' stretches: one epoch beyond it
+    for (std::size_t k = 0; k < events.size();) {
+      const std::int64_t frame = events[k].frame;
+      for (; k < events.size() && events[k].frame == frame; ++k)
+        if (events[k].on)
+          present.insert(events[k].item);
+        else
+          present.erase(events[k].item);
+      emit(frame);
+      if (o.walk_ranges.size() + o.walk_movers.size() > kMostRanges) {  // every item and mover, asked of present()
+        o.walk_epoch_first = {kMin};  // fresh tables: the capped ones' memory freed
+        o.walk_ranges = std::vector<Range>(o.walk.empty() ? 0 : 1, Range{0, std::uint32_t(o.walk.size())});
+        o.walk_movers = std::vector<Range>(movers ? 1 : 0, Range{0, movers});
+        o.walk_epoch_at = {0, std::uint32_t(o.walk_ranges.size())};
+        o.walk_mover_at = {0, std::uint32_t(o.walk_movers.size())};
+        break;
+      }
+    }
+  }
   // D6: a worker scene owns the nodes a step that can vary writes, and reads every other node
   // from the resident scene.
   o.place.assign(count, -1);
@@ -385,7 +571,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
     }
   detail::check_place(o.place, o.owned.size());
   o.resident.in_frame.clear();  // the scene maps' framed products: published empty (D6)
-  o.resident_set = std::make_shared<detail::Resident>(count, o.run_starts.empty() ? 0 : o.run_starts.size() - 1);
+  o.resident_set = o.empty_generation();
   o.stages.records_ms = ms_since(t);
 
   o.counts.nodes = std::uint32_t(count);
@@ -396,10 +582,18 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
   o.counts.paint_order_static = o.order_static;
   o.counts.overlay_resident = o.overlay_resident;
   o.counts.memo_nodes = o.geometry_slots;
+  o.counts.objects3 = std::uint32_t(o.parts3.nodes.size());
+  o.counts.parts3 = std::uint32_t(o.parts3.parts.size());
   o.counts.resident_scene_bytes = scene_bytes(o.resident);
   o.counts.carry = carry.off;
   o.counts.carry_why = carry.why;
   o.counts.camera_moves = camera_moves;
+  o.counts.presence = o.varies->presence();
+  o.counts.presence_off = o.varies->presence_off();
+  o.counts.presence_epochs = o.varies->epochs();
+  o.counts.presence_ranges = o.varies->ranges();
+  o.counts.walk_epochs = std::uint32_t(o.walk_epoch_first.size());
+  o.counts.walk_ranges = std::uint32_t(o.walk_ranges.size());
   for (std::uint32_t i = 0; i < count; ++i) {
     if (!e.nodes[i].in_view) continue;
     ++o.counts.under_group;
@@ -444,8 +638,7 @@ SlotCounts OpenedScene::slot_counts() const {
 }
 
 void OpenedScene::empty_slots() const {
-  const std::size_t runs = impl_->run_starts.empty() ? 0 : impl_->run_starts.size() - 1;
-  auto fresh = std::make_shared<detail::Resident>(impl_->e->nodes.size(), runs);
+  auto fresh = impl_->empty_generation();
   // Freed outside the lock, when no frame or description holds them: the old generation and the
   // workers' holds on it (a worker holds its own weakly, so one that never describes again keeps
   // nothing alive).
@@ -466,6 +659,7 @@ std::shared_ptr<const detail::ResidentHold> OpenedScene::Impl::hold(std::shared_
   std::lock_guard lock(resident_mutex);
   epoch = resident_epoch.load(std::memory_order_relaxed);
   h->generation = resident_set;
+  h->held3.resize(parts3.parts.size());
   resident_holds.push_back(h);
   return h;
 }
@@ -500,14 +694,27 @@ RealizedSlots OpenedScene::realized() const {
   return out;
 }
 
-bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, std::uint32_t shutter_steps) const {
+bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, const eval::Shutter& shutter) const {
   const eval::SceneEvaluator& ev = *impl_->evaluator;
-  if (shutter_steps == 0 || !ev.grid().frame_in_range(a) || !ev.grid().frame_in_range(b)) return false;
+  if (!shutter.fault().empty() || !ev.grid().frame_in_range(a) || !ev.grid().frame_in_range(b)) return false;
   if (a > b) std::swap(a, b);
-  const std::vector<std::int64_t> ta = ev.step_times(a, shutter_steps), tb = ev.step_times(b, shutter_steps);
+  const std::vector<std::int64_t> ta = ev.step_times(a, shutter), tb = ev.step_times(b, shutter);
   if (ta.front() == tb.back()) return true;  // one instant: nothing can change inside it
   detail::Varies::Scratch scratch = impl_->varies->scratch();
-  return !impl_->varies->any(detail::Span{ta.front(), tb.back()}, scratch);
+  return impl_->varies->holds(a, b, detail::Span{ta.front(), tb.back()}, scratch);
+}
+
+// Two neighbours are one run when they need the same steps and none of those changes from the first step of the one to
+// the last of the other. Neighbours' spans overlap, so what holds over each of them holds over all of them together.
+std::vector<OpenedScene::Run> OpenedScene::runs(std::int64_t first, std::int64_t end, const eval::Shutter& shutter) const {
+  std::vector<Run> out;
+  impl_->varies->runs(first, end, shutter, out);
+  return out;
+}
+
+std::size_t OpenedScene::Impl::walk_epoch(std::int64_t frame) const {
+  if (walk_epoch_first.size() < 2) return 0;
+  return std::size_t(std::upper_bound(walk_epoch_first.begin(), walk_epoch_first.end(), frame) - walk_epoch_first.begin() - 1);
 }
 
 }  // namespace palladion::scene

@@ -61,6 +61,7 @@ class GrowFromPoint(Recorded):
         if not by_parts:
             self._start(target)
         if self.point_color is not None:
+            target._keeps_pictures = True  # as `Indicate`'s
             target.set_color(self.point_color)
 
     def _set_up(self) -> dict:
@@ -209,8 +210,7 @@ class SpinInFromNothing(GrowFromCenter):
     def _more(self) -> dict:
         h = self.mobjects[0]
         return {"centre": D.captured_point(self.target, h, C.ORIGIN),
-                "nodes": D.placed(h, type(self).__name__, D.drawn(h, self.lag_ratio), turns=bool(self._theta()),
-                                  scales=True)}
+                "nodes": D.placed(h, type(self).__name__, D.drawn(h, self.lag_ratio), turns=bool(self._theta()))}
 
     def changes(self) -> list[Change]:
         made = self._ready()

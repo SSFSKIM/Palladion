@@ -50,8 +50,9 @@ with a smaller radius and with a more lenient card test. Trace covers the graph 
 **L4, the opt-in version at `69d4eea4f`** (run `20261222-005024-advisor-635-gate-69d4eea-44195`):
 2,304 cards of 16 marks 11/32 pixel wide, 8 steps, 3840×2160. GPU +1.4 to +1.9 ms in about 370.
 Upload 21 → 87–90 ms of CPU, because it bounded each mark again at every step. The second group's
-pipelines took 0.54 ms to warm. This version removes both; it has not been timed yet. See the
-[cost protocol](../2026-12-22-view3d-card-cost.md).
+pipelines took 0.54 ms to warm. This version removes both; its own times are in the
+[cost ledger](../2026-12-22-view3d-card-cost.md).
 
-**Not yet run on hardware at this version:** `n4-view3d-pixels`, the Tier 1 record comparison and
-`n4-view3d-card-cost`, on both backends.
+**Cards read as pictures** (the 50th landing, off by default) have no glyphs, so this pass does not meet
+them. Lit and leaning cards, moving ones and those the 2D front passes refuse are still drawn from their
+paths, and are what it is for. There it also heeds the depth that the order among cards gives them.

@@ -29,6 +29,36 @@ std::optional<std::size_t> stray_pipeline(const Executable& e) {
   return std::nullopt;
 }
 
+/// Whether two modules hold the same code, on both targets, whatever they are called. One with no code is only itself.
+bool same_code(const std::shared_ptr<const gpu::ShaderModule>& a, const std::shared_ptr<const gpu::ShaderModule>& b) {
+  if (a == b) return true;
+  return a && b && !(a->spirv.empty() && a->msl.empty()) && a->spirv == b->spirv && a->msl == b->msl;
+}
+
+/// Whether all that `a` runs of its module `m` runs in `b` too: the same code, from the same entry points.
+bool runs_too(const Executable& a, const std::shared_ptr<const gpu::ShaderModule>& m, const Executable& b) {
+  if (std::none_of(b.modules.begin(), b.modules.end(), [&](const auto& x) { return same_code(m, x); })) return false;
+  const auto module = [](const auto& p) { return std::visit([](const auto& d) { return d.module; }, p); };
+  const auto entries = [](const auto& p) -> std::pair<std::string, std::string> {
+    if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&p)) return {c->entry, {}};
+    const auto& r = std::get<gpu::RenderPipelineDesc>(p);
+    return {r.vertex, r.fragment};
+  };
+  return std::all_of(a.pipelines.begin(), a.pipelines.end(), [&](const auto& p) {
+    return module(p) != m || std::any_of(b.pipelines.begin(), b.pipelines.end(), [&](const auto& q) {
+      return p.index() == q.index() && entries(p) == entries(q) && same_code(m, module(q));
+    });
+  });
+}
+
+/// A module of `e` without the noContract mark that `shared` does not excuse, by name, or "".
+template <class Shared>
+std::string unmarked(const Executable& e, const Shared& shared) {
+  for (const auto& m : e.modules)
+    if (!m || (!m->noContract && !shared(m))) return m ? m->id : std::string("(null)");
+  return {};
+}
+
 const char* class_name(gpu::DeviceClass c) { return gpu::className(c); }
 
 /// The bytes one registered item adds to the registry's content hash.
@@ -52,6 +82,10 @@ class Item {
     text(f.id).text(f.rounding).u8(f.surface).u32(std::uint32_t(f.components.size()));
     for (const Component& c : f.components)
       text(c.name).u8(std::uint8_t(c.kind)).u32(std::uint32_t(c.format)).u32(c.usage).u32(c.record_bytes).u8(std::uint8_t(c.memory));
+    // What defines a component, only where one does, after everything else, so that a form with none keeps its item.
+    for (std::size_t k = 0; k < f.components.size(); ++k)
+      if (const std::string& by = f.components[k].defined_by; !by.empty()) u32(std::uint32_t(k)).text(by);
+    if (f.names_inputs) u32(~0u).text("names inputs");
     return *this;
   }
   Item& raster(const Raster& r) {
@@ -80,6 +114,8 @@ class Item {
     u8(bool(k.reach)).u8(k.entity.has_value()).u8(k.entity ? std::uint8_t(*k.entity) : 0);
     u8(std::uint8_t(k.reuse)).u8(k.stochastic);
     if (k.frame_cache) u8(1);  // only when declared, so no other kind's item moves
+    for (std::size_t p = 0; p < k.inputs.size(); ++p)
+      if (k.inputs[p].other_contexts) u8(2).u32(std::uint32_t(p));  // likewise
     return *this;
   }
   Item& exec(const Executable& e) {
@@ -88,6 +124,7 @@ class Item {
     u8(e.pointwise.has_value());
     if (e.pointwise) text(e.pointwise->function).text(e.pointwise->rounding);
     u8(e.regional);  // a plan's runs follow it (L8)
+    if (e.plan_published) text("plan published");
     return *this;
   }
   std::vector<std::uint8_t> b;
@@ -135,6 +172,12 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
   if (!form_known(*this, i.forms.main) || !form_known(*this, i.forms.ids))
     return fail(error, who + " writes a form that is not registered");
   if (!i.forms.ids.empty() && !k.ids) return fail(error, who + " names an ids form, and the kind has no ids port");
+  if (const Form* ids = form(i.forms.ids))
+    for (const Component& c : ids->components)
+      if (!c.defined_by.empty())
+        return fail(error, who + " writes its ids in form '" + ids->id + "', whose component '" + c.name +
+                               "' is defined only where '" + c.defined_by +
+                               "' says so (Component::defined_by): the lowering checks no reader of ids for that");
   if (!i.forms.inputs.empty() && i.forms.inputs.size() != k.inputs.size())
     return fail(error, who + " names forms for " + std::to_string(i.forms.inputs.size()) + " input ports of " +
                            std::to_string(k.inputs.size()));
@@ -153,12 +196,17 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
                              i.group_id() + "': what one member stores another must read");
   for (const auto& [fid, f] : fused_)
     for (const ChainLink& link : f->chain)
-      if (link.kind == i.kind && link.group == i.group_id())
-        for (const auto& m : i.exec.modules)
-          if (!m || !m->noContract)
-            return fail(error, who + " joins group '" + link.group + "', which fused form '" + fid +
-                                   "' replaces, and its module '" + (m ? m->id : std::string("(null)")) +
-                                   "' lacks the noContract mark");
+      if (link.kind == i.kind && link.group == i.group_id() && (link.member.empty() || link.member == i.id) && i.exec.fits &&
+          !f->exec.fits)
+        return fail(error, who + " joins group '" + link.group + "' with a fit check (Executable::fits), and fused form '" +
+                               fid + "', which replaces the group, has none: it would count as always fitting");
+  for (const auto& [fid, f] : fused_)
+    for (const ChainLink& link : f->chain)
+      if (link.kind == i.kind && link.group == i.group_id() && (link.member.empty() || link.member == i.id))
+        if (const std::string m = unmarked(i.exec, [&](const auto& x) { return !link.member.empty() && runs_too(i.exec, x, f->exec); });
+            !m.empty())
+          return fail(error, who + " joins group '" + link.group + "', which fused form '" + fid +
+                                 "' replaces, and its module '" + m + "' lacks the noContract mark");
   Item item(2);
   item.text(i.kind).text(i.id).text(i.group_id()).u32(std::uint32_t(i.classes.size()));
   for (gpu::DeviceClass c : i.classes) item.u32(std::uint32_t(c));
@@ -217,14 +265,31 @@ bool Registry::add_form(Form f, std::string* error) {
   if (forms_.count(f.id)) return fail(error, "form '" + f.id + "' is registered already");
   if (f.components.empty()) return fail(error, "form '" + f.id + "' has no component");
   for (const Component& c : f.components) {
+    if (c.kind == gpu::SlotKind::Structure && (f.surface || c.record_bytes || c.memory != gpu::Memory::Scratch))
+      return fail(error, "form '" + f.id + "': structure component '" + c.name +
+                             "' in a surface, with a record size or in other memory than Scratch");
+    if (f.names_inputs && c.kind != gpu::SlotKind::Structure)
+      return fail(error, "form '" + f.id + "' says its structures name its inputs' (Form::names_inputs), and its component '" +
+                             c.name + "' is no structure");
     if (c.kind == gpu::SlotKind::Texture && c.format == gpu::Format::Undefined)
       return fail(error, "form '" + f.id + "': texture component '" + c.name + "' has no format");
     if (c.kind == gpu::SlotKind::Bytes && c.record_bytes == 0)
       return fail(error, "form '" + f.id + "': byte component '" + c.name + "' has no record size");
     if (c.kind == gpu::SlotKind::Bytes && c.memory == gpu::Memory::Stream)
       return fail(error, "form '" + f.id + "': byte component '" + c.name + "' in stream memory, which only the CPU writes");
-    if (f.surface && c.kind != gpu::SlotKind::Texture)
-      return fail(error, "form '" + f.id + "': a surface's component '" + c.name + "' is no texture plane");
+    if (c.defined_by.empty()) continue;
+    const std::string where = "form '" + f.id + "': component '" + c.name + "' is defined by '" + c.defined_by + "', ";
+    const auto named = [&](const Component& x) { return x.name == c.defined_by; };
+    const auto by = std::find_if(f.components.begin(), f.components.end(), named);
+    if (by == f.components.end()) return fail(error, where + "which is no component of the form");
+    if (std::count_if(f.components.begin(), f.components.end(), named) > 1)
+      return fail(error, where + "a name several components of the form have");
+    if (&*by == &c) return fail(error, where + "itself");
+    if (!by->defined_by.empty())
+      return fail(error, where + "which is itself defined by '" + by->defined_by + "': what defines another is written whole");
+    if (f.surface) return fail(error, where + "and an encoder reads a surface whole");
+    if (c.memory == gpu::Memory::Readback)
+      return fail(error, where + "and the CPU reads Readback memory whole");
   }
   extend(Item(4).form(f).b);
   std::string id = f.id;
@@ -236,32 +301,41 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
   if (f.id.empty()) return fail(error, "a fused form with an empty id");
   const std::string who = "fused form '" + f.id + "'";
   if (fused_.count(f.id)) return fail(error, who + " is registered already");
+  if (f.ids && f.without_ids) return fail(error, who + " writes ids (ids) and matches only where none are demanded (without_ids)");
   if (f.chain.size() < 2) return fail(error, who + " has a chain of fewer than two links");
   if (f.reduction_steps && (f.reduction_steps < 2 || f.chain.size() != 2))
     return fail(error, who + ": a reduction needs a producer, a consumer and at least two steps");
   if (f.classes.empty()) return fail(error, who + " runs on no class");
   if (!f.exec.plan) return fail(error, who + " has no plan fragment");
-  const auto unmarked = [](const Executable& e) -> std::string {
-    for (const auto& m : e.modules)
-      if (!m || !m->noContract) return m ? m->id : std::string("(null)");
-    return {};
+  const auto named_runs = [&](const std::shared_ptr<const gpu::ShaderModule>& m) {
+    return std::any_of(f.chain.begin(), f.chain.end(), [&](const ChainLink& link) {
+      const Implementation* named = link.member.empty() ? nullptr : implementation(link.kind, link.member);
+      return named && runs_too(f.exec, m, named->exec);
+    });
   };
   if (auto k = stray_pipeline(f.exec))
     return fail(error, who + " declares pipeline " + std::to_string(*k) + " from a module that is not one of its modules");
-  if (std::string m = unmarked(f.exec); !m.empty())
-    return fail(error, who + ": its module '" + m + "' lacks the noContract mark, so equal bits with the chain unfused "
-                                 "are not claimed");
+  if (std::string m = unmarked(f.exec, named_runs); !m.empty())
+    return fail(error, who + ": its module '" + m + "' lacks the noContract mark and is not one that a member its links "
+                                 "name runs too, so equal bits with the chain unfused are not claimed");
   for (std::size_t l = 0; l < f.chain.size(); ++l) {
     const ChainLink& link = f.chain[l];
     const NodeKind* k = kind(link.kind);
     if (!k) return fail(error, who + ": link " + std::to_string(l) + " names kind '" + link.kind + "', which is not registered");
     const auto ms = members(link.kind, link.group);
-    if (ms.empty())
+    if (ms.empty() && link.member.empty())  // a member named may be the group's first, and come later (freeze)
       return fail(error, who + ": link " + std::to_string(l) + " names group '" + link.group + "' of kind '" + link.kind +
                              "', which has no member");
     if (l > 0 && (link.port >= k->inputs.size() || k->inputs[link.port].other_frames))
       return fail(error, who + ": link " + std::to_string(l) + " reads the previous link on port " +
                              std::to_string(link.port) + ", which kind '" + link.kind + "' has not as a same-frame port");
+    for (std::uint32_t p : link.absent) {
+      const std::string needs = who + ": link " + std::to_string(l) + " needs port " + std::to_string(p) + " of kind '" + link.kind + "' absent, ";
+      if (p >= k->inputs.size()) return fail(error, needs + "which the kind has not");
+      if (l > 0 && p == link.port)
+        return fail(error, needs + "'" + k->inputs[p].name + "', the port it reads the previous link on");
+      if (!k->inputs[p].optional) return fail(error, needs + "'" + k->inputs[p].name + "', which cannot be absent (not optional)");
+    }
     if (l == 1 && f.reduction_steps && !k->inputs[link.port].list)
       return fail(error, who + ": a reduction must consume a list");
     // A kind with no list port and no composite exposure has one step, always.
@@ -272,9 +346,15 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
                              " steps, and kind '" + link.kind + "' has one step always (no list port, no composite "
                              "exposure)");
     for (const Implementation* m : ms)
-      if (std::string u = unmarked(m->exec); !u.empty())
+      if (!link.member.empty() && link.member != m->id) continue;
+      else if (std::string u = unmarked(m->exec, [&](const auto& x) { return !link.member.empty() && runs_too(m->exec, x, f.exec); });
+               !u.empty())
         return fail(error, who + ": member '" + m->id + "' of group '" + link.group + "' it replaces has module '" + u +
                                "' without the noContract mark");
+    for (const Implementation* m : ms)
+      if ((link.member.empty() || link.member == m->id) && m->exec.fits && !f.exec.fits)
+        return fail(error, who + " has no fit check (Executable::fits), and member '" + m->id + "' of group '" + link.group +
+                               "' it replaces has one: it would count as always fitting");
   }
   Item item(5);
   item.text(f.id).u8(f.ids).u32(f.reduction_steps).u32(std::uint32_t(f.chain.size()));
@@ -285,13 +365,32 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
   // A link's steps, only where not 0, after everything else, so that a form with none keeps its item.
   for (std::size_t l = 0; l < f.chain.size(); ++l)
     if (f.chain[l].steps) item.u32(std::uint32_t(l)).u32(f.chain[l].steps);
+  // The ports a link needs absent, only where it lists some, each after a word that is no link index of the above.
+  for (std::size_t l = 0; l < f.chain.size(); ++l)
+    if (const auto& ports = f.chain[l].absent; !ports.empty()) {
+      item.u32(~0u).u32(std::uint32_t(l)).u32(std::uint32_t(ports.size()));
+      for (std::uint32_t p : ports) item.u32(p);
+    }
+  // The member a link names, only where it names one, after a word that is neither of those above.
+  for (std::size_t l = 0; l < f.chain.size(); ++l)
+    if (const std::string& m = f.chain[l].member; !m.empty()) item.u32(~1u).u32(std::uint32_t(l)).text(m);
+  if (f.without_ids) item.u32(~2u);  // only where it is set, a word that is none of those above
   extend(item.b);
   std::string id = f.id;
   fused_.emplace(std::move(id), std::make_shared<const FusedForm>(std::move(f)));
   return true;
 }
 
-std::shared_ptr<const RegistrySnapshot> Registry::freeze() const {
+std::shared_ptr<const RegistrySnapshot> Registry::freeze(std::string* error) const {
+  for (const auto& [id, f] : fused_)
+    for (std::size_t l = 0; l < f->chain.size(); ++l) {
+      const ChainLink& link = f->chain[l];
+      const Implementation* m = link.member.empty() ? nullptr : implementation(link.kind, link.member);
+      if (link.member.empty() || (m && m->group_id() == link.group)) continue;
+      fail(error, "fused form '" + id + "': link " + std::to_string(l) + " names member '" + link.member + "', which group '" +
+                      link.group + "' of kind '" + link.kind + "' has not");
+      return nullptr;
+    }
   std::shared_ptr<RegistrySnapshot> s(new RegistrySnapshot());
   static_cast<RegistryContent&>(*s) = *this;  // the items' pointers: shared, never copied
   return s;
@@ -341,6 +440,13 @@ std::vector<const TuningField*> RegistryContent::tuning_fields() const {
   std::vector<const TuningField*> out;
   for (const auto& [name, f] : tuning_) out.push_back(f.get());
   return out;
+}
+
+std::uint64_t hard_dispatch_ns(gpu::DeviceClass c, const gpu::DeviceFacts& facts, std::span<const MeasuredCeiling> measured) {
+  if (c == gpu::DeviceClass::VulkanCore)
+    for (const MeasuredCeiling& m : measured)
+      if (m.adapter == facts.adapter) return m.ns;
+  return hard_dispatch_ns(c);
 }
 
 void register_graph_tuning(Registry& r) {

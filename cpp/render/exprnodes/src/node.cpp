@@ -1,0 +1,299 @@
+#include "palladion/render/exprnodes/node.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstring>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+
+#include "palladion/graph/graph.h"
+#include "palladion/render/expr/columns.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/render/regions/counters.h"
+#include "palladion/shaders/pld_exprnodes_shaders.h"
+
+namespace palladion::render::exprnodes {
+namespace {
+
+using namespace graph;
+namespace abi = expr::abi;
+namespace layout = shaders::push::exprnodes_fused;
+
+static_assert(layout::gPush::size == sizeof(ExprPush));
+
+constexpr const char* kPassNames[] = {"expr.evaluate", "expr.fixup", "expr.flags"};
+
+// Pipelines, in the order Executable::pipelines declares them: the evaluate pass's are last (the interpreter, or the
+// package's kernels by structure).
+enum Pipe : std::uint32_t { kFixup, kFlags, kEvaluate };
+
+/// What an implementation's functions share.
+struct Impl {
+  Evaluator evaluator = Evaluator::Tape;
+  Options options;
+  std::map<ir::Hash, std::uint32_t> kernel_of;  // Kernel: structure -> its index among the evaluate pipelines
+};
+
+Fragment plan(const Impl& im) {
+  using enum gpu::Access;
+  Fragment f;
+  f.cpu = true;
+  f.slots = {{"input", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  const Coefficients row = im.options.coefficients.value_or(coefficients(im.evaluator));
+  for (int k = 0; k < 3; ++k) {
+    PassTemplate p;
+    p.name = kPassNames[k];
+    p.kind = gpu::PassKind::Compute;
+    p.uses = {{SlotRef::own(0), Read, gpu::kStageCompute}, {SlotRef::output(Port::Main), k ? ReadWrite : Write, gpu::kStageCompute}};
+    // A chunk of the evaluate pass has a dispatch for each kernel at most.
+    p.cost = cost_of(Pass(k), row, k ? 1 : std::max<std::uint32_t>(1, std::uint32_t(im.kernel_of.size())));
+    p.cut = axis_of(Pass(k));
+    f.passes.push_back(std::move(p));
+  }
+  return f;
+}
+
+const FrameData& frame_data(const regions::FrameContext& ctx) {
+  if (!ctx.producers.expressions)
+    throw std::invalid_argument("the frame context holds no expression producer data (exprnodes::FrameData::make)");
+  return *ctx.producers.expressions;
+}
+
+const FrameData::Prepared* prepared(const void* frame, const Node& node) {
+  return frame_data(regions::FrameContext::from(frame)).find(node.params[0].hash);
+}
+
+const std::vector<std::uint32_t>& aux_of(const Impl& im, const Surface& s) {
+  return im.evaluator == Evaluator::Tape ? s.tape : s.constants;
+}
+
+/// Where each surface's own inputs lie in the stream, in words: behind the table the leaves, then every distinct surface's
+/// tape or constants once, then the samples of every table that they read once (expr/columns.h).
+struct Places {
+  std::vector<std::uint32_t> aux;                                  // per entry
+  std::vector<std::pair<const Surface*, std::uint64_t>> distinct;  // and where each one's words go
+  std::map<const std::vector<std::uint32_t>*, std::uint64_t> samples;
+  std::uint64_t leaves = 0, words = 0;
+};
+Places places(const Impl& im, const FrameData::Prepared& g) {
+  Places p;
+  p.leaves = g.records.size() * (sizeof(Record) / 4);
+  p.words = p.leaves + g.leaves;
+  std::unordered_map<const Surface*, std::uint32_t> seen;
+  for (const FrameData::Entry& e : g.entries) {
+    const auto [it, first] = seen.try_emplace(e.surface, std::uint32_t(p.words));
+    if (first) p.distinct.emplace_back(e.surface, p.words), p.words += aux_of(im, *e.surface).size();
+    p.aux.push_back(it->second);
+  }
+  for (const auto& [surface, at] : p.distinct)
+    for (const auto& column : surface->columns)
+      if (p.samples.try_emplace(column.get(), p.words).second) p.words += column->size();
+  return p;
+}
+
+std::string too_large(const char* what, std::uint64_t needed, std::uint64_t limit) {
+  return std::string("engine.expr_surface: the ") + what + " needs " + std::to_string(needed) +
+         " bytes as one buffer; the device binds at most " + std::to_string(limit);
+}
+
+/// Why a surface cannot be evaluated, or "".
+std::string refusal(const Impl& im, const FrameData& fd, const FrameData::Entry& e, std::uint32_t shutter) {
+  const std::string who = "engine.expr_surface: ";
+  const scene::Kernel& k = *e.kernel;
+  if (k.u_samples < 2 || k.v_samples < 2)
+    return who + "a surface's grid is at least 2 x 2 samples (abi.h), not " + std::to_string(k.u_samples) + " x " + std::to_string(k.v_samples);
+  const std::uint32_t steps = leaf_steps(k);
+  if (steps == 0 || steps > abi::kMaxSteps)
+    return who + "its leaves hold " + std::to_string(steps) + " steps, outside 1 to abi.h's " + std::to_string(abi::kMaxSteps) + " steps a dispatch";
+  if (steps != 1 && steps != shutter)
+    return who + "its leaves hold " + std::to_string(steps) + " steps, neither 1 (collapsed leaves) nor the frame's shutter steps (" + std::to_string(shutter) + ")";
+  if (std::uint64_t(k.u_samples) * k.v_samples > abi::kMaxSamplesPerStep)
+    return who + std::to_string(std::uint64_t(k.u_samples) * k.v_samples) + " samples a step, over abi.h's " + std::to_string(abi::kMaxSamplesPerStep);
+  if (!fd.package()) return who + "the frame's expression data holds no opened package";
+  if (!e.surface) return who + "the surface of kernel " + k.kernel.hex() + " was not lowered when the package opened";
+  if (!e.surface->error.empty()) return e.surface->error;
+  if (im.evaluator == Evaluator::Tape && !e.surface->tape_error.empty()) return e.surface->tape_error;
+  if (im.evaluator == Evaluator::Kernel && !im.kernel_of.contains(e.surface->structure))
+    return who + "the package's kernel evaluator holds no kernel of structure " + e.surface->structure.hex();
+  if (e.surface->leaf_count != k.leaf_count)
+    return who + "leaf_count is " + std::to_string(k.leaf_count) + ", but its kernel has " + std::to_string(e.surface->leaf_count) + " Time and Read nodes";
+  if (k.params.size() != std::uint64_t(steps) * k.leaf_count)
+    return who + "the leaf block holds " + std::to_string(k.params.size()) + " values, not steps (" + std::to_string(steps) + ") x leaf_count (" +
+           std::to_string(k.leaf_count) + ")";
+  return {};
+}
+
+Sizes sizes(const SizeContext& c, const Impl& im) {
+  Sizes s;
+  try {
+    const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
+    const FrameData& fd = frame_data(ctx);
+    const FrameData::Prepared* g = fd.find(c.nodes.front()->params[0].hash);
+    if (!g) {
+      s.error = "engine.expr_surface: the frame's expression data holds no surfaces of hash " + c.nodes.front()->params[0].hash.hex();
+      return s;
+    }
+    std::vector<Work> work;
+    for (const FrameData::Entry& e : g->entries) {
+      s.error = refusal(im, fd, e, std::max<std::uint32_t>(1, ctx.settings.shutter_steps));
+      if (!s.error.empty()) return s;
+      work.push_back({e.layout, im.evaluator == Evaluator::Tape ? e.surface->tape_operations : e.surface->operations});
+    }
+    const std::uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
+    // Word offsets fit the records' 32 bits (prepass.cpp's output_limit).
+    const std::uint64_t words_limit = std::min(limit, 4 * std::uint64_t(0xFFFFFFFFu));
+    const std::uint64_t input = 4 * places(im, *g).words;
+    if (g->bytes > words_limit) s.error = too_large("streams", g->bytes, words_limit);
+    else if (input > words_limit) s.error = too_large(im.evaluator == Evaluator::Tape ? "surfaces, tapes and tables" : "surfaces, constants and tables", input, words_limit);
+    if (!s.error.empty()) return s;
+    s.counts = counts_of(work);
+    s.slots = {input};
+  } catch (const std::exception& e) {
+    s.error = e.what();
+  }
+  return s;
+}
+
+std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
+  // What `sizes` refuses is laid out at one record, so that its refusal is the one it names.
+  const FrameData::Prepared* g = prepared(c.frame, *c.nodes.front());
+  return {{g ? g->bytes : 4}};
+}
+
+void cpu(const CpuContext& c, const Impl& im) {
+  using Clock = std::chrono::steady_clock;
+  regions::ProducerCounts* const counts = regions::CounterScope::current();
+  const Clock::time_point start = counts ? Clock::now() : Clock::time_point{};
+  const FrameData::Prepared* g = prepared(c.frame, *c.nodes.front());
+  if (!g) throw std::logic_error("engine.expr_surface: CPU work on a node that was not sized");
+  const Places at = places(im, *g);
+  std::byte* const in = c.stream[0].data();
+  std::uint64_t leaves = at.leaves;
+  for (std::size_t i = 0; i < g->records.size(); ++i) {
+    const std::vector<float>& own = g->entries[i].kernel->params;
+    Record r = g->records[i];
+    r.leaves = std::uint32_t(leaves), r.aux = at.aux[i];
+    std::memcpy(in + i * sizeof r, &r, sizeof r);
+    if (!own.empty()) std::memcpy(in + 4 * leaves, own.data(), 4 * own.size());
+    leaves += own.size();
+  }
+  for (const auto& [surface, words] : at.distinct) {
+    if (const auto& aux = aux_of(im, *surface); !aux.empty()) std::memcpy(in + 4 * words, aux.data(), 4 * aux.size());
+    // Its headers count from its own first word, which every sample follows.
+    const std::uint64_t headers = words + (im.evaluator == Evaluator::Tape ? surface->tape_headers : surface->headers);
+    for (std::size_t k = 0; k < surface->columns.size(); ++k) {
+      const std::uint32_t from = std::uint32_t(at.samples.at(surface->columns[k].get()) - words);
+      std::memcpy(in + 4 * (headers + expr::kColumnHeader * k), &from, 4);
+    }
+  }
+  for (const auto& [samples, words] : at.samples) std::memcpy(in + 4 * words, samples->data(), 4 * samples->size());
+  if (counts) {  // however the passes are cut, and the bytes written, not the region's size
+    counts->expr_prepare_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+    (im.evaluator == Evaluator::Kernel ? counts->kernel_evaluations : counts->tape_evaluations) += g->entries.size();
+    counts->expr_stream_bytes += 4 * at.words;
+  }
+}
+
+void record(RecordContext& c, const Impl& im) {
+  const FrameData::Prepared* g = prepared(c.frame, *c.nodes.front());
+  if (!g) throw std::logic_error("engine.expr_surface: a record of a node that was not sized");
+  const Pass pass = Pass(c.template_index);
+  const int axis = pass == Pass::Evaluate ? 0 : 1;
+  if (c.uses[1].size() != 1) throw std::logic_error("engine.expr_surface: its product is one slot");
+  // The chunk N3's lowering handed this pass (every pass declares a cut axis; uncut, the whole extent).
+  const std::uint64_t whole = g->units[axis];
+  const std::uint64_t begin = c.chunk.end ? c.chunk.begin : 0, end = c.chunk.end ? c.chunk.end : whole;
+  if (whole > UINT32_MAX || end > whole || begin >= end)
+    throw std::logic_error("engine.expr_surface: a chunk [" + std::to_string(begin) + ", " + std::to_string(end) +
+                           ") outside its pass's extent " + std::to_string(whole));
+  gpu::PassEncoder* e = c.open();
+  if (!e) return;
+  const std::uint64_t in = e->address(c.uses[0][0]), out = e->address(c.uses[1][0]);
+  const auto first = [&](std::uint32_t i) { return i < g->records.size() ? g->records[i].first[axis] : whole; };
+  // The last record that starts at or before a unit.
+  const auto holds = [&](std::uint64_t unit) {
+    return std::uint32_t(std::ranges::upper_bound(g->records, unit, {}, [&](const Record& r) { return std::uint64_t(r.first[axis]); }) - g->records.begin()) - 1;
+  };
+  for (std::uint64_t at = begin; at < end;) {
+    // From `at` on, the chunk's units that one pipeline evaluates: all of them, or those of the surfaces of one kernel.
+    const std::uint32_t from = holds(at);
+    std::uint32_t to = holds(end - 1) + 1;
+    gpu::Pipeline* pipe = c.pipelines[pass == Pass::Fixup ? kFixup : pass == Pass::Flags ? kFlags : kEvaluate];
+    if (pass == Pass::Evaluate && im.evaluator == Evaluator::Kernel) {
+      const std::uint32_t kernel = g->entries[from].surface->kernel;
+      to = std::uint32_t(std::ranges::upper_bound(g->entries.begin() + from, g->entries.begin() + to, kernel, {},
+                                                  [](const FrameData::Entry& x) { return x.surface->kernel; }) - g->entries.begin());
+      pipe = c.pipelines[kEvaluate + im.kernel_of.at(g->entries[from].surface->structure)];
+    }
+    const std::uint64_t last = std::min(end, first(to)), units = last - at;
+    const ExprPush q{in, in, in, in, out, std::uint32_t(at), std::uint32_t(last), from, to - from};
+    const std::uint32_t x = std::uint32_t(std::min<std::uint64_t>(units, kFold)), y = std::uint32_t((units + kFold - 1) / kFold) + im.options.pad_rows;
+    if (im.options.observe) im.options.observe(pass, {q, x, y, 1, sizeof q, c.pass, c.chunk});
+    e->dispatch(pipe, &q, sizeof q, x, y);
+    at = last;
+  }
+  e->end();
+}
+
+Implementation make(const Impl& im, const char* id, const char* group, const std::vector<std::shared_ptr<const gpu::ShaderModule>>& kernels) {
+  const auto fused = im.options.fused ? im.options.fused : shaders::exprnodes_fused();
+  Implementation i;
+  i.kind = kKind;
+  i.id = im.options.id ? im.options.id : id;
+  i.group = group;
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.forms = {kForm, "", {}};
+  i.exec.modules = {fused};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{fused, "exprFixupFused", "expr.fixup_fused"},
+                      gpu::ComputePipelineDesc{fused, "exprFlagsFused", "expr.flags_fused"}};
+  if (im.evaluator == Evaluator::Tape)
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{fused, "exprInterpretFused", "expr.interpret_fused"});
+  for (const auto& m : kernels) {
+    i.exec.modules.push_back(m);
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, expr::kKernelEntry, m->id});
+  }
+  auto shared = std::make_shared<const Impl>(im);
+  i.exec.plan = [shared](std::span<const NodeShape>, const PlanContext&) { return plan(*shared); };
+  i.exec.sizes = [shared](const SizeContext& c) { return sizes(c, *shared); };
+  i.exec.outputs = outputs;
+  i.exec.cpu = [shared](const CpuContext& c) { cpu(c, *shared); };
+  i.exec.record = [shared](RecordContext& c) { record(c, *shared); };
+  return i;
+}
+
+}  // namespace
+
+void register_tape(Registry& r, const Options& o) {
+  ensure_streams_form(r);
+  Impl im;
+  im.evaluator = Evaluator::Tape;
+  im.options = o;
+  std::string error;
+  if (!r.add_implementation(make(im, kTapeImplementation, kTapeGroup, {}), &error)) throw std::logic_error(error);
+}
+
+std::size_t add_kernel_evaluator(Registry& r, std::shared_ptr<const Package> package, const Options& o) {
+  if (!package) throw std::logic_error("exprnodes: the kernel evaluator needs its package");
+  ensure_streams_form(r);
+  Impl im;
+  im.evaluator = Evaluator::Kernel;
+  im.options = o;
+  std::vector<std::shared_ptr<const gpu::ShaderModule>> modules;
+  const expr::EmitOptions eo = production_emit_options();
+  for (const ir::Hash& structure : package->structures())
+    for (const Surface& s : package->surfaces())
+      if (s.lowered && s.structure == structure) {
+        im.kernel_of[structure] = std::uint32_t(modules.size());
+        modules.push_back(kernel_module(*s.lowered, eo));
+        break;
+      }
+  std::string error;
+  if (!r.add_implementation(make(im, kKernelImplementation, kKernelGroup, modules), &error)) throw std::logic_error(error);
+  return modules.size();
+}
+
+}  // namespace palladion::render::exprnodes

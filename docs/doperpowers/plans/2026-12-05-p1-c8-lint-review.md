@@ -38,9 +38,11 @@ That production's makers already had a geometric check in most of those films. I
 | `TEXT_OVERLAP` | the letters of two texts meet, for 1 s or longer |
 | `TEXT_STRUCK` | a stroke runs through a text's letters, or an opaque shape is painted over some of them, for 1 s or longer |
 | `TEXT_PAST_FRAME` | a text partly in the frame has ink past its edge, or within a pixel of it, for 1 s or longer |
-| `DEAD_AIR` | nothing on screen changes and no word is spoken for 4 s or longer, other than the closing hold (needs `C7`'s words record) |
+| `DEAD_AIR` | nothing on screen changes and no word is spoken for 4 s or longer, other than the closing hold |
+| `JUMPS` | an element stands a fortieth of the frame's height or more away (0.2 units of the usual 8) from one frame to the next, with no motion between |
 | `OFF_FRAME`, narrowed | an element is shown and never once reaches the frame |
 | `NEVER_SHOWN` | an element of the scene is drawn in no frame |
+| `COVERED` | an opaque shape lies over other elements in every frame they are in; told once, of the shape |
 
 - The second is a total, so a label passed over again and again counts. Contacts are looked for every tenth of a second of the whole scene, on the letters' outlines and flattened strokes, at the opacity actually drawn: a text or stroke below half opacity is arriving or leaving, and a morph on its way into a text is letters of nothing yet.
 - Intended contacts are not reported: a straight thin line drawn over a text and hardly longer than it (a strike-out; a ring or a fill is not one), a stroke hidden from the text by an opaque backing, parts of one text, axes with their own numerals, a plane's grid. A text wholly covered is taken as meant; the settled frames show it before it is covered.
@@ -50,11 +52,11 @@ That production's makers already had a geometric check in most of those films. I
 
 **The settled frames** (`settled_frames`, `cpp/daemon/lint/moments.h`). An element rests while it looks the same for a second or longer, not covered by anything opaque. The frames are the fewest that hold every rest of every element: each stands just before something leaves or changes, with all that came in by then. So a list revealed line by line is seen once, complete, and an equation that comes and goes while something else moves is seen too. Stretches that only move get a frame each 5 s of motion; a picture standing still adds none. It is a function of the package, without a device; `edit-preview` may use it to choose its first picture.
 
-**The storyboard** (`--storyboard`): the settled frames as contact sheets of twelve cells a page, each cell captioned with its number, frame and time, and one text file, `<stem>.storyboard.md`, in two parts. *Pictures*, a row per cell: the interval it stands for, the words spoken since the cell before, and the texts on screen as displayed (a live number's chosen digits, the text a morph has become; what cannot be resolved is marked, not guessed). *Actions*, a row per action of the timeline: its frame and time, its `file:line`, and for an action pinned to the narration the word it is pinned to with that word's time and trust, as distinct from whatever is being said then. This is where a wrong number, a stale label or a cue that falls late is read. Each finding names the cell that shows it, or its own frames when none does. The default sheet keeps its frames, size and cost.
+**The storyboard** (`--storyboard`): the settled frames as contact sheets of twelve cells a page, each cell captioned with its number, frame and time, and one text file, `<stem>.storyboard.md`, in two parts. *Pictures*, a row per cell: the interval it stands for, the words spoken since the cell before, and the texts that came and went since then, as displayed (a live number's chosen digits, the text a morph has become; what cannot be resolved is marked, not guessed). *Actions*, a row per action of the timeline: its frame and time, its `file:line`, and for an action pinned to the narration the word it is pinned to with that word's time and trust, as distinct from whatever is being said then. This is where a wrong number, a stale label or a cue that falls late is read. Each finding names the cell that shows it, or its own frames when none does. The default sheet keeps its frames, size and cost.
 
-**The timeline** (`--timeline`): the storyboard's actions down to each clip: element, property, start, end, and what each is constrained to. It answers "what follows what".
+An action pinned to no word names what its start is held to: another action's end or start, or a time of its own. It is left blank where the solve alone decides. A list of every clip was planned as `--timeline` and is not built: the script is where a clip is read, and nobody asked for it.
 
-**A filmstrip** (`palladion sheet --frames A-B --cells N`): the same job over a range, for motion.
+**A strip** (`--strip A-B`, or `palladion sheet --frames A-B --cells N`): at most twelve even frames of a run on one sheet, for motion.
 
 **The layout dump, version 1:** adds each text's words, fill, stroke, stroke width and font size to today's record, with a published JSON Schema beside the code that writes it and a test that validates real dumps against it.
 
@@ -62,11 +64,18 @@ Reads `C7`'s record of spoken words on `NarrationClip` (text, word offsets and t
 
 ## Milestones
 
-- **M1 — what `C10`'s first video waits for:** the five geometric checks, acceptance comments, `--strict`; the settled frames and the storyboard with its actions. Pull requests in that order, each useful alone. The words, the pinned words and `DEAD_AIR` follow as soon as `C7`'s record is on main.
-- **M2:** the timeline, the filmstrip, the dump's version 1 and its schema.
-- **M3 — only what the corpus supports:** a shape that was wholly inside and rests past the edge; a label left behind by the shape it was placed at. Each is measured on the corpus first and left out if it cries wolf. The same for a jump: an element that is somewhere else in the next frame with no motion leading there. No record of one exists, but the judges looked at stills, which cannot show it, so their silence proves little (palladion-architecture-design, 2026-12-22). Then the child closes.
+- **M1, landed** (#662 and #674, in the forty-third landing): the lint, acceptance comments, `--strict`, the settled frames, the storyboard, `DEAD_AIR`.
+- **M2, landed** (#685, in the forty-fourth, d4e7dee67): the strip, the dump's version 1 and its schema, what each action follows, `JUMPS`.
+- **M3, measured:** three prototypes over the 44 finished scenes and five trial films (2026-12-22).
+  - *Jumps:* kept. Five scenes, each a real jump, and no false alarm. `flask` (twelve particles elsewhere for one frame) and `impulse` reproduce the owner's published films, so the defect has shipped.
+  - *A label left behind by the shape it stood at:* dropped. 18 reports in 8 films, none of them a defect as far as names and positions show (no picture was looked at): a dot slides along a scale whose values stay, a gear turns under its ratio.
+  - *A shape resting past the edge:* dropped. 3 scenes, all meant by the same reading: a cart driving off, axes the camera has zoomed into, the outer crest of a wave. The record has five such defects in 77 films, and the storyboard shows a shape cut by the edge.
 
-`C3`'s `Section`, `Caption` and `Sound` marks are not in the schema yet. When they land, the timeline lists them and lint warns once for each `Sound`.
+- **M4, built** (#863, on `main` with the forty-eighth): what `C3`'s third round of authors found missing. A film hidden whole under its own sky passed `--strict` (now `COVERED`); an axis's name past the edge was excused as a numeral; a label that dips past the edge and comes back was too short to count (now from 0.3 s); a backing added to a text was taken for one of its letters; words after a number that gains a digit, and an element there for two frames, were called jumps.
+
+- **M5, built** (#897, in the forty-ninth): what `C10`'s ten-minute unit-circle film showed, a regression film. `--storyboard --every SECONDS` gives a picture each so many seconds with the words said beside it: its author cut those out of the video by hand, and they alone showed a number that came 15 s early. A screen left empty for a second or longer is now among the settled pictures; the film spoke its main sentence over one, and no cell had shown it. Two false alarms are gone: a label cut by a sliver as it passes, and the numbers outside the frame on a line that runs out of it.
+
+Sound effects are rows of the storyboard's actions since `scene.add_sound` plays them (`c8/sounds`, for the forty-ninth); the warning once planned for each is dropped, as there is now a sound behind it. `C3`'s `Section` and `Caption` marks are not in the schema yet; when they land, the storyboard lists them.
 
 ## Verification
 
@@ -74,6 +83,16 @@ Reads `C7`'s record of spoken words on `NarrationClip` (text, word offsets and t
 - **False alarms:** `lint-corpus` (`ci/jobs.d/c8.toml`) runs lint over the 44 scenes and holds it to a list, both ways. Only a true finding may be listed: a seeded one, or a contact a viewer sees. First run: 4 findings where there were 1,391, one of them seeded, in 2.4 s of lint for 1,494 s of film.
 - **Real defects:** the trial's three drafts and two finished films, outside the repository. First run: the overprinted labels, "2 years" off the frame and the equation in the plot are found in the first two drafts, and a remaining overlap in the third, which its author had already looked over once; nothing on the two finished films. The settled frames number 29 to 42 for films of 110 to 190 s, so about 110 cells, nine pages, for 8 minutes.
 - **Cost:** lint, sheet and edit-loop time over `examples/` at each milestone, and lint on an 8-minute scene at 60 fps. The default edit loop must not get slower.
+
+The four above are regression evidence: the checks were tuned on those scenes and drafts, so their figures close nothing.
+
+**Judged on new films** (the owner's rule of 2026-12-23, [What counts as evidence](../specs/2026-12-05-phase1-studio-visual-core.md)). `C8` is judged on two films no check was tuned on: `C10`'s blackbody film (its video (b)) and the film on a new topic that decides `C10` (`M2b`). `C3`'s unseen lessons were to be six more; the owner put them on hold on 2026-12-24, until an agent skill for writing films exists. When they run, they are judged the same way. C8-lint-review opens none of these films before they are judged.
+
+- *Freeze:* the checks may change until the author of the blackbody film starts. From then on they stand, and a change that a film forces makes that film a regression test, with another in its place.
+- *What is judged:* each film's first complete draft, as it was before its author ran lint, and the finished film. A finished film alone cannot show a missed fault that lint had its author fix.
+- *Who judges:* a session that built neither lint nor the film. It watches the render and lists the faults of the classes above before it reads lint's findings or the storyboard.
+- *What is counted:* false alarms (findings that name nothing a viewer would call a fault), missed faults, and faults the storyboard does not show, each beside the number of true findings.
+- *What two films cannot show:* a rate. They show whether an author of a long narrated film is helped or held up, over some 11 minutes of drawn and mixed film.
 
 Not a pass criterion: agreement of the geometric checks with rendered pixels. They are a prompt to look, and a box a hair too large costs a look.
 
@@ -93,3 +112,7 @@ Waiting for `C12`: nothing in `M1`–`M3` depends on the renderer beyond the exi
 |---|---|---|
 | 2026-12-22 | The plan's one review (adversarial, astra) returned eight findings, all taken | Settled frames were defined by the whole picture standing still, and lost what rests while something else moves; now by each element's own rests. An acceptance bound a source line and could hide the next real finding; now one finding. Reading a node excused its whole subtree; now it does not. The cue index moved from `M2` into `M1`. Displayed text is told from source text. The strike-out exemption covers thin straight lines only. The edge margin went from 0.05 units to a pixel |
 | 2026-12-22 | Files outside C8's directories granted by palladion-architecture-design | `jobs.fbs` is appended to only, and whoever lands second regenerates `jobs_fb.py` |
+| 2026-12-22 | Lint looks at every frame for `JUMPS`; an 8-minute scene at 60 fps takes about 2 s instead of 0.45 s | A place held for one frame falls between tenths of a second, and it is the case nobody finds by eye. Only a run that asks for lint pays |
+| 2026-12-22 | Lint measured on 35 drafts that four authors of narrated films had made before their finished ones, replayed from their transcripts | It names nearly every overlap and off-frame text the authors had found only by reading stills, and nothing in the finished films. Two rules changed: an axis's numeral past the edge is excused only where the axis goes on too, and a text never shown is no finding when another shows the same words (it keeps a place in a layout) |
+| 2026-12-23 | The freeze of the same day is lifted once, for `M4` | A film in which nothing is seen passed `--strict`. Every scene the changes were made from is one `C3` named as outside its twelve lessons, and is a regression test from here on |
+| 2026-12-24 | Judged on two films instead of eight, and the freeze starts with the first of them | `C3`'s lessons wait for an agent skill (the owner). Holding the checks still while no film is being made would only keep known faults in |

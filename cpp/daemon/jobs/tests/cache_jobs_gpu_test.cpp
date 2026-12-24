@@ -5,10 +5,13 @@
 // (encode_seam.h), a sink that fails mid-stream or cannot be made.
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <set>
 #include <stdexcept>
+#include <thread>
 
 #include <flatbuffers/flatbuffers.h>
 
@@ -50,10 +53,10 @@ struct Scene {
     hash = write_package(pkg, package);
   }
   const W::RenderReply* render(const fs::path& out, bool cache = true, bool reuse = true,
-                               const std::vector<std::int64_t>* frames = nullptr) {
+                               const std::vector<std::int64_t>* frames = nullptr, bool entity = false) {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
-                                          out.c_str(), frames, reuse, false, hash.c_str(), cache));
+                                          out.c_str(), frames, reuse, entity, hash.c_str(), cache));
     return daemon.call<W::RenderReply>("render", b);
   }
   const W::EncodeReply* encode(const fs::path& out, const char* sink, bool cache, bool cache_write = false) {
@@ -63,26 +66,50 @@ struct Scene {
                                           nullptr, cache, cache_write));
     return daemon.call<W::EncodeReply>("encode", b);
   }
-  const W::FrameReply* frame(std::int64_t f, const fs::path& out, bool cache = true) {
+  const W::FrameReply* frame(std::int64_t f, const fs::path& out, bool cache = true, const char* renderer = "present",
+                             const char* preset = "preview", const char* overlay = nullptr) {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateFrameRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
-                                         W::CreateRenderSettingsDirect(b, "preview", kW, kH), f, out.c_str(), cache));
+                                         W::CreateRenderSettingsDirect(b, preset, kW, kH, overlay), f, out.c_str(), cache, renderer));
     return daemon.call<W::FrameReply>("frame", b);
   }
-  const W::KeysReply* keys(std::vector<std::int64_t> frames) {
+  const W::SheetReply* sheet(const fs::path& out, const char* renderer) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
+                                         out.c_str(), 4, 2, 32, hash.c_str(), true, nullptr, false, 1, 0, -1, nullptr, renderer));
+    return daemon.call<W::SheetReply>("sheet", b);
+  }
+  const W::ChunkPlanReply* chunk_plan(const char* renderer) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
+                                             W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback", renderer));
+    return daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  }
+  // All of a plan's chunks, under `out`.
+  const W::ChunkEncodeReply* chunk_encode(const W::ChunkPlanReply& plan, const fs::path& out, const char* renderer) {
+    fs::create_directories(out);
+    flatbuffers::FlatBufferBuilder b;
+    std::vector<flatbuffers::Offset<W::ChunkSpec>> v;
+    for (const auto* c : *plan.chunks()) v.push_back(W::CreateChunkSpecDirect(b, c->first(), c->count(), c->key()->c_str()));
+    b.Finish(W::CreateChunkEncodeRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
+                                               W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback",
+                                               plan.render_epoch()->c_str(), &v, out.c_str(), nullptr, false, false, renderer));
+    return daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
+  }
+  const W::KeysReply* keys(std::vector<std::int64_t> frames, const char* renderer = nullptr) {
     return keys_of([&](flatbuffers::FlatBufferBuilder& b) {
       std::vector<flatbuffers::Offset<W::FrameDescriptor>> d;
       for (std::int64_t f : frames) d.push_back(at_index(b, f));
       return d;
-    });
+    }, renderer);
   }
   // `make` gives the request's descriptors, made in the request's builder.
   template <class F>
-  const W::KeysReply* keys_of(F make) {
+  const W::KeysReply* keys_of(F make, const char* renderer = nullptr) {
     flatbuffers::FlatBufferBuilder b;
     const std::vector<flatbuffers::Offset<W::FrameDescriptor>> frames = make(b);
     b.Finish(W::CreateKeysRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
-                                        &frames, hash.c_str()));
+                                        &frames, hash.c_str(), renderer));
     return daemon.call<W::KeysReply>("keys", b);
   }
   std::size_t entries() const {
@@ -180,6 +207,47 @@ TEST(CacheJobsGpu, TheFrameJobReportsTheRequestsRenderKeyOnAHitAndAMiss) {
   const auto* off = s.frame(8, s.daemon.dir / "d.png");
   EXPECT_TRUE(has_code(off->outcome(), "FRAME_UNRESOLVED")) << diagnostics(off->outcome());
   EXPECT_FALSE(fs::exists(s.daemon.dir / "d.png"));
+}
+
+// An author waits for the picture and not for the cache's entry: the job answers with the picture written, and leaves the
+// entry for after its reply.
+TEST(CacheJobsGpu, TheFrameJobAnswersBeforeItStoresTheCachesEntry) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  s.daemon.hold_after = true;
+  const fs::path first = s.daemon.dir / "0.png";
+  const auto* f = s.frame(0, first);
+  ASSERT_TRUE(f->outcome()->ok()) << diagnostics(f->outcome());
+  EXPECT_EQ(f->source()->str(), "rendered");
+  EXPECT_TRUE(fs::exists(first));
+  EXPECT_EQ(s.entries(), 0u);
+  ASSERT_TRUE(s.daemon.replies.back().after);
+  s.daemon.replies.back().after();
+  EXPECT_EQ(s.entries(), 1u);
+  const auto* again = s.frame(0, s.daemon.dir / "again.png");
+  ASSERT_TRUE(again->outcome()->ok()) << diagnostics(again->outcome());
+  EXPECT_EQ(again->source()->str(), "cached");
+  EXPECT_FALSE(s.daemon.replies.back().after) << "a frame from the cache is stored again";
+  EXPECT_EQ(bytes_of(s.daemon.dir / "again.png"), bytes_of(first));
+  ASSERT_TRUE(s.frame(1, s.daemon.dir / "none.png", false)->outcome()->ok());
+  EXPECT_FALSE(s.daemon.replies.back().after) << "--no-cache stores an entry";
+}
+
+// Shown with a file where the entry's directory goes.
+TEST(CacheJobsGpu, AnEntryTheFrameJobCannotStoreIsSaidInTheLogByItsKey) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  s.daemon.hold_after = true;
+  const auto* f = s.frame(2, s.daemon.dir / "2.png");
+  ASSERT_TRUE(f->outcome()->ok()) << diagnostics(f->outcome());
+  const std::string key = f->render_key()->str(), epoch = f->render_epoch()->str();
+  const fs::path dir = s.daemon.roots.cache / "frames" / epoch.substr(0, 16);
+  fs::create_directories(dir);
+  std::ofstream(dir / key.substr(0, 2)) << "in the way";
+  ::testing::internal::CaptureStderr();
+  s.daemon.replies.back().after();
+  const std::string log = ::testing::internal::GetCapturedStderr();
+  EXPECT_NE(log.find("frame 2's cache entry " + key + " could not be written"), std::string::npos) << log;
 }
 
 // Each keys row carries the index its descriptor resolved to and the generated clips whose solved
@@ -367,6 +435,363 @@ TEST(CacheJobsGpu, ASinkWhoseRecordThrowsLeavesTheDeviceToTheNextJob) {
   const auto* r = s.render(s.daemon.dir / "after", false);
   ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
   EXPECT_EQ(r->backend_errors(), 0u);
+}
+
+// Two squares after one another, 50 and 60 frames at 24 fps: beats further apart than the window (48), so two chunks.
+std::vector<std::uint8_t> two_beats() {
+  et::Package p(24);
+  std::vector<std::uint32_t> beats;
+  for (int i = 0; i < 2; ++i) {
+    const std::uint32_t sq = p.path(0, et::unit_square());
+    p.base(sq, S::PropertyId::FillColor, et::constant({0.2, 0.6, 1.0}));
+    p.base(sq, S::PropertyId::FillOpacity, et::constant({1.0}));
+    beats.push_back(p.frames(50 + 10 * i, i ? "second" : "first"));
+    p.tween(sq, S::PropertyId::Translation, beats.back(), et::constant({-3, 0, 0}), et::constant({3, 0, 0}));
+  }
+  p.t().root = p.seq(beats);
+  ir::Diagnostics d;
+  std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+  if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
+  return std::move(built->file);
+}
+
+// A request's look reaches the preset of either renderer, and with it every key: one asked for goes over the package's, so
+// none asked for is a key of its own, and a name that is none is refused.
+TEST(CacheJobsGpu, TheLookAskedForIsInThePresetKey) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  const auto plan = [&](const char* renderer, const char* look) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), s.pkg.c_str(), s.hash.c_str(),
+                                             W::CreateRenderSettingsDirect(b, "preview", kW, kH, nullptr, 0, 0, look),
+                                             "readback", renderer));
+    return s.daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  };
+  for (const char* renderer : {"present", "loop"}) {
+    SCOPED_TRACE(renderer);
+    std::map<std::string, std::string> keys;
+    for (const char* look : {"", "film", "vivid", "soft"}) {
+      const auto* r = plan(renderer, look);
+      ASSERT_TRUE(r->outcome()->ok()) << look << ": " << diagnostics(r->outcome());
+      keys[look] = r->preset_key()->str();
+    }
+    std::set<std::string> apart;
+    for (const auto& [look, key] : keys) apart.insert(key);
+    EXPECT_EQ(apart.size(), 4u);
+    expect_refused([&] { plan(renderer, "nope"); }, "no look \"nope\"");
+  }
+}
+
+// A package's second plan is the first's, and reads no file: an unchanged shot costs a film nothing.
+TEST(CacheJobsGpu, APlanMadeBeforeOpensNoPackage) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s(two_beats());
+  const auto plan = [&](const std::string& hash, std::uint32_t shutter_angle = 0) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), s.pkg.c_str(), hash.c_str(),
+                                             W::CreateRenderSettingsDirect(b, "preview", kW, kH, nullptr, shutter_angle),
+                                             "readback", "loop"));
+    const auto* r = s.daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+    std::vector<std::string> chunks;
+    if (r->outcome()->ok())
+      for (const auto* c : *r->chunks()) chunks.push_back(std::to_string(c->first()) + " " + c->key()->str());
+    else
+      EXPECT_TRUE(has_code(r->outcome(), "PACKAGE_INVALID")) << diagnostics(r->outcome());
+    return chunks;
+  };
+  const auto first = plan(s.hash);
+  EXPECT_EQ(first.size(), 2u);  // cut at the beat
+  fs::remove(s.pkg);
+  EXPECT_EQ(plan(s.hash), first);
+  EXPECT_TRUE(plan("").empty());           // without the hash the file has to say what it is
+  EXPECT_TRUE(plan(s.hash, 180).empty());  // and another shutter's frames are described from it
+}
+
+// The chunk jobs (C7): a chunk made before the sink failed is kept, here and in the store, and the next request makes
+// only the rest; a request that is not of this daemon's plan is refused and publishes nothing. By the present renderer,
+// whose sink the seam wraps.
+TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s(two_beats());
+  flatbuffers::FlatBufferBuilder pb;
+  pb.Finish(W::CreateChunkPlanRequestDirect(pb, schema_id(), s.pkg.c_str(), s.hash.c_str(),
+                                            W::CreateRenderSettingsDirect(pb, "preview", kW, kH), "readback", "present"));
+  const auto* plan = s.daemon.call<W::ChunkPlanReply>("chunk_plan", pb);
+  ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+  EXPECT_EQ(plan->renderer()->str(), "present");
+  ASSERT_EQ(plan->frame_keys()->size(), 110u * 32);
+  ASSERT_EQ(plan->chunks()->size(), 2u);
+  struct Spec {
+    std::int64_t first, count;
+    std::string key;
+  };
+  std::vector<Spec> specs;
+  for (const auto* c : *plan->chunks()) specs.push_back({c->first(), c->count(), c->key()->str()});
+  EXPECT_EQ(specs[1].first, 50);
+  const std::string epoch = plan->render_epoch()->str();
+  const fs::path out = s.daemon.dir / "work", store = s.daemon.dir / "cache" / "chunks";
+  expect_refused([&] {
+    flatbuffers::FlatBufferBuilder b;
+    std::vector<flatbuffers::Offset<W::ChunkSpec>> v = {
+        W::CreateChunkSpecDirect(b, specs[0].first, specs[0].count, specs[0].key.c_str())};
+    b.Finish(W::CreateChunkEncodeRequestDirect(b, schema_id(), s.pkg.c_str(), s.hash.c_str(),
+                                               W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback",
+                                               epoch.c_str(), &v, out.c_str(), nullptr, false, false, "present"));
+    s.daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
+  }, "cannot create");  // a directory that is gone is not made again
+  fs::create_directories(out);
+  const auto encode = [&](const std::vector<Spec>& chunks, const std::string& under) {
+    flatbuffers::FlatBufferBuilder b;
+    std::vector<flatbuffers::Offset<W::ChunkSpec>> v;
+    for (const Spec& c : chunks) v.push_back(W::CreateChunkSpecDirect(b, c.first, c.count, c.key.c_str()));
+    b.Finish(W::CreateChunkEncodeRequestDirect(b, schema_id(), s.pkg.c_str(), s.hash.c_str(),
+                                               W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback",
+                                               under.c_str(), &v, out.c_str(), store.c_str(), false, false, "present"));
+    return s.daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
+  };
+  const auto count = [](const fs::path& dir) {
+    std::error_code ec;
+    std::size_t n = 0;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) ++n;
+    return n;
+  };
+  expect_refused([&] { encode(specs, std::string(64, '0')); }, "render epoch");
+  expect_refused([&] { encode({{0, 111, specs[0].key}}, epoch); }, "not of its package's plan");
+  expect_refused([&] { encode({{0, 50, specs[1].key}}, epoch); }, "are not those of chunk");
+  EXPECT_EQ(count(out), 0u);
+  EXPECT_FALSE(fs::exists(store));
+  {
+    int sinks = 0;  // one for each chunk: the second fails at its third frame
+    SinkSeam seam([&](std::unique_ptr<media::FrameSink> inner) -> std::unique_ptr<media::FrameSink> {
+      return std::make_unique<RecordThrows>(std::move(inner), sinks++ == 0 ? 1000 : 2);
+    });
+    expect_refused([&] { encode(specs, epoch); }, "test: record threw");
+  }
+  EXPECT_EQ(count(out), 1u);
+  EXPECT_EQ(count(store / epoch.substr(0, 16)), 1u);
+  fs::remove_all(out);
+  fs::create_directories(out);  // another run's directory, the same store
+  const auto* r = encode(specs, epoch);
+  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  ASSERT_EQ(r->done()->size(), 2u);
+  EXPECT_TRUE(r->done()->Get(0)->found());
+  EXPECT_FALSE(r->done()->Get(1)->found());
+  EXPECT_EQ(r->done()->Get(1)->sources()->size(), 60u);
+  EXPECT_EQ(r->frames(), 60u);
+  EXPECT_EQ(count(out), 2u);
+  EXPECT_EQ(count(store / epoch.substr(0, 16)), 2u);
+}
+
+// Who draws a picture that somebody asks an idle daemon for: whom the request names, and else the loop, but the present
+// renderer for what the loop refuses. The keys are those of who drew it.
+TEST(CacheJobsGpu, APicturesRendererIsTheOneItNamesOrTheLoop) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  const fs::path out = s.daemon.dir / "a.png";
+  for (const std::string by : {"", "present", "loop"}) {
+    const auto* p = s.frame(3, out, true, by.c_str());
+    ASSERT_TRUE(p->outcome()->ok()) << diagnostics(p->outcome());
+    const std::string who = p->renderer()->str();
+    EXPECT_EQ(who, by.empty() ? "loop" : by);
+    EXPECT_EQ(p->render_key()->str(), s.keys({3}, who.c_str())->render_keys()->Get(0)->str());
+    const auto* sheet = s.sheet(s.daemon.dir / "sheet.png", by.c_str());
+    ASSERT_TRUE(sheet->outcome()->ok()) << diagnostics(sheet->outcome());
+    EXPECT_EQ(sheet->renderer()->str(), who);
+    EXPECT_EQ(sheet->rendered() + sheet->cached(), 4u);
+  }
+  const auto* refused = s.frame(3, out, true, "", "shared");  // the loop has no 3D view for this preset
+  ASSERT_TRUE(refused->outcome()->ok()) << diagnostics(refused->outcome());
+  EXPECT_EQ(refused->renderer()->str(), "present");
+  EXPECT_THROW(s.frame(3, out, true, "loop", "shared"), std::exception);
+  try {  // the present renderer has no such 2D function: the loop's reason stays
+    s.frame(3, out, true, "", "shared", "coverage2d");
+    ADD_FAILURE() << "drawn";
+  } catch (const std::exception& e) {
+    EXPECT_NE(std::string(e.what()).find("preset shared"), std::string::npos) << e.what();
+  }
+  EXPECT_THROW(s.frame(3, out, true, "another"), std::exception);
+}
+
+// What only the loop draws goes to it wherever nobody names a renderer: pictures, a video, and `render` with
+// `keys`, which have to agree. The present renderer, asked for by name, still says what its frames' keys are (an author's
+// first picture, drawn without the gradient, is compared by them) and refuses the frame that shows the gradient.
+TEST(CacheJobsGpu, APackageThatOnlyTheLoopDrawsIsTheLoops) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s(sliding_square(8, {}, true));
+  const fs::path out = s.daemon.dir / "a.png";
+  const auto* p = s.frame(3, out, true, "");
+  ASSERT_TRUE(p->outcome()->ok()) << diagnostics(p->outcome());
+  EXPECT_EQ(p->renderer()->str(), "loop");
+  const std::string key = p->render_key()->str();
+  EXPECT_EQ(s.keys({3})->render_keys()->Get(0)->str(), key);
+  const auto* sheet = s.sheet(s.daemon.dir / "sheet.png", "");
+  ASSERT_TRUE(sheet->outcome()->ok()) << diagnostics(sheet->outcome());
+  EXPECT_EQ(sheet->renderer()->str(), "loop");
+  const auto* all = s.render(s.daemon.dir / "all");
+  ASSERT_TRUE(all->outcome()->ok()) << diagnostics(all->outcome());
+  EXPECT_EQ(all->render_epoch()->str(), p->render_epoch()->str());
+  const auto* plan = s.chunk_plan("");
+  ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+  EXPECT_EQ(plan->renderer()->str(), "loop");
+  const auto* made = s.chunk_encode(*plan, s.daemon.dir / "chunks", "");
+  ASSERT_TRUE(made->outcome()->ok()) << diagnostics(made->outcome());
+  EXPECT_EQ(made->rendered(), 8u);
+  const auto* named = s.keys({3}, "present");
+  ASSERT_TRUE(named->outcome()->ok()) << diagnostics(named->outcome());
+  EXPECT_NE(named->render_keys()->Get(0)->str(), key);
+  try {
+    const auto* drawn = s.frame(3, out);
+    EXPECT_FALSE(drawn->outcome()->ok());
+    EXPECT_NE(diagnostics(drawn->outcome()).find("painted by a gradient"), std::string::npos) << diagnostics(drawn->outcome());
+  } catch (const std::exception& e) {
+    EXPECT_NE(std::string(e.what()).find("painted by a gradient"), std::string::npos) << e.what();
+  }
+  // Where the loop refuses it too, the author reads both reasons.
+  try {
+    const auto* drawn = s.frame(3, out, true, "", "shared");
+    EXPECT_FALSE(drawn->outcome()->ok());
+  } catch (const std::exception& e) {
+    for (const char* why : {"painted by a gradient", "; and the frame loop: ", "preset shared"})
+      EXPECT_NE(std::string(e.what()).find(why), std::string::npos) << why << ": " << e.what();
+  }
+}
+
+// Surfaces of one function have one kernel, whatever each reads (SceneEvaluator::surface_inputs): two of them in a frame are
+// each what it is alone, on both renderers.
+TEST(CacheJobsGpu, TwoSurfacesOfOneFunctionAreEachWhatItReads) {
+  if (!have_device()) GTEST_SKIP();
+  using P = S::PropertyId;
+  // The left half's surface by the first tracker, which grows, and the right half's by the second, which stands.
+  const auto package = [](bool left, bool right, double stands = 1) {
+    et::Package p;
+    p.base(p.camera(), P::Translation, et::constant({0, 0, 6}));
+    p.base(p.light(), P::Illuminance, et::constant({5}));
+    const std::uint32_t all = p.frames(30);
+    p.t().root = all;
+    const auto time = p.b.time();
+    for (const bool second : {false, true}) {
+      if (!(second ? right : left)) continue;
+      S::NodeKindUnion tracker;
+      tracker.Set(S::TrackerT{});
+      auto r = std::make_unique<S::ReadT>();
+      r->node = p.add(std::move(tracker), 0, "Tracker");
+      r->channel = S::ReadChannel::Property;
+      r->property = P::Value;
+      p.base(r->node, P::Value, et::constant({second ? stands : 0.2, 0}));
+      if (!second) p.tween(r->node, P::Value, all, et::constant({0.2, 0}), et::constant({0.6, 0}));
+      p.pkg->composition->reads.push_back(std::move(r));
+      const auto size = p.b.read(std::uint32_t(p.pkg->composition->reads.size()) - 1);
+      const auto u = p.b.param(0), v = p.b.param(1);
+      const std::uint32_t n = p.surface(0, u * 1.5, (v - 1.0) * (size + 0.5), size * sin(u * 6.0 + time), 24);
+      p.base(n, P::Translation, et::constant({second ? 1.0 : -2.5, 0, 0}));
+      p.base(n, P::BaseColor, et::constant({0.8, 0.4, 0.2}));
+      p.base(n, P::Roughness, et::constant({0.6}));
+      p.pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+    }
+    return std::move(et::build(p)->file);
+  };
+  const auto pixels = [](const std::vector<std::uint8_t>& file, const char* renderer, const char* preset) {
+    Scene s(file);
+    const fs::path png = s.daemon.dir / "a.png", raw = s.daemon.dir / "a.rgb";
+    const auto* f = s.frame(20, png, false, renderer, preset);
+    EXPECT_TRUE(f->outcome()->ok()) << diagnostics(f->outcome());
+    EXPECT_EQ(f->renderer()->str(), renderer);
+    EXPECT_EQ(f->backend_errors(), 0u);
+    const media::RunResult r = media::run(media::pinnedTool("ffmpeg"), {"-v", "error", "-y", "-i", png.string(), "-f", "rawvideo",
+                                                                       "-pix_fmt", "rgb24", raw.string()});
+    EXPECT_EQ(r.status, 0) << r.err;
+    std::vector<std::uint8_t> out = bytes_of(raw);
+    EXPECT_EQ(out.size(), std::size_t(kW) * kH * 3);
+    out.resize(std::size_t(kW) * kH * 3);
+    return out;
+  };
+  for (const char* renderer : {"present", "loop"})
+    for (const char* preset : {"preview", "master-1080p"}) {
+      SCOPED_TRACE(std::string(renderer) + ", " + preset);
+      const auto left = pixels(package(true, false), renderer, preset), right = pixels(package(false, true), renderer, preset),
+                 both = pixels(package(true, true), renderer, preset);
+      std::size_t seen[2] = {}, wrong = 0;
+      for (std::size_t i = 0; i < both.size(); ++i) {
+        const bool second = i / 3 % kW >= kW / 2;
+        seen[second] += (second ? right : left)[i] != 0;
+        wrong += both[i] != (second ? right : left)[i];
+        EXPECT_EQ(int((second ? left : right)[i]), 0) << "a surface reaches over the middle";
+      }
+      EXPECT_EQ(wrong, 0u);
+      EXPECT_GT(seen[0], 200u);
+      EXPECT_GT(seen[1], 200u);
+      EXPECT_NE(pixels(package(false, true, 0.2), renderer, preset), right) << "what it reads doesn't show";
+    }
+}
+
+// While the frame loop makes a video, it draws the pictures asked for beside it too, and neither changes the other: what a
+// picture shows, and every frame of the video.
+TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
+  if (!have_device()) GTEST_SKIP();
+  Scene film(sliding_square(1500)), edit(two_beats());
+  const auto* plan = film.chunk_plan("loop");
+  ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+  const fs::path beside = film.daemon.dir / "beside", alone = film.daemon.dir / "alone";
+  fs::create_directories(beside);
+  std::atomic<bool> over{false};
+  const W::ChunkEncodeReply* made = nullptr;
+  std::string failed;
+  std::thread video([&] {
+    try {
+      made = film.chunk_encode(*plan, beside, "loop");
+    } catch (const std::exception& e) {
+      failed = e.what();
+    }
+    over = true;
+  });
+  while (!over && fs::is_empty(beside)) std::this_thread::yield();  // it makes its first chunk's file once it is in the loop
+  std::map<std::int64_t, std::vector<std::uint8_t>> pictures;
+  int during = 0;
+  for (std::int64_t f = 0; !over || f < 3; f = (f + 1) % 100) {
+    const fs::path out = edit.daemon.dir / "picture.png";
+    const auto* p = edit.frame(f, out, true, "");
+    EXPECT_TRUE(p->outcome()->ok()) << diagnostics(p->outcome());
+    if (!p->outcome()->ok()) break;
+    EXPECT_EQ(p->source()->str(), "rendered");
+    EXPECT_EQ(p->render_epoch()->str(), plan->render_epoch()->str()) << "today's renderer drew it";
+    EXPECT_EQ(p->renderer()->str(), "loop");
+    EXPECT_EQ(p->backend_errors(), 0u);
+    if (!over) ++during;
+    if (const auto [at, fresh] = pictures.emplace(f, bytes_of(out)); !fresh) {
+      EXPECT_EQ(bytes_of(out), at->second) << "frame " << f;
+    }
+  }
+  video.join();
+  ASSERT_EQ(failed, "");
+  ASSERT_TRUE(made->outcome()->ok()) << diagnostics(made->outcome());
+  EXPECT_GT(during, 1);
+  std::printf("%d pictures beside %u frames\n", during, unsigned(made->rendered()));
+  // A picture is compared by the keys of who drew it (`palladion preview`), also once the video is over. The rest of the
+  // daemon's work stays today's renderer's, whose frames and keys are asked for apart.
+  const auto* last = edit.frame(2, edit.daemon.dir / "picture.png", true, "");
+  ASSERT_EQ(last->renderer()->str(), "loop") << "just after the video";
+  EXPECT_EQ(edit.keys({2}, "loop")->render_keys()->Get(0)->str(), last->render_key()->str());
+  const auto* range = edit.render(edit.daemon.dir / "range", false, true);
+  ASSERT_TRUE(range->outcome()->ok()) << diagnostics(range->outcome());
+  EXPECT_NE(range->render_epoch()->str(), plan->render_epoch()->str());
+  EXPECT_EQ(edit.keys({2})->render_epoch()->str(), range->render_epoch()->str());
+  EXPECT_THROW(edit.keys({2}, "another"), std::exception);
+  film.chunk_encode(*plan, alone, "loop");
+  // The frames of a chunk's file, each as its hash: a Matroska file has an id of its own.
+  const auto shown = [&](const fs::path& file) {
+    const fs::path out = film.daemon.dir / "frames.md5";
+    const media::RunResult r = media::run(media::pinnedTool("ffmpeg"), {"-v", "error", "-y", "-i", file.string(), "-f", "framemd5",
+                                                                       out.string()});
+    EXPECT_EQ(r.status, 0) << r.err;
+    return text_of(out);
+  };
+  std::size_t files = 0;
+  for (const auto& e : fs::recursive_directory_iterator(alone))
+    if (e.is_regular_file() && e.path().extension() == ".mkv") {
+      ++files;
+      EXPECT_EQ(shown(beside / fs::relative(e.path(), alone)), shown(e.path())) << e.path();
+    }
+  EXPECT_EQ(files, plan->chunks()->size());
 }
 
 // A sink that cannot be made leaves no temporary behind (the NV12 file is created before it).

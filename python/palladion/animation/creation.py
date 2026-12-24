@@ -51,7 +51,7 @@ class _Prepared(ManimAnimation):
     of the animation that set up would play the held rate under the wrapper's."""
 
     def changes(self) -> list[Change]:
-        return [replace(c, value=lambda p, cur, c=c, f=f: c.value(f(self, p), cur))
+        return [c.of(lambda p, cur, c=c, f=f: c.value(f(self, p), cur))
                 for f, made in self._ready() for c in made]
 
 
@@ -120,13 +120,20 @@ class ShowPartial(_Prepared):
             n = len(members)
             return [(_member(i, n), _revealed(m, start, end, what, self.site)) for i, m in enumerate(members)]
         # Manim's drawn members: a dashed path stands for its dashes (none with no dash),
-        # each with its own slot in the lag; the shape itself has no points there.
-        plans = [dashed_reveal.plan(m, what, self.site) if dashed_reveal.is_dashed(m) else None for m in members]
+        # each with its own slot in the lag; the shape itself has no points there. One whose
+        # dashes have no one place is drawn as a path is, by one visible range.
+        plans = [dashed_reveal.plan(m, what, self.site) if dashed_reveal.is_dashed(m) and dashed_reveal.stand(m)
+                 else None for m in members]
+        if len(members) > 1 and self.lag_ratio < 1:  # the lag is over the shapes (`dashed_reveal._InTurn`)
+            n = len(members)
+            return [(_member(i, n), m._reveal(start, end)) if p is None else
+                    (dashed_reveal._InTurn(m, p[0], i, n, p[1], p[2], what), m._reveal(None, lambda e: e))
+                    for i, (m, p) in enumerate(zip(members, plans, strict=True)) if p is None or p[0]]
         total = sum(1 if p is None else len(p[0]) for p in plans)
         out, k = [], 0
         for m, p in zip(members, plans, strict=True):
             if p is None:
-                out.append((_member(k, total), _revealed(m, start, end, what, self.site)))
+                out.append((_member(k, total), m._reveal(start, end)))
                 k += 1
             elif p[0]:
                 spans, offset, equal = p
@@ -172,9 +179,11 @@ def _check_whole(anim, compiler) -> None:
             seen.add(id(node))
             for prop, k, name, covers in ends:
                 writers = [w for w in compiler.writers(node, prop) if w is not anim]
+                order = ""
                 beside = [w for w in writers if not compiler.before(w, anim) and not compiler.before(anim, w)]
                 if beside:
                     why = f"{type(beside[0]).__name__} changes its {name} beside it"
+                    order = f". Or play them one after the other: {compiler.put_in_order(anim, beside[0])}"
                 elif any(compiler.before(w, anim) for w in writers):
                     held = compiler.held(node, prop, at=anim)
                     if held is not None and covers(held[k]):
@@ -188,7 +197,8 @@ def _check_whole(anim, compiler) -> None:
                     f"{what} at {anim.site[0]}:{anim.site[1]} reveals {node.type_name} {node.key or ''}".rstrip()
                     + f" whose visible range is not all of it ({why}): Manim reveals the part of the path as it "
                     "stands when the reveal starts, and here the reveal is of the whole path. Reveal a fresh path, "
-                    "or a copy of this one taken before the earlier animation (`path.copy()`), whose range is whole")
+                    "or a copy of this one taken before the earlier animation (`path.copy()`), whose range is whole"
+                    + order)
 
 
 def _check_dashes(anim, compiler) -> None:
@@ -310,7 +320,11 @@ def _keeps_cut(w, equal_lengths: bool) -> str | None:
 class Create(ShowPartial):
     """Draws `mobject` from the start of each of its paths to the end, one member after
     another (`lag_ratio` 1), and puts it on screen. A dashed path is drawn dash after
-    dash, each dash a member of the lag as in Manim (`dashed_reveal.py`)."""
+    dash, each dash a member of the lag as in Manim (`dashed_reveal.py`); in a group with
+    a `lag_ratio` below 1 each dashed path is one member, `lag_ratio=0` drawing all of them
+    together. One whose dashes move with a live value is drawn along its path, dashes and
+    gaps, by one visible range. A text is drawn letter by letter, in a group too, where
+    `FadeIn(group, lag_ratio=...)` takes each text whole."""
 
     _by_dash = True
 
@@ -468,7 +482,8 @@ idioms.install(DrawBorderThenFill, "class:DrawBorderThenFill")
 
 class Write(DrawBorderThenFill):
     """Hand-writes `vmobject`: `DrawBorderThenFill` over its drawn members one after
-    another, linear. Manim's defaults come from the number of drawn members `n`: a run
+    another, linear. It takes 1 s, and 2 s for 15 letters or more; `run_time=` says otherwise.
+    Manim's defaults come from the number of drawn members `n` (the letters of a text): a run
     time of 1 s below 15 members and 2 s from 15, a lag ratio of `min(4 / n, 0.2)`.
 
     Manim counts at `Write`'s own line. Here the count waits for the first reader of
@@ -620,7 +635,9 @@ class SpiralIn(_Prepared):
 
     Named difference: Manim moves the shapes to their starting places at the author's
     line, so a shape already on screen before the animation shows there until it
-    starts; here it stays where it is until then."""
+    starts; here it stays where it is until then.
+
+    A `lag_ratio` starts the shapes one after another (Manim's takes one and ignores it)."""
 
     def __init__(self, shapes, scale_factor: float = 8, fade_in_fraction=0.3, *, run_time=1.0, rate_func=smooth,
                  lag_ratio: float = 0.0, reverse_rate_function: bool = False, name: str | None = None,
@@ -634,13 +651,14 @@ class SpiralIn(_Prepared):
         whole = self.mobjects[0]
         refuse_typeset_items(whole, type(self).__name__)
         c = at_start(whole).get_center()  # reads of the state when the animation starts
-        out: list[Change] = []
-        for shape in list(whole):
+        out, shapes = [], list(whole)
+        for i, shape in enumerate(shapes):
             view = at_start(shape)
             f, m = view.get_center(), _center_of_mass(shape)
-            out.extend(self._spiral(shape, m - c, (f - c) * self.scale_factor))
-            out.extend(self._fade(shape, view.get_fill_opacity(), view.get_stroke_opacity()))
-        return [(_rated, out)]
+            out.append((_rated(i, len(shapes)),
+                        [*self._spiral(shape, m - c, (f - c) * self.scale_factor),
+                         *self._fade(shape, view.get_fill_opacity(), view.get_stroke_opacity())]))
+        return out
 
     def _spiral(self, shape, mc, fc) -> list[Change]:
         def offset(a):
@@ -665,10 +683,13 @@ class SpiralIn(_Prepared):
                 for prop, o in (("fill_opacity", fill), ("stroke_opacity", stroke))]
 
 
-def _rated(anim, p):
-    """The rate function of progress alone: Manim's `SpiralIn.interpolate_mobject` applies
-    it itself (no lag, no reversal)."""
-    return anim.rate_func(p)
+def _rated(index: int, count: int):
+    """Shape `index`'s progress: the rate function of the animation's, at the shape's place in
+    the lag. No reversal, which Manim's `SpiralIn.interpolate_mobject` does not apply."""
+    def progress(anim, p):
+        lag = anim.lag_ratio
+        return anim.rate_func(p * ((count - 1) * lag + 1) - index * lag if lag and count > 1 else p)
+    return progress
 
 
 def _center_of_mass(shape):
@@ -678,7 +699,7 @@ def _center_of_mass(shape):
     total, count = [0.0, 0.0, 0.0], 0
     for m in shape.family_members_with_points():  # what it holds now: no glyph is declared for it
         pts = getattr(m, "_pts", None)
-        if pts is None or pts.dtype == object:
+        if pts is None or pts.dtype == object or not len(pts):
             raise NotImplementedError(f"SpiralIn turns each shape about its centre of mass, the mean of its control "
                                       f"points, and Python does not hold the points of {m!r}: spiral in paths")
         s, k = pts.sum(axis=0), len(pts)
@@ -700,14 +721,18 @@ def _trunc(x):
 class ShowIncreasingSubsets(_Prepared):
     """Shows the subject's submobjects by count: at each frame the first
     `int(int_func(rate(a) · n))` of the `n` submobjects at opacity 1 and the rest at
-    opacity 0, as Manim's `set_opacity` (fill and stroke, over each one's family).
-    Manim sets the opacity outright: a submobject shown is opaque, whatever its own
-    opacity was (an unfilled shape is filled), and so it stays after the animation.
+    opacity 0, as `set_opacity` does (fill and stroke, over each one's family). As in Manim
+    it sets the opacity outright: a submobject shown is opaque, whatever its own opacity
+    was, and so it stays after the animation. A plain shape without a fill stays without
+    one, where Manim fills it in.
 
     The opacity is the paint of the nodes that draw each submobject's family; presence
     is untouched (the subject is on screen throughout, as in Manim). A typeset subject
     (a `Text`, an equation), whose submobjects in Manim are its letters or glyphs, is
     refused until those are members here."""
+
+    _NO_LAG = ("it shows the members one after another already, by count, so a lag changes nothing; `run_time` sets how "
+               "fast they come, `rate_func` how evenly")
 
     def __init__(self, group, suspend_mobject_updating: bool = False, int_func=np.floor,
                  reverse_rate_function: bool = False, *, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
@@ -742,10 +767,18 @@ class ShowIncreasingSubsets(_Prepared):
         return [(lambda anim, p, i=i: anim._opacity(p, i, n), s) for i, s in enumerate(subs)]
 
     def changes(self) -> list[Change]:
-        return [replace(c, value=lambda p, cur, c=c, f=f: c.value(f(self, p), cur))
-                for f, s in self._ready()
-                for c in [Change(node, prop, _shown) for node in paint_nodes(s)
-                          for prop in ("fill_opacity", "stroke_opacity")]]
+        from palladion.mobject.animate import fills
+
+        return [replace(Change(node, prop, _shown), value=lambda p, cur, f=f: _shown(f(self, p), cur))
+                for f, s in self._ready() for m in s.family_members_with_points() for node in m._paint_nodes()
+                for prop in ("fill_opacity", "stroke_opacity") if prop != "fill_opacity" or fills(m, self._made_seq)]
+
+    def _check(self, compiler) -> None:
+        from palladion.mobject.animate import fills, refuse_filled_since
+
+        super()._check(compiler)
+        refuse_filled_since(compiler, self, [m for _, s in self._ready() for m in s.family_members_with_points()
+                                             if not fills(m, self._made_seq)], type(self).__name__)
 
 
 def _shown(opacity, cur):

@@ -16,6 +16,7 @@ way names the script it means, `run(scene, script=...)`, and sets its measure pr
 from __future__ import annotations
 
 import sys
+import time
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -66,6 +67,17 @@ def _using(scope):
         build_scope.reset(token)
 
 
+loaded = time.perf_counter()  # while `import palladion` ran
+taken: float | None = None  # when this process, a spare one, took its script (runner/spare.py)
+
+
+def builder() -> dict:
+    """The process this scene is built in, for the run's report: a fresh Python or the spare one,
+    and the seconds from the SDK's import, or from the spare taking the script, to now."""
+    return {"process": "fresh" if taken is None else "spare",
+            "script_seconds": round(time.perf_counter() - (loaded if taken is None else taken), 4)}
+
+
 def scene_script() -> Path | None:
     """The scene script this process was started on, resolved (CPython gives
     `__main__.__file__` absolute, so a later `os.chdir` does not change it); None when the
@@ -76,6 +88,18 @@ def scene_script() -> Path | None:
         return None
     path = Path(file).resolve()
     return path if path.is_file() else None
+
+
+scene_name: str | None = None  # the scene `--scene` picked, while a film's script is that scene's (palladion.film)
+scene_lines: tuple[Path, range] | None = None  # and the file and the lines its callable is written on, once a lint asks
+
+
+def named(script: Path, scene: str | None = None) -> Path:
+    """The path that everything of a scene is named after: its lock directory, its output, its name
+    in a request manifest. The script itself; under `--scene NAME`, `<stem>.NAME.py` beside it,
+    which need not exist."""
+    scene = scene or scene_name
+    return script if scene is None else script.with_name(f"{script.stem}.{scene}.py")
 
 
 __all__ = ["scene_script"]

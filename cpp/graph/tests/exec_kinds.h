@@ -182,6 +182,8 @@ class FixedResolver final : public Resolver {
   Resolution resolve(const ProductRequest& r) override;
   Answer answer;
   std::function<Answer(const ProductRequest&)> by;
+  std::function<bool(const ProductRequest&)> own_unit;  // Resolution::own_unit of a Publish; empty: true
+  std::function<bool(const ProductRequest&)> trusted;   // Resolution::trusted of a Read; empty: once it is complete
   std::vector<ProductRequest> asked;
   std::shared_ptr<gpu::Product> find(const ir::Hash& key) const;
 

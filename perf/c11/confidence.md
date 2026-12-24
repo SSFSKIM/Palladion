@@ -3,10 +3,10 @@
 **Use the benchmark to make decisions on the measured shot and
 device. Don't quote it as a studio rate.** Seven default timelines
 from six origin groups have paired file measurements.
-The [current library](library/README.md) has 26 development timelines
-from 19 groups, covering 1,126.1 seconds: 12 math, nine illustration, three
+The [current library](library/README.md) has 27 development timelines
+from 20 groups, covering 1,156.1 seconds: 12 math, ten illustration, three
 3D and two mixed. Four additional anchor excerpts do not count here.
-The seven timed timelines cover 172.2 seconds by identity (15.3%),
+The seven timed timelines cover 172.2 seconds by identity (14.9%),
 **not** at a single common build. The separately timed word-cue
 alternate is not the default title edit or a new project. Only two
 timelines have paired 4K results. A repeated take resolves local noise;
@@ -19,6 +19,10 @@ it does not supply another production.
 | Does the isolated mechanism represent its scene? | [Volume](library/volume/README.md): over 911 positions only three key runs separate the six-face control from the mixed shot, but the latter adds 362 overlay changes. | Device work and the price of compositing. |
 | Can a small test choose a 4K mode? | [Matched CPU grids](grid-transfer.md): the 180p MSE winner loses at 4K on 15/53 positions; the 1080p winner loses on 5/53. On three new science shots, including the [recovered chemistry frames](grid-transfer.md#filling-the-missing-positions-changes-the-result), the counts are 5/9 vs 2/9. | GPU time, native temporal quality and post-encode appearance. |
 | Does time transfer? | [Historical delivery](screen30/README.md) and [a prospective ordering test](panel/chain/delivery.md) where length and key runs predict opposite winners. | An independent production rate, concurrent editing, or the result of the prospective test. |
+| Do single shots predict a whole video? | [Eleven shots as one narrated scene](film.md), timed to finished files at 1080p and 4K: from nothing now, after an edit not. At the forty-sixth landing it takes 30 s, as its shots do one by one, and 13.3 s after an edit, where a shot alone takes 1.8 s. Written as a list of shots it takes 4.7 s after an edit at the next landing. [Five minutes in six files](film-edit.md), edited in place, take 0.9 s after an edit to a picture at the forty-eighth, 1.6 to 1.7 after one to the sound. | Shared parts and fades between shots, 3D. |
+| Does a lead on the videos a renderer was tuned on carry over? | [43 shots before and after](renderer-transfer.md): at 1080p 3.3× on 14 untouched shots against 4.2× on the four tuned ones, at 4K 2.7× against 3.4×, the difference being one shot. None of the 43, nor an illustrated film made afterwards (7.3× and 8.4×), is slower. | Other makers' videos, other devices. |
+| Do our own shots show what a new author gets? | No. [Thirteen shots by new authors](unseen-1.md) on the forty-seventh landing: mathematics takes 14 s for five minutes where the library's takes 7.5, science 63 for 10, an illustrated film 458 for 28, and one of the thirteen can't be finished. | Narrated shots, a second maker, 3D with real shadows. |
+| Does the faster renderer give up picture quality? | [22 shots against the exact area](renderer-quality.md): its 2D pass has the smaller error in all 264 pictures; its files are 3% smaller and up to 1 dB further off, where a picture is held. | 3D against anything but the old renderer (the same to one code in two shots of nothing else), motion blur, 10 bits, and whether anyone prefers one of them. |
 | How much work does a revision disturb? | [56 chapter repair attempts](panel/masters.md) and [one narrated FFV1 reconstruction](panel/ripple.md): 2,021 versus 19,409 newly encoded positions after moving part boundaries. | Speed from source through render, file close and verification. Both plans still write almost the same number of file bytes. |
 
 Match the endpoint to the decision. The production evidence above

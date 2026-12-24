@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <fstream>
 #include <map>
@@ -11,8 +12,13 @@
 
 #include <flatbuffers/flatbuffers.h>
 
+#include "caption.h"
 #include "jobs_fixture.h"
+#include "loop_seam.h"
+#include "palladion/media/process.h"
+#include "palladion/render/loop/outputs.h"
 #include "palladion/rhi/rhi.h"
+#include "render_job.h"
 #include "tier1_package.h"
 
 namespace {
@@ -64,6 +70,68 @@ TEST(JobsGpu, AnInterruptedRenderLeavesNoManifest) {
   EXPECT_TRUE(fs::exists(out / "frames.json"));
 }
 
+// The frame loop's own daemon, whose code for a node throws while it prepares a frame: that request ends by name, and the
+// same process draws the next one. Run alone, by pld_daemon_jobs_loop_fault_test.
+TEST(JobsGpu, ANodeThatThrowsEndsItsRequestAlone) {
+  namespace graph = palladion::graph;
+  const char* path = std::getenv("PALLADION_FRAME_PATH");
+  if (!path || std::string(path) != "loop") GTEST_SKIP();
+  static std::atomic<bool> bad{false};
+  palladion::daemon::jobs::detail::loop_parts_edit() = [](palladion::render::source::Parts& parts) {
+    parts.outputs = [](graph::Registry& r) {
+      namespace loop = palladion::render::loop;
+      loop::register_output_forms(r);
+      graph::Implementation out = loop::output_implementation_of(graph::OutputKind::Rgba8);
+      out.id = "test.thrower";
+      out.exec.plan = [inner = out.exec.plan](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
+        graph::Fragment f = inner(s, c);
+        f.cpu = true;
+        return f;
+      };
+      out.exec.cpu = [](const graph::CpuContext&) {
+        if (bad) throw std::runtime_error("the node gave up");
+      };
+      std::string why;
+      if (!r.add_implementation(out, &why)) throw std::logic_error(why);
+      for (const auto cls : out.classes)
+        if (!r.prefer(out.kind, cls, {out.id}, &why)) throw std::logic_error(why);
+    };
+  };
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  const auto render = [&](const char* name) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), size(b, 64, 36), (daemon.dir / name).c_str(), nullptr,
+                                          true, false, hash.c_str()));
+    const auto* r = daemon.call<W::RenderReply>("render", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->backend_errors(), 0u);
+    std::ifstream f(daemon.dir / name / "frames" / "000003.rgba", std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), {});
+  };
+  std::string before;
+  try {
+    before = render("before");
+  } catch (const palladion::daemon::jobs::detail::LoopRefusal& e) {  // the loop's device, which is not have_device()'s
+    const char* v = std::getenv("PALLADION_REQUIRE_GPU");
+    if (v && std::string(v) == "1") FAIL() << e.what();
+    GTEST_SKIP() << e.what();
+  }
+  EXPECT_EQ(before.size(), 64u * 36 * 4);
+  bad = true;
+  expect_refused([&] {
+    try {
+      render("bad");
+    } catch (const palladion::daemon::jobs::detail::LoopRefusal& e) {
+      ADD_FAILURE() << "a fault, and not a refusal that the present renderer may draw over: " << e.what();
+    }
+  }, "the node gave up");
+  EXPECT_FALSE(fs::exists(daemon.dir / "bad" / "frames.json"));
+  bad = false;
+  EXPECT_EQ(render("after"), before);
+}
+
 TEST(JobsGpu, ASheetOfANarrowPortraitIsRefused) {
   if (!have_device()) GTEST_SKIP();
   Daemon daemon;
@@ -85,6 +153,175 @@ TEST(JobsGpu, ASheetOfANarrowPortraitIsRefused) {
   const auto* r = daemon.call<W::SheetReply>("sheet", normal);
   EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
   EXPECT_TRUE(fs::exists(out));
+}
+
+TEST(JobsGpu, ASheetOfNamedFramesHasThemInOrderEachOverItsCaption) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  auto side = [&](bool captions) {
+    const fs::path out = daemon.dir / "sheet.png";
+    const std::vector<std::int64_t> frames = {4, 1};
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), size(b, 160, 90), out.c_str(), 12, 4, 160,
+                                         hash.c_str(), true, &frames, captions, 13));
+    const auto* r = daemon.call<W::SheetReply>("sheet", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ((std::vector<std::int64_t>(r->frames()->begin(), r->frames()->end())), frames);
+    std::ifstream f(out, std::ios::binary);
+    const std::string png(std::istreambuf_iterator<char>(f), {});
+    auto u32 = [&](std::size_t at) {
+      std::uint32_t v = 0;
+      for (std::size_t k = 0; k < 4; ++k) v = v << 8 | static_cast<unsigned char>(png.at(at + k));
+      return v;
+    };
+    return std::pair{u32(16), u32(20)};  // IHDR's width and height
+  };
+  const auto plain = side(false), captioned = side(true);
+  EXPECT_EQ(plain, (std::pair{4u + 2 * 164, 4u + 94}));
+  EXPECT_EQ(captioned.first, plain.first);
+  EXPECT_GT(captioned.second, plain.second);
+}
+
+TEST(JobsGpu, ASheetOfARunOfFramesHasBothItsEndsAndNoMoreCellsThanFrames) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "strip.png";
+  const std::string hash = write_package(pkg, sliding_square(20));
+  using Frames = std::vector<std::int64_t>;
+  for (const auto& [first, last, want] : {std::tuple{std::int64_t(3), std::int64_t(12), Frames{3, 6, 9, 12}},
+                                          std::tuple{std::int64_t(7), std::int64_t(8), Frames{7, 8}},
+                                          std::tuple{std::int64_t(10), std::int64_t(-1), Frames{10, 13, 16, 19}},
+                                          std::tuple{std::int64_t(0), std::int64_t(0), Frames{0}}}) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), size(b, 160, 90), out.c_str(), 4, 4, 160,
+                                         hash.c_str(), true, nullptr, true, 1, first, last));
+    const auto* r = daemon.call<W::SheetReply>("sheet", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(Frames(r->frames()->begin(), r->frames()->end()), want);
+  }
+}
+
+std::string text_of(const fs::path& p) {
+  std::ifstream f(p, std::ios::binary);
+  return {std::istreambuf_iterator<char>(f), {}};
+}
+
+/// A PNG's pixels, RGB.
+std::vector<std::uint8_t> pixels_of(const fs::path& png) {
+  const fs::path raw = png.string() + ".rgb";
+  const auto r = palladion::media::run(palladion::media::pinnedTool("ffmpeg"), {"-v", "error", "-y", "-i", png.string(), "-f",
+                                                                                "rawvideo", "-pix_fmt", "rgb24", raw.string()});
+  EXPECT_EQ(r.status, 0) << r.err;
+  const std::string bytes = text_of(raw);
+  return {bytes.begin(), bytes.end()};
+}
+
+// A sheet of 160 x 90 cells of several packages' frames.
+struct Part {
+  std::string package, hash;
+  std::vector<std::int64_t> frames;
+  std::vector<std::string> labels = {};
+};
+const W::SheetReply* sheet_of_parts(Daemon& daemon, const std::vector<Part>& asked, std::uint32_t columns) {
+  flatbuffers::FlatBufferBuilder b;
+  std::vector<flatbuffers::Offset<W::SheetPart>> parts;
+  for (const Part& a : asked) {
+    const auto labels = a.labels.empty() ? 0 : b.CreateVectorOfStrings(a.labels);
+    const auto package = b.CreateString(a.package), hash = b.CreateString(a.hash);
+    const auto frames = b.CreateVector(a.frames);
+    parts.push_back(W::CreateSheetPart(b, package, hash, frames, labels));
+  }
+  b.Finish(W::CreateSheetRequestDirect(b, schema_id(), nullptr, size(b, 160, 90), "sheet.png", 12, columns, 160, nullptr,
+                                       true, nullptr, true, 1, 0, -1, &parts));
+  return daemon.call<W::SheetReply>("sheet", b);
+}
+
+// One shot that only the loop draws makes a film's sheet the loop's, with no renderer named.
+TEST(JobsGpu, ASheetOfPartsIsTheLoopsWhereOneOfThemIs) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const std::string a = write_package(daemon.dir / "a.pldn", sliding_square(9)),
+                    b = write_package(daemon.dir / "b.pldn", sliding_square(9, {}, true));
+  const auto* r = sheet_of_parts(daemon, {{"a.pldn", a, {0}}, {"b.pldn", b, {8}}}, 2);
+  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  EXPECT_EQ(r->renderer()->str(), "loop");
+}
+
+TEST(JobsGpu, ASheetOfPartsHasTheCellsOfEachPackagesOwnSheet) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  daemon.roots.cache = daemon.dir / "cache";
+  // Two scenes: another length, and another frame of the same shape.
+  const std::string a = write_package(daemon.dir / "a.pldn", sliding_square(20)),
+                    b = write_package(daemon.dir / "b.pldn", sliding_square(9, std::array<double, 2>{16, 9}));
+  const std::string cut = "a_name-longer-than-its-cell-is-wide";
+  const std::vector<Part> parts = {{"a.pldn", a, {14, 3}, {"a 0:00.2", cut}}, {"b.pldn", b, {8, 0}}, {"a.pldn", a, {7}, {"a-2"}}};
+  const auto* r = sheet_of_parts(daemon, parts, 2);
+  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  EXPECT_EQ(r->backend_errors(), 0u);
+  EXPECT_EQ(r->rendered(), 5u);
+  EXPECT_EQ((std::vector<std::int64_t>(r->frames()->begin(), r->frames()->end())), (std::vector<std::int64_t>{14, 3, 8, 0, 7}));
+  const std::vector<std::uint8_t> got = pixels_of(daemon.dir / "sheet.png");
+  EXPECT_EQ(text_of(daemon.dir / "sheet.png.json"),
+            "{\n  \"format\": \"palladion.sheet/0\",\n  \"columns\": 2,\n  \"cells\": [\n"
+            "    {\"cell\": 0, \"frame\": 14, \"seconds\": 0.2333, \"package\": \"a.pldn\", \"label\": \"a 0:00.2\"},\n"
+            "    {\"cell\": 1, \"frame\": 3, \"seconds\": 0.0500, \"package\": \"a.pldn\", \"label\": \"" + cut + "\"},\n"
+            "    {\"cell\": 2, \"frame\": 8, \"seconds\": 0.1333, \"package\": \"b.pldn\"},\n"
+            "    {\"cell\": 3, \"frame\": 0, \"seconds\": 0.0000, \"package\": \"b.pldn\"},\n"
+            "    {\"cell\": 4, \"frame\": 7, \"seconds\": 0.1167, \"package\": \"a.pldn\", \"label\": \"a-2\"}\n  ]\n}\n");
+
+  // The same cells, each from a sheet of its package alone. A label takes its default caption's place.
+  constexpr std::uint32_t w = 4 + 2 * 164, one = 4 + 164;
+  const std::uint32_t ch = 90 + palladion::daemon::jobs::caption_height(), h = 4 + 3 * (ch + 4);
+  std::vector<std::uint8_t> want(std::size_t(w) * h * 3, 48);
+  std::uint32_t cell = 0;
+  for (const Part& p : parts)
+    for (std::size_t i = 0; i < p.frames.size(); ++i, ++cell) {
+      const std::vector<std::int64_t> frame = {p.frames[i]};
+      flatbuffers::FlatBufferBuilder f;
+      f.Finish(W::CreateSheetRequestDirect(f, schema_id(), p.package.c_str(), size(f, 160, 90), "one.png", 12, 4, 160,
+                                           p.hash.c_str(), false, &frame, p.labels.empty(), cell + 1));
+      const auto* s = daemon.call<W::SheetReply>("sheet", f);
+      ASSERT_TRUE(s->outcome()->ok()) << diagnostics(s->outcome());
+      const std::vector<std::uint8_t> its = pixels_of(daemon.dir / "one.png");
+      const std::uint32_t x0 = 4 + cell % 2 * 164, y0 = 4 + cell / 2 * (ch + 4), rows = p.labels.empty() ? ch : 90;
+      ASSERT_EQ(its.size(), std::size_t(one) * (rows + 8) * 3);
+      for (std::uint32_t y = 0; y < rows; ++y)
+        std::copy_n(&its[(std::size_t(4 + y) * one + 4) * 3], 160 * 3, &want[(std::size_t(y0 + y) * w + x0) * 3]);
+      if (!p.labels.empty()) palladion::daemon::jobs::draw_caption(p.labels[i], want, w, x0, y0 + 90, 160);
+    }
+  EXPECT_TRUE(got == want);
+  EXPECT_EQ(text_of(daemon.dir / "one.png.json"), "{\n  \"format\": \"palladion.sheet/0\",\n  \"columns\": 1,\n  \"cells\": [\n"
+                                                  "    {\"cell\": 0, \"frame\": 7, \"seconds\": 0.1167}\n  ]\n}\n");
+
+  // Again: the present renderer has every frame in its cache, the loop keeps none.
+  const bool loop = r->renderer()->str() == "loop";
+  const auto* again = sheet_of_parts(daemon, parts, 2);
+  EXPECT_EQ(again->cached(), loop ? 0u : 5u);
+  EXPECT_EQ(again->rendered(), loop ? 5u : 0u);
+  EXPECT_TRUE(pixels_of(daemon.dir / "sheet.png") == want);
+}
+
+// The first package's frames are drawn when the second is met.
+TEST(JobsGpu, ASheetOfPartsWithALaterOneThatCannotBeShownLeavesTheOldSheet) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const std::string a = write_package(daemon.dir / "a.pldn", sliding_square(20)),
+                    tall = write_package(daemon.dir / "tall.pldn", sliding_square(9, std::array<double, 2>{4.5, 8}));
+  { std::ofstream(daemon.dir / "sheet.png") << "the old sheet"; }
+  { std::ofstream(daemon.dir / "sheet.png.json") << "its cells"; }
+  const Part first{"a.pldn", a, {2}};
+  expect_refused([&] { sheet_of_parts(daemon, {first, {"a.pldn", a, {5, 20}}}, 2); },
+                 "a.pldn: frame 20 is outside the scene's 20 frames");
+  expect_refused([&] { sheet_of_parts(daemon, {first, {"tall.pldn", tall, {5}}}, 2); }, "tall.pldn: preset preview: ");
+  const auto* r = sheet_of_parts(daemon, {first, {"tall.pldn", a, {5}}}, 2);
+  EXPECT_FALSE(r->outcome()->ok());
+  EXPECT_TRUE(has_code(r->outcome(), "PACKAGE_CHANGED")) << diagnostics(r->outcome());
+  EXPECT_NE(diagnostics(r->outcome()).find("tall.pldn: "), std::string::npos);
+  EXPECT_EQ(text_of(daemon.dir / "sheet.png"), "the old sheet");
+  EXPECT_EQ(text_of(daemon.dir / "sheet.png.json"), "its cells");
 }
 
 TEST(JobsGpu, AnOutputLargerThanTheDeviceAllowsIsAJobError) {

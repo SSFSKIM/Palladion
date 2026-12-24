@@ -18,13 +18,13 @@ from palladion.timeline.animation import Change
 
 from .frame import add, affine_vector
 from .values import fold, is_expr
+from palladion.core import FROM_CURRENT
+from .membership import owner_of
 
 _TOL = 1e-12
 
 
 def _from_current():
-    from palladion.core import FROM_CURRENT
-
     return FROM_CURRENT
 
 
@@ -58,12 +58,18 @@ def _toward_arc(target: tuple, r_of, arc: float):
 
 def _composed(v):
     """The composed map of the view's edits, `x -> A x + b`, with the total turn about
-    OUT and the first turn's point (None when nothing turns); refused here, at the
-    author's line, when a node's transform could not follow it."""
+    OUT and the first turn's point (None when nothing turns), or a `spin.Turn` where the
+    chain turns out of the plane; refused here, at the author's line, when a node's
+    transform could not follow it."""
+    from . import spin
+
+    ops = _in_start_frame(v)
+    if any(op[0] == "affine" and isinstance(op[3], spin.Turn) for op in ops):
+        return spin.composed(v, ops)
     A = np.identity(3)
     b = [0.0, 0.0, 0.0]
     theta, centre = 0.0, None
-    for op in _in_start_frame(v):
+    for op in ops:
         if op[0] == "shift":
             b = [add(b[i], op[1][i]) for i in range(3)]
             continue
@@ -105,8 +111,6 @@ def _in_start_frame(v) -> list:
 
 def _owner_ops(v) -> list:
     """`(op, owner)` of the chain's edits of the owners above the view, in the order written."""
-    from .membership import owner_of
-
     prior, h = [], v._real
     while (o := owner_of(h)) is not None:
         ov = v._vs.views.get(id(o))
@@ -177,12 +181,22 @@ def _conjugated(v, op, A, b, owner) -> tuple:
         return ("shift", back(op[1]), op[-1])
     L, about, turn = op[1], op[2], op[3]
     if symbolic:  # diagonal: a stretch along the axes commutes with it, a turn where it is even in the plane
-        if (turn is not None and _differs(A[0, 0], A[1, 1])) \
+        if (turn is not None and (_differs(A[0, 0], A[1, 1]) or isinstance(turn, tuple) and _differs(A[0, 0], A[2, 2]))) \
                 or (turn is None and any(_nonzero(L[i, j]) for i in range(3) for j in range(3) if i != j)):
             refuse()
         L2 = L
     else:
         L2 = _matmul(_matmul(Ai, L), A)
+        from . import spin
+
+        if turn is not None and (isinstance(turn, spin.Turn) or np.any(np.abs(A[2, :2]) > _TOL)):
+            u = Ai @ np.array(turn.axis if isinstance(turn, spin.Turn) else (0.0, 0.0, 1.0))
+            k = float(np.cbrt(np.linalg.det(A)))
+            if k < 0 or np.abs(A @ A.T / k**2 - np.identity(3)).max() > 1e-9:
+                refuse()
+            return ("affine", L2, back([add(about[i], -b[i]) for i in range(3)]),
+                    spin.Turn(tuple(float(c) for c in u / np.linalg.norm(u)),
+                              turn.angle if isinstance(turn, spin.Turn) else turn), op[-1])
         if L2.dtype != object:
             scale = max(1.0, float(np.max(np.abs(L2))))
             L2 = np.where(np.abs(L2) < 1e-12 * scale, 0.0, L2)
@@ -204,28 +218,45 @@ def _placement_changes(v, node, r_of) -> list[Change]:
     """The node's translation, angle and scale under the composed map of the view's edits."""
     from .membership import _is_root
 
-    member = node.parent is not None and not _is_root(node.parent)
-    ends = bool(v._ops) and v._ops[0][0] == "ends"
-    if _arc_of(v) is not None and (ends or (member and isinstance(getattr(node.parent, _owner_attr(), None),
-                                                                  _layout_owner()))):
-        _refuse_arc(v, "a line's ends set (`put_start_and_end_on`, `set_angle`)" if ends
-                    else "an item of a layout container moved in its slot")
     if v._ops and v._ops[0][0] == "ends":  # put_start_and_end_on, set_angle (V5): alone in its chain
-        if member:
-            raise NotImplementedError(f"`.animate.put_start_and_end_on` (or `set_angle`) of {v._real!r}, whose node "
-                                      f"is drawn inside another's ({node.parent.type_name}): the ends' similarity in "
-                                      "its owners' coordinates is not available yet; animate the owner, or set the "
-                                      "ends before the timeline")
+        if _arc_of(v) is not None:
+            _refuse_arc(v, "a line's ends set (`put_start_and_end_on`, `set_angle`)")
         return _ends_changes(v, node, r_of)
-    if member:  # an owner's, attached or still to be introduced (`member_frame` checks the owners)
-        # A layout item stays a move only. A turn or scale of one would follow from the
-        # same frame reading as a member's (the slot is a translation before the node's
-        # local transform, read at the clip's start); it is left out here, untested, not
-        # because the engine lacks it.
-        if isinstance(getattr(node.parent, _owner_attr(), None), _layout_owner()):
-            return _item_move(v, node, r_of)
+    if (spun := _spun(v, node, r_of)) is not None:
+        return spun
+    if node.parent is not None and not _is_root(node.parent):  # an owner's, attached or still to be introduced
         return _member_changes(v, node, r_of)
     return _node_changes(v, node, *_composed(v), r_of)
+
+
+def _spun(v, node, r_of) -> list[Change] | None:
+    """The chain's changes where its turn is written on the node's `rotation` (`spin.py`): a turn out of the plane, and
+    a turn about OUT of what is 3D or stands turned out of the plane already. None for any other."""
+    from . import spin
+
+    A, b, theta, centre, k = _composed(v)
+    if centre is None:
+        return None
+    if not isinstance(theta, spin.Turn):
+        if abs(float(A[2, 2]) - k) > _TOL * max(1.0, abs(k)) or spin.on_card(node) or not (
+                spin.solid(node) or spin.tilted(node) or any(map(spin.tilted, _chain(node)))):
+            return None
+        centre, M = [*centre[:2], 0.0], np.identity(2) - A[:2, :2]
+        if abs(np.linalg.det(M)) > 1e-9:  # the map's fixed point, as for what is flat beside it (`_node_changes`)
+            centre[:2] = spin._linear(np.linalg.inv(M), b[:2])
+        theta = spin.Turn((0.0, 0.0, 1.0), theta)
+    elif spin.on_card(node):
+        raise NotImplementedError(f"`.animate` turns {v._real!r} out of the plane of the card it is drawn flat on, "
+                                  "which draws what it holds flat: turn the card")
+    if _arc_of(v) is not None:
+        _refuse_arc(v, "a turn in space")
+    e = [add(add(_dot(A[i], centre), b[i]), -centre[i]) for i in range(3)]
+    e = [0.0 if not is_expr(fold(x)) and abs(x) < 1e-12 else x for x in e]
+    read = member_frame(node, v._vs.captured, "`.animate`", v._real, spins=True, call=_baked_call(v))
+    return spin.changes(node, read, theta.axis, centre, lambda p: r_of(p) * theta.angle,
+                        (lambda p: add(1.0, r_of(p) * (k - 1))) if abs(k - 1) > _TOL else None,
+                        (lambda p: [spin.mul(r_of(p), x) for x in e]) if any(map(_nonzero, e)) else None,
+                        chain=v._vs.builder)
 
 
 def _node_changes(v, node, A, b, theta, centre, k, r_of, local_point=None) -> list[Change]:
@@ -296,21 +327,20 @@ def _member_changes(v, node, r_of) -> list[Change]:
                          local_point=lambda p: _solve(W, [add(p[i], -frame_t()[i]) for i in range(3)]))
 
 
-def member_frame(node, captured: bool, what: str, subject, *, turns: bool = False, sizes: bool = False,
-                 stretches: bool = False, depth=None, call=None):
+def member_frame(node, captured: bool, what: str, subject, *, turns: bool = False, stretches: bool = False,
+                 depth=None, call=None, spins: bool = False):
     """The coordinates `node` is drawn in, where a map of the scene is written on the
     node's own transform (`.animate`'s lowering, and any animation that writes such a map
     on a member): None at the scene's root; else `(W, t)`, `W` the linear part of its
     parent's world transform (its columns) and `t()` its world translation less `W` times
-    its own, what the engine places before the node's own transform (a glyph's origin)
-    included, read once; both read at the clip's start where `captured`.
+    its own, what the engine places before the node's own transform (a glyph's origin, an
+    item's slot) included, read once; both read at the clip's start where `captured`.
 
-    Validated for the map: `turns` about the scene's OUT, `sizes` (a scale), `stretches`
-    (unevenly along the scene's axes), and `depth=(A, b)` the map `x -> A x + b`, for a
-    node drawn flat on an in-world card. Refused, naming `what` (the animation) and
-    `subject`: a node inside another that no owner stands for; a layout item turned or
-    sized; a turn under an owner stretched unevenly or turned out of the plane, a stretch
-    under a turned one (a shear in its coordinates); an owner collapsed by its base; a
+    Validated for the map: `turns` about the scene's OUT, `stretches` (unevenly
+    along the scene's axes), `spins` (about any axis, on its `rotation`), and `depth=(A, b)` the map `x -> A x + b`, for a node drawn
+    flat on an in-world card. Refused, naming `what` (the animation) and
+    `subject`: a node inside another that no owner stands for; a turn under an owner
+    stretched unevenly or turned out of the plane, a stretch under a turned one (a shear in its coordinates); an owner collapsed by its base; a
     depth off the card's plane; a turn of a node whose own `rotation` is turned (its
     `angle` is then not about the scene's OUT). The bases are read; what a clip does
     before or beside the map is the compile's to refuse. In a bake's `call`, the card's plane
@@ -327,12 +357,15 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
                                   f"({node.parent.type_name}), which no owner stands for: a move in the scene's "
                                   "coordinates through its transform is not available yet; animate the owner, or move "
                                   "the part before the timeline")
-    if isinstance(getattr(node.parent, _owner_attr(), None), _layout_owner()):
-        if turns or sizes or stretches:
-            raise NotImplementedError(f"{what} turns or sizes {subject!r}, an item of a layout container: only a "
-                                      "move is available, as a turn or scale about the item's own centre needs its "
-                                      "slot, which the layout places at build; turn or size it before the timeline, "
-                                      "or animate the container")
+    if spins:
+        from .spin import even
+
+        for n in chain:
+            if not even(n):
+                raise NotImplementedError(
+                    f"{what} turns {subject!r}, drawn inside {getattr(n, _owner_attr())!r}, which is stretched "
+                    "unevenly: through its transform the turn is a shear, which the member's node cannot hold; "
+                    "animate the owner, or turn the member before the timeline")
     elif turns:
         for n in chain:
             if not _plane_turn_only(n):
@@ -485,8 +518,22 @@ def _ends_changes(v, node, r_of) -> list[Change]:
     scale of 0) give the identity, not a division by zero."""
     from palladion import expr as X
 
-    _unturned_by_itself(node, "`.animate`", v._real)
-    _, a0, b0, a1, b1, _ = v._ops[0]
+    frame = member_frame(node, v._vs.captured, "`.animate`", v._real, turns=True, call=_baked_call(v))
+    ends = v._ops[0][1:5]
+    if frame is not None:  # inside owners: the similarity of the ends as they stand in its coordinates
+        from .embed import _card_above
+
+        if _owner_ops(v):
+            raise NotImplementedError(f"`.animate.put_start_and_end_on` (or `set_angle`) of {v._real!r} in one chain "
+                                      "with an edit of its owner: write the two as animations of their own")
+        if (card := _card_above(node)) is not None:
+            raise NotImplementedError(f"`.animate.put_start_and_end_on` (or `set_angle`) of {v._real!r}, drawn on the "
+                                      f"in-world plane of {card.type_name} {card.key or ''}".rstrip() + ": the ends "
+                                      "are not checked to stay on that plane; animate the card, or set the ends "
+                                      "before the timeline")
+        W, frame_t = frame
+        ends = [_solve(W, [add(p[i], -frame_t()[i]) for i in range(3)]) for p in ends]
+    a0, b0, a1, b1 = ends
     chain = v._vs.builder
     dx, dy = add(b0[0], -a0[0]), add(b0[1], -a0[1])
     n = add(dx * dx, dy * dy)
@@ -537,27 +584,6 @@ def _owner_attr() -> str:
     from .membership import _OWNER
 
     return _OWNER
-
-
-def _layout_owner():
-    from .owner import LayoutOwner
-
-    return LayoutOwner
-
-
-def _item_move(v, node, r_of) -> list[Change]:
-    """An item of layout containers: the layout owns its slot as a translation, so the
-    item's own move is a tween of its node's translation, which adds to the slot and to
-    the container's pose. The chain records the vector in the scene's coordinates; it is
-    taken into the item's here, through the containers' world transform as it stands at
-    the move's start (read there: the base, and any clip before). A container that
-    turns or scales during the move carries the move with it, as it does the item."""
-    A, b, theta, centre, _ = _composed(v)
-    sizes = any(_not_one(A[i, i]) or (i != j and _nonzero(A[i, j])) for i in range(3) for j in range(3))
-    W, _ = member_frame(node, v._vs.captured, "`.animate`", v._real, turns=centre is not None, sizes=sizes,
-                        depth=(A, b), call=_baked_call(v))
-    local = _solve(W, b)
-    return [Change(node, "translation", _translation_lines(np.ones(3), local, r_of), chain=v._vs.builder)]
 
 
 def _uncollapsed(what, subject, chain) -> None:

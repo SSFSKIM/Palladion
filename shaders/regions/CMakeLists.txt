@@ -25,7 +25,25 @@ target_include_directories(pld_motion_shaders PRIVATE "${CMAKE_SOURCE_DIR}/cpp/r
 pld_gpu_shader_library(pld_regions_check_shaders NAMESPACE palladion::render::regions::check NO_CONTRACT
   SOURCES cluster_check.slang input_check.slang)
 
+# The folds that add several shutter steps in a pass.
+file(RELATIVE_PATH _views_impl "${_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/compose_views.slang")
+file(CONFIGURE OUTPUT "${_gen}/motion_views.slang" CONTENT
+  "#include \"views.slang\"\n#include \"${_views_impl}\"\n")
+pld_gpu_shader_library(pld_motion_views_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
+  SOURCES "${_gen}/motion_views.slang")
+add_dependencies(pld_motion_views_shaders pld_motion_shaders)
+
 # Test only: isolate the production contraction pin from all other changes to
 # the composite. Same generated source, default contraction as in the RHI path.
 pld_gpu_shader_library(pld_motion_reference_shaders NAMESPACE palladion::render::regions::reference
   SOURCES "${_gen}/motion.slang")
+
+# Motion blur looked up in two views (cpp/render/view3d's engine.shutter).
+file(RELATIVE_PATH _shutter_impl "${_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/shutter.slang")
+file(CONFIGURE OUTPUT "${_gen}/shutter.slang" CONTENT
+  "#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+file(CONFIGURE OUTPUT "${_gen}/shutter_one.slang" CONTENT
+  "#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
+  SOURCES "${_gen}/shutter.slang" "${_gen}/shutter_one.slang")
+add_dependencies(pld_shutter_shaders pld_motion_shaders)

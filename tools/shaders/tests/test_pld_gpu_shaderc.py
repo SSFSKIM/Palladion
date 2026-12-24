@@ -106,6 +106,49 @@ def test_entries_threads_and_the_metal_buffer_of_each_pushed_block(tmp_path):
     assert sets and all(n.startswith("__slang_resource_heap") and s == "0" for n, s in sets)
 
 
+RAYS = """
+struct AskPush { uint* out; DescriptorHandle<RaytracingAccelerationStructure> scene; };
+[[vk::push_constant]] ConstantBuffer<AskPush> gAsk;
+struct OtherPush { uint* d; uint k; };
+[[vk::push_constant]] ConstantBuffer<OtherPush> gOther;
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csAsk(uint3 t : SV_DispatchThreadID) {
+    RayDesc r;
+    r.Origin = float3(t);
+    r.TMin = 0;
+    r.Direction = float3(0, 0, 1);
+    r.TMax = 1;
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(gAsk.scene, RAY_FLAG_NONE, 0xFF, r);
+    while (q.Proceed()) {}
+    gAsk.out[t.x] = q.CommittedStatus();
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csOther(uint3 t : SV_DispatchThreadID) { gOther.d[t.x] = gOther.k; }
+"""
+
+
+def test_a_structures_handle_is_an_address_and_moves_the_metal_buffers_after_it(tmp_path):
+    out, cpp = gpu_compile(tmp_path, RAYS)
+    assert entries_of(cpp) == [("csAsk", "Compute", (64, 1, 1), 0, 0b101, 16),
+                               ("csOther", "Compute", (64, 1, 1), 2, 0b101, 16)]
+    spv = dis(out / "mod.spv")
+    assert "OpConvertUToAccelerationStructureKHR" in spv and "DescriptorSet" not in spv
+
+
+def test_a_ray_query_is_whole_in_metal(tmp_path):
+    """What Slang's Metal text lacks for one: RayDesc's definition, and the flag that ends a query at its first hit."""
+    out, _ = gpu_compile(tmp_path, RAYS)
+    text = (out / "mod.metal").read_text()
+    kind = re.search(r"thread (RayDesc\w*) ", text).group(1)
+    assert f"struct {kind}\n" in text
+    helper = text[text.index("_slang_ray_flags_to_intersection_params(uint flags)"):text.index("return params;")]
+    assert "if (flags & 0x04)" in helper and "params.accept_any_intersection(true);" in helper
+    assert shaderc.patch_ray_flags(text, "mod") == text  # already there: a later Slang's own is left alone
+
+
 def test_render_entries_have_stages_and_one_pushed_block(tmp_path):
     _, cpp = gpu_compile(tmp_path, DRAW, name="draw")
     assert entries_of(cpp) == [("vsMain", "Vertex", (1, 1, 1), 0, 1, 32), ("fsMain", "Fragment", (1, 1, 1), 0, 1, 32)]
@@ -350,3 +393,49 @@ def test_the_default_mode_is_byte_for_byte_what_it_was(tmp_path):
             shaderc.compile_module(src, d / "out", "golden::ns", [], SLANGC, SPIRV_VAL, None, SPIRV_CROSS)
             got = hashlib.sha256((d / "out" / f"{name.lower()}.gen.cpp").read_bytes()).hexdigest()
         assert got == digest, name
+
+
+@pytest.mark.parametrize("target, by", [("*(p - 4)", 4), ("p[-4]", 4), ("*(p + g.n - 8)", 8)])
+def test_a_constant_negative_step_from_a_pointer_is_refused(tmp_path, target, by):
+    kernel = """
+struct Push { uint* p; uint n; };
+[[vk::push_constant]] ConstantBuffer<Push> g;
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csBack() { uint* p = g.p; %s = g.n; }
+"""
+    message = rf"mod: csBack steps a pointer by -{by} elements.*uint64_t\(p\) - 16ull"
+    with pytest.raises(shaderc.ShaderError, match=message):
+        gpu_compile(tmp_path, kernel % target)
+    with pytest.raises(shaderc.ShaderError, match=message):  # the default mode
+        shaderc.compile_module(tmp_path / "mod.slang", tmp_path / "out", "test", [], SLANGC, SPIRV_VAL, None, SPIRV_CROSS)
+
+
+@pytest.mark.parametrize("target", ["*(p - g.n)", "*(p + g.n - 2u * (g.n - i))", "p[-int(i)]", "*(p + g.n + -4 * int(i))",
+                                    "*(p - (g.n + 1))", "p[-1 - int(i)]", "*(p - g.n - 1)", "*(p - int(i) / 2)"])
+def test_a_step_back_from_a_pointer_by_a_value_is_refused(tmp_path, target):
+    kernel = """
+struct Push { uint* p; uint n; };
+[[vk::push_constant]] ConstantBuffer<Push> g;
+[shader("compute")]
+[numthreads(8, 1, 1)]
+void csBack(uint i : SV_GroupIndex) { uint* p = g.p; %s = g.n; }
+"""
+    with pytest.raises(shaderc.ShaderError, match=r"mod: csBack steps a pointer back by a value.*p\[m - n\]"):
+        gpu_compile(tmp_path, kernel % target)
+
+
+def test_steps_forward_and_by_a_64_bit_address_are_kept(tmp_path):
+    gpu_compile(tmp_path, """
+struct Push { uint* p; uint n; };
+[[vk::push_constant]] ConstantBuffer<Push> g;
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csFine() {
+    uint* p = g.p;
+    p[4] = g.n;
+    p[g.n] = g.n;
+    p[g.n - 2u * (g.n - p[1])] = g.n;
+    *(uint*)(uint64_t(p) - 16ull) = g.n;
+}
+""")

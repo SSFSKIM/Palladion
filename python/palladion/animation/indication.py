@@ -42,16 +42,17 @@ from palladion.geometry.line import Line
 from palladion.geometry.polygram import Rectangle, RoundedRectangle
 from palladion.mobject import VGroup, as_point, at_start
 from palladion.mobject.handle import Mobject, family_nodes
+from palladion.mobject.in_frame import goes_with
 from palladion.rate import there_and_back, wiggle
 from palladion.theme import constants as C
 from palladion.theme.colors import GREY, PURE_YELLOW
 from palladion.theme.default import current_theme
-from palladion.timeline.animation import Change, _handles_only
+from palladion.timeline.animation import Change, _handles_only, moved
 from palladion.timeline.composition import AnimationGroup, Succession
 
 from . import _arrow as A
 from . import _direct as D
-from ._base import HandOver, ManimAnimation, ManimGroup, ScoreValue
+from ._base import HandOver, ManimAnimation, ManimGroup, ScoreValue, refuse_lag
 from .creation import Create, ShowPartial
 from .fading import FadeIn, FadeOut
 from .recorded import Recorded
@@ -97,6 +98,8 @@ class FocusOn(ManimAnimation):
 
     focus_point = ScoreValue(vector=True)
     color = ScoreValue()
+    _NO_LAG = ("one spotlight closes on one point, so a lag changes nothing; focus on several one after another as "
+               "`Succession(*(FocusOn(p) for p in points))`")
 
     def __init__(self, focus_point, opacity: float = 0.2, color=GREY, run_time=2, **kwargs):
         theme = current_theme()
@@ -105,6 +108,8 @@ class FocusOn(ManimAnimation):
         super().__init__(dot, run_time=run_time, remover=True, **kwargs)
         if not isinstance(focus_point, Mobject):
             focus_point = as_point(focus_point, "FocusOn.focus_point")
+        else:
+            goes_with(dot, focus_point)
         self.focus_point, self.opacity, self.color = focus_point, opacity, color
 
     def introduces(self):
@@ -146,6 +151,7 @@ class Indicate(Recorded):
     `scale` makes (`_arrow.py`)."""
 
     _translation_offset = True
+    _mapped_props = ("scale",)
 
     color = ScoreValue()
 
@@ -164,6 +170,7 @@ class Indicate(Recorded):
         else:  # Manim's scale(1) moves nothing; an arrow's still sets its line's stroke from its length
             by_parts = D.scales_by_parts(self.mobjects[0])
         self.__dict__["_by_parts"] = by_parts
+        target._keeps_pictures = True  # it lends a colour, which a shape painted with a picture does not take
         target.set_color(self.color)
 
     def _set_up(self):
@@ -266,12 +273,17 @@ class Flash(HandOver, AnimationGroup):
                  key: str | None = None, **kwargs):
         # A mobject's centre is read when the flash starts: the lines are drawn about the
         # origin and carried there (their translation).
+        refuse_lag(type(self).__name__, kwargs.get("lag_ratio"),
+                   "its lines go out together, each a flash of its own, so a lag changes nothing; flash several points "
+                   "one after another as `LaggedStart(*(Flash(p) for p in points), lag_ratio=...)`")
         self.focus = point if isinstance(point, Mobject) else None
         self.point = C.ORIGIN if self.focus is not None else as_point(point, "Flash.point")
         self.color, self.line_length, self.num_lines = color, line_length, num_lines
         self.flash_radius, self.line_stroke_width, self.time_width = flash_radius, line_stroke_width, time_width
         self.animation_config = kwargs
         self.lines = self._create_lines(key)
+        if self.focus is not None:
+            goes_with(self.lines, self.focus)
         super().__init__(*self._create_line_anims(run_time), group=self.lines, key=key)
 
     def _create_lines(self, key: str | None) -> VGroup:
@@ -321,6 +333,7 @@ class Wiggle(ManimAnimation):
     1080p (`read-census/toys4/toys4.jsonl`, the Wiggle runs). A single shape, and points
     given, are Manim's exactly."""
 
+    _mapped_props = ("translation", "angle", "scale")
     scale_about_point = ScoreValue(vector=True)
     rotate_about_point = ScoreValue(vector=True)
 
@@ -337,8 +350,7 @@ class Wiggle(ManimAnimation):
         """At the hand-over: the centre a point not given is, and what each member's
         progress moves (`_direct.placed`): without a lag every member moves alike, so each
         node of the family no other draws takes the map (an owner carries its members);
-        under one, each drawn member at its own progress, in Manim's order (an equation
-        declares its glyphs here)."""
+        under one, each member it goes over at its own progress (`mobject.lag`)."""
         h = self.mobjects[0]
         centre = None
         if self.scale_about_point is None or self.rotate_about_point is None:
@@ -346,8 +358,7 @@ class Wiggle(ManimAnimation):
         members = h.family_members_with_points()
         for m in members:  # Manim scales each with its own `scale`
             D.own_scale(m, "Wiggle", "scales each drawn member", grows=False)
-        lagged = members if self.lag_ratio and len(members) > 1 else None
-        return {"centre": centre, "units": D.placed(h, "Wiggle", lagged, turns=True, scales=True)}
+        return {"centre": centre, "units": D.placed(h, "Wiggle", D.drawn(h, self.lag_ratio), turns=True)}
 
     def changes(self) -> list[Change]:
         made = self._ready()
@@ -356,6 +367,7 @@ class Wiggle(ManimAnimation):
         out = []
         for node, i, n, frame in made["units"]:
             out.extend(self._node_changes(node, i, n, q, centre, frame))
+        self._moved = moved(out)
         return out
 
     def _node_changes(self, node, i: int, n: int, q, centre, frame) -> list[Change]:
@@ -452,7 +464,12 @@ class Circumscribe(ManimGroup, Succession):
             raise ValueError("Circumscribe with a Circle takes one buff, not (x_buff, y_buff): the circle is scaled "
                              "evenly")
         self.subject, self.frame, self.shape, self.buff = mobject, frame, shape, buff
+        goes_with(frame, mobject)
         half = run_time / 2
+        if not (fade_in or fade_out):  # with either it is two animations, which a lag overlaps
+            refuse_lag(type(self).__name__, kwargs.get("lag_ratio"),
+                       "it draws one frame around the whole subject, so a lag changes nothing; frame the members one "
+                       "after another as `LaggedStart(*(Circumscribe(m) for m in group), lag_ratio=...)`")
         if fade_in and fade_out:
             members = [_placed(FadeIn)(frame, run_time=half), FadeOut(frame, run_time=half)]
         elif fade_in:
@@ -504,6 +521,8 @@ class _SetOpacity(Recorded):
     """Manim's `UpdateFromFunc(mob, lambda m: m.set_opacity(v))` inside `Blink`: the
     opacity of the fill and the stroke set to `v` outright for the whole run."""
 
+    _SAID = "Blink"
+
     def __init__(self, mobject, opacity: float, run_time, key: str | None = None):
         super().__init__(mobject, run_time=run_time, suspend_mobject_updating=False, key=key)  # UpdateFromFunc's
         self.opacity = opacity
@@ -519,9 +538,9 @@ class _SetOpacity(Recorded):
 
 
 class Blink(ManimGroup, Succession):
-    """Shows `mobject` (its fill and stroke at opacity 1) for `time_on` and hides it (at
-    0) for `time_off`, `blinks` times, then shows it again unless `hide_at_end`. As in
-    Manim, showing sets the opacity outright: a shape with no fill is shown filled. The
+    """Shows `mobject` (its fill and stroke at opacity 1) for `time_on` and hides it (at 0) for
+    `time_off`, `blinks` times, then shows it again unless `hide_at_end`. As in Manim, showing
+    sets the opacity outright, but a plain shape without a fill gets none (`set_opacity`). The
     other keywords are the `Succession`'s."""
 
     def __init__(self, mobject, time_on: float = 0.5, time_off: float = 0.5, blinks: int = 1,

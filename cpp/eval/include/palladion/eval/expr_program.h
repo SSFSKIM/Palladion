@@ -21,13 +21,23 @@
 
 namespace palladion::eval {
 
+/// What Column leaves read (package.fbs Table): the value of entry `index` of Composition.column_reads, of this row, or of
+/// the row nearest to `*row` where that is given; NaN where there is none.
+struct ColumnValues {
+  virtual double value(std::uint32_t index, const double* row) const = 0;
+
+ protected:
+  ~ColumnValues() = default;
+};
+
 /// A point: absolute time in seconds, the domain parameters (a Program reads
 /// Param i < its param count), and the value of every read (Composition.reads, by
-/// index; C3 AD6), which a Read leaf reads.
+/// index; C3 AD6), which a Read leaf reads. Without `columns` a Column leaf is NaN.
 struct Point {
   double time = 0;
   std::span<const double> params;
   std::span<const double> reads;
+  const ColumnValues* columns = nullptr;
 };
 
 /// A box: the same, each as an interval. A time pinned to a value is a point interval.
@@ -68,9 +78,11 @@ class Program {
  public:
   /// Compiles what `outputs` (graph node indices) reach. Fails, naming the node, on
   /// an invalid graph, an output that is a Loop or depends on an unbound loop leaf,
-  /// or a Param at or above `param_count`.
+  /// or a Param at or above `param_count`. With `facts`, validate's of this graph, its nodes are not
+  /// checked again: for a caller that compiles many expressions of one graph.
   static std::optional<Program> compile(const Graph& graph, std::span<const std::uint32_t> outputs,
-                                        std::uint32_t param_count, std::string& error);
+                                        std::uint32_t param_count, std::string& error,
+                                        std::span<const NodeFacts> facts = {});
 
   std::size_t output_count() const { return outputs_.size(); }
   std::uint32_t param_count() const { return param_count_; }
@@ -101,6 +113,9 @@ class Program {
  private:
   template <class D>
   friend struct Run;
+  friend class LineProgram;  // cpp/eval/src/expr_line.h
+  friend class FormulaProgram;  // cpp/eval/src/formula_program.h
+  friend class Formulas;  // cpp/eval/src/formulas.h
 
   std::vector<Node> nodes_;                    // the live subgraph, topologically ordered
   std::vector<std::uint32_t> operands_;        // into nodes_
@@ -109,6 +124,7 @@ class Program {
   std::vector<std::uint32_t> outputs_;         // into nodes_
   std::vector<std::shared_ptr<const SampledTable>> tables_;  // what Sampled nodes read
   std::uint32_t loops_ = 0;
+  bool columns_ = false;                       // it has a Column leaf, whose value may be another program's
   std::uint32_t param_count_ = 0;
 };
 

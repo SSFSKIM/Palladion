@@ -206,14 +206,14 @@ inline constexpr size_t kRoles = 7;
 // there one is made for each encoder begun; ArgumentTable: the pooled ones otherwise. ValidationCommandBuffer: Metal
 // under any validation takes a fresh command buffer for each it records and never pools it (the layer's defect on a
 // reused one: freshCommandBuffers, device_mtl.mm); CommandBuffer: the pooled ones otherwise. ResidencySet: Metal's set
-// changed or committed (the residency counts). A trace device counts Memory (allocate and free) and Texture (place
+// changed or committed (the residency counts). Structure: Vulkan's object over an acceleration structure's range. A trace device counts Memory (allocate and free) and Texture (place
 // and unplace): it has no driver, so nothing of the other classes and no encoders.
 enum class DriverClass : uint8_t {
     Memory, Buffer, Texture, TextureView, CommandBuffer, CommandPool, ArgumentTable, ValidationArgumentTable, PushChunk,
-    QueryPool, ResidencySet, ValidationCommandBuffer,
+    QueryPool, ResidencySet, ValidationCommandBuffer, Structure,
 };
-inline constexpr size_t kDriverClasses = 12;
-static_assert(size_t(DriverClass::ValidationCommandBuffer) + 1 == kDriverClasses, "kDriverClasses counts every class");
+inline constexpr size_t kDriverClasses = 13;
+static_assert(size_t(DriverClass::Structure) + 1 == kDriverClasses, "kDriverClasses counts every class");
 const char* driverClassName(DriverClass);
 struct DriverCounts {
     uint64_t made[kRoles] = {}, released[kRoles] = {}, residency[kRoles] = {};  // every class
@@ -244,6 +244,10 @@ Reclaim reclaim(Device&);
 // the backend's queue submission alone), waits for a device lock by role, the delivering thread's delay from a
 // submission's end reaching the layer to its delivery (and how often an earlier one's delivery held it), the hooks'
 // time, and admissions that said "wait".
+// What a backend allocation is for: a frame pool's chunk by its kind (Scratch, Stream, Readback, Textures), a resident
+// byte range, a staging buffer, a product's component, a surface's image, a resident index range.
+enum class MemoryKind : uint8_t { Scratch, Stream, Readback, Textures, Resident, Staging, Product, Surface, ResidentIndex };
+inline constexpr size_t kMemoryKinds = 9;
 struct Instruments {
     uint64_t submits = 0, submitNs = 0, submitMaxNs = 0, backendSubmitNs = 0;
     uint64_t lockWaits[kRoles] = {}, lockWaitNs[kRoles] = {};
@@ -265,6 +269,24 @@ struct Instruments {
     uint64_t submitLockWaits = 0, submitLockWaitNs = 0;  // the submitters' lock
     uint64_t lockHoldMaxNs = 0;                          // the longest single hold of the device's lock, timed arm only
     bool holdsTimed = false;
+    // The device's own memory calls to its backend, by kind of memory: allocations made (byte ranges and textures)
+    // and frees done (once for an allocation: a free that a submission in flight holds counts when that ends and the
+    // free is done). A steady job after its warm-up makes none of either. Indexed by MemoryKind. What a test asks of
+    // a backend directly is not counted.
+    uint64_t backendAllocs[kMemoryKinds] = {}, backendFrees[kMemoryKinds] = {};
+    // Of the frees, those made on a thread other than a device's own reclaim thread: an explicit Device::reclaim, or
+    // a device closing. No drop of an owner's frees on the dropping thread.
+    uint64_t backendFreesOffReclaimThread = 0;
+    uint64_t backendAllocsTotal() const {
+        uint64_t n = 0;
+        for (uint64_t v : backendAllocs) n += v;
+        return n;
+    }
+    uint64_t backendFreesTotal() const {
+        uint64_t n = 0;
+        for (uint64_t v : backendFrees) n += v;
+        return n;
+    }
 };
 Instruments instruments();
 void resetInstruments();

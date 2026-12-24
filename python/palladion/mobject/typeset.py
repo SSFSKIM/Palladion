@@ -42,7 +42,8 @@ from palladion.ir import schema_fb as fb
 
 from .frame import add, authored, frame_of
 from .membership import scene_linear
-from .handle import Mobject
+from .handle import Mobject, _guard_edit, is_view
+from .slots import in_slot
 from .stepping import guard_score
 from .values import is_expr
 from .vector import VectorFamily
@@ -273,6 +274,11 @@ def refuse_turned(handle, M: np.ndarray, what: str) -> None:
     formats it."""
     A = scene_linear(handle)
     C = (M if A is None else A @ M)[:, :2]
+    if C.dtype == float:  # numbers: read one by one, which for six of them is quicker
+        rows = C.tolist()
+        tol = 1e-12 * max([abs(v) for row in rows for v in row])
+        if not any([abs(x) > tol and abs(y) > tol for x, y in rows]):
+            return
     tol = 1e-12 * float(np.max(np.abs(C)))
     if np.any((np.abs(C[:, 0]) > tol) & (np.abs(C[:, 1]) > tol)):
         raise NotImplementedError(
@@ -285,8 +291,6 @@ def _edited(handle):
     """The typeset whose outline `handle` draws (itself, or a glyph's or a selection's
     equation) when an edit before the timeline maps that outline (`Typeset._base_warp`),
     else None. A view reads the engine's state, which knows where the outline is."""
-    from .handle import is_view
-
     eq = handle if isinstance(handle, Typeset) else getattr(handle, "_equation", None)
     if not isinstance(eq, Typeset) or eq.__dict__.get("_base_warp") is None or is_view(handle):
         return None
@@ -392,8 +396,13 @@ class Typeset(VectorFamily, Mobject):
         build refuses here."""
 
     def _in_container(self) -> bool:
+        """Whether a layout says where this stands: an item out of the flow stands by itself, unless
+        a pose puts it in the flow, whose slot it has from the start (`slots.to_slot`)."""
         p = self.node.parent
-        return p is not None and p.KIND in _CONTAINERS
+        if p is None or p.KIND not in _CONTAINERS:
+            return False
+        item = self.node.layout_item
+        return item is None or item.get("in_flow", True) or in_slot(self)
 
     def _typeset_frame(self):
         """The node's transform, centred on the ink box at first need, as Manim centres.
@@ -476,6 +485,19 @@ class Typeset(VectorFamily, Mobject):
             t = authored(self.node, "translation")  # beneath any clips, which start from it
             self.node.translation = tuple(add(t[i], -vector[i]) for i in range(3))
 
+    def _leave_container(self, item) -> None:
+        """Called on the copy of `item`, an item of a layout container, before it is put where
+        that item is drawn: the slot's place counts as a centred one, though nothing moves."""
+        if "_correction" in self.__dict__:
+            return
+        x0, y0, x1, y1 = ink = self._ink_box()
+        self._correction = (-(frame_of(self).M @ np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0])), self._mark())
+        self._centred_ink = ink
+
+    def _join_container(self):
+        """Called on a copy of an item as it becomes an item again; returns the undo, or None."""
+        return None
+
     def _edit(self, L, about, v) -> None:
         """A base edit composed onto the node; the centring vector maps with it."""
         f = self._typeset_frame()
@@ -508,8 +530,6 @@ class Typeset(VectorFamily, Mobject):
         refuse_turned(self, M, lambda: f"{type(self).__name__} {self.node.source!r}")
 
     def _shift_own(self, v) -> None:
-        from .handle import _guard_edit
-
         _guard_edit(self)
         self._edit(np.identity(3), None, v)
 

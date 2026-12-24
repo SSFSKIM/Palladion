@@ -1,0 +1,334 @@
+"""`Scene.to_wire(at=...)`: one frame's own wire draws what the whole scene's does then, by
+`frame_key`, a hash of the values drawn, over scenes made at random of what a core scene can hold."""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import subprocess
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+from palladion.core import nodes as N
+from palladion.core import Scene
+from palladion.expr import maximum, minimum, sin, time, where
+
+ROOT = Path(__file__).resolve().parents[4]
+PLD_IR = Path(os.environ.get("PALLADION_PLD_IR") or ROOT / "build/release/cpp/ir/pld-ir")
+SIZES = {"translation": 3, "scale": 3, "opacity": 1, "fill_color": 3, "stroke_width": 1, "trim_end": 1, "visible": 1}
+PAINTS = {N.GradientStop: ("offset", "fill_color", "opacity"), N.LinearGradient: ("start", "end"),
+          N.RadialGradient: ("start", "end")}
+SIZES_OF_PAINT = {"offset": 1, "start": 3, "end": 3, "layer_opacity": 1}
+
+
+def scene(seed: int, painted: bool = False) -> Scene:
+    r = random.Random(seed)
+    s = Scene(fps=10)
+    beats = [s.beat(r.randrange(1, 9) / 10) for _ in range(r.randrange(2, 7))]
+    if r.random() < .3:  # its lengths are the solver's
+        beats.append(s.beat(.5, min=.2, max=.9))
+    inner = s.par(*beats[:2]) if r.random() < .3 else None
+    s.timeline = s.seq(*([inner] if inner else beats[:2]), *beats[2:])
+    nodes: list[N.Node] = []  # each reads the ones before it alone, and a box that was read gets no more children
+    boxed: list[N.Node] = []
+    clocks: list[N.Node] = []  # each on over one beat, as (the seconds since its start, 1)
+    for _ in range(r.randrange(3)):
+        clocks.append(n := N.Tracker())
+        s.add(n)
+        n.follow("value", lambda t: (t, 1), during=r.choice(beats), release=r.random() < .7)
+    world = [False]  # whether one reads world coordinates, which a view group would change
+
+    def number(reads: str = "now"):  # or "captured" too, or "none"
+        x, k = r.randrange(1, 9) / 10, r.random()
+        if k < .4:
+            return x
+        if k < .5:
+            return x + sin(time() * x) / 9
+        n = r.choice(nodes) if nodes and reads != "none" else None
+        captured = reads == "captured" and r.random() < .5
+        if n is None:
+            return x
+        if k < .9:
+            prop = r.choice([c.prop for c in n._clips if c.prop.components] or [N.Node.opacity])
+            return x + n.read(prop.name, r.randrange(prop.components), captured=captured) / 7
+        world[0] = True
+        if k < .95 or n in above:
+            return x + n.read_world(12, captured=captured) / 5
+        boxed.append(n)
+        return x + n.read_box("points", r.randrange(2), captured=captured) / 5
+
+    def on() -> object:
+        """Whether something shows, by a number, the clock or a tracker."""
+        at = r.randrange(0, 40) / 13  # most of them inside a frame
+        a, b = r.choice([(time(), at), (at, time()), (time() - at, time() * .5), *[(n.read("value", r.randrange(2)), .5) for n in clocks]])
+        return r.choice([a < b, a >= b, (a < b) & (time() > .4), a == b, ~(a < b)])
+
+    def values(prop: str, reads: str = "now") -> tuple:
+        if prop == "visible":
+            return (on() if r.random() < .5 else float(r.random() < .5),)
+        if prop == "opacity" and reads == "now" and r.random() < .5:
+            at = r.randrange(0, 40) / 13  # most of them inside a frame
+            return (r.choice([where(on(), 0, number()), maximum(0, 1 - abs(time() - at) * 9), .5 * maximum(0, minimum(1, 3 * (time() - at)))]),)
+        return tuple(number(reads) for _ in range(SIZES.get(prop) or SIZES_OF_PAINT[prop]))
+
+    def animate(n: N.Node) -> None:
+        shape = isinstance(n, N._Path2D)
+        takes = PAINTS.get(type(n)) or [p for p in SIZES if shape or p in ("translation", "scale", "opacity", "visible")]
+        if painted and isinstance(n, N.Group):
+            takes.append("layer_opacity")
+        for prop in r.sample(takes, r.randrange(min(4, len(takes) + 1))):
+            of = "mixed" if painted else r.choice(["mixed", "mixed", "mixed", "step", "spring"])
+            for beat in sorted(r.sample(range(len(beats)), r.randrange(1, len(beats)))):
+                during, release = beats[beat], r.random() < .2
+                if prop == "visible" or of == "mixed":
+                    kind = "tween" if prop == "visible" else r.choice(["tween", "from", "progress", "follow", "additive"])
+                    start = values(prop) if kind == "tween" else None
+                    if kind in ("tween", "from", "additive"):
+                        n.tween(prop, start=start, to=values(prop), during=during, release=release, additive=kind == "additive",
+                                rate=r.choice([None, lambda p: p * p]))
+                    elif kind == "progress":
+                        to = values(prop, "captured")
+                        n.progress(prop, lambda p, *now: tuple(a + p * (b - a) for a, b in zip(now, to)), during=during, release=release)
+                    else:
+                        to = values(prop)
+                        n.follow(prop, lambda t: tuple(x + t / 9 for x in to), during=during, release=release)
+                elif of == "step":
+                    to = values(prop, "captured")
+                    n.step(prop, lambda st: tuple(v + (x - v) * st.dt for v, x in zip(st.value, to)), during=during, release=release)
+                else:
+                    n.spring(prop, target=values(prop, "none"), during=during, stiffness=40., damping=6., release=release)
+        if isinstance(n, N.Path) and r.random() < .3:
+            n.warp(lambda p, x, y: (x * (1 + p), y + p * x), during=r.choice(beats))
+
+    def paint(n: N.Node) -> N.PaintUse:
+        """A gradient of its own. No picture of another node: `pld-ir keys` describes none."""
+        stops = [N.GradientStop() for _ in range(r.randrange(1, 4))]
+        for stop in stops:
+            stop.offset, stop.fill_color, stop.opacity = values("offset"), values("fill_color"), values("opacity")
+        p = r.choice([N.LinearGradient, N.RadialGradient])(N.StopList(*stops))
+        p.start, p.end = values("start"), values("end")
+        n.add(p)
+        for m in (*stops, p):
+            animate(m)
+        return N.PaintUse(p, unit=r.choice(["user", "box"]))
+
+    for i in range(r.randrange(2, 9)):
+        parent = r.choice([None, None, *(n for n in nodes if isinstance(n, N.Group) and n not in boxed)])
+        above = [parent] if parent is None or parent.parent is None else [parent, parent.parent, parent.parent.parent]
+        kind, square = r.choice(["path", "path", "path", "drawn", "group", "curve", "morph", "trail"]), [0, 1, 1, 4]
+        paths = [n for n in nodes if isinstance(n, N.Path)]
+        key = {"key": f"n{i}"} if r.random() < .5 else {}
+        if kind == "drawn":
+            n = N.ExprPath(square, [(number(), number()) for _ in range(3)], **key)
+        elif kind == "group":
+            n = N.Group(**key)
+        elif kind == "curve":
+            a = number()
+            n = N.ParametricCurve(lambda t: (t, a * sin(3 * t)), (-1., 1.), **key)
+        elif kind == "morph" and len(paths) > 1:
+            n = N.Morph(*r.sample(paths, 2), during=r.choice(beats), **key)
+            n.tween("morph_progress", start=0., to=1., during=n.during)
+        elif kind == "trail":
+            holder = N.Tracker()
+            n = N.StepTrail(holder, holder, keep=r.choice([0, 5]))
+            holder.step("value", lambda st: (st.value[0] + st.dt, sin(3 * st.elapsed)), during=r.choice(beats))
+        else:
+            n = N.Path(square, [(r.random() - .5, r.random() - .5) for _ in range(3)], **key)
+        if not isinstance(n, N.Group):
+            n.fill_opacity, n.stroke_width = (r.random(), .05) if kind != "trail" else (0., .05)
+        for prop in r.sample(["translation", "opacity", "scale", "visible"], r.randrange(4)):
+            setattr(n, prop, values(prop))
+        (s if parent is None else parent).add(n)
+        if kind != "trail":
+            animate(n)
+        if painted and kind in ("path", "drawn", "curve"):
+            if r.random() < .6:
+                n.fill_paint = paint(n)
+            if r.random() < .2:
+                n.stroke_paint = paint(n)
+            n.blend = r.choice([0, 0, 1, 2])
+        # Under one that has faded away a clip is still described, though nothing shows by it.
+        if painted and kind == "group" and not any("opacity" in m.stated_properties() or m.clips("opacity") for m in (n, *above) if m):
+            for part in (1, 2):
+                if r.random() < .3:
+                    n.add(cut := N.Path(square, [(r.random() - .5, r.random() - .5) for _ in range(3)]))
+                    cut.group_part, cut.fill_opacity = part, 1.
+                    animate(cut)
+        nodes.append(n)
+    view = next((n for n in nodes if isinstance(n, N.Group) and n.parent is s.root), None)
+    if view is not None and not world[0]:
+        s.view_group = view
+        view.add(plane := N.LatticeLines(step=(.5, .5), first=(-4, -4), last=(4, 4), domain_min=(-4, -4), domain_max=(4, 4),
+                                         follows_view=r.random() < .5, ratios=(2, 5)))
+        plane.stroke_width = .02
+    return s
+
+
+def keys(wire: bytes, folder: Path, *frames: str) -> list | str:
+    """The frame keys of `wire`'s package, with one instant a frame and with four, or why it was refused."""
+    (folder / "s.wire").write_bytes(wire)
+    p = subprocess.run([str(PLD_IR), "build", str(folder / "s.wire"), "-o", str(folder / "s.pldn")], capture_output=True, text=True)
+    if p.returncode:
+        return p.stdout + p.stderr
+    each = []
+    for steps in ("1", "4"):
+        p = subprocess.run([str(PLD_IR), "keys", str(folder / "s.pldn"), "--steps", steps, *frames], capture_output=True, text=True)
+        if p.returncode:
+            return p.stderr
+        each.append([json.loads(line)["frame_key"] for line in p.stdout.splitlines()])
+    return list(zip(*each, strict=True))
+
+
+def wrong(s: Scene, folder: Path, some: int | None = None) -> list | str:
+    """The frames of `s` whose own wire has another key, all or six chosen by `some`, or why the scene is refused."""
+    whole = s.to_wire()
+    want = keys(whole, folder)
+    if isinstance(want, str):
+        return want
+    frames = range(len(want)) if some is None else random.Random(some).sample(range(len(want)), min(6, len(want)))
+    out = []
+    for f in frames:
+        got = keys(s.to_wire(at=Fraction(f, 10)), folder, "--frames", f"{f}:{f + 1}")
+        if got != [want[f]]:
+            out.append((f, got))
+    assert s.to_wire() == whole
+    return out
+
+
+pytestmark = pytest.mark.skipif(not PLD_IR.exists(), reason="no pld-ir built")
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_a_frame_by_itself_is_the_whole_scenes(seed, tmp_path) -> None:
+    got = wrong(scene(seed), tmp_path, seed)
+    assert isinstance(got, str) or got == []
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_a_frame_of_paints_and_groups_by_itself_is_the_whole_scenes(seed, tmp_path) -> None:
+    got = wrong(scene(seed, painted=True), tmp_path, seed)
+    if isinstance(got, str):
+        pytest.skip(got[:200])
+    assert got == []
+
+
+def _captured(s, first, second, third, a, b) -> None:
+    """What a clip took at its start, from a change that another has since replaced."""
+    a.tween("opacity", start=1., to=.3, during=first)
+    b.progress("translation", lambda p, x, y, z: (x + p * a.read("opacity", captured=True), y, z),
+               during=s.timeline.children[1])
+    a.tween("opacity", start=.9, to=1., during=third)
+
+
+def _hidden(s, first, second, third, a, b) -> None:
+    """What is off the screen is read all the same, from its own place in the tree."""
+    group = N.Group()
+    s.add(group)
+    group.add(dot := N.Path([0, 1], [(0., 0.), (1., 0.)]))
+    group.visible = False
+    group.tween("translation", start=(0., 0., 0.), to=(1., 2., 0.), during=first)
+    dot.tween("scale", to=(3., 3., 1.), during=second)
+    b.translation = (group.read_box("points", 3), 0., 0.)
+
+
+def _off(s, first, second, third, a, b) -> None:
+    """What was read before it went off the screen is off it still: by a clock, and by a change."""
+    s.add(away := N.Group(clock := N.Tracker()), c := N.Path([0, 1], [(0., 0.), (1., 0.)]))
+    away.visible = False
+    clock.follow("value", lambda t: (t, 1), during=third, release=True)
+    a.visible = clock.read("value", 1) < .5
+    c.tween("visible", start=0., to=0., during=third)
+    for x in (a, c):
+        x.tween("opacity", start=1., to=.3, during=first)
+    b.progress("translation", lambda p, x, y, z: (x + p * a.read("opacity", captured=True),
+                                                  y + p * c.read("opacity", captured=True), z),
+               during=s.timeline.children[1])
+
+
+def _morphed(s, first, second, third, a, b) -> None:
+    """A morph's ends are taken at its start and its end, each where it and the morph's group are then."""
+    for x in (a, b):
+        for i, during in enumerate((first, second, third)):
+            x.tween("scale", start=(1., 1., 1.), to=(2. + i, 1., 1.), during=during)
+    for during, moves in ((third, second), (s.timeline.children[1], third)):
+        s.add(group := N.Group())
+        group.tween("scale", start=(1., 1., 1.), to=(.5, 1., 1.), during=moves)
+        group.add(morph := N.Morph(a, b, during=during))
+        morph.tween("morph_progress", start=0., to=1., during=during)
+
+
+def _lit(s, first, second, third, a, b) -> None:
+    """A light has no opacity: it shines from a group that has faded, and not from one that is off."""
+    s.add(camera := N.Camera(), N.Surface(lambda u, v: (u - .5, 0., v - .5), samples=(3, 3)))
+    camera.translation = (0., -3., 0.)
+    for off in (False, True):
+        s.add(group := N.Group(N.Group(N.Light()), N.Path([0, 1], [(0., 0.), (1., 0.)])))
+        group.tween("opacity", start=1., to=0., during=first)
+        if off:
+            group.children[0].tween("visible", start=1., to=0., during=second)
+
+
+def _ranged(s, first, second, third, a, b) -> None:
+    """A surface's colours run over the range its number has in every frame that shows it, whatever else is on."""
+    def sheet(size) -> N.Surface:
+        return N.Surface(lambda u, v: (u, v, size * u * v), samples=(5, 5),
+                         color_by=N.ColorBy("z", (((0., 0., 1.), 0.), ((1., .5, 0.), 1.))))
+
+    s.add(camera := N.Camera(), grown := N.Tracker(), shown := N.Group())
+    camera.translation = (.5, .5, 5.)
+    grown.tween("value", start=(0., 0.), to=(1., 0.), during=first)
+    grown.tween("value", start=(0., 0.), to=(3., 0.), during=third)
+    shown.tween("opacity", start=1., to=0., during=second)
+    shown.tween("opacity", start=0., to=1., during=third)
+    shown.add(sheet(grown.read("value", 0)))
+    for k in range(9):  # off all through
+        s.add(other := sheet(time() * k))
+        other.visible = False
+
+
+def _shared(s, first, second, third, a, b) -> None:
+    """A surface's function is one function, though one that is off, written before it, shares a part of it and reads
+    what it does not."""
+    s.add(camera := N.Camera(), low := N.Tracker(), high := N.Tracker())
+    camera.translation = (.5, .5, 5.)
+    for x, during in ((low, second), (high, first)):
+        x.tween("value", start=(0., 0.), to=(1., 0.), during=during)
+    lean, rise = low.read("value", 0), high.read("value", 0)
+    shared = 2 * rise
+    s.add(other := N.Surface(lambda u, v: (u * shared, v * lean, 0.), samples=(3, 3)))
+    other.visible = False
+    s.add(N.Surface(lambda u, v: (u + 1, v * rise, u * v * shared), samples=(3, 3)))
+
+
+def _at_its_end(s, first, second, third, a, b) -> None:
+    """A tween to .3 holds .30000000000000004 where it came from 1."""
+    s.add(clock := N.Tracker())
+    clock.tween("value", start=(1., 0.), to=(.3, 0.), during=first)
+    a.visible = clock.read("value", 0) > .3
+    b.visible = clock.read("value", 1) > 0
+
+
+def _in_a_row(s, first, second, third, a, b) -> None:
+    """More nodes than Python calls deep, each reading the one before."""
+    before = a
+    for _ in range(400):
+        s.add(n := N.Group())
+        n.opacity = before.read("opacity") * .99
+        before = n
+    b.opacity = before.read("opacity")
+
+
+@pytest.mark.parametrize("made", [_captured, _hidden, _off, _morphed, _lit, _ranged, _shared, _at_its_end, _in_a_row])
+def test_what_a_frame_takes_from_elsewhere(made, tmp_path) -> None:
+    s = Scene(fps=10)
+    beats = [s.beat(.4) for _ in range(3)]
+    s.timeline = s.seq(beats[0], s.seq(*beats[1:]))
+    pair = [N.Path([0, 1, 1, 4], [(0., 0.), (1., 0.), (0., 1.)]) for _ in range(2)]
+    s.add(*pair)
+    for x in pair:
+        x.fill_opacity = 1.
+    made(s, *beats, *pair)
+    assert wrong(s, tmp_path) == []

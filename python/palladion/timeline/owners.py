@@ -32,6 +32,7 @@ import bisect
 from dataclasses import dataclass, replace
 
 from . import scenelist as SL
+from palladion.mobject.membership import members_now
 
 
 class OwnerRefused(ValueError):
@@ -117,8 +118,6 @@ class Held:
 def _members_now(h) -> tuple:
     if isinstance(h, SL.Made):
         return h.members
-    from palladion.mobject.membership import members_now
-
     return tuple(members_now(h))
 
 
@@ -305,9 +304,9 @@ class Owners:
 def write_slot(slots, entries, source, target, animation):
     """Structural edits are independent of visibility and transient selections."""
     for h in entries:
-        if id(h) not in slots.get_mobject_family_members():
+        if not slots.holds(h):
             slots.add(h)
-    if id(source) not in slots.get_mobject_family_members():
+    if not slots.holds(source):
         slots.mobjects.append(source)
     slots.replace(source, target, animation)
 
@@ -378,9 +377,10 @@ class SequentialSlots:
         self.held = self.owners.final()
 
     def view(self, h):
+        from palladion.mobject.collection import projection
         from palladion.mobject.handle import MEMBERSHIP, is_taken
 
-        if not self.held or h.node is not None:
+        if not self.held or (h.node is not None and not getattr(h, "LAYS_OUT", False)):
             return h
         # An off-stage selection can itself be edited between plays.
         version = len(self.owners.edges), MEMBERSHIP[0]
@@ -397,6 +397,12 @@ class SequentialSlots:
         now = tuple(self.view(m) for m in children)
         if prior is None and len(old) == len(now) and all(a is b for a, b in zip(old, now)):
             return h
+
+        if h.node is not None:
+            # A layout container draws nothing: an edit acts on its items one by one (`stands_apart`).
+            result = projection(h, now)
+            self.views[id(h)] = _Projection(version, h, result, {id(h): result})
+            return result
 
         # Retain the actual collection class and all member aliases, even
         # indirect ones (e.g. a matrix's cell grid and flat entry list).
@@ -416,9 +422,10 @@ class SequentialSlots:
         previous = h if prior is None else prior.view
         pose = self.state.state(previous)
         data.update(_style=dict(pose._style), _background=dict(pose._background))
-        if id(previous) in self.state.unknown:
-            self.state.unknown[id(result)] = self.state.unknown[id(previous)]
-            self.state.pinned.append(result)
+        for marks in (self.state.unknown, self.state.item_unknown):
+            if id(previous) in marks:
+                marks[id(result)] = marks[id(previous)]
+                self.state.pinned.append(result)
         self.views[id(h)] = _Projection(version, h, result, aliases)
         return result
 
@@ -451,7 +458,8 @@ def table(compiler) -> Owners:
     marks: dict = {}
     stopped = None
     try:
-        SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks, name=_desc, guard=True, solved=solved)
+        SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks, name=_desc, guard=True, solved=solved,
+               check_order=compiler.only is None)  # it only refuses: for one frame, the whole compile's
     except (SL.ManimRaises, SL.Unmodelled) as e:
         stopped = e
     if compiler._manim_clock() or not sl.writes or isinstance(stopped, SL.Unmodelled):
@@ -570,13 +578,13 @@ def _projects(item, root, path, held, at_start):
     their placement. A drawn ancestor would need a new physical hierarchy.
     A removal must see the same occupants throughout the action.
     """
-    from .lens import can_project_slots
+    from .lens import can_project_slots, stands_apart
 
     if not item.__dict__.get("_deferred") or not can_project_slots(item):
         return False
     if not held.edges or any(e.index is None for e in held.edges):
         return False
-    return all(h.node is None for h in _path(root, path, at_start))
+    return all(h.node is None or stands_apart(h, item) for h in _path(root, path, at_start))
 
 
 def _unfollowed(owner) -> OwnerRefused:
@@ -862,9 +870,20 @@ def _later(item, root, role, path, held: Held, held_of) -> OwnerRefused:
     on_path = [h for h in _path(root, path, held_of) if _draws_itself(h)]
     drawn = on_path + [h for h in inside if all(h is not x for x in on_path)]
     msg = (f"{_lead(item, root, role, path, owner)}, whose members a replacement changed before it starts"
-           f"{_taken(held)}.")
+           f"{_taken(held)}." + _remedy(item, owner))
     return OwnerRefused(msg, item=item, site=item.site, owner=owner, members=held.members,
                         kind="restructure" if drawn else "ordered", root=root, path=path, structure=data, drawn=drawn)
+
+
+def _remedy(item, owner) -> str:
+    """What to write where `owner` is a layout container, whose slots are its own items'."""
+    if getattr(item, "_layout_calls", None):
+        return (" A key pose sets the slots of the container's own items, and what replaced one has no slot: play the "
+                "pose before the replacement, or move the items themselves (`item.animate.shift(...)`).")
+    if not getattr(owner, "LAYS_OUT", False):
+        return ""
+    return (f" Name what stands there now: `{_cls(item)}(P.VGroup(target, *others))`, the replacement's target and the "
+            "container's other items.")
 
 
 def _in_play(item, root, role, path, held: Held, before: Held | None, play_item) -> OwnerRefused:

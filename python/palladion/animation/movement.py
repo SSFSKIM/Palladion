@@ -47,6 +47,9 @@ runs.
   walked is the one Python holds: after or beside a warp of the path's geometry or a
   morph of it, where Manim walks the changed shape, the move is refused with
   `WALKS_BUILT_SHAPE`.
+- A plot (`ax.plot`) is walked by its Manim control points, a sampled one by the
+  segments it is drawn in. One whose shape follows a value is refused, naming the form
+  that moves an object along it.
 - A path animated after the follower in one `AnimationGroup` is read at the frame;
   Manim, which interpolates a group's members in order, reads it one frame late.
 
@@ -95,7 +98,12 @@ WALKS_BUILT_SHAPE = ("MoveAlongPath walks its path's points as they were built, 
 class MoveAlongPath(ManimAnimation):
     """Moves `mobject`'s centre along `path`, from the path's start to its end at the rate
     function of progress. Manim's `interpolate_mobject` applies `rate_func(alpha)` itself,
-    so `lag_ratio` and `reverse_rate_function` reach nothing, as there."""
+    so `reverse_rate_function` reaches nothing, as there, and a `lag_ratio`, which would
+    reach nothing either, is refused."""
+
+    _NO_LAG = ("the subject travels as one, its centre on the path, so a lag starts nothing later; send its members "
+               "along the path one after another as `LaggedStart(*(MoveAlongPath(m, path) for m in group), "
+               "lag_ratio=...)`")
 
     def __init__(self, mobject, path, suspend_mobject_updating: bool = False, **kwargs):
         _handles_only((path,), type(self).__name__)
@@ -119,8 +127,7 @@ class MoveAlongPath(ManimAnimation):
         it at each instant; and the path as built, taken while no clip is on it. A
         follower drawn inside an owner that may move during the move is kept for the
         check, which refuses it where the owner's transform can change then (`_check`)."""
-        name = type(self).__name__
-        _local_curves(self.path, name)
+        _local_curves(self.path, f"{type(self).__name__} at {self.site[0]}:{self.site[1]}")
         self._inside_moving = [node for node, frame in self._ready()["nodes"]
                                if frame is not D.ROOT and compiler.may_change_during(node.parent, self)]
         self._path_moves = bool(compiler.may_change_during(self.path.node, self))
@@ -151,7 +158,8 @@ class MoveAlongPath(ManimAnimation):
                 continue
             for w in compiler.writers(node, prop):
                 if w is not self and not compiler.before(w, self) and not compiler.before(self, w):
-                    raise NotImplementedError(f"{WALKS_WHOLE_PATH} ({type(w).__name__} beside it)")
+                    raise NotImplementedError(f"{WALKS_WHOLE_PATH} ({type(w).__name__} beside it). To walk it once it "
+                                              f"is drawn: {compiler.put_in_order(w, self)}")
             held = compiler.held(node, prop, at=self)
             if held is None or not covers(held[0]):
                 raise NotImplementedError(f"{WALKS_WHOLE_PATH} (its {prop} when the move starts is not {whole})")
@@ -205,7 +213,7 @@ def _path_point(path, name: str, moves: bool, as_built):
     while top is not None and top.parent is not None:
         top = top.parent
     if not _is_root(top):
-        curves, off = path._scene_curves()
+        curves, off = _scene_curves(path)
         return _built(np.asarray(curves, dtype=float), off)
     node, captured = path.node, not moves
     W = [[node.read_world(4 * col + row, captured=captured) for col in range(4)] for row in range(3)]
@@ -228,14 +236,51 @@ def _local_curves(path, name: str) -> np.ndarray:
     """The path's control points in its node's own coordinates, where it is a path whose
     points Python holds; else the move is refused, planned or not. Its handle's points are
     not read here: an earlier animation may have written clips on its node."""
-    local = getattr(path, "_local_points", None)
+    local = _plotted(path, name) if _is_plot(path) else getattr(path, "_local_points", None)
     if local is None:
         raise NotImplementedError(f"{name} along {path!r}: its geometry is the build's (not points Python holds), so "
                                   "its curves and their lengths are not known here; move along a path")
-    curves = np.asarray(local(False), dtype=float)
+    curves = np.asarray(local if _is_plot(path) else local(False), dtype=float)
     if not len(curves):  # Manim's point_from_proportion refuses it
         raise Exception("Cannot call Mobject.point_from_proportion for a Mobject with no points")
     return curves
+
+
+def _is_plot(path) -> bool:
+    from palladion.plot.functions import ParametricFunction
+
+    return isinstance(path, ParametricFunction)
+
+
+def _plotted(plot, name: str) -> np.ndarray:
+    """The control points of a plot (`ax.plot`, `ParametricFunction`) in its node's coordinates:
+    Manim's, or the drawn segments of a sampled one."""
+    from palladion.core import SampledCurve
+
+    if plot._varies():
+        put = ("at an x that moves: `x = P.ValueTracker(start)`, `dot = P.Dot(ax.live.i2gp(x.value, curve))`, "
+               "`x.animate.set_value(end)`") if hasattr(plot, "_plotted_on") else (
+               "at a share of its range that moves: `u = P.ValueTracker(0)`, `dot = P.Dot(curve.at_fraction(u.value).point)`, "
+               "`u.animate.set_value(1)`")
+        raise NotImplementedError(
+            f"{name} along {plot!r}: the plot's function, its range or the range of its axes follows a value, so how "
+            f"far along it a point is changes too. Put the object on the curve {put}")
+    if isinstance(plot.node, SampledCurve):
+        rows = np.asarray(plot.node.values, dtype=float)
+        return plot._sample_curves(np.column_stack((rows, np.zeros(len(rows)))))[0]
+    return np.asarray(plot._construction_points(), dtype=float)
+
+
+def _scene_curves(path) -> tuple:
+    """The path's control points in the scene and the translation of them that follows an expression
+    (`VMobject._scene_curves`), a plot's too."""
+    if not _is_plot(path):
+        return path._scene_curves()
+    from palladion.mobject.frame import frame_of
+    from palladion.mobject.membership import to_scene
+
+    (curves, off), = to_scene(path, frame_of(path).map_groups([(_plotted(path, "MoveAlongPath"), (None, None, None))]))
+    return curves, off
 
 
 def _as_built(path):
@@ -258,7 +303,7 @@ def _as_built(path):
         n = n.parent
     if n is None:
         return None
-    curves, off = path._scene_curves()
+    curves, off = _scene_curves(path)
     if any(o is not None for o in off):
         return None
     return np.asarray(curves, dtype=float), chain

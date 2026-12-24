@@ -464,6 +464,21 @@ TEST(LayoutItems, GroupIsOneItemOverItsSubtree) {
 // 6 wide in all, so its box is [-3, 1] x [-2, 2] with the origin at its centre (-1, 0), and the
 // square beside it [1, 3]. Inside it the square's box is in the inner row's own coordinates,
 // [-1, 1]^2, and the evaluator, which applies the row's scale, draws it on the row's box.
+// The blur of an item, beside it in the row: it has no box and takes no place.
+TEST(LayoutItems, AWholePictureIsNoItem) {
+  et::Package p;
+  const auto row = jt::flex(p, 0, et::constant({0.5}));
+  const auto ink = p.path(row, rectangle(1, 1));
+  p.pkg->composition->nodes[ink]->part = S::Part::Source;
+  p.whole_picture(row, p.soft_picture(ink, {0.1, 0.1}));
+  const auto next = p.path(row, rectangle(1, 1));
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  const auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  EXPECT_NEAR(l->of(next)[0]->min()->x() - l->of(ink)[0]->max()->x(), 0.5, kTol);
+}
+
 TEST(LayoutItems, NestedContainerTakesTheRoomOfItsScale) {
   et::Package p;
   const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
@@ -557,6 +572,32 @@ TEST(LayoutItems, NestedContainerUnderATurnStretchOrMirrorIsRefused) {
               std::string::npos)
         << m;
   }
+}
+
+// A shadow of an item (a whole SoftPicture in the item's group) takes no room, so where its turn and size are read from the
+// scene, as they are of a shadow that falls the same way whatever its object does, nothing is refused.
+TEST(LayoutItems, AShadowTakesNoRoomAndMayFollowTheScene) {
+  et::Package p;
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const std::uint32_t tracker = p.add(std::move(k), 0, "Tracker");
+  p.t().root = p.seq({p.frames(5)});
+  p.base(tracker, S::PropertyId::Value, et::constant({2, 0}));
+  auto r = std::make_unique<S::ReadT>();
+  r->node = tracker;
+  r->channel = S::ReadChannel::Property;
+  r->property = S::PropertyId::Value;
+  p.pkg->composition->reads.push_back(std::move(r));
+  const ev::E v = p.b.read(0);
+  const std::uint32_t item = p.group(jt::flex(p, 0, et::constant({0})));
+  const std::uint32_t sq = p.path(item, et::unit_square());
+  const std::uint32_t shadow = p.whole_picture(item, p.soft_picture(sq, {.1, .1}, true, false, item));
+  p.base(shadow, S::PropertyId::Scale, et::expr({v.id, v.id, p.b.constant(1.0).id}));
+  p.base(shadow, S::PropertyId::Angle, et::expr({v.id}));
+  ir::Diagnostics d;
+  auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  EXPECT_NEAR(l->of(item)[0]->max()->x() - l->of(item)[0]->min()->x(), 2, kTol);
 }
 
 // A base value read from the scene is measured by its binding time through the read (the

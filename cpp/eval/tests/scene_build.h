@@ -7,12 +7,14 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "palladion/eval/scene.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
@@ -26,12 +28,13 @@ std::vector<std::uint8_t> finish(flatbuffers::FlatBufferBuilder& fbb, flatbuffer
   return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
 }
 
-inline std::vector<std::uint8_t> path_data(const std::vector<S::PathVerb>& verbs, const std::vector<double>& points) {
+inline std::vector<std::uint8_t> path_data(const std::vector<S::PathVerb>& verbs, const std::vector<double>& points,
+                                           const std::vector<float>& widths = {}) {
   flatbuffers::FlatBufferBuilder fbb;
   fbb.ForceDefaults(true);
   std::vector<std::uint8_t> v;
   for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
-  return finish(fbb, S::CreatePathDataDirect(fbb, &v, &points));
+  return finish(fbb, S::CreatePathDataDirect(fbb, &v, &points, widths.empty() ? nullptr : &widths));
 }
 
 /// A PathVerbs resource (an ExprPath's verbs).
@@ -50,6 +53,25 @@ inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verb
 inline std::vector<std::uint8_t> unit_square() {
   using V = S::PathVerb;
   return path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, {-1, -1, 1, -1, 1, 1, -1, 1});
+}
+
+/// An ImageData resource: four bytes a pixel, rows from the top.
+inline std::vector<std::uint8_t> image_data(std::uint32_t width, std::uint32_t height, const std::vector<std::uint8_t>& pixels) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  return finish(fbb, S::CreateImageDataDirect(fbb, width, height, &pixels));
+}
+
+/// A ShaderSource resource: a path and a text for each file.
+inline std::vector<std::uint8_t> shader_source(const std::vector<std::pair<std::string, std::string>>& files) {
+  S::ShaderSourceT s;
+  for (const auto& [path, text] : files) {
+    s.files.push_back(std::make_unique<S::ShaderFileT>());
+    s.files.back()->path = path, s.files.back()->text = text;
+  }
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  return finish(fbb, S::ShaderSource::Pack(fbb, &s));
 }
 
 inline std::vector<std::uint8_t> sampled_function(double lo, double hi, std::uint32_t dims,
@@ -109,6 +131,113 @@ struct Package : Scene {
     S::NodeKindUnion k;
     k.Set(S::GroupT{});
     return add(std::move(k), parent, "Group", embedding, domain);
+  }
+  // -- gradients (package.fbs LinearGradient)
+  struct Stop {
+    double offset;
+    std::array<double, 3> color;
+    double alpha = 1;
+  };
+  /// A StopList under `parent` with these stops, its GradientStop children, which follow it in node order.
+  std::uint32_t stop_list(const std::vector<Stop>& stops, std::uint32_t parent = 0) {
+    S::NodeKindUnion k;
+    k.Set(S::StopListT{});
+    const std::uint32_t list = add(std::move(k), parent, "StopList");
+    for (const Stop& s : stops) {
+      S::NodeKindUnion g;
+      g.Set(S::GradientStopT{});
+      const std::uint32_t i = add(std::move(g), list, "GradientStop");
+      base(i, S::PropertyId::Opacity, constant({s.alpha}));
+      base(i, S::PropertyId::FillColor, constant({s.color[0], s.color[1], s.color[2]}));
+      base(i, S::PropertyId::StopOffset, constant({s.offset}));
+    }
+    return list;
+  }
+  /// A LinearGradientT or RadialGradientT of `stops` between these ends (x, y, radius).
+  template <class T>
+  std::uint32_t gradient(std::uint32_t stops, std::array<double, 3> from, std::array<double, 3> to,
+                         S::Spread spread = S::Spread::Pad, std::uint32_t parent = 0) {
+    T g;
+    g.stops = stops;
+    g.spread = spread;
+    S::NodeKindUnion k;
+    k.Set(std::move(g));
+    const std::uint32_t i = add(std::move(k), parent, "Gradient");
+    base(i, S::PropertyId::GradientFrom, constant({from[0], from[1], from[2]}));
+    base(i, S::PropertyId::GradientTo, constant({to[0], to[1], to[2]}));
+    return i;
+  }
+  /// The blurred picture of node `source` (package.fbs SoftPicture).
+  std::uint32_t soft_picture(std::uint32_t source, std::array<double, 2> sigma, bool tinted = false, bool inverse = false,
+                             std::uint32_t parent = 0) {
+    S::SoftPictureT p;
+    p.source = source;
+    p.tinted = tinted;
+    p.inverse = inverse;
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    const std::uint32_t i = add(std::move(k), parent, "SoftPicture");
+    base(i, S::PropertyId::BlurSigma, constant({sigma[0], sigma[1]}));
+    return i;
+  }
+  std::uint32_t image_paint(std::vector<std::uint8_t> image, bool tinted = false, std::uint32_t parent = 0) {
+    S::ImagePaintT p;
+    p.data = std::make_unique<S::ResourceRef>(ref(std::move(image)));
+    p.tinted = tinted;
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    return add(std::move(k), parent, "ImagePaint");
+  }
+  /// A path without a source, filled with a whole SoftPicture.
+  std::uint32_t whole_picture(std::uint32_t parent, std::uint32_t picture, double alpha = 1) {
+    S::NodeKindUnion k;
+    k.Set(S::Path2DT{});
+    const std::uint32_t i = add(std::move(k), parent, "Picture");
+    base(i, S::PropertyId::FillOpacity, constant({alpha}));
+    paint_with(i, true, picture);
+    return i;
+  }
+  void paint_with(std::uint32_t node, bool fill, std::uint32_t gradient, S::PaintUnit unit = S::PaintUnit::User,
+                  std::optional<std::array<double, 6>> place = std::nullopt) {
+    auto use = std::make_unique<S::PaintUseT>();
+    use->node = gradient;
+    use->unit = unit;
+    if (place) use->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(*place));
+    S::Path2DT& p = *pkg->composition->nodes[node]->kind.AsPath2D();
+    (fill ? p.fill_paint : p.stroke_paint) = std::move(use);
+  }
+  // -- shaders (package.fbs Shader)
+  /// The type `type` of a source of one file.
+  std::uint32_t shader(S::ShaderPoint point, const std::string& type, const std::string& text = "", std::uint32_t parent = 0) {
+    S::ShaderT s;
+    s.point = point;
+    s.type_name = type;
+    s.source = std::make_unique<S::ResourceRef>(ref(shader_source({{"look.slang", text}})));
+    if (point == S::ShaderPoint::DataTexel) s.width = 64, s.height = 32;
+    S::NodeKindUnion k;
+    k.Set(std::move(s));
+    return add(std::move(k), parent, "Shader");
+  }
+  S::ShaderT& shader_of(std::uint32_t node) { return *pkg->composition->nodes[node]->kind.AsShader(); }
+  std::uint32_t shader_value(std::uint32_t shader, const std::string& field, std::vector<double> value, std::uint32_t element = 0) {
+    S::ShaderValueT v;
+    v.field = field;
+    v.element = element;
+    v.size = std::uint8_t(value.size());
+    S::NodeKindUnion k;
+    k.Set(std::move(v));
+    const std::uint32_t i = add(std::move(k), shader, "ShaderValue");
+    value.resize(4, 0);
+    base(i, S::PropertyId::ShaderElement, constant(value));
+    return i;
+  }
+  /// The texture `field` of `shader`, from an image, or from what node `made` makes.
+  void shader_texture(std::uint32_t shader, const std::string& field, std::vector<std::uint8_t> image, std::uint32_t made = 0xFFFFFFFFu) {
+    auto t = std::make_unique<S::ShaderTextureT>();
+    t->field = field;
+    t->node = made;
+    if (!image.empty()) t->image = std::make_unique<S::ResourceRef>(ref(std::move(image)));
+    shader_of(shader).textures.push_back(std::move(t));
   }
   std::uint32_t path(std::uint32_t parent, std::vector<std::uint8_t> data, S::FillRule rule = S::FillRule::NonZero,
                      S::Embedding embedding = S::Embedding::Inherit) {
@@ -244,15 +373,15 @@ inline std::string messages(const ir::Diagnostics& d) {
 }
 
 /// Builds through K1's stages, then `later` (standing in for a later child's stage,
-/// such as K9's layout); fails the test on any diagnostic.
-inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::PackageBuild&)>& later = {}) {
+/// such as K9's layout); fails the test on any diagnostic. `undrawn`: with what no renderer draws yet.
+inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::PackageBuild&)>& later = {}, bool undrawn = false) {
   ir::Diagnostics d;
   const std::vector<std::uint8_t> wire = p.wire();
   std::optional<ir::BuiltPackage> built;
   if (!later) {
-    built = ir::build_package(wire, d);
+    built = ir::build_package(wire, d, {.allow_undrawn = undrawn});
   } else if (auto pb = ir::PackageBuild::from_wire(wire, d);
-             pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
+             pb && (pb->allow_undrawn = undrawn, ir::validate_stage(*pb, d)) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
              ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
     later(*pb);
     built = pb->finish(d);
@@ -294,6 +423,33 @@ inline void add_bakes(ir::PackageBuild& pb, const std::vector<HandBake>& rows) {
             [](const auto& a, const auto& b) { return std::pair(a->track, a->clip) < std::pair(b->track, b->clip); });
 }
 
+/// What the shader stage finds in a source, written by hand: a field of Params.
+inline S::ShaderFieldT shader_field(std::string name, S::ShaderFieldType type, std::uint8_t size = 1, std::uint32_t elements = 1) {
+  S::ShaderFieldT f;
+  f.name = std::move(name), f.type = type, f.size = size, f.elements = elements;
+  return f;
+}
+/// Baked.shaders by type name, for build()'s `later`: a row for each node's source and type, and what compiled them.
+inline void add_shaders(ir::PackageBuild& pb, const std::map<std::string, std::vector<S::ShaderFieldT>>& types,
+                        const std::string& module_text = "module shader;", const std::string& compiler = "2026.23.1") {
+  auto& pkg = pb.object();
+  for (std::uint32_t i = 0; i < pkg.composition->nodes.size(); ++i) {
+    const S::ShaderT* s = pkg.composition->nodes[i]->kind.AsShader();
+    if (!s || baked_shader(pb.view(), i) >= 0) continue;
+    auto row = std::make_unique<S::BakedShaderT>();
+    row->source = std::make_unique<S::ResourceRef>(*s->source);
+    row->type_name = s->type_name;
+    row->point = s->point;
+    for (const S::ShaderFieldT& f : types.at(s->type_name)) row->fields.push_back(std::make_unique<S::ShaderFieldT>(f));
+    pb.object().baked->shaders.push_back(std::move(row));
+  }
+  auto b = std::make_unique<S::ShaderBuildT>();
+  b->module_ = std::make_unique<S::ResourceRef>(pb.add_resource(shader_source({{"palladion/shader.slang", module_text}})));
+  b->compiler = compiler;
+  b->generator = std::make_unique<S::Hash256>();
+  pb.object().baked->shader_build = std::move(b);
+}
+
 inline std::optional<SceneEvaluator> evaluator(const Built& b) {
   ir::Diagnostics d;
   auto e = SceneEvaluator::create(*b.container, d);
@@ -303,7 +459,7 @@ inline std::optional<SceneEvaluator> evaluator(const Built& b) {
 
 inline std::vector<std::uint8_t> snapshot_of(const SceneEvaluator& e, std::int64_t frame, std::uint32_t steps = 1) {
   ir::Diagnostics d;
-  auto s = e.snapshot(frame, steps, d);
+  auto s = e.snapshot(frame, {steps}, d);
   EXPECT_TRUE(s) << messages(d);
   return s ? *s : std::vector<std::uint8_t>{};
 }

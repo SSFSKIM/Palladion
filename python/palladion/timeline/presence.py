@@ -33,8 +33,9 @@ from palladion.core import Node
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 
-from .animation import Item, Parallel, Sequential, played
+from .animation import Animation, Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession, _written
+from palladion.expr import Expr, reads_in
 
 
 def _anchored(x: Node, src: Node, after: dict) -> bool:
@@ -58,6 +59,10 @@ class NeverOnScreen(DiagnosticError, ValueError):
     (MANIM_FORM_UNSUPPORTED), at the animation's line."""
 
 
+class OffScreenWarning(UserWarning):
+    """An animation takes away or changes an object that is not on screen, so nothing is seen."""
+
+
 class ReadRefused(DiagnosticError, ValueError):
     """A read of a node the scene cannot hold (MANIM_FORM_UNSUPPORTED): another scene's, or
     one nothing puts on screen whose family follows something, at the node's line."""
@@ -73,6 +78,70 @@ def _site(item) -> tuple:
 
 def _name(n: Node) -> str:
     return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
+
+
+def _spoken(h) -> str:
+    """An object for a message: its repr, with what a text or an equation says."""
+    text = next((t for k in ("tex_string", "text") if isinstance(t := getattr(h, k, None), str)), None)
+    if text is None:
+        return repr(h)
+    return f"{repr(h)[:-1]} {text if len(text) <= 40 else text[:37] + '...'!r}>"
+
+
+def _warn_off(item, h, rewrite=None, here=None) -> None:
+    """`item` acts on `h`, which is off screen: never shown, or left by `rewrite`, after which
+    `here` is what is on screen."""
+    import warnings
+
+    what = _written(item)
+    if rewrite is None:
+        said = (f"{what} takes away {_spoken(h)}, which nothing showed before, so no change is seen. Show it first "
+                "(`FadeIn(x)`, `scene.add(x)`), or leave this animation out")
+    else:
+        name = type(rewrite).__name__
+        if here is rewrite.mobject:
+            how = f"kept its first argument, {_spoken(here)}, on screen in the form of the second"
+            chain = f". A chain of rewrites is `{name}(a, b)`, then `{name}(a, c)`"
+            then = chain if type(item) is type(rewrite) else ""
+        else:
+            how, then = f"put its second argument, {_spoken(here)}, in the place of the first", ""
+        said = (f"{what} acts on {_spoken(h)}, which is not on screen: the {name} at line {rewrite.site[1]} {how}. "
+                f"Give this animation the {'first' if here is rewrite.mobject else 'second'}, which else stays "
+                f"there{then}")
+    warnings.warn_explicit(OffScreenWarning(said), OffScreenWarning, *_site(item))
+
+
+def _chain(item) -> tuple:
+    """(how a message spells `item`, its object's name in the message): the author's own words
+    for an `.animate` chain whose line holds one, else stand-ins."""
+    if type(item).__name__ != "AnimationBuilder":
+        return _written(item), "x"
+    from .authored import animated_text
+
+    name = animated_text(getattr(item, "site", None))
+    if name is None or len(name) > 40:
+        return "x.animate...", "x"
+    return f"{name}.animate...", name
+
+
+def _warn_unseen(item, h, gone=None, comes=None) -> None:
+    """`item` changes `h`, which is off screen all the while: `gone` took it off, or nothing
+    showed it before, and `comes` is the first that does afterwards."""
+    import warnings
+
+    what, name = _chain(item)
+    if gone is not None:
+        why = f"which is not on screen then: the {type(gone).__name__} at line {gone.site[1]} took it off"
+    else:
+        why = "which nothing has shown yet"
+        if comes is not None:
+            why += f": it first comes on at the {type(comes).__name__} at line {comes.site[1]}"
+    said = (f"{what} changes {_spoken(h)}, {why}. The change plays unseen: an animation does not put its object on "
+            f"screen by itself. Put it on screen in the same play, `scene.play(Add({name}), {what})`, or show it "
+            "before with a FadeIn")
+    if comes is not None and gone is None and type(item).__name__ == "AnimationBuilder":
+        said += "; to change it before it is seen, leave out `.animate`"
+    warnings.warn_explicit(OffScreenWarning(said), OffScreenWarning, *_site(item))
 
 
 def _on_a_copy(item, node: Node, play) -> str:
@@ -303,13 +372,16 @@ class PresenceMixin:
         from palladion.mobject.handle import family_nodes
 
         structural = set()
+        for n in family_nodes(self.s._handles, "Scene.add"):  # a waiting part the script added by itself
+            if n.waits:
+                n.visible, n.waits = 1.0, False
         for it in self.items:
             for n in family_nodes(getattr(it, "_structural", list)(), type(it).__name__):
                 structural.update(id(x) for x in _subtree(n))
         out, stack = set(), list(self.core.root.children)
         while stack:
             n = stack.pop()
-            if id(n) in structural:
+            if id(n) in structural or n.waits:
                 continue
             out.add(id(n))
             stack.extend(n.children)
@@ -335,7 +407,10 @@ class PresenceMixin:
         from . import listpresence
 
         arm = getattr(self, "arm", None)
-        if self.__dict__.get("_on_lists_asked") or self.__dict__.get("_reached_asked"):  # the same run, read for
+        self._canonicals: dict = {}  # `canonical`'s answers from here on
+        if self.only is not None and arm is listpresence.TREE_ONLY:  # one frame: the check is the whole compile's
+            self.model_verdicts = None
+        elif self.__dict__.get("_on_lists_asked") or self.__dict__.get("_reached_asked"):  # the same run, read for
             # `on_lists`' and `model_reached`'s check as well
             run = listpresence.entries(self)
             self._check_on_lists(run)
@@ -364,6 +439,8 @@ class PresenceMixin:
         joined_by: dict[int, list] = {}  # node id -> the poses that add it to a container
         released_by: dict[int, list] = {}  # node id -> the poses that take it out of one
         posed_tops: set[int] = set()
+        shown_by: dict[int, list] = {}  # the id of a node that waits, or lies in one that does -> what brings it on by itself
+        framed_by: dict[int, list] = {}  # the id of one round it, up to the outermost that waits -> the same
         for item, *_ in self.presence_items:
             for n in family_nodes(getattr(item, "_structural", list)(), type(item).__name__):
                 posed_tops.add(id(n))
@@ -380,12 +457,12 @@ class PresenceMixin:
             container, and no pose between them put it back. A release the tree does not
             order against the introduction is refused: which comes first is the solve's."""
             for r in released_by.get(nid, ()):
-                if r is not item and not self._before(r, item) and not self._before(item, r):
+                if r is not item and not self.before(r, item) and not self.before(item, r):
                     raise NotImplementedError(f"{r!r} takes a member out of its container, and {item!r} brings the "
                                               "container on at a time the timeline's structure does not order against "
                                               "it: write the two in a Sequential, so the introduction knows which "
                                               "members the container has")
-            return any(self._before(r, item) and not any(self._before(r, j) and self._before(j, item)
+            return any(self.before(r, item) and not any(self.before(r, j) and self.before(j, item)
                                                          for j in joined_by.get(nid, ()))
                        for r in released_by.get(nid, ()))
 
@@ -428,7 +505,7 @@ class PresenceMixin:
                     if n is not top and id(n) in posed_by and not any(self._before(pose, item)
                                                                          for pose in posed_by[id(n)]):
                         continue
-                    if n is not top and released_before(id(n), item):  # a member no longer, with its family
+                    if n is not top and (released_before(id(n), item) or waiting(n, item)):  # with its family
                         skip.update(id(x) for x in _subtree(n))
                         continue
                     add(n, _Event(1.0, iv, which, item, order, span=which == "start"))
@@ -449,6 +526,18 @@ class PresenceMixin:
                             placements.append(_Placement(top_a, _Event(0.0, iv, which, item, order)))
                         introduced.add(id(top_a))
 
+        def waiting(n: Node, item: Item) -> bool:
+            """Whether `n` waits (`Node.waits`) and nothing brought it on by itself, or a part of it, before `item`; or
+            lies in one of which only other parts were brought on."""
+            def was(by: dict, x: Node) -> bool:
+                return any(self._before(first, item) for first in by.get(id(x), ()))
+
+            up = n.parent
+            if not n.waits and (up is None or not was(framed_by, up) or was(shown_by, up)
+                                or any(first is item for first in shown_by.get(id(up), ()))):
+                return False
+            return not was(shown_by, n) and not was(framed_by, n)
+
         def brings_on(top: Node, n: Node, item: Item) -> bool:
             """Whether `item`'s introduction of `top` brings `n`, a node under it, on: as
             `introduce` walks it, a member a pose not yet played holds, or one released
@@ -456,7 +545,7 @@ class PresenceMixin:
             while n is not top:
                 if id(n) in posed_by and not any(self._before(pose, item) for pose in posed_by[id(n)]):
                     return False
-                if released_before(id(n), item):
+                if released_before(id(n), item) or waiting(n, item):
                     return False
                 n = n.parent
             return True
@@ -496,6 +585,15 @@ class PresenceMixin:
                         if id(n) in seen:
                             continue
                         seen.add(id(n))
+                        if kind == "in":
+                            above = []
+                            while (up := (above[-1] if above else n).parent) is not None and up is not self.core.root:
+                                above.append(up)
+                            last = max((k for k, x in enumerate(above) if x.waits), default=-1)
+                            if n.waits or last >= 0:
+                                shown_by.setdefault(id(n), []).append(item)
+                            for x in above[:last + 1]:
+                                framed_by.setdefault(id(x), []).append(item)
                         if n.parent is None or n.parent is self.core.root:
                             changes_of.setdefault(id(n), []).append((kind, self.item_of[id(iv)], edge, order))
                         elif kind == "in":  # a member brought on brings its top owner on as a frame
@@ -583,6 +681,7 @@ class PresenceMixin:
                     # one the item brings on there folds into its introduction (`place_again`)
                     place_again(n, "top" if how == "front" else "back", item, end_iv, "end", end_order)
 
+        self._warn_off_screen(events, of)
         # Which nodes keep their own visibility: an introduced top node, a removed node,
         # and every member of an owner brought on as a frame only (each waits for its own
         # introduction or its owner's whole one). The rest follow their parent.
@@ -594,6 +693,9 @@ class PresenceMixin:
             if nid in removed or p is None or p is self.core.root or id(p) in frame_only or nid in posed_tops \
                     or id(p) in self.present and id(n) not in self.present:
                 own[nid] = None
+            elif n.waits:  # its own coming on, whatever its owner does
+                own[nid] = None
+        with_owner = {} if self._manim_clock() else self._shown_with_owner(own, nodes, events)
         # A node is drawn where it is present and its authored `visible` holds (AD3): read
         # the authored value before presence writes anything.
         authored = {nid: _authored_visible(nodes[nid]) for nid in own}
@@ -610,7 +712,7 @@ class PresenceMixin:
                         and id(top) not in own:
                     self.core.root.add(top)
                     top.visible = 0.0
-            targets[nid] = self.presence_target(n, authored[nid], id(n) in self.present)
+            targets[nid] = self.presence_target(n, authored[nid], id(n) in self.present or nid in with_owner)
         self._keep_copied_sources()
         # Members of a frame-only owner that nothing introduces stay off.
         for oid in frame_only:
@@ -624,12 +726,164 @@ class PresenceMixin:
         else:
             # Keep proof of a sole departure for live owner reads (no return).
             departures = self.__dict__["_tree_departures"] = {}
+            edges = self.__dict__["_presence_edges"] = {}  # node id -> its writes of presence (a trail's start)
             for nid in own:
-                kept = self.write_presence(targets[nid], events[nid].events, nid in removed)
+                evs = events[nid].events[with_owner.get(nid, 0):]
+                kept = self.write_presence(targets[nid], evs, nid in removed)
+                edges[nid] = [ev for ev, _ in kept]
                 if len(kept) == 1 and not kept[0][0].value:
                     departures[nid] = self.item_of.get(id(kept[0][0].interval))
             self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
+
+    def _shown_with_owner(self, own: dict, nodes: dict, events: dict) -> dict[int, int]:
+        """Node id -> how many of its first edges its owner's presence makes for it. A node whose
+        `visible` an animation writes (a reveal of a plane's lines, which changes its two forms over)
+        cannot take its introduction there as well: one absolute clip at a time. Where it comes on with
+        its owner, the owner's presence shows it, and only the edges of its own that follow are
+        written; one that has none is left out of `own`."""
+        def edge(ev: _Event) -> tuple:
+            return id(ev.item), id(ev.interval), ev.which, ev.value
+
+        out = {}
+        for nid in list(own):
+            n = nodes[nid]
+            if n.parent is None or id(n.parent) not in own or not n.clips("visible"):
+                continue
+            mine, owners = events[nid].events, events[id(n.parent)].events
+            k = 0
+            while k < min(len(mine), len(owners)) and edge(mine[k]) == edge(owners[k]):
+                k += 1
+            if k == len(mine) and k:
+                del own[nid]
+            elif k and mine[0].value:
+                out[nid] = k
+        return out
+
+    def _warn_off_screen(self, events: dict, of) -> None:
+        """Warns of an animation whose object is not on screen when it starts: one that a
+        rewrite left for another (`Transform(a, b)` keeps `a`, `ReplacementTransform(a, b)` puts
+        `b` in its place) while the other stays there, a fade of one that was never shown, or a
+        change of one that nothing has shown yet or that something took off (`_unseen`)."""
+        from palladion.mobject.animate import AnimationBuilder
+        from palladion.morph.fade import FadeTransform
+        from palladion.morph.matching import TransformMatchingShapes
+        from palladion.morph.transform import ReplacementTransform, Transform
+
+        if self._manim_clock():
+            return
+        rewrites = (Transform, ReplacementTransform, TransformMatchingShapes, FadeTransform)
+        left: dict[int, list] = {}  # node id -> (a rewrite after which it is off, what it is of, what is on instead)
+        leaving: dict[int, list] = {}  # node id -> the animations that take it off
+        for item, *_ in self.presence_items:
+            if isinstance(item, rewrites):
+                here, off = item.mobject, item.target_mobject
+                if not isinstance(item, Transform):
+                    here, off = off, here
+                for n in self._nodes_at(item, off):
+                    left.setdefault(id(n), []).append((item, off, here))
+            for h in of(item, "removes"):
+                for n in self._nodes_at(item, h):
+                    leaving.setdefault(id(n), []).append(item)
+
+        def together(x, y) -> bool:
+            return not self.before(x, y) and not self.before(y, x)
+
+        for item, start_iv, _, order, _ in self.presence_items:
+            if not isinstance(item, Animation):
+                continue
+            now = ("out", self.item_of[id(start_iv)], "start", order)
+            for h in item.mobjects:
+                rewritten = isinstance(item, rewrites)
+                fades = not rewritten and any(x is h for x in of(item, "removes"))
+                if not (fades or rewritten or isinstance(item, AnimationBuilder) and item.length[1] > 0):
+                    self._unseen(events, of, item, h, now)
+                    continue
+                nodes = self._nodes_at(item, h)
+                after = [r for n in nodes for r in left.get(id(n), ()) if self.before(r[0], item)]
+                if not after:
+                    if fades and nodes and not any(self._ever_shown(events, n, now) for n in nodes):
+                        _warn_off(item, h)
+                    elif not fades:
+                        self._unseen(events, of, item, h, now)
+                    continue
+                states = {id(n): self._shown(events, n, now) for n in nodes}
+                if not fades and any(states.values()):
+                    continue  # a group moved with what is on screen in it
+                for rewrite, off, here in reversed(after):
+                    stays = self._nodes_at(item, here)
+                    if not any(states.get(id(n)) for n in self._nodes_at(rewrite, off)) \
+                            and any(self._shown(events, n, now) for n in stays) \
+                            and not any(together(x, item) for n in stays for x in leaving.get(id(n), ())):
+                        _warn_off(item, off, rewrite, here)
+                        break
+                else:
+                    if fades and not any(self._ever_shown(events, n, now) for n in nodes):
+                        _warn_off(item, h)
+
+    def _unseen(self, events: dict, of, item: Animation, h, now: tuple) -> None:
+        """Warns where `item` changes `h` over some time and `h` is off screen from its start to
+        its end: an effect does not put its subject on screen. One that brings something on
+        itself, one that acts on what draws nothing, and one whose subject may come on while
+        it plays say nothing here; one of an object nothing ever shows is refused by name
+        (`never_on_screen`)."""
+        if item.length[1] <= 0 or isinstance(item, AnimationGroup) \
+                or any(of(item, name) for name in ("introduces", "introduces_at_end", "replaces", "removes")):
+            return
+        from palladion.core import Tracker
+
+        view = self.s.__dict__.get("_view")  # the camera's (`view.py`), which has no presence, as a tracker has none
+        nodes = [n for n in self._nodes_at(item, h) if n is not view and not isinstance(n, Tracker)]
+        if not nodes or any(self._shown(events, n, now) for n in nodes):
+            return
+        gone = comes = None
+        edges = [ev for i in {id(x): x for n in nodes for x in self._near(n)} for ev in
+                 (events[i].events if i in events else ())]
+        for ev in edges:
+            if ev.value:
+                if not self.before(item, ev.item):
+                    return  # it comes on while this plays, or in an order the timeline leaves open
+                if comes is None or self.before(ev.item, comes):
+                    comes = ev.item
+            elif self.before(ev.item, item) and (gone is None or self.before(gone, ev.item)):
+                gone = ev.item
+        if edges:
+            _warn_unseen(item, h, gone, comes)
+
+    def _near(self, node: Node) -> list[Node]:
+        """`node`, the nodes it holds and those that hold it."""
+        near = _subtree(node)
+        while (node := node.parent) is not None and node is not self.core.root:
+            near.append(node)
+        return near
+
+    def _ever_shown(self, events: dict, node: Node, now: tuple) -> bool:
+        """Whether something put `node`, or one it holds or is held by, on screen by `now`; one
+        whose order is not known did."""
+        for x in self._near(node):
+            if id(x) in self.present:
+                return True
+            for ev in events[id(x)].events if id(x) in events else ():
+                e = ("in" if ev.value else "out", self.item_of[id(ev.interval)], ev.which, ev.order)
+                if self._instant_order(e, now) < (1 if ev.value else 0):
+                    return True
+        return False
+
+    def _shown(self, events: dict, node: Node, now: tuple) -> bool:
+        """Whether `node`, or one it holds or is held by, is on screen at `now`. One whose order
+        is not known is."""
+        for x in self._near(node):
+            on, latest = id(x) in self.present, None
+            for ev in events[id(x)].events if id(x) in events else ():
+                e = ("in" if ev.value else "out", self.item_of[id(ev.interval)], ev.which, ev.order)
+                first = self._instant_order(e, now)
+                if first == 0 and ev.value:
+                    return True
+                if first < 0 and (latest is None or self._instant_order(latest, e) <= 0):
+                    latest, on = e, bool(ev.value)
+            if on:
+                return True
+        return False
 
     def _keep_copied_sources(self) -> None:
         """A morph's source that nothing puts on screen (`TransformFromCopy(x, t)` of an `x`
@@ -843,7 +1097,7 @@ class PresenceMixin:
                     seq.insert(at, c)
                     bottom.insert(at, order[mine])
                     continue
-                if slot is not False:  # where the model's lists draw the copy (`listpresence._drawn_and_copies`)
+                if slot is not False:  # where the model's lists draw the copy (`listpresence._Tops.drawn`)
                     a = slot
                 if a is None and id(c) in stood:  # the first member of its source the model draws here
                     a = next((n for n in stood[id(c)] if any(x is n for x in seq)), None)
@@ -1199,9 +1453,7 @@ class PresenceMixin:
                 continue
             item = ev.item
             self.current = item
-            point = ev.interval.start if ev.which == "start" else ev.interval.end
-            step = self.core.beat(0, label="placement", site=item.site)
-            self.core.constrain(point, step.start, lo=0, hi=0, label="placement", site=item.site)
+            step = self._step_at(ev, 0, "placement")
             n.tween("paint_rank", start=v, to=v, during=step, site=item.site)
             current = v
         self.current = None
@@ -1371,19 +1623,31 @@ class PresenceMixin:
         kept = []
         for key, ev in merged.items():
             self.current = ev.item
-            point = ev.interval.start if ev.which == "start" else ev.interval.end
             # an introduction where the node is also removed holds its own frame: a removal
             # at that instant (a step) comes before it, one at the next frame after it, and
             # two introductions at different frames never share one
             length = T.Flicks(f) if ev.span and removed and ev.value == 1.0 else 0
-            step = self.core.beat(length, label="presence", site=ev.item.site)
-            self.core.constrain(point, step.start, lo=0, hi=0, label="presence", site=ev.item.site)
+            step = self._step_at(ev, length, "presence")
             node.tween(prop, start=v(ev.value), to=v(ev.value), during=step, site=ev.item.site)
             # the item each step is at, which the freeze's motion check orders (`_moves_during`)
             self.__dict__.setdefault("_presence_writers", {}).setdefault((id(node), prop), []).append(ev.item)
             kept.append((ev, step))
         self.current = None
         return kept
+
+    def _step_at(self, ev: _Event, length, label: str) -> T.Interval:
+        """An interval of `length` from the edge `ev` is at, for a clip of presence or paint order: one for each
+        clip, or for the frame alone (`oneframe.py`) one for all that begin there."""
+        site, steps = ev.item.site, None if self.only is None else self.__dict__.setdefault("_steps", {})
+        key = id(ev.interval), ev.which, int(length)
+        if steps is not None and key in steps:
+            return steps[key]
+        step = self.core.beat(length, label=label, site=site)
+        point = ev.interval.start if ev.which == "start" else ev.interval.end
+        self.core.constrain(point, step.start, lo=0, hi=0, label=label, site=site)
+        if steps is not None:
+            steps[key] = step
+        return step
 
     def _presence_rank(self, ev: _Event, at: list) -> tuple:
         """Where `ev` comes among the writes `at` that one instant merges (the last one
@@ -1419,9 +1683,15 @@ class PresenceMixin:
                 b = find(self._canonical(_Event(1.0, iv, "end", item, 0)))
                 if a != b:
                     alias[b] = a
+        named = self.__dict__.get("_canonicals")  # presence's own, once every interval is made: nodes share edges
+        key = id(ev.interval), ev.which
+        if named is not None and key in named:
+            return named[key]
         k = self._canonical(ev)
         while k in alias:
             k = alias[k]
+        if named is not None:
+            named[key] = k
         return k
 
     def _canonical(self, ev: _Event) -> tuple:
@@ -1453,7 +1723,7 @@ class PresenceMixin:
                     continue
                 break
             if item is not None and item._at is not None:  # pinned: one instant per anchor and offset
-                return ("pin", *self.anchor_key(item._at, item.site))
+                return ("pin", *self.anchor_key(item._at, item.site, item))
             return (which, id(iv))
         return self._end_key(iv)
 
@@ -1532,6 +1802,13 @@ class PresenceMixin:
                         "whose tree holds it, so this scene cannot put it on screen. Act on a copy made for this "
                         f"scene: {_on_a_copy(item, node, self._play_holding(item))}", *_site(item))
                 held = "" if top is node else f", held by {_name(top)}, which is what to put on screen"
+                if what == "AnimationBuilder":  # an `.animate` chain: named as the author wrote it
+                    chain, name = _chain(item)
+                    raise NeverOnScreen(
+                        "MANIM_FORM_UNSUPPORTED",
+                        f"`{chain}` acts on {_name(node)}{held}, which is never on screen: an animation does not put "
+                        f"its object there by itself. Put it there in the same play, `scene.play(Add({name}), "
+                        f"{chain})`, or show it before with a FadeIn", *_site(item))
                 raise NeverOnScreen(
                     "MANIM_FORM_UNSUPPORTED",
                     f"{what} acts on {_name(node)}{held}, which is never on screen. "
@@ -1569,14 +1846,17 @@ class PresenceMixin:
         it: a tracker has no geometry and no presence, and a read names a node of the scene.
         Then keeps every other node the scene reads that nothing puts on it, off
         (`_keep_read_node`)."""
-        from palladion.core import Tracker
+        from palladion.core import Shader, Tracker
 
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
         mine = [] if view is None else _stated_exprs(view)
-        reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
-        stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
-        seen, others = set(), []
+        if self.only is not None:  # those of what the frame reaches (`oneframe.py`)
+            stack = [r.node for r in self.only.reads()]
+        else:
+            reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
+            stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
+        seen, others, trackers = set(), [], []
         while stack:
             n = stack.pop()
             if id(n) in seen:
@@ -1585,6 +1865,7 @@ class PresenceMixin:
             if not isinstance(n, Tracker):
                 others.append(n)
                 continue
+            trackers.append(n)
             top = n
             while top.parent is not None:
                 top = top.parent
@@ -1598,6 +1879,11 @@ class PresenceMixin:
                         f"timeline, and read `mine` (tracker being {what!r})", *n.site[:2])
                 self.core.root.add(top)
                 stack.extend(r.node for r in _reads_in_scene(top, ()))
+                if isinstance(top, Shader):
+                    stack.extend(top.makers())
+        from palladion.animation.updaters import refuse_idle
+
+        refuse_idle(self, [*trackers, *others])
         kept: set[int] = set()
         for n in others:
             self._keep_read_node(n, view, kept)
@@ -1666,9 +1952,9 @@ class PresenceMixin:
         """A node the scene reads that nothing puts on it (`d2.always.next_to(d1, UP)` of a `d1`
         never added: Manim's updater reads it where it stands, and never draws it) is kept, off:
         its outermost owner joins the scene at its top level with `visible` 0, so no group's
-        box that something reads takes it in, and a box read ignores the visibility. Its
-        updaters are not stepped (the scene does not reach it), as Manim's never-added object's
-        do not run. Refused by name, at the node's line: one another scene added (a copy made
+        box that something reads takes it in, and a box read ignores the visibility. Under
+        Manim's clock its updaters are not stepped (the scene does not reach it), as Manim's
+        never-added object's do not run; else one that has any was refused (`refuse_idle`). Refused by name, at the node's line: one another scene added (a copy made
         for this scene reads the same), and one whose owner's family follows something that
         changes (`_follows`), where Manim's object stands still and the one kept would move."""
         top, outer = n, n
@@ -1755,6 +2041,8 @@ def _own_presence(g: AnimationGroup, base=AnimationGroup) -> frozenset:
 
 def _authored_visible(node: Node):
     """The `visible` an author gave the node (a number or an expression), unset as 1."""
+    if node.waits:
+        return 1.0
     v = node.base("visible")
     from palladion import expr as X
 
@@ -1972,14 +2260,7 @@ def _reads_in_scene(root: Node, extra) -> list:
 def _stated_exprs(n: Node) -> list:
     """The expressions `n` holds as authored values: its properties' bases, and its
     geometry's (an expression path's points, a vector's components)."""
-    from palladion.core.nodes import Prop
-    from palladion.expr import Expr
-
-    exprs = []
-    for name in dir(type(n)):
-        if isinstance(getattr(type(n), name, None), Prop):
-            v = n.base(name)
-            exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
+    exprs = [x for _, es in n.authored_exprs() for x in es]
     for attr in ("points", "components"):
         v = getattr(n, attr, None)
         if isinstance(v, tuple):
@@ -1987,19 +2268,6 @@ def _stated_exprs(n: Node) -> list:
     return exprs
 
 
-def _read_targets(exprs, seen: set | None = None) -> list:
-    """The read targets (`ReadTarget`) of `exprs`, each expression walked once; `seen`, the
-    ids of expressions already walked, is shared by a caller walking several sets."""
-    from palladion.ir.schema_fb import ExprOp
-
-    out, stack = [], list(exprs)
-    seen = set() if seen is None else seen
-    while stack:
-        e = stack.pop()
-        if id(e) in seen:
-            continue
-        seen.add(id(e))
-        if e.op == ExprOp.Read:
-            out.append(e.owner)
-        stack.extend(e.args)
-    return out
+def _read_targets(exprs) -> list:
+    """The read targets (`ReadTarget`) of `exprs`, each expression walked once."""
+    return reads_in(list(exprs))

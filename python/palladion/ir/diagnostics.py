@@ -22,6 +22,7 @@ import functools
 import re
 import sys
 import tomllib
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -119,14 +120,26 @@ def __getattr__(name: str):
     raise AttributeError(name)
 
 
+# What `warn_at` gave: (warning, file, line). A script declares its scene before `run` watches for
+# warnings, and `--strict` fails on those too; `run` takes them from here (runner `_builder_diagnostics`).
+given: list[tuple[Warning, str, int]] = []
+
+
+def warn_at(warning: Warning, file: str, line: int) -> None:
+    """Gives a warning that carries a registered `code` at the author's line, kept for the run."""
+    given.append((warning, file, line))
+    warnings.warn_explicit(warning, type(warning), file, line)
+
+
 class DiagnosticError(Exception):
     """An authoring-time diagnostic raised in the script, with its registry code."""
 
-    def __init__(self, code: str, message: str, file: str | None = None, line: int | None = None):
+    def __init__(self, code: str, message: str, file: str | None = None, line: int | None = None,
+                 *, fix: str | None = None):
         entry = registry()[code]
         self.code, self.severity, self.file, self.line = code, entry.severity, file, line
         where = f"{file}:{line}: " if file is not None else ""
-        super().__init__(f"{where}{code}: {message} Fix: {entry.fix}")
+        super().__init__(f"{where}{code}: {message} Fix: {fix or entry.fix}")
 
 
 def main(argv: list[str] | None = None) -> int:

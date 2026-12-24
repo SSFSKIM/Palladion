@@ -26,6 +26,18 @@ OUT = np.array((0.0, 0.0, 1.0))
 DOWN = np.array((0.0, -1.0, 0.0))
 
 
+_ANCHORS: dict[int, np.ndarray] = {}
+
+
+def anchor_rows(n: int) -> np.ndarray:
+    """The rows of a path's `n` points that are its curves' ends, each curve's two in turn."""
+    rows = _ANCHORS.get(n)
+    if rows is None:
+        first = np.arange(0, n - n % 4, 4)
+        rows = _ANCHORS[n] = np.stack([first, first + 3], axis=1).reshape(-1)
+    return rows
+
+
 # -- space_ops -------------------------------------------------------------------------
 
 def normalize(vect, fall_back=None) -> np.ndarray:
@@ -144,6 +156,21 @@ def bezier(points):
             return mt3 * P[0] + 3 * t * mt2 * P[1] + 3 * t2 * mt * P[2] + t3 * P[3]
         return cubic
     raise NotImplementedError("Bezier curves of degree above 3")
+
+
+def length_pieces(curves: np.ndarray, samples: int = 10) -> np.ndarray:
+    """The lengths of the chords between `samples` even samples of each cubic of `curves` (their control
+    points, n x 4 x 3 numbers), n x (samples - 1): Manim's `get_nth_curve_length_pieces` for all of them,
+    by `bezier`'s own arithmetic, so to the bit."""
+    t = np.linspace(0, 1, samples)[:, None]
+    P = np.asarray(curves)[:, :, None, :]
+    t2 = t * t
+    t3 = t2 * t
+    mt = 1 - t
+    mt2 = mt * mt
+    mt3 = mt2 * mt
+    p = mt3 * P[:, 0] + 3 * t * mt2 * P[:, 1] + 3 * t2 * mt * P[:, 2] + t3 * P[:, 3]
+    return np.linalg.norm(p[:, 1:] - p[:, :-1], axis=2)
 
 
 def partial_bezier_points(points, a: float, b: float) -> np.ndarray:
@@ -388,14 +415,9 @@ def proportions_along_bezier_curve_for_point(point, control_points, round_to: fl
 
 def remove_list_redundancies(lst: list) -> list:
     """`lst` with each item kept at its last occurrence (Manim's order)."""
-    used = set()
-    reversed_result = []
-    for x in reversed(lst):
-        if id(x) not in used:
-            reversed_result.append(x)
-            used.add(id(x))
-    reversed_result.reverse()
-    return reversed_result
+    if len(lst) < 2:
+        return list(lst)
+    return [*{id(x): x for x in reversed(lst)}.values()][::-1]
 
 
 def list_update(l1: list, l2: list) -> list:

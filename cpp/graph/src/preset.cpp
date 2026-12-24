@@ -38,6 +38,14 @@ std::optional<gpu::DeviceClass> gpu_class(schema::DeviceClass c) {
   }
 }
 
+std::string_view expr_group(schema::ExprEvaluator e) {
+  switch (e) {
+    case schema::ExprEvaluator::Tape: return "tape";
+    case schema::ExprEvaluator::Kernel: return "kernel";
+  }
+  return {};
+}
+
 std::vector<std::string> builtin_preset_names() { return {"preview", "master-1080p", "master-4k", "shared"}; }
 
 std::optional<schema::PresetT> builtin_preset(std::string_view name, const RegistrySnapshot& registry) {
@@ -61,7 +69,6 @@ std::optional<schema::PresetT> builtin_preset(std::string_view name, const Regis
     p.settings->output_height = b.height;
     p.settings->samples_3d = 4;
     p.settings->shutter_steps = 1;
-    p.settings->view_transform = "AgX";
     p.settings->output_transform = "sRGB";
     p.settings->expr_evaluator = b.evaluator;
     p.settings->tier0_mode = schema::Tier0Mode::Hybrid64;
@@ -99,7 +106,16 @@ std::optional<schema::PresetT> builtin_preset(std::string_view name, const Regis
       }
     } else {
       for (const schema::ClassPreferenceT& line : registry.preferences())
-        p.class_preferences.push_back(std::make_unique<schema::ClassPreferenceT>(line));
+        if (line.node != kExprSurface) p.class_preferences.push_back(std::make_unique<schema::ClassPreferenceT>(line));
+      for (gpu::DeviceClass c : kClasses) {
+        if (std::ranges::none_of(registry.implementations(), [&](const auto& i) { return i->kind == kExprSurface && i->runs_on(c); }))
+          continue;
+        auto line = std::make_unique<schema::ClassPreferenceT>();
+        line->node = kExprSurface;
+        line->device_class = schema_class(c);
+        line->implementations = {std::string(expr_group(b.evaluator))};
+        p.class_preferences.push_back(std::move(line));
+      }
     }
     p.tuning = std::make_unique<schema::TuningT>();
     p.tuning->frames_in_flight = 3;
@@ -147,6 +163,9 @@ std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> b
                              (t.implementations[k - 1]->node == i.node ? "is held twice"
                                                                         : "is out of order after '" +
                                                                               t.implementations[k - 1]->node + "'"));
+    if (const std::string_view named = expr_group(t.settings->expr_evaluator); i.node == kExprSurface && i.group != named)
+      return fail(error, name + ": kind '" + i.node + "' resolved to group '" + i.group + "', and the settings' expr_evaluator names '" +
+                             std::string(named) + "': the two differ in bytes, and one preset draws one of them");
   }
   // One entry for each tuning key, as resolution gives (any other reading would depend on which one a reader takes).
   if (t.tuning) {

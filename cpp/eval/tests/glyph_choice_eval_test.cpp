@@ -447,7 +447,7 @@ TEST(GlyphChoiceEval, AStepDrawnWholeInAFrameAnotherStepCutsDrawsTheChosenItemIn
   ASSERT_TRUE(a && b);
   auto ea = evaluator(*a), eb = evaluator(*b);
   ASSERT_TRUE(ea && eb);
-  const auto times = ea->step_times(0, 2);
+  const auto times = ea->step_times(0, {2});
   ASSERT_EQ(times.size(), 2u);
   ASSERT_EQ(ea->evaluate(times[0]).nodes[slot.glyph()].geometry.kind, NodeGeometry::Kind::PathResource);
   ASSERT_EQ(ea->evaluate(times[1]).nodes[slot.glyph()].geometry.kind, NodeGeometry::Kind::Path);
@@ -497,9 +497,9 @@ TEST(GlyphChoiceEval, TheStaticPathDrawsWhatTheReferenceDraws) {
   for (std::uint32_t steps : {1u, 2u, 8u})
     for (std::int64_t f = 0; f < e->duration() + 2; ++f) {
       ir::Diagnostics x, y;
-      const auto got = e->snapshot(f, steps, x);
+      const auto got = e->snapshot(f, {steps}, x);
       set_static_path(false);
-      const auto want = e->snapshot(f, steps, y);
+      const auto want = e->snapshot(f, {steps}, y);
       set_static_path(true);
       ASSERT_TRUE(got && want) << messages(x) << messages(y);
       ASSERT_EQ(*got, *want) << "frame " << f << " steps " << steps;
@@ -540,7 +540,7 @@ TEST(GlyphChoiceEval, OnlyAChoiceThatChangesWithinAFrameRunsItsStepsAgain) {
   const auto held = steps_of(still), changing = steps_of(moving);
   for (std::int64_t f = 0; f < 6; ++f) {
     SCOPED_TRACE(f);
-    const auto times = e->step_times(f, 8);
+    const auto times = e->step_times(f, {8});
     const auto rerun = impl.varying_steps(times.front(), times.back());
     // floor(t * 90) moves by 1.5 a frame: it changes between the frame's first and last steps.
     ASSERT_NE(e->evaluate(times.front()).nodes[moving][P::Choice][0],
@@ -569,7 +569,8 @@ TEST(GlyphChoiceEval, WithoutAlternatesOrAChoiceTheSnapshotsAndKeysAreUnchanged)
   // Every frame's snapshot bytes and frame key, at 1, 2 and 8 shutter steps, digested; the snapshots'
   // digest is trunk 7ec39866's, recorded on the CPU build machine (the bytes and keys together were
   // cff4a786's, stage 1, before the pick, until the keys moved). The package's bytes hold the
-  // schema version, which moves at the slot: printed, compared by hand.
+  // schema version, which moves at the slot: printed, compared by hand. Schema 41 moved both once: a frame without light
+  // holds no environment, and the view holds its look.
   auto b = plain_glyphs();
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
@@ -588,8 +589,8 @@ TEST(GlyphChoiceEval, WithoutAlternatesOrAChoiceTheSnapshotsAndKeysAreUnchanged)
   const std::string digest = ir::blake3(snapshots).hex(), key_digest = ir::blake3(keys).hex();
   std::printf("no-alternates digests: snapshots %s, keys %s (package %s, schema version %u)\n", digest.c_str(),
               key_digest.c_str(), ir::blake3(b->file).hex().c_str(), b->container->package()->schema_version());
-  EXPECT_EQ(digest, "5dd0f4f4d85a6cfc88fa51dbadb3d53979d61c8ddd9289416e41560810aa34cf");
-  EXPECT_EQ(key_digest, "db2583f87fa8bc91ca750f9086b6c4533c2d7d6a6dcd438bf048b1e2ed684b7c");
+  EXPECT_EQ(digest, "ac4785f1275934986578ed78b0c65d37de7f0862c6b9340e28a56a687bee8280");
+  EXPECT_EQ(key_digest, "7f145bc4d78cdf809f875acf5cc659736e1466952af1ff879dccf36928239287");
 }
 
 }  // namespace

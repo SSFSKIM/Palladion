@@ -70,9 +70,9 @@ class _AtBase(X._Eval):
     """An expression's value with every read at its base value (the value authored for
     the property it reads, itself evaluated so) and time at the scene's start."""
 
-    def __init__(self, who: str) -> None:
+    def __init__(self, who: str, held=None, when=None) -> None:
         super().__init__()
-        self.who = who
+        self.who, self.other, self.when = who, held, when
         self.reading: set = set()
         self.held: list = []
 
@@ -82,6 +82,8 @@ class _AtBase(X._Eval):
             if v is None:
                 v = self.memo[id(e)] = self._read(e.owner, frame)
             return v
+        if self.when is not None and e.op in (Op.Time, X.AT, X.SINCE):
+            return np.float64(self.when(e))
         if e.op == Op.Time:
             return np.float64(0.0)
         return super().value(e, frame)
@@ -96,7 +98,7 @@ class _AtBase(X._Eval):
         p = _prop_named(target.node, target.property)
         if _IN_CALL and (call := CALL.get()) is not None:  # in a baked call, an unserved value: its refusal
             call.refuse_unserved(target.node, p.name)
-        v = target.node.current(p.name)  # the frame's, in a baked call
+        v = target.node.current(p.name) if self.other is None else self.other(target.node, p.name)  # the frame's, in a baked call
         if isinstance(v, FromCurrent):
             raise ValueError(f"{self.who}: {target!r} has no base value (FROM_CURRENT)")
         c = v if p.components == 1 else v[target.component]
@@ -110,9 +112,10 @@ class _AtBase(X._Eval):
             self.reading.discard(target)
 
 
-def at_base(values, who: str) -> np.ndarray:
-    """`values` (numbers and expressions, any shape) with every read at its base value."""
-    ev = _AtBase(who)
+def at_base(values, who: str, held=None, when=None) -> np.ndarray:
+    """`values` (numbers and expressions, any shape) with every read at its base value, or at the
+    one `held(node, property)` gives, at the scene's start, or at the time `when(expression)` gives."""
+    ev = _AtBase(who, held, when)
     a = np.asarray(values, dtype=object)
     with np.errstate(all="ignore"):
         out = [float(ev.value(v, None)) if isinstance(v, Expr) else float(v) for v in a.reshape(-1)]
@@ -142,6 +145,21 @@ class MovingRegion(Mobject):
         for i, r in enumerate(rows):
             self._vertices[i] = [*r, 0.0]
         ParametricFunction._init_style(self, **style)
+
+    _edges = None  # how an area's vertices are made (`_area_edge.Edges`), where it may need others
+
+    def _settle_form(self, compiler) -> None:
+        """The vertices the edge of an area needs to be the curve drawn, at every value the clips take it
+        to. Its box for placement stays that of the vertices it was made with."""
+        from ._area_edge import MITER
+
+        if self._edges is None or not isinstance(self.node, ExprPath) or len(self.node.points) != 2 * len(self._vertices):
+            return
+        points = self._edges.settled(compiler)
+        if points is not None:
+            self.node.verbs = np.array([PathVerb.MoveTo] + [PathVerb.LineTo] * (len(points) - 1) + [PathVerb.Close], dtype=np.uint8)
+            self.node.points = tuple(X.lift(c) for p in points for c in p[:2])
+            self.node.miter_limit = min(self.node.miter_limit, MITER)
 
     # -- the base state ------------------------------------------------------------------
     def _base_vertices(self) -> np.ndarray:
@@ -207,8 +225,12 @@ class MovingRegion(Mobject):
         return self._vertex(0)
 
     def _vertex(self, index):
+        return self._placed_point(self._vertices[index])
+
+    def _placed_point(self, p):
+        """A point of the region's own coordinates in the scene's."""
         member_read(self)
-        return _row(to_scene(self, frame_of(self).map_groups([(self._vertices[index:index+1], _NONE3)])), 0)
+        return _row(to_scene(self, frame_of(self).map_groups([(p.reshape(1, 3), _NONE3)])), 0)
 
     def get_end(self):
         return self.get_start()

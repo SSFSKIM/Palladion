@@ -5,19 +5,37 @@
 // output of another aspect than the frame.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <map>
+#include <optional>
+#include <set>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include <flatbuffers/flatbuffers.h>
 
+#include "chunk_path.h"
 #include "frame_files.h"
+#include "frame_keys.h"
 #include "jobs_fixture.h"
+#include "mixed.h"
+#include "palladion/graph/key.h"
+#include "palladion/ir/keys.h"
 
 namespace {
 
 using namespace palladion::daemon::jobs::test;
+using palladion::daemon::Bytes;
+using palladion::daemon::JobRegistry;
+using palladion::daemon::Lane;
+using palladion::daemon::Patient;
+using palladion::daemon::jobs::register_jobs;
+using palladion::daemon::jobs::detail::mixed_key;
 
 TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
   Daemon daemon;
@@ -48,6 +66,113 @@ TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
   flatbuffers::FlatBufferBuilder ok;
   ok.Finish(W::CreateLintRequestDirect(ok, schema_id(), pkg.c_str(), new_hash.c_str()));
   EXPECT_TRUE(daemon.call<W::LintReply>("lint", ok)->outcome()->ok());
+}
+
+// The loop's own daemon has one device: what only the present renderer does is refused there before any is opened.
+TEST(Jobs, TheFrameLoopsDaemonRefusesWhatOnlyThePresentRendererDoes) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  const std::vector<std::uint32_t> at = {1, 1};
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreatePickRequestDirect(b, schema_id(), pkg.c_str(), 0, 0, &at, hash.c_str()));
+  ::setenv("PALLADION_FRAME_PATH", "loop", 1);
+  expect_refused([&] { daemon.call<W::PickReply>("pick", b); }, "PALLADION_FRAME_PATH=loop");
+  ::unsetenv("PALLADION_FRAME_PATH");
+}
+
+// Samples of 10 bits are the loop's hardware sink's alone: asked of another by name, refused before a device is opened.
+TEST(Jobs, TenBitVideoIsRefusedWhereNothingWritesIt) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  const auto plan = [&](const char* sink, std::uint8_t bits, const char* renderer) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), 0, sink, renderer, false, 0, 0, bits));
+    daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  };
+  expect_refused([&] { plan("hardware", 10, "present"); }, "the present renderer draws samples of 8 bits");
+  expect_refused([&] { plan("readback", 10, "loop"); }, "only the hardware sink");
+  expect_refused([&] { plan("hardware", 12, ""); }, "8 or 10 bits, not 12");
+}
+
+// Another output than sRGB is a finished video's, of 10 bits, by the frame loop: whatever else is asked for is refused by
+// name before a device is opened, and nothing falls back to sRGB.
+TEST(Jobs, AnotherOutputThanSrgbIsRefusedWhereNothingMakesIt) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render", lit = daemon.dir / "lit.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  const auto settings = [](flatbuffers::FlatBufferBuilder& b, const char* output) {
+    return W::CreateRenderSettingsDirect(b, "preview", 0, 0, nullptr, 0, 0, nullptr, output);
+  };
+  const auto plan = [&](const char* output, const char* sink, std::uint8_t bits, const char* renderer, bool cache_write = false,
+                        const fs::path* file = nullptr, const std::string* id = nullptr) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), (file ? *file : pkg).c_str(), (id ? *id : hash).c_str(), settings(b, output), sink,
+                                             renderer, cache_write, 0, 0, bits));
+    daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  };
+  for (const std::string output : {"Rec.709", "Display P3", "PQ"}) {
+    SCOPED_TRACE(output);
+    const char* o = output.c_str();
+    const std::string video = "FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: a video in " + output + " ";
+    expect_refused([&] { plan(o, "hardware", 8, ""); }, video + "has samples of 10 bits, not 8");
+    expect_refused([&] { plan(o, "readback", 0, ""); }, video + "comes from the hardware sink");
+    expect_refused([&] { plan(o, "hardware", 0, "present"); }, video + "is the frame loop's to draw");
+    expect_refused([&] { plan(o, "hardware", 0, "", true); }, video + "fills no frame cache");
+    const std::string other = "FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: " + output + " is for a finished video";
+    flatbuffers::FlatBufferBuilder r;
+    r.Finish(W::CreateRenderRequestDirect(r, schema_id(), pkg.c_str(), settings(r, o), out.c_str(), nullptr, true, false, hash.c_str()));
+    expect_refused([&] { daemon.call<W::RenderReply>("render", r); }, other);
+    flatbuffers::FlatBufferBuilder s;
+    s.Finish(W::CreateSheetRequestDirect(s, schema_id(), pkg.c_str(), settings(s, o), out.c_str(), 12, 4, 480, hash.c_str()));
+    expect_refused([&] { daemon.call<W::SheetReply>("sheet", s); }, other);
+    flatbuffers::FlatBufferBuilder f;
+    f.Finish(W::CreateFrameRequestDirect(f, schema_id(), pkg.c_str(), hash.c_str(), settings(f, o), 0, out.c_str()));
+    expect_refused([&] { daemon.call<W::FrameReply>("frame", f); }, other);
+  }
+  expect_refused([&] { plan("HLG", "hardware", 0, ""); }, "no output \"HLG\"");
+  // The looks that take 3D light to a screen end at sRGB's white.
+  et::Package p;
+  p.t().root = p.frames(6);
+  p.camera();
+  p.mesh(0);
+  ir::Diagnostics d;
+  auto built = ir::build_package(p.wire(), d);
+  ASSERT_TRUE(built) << et::messages(d);
+  const std::string id = write_package(lit, built->file);
+  expect_refused([&] { plan("PQ", "hardware", 0, "", false, &lit, &id); }, "a video in PQ cannot show the 3D light of ");
+  EXPECT_FALSE(fs::exists(out));
+}
+
+// Nor does the present renderer draw with a 2D function that only the loop has.
+TEST(Jobs, ThePresentRendererRefusesAnother2DFunction) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", 0, 0, "coverage2d"),
+                                        out.c_str(), nullptr, true, false, hash.c_str()));
+  expect_refused([&] { daemon.call<W::RenderReply>("render", b); }, "PALLADION_2D=coverage2d");
+  EXPECT_FALSE(fs::exists(out / "frames.json"));
+}
+
+TEST(Jobs, AVideosRendererIsOneOfTheTwo) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
+                                           W::CreateRenderSettingsDirect(b, "preview"), "readback", "fast"));
+  expect_refused([&] { daemon.call<W::ChunkPlanReply>("chunk_plan", b); }, "renderer fast is not");
+}
+
+// One build holds both renderers, and the epoch is the chunk store's directory: equal inputs still give two.
+TEST(Jobs, TheTwoRenderersEpochsAreNeverEqual) {
+  const ir::Hash one = ir::blake3(std::span<const std::uint8_t>());
+  const ir::DeviceFingerprint device{S::Backend::Vulkan, "adapter", "driver"};
+  EXPECT_NE(ir::render_epoch({one, one, one, device}),
+            palladion::graph::render_epoch({one, one, one, ir::device_fingerprint_hash(device), one}));
 }
 
 TEST(Jobs, AFramelessPackageIsRefusedByEveryFrameJob) {
@@ -263,6 +388,320 @@ TEST(Jobs, AnOversizedSheetIsRefusedBeforeItIsAllocated) {
   EXPECT_FALSE(fs::exists(out));
 }
 
+TEST(Jobs, ASheetOfARunTakesOnlyOneOfTheScene) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(20));
+  for (const auto& [first, last] : {std::pair{5, 20}, std::pair{8, 7}, std::pair{-2, 4}, std::pair{20, -1}}) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), 0, (daemon.dir / "sheet.png").c_str(), 12, 4, 480,
+                                         hash.c_str(), true, nullptr, true, 1, first, last));
+    expect_refused([&] { daemon.call<W::SheetReply>("sheet", b); }, "are not a run of the scene's 20 frames");
+  }
+  EXPECT_FALSE(fs::exists(daemon.dir / "sheet.png"));
+}
+
+// What a sheet of parts is refused for before it draws: nothing here has a device.
+TEST(Jobs, ASheetOfPartsThatCannotBeShownIsRefusedByName) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", tall = daemon.dir / "tall.pldn", out = daemon.dir / "sheet.png";
+  const std::string hash = write_package(pkg, sliding_square(20)), no_hash(64, '0');
+  const std::string tall_hash = write_package(tall, sliding_square(20, std::array<double, 2>{4.5, 8}));
+  { std::ofstream(out) << "the old sheet"; }
+  using Frames = std::vector<std::int64_t>;
+  struct Asked {
+    std::string package = "scene.pldn", hash;
+    Frames frames = {3};
+    std::vector<std::string> labels = {};
+  };
+  struct Else {
+    const char *package = nullptr, *hash = nullptr;
+    std::uint32_t cells = 12;
+    Frames frames = {};
+    std::int64_t first = 0, last = -1;
+  };
+  auto sheet = [&](const std::vector<Asked>& asked, const Else& e = {}) {
+    flatbuffers::FlatBufferBuilder b;
+    std::vector<flatbuffers::Offset<W::SheetPart>> parts;
+    for (const Asked& a : asked) {
+      const auto labels = a.labels.empty() ? 0 : b.CreateVectorOfStrings(a.labels);
+      const auto package = b.CreateString(a.package), its_hash = b.CreateString(a.hash);
+      const auto frames = b.CreateVector(a.frames);
+      parts.push_back(W::CreateSheetPart(b, package, its_hash, frames, labels));
+    }
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), e.package, W::CreateRenderSettingsDirect(b, "preview", 160, 90),
+                                         out.c_str(), e.cells, 4, 160, e.hash, true, e.frames.empty() ? nullptr : &e.frames,
+                                         true, 1, e.first, e.last, &parts));
+    return daemon.call<W::SheetReply>("sheet", b);
+  };
+  const Asked good{.hash = hash};
+  // A field of a one-package request.
+  expect_refused([&] { sheet({good}, {.package = "scene.pldn"}); }, "sets package too");
+  expect_refused([&] { sheet({good}, {.hash = hash.c_str()}); }, "sets package_hash too");
+  expect_refused([&] { sheet({good}, {.cells = 3}); }, "sets cells too");
+  expect_refused([&] { sheet({good}, {.frames = {1}}); }, "sets frames too");
+  expect_refused([&] { sheet({good}, {.first = 2}); }, "sets first_frame too");
+  expect_refused([&] { sheet({good}, {.last = 5}); }, "sets last_frame too");
+  // A part that is not whole, whichever it is: no package is opened for it.
+  expect_refused([&] { sheet({good, {.package = "", .hash = hash}}); }, "part 2 of the sheet names no package");
+  expect_refused([&] { sheet({good, {.hash = hash, .frames = {}}}); }, "part 2 of the sheet (scene.pldn) names no frames");
+  expect_refused([&] { sheet({good, {.hash = hash, .frames = {1, 2}, .labels = {"one"}}}); }, "has 1 labels for 2 frames");
+  // As many cells as a sheet takes, over all the parts.
+  const Asked many{.hash = hash, .frames = Frames(600, 0)};
+  expect_refused([&] { sheet({many, many}); }, "the request asks for 1200 of 160");
+  // The first package.
+  expect_refused([&] { sheet({{.hash = hash, .frames = {3, 20}}}); }, "scene.pldn: frame 20 is outside the scene's 20 frames");
+  expect_refused([&] { sheet({{.package = "tall.pldn", .hash = tall_hash}}); }, "tall.pldn: preset preview: ");
+  const auto* changed = sheet({{.hash = no_hash}});
+  EXPECT_FALSE(changed->outcome()->ok());
+  EXPECT_TRUE(has_code(changed->outcome(), "PACKAGE_CHANGED"));
+  EXPECT_NE(diagnostics(changed->outcome()).find("scene.pldn: "), std::string::npos) << diagnostics(changed->outcome());
+  const auto* absent = sheet({{.package = "absent.pldn", .hash = hash}});
+  EXPECT_FALSE(absent->outcome()->ok());
+  EXPECT_NE(diagnostics(absent->outcome()).find("absent.pldn"), std::string::npos);
+
+  std::ifstream old(out);
+  EXPECT_EQ(std::string(std::istreambuf_iterator<char>(old), {}), "the old sheet");
+  EXPECT_FALSE(fs::exists(daemon.dir / "sheet.png.json"));
+}
+
+// Where no renderer is named. By time alone no shot of a film with a passage may go to the present renderer, since the
+// passage beside it is then refused.
+TEST(Jobs, TimeDecidesNothingInAFilmWithPassages) {
+  using palladion::daemon::jobs::detail::the_loops;
+  EXPECT_TRUE(the_loops({}));
+  EXPECT_FALSE(the_loops({.sooner_by_present = true}));
+  EXPECT_TRUE(the_loops({.sooner_by_present = true, .passages = true}));
+  EXPECT_TRUE(the_loops({.needed = true, .cache_write = true, .sooner_by_present = true}));
+  EXPECT_FALSE(the_loops({.cache_write = true, .passages = true})) << "asked for, and said as the reason";
+}
+
+// A film's passage, by the jobs that show one: what is wrong with the request is said before a device is opened. Film-check
+// has them drawn.
+TEST(Jobs, AFrameMadeOfTwoPicturesIsRefusedByWhatIsWrongWithIt) {
+  Daemon daemon;
+  const fs::path one = daemon.dir / "one.pldn", two = daemon.dir / "two.pldn", out = daemon.dir / "out.png";
+  const std::string first = write_package(one, sliding_square(20)), second = write_package(two, sliding_square(9));
+  const std::string no_hash(64, '0');
+  using M = W::MixedFrame;
+  const auto P = W::Over::Picture, C = W::Over::Color;
+  const auto refs = [&](flatbuffers::FlatBufferBuilder& b, const std::string& its = {}) {
+    return std::vector{W::CreatePackageRefDirect(b, one.c_str(), first.c_str()),
+                       W::CreatePackageRefDirect(b, two.c_str(), its.empty() ? second.c_str() : its.c_str())};
+  };
+  const auto plan = [&](const std::vector<M>& mixed, const char* renderer = "", const char* package = nullptr, const std::string& its = {}) {
+    flatbuffers::FlatBufferBuilder b;
+    const auto packages = refs(b, its);
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), package, nullptr, 0, "readback", renderer, false, 0, 0, 0, &packages, &mixed));
+    return daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  };
+  const M good(19, 8, 1, 3, 0, 1, 0, P);
+  expect_refused([&] { plan({good}, "present"); }, "only the frame loop");
+  expect_refused([&] { plan({good}, "", one.c_str()); }, "it names one package");
+  expect_refused([&] { plan({good, M(20, 0, 1, 1, 0, 0, 0, C)}); }, "frame 1 of the mixed ones: its package has no frame 20");
+  expect_refused([&] { plan({M(0, 9, 1, 2, 0, 1, 0, P)}); }, "no frame 9");
+  expect_refused([&] { plan({M(0, 0, 1, 2, 0, 2, 0, P)}); }, "names 2 packages, and it is of number 2");
+  for (const auto& [num, den] : {std::pair(0, 3), {4, 3}, {1, 0}, {-1, -3}})
+    expect_refused([&] { plan({M(0, 0, num, den, 0, 1, 0, P)}); }, "is not above 0 and at most 1");
+  expect_refused([&] { plan({M(0, 0, 1, 1, 0, 0, 0x1000000, C)}); }, "0xRRGGBB");
+  const auto* changed = plan({good}, "", nullptr, no_hash);
+  EXPECT_TRUE(!changed->outcome()->ok() && has_code(changed->outcome(), "PACKAGE_CHANGED"));
+
+  const auto frame = [&](const M& m, const char* renderer = "") {
+    flatbuffers::FlatBufferBuilder b;
+    const auto packages = refs(b);
+    b.Finish(W::CreateFrameRequestDirect(b, schema_id(), nullptr, nullptr, 0, 0, out.c_str(), false, renderer, &packages, &m));
+    daemon.call<W::FrameReply>("frame", b);
+  };
+  expect_refused([&] { frame(M(0, 9, 1, 2, 0, 1, 0, P)); }, "no frame 9");
+  expect_refused([&] { frame(good, "present"); }, "only the frame loop");
+  expect_refused([&] { frame(M(0, 0, 1, 2, 5, 0, 0, C)); }, "of number 5");
+  const auto sheet = [&](const std::vector<M>& mixed, const std::vector<std::string>& labels, bool frames = false) {
+    flatbuffers::FlatBufferBuilder b;
+    const std::vector<std::int64_t> own = {3};
+    std::vector<flatbuffers::Offset<flatbuffers::String>> says;
+    for (const std::string& l : labels) says.push_back(b.CreateString(l));
+    const auto packages = refs(b);
+    const std::vector parts{W::CreateSheetPartDirect(b, one.c_str(), first.c_str(), &own),
+                            W::CreateSheetPartDirect(b, nullptr, nullptr, frames ? &own : nullptr, &says, &packages, &mixed)};
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), nullptr, 0, out.c_str(), 12, 4, 160, nullptr, false, nullptr, true, 1, 0, -1, &parts));
+    daemon.call<W::SheetReply>("sheet", b);
+  };
+  expect_refused([&] { sheet({good}, {"a", "b"}); }, "part 2 of the sheet has 2 labels for 1 frames");
+  expect_refused([&] { sheet({good}, {"a"}, true); }, "and frames of one package");
+  EXPECT_FALSE(fs::exists(out));
+}
+
+// A mix is named by its formula, its pictures' digests or the colour, and its weight as a fraction.
+TEST(Jobs, AMixIsNamedByItsPicturesAndItsWeight) {
+  using M = W::MixedFrame;
+  const auto P = W::Over::Picture, C = W::Over::Color;
+  const auto digest = [](std::uint8_t v) { return ir::blake3(std::span(&v, 1)); };
+  const ir::Hash a = digest(1), b = digest(2), none;
+  const ir::Hash key = mixed_key(M(3, 4, 1, 2, 0, 1, 0, P), a, b);
+  EXPECT_EQ(key, mixed_key(M(7, 9, 8, 16, 5, 2, 0, P), a, b)) << "wherever they stand";
+  const std::vector<ir::Hash> all = {key,
+                                     mixed_key(M(3, 4, 1, 3, 0, 1, 0, P), a, b),
+                                     mixed_key(M(3, 4, 1, 2, 0, 1, 0, P), b, a),
+                                     mixed_key(M(3, 0, 1, 2, 0, 0, 0, C), a, none),
+                                     mixed_key(M(3, 0, 1, 2, 0, 0, 1, C), a, none),
+                                     mixed_key(M(3, 0, 1, 2, 0, 0, 0, C), b, none),
+                                     a, b};
+  EXPECT_EQ(std::set<ir::Hash>(all.begin(), all.end()).size(), all.size());
+}
+
+TEST(Jobs, TheStoryboardNamesTheFramesItsSheetsShow) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(90));
+  const fs::path out = daemon.dir / "scene.storyboard.md";
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateStoryboardRequestDirect(b, schema_id(), pkg.c_str(), out.c_str(), hash.c_str()));
+  const auto* r = daemon.call<W::StoryboardReply>("storyboard", b);
+  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  ASSERT_GE(r->frames()->size(), 1u);
+  EXPECT_EQ(r->frames()->Get(r->frames()->size() - 1), 89);
+  std::ifstream f(out);
+  const std::string text(std::istreambuf_iterator<char>(f), {});
+  EXPECT_NE(text.find("| " + std::to_string(r->frames()->size()) + " | 89 |"), std::string::npos) << text;
+
+  // A sheet of named frames takes only the scene's.
+  const std::vector<std::int64_t> frames = {0, 90};
+  flatbuffers::FlatBufferBuilder s;
+  s.Finish(W::CreateSheetRequestDirect(s, schema_id(), pkg.c_str(), 0, (daemon.dir / "sheet.png").c_str(), 12, 4, 480,
+                                       hash.c_str(), true, &frames, true, 1));
+  expect_refused([&] { daemon.call<W::SheetReply>("sheet", s); }, "90");
+  EXPECT_FALSE(fs::exists(daemon.dir / "sheet.png"));
+}
+
+std::string contents(const fs::path& path) {
+  std::ifstream f(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(f), {}};
+}
+
+// What opens no device runs beside what does, and nothing that opens one is said not to. What an author waits to see goes
+// beside a video of the loop's; what may be a video itself takes turns with it.
+TEST(Jobs, TheLaneOfEachJob) {
+  JobRegistry registry;
+  register_jobs(registry);
+  using Names = std::vector<std::string>;
+  std::map<Lane, Names> of;
+  for (const std::string& name : registry.names()) {
+    of[registry.find(name)->lane].push_back(name);
+    EXPECT_EQ(registry.find(name)->patient != Patient::No, registry.find(name)->lane == Lane::Device) << name;
+  }
+  EXPECT_EQ(of[Lane::Processor], (Names{"blobs", "build", "dump", "lint", "storyboard"}));
+  EXPECT_EQ(of[Lane::Picture], (Names{"frame", "keys", "pick", "sheet"}));
+  EXPECT_EQ(of[Lane::Device], (Names{"chunk_encode", "chunk_plan", "encode", "render"}));
+}
+
+/// A slide with an equation and a label over it, as the builder sends it.
+Bytes captioned_square(std::int64_t frames, const std::string& equation) {
+  et::Package p;
+  const std::uint32_t sq = p.path(0, et::unit_square());
+  p.base(sq, S::PropertyId::FillColor, et::constant({0.2, 0.6, 1.0}));
+  p.base(sq, S::PropertyId::FillOpacity, et::constant({1.0}));
+  S::TextStyleT style;
+  style.font_size = 0.5;
+  style.weight = 400;
+  S::NodeKindUnion math, text;
+  S::EquationT e;
+  e.source = equation;
+  e.style = std::make_unique<S::TextStyleT>(style);
+  math.Set(std::move(e));
+  S::TextT t;
+  t.source = "about " + equation;
+  t.style = std::make_unique<S::TextStyleT>(style);
+  text.Set(std::move(t));
+  p.add(std::move(math), 0, "MathTex");
+  p.add(std::move(text), 0, "Text");
+  const std::uint32_t slide = p.frames(frames, "slide");
+  p.t().root = slide;
+  p.tween(sq, S::PropertyId::Translation, slide, et::constant({-3, 0, 0}), et::constant({3, 0, 0}));
+  return p.wire();
+}
+
+/// One edit's jobs that need no device, in `daemon`'s directory: what each of them answered or wrote.
+std::map<std::string, std::string> edit(Daemon& daemon, const Bytes& wire) {
+  std::map<std::string, std::string> out;
+  const fs::path pkg = daemon.dir / "scene.pldn", dump = daemon.dir / "scene.json", board = daemon.dir / "board.md";
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateBuildRequestDirect(b, schema_id(), pkg.c_str(), 2));
+  const auto* built = daemon.call<W::BuildReply>("build", b, {wire});
+  if (!built->outcome()->ok()) throw std::runtime_error(diagnostics(built->outcome()));
+  const std::string hash = built->package_hash()->str();
+  out["build"] = hash + " " + std::to_string(built->frames()) + " " + std::to_string(built->typeset_calls());
+  out["package"] = contents(pkg);
+  flatbuffers::FlatBufferBuilder l;
+  l.Finish(W::CreateLintRequestDirect(l, schema_id(), pkg.c_str(), hash.c_str()));
+  const auto* lint = daemon.call<W::LintReply>("lint", l);
+  out["lint"] = std::to_string(lint->errors()) + " " + std::to_string(lint->warnings()) + diagnostics(lint->outcome());
+  flatbuffers::FlatBufferBuilder d;
+  d.Finish(W::CreateDumpRequestDirect(d, schema_id(), pkg.c_str(), dump.c_str(), nullptr, hash.c_str()));
+  daemon.call<W::DumpReply>("dump", d);
+  out["dump"] = contents(dump);
+  flatbuffers::FlatBufferBuilder s;
+  s.Finish(W::CreateStoryboardRequestDirect(s, schema_id(), pkg.c_str(), board.c_str(), hash.c_str()));
+  daemon.call<W::StoryboardReply>("storyboard", s);
+  out["storyboard"] = contents(board);
+  flatbuffers::FlatBufferBuilder k;
+  k.Finish(W::CreateBlobsRequestDirect(k, schema_id(), pkg.c_str(), hash.c_str()));
+  out["blobs"] = diagnostics(daemon.call<W::BlobsReply>("blobs", k)->outcome());
+  daemon.replies.clear();
+  return out;
+}
+
+// Several of them at once answer and write what each does alone.
+TEST(Jobs, WhatNeedsNoDeviceRunsSideBySide) {
+  const std::vector<Bytes> wires = {captioned_square(12, "e^{i\\pi} + 1 = 0"), captioned_square(40, "\\frac{a}{b}"),
+                                    captioned_square(25, "\\sqrt{x^2 + y^2}")};
+  std::vector<std::map<std::string, std::string>> alone;
+  for (const Bytes& wire : wires) {
+    Daemon daemon;
+    alone.push_back(edit(daemon, wire));
+    for (const auto& [job, answer] : alone.back()) EXPECT_TRUE(job == "blobs" || !answer.empty()) << job;
+  }
+  std::vector<std::thread> threads;
+  for (std::size_t t = 0; t < 6; ++t)
+    threads.emplace_back([&, t] {
+      Daemon daemon;
+      for (std::size_t round = 0; round < 6; ++round) {
+        const std::size_t which = (t + round) % wires.size();
+        const auto now = edit(daemon, wires[which]);
+        for (const auto& [job, answer] : alone[which]) EXPECT_TRUE(now.at(job) == answer) << job << " of " << which;
+      }
+    });
+  for (std::thread& t : threads) t.join();
+}
+
+// Two requests that name one path: whichever ends first, the later one's file stays, as it did when jobs ran one after
+// another. Each is answered for its own.
+TEST(Jobs, TheLatestRequestsFileStays) {
+  Daemon daemon;
+  const fs::path out = daemon.dir / "scene.pldn";
+  const auto build = [&](std::uint64_t arrival, std::int64_t frames) {
+    daemon.arrival = arrival;
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateBuildRequestDirect(b, schema_id(), out.c_str(), 1));
+    const auto* r = daemon.call<W::BuildReply>("build", b, {captioned_square(frames, "x")});
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->frames(), frames);
+    return r->package_hash()->str();
+  };
+  const auto held = [&] {
+    ir::Diagnostics d;
+    const std::string bytes = contents(out);
+    return ir::parse_container(std::span(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()),
+                               ir::Verify::Full, d)->package_hash.hex();
+  };
+  const std::string second = build(1002, 20);
+  EXPECT_EQ(held(), second);
+  EXPECT_NE(build(1001, 10), second);
+  EXPECT_EQ(held(), second) << "the earlier request ended later";
+  const std::string third = build(1003, 30);
+  EXPECT_EQ(held(), third);
+}
+
 // A reused frame is another name of the frame it repeats; a frame listed twice is already that
 // file; and where no link can be made, the frame's own bytes are written in its place.
 TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {
@@ -289,6 +728,70 @@ TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {
   EXPECT_EQ(read(daemon.dir / "000002.rgba"), bytes);
   EXPECT_FALSE(fs::equivalent(first, daemon.dir / "000002.rgba"));
   EXPECT_FALSE(fs::exists(daemon.dir / "000002.rgba.link.tmp"));
+}
+
+// What sends a package to the frame loop for its `render` and `keys` too: each kind of thing that it alone
+// draws, by the node that holds it. Nothing where there is none, or every scene's keys would change.
+TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
+  const auto what = [](const std::function<void(et::Package&, std::uint32_t)>& change) {
+    et::Package p;
+    const std::uint32_t square = p.path(0, et::unit_square());
+    p.pkg->composition->nodes[square]->key = "it";
+    change(p, square);
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::ScenePackage::Pack(b, p.pkg.get()));
+    return palladion::daemon::jobs::detail::loop_only(*flatbuffers::GetRoot<S::ScenePackage>(b.GetBufferPointer()));
+  };
+  const auto node = [](et::Package& p, std::uint32_t i) -> S::NodeT& { return *p.pkg->composition->nodes[i]; };
+  EXPECT_EQ(what([](et::Package&, std::uint32_t) {}), "");
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).blend = S::BlendMode::Multiply; }).find("('it') blends by Multiply"),
+            std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).part = S::Part::Clip; }), "");
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).isolate = true; }), "");
+  EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({0.5})); }), "");
+  EXPECT_EQ(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({1})); }), "");
+  EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.paint_with(i, false, 0); }).find("is painted by"), std::string::npos);
+}
+
+// What a Mac's choice of the renderer that takes less time counts (sooner_by_present): the 3D that shows through, whoever
+// makes it so, against the surfaces that are given as formulas.
+TEST(Layers3D, CountsWhatShowsThroughAndWhatIsAFormula) {
+  using P = S::PropertyId;
+  const auto count = [](const std::function<void(et::Package&)>& fill) {
+    et::Package p;
+    fill(p);
+    p.pkg->composition->expr = palladion::eval::to_schema(p.b.graph);
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::ScenePackage::Pack(b, p.pkg.get()));
+    const auto n = palladion::daemon::jobs::detail::layers_3d(*flatbuffers::GetRoot<S::ScenePackage>(b.GetBufferPointer()));
+    return std::pair(n.see_through, n.formulas);
+  };
+  const auto formula = [](et::Package& p) { return p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0)); };
+  const auto fades = [&](std::optional<double> from, double to) {
+    return count([&](et::Package& p) {
+      p.tween(p.mesh(0), P::Opacity, 0, from ? et::constant({*from}) : et::from_current(), et::constant({to}));
+    }).first;
+  };
+  using Two = std::pair<std::size_t, std::size_t>;
+  EXPECT_EQ(count([](et::Package&) {}), Two(0, 0));
+  EXPECT_EQ(count([&](et::Package& p) { p.mesh(0), formula(p), p.path(0, et::unit_square()); }), Two(0, 1)) << "solid, and flat";
+  EXPECT_EQ(count([&](et::Package& p) { p.base(p.mesh(0), P::Opacity, et::constant({1})); }), Two(0, 0));
+  EXPECT_EQ(count([&](et::Package& p) { p.base(formula(p), P::Opacity, et::constant({0.4})); }), Two(1, 1));
+  EXPECT_EQ(count([&](et::Package& p) {
+              const std::uint32_t outer = p.group();
+              p.base(outer, P::Opacity, et::constant({0.4}));
+              const std::uint32_t inner = p.group(outer);
+              p.mesh(inner), p.mesh(inner), p.path(inner, et::unit_square());
+            }), Two(2, 0)) << "what an ancestor makes see-through; a path that isn't on a card is not in 3D";
+  EXPECT_EQ(count([&](et::Package& p) {
+              const std::uint32_t card = p.group(0, S::Embedding::PlanarInWorld);
+              p.path(p.group(card), et::unit_square()), p.path(card, et::unit_square());
+            }), Two(2, 0)) << "what a card shows, and not the card";
+  EXPECT_EQ(fades(0, 1), 0u);
+  EXPECT_EQ(fades({}, 0), 0u);
+  EXPECT_EQ(fades({}, 0.4), 1u) << "it stays at 0.4";
+  EXPECT_EQ(fades(0.4, 1), 1u);
+  EXPECT_EQ(count([&](et::Package& p) { p.expr_clip(p.mesh(0), P::Opacity, 0, {p.b.param(0).id}); }), Two(1, 0)) << "a formula's opacity may be anything";
 }
 
 }  // namespace

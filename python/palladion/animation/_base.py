@@ -11,6 +11,11 @@ so they mean here what they mean in Manim, with Manim's defaults:
   `rate_func(1 - (value - lower))` (`Animation.get_sub_alpha`, operation for operation),
   in `alpha`; a class that applies its rate function itself (Manim's own
   `interpolate_mobject`) reads `self.reverse_rate_function` as Manim's does.
+- `lag_ratio=0`: Manim's, the share of a member's own time after which the next one starts.
+  Over one `Text`, `MathTex` or number given by itself it goes over the letters; over a
+  collection it goes over the members, each text in it one member whole
+  (`mobject/lag.py`; the reveals and the morphs count letters there too, as Manim does). A
+  class that cannot start its members one after another refuses a lag (`_NO_LAG`).
 - `introducer=False`: the subjects are put on screen at the start (`introduces`, Manim's
   `_setup_scene`); `remover=False`: taken off at the end (`removes`,
   `clean_up_from_scene`). A class whose presence is not its subjects' (a morph's
@@ -57,9 +62,11 @@ plays at the wrapper's rate and length, so progress is read in `changes()` (or
 
 from __future__ import annotations
 
+from palladion.mobject.lag import is_typeset
 from palladion.rate import smooth
 from palladion.timeline.animation import Animation
 from palladion.timeline.composition import Succession
+from palladion.mobject.animate import _recorded
 
 
 class ScoreValue:
@@ -76,8 +83,6 @@ class ScoreValue:
         self.name = name
 
     def __get__(self, item, owner=None):
-        from palladion.mobject.animate import _recorded
-
         if item is None:
             return self
         try:
@@ -96,6 +101,12 @@ class ScoreValue:
         if self.vector and value is not None and not isinstance(value, (Mobject, Expr)):
             value = as_point(value, self.name)
         vars(item)[self.name] = _recorded(value)
+
+
+def refuse_lag(what: str, lag, instead: str) -> None:
+    """Refuses a lag other than 0 where it would change nothing, saying what to write."""
+    if lag:
+        raise NotImplementedError(f"{what}(lag_ratio={lag:g}): {instead}")
 
 
 class HandOver:
@@ -132,11 +143,17 @@ class ManimAnimation(HandOver, Animation):
     """The timeline's `Animation` with Manim's base keywords (the module's docstring)."""
 
     _can_defer = True
+    # What a stated lag cannot do here, and what to write instead: a class whose motion has
+    # nothing for a lag to go over, or that Manim moves whole whatever its lag, says it, and
+    # refuses one other than 0 (None: the class honours its lag).
+    _NO_LAG: str | None = None
 
     def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  reverse_rate_function: bool = False, name: str | None = None, remover: bool = False,
                  suspend_mobject_updating: bool | None = None, introducer: bool = False, key: str | None = None):
         super().__init__(*mobjects, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+        if self._NO_LAG is not None:
+            refuse_lag(type(self).__name__, lag_ratio, self._NO_LAG)
         self.reverse_rate_function, self.name = reverse_rate_function, name
         self.remover, self.introducer = remover, introducer
         if suspend_mobject_updating is not None:
@@ -148,6 +165,11 @@ class ManimAnimation(HandOver, Animation):
         lag = self.lag_ratio
         full = (count - 1) * lag + 1
         return self.rate_func(1 - (p * full - index * lag))
+
+    def _members_needed(self) -> list:
+        """A text or an equation given by itself is drawn by its letters under a lag, which
+        goes over them (`mobject.lag`)."""
+        return [m for m in self.mobjects if is_typeset(m)] if self.lag_ratio else []
 
     def _check(self, compiler) -> None:
         """After emission: a member this animation moves through an owner's coordinates

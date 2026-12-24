@@ -15,14 +15,16 @@ diagnostic for it, raised at the author's line.
 
 from __future__ import annotations
 
+import marshal
 import threading
 from typing import NamedTuple
 
-from palladion.client import DaemonError, MeasureStatus, ProtocolError, measure_item
+from palladion.client import DaemonError, JobFailed, MeasureStatus, ProtocolError, measure_item
 from palladion.expr import call_site
 from palladion.mobject.typeset import TypesetMeasureError, TypesetRequest, _grid_batch
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.glyphs.structure import from_measure
+from palladion.glyphs.structure import Item, Structure, SyntaxNode, from_measure
+from palladion.glyphs.vector import VectorProvider, VectorRefused
 
 # The build's code for each status of the typesetting library (cpp/daemon/jobs `code_of`).
 CODES = {MeasureStatus.CONVERT: "TYPESET_CONVERT", MeasureStatus.COMPILE: "TYPESET_COMPILE",
@@ -37,18 +39,37 @@ def _layout_failed(error):
     raise TypesetMeasureError(f"{site[0]}:{site[1]}: could not measure the layout: {error}", site=site) from cause
 
 
-class DaemonMeasure:
+class DaemonMeasure(VectorProvider):
     """`ink_box(request)` and `structure(request)`, for a math request and a text request
     alike, through `connect()`, a callable returning a connected client. One measurement at a time: the client is not for use
     from several threads at once (its replies would cross), and a scene may measure from any
-    thread."""
+    thread. With `measured` (a `Measured`), what an earlier run of the script asked the same
+    daemon build is answered from there."""
 
-    def __init__(self, connect):
+    def __init__(self, connect, measured=None):
         self._connect = connect
+        self._measured = measured
         self._lock = threading.Lock()
         self._layout_wire = None
 
     def ink_box(self, request) -> tuple[float, float, float, float]:
+        kept, name = self._kept(request, False)
+        if name is not None and (ink := kept.get(name)) is not None:
+            return ink
+        ink = self._ink(request)
+        if name is not None:
+            kept.put(name, ink)
+        return ink
+
+    def _kept(self, request, structure):
+        """The kept answers and `request`'s name among them; None for a request that is not kept."""
+        if self._measured is None or _wire_key(request) is None:
+            return None, None
+        r = request
+        return self._open(request), (r.kind, r.source, r.font_family, r.weight, r.italic, r.environment, r.markers,
+                                     structure)
+
+    def _ink(self, request) -> tuple[float, float, float, float]:
         grid = _grid_batch(self, self._grid_index) if type(self) is DaemonMeasure else None
         key = _wire_key(request) if grid is not None else None
         if key is None or key not in grid.chunk_of:
@@ -115,7 +136,9 @@ class DaemonMeasure:
                 if (client.build_id, protocol.protocol_id()) != (request.build_id, request.protocol_id):
                     raise BuildMismatch("the layout provider changed during measurement; rebuild the scene "
                                         "with one matching client and daemon")
-                reply = client.call("layout_boxes", request.payload, (request.wire,), deadline=60)
+                # The daemon ends a typesetting call after 60 s and says what it was setting: this
+                # is for a hang elsewhere, so it comes later.
+                reply = client.call("layout_boxes", request.payload, (request.wire,), deadline=150)
             boxes, inks, errors = layout.decode(reply.payload, request.nodes)
         except (OSError, ProtocolError, DaemonError) as e:
             _layout_failed(e)
@@ -131,7 +154,17 @@ class DaemonMeasure:
         """A request's Structure (C3 AD9), an equation's or a text's, converted on V6's side
         of the seam (`palladion.glyphs.structure.from_measure`). A text is set on one line,
         as the build sets a text no layout width reaches."""
-        return from_measure(self._measure(request, structure=True).structure)
+        kept, name = self._kept(request, True)
+        if name is not None and (plain := kept.get(name)) is not None:
+            items, syntax = marshal.loads(plain)
+            return Structure(tuple([Item(*i) for i in items]), tuple([SyntaxNode(*n) for n in syntax]))
+        answer = from_measure(self._measure(request, structure=True).structure)
+        if name is not None:
+            kept.put(name, marshal.dumps((
+                [(i.source, i.node, i.ink, i.origin, i.rule, i.glyph, i.font, i.shape, i.rectangle, i.line)
+                 for i in answer.items],
+                [(n.parent, n.start, n.end, n.kind) for n in answer.syntax])))
+        return answer
 
     def _measure(self, request, structure: bool = False):
         if request.kind in ("math", "tex") and request.engine != "typst":
@@ -148,11 +181,26 @@ class DaemonMeasure:
         return m
 
     def _send(self, request, items):
+        return self._through(request, lambda client: client.measure(items))
+
+    def _open(self, request):
+        return self._through(request, lambda client: self._measured.open(client.build_id))
+
+    def _through(self, request, ask):
+        return self._call(ask, f"measuring {request.kind} {request.source!r}")
+
+    def _call(self, ask, what):
         try:
             with self._lock:
-                return self._connect().measure(items)
+                return ask(self._connect())
         except (OSError, ProtocolError) as e:  # the daemon could not be started or reached, or its reply not read
-            raise DaemonError(f"measuring {request.kind} {request.source!r} through the daemon failed: {e}") from e
+            raise DaemonError(f"{what} through the daemon failed: {e}") from e
+
+    def _vector(self, name, args, options):
+        try:
+            return self._call(lambda client: getattr(client, name)(*args, **options), name)
+        except JobFailed as e:
+            raise VectorRefused(e.message) from None
 
 
 class _GridIndex(NamedTuple):

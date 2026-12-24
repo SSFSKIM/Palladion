@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from palladion import expr as X
 from palladion.mobject import as_point, at_start
-from palladion.mobject.handle import family_nodes
+from palladion.mobject.handle import own_nodes
 from palladion.theme import constants as C
 from palladion.timeline.animation import Change, _handles_only
 from palladion.timeline.composition import LaggedStart
@@ -36,6 +36,7 @@ class _Restore(Recorded):
     the focal point (its base paint is the start's) to the copy at full size there (the
     end's paint recorded on the chain)."""
 
+    _SAID = "Broadcast"
     focal_point = ScoreValue(vector=True)
 
     def __init__(self, copy, focal_point, initial_width: float, final_opacity: float, fill: bool, remover: bool):
@@ -53,7 +54,7 @@ class _Restore(Recorded):
         own_scale(self.mobjects[0], "Broadcast", "sizes each copy to `initial_width`", grows=False)
         super()._set_up()
         v = at_start(self.mobjects[0])
-        return v.get_center(), v.width, family_nodes(self.mobjects, "Broadcast")
+        return v.get_center(), v.width, own_nodes(self.mobjects, "Broadcast")
 
     def changes(self) -> list[Change]:
         """Manim's points at progress a: `(1 - a) S0 + a S1`, `S1` the copy moved to the
@@ -81,7 +82,7 @@ def _stands_alone(copy, mobject) -> None:
     """Refuses a copy drawn inside another node: a copy of a part of an equation (or of
     any member an owner draws) stays in its owner, where `Broadcast` puts each copy on the
     scene by itself, at the focal point."""
-    for n in family_nodes([copy], "Broadcast"):
+    for n in own_nodes([copy], "Broadcast"):
         if n.parent is not None:
             raise NotImplementedError(f"Broadcast of {mobject!r}: a copy of it is drawn inside "
                                       f"{n.parent.type_name} (a copy of a part stays in its owner), and Broadcast puts "

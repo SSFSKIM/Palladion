@@ -29,12 +29,35 @@ from __future__ import annotations
 
 from palladion.core import Glyph
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.handle import Mobject, is_view, own_nodes
 from palladion.rate import smooth
 from palladion.theme.constants import OUT
 
 from .family import End, align, tree
 from .results import Result, at
 from .morphing import Morphing, arc_about_out, child_key
+
+
+class FollowsRefused(DiagnosticError, NotImplementedError):
+    """A `Transform` of, or onto, something that follows (MANIM_FORM_UNSUPPORTED)."""
+
+
+def _wears_its_fill(item) -> None:
+    """The lines after `item` that name its source mean the target's look, its fill or none among it
+    (`animate.fills`), unless the rate brings the source back."""
+    from palladion.mobject.animate import fills, say_fill
+    from palladion.mobject.making_order import SEQ
+
+    source, filled = item.mobject, fills(item.target_mobject)
+    if filled and source._made_filled() and not source.__dict__.get("_fill_said"):
+        return  # nothing it has said, or is made with, says otherwise
+    try:
+        back = float(item.alpha(1.0)) == 0
+    except Exception:  # noqa: BLE001 - a rate that gives no number here: not known to come back
+        back = False
+    if not back:
+        vars(item)["_fill_line"] = line = next(SEQ)
+        say_fill(source, line, filled)
 
 
 class ReplacementTransform(Morphing):
@@ -47,7 +70,10 @@ class ReplacementTransform(Morphing):
     makes the pair readable: an updater's read of the source that its write keeps, and
     any read after the play, are refused (`animation.updaters`). Opacity that changes during the morph (a fade of
     either end beside it) is not supported yet, nor two ends of different node opacity
-    whose fill and stroke opacities keep no one ratio (`morphing.py`)."""
+    whose fill and stroke opacities keep no one ratio (`morphing.py`).
+
+    Between two sets of bars (`ax.plot_bars`) that differ in number, the bars split and join
+    where they stand."""
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
@@ -61,6 +87,21 @@ class ReplacementTransform(Morphing):
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
                          name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
                          introducer=introducer, key=key)
+        _wears_its_fill(self)
+
+    _own_changes = None  # set where the source draws the change itself
+
+    def _set_up(self):
+        draw = None if type(self) is not ReplacementTransform or is_view(self.mobject) else getattr(
+            self.mobject, "_draw_change", None)
+        self.__dict__["_own_changes"] = None if draw is None else draw(self)
+        if self._own_changes is None:
+            return super()._set_up()
+        self._one_band(own_nodes([self._replaced()], type(self).__name__))
+        return []
+
+    def changes(self) -> list:
+        return super().changes() if self._own_changes is None else self._own_changes()
 
     def drawn_elsewhere(self) -> list:
         """`(handle, partner, span)` for each handle this draws through another node, which an
@@ -77,11 +118,20 @@ class Transform(Morphing):
     Later items see the aligned paths held at this animation's last progress.
     The target never comes on screen. Use ReplacementTransform when the next
     item should instead address the target's original family.
+
+    `saved = m.copy()` after a play keeps `m` as that play leaves it, and `Transform(m, saved)`
+    brings `m` back to it (Manim's `save_state` and `Restore`); the camera's frame too,
+    `saved = frame.copy()` and `Transform(frame, saved)`.
     """
 
     _positional_alignment = True
 
     def __new__(cls, *args, replace_mobject_with_target_in_scene: bool = False, **kwargs):
+        if len(args) == 2 and cls is Transform and not isinstance(args[0], Mobject):
+            from palladion.plot.camera import CameraFrame, SavedFrame
+
+            if isinstance(args[0], CameraFrame) and isinstance(args[1], SavedFrame):
+                return args[0].animate(**kwargs).back_to(args[1])
         if replace_mobject_with_target_in_scene:  # Manim's ReplacementTransform, which it is
             return ReplacementTransform(*args, **kwargs)
         return super().__new__(cls)
@@ -96,6 +146,7 @@ class Transform(Morphing):
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
                          name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
                          introducer=introducer, key=key)
+        _wears_its_fill(self)
 
     def drawn_elsewhere(self):
         return [(self.mobject, self.target_mobject, "play_and_after")]
@@ -173,16 +224,19 @@ class Transform(Morphing):
 
     def _refuse_inner(self, source) -> None:
         """A drawable of the source drawn inside an owner that has a node of its own (a
-        part or letter of an equation or text, a member of a card, a layout container or
-        axes) is refused: that node does not parent the results. A plain group has no node,
-        so its members are the scene's; the source's own nodes (a text's, over its glyphs)
-        are its own."""
-        from palladion.mobject.membership import _is_root
+        part or letter of an equation or text, a member of a card or axes) is refused: that
+        node does not parent the results. A plain group has no node, so its members are the
+        scene's; the source's own nodes (a text's, over its glyphs) are its own. A layout
+        container draws nothing, so an item's results stand on the scene, and what later names
+        the container reaches them with its other items (the lens)."""
+        from palladion.mobject.membership import _OWNER, _is_root
 
         nodes = [m.handle.node for m in _walk(source) if getattr(m.handle, "node", None) is not None]
         ids = {id(n) for n in nodes}
         for n in nodes:
             p = n.parent
+            while p is not None and getattr(getattr(p, _OWNER, None), "LAYS_OUT", False):
+                p = p.parent
             if p is not None and not _is_root(p) and id(p) not in ids and p.type_name != "Morphs":
                 raise DiagnosticError(
                     "MORPH_OWNED_SOURCE",
@@ -203,11 +257,12 @@ class Transform(Morphing):
             props = (_followed(n) + (["points"] if _follows(n, "geometry") else [])
                      + (["its function"] if _function_follows(n) else []))
             if props:
-                raise NotImplementedError(
-                    f"{type(self).__name__}{at(self)}: {_name(n)}, of its source {self.mobject!r}, follows something "
+                raise FollowsRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{type(self).__name__}: {_name(n)}, of its source {self.mobject!r}, follows something "
                     f"({', '.join(props)}: an always placement, or a live read in its base), which Manim keeps on the "
                     "source's new shape and a result does not inherit. Write ReplacementTransform(a, b) and put the "
-                    "binding on b.")
+                    "binding on b, which takes the place of a and follows from there on.", *self.site)
 
     def _held_nodes(self, pairs) -> list:
         """The nodes that must hold still while the play runs: each drawable of the target
@@ -266,10 +321,13 @@ class Transform(Morphing):
         for n in held:
             props = _followed(n) + (["points"] if _follows(n, "geometry") else [])
             if props:
-                raise NotImplementedError(
-                    f"{what}{at(self)}: its target {self.target_mobject!r} follows something ({_name(n)}: "
+                raise FollowsRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{what}: its target {self.target_mobject!r} follows something ({_name(n)}: "
                     f"{', '.join(props)}), so it may move while the play runs, and Manim copies it when the play "
-                    "begins. Place the target once, with next_to before the timeline.")
+                    "begins. Write ReplacementTransform(a, b), after which b itself is on screen and follows on; "
+                    "or, for a target that holds still, place it once, with next_to before the timeline.",
+                    *self.site)
 
             for prop in _clipped(n):
                 if not compiler.recorded(n, prop):
@@ -282,7 +340,8 @@ class Transform(Morphing):
                     raise NotImplementedError(
                         f"TRANSFORM_TARGET_MOVES: {type(writer).__name__}{at(writer)} changes {_name(n)} "
                         f"({prop}) while Transform{at(self)} plays. Manim copies its target "
-                        f"{self.target_mobject!r} when the play begins. Change it before the Transform in a Sequential.")
+                        f"{self.target_mobject!r} when the play begins. Change it before the Transform: "
+                        f"{compiler.put_in_order(writer, self)}")
 
     def _refuse_reshaped_padding(self, compiler):
         """A faded copy carries its member's authored outline under the member's evaluated
@@ -318,26 +377,35 @@ class Transform(Morphing):
         where nothing else places it; where an item shows it (`FadeIn(b)`, a replacement
         into it) or `scene.add` holds it, presence puts it on the scene and this leaves it,
         so the target never has two parents and stays the author's."""
-        from palladion.mobject.handle import Mobject
-        from palladion.timeline.animation import Animation
-
         nodes = self._target.nodes
         tops = list({id(t): t for t in map(_top, nodes) if t.parent is None and t.type_name != "Scene"}.values())
         if not tops:
             return
-        shown = set()  # the tops of what an item puts on screen: presence adds those to the scene
+        shown = _shown(compiler)
+        hidden = self._hidden()
+        for top in tops:
+            if not any(it is not self for it in shown.get(id(top), ())):
+                hidden.node.add(top)
+
+
+def _shown(compiler) -> dict:
+    """The top nodes of what the timeline's items put on screen, by id, each with the items that
+    do: presence adds those to the scene. Read once a compile, when every plan is made."""
+    from palladion.timeline.animation import Animation
+
+    out = compiler.__dict__.get("_shown_tops")
+    if out is None:
+        out = compiler.__dict__["_shown_tops"] = {}
         for it in compiler.items:
-            if it is self or not isinstance(it, Animation) or getattr(it, "animations", None):
+            if not isinstance(it, Animation) or getattr(it, "animations", None):
                 continue
             # what each shows is read as that item reads it: a handle stands for what an earlier
             # transform left of it (the lens), and a replacement is the compile's one frozen answer
             on = [*it.introduces(), *(h for h, _ in it.introduces_at_end()),
                   *(h for h, _ in compiler.replacements.of(it))]
-            shown.update(id(_top(n)) for h in on if isinstance(h, Mobject) for n in compiler.lens.at(it, h).nodes)
-        hidden = self._hidden()
-        for top in tops:
-            if id(top) not in shown:
-                hidden.node.add(top)
+            for top in {id(_top(n)) for h in on if isinstance(h, Mobject) for n in compiler.lens.at(it, h).nodes}:
+                out.setdefault(top, []).append(it)
+    return out
 
 
 class _FadedCopy:
@@ -371,6 +439,7 @@ class _FadedCopy:
 
 def _faded_node(handle, owner):
     from palladion.core import ExprPath, Path
+    from palladion.paint.node import carry
 
     n = handle.node
     what = f"{type(owner).__name__} at {owner.site[0]}:{owner.site[1]}"
@@ -388,6 +457,7 @@ def _faded_node(handle, owner):
     copy = ExprPath(n.verbs, points, type_name="MorphFaded")
     for prop in ("fill_color", "stroke_color"):
         setattr(copy, prop, tuple(n.read(prop, c) for c in range(3)))
+    carry(n, copy)
     copy.stroke_width = n.read("stroke_width")
     copy.fill_opacity, copy.stroke_opacity = 0.0, 0.0
     for attr in ("fill_rule", "join", "cap", "miter_limit"):

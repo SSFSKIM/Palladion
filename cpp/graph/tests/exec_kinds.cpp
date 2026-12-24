@@ -614,9 +614,10 @@ void register_standins(Registry& r, bool with_tuning, const std::function<void(c
         demand += w.demand(gpu::BumpForm::Unguarded);
         over |= w.overflowed(gpu::BumpForm::Unguarded);
       }
-      if (over) j.overflowed(0, demand);
-      if (const gpu::BumpCounterWords w = counter_at(words[1]); w.overflowed(gpu::BumpForm::Unguarded))
-        j.overflowed(1, w.demand(gpu::BumpForm::Unguarded));
+      over ? j.overflowed(0, demand) : j.needed(0, demand);
+      const gpu::BumpCounterWords w = counter_at(words[1]);
+      const std::uint64_t store = w.demand(gpu::BumpForm::Unguarded);
+      w.overflowed(gpu::BumpForm::Unguarded) ? j.overflowed(1, store) : j.needed(1, store);
       return j;
     };
     runs(i.exec, m);
@@ -730,7 +731,7 @@ BuildResult today_2d(const RegistrySnapshot& r, bool ids, bool cache) {
   GraphBuilder b(r);
   const std::array<float, 2> size{64, 64};
   const NodeRef ov = b.add("engine.overlay2d", {Value::of(made_up("overlay step")), Value::f32s(size)});
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), Value::f32s(size)},
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), Value::f32s(size), Value::u32(0)},
                              {{Input::absent()}, {Input::of(ov)}});
   b.picture(comp);
   const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(comp)}});
@@ -747,10 +748,10 @@ BuildResult today_3d(const RegistrySnapshot& r, std::uint32_t steps, bool ids, b
   const NodeRef ov = b.add("engine.overlay2d", {Value::of(made_up("overlay step")), Value::f32s(size)});
   for (std::uint32_t k = 0; k < steps; ++k) {
     views.push_back(Input::of(b.add("engine.view3d", {Value::of(made_up("view")), Value::of(made_up("scene3")),
-                                                      Value::u32(steps == 1 ? 0 : k)})));
+                                                      Value::u32(steps == 1 ? 0 : k)}, {{}})));
     overlays.push_back(Input::of(ov));
   }
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                              {std::move(views), std::move(overlays)});
   b.picture(comp);
   const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(comp)}});
@@ -793,7 +794,7 @@ BuildResult today_3d_window(const RegistrySnapshot& r, std::uint32_t steps, std:
     const std::function<NodeRef(std::int64_t)> view = [&](std::int64_t g) {
       const std::string at = still ? "" : " " + std::to_string(g);
       return b.add("engine.view3d", {Value::of(made_up("view" + at)), Value::of(made_up("scene3" + at)), Value::u32(steps == 1 ? 0 : s)},
-                   {}, place, std::int32_t(g - f));
+                   {{}}, place, std::int32_t(g - f));
     };
     const NodeRef host = view(f);
     std::vector<Input> frames;
@@ -803,7 +804,7 @@ BuildResult today_3d_window(const RegistrySnapshot& r, std::uint32_t steps, std:
                                     "denoise." + std::to_string(s))));
     overlays.push_back(Input::of(ov));
   }
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                              {std::move(views), std::move(overlays)});
   b.picture(comp);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
@@ -908,7 +909,9 @@ Resolution FixedResolver::resolve(const ProductRequest& r) {
   }
   if (it == store_.end())
     it = store_.emplace(r.key, Held{device_->product(device_->derivedBudget(), r.components, r.label), r.split}).first;
-  return {a, it->second.product, a == Answer::Read ? it->second.split : std::vector<std::uint32_t>{}};
+  if (a == Answer::Publish) return {a, it->second.product, {}, !own_unit || own_unit(r)};
+  const bool done = it->second.product->state() == gpu::ProductState::Complete;
+  return {a, it->second.product, it->second.split, true, trusted ? trusted(r) : done};
 }
 
 std::shared_ptr<gpu::Product> FixedResolver::find(const ir::Hash& key) const {
@@ -974,13 +977,15 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
   for (std::uint32_t ui = 0; ui < inst.units.size(); ++ui) {
     const Unit& u = inst.units[ui];
     std::shared_ptr<gpu::Frame> frame;
+    std::optional<std::uint64_t> grown;  // a retry's frame's reservation once it has grown
     if (u.continues && *u.continues < prev.size()) frame = prev[*u.continues];
     if (frame) {
       // A retry's graph binds while the frame still holds what the previous recording kept: grow first (Frame::grow,
-      // the layer's Admitting role). Part 2: N2's M3 replaces key 0 here with kWholeFrame (all ones), since under key 0
-      // a refused growth also refuses stream slots of the default key (the constant does not exist at 4f1287478).
-      if (const std::uint64_t more = growth(u, *frame); more && frame->grow(0, more, nullptr) != gpu::Grow::Granted)
+      // the layer's Admitting role), once, by all that prepare and the record then place.
+      if (const std::uint64_t more = growth(u, *frame);
+          more && frame->grow(gpu::kWholeFrame, more, nullptr) != gpu::Grow::Granted)
         return failed("unit " + std::to_string(ui) + ": the frame did not grow by " + std::to_string(more) + " bytes");
+      grown = frame->reserved();
     } else {
       gpu::Admission adm = dev.admit(dev.frameBudget(), u.reservation);
       if (!adm.frame) return failed("unit " + std::to_string(ui) + " was not admitted: " + adm.what);
@@ -993,6 +998,11 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
     recordings[ui] = rec;
     if (rec->state() == gpu::RecordingState::Refused)
       return failed("unit " + std::to_string(ui) + " was refused: " + rec->refusal());
+    if (grown && frame->reserved() != *grown) {
+      rec->drop();
+      return failed("unit " + std::to_string(ui) + ": its frame was grown to " + std::to_string(*grown) +
+                    " bytes for the retry, whose placement then charged " + std::to_string(frame->reserved() - *grown) + " more");
+    }
     UnitOutcome& o = out[ui];
     o.assign(u.graph.segments.size(), SegmentOutcome{false, gpu::Outcome::Completed, {}});
     gpu::Recording* raw = rec.get();

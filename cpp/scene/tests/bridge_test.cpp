@@ -63,24 +63,56 @@ TEST(SceneBridge, EveryClosedFormFixtureRoundTripsByteForByteAndValidates) {
 }
 
 TEST(SceneBridge, EveryStoredByteOfEveryFieldRoundTrips) {
-  const std::vector<std::uint8_t> bytes = testing::rich_snapshot();
-  ir::Diagnostics refused;
-  const auto base = describe_snapshot(bytes, refused);
-  ASSERT_TRUE(base) << messages(refused);
-  EXPECT_EQ(to_snapshot(*base), bytes);
+  std::size_t checked = 0;
+  for (const std::vector<std::uint8_t>& bytes : {testing::rich_snapshot(), testing::blended_snapshot()}) {
+    ir::Diagnostics refused;
+    const auto base = describe_snapshot(bytes, refused);
+    ASSERT_TRUE(base) << messages(refused);
+    EXPECT_EQ(to_snapshot(*base), bytes);
 
-  std::vector<testing::StoredByte> positions;
-  std::set<std::string> fields;
-  testing::stored_bytes(ir::object_of<S::FrameSnapshot>(), *flatbuffers::GetRoot<flatbuffers::Table>(bytes.data()),
-                        bytes.data(), "snapshot", positions, fields);
-  ASSERT_GT(positions.size(), 1000u);
-  for (const testing::StoredByte& at : positions) {
-    std::vector<std::uint8_t> changed = bytes;
-    changed[at.offset] ^= 0x01;
-    ir::Diagnostics r;
-    const auto d = describe_snapshot(changed, r);
-    ASSERT_TRUE(d) << at.path << ": " << messages(r);
-    EXPECT_EQ(to_snapshot(*d), changed) << at.path;
+    std::vector<testing::StoredByte> positions;
+    std::set<std::string> fields;
+    testing::stored_bytes(ir::object_of<S::FrameSnapshot>(), *flatbuffers::GetRoot<flatbuffers::Table>(bytes.data()),
+                          bytes.data(), "snapshot", positions, fields);
+    checked += positions.size();
+    for (const testing::StoredByte& at : positions) {
+      std::vector<std::uint8_t> changed = bytes;
+      changed[at.offset] ^= 0x01;
+      ir::Diagnostics r;
+      const auto d = describe_snapshot(changed, r);
+      if (!d && testing::names_a_light(at.field)) continue;
+      ASSERT_TRUE(d) << at.path << ": " << messages(r);
+      EXPECT_EQ(to_snapshot(*d), changed) << at.path;
+    }
+  }
+  EXPECT_GT(checked, 1000u);
+}
+
+// A base lies under draws that blend: where the only one is a stroke whose composed width is nothing, the snapshot
+// holds neither, as production writes the frame.
+TEST(SceneBridge, ABaseGoesWithTheLastDrawThatBlends) {
+  Draw2 d;
+  d.geometry = GeometryRef::generated(make_path32({0, 1}, {{0, 0}, {1, 0}}));
+  d.place = Place::InView;
+  d.placement = {1, 0, 0, 1, 0, 0};
+  d.stroke = Stroke{0, S::LineJoin::Miter, S::LineCap::Butt, 4};
+  d.width_in_view = 1;
+  d.color = {1, 1, 1, 1};
+  d.opacity = 1;
+  d.blend = S::BlendMode::Plus;
+  for (const double scale : {1.0, 0.0}) {
+    DescriptionBuilder b;
+    View v;
+    v.frame_size = {16, 9};
+    v.background = {0.25f, 0.5f, 0.75f};
+    v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}});
+    b.view(std::move(v));
+    b.overlay_step({d}, OverlayHeader{{1, 0, 0, 1, 0, 0}, scale}, Vec3{0.25f, 0.5f, 0.75f});
+    const auto bytes = to_snapshot(*b.finish());
+    EXPECT_EQ(messages(ir::validate_snapshot(bytes, 1)), "");
+    const auto* step = flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data())->overlay()->steps()->Get(0);
+    EXPECT_EQ(step->draws() ? step->draws()->size() : 0u, scale == 1 ? 1u : 0u);
+    EXPECT_EQ(step->base() != nullptr, scale == 1);
   }
 }
 
@@ -99,7 +131,7 @@ TEST(SceneBridge, RecordsReferenceGeometryByContentHash) {
   EXPECT_TRUE(std::equal(fill.geometry.hash.bytes.begin(), fill.geometry.hash.bytes.end(), resource->bytes()->begin()));
   EXPECT_EQ(stroke.geometry.kind, GeometryRef::Kind::Generated);
   ASSERT_NE(stroke.geometry.path, nullptr);
-  EXPECT_EQ(stroke.geometry.hash, path32_hash(stroke.geometry.path->verbs, stroke.geometry.path->points));
+  EXPECT_EQ(stroke.geometry.hash, path32_hash(stroke.geometry.path->verbs, stroke.geometry.path->points, nullptr, stroke.geometry.path->widths));
   EXPECT_EQ(fill.entity, 21u);
   EXPECT_EQ(stroke.entity, 22u);
 
@@ -113,7 +145,27 @@ TEST(SceneBridge, RecordsReferenceGeometryByContentHash) {
   EXPECT_EQ(s[3].kind, SectionKind::Overlay);
   EXPECT_EQ(s[4].hash, d->overlay[1]->hash);
   EXPECT_EQ(sections_digest(*d),
-            sections_digest(d->view->hash, d->scene3->hash, std::vector<Hash>{s[3].hash, s[4].hash}));
+            sections_digest(d->view->hash, d->scene3->hash, std::vector<Hash>{s[3].hash, s[4].hash}, nullptr, d->view->look));
+}
+
+TEST(SceneBridge, APathsWidthsGoThereAndBack) {
+  const std::vector<std::uint8_t> plain = testing::rich_snapshot();
+  const auto all = std::unique_ptr<S::FrameSnapshotT>(flatbuffers::GetRoot<S::FrameSnapshot>(plain.data())->UnPack());
+  S::InlinePathT& path = *all->overlay->steps[0]->draws[1]->geometry.AsInlinePath();
+  for (std::size_t i = 0; i < path.points.size(); ++i) path.widths.push_back(float(i) * .25f);
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, all.get()));
+  ir::Diagnostics r;
+  const auto d = describe_snapshot({fbb.GetBufferPointer(), fbb.GetSize()}, r), before = describe_snapshot(plain, r);
+  ASSERT_TRUE(d && before);
+  const Path32& got = *d->overlay[0]->draws[1]->geometry.path;
+  EXPECT_TRUE(std::equal(got.widths.begin(), got.widths.end(), path.widths.begin(), path.widths.end()));
+  EXPECT_NE(got.hash, before->overlay[0]->draws[1]->geometry.hash);
+  EXPECT_NE(d->overlay[0]->hash, before->overlay[0]->hash);
+  const std::vector<std::uint8_t> back = to_snapshot(*d);
+  const auto* there = flatbuffers::GetRoot<S::FrameSnapshot>(back.data())->overlay()->steps()->Get(0)->draws()->Get(1)->geometry_as_InlinePath();
+  ASSERT_TRUE(there && there->widths());
+  EXPECT_TRUE(std::equal(there->widths()->begin(), there->widths()->end(), path.widths.begin(), path.widths.end()));
 }
 
 TEST(SceneBridge, ADescriptionOwnsWhatItReferences) {
@@ -170,8 +222,18 @@ TEST(SceneBridge, RefusesWhatARecordCannotHold) {
   }
   {
     S::FrameSnapshotT s = unpacked(rich);
-    s.tier1->environment.reset();
-    refused(std::move(s), "tier1.environment: absent");
+    s.tier1->sky->values.clear();
+    refused(std::move(s), "tier1.sky.values: none");
+  }
+  {  // two lights that are not of one shutter: no hash of their steps can be made
+    S::FrameSnapshotT s = unpacked(rich);
+    auto& fill = s.tier1->fill = std::make_unique<S::FillLightT>();
+    fill->values = {{1, 0, 0}, {0, 1, 0}};
+    fill->steps = {0, 1, 0};
+    auto& sky = *s.tier1->sky;
+    sky.values.push_back(sky.values[0]);
+    sky.steps = {0, 1};
+    refused(std::move(s), "tier1.fill.steps: 3 entries, and another light has 2");
   }
 }
 

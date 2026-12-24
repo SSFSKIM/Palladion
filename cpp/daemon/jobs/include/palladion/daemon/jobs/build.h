@@ -9,8 +9,10 @@
 //   solve_stage, resolve_stage                         K1
 //   layout_stage                                       here: Y6's layout at key poses
 //   bake_stage                                         K1
+//   the shaders (src/shader_stage.h)                   here: C12 N6's compile, beside all of the above
 //   blob_stage                                         here: C6's blob store
 //   entity_stage, finish                               K1
+//   the shaders' check                                 here: each run on what the finished scene gives it
 #pragma once
 #include <chrono>
 #include <cstdint>
@@ -29,6 +31,9 @@ namespace palladion::daemon::jobs {
 /// stages. Rendering and replay make none (FD3's closure): a closed package carries its
 /// glyph outlines, so a render that moved this counter would have broken the closure.
 std::uint64_t typeset_calls();
+/// Those the calling thread made. A job makes each of its own from the thread it runs on, and
+/// others run beside it, so a job reports the difference of this count.
+std::uint64_t typeset_calls_on_this_thread();
 
 /// Typesets every Text and Equation node in one batch and writes `baked.typeset`: per node
 /// its outlines as one PathData resource in frame units (the library's em times the style's
@@ -123,6 +128,7 @@ struct BuildOptions {
   /// When set, each stage that ran, in order, with its wall time in seconds ("finish" last):
   /// the edit loop's build phases, by owner (K9.c).
   std::vector<std::pair<std::string, double>>* stage_seconds = nullptr;
+  bool allow_undrawn = false;  // tests only: ir::PackageBuild::allow_undrawn
 };
 
 /// Every stage, in FD3's order, from the wire to the package.

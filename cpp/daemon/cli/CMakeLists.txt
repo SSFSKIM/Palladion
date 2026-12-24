@@ -1,12 +1,13 @@
 # cpp/daemon/cli/ — owner K9 (C1 FD2, FD14): the native `palladion` command line, a client of
 # palladiond for everything that starts from a .pldn (render, sheet, keys, daemon start, stop,
-# status), with no Python. Its client keeps Y8's client rules (include/.../client.h).
-pld_library(pld_daemon_cli SOURCES src/client.cpp src/json.cpp src/args.cpp PUBLIC_DEPS pld_daemon_ipc)
+# status), with no Python. Its client keeps Y8's client rules (include/.../client.h). `preview` runs a
+# scene script, in a Python that is already up (src/preview.h).
+pld_library(pld_daemon_cli SOURCES src/client.cpp src/json.cpp src/args.cpp src/film.cpp src/preview.cpp PUBLIC_DEPS pld_daemon_ipc)
 target_include_directories(pld_daemon_cli PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-add_executable(palladion src/palladion.cpp)
+add_executable(palladion src/palladion.cpp src/master.cpp src/chunks.cpp)
 target_compile_options(palladion PRIVATE -Wall -Wextra)
-target_link_libraries(palladion PRIVATE pld_daemon_cli pld_daemon_jobs_wire)
+target_link_libraries(palladion PRIVATE pld_daemon_cli pld_daemon_jobs_wire pld_ir pld_curve pld_media_assembly pld_media_chunks)
 target_include_directories(palladion PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set_target_properties(palladion PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # palladion starts palladiond beside it.

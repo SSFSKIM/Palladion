@@ -1,0 +1,187 @@
+"""`--at`: the frame's own wire is built and drawn by a copy of the process, and the whole
+scene's build, which is the one without `--at`, says whether that was the frame
+(runner/first.py). The builds are a real daemon's, the drawing `first_frame_run.py`'s."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+from palladion.client import Client, default_daemon
+from palladion.timeline import solve
+
+pytestmark = pytest.mark.skipif(not default_daemon().exists() or solve.tool() is None,
+                                reason="no palladiond and pld-ir built")
+RUN = Path(__file__).with_name("first_frame_run.py")
+HEAD = """import random, sys
+import palladion
+from palladion import *
+s = Scene(fps=10)
+a = Square()
+s.add(a)
+s.play(a.animate.shift(RIGHT))
+"""
+TAIL = "s.wait(1)\npalladion.run(s)\n"
+
+
+@pytest.fixture
+def run(monkeypatch, tmp_path):
+    """Runs a script with a daemon of its own: (status, report, what was drawn and by whom, stderr, stdout, package)."""
+    rt = Path(tempfile.mkdtemp(prefix="pldff-", dir="/tmp"))
+    monkeypatch.setenv("PALLADION_RUNTIME_DIR", str(rt))
+
+    def go(body: str, *args, script: str = ""):
+        out = tmp_path / ("at" if args else "plain")
+        (tmp_path / "scene.py").write_text(script or HEAD + body + TAIL)
+        p = subprocess.run([sys.executable, str(RUN), str(tmp_path / "scene.py"), "--build", "--out", str(out), *args],
+                           capture_output=True, text=True,
+                           env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[3])})
+        assert not list(out.glob(".*.pldn"))
+        drawn, package = out / "drawn.txt", out / "scene.pldn"
+        said = "".join(x for x in p.stderr.splitlines(True) if "palladiond pid" not in x and str(out) not in x)
+        return (p.returncode, json.loads((out / "report.json").read_text()) if (out / "report.json").exists() else {},
+                [x.split() for x in drawn.read_text().splitlines()] if drawn.exists() else [], said, p.stdout,
+                package.read_bytes() if package.exists() else b"")
+
+    yield go
+    Client().stop(wait=10)
+    shutil.rmtree(rt, ignore_errors=True)
+
+
+AT = ("--at", "0.5")
+
+
+def test_the_copy_draws_the_frame_and_the_package_is_the_same(run) -> None:
+    status, report, drawn, said, _, package = run("", *AT)
+    assert status == 0, said
+    assert [who for who, _ in drawn] == ["False"] and said.count("palladion: frame") == 1
+    assert report["first_frame"]["same"] is True
+    assert [j["job"] for j in report["first_frame"]["jobs"]] == ["build", "keys"]
+    assert [j["job"] for j in report["jobs"]] == ["build", "frame"]  # as where the whole scene's was drawn
+    plain = run("")
+    assert plain[0] == 0 and "first_frame" not in plain[1] and plain[5] == package
+
+
+CORE = """import palladion
+from palladion.core import Path, Scene, Tracker
+s = Scene(fps=10)
+s.timeline = s.seq(first := s.beat(1.), second := s.beat(1.))
+square, x = [0, 1, 1, 4], Tracker()
+a, late = (Path(square, [(0., 0.), (1., 0.), (0., 1.)], key=k) for k in ("a", "late"))
+late.visible = False
+late.tween("visible", start=1., to=1., during=second)
+x.tween("value", start=(0., 0.), to=(1., 0.), during=first)
+a.translation = (x.read("value"), 0., 0.)
+a.fill_opacity = late.fill_opacity = 1.
+def turn(p, *now):
+    print("traced")
+    return tuple(v + p for v in now)
+a.progress("scale", turn, during=second)
+s.add(x, a, late)
+palladion.run(s)
+"""
+
+
+def test_a_core_scene_has_its_frame_first_too(run) -> None:
+    at, plain = run("", *AT, script=CORE), run("", script=CORE)
+    assert at[0] == plain[0] == 0, at[3]
+    assert [who for who, _ in at[2]] == ["False"] and at[1]["first_frame"]["same"] is True
+    assert at[5] == plain[5] and at[4] == plain[4]
+    assert [x for x in at[3].splitlines() if x != "palladion: frame 5"] == plain[3].splitlines()
+
+
+def test_what_the_script_gives_once_is_the_whole_builds(run) -> None:
+    """Random draws, prints and counts of an author's function: as without `--at`."""
+    body = """n = [0]
+def rate(p):
+    n[0] += 1
+    print("called", n[0], file=sys.stderr)
+    print("called", n[0])
+    return p * random.random()
+random.seed(3)
+s.play(a.animate(rate_func=rate).shift(UP))
+b = Dot(); fade = FadeIn(b); b.shift(UP); s.play(fade)
+"""
+    at, plain = run(body, *AT), run(body)
+    assert at[0] == plain[0] == 0, at[3]
+    assert at[5] == plain[5] and at[4] == plain[4]
+    assert [x for x in at[3].splitlines() if x != "palladion: frame 5"] == plain[3].splitlines()
+    assert at[1].get("builder_diagnostics") == plain[1].get("builder_diagnostics")
+
+
+def test_a_first_picture_that_was_not_the_frame_is_replaced(run) -> None:
+    status, report, drawn, said, *_ = run("""real = Scene.to_wire
+Scene.to_wire = lambda self, *, at=None, **k: real(self, at=at and at + 1, **k)
+""", *AT)
+    assert status == 0 and [who for who, _ in drawn] == ["False", "True"] and drawn[0][1] != drawn[1][1]
+    assert report["first_frame"]["same"] is False and "drawing it again" in said
+
+
+@pytest.mark.parametrize("wrong, why", [
+    ("raise KeyError('only here')", "KeyError: 'only here'"),
+    ("import os; os.abort()", "its process ended with wait status"),
+    ("import time; time.sleep(60)", "it was stopped"),
+])
+def test_a_frame_the_copy_cannot_give_is_the_whole_builds(run, wrong, why) -> None:
+    status, report, drawn, said, *_ = run(f"""real = Scene.to_wire
+def to_wire(self, *, at=None, **k):
+    if at is not None:
+        {wrong}
+    return real(self, **k)
+Scene.to_wire = to_wire
+""", *AT)
+    assert status == 0 and [who for who, _ in drawn] == ["True"], said
+    assert report["first_frame"]["none"].startswith(why) and "only here" not in said
+
+
+def test_a_script_with_threads_is_not_copied(run) -> None:
+    status, report, drawn, *_ = run("""import threading
+threading.Thread(target=threading.Event().wait, daemon=True).start()
+""", *AT)
+    assert status == 0 and [who for who, _ in drawn] == ["True"]
+    assert report["first_frame"] == {"jobs": [], "none": "the script has threads"}
+
+
+def test_a_script_that_ignores_its_children(run) -> None:
+    status, report, drawn, said, *_ = run("import signal\nsignal.signal(signal.SIGCHLD, signal.SIG_IGN)\n", *AT)
+    assert status == 0 and [who for who, _ in drawn] == ["False"], (said, report["first_frame"])
+    assert report["first_frame"]["same"] is True
+
+
+def test_a_script_with_many_files_open(run) -> None:
+    """Whichever of the two draws it: the client itself does not take a socket above 1024."""
+    status, _, drawn, said, *_ = run("""import resource
+soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, 4096) if hard > 0 else 4096, hard))
+held = [open("/dev/null") for _ in range(1100)]
+""", *AT)
+    assert status == 0 and len(drawn) == 1, said
+
+
+def test_a_run_that_is_killed_takes_its_copy_with_it(run) -> None:
+    t0 = time.monotonic()
+    status, report, drawn, *_ = run("""import os, signal, time
+real = Scene.to_wire
+def to_wire(self, *, at=None, **k):
+    if at is not None:
+        time.sleep(60)
+    os.kill(os.getpid(), signal.SIGKILL)
+Scene.to_wire = to_wire
+""", *AT)
+    assert status == -9 and not drawn and time.monotonic() - t0 < 30  # the pipe of its stderr closed: it is gone
+
+
+def test_an_error_elsewhere_is_said_as_without_at(run) -> None:
+    body = "s.play(Indicate(Circle()))\n"  # never on screen
+    at, plain = run(body, *AT), run(body)
+    assert at[0] == plain[0] == 1 and "never on screen" in plain[3]
+    assert [who for who, _ in at[2]] == ["False"]  # the picture is there all the same
+    assert [x for x in at[3].splitlines() if x != "palladion: frame 5"] == plain[3].splitlines()

@@ -1,0 +1,127 @@
+// The paint table, in uint32 words; included by the Slang kernels too. A row for each draw, then what the gradients'
+// rows name: places and lists of colours, by their first word from the table's start. The places of blurred pictures and
+// images lie in a buffer of their own, since they hold addresses, which only the pass that draws them knows.
+#pragma once
+
+// A row, by its paint. Solid: its premultiplied colour in 2^-24, and 1 - alpha as binary32. A gradient: the form T, its
+// opacity, its list's word, and in PAINT_MORE its reach if it is linear, or the word of its place. A blurred picture or an
+// image: its tint, and its place in fours of words. What is not a word or said otherwise is binary32.
+#define PAINT_WORDS 8
+#define PAINT_KEEP 4    // solid
+#define PAINT_AT 4      // the others: the list, or a picture's place
+#define PAINT_ENTITY 5
+#define PAINT_WHAT 6  // kind | blend << 4 | spread << 8 | the bits below
+#define PAINT_MORE 7
+#define PAINT_SOLID 0u
+#define PAINT_LINEAR 1u
+#define PAINT_RADIAL 2u
+#define PAINT_PICTURE 3u
+#define PAINT_IMAGE 4u
+#define PAINT_LAYER 5u  // a kept layer, whose place is layer_layout.h's
+#define PAINT_BLEND(what) (((what) >> 4) & 15u)
+#define PAINT_SPREAD(what) (((what) >> 8) & 3u)
+#define PAINT_OPAQUE 1024u
+// Its colour takes what few draws need: a gradient a pixel's mean or no colour somewhere, a blurred picture several
+// reads or four alphas, an image, a kept layer. A kernel that knew how would hold registers for it at every pixel and draw all others slowly, so tiles
+// with such a paint are drawn by a kernel of their own.
+#define PAINT_RARE 2048u
+#define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
+// A gradient's:
+#define PLACE_PLAIN 0x10000u    // a pixel is its centre's colour, in every cell that has one; without PAINT_RARE all have
+#define PLACE_MINUS 0x20000u    // the root is taken from T
+#define PLACE_OUTSIDE 0x40000u  // U^2 - V^2; nothing is painted where it is negative
+#define PLACE_BELOW 0x80000u    // nor where t > limit
+#define PLACE_ABOVE 0x100000u   // nor where t < limit
+// A blurred picture's:
+#define PICTURE_COLOUR 0x10000u   // four channels, not an alpha alone
+#define PICTURE_INVERSE 0x20000u  // one less the alpha
+#define PICTURE_POINTS 0x40000u   // over 3D: what it lets through differs at the four positions of its samples
+#define PICTURE_KEPT 0x80000u     // the kept picture counts, and
+#define PICTURE_OWN 0x100000u     // the one on the frame's own pixels: by PICTURE_SHARE, if both do
+
+// schema::BlendMode and schema::Spread.
+#define BLEND_NORMAL 0u
+#define BLEND_PLUS 1u
+#define BLEND_SCREEN 2u
+#define BLEND_MULTIPLY 3u
+#define BLEND_DARKEN 4u
+#define BLEND_LIGHTEN 5u
+#define BLEND_OVERLAY 6u
+#define BLEND_SOFT_LIGHT 7u
+#define SPREAD_PAD 0u
+#define SPREAD_REFLECT 1u
+#define SPREAD_REPEAT 2u
+
+// A radial gradient's place, binary32. A form is a x + b y + c for pixel (x, y), at its centre; then
+//   t = T +- sqrt(U^2 +- V^2).
+#define PLACE_WORDS 8
+#define PLACE_U 0
+#define PLACE_REACH 3  // half of the most that t changes over a pixel
+#define PLACE_V 4
+#define PLACE_LIMIT 7
+
+// A list: the header; 1 << PAINT_BITS cells over [0, 1], four words each: the colours at a cell's ends, between which it
+// is straight; its entries; and for each cell the last entry at or before its start. Colours are as pictures' are,
+// premultiplied and encoded.
+#define LIST_HEADER 8
+#define LIST_ENTRIES 0
+#define LIST_MEAN 4          // f32: the colour over the whole period
+#define CELL_NOT_PLAIN 0xffffu  // a cell of no single straight piece: red with no alpha, as no colour is
+#define ENTRY_WORDS 8
+#define ENTRY_PLACE 0  // f32, never falling; the first 0, the last 1
+#define ENTRY_PER 1    // f32: 1 / the length of the piece that starts here, 0 without length
+#define ENTRY_COLOR 2
+#define ENTRY_SUM 4    // f32: the integral of the colour up to it
+
+// The place of a blurred picture or an image: 32 words, in up to three of which pairs is the address of what it is read
+// from, low word first, by PLACE_ADDRESS. Four words are read at a time, and what most pixels need comes first.
+#define PICTURE_WORDS 32
+#define PLACE_ADDRESSES 3
+#define PLACE_ADDRESS {0, 12, 18}
+
+// A blurred picture's. Cells are 16 bits a channel, 65535 being one: an alpha alone two to a word, low half first, or
+// premultiplied and encoded, red and green in a word, blue and alpha in the next; each row begins a word. Binary32 unless
+// said.
+#define PICTURE_FROM 2     // u and v, in the kept picture's cells, at pixel 0's first read, less a cell
+#define PICTURE_TURN 4     // what u, then v, gain by a pixel along x, then along y
+#define PICTURE_SPREAD 8   // square cells: what the spline's second derivatives count, along u, v, and across
+#define PICTURE_SIZE 11    // whole: its width | its height << 16
+#define PICTURE_CORNER 14  // int: the pixel of the first cell of the one on the output's own pixels
+#define PICTURE_EXTENT 16  // whole: that one's width | height << 16; 0: there is none
+#define PICTURE_SHARE 17   // of the kept picture, where both count; the rest is the other's
+//      its third address, with PICTURE_POINTS: the alphas at the four positions, as many cells, of four channels
+#define PICTURE_STEP 20    // along u and v: from one read of the kept picture to the next
+#define PICTURE_READS 22   // whole: along the pixel's longer side
+#define PICTURE_PER 23     // 1 / the sum of the reads' weights: of the one that lies s from the middle, clamp(HALF - |s|, 0, FLAT)
+#define PICTURE_HALF 24
+#define PICTURE_FLAT 25
+
+// The four positions of a pixel's 3D samples, from its middle.
+#define POINTS_X {-0.125f, 0.375f, -0.375f, 0.125f}
+#define POINTS_Y {-0.375f, -0.125f, 0.125f, 0.375f}
+
+// An image's. Its copies are each half as wide and high as the one before, rounded up: a pixel a word, premultiplied,
+// encoded, eight bits a channel from red up, with IMAGE_BEFORE pixels of what lies before it and IMAGE_AFTER of what lies
+// past it along both axes. It is read from two copies that follow each other, the finer and the coarser. f32: a binary32.
+#define IMAGE_BEFORE 2
+#define IMAGE_AFTER 3
+#define IMAGE_PITCH 2      // the finer copy's words a row, and
+#define IMAGE_COARSER 14   // the coarser one's
+#define IMAGE_FLAGS 3
+#define IMAGE_TINTED 1u    // only its alpha counts
+#define IMAGE_INVERSE 2u   // one less that
+#define IMAGE_SQUARE 4u    // its pixels keep their edges
+#define IMAGE_OPAQUE 8u    // it has no alpha below one
+#define IMAGE_WRAP_U(flags) (((flags) >> 4) & 3u)  // what lies past its sides, a schema::Spread
+#define IMAGE_WRAP_V(flags) (((flags) >> 6) & 3u)
+#define IMAGE_REFLECT 1u
+#define IMAGE_BITS(flags) ((flags) >> 8)  // below a pixel of the finer copy in its coordinates, 16 to 30
+#define IMAGE_TURN 4       // int: what u, then v, gain by a pixel along x, then along y
+#define IMAGE_FROM 8       // int64: u and v at pixel 0's first read
+#define IMAGE_READS 15     // along the pixel's longer side, an odd number
+#define IMAGE_SHARE 16     // f32: of the coarser copy; 0: it is not there
+#define IMAGE_PER 17       // f32: what the reads' sum counts
+#define IMAGE_END 20       // int64: the image's width and height
+#define IMAGE_STEP 24      // int, along u and v: from one read to the next
+#define IMAGE_LAST 26      // f32: what the first and the last read count beside the others
+#define IMAGE_SHARP 28     // f32, with IMAGE_SQUARE: what a pixel of the finer, then of the coarser copy measures in the frame's along u, v, 1 or more

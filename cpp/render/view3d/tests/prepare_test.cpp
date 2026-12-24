@@ -1,7 +1,9 @@
 // CPU only: W-3d from the snapshot bridge, and analytical descriptions built at N1's boundary.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <random>
@@ -13,8 +15,10 @@
 #include "plane_proxy.h"
 #include "../src/card.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/scene/stop_colours.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -48,7 +52,7 @@ TEST(View3dPrepare, W3dKeepsBothCoplanarDrawsAndReusesTheLabelOutlines) {
     ASSERT_EQ(p.draw_count, 22u);
     ASSERT_EQ(p.double_sided.size(), p.draw_count);
     for (uint32_t i = 0; i < p.meshes.size(); ++i) {
-      EXPECT_EQ(p.meshes[i], s.draws[i].mesh);
+      EXPECT_EQ(p.meshes[i], s.draw(i).mesh);
       EXPECT_FALSE(reads.contains(p.meshes[i]));
       EXPECT_EQ(p.entities[i], i + 1);
       EXPECT_EQ(bool(p.double_sided[i]), i >= 5);
@@ -101,6 +105,82 @@ scene::View ortho() {
   return v;
 }
 
+// A point that a kernel finds from a pixel and a depth (surfaces.slang) is one that the raster draws at that pixel.
+TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
+  for (const auto& [perspective, scale, margin] : {std::tuple{false, 1.f, 0u}, {true, 1.f, 0u}, {false, 2.5f, 16u}, {true, 2.5f, 48u}}) {
+    SCOPED_TRACE(::testing::Message() << (perspective ? "perspective" : "orthographic") << ", the camera's scale " << scale << ", margin " << margin);
+    auto view = ortho();
+    auto& c = view.steps[0];
+    // Turned by 30 degrees about its axis and 40 about its own x, and away from the origin.
+    c.view_from_world = {.866025404f, .383022222f, .321393805f, 0, -.5f, .663413948f, .556670399f, 0, 0, -.642787610f, .766044443f, 0, .3f, -.2f, -5, 1};
+    for (float& e : c.view_from_world) e /= scale;
+    c.view_from_world[15] = 1;
+    if (perspective) c.projection = schema::Projection::Perspective, c.vertical_fov = .7f;
+    scene::DescriptionBuilder b;
+    b.view(view);
+    b.draw3(scene::Draw3{.model = {identity}, .material = {{0.5f, 0.25f, 1, 1}}});
+    b.overlay_step({});
+    const auto p = prepare_view(*b.finish(), preset(), {});
+    const auto range = raster_depth(view.steps[0]);
+    const SurfaceCamera s = surface_camera(view.steps[0], 200, 100, margin);
+    EXPECT_EQ(s.width, 200 + 2 * margin);
+    EXPECT_EQ(s.height, 100 + 2 * margin);
+    for (const auto& [x, y, depth] : {std::array{0.f, 0.f, 2.f}, {200.f, 100.f, 7.f}, {31.5f, 77.25f, 3.f}}) {
+      std::array<float, 4> at{0, 0, 0, 1}, clip{};
+      for (int a = 0; a < 3; ++a) at[a] = s.origin[a] + s.ahead[a] * depth + (s.across[a] * x + s.down[a] * y) * (perspective ? depth : 1);
+      for (int r = 0; r < 4; ++r)
+        for (int k = 0; k < 4; ++k) clip[r] += p.records[0].mvp[4 * k + r] * at[k];
+      EXPECT_NEAR((clip[0] / clip[3] + 1) * 100, x - margin, 1e-3);
+      EXPECT_NEAR((1 - clip[1] / clip[3]) * 50, y - margin, 1e-3);
+      // `depth` is in the scene's units, whatever the camera's own are.
+      EXPECT_NEAR(clip[3], perspective ? depth / scale : 1, 1e-5);
+      EXPECT_NEAR(clip[2] / clip[3], perspective ? (9 / (depth / scale) - 1) / 8 : (9 - depth / scale) / 8, 1e-5);
+      EXPECT_NEAR(clip[2] / clip[3], range[0] + (perspective ? range[1] / depth : range[1] * depth), 1e-5);
+    }
+    EXPECT_NEAR(s.pixel, perspective ? 2 * std::tan(.35) / 100 : .03 * scale, 1e-6);
+  }
+}
+
+// The shader reads a surface's colour from its position before the model (tier1_geometry.slang, vsMesh): the same sum
+// here, for a model that flattens the surface within the shutter.
+TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  const auto stops = scene::make_stop_list({{0, {1, 0, 0, 1}}, {0.5f, {0, 1, 0, 1}}, {0.5f, {0, 0, 1, 1}}, {1, {1, 1, 1, 1}}},
+                                           schema::Interpolation::Linear, false);
+  scene::Draw3 d;
+  d.domain = RadiometricDomain::SceneReferred;
+  d.model = {identity, scene::Mat4{0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 3, -4, 5, 1}};
+  d.material.base_color = {0, 0, 0, 1};
+  d.color_by = scene::ValueColor{schema::SurfaceValue::Z, -2, 6, stops};
+  b.draw3(d);
+  d.color_by->value = schema::SurfaceValue::X;
+  d.color_by->low = d.color_by->high = 1;  // no width
+  b.draw3(d);
+  b.draw3(scene::Draw3{.model = {identity}, .material = {{0.5f, 0.25f, 1, 1}}});
+  b.overlay_step({});
+  const auto desc = b.finish();
+  ASSERT_FALSE(scene::validate_description(*desc, 2).has_errors());
+  const auto p = prepare_view(*desc, preset(), {});
+  ASSERT_EQ(p.record_count, 3u + 64u);  // one list, held once
+  for (uint32_t k = 0; k < 2; ++k) {
+    const auto* r = p.records.data() + k * p.record_count;
+    for (const std::array<float, 3> at : {std::array<float, 3>{0, 0, 0}, {1, 2, 3}, {-1, 5, 6}, {4, 0, -2}})
+      EXPECT_NEAR(r[0].base[0] * at[0] + r[0].base[1] * at[1] + r[0].base[2] * at[2] + r[0].params[1], (at[2] + 2) / 8, 1e-6);
+    EXPECT_EQ(r[0].meta[3], 3u);
+    EXPECT_EQ(r[1].meta[3], 3u);
+    EXPECT_EQ(r[1].params[1], 0.5f);
+    EXPECT_EQ(r[2].meta[3], 0u);
+    EXPECT_EQ(r[2].base[1], 0.25f);
+    const auto entry = [&](uint32_t e) { return std::span(r[3 + e / 4].mvp + 4 * (e % 4), 3); };
+    EXPECT_EQ(entry(0)[0], 1);
+    EXPECT_NEAR(entry(51)[1], 0.4f, 1e-6);  // two fifths of the way to green, in linear light
+    EXPECT_GT(entry(127)[1], 0.99f);
+    EXPECT_GT(entry(128)[2], 0.99f);  // the hard stop, one entry wide
+    EXPECT_NEAR(entry(255)[0], 1, 1e-6);
+  }
+}
+
 TEST(View3dPrepare, WindingIncludesTheViewAndTheMovingModel) {
   scene::DescriptionBuilder b;
   auto view = ortho();
@@ -112,8 +192,8 @@ TEST(View3dPrepare, WindingIncludesTheViewAndTheMovingModel) {
   scene::Draw3 d;
   d.domain = RadiometricDomain::SceneReferred;
   d.model = {identity, identity};
-  d.model[1][0] = -2;
-  d.model[1][4] = 1;  // shear: the normal matrix must be the inverse *transpose*
+  d.model[1].turn[0] = -2;
+  d.model[1].turn[4] = 1;  // shear: the normal matrix must be the inverse *transpose*
   d.material = {{1, 0, 0, 1}, 0.25f, 0.75f, {0, 0, 3}};
   b.draw3(d);
   b.overlay_step({});
@@ -160,6 +240,62 @@ double row(const float* q, int dx, int dy) {
   double v = double(q[8]) + q[9];
   for (int i = 0; i < 4; ++i) v += double(q[i]) * dx + double(q[4 + i]) * dy;
   return v;
+}
+
+// A lamp that is lit at the ends of the shutter and dim, or out, between them.
+TEST(View3dPrepare, ALampsStepsAreItsOwnAndTheirMeanFollowsWhereItOnlyDims) {
+  const scene::LampValue on{{0, 0, 2}, {}, {1, 0.5f, 0}, 12}, dim{{0, 0, 2}, {}, {0, 1, 0}, 6}, turned{{0, 3, 4}, {}, {1, 1, 1}, 12};
+  auto settings = preset();
+  settings.shutter_steps = 4;
+  const auto prepared = [&](const scene::LampValue& between, bool moves) {
+    scene::DescriptionBuilder b;
+    auto view = ortho();
+    view.exposure_ev100 = 1;
+    b.view(view);
+    b.lamp({.value = {{on, between}, {0, 1, 1, 0}}});
+    b.sky({{{{6, 6, 6}, {6, 6, 6}, {6, 6, 6}}, {}}, {0, 0, 0, 1}});
+    auto aside = identity;
+    aside[12] = 1;
+    scene::Draw3 d;
+    d.domain = RadiometricDomain::SceneReferred;
+    d.model = {identity};
+    if (moves) d.model = {identity, aside, identity, aside};
+    b.draw3(d);
+    b.overlay_step({});
+    const auto desc = b.finish();
+    EXPECT_FALSE(scene::validate_description(*desc, 4).has_errors());
+    return prepare_view(*desc, settings, {});
+  };
+  constexpr double kExposure = 1 / 2.4;
+  for (const auto& between : {dim, scene::LampValue{}, turned}) {
+    const bool lit = between.strength != 0, turns = between.direction[1] != 0;
+    const auto p = prepared(between, false);
+    ASSERT_EQ(p.steps3d, 4u);
+    for (uint32_t k = 0; k < 4; ++k) {
+      const bool inner = k == 1 || k == 2;
+      const auto& u = p.steps[k];
+      const auto& v = inner ? between : on;
+      for (int c = 0; c < 3; ++c) {
+        EXPECT_FLOAT_EQ(u.lightE[0][c], float(double(v.color[c]) * v.strength * kExposure)) << k;
+        EXPECT_FLOAT_EQ(u.env[c], float(k < 3 ? 6 * kExposure : 0)) << k;
+      }
+      EXPECT_FLOAT_EQ(u.lightDir[0][1], inner && turns ? 0.6f : 0) << k;
+      EXPECT_FLOAT_EQ(u.lightDir[0][2], !inner ? 1 : turns ? 0.8f : lit ? 1 : 0) << k;
+    }
+    ASSERT_EQ(p.steps.size(), turns ? 4u : 5u);
+    ASSERT_EQ(p.records.size(), p.steps.size() * p.record_count);
+    if (turns) continue;
+    const auto& mean = p.steps[4];
+    for (int c = 0; c < 3; ++c) {
+      EXPECT_FLOAT_EQ(mean.lightE[0][c], (p.steps[0].lightE[0][c] + p.steps[1].lightE[0][c]) / 2);
+      EXPECT_FLOAT_EQ(mean.env[c], float(4.5 * kExposure));
+    }
+    EXPECT_EQ(mean.lightDir[0][2], 1);
+    EXPECT_EQ(mean.camPos[2], p.steps[0].camPos[2]);
+    EXPECT_EQ(mean.band[1], 1u);
+    EXPECT_EQ(std::memcmp(p.records.data() + 4 * p.record_count, p.records.data(), p.record_count * sizeof(DrawRecord)), 0);
+  }
+  EXPECT_EQ(prepared(dim, true).steps.size(), 4u);
 }
 
 TEST(View3dPrepare, EmptyOutlinesKeepTheirSlotsAndMapsRetainSubpixelPrecision) {
@@ -497,18 +633,135 @@ TEST(View3dPrepare, RetainsTightRotatedSupportAndRejectsUnsafeRasterCancellation
   EXPECT_LT(upload[3].box[2] - upload[3].box[0], 2051.f);
 }
 
-TEST(View3dPrepare, RefusesUnsupportedGeometryAndMissingCardResources) {
+// A card read as a picture has no glyphs to cover. One beside it drawn from its paths is covered as by itself, at the
+// depth that the order among cards gives it.
+TEST(View3dPrepare, CardSupportLeavesPicturedCardsAndHeedsTheOthersDepth) {
+  auto s = preset();
+  s.output_width = s.output_height = 64;
+  auto view = ortho();
+  view.frame_size = {64, 64};
+  view.steps.front().ortho_height = 64;
+  auto mark = plane_trial::squares(64, 64)->scene3->cards.front().content->draws.front();
+  scene::DescriptionBuilder b;
+  b.view(view);
+  for (uint32_t card = 0; card < 3; ++card) b.card({identity}, RadiometricDomain::DisplayReferred, {mark}, 1 + card);
+  b.overlay_step({});
+  const auto desc = b.finish();
+  const auto before = detail::prepare_tier1(*desc, s, {}), all = prepare_view(*desc, s, {});
+  ASSERT_EQ(all.glyphs.size(), 3u);
+  // The last one is brought nearer than the camera sees.
+  const auto p = prepare_view(*desc, s, {}, [](uint32_t card) { return CardRead{card == 0, card == 2 ? 16. : 1.}; });
+  ASSERT_EQ(p.cards.size(), 2u);
+  ASSERT_EQ(p.glyphs.size(), 2u);
+  EXPECT_EQ(p.cards[0].draw, 1u);
+  EXPECT_NE(std::memcmp(all.glyphs[1].box, before.glyphs[1].box, sizeof(CardGlyph::box)), 0);
+  EXPECT_EQ(std::memcmp(p.glyphs[0].box, all.glyphs[1].box, sizeof(CardGlyph::box)), 0);
+  EXPECT_EQ(std::memcmp(p.glyphs[1].box, before.glyphs[2].box, sizeof(CardGlyph::box)), 0);
+}
+
+// The surfaces with a grid, whatever is drawn between them, one after another in the product of their group.
+TEST(View3dPrepare, SurfacesKeepTheirDrawIndicesAndStepCounts) {
+  scene::Draw3 d;
+  d.kind = scene::Draw3::Kind::Kernel;
+  d.model = {identity};
+  auto grid = [&](uint32_t u, uint32_t v, std::vector<float> leaves, bool translucent) {
+    d.kernel.u_samples = u;
+    d.kernel.v_samples = v;
+    d.kernel.leaf_count = 1;
+    d.kernel.params = std::move(leaves);
+    d.translucent = translucent;
+    d.material.base_color = {1, 1, 1, translucent ? .5f : 1.f};
+    return d;
+  };
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  b.draw3(grid(0, 4, {1}, false));  // empty: no triangles, no element
+  b.draw3(grid(3, 4, {1}, true));
+  scene::Draw3 mesh;
+  mesh.model = {identity};
+  mesh.mesh.bytes[0] = 7;
+  b.draw3(mesh);
+  b.draw3(grid(2, 5, {1, 2}, false));
+  b.overlay_step({});
+  const auto desc = b.finish();
+  const auto p = prepare_view(*desc, preset(), {});
+  EXPECT_EQ(p.steps3d, 2u);
+  EXPECT_EQ(p.opaque, (std::vector<uint32_t>{2, 3}));
+  EXPECT_EQ(p.translucent, (std::vector<uint32_t>{1}));
+  ASSERT_EQ(p.meshes.size(), 4u);
+  EXPECT_EQ(p.meshes[2], mesh.mesh);
+  ASSERT_EQ(p.surfaces.size(), 2u);
+  EXPECT_EQ(p.surface(0), nullptr);
+  EXPECT_EQ(p.surface(2), nullptr);
+  ASSERT_EQ(p.surface(1), &p.surfaces[0]);
+  ASSERT_EQ(p.surface(3), &p.surfaces[1]);
+  EXPECT_EQ(p.surfaces[0].layout, exprnodes::streams_layout(3, 4, 1));
+  EXPECT_EQ(p.surfaces[0].indices(), 6u * 2 * 3);
+  EXPECT_EQ(p.surfaces[1].layout, exprnodes::streams_layout(2, 5, 2));
+  EXPECT_EQ(p.surfaces[1].indices(), 6u * 1 * 4);
+  EXPECT_EQ(p.surface_groups, 1u);
+  EXPECT_EQ(p.surfaces[0].vertices(0), 0u);
+  EXPECT_EQ(p.surfaces[1].vertices(1), p.surfaces[0].layout.bytes() + p.surfaces[1].layout.draw_offset(1));
+  EXPECT_EQ(p.surfaces[1].triangles(1), p.surfaces[0].layout.bytes() + p.surfaces[1].layout.index_offset(1));
+}
+
+// The images follow every other record, a head and an entry for each, and a draw without one has a record as before.
+TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
+  using enum schema::SurfaceMapKind;
+  scene::Draw3 d;
+  d.model = {identity};
+  d.mesh.bytes[0] = 7;
+  const auto with = [&](std::vector<schema::SurfaceMapKind> kinds) {
+    scene::Draw3 o = d;
+    for (const auto kind : kinds) {
+      scene::SurfaceMap m;
+      m.kind = kind, m.image.bytes[0] = std::uint8_t(kind) + 1;
+      m.to_image = {1, 2, 3, 4, 5, 6};
+      m.strength = .5f, m.uv_set = kind == Occlusion, m.alpha = kind == Color;
+      o.maps.push_back(m);
+    }
+    return o;
+  };
+  const auto of = [&](std::vector<scene::Draw3> draws) {
+    scene::DescriptionBuilder b;
+    b.view(ortho());
+    for (auto& o : draws) b.draw3(o);
+    return prepare_view(*b.finish(), preset(), {});
+  };
+  const auto none = of({d, d, d}), p = of({with({Color, Normal, Occlusion}), d, with({MetalRoughness})});
+  EXPECT_TRUE(none.images.empty());
+  EXPECT_EQ(none.record_count, 3u);
+  ASSERT_EQ(p.images.size(), 2u);
+  EXPECT_EQ(p.record_count, 5u);  // six entries
+  EXPECT_EQ(p.images[0].draw, 0u);
+  EXPECT_EQ(p.images[0].first, 3 * kImagesARecord);
+  EXPECT_EQ(p.images[1].draw, 2u);
+  EXPECT_EQ(p.images[1].first, 3 * kImagesARecord + 4);
+  EXPECT_EQ(std::memcmp(&p.records[1], &none.records[1], sizeof(DrawRecord)), 0);
+  EXPECT_EQ(p.records[0].meta[0] >> 2, (1u << 0 | 1u << 2 | 1u << 3) | p.images[0].first << 6);
+  EXPECT_EQ(p.records[2].meta[0] >> 2, 1u << 1 | p.images[1].first << 6);
+  abi::SurfaceImage e[4];
+  std::memcpy(e, reinterpret_cast<const std::byte*>(p.records.data()) + p.images[0].first * sizeof e[0], sizeof e);
+  EXPECT_EQ(std::vector(e[1].u, e[1].u + 3), (std::vector<float>{1, 3, 5}));
+  EXPECT_EQ(std::vector(e[1].v, e[1].v + 3), (std::vector<float>{2, 4, 6}));
+  EXPECT_EQ(e[1].bits, 2u);
+  EXPECT_EQ(e[2].bits, 0u);
+  EXPECT_EQ(e[3].bits, 1u);
+  EXPECT_EQ(e[3].strength, .5f);
+}
+
+TEST(View3dPrepare, RefusesLeavesOfAnotherShutterAndMissingCardResources) {
   scene::DescriptionBuilder b;
   b.view(ortho());
   scene::Draw3 kernel;
   kernel.kind = scene::Draw3::Kind::Kernel;
   kernel.kernel.u_samples = kernel.kernel.v_samples = 2;
+  kernel.kernel.leaf_count = 2;
+  kernel.kernel.params = {1, 2, 3};
   kernel.model = {identity};
   b.draw3(kernel);
   b.overlay_step({});
-  const auto surface = b.finish();
-  ASSERT_FALSE(scene::validate_description(*surface, 2).has_errors());
-  EXPECT_THROW(prepare_view(*surface, preset(), {}), std::invalid_argument);
+  EXPECT_THROW(prepare_view(*b.finish(), preset(), {}), std::invalid_argument);
 
   b.view(ortho());
   auto draw = square();
@@ -518,6 +771,30 @@ TEST(View3dPrepare, RefusesUnsupportedGeometryAndMissingCardResources) {
   const auto card = b.finish();
   ASSERT_FALSE(scene::validate_description(*card, 2).has_errors());
   EXPECT_THROW(prepare_view(*card, preset(), {}), std::invalid_argument);
+}
+
+// C2's gradients and blend modes on a card are refused, never drawn as a solid colour.
+TEST(View3dPrepare, RefusesAGradientAndABlendModeOnACard) {
+  auto graded = square(), blended = square();
+  graded.paint = scene::PaintKind::Linear;
+  graded.color = {0, 0, 0, 1};
+  auto g = std::make_shared<scene::Gradient>();
+  g->stops = scene::make_stop_list({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}}, schema::Interpolation::Encoded, false);
+  g->to = {1, 0};
+  graded.gradient = g;
+  blended.blend = schema::BlendMode::Plus;
+  for (const auto& [draw, says] : {std::pair{graded, "a gradient on a card"}, {blended, "a blend mode on a card"}}) {
+    scene::DescriptionBuilder b;
+    b.view(ortho());
+    b.card({identity}, RadiometricDomain::DisplayReferred, {draw});
+    b.overlay_step({});
+    try {
+      prepare_view(*b.finish(), preset(), {});
+      ADD_FAILURE() << "accepted; expected " << says;
+    } catch (const std::invalid_argument& e) {
+      EXPECT_NE(std::string(e.what()).find(says), std::string::npos) << e.what();
+    }
+  }
 }
 
 }  // namespace

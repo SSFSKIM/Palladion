@@ -67,6 +67,7 @@ typesetter's order (AD9); the display order is a permutation of them.
 from __future__ import annotations
 
 import contextlib
+import warnings
 import weakref
 
 import numpy as np
@@ -78,6 +79,7 @@ from palladion.mobject.frame import add, affine_vector
 from palladion.mobject.handle import _guard_edit, guard_family, is_taken, is_view, settling, take_with
 from palladion.mobject.membership import _PROBE, last_held, owner_of, register_owner
 from palladion.mobject import manim_math as mm
+from palladion.theme.colors import _live
 from palladion.mobject.style import STROKE_WIDTH_UNIT, _one_value, _paint_color, apply_style
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.typeset import Typeset
@@ -87,6 +89,10 @@ from palladion.ir.schema_fb import ExprOp
 
 from .parts import GlyphSelection, TypesetGlyph
 from .structure import Structure, ask_structure
+
+
+class UnseenColorWarning(UserWarning):
+    """A colour was given to the node of a text or a number, which draws nothing itself."""
 
 
 def drawn_keys(members, memo: dict | None = None) -> list:
@@ -531,7 +537,7 @@ class GlyphTypeset(Typeset):
         if self._own_only():
             _guard_edit(self)
             if name.endswith("color"):
-                value = _paint_color(value)
+                value = _paint_color(value, self)
             else:
                 value = _one_value(value, name)
                 # refused here, as the node's setter refuses it (`apply_style`: a width in engine units)
@@ -540,6 +546,8 @@ class GlyphTypeset(Typeset):
             self.__dict__["_own_paint"] = {**self.__dict__.get("_own_paint", {}), name: value}
             return
         super()._set_paint(name, value)
+        if name.endswith("color") and "_real" not in self.__dict__:  # set by a call, which gives it to the glyphs too
+            self.__dict__["_called_colors"] = {**self.__dict__.get("_called_colors", {}), name: self.node.base(name)}
         own = self.__dict__.get("_own_paint")
         if own and name in own:  # a paint of the whole is the typeset's own too, as Manim's is
             self.__dict__["_own_paint"] = {k: v for k, v in own.items() if k != name}
@@ -796,7 +804,11 @@ class GlyphTypeset(Typeset):
     def _member_groups(self, member, groups: list) -> list:
         """A member's groups, in the equation's coordinates, mapped through its transform
         (centred on its ink first): a rigid owner's rule."""
-        return self._typeset_frame().map_groups(groups)
+        return self._members_frame().map_groups(groups)
+
+    def _members_frame(self):
+        """The transform `_member_groups` maps every member by."""
+        return self._typeset_frame()
 
     def _member_read(self, member) -> None:
         """Any member may be read at any time."""
@@ -1140,7 +1152,12 @@ class GlyphTypeset(Typeset):
         if self._glyphs is None:
             groups = super()._point_groups(anchors)
         else:
-            groups = [g for gl in self._in_order() for g in self._member_groups(gl, gl._ink_groups(anchors))]
+            groups, frame = [], None
+            for gl in self._in_order():
+                ink = gl._ink_groups(anchors)  # refuses before the equation is centred
+                if frame is None:  # as `_member_groups` maps each, by the one transform of this read
+                    frame = self._members_frame()
+                groups += frame.map_groups(ink)
         for h in self._foreign():
             if (h._owns_members() and not h.RIGID) or h._carries():
                 groups = groups + self._read_member(h, anchors)
@@ -1162,7 +1179,14 @@ class GlyphTypeset(Typeset):
             raise ValueError(f"{what}: {missing[0]!r} is no longer a member of it, " + self._KEEP_ALL)
         if extra:
             raise ValueError(f"{what}: its node holds a Glyph that is not one of its own items (C3 AD9)")
-
+        for name, call in (("fill_color", "set_color"), ("stroke_color", "set_stroke")):
+            held, called = self.node.base(name), self.__dict__.get("_called_colors", {}).get(name, ())
+            if self._glyphs and _live(held) and not any(_live(g.node.base(name)) for g in self._glyphs) \
+                    and not (len(held) == len(called) and all(a is b for a, b in zip(held, called, strict=True))):
+                said = (f"{type(self).__name__}: its node's {name} follows a value, but the node draws nothing: each of "
+                        f"its glyphs has a colour of its own. Write `mob.{call}(...)`, which gives the colour to "
+                        "them, in place of setting it on `mob.node`")
+                warnings.warn_explicit(UnseenColorWarning(said), UnseenColorWarning, *self.node.site[:2])
 
 
 __all__ = ["GlyphTypeset"]

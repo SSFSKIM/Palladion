@@ -1,0 +1,252 @@
+// The GPU time of the 2D node on the videos' frames (video_frames.h, from
+// packages.py's packages) and the first frame of captures, 1080p and 4K:
+// N5's and today's, on the same frame in turns. Untimed, it proves nothing:
+// run it alone on the machine, with the clocks held (tools/measure
+// --hold-clocks), without validation (PALLADION_GPU_NO_VALIDATION=1).
+//
+//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME|FILE.draws|FILE.blurs|FILE.wire...]
+//
+// A knot is a line of POINTS turning about inside 40 pixels, so all of it is in
+// a few tiles: the front passes' slowest kernel. COPIES of it are apart.
+//
+// paint:NAME is one of kPaints: gradients and blends over whole frames, which
+// today's node has not, beside the same frame in solid colours.
+//
+// FILE.wire may end in :1080 or :2160 for that height alone, and in :gradients or :pictures for a frame that has plain
+// colours in their place.
+//
+// A line per file, scale and arm: least, median and p90 of LAPS, over the
+// whole node and over each of its passes, in microseconds; before them the frame's
+// own counts. No ids are asked for, as in a video. The pictures lie in resident
+// memory, or with PLD_N5_UPLOAD in the frame's own.
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <map>
+
+#include "../../view3d/tests/store.h"
+#include "blurs_file.h"
+#include "cpu_corpus.h"
+#include "draws_file.h"
+#include "node_fixture.h"
+#include "palladion/gpu/testkit.h"
+#include "palladion/render/coverage2d/soft.h"
+#include "paint_scenes.h"
+#include "video_frames.h"
+#include "wire_file.h"
+
+using namespace palladion::render::coverage2d;
+namespace graph = palladion::graph;
+namespace regions = palladion::render::regions;
+
+namespace {
+
+struct Arm {
+  const char* name;
+  const char* group;
+  Options::Members members = Options::Members::Records;
+};
+
+double at(std::vector<uint64_t> v, double q) {
+  std::ranges::sort(v);
+  return v.empty() ? -1 : double(v[size_t(q * double(v.size() - 1) + .5)]) / 1000;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) try {
+  if (argc < 3) throw std::invalid_argument("usage: LAPS PACKAGES [CAPTURE...]");
+  const int laps = std::stoi(argv[1]);
+  std::string why;
+  const auto device = palladion::gpu::testkit::open(palladion::gpu::testkit::options(), &why);
+  if (!device) throw std::runtime_error("no device: " + why);
+  if (!device->facts().timestamps) throw std::runtime_error("the device has no timestamps");
+  const auto validation = device->validationState();
+  std::printf("{\"validation\": %s}\n", validation.api || validation.shader ? "true" : "false");
+
+  palladion::render::view3d::TestStore resident(*device);
+  palladion::render::loop::ResidentStore* const store = std::getenv("PLD_N5_UPLOAD") ? nullptr : &resident;
+  const std::vector<Arm> all_arms{{"records", kGroup}, {"front", kGroup, Options::Members::Both}, {"today", "tier0"}};
+  struct Warm {
+    std::shared_ptr<const graph::RegistrySnapshot> reg;
+    std::shared_ptr<const graph::Pipelines> pipelines;
+  };
+  std::vector<Warm> warm;
+  for (const Arm& a : all_arms) {
+    Options o;
+    o.members = a.members, o.front_from = 0;
+    auto reg = test::registry(o, a.group);
+    auto pipelines = graph::Pipelines::warm(*reg, *device, nullptr, &why);
+    if (!pipelines) throw std::runtime_error(why);
+    warm.push_back({std::move(reg), std::move(pipelines)});
+  }
+
+  const auto measure = [&](const std::string& name, const test::Frame& frame, test::Size size,
+                           const palladion::render::regions::ResourceFn& resources, size_t skip = 0) {
+    const std::span<const Arm> arms(all_arms.data(), all_arms.size() - skip);
+    // Two setups an arm: the node in one bracket, and each pass in its own.
+    std::vector<std::array<std::unique_ptr<test::NodeFrame>, 2>> frames;
+    std::vector<std::map<std::string, std::vector<uint64_t>>> times(arms.size());
+    for (size_t i = 0; i < arms.size(); ++i) {
+      auto& pair = frames.emplace_back();
+      for (int each = 0; each < 2; ++each) {
+        pair[size_t(each)] = std::make_unique<test::NodeFrame>(
+            *device, warm[i].reg, frame, resources, size, 1,
+            test::Tuning{{"timed", 1}}, nullptr, warm[i].pipelines, false, LightSteps::Cpu, store);
+        pair[size_t(each)]->ic.time_each_pass = each == 1;
+      }
+    }
+    for (int lap = -1; lap < laps; ++lap)
+      for (size_t k = 0; k < arms.size(); ++k) {
+        const size_t i = lap % 2 ? arms.size() - 1 - k : k;
+        for (int each = 0; each < 2; ++each) {
+          std::string error;
+          const auto p = test::run(*frames[i][size_t(each)], error);
+          if (!error.empty()) throw std::runtime_error(name + ", " + arms[i].name + ": " + error);
+          if (lap < 0) continue;
+          for (const auto& [label, ns] : p.times) {
+            if (label.find("capture") != std::string::npos) continue;
+            const auto from = label.find("coverage2d.") != std::string::npos ? label.find("coverage2d.") : label.find("overlay2d.");
+            times[i][each ? label.substr(from == std::string::npos ? 0 : from) : "node"].push_back(ns);
+          }
+        }
+      }
+    // What a frame costs the host before anything is recorded: the least of
+    // a few, with a stream's stores kept as in a render.
+    {
+      const auto& f = *frames[0][0];
+      const auto outlines = std::make_shared<OutlineStore>();
+      const auto paths = std::make_shared<bin::PathStore>();
+      const auto soft = std::make_shared<SoftStore>();
+      double least = 1e30, named = 1e30;
+      PictureHistory history;
+      for (int k = 0; k < 8; ++k) {
+        std::optional<KeepPictures> keep;
+        if (store) keep.emplace(*store, history, int(size.width), int(size.height), resources);
+        const auto start = std::chrono::steady_clock::now();
+        const auto data = FrameData::make(frame, outlines, nullptr, paths, {}, soft, keep ? &*keep : nullptr);
+        named = std::min(named, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
+        const auto begin = std::chrono::steady_clock::now();
+        const auto* front = data->front(frame->overlay[0]->hash, regions::FrameContext(frame, f.settings, resources));
+        least = std::min(least, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - begin).count());
+        if (k) continue;
+        const auto& u = front->upload;
+        std::printf("{\"file\": \"%s\", \"height\": %u, \"front_refusal\": \"%s\", \"draws\": %zu, \"paths\": %zu, "
+                    "\"path_bytes\": %llu, \"work_bytes\": %llu, \"verbs\": %u, \"chords\": %u, \"tile_segments\": %u, \"table_bytes\": %zu, \"first_us\": %.0f}\n",
+                    name.c_str(), size.height, u.refusal.c_str(), u.draws.size(), u.paths.size(), 4ull * u.path_words,
+                    4ull * u.bounds.work_words, u.bounds.verbs, u.bounds.chords, u.bounds.max_tile_segments, 4 * u.table_words(), least);
+      }
+      std::printf("{\"file\": \"%s\", \"height\": %u, \"front_host_us\": %.0f, \"describe_us\": %.0f}\n", name.c_str(), size.height, least, named);
+    }
+    const StepData* s = frames[0][0]->data->find(frame->overlay[0]->hash);
+    const TileLists& l = s->lists;
+    const StreamBytes n = stream_bytes(l, *s->drawn);
+    std::printf("{\"file\": \"%s\", \"width\": %u, \"height\": %u, \"empty\": %u, \"flat\": %u, \"edged\": %u, \"complex\": %u, "
+                "\"entries\": %llu, \"deepest\": %u, \"payload\": %llu, \"batches\": %llu, \"batch_entries\": %llu, "
+                "\"masks\": %llu, \"stream_bytes\": %zu}\n",
+                name.c_str(), size.width, size.height, l.empty.count, l.flat.count, l.edged.count, l.complex.count,
+                (unsigned long long)l.edged_work.entries, l.edged_work.worst.entries, (unsigned long long)l.edged_work.payload,
+                (unsigned long long)l.complex_work.batches, (unsigned long long)l.complex_work.batch_entries,
+                (unsigned long long)l.complex_work.payload, n.tiles + n.words + n.paints);
+    {
+      // How deep the tiles that are drawn lie, by what their entries are painted with: wholly covered tiles, then edged.
+      const auto view = s->drawn->view();
+      const auto draws = s->drawn->paints();
+      std::array<double, 8> deep{};
+      std::array<double, 5> rare{};  // tiles with one of: a rare blend, then a rare gradient, picture, image; any
+      double tiles = 0, ends = 0;
+      const std::vector<uint32_t> list = [&] {
+        std::vector<uint32_t> t(n.tiles / 4), w(n.words / 4), p(n.paints / 4);
+        write_streams(l, *s->drawn, std::as_writable_bytes(std::span(t)), std::as_writable_bytes(std::span(w)), std::as_writable_bytes(std::span(p)));
+        return t;
+      }();
+      for (const TileList* of : {&l.edged, &l.few, &l.many})
+        for (uint32_t i = 0; i < of->count; ++i) {
+          const uint32_t* r = view.words.data() + list[of->first + 2 * i + 1];
+          const uint32_t* e = r + (r[1] & 1 ? 10 : 2);
+          ++tiles;
+          std::array<bool, 5> seen{};
+          for (uint32_t j = 0; j < r[0]; ++j)
+            if (e[j] >> 30 == 3) seen[0] = seen[0] || (((e[j] >> 28) & 3) == 2 && draws.groups->ends[e[j] & 0xfffffffu].blend > BLEND_MULTIPLY);
+            else {
+              const Paint& p = draws[e[j] & 0x3fffffffu];
+              seen[0] = seen[0] || p.blend() > BLEND_MULTIPLY;
+              if (p.what & PAINT_RARE) seen[p.kind() == PAINT_IMAGE ? 3 : p.kind() == PAINT_PICTURE ? 2 : 1] = true;
+            }
+          for (size_t k = 0; k < 4; ++k) rare[k] += seen[k], seen[4] = seen[4] || seen[k];
+          rare[4] += seen[4];
+          for (uint32_t j = 0; j < r[0]; ++j) {
+            if (e[j] >> 30 == 3) ++ends;
+            else ++deep[std::min(draws[e[j] & 0x3fffffffu].kind(), PAINT_PICTURE) + (e[j] >> 31 ? 4 : 0)];
+          }
+        }
+      std::printf("{\"file\": \"%s\", \"height\": %u, \"drawn_tiles\": %.0f, \"level_marks\": %.2f, \"whole\": {\"solid\": %.2f, \"linear\": %.2f, \"radial\": %.2f, "
+                  "\"picture\": %.2f}, \"edged\": {\"solid\": %.2f, \"linear\": %.2f, \"radial\": %.2f, \"picture\": %.2f}, "
+                  "\"rare_tiles\": {\"any\": %.0f, \"blend\": %.0f, \"gradient\": %.0f, \"picture\": %.0f, \"image\": %.0f}}\n",
+                  name.c_str(), size.height, tiles, ends / tiles, deep[0] / tiles, deep[1] / tiles, deep[2] / tiles, deep[3] / tiles, deep[4] / tiles,
+                  deep[5] / tiles, deep[6] / tiles, deep[7] / tiles, rare[4], rare[0], rare[1], rare[2], rare[3]);
+    }
+    for (size_t i = 0; i < arms.size(); ++i) {
+      std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\"", name.c_str(), size.height, arms[i].name);
+      for (const auto& [label, v] : times[i])
+        std::printf(", \"%s\": [%.1f, %.1f, %.1f]", label.c_str(), at(v, 0), at(v, .5), at(v, .9));
+      std::printf("}\n");
+    }
+    std::fflush(stdout);
+  };
+  constexpr test::Size kSizes[]{{1920, 1080}, {3840, 2160}};
+  if (std::string_view(argv[2]) != "-") for (const auto& p : palladion::render::coverage2d::testing::kPairs) {
+    palladion::render::coverage2d::testing::Video video(argv[2], p.scene);
+    for (const auto size : kSizes)
+      measure(std::string(p.scene) + "@" + std::to_string(p.frame), video.frame(p.frame), size, video.resources());
+  }
+  for (int a = 3; a < argc; ++a) {
+    const std::string file = argv[a];
+    if (file.starts_with("paint:")) {
+      for (const auto size : kSizes)
+        for (const bool solid : {false, true}) {
+          const auto frame = palladion::render::coverage2d::testing::PaintScenes(5).timed(file.substr(6), int(size.width), int(size.height), solid);
+          if (!frame) throw std::runtime_error("no such paint: " + file);
+          measure(file + (solid ? " solid" : ""), frame, size, [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; }, solid ? 0 : 1);
+        }
+      continue;
+    }
+    if (unsigned points = 0, copies = 1; std::sscanf(file.c_str(), "knot:%ux%u", &points, &copies) >= 1) {
+      measure(file, test::knots(points, copies), kSizes[0], [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
+      continue;
+    }
+    if (file.ends_with(".draws")) {
+      for (const auto size : kSizes)
+        measure(file.substr(file.rfind('/') + 1), palladion::render::coverage2d::testing::read_draws(file, int(size.width), int(size.height)), size,
+                [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; }, 1);
+      continue;
+    }
+    if (file.ends_with(".blurs")) {
+      const auto blurs = palladion::render::coverage2d::testing::read_blurs(file);
+      for (const auto size : kSizes)
+        measure(file.substr(file.rfind('/') + 1), palladion::render::coverage2d::testing::blurs_frame(blurs, int(size.width), int(size.height)), size,
+                [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; }, 1);
+      continue;
+    }
+    if (const auto end = file.find(".wire"); end != std::string::npos) {
+      const std::string how = file.substr(end + 5);
+      const auto has = [&](const char* word) { return how.find(word) != std::string::npos; };
+      const auto wire = palladion::render::coverage2d::testing::read_wire(file.substr(0, end + 5));
+      const auto frame = has(":gradients") || has(":pictures")
+                             ? palladion::render::coverage2d::testing::plainer(*wire.frame, has(":gradients"), has(":pictures")) : wire.frame;
+      for (const auto size : kSizes)
+        if ((!has(":1080") && !has(":2160")) || has((":" + std::to_string(size.height)).c_str()))
+          measure(file.substr(file.rfind('/') + 1), frame, {uint32_t(wire.width(int(size.height))), size.height}, wire.resources(), 1);
+      continue;
+    }
+    const corpus::Corpus input(file);
+    for (const float scale : {1.f, 2.f}) {
+      const auto picture = input.picture(0, scale);
+      measure(file.substr(file.rfind('/') + 1), picture.frame, {uint32_t(picture.list.width), uint32_t(picture.list.height)},
+              [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
+    }
+  }
+} catch (const std::exception& e) {
+  std::fprintf(stderr, "%s\n", e.what());
+  return 1;
+}

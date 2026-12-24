@@ -4,6 +4,7 @@
 
 #include "convert.h"
 #include "mux.h"
+#include "output.h"
 #include "palladion/media/sink.h"
 #include "palladion/media/testing.h"
 
@@ -57,11 +58,12 @@ public:
             return;
         }
         const uint32_t keyframes = o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * f.rate.num / f.rate.den);
-        primaries_ = CVColorPrimariesGetStringForIntegerCodePoint(kVideoTags.primaries);
-        transfer_ = CVTransferFunctionGetStringForIntegerCodePoint(kVideoTags.transfer);
-        matrix_ = CVYCbCrMatrixGetStringForIntegerCodePoint(kVideoTags.matrix);
+        const ColourTags& tags = videoTags(f.output);
+        primaries_ = CVColorPrimariesGetStringForIntegerCodePoint(tags.primaries);
+        transfer_ = CVTransferFunctionGetStringForIntegerCodePoint(tags.transfer);
+        matrix_ = CVYCbCrMatrixGetStringForIntegerCodePoint(tags.matrix);
         if (!primaries_ || !transfer_ || !matrix_) {
-            fail("CoreVideo names no tag for one of kVideoTags' code points");
+            fail("CoreVideo names no tag for one of the video's code points");
             return;
         }
         const struct {
@@ -123,7 +125,7 @@ public:
             fail("the encoder session has no pixel-buffer pool");
             return;
         }
-        mux_ = startMp4Muxer(o.ffmpeg, f, o.output, &error_);
+        out_ = BitstreamOutput::open(o, &error_);
     }
 
     ~VtSink() override {
@@ -281,10 +283,7 @@ public:
             // surfaces go back.
             VTCompressionSessionInvalidate(session_);
         }
-        if (mux_) {
-            const bool exited = mux_->close();
-            if (!exited) fail(mux_->diagnostics());
-        }
+        if (out_ && !out_->close()) fail(out_->diagnostics());
         {
             std::lock_guard lock(m_);
             if (error_.empty() && stats_.frames != submitted_)
@@ -448,9 +447,10 @@ private:
     }
 
     void deliver(CVPixelBufferRef pb, uint64_t frame) {
+        NSDictionary* key = out_->startsPart(frame) ? @{(id)kVTEncodeFrameOptionKey_ForceKeyFrame : @YES} : nil;
         const OSStatus s = VTCompressionSessionEncodeFrame(session_, pb, pts(frame),
                                                            CMTimeMake(o_.format.rate.den, int32_t(o_.format.rate.num)),
-                                                           nullptr, reinterpret_cast<void*>(uintptr_t(frame)), nullptr);
+                                                           (__bridge CFDictionaryRef)key, reinterpret_cast<void*>(uintptr_t(frame)), nullptr);
         CVPixelBufferRelease(pb);  // the encoder holds it while it reads it; then the pool has it back
         if (s != noErr) fail(status("VTCompressionSessionEncodeFrame", s));
         std::lock_guard lock(m_);
@@ -458,12 +458,23 @@ private:
         cv_.notify_all();
     }
 
-    static void output(void* self, void*, OSStatus s, VTEncodeInfoFlags, CMSampleBufferRef sb) {
-        static_cast<VtSink*>(self)->onOutput(s, sb);
+    static void output(void* self, void* frame, OSStatus s, VTEncodeInfoFlags, CMSampleBufferRef sb) {
+        static_cast<VtSink*>(self)->onOutput(uint64_t(reinterpret_cast<uintptr_t>(frame)), s, sb);
     }
-    void onOutput(OSStatus s, CMSampleBufferRef sb) {
-        if (s != noErr || !sb) {
-            fail(status("the encoder", s));
+    void onOutput(uint64_t frame, OSStatus s, CMSampleBufferRef sb) {
+        if (s != noErr || !sb) {  // no sample: failed, or dropped by the encoder
+            fail(status("the encoder", s) + " at frame " + std::to_string(frame));
+            return;
+        }
+        uint64_t next;
+        {
+            // The frames before a failed one may still come out after it failed: they are written. No frame is after a
+            // lost one, so none completes a part in its place.
+            std::lock_guard lock(m_);
+            next = stats_.frames;
+        }
+        if (frame != next) {
+            fail("the encoder returned frame " + std::to_string(frame) + " where " + std::to_string(next) + " was due");
             return;
         }
         std::vector<uint8_t> annexB;
@@ -493,7 +504,10 @@ private:
             return;
         }
         const size_t bytes = annexB.size();
-        if (mux_ && !mux_->write(std::move(annexB))) fail("the muxer stopped reading: " + mux_->diagnostics());
+        if (out_ && !out_->write(std::move(annexB), key)) {
+            fail("the output failed: " + out_->diagnostics());
+            return;
+        }
         std::lock_guard lock(m_);
         ++stats_.frames;
         stats_.bitstreamBytes += bytes;
@@ -527,7 +541,7 @@ private:
     CVPixelBufferPoolRef pool_ = nullptr;  // the session's
     CFStringRef primaries_ = nullptr, transfer_ = nullptr, matrix_ = nullptr;
     std::vector<CFStringRef> keys_;  // the compression properties set on the session, in order
-    std::unique_ptr<ChildProcess> mux_;
+    std::unique_ptr<BitstreamOutput> out_;
     std::unordered_map<uint32_t, Surface> surfaces_;  // by IOSurfaceID; recording thread only
     std::unordered_map<uint32_t, Surface> evicted_;   // taken back in the open encoder, destroyed once it is submitted
     Open open_, deferred_;

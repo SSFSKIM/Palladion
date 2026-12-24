@@ -318,6 +318,7 @@ struct NodeInfo {
   std::int32_t parent = -1;
   std::vector<std::uint32_t> children;
   S::NodeKind kind = S::NodeKind::NONE;
+  S::Part part = S::Part::Content;
   S::Embedding embedding = S::Embedding::Screen;  // resolved
   std::string name;
   std::array<Source, kPropertyCount> base{};
@@ -336,6 +337,7 @@ struct NodeInfo {
   std::string refusal;
   std::span<const std::uint8_t> verbs;  // Resource and Expr: the package's; Sampled and Lattice: polyline's
   std::span<const double> points;
+  double widest = 1;  // how much wider than its width a stroke of the resource gets (path_ops.h widest)
   std::unique_ptr<Source> expr;  // Expr: the varying points' program and reads (no four-component limit)
   EvaluatedPath polyline;  // Sampled; Lattice: the read path; Expr: fixed coordinates
   bool lattice_moves = false;  // Lattice: its drawn lines depend on the view (a marked view group, follows_view)
@@ -408,6 +410,7 @@ struct RangeEvaluator::Impl {
   std::vector<NodeFacts> facts;    // validate()'s
   std::vector<NodeInfo> nodes;
   std::vector<std::vector<std::uint32_t>> children;
+  std::vector<std::vector<std::uint32_t>> content;  // without clips and masks (package.fbs Part), which no box counts
   std::vector<TrackInfo> tracks;
   std::vector<ReadInfo> reads;
   ReadGraph steps;
@@ -815,6 +818,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     p.geo = Geo::Resource;
     if (data->verbs()) p.verbs = {data->verbs()->data(), data->verbs()->size()};
     if (data->points()) p.points = {data->points()->data(), data->points()->size()};
+    p.widest = widest(*data);
   };
   if (warped.count(i))
     return refused(ir::code("LAYOUT_UNSUPPORTED"), "a WarpClip moves its points, and a warp is not enclosed yet");
@@ -823,6 +827,15 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::FlexContainer:
     case S::NodeKind::GridContainer:
     case S::NodeKind::Tracker:
+    case S::NodeKind::GradientStop:
+    case S::NodeKind::StopList:
+    case S::NodeKind::LinearGradient:
+    case S::NodeKind::RadialGradient:
+    case S::NodeKind::SoftPicture:
+    case S::NodeKind::ImagePaint:
+    case S::NodeKind::Shader:
+    case S::NodeKind::ShaderValue:
+    case S::NodeKind::Table:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
       p.geo = Geo::None;
@@ -953,7 +966,9 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
                          "a redraw slot (PathChoice) draws the alternate its Choice selects at each instant, a "
                          "StepClip's sample, which the bake stage makes after layout; its points are not enclosed");
         case S::PathSource::NONE:
-          return refused(ir::code("PACKAGE_INVALID"), "a Path2D with no source");
+          if (!path.fill_paint()) return refused(ir::code("PACKAGE_INVALID"), "a Path2D with no source");
+          p.geo = Geo::None;  // filled with a whole SoftPicture: no geometry
+          return;
       }
       static_assert(S::PathSource::MAX == S::PathSource::PathChoice, "Impl::geometry: a new PathSource member");
       return refused(ir::code("LAYOUT_UNSUPPORTED"), "a path source this file does not know");
@@ -1062,6 +1077,7 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
     if (p.parent < -1 || p.parent >= std::int32_t(i)) return invalid(d, i, "its parent does not precede it");
     if (p.parent >= 0) children[std::size_t(p.parent)].push_back(i);
     p.kind = n.kind_type();
+    p.part = n.part();
     p.morph = n.kind_as_Path2D() && n.kind_as_Path2D()->source_type() == S::PathSource::Morph;
     if (const S::Glyph* g = n.kind_as_Glyph()) p.choices = 1 + (g->alternates() ? g->alternates()->size() : 0);
     p.track.fill(-1);
@@ -1081,6 +1097,9 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
     geometry(i, typeset, warped, trim_tracked, glyph_parents);
   }
   for (std::uint32_t i = 0; i < count; ++i) nodes[i].children = children[i];
+  content = children;
+  for (auto& below : content)
+    std::erase_if(below, [&](std::uint32_t c) { return !takes_room(nodes[c].part); });
   // The view group (validation's check_view_group holds what it may name), and the nodes
   // strictly below it (parents precede children).
   view_group = comp->view_group();
@@ -1598,6 +1617,17 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::Visible:
     case S::PropertyId::ZIndex:
     case S::PropertyId::PaintRank:
+    case S::PropertyId::StopOffset:
+    case S::PropertyId::GradientFrom:
+    case S::PropertyId::GradientTo:
+    case S::PropertyId::ColorByShare:
+    case S::PropertyId::Power:
+    case S::PropertyId::HorizonColor:
+    case S::PropertyId::GroundColor:
+    case S::PropertyId::LayerOpacity:
+    case S::PropertyId::BlurSigma:
+    case S::PropertyId::ShaderElement:
+    case S::PropertyId::ShaderReach:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -1690,7 +1720,7 @@ bool RangeEvaluator::Impl::instant_box(std::uint32_t node, const At& at, std::ui
   if (checked.count(key)) return true;
   const Link link(chain, "the box of " + name(node));
   std::vector<std::uint32_t> sub;
-  subtree_of(node, children, sub);
+  subtree_of(node, content, sub);
   for (std::uint32_t m : sub) {
     const NodeInfo& n = nodes[m];
     if (n.geo == Geo::Refused) return refuse(d, *n.refusal_code, m, n.name + ": " + n.refusal);
@@ -1896,6 +1926,17 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::Visible:
     case S::PropertyId::ZIndex:
     case S::PropertyId::PaintRank:
+    case S::PropertyId::StopOffset:
+    case S::PropertyId::GradientFrom:
+    case S::PropertyId::GradientTo:
+    case S::PropertyId::ColorByShare:
+    case S::PropertyId::Power:
+    case S::PropertyId::HorizonColor:
+    case S::PropertyId::GroundColor:
+    case S::PropertyId::LayerOpacity:
+    case S::PropertyId::BlurSigma:
+    case S::PropertyId::ShaderElement:
+    case S::PropertyId::ShaderReach:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2206,7 +2247,7 @@ std::optional<SweptBox> RangeEvaluator::Impl::box(std::uint32_t node, std::int64
   // node without points needs no world (a camera's 3D turn does not stop a box it adds
   // nothing to).
   std::vector<std::uint32_t> sub;
-  subtree_of(node, children, sub);
+  subtree_of(node, content, sub);
   SweptBox out;
   std::array<Interval, 3> lo, hi;
   bool any = false;
@@ -2425,9 +2466,14 @@ std::optional<Interval> RangeEvaluator::Impl::inherited(std::uint32_t node, S::P
                                                        std::int64_t b, std::uint32_t stop,
                                                        std::map<std::uint32_t, Interval>& memo,
                                                        ir::Diagnostics& d) const {
+  // scene.cpp's paint step: a clip shows nowhere, and no opacity above a mask reaches it.
+  const bool opacity = id == S::PropertyId::Opacity;
+  if (opacity && nodes[node].part == S::Part::Clip) return Interval::point(0);
   std::vector<std::uint32_t> path;
-  for (std::int64_t i = node; i >= 0 && std::uint32_t(i) != stop; i = nodes[std::size_t(i)].parent)
+  for (std::int64_t i = node; i >= 0 && std::uint32_t(i) != stop; i = nodes[std::size_t(i)].parent) {
     path.push_back(std::uint32_t(i));
+    if (opacity && nodes[std::size_t(i)].part == S::Part::Mask) break;
+  }
   std::optional<Interval> o;
   for (auto i = path.rbegin(); i != path.rend(); ++i) {
     if (auto it = memo.find(*i); it != memo.end()) {
@@ -2678,7 +2724,7 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
   // NaN where the value can only be NaN.
   auto top = [](const Interval& v) { return v.empty() ? std::numeric_limits<double>::quiet_NaN() : v.hi; };
   std::vector<std::uint32_t> sub;
-  subtree_of(node, children, sub);
+  subtree_of(node, content, sub);
   std::vector<FootprintBox> out;
   // Answered in the view group's coordinates for a node below it (frame_of), so that neither a
   // point nor a stroke's reach reads the camera.
@@ -2782,6 +2828,7 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
       reach = stop == kWorldFrame
                   ? above(width->hi * 0.5)
                   : above(above(std::max(std::abs(width->lo), std::abs(width->hi)) * (1 + 0x1p-22)) * 0.5);
+      if (n.widest > 1) reach = above(reach * n.widest);
       if (!std::isfinite(reach))
         return unsupported(d, m, "its stroke's reach over the range is not finite"), std::nullopt;
     }

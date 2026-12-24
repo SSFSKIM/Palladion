@@ -31,7 +31,7 @@ TEST(MotionReference, EveryPipelineUsesTheDefaultArithmeticInItsOwnGroup) {
     ASSERT_TRUE(control);
     EXPECT_NE(pinned->group_id(), control->group_id());
     EXPECT_EQ(pinned->forms, control->forms);
-    for (auto id : {kOverlay, kPicture, kPicking}) {
+    for (auto id : {kOverlay, kOverlayTiled, kPicture, kPicking}) {
       ASSERT_NE(r.form(id), nullptr);
       EXPECT_EQ(*production.form(id), *r.form(id));
     }

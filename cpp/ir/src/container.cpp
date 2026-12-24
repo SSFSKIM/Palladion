@@ -1,15 +1,16 @@
 #include "palladion/ir/container.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <random>
 #include <system_error>
 
 #include <blake3.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "palladion/ir/hash.h"
@@ -129,8 +130,11 @@ std::optional<Container> parse_container(std::span<const std::uint8_t> file, Ver
     return invalid(diagnostics, "a wire container carries a package hash");
   }
   if (verify == Verify::Full && c.built()) {
+    std::vector<std::span<const std::uint8_t>> parts;
+    for (std::uint32_t i = 0; i < count; ++i) parts.push_back(c.resource(i));
+    const std::vector<Hash> found = blake3_each(parts);
     for (std::uint32_t i = 0; i < count; ++i)
-      if (blake3(c.resource(i)) != c.resources[i].hash)
+      if (found[i] != c.resources[i].hash)
         return invalid(diagnostics, "resource " + std::to_string(i) + "'s bytes do not match its hash");
     if (package_hash(canonical_hash(pkg)) != c.package_hash)
       return invalid(diagnostics, "the package hash does not match the package");
@@ -151,7 +155,9 @@ std::vector<std::uint8_t> serialize_container(std::span<const std::uint8_t> ir,
     offsets.push_back(align_up(end));
     end = offsets.back() + r.size();
   }
-  std::vector<std::uint8_t> out(end, 0);
+  std::vector<std::uint8_t> out;
+  out.reserve(end);  // written once, in order
+  out.resize(ir_offset);
   std::uint8_t* h = out.data();
   std::memcpy(h, kContainerMagic, 4);
   store<std::uint32_t>(h + 4, kContainerVersion);
@@ -167,24 +173,62 @@ std::vector<std::uint8_t> serialize_container(std::span<const std::uint8_t> ir,
     if (!resource_hashes.empty()) std::memcpy(e, resource_hashes[i].bytes.data(), 32);
     store<std::uint64_t>(e + 32, offsets[i]);
     store<std::uint64_t>(e + 40, resources[i].size());
-    if (!resources[i].empty()) std::memcpy(h + offsets[i], resources[i].data(), resources[i].size());
   }
-  if (!ir.empty()) std::memcpy(h + ir_offset, ir.data(), ir.size());
+  out.insert(out.end(), ir.begin(), ir.end());
+  for (std::size_t i = 0; i < resources.size(); ++i) {
+    out.resize(offsets[i]);
+    out.insert(out.end(), resources[i].begin(), resources[i].end());
+  }
   return out;
 }
 
 std::optional<std::vector<std::uint8_t>> read_file(const std::filesystem::path& path, std::string& error) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) {
+  int fd;
+  do fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  while (fd < 0 && errno == EINTR);
+  if (fd < 0) {
     error = "cannot open " + path.string();
     return std::nullopt;
   }
-  std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  if (in.bad()) {
-    error = "cannot read " + path.string();
-    return std::nullopt;
+  // The size is only where to begin: the file ends where a read returns nothing, so one that grows or shrinks
+  // meanwhile, or that has no size (a pipe), is what was read of it. The byte beyond it is for that last read.
+  struct stat st;
+  std::vector<std::uint8_t> bytes((::fstat(fd, &st) == 0 && st.st_size > 0 ? std::size_t(st.st_size) : 0) + 1);
+  std::size_t size = 0;
+  for (;;) {
+    if (size == bytes.size()) bytes.resize(std::max<std::size_t>(2 * size, 1 << 16));
+    const ssize_t n = ::read(fd, bytes.data() + size, std::min<std::size_t>(bytes.size() - size, 1 << 30));
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) {
+      error = "cannot read " + path.string();
+      ::close(fd);
+      return std::nullopt;
+    }
+    if (n == 0) break;
+    size += static_cast<std::size_t>(n);
   }
+  ::close(fd);
+  bytes.resize(size);
   return bytes;
+}
+
+bool file_holds(const std::filesystem::path& path, std::span<const std::uint8_t> bytes) {
+  int fd;
+  do fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  while (fd < 0 && errno == EINTR);
+  if (fd < 0) return false;
+  std::vector<std::uint8_t> part(1 << 18);  // so that what is read is still in the cache when it is compared
+  std::size_t at = 0;
+  bool same = true, end = false;
+  while (same && !end) {
+    const ssize_t n = ::read(fd, part.data(), part.size());
+    if (n < 0 && errno == EINTR) continue;
+    end = n == 0;
+    same = n >= 0 && std::size_t(n) <= bytes.size() - at && std::memcmp(part.data(), bytes.data() + at, std::size_t(n)) == 0;
+    if (same) at += std::size_t(n);
+  }
+  ::close(fd);
+  return same && at == bytes.size();
 }
 
 namespace {
@@ -221,6 +265,18 @@ int open_private_temporary(const std::filesystem::path& path, std::filesystem::p
 
 }  // namespace
 
+bool move_over(const std::filesystem::path& from, const std::filesystem::path& to) {
+#ifdef __linux__
+  struct stat there;
+  if (::lstat(to.c_str(), &there) == 0 && (S_ISREG(there.st_mode) || S_ISLNK(there.st_mode)) &&
+      ::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_EXCHANGE) == 0) {
+    ::unlink(from.c_str());  // the file that was there
+    return true;
+  }
+#endif
+  return ::rename(from.c_str(), to.c_str()) == 0;
+}
+
 // Every publication writes a temporary of its own (open_private_temporary), so two writers
 // finishing to one destination never share an inode: each renames only bytes it wrote
 // whole, and a reader of the destination sees one complete file or the other.
@@ -245,7 +301,7 @@ bool write_file_atomic(const std::filesystem::path& path, std::span<const std::u
     ::unlink(tmp.c_str());
     return false;
   }
-  if (::rename(tmp.c_str(), path.c_str()) != 0) {
+  if (!move_over(tmp, path)) {
     error = "cannot rename " + tmp.string() + " to " + path.string() + ": " + std::strerror(errno);
     ::unlink(tmp.c_str());
     return false;

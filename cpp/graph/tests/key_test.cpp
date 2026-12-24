@@ -11,6 +11,7 @@
 #include <set>
 
 #include "palladion/graph/key.h"
+#include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
 #include "palladion/ir/keys.h"
 #include "palladion/ir/snapshot.h"
@@ -27,10 +28,26 @@ namespace S = palladion::schema;
 namespace closedform = palladion::reference::closedform;
 using Bytes = std::vector<std::uint8_t>;
 
+// engine.expr_surface as cpp/render/exprnodes declares it, which this library's tests do not link.
+void register_surface_kind(Registry& r) {
+  NodeKind surface;
+  surface.id = kExprSurface;
+  surface.stage = Stage::Data;
+  ParamDecl surfaces;
+  surfaces.name = "surfaces";
+  surfaces.type = ParamType::Hash;
+  surface.params = {surfaces};
+  surface.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
+  surface.reuse = Reuse::Shared;
+  std::string error;
+  if (!r.add_kind(std::move(surface), &error)) throw std::logic_error(error);
+}
+
 const RegistrySnapshot& registry() {
   static const std::shared_ptr<const RegistrySnapshot> r = [] {
     Registry x;
     register_today_kinds(x);
+    register_surface_kind(x);
     register_test_kinds(x);
     return x.freeze();
   }();
@@ -88,7 +105,6 @@ Bytes blank(float bg, float width) {
   sentinel->view_from_world = std::make_unique<S::Mat4f>(flatbuffers::span<const float, 16>(identity));
   s.view->steps.push_back(std::move(sentinel));
   s.tier1 = std::make_unique<S::Tier1SectionT>();
-  s.tier1->environment = std::make_unique<S::Vec3f>();
   s.overlay = std::make_unique<S::OverlaySectionT>();
   s.overlay->steps.push_back(std::make_unique<S::OverlayStepT>());
   return pack(s);
@@ -183,7 +199,7 @@ std::shared_ptr<const scene::FrameDescription> golden_description() {
   b.environment({0.0625f, 0.0625f, 0.0625f});
   scene::Draw3 mesh;
   mesh.mesh.bytes.fill(7);
-  mesh.model.push_back({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+  mesh.model.push_back(scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
   mesh.material.base_color = {1, 0.5f, 0.25f, 1};
   b.draw3(mesh);
   scene::Draw2 d;
@@ -210,10 +226,10 @@ ir::Hash literal(std::uint8_t first) {
 Graph golden_graph() {
   GraphBuilder b(registry());
   const std::array<float, 2> frame_size{16, 9};
-  const NodeRef v = b.add("engine.view3d", {Value::of(literal(0x22)), Value::of(literal(0x33)), Value::u32(0)});
+  const NodeRef v = b.add("engine.view3d", {Value::of(literal(0x22)), Value::of(literal(0x33)), Value::u32(0)}, {{}});
   const NodeRef o = b.add("engine.overlay2d", {Value::of(literal(0x11)), Value::f32s(frame_size)});
   const NodeRef c = b.add("engine.composite",
-                          {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size)},
+                          {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size), Value::u32(0)},
                           {{Input::of(v)}, {Input::of(o)}});
   b.picture(c);
   const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(c)}});
@@ -225,6 +241,8 @@ Graph golden_graph() {
   return std::move(*r.graph);
 }
 
+// Re-pinned when engine.view3d gained its list of surfaces, when engine.composite gained the frame's look, and when
+// engine.overlay2d gained its lists of kept layers and of runs: the hashes of the kind, and of what reads one, moved.
 TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   const Graph g = golden_graph();
   std::map<std::string, std::string> by_kind;
@@ -235,15 +253,15 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
     EXPECT_EQ(std::string(pre.begin() + 8, pre.begin() + 8 + std::ptrdiff_t(kNodeDomain.size())), kNodeDomain);
   }
   EXPECT_EQ(by_kind, (std::map<std::string, std::string>{
-                         {"engine.composite", "10e61415e7c9acc0b0a68d1d2b5c88d718fc4f4bf967baf2537a29ecbab2bb77"},
-                         {"engine.out.rgba8", "e8c847e0a077475c31a1e20720229517e62dcbacfcd34937e89c45c0253c2bbf"},
-                         {"engine.overlay2d", "5909ab9ce7c0962edb98bb6db0e0a077c1da98ca2a4a4ba2c24b2421b30f2899"},
-                         {"engine.view3d", "f560f817530b5aac32748bffc77042f4cf66e3a690c3b00441ca0f07d496c2da"},
+                         {"engine.composite", "d046d1bab627bb91630a0092f5347fe2587006123548e7811bafa337bd82c1c4"},
+                         {"engine.out.rgba8", "784353d688d690b44d730786563f28adb4eb051ba00d214c69af4dd6462129fb"},
+                         {"engine.overlay2d", "4559648afc6a0bfbc5331ca50367f72805bdfe3187f4c212eb6e219a414b0a82"},
+                         {"engine.view3d", "75726481452ae34f6dab2ab0da3cefd02981aef0b3f2913b0e7265c0c5b4c100"},
                      }));
-  EXPECT_EQ(frame_key(g).hex(), "d6eab18c959ff6065f9c058a14ffc557a00107e548c883a37162de927bd870c5");
+  EXPECT_EQ(frame_key(g).hex(), "c8da6563c65737d109b13952e1b30bc173c4f7530c6ea01297a1275151ecf5d1");
 
   // The overlay node's preimage, written out by hand from graph.h's definition: the domain, the kind as text,
-  // vec(parameter) (the step's hash, frame_size as two f32), and vec(port) with no port.
+  // vec(parameter) (the step's hash, frame_size as two f32), and vec(port): the lists of kept layers and of runs, with none.
   Bytes want;
   const auto u64 = [&](std::uint64_t v) {
     for (int k = 0; k < 8; ++k) want.push_back(std::uint8_t(v >> (8 * k)));
@@ -262,6 +280,8 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
     std::memcpy(b, &f, 4);
     want.insert(want.end(), b, b + 4);
   }
+  u64(2);
+  u64(0);
   u64(0);
   const auto f32 = [&](float f) {
     std::uint8_t b[4];
@@ -282,8 +302,9 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   want.clear();
   text("palladion.graph.node.v1");
   text("engine.composite");
-  u64(2);
+  u64(3);
   for (float f : {0.125f, 0.25f, 0.5f, 16.0f, 9.0f}) f32(f);
+  want.insert(want.end(), 4, 0);  // the look, a u32
   u64(2);
   for (std::string_view producer : {"engine.view3d", "engine.overlay2d"}) {
     u64(1);
@@ -302,12 +323,12 @@ Graph eight_step_graph(const RegistrySnapshot& r) {
   std::vector<Input> views, overlays;
   std::vector<NodeRef> v;
   for (std::uint32_t k = 0; k < 8; ++k) {
-    v.push_back(b.add("engine.view3d", {Value::of(literal(0x22)), Value::of(literal(0x33)), Value::u32(k)}));
+    v.push_back(b.add("engine.view3d", {Value::of(literal(0x22)), Value::of(literal(0x33)), Value::u32(k)}, {{}}));
     views.push_back(Input::of(v.back()));
     overlays.push_back(Input::of(o));
   }
   const NodeRef c = b.add("engine.composite",
-                          {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size)},
+                          {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size), Value::u32(0)},
                           {std::move(views), std::move(overlays)});
   b.picture(c);
   const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(c)}});
@@ -339,48 +360,86 @@ std::vector<std::string> ids_keys_of(const Graph& g) {
   return out;
 }
 
+// What a picture reads, added to another graph, is the same nodes under the same hashes: with the roots of the graph it
+// came from, the same graph. A node nothing under the picture reads stays behind, and one that both have is one node.
+TEST(TodaysGraph, AGraftedPictureIsTheSamePicture) {
+  const RegistrySnapshot& r = registry();
+  const Graph g = eight_step_graph(r);
+  GraphBuilder b(r);
+  const NodeRef c = b.graft(g);
+  b.picture(c);
+  add_roots(b, c, {{OutputKind::Rgba8}, true, true});
+  const BuildResult again = b.build();
+  ASSERT_TRUE(again.graph) << all(again);
+  EXPECT_EQ(keys_of(*again.graph), keys_of(g));
+
+  GraphBuilder twice(r);
+  const NodeRef one = twice.graft(g), two = twice.graft(g);
+  twice.picture(two);
+  const BuildResult both = twice.build();
+  ASSERT_TRUE(both.graph) << all(both);
+  EXPECT_EQ(both.graph->resolved(one), both.graph->resolved(two));
+  EXPECT_EQ(both.graph->nodes().size(), g.nodes().size() - 1) << "all but its output";
+}
+
+TEST(TodaysGraph, AGraftedPictureReadsNoOtherFrame) {
+  GraphBuilder g(registry());
+  const auto at = [&](std::int32_t frame, float radius) {
+    return g.add("t.blur", {Value::f32(radius)}, {{Input::of(g.add("t.fill", {Value::u32(1)}, {}, {}, frame))}}, "src", frame);
+  };
+  const NodeRef now = at(0, 1), before = at(-1, 2);
+  g.picture(g.add("t.temporal", {Value::f32(1)}, {{Input::of(now)}, {Input::frame(-1, "src", before)}, {Input::absent()}}));
+  const BuildResult built = g.build();
+  ASSERT_TRUE(built.graph) << all(built);
+  GraphBuilder b(registry());
+  b.picture(b.graft(*built.graph));
+  const BuildResult refused = b.build();
+  EXPECT_FALSE(refused.graph);
+  EXPECT_NE(all(refused).find("a node of another frame or context"), std::string::npos) << all(refused);
+}
+
 // Which list elements' ids a kind reads (kind.h, PortDecl::ids_reads) enters no hash. A compatibility test, which passes
 // on the commit before the declaration existed as after it: the eight-step graph's node hashes, frame key and main
 // product keys are pinned at that commit, and each ids port's product key beside them.
 TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
   EXPECT_EQ(keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
-                "engine.overlay2d 5909ab9ce7c0962edb98bb6db0e0a077c1da98ca2a4a4ba2c24b2421b30f2899",
-                "engine.view3d f560f817530b5aac32748bffc77042f4cf66e3a690c3b00441ca0f07d496c2da",
-                "engine.view3d 97cc06feeefadfaae6069932aa8c54af84a990b46f8f20c177bf6939e031f15f",
-                "engine.view3d 3fc321403f5b192a08b9c2ccff413298488e6e7ad4542756464bd2b0bea15b23",
-                "engine.view3d 7a8643f4aae882611c97e88629b661da49ed94d9bcb5ad48ee038b72b34c3182",
-                "engine.view3d 7201bcb638860c364049e0aba4a12383b409e5d585e6b57059b04f8d8c70ddb0",
-                "engine.view3d ca41f403c0c4039e7b04febbec9cf527125e2f45e6143d4d2c78f22f0132ede6",
-                "engine.view3d 311f261d99da41cacb611b11f5c00021294429b5f96d341336d9e3d4d7a78a51",
-                "engine.view3d 35ec4e843598c35a9813c2d7a6478d8b0503f4ccfee4f6019bb43ec9a0f1c1cc",
-                "engine.composite d505620d7524f403f24a7e2b530ba7e6e79f943b5659bbf522877be91532215a",
-                "engine.out.rgba8 5eaa0563948edd3ecc9a891c03330e8bd8697f35a24d105a7b5caad1c733ce2f",
-                "frame 1e02cb1b88658470792a455e8b03bf1a2631a79dd1769f04cc83aa570e7b06b0",
-                "product 9be90e5cd7c860805f3f045b6a85565cd5e3e85e82e4d94f79b621f9d22c9452",
-                "product c472f0f5060637868ebb41d06f01a8b56d950bb7de03ca13058049324274c33a",
-                "product 37232d4e85c13a81cba2f585e4f6530672db9d5b45977ce837ddea40be583dca",
-                "product df7f59e746eab97078ccce6c4dd1add85741352bbb995a71e6f9f73a5d6c7968",
-                "product ec06e6e7f722ee28ac96b0d9b4129723bc9d092c0929bca33b395f222be544cd",
-                "product 909d9b6eadbdd6b46ac8f6171a170203395d8a9212aac3acfbb896ab968912aa",
-                "product 478b18b2048887aa90be10ccba21737e92d3abbe170888a4f66140327aac23ba",
-                "product 8a20c09e973c71f71feed71c321463217c8ddcfcd0cdf9ca5f9e5a29162dd3d9",
-                "product b63dcfb2ec61abedd480d169c02c01d1c369456287f0f3b6585581937c7d0755",
-                "product d050a634c7c8344e1dca0f4fb570a5791242cb262ff2bb5d4779576ddf5d7e55",
-                "product 8e318d32d1e32e67ace5f674be6f16d94a34e31ad2d1fc83e94272d9c8d59d7e",
+                "engine.overlay2d 4559648afc6a0bfbc5331ca50367f72805bdfe3187f4c212eb6e219a414b0a82",
+                "engine.view3d 75726481452ae34f6dab2ab0da3cefd02981aef0b3f2913b0e7265c0c5b4c100",
+                "engine.view3d 7297ae496aa846e528a64399c2a9e7033b8151163caf6e3732ba92137aa1e381",
+                "engine.view3d a30aa4ebf65d17155fbebbcd2af423935d466649802b85ffdea1cb48e7ec4e52",
+                "engine.view3d de0b52dd49ab19835279626fa623bec8f4fa542949ede7f6e6e40fcf4c1b518e",
+                "engine.view3d 34059eb24890d011019e978789839222c95a8c7945b48cfabfd19f8a5e2fe4a0",
+                "engine.view3d 4022fb9ef75af1117dec5b74807b56115c5e643a30f034a548282385e51da81a",
+                "engine.view3d 46df63b4001034fce916688b650b2677dbb787e4aada3a892c7ec7dda2124817",
+                "engine.view3d 92895ae264878e4f1e1fd4bd4d54600acfe51a9dd2dab0212169c8d7e0dc75de",
+                "engine.composite 0740d2b479c8b3e8c389593bf0d510fdb25ebdf6179451b71b69663d05104dcb",
+                "engine.out.rgba8 f3dd4056d1f6802c0759fdac7b5198cadee72607a9cc2407ca2d7c5a005bc85d",
+                "frame cee018cbcd89af5597e6aaddccff5e1ed28c5a1dff84a6c243b6ad8d37f0bd0e",
+                "product fc9ab8611d7edba8249caaf160ba9107c360ec98f37c0c17f7c86891fe9f1e0d",
+                "product ef17039bfd0397c0f427c4d967daded929d0dd1a9130e5be3e020d82718a572a",
+                "product b354bac5eef87db86332686788a0c1b459887a193a56f4ddd45f182fcf6c40a9",
+                "product 84ef7e9d3f7b2316ab6c8c75762922c4b8fefdbc305dc253b1919446353ed2e1",
+                "product d85642652248087bbbb35bee8cbd3694b5f3912fd2d755cf7b2f348db43f4e5c",
+                "product f2a30c0b0380a118bb33fe72dfccca3a37b6aa1c20ea4dba6bc1e72410c391ca",
+                "product 89ff495ca014d958b5e74424aaf4ba76f8fd5f3119510c4c5f777ec65172f655",
+                "product e6eb7248423172a622fed1a3922cd13275c9e15422de23db0154c3ae023183b0",
+                "product 383247645e1f68e755dcf66419dc62e77e3d2e6d3e4fb66465532f54b279521f",
+                "product 45575d1d997a64be14c6e140e5f8ae9f1d4a327cef1e08e136cb2515e8919341",
+                "product 0526cf139571d01f95f55da84c6d3c2db8eea9188c538c89f33dc8f96d4973bb",
             }));
   EXPECT_EQ(ids_keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
-                "engine.overlay2d dcc7ac8952e400fab92c23c66fbc9cf7813a4a184e2a2cc10401748b95e79cf4",
-                "engine.view3d a319e848a8e45515cab4cddb23a1921e9fca50880a957279f446a9e73e5e9b33",
-                "engine.view3d afbf87580a566473dda6bbca1d131b20dc191a179178e15767b99de9b705bbbc",
-                "engine.view3d 994909f62b659e336977919ca8e6e975504452dd67e922a2abedacff006a04cb",
-                "engine.view3d e6573381b31414f5a83e89228513548cc5cee94968fb743c5d5728170ab9e24e",
-                "engine.view3d bd76d337b246b2c0085640e1186b21c749753fc0e968e3840436b38317680b2b",
-                "engine.view3d c86d7afba6ef4e2ef73a206d281ee8bf7b8a662f32ba9b26fd46a22e4c84714a",
-                "engine.view3d 2e377030b1765d9edf5e202064f3e67863afdf03ddc2a23b47b8761a3844f0ff",
-                "engine.view3d ba2b082b05ac8364616eaba089994bc3cd7dada7fb4b3235a2d193ce4d42ec85",
-                "engine.composite c50a2e7a037c14afe303b3c98b7fde8deb5d6ec6e06f773b97fc1dc3e4ea36d7",
+                "engine.overlay2d 2b07a9eff2ac3dd635d0a7c9bd94e11e185316f5014873c940b674a78730680a",
+                "engine.view3d e98d6c0d89577de8db668d5d9db05c68f94905b5e82c1e6751c2e1264183ee4d",
+                "engine.view3d 6d26ad4af767f71df5573c0a704a0392b233a1b98e81d3ac7eed214a2f776659",
+                "engine.view3d 2973b6940a9e6c69371e5dc32adc255949954a12849c9f1c961cca7a12958a38",
+                "engine.view3d 309cfb1fb56762e962ffa6b8d00542a8d053b16b3d095590851802112dc176d9",
+                "engine.view3d 17430fdce2d4cbd7d30b2be256915edf30c120d2a88cda536f4310e532160816",
+                "engine.view3d deb59d82e40ec0404f77bce4f2408ae37cfb9750327691d4c4aae3b36ee61d42",
+                "engine.view3d 0ebd3457d987be4c4db21df46336d41f5a512ef80b3c3c14cd2ab9a8ee76d1f2",
+                "engine.view3d 6c185f6f213f5127b319db1bf07d5735d3d49e42a8bfef4b071867dd61f58a6a",
+                "engine.composite 35ca62596fc83851ef27b937f57307709ac9a9308024c75732daf7567b92ba2c",
             }));
 }
 
@@ -408,6 +467,113 @@ TEST(TodaysGraph, AnOverlayUnderAMovingCameraKeepsItsHash) {
   EXPECT_EQ(hash_of(a, "engine.overlay2d"), hash_of(b, "engine.overlay2d"));
   EXPECT_NE(hash_of(a, "engine.view3d"), hash_of(b, "engine.view3d"));
   EXPECT_NE(frame_key(a), frame_key(b));
+}
+
+// A still scene under light that changes within the shutter: a view a step, or one where the caller takes two for a
+// shutter, under the steps' mean where the light only dims and as it is in the middle where a lamp turns.
+TEST(TodaysGraph, LightAloneThatChangesTakesOneViewWhereAShutterTakesTwo) {
+  const scene::LampValue on{{0, 0, 1}, {}, {1, 1, 1}, 5}, turned{{0, 1, 0}, {}, {1, 1, 1}, 5};
+  const auto frame = [&](const scene::LampValue& between, bool moves, std::size_t labels = 0) {
+    scene::DescriptionBuilder b;
+    b.view(*golden_description()->view);
+    b.lamp({.value = {{on, between}, {0, 1, 1, 0}}});
+    scene::Draw3 mesh = golden_description()->scene3->draw(0);
+    if (moves) mesh.model.resize(4, mesh.model[0]), mesh.model[3].at[0] = 1;
+    b.draw3(mesh);
+    if (!labels) b.overlay_step({});
+    for (std::size_t k = 0; k < labels; ++k) {
+      scene::Draw2 label = *golden_description()->overlay[0]->draws[0];
+      label.transform[4] += float(k);
+      b.overlay_step({label});
+    }
+    return b.finish();
+  };
+  const auto selectors = [&](const scene::FrameDescription& d, bool two_views, bool ids = false) {
+    TodayRoots roots;
+    roots.outputs = {OutputKind::Rgba8};
+    roots.two_views = two_views, roots.ids = ids;
+    const BuildResult r = build_today(d, registry(), roots);
+    std::vector<std::uint32_t> out;
+    if (!r.graph) ADD_FAILURE() << all(r);
+    else
+      for (const Node& n : r.graph->nodes())
+        if (n.kind->id == "engine.view3d") out.push_back(n.params[2].u);
+    std::sort(out.begin(), out.end());
+    return out;
+  };
+  using Steps = std::vector<std::uint32_t>;
+  const Steps each{0, 1, 2, 3};
+  for (const auto& between : {scene::LampValue{}, scene::LampValue{{0, 0, 1}, {}, {1, 0, 0}, 2}, turned}) {
+    const auto still = frame(between, false);
+    EXPECT_EQ(selectors(*still, false), each);
+    EXPECT_EQ(selectors(*still, true, true), each) << "ids are of a step";
+    EXPECT_EQ(selectors(*still, true), Steps{between.direction[1] != 0 ? 2u : 4u});
+  }
+  EXPECT_EQ(selectors(*frame({}, true), false), each);
+  EXPECT_EQ(selectors(*frame({}, false, 1), true), Steps{4}) << "a label that holds still is over the mean as over each step";
+  EXPECT_EQ(selectors(*frame({}, false, 4), true), each) << "a label that moves covers each step's own light";
+}
+
+// Surfaces given as a formula: one node for those with leaves and one for those without, whatever stands where, read by
+// every step's view.
+TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
+  const auto frame = [](float camera) {
+    constexpr scene::Mat4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {16, 9};
+    scene::CameraStep c;
+    c.view_from_world = identity;
+    c.view_from_world[14] = camera;
+    c.projection = S::Projection::Orthographic;
+    c.near = 1;
+    c.far = 9;
+    c.ortho_height = 9;
+    v.steps = {c};
+    b.view(v);
+    scene::Draw3 d;
+    d.kind = scene::Draw3::Kind::Kernel;
+    d.kernel.outputs = {0, 1, 2};
+    const auto draw = [&](std::uint32_t samples, std::vector<float> leaves, scene::BlockArray<scene::Pose> model) {
+      d.kernel.u_samples = d.kernel.v_samples = samples;
+      d.kernel.leaf_count = leaves.empty() ? 0 : 1;
+      d.kernel.params = std::move(leaves);
+      d.model = std::move(model);
+      b.draw3(d);
+    };
+    auto moved = identity;
+    moved[12] = camera;
+    draw(4, {1}, {identity});
+    draw(0, {1}, {identity});        // an empty grid: nothing to evaluate or to read
+    draw(4, {1, 2}, {identity});     // its leaves change inside the shutter
+    draw(4, {}, {identity, moved});  // it only moves
+    b.overlay_step({});
+    return b.finish();
+  };
+  const Graph a = today(*frame(-5)), b = today(*frame(-6));
+  const auto hashes = [](const Graph& g, std::string_view kind) {
+    std::vector<ir::Hash> out;
+    for (const Node& n : g.nodes())
+      if (n.kind->id == kind) out.push_back(n.hash);
+    return out;
+  };
+  EXPECT_EQ(hashes(a, kExprSurface).size(), 2u);
+  EXPECT_EQ(hashes(a, kExprSurface), hashes(b, kExprSurface));
+  ASSERT_EQ(hashes(a, "engine.view3d").size(), 2u);
+  EXPECT_NE(hashes(a, "engine.view3d"), hashes(b, "engine.view3d"));
+  for (const Node& n : a.nodes()) {
+    if (n.kind->id != "engine.view3d") continue;
+    ASSERT_EQ(n.inputs.size(), 2u);  // and the pictures of cards, none here
+    const auto& list = n.inputs[0];
+    ASSERT_EQ(list.size(), 2u);
+    EXPECT_NE(list[0].node, list[1].node);
+  }
+
+  Registry none;
+  register_today_kinds(none);
+  const BuildResult without = build_today(*frame(-5), *none.freeze());
+  EXPECT_FALSE(without.graph);
+  EXPECT_NE(all(without).find(kExprSurface), std::string::npos) << all(without);
 }
 
 // ---- Identity -----------------------------------------------------------------------------------------------------

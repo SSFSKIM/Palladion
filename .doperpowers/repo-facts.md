@@ -66,6 +66,29 @@ requirements and never relaxes a plan.
     and where it came from. The variable reaches a daemon only through the environment of
     whatever starts it. So a command run outside `tools/env`, which never reads this file,
     gets the default.
+  - `PALLADION_FRAME_PATH` says who draws a video (`palladion master`, `palladion chunks`,
+    `scene.py --encode`) and a picture (`palladion frame`, `sheet`, `storyboard` and `preview`,
+    a script's own frame and sheets). Unset: the frame loop (C12), and the present
+    renderer for what the loop refuses, which a line with `FRAME_LOOP_REFUSED` in the daemon's
+    log says, and of a video standard error and `--json`'s `loop_refused` too. A package that
+    only the loop can draw (a gradient, a group that shows as one, a blend mode) has its
+    `render` and `keys` by the loop as well. `present`: the
+    present renderer. `loop`: the loop alone, whose refusal is an error, and `render` and `keys`
+    are the loop's too, while `pick`, `encode` and `render --entity` are refused there so far:
+    these five are the present renderer's where the variable isn't `loop`. So the
+    render key that `frame` prints isn't the one `keys` gives; its `renderer` says who drew.
+    The loop keeps no frame cache. One daemon serves unset and
+    `present`; `loop` has its own, by its socket's name, and `palladion daemon status` and
+    `stop` reach it only with the variable set. `PALLADION_2D` picks the loop's 2D function:
+    `coverage2d` (N5's, also when unset) or `tier0` (today's). `PALLADION_LOOP_FRAMES_MB`
+    caps the GPU memory the loop's frames may take, and `PALLADION_LOOP_RINGS_MB` that of its
+    encoders' surfaces. `PALLADION_GPU_ADAPTER` picks its device
+    by a part of the name; Mesa's CPU driver is taken only so (`llvmpipe`, with
+    `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
+  - `PALLADION_MARKS=1`, for a hung GPU on Vulkan (`cpp/gpu`; Metal ignores it): as the stall watchdog
+    ends the process it first prints, for each submission outstanding on the device, the dispatch, draw,
+    copy or fill the device had not finished and its neighbours. Each of them then writes a timestamp, so
+    set it for a diagnosis, never for a timed run. `cpp/gpu/src/watchdog.h` (`marksAsked`) says more.
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective
@@ -223,6 +246,9 @@ requirements and never relaxes a plan.
     their ctest goes through `tools/lib/shard.py` and their pytest takes `--shard`, which run the
     shard's slice and record it for the check; anything else on their lines runs whole in every
     shard.
+  - `mac-hosted`: GitHub's hosted macOS runner, without the GPU tests, an advisory check no landing
+    waits for (`ci_advisory`). It runs on landing pull requests and on `main`; on any other branch,
+    `gh workflow run mac-hosted --ref <branch>`. It has TeX. A gate run given no `--host` leaves it out.
   - The mini is shared with other projects' CI, and Palladion's jobs come first there (the
     owner's ruling of 2026-12-08). The gate's jobs run at normal priority and wait for no line
     of the mini's quiet file (`~/.local/state/ci-quiet`).
@@ -233,19 +259,31 @@ requirements and never relaxes a plan.
     5 while a node runs, up to that node's timeout. The file is removed when the run has no
     more nodes on the mini, or when the gate's own process on a node dies of an exception or a
     signal; a job that fails or times out leaves it. A killed run's line expires on its own.
-    The gate never reads `ci-quiet.d`.
   - A timed node there starts only after the run's line has been up 90 s. It then waits
     while another project's CI job runs (`foreign_job` in `ci/hosts.toml`), up to
     `foreign_wait_min` (45). Past that it fails and nothing is measured. The wait is shown
     on the console and recorded as `foreign_wait_s` in the node's `status.json`.
-  - A by-hand run on the mini (`tools/on mini …`) waits for no quiet line either. It is not
-    announced, so the other projects' CI may run beside it. On the mini, run anything timed
-    or longer than a few minutes as a gate job, or under
-    `tools/gate hold mac [--timed] [--timeout MIN] -- '<command>'`. That command takes the
+  - Nobody reserves time on the mini (the owner's ruling of 2026-12-22): a job is started when it is
+    ready and waits in the machine's queue (`tools/lib/machine_queue.py`). A landing's jobs go
+    first (`premerge --post`, and `--landing` on a landing's own trial), then arrival order;
+    untimed jobs with a limit of 2 minutes or less take the next gap, up to 10 minutes of them.
+    `tools/gate queue mac` shows what runs, what waits and how long the jobs ahead may take by
+    their declared limits, so give `hold` an honest `--timeout`. A landing keeps the machine for 60 s
+    between two of its jobs. Only a landing starts while another project's quiet line is in force,
+    and after 30 minutes of our jobs without a break the other CI gets a turn of up to 30 (`ci_turn` in
+    `ci/hosts.toml`). Every gate machine has the same queue; only the mini has the other CI.
+  - A by-hand run on the mini (`tools/on mini …`) is outside the queue: other runs start beside it.
+    There, run anything timed or longer than a few minutes as a gate job, or under
+    `tools/gate hold mac [--timed] [--timeout MIN] -- '<command>'`. That command queues for the
     mini's slot, writes and removes the run's line, and with `--timed` applies the 90 s and
-    the foreign-job wait. Nobody writes the drop-in by hand. Its log and a `summary.json` are
+    the foreign-job wait. Nobody writes a drop-in by hand. Its log and a `summary.json` are
     kept in this Mac's runs root under the hold's run id, which is dated in UTC like every
     run id.
+  - Another project's session queues with `~/.local/bin/mini-run` on the mini, a copy of
+    `machine_queue.py` and `gate_announce.py` installed from `main`: whoever changes the format of
+    the queue's files installs it again. A `mini-run` job that states `--cores` and `--gb` (and
+    `--gpu`) runs beside others within the machine's budget (10 cores, 9 GB, one GPU job); one that
+    states nothing, or `--alone`, has the machine to itself, and so has every gate node.
   - Never write `~/.local/state/ci-quiet`. Leave the other project's processes and app on the
     mini alone.
   - The measurement lock and the mini's one gate slot are unchanged.
@@ -343,7 +381,9 @@ requirements and never relaxes a plan.
 - A timed job runs under `tools/measure <command>`, which serialises Palladion's own timed runs on
   that machine and nothing else (other projects take their own locks), and records the load average
   beside its rows. Calls do not nest: a script that holds it across a matrix runs the benchmarks
-  directly.
+  directly. A benchmark that submits single GPU passes and waits between them adds `--hold-clocks`
+  on an NVIDIA host: the driver lowers an idle GPU's clocks, and such passes then time up to ten
+  times too slow.
 
 ## Landing
 
@@ -368,7 +408,7 @@ landing is admitted on.
 3. Land: `tools/land <branch> --message "<body, ending with your session line>"`. It refuses:
    - a main checkout with changes, or a local `main` ahead of `origin/main`;
    - a head missing any green premerge context;
-   - a head that lacks a commit of `origin/main` touching anything outside `docs/`.
+   - a head that lacks a commit of `origin/main` touching anything outside `docs/` and the root's `CLAUDE.md`.
    It merges with a merge commit pinned to the tested head.
    If `tools/land` stops at `ci/hosts.toml: bad host … or keys ['announce_file']`,
    the checkout predates the gate's announcement on the mini. Merge `main`, which landing needs

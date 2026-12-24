@@ -3,8 +3,8 @@
 An animation does nothing until it is a leaf of the scene's timeline:
 `scene.timeline = Sequential(...)`, where `Sequential` and `Parallel` nest and
 `Sequential.add(...)` appends. A leaf or group takes `.at(point)` and `.until(point)`:
-a point is a narration cue, another item's `.start` or `.end`, or seconds from the
-scene's start.
+a point is a narration cue, another item's `.start` or `.end`, either of them with
+seconds added or taken (`cue + .5`), or seconds from the scene's start.
 
 Length: `run_time=d` is fixed (whole frames when `d` is whole frames, else the window
 of the frames either side of it); `run_time=(lo, hi)` is elastic and stretches to a
@@ -55,6 +55,10 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import guard_score as _guard_score
 from palladion.rate import linear, smooth
+from palladion.mobject.handle import Mobject, family_nodes, take
+from palladion.core import Node
+from palladion.mobject import edits
+from palladion.mobject.plain_reads import SEQ
 
 _IN_CALL = False
 _stepping.register(globals())
@@ -103,7 +107,35 @@ class _ScoreList(list):
 
 
 class _Anchor:
-    """Reading a new anchor is harmless; editing one retained by .at/.until is not."""
+    """A point of the timeline: `cue + .5` and `fade.end - .4` are the points that many
+    seconds after and before it. Reading a new anchor is harmless; editing one retained by
+    .at/.until is not."""
+
+    later = 0  # seconds after the word or the edge it names
+
+    def __add__(self, seconds):
+        return self._moved(seconds, 1)
+
+    __radd__ = __add__
+
+    def __sub__(self, seconds):
+        return self._moved(seconds, -1)
+
+    def _moved(self, seconds, sign: int):
+        if isinstance(seconds, _Anchor):
+            raise TypeError(f"{self!r} {'+' if sign > 0 else '-'} {seconds!r}: only seconds are added to or taken from "
+                            "a point of the timeline. The time between two points is not known until the scene is "
+                            "built; to fill it, start an animation at one and end it at the other: "
+                            "`x.animate(run_time=(0, None)).shift(UP).at(one).until(other)`")
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float, Fraction)) or not math.isfinite(seconds):
+            raise TypeError(f"{self!r} {'+' if sign > 0 else '-'} {seconds!r}: only a number of seconds is added to or "
+                            "taken from a point of the timeline")
+        made = _copy.copy(self)
+        made.__dict__["later"] = self.later + sign * Fraction(seconds)
+        return made
+
+    def _said(self, name: str) -> str:
+        return name if not self.later else f"{name} {'+' if self.later > 0 else '-'} {abs(float(self.later)):g}"
 
     def __setattr__(self, name, value):
         if name in self.__dict__:
@@ -122,7 +154,7 @@ class TimePoint(_Anchor):
         self.item, self.which = item, which
 
     def __repr__(self) -> str:
-        return f"{type(self.item).__name__}.{self.which}"
+        return self._said(f"{type(self.item).__name__}.{self.which}")
 
 
 def _seconds(v, what: str):
@@ -148,10 +180,29 @@ def _length(run_time, what: str):
     return ("fixed", _seconds(run_time, what))
 
 
+def _pin(point, item, what: str, late):
+    from palladion.narration.narration import NarrationCue
+
+    point = _point(point, item, what)
+    if late is not None:
+        _seconds(late, f"{what}(late=...)")
+    if not isinstance(point, NarrationCue):
+        if late:
+            raise ValueError(f"{what}: late= is for a narration cue; seconds and item edges are exact")
+        return point
+    # Each use of the same word can have its own allowance and source line.
+    pin = _copy.copy(point)
+    pin.late = .5 if late is None else late
+    pin.site = call_site()
+    return pin
+
+
 def _point(point, item, what: str):
     from palladion.narration.narration import NarrationCue
 
     if not isinstance(point, (TimePoint, NarrationCue)):
+        if isinstance(point, Item):
+            raise TypeError(f"{what}: a {type(point).__name__} is not a point in time; write its `.start` or its `.end`")
         _seconds(point, what)
     if isinstance(point, TimePoint) and point.item is item:
         raise ValueError(f"{what}: an item cannot be anchored to itself")
@@ -178,9 +229,6 @@ def _stamping(init):
             if outer:
                 d.pop("_making", None)
         if outer:
-            from palladion.mobject import edits
-            from palladion.mobject.plain_reads import SEQ
-
             d["_made_seq"] = next(SEQ)
             edits.snapshot(self)
 
@@ -195,6 +243,11 @@ class Item:
     """A node of the timeline tree: an animation, a narration, or a group. Each takes its
     place in the making order the script's base edits share (`_made_seq`, `mobject.edits`) when
     its construction ends, so an edit its own constructor makes is before it."""
+
+    # What few items have, asked of every one: answered here, not by an exception (`Mobject._equation`).
+    _native_beat = False
+    _result_source = None
+    _layout_calls = None
 
     def _guard_recording(self, name: str) -> None:
         _guard_score(f"{type(self).__name__}.{name}")
@@ -264,16 +317,20 @@ class Item:
         left as it is. None by default."""
         return []
 
-    def at(self, point):
+    def at(self, point, *, late=None):
         """Starts this item at `point`: a narration cue, another item's `.start` or
-        `.end`, or seconds from the scene's start. Returns the item."""
-        self._at = _point(point, self, f"{type(self).__name__}.at")
+        `.end`, either with seconds added or taken (`cue + .5`, `fade.end - .4`), or
+        seconds from the scene's start. A cue can slip up to half a second if
+        necessary, with a warning; late=0 requires the word exactly, late=1 allows
+        a second. All other points are exact. Returns the item."""
+        self._at = _pin(point, self, f"{type(self).__name__}.at", late)
         return self
 
-    def until(self, point):
+    def until(self, point, *, late=None):
         """Ends this item at `point` (as `at` takes it): elastic content stretches to it,
-        fixed content must already end there. Returns the item."""
-        self._until = _point(point, self, f"{type(self).__name__}.until")
+        fixed content must already end there. As with at(), a cue allows up to
+        half a second late unless you set late=; never early. Returns the item."""
+        self._until = _pin(point, self, f"{type(self).__name__}.until", late)
         return self
 
     def copy(self):
@@ -291,10 +348,11 @@ class Item:
             for name in ("_at", "_until"):
                 point = getattr(it, name)
                 if isinstance(point, TimePoint) and id(point.item) in made:
-                    setattr(it, name, TimePoint(made[id(point.item)], point.which))
+                    setattr(it, name, TimePoint(made[id(point.item)], point.which) + point.later)
                 elif isinstance(point, NarrationCue) and id(point.narration) in made:
-                    setattr(it, name, NarrationCue(made[id(point.narration)], point.phrase, point.occurrence,
-                                                   point.offset))
+                    pin = _copy.copy(point)
+                    pin.narration = made[id(point.narration)]
+                    setattr(it, name, pin)
         return new
 
     def _copy_tree(self, made: dict):
@@ -354,8 +412,6 @@ class Item:
 
     def _taken(self) -> None:
         """This item joined a timeline tree: its handles' bases are the timeline's from now on."""
-        from palladion.mobject.handle import take
-
         take(self._handles(), self)
 
 
@@ -391,6 +447,9 @@ class Change:
     # it are not turned out of the plane, so the compile refuses it after a rotation writer;
     # a turn about OUT keeps it.
     deepens: bool = False
+    # A turn about any axis taken from the scene's coordinates into those of the owners the node is drawn inside
+    # (`mobject.spin`): right only while none of them is stretched unevenly, in depth included.
+    rigid: bool = False
     # The animations whose changes this one composes (a lagged group's members that write
     # this property, at any depth), empty for an animation's own: who `Compiler.writers` names.
     by: tuple = ()
@@ -400,6 +459,28 @@ class Change:
     # A recorded absolute target at full eased progress. Unlike the
     # interpolant, it doesn't require a known outgoing value at the cut.
     destination: tuple | None = None
+    # A turn written on `rotation` that is about OUT, of a node that lies untilted in untilted owners: it leaves the node
+    # untilted, so what a tilt would refuse may come after it.
+    level: bool = False
+
+
+    def of(self, value: Callable) -> Change:
+        """This change with another `value`: `dataclasses.replace`, for one of every member."""
+        new = object.__new__(type(self))
+        new.__dict__.update(self.__dict__, value=value)
+        return new
+
+
+TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
+
+
+def moved(changes) -> dict:
+    """The nodes that `changes` place: `id(node) -> (node, {property: change})`."""
+    out = {}
+    for c in changes:
+        if c.prop in TRANSFORM:
+            out.setdefault(id(c.node), (c.node, {}))[1][c.prop] = c
+    return out
 
 
 class Animation(Item):
@@ -430,6 +511,8 @@ class Animation(Item):
     # A placement effect (e.g. the compensating translation of a scale about the
     # centre) can travel with a follower instead of replacing its trajectory.
     _translation_offset = False
+    # A native edit holds its map on these channels, not their values.
+    _mapped_props = ()
 
     def _local_translation(self, node) -> bool:
         """Whether this writer supplies a displacement from the subject's own pose."""
@@ -534,8 +617,6 @@ class Animation(Item):
     # -- change (AD7) ------------------------------------------------------------------
     def subjects(self):
         """The nodes this animation acts on: its subjects' families' (a collection's members')."""
-        from palladion.mobject.handle import family_nodes
-
         return family_nodes(self.mobjects, type(self).__name__)
 
     def outermost_subjects(self):
@@ -721,16 +802,12 @@ def _stand_in(item, held):
 
 def _handles_only(mobjects, what: str) -> None:
     """Refuses what is not a handle; an item names the handles it is given (`edits.name`)."""
-    from palladion.core import Node
-    from palladion.mobject.edits import name
-    from palladion.mobject.handle import Mobject
-
     for m in mobjects:
         if not isinstance(m, Mobject):
             if isinstance(m, Node):
                 raise TypeError(f"{what} takes handles, not core nodes: wrap it as Mobject(node)")
             raise TypeError(f"{what}: {type(m).__name__} is not a mobject")
-    name(mobjects)
+    edits.name(mobjects)
 
 
 # Manim's per-frame and lifecycle methods of an animation raise MANIM_IDIOM (compat/).
@@ -800,6 +877,7 @@ class _Group(Item):
         _guard_score(f"{type(self).__name__}.add")
         for it in items:
             if not isinstance(it, Item):
+                refuse_passage(it)
                 raise TypeError(f"{type(self).__name__} holds animations, Sequential and Parallel, "
                                 f"not {type(it).__name__}")
         self.items.extend(items)
@@ -807,6 +885,12 @@ class _Group(Item):
         for it in items:
             _take_tree(it)
         return self
+
+
+def refuse_passage(given) -> None:
+    """Of a film's passage (`P.Dissolve`, `P.FadeThrough`) given where an animation is taken: what to write there."""
+    if (said := getattr(type(given), "in_a_scene", None)) is not None:
+        raise TypeError(f"{said}.")
 
 
 class GroupArgumentRefused(DiagnosticError, TypeError):
@@ -849,13 +933,28 @@ def _refuse_group_arguments(name: str, kwargs: dict) -> None:
         f"{plays} and scales their timings to its run time, or give each animation its own: {own}", file, line)
 
 
+@functools.cache
+def _states(cls: type, name: str) -> bool:
+    """Whether a class of `cls`'s says what `name` is (`ChangeSpeed.animations`)."""
+    return any(name in k.__dict__ for k in cls.__mro__)
+
+
+def held(item) -> list:
+    """What `item` holds, its `items` and then its `animations`. Most items hold neither, and asking them
+    by `getattr` costs an exception each (`compat.idioms`)."""
+    d, cls = getattr(item, "__dict__", {}), type(item)
+    out = [*item.items] if "items" in d or _states(cls, "items") else []
+    if "animations" in d or _states(cls, "animations"):
+        out += item.animations
+    return out
+
+
 def _take_tree(item: Item) -> None:
     stack = [item]
     while stack:
         it = stack.pop()
         it._taken()
-        stack.extend(getattr(it, "items", ()))
-        stack.extend(getattr(it, "animations", ()))
+        stack.extend(held(it))
 
 
 class Sequential(_Group):

@@ -16,6 +16,9 @@ function's progress), constants, and reads of another node's evaluated state
 assigns. A read is never concrete in Python,
 whatever clips are attached later: it counts as varying with time.
 
+`ago(value, seconds)` is a value a moment ago, and `time(since=action)` the time since an item
+of the timeline starts; both are written out when the scene is compiled.
+
 `loop(count, init, body)` is a bounded loop with a constant trip count, one node
 however many iterations (C1 FD4): a sum of 200 terms stays small, where a Python
 `for` over traced values unrolls into 200 copies of its body.
@@ -51,9 +54,7 @@ import functools
 import hashlib
 import math
 import operator
-import struct
 import sys
-import weakref
 from collections.abc import Callable
 from pathlib import Path
 
@@ -63,8 +64,10 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp as Op
 from palladion.ir.schema_fb import ExprType as Type
 
+from . import _nodes
+
 __all__ = [
-    "Expr", "Op", "Type", "time", "param", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
+    "Expr", "Op", "Type", "time", "ago", "param", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
     "summation", "read", "leaves", "replace_leaves", "substitute", "add_escape_case", "set_reactive_form",
@@ -77,7 +80,7 @@ _PKG = str(Path(__file__).resolve().parents[1])
 
 @functools.cache
 def _internal(file: str) -> bool:
-    return file.startswith(_PKG) and "tests" not in Path(file).parts[len(Path(_PKG).parts):]
+    return file.startswith(_PKG) and "tests" not in file[len(_PKG):].split("/")
 
 
 def call_site() -> tuple[str, int]:
@@ -97,11 +100,7 @@ def _array(o) -> bool:
     return isinstance(o, np.ndarray) and o.ndim > 0
 
 
-def _bits(v: float) -> int:
-    return struct.unpack("<Q", struct.pack("<d", v))[0]
-
-
-_INTERN: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+_NODES = _nodes.choose()  # compiled, or Python's own
 
 
 # How much of an expression repr writes out: an expression within both is written whole.
@@ -109,11 +108,11 @@ _REPR_DEPTH = 200
 _REPR_NODES = 4000
 
 
-class Expr:
-    """An ExprIR node. Build with the module's functions and Python operators."""
+class Expr(_NODES.Node):
+    """An ExprIR node. Build with the module's functions and Python operators. `Expr(op, type, args, value, index,
+    owner)` is the node of that key, the same object while one lives (`_nodes.Node`)."""
 
-    __slots__ = ("op", "type", "args", "value", "index", "owner", "has_time", "has_param", "has_loop",
-                 "__weakref__")
+    __slots__ = ()
     __array_priority__ = 1000  # numpy defers binary operators to Expr
 
     op: int
@@ -122,37 +121,8 @@ class Expr:
     value: float
     index: int
 
-    def __new__(cls, op: int, type_: int, args: tuple = (), value: float = 0.0, index: int = 0,
-                owner: object = None) -> Expr:
-        # The arguments are keyed by identity (`==` of an expression is a condition), and so
-        # is the owner the emitter tells apart with `is` (a loop leaf's loop); a read's
-        # target and a sampled table keep their value equality. An entry lives as long as its node, which holds
-        # what its key names: the arguments frozen into a tuple it never gives up.
-        args = tuple(args)
-        who = id(owner) if op in (Op.LoopIndex, Op.LoopState) else owner
-        key = (op, type_, tuple(id(a) for a in args), _bits(value), index, who)
-        e = _INTERN.get(key)
-        if e is not None:
-            return e
-        e = object.__new__(cls)
-        e.op, e.type, e.args, e.value, e.index, e.owner = op, type_, args, float(value), index, owner
-        e.has_time = op in (Op.Time, Op.Read) or any(a.has_time for a in args)
-        e.has_param = op == Op.Param or any(a.has_param for a in args)
-        # A loop leaf not yet bound by its loop. A Loop binds its updates' leaves; its
-        # initial values belong to the enclosing body.
-        if op in (Op.LoopIndex, Op.LoopState):
-            e.has_loop = True
-        elif op == Op.Loop:
-            e.has_loop = any(a.has_loop for a in args[:len(args) // 2])
-        else:
-            e.has_loop = any(a.has_loop for a in args)
-        _INTERN[key] = e
-        return e
-
     def __setattr__(self, name, value):
-        if hasattr(self, "has_loop"):  # fully built: immutable
-            raise AttributeError("an Expr is immutable")
-        object.__setattr__(self, name, value)
+        raise AttributeError("an Expr is immutable")
 
     def __delattr__(self, name):
         raise AttributeError("an Expr is immutable")
@@ -181,6 +151,8 @@ class Expr:
             return "time"
         if self.op == Op.Read:
             return f"read({self.owner!r})"
+        if self.op == Op.Column and not self.args:
+            return f"{self.owner!r}"
         if depth is not None and depth <= 0:
             return "…"
         sub = None if depth is None else depth - 1
@@ -192,6 +164,8 @@ class Expr:
             args.append(a._render(sub, budget))
         if self.op == Op.Sampled:
             return f"sampled({self.owner!r}, {args[0] if args else '…'}, {self.index})"
+        if self.op == Op.Column:
+            return f"{self.owner!r} at {args[0] if args else '…'}"
         if self.op == Op.Loop:
             m = min(len(self.args) // 2, len(args))
             return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
@@ -255,22 +229,8 @@ class Expr:
     def __trunc__(self): return where(self < 0, ceil(self), floor(self))
 
     # -- arithmetic ----------------------------------------------------------
-    # An array operand of dimension above 0 is numpy's: NotImplemented hands `x * RIGHT` to
-    # the array's reflected operator, which broadcasts through __array_ufunc__ as `RIGHT * x`
-    # does (where numpy has no traced ufunc, as for `&`, its refusal is __array_ufunc__'s).
-    def __add__(self, o): return NotImplemented if _array(o) else _binary(Op.Add, self, o)
-    def __radd__(self, o): return NotImplemented if _array(o) else _binary(Op.Add, o, self)
-    def __sub__(self, o): return NotImplemented if _array(o) else _binary(Op.Sub, self, o)
-    def __rsub__(self, o): return NotImplemented if _array(o) else _binary(Op.Sub, o, self)
-    def __mul__(self, o): return NotImplemented if _array(o) else _binary(Op.Mul, self, o)
-    def __rmul__(self, o): return NotImplemented if _array(o) else _binary(Op.Mul, o, self)
-    def __truediv__(self, o): return NotImplemented if _array(o) else _binary(Op.Div, self, o)
-    def __rtruediv__(self, o): return NotImplemented if _array(o) else _binary(Op.Div, o, self)
-    def __pow__(self, o): return NotImplemented if _array(o) else _binary(Op.Pow, self, o)
-    def __rpow__(self, o): return NotImplemented if _array(o) else _binary(Op.Pow, o, self)
-    def __neg__(self): return _unary(Op.Neg, self)
-    def __pos__(self): return self
-    def __abs__(self): return _unary(Op.Abs, self)
+    # `+ - * / **`, negation, abs() and the comparisons are the node class's (`_nodes.Node`), which asks
+    # `_operator` about operands that are neither expressions nor Python's numbers.
     def __floor__(self): return _unary(Op.Floor, self)
     def __ceil__(self): return _unary(Op.Ceil, self)
     def __mod__(self, o): return NotImplemented if _array(o) else mod(self, o)
@@ -279,16 +239,6 @@ class Expr:
     def __rfloordiv__(self, o): return NotImplemented if _array(o) else floor_divide(o, self)
     def __divmod__(self, o): return NotImplemented if _array(o) else (floor_divide(self, o), mod(self, o))
     def __rdivmod__(self, o): return NotImplemented if _array(o) else (floor_divide(o, self), mod(o, self))
-    # `==` and `!=` are conditions, as `<` is (the module's documentation): a Python
-    # branch on one meets the escape rule, which names where(); a constant one is its
-    # value. Identity is `is`; the hash stays identity's.
-    __hash__ = object.__hash__
-    def __eq__(self, o): return eq(self, o) if isinstance(o, _NUMBERS) else NotImplemented
-    def __ne__(self, o): return logical_not(eq(self, o)) if isinstance(o, _NUMBERS) else NotImplemented
-    def __lt__(self, o): return NotImplemented if _array(o) else _compare(Op.Lt, self, o)
-    def __le__(self, o): return NotImplemented if _array(o) else _compare(Op.Le, self, o)
-    def __gt__(self, o): return NotImplemented if _array(o) else _compare(Op.Lt, o, self)
-    def __ge__(self, o): return NotImplemented if _array(o) else _compare(Op.Le, o, self)
     def __invert__(self): return logical_not(self)
     def __and__(self, o): return NotImplemented if _array(o) else logical_and(self, o)
     def __rand__(self, o): return NotImplemented if _array(o) else logical_and(o, self)
@@ -311,6 +261,11 @@ class Expr:
 
     # -- numpy protocols -------------------------------------------------------
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        # An array type with arithmetic of its own (the SDK's point of expressions) does it,
+        # so `x * v` is what `v * x` is.
+        if any(isinstance(x, np.ndarray) and type(x).__array_ufunc__ is not np.ndarray.__array_ufunc__
+               for x in inputs):
+            return NotImplemented
         fn = UFUNCS.get(ufunc)
         if fn is None or method != "__call__" or kwargs:
             raise TypeError(f"numpy.{ufunc.__name__} ({method}) has no ExprIR form; traced ufuncs: "
@@ -338,6 +293,15 @@ _OP_NAMES = {v: k for k, v in vars(Op).items() if not k.startswith("_")}
 _CONVERSIONS = ("float()", "int()", "an integer use", "bool()", "format()", "round()", "complex()")
 _REACTIVE_GENERIC = "keep it an expression (attach it to a property, or use where() for a choice)"
 _REACTIVE_FORMS: dict[str, str] = {}
+
+# Two nodes of Python's own, which no package holds: the timeline's compile writes each out in the
+# engine's operations once the solve has said when everything plays (`timeline/moments.py`). `AT`
+# is its first operand as it is at the second, a time (`ago`), and `SINCE` the scene's time less
+# its owner's, a point of the timeline (`time(since=...)`). Both read the time, and their operands
+# are operands like any other, so whatever looks for what an expression reads finds it.
+AT, SINCE = 254, 255
+_OP_NAMES.update({AT: "at", SINCE: "since"})
+moments_made = False  # whether this process made either: a compile looks for them only then
 
 
 def set_reactive_form(what: str, text: str) -> None:
@@ -373,12 +337,12 @@ def add_escape_case(code: str, applies: Callable[[Expr], bool], reads: str, reac
     _ESCAPES[code] = (applies, str(reads), str(reactive))
 
 
-def leaves(e: Expr):
-    """The leaves `e` reads (nodes without arguments: time, params, reads,
+def leaves(*roots: Expr):
+    """The leaves `roots` read (nodes without arguments: time, params, reads,
     loop variables, constants), each distinct leaf once, in order of first
     appearance. An expression is a shared graph: walking it as a tree is exponential
     on repeated subexpressions."""
-    seen, stack = set(), [lift(e)]
+    seen, stack = set(), [lift(e) for e in reversed(roots)]
     while stack:
         x = stack.pop()
         if id(x) in seen:
@@ -388,21 +352,8 @@ def leaves(e: Expr):
             yield x
         stack.extend(reversed(x.args))
 
-def const(v: float) -> Expr:
-    """A constant (its exact bits: -0.0 and NaN payloads are kept)."""
-    if isinstance(v, bool):
-        return Expr(Op.Const, Type.Bool, (), 1.0 if v else 0.0)
-    return Expr(Op.Const, Type.F64, (), float(v))
-
-
-def lift(v) -> Expr:
-    """An Expr for `v`: an Expr itself, or a Python or numpy number as a constant.
-
-    A 0-d array is lifted as its `.item()`, by these same rules for that Python
-    value: a bool, int or float array is the node its number is, and an object
-    array holding an Expr is that Expr. What they refuse stays refused."""
-    if isinstance(v, Expr):
-        return v
+def _lift(v) -> Expr:
+    """`lift(v)` where `v` is neither an Expr nor a Python number."""
     if isinstance(v, np.ndarray) and v.ndim == 0:
         dtype, seen = v.dtype, set()
         while isinstance(v, np.ndarray) and v.ndim == 0 and id(v) not in seen:  # an object array may hold itself
@@ -424,9 +375,88 @@ def lift(v) -> Expr:
                     "sampled at build time, never stored")
 
 
-def time() -> Expr:
-    """Absolute scene time in seconds (FD6: the only way it enters an expression)."""
-    return Expr(Op.Time, Type.F64)
+def _operator(op: int, a, b):
+    """`a <op> b`, one of them an Expr and the other neither that nor a Python number. An array operand of dimension
+    above 0 is numpy's: NotImplemented hands `x * RIGHT` to the array's reflected operator, which broadcasts
+    through __array_ufunc__ as `RIGHT * x` does (where numpy has no traced ufunc, as for `&`, its refusal is
+    __array_ufunc__'s). `==` with anything but a number is Python's fallback."""
+    if op == Op.Eq:
+        return _compare(op, a, b) if isinstance(b, _NUMBERS) else NotImplemented
+    if _array(a) or _array(b):
+        return NotImplemented
+    return (_compare if op in (Op.Lt, Op.Le) else _binary)(op, a, b)
+
+
+_NODES.setup(Expr, Op, Type, _lift, _operator)
+const, lift, _f64, _bool = _NODES.const, _NODES.lift, _NODES.f64, _NODES.boolean
+_unary, _binary, _compare = _NODES.unary, _NODES.binary, _NODES.compare
+pairwise, folded, reads_in, packed = _NODES.pairwise, _NODES.folded, _NODES.reads_in, _NODES.packed  # whole lists (`_nodes`)
+
+
+def holds(e, *ops) -> bool:
+    """Whether `e` or an operand of it, at any depth, is one of `ops`."""
+    seen, stack = set(), [e]
+    while stack:
+        x = stack.pop()
+        if id(x) not in seen:
+            seen.add(id(x))
+            if x.op in ops:
+                return True
+            stack.extend(x.args)
+    return False
+
+
+def time(since=None) -> Expr:
+    """Absolute scene time in seconds (FD6: the only way it enters an expression).
+
+    `time(since=action)`: the seconds since `action`, an item of the timeline, starts, below 0
+    until it does. It follows the action wherever the timeline or its narration puts it. `since`
+    is also a point of the timeline (`action.end`, a cue, `action.start + 1`), or seconds from
+    the scene's start: `P.Dot([X.maximum(X.time(since=go), 0) * speed, 0, 0])` leaves with `go`.
+    What is taken before the timeline is known (a number's first digits) has it 0, as `since` begins."""
+    if since is None:
+        return Expr(Op.Time, Type.F64)
+    global moments_made
+    from palladion.timeline.moments import point_of
+
+    point = point_of(since)
+    if isinstance(point, float):
+        return time() - point
+    moments_made = True
+    return Expr(SINCE, Type.F64, (time(),), 0.0, 0, point)
+
+
+def ago(value, seconds):
+    """What `value` was `seconds` before: an expression of the value a moment ago, at each
+    instant. `value` is what an expression or a point is (`tracker.value`,
+    `dot.live.get_center()`), or a tuple, list or array of such; `seconds` a number or an
+    expression, so a delay can grow with a distance, along a curve too:
+
+        P.ParametricFunction(lambda x: (x, X.sin(X.ago(angle.value, x / speed)), 0), ...)
+
+    Before the scene's start a value is what it starts as. Refused where the scene is built, by
+    name, when what moves the value is not known in closed form (an updater, a spring, a warp)."""
+    if isinstance(value, np.ndarray):
+        out = np.empty(value.shape, dtype=object)
+        for i, v in np.ndenumerate(value):
+            out[i] = ago(v, seconds)
+        return out.view(type(value)) if value.ndim else out.item()
+    if isinstance(value, (tuple, list)):
+        return type(value)(ago(v, seconds) for v in value)
+    if not isinstance(value, Expr) and hasattr(value, "imag") and hasattr(value, "conjugate") \
+            and not isinstance(value, (int, float, complex, np.number)):
+        return type(value)(ago(value.real, seconds), ago(value.imag, seconds))
+    global moments_made
+    from palladion.timeline.moments import guard
+
+    guard(value)
+    value, delay = lift(value), _f64(seconds)
+    if not value.has_time or delay.op == Op.Const and delay.value == 0:
+        return value
+    if delay.op == Op.Const and not math.isfinite(delay.value):
+        raise ValueError(f"ago: a finite number of seconds, not {delay.value}")
+    moments_made = True
+    return Expr(AT, value.type, (value, time() - delay), 0.0, 0, call_site())
 
 
 def param(i: int = 0) -> Expr:
@@ -440,18 +470,17 @@ def read(target) -> Expr:
     return Expr(Op.Read, Type.F64, (), 0.0, 0, target)
 
 
-def sampled_function_bytes(domain_min: float, domain_max: float, values) -> bytes:
+def sampled_function_bytes(domain_min: float, domain_max: float, values, corners: bool = False) -> bytes:
     """A SampledFunction resource's bytes: `values` of shape (count,) or (count, dims),
     float64, sample-major. The one builder of that resource (a SampledCurve's and a
     SampledTable's), so equal samples are one resource whatever wrote them."""
-    import flatbuffers
-
     from palladion.ir import schema_fb as fb
+    from palladion.ir.builder import builder
 
     vals = np.asarray(values, dtype=np.float64)
     vals = vals.reshape(vals.shape[0], -1)
     flat = np.ascontiguousarray(vals.reshape(-1), dtype="<f8")
-    rb = flatbuffers.Builder(1024 + flat.nbytes)
+    rb = builder(1024 + flat.nbytes)
     rb.ForceDefaults(True)
     vec = rb.CreateNumpyVector(flat)
     fb.SampledFunctionStart(rb)
@@ -459,6 +488,8 @@ def sampled_function_bytes(domain_min: float, domain_max: float, values) -> byte
     fb.SampledFunctionAddDomainMax(rb, float(domain_max))
     fb.SampledFunctionAddDims(rb, vals.shape[1])
     fb.SampledFunctionAddValues(rb, vec)
+    if corners:
+        fb.SampledFunctionAddCorners(rb, True)
     rb.Finish(fb.SampledFunctionEnd(rb))
     return bytes(rb.Output())
 
@@ -469,11 +500,16 @@ class SampledTable:
     content: equal and hashed by the digest of `resource_bytes()`, the exact buffer the
     package stores, so equal tables are one node and one resource.
 
+    A surface that reads it along `u` or `v` runs straight from sample to sample, and is lit as
+    smooth across them. `corners=True` says that it is folded there (a strip bent at each sample,
+    steps): each part between two samples is then lit by its own slope. It changes nothing but
+    that light: every value read is the same.
+
     Read with `sampled(table, x, component)`."""
 
-    __slots__ = ("domain_min", "domain_max", "dims", "_values", "_bytes", "_digest")
+    __slots__ = ("domain_min", "domain_max", "dims", "corners", "_values", "_bytes", "_digest")
 
-    def __init__(self, domain_min: float, domain_max: float, values) -> None:
+    def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False) -> None:
         lo, hi = float(domain_min), float(domain_max)
         vals = np.array(values, dtype=np.float64)
         if vals.ndim == 1:
@@ -488,10 +524,10 @@ class SampledTable:
         with np.errstate(over="ignore", invalid="ignore"):
             if not np.isfinite(np.diff(vals, axis=0)).all():
                 raise ValueError("a sampled function's neighbouring samples have a finite difference")
-        data = sampled_function_bytes(lo, hi, vals)
+        data = sampled_function_bytes(lo, hi, vals, bool(corners))
         # Read from a copy of the stored samples that no one can make writable.
         vals = np.frombuffer(vals.astype("<f8").tobytes(), dtype="<f8").reshape(vals.shape)
-        for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("_values", vals),
+        for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("corners", bool(corners)), ("_values", vals),
                         ("_bytes", data), ("_digest", hashlib.sha256(data).digest())):
             object.__setattr__(self, name, v)
 
@@ -525,7 +561,9 @@ def sampled(table: SampledTable, x, component: int = 0) -> Expr:
     own argument the rounded position may fall just below it, giving the left segment
     at a fraction just under 1, so a caller that needs the sample itself reads the
     table, not this. Its binding
-    time is `x`'s. Evaluated on the CPU only: a parametric surface may not reach it."""
+    time is `x`'s. A parametric surface may read it anywhere: at one place for the whole
+    surface (a moment, a tracker's value) or along `u` and `v`, where the surface is lit as
+    smooth over the samples unless the table has `corners`."""
     if not isinstance(table, SampledTable):
         raise TypeError(f"sampled() reads a SampledTable, not {type(table).__name__}")
     try:
@@ -535,32 +573,6 @@ def sampled(table: SampledTable, x, component: int = 0) -> Expr:
     if not 0 <= c < table.dims:
         raise ValueError(f"component {component!r} of a sampled function of {table.dims}")
     return Expr(Op.Sampled, Type.F64, (_f64(x),), 0.0, c, table)
-
-
-def _f64(x) -> Expr:
-    e = lift(x)
-    if e.type != Type.F64:
-        raise TypeError(f"{e!r} is a boolean; arithmetic needs a number (use where())")
-    return e
-
-
-def _bool(x) -> Expr:
-    e = lift(x)
-    if e.type != Type.Bool:
-        raise TypeError(f"{e!r} is a number; a condition needs a comparison")
-    return e
-
-
-def _unary(op: int, a) -> Expr:
-    return Expr(op, Type.F64, (_f64(a),))
-
-
-def _binary(op: int, a, b) -> Expr:
-    return Expr(op, Type.F64, (_f64(a), _f64(b)))
-
-
-def _compare(op: int, a, b) -> Expr:
-    return Expr(op, Type.Bool, (_f64(a), _f64(b)))
 
 
 def eq(a, b) -> Expr: return _compare(Op.Eq, a, b)
@@ -633,8 +645,13 @@ def floor_divide(a, b) -> Expr:
     return where(logical_and(abs(q) < 2.0 ** 49, eq(0.0 * b, 0.0)), near, far)
 
 
-def where(cond, if_true, if_false) -> Expr:
-    """`if_true` where `cond` holds, else `if_false` (ExprIR's Select)."""
+def where(cond, if_true, if_false):
+    """`if_true` where `cond` holds, else `if_false` (ExprIR's Select). Of two colours, the colour
+    that follows the choice."""
+    if isinstance(if_true, (str, tuple)) and isinstance(if_false, (str, tuple)):
+        from palladion.theme.colors import LiveColor, color
+
+        return LiveColor(where(cond, t, f) for t, f in zip(color(if_true), color(if_false), strict=True))
     t, f = lift(if_true), lift(if_false)
     if t.type != f.type:
         raise TypeError("where(): both branches must have one type")
@@ -909,11 +926,12 @@ def substitute(roots, params) -> tuple[Expr, ...]:
     return replace_leaves(roots, lambda e: by_index.get(e.index) if e.op == Op.Param else None)
 
 
-def trace(fn: Callable, arity: int = 1) -> tuple[Expr, ...]:
+def trace(fn: Callable, arity: int = 1, *, first=None) -> tuple[Expr, ...]:
     """Calls `fn(param(0), ..., param(arity - 1))` and returns its outputs as Exprs
-    (one per component; a number becomes a constant). A function that cannot be
-    traced raises here; sample it at build time instead."""
-    out = fn(*(param(i) for i in range(arity)))
+    (one per component; a number becomes a constant); `first`, when given, is passed
+    in param(0)'s place. A function that cannot be traced raises here; sample it at
+    build time instead."""
+    out = fn(*(param(i) if i or first is None else first for i in range(arity)))
     if isinstance(out, (tuple, list, np.ndarray)):
         return tuple(lift(o) for o in out)
     return (lift(out),)
@@ -1004,6 +1022,9 @@ _EVAL = _EvalRules({
     Op.Lt: lambda a, b: _f(a < b), Op.Le: lambda a, b: _f(a <= b), Op.Eq: lambda a, b: _f(a == b),
     Op.Not: lambda a: _f(a == 0), Op.And: lambda a, b: _f(a != 0 and b != 0),
     Op.Or: lambda a, b: _f(a != 0 or b != 0), Op.Mod: _mod,
+    # Before the timeline is solved, at the values a scene starts with: a value was what it starts as,
+    # and what `since` names begins.
+    AT: lambda v, when: v, SINCE: lambda now: now,
 })
 
 
@@ -1079,11 +1100,27 @@ class _Eval:
         return states
 
 
-class Graph:
+class Graph(_NODES.Graph):
     """A scene's ExprGraph under construction: `index(e)` gives `e`'s node index,
     adding `e` and its operands in topological order the first time."""
 
     NONE = 0xFFFFFFFF
+
+    def _meets(self, b) -> bool:
+        """Whether `b` is the compiled writer and these are the compiled nodes, both built for one layout of
+        what the one hands the other (cpp/pywire/include/palladion/pywire/expr_record.h)."""
+        return getattr(self, "expr_records", None) == getattr(b, "expr_records", 0)
+
+    def write_ref(self, b, exprs) -> int:
+        """Writes the ExprRef of `exprs`, whose nodes it adds."""
+        from palladion.ir import schema_fb as fb
+
+        if self._meets(b):
+            return b.ExprRef(self.indices(exprs))
+        vec = b.CreateNumpyVector(np.asarray([self.index(e) for e in exprs], dtype=np.uint32))
+        fb.ExprRefStart(b)
+        fb.ExprRefAddOutputs(b, vec)
+        return fb.ExprRefEnd(b)
 
     def write(self, b, tables=None) -> int:
         """Writes the nodes as an ExprGraph table into the FlatBuffers builder `b`.
@@ -1094,11 +1131,18 @@ class Graph:
         if self.tables and tables is None:
             raise ValueError("a graph that reads a sampled function needs each table's resource index "
                              "(Graph.write(b, tables)); a bare graph has no resources")
-        index = self._index
+        if self.unbound is not None:
+            raise ValueError("a loop variable is used outside its loop")
+        if moments_made and (e := next((e for e in self.nodes if e.op in (AT, SINCE)), None)) is not None:
+            raise NotImplementedError(f"{'ago(...)' if e.op == AT else 'time(since=...)'} in a value the timeline "
+                                      "does not write out: give it to a ValueTracker, and read the tracker there")
+        if self._meets(b):
+            return b.ExprGraph(*self.records(tables))
+        index = {id(e): i for i, e in enumerate(self.nodes)}
+        read_index = {Op.Read: {r: i for i, r in enumerate(self.reads)},
+                      Op.Column: {c: i for i, c in enumerate(self.columns)}}
         offs = []
         for e in self.nodes:
-            if e.op in (Op.LoopIndex, Op.LoopState) and e.owner is not None:
-                raise ValueError("a loop variable is used outside its loop")
             ops = [index[id(x)] for x in e.args]
             variadic = e.op == Op.Loop
             args = b.CreateNumpyVector(np.asarray(ops, dtype=np.uint32)) if variadic else None
@@ -1110,7 +1154,7 @@ class Graph:
             fb.ExprNodeAddB(b, slots[1])
             fb.ExprNodeAddC(b, slots[2])
             fb.ExprNodeAddValue(b, e.value)
-            fb.ExprNodeAddIndex(b, self._read_index[e.owner] if e.op == Op.Read else e.index)
+            fb.ExprNodeAddIndex(b, read_index[e.op][e.owner] if e.op in read_index else e.index)
             if args is not None:
                 fb.ExprNodeAddArgs(b, args)
             if e.op == Op.Sampled:
@@ -1127,40 +1171,9 @@ class Graph:
     def to_bytes(self, tables=None) -> bytes:
         """The graph as a buffer whose root is ExprGraph (the kernel-resource form,
         and what `pld-ir eval` reads); `tables` as for write()."""
-        import flatbuffers
+        from palladion.ir.builder import builder
 
-        b = flatbuffers.Builder(1024)
+        b = builder(1024)
         b.ForceDefaults(True)
         b.Finish(self.write(b, tables))
         return bytes(b.Output())
-
-    def __init__(self) -> None:
-        self.nodes: list[Expr] = []
-        self._index: dict[int, int] = {}
-        self.reads: list = []  # the targets of Read leaves, in order of first use
-        self._read_index: dict = {}
-        self.tables: list[SampledTable] = []  # the tables of Sampled nodes, in order of first use
-        self._table_set: set = set()
-
-    def index(self, e: Expr) -> int:
-        i = self._index.get(id(e))
-        if i is not None:
-            return i
-        stack = [(e, False)]
-        while stack:
-            x, ready = stack.pop()
-            if id(x) in self._index:
-                continue
-            if ready:
-                self._index[id(x)] = len(self.nodes)
-                self.nodes.append(x)
-                if x.op == Op.Read and x.owner not in self._read_index:
-                    self._read_index[x.owner] = len(self.reads)
-                    self.reads.append(x.owner)
-                if x.op == Op.Sampled and x.owner not in self._table_set:
-                    self._table_set.add(x.owner)
-                    self.tables.append(x.owner)
-            else:
-                stack.append((x, True))
-                stack.extend((a, False) for a in reversed(x.args) if id(a) not in self._index)
-        return self._index[id(e)]

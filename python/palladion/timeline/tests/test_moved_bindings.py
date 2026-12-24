@@ -1,0 +1,543 @@
+"""Transforms of a live place compose in the package, including at the cuts."""
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.animation.tests.golden import Evaluated
+from palladion.animation.tests.test_transform_owned_build import _run
+from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
+
+
+def center(ev, key, frame):
+    pts = ev.points(key, frame)
+    return (pts.min(0) + pts.max(0)) / 2
+
+
+def test_maps_compose_on_the_input_not_the_captured_point(pld_ir):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(0.)
+    d = P.Dot((t.value, 0., 0.), key="d")
+    label = P.Dot(key="label")
+    label.always.next_to(d, P.UP, buff=.34)
+    s.add(t, d, label)
+    s.play(d.animate(rate_func=P.linear).shift(P.UP))
+    at_shift = d.get_center()
+    s.play(P.Rotate(d, np.pi / 2, about_point=P.ORIGIN, rate_func=P.linear),
+           t.animate(rate_func=P.linear).set_value(1))
+    at_turn = d.get_center()
+    s.play(P.Indicate(d), t.animate(rate_func=P.linear).set_value(2))
+    s.play(d.animate(rate_func=P.there_and_back).shift(P.RIGHT), t.animate(rate_func=P.linear).set_value(3))
+    at_end = d.get_center()
+    s.wait(.2)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for f in range(43):
+        u = min(1, max(0, (f - 10)/10))
+        angle = u * np.pi / 2
+        x, y = min(3, max(0, (f-10)/10)), min(1, f/10)
+        expected = (x*np.cos(angle) - y*np.sin(angle), y*np.cos(angle) + x*np.sin(angle), 0.)
+        if 30 < f < 40:
+            expected += float(P.there_and_back((f-30)/10)) * P.RIGHT
+        assert center(ev, "d", f) == pytest.approx(expected), f
+        if not (10 < f < 20 or 20 < f < 30):
+            assert center(ev, "label", f) == pytest.approx(expected + .5 * P.UP), f
+    assert at_shift == pytest.approx([0, 1, 0])
+    assert at_turn == pytest.approx([-1, 1, 0])
+    assert at_end == pytest.approx([-1, 3, 0])
+
+
+@pytest.mark.parametrize("kind", ["scale", "stretch"])
+def test_a_group_maps_future_positions_about_one_pivot(pld_ir, kind):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(1.)
+    dot = P.Dot((t.value, 0., 0.), key="d")
+    mate = P.Dot(P.LEFT, key="mate")
+    s.add(t, dot, mate)
+    group = P.VGroup(mate, dot)
+    move = group.animate(rate_func=P.linear)
+    s.play(move.scale(2) if kind == "scale" else move.stretch(2, 0),
+           t.animate(rate_func=P.linear).set_value(2))
+    s.play(t.animate(rate_func=P.linear).set_value(3))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for f in range(22):
+        factor = min(2, 1 + f/10)
+        assert center(ev, "d", f)[0] == pytest.approx(factor * min(3, 1 + f/10)), f
+        assert center(ev, "mate", f)[0] == pytest.approx(-factor), f
+
+
+def test_absolute_placement_holds_only_the_axes_it_sets(pld_ir):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(0.)
+    d = P.Dot((t.value, t.value, 0), key="d")
+    s.add(d, t)
+    s.play(d.animate.set_x(4))
+    s.play(t.animate.set_value(1))
+    s.play(d.animate.move_to(P.UP))
+    s.play(t.animate.set_value(2))
+    s.play(d.animate.shift(P.LEFT))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for f, x, y in [(5, 2, 0), (10, 4, 0), (20, 4, 1), (25, 2, 1), (30, 0, 1), (40, 0, 1), (51, -1, 1)]:
+        assert center(ev, "d", f) == pytest.approx([x, y, 0]), f
+
+
+def test_two_ways_of_placing_the_same_mark_move_exactly_once(pld_ir):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(0.)
+    ax = P.Axes((-2, 2), (-2, 2), x_length=4, y_length=4, tips=False)
+    g = ax.plot(lambda x: x)
+    a = P.Dot(ax.c2p(t.value, t.value), key="plain")
+    b = P.Dot(ax.live.i2gp(t.value, g.live), key="live")
+    s.add(t, ax, g, a, b)
+    s.play(P.VGroup(ax, g, a, b).animate(rate_func=P.linear).shift(P.UP))
+    s.play(t.animate(rate_func=P.linear).set_value(1))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for f in range(22):
+        x = min(1, max(0, (f-10)/10))
+        for key in ("plain", "live"):
+            assert center(ev, key, f) == pytest.approx([x, x + min(1, f/10), 0]), (key, f)
+
+
+def test_an_anchor_grouped_with_its_label_does_not_move_the_label_twice(pld_ir):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(1)
+    d, label = P.Dot((t.value, 0., 0.)), P.Dot(key="label")
+    label.always.next_to(d, P.UP, buff=.34)
+    s.add(t, d, label)
+    s.play(P.VGroup(label, d).animate(rate_func=P.linear).shift(P.UP), t.animate(rate_func=P.linear).set_value(2))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for f in range(12):
+        u = min(1, f/10)
+        assert center(ev, "label", f) == pytest.approx([1 + u, .5 + u, 0]), f
+
+
+def test_a_live_scale_and_an_instant_shift_keep_their_factors(pld_ir):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(1)
+    d = P.Dot((t.value, 0., 0.), key="d")
+    d.node.scale = (t.value, t.value, 1.)
+    s.add(t, d)
+    s.play(d.animate(run_time=0).shift(P.UP))
+    s.play(d.animate(rate_func=P.linear).scale(2))
+    s.play(t.animate(rate_func=P.linear).set_value(2))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for f in range(22):
+        u = min(2, max(1, f/10))
+        assert center(ev, "d", f) == pytest.approx([u, 1, 0]), f
+        assert ev.prop("d", "scale", f)[0] == pytest.approx(u * min(2, 1 + f/10)), f
+
+
+@pytest.mark.parametrize("instant", [False, True])
+def test_line_set_absolute_and_post_edit_reads(pld_ir, instant):
+    t = P.ValueTracker(0.)
+    line = P.Line(P.LEFT, P.RIGHT, key="line").shift((t.value, 0, 0))
+    s = P.Scene(fps=10)
+    s.add(t, line)
+    s.play(line.animate(run_time=0 if instant else 1).put_start_and_end_on(P.DOWN, P.UP))
+    s.play(t.animate.set_value(2))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    np.testing.assert_allclose(ev.points("line", -1)[[0, -1]], [P.DOWN, P.UP], atol=1e-9)
+
+
+@pytest.mark.parametrize("layout", ["arrange", "to_edge"])
+def test_a_layout_of_live_members_moves_like_a_layout_of_still_members(pld_ir, layout):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(0.)
+    rows = [P.VGroup(P.Square(1).shift(P.LEFT), P.Dot((2., y, 0.), key=key))
+            for key, y in (("still", 0.), ("bound", t.value))]
+    s.add(t, *rows)
+    for row in rows:
+        s.play(row.animate.arrange(P.RIGHT, buff=.25) if layout == "arrange" else row.animate.to_edge(P.UP))
+    s.play(t.animate.set_value(1))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "bound", 20) == pytest.approx(center(ev, "still", 20))
+    assert center(ev, "bound", -1) == pytest.approx(center(ev, "still", -1) + P.UP)
+
+
+def test_solver_order_not_authored_order_and_recompile(pld_ir):
+    t = P.ValueTracker(1.)
+    d = P.Dot((t.value, 0., 0.), key="dot")
+    s = P.Scene(fps=10)
+    s.add(t, d)
+    first = d.animate.shift(P.RIGHT)
+    second = d.animate.scale(2, about_point=P.ORIGIN).at(first.end)
+    s.timeline = P.Sequential(P.Parallel(second, first), t.animate.set_value(2), P.Wait(.1))
+    assert s.to_wire() == s.to_wire()
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "dot", -1) == pytest.approx([6, 0, 0])
+
+
+@pytest.mark.parametrize("verb", ["set_x", "move_to", "scale"])
+def test_instant_placement_at_a_cut(pld_ir, verb):
+    t = P.ValueTracker(0.)
+    d = P.Dot((t.value, 0., 0.), key="d")
+    s = P.Scene(fps=10)
+    s.add(t, d)
+    s.play(t.animate.set_value(1))
+    s.play(getattr(d.animate(run_time=0), verb)(2 if verb != "move_to" else 2*P.RIGHT))
+    s.play(t.animate.set_value(3))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "d", -1) == pytest.approx([3 if verb == "scale" else 2, 0, 0])
+
+
+def test_move_to_respects_the_coordinate_mask_and_does_not_freeze_the_rest(pld_ir):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(0.)
+    d = P.Dot((t.value, t.value, 0.), key="d")
+    s.add(t, d)
+    s.play(d.animate.move_to(P.UP, coor_mask=(0, 1, 0)))
+    s.play(t.animate.set_value(2))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "d", -1) == pytest.approx([2, 1, 0])
+
+
+def test_a_conflicting_accent_cannot_hide_a_move_of_the_same_property(pld_ir):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(0.)
+    d = P.Dot((t.value, 0., 0.), key="d")
+    s.add(t, d)
+    s.play(d.animate.shift(P.RIGHT), P.Indicate(d))
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT"):
+        s.to_wire()
+
+
+def test_a_turn_out_of_the_plane_uses_the_whole_groups_pivot(pld_ir):
+    t = P.ValueTracker(1.)
+    d, mate = P.Dot((0., t.value, 0.), key="d"), P.Dot(P.DOWN)
+    s = P.Scene(fps=10)
+    s.add(t, d, mate)
+    s.play(P.Rotate(P.VGroup(d, mate), np.pi / 2, axis=P.RIGHT))
+    s.play(t.animate.set_value(2))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "d", -1) == pytest.approx([0, 0, 2])
+
+
+def test_an_indication_returns_without_a_step_in_a_changing_size(pld_ir):
+    t, d = P.ValueTracker(1.), P.Dot(key="d")
+    d.node.scale = (t.value, t.value, 1.)
+    s = P.Scene(fps=10)
+    s.add(t, d)
+    s.play(P.Indicate(d), t.animate(rate_func=P.linear).set_value(2))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for f in range(11):
+        u = f / 10
+        expected = (1 + u) * (1 + .2 * float(P.there_and_back(u)))
+        assert ev.prop("d", "scale", f)[0] == pytest.approx(expected)
+
+
+def _played(pld_ir, t, *shown):
+    s = P.Scene(fps=10)
+    s.add(t, *shown)
+    return s, lambda: Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_a_follower_of_one_coordinate_is_moved_in_the_other(pld_ir):
+    t = P.ValueTracker(1.)
+    d = P.Dot((t.value, 0., 0.), key="d")
+    below = P.Dot((d.live.get_x(), -1., 0.), key="below")
+    s, build = _played(pld_ir, t, d, below)
+    s.play(P.VGroup(d, below).animate.shift(P.UP + P.RIGHT))
+    s.play(P.VGroup(d, below).animate.scale(2, about_point=P.ORIGIN))
+    s.play(t.animate.set_value(2))
+    s.wait(.1)
+    ev = build()
+    assert center(ev, "below", 10) == pytest.approx([2, 0, 0])
+    assert center(ev, "d", 20) == pytest.approx([4, 2, 0])
+    assert center(ev, "d", -1) == pytest.approx([6, 2, 0])
+    assert center(ev, "below", -1) == pytest.approx([6, 0, 0])
+
+
+def test_a_follower_whose_size_alone_is_read_is_moved_whole(pld_ir):
+    t = P.ValueTracker(1.)
+    d = P.Square(1., key="d")
+    d.node.scale = (t.value, t.value, 1.)
+    mark = P.Dot((d.live.get_right()[0] - d.live.get_left()[0], 0., 0.), key="mark")
+    s, build = _played(pld_ir, t, d, mark)
+    s.play(P.VGroup(d, mark).animate.shift(P.RIGHT))
+    s.play(t.animate.set_value(2))
+    s.wait(.1)
+    assert center(build(), "mark", -1) == pytest.approx([3, 0, 0])
+
+
+def test_a_follower_of_what_was_placed_first_is_then_moved_by_itself(pld_ir):
+    t = P.ValueTracker(1.)
+    d = P.Dot((t.value, 0., 0.), key="d")
+    label = P.Dot(key="label")
+    label.always.next_to(d, P.UP, buff=.34)
+    s, build = _played(pld_ir, t, d, label)
+    s.play(label.animate.move_to(3 * P.UP))
+    s.play(P.VGroup(d, label).animate.shift(P.RIGHT))
+    s.wait(.1)
+    assert center(build(), "label", -1) == pytest.approx([1, 3, 0])
+
+
+def _laid_out(pld_ir, s):
+    """The scene built with the layout stage, which places a row's items."""
+    return _run(s, pld_ir.tmp, pld_ir.exe)
+
+
+def test_an_attachment_to_an_item_moves_once_with_its_row(pld_ir, release):  # noqa: F811
+    t = P.ValueTracker(0.)
+    a, b = P.Square(1., key="a"), P.Square(1., key="b")
+    row = P.Flex(a, b, gap=.5)
+    label = P.Dot(key="label")
+    label.always.next_to(b, P.DOWN, buff=.25)
+    s, build = _played(pld_ir, t, row, label)
+    s.play(P.Group(row, label).animate.shift(2 * P.UP))
+    s.play(P.Group(row, label).animate.shift(P.LEFT))
+    s.wait(.1)
+    ev = _laid_out(pld_ir, s)
+    for f in range(22):
+        assert center(ev, "label", f) == pytest.approx(center(ev, "b", f) + .83 * P.DOWN), f
+
+
+def test_a_turn_that_mixes_a_followed_coordinate_with_a_free_one_is_refused(pld_ir):
+    t = P.ValueTracker(1.)
+    d = P.Dot((t.value, 0., 0.), key="d")
+    below = P.Dot((d.live.get_x(), -1., 0.), key="below")
+    s, build = _played(pld_ir, t, d, below)
+    s.play(P.Rotate(P.VGroup(d, below), np.pi / 2, about_point=P.ORIGIN))
+    with pytest.raises(NotImplementedError, match="below.*follows.*x"):
+        s.to_wire()
+
+
+def test_an_angle_that_follows_another_turns_once(pld_ir):
+    t = P.ValueTracker(0.)
+    a, b = P.Square(1., key="a"), P.Square(1., key="b")
+    a.node.angle = t.value
+    b.node.angle = a.node.read("angle")
+    s, build = _played(pld_ir, t, a, b)
+    s.play(P.Rotate(P.VGroup(a, b), 1., about_point=P.ORIGIN))
+    s.play(t.animate.set_value(.5))
+    s.wait(.1)
+    ev = build()
+    assert ev.prop("a", "angle", -1)[0] == pytest.approx(1.5)
+    assert ev.prop("b", "angle", -1)[0] == pytest.approx(1.5)
+
+
+@pytest.mark.parametrize("chain, want", [
+    (lambda a: a.set_x(3).rotate(np.pi / 2, about_point=P.ORIGIN), (-2, 3)),
+    (lambda a: a.rotate(np.pi / 2, about_point=P.ORIGIN).set_x(3), (3, 2)),
+    (lambda a: a.shift(P.RIGHT).move_to(P.UP).shift(P.LEFT), (-1, 1)),
+    (lambda a: a.scale(2).shift(P.UP), (2, 3)),
+    (lambda a: a.scale(2).scale(3, about_point=P.ORIGIN), (6, 6)),
+    (lambda a: a.next_to(P.Dot(3 * P.RIGHT), P.LEFT, buff=.34), (2.5, 0)),
+    (lambda a: a.to_edge(P.UP, buff=.42), (2, 3.5)),
+])
+@pytest.mark.parametrize("run_time", [1, 0])
+def test_a_chain_places_and_maps_a_live_object_in_the_order_written(pld_ir, chain, want, run_time):
+    t = P.ValueTracker(1.)
+    d = P.Dot((t.value, t.value, 0.), key="d")
+    s, build = _played(pld_ir, t, d)
+    s.play(chain(d.animate(run_time=run_time)))
+    s.play(t.animate.set_value(2))
+    s.wait(.1)
+    assert center(build(), "d", -1) == pytest.approx([*want, 0])
+
+
+def test_a_group_of_one_keeps_its_members_binding(pld_ir):
+    t = P.ValueTracker(0.)
+    d = P.Dot((t.value, 0., 0.), key="d")
+    s, build = _played(pld_ir, t, d)
+    s.play(P.VGroup(d).animate.move_to(P.UP))
+    s.play(t.animate.set_value(2))
+    s.wait(.1)
+    assert center(build(), "d", -1) == pytest.approx([2, 1, 0])
+
+
+def _ink(ev, frame):
+    """The box of every path on screen."""
+    pts = []
+    for n in ev.nodes:
+        ev.ids[n["id"]] = str(n["id"])
+        at = ev.node(n["id"], frame)
+        if at["visible"] and at.get("geometry", {}).get("kind") in ("Path", "PathResource"):
+            pts.append(ev.points(n["id"], frame))
+    pts = np.concatenate(pts)
+    return pts.min(0), pts.max(0)
+
+
+@pytest.mark.parametrize("make", [
+    lambda: P.Arrow(P.LEFT, P.RIGHT, buff=0, key="it"),
+    lambda: P.Line(P.LEFT, P.RIGHT, key="it").add_tip(),
+    lambda: P.Axes((0, 2), (0, 2), x_length=2, y_length=2, key="it"),
+])
+@pytest.mark.parametrize("run_time", [0, 1])
+def test_an_object_of_several_nodes_is_placed_as_one(pld_ir, make, run_time):
+    t = P.ValueTracker(0.)
+    it = make().shift((t.value, 0., 0.))
+    s, build = _played(pld_ir, t, it)
+    s.wait(.1)
+    s.play(it.animate(run_time=run_time).rotate(np.pi).move_to(P.UP))
+    s.play(t.animate.set_value(2))
+    s.play(it.animate(run_time=run_time).shift(P.RIGHT))
+    s.play(t.animate.set_value(3))
+    s.wait(.1)
+    ev = build()
+    lo, hi = _ink(ev, 0)
+    now = _ink(ev, -1)
+    assert now[1] - now[0] == pytest.approx(hi - lo, abs=1e-6)
+    assert (now[0] + now[1]) / 2 == pytest.approx([1, 1, 0], abs=1e-6)
+
+
+def test_a_part_with_a_driver_of_its_own_keeps_it_when_the_object_is_placed(pld_ir):
+    t, u = P.ValueTracker(0.), P.ValueTracker(0.)
+    box, mark = P.Square(2., key="box").shift((t.value, 0., 0.)), P.Dot(key="mark").shift((t.value + u.value, 0., 0.))
+    box.add(mark)
+    s, build = _played(pld_ir, t, u, box)
+    s.play(box.animate.move_to(3 * P.UP))
+    s.play(t.animate.set_value(2), u.animate.set_value(.5))
+    s.wait(.1)
+    ev = build()
+    assert center(ev, "box", -1) == pytest.approx([0, 3, 0])
+    assert center(ev, "mark", -1) == pytest.approx([.5, 3, 0])
+
+
+@pytest.mark.parametrize("run_time", [0, .01])
+def test_an_explicit_hold_on_an_instant_gives_the_binding_back(pld_ir, run_time):
+    t = P.ValueTracker(0.)
+    d = P.Dot((t.value, 0., 0.), key="d")
+    s, build = _played(pld_ir, t, d)
+    s.play(d.animate(run_time=run_time, suspend_mobject_updating=True).shift(P.UP))
+    seen = d.get_center()
+    s.play(t.animate.set_value(2))
+    s.wait(.1)
+    assert center(build(), "d", -1) == pytest.approx([2, 0, 0])
+    assert seen == pytest.approx([0, 0, 0])
+
+
+def _owned(member, **place):
+    from palladion.core import Group
+    from palladion.mobject import Owner
+
+    group = Group()
+    for prop, value in place.items():
+        setattr(group, prop, value)
+    return Owner(group, member)
+
+
+def test_an_instant_measures_a_member_in_its_owners_frame(pld_ir):
+    t = P.ValueTracker(1.)
+    d = P.Dot(key="d")
+    d.node.translation = (t.value, 0., 0.)
+    s, build = _played(pld_ir, t, _owned(d, translation=(2., 0., 0.), angle=np.pi / 2, scale=(2., 2., 1.)))
+    s.play(d.animate(run_time=0).move_to(P.RIGHT + P.UP))
+    s.play(t.animate.set_value(3))
+    s.wait(.1)
+    assert center(build(), "d", -1) == pytest.approx([1, 1, 0])
+
+
+def test_an_instant_places_a_rows_item_in_the_scene(pld_ir, release):  # noqa: F811
+    t = P.ValueTracker(0.)
+    a, d = P.Square(1.), P.Dot(key="d")
+    d.node.translation = (0., t.value, 0.)
+    s, _ = _played(pld_ir, t, P.Flex(a, d, gap=.5))
+    s.play(d.animate(run_time=0).move_to(P.RIGHT))
+    s.play(t.animate.set_value(1))
+    s.wait(.1)
+    assert center(_laid_out(pld_ir, s), "d", -1) == pytest.approx([1, 0, 0], abs=1e-6)
+
+
+def test_an_instant_scale_of_a_group_measures_every_member_before_it(pld_ir):
+    t = P.ValueTracker(1.)
+    d, still = P.Dot((t.value, 0., 0.), key="d"), P.Dot(P.LEFT, key="still")
+    s, build = _played(pld_ir, t, d, still)
+    s.play(P.VGroup(d, still).animate(run_time=0).scale(2).shift(P.UP))
+    s.play(t.animate.set_value(2))
+    s.wait(.1)
+    ev = build()
+    assert center(ev, "still", -1) == pytest.approx([-2, 1, 0])
+    assert center(ev, "d", -1) == pytest.approx([4, 1, 0])
+
+
+# -- an instant scale or turn, whatever places the object ------------------------------------------
+def _instant(pld_ir, play, *shown):
+    s = P.Scene(fps=10)
+    s.add(*shown)
+    s.wait(.1)
+    play(s)
+    s.wait(.2)
+    return s
+
+
+@pytest.mark.parametrize("run_time", [0, .01])
+@pytest.mark.parametrize("edit, want", [
+    (lambda a, **k: a.animate(**k).scale(2), (1, 0)),
+    (lambda a, **k: P.Rotate(a, 1., **k), (1, 0)),
+    (lambda a, **k: a.animate(**k).scale(2).move_to(P.UP), (0, 1)),
+    (lambda a, **k: a.animate(**k).rotate(1.).shift(P.UP), (1, 1)),
+    (lambda a, **k: P.Rotate(a, 1., axis=P.UP, **k), (1, 0)),
+])
+@pytest.mark.parametrize("live", [False, True])
+def test_an_instant_scale_or_turn_is_about_where_the_object_stood(pld_ir, edit, want, run_time, live):
+    t = P.ValueTracker(1.)
+    sq = P.Square(1., key="sq").shift((t.value, 0., 0.) if live else P.RIGHT)
+    s = _instant(pld_ir, lambda s: s.play(edit(sq, run_time=run_time)), t, sq)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "sq", 0) == pytest.approx([1, 0, 0])
+    assert center(ev, "sq", -1) == pytest.approx([*want, 0])
+
+
+def test_instant_edits_at_one_cut_each_find_what_the_one_before_left(pld_ir):
+    a, b = P.Square(1., key="a").shift(P.RIGHT), P.Square(1., key="b").shift(3 * P.RIGHT)
+
+    def play(s):
+        s.play(P.VGroup(a, b).animate(run_time=0).scale(2))          # 0 and 4, 2 wide
+        s.play(a.animate(run_time=0).next_to(b, P.LEFT, buff=0))     # 2
+        s.play(b.animate(run_time=0).rotate(np.pi / 4).shift(P.UP))  # 4, up 1
+        s.play(P.VGroup(a, b).animate(run_time=0).scale(.5, about_point=P.ORIGIN))
+
+    ev = Evaluated(pld_ir.exe, _instant(pld_ir, play, a, b), pld_ir.tmp)
+    assert center(ev, "a", -1) == pytest.approx([1, 0, 0])
+    assert center(ev, "b", -1) == pytest.approx([2, .5, 0])
+    assert np.ptp(ev.points("b", -1), axis=0)[0] == pytest.approx(2 ** .5)
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_an_item_is_scaled_at_one_instant_where_its_row_puts_it(pld_ir, release, live):  # noqa: F811
+    t = P.ValueTracker(0.)
+    a, b = P.Square(1., key="a"), P.Square(1., key="b")
+    if live:
+        b.node.translation = (0., t.value, 0.)
+    row = P.Flex(a, b, gap=.5)
+
+    def play(s):
+        s.play(row.animate(run_time=0).layout(gap=1.))
+        s.play(b.animate(run_time=0).scale(2))
+        s.play(P.Rotate(P.Group(row), np.pi, about_point=P.ORIGIN, run_time=0))
+
+    ev = _laid_out(pld_ir, _instant(pld_ir, play, t, row))
+    assert center(ev, "b", 0) == pytest.approx([.75, 0, 0])
+    assert center(ev, "b", -1) == pytest.approx([-1, 0, 0], abs=1e-6)
+    assert np.ptp(ev.points("b", -1), axis=0)[0] == pytest.approx(2)
+
+
+def test_an_instant_turn_after_an_updater_finds_where_it_left_the_object(pld_ir):
+    sq = P.Rectangle(width=2, height=1, key="sq").shift(P.RIGHT)
+    s = P.Scene(fps=10)
+    s.add(sq)
+    s.play(P.Rotate(sq, .5, about_point=P.ORIGIN))
+    s.play(P.VGroup(sq).animate(run_time=0).scale(2))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "sq", -1) == pytest.approx([np.cos(.5), np.sin(.5), 0])
+
+
+@pytest.mark.parametrize("verb, args", [("put_start_and_end_on", (P.DOWN, P.UP)), ("set_angle", (1.,))])
+def test_a_line_drawn_from_expressions_says_what_to_animate(verb, args):
+    t = P.ValueTracker(1.)
+    line = P.Line(P.LEFT, (t.value, 0., 0.))
+    with pytest.raises(NotImplementedError, match="Animate what the ends follow"):
+        getattr(line.animate, verb)(*args)

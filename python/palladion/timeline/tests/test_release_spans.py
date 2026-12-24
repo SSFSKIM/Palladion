@@ -438,12 +438,13 @@ def test_a_compile_that_asks_nothing_reads_no_solve(monkeypatch, needs_solver) -
 def test_the_first_ask_reads_the_solve_through_step_3s_entry_and_the_end_check_holds_it(monkeypatch,
                                                                                        needs_solver) -> None:
     """Where step 3 read no solve (nothing to order), the run reads it once through the same entry (B9), and the end
-    check solves the table again and compares (B3): two reads, however often the read is asked."""
+    check asks for the solve of the table again (B3), which stands as it was solved: one read, however often the read
+    is asked (test_kept_answers.py has a table that changed)."""
     calls = _counting(monkeypatch)
     s, x = _plain()
     got = asked(monkeypatch, s, lambda c: [c.release_spans(x.node), c.release_spans(x.node), c.release_calls(x)])
     assert [(a, b) for a, b, *_ in got[0]] == [(0, 10)] and got[0] == got[1]
-    assert len(calls) == 2
+    assert len(calls) == 1
 
 
 def test_where_step_3_read_the_solve_the_ask_reads_no_other(monkeypatch, needs_solver) -> None:
@@ -505,10 +506,10 @@ def test_release_parity_proves_a_holder_alone(monkeypatch, needs_solver) -> None
 
 
 def test_release_parity_is_unknown_with_the_runs_reason(monkeypatch, needs_solver) -> None:
-    sh = SHAPES["subframe-alone"]()
+    sh = _sh(x1(), lambda s, x: S(s.H(x, .14), W()))
     x = sh.tracked["x"]
     (got,) = asked(monkeypatch, sh.scene, lambda c: c.release_parity(x.node))
-    assert got.verdict == "unknown" and "the release draws 1 frames" in got.why
+    assert got.verdict == "unknown" and "the release draws 2 frames" in got.why
 
 
 @pytest.mark.parametrize("name", CASES)

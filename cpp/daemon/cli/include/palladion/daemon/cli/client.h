@@ -78,12 +78,16 @@ struct Reply {
   std::vector<std::vector<std::uint8_t>> resources;
 };
 
+/// This process's executable.
+fs::path self_path();
 /// $PALLADION_DAEMON, else `palladiond` beside this executable.
 fs::path default_daemon();
 /// The daemon's engine build id, computed by the binary itself (`--print-build-id`), or the id
 /// remembered in the runtime directory for those same bytes (the Python client's rule and entries).
 std::string build_id_of(const fs::path& daemon);
 fs::path runtime_dir();
+/// The socket of the daemon of `build_id` that this process's environment asks for (ipc/frame_path.h). DaemonError
+/// for a value of the variable that names no renderer.
 fs::path socket_path(const std::string& build_id, const fs::path& directory = {});
 
 namespace testing {
@@ -99,6 +103,9 @@ class Client {
 
   /// Connects, starting a daemon if nobody listens. Idempotent.
   void connect();
+  /// Makes the runtime directory if there is none, and refuses one that is not this user's and
+  /// private, as `connect` does.
+  void prepare_runtime_dir() { check_runtime_dir(true); }
   /// Whether a daemon of this build answers at the socket now, without starting one: a fresh
   /// connection and handshake, whatever this client held before.
   bool running();
@@ -130,6 +137,7 @@ class Client {
   int start();
   int spawn(int lock_fd, std::string& limit);
   std::string log_tail() const;
+  std::string lost_the_gpu() const;  // client.py's _lost_the_gpu
   fs::path log_path() const;
   int handshake(int fd);  // 1 connected, 0 the daemon vanished, -1 no answer in time
   std::string unresponsive(const std::string& what, double seconds) const;

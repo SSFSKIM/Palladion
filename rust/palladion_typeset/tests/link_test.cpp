@@ -1,12 +1,15 @@
 // The C interface (contract Y6) from C++: a batch in, one arena out, through the header
 // consumers include. Runs in the release and sanitize builds.
 #include "palladion_typeset.h"
+#include "palladion_vector.h"
 
 #include <gtest/gtest.h>
+#include <atomic>
 
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <thread>
 
 namespace {
 
@@ -287,6 +290,34 @@ TEST(TypesetC, EveryLeafOfEveryLayoutIsReadable) {
   pld_typeset_free(out);
 }
 
+// What a call is setting, asked from another thread: the long equation, by its index in the call,
+// past a request the library refuses; and nothing once the call has returned.
+TEST(TypesetC, ARunningCallSaysWhatItIsSetting) {
+  std::string sum = "a";
+  for (int i = 0; i < 4000; ++i) sum += "+\\frac{a}{b}";
+  PldTsRequest r[3] = {};
+  r[0].kind = 99;
+  r[1].kind = r[2].kind = PLD_TS_MATH;
+  r[1].source = str("x");
+  r[2].source = str(sum);
+  std::atomic<bool> returned{false};
+  PldTsResults* out = nullptr;
+  std::thread call([&] {
+    EXPECT_EQ(pld_typeset_batch(r, 3, &out), PLD_TS_OK);
+    returned = true;
+  });
+  bool seen = false;
+  while (!returned && !seen) {
+    uint32_t setting[2] = {};
+    const size_t n = pld_typeset_running(r, setting, 2);
+    seen = n > 0 && setting[n > 1 ? 1 : 0] == 2;
+  }
+  call.join();
+  EXPECT_TRUE(seen);
+  EXPECT_EQ(pld_typeset_running(r, nullptr, 0), 0u);
+  pld_typeset_free(out);
+}
+
 // A caller built against other types would read the requests with another stride: the
 // library refuses it before reading any.
 TEST(TypesetC, AMismatchedCallerIsRefusedBeforeAnyRequestIsRead) {
@@ -485,4 +516,45 @@ TEST(TypesetC, OverflowingTextLeafBoxHoldsItsContent) {
   EXPECT_EQ(t.height, t.content->height + t.content->depth);
   EXPECT_EQ(r.boxes[2].top, t.top + t.height);
   pld_typeset_free(out);
+}
+
+TEST(VectorC, AFileComesAsItsParts) {
+  constexpr std::string_view svg =
+      "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><rect width='4' height='2'/></svg>";
+  const auto* bytes = reinterpret_cast<const uint8_t*>(svg.data());
+  PldVecAnswer* out = nullptr;
+  ASSERT_EQ(pld_vector_import_svg(bytes, svg.size(), 0, 3, &out), PLD_VEC_OK) << view(out->message);
+  ASSERT_EQ(out->part_count, 3u);  // the picture, verbs and points: it has no image
+  EXPECT_EQ(out->parts[0].ptr[0], '{');
+  EXPECT_EQ(out->parts[1].len, 5u);
+  EXPECT_EQ(out->parts[2].len, 4 * 2 * sizeof(double));
+  pld_vector_free(out);
+
+  EXPECT_EQ(pld_vector_import_svg(bytes, svg.size() / 2, 0, 0, &out), PLD_VEC_ERR_UNREADABLE);
+  EXPECT_FALSE(view(out->message).empty());
+  EXPECT_EQ(out->part_count, 0u);
+  pld_vector_free(out);
+  EXPECT_EQ(pld_vector_import_svg(nullptr, 1, 0, 0, &out), PLD_VEC_ERR_INVALID);
+  pld_vector_free(out);
+}
+
+TEST(VectorC, ShapesCombine) {
+  const uint8_t verbs[5] = {0, 1, 1, 1, 4};
+  const double a[8] = {0, 0, 2, 0, 2, 2, 0, 2}, b[8] = {1, 0, 3, 0, 3, 2, 1, 2};
+  const PldVecPath paths[2] = {{verbs, 5, a, 4, 0}, {verbs, 5, b, 4, 0}};
+  PldVecShape ask{};
+  ask.op = PLD_VEC_INTERSECTION;
+  ask.paths = paths;
+  ask.path_count = 2;
+  PldVecAnswer* out = nullptr;
+  ASSERT_EQ(pld_vector_shape(&ask, &out), PLD_VEC_OK) << view(out->message);
+  ASSERT_EQ(out->part_count, 4u);
+  EXPECT_EQ(out->parts[0].len, 5u);  // the rectangle they share
+  pld_vector_free(out);
+
+  ask.op = PLD_VEC_OUTSET;
+  EXPECT_EQ(pld_vector_shape(&ask, &out), PLD_VEC_ERR_INVALID);
+  EXPECT_NE(view(out->message).find("one path, not 2"), std::string_view::npos);
+  pld_vector_free(out);
+  pld_vector_free(nullptr);
 }

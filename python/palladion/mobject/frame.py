@@ -16,11 +16,15 @@ import math
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.core.properties import UNSET
+from palladion.ir.schema_fb import ExprOp
 
-from .values import fold, is_expr, split_constant
+from .values import fold, is_expr, objects, split_constant
 
 _TOL = 1e-12
+_EYE = np.eye(3)
+_FLOATS = [float] * 4
 
 
 def unit_quaternion(q) -> tuple[float, float, float, float]:
@@ -82,6 +86,23 @@ def mul(a, b):
     return fold(a * b)
 
 
+def multiplied(a, b) -> list:
+    """The quaternion of turning by `b` and then by `a`."""
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+
+    def total(*terms):
+        out = 0.0
+        for sign, p, q in terms:
+            out = add(out, mul(sign, mul(p, q)))
+        return out
+
+    return [total((1., aw, bx), (1., ax, bw), (1., ay, bz), (-1., az, by)),
+            total((1., aw, by), (-1., ax, bz), (1., ay, bw), (1., az, bx)),
+            total((1., aw, bz), (1., ax, by), (-1., ay, bx), (1., az, bw)),
+            total((1., aw, bw), (-1., ax, bx), (-1., ay, by), (-1., az, bz))]
+
+
 def map_rows(a: np.ndarray, M=None, c=None) -> np.ndarray:
     """The rows of `a` (points, n×3) mapped by `x -> M x + c` (`M` the identity, `c` zero
     when not given): numpy's arithmetic when everything is a number; otherwise an object
@@ -92,18 +113,23 @@ def map_rows(a: np.ndarray, M=None, c=None) -> np.ndarray:
     if numeric:
         out = a if M is None else a @ np.asarray(M, dtype=float).T
         return out if c is None else out + np.asarray([fold(x) for x in c], dtype=float)
+    n = a.shape[0]
+    columns = [X.folded(a[:, j].tolist(), fold)[0] for j in range(3)]
+    if M is not None:
+        columns = [_sum_of_products(M[i], columns, n) for i in range(3)]
+    if c is not None:
+        columns = [X.pairwise(ExprOp.Add, v, [fold(x)] * n, add, True) for v, x in zip(columns, c, strict=True)]
     out = np.empty(a.shape, dtype=object)
-    for r in range(a.shape[0]):
-        row = [fold(x) for x in a[r]]
-        for i in range(3):
-            if M is None:
-                v = row[i]
-            else:
-                v = 0.0
-                for j in range(3):
-                    v = add(v, mul(M[i, j], row[j]))
-            out[r, i] = v if c is None else add(v, c[i])
+    for i, v in enumerate(columns):
+        out[:, i] = objects(v)
     return out
+
+
+def _sum_of_products(coefficients, columns: list, n: int) -> list:
+    v = [0.0] * n
+    for m, x in zip(coefficients, columns, strict=True):
+        v = X.pairwise(ExprOp.Add, v, X.pairwise(ExprOp.Mul, [fold(m)] * n, x, mul, True), add, True)
+    return v
 
 
 def matmul3(A, B) -> np.ndarray:
@@ -125,8 +151,7 @@ def matmul3(A, B) -> np.ndarray:
 def add_column(a: np.ndarray, i: int, c: float) -> None:
     """Adds the number `c` to column `i` of `a` in place (folding, for an object array)."""
     if a.dtype == object:
-        for r in range(a.shape[0]):
-            a[r, i] = add(a[r, i], c)
+        a[:, i] = objects(X.pairwise(ExprOp.Add, a[:, i].tolist(), [fold(c)] * a.shape[0], add, True))
     else:
         a[:, i] += c
 
@@ -157,8 +182,12 @@ def linear_of(node) -> np.ndarray:
     """The node's linear part `R · Rz(angle) · S`, read from its base properties now
     (whatever clips the compile has written on them: those are the engine's); in a baked
     call, from the frame's (`Node.current`)."""
-    R = quaternion_matrix(node.current("rotation"))
+    q = node.current("rotation")
+    unturned = [*map(type, q)] == _FLOATS and q == (0.0, 0.0, 0.0, 1.0)
+    R = _EYE if unturned else quaternion_matrix(q)
     a = float(node.current("angle"))
+    if unturned and a == 0:  # only a scale
+        return _EYE * np.array([float(k) for k in node.current("scale")])
     c, s = math.cos(a), math.sin(a)
     Rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
     return (R @ Rz) * np.array([float(k) for k in node.current("scale")])
@@ -176,9 +205,17 @@ class Frame:
 
     def map_groups(self, groups):
         """Point groups in the node's coordinates, mapped to its parent's."""
-        out = []
+        out, still = [], None
         for a, off in groups:
             mapped = map_rows(a, self.M)
+            if off[0] is None and off[1] is None and off[2] is None:  # its place is the node's alone, split once
+                if still is None:
+                    parts = [split_constant(v) for v in self.t]
+                    still = tuple([e for e, _ in parts]), [(i, c) for i, (_, c) in enumerate(parts) if c != 0]
+                for i, c in still[1]:
+                    add_column(mapped, i, c)
+                out.append((mapped, still[0]))
+                continue
             exprs = []
             for i in range(3):
                 v = self.t[i]

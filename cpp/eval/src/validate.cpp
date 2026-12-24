@@ -18,6 +18,9 @@
 
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
+#include "palladion/eval/lights.h"
+#include "palladion/eval/shaders.h"
+#include "palladion/eval/tables.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
@@ -42,19 +45,6 @@ const reflection::Field* field_named(const reflection::Object& o, std::string_vi
   return o.fields()->LookupByKey(name.data());
 }
 
-/// The union's hidden type field (id - 1) and the member object of a value.
-const reflection::Object* union_member(const reflection::Schema& s, const reflection::Object& o,
-                                       const reflection::Field& f, const flatbuffers::Table& t) {
-  for (const reflection::Field* tf : *o.fields()) {
-    if (tf->id() + 1 != f.id() || tf->type()->base_type() != reflection::UType) continue;
-    const std::uint8_t type = t.GetField<std::uint8_t>(tf->offset(), 0);
-    const reflection::EnumVal* v = s.enums()->Get(f.type()->index())->values()->LookupByKey(type);
-    if (v == nullptr || type == 0) return nullptr;
-    return s.objects()->Get(v->union_type()->index());
-  }
-  return nullptr;
-}
-
 /// The tables whose fields name ExprGraph nodes directly, with their domains.
 struct DirectRef {
   std::string_view table;
@@ -63,9 +53,11 @@ struct DirectRef {
   bool last_optional;  // a 2D curve's z, a linear tween's rate: `none` when absent
 };
 const std::vector<DirectRef>& direct_refs() {
-  static const std::vector<DirectRef> refs = {
+  // Never destroyed, as the set below: a daemon may be opening a package on a thread at its process's end.
+  static const auto& refs = *new std::vector<DirectRef>{
       {"ParametricCurve", {"x", "y", "z"}, 1, true},
       {"ParametricSurface", {"x", "y", "z"}, 2, false},
+      {"ColorBy", {"formula"}, 2, true},
       {"Tween", {"rate"}, 1, true},
       {"LayoutPose", {"rate"}, 1, true},
       {"LayoutTravel", {"rate"}, 1, true},
@@ -75,144 +67,232 @@ const std::vector<DirectRef>& direct_refs() {
 
 /// Where a value sits: for diagnostics and for its consumer's rules.
 struct Context {
-  std::string path;
+  /// One step from the package down to the value: a field, and the item or the union's member it holds.
+  struct Step {
+    const Step* up = nullptr;
+    std::string_view field;
+    std::int64_t item = -1;
+    std::string_view member;
+  };
+  const Step* at = nullptr;  // steps on the walk's stack: a path is written out only where a diagnostic says it
   std::int64_t node = -1;
   const flatbuffers::Table* provenance = nullptr;
-  std::string sink;          // "Table.field" of the enclosing baked sink, if any
+  const std::string* sink = nullptr;  // "Table.field" of the enclosing baked sink, if any
   std::uint32_t params = 0;  // the domain parameters an ExprRef here may read
   std::uint32_t components = 0;  // inside a Track: its property's component count
+  bool of_row = false;    // a Column's formula: a Column leaf may stand here
   bool captures = false;  // a ProgressClip's value, a WarpClip's map or a StepClip's step: a captured read may stand here
+
+  /// "field.field[item].field<Member>"
+  std::string path() const {
+    std::vector<const Step*> steps;
+    for (const Step* s = at; s; s = s->up) steps.push_back(s);
+    std::string out;
+    for (auto s = steps.rbegin(); s != steps.rend(); ++s) {
+      if (!out.empty()) out += '.';
+      out += (*s)->field;
+      if ((*s)->item >= 0) out += "[" + std::to_string((*s)->item) + "]";
+      if (!(*s)->member.empty()) out += "<" + std::string((*s)->member) + ">";
+    }
+    return out;
+  }
 };
 
-/// Walks a package by the binary schema, calling `ref` on every expression it names:
-/// each ExprRef table (with the parameters its consumer defines) and the raw node
-/// indices of ParametricCurve, ParametricSurface and the rates (Tween, LayoutPose, LayoutTravel).
-class Walker {
+/// What the walk below needs of the binary schema, read from it once: of each table the fields that name an
+/// expression, and those under which a table that names one can lie. Every other field is never looked at.
+class WalkPlan {
  public:
-  using Visit = std::function<void(std::span<const std::uint32_t> outputs, const Context&)>;
+  struct Table;
+  struct Index {  // a field that names an ExprGraph node itself (DirectRef)
+    const reflection::Field* field;
+    std::uint32_t params;
+    bool optional;
+    std::string sink;  // "Table.field" when the field is a baked sink
+  };
+  struct Field {
+    enum class Kind : std::uint8_t { Table, Tables, Union } kind = Kind::Table;
+    const reflection::Field* field = nullptr;
+    const Table* table = nullptr;                // Table and Tables
+    std::uint16_t type_offset = 0;               // Union: its hidden type field's
+    std::vector<const Table*> members;           // Union: by type; null for one that leads to no expression
+    std::optional<std::uint32_t> params;         // the parameters this field defines
+    bool with_components = false;                // and the property's components
+    bool of_row = false, captures = false;
+    std::string sink;
+  };
+  struct Table {
+    const reflection::Object* object;
+    std::string_view name;
+    bool is_ref = false, is_node = false, is_track = false;
+    bool leads = false;  // to an expression
+    const reflection::Field* provenance = nullptr;
+    const reflection::Field* node = nullptr;     // the node a table that is not one is about
+    const reflection::Field* outputs = nullptr;  // an ExprRef's
+    std::string outputs_sink;
+    std::vector<Index> indices;
+    std::vector<Field> fields;
+  };
 
-  Walker(Visit visit, SinkRule is_sink)
-      : s_(ir::schema()),
-        expr_ref_(&ir::object("palladion.schema.ExprRef")),
-        node_(&ir::object("palladion.schema.Node")),
-        expr_clip_(&ir::object("palladion.schema.ExprClip")),
-        progress_clip_(&ir::object("palladion.schema.ProgressClip")),
-        warp_clip_(&ir::object("palladion.schema.WarpClip")),
-        step_clip_(&ir::object("palladion.schema.StepClip")),
-        track_(&ir::object("palladion.schema.Track")),
-        visit_(std::move(visit)),
-        is_sink_(std::move(is_sink)) {}
-
-  void table(const reflection::Object& o, const flatbuffers::Table& t, Context ctx) {
-    if (&o == expr_ref_) {
-      const reflection::Field* of = field_named(o, "outputs");
-      const auto* outputs = t.GetPointer<const flatbuffers::Vector<std::uint32_t>*>(of->offset());
-      std::vector<std::uint32_t> out;
-      if (outputs) out.assign(outputs->begin(), outputs->end());
-      if (ctx.sink.empty() && is_sink_(o, *of)) ctx.sink = "ExprRef.outputs";
-      visit_(out, ctx);
-      return;
-    }
-    if (const reflection::Field* pf = field_named(o, "provenance");
-        pf && pf->type()->base_type() == reflection::Obj)
-      if (const auto* p = t.GetPointer<const flatbuffers::Table*>(pf->offset())) ctx.provenance = p;
-    if (&o != node_)
-      if (const reflection::Field* nf = field_named(o, "node"); nf && flatbuffers::IsInteger(nf->type()->base_type())) {
-        const std::int64_t v = flatbuffers::GetAnyFieldI(t, *nf);
-        if (v >= 0) ctx.node = v;
-      }
-    raw_indices(o, t, ctx);
-    if (&o == track_) {
-      const auto& track = reinterpret_cast<const schema::Track&>(t);
-      const PropertyInfo* info = property_info(track.property());
-      ctx.components = info ? info->components : 0;
-    }
-
-    for (const reflection::Field* f : ir::fields_by_id(o)) {
-      Context c = ctx;
-      c.path += "." + f->name()->str();
-      if (c.sink.empty() && is_sink_(o, *f)) c.sink = std::string(short_name(o)) + "." + f->name()->str();
-      if (&o == expr_clip_ && f->name()->string_view() == "value") c.params = 1;  // clip-local time
-      // Progress, then the current value's components (C3 AD7).
-      if (&o == progress_clip_ && f->name()->string_view() == "value") {
-        c.params = 2 + ctx.components;  // and elapsed seconds (C3 AD13)
-        c.captures = true;
-      }
-      if (&o == warp_clip_ && f->name()->string_view() == "map") {
-        c.params = 3;  // progress, x, y
-        c.captures = true;
-      }
-      // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
-      if (&o == step_clip_ && f->name()->string_view() == "step") {
-        c.params = 3 + ctx.components;
-        c.captures = true;
-      }
-      const reflection::Type& type = *f->type();
-      switch (type.base_type()) {
-        case reflection::Obj: {
-          const reflection::Object& sub = *s_.objects()->Get(type.index());
-          if (sub.is_struct()) break;
-          if (const auto* st = t.GetPointer<const flatbuffers::Table*>(f->offset())) table(sub, *st, c);
-          break;
-        }
-        case reflection::Vector: {
-          if (type.element() != reflection::Obj) break;
-          const reflection::Object& sub = *s_.objects()->Get(type.index());
-          if (sub.is_struct()) break;
-          const auto* v = t.GetPointer<const flatbuffers::VectorOfAny*>(f->offset());
-          if (v == nullptr) break;
-          for (std::size_t i = 0; i < v->size(); ++i) {
-            Context e = c;
-            e.path += "[" + std::to_string(i) + "]";
-            if (&sub == node_) e.node = static_cast<std::int64_t>(i);
-            table(sub, *flatbuffers::GetAnyVectorElemPointer<const flatbuffers::Table>(v, i), e);
-          }
-          break;
-        }
-        case reflection::Union: {
-          const reflection::Object* member = union_member(s_, o, *f, t);
-          const auto* st = t.GetPointer<const flatbuffers::Table*>(f->offset());
-          if (member == nullptr || st == nullptr) break;
-          c.path += "<" + std::string(short_name(*member)) + ">";
-          table(*member, *st, c);
-          break;
-        }
-        default: break;
+  explicit WalkPlan(const SinkRule& is_sink) {
+    const auto* objects = ir::schema().objects();
+    tables_.resize(objects->size());
+    for (std::uint32_t i = 0; i < objects->size(); ++i) add(*objects->Get(i), tables_[i], is_sink);
+    for (bool more = true; more;) {  // tables hold one another, in circles too
+      more = false;
+      for (Table& t : tables_) {
+        if (t.leads) continue;
+        t.leads = std::any_of(t.fields.begin(), t.fields.end(), [](const Field& f) {
+          return (f.table && f.table->leads) ||
+                 std::any_of(f.members.begin(), f.members.end(), [](const Table* m) { return m && m->leads; });
+        });
+        more = more || t.leads;
       }
     }
+    for (Table& t : tables_) {
+      for (Field& f : t.fields)
+        for (const Table*& m : f.members)
+          if (m && !m->leads) m = nullptr;
+      std::erase_if(t.fields, [](const Field& f) {
+        return !(f.table && f.table->leads) &&
+               std::none_of(f.members.begin(), f.members.end(), [](const Table* m) { return m != nullptr; });
+      });
+    }
+  }
+  WalkPlan(const WalkPlan&) = delete;  // its tables point at one another
+  WalkPlan& operator=(const WalkPlan&) = delete;
+  const Table& of(const reflection::Object& o) const {
+    return *std::find_if(tables_.begin(), tables_.end(), [&](const Table& t) { return t.object == &o; });
   }
 
  private:
-  /// Fields that name ExprGraph nodes directly, with their domains.
-  void raw_indices(const reflection::Object& o, const flatbuffers::Table& t, const Context& ctx) {
-    const std::string_view name = short_name(o);
+  void add(const reflection::Object& o, Table& t, const SinkRule& is_sink) {
+    const reflection::Schema& s = ir::schema();
+    t.object = &o;
+    t.name = short_name(o);
+    if (o.is_struct()) return;
+    const auto sink = [&](const reflection::Field& f) {
+      return is_sink(o, f) ? std::string(t.name) + "." + f.name()->str() : std::string();
+    };
+    t.is_node = &o == &ir::object("palladion.schema.Node");
+    t.is_track = &o == &ir::object("palladion.schema.Track");
+    if (&o == &ir::object("palladion.schema.ExprRef")) {
+      t.is_ref = t.leads = true;
+      t.outputs = field_named(o, "outputs");
+      t.outputs_sink = sink(*t.outputs);
+      return;
+    }
+    if (const reflection::Field* f = field_named(o, "provenance"); f && f->type()->base_type() == reflection::Obj)
+      t.provenance = f;
+    if (!t.is_node)
+      if (const reflection::Field* f = field_named(o, "node"); f && flatbuffers::IsInteger(f->type()->base_type()))
+        t.node = f;
     for (const DirectRef& r : direct_refs()) {
-      if (r.table != name) continue;
-      for (const char* fname : r.fields) {
-        const reflection::Field* f = field_named(o, fname);
-        const auto v = static_cast<std::uint32_t>(flatbuffers::GetAnyFieldI(t, *f));
-        if (v == kNone && r.last_optional && fname == r.fields.back()) continue;
-        Context c = ctx;
-        c.path += std::string(".") + fname;
-        c.params = r.params;
-        if (c.sink.empty() && is_sink_(o, *f)) c.sink = std::string(name) + "." + fname;
-        const std::uint32_t one[1] = {v};
-        visit_(one, c);
+      if (r.table != t.name) continue;
+      for (const char* name : r.fields) {
+        const reflection::Field* f = field_named(o, name);
+        t.indices.push_back({f, r.params, r.last_optional && name == r.fields.back(), sink(*f)});
       }
+      t.leads = true;
+    }
+    for (const reflection::Field* f : ir::fields_by_id(o)) {
+      const reflection::Type& type = *f->type();
+      Field out;
+      out.field = f;
+      if (type.base_type() == reflection::Union) {
+        out.kind = Field::Kind::Union;
+        for (const reflection::Field* tf : *o.fields())
+          if (tf->id() + 1 == f->id() && tf->type()->base_type() == reflection::UType) out.type_offset = tf->offset();
+        if (out.type_offset == 0) continue;
+        for (const reflection::EnumVal* v : *s.enums()->Get(type.index())->values()) {
+          if (v->value() == 0 || v->union_type()->base_type() != reflection::Obj) continue;
+          out.members.resize(std::max(out.members.size(), std::size_t(v->value()) + 1));
+          out.members[std::size_t(v->value())] = &tables_[std::size_t(v->union_type()->index())];
+        }
+      } else if (type.base_type() == reflection::Obj ||
+                 (type.base_type() == reflection::Vector && type.element() == reflection::Obj)) {
+        if (s.objects()->Get(type.index())->is_struct()) continue;
+        if (type.base_type() == reflection::Vector) out.kind = Field::Kind::Tables;
+        out.table = &tables_[std::size_t(type.index())];
+      } else {
+        continue;
+      }
+      out.sink = sink(*f);
+      const std::string_view field = f->name()->string_view();
+      if (t.name == "ExprClip" && field == "value") out.params = 1;  // clip-local time
+      // Progress, then the current value's components (C3 AD7), and elapsed seconds (C3 AD13).
+      if (t.name == "ProgressClip" && field == "value") out.params = 2, out.with_components = out.captures = true;
+      if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
+      if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
+      // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
+      if (t.name == "StepClip" && field == "step") out.params = 3, out.with_components = out.captures = true;
+      t.fields.push_back(std::move(out));
     }
   }
 
-  const reflection::Schema& s_;
-  const reflection::Object* expr_ref_;
-  const reflection::Object* node_;
-  const reflection::Object* expr_clip_;
-  const reflection::Object* progress_clip_;
-  const reflection::Object* warp_clip_;
-  const reflection::Object* step_clip_;
-  const reflection::Object* track_;
-  Visit visit_;
-  SinkRule is_sink_;
+  std::vector<Table> tables_;  // as the schema's objects, which hold one another by index
 };
+
+/// Walks a package by the plan, calling `visit` on every expression it names: each ExprRef table
+/// (with the parameters its consumer defines) and the raw node indices of ParametricCurve,
+/// ParametricSurface and the rates (Tween, LayoutPose, LayoutTravel).
+template <class Visit>
+void walk(const WalkPlan::Table& o, const flatbuffers::Table& t, Context ctx, const Visit& visit) {
+  if (o.is_ref) {
+    const auto* outputs = t.GetPointer<const flatbuffers::Vector<std::uint32_t>*>(o.outputs->offset());
+    if (!ctx.sink && !o.outputs_sink.empty()) ctx.sink = &o.outputs_sink;
+    visit(outputs ? std::span<const std::uint32_t>(outputs->data(), outputs->size()) : std::span<const std::uint32_t>(), ctx);
+    return;
+  }
+  if (o.provenance)
+    if (const auto* p = t.GetPointer<const flatbuffers::Table*>(o.provenance->offset())) ctx.provenance = p;
+  if (o.node)
+    if (const std::int64_t v = flatbuffers::GetAnyFieldI(t, *o.node); v >= 0) ctx.node = v;
+  for (const WalkPlan::Index& x : o.indices) {
+    const std::uint32_t one[1] = {static_cast<std::uint32_t>(flatbuffers::GetAnyFieldI(t, *x.field))};
+    if (one[0] == kNone && x.optional) continue;
+    const Context::Step step{ctx.at, x.field->name()->string_view(), -1, {}};
+    Context c = ctx;
+    c.at = &step;
+    c.params = x.params;
+    if (!c.sink && !x.sink.empty()) c.sink = &x.sink;
+    visit(one, c);
+  }
+  if (o.is_track) {
+    const PropertyInfo* info = property_info(reinterpret_cast<const schema::Track&>(t).property());
+    ctx.components = info ? info->components : 0;
+  }
+  for (const WalkPlan::Field& f : o.fields) {
+    const auto* held = t.GetPointer<const flatbuffers::Table*>(f.field->offset());
+    if (held == nullptr) continue;
+    Context::Step step{ctx.at, f.field->name()->string_view(), -1, {}};
+    Context c = ctx;
+    c.at = &step;
+    if (!c.sink && !f.sink.empty()) c.sink = &f.sink;
+    if (f.params) c.params = *f.params + (f.with_components ? ctx.components : 0);
+    c.captures = c.captures || f.captures;
+    c.of_row = f.of_row;
+    switch (f.kind) {
+      case WalkPlan::Field::Kind::Table: walk(*f.table, *held, c, visit); break;
+      case WalkPlan::Field::Kind::Tables: {
+        const auto& v = *reinterpret_cast<const flatbuffers::Vector<flatbuffers::Offset<flatbuffers::Table>>*>(held);
+        for (std::uint32_t i = 0; i < v.size(); ++i) {
+          step.item = i;
+          if (f.table->is_node) c.node = i;
+          walk(*f.table, *v.Get(i), c, visit);
+        }
+        break;
+      }
+      case WalkPlan::Field::Kind::Union: {
+        const std::uint8_t type = t.GetField<std::uint8_t>(f.type_offset, 0);
+        const WalkPlan::Table* member = type < f.members.size() ? f.members[type] : nullptr;
+        if (member == nullptr) break;
+        step.member = member->name;
+        walk(*member, *held, c, visit);
+        break;
+      }
+    }
+  }
+}
 
 bool baked_sink_attribute(const reflection::Object&, const reflection::Field& f) {
   return ir::has_attribute(f, "baked_sink");
@@ -337,6 +417,13 @@ bool is_slot(const schema::Node& n) {
   return p && p->source_type() == schema::PathSource::PathChoice;
 }
 
+/// Whether a node of this kind draws in 2D, or holds nodes that may: what can show as one (package.fbs Node.blend).
+bool shows_in_2d(schema::NodeKind kind) {
+  using K = schema::NodeKind;
+  return kind == K::Group || kind == K::FlexContainer || kind == K::GridContainer || kind == K::Path2D ||
+         kind == K::Text || kind == K::Equation || kind == K::Glyph;
+}
+
 /// Whether property `id` is one valid on some node kinds only, and `n` is of none of them.
 bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
   const schema::NodeKind kind = n.kind_type();
@@ -344,6 +431,31 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::TrimStart:
     case schema::PropertyId::TrimEnd: return kind != schema::NodeKind::Path2D && kind != schema::NodeKind::Glyph;
     case schema::PropertyId::Choice: return kind != schema::NodeKind::Glyph && !is_slot(n);  // C3 AD9; a redraw slot
+    case schema::PropertyId::StopOffset: return kind != schema::NodeKind::GradientStop;
+    case schema::PropertyId::GradientFrom:
+    case schema::PropertyId::GradientTo:
+      return kind != schema::NodeKind::LinearGradient && kind != schema::NodeKind::RadialGradient;
+    case schema::PropertyId::ColorByShare: {
+      const schema::Surface* s = n.kind_as_Surface();
+      return !s || !s->color_by();
+    }
+    case schema::PropertyId::Power: {
+      const schema::Light* l = n.kind_as_Light();
+      return !l || l->kind() != schema::LightKind::Rectangle;
+    }
+    case schema::PropertyId::Illuminance: {
+      const schema::Light* l = n.kind_as_Light();
+      return l && l->kind() == schema::LightKind::Rectangle;
+    }
+    case schema::PropertyId::HorizonColor:
+    case schema::PropertyId::GroundColor: {
+      const schema::Light* l = n.kind_as_Light();
+      return !l || l->kind() != schema::LightKind::Sky;
+    }
+    case schema::PropertyId::LayerOpacity: return !shows_in_2d(kind);
+    case schema::PropertyId::BlurSigma: return kind != schema::NodeKind::SoftPicture;
+    case schema::PropertyId::ShaderElement: return kind != schema::NodeKind::ShaderValue;
+    case schema::PropertyId::ShaderReach: return kind != schema::NodeKind::Shader;
     default: return false;
   }
 }
@@ -379,6 +491,37 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   auto kind_name = [&](std::uint32_t i) { return std::string(schema::EnumNameNodeKind(nodes->Get(i)->kind_type())); };
   for (const auto& [i, id] : wrong) {
     const schema::NodeKind kind = nodes->Get(i)->kind_type();
+    if (id == P::ColorByShare) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): color_by_share", " is a surface's that is coloured by value", "");
+      continue;
+    }
+    if (id == P::Power || id == P::Illuminance || id == P::HorizonColor || id == P::GroundColor) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::Power         ? " is a Rectangle light's strength, in lumens"
+             : id == P::Illuminance ? " is not a Rectangle light's strength; its Power is, in lumens"
+                                    : " is a Sky's",
+             "");
+      continue;
+    }
+    if (id == P::BlurSigma) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): blur_sigma", " is a SoftPicture's", "");
+      continue;
+    }
+    if (id == P::ShaderElement || id == P::ShaderReach) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : " is a Shader's", "");
+      continue;
+    }
+    if (id == P::StopOffset || id == P::GradientFrom || id == P::GradientTo) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::StopOffset ? " is a GradientStop's place" : " is an end of a LinearGradient or a RadialGradient", "");
+      continue;
+    }
+    if (id == P::LayerOpacity) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): layer_opacity",
+             " fades the picture of what a node draws in 2D; this one draws nothing there", "");
+      continue;
+    }
     const bool choice = id == P::Choice;
     const std::string what = "node " + std::to_string(i) + " (" + kind_name(i) + "): " +
                              std::string(property_info(id)->name) +
@@ -399,6 +542,373 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                  kind_name(e.node()) + "), which selects the item a Glyph draws",
              "; this node is not a Glyph or a redraw slot (a PathChoice Path2D)", " (C3 AD9)");
     }
+  return ok;
+}
+
+// ------------------------------------------------------------------ paints, blend modes, clips and masks (C2)
+
+/// What a use, a definition and a stop may name and lie under (package.fbs), where a clip and a mask may be, and where a
+/// definition, a blend mode or a group that shows as one can be drawn. Of all these only a SoftPicture can lead back to
+/// what uses it.
+bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using K = schema::NodeKind;
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  if (nodes == nullptr) return true;
+  const std::uint32_t count = nodes->size();
+  bool ok = true;
+  const auto refuse = [&](const ir::DiagnosticCode& code, std::uint32_t i, const std::string& what) {
+    ir::Diagnostic& x = d.add(code, what);
+    Context ctx;
+    ctx.node = i;
+    locate(x, pkg, ctx);
+    ok = false;
+  };
+  const auto kind = [&](std::uint32_t i) { return nodes->Get(i)->kind_type(); };
+  const auto name = [&](std::uint32_t i) {
+    return "node " + std::to_string(i) + " (" + schema::EnumNameNodeKind(kind(i)) + ")";
+  };
+  const auto named = [&](std::uint32_t i) {
+    return i < count ? name(i) : "node " + std::to_string(i) + ", which the composition does not have";
+  };
+  const auto parent = [&](std::uint32_t i) {  // -1 for a root, and where it does not precede its child (refused later)
+    const std::int32_t up = nodes->Get(i)->parent();
+    return up < std::int32_t(i) ? up : -1;
+  };
+  std::vector<char> card(count, 0);
+  std::optional<std::uint32_t> solid;  // the first node with 3D content
+  const auto draws = [&](std::uint32_t i) {
+    return kind(i) == K::Path2D || kind(i) == K::Text || kind(i) == K::Equation || kind(i) == K::Glyph;
+  };
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    const std::int32_t up = parent(i);
+    card[i] = n.embedding() == schema::Embedding::Inherit ? up >= 0 && card[std::size_t(up)]
+                                                          : n.embedding() == schema::Embedding::PlanarInWorld;
+    if (!solid && (kind(i) == K::Surface || (card[i] && draws(i)))) solid = i;
+  }
+  // Per node: a node with 3D content at or below it, or -1; its clip and its mask; whether it shows as one with its
+  // draws blending among themselves alone, whatever blend mode it has itself, and whether it lies inside one that does.
+  std::vector<std::int64_t> solid_in(count, -1), clip(count, -1), mask(count, -1);
+  std::vector<char> alone(count, 0), inside(count, 0), layered(count, 0);
+  for (std::uint32_t i = count; i-- > 0;) {
+    const std::int32_t up = parent(i);
+    if (kind(i) == K::Surface || (card[i] && draws(i))) solid_in[i] = i;
+    if (up >= 0 && solid_in[i] >= 0) solid_in[std::size_t(up)] = solid_in[i];
+  }
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (const auto* props = nodes->Get(i)->properties())
+      for (const schema::Property* p : *props)
+        if (p->id() == schema::PropertyId::LayerOpacity) {
+          const schema::Constant* c = p->value_as_Constant();
+          layered[i] = !(c && c->values() && c->values()->size() == 1 && c->values()->Get(0) == 1);
+        }
+  if (const auto* tracks = comp->tracks())
+    for (const schema::Track* tr : *tracks)
+      if (tr->property() == schema::PropertyId::LayerOpacity && tr->node() < count && tr->clips() && tr->clips()->size())
+        layered[tr->node()] = 1;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (n.mask_kind() == schema::MaskKind::None)
+      refuse(ir::code("GROUP_INVALID"), i, name(i) + " has a mask_kind of None; a group without a mask has no Mask child");
+    if (n.part() == schema::Part::Content) continue;
+    const std::int32_t up = parent(i);
+    if (n.part() == schema::Part::Source) {
+      if (!shows_in_2d(kind(i)))
+        refuse(ir::code("GROUP_INVALID"), i, name(i) + ", a source for pictures, draws nothing in 2D");
+      else if (up >= 0 && kind(std::uint32_t(up)) != K::Group && kind(std::uint32_t(up)) != K::FlexContainer &&
+               kind(std::uint32_t(up)) != K::GridContainer)
+        refuse(ir::code("GROUP_INVALID"), i, name(i) + ", a source for pictures, lies under " + name(std::uint32_t(up)) +
+                                                 "; it is a root, or a child of a Group, FlexContainer or GridContainer");
+      else if (solid_in[i] >= 0)
+        refuse(ir::code("GROUP_UNSUPPORTED"), i, name(i) + ", a source for pictures, holds 3D content, " +
+                                                     name(std::uint32_t(solid_in[i])) + ", which no 2D picture can hold");
+      continue;
+    }
+    const bool clips = n.part() == schema::Part::Clip;
+    const std::string what = name(i) + (clips ? ", a clip," : ", a mask,");
+    if (up < 0 || (kind(std::uint32_t(up)) != K::Group && kind(std::uint32_t(up)) != K::FlexContainer &&
+                   kind(std::uint32_t(up)) != K::GridContainer)) {
+      refuse(ir::code("GROUP_INVALID"), i,
+             what + (up < 0 ? " has no parent" : " lies under " + name(std::uint32_t(up))) +
+                 "; it acts on the Group, FlexContainer or GridContainer it is a child of");
+      continue;
+    }
+    std::int64_t& held = (clips ? clip : mask)[std::size_t(up)];
+    if (held >= 0)
+      refuse(ir::code("GROUP_INVALID"), i, what + " is the second one of " + name(std::uint32_t(up)) + ", after " +
+                                               name(std::uint32_t(held)) + "; a group has one of each. " +
+                                               (clips ? "Put a group inside the group, or combine the two shapes"
+                                                      : "Put both under one Group and make that the mask"));
+    held = i;
+    if (!shows_in_2d(kind(i)))
+      refuse(ir::code("GROUP_INVALID"), i, what + " draws nothing in 2D");
+    else if (clips && (kind(i) != K::Path2D || n.kind_as_Path2D()->source_type() == schema::PathSource::LatticeLines ||
+                       n.kind_as_Path2D()->source_type() == schema::PathSource::NONE))
+      refuse(ir::code("GROUP_INVALID"), i, what + " is no one path; make several shapes, or a text, the group's mask");
+    if (n.blend() != schema::BlendMode::Normal || (clips && (n.isolate() || layered[i])))
+      refuse(ir::code("GROUP_INVALID"), i,
+             what + (clips ? " has a blend mode, an isolate or a layer_opacity of its own, and shows nowhere"
+                           : " has a blend mode, and lies on nothing it could blend with"));
+  }
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    const std::int32_t up = parent(i);
+    if (up >= 0 && nodes->Get(std::uint32_t(up))->part() == schema::Part::Clip && !is_definition(kind(i)))
+      refuse(ir::code("GROUP_INVALID"), i, name(i) + " lies under a clip, which holds nothing");
+    alone[i] = n.isolate() || layered[i] || mask[i] >= 0;
+    // What only pictures show lies on nothing of the frame's.
+    inside[i] = n.part() == schema::Part::Source || (up >= 0 && (alone[std::size_t(up)] || inside[std::size_t(up)] ||
+                            nodes->Get(std::uint32_t(up))->blend() != schema::BlendMode::Normal));
+    if (!alone[i] && clip[i] < 0) continue;
+    const std::string what = name(i) + " shows as one (" +
+                             (clip[i] >= 0   ? "it has a clip"
+                              : mask[i] >= 0 ? "it has a mask"
+                              : layered[i]   ? "it has a layer_opacity"
+                                             : "it is isolated") + "), ";
+    if (!shows_in_2d(kind(i)))
+      refuse(ir::code("GROUP_INVALID"), i, what + "and draws nothing in 2D");
+    else if (card[i])
+      refuse(ir::code("GROUP_UNSUPPORTED"), i, what + "which on an in-world card is not drawn yet");
+    else if (solid_in[i] >= 0)
+      refuse(ir::code("GROUP_UNSUPPORTED"), i,
+             what + "and holds 3D content, " + name(std::uint32_t(solid_in[i])) + ", which no 2D picture can hold");
+  }
+  // What the picture of a source shows: per source in use, the sources its nodes paint with, and its first lattice.
+  std::map<std::uint32_t, std::vector<std::uint32_t>> leads;
+  std::map<std::uint32_t, std::int64_t> lattice;
+  const auto source_of = [&](const schema::PaintUse* use) -> std::int64_t {  // of a SoftPicture with a source; else -1
+    if (!use || use->node() >= count) return -1;
+    const schema::SoftPicture* soft = nodes->Get(use->node())->kind_as_SoftPicture();
+    return soft && soft->source() < count ? std::int64_t(soft->source()) : -1;
+  };
+  std::vector<std::vector<std::uint32_t>> below;
+  const std::function<void(std::uint32_t)> look_into = [&](std::uint32_t source) {
+    if (leads.count(source)) return;
+    if (below.empty()) {
+      below.resize(count);
+      for (std::uint32_t i = 0; i < count; ++i)
+        if (const std::int32_t up = parent(i); up >= 0) below[std::size_t(up)].push_back(i);
+    }
+    auto& out = leads[source];
+    std::int64_t& lines = lattice[source] = -1;
+    std::vector<std::uint32_t> stack{source};
+    while (!stack.empty()) {
+      const std::uint32_t m = stack.back();
+      stack.pop_back();
+      if (const schema::Path2D* path = nodes->Get(m)->kind_as_Path2D()) {
+        for (const schema::PaintUse* use : {path->fill_paint(), path->stroke_paint()})
+          if (const std::int64_t s = source_of(use); s >= 0) out.push_back(std::uint32_t(s));
+        if (lines < 0 && path->source_type() == schema::PathSource::LatticeLines) lines = m;
+      }
+      for (std::uint32_t c : below[m])
+        if (nodes->Get(c)->part() != schema::Part::Source) stack.push_back(c);
+    }
+    for (std::size_t k = 0; k < out.size(); ++k) look_into(out[k]);  // by index: `out` stays, a map moves nothing
+  };
+  // Whether the picture of `source` leads back to it.
+  const auto circular = [&](std::uint32_t source) {
+    std::vector<std::uint32_t> stack = leads[source];
+    std::set<std::uint32_t> seen;
+    while (!stack.empty()) {
+      const std::uint32_t s = stack.back();
+      stack.pop_back();
+      if (s == source) return true;
+      if (seen.insert(s).second) stack.insert(stack.end(), leads[s].begin(), leads[s].end());
+    }
+    return false;
+  };
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    const std::int32_t up = parent(i);
+    if (const schema::SoftPicture* soft = n.kind_as_SoftPicture()) {
+      const std::uint32_t source = soft->source();
+      if (source >= count || !shows_in_2d(kind(source)) || nodes->Get(source)->part() == schema::Part::Clip) {
+        refuse(ir::code("PAINT_INVALID"), i,
+               name(i) + " is the picture of " + named(source) +
+                   (source < count && nodes->Get(source)->part() == schema::Part::Clip ? ", a clip, which shows nowhere"
+                                                                                       : ", which draws nothing in 2D"));
+      } else {
+        look_into(source);
+        if (solid_in[source] >= 0)
+          refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " is the picture of " + name(source) + ", which holds 3D content, " +
+                                                       name(std::uint32_t(solid_in[source])) + "; no 2D picture can hold it");
+        else if (lattice[source] >= 0)
+          refuse(ir::code("PAINT_UNSUPPORTED"), i,
+                 name(i) + " is the picture of " + name(source) + ", which holds LatticeLines, " +
+                     name(std::uint32_t(lattice[source])) + ", whose lines are drawn for the frame's view");
+        else if (circular(source))
+          refuse(ir::code("PAINT_INVALID"), i, name(i) + " is the picture of " + name(source) +
+                                                   ", which holds a path painted with it, directly or through other pictures");
+      }
+      if (soft->inverse() && !soft->tinted())
+        refuse(ir::code("PAINT_INVALID"), i, name(i) + " is an inverse that is not tinted; the inverse of a picture has no colours of its own");
+      if (soft->interpolation() != schema::Interpolation::Encoded && soft->interpolation() != schema::Interpolation::Linear)
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " is blurred in OkLab; a blur takes its means in Encoded or Linear");
+      if (const auto* props = n.properties())
+        for (const schema::Property* p : *props)
+          if (const schema::Constant* c = p->id() == schema::PropertyId::BlurSigma ? p->value_as_Constant() : nullptr; c && c->values())
+            for (const double v : *c->values())
+              if (!(v >= 0)) {
+                refuse(ir::code("PAINT_INVALID"), i, name(i) + " has a blur_sigma below 0");
+                break;
+              }
+    }
+    const bool stop = kind(i) == K::GradientStop, in_list = up >= 0 && kind(std::uint32_t(up)) == K::StopList;
+    if (stop != in_list)
+      refuse(ir::code("PAINT_INVALID"), i,
+             name(i) + (stop ? " lies under no StopList" : " lies under a StopList, which holds GradientStops alone"));
+    if (up >= 0 && kind(std::uint32_t(up)) == K::GradientStop)
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under a GradientStop, which holds nothing");
+    if (const std::uint32_t list = stops_of(n); list != 0xFFFFFFFFu && (list >= count || kind(list) != K::StopList))
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + " takes its stops from " + named(list) + "; a gradient's stops are a StopList");
+    const schema::Path2D* path = n.kind_as_Path2D();
+    if (path && path->source_type() == schema::PathSource::NONE) {
+      const schema::PaintUse* use = path->fill_paint();
+      const schema::SoftPicture* soft = use && use->node() < count ? nodes->Get(use->node())->kind_as_SoftPicture() : nullptr;
+      if (!soft || soft->inverse())
+        refuse(ir::code("PACKAGE_INVALID"), i,
+               name(i) + " is a Path2D with no source; only one whose fill is a SoftPicture that is not inverse has none");
+      else if (path->stroke_paint())
+        refuse(ir::code("PAINT_INVALID"), i, name(i) + "'s stroke paint has no path to paint: the node has no source");
+    }
+    for (const bool fill : {true, false}) {
+      const schema::PaintUse* use = !path ? nullptr : fill ? path->fill_paint() : path->stroke_paint();
+      if (!use) continue;
+      const std::string what = name(i) + "'s " + (fill ? "fill" : "stroke") + " paint";
+      const std::uint32_t of = use->node();
+      const bool soft = of < count && kind(of) == K::SoftPicture, image = of < count && kind(of) == K::ImagePaint;
+      if (of >= count || (kind(of) != K::LinearGradient && kind(of) != K::RadialGradient && !soft && !image)) {
+        refuse(ir::code("PAINT_INVALID"), i, what + " uses " + named(of) + ", which is no gradient, SoftPicture or ImagePaint");
+        continue;
+      }
+      if (use->place())
+        for (const double v : *use->place()->m())
+          if (!std::isfinite(v)) {
+            refuse(ir::code("PAINT_INVALID"), i, what + "'s place holds a number that is not finite");
+            break;
+          }
+      const std::string a = soft ? " is a picture" : image ? " is an image" : " is a gradient";
+      if (soft && use->unit() != schema::PaintUnit::User)
+        refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies where its source lies, in no box; its unit is User");
+      if (card[i])
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + a + " on an in-world card, which is not drawn yet");
+      else if (path->source_type() == schema::PathSource::LatticeLines)
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + a + " on LatticeLines, whose lines have a colour alone");
+    }
+    if (n.blend() == schema::BlendMode::Normal) continue;
+    const std::string what = name(i) + " blends by " + schema::EnumNameBlendMode(n.blend()) + ", ";
+    if (!shows_in_2d(kind(i)))
+      refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "and draws nothing in 2D");
+    else if (card[i])
+      refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "which on an in-world card is not drawn yet");
+    else if (solid_in[i] >= 0)
+      refuse(ir::code("BLEND_UNSUPPORTED"), i,
+             what + "and holds 3D content, " + name(std::uint32_t(solid_in[i])) + ", which no 2D picture can hold");
+    else if (solid && n.blend() != schema::BlendMode::Plus && !inside[i])
+      refuse(ir::code("BLEND_UNSUPPORTED"), i,
+             what + "in a scene with 3D content, " + name(*solid) +
+                 ", over which only Normal and Plus can be drawn yet. Isolate a group around it and what it is to blend with");
+  }
+  return ok;
+}
+
+// ------------------------------------------------------------------ surfaces coloured by value (C5)
+
+/// What a ColorBy holds (package.fbs). Its formula, an expression, is checked with the others.
+std::string shortest(double v);
+
+bool check_colors(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using V = schema::SurfaceValue;
+  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+  bool ok = true;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
+    const schema::ColorBy* c = s ? s->color_by() : nullptr;
+    if (!c) continue;
+    const auto refuse = [&](const std::string& what) {
+      Context ctx;
+      ctx.node = i;
+      locate(d.add(ir::code("SURFACE_COLOR_INVALID"), "node " + std::to_string(i) + "'s colour by value " + what), pkg, ctx);
+      ok = false;
+    };
+    const bool formula = c->value() == V::Formula, vertex = c->value() == V::Vertex;
+    if (c->value() > V::MAX || c->interpolation() > schema::Interpolation::MAX) refuse("names no value or no way to mix");
+    if (formula != (c->formula() != 0xFFFFFFFFu)) refuse(formula ? "has no formula" : "has a formula that nothing reads");
+    if ((formula && !s->source_as_ParametricSurface()) || (vertex && !s->source_as_MeshResource()))
+      refuse("reads " + std::string(schema::EnumNameSurfaceValue(c->value())) + ", which a surface of this kind has not");
+    if (!std::isfinite(c->low()) || !std::isfinite(c->high()) || (c->automatic() && (c->low() != 0 || c->high() != 0)))
+      refuse("has a range that is not finite, or one beside the build's");
+    const auto* palette = c->palette();
+    if (!palette || palette->size() == 0) refuse("has no colours");
+    double last = 0;
+    for (std::uint32_t k = 0; palette && k < palette->size(); ++k) {
+      const schema::PaletteStop& p = *palette->Get(k);
+      const auto unit = [](double v) { return v >= 0 && v <= 1; };
+      if (!(p.place() >= last && p.place() <= 1) || !unit(p.color().x()) || !unit(p.color().y()) || !unit(p.color().z())) {
+        refuse("has a place or a colour outside [0, 1], or a place before the one it follows (colour " + std::to_string(k) + ")");
+        break;
+      }
+      last = p.place();
+    }
+  }
+  return ok;
+}
+
+/// What a surface's images are (package.fbs SurfaceMap). What a mesh must bring for them is its resource's (scene.cpp).
+bool check_maps(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using M = schema::SurfaceMapKind;
+  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+  bool ok = true;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const auto refuse = [&](const std::string& what, const ir::DiagnosticCode& code) {
+      Context ctx;
+      ctx.node = i;
+      locate(d.add(code, "node " + std::to_string(i) + what), pkg, ctx);
+      ok = false;
+    };
+    const auto invalid = [&](const std::string& what) { refuse(what, ir::code("SURFACE_MAP_INVALID")); };
+    const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
+    if (!s) continue;
+    std::int32_t last = -1;
+    for (std::uint32_t k = 0; s->maps() && k < s->maps()->size(); ++k) {
+      const schema::SurfaceMap& m = *s->maps()->Get(k);
+      if (m.kind() > M::MAX || std::int32_t(m.kind()) <= last) {
+        invalid(" has an image of no kind there is, two of a kind, or images out of the order of their kinds");
+        break;
+      }
+      last = std::int32_t(m.kind());
+      const std::string what = "'s " + std::string(schema::EnumNameSurfaceMapKind(m.kind())) + " image ";
+      const schema::PaintUse* use = m.paint();
+      if (!use || use->node() >= nodes->size()) {
+        invalid(what + "names no definition");
+        continue;
+      }
+      const schema::ImagePaint* image = nodes->Get(use->node())->kind_as_ImagePaint();
+      if (!image) {
+        refuse(what + "is a " + schema::EnumNameNodeKind(nodes->Get(use->node())->kind_type()) +
+                   "; of the paints only an ImagePaint can lie on a surface yet", ir::code("PAINT_UNSUPPORTED"));
+        continue;
+      }
+      if (image->tinted() || use->unit() != schema::PaintUnit::User) invalid(what + "is tinted, or lies in a box: a surface has neither");
+      if (use->place())
+        for (const double v : *use->place()->m())
+          if (!std::isfinite(v)) {
+            invalid(what + "has a place that is not finite");
+            break;
+          }
+      const bool leans = m.kind() == M::Normal, shades = m.kind() == M::Occlusion;
+      if (!(m.strength() >= 0) || !std::isfinite(m.strength()) || (shades && m.strength() > 1) || (!leans && !shades && m.strength() != 1))
+        invalid(what + "has a strength of " + shortest(m.strength()) + (leans ? "; one is 0 or more" : shades ? "; one is from 0 to 1" : ", which only a normal and an occlusion have"));
+      if (m.alpha() && m.kind() != M::Color) invalid(what + "gives an alpha, which only a Color does");
+      if (m.uv_set() > (s->source_as_MeshResource() ? 1 : 0)) invalid(what + "lies by a set of coordinates the surface does not have");
+      if (m.kind() == M::Color && s->color_by()) invalid(what + "stands beside a colour by value, which is the surface's colour");
+    }
+    const bool cuts = last == std::int32_t(M::Cut);
+    if (cuts ? !(s->cut() > 0 && s->cut() <= 1) : s->cut() != 0)
+      invalid(cuts ? " is cut out where an opacity is below " + shortest(s->cut()) + ", which is not over 0 and at most 1"
+                  : std::string(" has a cut and no Cut image"));
+  }
   return ok;
 }
 
@@ -1222,6 +1732,15 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::Equation:
       case schema::NodeKind::Glyph:
       case schema::NodeKind::Tracker:
+      case schema::NodeKind::GradientStop:
+      case schema::NodeKind::StopList:
+      case schema::NodeKind::LinearGradient:
+      case schema::NodeKind::RadialGradient:
+      case schema::NodeKind::SoftPicture:
+      case schema::NodeKind::ImagePaint:
+      case schema::NodeKind::Shader:
+      case schema::NodeKind::ShaderValue:
+      case schema::NodeKind::Table:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
         break;
@@ -1319,7 +1838,7 @@ std::optional<PathPointsMemo> hashed_points_memo(const ir::Container& container)
     std::mutex mutex;
     std::set<ir::Hash> finite;
   };
-  static Set set;
+  static Set& set = *new Set;
   const ir::Container* c = &container;
   return PathPointsMemo{
       [c](std::uint32_t r) {
@@ -1666,40 +2185,57 @@ bool check_deferred_choices(const ir::Container& package, std::span<const std::u
 }
 
 namespace {
-bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink,
-                          std::vector<NodeFacts>* through_out, const PackageResources* resources = nullptr,
+bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const WalkPlan& plan,
+                          CheckedExpressions* made, const PackageResources* resources = nullptr,
                           std::vector<std::uint32_t>* deferred = nullptr);
+
+/// The schema's own rule (SinkRule), planned once.
+const WalkPlan& schema_plan() {
+  static const WalkPlan plan(baked_sink_attribute);
+  return plan;
+}
 }  // namespace
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
-  return validate_expressions(pkg, diagnostics, baked_sink_attribute, nullptr);
+  return validate_expressions(pkg, diagnostics, schema_plan(), nullptr);
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics,
-                          const PackageResources& resources, std::vector<std::uint32_t>* deferred) {
+                          const PackageResources& resources, std::vector<std::uint32_t>* deferred,
+                          std::optional<ReadGraph>* order) {
   if (deferred) deferred->clear();
-  return validate_expressions(pkg, diagnostics, baked_sink_attribute, nullptr, &resources, deferred);
+  if (order) order->reset();
+  CheckedExpressions made;
+  const bool ok = validate_expressions(pkg, diagnostics, schema_plan(), &made, &resources, deferred);
+  if (order) *order = std::move(made.order);
+  return ok;
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics,
-                          std::vector<NodeFacts>& through, const PackageResources* resources) {
-  through.clear();
-  return validate_expressions(pkg, diagnostics, baked_sink_attribute, &through, resources);
+                          CheckedExpressions& made, const PackageResources* resources) {
+  made = {};
+  return validate_expressions(pkg, diagnostics, schema_plan(), &made, resources);
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink) {
-  return validate_expressions(pkg, diagnostics, is_sink, nullptr);
+  return validate_expressions(pkg, diagnostics, WalkPlan(is_sink), nullptr);
 }
 
 namespace {
-bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink,
-                          std::vector<NodeFacts>* through_out, const PackageResources* resources,
+bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const WalkPlan& plan,
+                          CheckedExpressions* made, const PackageResources* resources,
                           std::vector<std::uint32_t>* deferred) {
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
   // V2's checks, and the node kinds a trim or a choice may sit on (validate.h).
   bool members = check_path_attributes(pkg, diagnostics);
   members = check_property_kinds(pkg, diagnostics) && members;
+  members = check_paints(pkg, diagnostics) && members;
+  members = check_colors(pkg, diagnostics) && members;
+  members = check_maps(pkg, diagnostics) && members;
+  members = check_lights(pkg, diagnostics) && members;
+  members = check_shaders(pkg, diagnostics) && members;
+  members = check_tables(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)
@@ -1710,19 +2246,25 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   // one the set names, and every obstacle avoidance names exists.
   if (!check_layout(pkg, diagnostics)) return false;
   if (!check_view_group(pkg, diagnostics)) return false;
-  const Graph graph = from_schema(comp->expr());
+  CheckedExpressions here;
+  CheckedExpressions& to = made ? *made : here;
+  to.graph = from_schema(comp->expr());
+  const Graph& graph = to.graph;
   std::string error;
-  const std::vector<NodeFacts> own = validate(graph, error);
-  if (own.empty() && !graph.nodes.empty()) {
+  to.facts = validate(graph, error);
+  if (to.facts.empty() && !graph.nodes.empty()) {
     diagnostics.add(ir::code("PACKAGE_INVALID"), error);
     return false;
   }
+  if (!check_column_reads(pkg, graph, diagnostics)) return false;
   // Binding times through reads (reads.h), and the order they need: a cycle of
   // reads is EXPR_READ_CYCLE.
-  auto through = facts_through_reads(pkg, graph, own, diagnostics);
-  if (!through || !read_graph(pkg, graph, diagnostics)) return false;
-  const std::vector<NodeFacts>& facts = *through;
-  if (through_out) *through_out = facts;
+  auto through = facts_through_reads(pkg, graph, to.facts, diagnostics);
+  if (!through) return false;
+  to.through = std::move(*through);
+  to.order = read_graph(pkg, graph, diagnostics);
+  if (!to.order) return false;
+  const std::vector<NodeFacts>& facts = to.through;
   bool ok = check_choices(pkg, graph, facts, diagnostics, resources, deferred);
   // Per expression node, whether it reaches a captured read (C3 AD7: valid only where
   // a clip's start is), in one pass: operands precede their users (validate()).
@@ -1738,9 +2280,20 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
       holds_capture[i] = h;
     }
   }
-  Walker walker([&](std::span<const std::uint32_t> outputs, const Context& ctx) {
+  // The same of a value of a table: 1 where it names its row, 2 where it is of the row that is worked out there.
+  std::vector<char> holds_column;
+  if (comp->column_reads() && comp->column_reads()->size()) {
+    holds_column.assign(graph.nodes.size(), 0);
+    for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
+      const ExprNode& n = graph.nodes[i];
+      char h = n.op != ExprOp::Column ? 0 : n.a == kNone ? 2 : 1;
+      for (std::uint32_t o : n.operands()) h |= holds_column[o];
+      holds_column[i] = h;
+    }
+  }
+  const auto visit = [&](std::span<const std::uint32_t> outputs, const Context& ctx) {
     auto invalid = [&](const std::string& what) {
-      ir::Diagnostic& d = diagnostics.add(ir::code("PACKAGE_INVALID"), ctx.path.substr(1) + ": " + what);
+      ir::Diagnostic& d = diagnostics.add(ir::code("PACKAGE_INVALID"), ctx.path() + ": " + what);
       locate(d, pkg, ctx);
       ok = false;
     };
@@ -1757,6 +2310,17 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
                            "], a captured read, which is taken at a clip's start: valid only in a ProgressClip's "
                            "value, a WarpClip's map or a StepClip's step");
       }
+    if (!holds_column.empty() && !ctx.of_row)
+      for (std::uint32_t o : outputs) {
+        if (!holds_column[o]) continue;
+        const bool none = holds_column[o] & 2;
+        ir::Diagnostic& d = diagnostics.add(none ? ir::code("TABLE_INVALID") : ir::code("NOT_DRAWN_YET"),
+                                            ctx.path() + (none ? " reads a table's column of the row that is worked out, and none is here: name the row"
+                                                               : " reads a row of a table, which only a formula of a table's column does yet"));
+        locate(d, pkg, ctx);
+        ok = false;
+        return;
+      }
     for (std::uint32_t o : outputs) {
       const NodeFacts& f = facts[o];
       if (graph.nodes[o].type == ExprType::Tuple)
@@ -1767,18 +2331,18 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
                        ", but this field defines " + std::to_string(ctx.params) + " parameter(s)");
       // The bake that reads the scene: C3 V1, M4. A StepClip's step reads it by design
       // (C3 AD13): the step stage evaluates its reads, so it is no baked sink.
-      if (!ctx.sink.empty() && f.has_read) {
+      if (ctx.sink && f.has_read) {
         ir::Diagnostic& d = diagnostics.add(
             ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
-            ctx.sink + " is baked at build, and its value (" + ctx.path.substr(1) +
+            *ctx.sink + " is baked at build, and its value (" + ctx.path() +
                 ") reads another node, which a bake does not evaluate yet (C3 V1, M4)");
         locate(d, pkg, ctx);
         ok = false;
         return;
       }
     }
-  }, is_sink);
-  walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
+  };
+  walk(plan.of(ir::object_of<schema::ScenePackage>()), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{}, visit);
   return ok && refuse_spring_reads(pkg, diagnostics);
 }
 }  // namespace
@@ -1851,6 +2415,27 @@ bool check_narrations(const schema::ScenePackage& pkg, ir::Diagnostics& diagnost
     if (c->duration() <= 0) {
       fail("its duration is not positive");
       continue;
+    }
+    if (const auto* words = c->words()) {
+      // The code points of the text: every byte that does not continue one.
+      std::uint32_t points = 0, from = 0;
+      if (c->text())
+        for (const char ch : c->text()->string_view()) points += (static_cast<unsigned char>(ch) & 0xC0) != 0x80;
+      for (std::uint32_t w = 0; w < words->size(); ++w) {
+        const schema::SpokenWord* x = words->Get(w);
+        if (x->c0() < from || x->c1() <= x->c0() || x->c1() > points) {
+          fail("its word " + std::to_string(w) + " is not the text's next: code points " + std::to_string(x->c0()) +
+               " to " + std::to_string(x->c1()) + " after " + std::to_string(from) + ", of " + std::to_string(points));
+          break;
+        }
+        if (x->t0() < 0 || x->t1() < x->t0() || x->t1() > c->duration()) {
+          fail("its word " + std::to_string(w) + " is spoken from " + std::to_string(x->t0()) + " to " +
+               std::to_string(x->t1()) + " Flicks, which is not a span within the audio's " +
+               std::to_string(c->duration()));
+          break;
+        }
+        from = x->c1();
+      }
     }
     if (c->interval() >= count || !under[c->interval()]) {
       fail("its interval " + std::to_string(c->interval()) + " is not an interval under the timing's root");
@@ -1958,12 +2543,34 @@ bool check_generated(const schema::ScenePackage& pkg, ir::Diagnostics& diagnosti
            "characters, no segment ending in \".json\")");
     else if (!keys.insert(key).second)
       fail("its key is another generated clip's");
-    if (c->blob() != kUnbound) {
-      if (!blobs || c->blob() >= blobs->size())
-        fail("its blob " + std::to_string(c->blob()) + " is not in the package's blob table");
-      else if (!blobs->Get(c->blob())->role() || blobs->Get(c->blob())->role()->string_view() != "generated-video")
-        fail("its blob's role is not \"generated-video\"");
+    const auto named = [&](const std::string& what, std::uint32_t blob, std::string_view role) {
+      if (!blobs || blob >= blobs->size())
+        fail(what + " " + std::to_string(blob) + " is not in the package's blob table");
+      else if (!blobs->Get(blob)->role() || blobs->Get(blob)->role()->string_view() != role)
+        fail(what + "'s role is not \"" + std::string(role) + "\"");
+    };
+    const auto file = [&](const std::string& what, const schema::ClipFile& f, std::string_view role) {
+      named(what + " blob", f.blob(), role);
+      if (f.frames() <= 0 || f.width() == 0 || f.height() == 0) fail(what + " file has no frames or no size");
+      if (!f.rate() || f.rate()->num() <= 0 || f.rate()->den() <= 0 || f.rate()->num() > 0xFFFFFFFFll ||
+          f.rate()->den() > 0xFFFFFFFFll)
+        fail(what + " file's frame rate is not positive, in 32-bit terms");
+      if (f.primaries() == 2 || f.transfer() == 2 || f.matrix() == 2 || f.primaries() == 0 || f.transfer() == 0 ||
+          f.matrix() == 0)
+        fail(what + " file's colour is not specified, or not that of video planes (H.273 code points; what an untagged "
+             "file holds is resolved before the package)");
+    };
+    if (c->file()) {
+      file("its", *c->file(), "generated-video");
+    } else if (c->interpolated() || c->first() != kUnbound || c->last() != kUnbound) {
+      fail("it has an interpolated file or a conditioning frame and no file of its own");
     }
+    if (c->interpolated()) {
+      file("its interpolated", *c->interpolated(), "interpolated-video");
+      if (c->interpolated()->sound()) fail("its interpolated file is marked as having sound, which only its own is mixed from");
+    }
+    if (c->first() != kUnbound) named("its first frame's blob", c->first(), "conditioning-frame");
+    if (c->last() != kUnbound) named("its last frame's blob", c->last(), "conditioning-frame");
     if (c->duration() <= 0) {
       fail("its duration is not positive");
       continue;
@@ -1987,6 +2594,34 @@ bool check_generated(const schema::ScenePackage& pkg, ir::Diagnostics& diagnosti
         fail("its interval's min, preferred and max must all be its duration rounded up to the frame grid (" +
              std::to_string(rounded) + " Flicks)");
     }
+  }
+  return ok;
+}
+
+// ---------------------------------------------------------------- sound effects (C7)
+
+bool check_sounds(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* sounds = comp ? comp->sounds() : nullptr;
+  if (sounds == nullptr || sounds->size() == 0) return true;
+  const std::vector<char> under = intervals_under_root(comp->timing());
+  // Longer than any video: their sum with a solved time stays far inside 64 bits.
+  constexpr std::int64_t kMostOffset = 1'000'000 * kFlicksPerSecond;
+  bool ok = true;
+  for (std::uint32_t k = 0; k < sounds->size(); ++k) {
+    const schema::SoundClip* c = sounds->Get(k);
+    auto fail = [&](const std::string& why) {
+      diagnostics.add(ir::code("PACKAGE_INVALID"),
+                      "sound " + std::to_string(k) + (c->name() ? " \"" + c->name()->str() + "\"" : "") + ": " + why);
+      ok = false;
+    };
+    if (!pkg.blobs() || c->blob() >= pkg.blobs()->size())
+      fail("its blob " + std::to_string(c->blob()) + " is not in the package's blob table");
+    if (c->interval() >= under.size() || !under[c->interval()])
+      fail("its interval " + std::to_string(c->interval()) + " is not an interval under the timing's root");
+    for (const std::int64_t t : {c->offset(), c->delay()})
+      if (t < -kMostOffset || t > kMostOffset) fail("its offset or its delay is longer than any video");
+    if (!(c->gain_db() >= -100 && c->gain_db() <= 40)) fail("its gain is not a number of decibels from -100 to 40");
   }
   return ok;
 }

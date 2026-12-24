@@ -1062,6 +1062,33 @@ TEST(Runs, AProductPublishedInMidRunIsWrittenByRowsInItsProducersUnitAndReadWhol
     run.release();
   }
   {
+    // Hosted, the same two runs in one unit: neither goes through the product, whose reader still reads it whole.
+    const auto m = make(w, g(), {}, Answer::Publish);
+    ASSERT_TRUE(m->in.instance);
+    m->res->own_unit = [](const ProductRequest&) { return false; };
+    m->in = instantiate(m->ctx);
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    ASSERT_EQ(m->instance().units.size(), 1u);
+    const Unit& u = frame_unit(*m);
+    ASSERT_EQ(u.runs.size(), 2u) << m->instance().print();
+    for (const RunSite& x : u.runs) {
+      EXPECT_EQ(x.works.size(), 2u);
+      EXPECT_EQ(x.order.size(), 1u);
+    }
+    const std::int64_t s = slot_of(u, "t.tint_shared#");
+    ASSERT_GE(s, 0);
+    EXPECT_TRUE(u.graph.slots[std::size_t(s)].produced);
+    for (std::uint32_t ui = 0; ui < u.graph.uses.size(); ++ui)
+      if (u.graph.uses[ui].slot == std::uint32_t(s) && u.graph.uses[ui].access == gpu::Access::Read) EXPECT_EQ(u.parts[ui].rows, 0u);
+    EXPECT_EQ(rows_hold(u), "");
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+    ASSERT_FALSE(out.empty()) << e;
+    EXPECT_EQ(all_completed(out), "");
+    run.release();
+  }
+  {
     const auto m = make(w, g(), {}, Answer::Keep);
     ASSERT_TRUE(m->in.instance);
     ASSERT_EQ(m->instance().units.size(), 1u);
@@ -1667,12 +1694,15 @@ TEST(CutWrite, ABumpOnASharedCutWriteSlotIsRefusedAndEachLifetimeIsFilled) {
     std::vector<std::uint32_t> filled;
     for (std::uint32_t q = 0; q < v.passes.size(); ++q)
       if (v.passes[q].kind == PassSite::Kind::LifetimeFill) {
+        // The textures, which the fill reaches whatever their lifetimes, are filled beside it.
+        if (v.graph.slots[v.graph.uses[v.graph.passes[q].firstUse].slot].kind == gpu::SlotKind::Texture) continue;
         filled.push_back(q);
         ASSERT_LT(q + 1, v.passes.size());
         EXPECT_NE(v.labels.passes[q + 1].find(".items<0>"), std::string::npos) << v.labels.passes[q + 1];
         EXPECT_NE(v.labels.passes[q].find(".partials"), std::string::npos) << v.labels.passes[q];
       }
     EXPECT_EQ(filled.size(), reuse ? 2u : 0u) << "reuse " << reuse;
+    for (const std::uint32_t s : textures_to_fill(v)) EXPECT_TRUE(lifetime_fills(v).contains(s)) << v.labels.slots[s];
     EXPECT_EQ(check_unit(v, w.cls), "");
     Runner run(*w.td);
     const std::vector<UnitOutcome> out = run.run(f->instance(), f->ctx, &e);
@@ -1698,7 +1728,7 @@ std::vector<std::uint32_t> stamps_per_list(const Unit& u) {
 // timestamp pair of its own: its fill goes right before its opening stamp, in whichever list that stamp sits, so the
 // interval holds the dispatch alone (dispatch_times' rule: a stamp right before and right after each dispatch, in any
 // list), and no stamp changes lists: every list holds the stamps it holds with no fill, so a list at Vulkan's 64
-// queries a list (device_vk.cpp's kQueriesPerList) is never pushed past it.
+// queries a list (gpu.h, DeviceOptions::timestampsPerList) is never pushed past it.
 //   - two t.list, at 1 and 4 lists a frame;
 //   - t.list of 100 then 132 items at 2 lists: the second list starts at t.list#2's first chunk, whose opening stamp
 //     ends the first list;
@@ -1750,13 +1780,28 @@ TEST(CutWrite, UnderTimeEachDispatchALifetimesFillGoesBeforeItsDispatchsOpeningS
       }
       EXPECT_EQ(stamps_per_list(u), without) << "a stamp changed lists";
       const auto stamp = [&](std::size_t q) { return q < u.passes.size() && u.passes[q].kind == PassSite::Kind::Timestamp; };
-      std::size_t fills = 0, dispatches = 0;
+      std::size_t fills = 0, textures = 0, dispatches = 0;
+      bool open = false;  // inside a pair
       for (std::size_t q = 0; q < u.passes.size(); ++q) {
+        open ^= stamp(q);
         if (u.passes[q].kind == PassSite::Kind::LifetimeFill) {
-          ++fills;
-          EXPECT_FALSE(q > 0 && stamp(q - 1) && !stamp(q + 1)) << u.labels.passes[q] << " inside a pair";
-          ASSERT_TRUE(stamp(q + 1)) << u.labels.passes[q] << " is followed by " << u.labels.passes[q + 1];
-          EXPECT_NE(u.labels.passes[q + 2].find(".items<0>"), std::string::npos) << u.labels.passes[q + 2];
+          EXPECT_FALSE(open) << u.labels.passes[q] << " inside a pair";
+          std::size_t n = q + 1;
+          while (n < u.passes.size() && u.passes[n].kind == PassSite::Kind::LifetimeFill) ++n;
+          ASSERT_LT(n + 1, u.passes.size());
+          ASSERT_TRUE(stamp(n)) << u.labels.passes[q] << " is followed by " << u.labels.passes[n];
+          const std::uint32_t s = u.graph.uses[u.graph.passes[q].firstUse].slot;
+          const gpu::PassDecl& d = u.graph.passes[n + 1];
+          EXPECT_TRUE(std::any_of(u.graph.uses.begin() + d.firstUse, u.graph.uses.begin() + d.firstUse + d.useCount,
+                                  [s](const gpu::UseDecl& x) { return x.slot == s && x.access == gpu::Access::Write; }))
+              << u.labels.passes[q] << " is not before the slot's write, but before " << u.labels.passes[n + 1];
+          // The partial counts, whose slot reuse shares; and every texture, whatever its lifetimes.
+          if (u.graph.slots[s].kind == gpu::SlotKind::Texture) {
+            ++textures;
+          } else {
+            ++fills;
+            EXPECT_NE(u.labels.passes[n + 1].find(".items<0>"), std::string::npos) << u.labels.passes[n + 1];
+          }
         }
         if (u.passes[q].kind == PassSite::Kind::Work && u.graph.passes[q].kind != gpu::PassKind::Copy &&
             u.graph.passes[q].kind != gpu::PassKind::Fill) {
@@ -1765,6 +1810,7 @@ TEST(CutWrite, UnderTimeEachDispatchALifetimesFillGoesBeforeItsDispatchsOpeningS
         }
       }
       EXPECT_GE(fills, 2u);
+      EXPECT_GE(textures, textures_to_fill(u).size());
       EXPECT_GT(dispatches, 8u);
       if (c.starts) {
         // The fill before the dispatch the second list starts at sits at the end of the first list, before its stamp.
@@ -2403,6 +2449,77 @@ TEST(DispatchBound, AComputePassAboveTheBoundAtItsFinestCutIsOverBoundAndCounted
                              "finer cut axis"})
       EXPECT_NE(in.error.find(want), std::string::npos) << want << ": " << in.error;
   }
+}
+
+// The price an executable's fit check asks for (exec.h, finest_dispatches) is the figure the lowering cuts by: what one
+// chunk of the finest size is charged, from the fragment and the counts alone.
+TEST(FinestDispatches, PricesEachPassAtItsFinestChunkAsTheCutDoes) {
+  Runs w;
+  using Prices = std::vector<FinestDispatch>;
+  struct Case {
+    std::string kind;
+    Params params;
+    Prices want;
+  };
+  const std::vector<Case> cases{
+      // A row of a regional work: with the worst row counted, else the average with the margin (640 x 4 / 64 rows).
+      {"t.rcost", costed(0, 640, 12), {{1, us(2) + 12 * 100'000, true, true}}},
+      {"t.rcost", costed(0, 640), {{1, us(2) + 40 * 100'000, true, true}}},
+      // Along its own axis: 8 items, or all there are of fewer; its combine has no axis.
+      {"t.list", items(100), {{8, us(81), true, true}, {1, us(1), true, true}}},
+      {"t.list", items(5), {{5, us(51), true, true}, {1, us(1), true, true}}},
+      // Several dispatches a chunk: one of them.
+      {"t.many", {Value::u32(100), Value::u32(3), Value::u32(3)}, {{8, us(81), true, true}, {1, us(1), true, true}}},
+      // A render pass, priced and without an estimate.
+      {"t.draw", items(4), {{1, us(101), true, false}, {1, us(1), true, true}}},
+      {"t.draw.bare", items(4), {{1, 0, false, false}, {1, us(1), true, true}}},
+  };
+  for (const Case& c : cases) {
+    // A bound every pass is above, so each is cut at its finest chunk and the works hold what the cut used.
+    const auto m = make(w, chain(*w.snapshot(), {{c.kind, c.params}}), {{"dispatch_ns", 1}});
+    ASSERT_TRUE(m->in.instance) << c.kind;
+    std::size_t seen = 0;
+    for (const Work& x : m->instance().works) {
+      if (x.implementation != c.kind) continue;
+      ++seen;
+      const FinestDispatches got = finest_dispatches(*x.fragment, x.sizes.counts, x.width, x.height, x.exec->regional);
+      EXPECT_EQ(got.error, "") << c.kind;
+      ASSERT_EQ(got.passes.size(), c.want.size()) << c.kind;
+      for (std::size_t t = 0; t < c.want.size(); ++t) {
+        const FinestDispatch& g = got.passes[t];
+        EXPECT_EQ(g, c.want[t]) << c.kind << ", pass " << t << ": " << g.units << " units, " << g.ps << " ps";
+        if (g.units && g.estimated) {
+          EXPECT_TRUE(x.cuts[t].over) << c.kind;
+          EXPECT_EQ(x.cuts[t].most, g.units) << c.kind;
+          EXPECT_EQ(x.cuts[t].single(g.units), g.ps) << c.kind;
+        }
+      }
+      // A count left out, and one under the lowering's own name, are named: neither is a pass that fits.
+      std::vector<Count> none = x.sizes.counts;
+      none.erase(none.begin());
+      if (c.kind != "t.draw.bare") {
+        const FinestDispatches missing = finest_dispatches(*x.fragment, none, x.width, x.height, x.exec->regional);
+        EXPECT_NE(missing.error.find("'" + x.sizes.counts[0].name + "'"), std::string::npos) << c.kind << missing.error;
+        EXPECT_TRUE(missing.passes.empty());
+      }
+      none = x.sizes.counts;
+      none.push_back({std::string(kTexels), 1, std::nullopt});
+      EXPECT_NE(finest_dispatches(*x.fragment, none, x.width, x.height, x.exec->regional).error, "") << c.kind;
+    }
+    EXPECT_EQ(seen, 1u) << c.kind;
+  }
+  // A row quantum is the finest chunk of a work cut by rows; the same fragment cut whole is one unit. The lowering's own
+  // count is the raster's texels. A Copy and a Fill hold no dispatch.
+  Fragment f;
+  f.row_quantum = 4;
+  f.passes = {pass("rows", gpu::PassKind::Compute, {}), pass("copy", gpu::PassKind::Copy, {}), pass("fill", gpu::PassKind::Fill, {})};
+  f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000), Cost::Fs::fs(2'000'000), {{std::string(kTexels), Cost::Fs::fs(1'000)}}};
+  EXPECT_EQ(finest_dispatches(f, {}, 100, 60, true).passes, (Prices{{4, 1'000 + 4 * 2'000 + 4 * 100, true, true}, {}, {}}));
+  EXPECT_EQ(finest_dispatches(f, {}, 100, 60, false).passes, (Prices{{1, 1'000 + 100 * 60, true, true}, {}, {}}));
+  EXPECT_EQ(finest_dispatches(f, {}, 100, 3, true).passes[0].units, 3u);
+  // An extent of 0 on an axis of its own dispatches nothing, so costs nothing.
+  f.passes[0].cut = CutAxis{"n", 8, std::nullopt};
+  EXPECT_EQ(finest_dispatches(f, std::vector<Count>{{"n", 0, std::nullopt}}, 100, 60, false).passes[0], (FinestDispatch{0, 0, true, true}));
 }
 
 // The stall at 5440 by 3084: a pass with no cut axis whose one dispatch is about 15 ms (0.9 ns a texel), above a

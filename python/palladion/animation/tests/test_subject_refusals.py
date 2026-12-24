@@ -41,7 +41,9 @@ def _subject(kind: str, up: bool = False):
     elif kind == "grid":
         s, shown = Grid(Square(), Circle(), columns=2, column_gap=0.5), []
     else:
-        s = ParametricSurface(lambda u, v: (u, v, 0.0), u_range=(-1, 1), v_range=(-1, 1), resolution=(4, 4))
+        up_and_down = palladion.expr.time() if kind == "wave" else 1.0
+        s = ParametricSurface(lambda u, v: (u, v, u * v * up_and_down), u_range=(-1, 1), v_range=(-1, 1),
+                              resolution=(4, 4))
         shown = _camera()
     if up:
         s.shift(2 * UP)
@@ -161,10 +163,17 @@ def test_a_warp_of_a_subject_with_no_points_of_its_own_is_refused_at_its_line_an
 @pytest.mark.parametrize("name", ["FadeTransform", "FadeTransformPieces"])
 def test_a_fade_transform_of_a_subject_whose_box_python_cannot_read_is_refused_at_its_line_and_its_form_builds(
         name, kind, pld_ir, tmp_path) -> None:
-    """A surface's box is the build's, and a laid-out row's is the layout's, which no measure
-    of this run answers: Python raised a bare TypeError reading it. Refused at the author's
-    line, naming the form that builds: the two faded by a shift given as numbers."""
+    """A laid-out row's box is the layout's, which no measure of this run answers, and a surface
+    that changes shape has no one box: Python raised a bare TypeError reading it. Refused at the
+    author's line, naming the form that builds: the two faded by a shift given as numbers. The pieces
+    of a row are its items, each read where the animation starts, so they need no measure; a surface
+    that stands still is measured by its points."""
     cls = getattr(palladion, name)
+    if kind == "surface":
+        _builds(_played(kind, lambda a, b: cls(a, b)), pld_ir, tmp_path)
+        kind = "wave"
+    elif name == "FadeTransformPieces":
+        return _builds(_played(kind, lambda a, b: cls(a, b)), pld_ir, tmp_path)
     line = _here() + 1
     message = _refused(_played(kind, lambda a, b: cls(a, b)), "SUBJECT_GEOMETRY_UNAVAILABLE", line)
     assert ("fade out the source and in the target by a shift given as numbers instead: "
@@ -346,11 +355,9 @@ def test_a_fade_transform_of_a_group_holding_a_row_builds_as_before(pld_ir, tmp_
     _builds(scene, pld_ir, tmp_path)
 
 
-def test_a_fade_transform_of_an_item_out_of_the_flow_keeps_the_layout_reason_and_a_move_builds(
-        pld_ir, tmp_path) -> None:
+def test_a_fade_transform_of_an_item_out_of_the_flow_builds(pld_ir, tmp_path) -> None:
     """An item out of the flow is read through the animation's view, which needs no layout
-    measure: nothing says the measure does not answer. The layout's own reason stands (a
-    laid-out item takes only a move), and a fade by a shift, a move, builds."""
+    measure."""
     from palladion import FadeTransform
 
     def played(make) -> Scene:
@@ -362,24 +369,8 @@ def test_a_fade_transform_of_an_item_out_of_the_flow_keeps_the_layout_reason_and
         scene.timeline = Sequential(make(square, Circle().shift(2 * UP)), Wait(0.5))
         return scene
 
-    with pytest.raises(NotImplementedError) as e:
-        played(lambda a, b: FadeTransform(a, b)).to_wire()
-    assert "an item of a layout container: only a move is available" in str(e.value)
-    assert "does not answer" not in str(e.value)
+    _builds(played(lambda a, b: FadeTransform(a, b)), pld_ir, tmp_path)
     _builds(played(lambda a, b: AnimationGroup(FadeOut(a, shift=2 * UP), FadeIn(b, shift=2 * UP))), pld_ir, tmp_path)
-
-
-@pytest.mark.parametrize("kind", ["flex", "grid"])
-def test_the_pieces_of_a_laid_out_row_name_their_second_blocker_and_the_whole_does_not(kind) -> None:
-    """A measure that answers the layout would let FadeTransform fit the row's box; the pieces
-    would still stretch each item, which a laid-out item takes only as a translation."""
-    line = _here() + 1
-    pieces = _refused(_played(kind, lambda a, b: palladion.FadeTransformPieces(a, b)), NO, line)
-    line = _here() + 1
-    whole = _refused(_played(kind, lambda a, b: palladion.FadeTransform(a, b)), NO, line)
-    blocker = ("and where a measure answers the layout, the pieces would still stretch each item, which a laid-out "
-               "item takes only as a translation")
-    assert blocker in pieces and blocker not in whole
 
 
 def test_a_fade_transform_names_the_end_whose_box_could_not_be_read(pld_ir, tmp_path) -> None:

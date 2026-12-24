@@ -1,7 +1,9 @@
 // The framing and message verification of palladiond's protocol (K3.c: malformed
 // frames are rejected without a crash; the sanitize build runs this under ASan).
+#include <algorithm>
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <random>
 
@@ -9,8 +11,10 @@
 #include <unistd.h>
 
 #include <filesystem>
+#include <stdexcept>
 
 #include "palladion/daemon/ipc/frame.h"
+#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/ipc/socket.h"
 #include "palladion/daemon/ipc/wire.h"
 
@@ -52,6 +56,40 @@ TEST(FrameReader, SplitsAStreamFedOneByteAtATime) {
   EXPECT_EQ(frames[1].body, b);
   EXPECT_TRUE(frames[2].body.empty());
   EXPECT_EQ(reader.buffered(), 0u);
+}
+
+// A long body comes in many reads, the last of which may hold the start of the next frame.
+TEST(FrameReader, SplitsAStreamCutAnywhere) {
+  std::vector<std::uint8_t> stream;
+  std::vector<std::vector<std::uint8_t>> bodies;
+  for (const std::size_t size : {5u, 200'000u, 0u, 70'000u, 65'536u, 1u, 3u}) {
+    std::vector<std::uint8_t>& body = bodies.emplace_back(size);
+    for (std::size_t i = 0; i < size; ++i) body[i] = std::uint8_t(i * 31 + size);
+    const auto frame = ipc::encode_frame(ipc::FrameType::Resource, body);
+    stream.insert(stream.end(), frame.begin(), frame.end());
+  }
+  for (const std::size_t cut : {7u, 8u, 9u, 1000u, 65'536u, 200'016u, 1u << 20}) {
+    ipc::FrameReader reader;
+    std::size_t taken = 0, judged = 0, returned = 0;
+    std::string error;
+    const auto check = [&](ipc::FrameType, std::uint32_t length) {
+      EXPECT_EQ(length, bodies[judged].size()) << cut;
+      ++judged;
+      return std::string();
+    };
+    for (std::size_t at = 0; at < stream.size(); at += cut) {
+      reader.feed(std::span(stream).subspan(at, std::min(cut, stream.size() - at)));
+      ipc::Frame f;
+      while (reader.next(f, error, check) == ipc::FrameReader::Status::Frame) {
+        ASSERT_LT(taken, bodies.size());
+        EXPECT_TRUE(f.body == bodies[taken]) << cut << " " << taken;
+        returned += ipc::kHeaderSize + bodies[taken++].size();
+      }
+      EXPECT_EQ(reader.buffered(), std::min(at + cut, stream.size()) - returned) << cut;
+    }
+    EXPECT_EQ(taken, bodies.size()) << cut;
+    EXPECT_EQ(judged, bodies.size()) << cut << ": a header is judged once";
+  }
 }
 
 TEST(FrameReader, RejectsBadHeadersAndStaysBroken) {
@@ -161,6 +199,33 @@ TEST(Protocol, IdentityIsAHexDigest) {
   const auto id = ipc::protocol_id();
   ASSERT_EQ(id.size(), 64u);
   EXPECT_EQ(id.find_first_not_of("0123456789abcdef"), std::string_view::npos);
+}
+
+TEST(FramePath, IsTheEnvironmentsAndInTheSocketsName) {
+  const std::string id(64, 'a'), short_id(32, 'a');
+  ::unsetenv(ipc::kFramePathVar);
+  EXPECT_EQ(ipc::frame_path_from_env(), ipc::FramePath::Any);
+  EXPECT_EQ(ipc::renderer_from_env(), "");
+  EXPECT_EQ(ipc::socket_name(id, ipc::FramePath::Any), "palladiond-" + short_id + ".sock");
+  for (const char* value : {"", "present"}) {  // one daemon has both
+    ::setenv(ipc::kFramePathVar, value, 1);
+    EXPECT_EQ(ipc::frame_path_from_env(), ipc::FramePath::Any);
+    EXPECT_EQ(ipc::renderer_from_env(), value);
+  }
+  ::setenv(ipc::kFramePathVar, "loop", 1);
+  EXPECT_EQ(ipc::frame_path_from_env(), ipc::FramePath::Loop);
+  EXPECT_EQ(ipc::renderer_from_env(), "loop");
+  EXPECT_EQ(ipc::socket_name(id, ipc::FramePath::Loop), "palladiond-loop-" + short_id + ".sock");
+  for (const char* other : {"Loop", "Present", "loop ", "1"}) {
+    ::setenv(ipc::kFramePathVar, other, 1);
+    try {
+      ipc::frame_path_from_env();
+      ADD_FAILURE() << other << " was taken";
+    } catch (const std::invalid_argument& e) {
+      EXPECT_NE(std::string(e.what()).find(std::string("PALLADION_FRAME_PATH=") + other), std::string::npos) << e.what();
+    }
+  }
+  ::unsetenv(ipc::kFramePathVar);
 }
 
 TEST(ListenUnix, RefusesADirectoryThatIsNotPrivate) {

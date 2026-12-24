@@ -47,6 +47,312 @@ TEST(SceneCorpus, FillAndStroke) {
   EXPECT_EQ(o->counts().inexact_nodes, 0u);  // the walk without D19 (Writer::overlay_step_exact)
 }
 
+// C2's gradients: one definition two draws use, its end, a stop's place, its colour and its alpha each animated over
+// its own frames; a still one; a box that follows a moving shape; under a view group that zooms past K5.d's switch.
+TEST(SceneCorpus, GradientsWhoseEveryNumberMoves) {
+  for (const bool zoom : {false, true}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (zoom) {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
+    }
+    const auto stops = s.stop_list({{0, {1, 0, 0}}, {0.5, {0, 1, 0}, 0.5}, {1, {0, 0, 1}}});
+    const auto moving = s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 0, 0}, S::Spread::Reflect);
+    const auto rings = s.gradient<S::RadialGradientT>(s.stop_list({{0, {1, 1, 0}}, {1, {0, 1, 1}}}), {0.5, 0.5, 0}, {0.5, 0.5, 0.5});
+    s.tween(moving, P::GradientTo, span(1, 4), constant({1, 0, 0}), constant({0.5, 0.5, 0}));
+    s.tween(stops + 2, P::StopOffset, span(6, 3), constant({0.5}), constant({0.9}));
+    s.tween(stops + 2, P::FillColor, span(10, 3), constant({0, 1, 0}), constant({1, 1, 1}));
+    s.tween(stops + 1, P::Opacity, span(14, 3), constant({1}), constant({0}));
+    const auto a = s.path(view, unit_square()), b = s.path(view, unit_square()), still = s.path(view, unit_square());
+    for (const auto n : {a, b, still}) styled(s, n);
+    s.paint_with(a, true, moving, S::PaintUnit::Box);
+    s.paint_with(b, false, moving);
+    s.paint_with(still, true, rings, S::PaintUnit::Box, std::array<double, 6>{1, 0.25, 0, 1, 0, 0});
+    const E grown = 1.0 + s.b.time(), zero = s.b.constant(0);
+    using V = S::PathVerb;
+    const auto shape = s.expr_path(view, path_verbs({V::MoveTo, V::LineTo, V::QuadTo, V::Close}),
+                                   {zero, zero, grown, zero, grown, grown, zero, s.b.constant(1)});
+    styled(s, shape);
+    s.paint_with(shape, true, rings, S::PaintUnit::Box);
+    s.tween(b, P::Translation, span(12, 5), constant({0, 0, 0}), constant({0.5, 0, 0}));
+    span.finish(20);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(zoom ? "gradients-zoomed" : "gradients", *built);
+    if (zoom) continue;
+    // Two draws of one definition hold one stop list; in the frames in which it stands still it has one hash.
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    const auto lists = [&](std::int64_t f) {
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      std::vector<std::shared_ptr<const StopList>> out;
+      if (desc)
+        for (const Draw2* r : desc->overlay[0]->draws)
+          if (r->gradient) out.push_back(r->gradient->stops);
+      return out;
+    };
+    const auto first = lists(3), second = lists(4), third = lists(8);
+    ASSERT_EQ(first.size(), 4u);
+    EXPECT_EQ(first[0], first[1]);
+    EXPECT_EQ(first[2], first[3]);
+    EXPECT_NE(first[0], first[2]);
+    EXPECT_EQ(first[0]->hash, second[0]->hash);
+    EXPECT_NE(first[0]->hash, third[0]->hash);
+    EXPECT_EQ(first[2]->hash, third[2]->hash);
+  }
+}
+
+// Every blend mode without 3D, on moving and on still draws, drawn or hidden; and Plus beside a mesh. A step lies on
+// the background exactly where a draw shown in the frame blends and the frame has no 3D.
+TEST(SceneCorpus, BlendModes) {
+  for (const std::string name : {"blends", "blends-3d", "blends-zoomed"}) {
+    const bool solid = name == "blends-3d";
+    Package s;
+    Spans span{s, {}};
+    s.pkg->composition->background = std::make_unique<S::Vec3>(0.1, 0.2, 0.3);
+    const auto view = s.group();
+    if (name == "blends-zoomed") {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(2, 12), constant({1, 1, 1}), constant({1.5, 1.5, 1}));
+    }
+    if (solid) {
+      s.mesh(0);
+      s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+    }
+    styled(s, s.path(view, unit_square()));
+    const int last = solid ? 1 : int(S::BlendMode::MAX);
+    std::vector<std::uint32_t> nodes;
+    for (int m = 1; m <= last; ++m) {
+      const auto n = s.path(view, unit_square());
+      styled(s, n, 0, 1);
+      s.pkg->composition->nodes[n]->blend = S::BlendMode(m);
+      nodes.push_back(n);
+      if (m % 2) s.tween(n, P::Translation, span(m, 3), constant({0, 0, 0}), constant({0.5, 0.25, 0}));
+    }
+    // All hidden from frame 12 on: the frame no longer blends.
+    const E shown = select(lt(s.b.time(), s.b.constant(12.0 / 60)), s.b.constant(1.0), s.b.constant(0.0));
+    for (const auto n : nodes) s.base(n, P::Visible, expr({shown.id}));
+    span.finish(16);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    for (const std::int64_t f : {0, 5, 11, 12, 15}) {
+      const auto desc = w.describe(f, {1}, d);
+      ASSERT_TRUE(desc) << messages(d);
+      EXPECT_EQ(desc->overlay[0]->base.has_value(), !solid && f < 12) << "frame " << f;
+    }
+  }
+}
+
+// Groups over draws that hold and draws that move: a fade over still ones, a clip that moves, empties and hides, a mask
+// that comes and goes, a node that changes its place among its siblings (and never passes the clip or the mask), and
+// all of it under a view group that zooms past K5.d's switch, where a clip far off the view is left out of its record.
+TEST(SceneCorpus, GroupsThatShowAsOne) {
+  for (const std::string name : {"groups", "groups-moving", "groups-zoomed"}) {
+    const bool moving = name != "groups";
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (name == "groups-zoomed") {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
+    }
+    auto& nodes = s.pkg->composition->nodes;
+    const auto shape = [&](std::uint32_t parent) {
+      const auto n = s.path(parent, unit_square());
+      styled(s, n);
+      return n;
+    };
+    shape(view);
+    const auto faded = s.group(view);
+    shape(faded), shape(faded);
+    s.tween(faded, P::LayerOpacity, span(2, 6), constant({1}), constant({0.25}));
+    const auto cut = s.group(view);
+    const auto low = shape(cut), high = shape(cut);
+    s.base(high, P::ZIndex, constant({2}));
+    const auto clip = shape(cut);
+    nodes[clip]->part = S::Part::Clip;
+    const auto mask = s.group(cut);
+    nodes[mask]->part = S::Part::Mask;
+    nodes[cut]->mask_kind = S::MaskKind::Luminance;
+    shape(mask), shape(mask);
+    nodes[cut]->blend = S::BlendMode::Multiply;
+    const auto inner = s.group(cut);
+    nodes[inner]->isolate = true;
+    nodes[shape(inner)]->blend = S::BlendMode::Screen;
+    if (moving) {
+      s.tween(clip, P::Translation, span(1, 6), constant({0, 0, 0}), constant({3, 0, 0}));
+      s.tween(clip, P::TrimEnd, span(8, 3), constant({1}), constant({0}));
+      s.tween(low, P::ZIndex, span(3, 8), constant({0}), constant({5}));
+      s.tween(mask, P::Opacity, span(5, 5), constant({1}), constant({0}));
+      s.tween(low, P::Translation, span(2, 7), constant({0, 0, 0}), constant({2, 1, 0}));
+      s.tween(cut, P::Opacity, span(4, 5), constant({1}), constant({0.5}));  // its picture's, by the mask
+      s.tween(inner, P::Opacity, span(6, 5), constant({1}), constant({0.5}));
+      auto box = std::make_unique<S::ReadT>();  // the mask follows what its group shows
+      box->node = box->frame = cut;
+      box->channel = S::ReadChannel::PointsBox;
+      box->component = 3;
+      s.pkg->composition->reads.push_back(std::move(box));
+      const E right = s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)), none = s.b.constant(0.0);
+      s.base(mask, P::Translation, expr({right.id, none.id, none.id}));
+      const E at = s.b.time(), on = s.b.constant(1.0), off = s.b.constant(0.0);
+      s.base(mask, P::Visible, expr({select(lt(at, s.b.constant(12.0 / 60)), on, off).id}));
+      s.base(clip, P::Visible, expr({select(lt(at, s.b.constant(15.0 / 60)), on, off).id}));
+    }
+    span.finish(20);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    const auto of = [&](std::int64_t f) {
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      return desc ? desc->overlay[0]->groups : std::vector<DrawGroup>{};
+    };
+    const auto first = of(0), later = of(19);
+    ASSERT_EQ(first.size(), 3u);  // the fade is at 1, and nothing blends in it
+    EXPECT_TRUE(first[0].clipped);
+    EXPECT_EQ(first[0].mask, MaskKind::Luminance);
+    EXPECT_EQ(first[0].blend, S::BlendMode::Multiply);
+    EXPECT_TRUE(first[1].isolate);
+    EXPECT_EQ(first[2].blend, S::BlendMode::Screen);  // of a fill and a stroke together
+    ASSERT_EQ(later.size(), 4u);
+    EXPECT_EQ(later[0].opacity, 0.25f);
+    EXPECT_EQ(later[1].clipped, !moving);
+    EXPECT_EQ(later[1].mask, moving ? MaskKind::None : MaskKind::Luminance);
+  }
+}
+
+// Pictures as paint (C2): the shadow and the inner glow of a walker that moves whole, then moves an arm, fades and goes;
+// a badge blurred in place, by more and more; a picture in a picture; an image; and all of it under a view group that
+// zooms.
+TEST(SceneCorpus, PicturesOfNodes) {
+  for (const std::string name : {"pictures", "pictures-zoomed"}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (name == "pictures-zoomed") {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
+    }
+    auto& nodes = s.pkg->composition->nodes;
+    const auto shape = [&](std::uint32_t parent) {
+      const auto n = s.path(parent, unit_square());
+      styled(s, n);
+      return n;
+    };
+    const auto stage = s.group(view);
+    const auto shadow = s.whole_picture(stage, 0, 0.5);  // painted under what it is of
+    const auto walker = s.group(stage);
+    const auto body = shape(walker), arm = shape(walker);
+    s.base(body, P::StrokeScale, constant({2}));
+    s.paint_with(body, true, s.gradient<S::LinearGradientT>(s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {1, 0, 0}));
+    nodes[shape(walker)]->part = S::Part::Clip;
+    const auto inner = s.group(walker);
+    shape(inner), shape(inner);
+    s.base(inner, P::LayerOpacity, constant({0.5}));
+    s.paint_with(shadow, true, s.soft_picture(walker, {0.2, 0.1}, true, false, view), S::PaintUnit::User, std::array<double, 6>{1, 0, 0, 1, 0.5, -0.5});
+    s.base(shadow, P::FillColor, constant({0.1, 0, 0.2}));
+    const auto window = shape(stage);
+    s.paint_with(window, true, s.soft_picture(walker, {0.1, 0.1}, true, true));
+    s.tween(walker, P::Translation, span(1, 7), constant({0, 0, 0}), constant({4, 1, 0}));
+    s.tween(arm, P::Angle, span(8, 3), constant({0}), constant({1}));
+    s.tween(walker, P::Opacity, span(12, 2), constant({1}), constant({0.5}));
+    s.tween(inner, P::Opacity, span(8, 3), constant({1}), constant({0.25}));  // whole, in the frame and in the pictures
+    const E there = select(lt(s.b.time(), s.b.constant(16.0 / 60)), s.b.constant(1.0), s.b.constant(0.0));
+    s.base(walker, P::Visible, expr({there.id}));
+    // The badge: its ink is a source, and what is painted is its blur, which holds a picture of its own.
+    const auto badge = s.group(view), ink = s.group(badge);
+    nodes[ink]->part = S::Part::Source;
+    const auto dot = shape(ink);
+    s.whole_picture(ink, s.soft_picture(dot, {0.05, 0}));
+    const auto blur = s.soft_picture(ink, {0, 0});
+    s.tween(blur, P::BlurSigma, span(2, 6), constant({0, 0}), constant({0.3, 0.3}));
+    s.whole_picture(badge, blur);
+    s.tween(badge, P::Translation, span(10, 4), constant({0, 0, 0}), constant({-3, 0, 0}));
+    const auto photo = shape(view);
+    const auto print = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128}), false, view);
+    s.paint_with(photo, true, print, S::PaintUnit::Box);
+    // It is there again across and mirrored along, and slides and turns within its box.
+    nodes[print]->kind.AsImagePaint()->wrap_u = S::Spread::Repeat, nodes[print]->kind.AsImagePaint()->wrap_v = S::Spread::Reflect;
+    s.tween(print, P::Translation, span(4, 8), constant({0, 0, 0}), constant({1, 0.5, 0}));
+    s.tween(print, P::Angle, span(8, 4), constant({0}), constant({std::numbers::pi / 2}));
+    span.finish(20);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    struct Seen {
+      std::shared_ptr<const FrameDescription> held;  // whose block the pictures' uses are in
+      std::vector<Draw2> pictures;
+      const PictureUse& operator[](std::size_t k) const { return *pictures[k].picture; }
+    };
+    const auto at = [&](std::int64_t f) {
+      Seen out;
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      if (desc)
+        for (const Draw2* x : desc->overlay[0]->draws)
+          if (x->picture) out.pictures.push_back(*x);
+      out.held = desc;
+      return out;
+    };
+    const Seen first = at(0), walked = at(8), waved = at(12), faded = at(14), gone = at(17);
+    ASSERT_EQ(first.pictures.size(), 4u);  // the shadow, the glow, the badge, the photo
+    ASSERT_EQ(walked.pictures.size(), 4u);
+    const auto place = [](const PictureUse& u) { return std::array<double, 2>{u.place[4], u.place[5]}; };
+    EXPECT_EQ(first[0].soft, walked[0].soft);  // one picture, moved
+    EXPECT_EQ(place(first[0]), (std::array<double, 2>{0.5, -0.5}));
+    EXPECT_EQ(place(walked[0]), (std::array<double, 2>{4.5, 0.5}));
+    EXPECT_EQ(place(walked[1]), (std::array<double, 2>{4, 1}));
+    EXPECT_NE(first[0].soft->hash, waved[0].soft->hash);
+    EXPECT_EQ(waved[0].soft->content, faded[0].soft->content);
+    EXPECT_EQ(first.pictures[0].geometry.kind, GeometryRef::Kind::Whole);
+    EXPECT_EQ(first.pictures[1].geometry.kind, GeometryRef::Kind::Resource);
+    EXPECT_TRUE(first[1].inverse);
+    EXPECT_EQ(first.pictures[0].color, (Vec4{0.1f, 0, 0.2f, 0.5f}));
+    EXPECT_EQ(faded.pictures[0].color[3], 0.25f);
+    EXPECT_EQ(gone.pictures.size(), 2u);  // a hidden walker has no shadow, and lights nothing
+    // What the walker's picture shows: its body, its arm and the inner group in their own places, clipped, over nothing.
+    const PictureContent& c = *first[0].soft->content;
+    ASSERT_EQ(c.draws.size(), 9u);  // the clip, and a fill and a stroke of four squares
+    EXPECT_EQ(c.draws[2].stroke->width, 2 * c.draws[4].stroke->width);
+    ASSERT_EQ(c.groups.size(), 2u);
+    EXPECT_TRUE(c.groups[0].clipped);
+    EXPECT_EQ(c.groups[1].opacity, 0.5f);
+    // The badge's blur grows over what holds still.
+    EXPECT_EQ(first[2].soft->content, walked[2].soft->content);
+    EXPECT_NE(first[2].soft->sigma, walked[2].soft->sigma);
+    ASSERT_EQ(first[2].soft->content->draws.size(), 3u);
+    EXPECT_TRUE(first[2].soft->content->draws[2].picture);
+    // The image stands upright in its user's box, (-1, -1) to (1, 1): its first pixel's corner is the box's upper left one.
+    EXPECT_EQ(first[3].place, (Affine2d{1, 0, 0, -2, -1, 1}));
+    EXPECT_FALSE(first[3].image.is_zero());
+    EXPECT_EQ(first[3].wrap_u, S::Spread::Repeat);
+    EXPECT_EQ(first[3].wrap_v, S::Spread::Reflect);
+    // At 12 it has gone a whole picture across and half of one up, and stands a quarter turned about its lower left corner:
+    // a pixel to the right is one up. The box is two wide and high.
+    const Affine2d turned{0, 1, 2, 0, -1, 0};
+    for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(waved[3].place[k], turned[k], 1e-12) << k;
+  }
+}
+
 TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
   // TrimEnd from 1 (the identity: the resource by its hash) to 0.5 over a span starting at frame
   // 10, so frame 10's first shutter step draws the resource and its later ones its cut: the frame
@@ -85,7 +391,7 @@ TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
     std::vector<std::int64_t> again;
     for (std::int64_t f = 0; f < o->duration(); ++f) {
       const std::uint64_t before = w.counts().frames_written_again;
-      ASSERT_TRUE(w.describe(f, steps, d)) << messages(d);
+      ASSERT_TRUE(w.describe(f, {steps}, d)) << messages(d);
       if (w.counts().frames_written_again != before) again.push_back(f);
     }
     EXPECT_EQ(again, steps == 1 ? std::vector<std::int64_t>{} : std::vector<std::int64_t>{10}) << steps << " steps";
@@ -93,10 +399,10 @@ TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
   // resource by its hash at every step) described cold, and after frame 15 (whose set holds it cut, a
   // larger guess), gives the same sections and the same digest, the second written again.
   Worker cold(o), warm(o);
-  const auto a = cold.describe(5, 8, d);
-  ASSERT_TRUE(warm.describe(15, 8, d)) << messages(d);
+  const auto a = cold.describe(5, {8}, d);
+  ASSERT_TRUE(warm.describe(15, {8}, d)) << messages(d);
   const std::uint64_t before = warm.counts().frames_written_again;
-  const auto b = warm.describe(5, 8, d);
+  const auto b = warm.describe(5, {8}, d);
   ASSERT_TRUE(a && b) << messages(d);
   EXPECT_EQ(warm.counts().frames_written_again, before + 1);
   EXPECT_EQ(a->digest, b->digest);
@@ -240,7 +546,7 @@ TEST(SceneCorpus, ADrawInViewAtExceptionalValuesIsWrittenOwn) {
     std::size_t own = 0;
     for (std::int64_t f = 0; f < 10; ++f) {
       ir::Diagnostics x;
-      const auto desc = w.describe(f, 1, x);
+      const auto desc = w.describe(f, {1}, x);
       ASSERT_TRUE(desc) << messages(x);
       for (const Draw2* r : desc->overlay[0]->draws) own += r->place == Place::Own;
     }
@@ -275,7 +581,7 @@ TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
     ir::Diagnostics d;
     // D18's second figure: past the switch both ways, the decision's form the same each way here
     // (the zoom's square written re-based; the others culled there, and so not counted).
-    if (const auto c = view_form_counts(built->file, 1, 0, -1, d)) {
+    if (const auto c = view_form_counts(built->file, {1}, 0, -1, d)) {
       if (zoom) EXPECT_GT(c->past_switch_world, 0u) << name;
       EXPECT_EQ(c->past_switch_composed, c->past_switch_world) << name;
       EXPECT_EQ(c->other_form, 0u) << name;
@@ -289,7 +595,7 @@ TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
     Worker w(o);
     const auto places = [&](std::int64_t f) {
       ir::Diagnostics x;
-      const auto desc = w.describe(f, 1, x);
+      const auto desc = w.describe(f, {1}, x);
       EXPECT_TRUE(desc) << messages(x);
       std::vector<Place> out;
       if (desc) {
@@ -302,7 +608,7 @@ TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
     };
     EXPECT_EQ(places(0), std::vector<Place>(2, Place::InView));
     EXPECT_EQ(eval::switched_draws(*e), 0u);
-    ASSERT_TRUE(e->snapshot(22, 1, d)) << messages(d);
+    ASSERT_TRUE(e->snapshot(22, {1}, d)) << messages(d);
     EXPECT_GT(eval::switched_draws(*e), 0u);  // trunk writes frame 22 with its draw past the switch
     EXPECT_EQ(places(22), zoom ? std::vector<Place>{Place::Own} : std::vector<Place>{}) << name;
     if (move != Move::Pan) continue;
@@ -311,10 +617,10 @@ TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
     // header's absence).
     std::int64_t culled = 1;
     for (ir::Diagnostics x; culled < 22; ++culled)
-      if (const auto desc = w.describe(culled, 1, x); desc && desc->overlay[0]->draws.empty()) break;
+      if (const auto desc = w.describe(culled, {1}, x); desc && desc->overlay[0]->draws.empty()) break;
     ASSERT_LT(culled, 22);
     ir::Diagnostics x;
-    const auto before = w.describe(culled - 1, 1, x), at = w.describe(culled, 1, x);
+    const auto before = w.describe(culled - 1, {1}, x), at = w.describe(culled, {1}, x);
     ASSERT_TRUE(before && at) << messages(x);
     EXPECT_FALSE(before->overlay[0]->draws.empty());
     EXPECT_TRUE(before->overlay[0]->header);
@@ -350,7 +656,7 @@ TEST(SceneCorpus, CThreesClippedPlotsAtTheSwitchEqualProduction) {
     std::set<Place> seen;
     std::size_t empty = 0;
     for (std::int64_t f = 0; f < 21; ++f)
-      if (const auto desc = w.describe(f, 1, d)) {
+      if (const auto desc = w.describe(f, {1}, d)) {
         const bool none = desc->overlay[0]->draws.empty();
         empty += none;
         if (none) EXPECT_FALSE(desc->overlay[0]->header) << "frame " << f;
@@ -384,10 +690,10 @@ TEST(SceneCorpus, AColourChangeUnderAStillCameraCutsAClippedPlotOnce) {
   for (std::uint32_t steps : {1u, 8u}) {
     Worker w(o);
     ir::Diagnostics x;
-    ASSERT_TRUE(w.describe(0, steps, x)) << messages(x);
+    ASSERT_TRUE(w.describe(0, {steps}, x)) << messages(x);
     const std::uint64_t cut = w.counts().curves_cut, made = w.counts().records_made;
     EXPECT_GT(cut, 0u);
-    for (std::int64_t f = 1; f < 12; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
+    for (std::int64_t f = 1; f < 12; ++f) ASSERT_TRUE(w.describe(f, {steps}, x)) << messages(x);
     EXPECT_GT(w.counts().records_made, made) << steps << " steps: the colour writes the record again";
     EXPECT_EQ(w.counts().curves_cut, cut) << steps << " steps";
     EXPECT_GT(w.counts().cut.hits, 0u) << steps << " steps";
@@ -410,14 +716,14 @@ TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchIsReBasedOnce) {
   ASSERT_TRUE(built);
   expect_same("past-switch-resident", *built);
   ir::Diagnostics d;
-  const auto sheet = contact_sheet(built->file, 12, 1, d);
+  const auto sheet = contact_sheet(built->file, 12, {1}, d);
   ASSERT_TRUE(sheet) << messages(d);
   EXPECT_EQ(sheet->requested, 12u);
   EXPECT_TRUE(sheet->ok());
   // A sheet of no frames, or of no shutter step, is refused rather than passed empty.
   for (const auto& [count, steps] : {std::pair{0u, 1u}, std::pair{12u, 0u}}) {
     ir::Diagnostics z;
-    EXPECT_FALSE(contact_sheet(built->file, count, steps, z)) << count << " frames, " << steps << " steps";
+    EXPECT_FALSE(contact_sheet(built->file, count, {steps}, z)) << count << " frames, " << steps << " steps";
     EXPECT_TRUE(z.has_errors()) << count << " frames, " << steps << " steps";
   }
 }
@@ -559,7 +865,7 @@ TEST(SceneCorpus, ManyStepClipsOnOneTrackAnswerAsEachClipAlone) {
   std::printf("%zu spans over %zu step clips on one track: %.1f ns a query (%zu)\n", spans.size(), clips.size(), ns,
               sink % 2);
   for (std::uint32_t steps : {1u, 8u}) {
-    VerifyMode m{"many-step-clips", steps, VerifyMode::Order::InOrder};
+    VerifyMode m{"many-step-clips", {steps}, VerifyMode::Order::InOrder};
     ir::Diagnostics x;
     const auto r = verify(built->file, m, 0, 400, x);
     ASSERT_TRUE(r) << messages(x);
@@ -579,7 +885,7 @@ TEST(SceneCorpus, AStepClipOfADiscreteAndOfAContinuousProperty) {
     for (std::uint32_t threads : {1u, 4u, 16u})
       for (VerifyMode::Deal deal : {VerifyMode::Deal::Blocks, VerifyMode::Deal::Interleaved, VerifyMode::Deal::Claimed})
         for (std::uint32_t steps : {1u, 8u}) {
-          VerifyMode m{name + "-deal", steps, VerifyMode::Order::Random};
+          VerifyMode m{name + "-deal", {steps}, VerifyMode::Order::Random};
           m.threads = threads;
           m.deal = deal;
           ir::Diagnostics x;
@@ -589,7 +895,7 @@ TEST(SceneCorpus, AStepClipOfADiscreteAndOfAContinuousProperty) {
         }
     ir::Diagnostics d;
     for (std::uint32_t steps : {1u, 8u}) {
-      const auto sheet = contact_sheet(built->file, 12, steps, d);
+      const auto sheet = contact_sheet(built->file, 12, {steps}, d);
       ASSERT_TRUE(sheet) << messages(d);
       EXPECT_TRUE(sheet->ok()) << name;
     }
@@ -597,7 +903,7 @@ TEST(SceneCorpus, AStepClipOfADiscreteAndOfAContinuousProperty) {
     ASSERT_TRUE(o) << messages(d);
     Worker w(o);
     ir::Diagnostics x;
-    ASSERT_TRUE(w.describe(discrete ? 3 : 6, 8, x)) << messages(x);
+    ASSERT_TRUE(w.describe(discrete ? 3 : 6, {8}, x)) << messages(x);
     EXPECT_EQ(w.counts().scene_copies, 1u) << name;  // one scene whatever the steps (M3d)
     EXPECT_EQ(w.state_parts().kept_steps, discrete ? 1u : 8u) << name;
   }
@@ -639,7 +945,7 @@ TEST(SceneCorpus, AStepTrailPastKFiveDsSwitchEqualsProductionAfterComposing) {
   ASSERT_TRUE(o) << messages(d);
   Worker w(o);
   for (std::int64_t f : {0, 3, 7, 10, 14}) {
-    const auto desc = w.describe(f, 1, d);
+    const auto desc = w.describe(f, {1}, d);
     ASSERT_TRUE(desc) << "frame " << f << "\n" << messages(d);
     for (const Draw2* r : desc->overlay[0]->draws) EXPECT_NE(r->place, Place::InView) << "frame " << f;
     EXPECT_FALSE(desc->overlay[0]->header) << "frame " << f;
@@ -663,7 +969,7 @@ TEST(SceneCorpus, AStepTrailInViewUnderAPanningCamera) {
     Worker w(o);
     for (std::int64_t f = 0; f < 16; ++f) {
       const std::uint64_t made = w.counts().records_made;
-      const auto desc = w.describe(f, steps, d);
+      const auto desc = w.describe(f, {steps}, d);
       ASSERT_TRUE(desc) << "frame " << f << "\n" << messages(d);
       bool in_view = false;
       for (const auto& st : desc->overlay) {
@@ -722,7 +1028,7 @@ TEST(SceneCorpus, AStepTrailsRecordIsWrittenOnTheFramesThatOverlapAClipAndOnNone
     std::size_t written = 0, kept = 0;
     for (std::int64_t f = 0; f <= end; ++f) {
       const std::uint64_t made_a = a.counts().records_made, made_b = b.counts().records_made;
-      const auto x = a.describe(f, steps, d), y = b.describe(f, steps, d);
+      const auto x = a.describe(f, {steps}, d), y = b.describe(f, {steps}, d);
       ASSERT_TRUE(x && y) << messages(d);
       EXPECT_EQ(x->digest, y->digest) << "frame " << f << " at " << steps;
       // The span (frame f - 1, frame f]: a clip's start or end inside it, or a clip running at its
@@ -755,7 +1061,7 @@ TEST(SceneCorpus, AStillViewGroupKeepsItsResidentRecords) {
   ASSERT_TRUE(o) << messages(d);
   EXPECT_GT(o->counts().resident_nodes, 0u);
   Worker w(o);
-  ASSERT_TRUE(w.describe(0, 1, d)) << messages(d);
+  ASSERT_TRUE(w.describe(0, {1}, d)) << messages(d);
   const SlotCounts first = o->slot_counts();
   EXPECT_GT(first.draws, 0u);
   EXPECT_EQ(first.held_draws, first.draws);
@@ -771,7 +1077,7 @@ TEST(SceneCorpus, AStillViewGroupKeepsItsResidentRecords) {
   EXPECT_EQ(emptied.held_paths, 0u);
   EXPECT_EQ(emptied.emptied, 1u);
   Worker w2(o);
-  ASSERT_TRUE(w2.describe(0, 1, d)) << messages(d);
+  ASSERT_TRUE(w2.describe(0, {1}, d)) << messages(d);
   const SlotCounts again = o->slot_counts();
   EXPECT_EQ(again.made, 2 * first.made);
   EXPECT_EQ(again.draws, 2 * first.draws);
@@ -850,7 +1156,7 @@ TEST(SceneCorpus, ACurvesPartialTrimUnderAWarpIsRefusedByNameInEveryMode) {
     ir::Diagnostics d;
     auto e = eval::SceneEvaluator::create(*built->container, d);
     ASSERT_TRUE(e);
-    EXPECT_FALSE(e->snapshot(10, 1, d));
+    EXPECT_FALSE(e->snapshot(10, {1}, d));
     EXPECT_NE(messages(d).find("PLOT_TRIM_UNDER_WARP"), std::string::npos) << messages(d);
   }
 }
@@ -898,7 +1204,7 @@ TEST(SceneCorpus, ATrimmedPoleCurveUnderAMovingViewIsCut) {
   ASSERT_TRUE(built);
   expect_same("trimmed-pole-moving-view", *built);
   ir::Diagnostics d;
-  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  const auto c = view_form_counts(built->file, {1}, 0, -1, d);
   ASSERT_TRUE(c) << messages(d);
   EXPECT_GT(c->past_switch_world, 0u);
 }
@@ -958,7 +1264,7 @@ TEST(SceneCorpus, ACutLoopsWeldIsKeyedOnItsSceneMap) {
   // N1's view_forms gives the clip its map in both forms (the stroker reads the scene map whichever
   // world K5.d's decision tests): the two forms agree on every draw.
   ir::Diagnostics d;
-  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  const auto c = view_form_counts(built->file, {1}, 0, -1, d);
   ASSERT_TRUE(c) << messages(d);
   EXPECT_GT(c->draws, 0u);
   EXPECT_EQ(c->other_form, 0u);
@@ -979,7 +1285,7 @@ TEST(SceneCorpus, AnInViewDrawsSceneMapIsTheMapTheClipsWeldReads) {
   Worker w(o);
   std::size_t checked = 0;
   for (std::int64_t f = 0; f < e->duration(); ++f) {
-    const auto desc = w.describe(f, 1, d);
+    const auto desc = w.describe(f, {1}, d);
     ASSERT_TRUE(desc) << "frame " << f << "\n" << messages(d);
     const std::vector<std::uint8_t> bytes = snapshot_of(*e, f);
     ASSERT_FALSE(bytes.empty()) << "frame " << f;
@@ -1029,13 +1335,13 @@ TEST(SceneCorpus, PastTheSwitchTheSeamIsDecidedOnTheRebasedPoints) {
   ASSERT_TRUE(built);
   expect_same("rebased-seam-split", *built);
   ir::Diagnostics d;
-  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  const auto c = view_form_counts(built->file, {1}, 0, -1, d);
   ASSERT_TRUE(c) << messages(d);
   EXPECT_GT(c->past_switch_world, 0u);
   const auto o = OpenedScene::open(built->file, d);
   ASSERT_TRUE(o) << messages(d);
   Worker w(o);
-  for (std::int64_t f = 0; f < 8; ++f) ASSERT_TRUE(w.describe(f, 1, d)) << messages(d);
+  for (std::int64_t f = 0; f < 8; ++f) ASSERT_TRUE(w.describe(f, {1}, d)) << messages(d);
   EXPECT_GT(w.counts().cut.hits, 0u);  // the seams came from the memo's entry
 }
 
@@ -1056,7 +1362,7 @@ TEST(SceneCorpus, PastTheSwitchASeamThePlainFormLeftOpenIsJoined) {
   ASSERT_TRUE(built);
   expect_same("rebased-seam-join", *built);
   ir::Diagnostics d;
-  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  const auto c = view_form_counts(built->file, {1}, 0, -1, d);
   ASSERT_TRUE(c) << messages(d);
   EXPECT_GT(c->past_switch_world, 0u);
 }
@@ -1083,7 +1389,7 @@ TEST(SceneCorpus, ASeamsClosingPieceCountsInTheAnchorAndTheCullWhateverItsDecisi
   ASSERT_TRUE(built);
   expect_same("rebased-seam-closing-piece", *built);
   ir::Diagnostics d;
-  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  const auto c = view_form_counts(built->file, {1}, 0, -1, d);
   ASSERT_TRUE(c) << messages(d);
   EXPECT_GT(c->past_switch_world, 0u);
 }
@@ -1131,7 +1437,7 @@ TEST(SceneCorpus, AWeldInViewIsPlacedWhereTheGuardTestedItsChord) {
     Worker w(o);
     std::size_t placed = 0, apart = 0, in_view = 0;
     for (std::int64_t f = 0; f < e->duration(); ++f) {
-      const auto desc = w.describe(f, 1, d);
+      const auto desc = w.describe(f, {1}, d);
       ASSERT_TRUE(desc) << name << " frame " << f << "\n" << messages(d);
       const std::vector<std::uint8_t> bytes = snapshot_of(*e, f);
       ASSERT_FALSE(bytes.empty()) << name << " frame " << f;
@@ -1223,6 +1529,40 @@ TEST(SceneCorpus, AnOrthographicCamera) {
   auto built = three_d(s, S::Projection::Orthographic);
   ASSERT_TRUE(built);
   expect_same("3d-orthographic", *built);
+}
+
+TEST(SceneCorpus, LampsASkyAndAFillThatMoveWithinTheShutter) {
+  Package s;
+  Spans span{s, {}};
+  s.camera();
+  s.mesh(0);
+  const auto shy = s.mesh(0);
+  s.pkg->composition->nodes[shy]->kind.AsSurface()->casts_shadows = false;
+  const auto carrier = s.group();
+  s.tween(carrier, P::Translation, span(2, 8), constant({0, 0, 1}), constant({1, 2, 3}));
+  const auto panel = s.light(carrier, S::LightKind::Rectangle);
+  auto& l = *s.pkg->composition->nodes[panel]->kind.AsLight();
+  l.width = 2, l.height = 1, l.two_sided = true;
+  s.base(panel, P::Power, constant({900}));
+  s.tween(panel, P::LightColor, span(6, 6), constant({1, 1, 1}), constant({0, 0, 0}));  // out
+  const auto sun = s.light();
+  s.pkg->composition->nodes[sun]->kind.AsLight()->angular_size = 0.2;
+  s.tween(sun, P::Rotation, span(8, 8), constant({1, 0, 0, 0}), constant({0.92388, 0.38268, 0, 0}));
+  const auto sky = s.light(0, S::LightKind::Sky);
+  s.base(sky, P::LightColor, constant({0.1, 0.2, 0.6}));
+  s.base(sky, P::HorizonColor, constant({0.5, 0.5, 0.6}));
+  s.base(sky, P::GroundColor, constant({0.1, 0.1, 0.1}));
+  s.tween(sky, P::Illuminance, span(0, 5), constant({1}), constant({2}));
+  const auto fill = s.light(0, S::LightKind::Fill);
+  auto& f = *s.pkg->composition->nodes[fill]->kind.AsLight();
+  f.automatic = true;
+  f.mean_color = std::make_unique<S::Vec3>(0.5, 0.4, 0.3);
+  f.area = 12;
+  s.pkg->composition->look = S::Look::Vivid;
+  span.finish(24);
+  auto built = build(s, {}, true);
+  ASSERT_TRUE(built);
+  expect_same("lamps", *built);
 }
 
 TEST(SceneCorpus, LayoutPosesAndTravels) {
@@ -1337,7 +1677,9 @@ TEST(SceneCorpus, MoversAmongConstantSiblingsNestedAndHidden) {
 
 /// A mover whose ancestor's visibility changes while the mover's rank step does not run: the
 /// mover's draw drops out and comes back, equal to the oracle, with no mover placed from the scene
-/// (its place kept from the instant its rank last ran; its ancestors' visibility read every step).
+/// while it holds (its place kept from the instant its rank last ran; its ancestors' visibility read
+/// every step) but on the frame it shows again: nothing present read its rank while it was hidden
+/// (the presence row), so its rank step runs again there, once.
 TEST(SceneCorpus, AMoverUnderAnAncestorThatHidesKeepsItsPlace) {
   Package s;
   Spans span{s, {}};
@@ -1364,19 +1706,19 @@ TEST(SceneCorpus, AMoverUnderAnAncestorThatHidesKeepsItsPlace) {
   for (std::int64_t f = 0; f < 24; ++f) {
     const std::uint64_t placed = w.counts().movers_placed;
     ir::Diagnostics x;
-    const auto desc = w.describe(f, 1, x);
+    const auto desc = w.describe(f, {1}, x);
     ASSERT_TRUE(desc) << messages(x);
     drawn.push_back(desc->overlay[0]->draws.size());
-    if (f >= 8) EXPECT_EQ(w.counts().movers_placed - placed, 0u) << "frame " << f;
+    if (f >= 8) EXPECT_EQ(w.counts().movers_placed - placed, f == 14 ? 1u : 0u) << "frame " << f;
   }
   EXPECT_LT(drawn[12], drawn[8]);   // hidden with its parent
   EXPECT_EQ(drawn[20], drawn[8]);   // and back
 }
 
-/// A mover whose rank tweens while an ancestor hides it: it is placed while its rank moves, hidden
-/// or not, so once the rank settles no frame places it again, the frame it shows again included
-/// (D6's settled steps).
-TEST(SceneCorpus, AMoverWhoseRankMovesWhileHiddenIsPlacedOnlyWhileItMoves) {
+/// A mover whose rank tweens while an ancestor hides it: nothing present reads its rank while it is
+/// hidden, so its rank step does not run there (the presence row) and no frame places it; the frame
+/// it shows again runs the step and places it once, and no frame after does (D6's settled steps).
+TEST(SceneCorpus, AMoverWhoseRankMovesWhileHiddenIsPlacedOnceWhenItShowsAgain) {
   Package s;
   Spans span{s, {}};
   const auto parent = s.group();
@@ -1403,14 +1745,14 @@ TEST(SceneCorpus, AMoverWhoseRankMovesWhileHiddenIsPlacedOnlyWhileItMoves) {
   for (std::int64_t f = 0; f < 24; ++f) {
     const std::uint64_t placed = w.counts().movers_placed;
     ir::Diagnostics x;
-    const auto desc = w.describe(f, 1, x);
+    const auto desc = w.describe(f, {1}, x);
     ASSERT_TRUE(desc) << messages(x);
     drawn.push_back(desc->overlay[0]->draws.size());
     const std::uint64_t now = w.counts().movers_placed - placed;
     if (f >= 11 && f < 16) while_hidden += now;
-    if (f >= 16) EXPECT_EQ(now, 0u) << "frame " << f;
+    if (f >= 16) EXPECT_EQ(now, f == 16 ? 1u : 0u) << "frame " << f;
   }
-  EXPECT_GT(while_hidden, 0u);
+  EXPECT_EQ(while_hidden, 0u);
   EXPECT_LT(drawn[13], drawn[8]);   // hidden with its parent
   EXPECT_EQ(drawn[20], drawn[8]);   // and back
 }
@@ -1441,9 +1783,9 @@ TEST(SceneCorpus, AFrameWhereOnlyARankMovesKeepsItsRecords) {
     Worker w(o);
     ir::Diagnostics x;
     // By frame 4 every shutter-step scene exists and has written its records once.
-    for (std::int64_t f = 0; f <= 4; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
+    for (std::int64_t f = 0; f <= 4; ++f) ASSERT_TRUE(w.describe(f, {steps}, x)) << messages(x);
     const std::uint64_t made = w.counts().records_made, placed = w.counts().movers_placed;
-    for (std::int64_t f = 5; f < 16; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
+    for (std::int64_t f = 5; f < 16; ++f) ASSERT_TRUE(w.describe(f, {steps}, x)) << messages(x);
     EXPECT_EQ(w.counts().records_made, made) << steps << " steps: a rank's step wrote a record again";
     EXPECT_GT(w.counts().movers_placed, placed) << steps << " steps";
   }
@@ -1501,7 +1843,7 @@ TEST(SceneCorpus, ManyMoversUnderOneParent) {
   for (std::int64_t f = 0; f < 8; ++f) {
     const WorkerCounts before = w.counts();
     ir::Diagnostics x;
-    ASSERT_TRUE(w.describe(f, 1, x)) << messages(x);
+    ASSERT_TRUE(w.describe(f, {1}, x)) << messages(x);
     const WorkerCounts now = w.counts();
     std::printf("715 movers under one parent, frame %lld: visits %llu, comparisons %llu, placed %llu\n",
                 static_cast<long long>(f), static_cast<unsigned long long>(now.paint_visits - before.paint_visits),
@@ -1536,7 +1878,7 @@ TEST(SceneCorpus, ARankFromAConstantExpressionIsAStaticOrder) {
     ASSERT_TRUE(o) << messages(d);
     EXPECT_TRUE(o->counts().paint_order_static) << z;
     Worker w(o);
-    const auto desc = w.describe(0, 1, d);
+    const auto desc = w.describe(0, {1}, d);
     ASSERT_TRUE(desc) << messages(d);
     ASSERT_EQ(desc->overlay[0]->draws.size(), 4u);  // a fill and a stroke each
     first.push_back(desc->overlay[0]->draws[0]->entity);
@@ -1608,6 +1950,50 @@ TEST(SceneCorpus, RefusedFrames) {
   const auto results = expect_same("refused", *built);
   ASSERT_FALSE(results.empty());
   EXPECT_GT(results[0].refused_both, 0u);
+}
+
+TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
+  // At one instant (1/time, at the first frame), past what a float holds, and in the colours of a sky and a fill.
+  const auto refused = [](const char* name, bool every, const std::function<void(Package&)>& light, std::int64_t frames = 6) {
+    Package s;
+    Spans span{s, {}};
+    s.camera();
+    s.mesh(0);
+    light(s);
+    span.finish(frames);
+    auto built = build(s, {}, true);
+    ASSERT_TRUE(built) << name;
+    const auto results = expect_same(name, *built);
+    ASSERT_FALSE(results.empty()) << name;
+    EXPECT_GT(results[0].refused_both, 0u) << name;
+    EXPECT_EQ(results[0].refused_both == results[0].frames, every) << name;
+  };
+  refused("sun-at-no-time", false, [](Package& s) {
+    s.base(s.light(), P::Illuminance, expr({(s.b.constant(1) / s.b.time()).id}));
+  });
+  refused("sun-past-floats", true, [](Package& s) { s.base(s.light(), P::Illuminance, constant({1e39})); });
+  // A panel sheared in frame 1 alone, which is not one of the 61 frames at which the build looks.
+  refused("panel-sheared-for-a-moment", false, [](Package& s) {
+    const auto group = s.group();
+    const E t = s.b.time(), one = s.b.constant(1);
+    const double frame = double(s.frame) / double(eval::kFlicksPerSecond);
+    const E in = select(lt(t, s.b.constant(1.9 * frame)), s.b.constant(2), one);
+    const E here = select(lt(t, s.b.constant(0.9 * frame)), one, in);
+    s.base(group, P::Scale, expr({here.id, one.id, one.id}));
+    const auto panel = s.light(group, S::LightKind::Rectangle);
+    auto& l = *s.pkg->composition->nodes[panel]->kind.AsLight();
+    l.width = 2, l.height = 1;
+    s.base(panel, P::Power, constant({900}));
+    s.base(panel, P::Rotation, constant({0, 0, 0.38268343236508977, 0.9238795325112867}));
+  }, 183);
+  refused("sky-past-floats", true, [](Package& s) {
+    const auto sky = s.light(0, S::LightKind::Sky);
+    s.base(sky, P::LightColor, constant({0.1, 0.2, 0.6}));
+    s.base(sky, P::GroundColor, constant({0, 1e39, 0}));
+  });
+  refused("fill-past-floats", true, [](Package& s) {
+    s.base(s.light(0, S::LightKind::Fill), P::LightColor, constant({1e39, 0, 0}));
+  });
 }
 
 TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt) {

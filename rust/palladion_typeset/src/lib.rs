@@ -9,11 +9,11 @@
 //! budget and a depth limit), the emitter writes Typst math with a source map, Typst
 //! lays it out with the bundled fonts, and taffy places layout trees whose leaves are
 //! measured by typesetting them. Nothing reads the file system or the network.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::Instant;
 
-use rayon::prelude::*;
 
 mod cm;
 mod css;
@@ -37,6 +37,7 @@ mod text;
 mod textmode;
 mod texpar;
 mod tfm;
+pub mod vector;
 mod world;
 
 pub use math::MAX_SOURCE_BYTES;
@@ -382,23 +383,144 @@ pub(crate) enum Partial {
     Layout(Vec<(LayoutBox, Option<Typeset>)>),
 }
 
-fn pool() -> &'static rayon::ThreadPool {
-    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+/// The typesetting threads, which serve the calls of a process by turns: a thread that becomes
+/// free takes a request of the call that has waited longest since it was last served. So a call of
+/// one text is not held up by the many requests of another.
+struct Pool {
+    threads: rayon::ThreadPool,
+    /// The calls with requests that no thread has taken, the next to be served first.
+    waiting: Mutex<VecDeque<Turns>>,
+}
+
+/// A call's place among the others.
+struct Turns {
+    /// Sets one request, by its index. `Pool::map` lends it until each of its requests is set.
+    set: &'static (dyn Fn(usize) + Sync),
+    next: usize,
+    count: usize,
+}
+
+impl Pool {
+    /// `one` of each request, in their order.
+    fn map<T, F>(&'static self, requests: &[Request], one: F) -> Vec<T>
+    where
+        T: Send + Sync,
+        F: Fn((usize, &Request)) -> T + Sync,
+    {
+        let results: Vec<OnceLock<T>> = requests.iter().map(|_| OnceLock::new()).collect();
+        let left = Arc::new((Mutex::new(requests.len()), Condvar::new()));
+        let set = |i: usize| {
+            let _ = results[i].set(one((i, &requests[i])));
+            let left = Arc::clone(&left); // with none left, this function's own may be gone
+            let mut n = left.0.lock().unwrap_or_else(|p| p.into_inner());
+            *n -= 1;
+            if *n == 0 {
+                left.1.notify_all();
+            }
+        };
+        let set: &(dyn Fn(usize) + Sync) = &set;
+        // SAFETY: this function returns only when `left` is 0, which each request's `set` counts
+        // down as the last thing it does with what it borrows, and `take` hands out each index
+        // once, so no thread uses `set` after that. A panic in `set` ends the process (rayon's
+        // rule for a spawned task), and nothing between here and the wait can unwind.
+        let set = unsafe { std::mem::transmute::<&(dyn Fn(usize) + Sync), &'static (dyn Fn(usize) + Sync)>(set) };
+        if !requests.is_empty() {
+            self.calls().push_back(Turns { set, next: 0, count: requests.len() });
+        }
+        // One task for each request, but a task sets whichever request's turn it is.
+        for _ in requests {
+            self.threads.spawn_fifo(|| {
+                let (set, i) = self.take();
+                set(i);
+            });
+        }
+        let mut n = left.0.lock().unwrap_or_else(|p| p.into_inner());
+        while *n > 0 {
+            n = left.1.wait(n).unwrap_or_else(|p| p.into_inner());
+        }
+        drop(n);
+        results.into_iter().map(|r| r.into_inner().expect("every request was set")).collect()
+    }
+
+    fn calls(&self) -> MutexGuard<'_, VecDeque<Turns>> {
+        self.waiting.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The request whose turn it is. There is one: as many tasks were spawned as requests wait.
+    fn take(&self) -> (&'static (dyn Fn(usize) + Sync), usize) {
+        let mut calls = self.calls();
+        let mut call = calls.pop_front().expect("a request for each task");
+        let of = (call.set, call.next);
+        call.next += 1;
+        if call.next < call.count {
+            calls.push_back(call);
+        }
+        of
+    }
+}
+
+fn pool() -> &'static Pool {
+    static POOL: OnceLock<Pool> = OnceLock::new();
     POOL.get_or_init(|| {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            // Typesetting recurses along the equation; the parser's depth limit bounds
-            // the recursion and a large stack keeps it far from the end (C1 FD13).
-            .stack_size(STACK_BYTES)
-            .thread_name(|i| format!("pld-typeset-{i}"))
-            .build()
-            .expect("typesetting thread pool")
+        Pool { threads: threads_of(threads), waiting: Mutex::default() }
     })
+}
+
+fn threads_of(count: usize) -> rayon::ThreadPool {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(count)
+        // Typesetting recurses along the equation; the parser's depth limit bounds
+        // the recursion and a large stack keeps it far from the end (C1 FD13).
+        .stack_size(STACK_BYTES)
+        .thread_name(|i| format!("pld-typeset-{i}"))
+        .build()
+        .expect("typesetting thread pool")
 }
 
 /// Stack of each typesetting thread (reserved, not committed, until touched).
 pub const STACK_BYTES: usize = 256 << 20;
+
+/// The requests threads are setting now, with the call each belongs to: what
+/// pld_typeset_running reads while a call does not end.
+static RUNNING: Mutex<Vec<(Call, u32, Instant)>> = Mutex::new(Vec::new());
+
+/// A call through the C interface: the address of its requests.
+type Call = usize;
+
+/// The call a batch serves and, per request of the batch, its index in the call.
+pub(crate) struct Origin {
+    pub call: Call,
+    pub index: Vec<u32>,
+}
+
+/// In RUNNING from `new` to its drop.
+struct Running(Call, u32);
+
+impl Running {
+    fn new(origin: &Origin, i: usize) -> Self {
+        let (call, index) = (origin.call, origin.index[i]);
+        RUNNING.lock().unwrap_or_else(|p| p.into_inner()).push((call, index, Instant::now()));
+        Running(call, index)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let mut all = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(at) = all.iter().position(|r| (r.0, r.1) == (self.0, self.1)) {
+            all.swap_remove(at);
+        }
+    }
+}
+
+/// The indices of `call`'s requests that a thread is setting, the longest running first.
+pub(crate) fn running(call: Call) -> Vec<u32> {
+    let all = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+    let mut of: Vec<(Instant, u32)> = all.iter().filter(|r| r.0 == call).map(|r| (r.2, r.1)).collect();
+    of.sort();
+    of.into_iter().map(|r| r.1).collect()
+}
 
 fn run_one(req: &Request) -> Result<Partial, TsError> {
     phases::timed(phases::Phase::Request, || match req {
@@ -421,7 +543,8 @@ fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Schedule {
-    /// In parallel on the typesetting pool (`pld-typeset-*` threads, `STACK_BYTES` each).
+    /// In parallel on the typesetting pool (`pld-typeset-*` threads, `STACK_BYTES` each), by
+    /// turns with the other batches there (`Pool`).
     Pooled,
     /// One after another on one thread made for the batch and joined before the call
     /// returns (`sequential`), one batch at a time in the process (`Serial`); no thread is
@@ -448,12 +571,12 @@ pub fn typeset_batch(requests: &[Request]) -> Batch {
 #[doc(hidden)]
 pub fn typeset_batch_on(requests: &[Request], schedule: Schedule) -> Batch {
     let _one_at_a_time = Serial::lock_for(schedule);
-    typeset_unserialized(requests, schedule)
+    typeset_unserialized(requests, schedule, None)
 }
 
 /// `typeset_batch_on` for a caller that holds `Serial` itself (`ffi`).
-pub(crate) fn typeset_unserialized(requests: &[Request], schedule: Schedule) -> Batch {
-    phases::timed(phases::Phase::Batch, || batch(requests, schedule))
+pub(crate) fn typeset_unserialized(requests: &[Request], schedule: Schedule, origin: Option<&Origin>) -> Batch {
+    phases::timed(phases::Phase::Batch, || batch(requests, schedule, origin))
 }
 
 /// The sequential schedule's process-wide lock: a batch, and its caller's use of the results
@@ -487,19 +610,20 @@ impl Drop for Serial {
     }
 }
 
-fn batch(requests: &[Request], schedule: Schedule) -> Batch {
+fn batch(requests: &[Request], schedule: Schedule, origin: Option<&Origin>) -> Batch {
     // rule 18 places scripts by TeX's boxes of the Computer Modern characters drawn, and
     // rule 14 kerns adjacent characters of one font
     typst_layout::TEX_GLYPH_BOX.get_or_init(|| cm::tex_box);
     typst_layout::TEX_LIG_KERN.get_or_init(|| cm::tex_pair);
     // rules 9 to 12 place overlines, underlines, radicals and accents by TeX's characters
     typst_layout::TEX_GLYPH_CHAR.get_or_init(|| cm::tex_char);
-    let one = |r: &Request| {
+    let one = |(i, r): (usize, &Request)| {
+        let _running = origin.map(|o| Running::new(o, i));
         catch_unwind(AssertUnwindSafe(|| run_one(r)))
             .unwrap_or_else(|p| Err(TsError::new(ErrorKind::Internal, format!("panic: {}", panic_message(p)))))
     };
     let partials: Vec<Result<Partial, TsError>> = match schedule {
-        Schedule::Pooled => pool().install(|| requests.par_iter().map(one).collect()),
+        Schedule::Pooled => pool().map(requests, one),
         Schedule::Sequential => sequential(requests, one),
     };
     // Keep memoized layout from recent batches only, so a long-lived daemon's memory
@@ -518,7 +642,7 @@ fn batch(requests: &[Request], schedule: Schedule) -> Batch {
 /// uses this schedule.
 fn sequential<F>(requests: &[Request], one: F) -> Vec<Result<Partial, TsError>>
 where
-    F: Fn(&Request) -> Result<Partial, TsError> + Sync,
+    F: Fn((usize, &Request)) -> Result<Partial, TsError> + Sync,
 {
     std::thread::scope(|s| {
         std::thread::Builder::new()
@@ -530,7 +654,7 @@ where
                     .use_current_thread()
                     .build()
                     .expect("a pool of the current thread");
-                here.install(|| requests.iter().map(&one).collect())
+                here.install(|| requests.iter().enumerate().map(&one).collect())
             })
             .expect("typesetting thread")
             .join()
@@ -605,4 +729,53 @@ pub fn debug_typst(tex: &str) -> Result<String, TsError> {
 #[doc(hidden)]
 pub fn debug_typst_box(typst_math: &str) -> Result<([f32; 3], Vec<(f32, f32)>), TsError> {
     math::raw_box(typst_math)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use super::*;
+
+    /// One thread, so that the order in which requests are set is the order of the turns. The first
+    /// request holds it until the second call waits too.
+    #[test]
+    fn calls_are_served_by_turns() {
+        let pool: &'static Pool = Box::leak(Box::new(Pool { threads: threads_of(1), waiting: Mutex::default() }));
+        let order = Mutex::new(Vec::new());
+        let set = |call: &'static str| {
+            let order = &order;
+            move |(i, _): (usize, &Request)| {
+                order.lock().unwrap().push((call, i));
+                (call, i)
+            }
+        };
+        let many = vec![Request::Math("x"); 64];
+        let (started, second) = (channel(), channel::<()>());
+        let (begun, wait) = (Mutex::new(started.0), Mutex::new(second.1));
+        std::thread::scope(|s| {
+            let film = s.spawn(|| {
+                let one = set("film");
+                pool.map(&many, |r| {
+                    if r.0 == 0 {
+                        begun.lock().unwrap().send(()).unwrap();
+                        wait.lock().unwrap().recv().unwrap();
+                    }
+                    one(r)
+                })
+            });
+            started.1.recv().unwrap();
+            let edit = s.spawn(|| pool.map(&many[..2], set("edit")));
+            while pool.calls().len() < 2 {
+                std::thread::yield_now();
+            }
+            second.0.send(()).unwrap();
+            assert_eq!(edit.join().unwrap(), [("edit", 0), ("edit", 1)]);
+            assert_eq!(film.join().unwrap(), (0..64).map(|i| ("film", i)).collect::<Vec<_>>());
+        });
+        let order = order.lock().unwrap();
+        assert_eq!(order[..5], [("film", 0), ("film", 1), ("edit", 0), ("film", 2), ("edit", 1)]);
+        assert_eq!(order.len(), 66);
+        assert!(pool.map(&[], |r| r.0).is_empty());
+    }
 }

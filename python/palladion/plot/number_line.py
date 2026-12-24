@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import contextlib
 import weakref
+from decimal import Decimal
 
 import numpy as np
 
@@ -53,17 +54,21 @@ from palladion.geometry.arc import TipableVMobject
 from palladion.geometry.line import Line
 from palladion.mobject import Mobject, Typeset, VGroup, as_point
 from palladion.mobject.handle import MEMBERSHIP, is_view
+from palladion.mobject.in_frame import keeps_with_it
 from palladion.mobject.membership import owner_of
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import CALL
 from palladion.mobject.owner import Owner
 from palladion.mobject.placement import Placement
+from palladion.mobject.plain_reads import HOOK
 from palladion.mobject.vmobject import VMobject
 from palladion.theme.constants import DEFAULT_ARROW_TIP_LENGTH, DOWN, LEFT, MED_SMALL_BUFF, ORIGIN, OUT, RIGHT, UP
 from palladion.theme.default import current_theme
 
+from . import _fit
 from ._values import (contains_expr, difference, dot, expr_batch, has_expr, interpolate, merge_dicts_recursively,
                       normalize)
+from .live_range import LiveRange
 from .numbers import decimal_number
 from .scale import LinearBase
 
@@ -195,8 +200,25 @@ def _same_state(a: list, b: list) -> bool:
     return True
 
 
+@keeps_with_it
 class NumberLine(Line):
-    """A number line with ticks, an optional tip and numbers (Manim's `NumberLine`)."""
+    """A number line with ticks, an optional tip and numbers (Manim's `NumberLine`).
+
+    `within=area` (an area of a `Grid`) lays it along the middle of the area, as long as its
+    numbers and tip let it be, in place of `length`; given a range of two numbers it then
+    chooses a round step whose numbers do not touch:
+
+        P.NumberLine((0, .3679), within=page.area("line"), include_numbers=True)
+
+    Give a LiveRange in place of the pair to zoom without enlarging the numbers.
+    Its n2p(value) follows the range; a Dot there fades as it leaves the line."""
+
+    # What a fit (`_fit.py`) sets: the values ticked in place of every step, how far the line
+    # runs on past the end of its range (in the range's units), and, for a line fitted to an
+    # area, the form that asks for numbers.
+    _ticked = None
+    _over = 0.0
+    _fitted = None
 
     def __init__(self, x_range=None, length: float | None = None, unit_size: float = 1, include_ticks: bool = True,
                  tick_size: float = 0.1, numbers_with_elongated_ticks=None, longer_tick_multiple: int = 2,
@@ -205,7 +227,7 @@ class NumberLine(Line):
                  tip_height: float = DEFAULT_ARROW_TIP_LENGTH, tip_shape=None, include_numbers: bool = False,
                  font_size: float = 36, label_direction=DOWN, label_constructor=None, scaling=None,
                  line_to_number_buff: float = MED_SMALL_BUFF, decimal_number_config: dict | None = None,
-                 numbers_to_exclude=None, numbers_to_include=None, **kwargs):
+                 numbers_to_exclude=None, numbers_to_include=None, *, within=None, _plan=None, **kwargs):
         if numbers_to_exclude is None:
             numbers_to_exclude = []
         if numbers_with_elongated_ticks is None:
@@ -214,11 +236,38 @@ class NumberLine(Line):
             label_constructor = _math_tex()
         if scaling is None:
             scaling = LinearBase()
+        fit = None
+        view = x_range if isinstance(x_range, LiveRange) else None
+        if view:
+            view._check(scaling)
+            x_range = view.stops[0]
+        if within is not None or view:
+            config = dict(
+                scaling=scaling, include_ticks=include_ticks, tick_size=tick_size,
+                numbers_with_elongated_ticks=numbers_with_elongated_ticks, longer_tick_multiple=longer_tick_multiple,
+                rotation=rotation, stroke_width=stroke_width, include_tip=include_tip, tip_width=tip_width,
+                tip_height=tip_height, include_numbers=include_numbers, font_size=font_size,
+                label_direction=label_direction, label_constructor=label_constructor,
+                line_to_number_buff=line_to_number_buff, decimal_number_config=decimal_number_config,
+                numbers_to_include=numbers_to_include)
+            if within is not None:
+                fit = self._fit_within(within, x_range, length, rotation, numbers_to_exclude, config, view)
+                _plan, = fit.plans
+            else:
+                length = length or (x_range[1] - x_range[0]) * unit_size
+                _plan = view._plan("NumberLine", "x_range", int(bool(rotation)), x_range, config,
+                                   include_numbers if numbers_to_include is None else numbers_to_include,
+                                   exclude=numbers_to_exclude, length=length)
+        if _plan is not None:
+            x_range, length = _plan.terms, _plan.length + _plan.over
+            self._over = _plan.over * (x_range[1] - x_range[0]) / _plan.length
+            self._ticked = _plan.ticked
         if x_range is None:
             r = current_theme().frame_x_radius
             x_range = [round(-r), round(r), 1]
         elif len(x_range) == 2:
             x_range = [*x_range, 1]
+        self._own_decimals = "num_decimal_places" not in (decimal_number_config or {})  # its author gave none
         if decimal_number_config is None:
             decimal_number_config = {"num_decimal_places": self._decimal_places_from_step(x_range[2])}
 
@@ -245,14 +294,12 @@ class NumberLine(Line):
         self.numbers_to_include = numbers_to_include
         self.scaling = scaling
         self._made: dict[str, int] = {}
-        super().__init__(self.x_range[0] * RIGHT, self.x_range[1] * RIGHT, stroke_width=stroke_width, **kwargs)
-
-        if self.length:
-            self.set_length(self.length)
+        if _plan is not None:  # at the scene's size from the start: floats lose it in large data
+            super().__init__(self.length * LEFT / 2, self.length * RIGHT / 2, stroke_width=stroke_width, **kwargs)
             self.unit_size = self.get_unit_size()
         else:
-            self.scale(self.unit_size)
-        self.center()
+            super().__init__(self.x_range[0] * RIGHT, self.x_range[1] * RIGHT, stroke_width=stroke_width, **kwargs)
+            self._size_to_length()
 
         if self.include_tip:
             self.add_tip(tip_length=self.tip_height, tip_width=self.tip_width, tip_shape=tip_shape)
@@ -262,7 +309,9 @@ class NumberLine(Line):
             self.add_ticks()
 
         self.rotate(self.rotation)
-        if self.include_numbers or self.numbers_to_include is not None:
+        if _plan is not None:
+            self._add_planned(_plan)
+        elif self.include_numbers or self.numbers_to_include is not None:
             if self.scaling.custom_labels:
                 tick_range = self.get_tick_range()
                 custom_labels = self._custom_labels(
@@ -271,6 +320,60 @@ class NumberLine(Line):
             else:
                 self.add_numbers(x_values=self.numbers_to_include, excluding=self.numbers_to_exclude,
                                  font_size=self.font_size)
+        if fit is not None:
+            self.shift(fit.start() - self.get_start())
+            self._fitted = "NumberLine(within=..., include_numbers=True), or numbers_to_include=[...]"
+
+        if view:
+            self._follow(_plan, fit)
+
+    @staticmethod
+    def _fit_within(area, x_range, length, rotation, exclude, config: dict, view=None) -> _fit.LineFit:
+        """The fit of a line `within=` an area: see `_fit.py`."""
+        says = "NumberLine(within=...)"
+        _fit.check_area(area, says)
+        if length is not None:
+            raise TypeError(f"{says}: the area gives the line its length, and length={length!r} was given too: "
+                            "leave one out")
+        up = abs(rotation - np.pi / 2) < 1e-9
+        if rotation and not up:
+            raise ValueError(f"{says}: a line fitted to an area runs across it or up it (rotation=90 * DEGREES), not "
+                             f"at rotation={rotation!r}: give it a length, and turn and place it")
+        if x_range is None:
+            r = current_theme().frame_x_radius
+            x_range = [round(-r), round(r)]
+        listed, wanted = config["numbers_to_include"], config["include_numbers"]
+        wanted = wanted if callable(wanted) else bool(wanted)
+        plan = _fit.Plan if view is None else view._plan
+        return _fit.LineFit(says, [plan(
+            says, "x_range", int(up), x_range, config, wanted if listed is None else list(listed),
+            exclude=exclude, choose=_fit.chooses(x_range), smaller="font_size=...")], area)
+
+    def _size_to_length(self) -> None:
+        if self.length:
+            self.set_length(self.length)
+            self.unit_size = self.get_unit_size()
+        else:
+            self.scale(self.unit_size)
+        self.center()
+
+    def _add_planned(self, plan) -> None:
+        """Adds the numbers a fit made and measured, as `self.numbers` (or `self.labels`)."""
+        if plan.numbers is False:
+            return
+        role = "label" if plan.named or plan.write is not None or self.scaling.custom_labels else "number"
+        for label in plan.labels:
+            if label.mob.key is None:
+                label.mob.node.key = self._part_key(role)
+            label.mob.shift(self.number_to_point(label.value) - label.point)
+        made = VGroup(*(label.mob for label in plan.labels))
+        self.add(made)
+        setattr(self, f"{role}s", made)
+
+    def _refuse_late(self, what: str) -> None:
+        if self._fitted is not None:
+            raise ValueError(f"{what}: this axis was sized to its area with the labels it was made with, and has no "
+                             f"room for more: ask for them there, {self._fitted}")
 
     def _custom_labels(self, tick_range, **kwargs) -> list:
         """The scaling's own labels for `tick_range`, each keyed as this line's next label."""
@@ -299,9 +402,10 @@ class NumberLine(Line):
         elongated_tick_size = self.tick_size * self.longer_tick_multiple
         elongated_tick_offsets = np.array(self.numbers_with_elongated_ticks) - self.x_min
         angle = self.get_angle()  # the line does not turn while its ticks are made
+        near = min(1e-8, 1e-3 * abs(self.x_step))  # numpy's, which is many steps of a fine range
         for x in self.get_tick_range():
             size = self.tick_size
-            if np.any(np.isclose(x - self.x_min, elongated_tick_offsets)):
+            if np.any(np.isclose(x - self.x_min, elongated_tick_offsets, atol=near)):
                 size = elongated_tick_size
             made.append(self._tick(x, size, self._part_key("tick"), angle))
         ticks = VGroup(*made)  # one membership change, not one per tick
@@ -312,13 +416,14 @@ class NumberLine(Line):
         """A tick at `x`, of half-length `size` (the line's `tick_size` by default)."""
         return self._tick(x, size, None)
 
-    def _tick(self, x, size, key, angle=None) -> Line:
+    def _tick(self, x, size, key, angle=None, *, point=None) -> Line:
         if size is None:
             size = self.tick_size
         result = Line(size * DOWN, size * UP, key=key)
         if angle is None:
             angle = self.get_angle()
-        point = self.number_to_point(x)
+        if point is None:
+            point = self.number_to_point(x)
         if (isinstance(size, (int, float, np.integer, np.floating)) and size > 0 and type(point) is np.ndarray
                 and point.dtype == np.float64):
             # Made about the origin, the tick's centre is +0 before and after the turn (its
@@ -338,18 +443,25 @@ class NumberLine(Line):
     def get_tick_range(self) -> np.ndarray:
         """The values the ticks (and by default the numbers) stand at: from zero outward
         when the range holds zero, else from its lower end, by its step."""
+        if self._range_view is not None:
+            raise ValueError("NumberLine.get_tick_range: the ticks of a LiveRange change on screen. "
+                             "Place marks with n2p(value), or read the range's low and high as expressions")
+        if self._ticked is not None:
+            return self.scaling.function(np.array(self._ticked, dtype=float))
         x_min, x_max, x_step = self.x_range
+        slack = min(1e-6, 1e-3 * x_step)  # Manim's, which is many steps of a fine range
         if not self.include_tip:
-            x_max += 1e-6
+            x_max = max(x_max + slack, np.nextafter(x_max, np.inf))
         if x_min < x_max < 0 or x_max > x_min > 0:
             tick_range = np.arange(x_min, x_max, x_step)
         else:
             start_point = 0
             if self.exclude_origin_tick:
                 start_point += x_step
-            x_min_segment = np.arange(start_point, np.abs(x_min) + 1e-6, x_step) * -1
+            x_min_segment = np.arange(start_point, np.abs(x_min) + slack, x_step) * -1
             x_max_segment = np.arange(start_point, x_max, x_step)
-            tick_range = np.unique(np.concatenate((x_min_segment, x_max_segment)))
+            tick_range = np.sort(np.concatenate((x_min_segment, x_max_segment)))  # np.unique, which loads numpy.ma
+            tick_range = tick_range[np.concatenate(([True], tick_range[1:] != tick_range[:-1]))[:tick_range.size]]
         return self.scaling.function(tick_range)
 
     # -- placed ends (cached: the module's docstring) -------------------------------------
@@ -384,24 +496,72 @@ class NumberLine(Line):
                 kept[i] = value.copy()
         return value
 
+    def _ends_of_numbers(self):
+        """The placed start and end, where both are kept for the line as it stands: one look at it in place of one
+        for each read of each. None where they are not, or a read of them is to be answered otherwise."""
+        if (not _ON[0] or _IN_CALL or HOOK[0] is not None or "_guard_plain_read" in self.__dict__ or is_view(self)
+                or self._range_view is not None or type(self).number_to_point is not NumberLine.number_to_point):
+            return None
+        kept = _ENDS.get(self)
+        if kept is None or kept[1] is None or kept[2] is None:
+            return None
+        state = _placement_state(self)  # None, too, where its class reads its ends its own way
+        if state is None or not _same_state(kept[0], state):
+            return None
+        HITS[0] += 2
+        return kept[1], kept[2]
+
+    _range_view = None
+
+    def _follow(self, plan, fit):
+        view = plan.view
+        self._range_view = view
+        lo, hi, _ = self.x_range
+        self._data_fraction = (hi - lo) / (hi - lo + self._over)
+        cross = min(max(0., lo), hi) if plan.cross is None else plan.cross
+        self._cross_at = (cross - lo) / (hi - lo + self._over)
+        self.x_range = (view.low, view.high)
+        self.x_step = None
+        self.x_min, self.x_max = view.low, view.high
+        self.unit_size = self.get_unit_size()
+        self._fitted = "LiveRange with include_numbers=True"
+        plan.draw(self, fit)
+
+    def _live_crossing(self):
+        return interpolate(self.get_start(), self.get_end(), self._cross_at)
+
     # -- conversions --------------------------------------------------------------------
     def number_to_point(self, number):
         """The scene point of `number` (or a column of points for a list of numbers), on
         the line wherever it now is; an expression gives a point that follows it."""
+        if self._range_view is not None and (isinstance(number, Expr) or np.ndim(number) == 0):
+            alpha = (number - self.x_min) / (self.x_max - self.x_min)
+            point = interpolate(self.get_start(), self.get_end(), alpha * self._data_fraction)
+            point._plot_opacity = self._visibility(alpha)
+            return point
         if isinstance(number, Expr):
             number = self.scaling.inverse_function(number)
-            alpha = (number - self.x_range[0]) / (self.x_range[1] - self.x_range[0])
+            alpha = (number - self.x_range[0]) / (self.x_range[1] - self.x_range[0] + self._over)
             return interpolate(self.get_start(), self.get_end(), alpha)
         if np.ndim(number) > 0 and (contains_expr(number) or self._moved_by_expr()):
             # Manim's shape, a row per number, each converted alone.
             return expr_batch([list(self.number_to_point(n if isinstance(n, Expr) else float(n)))
                                for n in np.asarray(number, dtype=object).reshape(-1)])
+        return self._point_between(number, self.get_start(), self.get_end())
+
+    def _point_between(self, number, start, end):
+        """`number_to_point` of numbers, on the line from `start` to `end`."""
         number = np.asarray(number)
         scalar = number.ndim == 0
         number = self.scaling.inverse_function(number)
-        alphas = (number - self.x_range[0]) / (self.x_range[1] - self.x_range[0])
+        alphas = (number - self.x_range[0]) / (self.x_range[1] - self.x_range[0] + self._over)
         alphas = float(alphas) if scalar else np.vstack(alphas)
-        return interpolate(self.get_start(), self.get_end(), alphas)
+        return interpolate(start, end, alphas)
+
+    def _visibility(self, alpha):
+        # Endpoint marks stay solid; fade over a tenth of a scene unit just beyond.
+        outside = np.maximum(0., np.maximum(-alpha, alpha - 1.))
+        return np.maximum(0., 1. - outside * (10. * self.get_length() * self._data_fraction))
 
     def point_to_number(self, point):
         """The number at the projection of `point` on the line; an expression where the
@@ -416,12 +576,16 @@ class NumberLine(Line):
         unit_vect = normalize(along)
         offset = difference(point, start) if has_expr(point) or has_expr(start) else point - start
         proportion = dot(offset, unit_vect) / np.dot(along, unit_vect)
+        if self._range_view is not None:
+            return self.x_min + (self.x_max - self.x_min) * (proportion / self._data_fraction)
         if isinstance(self.scaling, LinearBase):
+            if self._over:
+                return self.x_min + proportion * (self.x_max - self.x_min + self.scaling.function(self._over))
             return interpolate(self.x_min, self.x_max, proportion)
         # A scaled axis: the value drawn at that proportion, so p2n inverts n2p. (The
         # pinned Manim interpolates between the scaled ends, which on a logarithmic
         # axis is not the number drawn there.)
-        return self.scaling.function(interpolate(self.x_range[0], self.x_range[1], proportion))
+        return self.scaling.function(interpolate(self.x_range[0], self.x_range[1] + self._over, proportion))
 
     def n2p(self, number):
         return self.number_to_point(number)
@@ -430,7 +594,7 @@ class NumberLine(Line):
         return self.point_to_number(point)
 
     def _moved_by_expr(self) -> bool:
-        return has_expr(self.get_start()) or has_expr(self.get_end())
+        return self._range_view is not None or has_expr(self.get_start()) or has_expr(self.get_end())
 
     def get_vector(self) -> np.ndarray:
         """End minus start: constant however an expression moved the line."""
@@ -441,7 +605,9 @@ class NumberLine(Line):
         return float(np.linalg.norm(difference(start, end)))
 
     def get_unit_size(self) -> float:
-        return self.get_length() / (self.x_range[1] - self.x_range[0])
+        if self._range_view is not None:
+            return self.get_length() * self._data_fraction / (self.x_max - self.x_min)
+        return self.get_length() / (self.x_range[1] - self.x_range[0] + self._over)
 
     def get_unit_vector(self) -> np.ndarray:
         return super().get_unit_vector() * self.unit_size
@@ -462,7 +628,7 @@ class NumberLine(Line):
         return self._number_mobject(x, direction, buff, font_size, label_constructor, None, **number_config)
 
     def _number_mobject(self, x, direction, buff, font_size, label_constructor, key, **number_config):
-        number_config_merged = merge_dicts_recursively(self.decimal_number_config, number_config)
+        number_config_merged = merge_dicts_recursively(self.decimal_number_config, self._in_full([x], number_config))
         if direction is None:
             direction = self.label_direction
         if buff is None:
@@ -479,9 +645,21 @@ class NumberLine(Line):
             num_mob.shift(_leading_width(num_mob, label_constructor, font_size) * LEFT / 2)
         return num_mob
 
+    def _in_full(self, values, given: dict) -> dict:
+        """`given` with the decimals `values` need, where the author gave none and the line's own
+        are fewer: Manim counts its step's, and writes .5, 1.5 and 2.5 at a step of 1 as 0, 2, 2."""
+        if not self._own_decimals or "num_decimal_places" in given or type(self.scaling) is not LinearBase \
+                or not all(isinstance(v, (int, float, np.number)) for v in values):
+            return given
+        near = self.x_step or max((abs(v) for v in values), default=1.0) or 1.0
+        places = _fit._places(values, near)
+        return {**given, "num_decimal_places": places} if places > self.decimal_number_config.get("num_decimal_places", 2) \
+            else given
+
     def get_number_mobjects(self, *numbers: float, **kwargs) -> VGroup:
         if len(numbers) == 0:
             numbers = self.default_numbers_to_display()
+        kwargs = self._in_full(numbers, kwargs)
         return VGroup([self.get_number_mobject(number, **kwargs) for number in numbers])
 
     def default_numbers_to_display(self) -> list:
@@ -498,6 +676,7 @@ class NumberLine(Line):
                     **kwargs) -> NumberLine:
         """Adds a number at each of `x_values` (the tick values by default) less
         `excluding`, as `self.numbers`."""
+        self._refuse_late("add_numbers")
         if x_values is None:
             x_values = self.get_tick_range()
         if excluding is None:
@@ -506,10 +685,11 @@ class NumberLine(Line):
             font_size = self.font_size
         if label_constructor is None:
             label_constructor = self.label_constructor
-        kwargs = dict(kwargs)
+        x_values = [x for x in x_values if x not in excluding]
+        kwargs = dict(self._in_full(x_values, kwargs))
         direction, buff = kwargs.pop("direction", None), kwargs.pop("buff", None)
         made = [self._number_mobject(x, direction, buff, font_size, label_constructor, self._part_key("number"),
-                                     **kwargs) for x in x_values if x not in excluding]
+                                     **kwargs) for x in x_values]
         numbers = VGroup(*made)
         self.add(numbers)
         self.numbers = numbers
@@ -519,6 +699,7 @@ class NumberLine(Line):
                    label_constructor=None) -> NumberLine:
         """Adds the label of each value of `dict_values` at its key, as `self.labels`: a
         mobject as it is, else made by `label_constructor` from the value's string."""
+        self._refuse_late("add_labels")
         direction = self.label_direction if direction is None else direction
         buff = self.line_to_number_buff if buff is None else buff
         font_size = self.font_size if font_size is None else font_size
@@ -558,6 +739,8 @@ class NumberLine(Line):
     @staticmethod
     def _decimal_places_from_step(step) -> int:
         step_str = str(step)
+        if "e-" in step_str:  # 2e-05, where Manim counts no places and shows every number as 0
+            return -Decimal(step_str).as_tuple().exponent
         if "." not in step_str:
             return 0
         return len(step_str.split(".")[-1])

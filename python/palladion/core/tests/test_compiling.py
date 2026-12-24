@@ -13,11 +13,13 @@ import pytest
 
 from palladion import expr as E
 from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
-                            Morph, ParametricCurve, Path, SampledCurve, Scene, Surface, Text, Tracker)
+                            Morph, ParametricCurve, Path, SampledCurve, Scene, Surface, Table, Text, Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
+from palladion.core.shaders import Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.timeline.trails import TraceNode
 
 V = fb.PathVerb
 SQUARE = ([V.MoveTo, V.LineTo, V.LineTo, V.LineTo, V.Close], [[0, 0], [1, 0], [1, 1], [0, 1]])
@@ -95,6 +97,23 @@ def test_a_failed_restore_makes_the_scene_unusable(monkeypatch) -> None:
         s.to_wire()
 
 
+def test_the_last_transaction_keeps_nothing_and_ends_the_scene(monkeypatch) -> None:
+    s, stray = scene(), Group(key="stray")
+    monkeypatch.setattr(s, "_save", lambda also: pytest.fail("saved"))
+    with s.compiling(last=True):
+        s.enroll(stray)
+        s.add(stray)
+        assert s.to_wire()
+    with pytest.raises(RuntimeError, match="unusable.*last"):
+        s.to_wire()
+    other = scene()
+    with pytest.raises(Boom):
+        with other.compiling(last=True):
+            raise Boom()
+    with pytest.raises(RuntimeError, match="unusable.*last"):
+        other.to_wire()
+
+
 def every_node_class() -> list[type]:
     out, todo = [], [N.Node]
     while todo:
@@ -113,6 +132,15 @@ def _in_a_test(cls: type) -> bool:
     return ".tests." in mod or mod.rsplit(".", 1)[-1].startswith("test_")
 
 
+def a_table() -> Table:
+    t = Table(2, numbers=[4, 7], step=100, along=E.time() * 2)
+    t.constant("size", [1.0, 2.0])
+    t.sampled("place", 2, "place")
+    t.sample({"place": [(0, 0), (1, 1)]}, rows=[0, 1])
+    t.formula("twice", E.param(0) * 2)
+    return t
+
+
 def one_of(cls: type) -> N.Node:
     """An instance of each node class: a class missing here fails the test below."""
     s = Scene()
@@ -128,6 +156,15 @@ def one_of(cls: type) -> N.Node:
         LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
                                            follows_view=True, ratios=(2, 5)),
         N.StepTrail: lambda: N.StepTrail(Tracker(), keep=3, resolver=lambda fps: 2),
+        TraceNode: lambda: TraceNode([], []),
+        N.GradientStop: lambda: N.GradientStop(), N.StopList: lambda: N.StopList(),
+        N.LinearGradient: lambda: N.LinearGradient(), N.RadialGradient: lambda: N.RadialGradient(),
+        N.SoftPicture: lambda: N.SoftPicture(Path(*SQUARE)),
+        N.WholePicture: lambda: N.WholePicture(N.SoftPicture(Path(*SQUARE))),
+        N.ImagePaint: lambda: N.ImagePaint(np.zeros((2, 3, 4), np.uint8)),
+        Table: lambda: a_table(),
+        ShaderValue: lambda: ShaderValue("tint", 0, 3),
+        Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }
     assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"
     return makers[cls]()
@@ -136,7 +173,7 @@ def one_of(cls: type) -> N.Node:
 # Values a compile replaces rather than changes in place; an interval is the scene's
 # (its list is restored) and a node another of the tree's.
 IMMUTABLE = (str, int, float, bool, type(None), tuple, frozenset, E.Expr, np.ndarray, N.TextStyle, N.Dash,
-             N.FromCurrent, T.Interval,
+             N.PaintUse, N.FromCurrent, T.Interval,
              types.FunctionType, functools.partial)  # a StepTrail's resolver: called as the scene is written
 
 

@@ -9,14 +9,17 @@
 
 # Every kernel with contraction pinned off (the noContract mark the registry asks of fused forms and the members they
 # replace).
-pld_gpu_shader_library(pld_graph_shaders NAMESPACE palladion::graph::shaders NO_CONTRACT
+pld_gpu_shader_library(pld_graph_shaders NAMESPACE palladion::graph::shaders NO_CONTRACT INCLUDES ../package
   SOURCES ops.slang fused.slang kinds.slang pkg_texel.slang pkg_texel_h16.slang pkg_effect.slang pkg_grain.slang
           pkg_filter.slang effect_encode.slang grain_encode.slang cost.slang unorm8_check.slang shutter.slang
           run_ops.slang)
 
-# graph-check's recycle arm (cpp/graph/check/kinds.cpp's register_recycle): a library of its own, outside the warmed
-# class graph-cost salts, like the extensions it is registered beside.
-pld_gpu_shader_library(pld_graph_recycle_shaders NAMESPACE palladion::graph::rshaders NO_CONTRACT SOURCES recycle.slang)
+# graph-check's recycle, defined and table arms (cpp/graph/check/kinds.cpp's register_recycle and register_lifetime): a library
+# of their own, outside the warmed class graph-cost salts, like the extensions they are registered beside.
+pld_gpu_shader_library(pld_graph_recycle_shaders NAMESPACE palladion::graph::rshaders NO_CONTRACT
+  SOURCES recycle.slang defined.slang table.slang)
+# The same of its other-frames arm (cpp/graph/check/reuse_kinds.cpp's register_reuse).
+pld_gpu_shader_library(pld_graph_reuse_shaders NAMESPACE palladion::graph::reuse_shaders NO_CONTRACT SOURCES reuse.slang)
 
 # The unpinned build of the same fused kernels, test-only and in no graph: graph-cost's pin pair (what the pin costs) and
 # the build-time reading's own control (pld_graph_pin_test: the reading sees the marks missing and Metal contracting).
@@ -27,7 +30,7 @@ pld_gpu_shader_library(pld_graph_control_shaders NAMESPACE palladion::graph::con
 # The recorded hardware-rounding cases (graph-check's HardwareRoundingRecorded, graph-cost's pair): the fused kernels and
 # a pointwise pair with the targets' own pack and unpack in place of the forms' rounding, pinned like the rest. A
 # library of their own, outside the required set: the required cases keep roundUnorm8 and roundHalf.
-pld_gpu_shader_library(pld_graph_hw_shaders NAMESPACE palladion::graph::hw NO_CONTRACT
+pld_gpu_shader_library(pld_graph_hw_shaders NAMESPACE palladion::graph::hw NO_CONTRACT INCLUDES ../package
   SOURCES fused_hw8.slang fused_hw16.slang cost_hw.slang)
 
 # The evidence probes (graph-check's PinEvidenceRecorded, recorded and failing nothing), in no graph and no required
@@ -60,7 +63,7 @@ add_custom_command(OUTPUT ${_pld_graph_salt_outputs}
   VERBATIM)
 list(TRANSFORM _pld_graph_salted PREPEND "${_pld_graph_salt_dir}/" OUTPUT_VARIABLE _pld_graph_salted_sources)
 list(TRANSFORM _pld_graph_salted_sources APPEND ".slang")
-pld_gpu_shader_library(pld_graph_cost_salt_shaders NAMESPACE palladion::graph::cost_salt NO_CONTRACT
+pld_gpu_shader_library(pld_graph_cost_salt_shaders NAMESPACE palladion::graph::cost_salt NO_CONTRACT INCLUDES ../package
   SOURCES ${_pld_graph_salted_sources})
 
 # Shared calibration support; no dependency on graph-check's registry or a particular lane's shaders.

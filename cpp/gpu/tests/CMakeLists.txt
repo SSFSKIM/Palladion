@@ -11,7 +11,7 @@ target_compile_options(pld_gpu_msaa_test PRIVATE ${_pld_gpu_prefix_map})
 pld_test(pld_gpu_derive_test SOURCES derive_test.cpp DEPS pld_gpu)
 target_compile_options(pld_gpu_derive_test PRIVATE ${_pld_gpu_prefix_map})
 
-pld_test(pld_gpu_core_test SOURCES core_test.cpp room_model.cpp brackets_test.cpp pools_test.cpp DEPS pld_gpu_trace)
+pld_test(pld_gpu_core_test SOURCES core_test.cpp room_model.cpp brackets_test.cpp pools_test.cpp cache_file_test.cpp DEPS pld_gpu_trace)
 target_compile_options(pld_gpu_core_test PRIVATE ${_pld_gpu_prefix_map})
 # The frame pool's room model is an entry of its own (the same binary, filtered), so the balancer places it apart; the
 # main entry leaves it out. It runs the gate's named worlds and sub-family (room_model.cpp, PALLADION_ROOM_MODEL; "family" and then
@@ -30,6 +30,10 @@ else()
   add_test(NAME pld_gpu_core_model_smoke COMMAND pld_gpu_core_test --gtest_filter=${_pld_need_model})
   set_tests_properties(pld_gpu_core_model_smoke PROPERTIES PROCESSORS 8 ENVIRONMENT "PALLADION_ROOM_MODEL=smoke")
 endif()
+
+# Acceleration structures' refusals, identity and memory (rays_test.cpp).
+pld_test(pld_gpu_rays_test SOURCES rays_test.cpp DEPS pld_gpu_trace)
+target_compile_options(pld_gpu_rays_test PRIVATE ${_pld_gpu_prefix_map})
 
 # The symbolic checker: a model of what each API's dependencies mean (sync_model.*, ported from cpp/rhi's, not linked),
 # judging what each lowering records over seeded random scenarios.
@@ -55,7 +59,7 @@ add_custom_command(OUTPUT "${_classic_h}"
 set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp battery/budget_test.cpp battery/recording_test.cpp battery/steady_test.cpp battery/rate_test.cpp
   battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp battery/executor_test.cpp
   battery/copy_order_343_test.cpp battery/kernel_probe_test.cpp battery/delivery_test.cpp battery/msaa_test.cpp
-  battery/indexed_test.cpp)
+  battery/indexed_test.cpp battery/rays_test.cpp battery/export_test.cpp battery/import_test.cpp)
 add_executable(pld_gpu_battery
   battery/basics_test.cpp battery/differential.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp
   battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp battery/hang_test.cpp battery/sched_test.cpp
@@ -68,6 +72,22 @@ set_source_files_properties(battery/validation_test.cpp battery/vk_copy_order_te
 target_compile_options(pld_gpu_battery PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
 target_link_libraries(pld_gpu_battery PRIVATE pld_gpu_testkit pld_gpu_battery_shaders Vulkan::Vulkan GTest::gtest_main
   pld_gpu_test_guard)
+# battery/import_test.cpp's consumer: a pixel-buffer pool's IOSurfaces, read by the CPU.
+set(_pld_import_frameworks "")
+if(APPLE)
+  set(_pld_import_frameworks "-framework CoreVideo" "-framework IOSurface" "-framework CoreFoundation")
+endif()
+target_link_libraries(pld_gpu_battery PRIVATE ${_pld_import_frameworks})
+
+# The other API of battery/export_test.cpp: CUDA, loaded from the driver at run time through FFmpeg's nv-codec-headers.
+if(NOT APPLE)
+  find_path(PLD_FFNVCODEC_INCLUDE ffnvcodec/dynlink_loader.h)
+  if(PLD_FFNVCODEC_INCLUDE)
+    target_include_directories(pld_gpu_battery SYSTEM PRIVATE "${PLD_FFNVCODEC_INCLUDE}")
+    target_compile_definitions(pld_gpu_battery PRIVATE PLD_GPU_BATTERY_CUDA=1)
+    target_link_libraries(pld_gpu_battery PRIVATE ${CMAKE_DL_LIBS})
+  endif()
+endif()
 
 # The archive child (macOS): one device with the pipeline cache, under a bundle identifier of its own, so
 # PipelineCache.ASerialiseInAPrivateCacheFolderIsCounted counts what a serialisation leaves in Apple's cache folder of
@@ -124,7 +144,8 @@ target_compile_options(pld_gpu_battery_graphs_test PRIVATE ${_pld_gpu_prefix_map
 add_executable(pld_gpu_battery_flow battery/flow_main.cpp battery/differential.cpp battery/differential_test.cpp
   battery/testkit_test.cpp battery/verdicts.cpp battery/verdicts_test.cpp ${_pld_gpu_battery_m3})
 target_compile_options(pld_gpu_battery_flow PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
-target_link_libraries(pld_gpu_battery_flow PRIVATE pld_gpu_testkit pld_gpu_battery_shaders GTest::gtest)
+target_link_libraries(pld_gpu_battery_flow PRIVATE pld_gpu_testkit pld_gpu_battery_shaders GTest::gtest
+  ${_pld_import_frameworks})
 foreach(_cls apple vulkan)
   add_test(NAME pld_gpu_battery_flow_${_cls} COMMAND pld_gpu_battery_flow)
   set_tests_properties(pld_gpu_battery_flow_${_cls} PROPERTIES

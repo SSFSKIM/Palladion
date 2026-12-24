@@ -22,7 +22,7 @@ out = Path(sys.argv[sys.argv.index("--out") + 1])
 (out / "frames.json").write_text("{}")
 (out / "report.json").write_text(json.dumps({"argv": sys.argv[1:]}))
 (out / "scene.pldn").write_bytes(b"\0" * int(os.environ.get("PLD_PLDN_BYTES", "16")))
-if os.environ.get("PLD_SHEET"):  # a sheet as the daemon writes one: one IDAT of stored deflate blocks
+if os.environ.get("PLD_SHEET"):  # a sheet in the daemon's layout, one IDAT, as large as one can be: stored blocks
     import struct, zlib
     w, h = map(int, os.environ["PLD_SHEET"].split("x"))
     raw = b"".join(b"\0" + bytes((x * 7 + y) % 256 for x in range(w)) * 3 for y in range(h))
@@ -191,9 +191,8 @@ def test_a_summary_that_would_not_fit_goes_to_the_log(tmp_path):
 
 
 def test_a_daemon_sheet_is_packed_before_the_cap_and_keeps_its_pixels(tmp_path):
-    """A daemon sheet is stored, not compressed (about 4.8 MB at the examples' size), and the 17
-    scenes of the thirty-eighth landing kept 85 MiB, over the cap: the job packs each sheet in
-    scratch, so what --out holds is measured packed, with the same scanlines."""
+    """Sheets stored without compression (about 4.8 MB each) once took the examples' artifacts to
+    85 MiB, over the cap: the job packs each sheet in scratch, so what --out holds is measured packed, with the same scanlines."""
     import zlib
     script = layout(tmp_path, "one\n")
     out = tmp_path / "out"

@@ -762,11 +762,22 @@ public:
             if (b[i]->used() != used0_[i])
                 return disagree("after the wind-down, budget " + b[i]->name() + " uses " + std::to_string(b[i]->used()) +
                                 " bytes, " + std::to_string(used0_[i]) + " before");
-        const uint64_t live = t.liveAllocations() - t.framePool().idleChunks;
+        // What a product let go with a frame in flight is kept for the next (gpu.h, "Release").
+        const uint64_t live = t.liveAllocations() - t.framePool().idleChunks - d.outstanding().spareRanges;
         if (live != live0_)
             return disagree("after the wind-down, " + std::to_string(live) +
-                            " allocations alive beside the frame pool's idle chunks, " + std::to_string(live0_) +
-                            " when the device opened");
+                            " allocations alive beside the frame pool's idle chunks and what is kept, " +
+                            std::to_string(live0_) + " when the device opened");
+        // And the device gives that back: under a limit nothing fits, one step frees it.
+        const uint64_t limit = d.derivedBudget().limit();
+        d.derivedBudget().setLimit(1);
+        d.reclaim();
+        d.derivedBudget().setLimit(limit);
+        const uint64_t left = t.liveAllocations() - t.framePool().idleChunks;
+        if (left != live0_ || d.outstanding().spareRanges || d.outstanding().pendingFrees)
+            return disagree("after the wind-down, " + std::to_string(left) +
+                            " allocations alive beside the frame pool's idle chunks once what was kept was freed, " +
+                            std::to_string(live0_) + " when the device opened");
     }
 
 private:
@@ -2021,6 +2032,10 @@ const char* kPName[] = {"admit", "admit-held", "resume", "grow", "submit", "rele
                         "release-product", "make-surface", "release-surface", "range-made", "product-made",
                         "make-surface-made", "admit-made", "drop-hold"};
 
+// The worlds' unit of memory. Every part a world admits (4 to 56 units) is then a size the frame pool makes as it is
+// (framepool::chunkSize), so a world's sums are what its frames are charged.
+constexpr uint64_t kUnit = 128 * KiB;
+
 struct AgentSpec {
     std::string name;
     uint64_t scratch = 0, readback = 0;
@@ -2038,7 +2053,7 @@ struct AgentSpec {
 
 struct PWorld {
     std::string name;
-    uint64_t frameRoot = 64 * KiB, residentRoot = 64 * KiB, derivedRoot = 64 * KiB, surfaceRoot = 256 * KiB;
+    uint64_t frameRoot = 64 * kUnit, residentRoot = 64 * kUnit, derivedRoot = 64 * kUnit, surfaceRoot = 256 * kUnit;
     uint64_t capSlack = 0;  // cap: the device takes this many bytes more than it holds
     int surfaces = 0;
     std::vector<uint64_t> children;  // child budgets of the frame root, by limit
@@ -3047,7 +3062,7 @@ void explore(const PWorld& w) {
 PWorld poolWorld() {
     PWorld w;
     w.name = "pressure-pool";
-    w.agents = {{"A", 56 * KiB}, {"B", 16 * KiB, 32 * KiB}, {"C", 8 * KiB}};
+    w.agents = {{"A", 56 * kUnit}, {"B", 16 * kUnit, 32 * kUnit}, {"C", 8 * kUnit}};
     w.alphabet = {P::Admit, P::AdmitHeld, P::AdmitMade, P::Resume, P::Release, P::Reclaim, P::Cap, P::Uncap};
     w.depth = 5;
     w.mustReach = {"an admission told to wait at the pool's bound", "an admission's growth held outside the lock",
@@ -3056,12 +3071,12 @@ PWorld poolWorld() {
                    "an admission told to wait on the device's refusal", "an admission answered never"};
     return w;
 }
-// Growths on one root: two frames of 30 KiB that ask for 8 KiB more and one of 4 KiB that submits, on 64 KiB.
+// Growths on one root: two frames of 30 units that ask for 8 more and one of 4 that submits, on 64.
 PWorld growthWorld() {
     PWorld w;
     w.name = "pressure-growths";
-    AgentSpec a{"A", 30 * KiB}, b{"B", 30 * KiB}, c{"C", 4 * KiB};
-    a.grow = b.grow = 8 * KiB, c.grow = 4 * KiB;
+    AgentSpec a{"A", 30 * kUnit}, b{"B", 30 * kUnit}, c{"C", 4 * kUnit};
+    a.grow = b.grow = 8 * kUnit, c.grow = 4 * kUnit;
     a.admitted = b.admitted = c.admitted = true;
     w.agents = {a, b, c};
     w.alphabet = {P::Grow, P::Submit, P::Release, P::Complete, P::Admit, P::Reclaim};
@@ -3075,7 +3090,7 @@ PWorld surfaceWorld() {
     PWorld w;
     w.name = "pressure-surfaces";
     w.surfaces = 1;
-    AgentSpec x{"X"}, y{"Y"}, z{"Z", 8 * KiB};
+    AgentSpec x{"X"}, y{"Y"}, z{"Z", 8 * kUnit};
     x.surface = y.surface = z.surface = 0;
     w.agents = {x, y, z};
     w.alphabet = {P::Admit, P::Submit, P::Release, P::Complete, P::Reclaim};
@@ -3088,7 +3103,7 @@ PWorld residentWorld() {
     PWorld w;
     w.name = "pressure-resident";
     AgentSpec r1{"R1"}, r2{"R2"}, r3{"R3"};
-    r1.range = 32 * KiB, r2.range = 32 * KiB, r3.range = 48 * KiB;
+    r1.range = 32 * kUnit, r2.range = 32 * kUnit, r3.range = 48 * kUnit;
     w.agents = {r1, r2, r3};
     w.alphabet = {P::Range, P::RangeHeld, P::RangeMade, P::Resume, P::ReleaseRange, P::Reclaim, P::Cap, P::Uncap};
     w.depth = 5;
@@ -3101,10 +3116,10 @@ PWorld residentWorld() {
 PWorld childWorld() {
     PWorld w;
     w.name = "pressure-children";
-    w.children = {40 * KiB, 40 * KiB};
-    AgentSpec a{"A", 24 * KiB}, b{"B", 24 * KiB}, c{"C", 16 * KiB};
+    w.children = {40 * kUnit, 40 * kUnit};
+    AgentSpec a{"A", 24 * kUnit}, b{"B", 24 * kUnit}, c{"C", 16 * kUnit};
     a.budget = 0, b.budget = 1;
-    a.grow = 16 * KiB, b.grow = 16 * KiB, c.grow = 24 * KiB;
+    a.grow = 16 * kUnit, b.grow = 16 * kUnit, c.grow = 24 * kUnit;
     w.agents = {a, b, c};
     w.alphabet = {P::Admit, P::AdmitHeld, P::Resume, P::Grow, P::Submit, P::Release, P::Complete, P::Reclaim};
     w.depth = 6;
@@ -3117,8 +3132,8 @@ PWorld childWorld() {
 PWorld heldReadbackWorld() {
     PWorld w;
     w.name = "pressure-held-readback";
-    AgentSpec h{"H", 0, 32 * KiB}, a{"A", 40 * KiB}, b{"B", 16 * KiB};
-    h.hold = true, b.grow = 24 * KiB;
+    AgentSpec h{"H", 0, 32 * kUnit}, a{"A", 40 * kUnit}, b{"B", 16 * kUnit};
+    h.hold = true, b.grow = 24 * kUnit;
     w.agents = {h, a, b};
     w.alphabet = {P::Admit, P::Grow, P::Submit, P::Complete, P::Release, P::DropHold, P::Reclaim};
     w.depth = 6;
@@ -3159,9 +3174,9 @@ std::string replay(const PWorld& w, const std::vector<std::string>& names, bool 
 PWorld creationWorld() {
     PWorld w;
     w.name = "pressure-creations";
-    w.capSlack = 8 * KiB;
+    w.capSlack = 8 * kUnit;
     AgentSpec p{"P"}, q{"Q"};
-    p.product = 8 * KiB, q.planes = 8 * KiB;
+    p.product = 8 * kUnit, q.planes = 8 * kUnit;
     w.agents = {p, q};
     w.alphabet = {P::Product, P::ProductMade, P::Resume, P::ReleaseProduct, P::MakeSurface, P::SurfaceMade,
                   P::ReleaseSurface, P::Reclaim, P::Cap, P::Uncap};
@@ -3176,7 +3191,7 @@ PWorld creationWorld() {
 PWorld creationInFlightWorld() {
     PWorld w = creationWorld();
     w.name = "pressure-creations-in-flight";
-    AgentSpec f{"F", 4 * KiB};
+    AgentSpec f{"F", 4 * kUnit};
     f.admitted = true;
     w.agents.push_back(f);
     w.alphabet = {P::Product, P::ReleaseProduct, P::MakeSurface, P::ReleaseSurface, P::Release, P::Reclaim, P::Cap,
@@ -3190,7 +3205,7 @@ PWorld rollbackExchangeWorld() {
     PWorld w = creationWorld();
     w.name = "pressure-rollback-exchange";
     AgentSpec a{"A"}, b{"B"}, h{"H"};
-    a.product = b.product = h.product = 8 * KiB;
+    a.product = b.product = h.product = 8 * kUnit;
     w.agents = {a, b, h};
     w.alphabet = {P::Product, P::ProductMade, P::Resume, P::Reclaim, P::Cap};
     w.mustReach = {"a product refused by the device", "a product's answer held after its first driver call"};
@@ -3200,8 +3215,8 @@ PWorld rollbackExchangeWorld() {
 PWorld residentAdmitWorld() {
     PWorld w;
     w.name = "pressure-resident-admissions";
-    AgentSpec r1{"R1"}, a{"A", 8 * KiB};
-    r1.range = 32 * KiB, a.root = 1;
+    AgentSpec r1{"R1"}, a{"A", 8 * kUnit};
+    r1.range = 32 * kUnit, a.root = 1;
     w.agents = {r1, a};
     w.alphabet = {P::Range, P::RangeHeld, P::Resume, P::ReleaseRange, P::Admit, P::Release, P::Reclaim, P::Cap, P::Uncap};
     w.depth = 5;
@@ -3211,8 +3226,8 @@ PWorld residentAdmitWorld() {
 PWorld lentWorld() {
     PWorld w;
     w.name = "pressure-lent";
-    AgentSpec b{"B", 8 * KiB, 8 * KiB};
-    w.agents = {{"Y", 24 * KiB}, {"Z", 32 * KiB}, {"W", 8 * KiB}, {"X", 8 * KiB}, b};
+    AgentSpec b{"B", 8 * kUnit, 8 * kUnit};
+    w.agents = {{"Y", 24 * kUnit}, {"Z", 32 * kUnit}, {"W", 8 * kUnit}, {"X", 8 * kUnit}, b};
     w.alphabet = {P::Admit, P::Release, P::Reclaim};
     w.depth = 4;
     return w;
@@ -3234,11 +3249,11 @@ PWorld surfaceRootsWorld() {
 PWorld childCircleWorld() {
     PWorld w;
     w.name = "pressure-child-circle";
-    w.frameRoot = 128 * KiB;
-    w.children = {64 * KiB, 64 * KiB};
-    AgentSpec a{"A", 30 * KiB}, b{"B", 30 * KiB}, sib{"S", 30 * KiB}, r{"R", 4 * KiB};
+    w.frameRoot = 128 * kUnit;
+    w.children = {64 * kUnit, 64 * kUnit};
+    AgentSpec a{"A", 30 * kUnit}, b{"B", 30 * kUnit}, sib{"S", 30 * kUnit}, r{"R", 4 * kUnit};
     a.budget = b.budget = 0, sib.budget = 1;
-    a.grow = b.grow = 8 * KiB;
+    a.grow = b.grow = 8 * kUnit;
     a.admitted = b.admitted = sib.admitted = r.admitted = true;
     w.agents = {a, b, sib, r};
     w.alphabet = {P::Grow, P::Submit, P::Release, P::Complete, P::Reclaim};
@@ -3251,7 +3266,7 @@ PWorld childCircleWorld() {
 PWorld twoRootsWorld() {
     PWorld w;
     w.name = "pressure-two-roots";
-    AgentSpec x{"X", 8 * KiB}, y{"Y", 8 * KiB};
+    AgentSpec x{"X", 8 * kUnit}, y{"Y", 8 * kUnit};
     x.root = 1;
     w.agents = {x, y};
     w.alphabet = {P::Admit, P::Submit, P::Release, P::Complete, P::Reclaim, P::Cap, P::Uncap};
@@ -3630,8 +3645,11 @@ TEST(Pressure, F3MemoryCountedBeforeTheWaiterRegistersIsInItsBound) {
     ASSERT_EQ(range->state(), RangeState::Refused);
     std::atomic<int> calls{0};
     d.residentBudget().whenRoom(range->refused().ticket(), [&] { ++calls; });
+    const uint64_t live = t->liveAllocations();
     product.reset();
     EXPECT_EQ(calls.load(), 1) << "A's bound did not count B's memory, counted before A registered";
+    EXPECT_EQ(t->liveAllocations(), live) << "the drop freed on the dropping thread";
+    d.reclaim();  // no reclaim thread: the owner's call frees what was let go
     EXPECT_NE(d.allocate(d.residentBudget(), 8 * KiB, "a")->state(), RangeState::Refused);
 }
 

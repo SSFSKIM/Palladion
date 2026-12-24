@@ -3,6 +3,7 @@
 //   palladiond --socket PATH [--detach] [--ready-fd N] [--lock-fd N] [--idle-exit SECONDS]
 //              [--test-jobs]
 //   palladiond --print-build-id
+//   palladiond --job-alone NAME
 //
 // Clients start it (python/palladion/client/); see contract Y8 for the socket path rule
 // and the protocol. --detach starts the daemon as a new process of this image, in a new
@@ -14,35 +15,35 @@
 // limit is $PALLADION_DAEMON_IDLE_EXIT (whole seconds, 0 for never; a machine sets it in its
 // environment file, which tools/env reads), and without either 3600. A variable that is not
 // a whole number of seconds is refused at start. The ready line names the limit and its source;
+// $PALLADION_FRAME_PATH=loop makes it the frame loop's alone (ipc/frame_path.h), and its start line says so;
 // --test-jobs adds the test-only jobs, and --test-delay-listen waits that many seconds
 // before binding (a slow start, for the start lock's tests), saying so on stderr with its
 // pid first. --print-build-id prints the
-// engine build id (build_id.h).
+// engine build id (build_id.h). --job-alone is how the daemon starts itself for one job (alone.h).
 #include <fcntl.h>
 #include <spawn.h>
 #include <unistd.h>
 
 #include <cerrno>
-#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
 
-#if defined(__APPLE__)
-#include <mach-o/dyld.h>
-#endif
-
+#include "palladion/daemon/core/alone.h"
 #include "palladion/daemon/core/build_id.h"
 #include "palladion/daemon/core/jobs.h"
 #include "palladion/daemon/core/measure.h"
 #include "palladion/daemon/core/server.h"
+#include "palladion/daemon/core/vector.h"
+#include "palladion/daemon/ipc/frame_path.h"
 
 namespace {
 
@@ -52,25 +53,6 @@ int usage(const char* why) {
                "[--idle-exit SECONDS] [--test-jobs]\n       palladiond --print-build-id\n",
                why);
   return 2;
-}
-
-// The file of the image this process runs, to start again. On Linux /proc/self/exe is
-// that image even if its path has since been replaced; on macOS the path is resolved
-// once, and a file replaced in between gives the new process another build id, which
-// the client's handshake refuses.
-std::string own_image() {
-#if defined(__linux__)
-  return "/proc/self/exe";
-#elif defined(__APPLE__)
-  std::uint32_t size = 0;
-  _NSGetExecutablePath(nullptr, &size);
-  std::string path(size, '\0');
-  if (_NSGetExecutablePath(path.data(), &size) != 0) return {};
-  char real[PATH_MAX];
-  return ::realpath(path.c_str(), real) ? std::string(real) : std::string();
-#else
-#error "palladiond builds on Linux and macOS only (root I6)"
-#endif
 }
 
 extern "C" char** environ;
@@ -83,7 +65,7 @@ extern "C" char** environ;
 // descriptor shares the starter's lock, so the lock is held throughout. Returns the
 // exit status for this process: 0 once the new process is running its image.
 int start_detached(int argc, char** argv, int ready_fd, int lock_fd) {
-  const std::string image = own_image();
+  const std::string image = palladion::daemon::own_image();
   if (image.empty()) {
     std::fprintf(stderr, "palladiond: cannot name its own executable to start it\n");
     return 1;
@@ -188,6 +170,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "palladiond: %s\n", why.c_str());
     return 1;
   }
+  if (argc == 3 && std::strcmp(argv[1], kAloneOption) == 0) return run_vector_job_alone(argv[2]);
   ServerOptions options;
   bool detach = false;
   bool test_jobs = false;
@@ -203,6 +186,9 @@ int main(int argc, char** argv) {
       detach = true;
     } else if (a == "--test-jobs") {
       test_jobs = true;
+    } else if (a == "--test-processors" && has_value && parse_int(argv[i + 1], n) && n > 0) {
+      options.processors = static_cast<std::size_t>(n);
+      ++i;
     } else if (a == "--test-delay-listen" && has_value && parse_int(argv[i + 1], n)) {
       delay_listen = n;
       ++i;
@@ -226,6 +212,14 @@ int main(int argc, char** argv) {
   if (!print_build_id && options.socket.empty()) return usage("--socket is required");
   // Read before --detach, so the starter's own status refuses a bad value.
   if (!print_build_id && options.idle_exit_source != "--idle-exit" && !idle_exit_from_env(options)) return 2;
+  if (!print_build_id) {
+    try {
+      options.frame_path = ipc::name_of(ipc::frame_path_from_env());
+    } catch (const std::invalid_argument& e) {
+      std::fprintf(stderr, "palladiond: %s; the daemon was not started\n", e.what());
+      return 2;
+    }
+  }
   // The starter waits for this process to exit and reads the ready line the new one writes.
   if (detach && !print_build_id) return start_detached(argc, argv, options.ready_fd, options.lock_fd);
 
@@ -251,11 +245,20 @@ int main(int argc, char** argv) {
   try {
     register_builtin_jobs(registry, test_jobs);
     run_registrars(registry);
+    if (test_jobs) registry.beside_the_first_job(nullptr);  // the many daemons of the server's tests draw nothing
   } catch (const std::exception& e) {
     std::fprintf(stderr, "palladiond: registering jobs: %s\n", e.what());
     return 1;
   }
   options.build_id = build_id;
   options.jobs = &registry;
-  return serve(options);
+  const int rc = serve(options);
+  // The frame loop's device and its encoder are never destroyed (loop_request.h), and at exit NVIDIA's library joins
+  // threads of its own that wait, for ever, for every open encoder session to be closed. The process's end releases all of
+  // it and waits for nobody.
+  if (ends_at_once()) {
+    std::fflush(nullptr);
+    std::_Exit(rc);
+  }
+  return rc;
 }

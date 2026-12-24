@@ -2,16 +2,42 @@
 # after N1's side has read the change to the region (the plan's D2).
 # N1 D2 read (runtime inputs gone, schema 36): a kernel's slice, a read's facts, a curve's sampling and a warp's
 # map lose their input values and nothing else (frame_snapshot.cpp, facts_through_reads, run_geometry, warp).
-frame_snapshot.cpp	3e21e11eb1b219b1dc5e1510bc46e8ac
-static_path.cpp	a06ba6048b4f698d2af65e60dd868798
+# N1 D2 read (c12/n1-narrow-reserve): narrowed_path reserves its vectors; nothing it writes changes.
+# D2 read (#783, schema 39): the shutter's angle and steps choose the instants; what an instant writes is the same.
+# C2 read (schema 40): what a draw is painted by and how it blends (writer.cpp painted, varies, presence), a
+# gradient's step in the read graph, and the paint box a geometry step leaves (the memo's GeometryEffect).
+# C5 read (schema 41): a material's colour by value (writer.cpp kept_list, the description's ValueColor).
+# C5 read (schema 41): the frame's light, made for both writers by cpp/eval/src/frame_light.h; a draw's shadow; the look.
+# C2 read (schema 42): a step's groups (eval groups.h, which both use), the place of a clip and a mask among their
+# siblings (paint_key), a clip's one draw whatever is left of it (writer.cpp draws), and the base a group's blend needs.
+# A box read waits for its group's content, no clip or mask of it (varies.cpp takes the same nodes).
+# C2 read (schema 43): what a picture's step follows (varies.cpp follows(), presence through the graph's waits), and a
+# Source, which neither walk paints. A snapshot holds no picture: the description's oracle alone holds the writer to one.
+# N1 D2 read (c12/n1-path-lanes): narrowed_path writes into a path it is given, whose vectors it empties first; what it
+# writes is the same.
+frame_snapshot.cpp	14a58bc6ad947b37c26e76e5d6e31a9a
+static_path.cpp	04254b3ec1acfe640c2d376bcb9b1cfe
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
-progress_clip_varies	5bcc5ed5579282b70a74feb53d830ae9
-facts_through_reads	e263ba77e4044ca561ab6cb44817aed2
-read_graph	c40bf6a1bec50eb125014f5b8eaf4507
+# The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
+# for and which channels vary are the same.
+progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
+# C2 read (schema 42): a box read counts its group's content, no clip or mask of it; both regions take content_of.
+facts_through_reads	96f52c4618a2869465d7f670be122c69
+# N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
+# and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
+read_graph	fce476b7d878f15faca6b0617a2e4dde
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # N1 D2 read (#619): the opened scene fixes the curve's range and cuts for the node.
-run_geometry	20bc6d8a5b1b8a93bc52a777ca70c5d1
-run_step's geometry case	8105eb7c642fff417379df8211d33115
+# N1 D2 read (c12/n1-formulas): both take an ExprPath's points and their box from the worker's formula table where
+# it holds them (formulas.h), the same bits. A step the table holds never reaches the geometry memo (worker.cpp
+# State::run), and one it does not runs as it did, so the memo's key and value stand; the narrowing keys a held path
+# by that same key once it holds (Writer::identity_of).
+# D2 read (#811, schema 40): both also give the box a gradient lies in, which the memo and the worker carry.
+# C5 read (schema 48): a value of a table has its table's times (facts_through_reads); only a column's formula reads one, and
+# no step evaluates that yet.
+# N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
+run_geometry	2c2d67d3e41592c023affc9a565bfff2
+run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

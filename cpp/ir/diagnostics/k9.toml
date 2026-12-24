@@ -34,8 +34,8 @@ fix = "Report the source string with the message; meanwhile rewrite the equation
 
 [OFF_FRAME]
 severity = "warning"
-summary = "A visible Screen element lies wholly outside the frame for the time range given."
-fix = "Move it into the frame (its translation, or its container's), hide it for that range, or remove it."
+summary = "An element is drawn, and in every frame it lies wholly outside the picture."
+fix = "Move it into the frame (its translation, or its container's), or remove it."
 
 [LAYOUT_UNSUPPORTED]
 severity = "error"
@@ -61,6 +61,21 @@ fix = "Sequence the narrations (one after the other), or shorten what holds one 
 severity = "warning"
 summary = "Frames were rendered and delivered, but their entries in the frame cache could not be written (a full or read-only cache root); each such frame is rendered again next time."
 fix = "Free space under the cache root ($PALLADION_CACHE_DIR, else .palladion-cache/ at the project root), or make it writable."
+
+[FRAME_CACHE_UNUSED]
+severity = "warning"
+summary = "The frame cache was asked for (--cache-write), and the renderer in use has none: the frame loop (PALLADION_FRAME_PATH=loop) neither stores nor looks up frames yet. The video is the same."
+fix = "Drop --cache-write, or unset PALLADION_FRAME_PATH to render with the frame cache."
+
+[FRAME_LOOP_REFUSED]
+severity = "warning"
+summary = "The frame loop, which draws a finished video, a frame or a sheet by default, does not draw this one: its device, its preset, its encoder or something in the scene. The present renderer drew it instead, whole. The result is right; making it took longer than the frame loop would have. Of a frame or a sheet only the daemon's log says so."
+fix = "Nothing has to change. The message says what the loop refused; PALLADION_FRAME_PATH=present asks for the present renderer without the attempt."
+
+[TEN_BITS_REFUSED]
+severity = "warning"
+summary = "A finished video's samples have 10 bits by default, and this device's encoder did not take them. The video was made with 8 bits instead, whole: slow gradients may show bands."
+fix = "Nothing has to change. The message says what was refused; --bits 8 asks for 8 bits without the attempt, and --bits 10 makes the refusal an error."
 
 [FRAME_UNRESOLVED]
 severity = "error"

@@ -5,6 +5,7 @@
 #include "flow.h"
 #include "verdicts.h"
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -204,14 +205,48 @@ TEST(Child, LoseCompletionSignal) {
     ADD_FAILURE() << "a submission whose completion was never signalled completed";
 }
 
+// A dispatch that outlasts the watchdog's bound, between two short ones, on a CPU driver alone: no GPU is stalled for a
+// test. One thread group, so one core, for as long as the process lives.
+TEST(Child, StallsInADispatch) {
+    const char* v = std::getenv("PALLADION_GPU_CHILD");
+    if (!v || std::string(v) != "stall") GTEST_SKIP() << "run by Hooks.AStallEndsAtItsBoundWhetherOrNotTheDriverGivesTheMarks";
+    PLD_GPU_OPEN(d, testkit::options());
+    ASSERT_EQ(d->facts().executor, Executor::Cpu);
+    auto quick = d->computePipeline({shaders::basics(), "csWrite", "quick work"});
+    auto endless = d->computePipeline({shaders::basics(), "csWrite", "endless work"});
+    ASSERT_TRUE(quick && endless);
+    Builder b;
+    const uint32_t S = b.scratch(64 * 4);
+    for (int i = 0; i < 3; ++i) b.compute({{S, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto f = testkit::admit(*d, g);
+    ASSERT_TRUE(f);
+    auto r = d->record(f, g);
+    for (uint32_t i = 0; i < 3; ++i) {
+        PassEncoder* e = r->list(0)->compute(i);
+        ASSERT_TRUE(e);
+        WritePush w;
+        w.dst = e->address(0), w.n = 64, w.iters = i == 1 ? ~0u : 1;
+        for (int k = 0; k < (i == 1 ? 1 : 200); ++k) e->dispatch(i == 1 ? endless.get() : quick.get(), &w, sizeof w, 1);
+        e->end();
+    }
+    ASSERT_TRUE(r->list(0)->end());
+    const SegmentRef ref{r, 0};
+    d->wait(d->submit({&ref, 1}));
+    ADD_FAILURE() << "the long dispatch ended before the watchdog's bound";
+}
+
 // Runs `args` (its program first) with this process's environment less PALLADION_GPU_CHILD, plus `extra`, its stdout
 // and stderr to `log`; the status waitpid gave, -1 when it ran past `limit` (and was stopped, by its pid), -2 when it
 // did not start.
 int runProgram(std::vector<std::string> args, const std::string& log, std::chrono::seconds limit,
                const std::vector<std::string>& extra) {
     std::vector<std::string> env;
+    const auto set = [&](const char* e) {  // by `extra`, in place of this process's
+        return std::ranges::any_of(extra, [&](const std::string& x) { return std::strncmp(e, x.c_str(), x.find('=') + 1) == 0; });
+    };
     for (char** e = environ; *e; ++e)
-        if (std::strncmp(*e, "PALLADION_GPU_CHILD=", 20) != 0) env.push_back(*e);
+        if (std::strncmp(*e, "PALLADION_GPU_CHILD=", 20) != 0 && !set(*e)) env.push_back(*e);
     for (const auto& x : extra) env.push_back(x);
     std::vector<char*> argv, envp;
     for (auto& a : args) argv.push_back(a.data());
@@ -261,14 +296,37 @@ TEST(Hooks, ALostCompletionSignalEndsInTheWatchdog) {
     if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
     const std::string log = scratchDir() + "/watchdog-child.log";
     const auto t0 = Clock::now();
-    const int status = runChild("Child.LoseCompletionSignal", "lose", log, std::chrono::seconds(60));
+    const int status = runChild("Child.LoseCompletionSignal", "lose", log, std::chrono::seconds(60), {"PALLADION_MARKS=1"});
     const double seconds = std::chrono::duration<double>(Clock::now() - t0).count();
     const std::string out = slurp(log);
     ASSERT_NE(status, -1) << "the child ran past 60 s: the watchdog did not end it\n" << out;
     EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << "status " << status << "\n" << out;
     EXPECT_NE(out.find("watchdog"), std::string::npos) << out;
     EXPECT_GE(seconds, 19.0);
+    // Its work ended, though the signal was lost, so its one mark is done (Vulkan's where a timestamp follows its work:
+    // watchdog.h, marksAsked).
+    const size_t marks = out.find("] marks: submission 1: 1 of 1 done\n");
+    if (testkit::executor() == "metal" || testkit::executor() == "kosmickrisp") EXPECT_EQ(marks, std::string::npos) << out;
+    else EXPECT_LT(marks, out.find("] watchdog: submission 1 ")) << "the marks come before the watchdog's line\n" << out;
     std::printf("[gpu-battery] %s: the watchdog ended the child after %.1f s\n", testkit::executor().c_str(), seconds);
+}
+
+// Marks never hold the watchdog's abort: while a dispatch runs, lavapipe (Mesa 25.3) does not return from the read of a
+// query, so the process ends saying that they were not read. A driver that does return, as NVIDIA's, names the dispatch.
+TEST(Hooks, AStallEndsAtItsBoundWhetherOrNotTheDriverGivesTheMarks) {
+    if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
+    if (testkit::executor() != "lavapipe") GTEST_SKIP() << "a stall is made on the CPU driver alone";
+    const std::string log = scratchDir() + "/marks-child.log";
+    const int status = runChild("Child.StallsInADispatch", "stall", log, std::chrono::seconds(100), {"PALLADION_MARKS=1"});
+    const std::string out = slurp(log);
+    EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << "status " << status << "\n" << out;
+    const size_t marks = std::min(out.find("] marks: not read within 2 s"),
+                                  out.find("] marks: submission 1: 200 of 401 done; the first not done is number 201, "
+                                           "endless work\n"
+                                           "    done      quick work x 200\n"
+                                           "    not done  endless work\n"
+                                           "    not done  quick work x 200\n"));
+    EXPECT_LT(marks, out.find("] watchdog: submission 1 ")) << out;
 }
 
 // Timestamps bracket the work between them: the interval between a Timestamp pass before a kernel and one after it
@@ -386,6 +444,61 @@ TEST(Timestamps, BracketTheWorkBetweenThem) {
         EXPECT_GE(between, 0.9 * kernel) << "the timestamps did not hold the whole kernel: it started before the first";
     f->release();
     for (Busy& x : keep) x.frame->release();
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Two recordings of one submission with timestamps at passes of the same index: each reads its own. The second's follow
+// the first's, as a timestamp orders the queue.
+TEST(Timestamps, EachRecordingOfASubmissionReadsItsOwn) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    // The first has a pass more, so of its two only the opening one shares its index with one of the second's.
+    std::vector<PassGraph> graphs;
+    for (uint32_t kernels : {2u, 1u}) {
+        Builder b;
+        const uint32_t s = b.scratch(64 * 4);
+        b.timestamp();
+        for (uint32_t i = 0; i < kernels; ++i) b.compute({{s, i ? RW : W, kStageCompute}});
+        b.timestamp();
+        graphs.push_back(b.build());
+    }
+    std::vector<std::shared_ptr<Frame>> frames;
+    std::vector<std::shared_ptr<Recording>> recordings;
+    std::vector<SegmentRef> refs;
+    for (const PassGraph& g : graphs) {
+        auto f = testkit::admit(*d, g);
+        ASSERT_TRUE(f);
+        auto r = d->record(f, g);
+        List* l = r->list(0);
+        const uint32_t last = uint32_t(g.passes.size()) - 1;
+        ASSERT_TRUE(l->timestamp(0));
+        for (uint32_t p = 1; p < last; ++p) {
+            PassEncoder* e = l->compute(p);
+            ASSERT_TRUE(e) << r->refusal();
+            WritePush w;
+            w.dst = e->address(0), w.n = 64, w.iters = 1000;
+            e->dispatch(write.get(), &w, sizeof w, 1);
+            e->end();
+        }
+        ASSERT_TRUE(l->timestamp(last) && l->end()) << r->refusal();
+        frames.push_back(f), recordings.push_back(r), refs.push_back({r, 0});
+    }
+    ASSERT_EQ(d->wait(d->submit(refs)).outcome, Outcome::Completed);
+    if (d->facts().timestamps) {
+        std::vector<uint64_t> at;
+        for (size_t i = 0; i < 2; ++i)
+            for (uint32_t p : {0u, uint32_t(graphs[i].passes.size()) - 1}) {
+                const auto t = recordings[i]->timestamp(p);
+                ASSERT_TRUE(t && *t != kTimestampNotYet) << "recording " << i << ", pass " << p;
+                at.push_back(*t);
+            }
+        EXPECT_LT(at[0], at[1]) << "the first recording's bracket";
+        EXPECT_LE(at[1], at[2]) << "the second recording begins after the first ended";
+        EXPECT_LT(at[2], at[3]) << "the second recording's bracket";
+    }
+    for (auto& f : frames) f->release();
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
@@ -548,7 +661,7 @@ TEST(Timestamps, AnAllocatorWaitsWhileACommandBufferBegunFromItLives) {
 
 // The pipeline cache across processes: a child makes the battery's pipelines with a cache directory and reports its
 // hits and misses, what making them cost and the cache it opened with (testkit::CacheStats); the second child finds
-// them all, and the third as many as the second (a hit survives the second's rewrite of the cache). Where the backend
+// them all, and the third as many as the second (the second, which added nothing, leaves the file as it was). Where the backend
 // reports the cache it opened with (Vulkan), the file must be there after the first child and taken by the second and
 // third, and a driver that sets no application-cache hit bit while taking it is a reported skip with its driver times
 // (battery/verdicts.h, cacheVerdict: the plan's L40S row). A fourth, run after the first, makes the same
@@ -658,6 +771,67 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
         std::filesystem::remove_all(dir);
         GTEST_SKIP() << v.skip;
     }
+    std::filesystem::remove_all(dir);
+}
+
+// A device that stays open saves its cache, and a second one beside it finds every pipeline there. A file cut short, or
+// changed inside, is offered to no driver: its device makes them all, without an error, and saves a whole file again.
+TEST(PipelineCache, SavedByAnOpenDeviceAndNothingWhereItsFileIsDamaged) {
+    if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
+    const std::string dir = scratchDir() + "/pipeline-cache-open";
+    DeviceOptions o = testkit::options();
+    o.pipelineCache = dir;
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto made = [](Device& d) {
+        Kernels k(d);
+        for (const char* e : {"csWrite", "csScaleAdd"}) EXPECT_TRUE(k.compute(shaders::basics(), e));
+        EXPECT_TRUE(k.render(shaders::basics(), "vsFull", "fsValue", Format::R32Uint));
+        EXPECT_TRUE(testkit::noErrors(d));
+        return testkit::pipelineCacheStats(d);
+    };
+    PLD_GPU_OPEN(first, o);
+    if (const std::string why = testkit::exclusion(*first, "pipelineCache"); !why.empty())
+        GTEST_SKIP() << testkit::executor() << ": the manifest's exclusion pipelineCache: " << why;
+    made(*first);
+    if (!testkit::pipelineCacheStats(*first).initialReported) {
+        EXPECT_FALSE(first->savePipelines()) << "this backend writes its cache only at the close";
+        GTEST_SKIP() << testkit::executor() << ": its cache is written only at the close";
+    }
+    ASSERT_TRUE(first->savePipelines());
+    ASSERT_EQ(std::distance(std::filesystem::directory_iterator(dir), std::filesystem::directory_iterator()), 1);
+    const std::filesystem::path file = std::filesystem::directory_iterator(dir)->path();
+    const std::string whole = slurp(file.string());
+    std::filesystem::remove(file);
+    EXPECT_TRUE(first->savePipelines());
+    EXPECT_FALSE(std::filesystem::exists(file)) << "written again with nothing new in it";
+
+    const auto opened = [&](const std::string& bytes) {
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << bytes;
+        testkit::CacheStats s;
+        [&] {
+            PLD_GPU_OPEN(d, o);
+            s = made(*d);
+            EXPECT_TRUE(d->savePipelines());
+        }();
+        return s;
+    };
+    const testkit::CacheStats found = opened(whole);
+    EXPECT_GT(found.initialBytes, 0u);
+    EXPECT_TRUE(found.initialAccepted);
+    EXPECT_TRUE(found.misses == 0 || found.hits == 0) << found.hits << " hits, " << found.misses << " misses";
+    std::string changed = whole;
+    changed[changed.size() / 2] ^= 1;
+    for (const std::string& bytes : {whole.substr(0, whole.size() / 2), changed}) {
+        const testkit::CacheStats s = opened(bytes);
+        EXPECT_EQ(s.initialBytes, 0u) << "a damaged file reached the driver";
+        EXPECT_EQ(s.hits, 0u);
+        EXPECT_GT(std::filesystem::file_size(file), 32u);
+        EXPECT_NE(slurp(file.string()), bytes) << "the damaged file was left";
+        EXPECT_GT(opened(slurp(file.string())).initialBytes, 0u);
+    }
+    std::printf("[gpu-battery] %s: a cache of %zu bytes, saved open: %llu hits, %llu misses\n", testkit::executor().c_str(),
+                whole.size(), (unsigned long long)found.hits, (unsigned long long)found.misses);
     std::filesystem::remove_all(dir);
 }
 

@@ -412,7 +412,37 @@ need none), so the total need not equal the encoded positions. `decoded_source_b
 `pipe_bytes` counts actual tight encoder input. Do not add these byte
 streams as a time estimate.
 
+## One long video
+
+[Eleven of the library's shots as one narrated scene](film.md): what a
+frame costs once its shot stands inside eleven minutes of others.
+[A five-minute film, finished again after an edit](film-edit.md), in place
+and in files of its shots, as an author works.
+[Forty-three shots with the new renderer and the one before](renderer-transfer.md),
+at 1080p and 4K: whether its lead holds on shots nobody tuned it on.
+[Its pictures against the exact area](renderer-quality.md), before and
+after encoding.
+[Thirteen shots by new authors](unseen-1.md): what the aims by subject come to on
+scenes that nobody here had seen, and what each author waits for.
+[The same thirteen on the forty-eighth](unseen-1-48.md): which became faster, and what the default motion blur costs.
+[How they are drawn, written and read](unseen.md).
+[Where a scene script's seconds go](script_time.py) before anything is drawn;
+[the first reading](../../docs/doperpowers/ledgers/2026-12-23-script-and-build-time.md).
+
 ## Edits during a master
+
+[How much of a finished video an edit encodes again](chunk-edits.md):
+the shipped chunk cuts over 32 videos, each with an edit and with a
+longer hold.
+[How long an edit's picture takes while the same daemon makes a
+video](edit-during-master.md): one and two authors beside three films.
+[A daemon after a day's work](used-daemon.md): 250 edits and 80 videos leave it as quick
+as it was.
+
+Distinguish sheet completion from inspection of a revision. In the
+[12-cell audit](sheet-audit.md) three edits never appear at the
+default positions, even before downsampling. An overview can still
+complete successfully without showing the changed passage.
 
 Use `suite: revision`, `endpoint: master`, `method: wall` and a nonempty
 `requests` list on the case. See [one complete synthetic take](test_interaction.py)

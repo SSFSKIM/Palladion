@@ -1618,6 +1618,23 @@ fn malformed_known_commands_are_conversion_errors() {
     for tex in [r"\label", r"\includegraphics", r"\begin{}x\end{}"] {
         assert!(matches!(status(tex), Err(ref e) if e.kind == ErrorKind::Convert), "{tex}: {:?}", status(tex));
     }
+    // found by tests/fuzz: these panicked, and the message named nothing the author wrote
+    for (tex, named) in [
+        (r"\newcommand{\end{matrix}}{y} z", r"\newcommand, or its kin"),
+        (r"\newcommand{\end{matrix}}{\newcommand{\a}{\a}\a}", r"\newcommand, or its kin"),
+        (r"\newcommand{R}{\mathbb{R}} x", r"without a \name"),
+        (r"\newenvironment{\end{matrix}}{y}{z}", r"\newenvironment without"),
+        (r"x^\over", r"\over"),
+        (r"a{x}^ \over y", r"\over"),
+        (r"a & ^\limits", r"\limits"),
+        (r"\_^\atop", r"\atop"),
+    ] {
+        let e = status(tex).err().unwrap_or_else(|| panic!("{tex} was set"));
+        assert_eq!(e.kind, ErrorKind::Convert, "{tex}: {}", e.message);
+        assert!(e.message.replace(r"\\", r"\").contains(named), "{tex}: {}", e.message);
+    }
+    assert!(status(r"\newcommand{\R}{\mathbb{R}}\sum\limits^2 x \in \R").is_ok());
+    assert!(status(r"x^{a \over b}").is_ok() && status(r"x^2 \over y").is_ok());
     // tolerated: a color command with nothing to color draws nothing, as LaTeX does
     for tex in [r"\color", r"\textcolor"] {
         assert!(matches!(status(tex), Ok(Output::Content(ref c)) if c.items.is_empty()), "{tex}: {:?}", status(tex));
@@ -1744,10 +1761,10 @@ fn noto_serif_is_a_family_of_its_own_four_faces() {
         let got = noto(weight, italic, "Area = 1/2, \u{0436}");
         assert!(got.iter().all(|f| f == face), "{weight} {italic}: {got:?}");
     }
-    // a character it lacks is borrowed from a LaTeX face (the minus sign)
+    // a character it lacks is borrowed (the minus sign, from Noto Sans)
     let minus = noto(400, false, "a\u{2212}b");
     assert_eq!((minus[0].as_str(), minus[2].as_str()), ("NotoSerif-Regular", "NotoSerif-Regular"), "{minus:?}");
-    assert!(minus[1].starts_with("Palladion"), "{minus:?}");
+    assert_eq!(minus[1], "NotoSans-Regular");
     // ... and one no linked face has is still an error
     let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Noto Serif"), ..text_req("a \u{4e2d}") })]);
     assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Glyph), "{:?}", b.results[0]);
@@ -1814,6 +1831,48 @@ fn noto_serif_lines_are_manims_distance_apart() {
     let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
     assert_eq!(c.items.len(), 2);
     assert!((c.items[0].transform[5] - c.items[1].transform[5] - 0.975).abs() < 1e-4, "{:?}", c.items);
+}
+
+/// Every family that isn't a LaTeX one takes what it lacks from the same faces in the same order, in the
+/// weight and slant of the text where they have it.
+#[test]
+fn text_borrows_from_one_list_of_faces() {
+    let faces = |family: &'static str, weight: u16, italic: bool, t: &'static str| {
+        fonts_of(Request::Text(TextRequest { family: Some(family), weight, italic, ..text_req(t) }))
+    };
+    let (sans, bold, mono, mono_bold) = ("NotoSans-Regular", "NotoSans-Bold", "NotoSansMono-Regular", "NotoSansMono-Bold");
+    let (symbols, math) = ("NotoSansSymbols2-Regular", "NotoSansMath-Regular");
+    for (family, own) in [("Noto Serif", "NotoSerif"), ("serif", "NotoSerif"), ("Noto Sans", "NotoSans"), ("sans-serif", "NotoSans")] {
+        let own_face = |style: &str| format!("{own}-{style}");
+        // ≠ is a character of its own, not = with a stroke over it; so is ⇏
+        let got = faces(family, 400, false, "a\u{2212}\u{2192}\u{2260}\u{21cf}\u{221a}\u{2211}\u{2713}\u{26a0}\u{2460}");
+        let want = [&own_face("Regular"), sans, math, math, math, math, math, symbols, symbols, "PalladionMath-Regular"];
+        assert_eq!(got, want, "{family}");
+        // the maths face has one weight, so bold text takes its operators from the bold of the monospace
+        let got = faces(family, 700, false, "a\u{2212}\u{2192}\u{2260}\u{221a}\u{2211}");
+        assert_eq!(got, [&own_face("Bold"), bold, math, mono_bold, mono_bold, math], "{family}");
+        // Noto Sans's italics draw the hyphen for a minus sign
+        assert_eq!(faces(family, 400, true, "a\u{2212}"), [&own_face("Italic"), mono], "{family}");
+        assert_eq!(faces(family, 700, true, "a\u{2212}"), [&own_face("BoldItalic"), mono_bold], "{family}");
+    }
+    // the monospace has most of them itself, and no italic
+    assert!(faces("monospace", 400, false, "a\u{2212}\u{2192}\u{2260}\u{221a}\u{2500}").iter().all(|f| f == mono));
+    assert!(faces("Noto Sans Mono", 700, true, "a\u{2260}").iter().all(|f| f == mono_bold));
+    // a cell is a cell
+    let b = typeset_batch(&[Request::Text(TextRequest { family: Some("monospace"), ..text_req("iW.\u{2192}") })]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+    let at: Vec<f32> = c.items.iter().map(|i| i.transform[4]).collect();
+    assert_eq!(at.len(), 4);
+    assert!((c.width - 2.4).abs() < 1e-4, "{}", c.width);
+    // an operator the monospace lacks is drawn whole from the maths face, not put together in the monospace
+    assert_eq!(faces("sans-serif", 700, false, "a\u{2224}\u{2284}"), [bold, math, mono_bold]);
+    // a character no face has is an error, also where every face of the list leaves out one of the others
+    let b = typeset_batch(&[Request::Text(TextRequest { family: Some("serif"), ..text_req("\u{1ce}\u{2260} \u{4e2d}") })]);
+    assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Glyph), "{:?}", b.results[0]);
+    // a name with no face is an error that lists those there are
+    let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Arial"), ..text_req("a") })]);
+    let Err(e) = &b.results[0] else { panic!("Arial is not linked") };
+    assert!(e.kind == ErrorKind::Invalid && e.message.contains("Noto Sans Mono"), "{}", e.message);
 }
 
 #[test]

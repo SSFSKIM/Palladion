@@ -1,0 +1,78 @@
+# C7's jobs (media and assembly).
+
+[[job]]
+# master-check: a narrated video of over a minute, made by `scene.py --encode` from the repository's two locked takes and
+# read back: frames, timestamps, each take on its sample, loudness, captions; `palladion master` with no Python; a kill
+# that leaves the previous video; another package refused; the lossless video's own captions. Its artifact holds the times.
+name = "master-check"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 cpp/media/tests/master_check.py --minutes 1 --out "$PALLADION_ARTIFACTS"'
+blobs = "ci/blobs/k9.json"
+groups = ["premerge"]
+timeout = 15
+
+[[job]]
+# The same check over 8.9 minutes, about a minute of a host's time on the L4: for a change to assembly, on demand.
+name = "master-check-long"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 cpp/media/tests/master_check.py --out "$PALLADION_ARTIFACTS"'
+blobs = "ci/blobs/k9.json"
+timeout = 15
+
+[[job]]
+# chunk-check: what an edit, a killed daemon, a damaged chunk and a neighbour cost a video made in chunks (A2's
+# incremental render, A4's chunk bullet, C7's resume), and that the chunks join to exactly their own frames.
+name = "chunk-check"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 cpp/media/tests/chunk_check.py --out "$PALLADION_ARTIFACTS"'
+blobs = "ci/blobs/k9.json"
+groups = ["premerge"]
+timeout = 15
+
+[[job]]
+# The same check with the present renderer by name, which draws `palladion master` only when asked, or where the frame loop
+# refuses: for as long as it is there.
+name = "chunk-check-present"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'PALLADION_FRAME_PATH=present python3 cpp/media/tests/chunk_check.py --out "$PALLADION_ARTIFACTS"'
+blobs = "ci/blobs/k9.json"
+groups = ["premerge"]
+timeout = 15
+
+[[job]]
+# worker-check: A4's shard parity and second machine. Shards and shuffles of a baked simulation are the same bytes, three
+# workers' chunks join to one video, another engine's are refused, and the package with its blobs is mastered away from
+# the checkout with no Python and no network.
+name = "worker-check"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 cpp/media/tests/worker_check.py --out "$PALLADION_ARTIFACTS"'
+blobs = "ci/blobs/k9.json"
+groups = ["premerge"]
+timeout = 15
+
+[[job]]
+# film-check: `palladion master` of a film, a list of packages: its shots' own frames, speech over the cuts, music, one
+# loudness, captions; what a moved, cut or edited shot costs; workers; a shot of each renderer; what is refused by name.
+name = "film-check"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 cpp/media/tests/film_check.py --out "$PALLADION_ARTIFACTS"'
+blobs = "ci/blobs/k9.json"
+groups = ["premerge"]
+timeout = 15
+
+[[job]]
+# loop-check: `palladion master` drawn by the frame loop (C12): lossless and finished videos of shapes, meshes and both
+# against the loop's own program and the present renderer; what it refuses by name when asked for
+# (PALLADION_FRAME_PATH=loop), and who draws that when neither renderer was named.
+name = "loop-check"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 cpp/media/tests/loop_check.py --out "$PALLADION_ARTIFACTS"'
+groups = ["premerge"]
+timeout = 15
