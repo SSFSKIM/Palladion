@@ -9,7 +9,10 @@
 //   pld-world2d edge HEIGHT TILT [DIR]             a hard edge in a slow pan, against the reference, and its frames
 //   pld-world2d times LAPS HEIGHT SCENE [FRAME]    the GPU's time by pass, the least of LAPS; meant for a machine of its own
 //                                                  with its clocks held and without validation
+//   pld-world2d layers LAPS HEIGHT SCENE [FRAME]   what of engine.world2d's time is each layer's: with it alone, and without it
+#include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -230,6 +233,45 @@ int times(int laps, int H, const std::string& name, int f) {
   return 0;
 }
 
+int layers(int laps, int H, const std::string& name, int f) {
+  Stage s;
+  const int W = (H * 16 / 9 + 1) / 2 * 2;
+  const Frame all = scene_named(name, s, 8.f / float(H))(f);
+  const auto lay = [&](const Frame& d) {
+    s.forget();
+    s.draw(d, W, H);
+    double least = 1e30;
+    for (int lap = 0; lap < laps; ++lap) {
+      s.draw(d, W, H, false, true);
+      double now = 0;
+      for (const auto& [pass, us] : s.times) now += pass.ends_with("world2d.lay") ? us : 0;
+      least = std::min(least, now);
+    }
+    return least;
+  };
+  const auto of = [&](auto&& keeps) {
+    std::vector<scene::SeenLayer> some;
+    for (std::size_t k = 0; k < all->world.size(); ++k)
+      if (keeps(k)) some.push_back(all->world[k]);
+    return world(std::move(some), all->view->background);
+  };
+  std::printf("all: %.0f us\n", lay(all));
+  for (std::size_t k = 0; k < all->world.size(); ++k) {
+    const Frame one = of([&](std::size_t i) { return i == k; });
+    const auto w = frame_world(*one, W, H, s.resources, s.store->cells());
+    if (!w) continue;
+    std::uint64_t bytes = 0;
+    for (const auto& c : w->copies) bytes += 4 * c.words();
+    const std::uint32_t is = w->table[WORLD_FLAGS];
+    const auto way = [&](std::size_t at) { return std::hypot(std::bit_cast<float>(w->table[at + 4]) + W / 2.f * std::bit_cast<float>(w->table[at]), std::bit_cast<float>(w->table[at + 5]) + W / 2.f * std::bit_cast<float>(w->table[at + 1])); };
+    const auto& l = all->world[k];
+    const double alone = lay(one), without = lay(of([&](std::size_t i) { return i != k; }));
+    std::printf("%2zu, z %5.1f: disc %5.1f px, way %5.1f px%s, %.2f screens, copies %4.0f MB; alone %6.0f us, the rest without it %6.0f us\n", k, double(l.z), double(l.blur) * H / 8,
+                double(is & WORLD_IS_SMEARED ? way(WORLD_BACK) + way(WORLD_ON) : 0), is & WORLD_IS_WITH ? " with the next" : "", w->screens, double(bytes) / 1e6, alone, without);
+  }
+  return 0;
+}
+
 int drive(const std::string& name, int H, int first, int frames) {
   Stage s;
   const int W = (H * 16 / 9 + 1) / 2 * 2;
@@ -270,8 +312,9 @@ int main(int argc, char** argv) try {
   if (what == "show" && argc == 6) return show(argv[2], std::stoi(argv[3]), std::stoi(argv[4]), argv[5]);
   if (what == "edge" && argc >= 4) return edge(std::stoi(argv[2]), std::stod(argv[3]), argc > 4 ? argv[4] : "");
   if (what == "times" && argc >= 5) return times(std::stoi(argv[2]), std::stoi(argv[3]), argv[4], argc > 5 ? std::stoi(argv[5]) : 10);
+  if (what == "layers" && argc >= 5) return layers(std::stoi(argv[2]), std::stoi(argv[3]), argv[4], argc > 5 ? std::stoi(argv[5]) : 10);
   if (what == "drive" && argc == 6) return drive(argv[2], std::stoi(argv[3]), std::stoi(argv[4]), std::stoi(argv[5]));
-  std::fprintf(stderr, "usage: check [HEIGHT [ONLY]] | show SCENE HEIGHT FRAMES DIR | edge HEIGHT TILT [DIR] | times LAPS HEIGHT SCENE [FRAME] | drive SCENE HEIGHT FIRST FRAMES\n");
+  std::fprintf(stderr, "usage: check [HEIGHT [ONLY]] | show SCENE HEIGHT FRAMES DIR | edge HEIGHT TILT [DIR] | times LAPS HEIGHT SCENE [FRAME] | layers LAPS HEIGHT SCENE [FRAME] | drive SCENE HEIGHT FIRST FRAMES\n");
   return 2;
 } catch (const std::exception& e) {
   std::fprintf(stderr, "%s\n", e.what());
