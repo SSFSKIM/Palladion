@@ -31,10 +31,12 @@ struct Frame {
   std::uint32_t apart;  // rays that ask it apart from what is opaque, or 0
   float glass_hi[3];
   std::uint32_t moves;  // bytes from here to put_after's second part
+  std::uint32_t sheer;  // whether anything translucent casts
+  std::uint32_t pad[3];
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
-static_assert(sizeof(Frame) == 64 + 64 + 64 * 24 + 32 * 512);
+static_assert(sizeof(Frame) == 64 + 80 + 64 * 24 + 32 * 512);
 
 /// A lamp as it stands at a shutter step.
 CastLamp cast_lamp(const scene::Lamp&, std::size_t step);
@@ -46,7 +48,7 @@ struct Asked {
   bool whole = false;
 };
 void put_lamps(const scene::FrameDescription&, const Asked&, Frame&);
-void put_points(std::uint32_t shared, Frame&);
+void put_points(Frame&);
 /// Where what is translucent lies: of a frame's casters, by the CPU's data of them.
 void put_glass(const rays::FrameData*, Frame&);
 /// What the casters that light goes through take of it.

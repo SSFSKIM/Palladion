@@ -8,6 +8,7 @@ namespace palladion::render::coverage2d {
 struct Seen {
   std::shared_ptr<LayerView> view;
   std::vector<std::pair<uint32_t, LayerName>> names;
+  TileRange need{};  // the tiles that hold its pixels' middles
 };
 // `node` reads them: a view is of one node, which numbers its parts.
 void read_by(StepLayers& node, const scene::Draw2& d, Seen& seen);

@@ -98,6 +98,7 @@ struct OpenCounts {
     BoxAboveGroup,   // a box read of a node that holds the group
     KindUnderGroup,  // a node under the group outside validation's allow-list
     UnknownChannel,  // a live read whose channel N1 has no rule for
+    Layers,          // a node has entries in Node.world: a camera's move changes more than a header
   } carry = Carry::NoViewGroup;
   std::string carry_why;
   bool camera_moves = false;         // the view group's transform or paint step can vary
@@ -185,6 +186,10 @@ class OpenedScene {
 
   /// Whether something of the scene may lie in the 3D pass, at whatever frame: a surface, or content on a plane in the world.
   bool draws_3d() const;
+  /// Whether a layer may stand in the world, at whatever frame; and whether one does at `frame`. What such a layer is
+  /// smeared by is the shutter, though the frame's overlay has one step.
+  bool has_world() const;
+  bool shows_world(std::int64_t frame) const;
 
   /// Whether frames `a` and `b` under `shutter` have the same description because nothing
   /// the frame program evaluates can vary from the opening of the earlier's shutter to the last
@@ -264,9 +269,14 @@ struct WorkerCounts {
   std::uint64_t frames_written_again = 0;
   /// Frames whose opening was evaluated apart from their first step (Varies::opening_varies).
   std::uint64_t openings = 0;
-  /// D21, of the 3D runs its frames held: those it had from its last frame, those another worker had made, those it made
-  /// for all, and those a frame wrote for itself, with their draws.
-  std::uint64_t runs3_kept = 0, runs3_found = 0, runs3_made = 0, runs3_written = 0, draws3_written = 0;
+  /// Of the 3D runs its frames held (D21), and of what their cards show (D24): those it had from its last frame, those
+  /// another worker had made, those it made for all, and those a frame wrote for itself; with the draws of such runs.
+  struct Shared {
+    std::uint64_t kept = 0, found = 0, made = 0, written = 0;
+    bool operator==(const Shared&) const = default;
+  };
+  Shared runs3, cards;
+  std::uint64_t draws3_written = 0;
   std::uint64_t scene_maps_kept = 0;  // scene maps taken from the previous instant, not made again
   /// Geometry steps run past the memo by its gate (worker.cpp's State::Gate): their node missed it eight times running.
   std::uint64_t memo_gated = 0;
@@ -361,6 +371,8 @@ class Worker {
 
   /// Its counters, the memos' included.
   WorkerCounts counts() const;
+  /// The memory of its frames' descriptions (D20), which outlives it where they do.
+  std::shared_ptr<const FrameBlocks> blocks() const;
   /// Empties the worker's memos (the control of D7); its scenes and kept records stay.
   void empty_memos();
   /// The bytes of the worker's state: the state itself, its scenes (nodes, reads, framed products,
