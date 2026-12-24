@@ -1,0 +1,143 @@
+// The points of a view's surfaces that wear a package's material, for the kernels round the authors' code (engine.materials;
+// palladion/graph/material_points.slang has the layout): eight by eight pixels a group, whose points of one material lie one
+// after another, in runs of at most 64.
+import palladion.shader;
+import palladion.graph.material_points;
+import palladion.gpu.bump;
+#include "palladion/msaa.slang"
+#include "scene_types.slang"
+#include "half16.slang"
+#define SHADED g.shaded
+#include "shade.slang"
+#include "surfaces.slang"
+
+// A material's runs lie in slabs of 1 << shift, each drawn by dispatches of its own, 64 groups to a row.
+struct Code {
+    uint reads, shift;
+    uint runs;   // its first, from the first of all
+    uint slabs;  // likewise
+};
+struct Slab { uint x; Atomic<uint> y; uint z; Atomic<uint> runs; };  // an indirect dispatch's three words, and how many runs it has
+struct Find {
+    Shaded* shaded;  // its step's record is followed by the draws' alone
+    SurfaceCamera* camera;
+    uint* tables;     // {codes, where the looks' materials begin, where their heads do, 0}, in words from here; then a Code
+                      // for each material, a word for each draw, 0 or 1 + its look, and those two
+    BumpCounter* pool;  // of the points, in words
+    uint* points;
+    Atomic<uint>* counts;  // of each material's runs
+    Slab* slabs;
+    MaterialRun* runs;
+    uint2 origin, end;  // px: a multiple of eight, and where the picture or the chunk ends
+    uint4* rest;        // the view's Surfaces
+    DescriptorHandle<Texture2D<uint2>> k;
+    DescriptorHandle<Texture2D<uint2>> s;
+    DescriptorHandle<Texture2D<uint>> more;
+};
+[[vk::push_constant]] ConstantBuffer<Find> g;
+
+Surfaces surfacesOf() { const Surfaces v = { g.rest, g.k, g.s, g.more }; return v; }
+Code codeOf(uint k) { return ((Code*)(g.tables + 4))[k]; }
+
+static const uint kNone = 0xffffffffu;
+groupshared Atomic<uint> gLeast;         // the least material not done yet
+groupshared Atomic<uint> gMask[8];       // the surfaces of the one at hand
+groupshared uint gFirst;                 // its first word of the pool, or kNone
+
+MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
+    const Chunk chunk = chunkOf(SHADED, s.triangle);
+    const DrawRec d = SHADED->draws[chunk.draw];
+    const Corners t = cornersOf(s.triangle, chunk, d);
+    float3 wx, wy, w = max(sharesAt(t, float2(p) + s.place, pictureSize(), wx, wy), 0.0);  // the surface's point may lie past its edge
+    w /= max(w.x + w.y + w.z, 1e-30);
+    MaterialPoint at = {};
+    at.position = surfacePoint(g.camera, p, s);
+    at.own = t.point(w);
+    at.front = t.front != (d.meta.y != 0u);
+    const float side = at.front ? 1.0 : -1.0;
+    at.flatNormal = s.flat;
+    const float3 n = worldNormal(d, t.normal(w)) * side;
+    const float size = max(length(n), 1e-30);
+    at.normal = n / size;
+    const float3 nx = worldNormal(d, t.normal(wx)) * side / size, ny = worldNormal(d, t.normal(wy)) * side / size;
+    at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
+    if ((reads & (kReadsUv | kReadsUv2)) == 0u) return at;
+    const ImageHead head = ((ImageHead*)(g.tables + g.tables[2]))[look];
+    [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
+        if ((reads & (set == 0u ? kReadsUv : kReadsUv2)) == 0u) continue;
+        const float2 a = cornerUv(head, t.vertices, t.at.x, set), b = cornerUv(head, t.vertices, t.at.y, set) - a, c = cornerUv(head, t.vertices, t.at.z, set) - a;
+        const float2 uv = a + b * w.y + c * w.z, ux = b * wx.y + c * wx.z, uy = b * wy.y + c * wy.z;
+        if (set == 0u) at.uv = uv, at.uvX = ux, at.uvY = uy;
+        else at.uv2 = uv, at.uv2X = ux, at.uv2Y = uy;
+    }
+    if ((reads & kReadsUv) != 0u && (head.across != 0u || head.tangent != 0u)) {
+        const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y), c = cornerTangent(head, t.vertices, t.at.z);
+        const float3 on = a.xyz * w.x + b.xyz * w.y + c.xyz * w.z;
+        const float3 along = (d.model[0] * on.x + d.model[1] * on.y + d.model[2] * on.z).xyz;
+        const bool mirrored = dot(cross(d.model[0].xyz, d.model[1].xyz), d.model[2].xyz) < 0.0;
+        if (dot(along, along) > 0.0) at.tangent = float4(normalize(along), mirrored ? -a.w : a.w);
+    }
+    return at;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csFindMaterials(uint3 t : SV_DispatchThreadID, uint i : SV_GroupIndex) {
+    const int2 p = int2(t.xy + g.origin);
+    const Surfaces surfaces = surfacesOf();
+    const uint count = all(uint2(p) < g.end) ? surfaceCount(surfaces, p) : 0u;
+    uint look[4], code[4];
+    [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+        look[k] = 0u, code[k] = kNone;
+        if (k < count) {
+            look[k] = g.tables[4u + 4u * g.tables[0] + drawOf(SHADED, surfaceAt(surfaces, p, k).triangle)];
+            if (look[k] != 0u) code[k] = g.tables[g.tables[1] + look[k] - 1u];
+        }
+    }
+    for (uint turn = 0u; turn < 256u; ++turn) {  // a turn for each material that the group shows
+        if (i == 0u) {
+            gLeast.store(kNone), gFirst = kNone;
+            for (uint k = 0u; k < 8u; ++k) gMask[k].store(0u);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
+            if (code[k] != kNone) gLeast.min(code[k]);
+        GroupMemoryBarrierWithGroupSync();
+        const uint mine = gLeast.load();
+        if (mine == kNone) break;
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
+            if (code[k] == mine) gMask[2u * k + (i >> 5)].or(1u << (i & 31u));
+        GroupMemoryBarrierWithGroupSync();
+        const Code c = codeOf(mine);
+        const uint words = materialPointWords(c.reads);
+        uint before[4], total = 0u;
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+            const uint low = gMask[2u * k].load(), high = gMask[2u * k + 1u].load();
+            before[k] = total + (i < 32u ? countbits(low & ((1u << (i & 31u)) - 1u)) : countbits(low) + countbits(high & ((1u << (i & 31u)) - 1u)));
+            total += countbits(low) + countbits(high);
+        }
+        if (i == 0u) {
+            const uint first = bumpTakeGuarded(g.pool, total * words);
+            if (!bumpRefused(first)) {  // else the frame is drawn again
+                gFirst = first;
+                for (uint done = 0u; done < total; done += kRunPoints) {
+                    const uint run = g.counts[mine].add(1u);
+                    const MaterialRun r = { first + done * words, min(total - done, kRunPoints) };
+                    g.runs[c.runs + run] = r;
+                    Slab* slab = g.slabs + c.slabs + (run >> c.shift);
+                    slab->runs.add(1u);
+                    if ((run & 63u) == 0u) slab->y.add(1u);  // a slab has 64 runs at least
+                }
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+            if (code[k] != mine) continue;
+            code[k] = kNone;
+            if (gFirst == kNone) continue;
+            const Surface s = surfaceAt(surfaces, p, k);
+            writeMaterialPoint(g.points + gFirst + before[k] * words, c.reads, k == 0u ? materialTarget(p) : kOfRest | s.index, look[k] - 1u, pointOf(s, p, c.reads, look[k] - 1u));
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+}

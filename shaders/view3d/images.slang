@@ -18,6 +18,9 @@ struct ImageHead {
     uint pad[7];
 };
 
+// Whether a package's shader gives its material, whose record engine.materials holds (prepare.h, kWearsShader): of a draw
+// without images, whose place the bit takes.
+bool wearsShader(DrawRec d) { return (d.meta.x >> 2 & kImageKinds) == 0u && (d.meta.x >> 9 & 1u) != 0u; }
 bool hasImages(DrawRec d) { return (d.meta.x >> 2 & kImageKinds) != 0u; }
 bool leansBy(DrawRec d) { return (d.meta.x >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
 bool isCut(DrawRec d) { return (d.meta.x >> 2 & kCutKind) != 0u; }

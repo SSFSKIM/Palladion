@@ -403,6 +403,7 @@ public struct MaterialRecord {
     public float metal, roughness;
     public float3 emitted;  // radiance, pre-exposed
     public float3 normal;   // unit, in the scene, on whichever side the author left it; the point's own where it is kept
+    public bool bent;       // the author's
     public float spread;
     public float open;
 }
@@ -416,7 +417,8 @@ public MaterialRecord unpackMaterial(uint4 w, float3 normal) {
     o.spread = u.z * u.z;
     o.open = u.w;
     o.emitted = fromSharedExponent(w.z);
-    o.normal = (w.x >> 30 & kBends) != 0u ? fromOctahedral(w.w & 0xfffffffu) : normal;
+    o.bent = (w.x >> 30 & kBends) != 0u;
+    o.normal = o.bent ? fromOctahedral(w.w & 0xfffffffu) : normal;
     return o;
 }
 

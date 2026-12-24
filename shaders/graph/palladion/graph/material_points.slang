@@ -1,0 +1,120 @@
+// A surface's points as an author's material is handed them (C12 N6, M7): engine.materials' first pass writes each in a pool
+// of words, and the kernel round the author's code reads them. A package's code reads this layout, and is drawn by engines
+// built after it: what changes it is another version, in the kernel's name (cpp/shaderc/src/wrapper.cpp).
+module material_points;
+import palladion.shader;
+
+// Of a view: where its lines of sight run (shaders/view3d/surfaces.slang, SurfaceCamera), and where the space that its
+// positions are in begins in the scene.
+public struct MaterialView {
+    public float3 origin;
+    public float perspective;  // 1, or 0
+    public float3 ahead;
+    public float exposure;
+    public float3 across;
+    public uint pad0;
+    public float3 down;
+    public uint pad1;
+    public float3 scene;
+    public uint pad2;
+};
+// Of a surface.
+public struct MaterialLook {
+    public float4 own[3];  // rows: from a way in the scene to one in the surface's own space
+    public uint values;    // where its values lie, in words from the first look
+    public uint code;      // whose material it is, among the frame's
+    public uint2 pad;
+};
+// Points of one material, one after another.
+public struct MaterialRun {
+    public uint first;  // in words of the pool
+    public uint count;  // to kRunPoints
+};
+public static const uint kRunPoints = 64u;
+
+// How many words a point has: what the material reads of the mesh comes after the rest, in the order of the bits.
+public uint materialPointWords(uint reads) {
+    return 13u + ((reads & kReadsUv) != 0u ? 5u : 0u) + ((reads & kReadsUv2) != 0u ? 4u : 0u);
+}
+// Where a point's record goes: the first surface of a pixel, or another by its place among the others.
+public static const uint kOfRest = 1u << 31;
+public uint materialTarget(int2 pixel) { return uint(pixel.x) | uint(pixel.y) << 15; }
+
+uint octahedral(float3 n) {
+    n /= max(abs(n.x) + abs(n.y) + abs(n.z), 1e-30);
+    const float2 e = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * select(n.xy >= 0.0, 1.0, -1.0);
+    const uint2 u = uint2(saturate(e * 0.5 + 0.5) * 16383.0 + 0.5);
+    return u.x | u.y << 14;
+}
+float3 fromOctahedral(uint p) {
+    const float2 e = float2(p & 16383u, p >> 14 & 16383u) / 16383.0 * 2.0 - 1.0;
+    float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * select(n.xy >= 0.0, 1.0, -1.0);
+    return normalize(n);
+}
+uint halves(float a, float b) { return f32tof16(clamp(a, -65504.0, 65504.0)) | f32tof16(clamp(b, -65504.0, 65504.0)) << 16; }
+float2 fromHalves(uint v) { return float2(f16tof32(v & 0xffffu), f16tof32(v >> 16)); }
+
+// `at.position` in the view's space, not the scene's; the changes of the two positions, `toEye`, and what `reads` leaves out are
+// not written.
+public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, MaterialPoint at) {
+    to[0] = target;
+    to[1] = look | (at.front ? 1u << 31 : 0u);
+    to[2] = asuint(at.position.x), to[3] = asuint(at.position.y), to[4] = asuint(at.position.z);
+    to[5] = asuint(at.own.x), to[6] = asuint(at.own.y), to[7] = asuint(at.own.z);
+    to[8] = octahedral(at.flatNormal), to[9] = octahedral(at.normal);
+    to[10] = halves(at.normalX.x, at.normalX.y), to[11] = halves(at.normalX.z, at.normalY.x), to[12] = halves(at.normalY.y, at.normalY.z);
+    uint n = 13u;
+    if ((reads & kReadsUv) != 0u) {
+        to[n] = asuint(at.uv.x), to[n + 1u] = asuint(at.uv.y), to[n + 2u] = halves(at.uvX.x, at.uvX.y), to[n + 3u] = halves(at.uvY.x, at.uvY.y);
+        to[n + 4u] = octahedral(at.tangent.xyz) | (at.tangent.w > 0.0 ? 1u : at.tangent.w < 0.0 ? 2u : 0u) << 28;
+        n += 5u;
+    }
+    if ((reads & kReadsUv2) != 0u)
+        to[n] = asuint(at.uv2.x), to[n + 1u] = asuint(at.uv2.y), to[n + 2u] = halves(at.uv2X.x, at.uv2X.y), to[n + 3u] = halves(at.uv2Y.x, at.uv2Y.y);
+}
+
+float3 own(MaterialLook look, float3 way) { return float3(dot(look.own[0].xyz, way), dot(look.own[1].xyz, way), dot(look.own[2].xyz, way)); }
+
+// The rest of a point follows from the view and the look.
+public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook look) {
+    // Where the lines of sight through the next pixels meet the surface's plane. One that it is seen from its edge in lies far
+    // away, and not at infinity.
+    const float3 way = view.perspective != 0.0 ? at.position - view.origin : view.ahead;
+    const float along = dot(way, at.flatNormal), least = 1e-4 * length(way);
+    const float edge = abs(along) < least ? (along < 0.0 ? -least : least) : along;
+    // A line's way for each unit of depth adds `across` a pixel, and depth is what `ahead`'s has 1 of.
+    const float depth = view.perspective != 0.0 ? dot(way, normalizedAhead(view)) : 1.0;
+    const float3 x = view.across * depth, y = view.down * depth;
+    at.positionX = x - way * (dot(x, at.flatNormal) / edge);
+    at.positionY = y - way * (dot(y, at.flatNormal) / edge);
+    at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);
+    at.toEye = -normalize(way);
+    at.position += view.scene;
+    return at;
+}
+// The view's axis: square to a pixel's two ways, of unit length.
+float3 normalizedAhead(MaterialView view) {
+    const float3 axis = normalize(cross(view.down, view.across));
+    return dot(axis, view.ahead) < 0.0 ? -axis : axis;
+}
+
+public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* view, MaterialLook look) {
+    MaterialPoint at = {};
+    at.front = from[1] >> 31 != 0u;
+    at.position = asfloat(uint3(from[2], from[3], from[4]));
+    at.own = asfloat(uint3(from[5], from[6], from[7]));
+    at.flatNormal = fromOctahedral(from[8]), at.normal = fromOctahedral(from[9]);
+    const float2 a = fromHalves(from[10]), b = fromHalves(from[11]), c = fromHalves(from[12]);
+    at.normalX = float3(a, b.x), at.normalY = float3(b.y, c);
+    uint n = 13u;
+    if ((reads & kReadsUv) != 0u) {
+        at.uv = asfloat(uint2(from[n], from[n + 1u])), at.uvX = fromHalves(from[n + 2u]), at.uvY = fromHalves(from[n + 3u]);
+        const uint t = from[n + 4u];
+        at.tangent = float4(fromOctahedral(t & 0xfffffffu), (t >> 28 & 1u) != 0u ? 1.0 : (t >> 29 & 1u) != 0u ? -1.0 : 0.0);
+        n += 5u;
+    }
+    if ((reads & kReadsUv2) != 0u)
+        at.uv2 = asfloat(uint2(from[n], from[n + 1u])), at.uv2X = fromHalves(from[n + 2u]), at.uv2Y = fromHalves(from[n + 3u]);
+    return completed(at, *view, look);
+}

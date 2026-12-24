@@ -23,6 +23,8 @@ struct Lit {
     uint2* aroundRest;      // how much of the light from all round arrives (sky/parts.slang); 0: all of it
     DescriptorHandle<Texture2D<float4>> aroundFirst;
     uint aroundRoom, pad0, pad1, pad2;  // records of `aroundRest`
+    uint4* materialRest;    // the records of the surfaces that wear a package's material, by Surface::index and by the pixel
+    DescriptorHandle<Texture2D<uint4>> materialFirst;
 };
 #ifdef VIEW_ALL_ROUND
 // Of a pixel's surface past the room for the others, whose frame is drawn again, nothing is known.
