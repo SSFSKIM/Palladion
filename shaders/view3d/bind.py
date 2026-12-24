@@ -101,13 +101,8 @@ uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     for name in ("surfaces", "find_surfaces", "lit", "corners", "images"):
         emit(name, (here / f"{name}.slang").read_text())
-    opaque = replace(read("opaque"), "    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    if (Worn != 0) wearAt(d, i);\n")
-    opaque = replace(opaque, "OpaqueOut opaque<let NL : int>(", "OpaqueOut opaque<let NL : int, let Worn : int>(")
-    opaque = replace(opaque, "return opaque<NL>(i, front);", "return opaque<NL, 0>(i, front);")
+    opaque = replace(read("opaque"), "    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
     opaque = opaque.replace("i.draw", "gScene.draw") + """
-// With images on it.
-[shader("fragment")]
-OpaqueOut fsWorn(VSOut i, bool front : SV_IsFrontFace) { return opaque<kLightsDynamic, 1>(i, front); }
 struct CutOut {
     float4 color : SV_Target0;
     uint draw : SV_Target1;
@@ -118,7 +113,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     CutOut o;
     o.cover = coverAt(i.triangle, i.pos);
     if (o.cover == 0u) discard;
-    const OpaqueOut c = opaque<kLightsDynamic, 1>(i, front);
+    const OpaqueOut c = opaque<kLightsDynamic>(i, front);
     o.color = c.color;
     o.draw = c.draw;
     return o;

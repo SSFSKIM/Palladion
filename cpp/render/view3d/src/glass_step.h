@@ -39,7 +39,7 @@ void upload(const graph::CpuContext&, U views, const Own&);
 graph::Judgement judge(U views, std::span<const std::byte> report);
 
 /// The pipelines: a mesh's and a card's fragments, the arguments', then a queue's each: four classes and the short lists.
-inline constexpr U kPipelines = 11;  // the films' the ninth, then those of surfaces and films with images on them
+inline constexpr U kPipelines = 9;  // and last the films'
 using ExecPipeline = std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>;
 std::vector<ExecPipeline> pipelines();
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules();

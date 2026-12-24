@@ -841,7 +841,8 @@ void count_draw(U vertices) {
 }
 // The meshes and the surfaces of `draws`, the surfaces' products being the pass's uses from `first` on (use_surfaces).
 // False where a mesh cannot be pinned: the recording is refused and the pass is not ended.
-bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, abi::Raster push, const FrameData& f,
+// `cut`: the pipeline of those with holes; null where one draws both.
+bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline, gpu::Pipeline* cut, abi::Raster push, const FrameData& f,
                  std::span<const U> draws, U first, U k) {
   const auto& v = f.view3d;
   const auto use = surface_uses(c, first);
@@ -864,16 +865,15 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipel
       push.indices = pin.address + mesh.index_offset;
     }
     const U indices = f.index_count(draw);
-    e.draw(pipelines.cut && v.cut(draw) ? pipelines.cut : pipelines.worn && v.worn(draw) ? pipelines.worn : pipelines.whole, &push, sizeof push, indices);
+    e.draw(cut && v.cut(draw) ? cut : pipeline, &push, sizeof push, indices);
     count_draw(indices);
   }
   return true;
 }
 
-enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, LimitedResolve, ListedResolve, CutMesh, BlendFilms, WornMesh, WornFilms,
-                    WornOpaque = CutMesh + 1,  // where no kernel shades, in the films' place
+enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, LimitedResolve, ListedResolve, CutMesh, BlendFilms,
                     SortTiles, CardSurfaces, JoinLists, CardResolve,  // the last with its other two, as ResolveLists, LimitedResolve, ListedResolve
-                    OpaqueCutMesh = 4, OpaqueWornMesh = 5 };
+                    OpaqueCutMesh = 4 };
 
 // The threads of a view's resolve: four a pixel, one a sample, for Apple's opaque member alone, where the other has not
 // been timed.
@@ -1062,12 +1062,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     e->end();
     return;
   }
-  // Triangles' numbers are the same whatever lies on them, and Metal's build looks for images itself.
-  const auto pipeline = [&](bool have, U i) { return have ? c.pipelines[i] : nullptr; };
-  const raster_step::Pipelines pipelines = films ? raster_step::Pipelines{c.pipelines[BlendFilms], nullptr, c.pipelines[WornFilms]}
-      : build ? raster_step::Pipelines{c.pipelines[BuildMesh], nullptr, pipeline(shaded, WornMesh)}
-      : raster_step::Pipelines{c.pipelines[OpaqueMesh], c.pipelines[lists ? CutMesh : OpaqueCutMesh], pipeline(!shaded, lists ? WornOpaque : OpaqueWornMesh)};
-  if (!draw_meshes(c, *e, pipelines, push, f,
+  if (!draw_meshes(c, *e, c.pipelines[films ? BlendFilms : build ? BuildMesh : OpaqueMesh], build ? nullptr : c.pipelines[lists ? CutMesh : OpaqueCutMesh], push, f,
                    films ? v.films : !build ? v.opaque : blended ? v.listed : v.translucent,
                    build ? kBuildUses + shaded - films : kOpaqueUses - shaded, c.nodes.front()->params[2].u)) return;
   if (build && !films && !v.glyphs.empty()) {
@@ -1205,11 +1200,6 @@ gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc p) {
   p.label += ".cut";
   return p;
 }
-gpu::RenderPipelineDesc worn(gpu::RenderPipelineDesc p) {
-  p.fragment = p.fragment == "fsOpaque" ? "fsWorn" : p.fragment + "Worn";
-  p.label += ".worn";
-  return p;
-}
 
 gpu::RenderPipelineDesc under_pipeline(std::string label) {
   auto p = pipeline(std::move(label));
@@ -1248,7 +1238,7 @@ static void draw(RecordContext& c, const Pipelines& pipelines, U k, bool keep_de
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
   if (under) push.opaque_depth = e->handle(under->nearest);
-  if (draw_meshes(c, *e, pipelines, push, f, f.view3d.opaque, kStepUses, k)) e->end();
+  if (draw_meshes(c, *e, pipelines.whole, pipelines.cut, push, f, f.view3d.opaque, kStepUses, k)) e->end();
 }
 
 void record(RecordContext& c, const Pipelines& pipelines) { draw(c, pipelines, c.nodes.front()->params[2].u, false, {}); }
@@ -1364,7 +1354,7 @@ void record(RecordContext& c, const raster_step::Pipelines& pipelines) {
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
-  if (draw_meshes(c, *e, pipelines, push, f, f.view3d.opaque, kStepUses, c.nodes.front()->params[2].u)) e->end();
+  if (draw_meshes(c, *e, pipelines.whole, pipelines.cut, push, f, f.view3d.opaque, kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
 
 }  // namespace id_step
@@ -1513,7 +1503,6 @@ std::vector<ExecPipeline> pipelines() {
   film.module = m[0], film.vertex = "vsSee", film.fragment = "fsFilm", film.depth = gpu::Format::Undefined;
   film.colors = {{gpu::Format::RGBA16Float, true, gpu::BlendFactor::One, gpu::BlendFactor::OneMinusSrcAlpha, 0x7}};  // the draw's code stays
   out.push_back(film);
-  out.push_back(raster_step::worn(std::get<gpu::RenderPipelineDesc>(out[0]))), out.push_back(raster_step::worn(film));
   return out;
 }
 
@@ -1531,7 +1520,7 @@ void record_films(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U
   push.step = addr(1), push.draws = addr(2), push.opaque_depth = e->handle(c.uses[3][0]);
   push.heads = addr(4), push.counter = addr(5) + view * sizeof(Header), push.nodes = addr(6);
   e->bump({5, view * sizeof(Header), pool_words(c.sizes, c.tmpl.uses[6].slot.index), 8, 0, gpu::BumpForm::Guarded});
-  if (blended && !draw_meshes(c, *e, {pipelines[8], nullptr, pipelines[10]}, push, f, f.view3d.films, 7, step)) return;
+  if (blended && !draw_meshes(c, *e, pipelines[8], nullptr, push, f, f.view3d.films, 7, step)) return;
   e->end();
 }
 
@@ -1546,7 +1535,7 @@ void record_build(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U
   push.opaque_depth = e->handle(c.uses[5][0]), push.opaque_draw = e->handle(c.uses[6][0]);
   push.heads = addr(7), push.counter = addr(8) + view * sizeof(Header), push.nodes = addr(9);
   e->bump({8, view * sizeof(Header), pool_words(c.sizes, c.tmpl.uses[9].slot.index), 8, 0, gpu::BumpForm::Guarded});
-  if (!draw_meshes(c, *e, {pipelines[0], nullptr, pipelines[9]}, push, f, blended ? f.view3d.listed : f.view3d.translucent, kGlassUses, step)) return;
+  if (!draw_meshes(c, *e, pipelines[0], nullptr, push, f, blended ? f.view3d.listed : f.view3d.translucent, kGlassUses, step)) return;
   if (!f.view3d.glyphs.empty()) {
     push.glyphs = addr(2), push.curves = addr(3), push.words = addr(4);
     push.draw = 0;
@@ -1676,9 +1665,6 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     film.module = x.modules[1], film.vertex = "vsSee", film.fragment = "fsFilm", film.label = "view3d.films", film.depth = gpu::Format::Undefined;
     film.colors = {{gpu::Format::RGBA16Float, true, gpu::BlendFactor::One, gpu::BlendFactor::OneMinusSrcAlpha}};
     x.pipelines.push_back(film);
-    x.pipelines.push_back(raster_step::worn(std::get<gpu::RenderPipelineDesc>(x.pipelines[BuildMesh]))), x.pipelines.push_back(raster_step::worn(film));
-  } else {
-    x.pipelines.push_back(raster_step::worn(std::get<gpu::RenderPipelineDesc>(x.pipelines[OpaqueMesh])));
   }
   if (shaded && !lit && cards) {
     const std::size_t first = x.modules.size();
@@ -1726,7 +1712,6 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
-      if (!shaded) exec.pipelines.push_back(x.pipelines[WornOpaque]);
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
     }
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);

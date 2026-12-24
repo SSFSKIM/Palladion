@@ -96,7 +96,6 @@ struct PreparedView {
   std::vector<ir::Hash> meshes;                // one per 3D draw, including repeated hashes; none (zero) for a surface
   std::vector<std::uint32_t> opaque, translucent;  // original 3D draw indices, those with triangles
   std::vector<std::uint32_t> listed, films;        // translucent in two: films (see_through.slang), and all others
-  bool worn(std::uint32_t draw) const { return (records[draw].meta[0] >> 2 & 63u) != 0; }  // whether an image lies on it
   // Whether an image cuts holes into it, which takes another pipeline. In its place among the others: of two surfaces at
   // one depth the later one is in front.
   bool cut(std::uint32_t draw) const { return (records[draw].meta[0] >> 2 >> std::uint32_t(schema::SurfaceMapKind::Cut) & 1u) != 0; }

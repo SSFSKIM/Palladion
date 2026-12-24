@@ -73,7 +73,7 @@ void take_colours(FusedForm& f, FusedOutput o) {
   enum Pass : std::uint32_t { Raster, Compose };
   const auto kernel = fused::raster_module(o);
   f.exec.modules = {shaders::view_opaque(), kernel};
-  f.exec.pipelines = {raster_step::pipeline(f.id + ".view"), raster_step::cut(raster_step::pipeline(f.id + ".view")), raster_step::worn(raster_step::pipeline(f.id + ".view"))};
+  f.exec.pipelines = {raster_step::pipeline(f.id + ".view"), raster_step::cut(raster_step::pipeline(f.id + ".view"))};
   for (auto& p : fused::pipelines(o, kernel, f.id)) f.exec.pipelines.push_back(std::move(p));
   f.exec.plan = [o, id = f.id](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment g;
@@ -86,8 +86,8 @@ void take_colours(FusedForm& f, FusedOutput o) {
     return g;
   };
   f.exec.record = [o](RecordContext& c) {
-    if (c.template_index == Raster) raster_step::record(c, {c.pipelines[0], c.pipelines[1], c.pipelines[2]});
-    else fused::record(o, c, 3, step::raster_inputs);
+    if (c.template_index == Raster) raster_step::record(c, {c.pipelines[0], c.pipelines[1]});
+    else fused::record(o, c, 2, step::raster_inputs);
   };
 }
 
