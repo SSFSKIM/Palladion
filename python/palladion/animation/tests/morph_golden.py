@@ -23,9 +23,8 @@ from . import golden
 
 def compare_paint(got: np.ndarray, want: np.ndarray, at: str, tol: float = golden.TOL) -> None:
     """Fill and stroke as drawn; a stroke whose width is 0 to within `tol` on both sides
-    draws nothing, so its alpha is not compared (the morph may leave it out of its opacity:
-    `Morphing._opacity_plan`'s `dropped`); one drawn with a width where the release's has
-    none is compared, alpha and width."""
+    draws nothing, so its alpha is not compared; one drawn with a width where the release's
+    has none is compared, alpha and width."""
     seen = [3] if want[8] <= tol and got[8] <= tol else [3, 7]
     np.testing.assert_allclose(got[seen], want[seen], rtol=0, atol=tol, err_msg=f"{at}: opacity")
     if want[3] > 0:
@@ -34,6 +33,23 @@ def compare_paint(got: np.ndarray, want: np.ndarray, at: str, tol: float = golde
         np.testing.assert_allclose(got[4:7], want[4:7], rtol=0, atol=tol, err_msg=f"{at}: stroke colour")
     if want[7] > 0:
         np.testing.assert_allclose(got[8], want[8], rtol=0, atol=tol, err_msg=f"{at}: stroke width")
+
+
+def shows(style, tol: float = golden.TOL) -> bool:
+    """Whether what is painted so (`Evaluated.style`, or a row of a golden's) is seen."""
+    return bool(style[3] > tol or style[7] > tol and style[8] > tol)
+
+
+def seen(ev, frame: int) -> set:
+    """The nodes whose outlines `frame` shows, by their place in the package."""
+    out, up = set(), {-1: True}
+    for i, n in enumerate(ev.nodes):
+        f = ev.frames[frame][str(n["id"])]
+        up[i] = f["visible"] and up[n["parent"]]
+        if up[i] and (f.get("geometry") or {}).get("kind") in ("Path", "PathResource") and shows(ev.style_of(f)) \
+                and len(ev.points_of(f)):
+            out.add(i)
+    return out
 
 
 def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=None, first: int = 1,

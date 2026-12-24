@@ -2,20 +2,17 @@
 from `tests/parity/generators/v5_transform_chain.py`).
 
 Each case plays one source through `Transform`s in a `Sequential`, a one-frame wait
-before, between and after the plays. In Manim the source changes in place, so a later
-play aligns what the one before left; here the source never changes, and it stands for
-the earlier morph's results: the later morph's source ends are the earlier one's Morph
-nodes, held at their end, pair by pair, so the build aligns the earlier morph's aligned
-points. Compared, within the morph goldens' tolerance (`golden.TOL`), for each play: at
-every frame of it, each aligned member's points and paint with the morph node that draws
-it (`play<j>.morph`, or `play<j>.morph.<i>` where it has several pairs), on screen; and in
-the wait after it, the source's members as Manim's play leaves them with those same
-nodes, still on screen (the results). The source's own node is off screen from the first
-play on, and no target is ever drawn.
+before, between and after the plays. As in Manim the source changes inside itself, so a
+later play goes on from the outline the one before left, not from the target it had.
+Compared, within the morph goldens' tolerance (`golden.TOL`), for each play: at every
+frame of it, each aligned member's points and paint with the node of the source that
+draws it (`golden.drawers`); and in the wait after it, the source's members as Manim's
+play leaves them. Nothing else is seen at any frame: no target, and nothing an earlier
+play added that a later one has no more.
 
 A later play that is not a `Transform` (`FadeOut`, `Indicate` of the source) acts on the
-results the source stands for: its frames are compared with the same nodes, and after a
-`FadeOut` they are off screen (Manim removes the source).
+source as it is then: its frames are compared with the same nodes, and after a `FadeOut`
+they are off screen.
 
 Both forms are checked against the same release data: consecutive plays and
 members of one Succession must agree on the state at each hand-off."""
@@ -28,17 +25,13 @@ import pytest
 from palladion.timeline import Scene, Sequential, Wait
 
 from . import golden
-from .morph_golden import compare_paint
+from .morph_golden import compare_paint, seen, shows
 
 CASES = golden.load("v5_transform_chain")
 PAINTED = "a chain whose first target was filled before it, into one at half opacity"
 CHAINS = [c for c in CASES if all(link["kind"] == "Transform" for link in c["chain"]) and c["name"] != PAINTED]
 FADED = [c for c in CASES if c["chain"][-1]["kind"] == "FadeOut"]
 INDICATED = [c for c in CASES if c["chain"][-1]["kind"] == "Indicate"]
-
-
-def _keys(j: int, pairs: int) -> list[str]:
-    return [f"play{j}.morph"] if pairs == 1 else [f"play{j}.morph.{i}" for i in range(pairs)]
 
 
 def _program(case):
@@ -53,7 +46,7 @@ def compare(case: dict, pld_ir: str, tmp, plays: int | None = None, succession: 
     """Builds the case's first `plays` plays (all by default) and compares them (the
     module's docstring); returns the evaluation. With `succession`, the plays are the
     members of one `Succession`, each beginning as the one before ends (no wait between,
-    so the results are compared after the last only). `prelude(objs)` edits the objects
+    so what a play leaves is compared after the last only). `prelude(objs)` edits the objects
     and returns items played before the first play, where Manim's program makes their
     end state in its steps instead."""
     chain = case["chain"][:plays]
@@ -72,65 +65,45 @@ def compare(case: dict, pld_ir: str, tmp, plays: int | None = None, succession: 
         from palladion.timeline import Succession
 
         items += [Succession(*plays_), Wait(1 / fps)]
-    source = objs[case["source"]]
-    own = source.family_members_with_points()
-    for i, m in enumerate(own):
-        m.node.key = m.node.key or f"source{i}"
-    targets = [m for link in chain if link["kind"] == "Transform"
-               for m in objs[link["play"]].target_mobject.family_members_with_points()]
-    for i, m in enumerate(targets):
-        m.node.key = m.node.key or f"target{i}"
     scene = Scene(fps=fps)
     scene.add(*[objs[n] for n in case["add"]])
     scene.timeline = Sequential(*items)
     ev = golden.Evaluated(pld_ir, scene, tmp)
-    last, keys, drawn_by = 0, [], []
-    for j, link in enumerate(chain):
+    drawers = []
+
+    def same(at: str, frame: int, points: list, style) -> None:
+        """What `frame` shows is Manim's members, `points` and `style` a row each, and nothing else."""
+        assert seen(ev, frame) == {ev.index[id(n)] for n, m in zip(drawers, style, strict=True) if shows(m)}, at
+        for i, n in enumerate(drawers):
+            if not shows(style[i]) and ev.node(n, frame)["geometry"]["kind"] == "None":
+                continue  # a member that has become nothing: Manim holds it at opacity 0
+            got = ev.points(n, frame)
+            assert got.shape == points[i].shape, f"{at}, member {i}: {len(got)} points, Manim's {len(points[i])}"
+            np.testing.assert_allclose(got, points[i], rtol=0, atol=golden.TOL, err_msg=f"{at}, member {i}")
+            compare_paint(ev.style(n, frame), style[i], f"{at}, member {i}")
+
+    for j, (link, anim) in enumerate(zip(chain, plays_, strict=True)):
         o, end = ev.spans[f"play{j}"]
         assert end - o == link["frames"], (j, ev.spans[f"play{j}"])
-        if link["kind"] == "Transform":  # its own morph's nodes, the results from its end on
-            keys = _keys(j, link["pairs"])
-        assert len(keys) == link["pairs"], f"play {j}: {len(keys)} results, Manim's {link['pairs']} members"
-        drawn_by.append(keys)
-        style = golden.decode(link["style"])
+        if link["kind"] == "Transform":
+            drawers = golden.drawers(anim)
+        assert len(drawers) == link["pairs"], f"play {j}: {len(drawers)} members, Manim's {link['pairs']}"
+        points, style = [golden.decode(p) for p in link["points"]], golden.decode(link["style"])
         for k in range(link["frames"]):
-            for i, key in enumerate(keys):
-                at = f"{case['name']}: play {j}, pair {i}, frame {k}"
-                assert ev.visible(key, o + k), f"{at}: off screen"
-                want = golden.decode(link["points"][i])[k]
-                got = ev.points(key, o + k)
-                assert got.shape == want.shape, f"{at}: {len(got)} points, Manim's {len(want)}"
-                np.testing.assert_allclose(got, want, rtol=0, atol=golden.TOL, err_msg=at)
-                compare_paint(ev.style(key, o + k), style[k, i], at)
-        last = end
+            same(f"{case['name']}: play {j}, frame {k}", o + k, [p[k] for p in points], style[k])
         if succession and j < len(chain) - 1:
             continue
-        held = golden.decode(link["after_style"])
-        assert len(link["after_points"]) == len(keys), f"play {j}: {len(keys)} results, Manim's {len(held)} members"
         if not link["present_after"]:  # removed with the source
-            assert all(not ev.visible(key, f) for key in keys for f in range(end, len(ev.frames))), f"play {j}"
+            assert not any(seen(ev, f) for f in range(end, len(ev.frames))), f"play {j}"
             continue
-        for i, key in enumerate(keys):  # the wait after the play: the results, held
-            at = f"{case['name']}: after play {j}, member {i}"
-            assert ev.visible(key, end), f"{at}: off screen"
-            np.testing.assert_allclose(ev.points(key, end), golden.decode(link["after_points"][i]), rtol=0,
-                                       atol=golden.TOL, err_msg=at)
-            compare_paint(ev.style(key, end), held[i], at)
-    for j in range(1, len(chain)):  # the earlier play's results give way to this play's morph when it starts
-        if chain[j]["kind"] != "Transform":
-            continue
-        o = ev.spans[f"play{j}"][0]
-        for key in drawn_by[j - 1]:
-            assert ev.visible(key, o - 1) and not ev.visible(key, o), f"play {j - 1}'s {key}"
-    for m in own:
-        assert all(not ev.visible(m.node.key, f) for f in range(ev.spans["play0"][0], last + 1)), m.node.key
-    for m in targets:
-        assert all(not ev.visible(m.node.key, f) for f in range(last + 1)), f"{m.node.key}: a target drawn"
+        held = golden.decode(link["after_style"])
+        assert len(link["after_points"]) == len(drawers), f"play {j}: Manim's {len(held)} members"
+        same(f"{case['name']}: after play {j}", end, [golden.decode(p) for p in link["after_points"]], held)
     return ev
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
-def test_the_first_play_equals_manims_and_its_results_stay_in_the_sources_place(case, pld_ir, tmp_path) -> None:
+def test_the_first_play_equals_manims_and_stays(case, pld_ir, tmp_path) -> None:
     compare(case, pld_ir, tmp_path, plays=1)
 
 
@@ -139,7 +112,7 @@ def _later(case: dict):
 
 
 @pytest.mark.parametrize("case", [_later(c) for c in CHAINS])
-def test_each_later_play_morphs_from_the_earlier_ones_results_as_manims_does(case, pld_ir, tmp_path) -> None:
+def test_each_later_play_morphs_from_what_the_earlier_one_left_as_manims_does(case, pld_ir, tmp_path) -> None:
     """The gate (AD15). In the first case a circle (8 curves) becomes a triangle (3), then a
     square (4): Manim's second play aligns the circle's 8 curves, subdivided into the
     triangle's shape, with the square's. A chain that started from the triangle's own 3
@@ -152,39 +125,38 @@ def test_each_later_play_morphs_from_the_earlier_ones_results_as_manims_does(cas
 @pytest.mark.parametrize("case", [_later(c) for c in CHAINS])
 def test_a_succession_of_transforms_morphs_as_manims_plays_do(case, pld_ir, tmp_path) -> None:
     """A `Succession` begins each member as the one before ends, as Manim's does: each
-    later member morphs from the results of the one before it, frame for frame as the
-    plays."""
+    later member morphs from what the one before it left, frame for frame as the plays."""
     compare(case, pld_ir, tmp_path, succession=True)
 
 
 @pytest.mark.parametrize("case", [_later(c) for c in FADED])
-def test_a_fade_out_of_the_source_after_a_transform_fades_its_results_as_manims_does(case, pld_ir, tmp_path) -> None:
-    """`FadeOut(a)` after `Transform(a, b)` fades what `a` stands for, the results, each by
-    its node's opacity, as Manim fades each member of its transformed source, and takes
-    them off screen at its end. A padded member, transparent by paint, stays invisible."""
+def test_a_fade_out_of_the_source_after_a_transform_fades_all_of_it_as_manims_does(case, pld_ir, tmp_path) -> None:
+    """`FadeOut(a)` after `Transform(a, b)` fades `a` as it is then, a member it gained
+    with the rest, and takes it off screen at its end. A padded member, transparent by
+    paint, stays invisible."""
     compare(case, pld_ir, tmp_path)
 
 
 @pytest.mark.parametrize("case", [_later(c) for c in INDICATED])
-def test_an_indicate_of_the_source_after_a_transform_shows_on_its_results(case, pld_ir, tmp_path) -> None:
-    """AD15's gate, its second half: an `Indicate` of the source after the first play shows
-    its colour on the results, as Manim's on its transformed source (V2's paint on a morph
-    after its end, schema 21)."""
+def test_an_indicate_of_the_source_after_a_transform_shows_on_its_new_outline(case, pld_ir, tmp_path) -> None:
+    """AD15's gate, its second half: an `Indicate` of the source after the first play, as
+    Manim's on its transformed source."""
     compare(case, pld_ir, tmp_path)
 
 
-def test_a_later_link_reads_the_paint_the_earlier_bake_held(pld_ir, tmp_path) -> None:
-    """The first target is authored unfilled and filled by an animation before the plays,
-    and the second is drawn at node opacity 0.5 (Manim's: filled from the start, and at
-    paint opacity 0.5). The second link's opacity factor is computed from the first
-    result's paint as its bake holds it, the animated fill, so both plays equal Manim's."""
+def test_a_later_link_goes_on_from_the_paint_the_earlier_one_reached(pld_ir, tmp_path) -> None:
+    """The first target is authored unfilled and filled by an animation before the plays, and
+    the second is drawn at node opacity 0.5 (Manim's: filled from the start, and at paint
+    opacity 0.5). Both plays equal Manim's."""
     def prelude(objs):
         b, c = objs["b"], objs["c"]
         b.set_fill(opacity=0.0)
         c.set_fill(opacity=1.0)
         c.set_stroke(opacity=1.0)
         c.node.opacity = 0.5
-        return [b.animate.set_fill(opacity=1.0)]
+        return [FadeIn(b, run_time=1 / 30), b.animate.set_fill(opacity=1.0), FadeOut(b, run_time=1 / 30)]
+
+    from palladion import FadeIn, FadeOut
 
     case = next(c for c in CASES if c["name"] == PAINTED)
     compare(case, pld_ir, tmp_path, prelude=prelude)
@@ -192,8 +164,7 @@ def test_a_later_link_reads_the_paint_the_earlier_bake_held(pld_ir, tmp_path) ->
 
 def _one_play(pld_ir, tmp, **kw) -> tuple:
     """The gate's first play (a circle into a triangle), built with `kw` between one-frame
-    waits: (the evaluation, Manim's link as recorded, the frame the play starts on, the
-    source's own key)."""
+    waits: (the evaluation, Manim's link as recorded, the frame the play starts on, its end)."""
     from palladion.morph import Transform
 
     case = CASES[0]
@@ -213,34 +184,28 @@ def _one_play(pld_ir, tmp, **kw) -> tuple:
 
 def test_a_reversed_rate_plays_manims_frames_backwards_and_holds_the_source_shape(pld_ir, tmp_path) -> None:
     """Under `reverse_rate_function=True` frame k draws Manim's `rate(1 - k / n)`, which is
-    the forward play's frame n - k; the result then holds the animation's last progress,
-    the rate's first value (AD15's terminal), so it stays on screen at the source's shape
-    as the alignment leaves it (the forward play's frame 0)."""
+    the forward play's frame n - k; afterwards the animation's last progress holds, the
+    rate's first value (AD15's terminal), so it stays on screen at the source's shape as the
+    alignment leaves it (the forward play's frame 0)."""
     ev, link, o, end = _one_play(pld_ir, tmp_path, reverse_rate_function=True)
     points, style, n = golden.decode(link["points"][0]), golden.decode(link["style"]), link["frames"]
-    for k in range(1, n):
+    for k in range(1, n + 1):
         at = f"reversed, frame {k}"
-        assert ev.visible("play0.morph", o + k), at
-        np.testing.assert_allclose(ev.points("play0.morph", o + k), points[n - k], rtol=0, atol=golden.TOL, err_msg=at)
-        compare_paint(ev.style("play0.morph", o + k), style[n - k, 0], at)
-    assert ev.visible("play0.morph", end) and not ev.visible("source", end)
-    np.testing.assert_allclose(ev.points("play0.morph", end), points[0], rtol=0, atol=golden.TOL, err_msg="held")
-    compare_paint(ev.style("play0.morph", end), style[0, 0], "held")
+        assert ev.drawn(o + k) == ["source"], at
+        np.testing.assert_allclose(ev.points("source", o + k), points[n - k], rtol=0, atol=golden.TOL, err_msg=at)
+        compare_paint(ev.style("source", o + k), style[n - k, 0], at)
 
 
-def test_a_remover_plays_manims_frames_and_takes_the_results_off_at_its_end(pld_ir, tmp_path) -> None:
-    """`remover=True` (AD15: visibility is apart from identity): the play's frames are
-    Manim's, and at its end the results go off, as Manim removes its transformed source,
-    while the source as authored stays off."""
+def test_a_remover_plays_manims_frames_and_takes_the_source_off_at_its_end(pld_ir, tmp_path) -> None:
     ev, link, o, end = _one_play(pld_ir, tmp_path, remover=True)
     points, style = golden.decode(link["points"][0]), golden.decode(link["style"])
     for k in range(link["frames"]):
         at = f"remover, frame {k}"
-        assert ev.visible("play0.morph", o + k), at
-        np.testing.assert_allclose(ev.points("play0.morph", o + k), points[k], rtol=0, atol=golden.TOL, err_msg=at)
-        compare_paint(ev.style("play0.morph", o + k), style[k, 0], at)
+        assert ev.drawn(o + k) == ["source"], at
+        np.testing.assert_allclose(ev.points("source", o + k), points[k], rtol=0, atol=golden.TOL, err_msg=at)
+        compare_paint(ev.style("source", o + k), style[k, 0], at)
     for f in range(end, len(ev.frames)):
-        assert not ev.visible("play0.morph", f) and not ev.visible("source", f), f
+        assert not ev.drawn(f), f
 
 
 def test_a_row_of_transforms_of_one_object_costs_in_proportion(monkeypatch) -> None:

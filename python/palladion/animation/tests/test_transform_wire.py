@@ -1,28 +1,28 @@
-"""A Transform's second link must reference the first baked path, never its target."""
+"""What a `Transform` leaves of its three objects: the source and the targets of a chain, exported again and again."""
 
+import numpy as np
 import pytest
 
 import palladion as P
-from palladion.ir import schema_fb as fb
-from palladion.timeline.tests.wiremodel import Model
 
-from .test_transform_typeset import _end
+from . import golden
 
 
-def _transform(*args, **kwargs):
-    from palladion.morph.transform import Transform
-
-    return Transform(*args, **kwargs)
+def _film(pld_ir, tmp, a, b, *plays, name="film"):
+    s = P.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = P.Sequential(*plays, P.Wait(1 / 30))
+    return golden.Evaluated(pld_ir, s, tmp, name=name)
 
 
 @pytest.mark.parametrize("sequence", [P.Sequential, P.Succession])
-def test_second_link_starts_from_first_result_and_export_does_not_change_the_source(sequence):
+def test_an_export_does_not_change_the_objects(sequence):
     scene = P.Scene(fps=30)
     a, b, c = P.Circle(), P.Triangle(), P.Square()
-    a.node.key, b.node.key, c.node.key = "original", "triangle", "square"
     node = a.node
     scene.add(a)
-    scene.timeline = sequence(_transform(a, b, key="first"), _transform(a, c, key="second"))
+    scene.timeline = sequence(P.Transform(a, b), P.Transform(a, c))
+
     def export():  # nodes created in a plan record this site in the wire
         return scene.to_wire()
 
@@ -30,45 +30,32 @@ def test_second_link_starts_from_first_result_and_export_does_not_change_the_sou
     assert a.node is node and a.family_nodes() == [node]
     assert b.node.parent is None and c.node.parent is None
     assert export() == wire
-    model = Model(wire)
-    first, second = model.node("first.morph"), model.node("second.morph")
-    assert _end(model, first) == (model.node("original"), model.node("triangle"))
-    assert _end(model, second) == (first, model.node("square"))
 
 
-def test_a_source_used_as_a_later_target_is_the_same_result():
-    scene = P.Scene(fps=30)
-    a = P.Square()
-    scene.add(a)
-    scene.timeline = P.Sequential(_transform(a, P.Circle(), key="one"), _transform(a, a, key="two"))
-    model = Model(scene.to_wire())
-    assert _end(model, model.node("two.morph")) == (model.node("one.morph"),) * 2
+def test_an_object_that_is_its_own_target_stays_as_it_is(pld_ir, tmp_path):
+    a = P.Square(key="a")
+    ev = _film(pld_ir, tmp_path, a, P.Dot(), P.Transform(a, P.Circle().shift(P.RIGHT), run_time=.1),
+               P.Transform(a, a, run_time=.1))
+    for f in range(4, 7):
+        np.testing.assert_allclose(ev.points("a", f), ev.points("a", 3), atol=golden.TOL)
+        assert ev.style("a", f).tolist() == ev.style("a", 3).tolist()
 
 
-@pytest.mark.parametrize("after, prop", [
-    (lambda a: P.FadeOut(a), fb.PropertyId.Opacity),
-    (lambda a: P.Indicate(a), fb.PropertyId.StrokeColor),
-    (lambda a: a.animate.shift(P.RIGHT), fb.PropertyId.Translation),
-])
-def test_an_item_after_the_transform_writes_the_result_not_the_authored_path(after, prop):
-    scene = P.Scene(fps=30)
-    a = P.Square()
-    a.node.key = "original"
-    scene.add(a)
-    scene.timeline = P.Sequential(_transform(a, P.Circle(), key="m"), after(a))
-    model = Model(scene.to_wire())
-    assert model.clips(model.node("m.morph"), prop)
-    assert not model.clips(model.node("original"), prop)
+@pytest.mark.parametrize("change", [lambda m: m.animate.shift(P.UP), lambda m: m.animate.set_stroke(P.RED, width=9)],
+                         ids=["moved", "painted"])
+def test_a_target_is_taken_as_it_stands_when_the_change_begins(change, pld_ir, tmp_path):
+    """One that a play changes meanwhile gives what it was at the start (Manim copies it there); after that
+    play, what the play left."""
+    def film(order, name, changed=change):
+        a, b = P.VGroup(P.Circle(key="a"), P.Square()), P.VGroup(P.Triangle(key="b"), P.Square()).shift(2 * P.RIGHT)
+        plays = order(changed(b), P.Transform(a, b)) if order else P.Transform(a, b)
+        return _film(pld_ir, tmp_path, a, b, plays, name=name)
 
-
-def test_a_target_moved_during_the_play_is_refused_and_the_named_order_builds():
-    for order in (P.Parallel, P.Sequential):
-        scene = P.Scene(fps=30)
-        a, b = P.Circle(), P.Square()
-        scene.add(a, b)
-        scene.timeline = order(b.animate.shift(P.RIGHT), _transform(a, b))
-        if order is P.Parallel:
-            with pytest.raises(NotImplementedError, match="target.*Sequential"):
-                scene.to_wire()
-        else:
-            scene.to_wire()
+    still, beside, after = film(None, "still"), film(P.Parallel, "beside"), film(P.Sequential, "after")
+    for f in range(31):
+        np.testing.assert_allclose(beside.points("a", f), still.points("a", f), atol=golden.TOL)
+        np.testing.assert_allclose(beside.style("a", f), still.style("a", f), atol=golden.TOL)
+    for got, want in ((beside, still), (after, after)):  # what it has become, and the target it had
+        assert golden.drawn_apart(got.points("a", -1).reshape(-1, 4, 3), want.points("b", -1).reshape(-1, 4, 3),
+                                  golden.TOL) <= golden.TOL
+        np.testing.assert_allclose(got.style("a", -1), want.style("b", -1), atol=golden.TOL)
