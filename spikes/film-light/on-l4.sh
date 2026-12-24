@@ -12,7 +12,7 @@ while read -r f e d; do o=$KEPT/$e$(echo "$d" | tr ' =' '__').spv; [ -e $o ] || 
 [ $# = 0 ] && exit 0
 export FL=$HOME/film-light/$B
 all="$*"; while [ -n "$all" ]; do one=${all%% ++ *}; [ "$one" = "$all" ] && all= || all=${all#* ++ }
-  for k in 1 2 3 4 5 6 7 8; do rc=0; $line $timed timeout 600 bash -c "bash src/clocked.sh; $one; kill \$(cat out/clocked.pid)" || rc=$?; [ $rc = 75 ] || break; sleep 10; done
+  for k in 1 2 3 4 5 6 7 8; do rc=0; $line $timed timeout ${LIMIT:-600} bash -c "bash src/clocked.sh; $one; kill \$(cat out/clocked.pid)" || rc=$?; [ $rc = 75 ] || break; sleep 10; done
   mid() { awk -F', ' -v k=$1 '$3 > 50 { print $k }' out/clocked | sort -n | awk '{ a[NR] = $1 } END { print NR ? a[int((NR + 1) / 2)] : "?" }'; }
   echo "clock $(mid 1) MHz, power $(mid 2) W (the middle of what a busy card showed)"
   [ $rc = 0 ] || echo "rc $rc: $one"

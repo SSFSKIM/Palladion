@@ -10,7 +10,7 @@ def blocks(d, k):
 r = lambda x: float(np.sqrt((x**2).mean())) if x.size else 0.
 print(f"{'':28}{'rms':>7}{'p99':>7}{'b4':>7}{'b16':>7}{'d rms':>7}{'d b4':>7}{'d b16':>7}{'d mean':>7}{'t b4':>7}{'worst':>7}")
 for name in sys.argv[4:]:
-    files = sorted(p.name for p in (out/name).glob("*.f32"))
+    base = os.environ.get("AGAINST", "ref"); files = sorted(p.name for p in (out/name).glob("*.f32") if (out/base/p.name).exists())
     read = lambda d: np.stack([np.fromfile(out/d/f, np.float32).reshape(h, w, 3) for f in files])*255
     ref = read(os.environ.get("AGAINST", "ref")); d = np.clip(read(name), 0, 255)-np.clip(ref, 0, 255)
     dark = (ref.max(-1, keepdims=True) < 40).repeat(3, -1)
