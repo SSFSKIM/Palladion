@@ -846,7 +846,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   return s;
 }
 
-void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, TileResolve choice) {
+void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice) {
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
   const U k = c.nodes.front()->params[2].u;
@@ -879,7 +879,6 @@ void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, TileRes
     std::memset(to.data() + tiles.size_bytes(), 0xff, to.size() - tiles.size_bytes());
     written += to.size();
   }
-  if (const Bytes records = v.record_count * sizeof(DrawRecord); !apple) put_chunks(f, k, c.stream[Draws].data() + records), written += numbered_records(f) - records;
   if (lit) lit_step::put(f, k, light, c.width, c.stream[Draws].data() + numbered_records(f)), written += lit_step::bytes(f);
   put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
@@ -1317,7 +1316,7 @@ void upload(const void* context, U k, const Target& t, std::span<std::byte> unif
       std::memcpy(to.data() + i * sizeof(DrawRecord) + offsetof(DrawRecord, mvp), mvp, sizeof mvp);
     }
   }
-  f.set->put_chunks(k, to.data() + records.size());
+  put_chunks(f, k, to.data() + records.size());
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += sizeof(StepUniforms) + numbered_records(f);
 }
 
@@ -1815,7 +1814,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       return std::vector<std::vector<Bytes>>{{0, 0, 0, 0, edge_records(c, lists) * 64}, {0}};
     };
     exec.sizes = [metal, lists, lit, tiles](const SizeContext& c) { return sizes(c, metal, lists, lit, tiles); };
-    exec.cpu = [metal, lists, lit, tiles](const CpuContext& c) { prepare_step(c, metal, lists, lit, tiles); };
+    exec.cpu = [lists, lit, tiles](const CpuContext& c) { prepare_step(c, lists, lit, tiles); };
     const auto threads = threads_of(metal, lists);
     exec.record = [requested, lists, shaded, lit, tiles, threads](RecordContext& c) { record(c, requested, lists, shaded, lit, tiles, threads); };
     if (lists) {

@@ -483,8 +483,8 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   EXPECT_EQ(p.images[1].draw, 2u);
   EXPECT_EQ(p.images[1].first, 3 * kImagesARecord + 4);
   EXPECT_EQ(std::memcmp(&p.records[1], &none.records[1], sizeof(DrawRecord)), 0);
-  EXPECT_EQ(p.records[0].meta[0] >> 2, (1u << 0 | 1u << 2 | 1u << 3) | p.images[0].first << 6);
-  EXPECT_EQ(p.records[2].meta[0] >> 2, 1u << 1 | p.images[1].first << 6);
+  EXPECT_EQ(p.records[0].meta[0] >> kImageKindsFrom, (1u << 0 | 1u << 2 | 1u << 3) | p.images[0].first << (kFirstImageFrom - kImageKindsFrom));
+  EXPECT_EQ(p.records[2].meta[0] >> kImageKindsFrom, 1u << 1 | p.images[1].first << (kFirstImageFrom - kImageKindsFrom));
   abi::SurfaceImage e[4];
   std::memcpy(e, reinterpret_cast<const std::byte*>(p.records.data()) + p.images[0].first * sizeof e[0], sizeof e);
   EXPECT_EQ(std::vector(e[1].u, e[1].u + 3), (std::vector<float>{1, 3, 5}));

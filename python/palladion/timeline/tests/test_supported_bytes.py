@@ -55,11 +55,12 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # wire dumps (`pld-ir dump`, its ops by name) equal to the wire before it.
 # foundation_seams' and circle_area's were retaken at schema 37, which puts a narration's text and
 # words in its clip; the other scenes' did not move.
+# foundation_seams' was retaken when its sun got casts_shadows=False.
 # birthday's and ranked_dice's were retaken when the arrow in their captions ("23 → 30 people"), which
 # Noto Serif lacks, came from Noto Sans Math, as heavy as the letters, and no longer from Palladion Math.
 TRUNK = {
     "linux": {
-        "foundation_seams": "124e059655820ec3e59a1bc042672d1f8db04e5b75776291b4bf183f93219d4b",
+        "foundation_seams": "8716ac1364e8e59df2d1b8b2ab70b6811e95e2cc4fbded7f690f1726c3b2d257",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above TRUNK)
         # Native expressions stay live through the fades. Compared with the previous wire, the
         # only tracks removed were the released translation holds for vertex and rider and the
@@ -98,7 +99,7 @@ TRUNK = {
 # picture of a supported example moved.
 MODEL = {
     "linux": {
-        "foundation_seams": "124e059655820ec3e59a1bc042672d1f8db04e5b75776291b4bf183f93219d4b",
+        "foundation_seams": "8716ac1364e8e59df2d1b8b2ab70b6811e95e2cc4fbded7f690f1726c3b2d257",
         "expr_surface": None,  # follows the host's BLAS kernel (the note above TRUNK)
         "vertex_form": "dab1652465887d6b4de96f90be08b6ed22dbb9f5ffc9aae4a1b247c4c926ca0a",  # moved as TRUNK's
         "circle_area": "4717778b0ac04672345715af85f75de78364607a29c00452372cb356af099ec8",

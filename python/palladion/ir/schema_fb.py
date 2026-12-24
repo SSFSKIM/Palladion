@@ -13389,8 +13389,16 @@ class Tier1Draw(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # Of a translucent scene-referred one: at no time in the whole scene is it opaque. False for one that only fades now.
+    # Tier1Draw
+    def Glass(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def Tier1DrawStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def Tier1DrawAddEntity(builder, entity):
     builder.PrependUint32Slot(0, entity, 0)
@@ -13421,6 +13429,9 @@ def Tier1DrawAddDoubleSided(builder, doubleSided):
 
 def Tier1DrawAddCastsShadows(builder, castsShadows):
     builder.PrependBoolSlot(8, castsShadows, 0)
+
+def Tier1DrawAddGlass(builder, glass):
+    builder.PrependBoolSlot(9, glass, 0)
 
 def Tier1DrawEnd(builder):
     return builder.EndObject()
