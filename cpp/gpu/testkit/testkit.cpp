@@ -435,6 +435,7 @@ Instruments instruments() {
     o.admissions = s.admissions, o.admissionsWaited = s.admissionsWaited, o.walkVisits = s.walkVisits;
     o.ticketCalls = s.ticketCalls, o.waitsNothingScheduled = s.waitsNothingScheduled, o.batches = s.batches;
     o.loansDeclined = s.loansDeclined;
+    o.nullPointersPushed = s.nullPointersPushed;
     o.recordLockWaits = s.recordLockWaits, o.recordLockWaitNs = s.recordLockWaitNs;
     o.submitLockWaits = s.submitLockWaits, o.submitLockWaitNs = s.submitLockWaitNs;
     o.lockHoldMaxNs = s.lockHoldMaxNs, o.holdsTimed = s.holdsTimed;

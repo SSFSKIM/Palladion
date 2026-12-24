@@ -259,6 +259,7 @@ struct Instruments {
     // Placements of a frame admitted without loans (Reservation::noLoan) that waited or scheduled a batch where a
     // larger idle chunk would have been lent: what binding the rule for the frame's life costs.
     uint64_t loansDeclined = 0;
+    uint64_t nullPointersPushed = 0;  // FOR THE SWEEP
     // Entries of the device's lists walked over under its lock (waiting frames, a frame's recordings, budgets woken):
     // what a hold's work grows with, beyond what its call touches.
     uint64_t walkVisits = 0;
