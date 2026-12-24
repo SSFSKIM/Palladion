@@ -51,7 +51,33 @@ bool alike(const Draw2& a, const Draw2& b) {
 }
 bool alike(const DrawGroup& a, DrawGroup b) { return b.opacity = a.opacity, a == b; }
 
-Draw2 between(const Draw2& a, const Draw2& b, double t) {
+/// A flat place on its way: its origin goes straight and it turns and grows evenly about it, as a thing in space does.
+struct Way {
+  Affine2d a, b;
+  std::optional<Between> turning;
+  template <class T>
+  Way(const std::array<T, 6>& from, const std::array<T, 6>& to) {
+    std::ranges::copy(from, a.begin()), std::ranges::copy(to, b.begin());
+    if (!std::equal(a.begin(), a.begin() + 4, b.begin())) turning.emplace(in_space(a), in_space(b));
+  }
+  Affine2d at(int sixteenths) const {
+    Affine2d out = mix(a, b, (sixteenths - 4) / 8.);
+    if (!turning) return out;
+    const Between::Place p = turning->at(sixteenths);
+    return {p[0], p[1], p[4], p[5], p[12], p[13]};
+  }
+  static Between::Place in_space(const Affine2d& m) { return {m[0], m[1], 0, 0, m[2], m[3], 0, 0, 0, 0, 1, 0, m[4], m[5], 0, 1}; }
+};
+/// A draw's two moments, and what of them is the same for every other.
+struct Pair {
+  const Draw2 *a, *b;
+  Way transform, placement;
+  Pair(const Draw2& x, const Draw2& y) : a(&x), b(&y), transform(x.transform, y.transform), placement(x.placement, y.placement) {}
+};
+
+Draw2 between(const Pair& pair, int sixteenths) {
+  const Draw2 &a = *pair.a, &b = *pair.b;
+  const double t = (sixteenths - 4) / 8.;
   Draw2 d = a;
   if (a.geometry.hash != b.geometry.hash) {
     const Path32 &from = *a.geometry.path, &to = *b.geometry.path;
@@ -61,9 +87,9 @@ Draw2 between(const Draw2& a, const Draw2& b, double t) {
     for (std::size_t k = 0; k < widths.size(); ++k) widths[k] = mix(from.widths[k], to.widths[k], t);
     d.geometry = GeometryRef::generated(make_path32({from.verbs.begin(), from.verbs.end()}, points, widths));
   }
-  d.transform = mix(a.transform, b.transform, t);
+  std::ranges::transform(pair.transform.at(sixteenths), d.transform.begin(), [](double x) { return float(x); });
   if (a.scene_map) d.scene_map = mix(*a.scene_map, *b.scene_map, t);
-  d.placement = mix(a.placement, b.placement, t);
+  d.placement = pair.placement.at(sixteenths);
   if (a.stroke) d.stroke->width = shown(a.stroke->width, b.stroke->width, t);
   d.width_in_view = shown(a.width_in_view, b.width_in_view, t);
   for (std::size_t k = 0; k < 4; ++k) d.color[k] = std::clamp(k == 3 ? shown(a.color[k], b.color[k], t) : mix(a.color[k], b.color[k], t), 0.f, 1.f);
@@ -81,12 +107,31 @@ Draw2 between(const Draw2& a, const Draw2& b, double t) {
   return d;
 }
 
+std::size_t points_of(schema::PathVerb v) {
+  switch (v) {
+    case schema::PathVerb::MoveTo:
+    case schema::PathVerb::LineTo: return 1;
+    case schema::PathVerb::QuadTo: return 2;
+    case schema::PathVerb::CubicTo: return 3;
+    default: return 0;
+  }
+}
+std::optional<Affine2d> inverse(const Affine2d& m) {
+  const double by = 1 / (m[0] * m[3] - m[1] * m[2]);
+  if (!std::isfinite(by)) return std::nullopt;
+  const double a = m[3] * by, b = -m[1] * by, c = -m[2] * by, d = m[0] * by;
+  return Affine2d{a, b, c, d, -(a * m[4] + c * m[5]), -(b * m[4] + d * m[5])};
+}
+
 struct Reach {
+  static constexpr double kLeast = 4;  // px that a stretch of an outline may change by, however short it is
   double pixels_per_unit;
   const PathExtent& extent;
 
-  /// How far a draw's farthest point goes between the two moments, in pixels.
-  double operator()(const Draw2& a, const std::optional<OverlayHeader>& at_a, const Draw2& b, const std::optional<OverlayHeader>& at_b) const {
+  /// How far a draw's farthest point goes between the two moments, in pixels, or that of what it is painted with; nothing
+  /// where the points of the two outlines are not each other's: a dash that stands where the one before it stood, a corner
+  /// that a trimmed end has passed.
+  std::optional<double> operator()(const Draw2& a, const std::optional<OverlayHeader>& at_a, const Draw2& b, const std::optional<OverlayHeader>& at_b) const {
     const auto affine = [](const Draw2& d, const std::optional<OverlayHeader>& h) {
       if (d.place == Place::InView && h) return composed_affine(h->transform, d.placement);
       Affine2d out;
@@ -94,17 +139,56 @@ struct Reach {
       return out;
     };
     const Affine2d from = affine(a, at_a), to = affine(b, at_b);
+    using V = std::array<double, 2>;
+    const auto on = [](const Affine2d& m, const V& v) { return V{m[0] * v[0] + m[2] * v[1] + m[4], m[1] * v[0] + m[3] * v[1] + m[5]}; };
+    const auto apart = [](const V& p, const V& q) { return std::hypot(q[0] - p[0], q[1] - p[1]); };
+    // What takes the paint's own places to the frame, at each moment.
+    std::optional<std::array<Affine2d, 2>> paint;
+    if (a.picture && (a.picture->place != b.picture->place || from != to)) paint = {composed_affine(from, a.picture->place), composed_affine(to, b.picture->place)};
+    if (a.gradient && (a.gradient->place != b.gradient->place || from != to)) paint = {composed_affine(from, a.gradient->place), composed_affine(to, b.gradient->place)};
+    std::optional<Affine2d> under;  // a place in the frame at the first moment, to the paint's own there
+    if (paint && !(under = inverse(paint->front()))) return HUGE_VAL;
     double most = 0;
-    const auto point = [&](const Vec2& p, const Vec2& q) {
-      const auto x = [](const Affine2d& m, const Vec2& v) { return m[0] * v[0] + m[2] * v[1] + m[4]; };
-      const auto y = [](const Affine2d& m, const Vec2& v) { return m[1] * v[0] + m[3] * v[1] + m[5]; };
-      most = std::max(most, std::hypot(x(to, q) - x(from, p), y(to, q) - y(from, p)));
+    const auto point = [&](const V& p, const V& q) {
+      const V at = on(from, p);
+      most = std::max(most, apart(at, on(to, q)));
+      if (paint) most = std::max(most, apart(at, on(paint->back(), on(*under, at))));
     };
+    if (a.gradient) {
+      const Gradient &x = *a.gradient, &y = *b.gradient;
+      const Affine2d here = composed_affine(from, x.place), there = composed_affine(to, y.place);
+      const double wide = std::hypot(there[0], there[1]) + std::hypot(there[2], there[3]);
+      most = std::max({apart(on(here, x.from), on(there, y.from)), apart(on(here, x.to), on(there, y.to)),
+                       std::fabs(x.from_radius - y.from_radius) * wide, std::fabs(x.to_radius - y.to_radius) * wide});
+    }
     const GeometryRef& g = a.geometry;
+    if (g.kind == GeometryRef::Kind::Generated && g.hash != b.geometry.hash) {
+      const Path32 &x = *g.path, &y = *b.geometry.path;
+      std::size_t k = 0;
+      std::optional<std::size_t> before;  // where the piece before this one starts
+      for (std::size_t v = 0, n = 0; v < x.verbs.size(); ++v, k += n) {
+        const auto verb = schema::PathVerb(x.verbs[v]);
+        n = points_of(verb);
+        const auto was = [&](std::size_t i) { return on(from, {x.points[i][0], x.points[i][1]}); };
+        const auto is = [&](std::size_t i) { return on(to, {y.points[i][0], y.points[i][1]}); };
+        if (verb == schema::PathVerb::MoveTo) {
+          const double own = apart(was(k), is(k));
+          if (before && (apart(was(*before), is(k)) < own || apart(was(k), is(*before)) < apart(was(*before), is(*before)))) return std::nullopt;
+          before = k;
+          continue;
+        }
+        for (std::size_t i = std::max<std::size_t>(k, 1); i < k + n; ++i) {
+          const V p = was(i - 1), q = was(i), r = is(i - 1), s = is(i);
+          const double changes = std::hypot((s[0] - r[0]) - (q[0] - p[0]), (s[1] - r[1]) - (q[1] - p[1]));
+          if (changes * pixels_per_unit > kLeast && changes > (apart(p, q) + apart(r, s)) / 2) return std::nullopt;
+        }
+      }
+    }
     if (g.kind == GeometryRef::Kind::Generated) {
-      if (from != to || g.hash != b.geometry.hash)
-        for (std::size_t k = 0; k < g.path->points.size(); ++k) point(g.path->points[k], b.geometry.path->points[k]);
-    } else if (from != to) {
+      const auto wide = [](const Vec2& v) { return V{v[0], v[1]}; };
+      if (from != to || paint || g.hash != b.geometry.hash)
+        for (std::size_t k = 0; k < g.path->points.size(); ++k) point(wide(g.path->points[k]), wide(b.geometry.path->points[k]));
+    } else if (from != to || paint) {
       const auto box = g.kind == GeometryRef::Kind::Resource ? extent(g.hash) : std::nullopt;
       if (!box) return HUGE_VAL;
       for (const std::size_t x : {0, 2})
@@ -115,13 +199,6 @@ struct Reach {
   }
 };
 
-/// Whether the paint of a draw moves on it.
-bool paint_moves(const Draw2& a, const Draw2& b) {
-  if (a.picture) return a.picture->place != b.picture->place;
-  if (!a.gradient) return false;
-  const Gradient &x = *a.gradient, &y = *b.gradient;
-  return x.place != y.place || x.from != y.from || x.to != y.to || x.from_radius != y.from_radius || x.to_radius != y.to_radius;
-}
 /// How much the light that a draw gives or takes changes.
 double fades(const Draw2& a, const Draw2& b) {
   double most = std::fabs(a.opacity - b.opacity);
@@ -162,6 +239,19 @@ bool root(const Three& whole, Three& on, Three& back) {
 }
 
 }  // namespace
+
+std::optional<std::array<float, 4>> path_extent(std::span<const std::uint8_t> path) {
+  flatbuffers::Verifier verifier(path.data(), path.size());
+  if (path.empty() || !verifier.VerifyBuffer<schema::PathData>(nullptr)) return std::nullopt;
+  const auto* points = flatbuffers::GetRoot<schema::PathData>(path.data())->points();
+  if (!points || points->size() < 2) return std::nullopt;
+  std::array<float, 4> box{INFINITY, INFINITY, -INFINITY, -INFINITY};
+  for (std::uint32_t i = 0; i < points->size() / 2 * 2; ++i) {
+    const float at = float(points->Get(i));
+    box[i % 2] = std::min(box[i % 2], at), box[2 + i % 2] = std::max(box[2 + i % 2], at);
+  }
+  return box;
+}
 
 std::array<double, 16> thickened(const std::array<double, 16>& m) {
   using V3 = std::array<double, 3>;
@@ -232,36 +322,42 @@ std::vector<std::shared_ptr<const OverlayStep>> overlay_moments(const FrameDescr
   // From one of the two moments to the other is half the shutter.
   const Reach reach{2 * pixels_per_unit, extent};
   double most = 0, fade = 0;
-  bool paint = false;
   const bool camera = a->header != b->header;
   for (std::size_t k = 0; k < a->draws.size(); ++k) {
     const Draw2 &x = *a->draws[k], &y = *b->draws[k];
     if (&x == &y && !(camera && x.place == Place::InView)) continue;
     if (&x != &y && !alike(x, y)) return {};
-    most = std::max(most, reach(x, a->header, y, b->header));
-    paint = paint || paint_moves(x, y);
+    const auto far = reach(x, a->header, y, b->header);
+    if (!far) return {};
+    most = std::max(most, *far);
     fade = std::max(fade, 2 * fades(x, y));
   }
   for (std::size_t k = 0; k < a->groups.size(); ++k) fade = std::max(fade, 2. * std::fabs(a->groups[k].opacity - b->groups[k].opacity));
   // Light is averaged after it is decoded, so a fade is not its middle; at an eighth of the whole range it is by under a code.
-  std::size_t n = paint ? 4 : 1;
+  std::size_t n = 1;
   while (n < kMostMoments && (most > kMomentReach * double(n) || fade > 0.125 * double(n))) n *= 2;
   if (n == 2) return two.overlay;
 
   std::vector<std::shared_ptr<const OverlayStep>> out;
+  std::vector<std::pair<std::size_t, Pair>> moving;
+  if (a->list != b->list)
+    for (std::size_t k = 0; k < a->draws.size(); ++k)
+      if (a->draws[k] != b->draws[k]) moving.emplace_back(k, Pair(*a->draws[k], *b->draws[k]));
+  std::optional<Way> view;
+  if (a->header) view.emplace(a->header->transform, b->header->transform);
   for (std::size_t m = 0; m < n; ++m) {
-    const double t = ((double(m) + 0.5) / double(n) - 0.25) * 2;
+    const int sixteenths = int((2 * m + 1) * kMostMoments / n);
+    const double t = (sixteenths - 4) / 8.;
     std::optional<OverlayHeader> header = a->header;
-    if (header) *header = {mix(a->header->transform, b->header->transform, t), shown(a->header->stroke_scale, b->header->stroke_scale, t)};
+    if (header) *header = {view->at(sixteenths), shown(a->header->stroke_scale, b->header->stroke_scale, t)};
     std::shared_ptr<const OverlayStep> step;
     if (a->list == b->list) {
       step = with_header(a, header);
     } else {
       auto made = std::make_shared<std::vector<Draw2>>();
-      made->reserve(a->draws.size());  // `order` points into it
+      made->reserve(moving.size());  // `order` points into it
       std::vector<const Draw2*> order(a->draws.begin(), a->draws.end());
-      for (std::size_t k = 0; k < order.size(); ++k)
-        if (order[k] != b->draws[k]) order[k] = &made->emplace_back(between(*order[k], *b->draws[k], t));
+      for (const auto& [k, pair] : moving) order[k] = &made->emplace_back(between(pair, sixteenths));
       step = make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(made)), a}, header);
       if (a->base) step = with_base(std::move(step), *a->base);
       if (a->over_scene) step = with_over_scene(std::move(step));

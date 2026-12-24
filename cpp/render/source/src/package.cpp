@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cmath>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -94,19 +93,6 @@ static bool light_of_two(const scene::FrameDescription& d) {
   });
 }
 
-static std::optional<std::array<float, 4>> extent_of(std::span<const std::uint8_t> path) {
-  flatbuffers::Verifier verifier(path.data(), path.size());
-  if (path.empty() || !verifier.VerifyBuffer<schema::PathData>(nullptr)) return std::nullopt;
-  const auto* points = flatbuffers::GetRoot<schema::PathData>(path.data())->points();
-  if (!points || points->size() < 2) return std::nullopt;
-  std::array<float, 4> box{INFINITY, INFINITY, -INFINITY, -INFINITY};
-  for (std::uint32_t i = 0; i + 1 < points->size(); ++i) {
-    const float at = float(points->Get(i));
-    box[i % 2] = std::min(box[i % 2], at), box[2 + i % 2] = std::max(box[2 + i % 2], at);
-  }
-  return box;
-}
-
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments) return nullptr;
   ir::Diagnostics later;  // what is wrong is said by the description at every step
@@ -117,7 +103,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return nullptr;
   auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], [&](const ir::Hash& path) {
     const auto [at, is_new] = extents_.try_emplace(path);
-    if (is_new) at->second = extent_of(resources_of(scene_)(path));
+    if (is_new) at->second = scene::path_extent(resources_of(scene_)(path));
     return at->second;
   });
   if (steps.empty() && !two->overlay.empty()) return nullptr;

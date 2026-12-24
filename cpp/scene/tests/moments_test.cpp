@@ -81,6 +81,66 @@ TEST(SceneMoments, OtherThingsAreNoMotion) {
   EXPECT_TRUE(moments(*two({square(0)}, {stranger})).empty());
 }
 
+// Dashes that run along a line, and the ends of a trimmed outline: a piece is the one that the two moments show there.
+TEST(SceneMoments, PiecesThatHaveTakenEachOthersPlacesAreOthers) {
+  const auto dashes = [](float along) {
+    std::vector<Vec2> at;
+    for (float i = 0; i < 4; ++i) at.push_back({i + along, 0}), at.push_back({i + along + .5f, 0});
+    Draw2 d = square(0);
+    d.geometry = GeometryRef::generated(make_path32({0, 1, 0, 1, 0, 1, 0, 1}, at));
+    return d;
+  };
+  EXPECT_EQ(moments(*two({dashes(.1f)}, {dashes(.3f)})).size(), 8u);
+  EXPECT_TRUE(moments(*two({dashes(.9f)}, {dashes(.05f)})).empty());
+  EXPECT_TRUE(moments(*two({dashes(.05f)}, {dashes(.9f)})).empty());
+  // A window on a square's outline, whose two ends pass a corner each.
+  const auto window = [](Vec2 from, Vec2 corner, Vec2 to) {
+    Draw2 d = square(0);
+    d.geometry = GeometryRef::generated(make_path32({0, 1, 1}, {from, corner, to}));
+    return d;
+  };
+  EXPECT_FALSE(moments(*two({window({.5f, 0}, {1, 0}, {1, .5f})}, {window({.6f, 0}, {1, 0}, {1, .6f})})).empty());
+  EXPECT_TRUE(moments(*two({window({.9f, 0}, {1, 0}, {1, .9f})}, {window({1, .1f}, {1, 1}, {.9f, 1})})).empty());
+}
+
+// A picture that slides over a draw that stands still, or takes it along, counts by how far it goes.
+TEST(SceneMoments, WhatADrawIsPaintedWithMovesToo) {
+  const auto painted = [](double x, GeometryRef on) {
+    Draw2 d = square(0);
+    d.geometry = std::move(on), d.paint = PaintKind::Picture, d.color = {0, 0, 0, 1};
+    PictureUse use;
+    use.image.bytes[0] = 1, use.place = {.1, 0, 0, .1, x, 0};
+    d.picture = std::make_shared<const PictureUse>(use);
+    return d;
+  };
+  const auto sheet = square(0).geometry;
+  EXPECT_EQ(moments(*two({painted(0, sheet)}, {painted(.002, sheet)})).size(), 1u);
+  EXPECT_EQ(moments(*two({painted(0, sheet)}, {painted(.5, sheet)})).size(), 8u);
+  EXPECT_EQ(moments(*two({painted(0, GeometryRef::whole())}, {painted(.5, GeometryRef::whole())})).size(), 8u);
+}
+
+TEST(SceneMoments, WhatTurnsGoesOnItsCircle) {
+  const auto arm = [](double t) {
+    Draw2 d = square(0);
+    const float c = float(std::cos(1.2 * t)), n = float(std::sin(1.2 * t));
+    d.transform = {c, n, -n, c, float(t), 0};
+    return d;
+  };
+  const auto steps = moments(*two({arm(.25)}, {arm(.75)}));
+  ASSERT_EQ(steps.size(), 8u);
+  for (std::size_t m = 0; m < 8; ++m)
+    for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(steps[m]->draws[0]->transform[k], arm((double(m) + .5) / 8).transform[k], 1e-6) << m;
+}
+
+TEST(SceneMoments, APathsExtentHasItsLastPoint) {
+  flatbuffers::FlatBufferBuilder b;
+  const std::vector<std::uint8_t> verbs{0, 1};
+  const std::vector<double> points{0, 0, 0, 3};
+  b.Finish(schema::CreatePathDataDirect(b, &verbs, &points));
+  EXPECT_EQ(path_extent({b.GetBufferPointer(), b.GetSize()}), (std::array<float, 4>{0, 0, 0, 3}));
+  EXPECT_FALSE(path_extent({}));
+}
+
 TEST(SceneMoments, AFadeStaysVisibleAndWithinItsRange) {
   const auto in = moments(*two({square(0, 0.02f)}, {square(0, 0.9f)}));
   ASSERT_EQ(in.size(), 8u);
