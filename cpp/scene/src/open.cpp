@@ -421,6 +421,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       for (std::int32_t m = std::int32_t(i); still && m >= 0 && std::uint32_t(m) != e.view_group;
            m = e.nodes[std::size_t(m)].parent)
         still = e.nodes[std::size_t(m)].layout.empty() && e.nodes[std::size_t(m)].travels.empty();
+      // Nor one beside another node, it or what holds it: what fades it there is not on its way up to the group.
+      for (std::int32_t m = std::int32_t(i); still && m >= 0; m = e.nodes[std::size_t(m)].parent) still = !e.nodes[std::size_t(m)].ordered;
       o.moves_only[i] = still;
     }
     for (std::uint32_t i = 0; i < count; ++i) {
