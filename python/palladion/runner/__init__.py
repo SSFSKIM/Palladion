@@ -39,7 +39,8 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
     <stem>.storyboard.md, <stem>.storyboard.<page>.png
                        the storyboard (--storyboard): every picture the scene settles into, twelve
                        cells a page, and for each the texts on screen; then every action with its
-                       time and source line, and lint's findings with the cells that show them
+                       time and source line, and lint's findings with the cells that show them.
+                       With --every SECONDS the pictures are that far apart instead
     <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
     <stem>.strip.png   frames A to B (--strip A-B), at most twelve even ones, each with its frame and
                        time: how something moves
@@ -263,6 +264,8 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     try:
         _size(flags.size)
         _strip(flags.strip)
+        if flags.every and not flags.storyboard:
+            raise ValueError("--every says how far apart the pictures of --storyboard are: give both")
     except ValueError as e:
         p.error(str(e))  # the usage status, before anything is written
     return flags
@@ -277,6 +280,8 @@ def _parser(strict: bool) -> _Parser:
                        ("--render", "raw frames"),
                        ("--encode", "a video"), ("--all", "every artifact")):
         p.add_argument(flag, action="store_true", help=what)
+    p.add_argument("--every", type=_step, default=0, metavar="SECONDS",
+                   help="with --storyboard: a picture each that many seconds, in place of the ones the scene settles into")
     p.add_argument("--strip", default=None, metavar="A-B",
                    help="a sheet of frames A to B, at most twelve even ones: how something moves")
     p.add_argument("--preset", default="preview", help="render preset (default preview)")
@@ -381,6 +386,17 @@ def _script_of(flags: argparse.Namespace, script_path: Path) -> dict:
 # The native CLI's bound on a dimension (cpp/daemon/cli `positive`), inside the uint32 that
 # RenderSettings carries.
 SIZE_LIMIT = 1 << 20
+
+
+def _step(text: str) -> float:
+    """`--every SECONDS`, from a tenth of a second to an hour."""
+    try:
+        seconds = float(text)
+    except ValueError:
+        seconds = 0.
+    if not .1 <= seconds <= 3600:
+        raise argparse.ArgumentTypeError(f"takes a number of seconds from 0.1 to 3600, got {text!r}")
+    return seconds
 
 
 def _strip(text: str | None) -> tuple[int, int] | None:
@@ -759,8 +775,10 @@ class Runner:
                                        "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
-    def storyboard(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True) -> bool:
-        """`<stem>.storyboard.md`, and the pictures it speaks of, twelve cells a page. An earlier
+    def storyboard(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True,
+                   every: float = 0) -> bool:
+        """`<stem>.storyboard.md`, and the pictures it speaks of, twelve cells a page: those the scene
+        settles into, or one each `every` seconds. An earlier
         run's pages go first: a shorter scene would leave its last ones behind."""
         text = out / f"{package.stem}.storyboard.md"
         pages = re.compile(re.escape(package.stem) + r"\.storyboard\.[0-9]+\.png(\.json)?")
@@ -775,6 +793,7 @@ class Runner:
         J.StoryboardRequestAddPackage(b, pkg)
         J.StoryboardRequestAddPackageHash(b, ph)
         J.StoryboardRequestAddOut(b, o)
+        J.StoryboardRequestAddEvery(b, every)
         b.Finish(J.StoryboardRequestEnd(b))
         payload, dt = self._job("storyboard", bytes(b.Output()), (), "StoryboardReply")
         r = J.StoryboardReply.GetRootAs(payload, 0)
@@ -1614,7 +1633,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 status = EXIT_ERROR
             if want_sheet and not runner.sheet(package, out / f"{stem}.sheet.png", flags.preset, size, cache=cache):
                 status = EXIT_ERROR
-            if want_storyboard and not runner.storyboard(package, out, flags.preset, size, cache=cache):
+            if want_storyboard and not runner.storyboard(package, out, flags.preset, size, cache=cache, every=flags.every):
                 status = EXIT_ERROR
             if strip and not runner.sheet(package, out / f"{stem}.strip.png", flags.preset, size, cache=cache, run=strip):
                 status = EXIT_ERROR
