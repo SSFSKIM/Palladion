@@ -613,7 +613,9 @@ TEST(Builtins, HaveTheirSettingsAndSharedPinsEachKindToOneGroupOnEveryClassThatN
   EXPECT_EQ(builtin_preset_names(), (std::vector<std::string>{"preview", "master-1080p", "master-4k", "shared"}));
   EXPECT_FALSE(builtin_preset("nonesuch", *r.freeze()));
   for (const std::string& name : builtin_preset_names()) {
-    const S::PresetSettingsT& s = *builtin_preset(name, *r.freeze())->settings;
+    const auto built = builtin_preset(name, *r.freeze());
+    ASSERT_TRUE(built) << name;
+    const S::PresetSettingsT& s = *built->settings;
     const bool uhd = name == "master-4k", master = uhd || name == "master-1080p";
     EXPECT_EQ(s.output_width, uhd ? 3840u : 1920u) << name;
     EXPECT_EQ(s.output_height, uhd ? 2160u : 1080u) << name;
