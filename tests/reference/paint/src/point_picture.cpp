@@ -528,15 +528,25 @@ Straight ends(const SoftEdge& e, P2 p, Straight fill) {
 }
 
 // ---- light as a paint -------------------------------------------------------------------------------
-// The image beside a Field's or a Form's numbers, at a point or for the picture's pixel that holds it.
-Rgba beside(const Paint& g, P2 p, bool pixels) {
-  const P2 centre = pixels ? P2{std::floor(p.x) + 0.5, std::floor(p.y) + 0.5} : p;
+// What an image that `m` leads to gives the picture's pixel with this centre, the whole mean.
+Rgba of_pixel(const Paint& g, const Map& m, P2 centre) {
   struct Last {
     const Pixels* image = nullptr;
     P2 centre;
     Map m{};
     Rgba c;
   };
+  thread_local std::array<Last, 8> known;  // of a pixel's draws, each asked for at every point
+  thread_local std::size_t next = 0;
+  for (const Last& l : known)
+    if (l.image == g.image.get() && l.centre == centre && l.m == m) return l.c;
+  Last& last = known[next++ % known.size()];
+  last = {g.image.get(), centre, m, imaged(g, m, centre, nullptr, true)};
+  return last.c;
+}
+// The image beside a Field's or a Form's numbers, at a point or for the picture's pixel that holds it.
+Rgba beside(const Paint& g, P2 p, bool pixels) {
+  const P2 centre = pixels ? P2{std::floor(p.x) + 0.5, std::floor(p.y) + 0.5} : p;
   Map m;
   if (g.form && g.net) {
     const Net::Triangle& t = holds(*g.net, through(g.to_gradient, centre));
@@ -544,14 +554,7 @@ Rgba beside(const Paint& g, P2 p, bool pixels) {
   } else {
     m = map_of([&](P2 q) { return through(g.to_image, through(g.to_gradient, q)); });
   }
-  if (!pixels) return imaged(g, m, centre, nullptr, false);
-  thread_local std::array<Last, 8> known;  // of a pixel's draws, each asked for at every point
-  thread_local std::size_t next = 0;
-  for (const Last& l : known)
-    if (l.image == g.image.get() && l.centre == centre && l.m == m) return l.c;
-  Last& last = known[next++ % known.size()];
-  last = {g.image.get(), centre, m, imaged(g, m, centre, nullptr, pixels)};
-  return last.c;
+  return pixels ? of_pixel(g, m, centre) : imaged(g, m, centre, nullptr, false);
 }
 // A picture's number at (x, y) of its cells, by the spline's own function, a bell three cells wide.
 double number(const Numbers& n, int channel, double x, double y) {
@@ -699,7 +702,10 @@ Straight formed(const Paint& g, P2 p, const std::function<double()>* random, boo
   double b[3] = {0, 0, 0}, gleam = 0;
   const auto of_base = [&](const std::array<double, 3>& by, double sheen, int k) { return encoded_of(clip(by[std::size_t(k)] * (b[k] + sheen * gleam))); };
   if (g.base) {
-    const Straight under = drawn_by(*g.base, p, random, all, draws);
+    // Its colour isn't mixed evenly here, so an image's that counts once for the pixel is needed whole.
+    const P2 centre{std::floor(p.x) + 0.5, std::floor(p.y) + 0.5};
+    const bool once = all && g.base->kind == Paint::Kind::Image && !g.base->pixelated && !g.base->pointwise;
+    const Straight under = once ? straight(*g.base, of_pixel(*g.base, to_own(*g.base, centre), centre)) : drawn_by(*g.base, p, random, all, draws);
     for (int q = 0; q < 3 && under.a > 0; ++q) b[q] = linear_of(clip(under.c[q]));
     gleam = std::pow(clip((b[0] * 0.2126 + b[1] * 0.7152 + b[2] * 0.0722) / 0.05), 2);
     alpha *= under.a;

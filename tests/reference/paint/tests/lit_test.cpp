@@ -188,14 +188,15 @@ TEST(Lit, StrokesOnATriangleThatHadNoAreaAreNamed) {
   EXPECT_THROW(b.draw(), Refused);
 }
 
-// Two lights on a flat form over a paint of the three kinds: a laid one that takes the surface's colour, then an added one.
+// Two lights that are as strong everywhere, over a paint of each kind: a laid one that takes the surface's colour, then an
+// added one.
 TEST(Lit, LightOnAGradientAnImageAndAField) {
   const auto light = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
   const auto code = [](double v) { return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055; };
   for (const int kind : {0, 1, 2, 3, 4}) {  // a gradient, one that is clear in part, squares of an image, a field, a gradient at rest
     Box b;
     const auto n = [&](double v) { return b.s.b.constant(v).id; };
-    const auto paint = b.s.form_paint(b.s.form({n(0), n(0), n(0), n(0)}, {}), {1, 0, 1});  // no pieces: level all over
+    const auto paint = b.s.form_paint(b.s.form({n(0), n(0), n(0), n(1)}, {S::FormPieceT{}}), {1, 0, 1});
     const auto lamp = b.s.form_lamp({0, 0, 1}, 0, S::FormLampKind::Far);
     b.s.base(lamp, P::FillColor, constant({0.8, 0.8, 0.8}));
     b.s.base(paint, P::Shade, constant({0.7, 0.7, 0.7}));
@@ -245,7 +246,7 @@ TEST(Lit, LightOnAGradientAnImageAndAField) {
 TEST(Lit, AddedLightStaysWithinThePaint) {
   Box b;
   const auto n = [&](double v) { return b.s.b.constant(v).id; };
-  const auto paint = b.s.form_paint(b.s.form({n(0), n(0), n(0), n(0)}, {}), {0.6, 0.6, 0.6});
+  const auto paint = b.s.form_paint(b.s.form({n(0), n(0), n(0), n(1)}, {S::FormPieceT{}}), {0.6, 0.6, 0.6});
   b.s.base(paint, P::Opacity, constant({0.5}));
   const auto lamp = b.s.form_lamp({0, 0, 1}, 0, S::FormLampKind::Far);
   const auto lay = [&](double c, double alpha, bool add) {

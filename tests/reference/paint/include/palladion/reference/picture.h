@@ -250,7 +250,7 @@ struct SoftEdge {
   bool operator==(const SoftEdge& o) const {
     return std::tie(outline, softness, places, stops, space, premultiplied, from, to, grain, wrap, to_image) ==
                std::tie(o.outline, o.softness, o.places, o.stops, o.space, o.premultiplied, o.from, o.to, o.grain, o.wrap, o.to_image) &&
-           alike(image, o.image) && alike(net, o.net) && alike(base, o.base);
+           alike(image, o.image) && alike(net, o.net);
   }
 };
 
@@ -288,7 +288,7 @@ inline bool Paint::operator==(const Paint& o) const {
     return std::tie(p.kind, p.color, p.stops, p.spread, p.space, p.premultiplied, p.to_gradient, p.from_rest, p.to_image, p.from, p.to, p.sigma, p.fade, p.bright, p.grain,
                     p.tinted, p.inverse, p.pixelated, p.pointwise, p.wrap);
   };
-  return rest(*this) == rest(o) && alike(source, o.source) && alike(net, o.net) && alike(image, o.image) && alike(field, o.field) && alike(form, o.form);
+  return rest(*this) == rest(o) && alike(source, o.source) && alike(net, o.net) && alike(image, o.image) && alike(field, o.field) && alike(form, o.form) && alike(base, o.base);
 }
 
 }  // namespace palladion::reference
