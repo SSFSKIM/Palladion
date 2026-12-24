@@ -15,17 +15,16 @@ struct CardPlaces {
     uint* at;
     uint2 pixel;
     uint words, until;
-    __init(Cards* all_, uint2 of, uint seen) {
+    bool still;
+    __init(Cards* all_, uint2 of, CardWord tile) {
         cards = all_, pixel = of;
         at = cards->bins + cards->stride() * (pixel.y / 8u * ((cards->size.x + 7u) / 8u) + pixel.x / 8u);
-        words = cards->words, until = seen;
+        words = cards->words, until = tile.until(), still = tile.still();
     }
     bool has(uint k) { return (at[words == 1u ? 0u : 1u + k / 32u] >> (k & 31u) & 1u) != 0u; }
     bool shows(uint k, float t) {
-        MomentCard* card = cards->of + k;
-        const float2 q = MomentPlace(card, t).at(float2(pixel));
-        if (!(q.x >= 0.0 && q.y >= 0.0)) return false;
-        return (cardTile(cards, (uint4*)(cards->places + card->place), uint2(q) / uint(LAYER_TILE)).word & 7u) != LAYER_EMPTY;
+        CardReader card = CardReader(cards, k);
+        return card.time(cards, pixel, still ? 0.5 : t, still).a > 0.0;
     }
     // At `t` of the shutter. `behind`: of the cards that lean those behind it.
     uint of(uint rank, uint behind, float t) {
@@ -248,7 +247,7 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
     if (n > kMoments) n = (n + kMoments - 1u) / kMoments * kMoments;
     const uint each = min(n, kMoments), runs = n / each;
     const bool once = looks <= kMoments;
-    const CardPlaces places = CardPlaces(cards, pixel, word.until());
+    const CardPlaces places = CardPlaces(cards, pixel, word);
     Parts parts[kMoments];
     bool hidden = false;
     for (uint run = 0; run < runs; ++run) {

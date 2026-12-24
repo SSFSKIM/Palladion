@@ -916,7 +916,7 @@ Samples samplesAmong(uint2 xy, uint tile) {
     const DescriptorHandle<Texture2DMS<float>> depth = cardsRef()->depth;
     CardsTo cards = CardsTo();
     const float near = sheet.x;
-    const CardPlaces places = CardPlaces(all_, xy - g.p->margin, CardWord(all_->tiles[tile]).until());
+    const CardPlaces places = CardPlaces(all_, xy - g.p->margin, CardWord(all_->tiles[tile]));
     const uint glass = near > 0.0 ? places.of(cardRankOf(all_, 0u, near), cardsBehind(all_, 0u, float2(xy), cardDepthOf(all_, 0u, near)), 0.5) : kRankMask;
     if (near > 0.0) cards.ask(glass);
     uint rank[4];
