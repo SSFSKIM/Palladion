@@ -1125,17 +1125,17 @@ void Writer::blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, c
   if (g.tinted) tint = held(color, alpha);
   const float fade = g.tinted ? f32(g.alpha) : f32(alpha * g.alpha);
   if (!kept || kept->content != content) {  // the oracle's
-    paint_with(d, make_soft_picture(std::move(content), g.sigma, g.interpolation, g.tinted), place, tint, fade, g.inverse);
+    paint_with(d, make_soft_picture(std::move(content), g.sigma, g.interpolation, g.tinted, g.inverse), place, tint, fade, g.inverse);
     return;
   }
   const auto same = [&](const KeptPicture::Blurred& b) {
-    return b.sigma == g.sigma && b.light == g.interpolation && b.tinted == g.tinted;
+    return b.sigma == g.sigma && b.light == g.interpolation && b.tinted == g.tinted && b.inverse == g.inverse;
   };
   auto it = std::find_if(kept->blurred.begin(), kept->blurred.end(), same);
   if (it == kept->blurred.end()) {
     if (kept->blurred.size() >= KeptPicture::kBlurred) kept->blurred.erase(kept->blurred.begin());
     kept->blurred.push_back(
-        {g.sigma, g.interpolation, g.tinted, make_soft_picture(content, g.sigma, g.interpolation, g.tinted)});
+        {g.sigma, g.interpolation, g.tinted, g.inverse, make_soft_picture(content, g.sigma, g.interpolation, g.tinted, g.inverse)});
     it = kept->blurred.end() - 1;
   }
   paint_with(d, it->paint, place, tint, fade, g.inverse);
