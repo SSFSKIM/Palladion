@@ -96,7 +96,7 @@ struct Given {
 // As the daemon draws a master: the same registry, preset and pipelines (daemon/jobs/src/loop_request.cpp).
 loop::EngineJob job_of(gpu::Device& device, const Given& g, const source::SceneWorkers& workers, bool timed, bool pipelines) {
   source::Parts parts;
-  parts.overlay = "coverage2d", parts.two_views = g.two_views, parts.layers = parts.cards = std::getenv("CARDS") != nullptr;
+  parts.overlay = "coverage2d", parts.two_views = g.two_views;
   std::string why;
   const auto build = ir::blake3(ir::read_file("/proc/self/exe", why).value_or(std::vector<std::uint8_t>{1}));
   const auto base = source::make_registry(device.deviceClass(), parts);
@@ -309,7 +309,7 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
     job.spec.streams.push_back({n, 0});
     std::shared_ptr<loop::JobSource> from = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{stays ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, g.two_views, false, std::getenv("CARDS") != nullptr}, source::ViewBounds::Whole,
+        graph::TodayRoots{{stays ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, g.two_views}, source::ViewBounds::Whole,
         source::Positions::Frames);
     if (g.mode == "held") from = std::make_shared<Held>(from, n);
     job.source = from;
