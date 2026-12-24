@@ -863,9 +863,12 @@ class Shapes:
                 return None
             n, beside = node, self._beginning(node, item)
             while n is not None and n is not c.core.root and n.type_name != "Scene":
+                follows = c.followed(n, item)
                 for prop in PLACING:
                     if not hasattr(type(n), prop):
                         continue
+                    if prop in follows:  # a value from a line on is written after this
+                        return None
                     base = n.base(prop)
                     base = base if isinstance(base, tuple) else (base,)
                     if any(isinstance(x, Expr) for x in base):
