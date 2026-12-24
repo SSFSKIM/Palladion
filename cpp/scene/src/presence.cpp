@@ -812,12 +812,11 @@ bool Parts3::holds(std::uint32_t x, std::int64_t t0, std::int64_t t1, std::int64
 
 std::vector<std::uint64_t> Varies::labels() const {
   std::vector<std::uint64_t> out(e_.order.size(), 0);
-  for (std::uint32_t s : ever_) out[s] = times_.none() || e_.domain_of[e_.order[s].node] == 0;
+  for (std::uint32_t s : ever_) out[s] = 1;
   for (std::uint32_t epoch = 0; epoch < epochs(); ++epoch)
     for (const Range* r = ranges_begin(epoch); r != ranges_end(epoch); ++r)
       for (std::uint32_t slot = r->begin; slot < r->end; ++slot) {
         std::uint64_t& x = out[ever_[slot]];
-        if (x == 0) continue;
         x = (x ^ (epoch + 2)) * 0x9e3779b97f4a7c15ull;
         x ^= x >> 29;
         x |= 1;

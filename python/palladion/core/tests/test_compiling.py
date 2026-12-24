@@ -125,8 +125,9 @@ def every_node_class() -> list[type]:
     # A subclass a test defines in its body outlives the test (`__subclasses__` still lists it,
     # through a weak reference, until the garbage collector reclaims it), so which classes are
     # alive depends on the test order: only the package's own classes count, not a private one
-    # or one defined in a test module.
-    return [c for c in out if not c.__name__.startswith("_") and not _in_a_test(c)]
+    # or one defined in a test module, nor one of the second copy that pytest makes of a module
+    # under the name `python.palladion.…` (mobject/guards.py).
+    return [c for c in out if not c.__name__.startswith("_") and not _in_a_test(c) and c.__module__.startswith("palladion.")]
 
 
 def _in_a_test(cls: type) -> bool:

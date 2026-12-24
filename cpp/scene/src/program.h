@@ -211,8 +211,8 @@ class Varies {
   const std::vector<Change>& changes() const { return changes_; }
   bool always() const { return always_; }
 
-  /// Per step of Impl::order, what eval::Formulas takes: 0 where it never varies, or its node has time of its own, whose
-  /// instants no worker is told ahead; else a label shared by the steps needed at the same epochs.
+  /// Per step of Impl::order, what eval::Formulas takes: 0 where it never varies, else a label shared by
+  /// the steps needed at the same epochs.
   std::vector<std::uint64_t> labels() const;
   /// Those that can vary at some time (over all time).
   const std::vector<std::uint32_t>& ever() const { return ever_; }

@@ -1062,6 +1062,9 @@ struct SceneEvaluator::Impl {
   DomainState carried(const DomainState& at, std::uint32_t from, std::uint32_t d, DomainViews& views) const;
   /// Per domain, what of its own time the scene's own time from `t0` to `t1` shows. Empty without domains.
   std::vector<TimeSpan> domain_spans(std::int64_t t0, std::int64_t t1) const;
+  /// The instants of domain `d`'s own time that `times` of the scene's show, each once and in their order: none where one
+  /// takes a read of the scene to say, or is no time.
+  std::vector<std::int64_t> shown_at(std::uint32_t d, std::span<const std::int64_t> times) const;
   /// Whether every domain's expressions give a time at each of `times`, instants of frame `frame`: OWN_TIME_INVALID, for
   /// the first that doesn't, and false otherwise.
   bool times_known(std::span<const std::int64_t> times, std::int64_t frame, ir::Diagnostics& diagnostics) const;

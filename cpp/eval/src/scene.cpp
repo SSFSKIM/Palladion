@@ -2596,7 +2596,7 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
   if (domains.empty() || domain_of[order[s].node] == scene.state.domain) return run_step_at(scene, s, t, activation, formulas);
   // A node with time of its own, or below one: its step at that time.
   const DomainState& at = domain(scene.state, domain_of[order[s].node]);
-  run_step_at(scene.seen_from(domain_of[order[s].node]), s, at.time, activation_of(at), nullptr);
+  run_step_at(scene.seen_from(domain_of[order[s].node]), s, at.time, activation_of(at), formulas);
 }
 
 void SceneEvaluator::Impl::run_step_at(const StepScene& scene, std::size_t s, std::int64_t t,

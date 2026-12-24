@@ -387,7 +387,9 @@ struct Worker::State {
       }
       table.use(o.formulas());
     }
-    table.expect(expected);
+    table.expect(0, expected);
+    for (std::uint32_t d = 1; d < o.e->domains.size(); ++d)
+      if (table.of(d)) table.expect(d, o.e->shown_at(d, expected));
   }
 
   State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
@@ -419,7 +421,7 @@ struct Worker::State {
       // path is left unkeyed as one the gate ran past is (through_memo), so the narrowing keeps it once it holds; the
       // table's bits are the interpreter's (formulas.h), so its key names the same path by either route. The memo's
       // gate then covers what the table does not hold.
-      if (table.holds_path(s, t)) {
+      if (table.holds_path(s, o.e->instant_of(sc, i))) {
         o.e->run_step(sc, s, t, {}, &table);
         clock.identity[std::size_t(g)] = {};
         if (memos.geometry.on()) {

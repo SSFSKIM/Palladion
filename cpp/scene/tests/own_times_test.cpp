@@ -51,8 +51,9 @@ std::unique_ptr<Built> any_scene(std::uint64_t seed, std::int64_t frames, int& d
     if (seed % 2) s.tween(top, P::Translation, span(2, 9), constant({0, 0, 0}), constant({1.5, -0.75, 0}));
   }
   std::vector<std::uint32_t> groups{top}, all;
+  for (int k = 0; k < 2; ++k) groups.push_back(s.group(top)), all.push_back(groups.back());
   std::vector<std::uint32_t> trackers;
-  for (int k = 0; k < 3; ++k) {
+  for (int k = 0; k < 4; ++k) {
     const auto n = tracker(s, k == 0 ? 0 : groups[below(groups.size())]);
     if (below(2)) s.base(n, P::Value, expr({(t * real(-1, 1) + real(0, 1)).id, zero.id}));
     else {
@@ -227,6 +228,35 @@ TEST(SceneOwnTimes, AHeldFrameIsOneWithTheFrameBeforeIt) {
     if (f % 2) EXPECT_EQ(now, before) << f;
     before = now;
   }
+}
+
+TEST(SceneOwnTimes, AFormulaSeesWhatStandsAtItsOwnInstant) {
+  // Many instants at a time (eval/formulas.h): a square outside that follows one held inside, one inside that follows a
+  // value outside and one beside it, and one further in that follows both.
+  Package s(24);
+  Spans span{s, {}};
+  const E t = s.b.time(), zero = s.b.constant(0);
+  const auto at_x = [&](std::uint32_t n, E x) { s.base(n, P::Translation, expr({x.id, zero.id, zero.id})); };
+  const auto x_of = [&](std::uint32_t n) { return read(s, n, C::Property, 0, P::Translation); };
+  const auto square = [&](std::uint32_t up) {
+    const auto n = s.path(up, unit_square());
+    styled(s, n);
+    return n;
+  };
+  const auto lead = square(s.group()), held = s.group(), inside = square(held), beside = square(held);
+  const auto late = s.group(held), further = square(late), after = square(s.group());
+  at_x(lead, sin(t * 3.0));
+  hold(s, held, 3);
+  own_time(s, held, t * 0.7);
+  at_x(inside, x_of(lead) + t);
+  at_x(beside, x_of(inside) * 2.0 + t);
+  own_time(s, late, t - 0.25);
+  at_x(further, x_of(lead) + x_of(beside));
+  at_x(after, x_of(beside) + x_of(further) * t);
+  const auto o = opened(s, span, 48);
+  ASSERT_TRUE(o.scene);
+  expect_same("formulas of many times", *o.built);
+  EXPECT_EQ(o.scene->formula_counts().formulas, 4u) << "all but the one that follows what is held";
 }
 
 TEST(SceneOwnTimes, UnderAMovingCameraAHeldThingRunsNothing) {

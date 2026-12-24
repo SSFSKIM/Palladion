@@ -512,6 +512,18 @@ bool SceneEvaluator::own_times_hold(ir::Diagnostics& d) const {
   return e.memos_hold(d);
 }
 
+std::vector<std::int64_t> SceneEvaluator::Impl::shown_at(std::uint32_t d, std::span<const std::int64_t> times) const {
+  std::vector<std::int64_t> out;
+  if (domains[d].by_reads) return out;
+  DomainViews views(*this);
+  for (const std::int64_t t : times) {
+    const DomainState now = carried(state_of(t, {}), 0, d, views);
+    if (!now.known) return {};
+    if (std::find(out.begin(), out.end(), now.time) == out.end()) out.push_back(now.time);
+  }
+  return out;
+}
+
 std::vector<TimeSpan> SceneEvaluator::Impl::domain_spans(std::int64_t t0, std::int64_t t1) const {
   std::vector<TimeSpan> out(domains.size());
   if (domains.empty()) return out;
