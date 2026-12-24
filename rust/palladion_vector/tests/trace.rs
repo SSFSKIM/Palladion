@@ -215,6 +215,20 @@ fn a_line_that_swells_says_how_wide_it_is_where() {
 }
 
 #[test]
+fn a_line_along_a_dark_area_keeps_its_width() {
+    // From 120 to 180 it runs along the upper edge of something as dark, where nobody can say how wide it is.
+    let ink = |x: f64, y: f64| {
+        let on = (20.0..280.0).contains(&x) && (y - 60.0).abs() < 2.5;
+        if on || (120.0..180.0).contains(&x) && (60.0..100.0).contains(&y) { INK } else { CREAM }
+    };
+    let svg = trace(&png(300, 130, ink), &Options { lines: Some(true), ..Options::default() }).unwrap();
+    for l in svg.lines().filter(|l| l.contains("data-widths")) {
+        let shares = l.split_once("data-widths=\"").unwrap().1.split('"').next().unwrap();
+        assert!(shares.split(' ').all(|s| s.parse::<f64>().unwrap() < 1.3), "{l}");
+    }
+}
+
+#[test]
 fn a_dotted_line_is_drawn_through() {
     let cloth = |x: f64, y: f64| {
         let at = 100.0 + 12.0 * (x / 60.0).sin();

@@ -416,6 +416,23 @@ TEST(Stroke, TheDiscAroundACuspIsTheStrokes) {
   }
 }
 
+TEST(Stroke, AClosedSubpathTooSmallToSeeHasNoLength) {
+  const float step = 1.0f / 256;
+  const uint32_t closed = 1;
+  auto tiny = [](float size) {  // a square, and a curve out and back: neither is a point
+    Path p;
+    p.move_to({5, 5}).line_to({5 + size, 5}).cubic_to({5 + size, 5 + size}, {5, 5 + size}, {5 + size, 5}).line_to({5, 5 + size}).close();
+    return p;
+  };
+  auto drawn = [&](float size, Cap cap) {
+    return stroke_outline(tiny(size), {&closed, 1}, step, style(8, cap, Join::Miter), 0.01f, false);
+  };
+  EXPECT_TRUE(drawn(step / 2, Cap::Butt).empty());
+  EXPECT_TRUE(drawn(step / 2, Cap::Square).empty());
+  EXPECT_EQ(curve_test::winding_at(drawn(step / 2, Cap::Round), 5 + 3.9, 5) != 0, true);
+  EXPECT_FALSE(drawn(step * 4, Cap::Butt).empty());
+}
+
 TEST(Stroke, ACubicCuspIsTheSameWhereverItIs) {
   // The review's semicubical parabola (4 s^2, s^3), s = 3 t - 2: its true stroke at width 4 with
   // butt caps reaches left as far as the disc around its cusp, wherever the curve is placed; an
@@ -735,6 +752,7 @@ TEST(StrokeDraw, TheTestIsInSceneUnitsAfterTheDrawsTransformNotInDeviceUnits) {
                                  // two lie on one step of Cairo's 1/256-pixel grid
     std::vector<Point> d = mapped(px).points();
     if (8e-7 * px < 1.0 / 512) d.back() = d.front();
+    if (1e-5 * px < 1.0 / 512) std::ranges::fill(d, d.front());  // all of it on one step: without length
     std::vector<Verb> v = local.verbs();
     v.push_back(Verb::Close);
     return Path::from(v, d);
@@ -1107,6 +1125,6 @@ TEST_P(StrokeBits, OfACorpusStay) {
     outlines += !out.empty(), vertices += out.points().size();
   }
   EXPECT_EQ(outlines, 35231u);
-  EXPECT_EQ(vertices, curves ? 10690265u : 11209676u);
-  EXPECT_EQ(digest, curves ? 16701984292033175741u : 17403469197747636578u);
+  EXPECT_EQ(vertices, curves ? 10690195u : 11209589u);
+  EXPECT_EQ(digest, curves ? 14856722079820165103u : 2873635578783302169u);
 }

@@ -1378,7 +1378,15 @@ void stroke_closing(std::span<const V> verbs, std::span<const Point> from, Close
   drawn_subpaths(verbs, [&](const SubpathClosure& c) {
     if (!closes(n++, c)) return;
     const bool met = from[c.last] == from[c.first];
-    const bool snap = !(met && (apart_only || c.controls == 0)) && near(from[c.last], from[c.first]);
+    // One whose points are all that near its first has no length: a dot or nothing (C9's page), not the miters of a
+    // figure too small to see.
+    bool whole = true, moved = false;
+    for (size_t k = c.first + 1; whole && k <= c.last; ++k) {
+      whole = near(from[k], from[c.first]);
+      moved |= !(from[k] == from[c.first]);
+    }
+    whole &= moved;
+    const bool snap = whole || (!(met && (apart_only || c.controls == 0)) && near(from[c.last], from[c.first]));
     if (c.has_close && !snap) return;  // already as it would be made
     if (same) {
       s.verbs.clear();
@@ -1391,7 +1399,7 @@ void stroke_closing(std::span<const V> verbs, std::span<const Point> from, Close
       // as near, so the curve arrives along the tangent Cairo sees and not along one from a
       // handle the move left behind.
       s.points[c.last] = from[c.first];
-      for (size_t k = c.last - c.controls; k < c.last; ++k)
+      for (size_t k = whole ? c.first + 1 : c.last - c.controls; k < c.last; ++k)
         if (near(from[k], from[c.first])) s.points[k] = from[c.first];
     }
     if (!c.has_close) s.verbs.push_back(uint8_t(Verb::Close));

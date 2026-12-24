@@ -264,6 +264,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
       return at + "trail";
     if (x.geometry.path && x.geometry.path != y.geometry.path &&
         (x.geometry.path->verbs != y.geometry.path->verbs || !bits(x.geometry.path->points, y.geometry.path->points) ||
+         !bits(x.geometry.path->widths, y.geometry.path->widths) ||
          x.geometry.path->complete != y.geometry.path->complete ||
          (!x.geometry.path->complete && x.geometry.path->refusal != y.geometry.path->refusal)))
       return at + "points";

@@ -18,12 +18,13 @@ fn calm(line: &Line) -> Option<Vec<f64>> {
         return None;
     }
     // Where it isn't known it runs from the one before to the one after.
-    let mut wide: Vec<f64> = line.ink.iter().map(|w| w.min(MOST * line.width)).collect();
+    let most = |w: f64| if w > MOST * line.width { MOST * line.width } else { w }; // an unknown one stays NaN
+    let mut wide: Vec<f64> = line.ink.iter().copied().map(most).collect();
     for i in 0..n {
         if wide[i].is_nan() {
             let next = known.partition_point(|&k| k < i);
             let (a, b) = (next.checked_sub(1).map(|k| known[k]), known.get(next).copied());
-            let of = |k: usize| line.ink[k].min(MOST * line.width);
+            let of = |k: usize| most(line.ink[k]);
             wide[i] = match (a, b) {
                 (Some(a), Some(b)) => of(a) + (of(b) - of(a)) * (i - a) as f64 / (b - a) as f64,
                 (Some(k), None) | (None, Some(k)) => of(k),

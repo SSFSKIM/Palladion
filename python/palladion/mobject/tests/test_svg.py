@@ -193,6 +193,10 @@ def test_a_line_keeps_its_widths_with_its_points(tmp_path) -> None:
     for one in (line, copy):
         assert one.node.widths.size == one.node.points.size // 2
         assert np.allclose(one.node.widths, [0, .5, 1, 1.5, 1.5 - 1.25 / 3, .25 + 1.25 / 3, .25])
+    line.reverse_points()
+    assert np.allclose(line.node.widths, one.node.widths[::-1])
+    line.insert_n_curves(2)
+    assert np.allclose(line.node.widths[::3], [.25, .875, 1.5, .75, 0])
     with pytest.warns(SvgWarning, match="is even"):
-        copy.append_points(np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]], float))
+        copy = copy.get_subcurve(.2, .6)
     assert copy.node.widths is None

@@ -95,13 +95,33 @@ class SVGShape(PaintedShape):
         if self._widths is None:
             return
         if len(self._widths) != len(self._pts):
-            warnings.warn(f"{self!r}: its points are others now, and its stroke, which changed its width along them, is even",
-                          SvgWarning, stacklevel=2)
-            self._widths = None
+            self._made_even()
         spans = self._structure(self._pts) if self._widths is not None else ()
         # A move to each part's start and three points a curve, as the node has them.
         kept = [k for a, b in spans for k in (a, *(j for i in range(a, b, 4) for j in (i + 1, i + 2, i + 3)))]
         self.node.widths = self._widths[kept].astype(np.float32) if kept else None
+
+    def _made_even(self) -> None:
+        warnings.warn(f"{self!r}: its points are others now, and its stroke, which changed its width along them, is even",
+                      SvgWarning, stacklevel=3)
+        self._widths = self.node.widths = None
+
+    def _become_partial(self, vmobject, a: float, b: float):
+        if self._widths is not None and not (a <= 0 and b >= 1):
+            self._made_even()
+        return super()._become_partial(vmobject, a, b)
+
+    def _reverse_points(self) -> None:
+        if self._widths is not None:
+            self._widths = self._widths[::-1]
+        self._drawn_points = self._drawn_points[::-1]  # none of them moved, so its paints stay
+        super()._reverse_points()
+
+    def insert_n_curves(self, n: int):
+        if self._widths is not None and len(self._widths) == len(self._points):
+            beside = np.column_stack([self._widths, np.zeros((len(self._widths), 2))])
+            self._widths = self.insert_n_curves_to_point_list(n, beside)[:, 0]
+        return super().insert_n_curves(n)
 
     def __init__(self, node, points, breaks):
         Mobject.__init__(self, node)

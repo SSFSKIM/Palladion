@@ -49,8 +49,9 @@ std::string path_ops_problem(const S::Path2D& path) {
 
 // Bit equality: a cached result is served only for inputs that yield the same bytes.
 bool same_bits(double x, double y) { return std::bit_cast<std::uint64_t>(x) == std::bit_cast<std::uint64_t>(y); }
-bool same_bits(const std::vector<double>& x, const std::vector<double>& y) {
-  return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(double)) == 0);
+template <class T>
+bool same_bits(const std::vector<T>& x, const std::vector<T>& y) {
+  return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(T)) == 0);
 }
 
 }  // namespace
@@ -236,6 +237,7 @@ std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
     // source realized anew is compared by its bits.
     if (c.result && same_bits(c.a, a) && same_bits(c.b, b) && same_bits(c.offset, offset) &&
         (c.source == shared || (c.source->verbs == source.verbs && same_bits(c.source->points, source.points) &&
+                                same_bits(c.source->widths, source.widths) &&
                                 c.source->complete == source.complete)))
       return c.result;
   }
