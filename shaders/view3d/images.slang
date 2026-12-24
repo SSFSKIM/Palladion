@@ -39,19 +39,19 @@ struct SurfaceLines {
     uint pad[3];
 };
 
+// What cuts holes into a draw: an image, cutters. The raster of triangles' numbers (ids.slang), which is made once, asks too.
+bool isHoled(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
+bool isOpened(uint flags) { return (flags & kFlagOpened) != 0u; }
+
 // Every module that shades is made twice (bind.py, with_images; cpp's images_step.h), and the one without VIEW_IMAGES is for
 // what has none: asking each surface made frames without an image 7 to 10 % slower on an L4.
 #ifdef VIEW_IMAGES  // `flags`: a look's meta.x, or a chunk's
 bool hasImages(uint flags) { return (flags & (kImageKinds << 2 | kFlagMore)) != 0u; }  // or what else the entries say
 bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
-bool isHoled(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
-bool isOpened(uint flags) { return (flags & kFlagOpened) != 0u; }
 bool isCut(uint flags) { return isHoled(flags) || isOpened(flags); }  // not all its samples show
 #else
 bool hasImages(uint flags) { return false; }
 bool leansBy(uint flags) { return false; }
-bool isHoled(uint flags) { return false; }
-bool isOpened(uint flags) { return false; }
 bool isCut(uint flags) { return false; }
 #endif
 

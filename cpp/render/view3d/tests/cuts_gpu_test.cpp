@@ -282,18 +282,24 @@ TEST(CutsGpu, NothingShowsBetweenSkinAndFace) {
   Films films(*dev, 256, 256);
   Shells s;
   scene::Draw3 cut = body(s.keep(ball(1, 48)), {.02f, .5f, .02f}, false);
-  cut.cut_by = {0}, cut.cut_color = scene::Vec3{.02f, .5f, .02f};
-  std::size_t seen = 0;
+  cut.cut_by = {0}, cut.cut_color = scene::Vec3{.02f, .02f, .6f};
+  std::size_t seen = 0, skin = 0, face = 0;
   for (int k = 0; k < 24; ++k)
     for (const Shape shape : {Shape::HalfSpace, Shape::Box, Shape::Ball, Shape::Cylinder}) {
       const double a = .37 * k;
       const auto place = turned({std::cos(a), .3 + std::sin(2 * a), .4 * std::sin(a)}, .9 * std::sin(1.7 * a), shape == Shape::HalfSpace ? 1 : 1.3,
                                 {.3 * std::sin(3 * a), .3 * std::cos(2 * a), shape == Shape::HalfSpace ? .25 + .2 * std::sin(a) : .9});
       const Bytes got = films.picture(s, {cut}, {{shape, {place}}}, {.distance = 4, .height = .9f}, {});
-      for (std::size_t i = 0; i < got.size(); i += 4) seen += got[i] > 90 + got[i + 1] / 2;  // some of its red
+      for (std::size_t i = 0; i < got.size(); i += 4) {
+        const int r = got[i], g = got[i + 1], b = got[i + 2];
+        seen += r > 30 + std::max(std::min(g, b), 60);  // some of its red
+        skin += g > b + 40, face += b > g + 40;
+      }
       if (k < 2) save("rim-" + std::to_string(int(shape)) + "-" + std::to_string(k), got, films.width, films.height);
     }
   EXPECT_EQ(seen, 0u);
+  EXPECT_GT(skin, 96u * 256 * 256 / 10);
+  EXPECT_GT(face, 96u * 256 * 256 / 10);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
