@@ -464,7 +464,7 @@ TEST(Overlay2dCheck, AHeldOverlayGivesTheSameFrameReadFromTheStore) {
     LocalResolver shared(*d, d->derivedBudget());
     std::set<ir::Hash> overlays;  // the capture's own products are never published, so every frame records it
     shared.policy = [&](const ProductRequest& r) {
-      if (r.label.find("overlay2d") == std::string::npos) return Answer::Keep;
+      if (!r.label.starts_with(regions::kOverlay)) return Answer::Keep;  // by its form: "<form>@<node>"
       overlays.insert(r.key);
       return Answer::Publish;
     };
