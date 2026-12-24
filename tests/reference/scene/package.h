@@ -25,6 +25,10 @@ struct Reading {
   std::shared_ptr<const Over> overlay;
   /// Of the cards: how far the chords of their curves lie from them at the most, in pixels.
   double chords = 0;
+  /// Of the 2D: the curves that the evaluator gives as chords of its own, and how far those lie from them at the most, in
+  /// pixels. No error holds it: at a sharp edge it is as many times 255 codes, times the contrast.
+  std::size_t traced = 0;
+  double traced_departure = 0;
 };
 
 struct Choices {

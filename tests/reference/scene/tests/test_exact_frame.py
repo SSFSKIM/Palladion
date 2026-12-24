@@ -10,7 +10,7 @@ import subprocess
 import numpy as np
 import pytest
 
-from palladion import InWorld, Mobject, Scene, Square, Wait
+from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
 from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Surface
 from palladion.core.nodes import SurfaceMap
 from palladion.ir import schema_fb as fb
@@ -123,7 +123,7 @@ def test_cards(tmp_path):
 def test_2d_that_changes_within_the_shutter(tmp_path):
     # A square that fades in over the frame. Over the view it mixes in encoded values at each instant, whose light is then
     # averaged; on a card it is laid as light, and --held keeps the card's drawings as they were at the opening.
-    from palladion.expr import time
+    from palladion.expr import maximum, time
 
     def fading(**kw):
         s = square(**kw)
@@ -144,6 +144,11 @@ def test_2d_that_changes_within_the_shutter(tmp_path):
     assert np.allclose(picture[9, 16], encoded(0.5 * decoded(color) + 0.5 * behind), atol=2e-3)
     _, picture, _ = draw(tmp_path, sheet(), card(), sun(), camera(), size=WIDE, options=(*options, "--held"))
     assert np.allclose(picture[9, 16], encoded(behind), atol=1e-4)
+    # One that is gone before the frame ends is there to its end while it is held.
+    gone = square(color=color)
+    gone.node.fill_opacity = maximum(1 - 120 * time(), 0)
+    _, picture, _ = draw(tmp_path, sheet(), InWorld(gone, key="card"), sun(), camera(), size=WIDE, options=(*options, "--held"))
+    assert np.allclose(picture[9, 16], color, atol=1e-4)
 
 
 def pictured(pixels, key="image", **kw):
@@ -194,6 +199,22 @@ def test_a_frame_without_3d(tmp_path):
         _, picture, record = draw(tmp_path, square(opacity=0.5), size=WIDE, options=options)
         assert np.allclose(picture[9, 16], [0.5, 0, 0], atol=1e-6) and np.allclose(picture[6, 16], [0.125, 0, 0], atol=1e-6)
         assert record["flat"] and record["left_out"] == {"gloss": 0}
+    assert draw(tmp_path, square(), size=WIDE, options=("--leave-out", "overlay"))[0].returncode == 3
+
+
+def test_a_traced_curve_is_stated(tmp_path):
+    from palladion.expr import sin
+
+    def curve(key):
+        c = ParametricFunction(lambda t: (t, sin(t), 0), t_range=(-3, 3), key=key)
+        return c
+
+    _, _, record = draw(tmp_path, sheet(), curve("over"), sun(), camera(), size=WIDE)
+    assert record["traced_curves"] == 1 and math.isclose(record["traced_departure_pixels"], 18 / 65536)
+    card = InWorld(curve("on"), key="card")
+    card.translation = (0, 0, 1)
+    _, _, record = draw(tmp_path, sheet(), card, sun(), camera(), size=WIDE)
+    assert record["traced_curves"] == 1 and 1e-5 < record["traced_departure_pixels"] < 1e-2
 
 
 def test_what_does_not_show_is_no_reason_to_refuse(tmp_path):

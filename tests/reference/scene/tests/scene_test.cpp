@@ -817,6 +817,31 @@ TEST(ExactScene, AnOverlayThatChangesWithinTheShutter) {
               (over(pbr_neutral(glow), thin) + over(pbr_neutral(glow), thick) + over(pbr_neutral(dim), thin) + over(pbr_neutral(dim), thick)) * 0.25, "four runs", 0.01);
 }
 
+TEST(ExactScene, LightLaidOnStopsAtWhite) {
+  // A glow without alpha over half of the shutter: held at white in its own class, before the classes are averaged.
+  struct Glow : Over {
+    double o, a;
+    Glow(double light, double alpha) : o(light), a(alpha) {}
+    Paint mean(int, int) const override { return {Vec{o, o / 4, 0}, a}; }
+    double error(int, int) const override { return 0; }
+    double alpha(double, double) const override { return a; }
+  };
+  std::vector<World> worlds(2);
+  const double behind = 0.7;
+  for (World& w : worlds) w.camera = looking({0, 0, 1}, 1e-6), w.background = Vec{1, 1, 1} * decode(behind);
+  const Trees trees(worlds);
+  std::vector<std::unique_ptr<const Stage>> stages;
+  for (const World& w : worlds) stages.push_back(std::make_unique<const Stage>(w, trees, 1));
+  const Glow glow(0.8, 0), none(0, 0), solid(1.6, 1);
+  const auto got = [&](const Over& first) {
+    const Picture p = draw(stages, Look("none", ""), {.width = 1, .height = 1, .threads = 1, .over = {&first, &none}});
+    return Vec{p.value[0], p.value[1], p.value[2]} * 255;
+  };
+  const double rest = decode(behind) / 2;
+  expect_code(got(glow), {0.5 + rest, decode(0.9) / 2 + rest, 2 * rest}, "a glow");
+  expect_code(got(solid), {0.5 + rest, decode(0.4) / 2 + rest, rest}, "on what covers all");
+}
+
 TEST(ExactScene, WhatMovesIsMetWhereItIs) {
   // One scene twice: its bodies placed by transforms (a turn, a stretch, a mirror) and moved between two instants, and the
   // same corners put there by hand, still. Every point of the picture brings the same light.

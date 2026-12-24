@@ -130,7 +130,12 @@ Departure departure(const schema::ParametricSurface& s, const Formula& formula, 
           if (finite(*p)) some = *p;
         for (const Vec* p : {&a, &b, &c, &d})
           if (finite(*p)) size = std::max(size, length(*p - some));
-        if (there == 1) size = length(place.direction(formula.moves(u0 + du * x, v0 + dv * y)[1])) * std::fabs(du) * (x1 - x);  // of its one corner, about
+        if (there == 1) {  // about, by how it moves from its one corner
+          const auto moves = finite(a) ? formula.moves(u0 + du * x, v0 + dv * y) : finite(b) ? formula.moves(u0 + du * x1, v0 + dv * y)
+                             : finite(c) ? formula.moves(u0 + du * x1, v0 + dv * y1) : formula.moves(u0 + du * x, v0 + dv * y1);
+          for (const double way : {length(place.direction(moves[1])) * std::fabs(du) * (x1 - x), length(place.direction(moves[2])) * std::fabs(dv) * (y1 - y)})
+            if (std::isfinite(way)) size = std::max(size, way);
+        }
         if (there && std::isfinite(size)) off[i] = std::max(off[i], size * pixels(some)), out.v[j] = std::max(out.v[j], size * pixels(some));
         continue;
       }
@@ -376,6 +381,9 @@ const std::map<std::string, std::string>& may_leave_out() {
 }
 
 namespace {
+bool draws_flat(schema::NodeKind k) {
+  return k == schema::NodeKind::Path2D || k == schema::NodeKind::Text || k == schema::NodeKind::Equation || k == schema::NodeKind::Glyph;
+}
 /// Of what draws in 2D.
 bool shows_ink(const eval::EvaluatedNode& e) {
   return e.visible && e.geometry.kind != eval::NodeGeometry::Kind::None && eval::opacity_shows(e.opacity) &&
@@ -467,7 +475,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       c.near = e[PropertyId::NearClip][0], c.far = e[PropertyId::FarClip][0], c.ev100 = then[i][PropertyId::ExposureEv100][0];
     }
     const bool surface_node = node.kind_type() == schema::NodeKind::Surface;
-    if (!(surface_node ? then[i] : e).visible) continue;
+    // What the opening's values are held of shows as it did then: a surface, and a card's drawings.
+    const eval::EvaluatedNode& shown = surface_node || e.embedding != schema::Embedding::Screen ? then[i] : e;
+    if (!(surface_node || draws_flat(node.kind_type()) ? shown : e).visible) continue;
     switch (node.kind_type()) {
       case schema::NodeKind::Group:
       case schema::NodeKind::FlexContainer:
@@ -486,7 +496,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::Text:
       case schema::NodeKind::Equation:
       case schema::NodeKind::Glyph: {
-        const bool inked = shows_ink(e);
+        const bool inked = shows_ink(shown);
         if (inked && e.embedding == schema::Embedding::Curve3D) refuse("curve-in-space");
         else if (inked) (e.embedding == schema::Embedding::Screen ? over : carded).push_back(name);
         break;
@@ -585,6 +595,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   flat("overlay", over, [&] {
     Drawing picture = screen_picture(package, evaluator, now, choices.width, choices.height);
     if (picture.draws.empty()) return;
+    out.traced += picture.traced.size();
+    if (!picture.traced.empty()) out.traced_departure = std::max(out.traced_departure, choices.height * 0x1p-16);
     if (!kept_->overlay || !(kept_->overlay->picture() == picture)) kept_->overlay = std::make_shared<const Laid>(std::move(picture), choices.threads);
     out.overlay = kept_->overlay;
   });
@@ -596,6 +608,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     for (const reference::Card& c : cards(package, evaluator, drawings, 1)) {
       const double seen = seen_scale(c, Place::of(now.nodes[c.node].world), world.camera, choices);
       if (!(seen > 0) || !std::isfinite(seen)) continue;
+      if (const double unit = std::max(length(Place::of(now.nodes[c.node].world).x), length(Place::of(now.nodes[c.node].world).y)); !c.picture.traced.empty()) {
+        out.traced += c.picture.traced.size();  // each within that share of the frame's height, in metres of the world
+        out.traced_departure = std::max(out.traced_departure, scene.frame_size()->y() * 0x1p-16 * seen / unit);
+      }
       const double size = std::max(c.box[2] - c.box[0], c.box[3] - c.box[1]) + 1;
       const double scale = std::exp2(std::min(std::ceil(std::log2(4 * seen)), std::floor(std::log2(8192 / size))));
       scales[scale].push_back(c.node);

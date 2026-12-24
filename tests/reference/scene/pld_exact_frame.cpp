@@ -23,7 +23,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 5";
+constexpr const char* kRenderer = "exact-3d 6";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -155,7 +155,8 @@ int run(int argc, char** argv) {
       if (!surface.empty()) one.world.surfaces = surface == "matte" ? scene::Surfaces::Matte : scene::Surfaces::Mirror;
       worlds.push_back(std::move(one.world));
       all.overlays.push_back(one.overlay);
-      told.departure = std::max(told.departure, one.departure), told.chords = std::max(told.chords, one.chords), told.formulas = one.formulas;
+      told.departure = std::max(told.departure, one.departure), told.chords = std::max(told.chords, one.chords);
+      told.traced = std::max(told.traced, one.traced), told.traced_departure = std::max(told.traced_departure, one.traced_departure), told.formulas = one.formulas;
       for (auto& [kind, nodes] : one.undrawn) told.undrawn[kind] = nodes;
     }
     std::string refused;
@@ -181,7 +182,9 @@ int run(int argc, char** argv) {
   const std::size_t pixels = std::size_t(ask.width) * std::size_t(ask.height);
   if (!only.empty()) ask.only = read_raw_u8(only, ask.width, ask.height, 1).v;
   // A frame without 3D has no points: it is drawn by exact area, all of it (its background is what the 3D leaves of it).
-  const bool flat = scene::is_flat(package->container(), *evaluator, times_of(instants));
+  std::vector<std::int64_t> asked = times_of(instants);
+  if (held) asked.push_back(opens);  // which may show what none of them does
+  const bool flat = scene::is_flat(package->container(), *evaluator, asked);
   reference::FlatFrame drawing;
   const auto flat_of = [&](int many, const std::vector<std::uint8_t>& some) {
     const auto start = std::chrono::steady_clock::now();
@@ -191,6 +194,7 @@ int run(int argc, char** argv) {
     p.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     return p;
   };
+  if (flat && !choices.leave_out.empty()) throw Refused("--leave-out, of a frame without 3D");
   if (flat && linear) throw Refused("--linear, of a frame without 3D");
   const Instants all = flat ? Instants{} : stages_of(instants, choices);
   scene::Reading reading = std::move(told);
@@ -200,8 +204,7 @@ int run(int argc, char** argv) {
   const scene::Look view(flat ? "none" : look, PALLADION_AGX_OCIO);
   ask.covered = linear;
   const scene::Picture picture = flat ? flat_of(instants, ask.only) : drawn_of(all, view, ask);
-  const int traced = drawing.traced;
-  const double traced_departure = drawing.traced_departure;
+  if (flat) reading.traced = std::size_t(drawing.traced), reading.traced_departure = drawing.traced_departure;
 
   // What more points do not better: every sixteenth pixel again with twice the instants, or a formula's triangles twice as
   // close. The two pictures' own errors are in the change too, so what they alone would make is stated beside it.
@@ -273,7 +276,7 @@ int run(int argc, char** argv) {
   for (const Change& c : changes) j.kv(c.name, c.rms).kv(c.name + "_largest", c.largest).kv(c.name + "_noise", c.noise);
   j.end();
   j.kv("formula_surfaces", reading.formulas).kv("formula_departure_pixels", reading.departure).kv("formula_finer", choices.finer);
-  j.kv("flat", flat).kv("traced_curves", traced).kv("traced_departure_pixels", traced_departure);
+  j.kv("flat", flat).kv("traced_curves", reading.traced).kv("traced_departure_pixels", reading.traced_departure);
   j.kv("overlay", flat || std::any_of(all.overlays.begin(), all.overlays.end(), [](const auto& p) { return p != nullptr; }));
   j.kv("cards", flat ? 0 : all.stages[0]->world().cards.size()).kv("card_paths", choices.card_paths).kv("card_chords_pixels", reading.chords);
   j.key("left_out").obj();

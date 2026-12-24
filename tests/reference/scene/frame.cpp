@@ -34,11 +34,18 @@ Vec backdrop(const Sums& s, double points, const Look& look) {
   return c;
 }
 
+/// Whether nothing of what is behind it shows. Light laid on by `plus` past white is held at the brighter of white and
+/// the backdrop, which is then asked for.
+bool covers(const Paint& p) { return p.alpha == 1 && largest(p.color) <= 1; }
+
 /// A class's light under its overlay: laid in encoded values over the light that it leaves open (root I4).
 Vec laid(const Tally& t, double points, const Look& look, const Paint& paint) {
-  const auto decoded = [&](double o, double b) { return decode(o + (1 - paint.alpha) * encode(b)); };
+  const auto decoded = [&](double o, double b) {
+    const double behind = encode(b), sum = o + (1 - paint.alpha) * behind;
+    return decode(o > paint.alpha ? std::min(sum, std::max(1.0, behind)) : sum);
+  };
   if (paint.alpha == 0 && paint.color == Vec{}) return backdrop(t.all, points, look);
-  if (paint.alpha == 1) return decode(paint.color);
+  if (covers(paint)) return decode(paint.color);
   const Vec b = t.openness > 0 ? backdrop(t.open, t.openness, look) : backdrop(t.all, points, look);
   return {decoded(paint.color.x, b.x), decoded(paint.color.y, b.y), decoded(paint.color.z, b.z)};
 }
@@ -144,7 +151,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
         const Point point(mix(pixel + b), i);
         const Pair p = point.pair(0);
         const std::size_t k = instant(point), c = b * classes.share.size() + (classes.of.empty() ? 0 : classes.of[k]);
-        if (!ask.covered && classes.paint[c % classes.share.size()].alpha == 1) {
+        if (!ask.covered && covers(classes.paint[c % classes.share.size()])) {
           ++to_round.points[c];  // whatever is behind it
           continue;
         }
@@ -216,7 +223,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       if (!near_wanted(x, y)) continue;
       const Bend bend = bend_of(x, y);
       const Classes classes = classes_of(x, y);
-      const bool hidden = !ask.covered && std::all_of(classes.paint.begin(), classes.paint.end(), [](const Paint& p) { return p.alpha == 1; });
+      const bool hidden = !ask.covered && std::all_of(classes.paint.begin(), classes.paint.end(), covers);
       const std::uint32_t many = ways[at(x, y)] = hidden ? 1 : ways_of(x, y, bend);
       Round round(classes.share.size());
       std::uint32_t n = 0;
