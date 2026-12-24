@@ -84,7 +84,7 @@ print("there" if picture.exists() else "not there")
     assert status == 0 and printed == "there\n", said
     assert [who for who, _ in drawn] == ["False"] and said.count("palladion: frame") == 1
     assert report["first_frame"]["plays"] == 1 and report["first_frame"]["same"] is True
-    assert run("a.set_color(RED)\ns.play(FadeOut(a))\n")[5] == package
+    assert run("\n" * waits.count("\n") + "a.set_color(RED)\ns.play(FadeOut(a))\n")[5] == package
 
 
 def test_a_frame_that_the_rest_of_the_script_changes_is_drawn_again(run) -> None:
@@ -95,7 +95,7 @@ def test_a_frame_that_the_rest_of_the_script_changes_is_drawn_again(run) -> None
 
 
 @pytest.mark.parametrize("before", [
-    "Scene()\n",  # which of them is run is not known yet
+    "other = Scene()\n",  # which of them is run is not known yet
     "Film = None\n",  # `--at` may be the film's time
     "s.play(Wait(run_time=(0, None)))\n",  # what is played later may say how long this lasts
 ])
@@ -155,7 +155,11 @@ b = Dot(); fade = FadeIn(b); b.shift(UP); s.play(fade)
 
 def test_a_first_picture_that_was_not_the_frame_is_replaced(run) -> None:
     status, report, drawn, said, *_ = run("", *AT, before="""real = Scene.to_wire
-Scene.to_wire = lambda self, *, at=None, **k: real(self, at=at and at + .3, **k)
+def to_wire(self, *, at=None, **k):
+    if at is not None:
+        self.core.background = (1., 0., 0.)
+    return real(self, at=at, **k)
+Scene.to_wire = to_wire
 """)
     assert status == 0 and [who for who, _ in drawn] == ["False", "True"] and drawn[0][1] != drawn[1][1]
     assert report["first_frame"]["same"] is False and "drawing it again" in said
