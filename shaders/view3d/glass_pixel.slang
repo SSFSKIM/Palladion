@@ -2,7 +2,8 @@
 // their light and what they take of the light behind them, which the lookup puts over what it finds behind them at an
 // instant; the nearest one's depth and draw, from which its motion follows; and, in the view that a picture's still parts
 // are taken from, the whole pixel as a frame of one step has it: over what the shutter's one overlay lets through at each
-// sample, or with GLASS_EACH, where the steps have overlays of their own, every sample in a texture of twice the size.
+// sample, or with GLASS_EACH, where the steps have overlays of their own, over a whole pixel, and every sample beside it in a
+// texture of twice the size.
 #include "draw_code.slang"
 #include "overlay_record.slang"
 static const uint GLASS_DISPLAY = 1u << 16, GLASS_SHARP = 1u << 17, GLASS_ONE = 1u << 18, GLASS_EACH = 1u << 19;
@@ -97,15 +98,15 @@ void storePixel(uint4 words[4], int2 p, uint front) {
         if (one) a.xyz = b;  // all of the rest is background
         if (each) {
             const int2 at = 2 * p + int2(int(s & 1u), int(s >> 1u));
-            g.sharpOw.Store(at, roundHalf4(a));
-            if (!one) g.sharpS.Store(at, float4(roundHalf3(b), 0.0));
+            g.eachOw.Store(at, roundHalf4(a));
+            if (!one) g.eachS.Store(at, float4(roundHalf3(b), 0.0));
         }
         ow += shares[s] * a;
         sm += shares[s] * b;
         whole += 0.25 * a;
         wholeS += 0.25 * b;
     }
-    if (sharp && !each) {
+    if (sharp) {
         g.sharpOw.Store(p, roundHalf4(ow));
         if (!one) g.sharpS.Store(p, float4(roundHalf3(sm), 0.0));
     }

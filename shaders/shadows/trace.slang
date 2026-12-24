@@ -29,7 +29,8 @@ static const uint kPoints = 256u;
 // A node's values, in stream memory; frame.h's Frame. After it, in GLASS, view3d::Takes (let_by.slang): a word for each draw; and
 // from `moves` on, in MOVES, a uint4 whose x is how many things move, for each of them and each moment the three rows that
 // take a point of it from where this view shows it to where it is then, and by view3d::chunk_draws' chunks which of them a
-// surface is of, from 1, or 0.
+// surface is of, from 1, or 0. With the upper bit it is of a thing that changes its shape: which way its places go is not
+// here, so it is asked about as it stands where the view shows it, at the one moment that the uint4's y names.
 //
 // MOVES: things move in the shutter, and what is asked for is the mean over it. A ray then is of its point's moment: it
 // starts where the surface is at that time, and meets things where they are. Else every ray is of all the view's moments.
@@ -62,6 +63,7 @@ struct Spot {
     float3 across, down;  // the pixel's two sides on the surface's plane
 #ifdef MOVES
     uint mover;           // from 1; 0: it stands still
+    uint only;            // the one moment that all of its rays are of, or kMoments
 #endif
 };
 float3 sight(SurfaceCamera c, float2 px) {  // the way of a line of sight for each unit of depth
@@ -92,7 +94,9 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
-    o.mover = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
+    const uint whose = surfaceDraw((uint*)(moves + 1u + 3u * kMoments * moves->x), s);
+    const bool shapes = (whose >> 31) != 0u;
+    o.mover = shapes ? 0u : whose, o.only = shapes ? moves->y : kMoments;
 #endif
     return o;
 }
@@ -244,23 +248,32 @@ void ask<let what : Asks = Asks::Both>(CastScene scene, CastScene glass, ShadowF
         o.met += 1.0;
     }
 }
+// Point k of the pattern, as this surface asks it.
+CastPoint pointAt(ShadowFrame* f, uint table, uint k, Spot s) {
+    CastPoint a = f->point[table][k];
+#ifdef MOVES
+    if (s.only < kMoments) a.moment = (float(s.only) + .5) / float(kMoments);
+#endif
+    return a;
+}
 // Point k of the pattern, or the next of its run that the surface can see: a lamp half under a surface's horizon leaves
 // some pixels no point of their own, and "nothing asked" must not count as light.
 CastPoint pointFor(ShadowFrame* f, uint lamp, Spot s, uint k) {
     const uint table = f->lamp[lamp].kind == kCastSun ? 0u : 1u;
-    CastPoint a = f->point[table][k];
+    CastPoint a = pointAt(f, table, k, s);
     for (uint q = 1; q < 16; ++q) {
         float far, weight;
         const Spot then = spotThen(f, s, momentOf(a));
         towards(lampAt(f, lamp, a), then.at, a.lamp, then.normal, far, weight);
         if (weight > 0.0) return a;
-        a = f->point[table][(k & ~63u) | (k + q * 37u & 63u)];
+        a = pointAt(f, table, (k & ~63u) | (k + q * 37u & 63u), s);
     }
     return a;
 }
 // Whether any of the lamp can light the surface at any time that the view shows.
 bool everFaces(ShadowFrame* f, uint lamp, Spot s) {
 #ifdef MOVES
+    if (s.only < kMoments) return faces(f->lamp[f->turning != 0u ? kNodeLamps * s.only + lamp : lamp], s);
     const bool still = f->turning == 0u && s.mover == 0u;
 #else
     const bool still = f->turning == 0u;

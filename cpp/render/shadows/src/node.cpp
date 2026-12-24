@@ -368,8 +368,11 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
   ir::Hash moving{};
   if (const Movers m = whole ? movers(d, step) : Movers{}; m.any) {
     std::vector<scene::Mat4> at;
-    std::vector<std::uint8_t> values(m.draws.size() * 4);
-    std::memcpy(values.data(), m.draws.data(), values.size());
+    std::vector<U> which{U(m.draws.size())};
+    which.insert(which.end(), m.draws.begin(), m.draws.end());
+    which.insert(which.end(), m.shapes.begin(), m.shapes.end());
+    std::vector<std::uint8_t> values(which.size() * 4);
+    std::memcpy(values.data(), which.data(), values.size());
     for (const U i : m.draws)
       for (const scene::Mat4& place : d.scene3->draws[i].model) at.push_back(place);
     const auto* bytes = reinterpret_cast<const std::uint8_t*>(at.data());

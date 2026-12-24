@@ -245,7 +245,7 @@ std::shared_ptr<const gpu::ShaderModule> module(const std::string& id, bool no_c
   return gpu::trace::module(id, no_contract);
 }
 
-void register_test_forms(Registry& r) {
+void register_test_forms(Registry& r, bool lies_as_inputs) {
   constexpr std::uint32_t usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexColorTarget | gpu::kTexCopySrc;
   const auto tex = [&](std::string name, gpu::Format f) {
     Component c;
@@ -254,7 +254,7 @@ void register_test_forms(Registry& r) {
     c.usage = usage;
     return c;
   };
-  r.add_form({"t.rgba16", {tex("rgba", gpu::Format::RGBA16Float)}, "roundHalf", false});
+  r.add_form({.id = "t.rgba16", .components = {tex("rgba", gpu::Format::RGBA16Float)}, .rounding = "roundHalf", .lies_as_inputs = lies_as_inputs});
   r.add_form({"t.rgba16.raw", {tex("rgba", gpu::Format::RGBA16Float)}, "", false});
   r.add_form({"t.r32f", {tex("value", gpu::Format::R32Float)}, "exact", false});
   r.add_form({"t.picture", {tex("rgba", gpu::Format::RGBA16Float)}, "roundHalf", false});
@@ -318,7 +318,7 @@ void register_exec_kinds(Registry& r) {
 }
 
 void register_exec(Registry& r, const ExecOptions& o) {
-  register_test_forms(r);
+  register_test_forms(r, o.lies_as_inputs);
   register_test_kinds(r);
   register_exec_kinds(r);
   if (o.tuning) register_graph_tuning(r);

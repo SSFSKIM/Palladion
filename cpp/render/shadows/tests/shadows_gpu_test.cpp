@@ -118,7 +118,8 @@ TEST(ShadowsGpu, GlassOfNoSizeTakesNoShadowAway) {
 struct Stripes {
   std::map<ir::Hash, std::vector<std::uint8_t>> bytes;
   ir::Hash mesh, plane, image;
-  std::vector<U> outputs;
+  std::vector<U> outputs, rising;  // the second: as high as its leaf says
+  ir::Hash lift;
   Stripes() {
     const auto keep = [&](std::span<const std::uint8_t> b) {
       const auto h = ir::blake3(b);
@@ -143,6 +144,9 @@ struct Stripes {
     const auto x = b.param(0) * 2.0 - 1.0, y = b.param(1) * 2.0 - 1.0;
     outputs = {x.id, y.id, (b.time() * 0.0).id};
     plane = keep(eval::serialize(b.graph));
+    eval::Builder c;
+    rising = {(c.param(0) * 2.0 - 1.0).id, (c.param(1) * 2.0 - 1.0).id, (c.time() * 1.0).id};
+    lift = keep(eval::serialize(c.graph));
   }
   enum As { Mesh, Plane, Turned };
   scene::Draw3 sheet(As as, const Box& at, float times, float alpha = 1) const {
@@ -245,6 +249,57 @@ TEST(ShadowsGpu, ASurfaceMovesWithItsMoment) {
   EXPECT_LT(lit.arrives[3], 19.9f);
   EXPECT_GT(lit.arrives[0], .99f);
   EXPECT_GT(std::ranges::count_if(rises, [](const Seen& s) { return s.arrives[0] > .1f && s.arrives[0] < .9f; }), 3000);
+}
+
+// A surface that changes its shape has another at each moment, none of which is to shade the one that the view shows.
+TEST(ShadowsGpu, AShapeThatChangesDoesNotShadeItself) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  const Stripes s;
+  const auto from = [&](const ir::Hash& h) { const auto it = s.bytes.find(h); return it != s.bytes.end() ? std::span<const std::uint8_t>(it->second) : meshes()(h); };
+  w.ask->width = 320, w.ask->height = 180, w.ask->whole = true, w.ask->step = 2;
+  ASSERT_NO_FATAL_FAILURE(w.open(8));
+  scene::Draw3 sheet = box({{0, 0, 0}, {.4f, .4f, 1}});
+  sheet.mesh = {}, sheet.kind = scene::Draw3::Kind::Kernel, sheet.kernel = {s.lift, s.rising, 1, {}, 5, 3, {0, 1, 0, 1}};
+  for (U k = 0; k < 8; ++k) sheet.kernel.params.push_back(.5f + .05f * float(k));
+  sheet.double_sided = true;
+  const auto d = above({box(kFloor), sheet}, {sun({.1f, 0, 1}, .02f)});
+  const auto packages = exprnodes::Package::open(from, exprnodes::surfaces_of({&d, 1}));
+  for (const auto first : {std::optional<U>{}, std::optional<U>{6}}) {
+    w.ask->from = first;
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, from, packages));
+    U on = 0, shaded = 0;
+    for (const Seen& v : w.seen)
+      if (v.arrives[3] < 19.7f) ++on, shaded += v.arrives[0] < 1;
+    EXPECT_GT(on, 5000u);
+    EXPECT_EQ(shaded, 0u) << (first ? "the second view" : "one view");
+  }
+}
+
+// Clear glass that moves is asked about in both halves of the shutter, also where a surface has two rays.
+TEST(ShadowsGpu, TwoRaysSeeClearGlassThroughTheWholeShutter) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 320, w.ask->height = 180, w.ask->whole = true, w.ask->step = 2, w.ask->rays = kRays[2];
+  ASSERT_EQ(w.ask->rays.shared, 2u);
+  ASSERT_NO_FATAL_FAILURE(w.open(8));
+  // A pane as wide as the picture that covers the middle for half of the shutter; and one that never moves is far off it.
+  Box pane{{-3.9f, 0, 1}, {4, 8, 1e-4f}, .15f};
+  pane.speed = -8;  // its right edge passes the middle at the shutter's quarter
+  const auto d = above({box(kFloor), box(pane, 8)}, {sun({0, 0, 1}, .02f)});
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+  double most = 0;
+  for (U y = 4; y < 176; ++y)
+    for (U x = 0; x < 320; ++x) {
+      const double at = place(*w.ask, x, y)[0];
+      double want = 0, near = 1;
+      for (U m = 0; m < 8; ++m) {
+        const double edge = .1 - 8 * (m + .5) / 8;
+        want += at < edge ? .85 * .85 / 8 : 1. / 8, near = std::min(near, std::abs(at - edge));
+      }
+      if (near > .1) most = std::max(most, std::abs(w.seen[std::size_t(y) * 320 + x].arrives[0] - want));
+    }
+  EXPECT_LT(most, .04);
 }
 
 // A sun that is under the floor for the shutter's first half is asked about in its second.
