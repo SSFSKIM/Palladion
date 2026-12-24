@@ -99,6 +99,9 @@ void expect_laid(const OverlayStep& layered, const OverlayStep& plain, const std
     ASSERT_FLOAT_EQ(x.opacity, y.opacity) << what << ", draw " << n;
     for (std::size_t k = 0; k < 6; ++k) ASSERT_NEAR(x.transform[k], y.transform[k], 1e-5 * std::max(1.f, std::fabs(y.transform[k]))) << what << ", draw " << n << ", " << k;
     for (std::size_t k = 0; k < 4 && !clips.contains(n); ++k) ASSERT_FLOAT_EQ(x.color[k], y.color[k]) << what << ", draw " << n;
+    ASSERT_EQ(bool(x.picture), bool(y.picture)) << what << ", draw " << n;
+    if (x.picture) ASSERT_EQ(x.picture->soft ? x.picture->soft->hash : x.picture->image, y.picture->soft ? y.picture->soft->hash : y.picture->image) << what << ", draw " << n;
+    if (x.picture) ASSERT_EQ(x.picture->place, y.picture->place) << what << ", draw " << n;
     if (x.stroke) ASSERT_NEAR(x.stroke->width, y.stroke->width, 1e-5 * y.stroke->width) << what << ", draw " << n;
   }
   ASSERT_EQ(a.groups.size(), b.groups.size()) << what;
@@ -257,6 +260,29 @@ TEST(SceneLayers, WholeGroupsGoAndWhatBlendsWithTheGroundStays) {
   EXPECT_EQ(got[32], (Sizes{5, 2})) << "the person whose arm fades is drawn, all of it";
 }
 
+// A picture that is cut, faded or masked as one and moves as one, as an imported drawing's page does, with what is blurred
+// in it.
+TEST(SceneLayers, AGroupThatMovesItselfIsOneWithItsEffects) {
+  Package s;
+  Spans span{s, {}};
+  auto& nodes = s.pkg->composition->nodes;
+  const auto page = s.group(), inner = s.group(page);
+  s.tween(page, P::Translation, span(0, 90), constant({0, 0, 0}), constant({3, 1, 0}));
+  s.base(page, P::LayerOpacity, constant({0.5}));
+  nodes[s.path(page, unit_square())]->part = S::Part::Clip;
+  sheet(s, inner), sheet(s, inner);
+  const auto shape = sheet(s, inner, 0, .3);
+  nodes[shape]->part = S::Part::Source;
+  s.whole_picture(inner, s.soft_picture(shape, {0.1, 0.1}));
+  sheet(s, inner);
+  s.tween(page, P::LayerOpacity, span(30, 10), constant({0.5}), constant({1}));
+  const auto got = frames_of(told(s, span, 90), "a page");
+  ASSERT_EQ(got.size(), 90u);
+  EXPECT_EQ(got[10], Sizes{5});
+  EXPECT_EQ(got[35], Sizes{}) << "it fades as a whole";
+  EXPECT_EQ(got[60], Sizes{5});
+}
+
 TEST(SceneLayers, OneThatLiesTooDeepSomewhereIsSeveral) {
   Package s;
   Spans span{s, {}};
@@ -355,6 +381,12 @@ TEST(SceneLayers, AnyTreeIsLaidAsWithoutThem) {
         if (pick(5) == 0) s.tween(g, P::Opacity, any(), constant({1}), constant({real(0, 1)}));
         if (pick(6) == 0) s.pkg->composition->nodes[g]->isolate = true;
         if (pick(6) == 0) s.pkg->composition->nodes[sheet(s, g)]->part = S::Part::Clip;
+        if (pick(4) == 0) {
+          const auto shape = sheet(s, g, 0, .4);
+          s.pkg->composition->nodes[shape]->part = S::Part::Source;
+          if (pick(3) == 0) s.tween(shape, P::FillOpacity, any(), constant({1}), constant({0.3}));
+          s.whole_picture(g, s.soft_picture(shape, {0.1, 0.2}));
+        }
         continue;
       }
       const auto d = sheet(s, parent, pick(3) ? 0 : 0.05);

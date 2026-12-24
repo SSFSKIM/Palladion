@@ -66,6 +66,7 @@ LayerTimes::LayerTimes(const OpenedScene::Impl& o) {
     links.push_back(finder.find({&n, 1}, up < 0 ? eval::kWorldFrame : std::uint32_t(up), e.view_group));
     sizes.push_back(finder.size(n));
   }
+  for (const std::uint32_t n : e.grouped) groups.push_back(finder.find_group(n));
   for (const eval::LayerPrep& l : e.layers) {
     std::vector<std::uint32_t> drawn;
     const auto below = [&](const auto& self, std::uint32_t n) -> void {
@@ -167,13 +168,14 @@ void LayerRule::under(const eval::Shutter& shutter) {
   if (!links_.empty() && shutter == shutter_) return;
   shutter_ = shutter;
   links_.assign(e_.nodes.size(), {}), sizes_.assign(e_.nodes.size(), {});
+  groups_.assign(times_.groups.size(), {});
   cards_.assign(o_.card_roots.size(), {}), world_.assign(times_.world.size(), {});
 }
 
 bool LayerRule::still_card(std::size_t k, std::int64_t frame) { return about((*o_.card_times)[k], cards_[k], frame).length() > kReach; }
 
 std::size_t LayerRule::bytes() const {
-  std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + cards_.capacity() + 2 * world_.capacity()) * sizeof(Held);
+  std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + groups_.capacity() + cards_.capacity() + 2 * world_.capacity()) * sizeof(Held);
   for (const auto* runs : {&last_, &now_})
     for (const Run& r : *runs) out += sizeof(Run) + r.key.capacity() * sizeof(std::uint64_t);
   return out;
@@ -201,10 +203,10 @@ bool LayerRule::beside(std::uint32_t node, const Scene& sc) const {
 
 LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step, const Scene& sc, std::int64_t frame) {
   const eval::NodePrep& p = e_.nodes[l.node];
-  if (p.lattice || p.clipped_curve || p.whole || l.apart) return {};
+  if (p.lattice || p.clipped_curve || l.apart) return {};
   bool strokes = false;
   for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
-    if (d->place == Place::Own || d->geometry.kind == GeometryRef::Kind::Whole) return {};
+    if (d->place == Place::Own) return {};
     strokes = strokes || d->stroke;
   }
   Standing out{-1, {std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()}};
@@ -419,7 +421,13 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
       if (also.space != at.space || at.frames.length() <= kReach) at.space = -1;
     }
     if (at.space >= 0) {
-      if (g >= 0 && inside(at.space, e_.grouped[std::size_t(g)])) at.space = -1;  // the group is more than what moves
+      if (const std::int32_t top = g < 0 ? -1 : std::int32_t(e_.grouped[std::size_t(g)]); at.space == top) {
+        // The layer itself moves, and its cut, its mask and its fading with it.
+        at.frames = both(at.frames, about(times_.groups[std::size_t(g)], groups_[std::size_t(g)], frame));
+        if (at.frames.length() <= kReach) at.space = -1;
+      } else if (top >= 0 && inside(at.space, std::uint32_t(top))) {
+        at.space = -1;  // the group is more than what moves
+      }
       // Any but a normal blend stays in a group that is always apart.
       if (at.space >= 0 && blends(all.subspan(n, end - n), *step, -1)) at.space = -1;
     }
