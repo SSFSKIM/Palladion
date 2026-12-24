@@ -5,6 +5,7 @@ row of a matrix, so whatever moves a tracker moves it. Pictures, textures and sa
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import numpy as np
@@ -299,6 +300,8 @@ class ShaderMaterial(_Shader):
         if len(lamps) > 4 or len({id(lamp) for lamp in lamps}) != len(lamps):
             raise ValueError(f"{cls}(lamps=...): up to four lamps, each once")
         super().__init__(file, type_name, values, fields, key=key, material=True, lamps=lamps)
+        # Whether it reads the surface's own `color=` (MaterialPoint.base), which then stays the surface's to say.
+        self.__dict__.setdefault("_own", any(re.search(r"\.\s*base\b", text) for _, text in self.node.source))
 
     @property
     def _bounces(self) -> list[tuple]:
