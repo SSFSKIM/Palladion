@@ -21,7 +21,7 @@ struct AirHead {
 struct AirLayer {
   float colour[3];
   std::uint32_t kind;
-  float gain, a, b, pad;
+  float gain, a, b, start;
 };
 struct AirRow {
   float p[3], at, px[3], inv, py[3], pad0, d[3], pad1;

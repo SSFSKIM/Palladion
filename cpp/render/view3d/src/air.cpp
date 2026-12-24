@@ -133,7 +133,7 @@ void bounds(const Density& a, const Map& m, const Sight& e, Box& box) {
 constexpr double kWidth = 1.5, kCore = .55;  // px: of a side that falls to nothing, and of a Halo's core
 struct Resolved {
   Density a;
-  double gain;  // AirLayer's
+  double gain, start = 1;  // AirLayer's
 };
 Resolved resolved(const Density& given, std::span<Map> at, std::span<const Sight> eyes, const AirPicture& p) {
   Resolved r{given, given.kind == Density::Kind::Haze ? given.amount : given.amount / through_middle(given)};
@@ -165,6 +165,7 @@ Resolved resolved(const Density& given, std::span<Map> at, std::span<const Sight
   const double start = px(m.at), end = px(m.at + m.z), x = length(m.x), y = length(m.y), most = std::max(start, end);
   if (!(x > 0 && y > 0)) return r;
   const bool cone = d.kind == Density::Kind::Cone;
+  r.start = std::clamp(kWidth * start / std::max(length(m.z), 1e-30), 1e-6, 1.);
   const double kx = std::max(1., kWidth * (cone ? end : most) / x), ky = std::max(1., kWidth * (cone ? end : most) / y);
   widen(kx, ky, 1);
   if (cone) {  // one that ends nearer than its lamp stands may be the wider there
@@ -293,12 +294,12 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<co
   std::vector<Pace> paces(reach ? across * down : 0);
   for (U i = 0; i < n; ++i) {
     for (std::size_t k = 0; k < steps.size(); ++k) maps[k] = placed(*order[i], s.origin, steps[k]);
-    const auto [a, gain] = resolved(*order[i], maps, eyes, p);
+    const auto [a, gain, start] = resolved(*order[i], maps, eyes, p);
     abi::AirLayer l{};
     const bool shown = a.domain == schema::RadiometricDomain::DisplayReferred;
     for (std::size_t c = 0; c < 3; ++c) l.colour[c] = float(a.color[c] * (shown ? 1. : exposure));
     l.kind = U(a.kind) | (a.covers ? 1u << 8 : 0u) | (shown ? 1u << 9 : 0u);
-    l.gain = float(gain), l.a = a.shape[0], l.b = a.shape[1];
+    l.gain = float(gain), l.a = a.shape[0], l.b = a.shape[1], l.start = float(start);
     std::memcpy(out, &l, sizeof l), out += sizeof l;
     // What has a place has its rows stated at its own distance, where rounding matters least; behind the eye or at it, a
     // little before it. One distance for all moments, between which a row is then linear.
