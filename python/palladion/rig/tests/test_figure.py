@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig.acting import Act, Walk
 from palladion.rig.figure import Limb, Rig
@@ -189,6 +190,41 @@ def test_what_goes_with_a_hand_goes_with_it(pld_ir, tmp_path) -> None:  # noqa: 
     f = values(s, tmp_path, pld_ir)
     assert np.allclose(place(f[-1], "cup"), there, atol=1e-6)
     assert np.allclose(place(f[-1], "fly"), place(f[-1], "cup"), atol=1e-6)
+
+
+def test_parts_join_a_figure_that_goes_by_a_value(pld_ir, tmp_path) -> None:  # noqa: F811
+    """A part stays where it is seen at that line, one that is placed by a joint lies on that, and a limb lies on its bones, whether the
+    figure has gone somewhere before or goes by itself."""
+    one = lambda: Rig(joints={"shoulder": (0, 0), "elbow": (0, -1), "hand": (0, -2)}, chains={"arm": "shoulder elbow hand"})  # noqa: E731
+    for way in (lambda v: 2 * P.RIGHT, lambda v: P.RIGHT * (2 + X.time()), lambda v: v.value * P.RIGHT):
+        v = P.ValueTracker(2)
+        s, r = P.Scene(fps=FPS), one().set_pose({"elbow": 90 * D}).shift(way(v))
+        r.add(Limb(.2), on="arm")
+        by_joint, plain, own = P.Dot(r["hand"].get_center()), P.Dot((3, -1, 0)), P.Dot((3, -1 + .1 * P.ValueTracker(1).value, 0))
+        r.add(by_joint, plain, own, on="hand")
+        cuff = P.Square(.1, fill_opacity=1).move_to(r["shoulder"].get_center() + .5 * P.DOWN)
+        r.add(cuff, on="arm")
+        s.add(r)
+        at = watched(s, r["hand"], r["shoulder"])
+        s.add(*(P.Dot(m.live.get_center(), key=k) for k, m in zip("abcde", (by_joint, plain, own, cuff, r["arm"][0]))))
+        s.play(Act(r, {.5: {"elbow": 0}}, push=0), v.animate(run_time=.5).set_value(3))
+        s.wait(.2)
+        for k, f in enumerate(rows := values(s, tmp_path, pld_ir)):
+            hand, top = (place(f, n) for n in at)
+            assert all(np.allclose(place(f, n), hand, atol=1e-6) for n in "ab") and np.allclose(np.linalg.norm(place(f, "c") - hand), .1, atol=1e-6), k
+            assert np.allclose(place(f, "d"), top + (0, -.5), atol=1e-3)
+        assert np.allclose(place(rows[-1], "e") - top, (0, -1), atol=1e-6)
+        whole = keys(s, tmp_path, pld_ir)
+        assert keys(s, tmp_path, pld_ir, "--frames", "3:4", at=Fraction(3, FPS)) == [whole[3]]
+    big = one().scale(2, about_point=P.ORIGIN).add(P.VGroup(limb := Limb(.2)), on="arm")
+    assert np.allclose((limb.get_width(), limb.get_height()), (.4, 4.4), atol=1e-6) and big["hand"].get_center()[1] == pytest.approx(-4)
+    goes = one().shift(X.time() * P.RIGHT)
+    with pytest.raises(ValueError, match="goes by the same value as <Rig>, but another way.*`figure.add"):
+        goes.add(P.Dot((X.sin(X.time()), 0, 0)), on="hand")
+    with pytest.raises(TypeError, match="its points go by values. Draw it from plain places"):
+        goes.add(P.Polygon(*(goes[n].get_center() for n in ("shoulder", "elbow", "hand"))), on="arm")
+    with pytest.raises(TypeError, match="goes by a value of its own"):
+        one().add(P.Square(.1).shift(X.time() * P.UP), on="arm")
 
 
 def test_it_says_what_there_is_when_a_name_is_wrong() -> None:

@@ -11,22 +11,66 @@ from typing import Callable, Sequence
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.core import Group as GroupNode
-from palladion.core import LinearPath, Path
+from palladion.core import PLACING, LinearPath, Path
 from palladion.core.linear import AT_REST, outline_columns
 from palladion.ir import schema_fb as fb
+from palladion.mobject.frame import add
 from palladion.mobject.handle import Mobject
 from palladion.mobject.layer import Layer
 from palladion.mobject.membership import _PROBE, _affine, owner_of
 from palladion.mobject.owner import Owner
 from palladion.mobject.picture import ImageMobject
+from palladion.mobject.values import fold
 from palladion.mobject.vmobject import VMobject
 
 from .bend import Bendable, widths_cut
 from .chain import Chain, outline
-from .reads import NONE3, both
+from .reads import NONE3, both, leaves_of, now, otherwise
 from .sheet import ANY
 from .skeleton import SIDES
+
+
+def as_it_goes(self, h, dst, src_side: tuple, dst_side: tuple) -> tuple:
+    """`Layer._as_it_goes` for a figure that goes by a value. A part that joins it stays where it is seen at this line of the script, and goes with
+    it from there. One that was placed by the figure as it goes, `P.Dot(girl["right hand"].get_center())`, has the value's way in its place
+    already: it lies on the figure where it stands there."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    (S, s), (D, d) = src_side, dst_side
+    figure = self._joint.rig if isinstance(self, Carried) else self
+    order = "put it on the figure before that goes by a value: `figure.add(part, on=...)`, then `figure.shift(...)`"
+    mine = leaves_of(_places(h)) if dst is self else ()
+    shared = [e for e in leaves_of([*D.flat, *d]) if e in mine]
+    try:
+        both_sides = now([*S.flat, *s, *D.flat, *d], f"where {figure!r} is")
+        if not shared:  # it may have a way of its own besides
+            sides = both_sides.reshape(2, 12)
+            return sides[0, :9].reshape(3, 3), sides[1, :9].reshape(3, 3), (sides[0, 9:] - sides[1, 9:]).tolist()
+        points = [add(v, 0.0 if o is None else o) for c in h._carriers() for a, off in c._scene_groups(True)
+                  for row in (a if np.asarray(a).dtype == object else a[:1]) for v, o in zip(row, off)]
+        seen = [(np.linalg.inv(m[:9].reshape(3, 3)) @ (p.reshape(-1, 3) - m[9:12]).T) for m, p in
+                ((row[:12], row[12:]) for row in otherwise([*D.flat, *d, *points], shared, f"where {h!r} is"))]
+    except DiagnosticError as e:
+        raise ValueError(f"{h!r} can't join or leave {figure!r} here and stay where it is seen, for where that is isn't known at this line: {order} ({e})") from None
+    if any(np.abs(p - seen[0]).max(initial=0) > 1e-6 * (1 + np.abs(seen[0]).max(initial=0)) for p in seen[1:]):
+        raise ValueError(f"{h!r} goes by the same value as {figure!r}, but another way, so it has no place on the figure: {order}")
+    if S.dtype == object or D.dtype == object:
+        raise ValueError(f"{h!r} is placed by {figure!r}, which is turned or sized by a value: {order}")
+    return S, D, [add(a, -b) for a, b in zip(s, d)]
+
+
+def _places(h) -> list:
+    """The expressions by which an object, and all it holds, has its place, its turn, its size and its points."""
+    from palladion.timeline.presence import _subtree
+
+    out = []
+    for n in _subtree(h.node):
+        out += [v for name in PLACING for v in np.atleast_1d(np.array(n.base(name), dtype=object))]
+        if n.__dict__.get("bent") is None and isinstance(points := getattr(n, "points", None), tuple):  # what bends does so in the object itself
+            out += points
+    return out
 
 
 class Carried(Owner):
@@ -34,7 +78,7 @@ class Carried(Owner):
     figure's coordinates from those of what holds it, where it lies inside a picture of its own size and place."""
 
     KEEPS_MEMBERS_PLACED = PLACES_ITSELF = True
-    _members_moving, _between = Layer._members_moving, Layer._between
+    _members_moving, _between, _as_it_goes = Layer._members_moving, Layer._between, as_it_goes
 
     def __init__(self, joint, M: np.ndarray | None = None, t: np.ndarray | None = None):
         M, t = np.eye(2) if M is None else M, np.zeros(2) if t is None else t
@@ -74,7 +118,8 @@ class Limb(VMobject):
         self.limb_width, self.limb_at, self.limb_ends = width, at, ends
         super().__init__(color=color, fill_opacity=fill_opacity, stroke_width=stroke_width, **kwargs)
 
-    def _along(self, chain: Chain) -> None:
+    def _along(self, chain: Chain, M: np.ndarray, t: np.ndarray) -> None:
+        """Takes its shape along the chain of the figure whose coordinates `M`, `t` make of its own."""
         verbs, points = outline(chain, self.limb_width, at=self.limb_at, ends=self.limb_ends)
         cubic, pen = [], None
         for v, p in _curves(verbs, points):
@@ -85,7 +130,10 @@ class Limb(VMobject):
                 b, c, d = p if v == fb.PathVerb.CubicTo else (a + (p[0] - a) / 3, a + (p[0] - a) * 2 / 3, p[0])
                 cubic += [a, b, c, d]
                 pen = d
-        self._set_points(np.c_[np.array(cubic), np.zeros(len(cubic))])
+        cubic = np.array(cubic)
+        if t.any() or not np.array_equal(M, np.eye(2)):
+            cubic = (cubic - t) @ np.linalg.inv(M).T
+        self._set_points(np.c_[cubic, np.zeros(len(cubic))])
 
 
 def _curves(verbs, points):
@@ -122,6 +170,9 @@ def outlines(part: Mobject) -> list[VMobject]:
 
 def outline_of(path: VMobject) -> tuple[np.ndarray, np.ndarray]:
     """A path's verbs and points, in its own coordinates."""
+    if getattr(path, "_expression_path", False):
+        raise TypeError(f"{path!r} can't bend: its points go by values. Draw it from plain places, before the figure goes by a value, or put it on a "
+                        "joint, which carries it whole")
     if type(path.node) is not Path or not isinstance(path, VMobject):
         raise TypeError(f"{path!r} can't bend: its outline is no plain path. Put it on a joint, which carries it whole")
     if isinstance(path, ImageMobject):
@@ -141,7 +192,14 @@ def map_of(part: Mobject, top, own: bool = True) -> tuple[np.ndarray, np.ndarray
         groups, h = o._member_groups(h, groups), o
     (a, off), = groups
     A, b = _affine(a, off)
-    return np.asarray(A, float)[:2, :2], np.array([float(v) for v in b[:2]])
+    numbers = [fold(v) for v in (*np.asarray(A)[:2, :2].flat, *b[:2])]
+    if any(isinstance(v, X.Expr) for v in numbers):  # placed by a figure that goes by a value, it stands still on that (`as_it_goes`)
+        numbers, *others = otherwise(numbers, leaves_of(numbers), f"where {part!r} lies")
+        if any(np.abs(v - numbers).max() > 1e-6 * (1 + np.abs(numbers).max()) for v in others):
+            raise TypeError(f"{part!r} goes by a value of its own, and what bends lies still on its figure: put it on a joint, which carries it whole, "
+                            "or bend it by marks that go by the value, `figure[\"hem\"].shift(...)`")
+    numbers = np.array(numbers, float)
+    return numbers[:4].reshape(2, 2), numbers[4:]
 
 
 def part_called(art: Mobject, name: str) -> Mobject | None:

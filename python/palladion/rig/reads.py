@@ -44,6 +44,23 @@ def now(values, what: str) -> np.ndarray:
     return np.array(out, dtype=float).reshape(a.shape)
 
 
+def leaves_of(values) -> dict:
+    """What expressions read that changes, the time and the reads, each once and in their order: the keys of a dict."""
+    return dict.fromkeys(e for e in X.leaves(*(v for v in values if isinstance(v, X.Expr))) if e.has_time)
+
+
+def otherwise(values, leaves, what: str) -> list[np.ndarray]:
+    """Values as numbers at this line, and as they would be were `leaves`, which they read, anything else: rows that are alike are of values
+    that don't go by them."""
+    out, at = [now(values, what)], dict(zip(leaves, now(list(leaves), what).tolist()))
+    for by in (.013, -.029, .61, -1.37):
+        moved = {e: v + by * (1 + .3 * k) for k, (e, v) in enumerate(at.items())}
+        row = now(X.replace_leaves(values, moved.get), what)
+        if np.isfinite(row).all():
+            out.append(row)
+    return out
+
+
 @functools.cache
 def _reader():
     from palladion.plot.regions import _AtBase  # which imports half the library

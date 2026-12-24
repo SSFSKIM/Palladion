@@ -186,7 +186,7 @@ class Rig(Posed):
     def add(self, *mobjects, on=None, name: str | None = None, round: float | Sequence[float] | None = None) -> "Rig":
         """Puts `mobjects` on a joint, a chain or marks of the figure, over what it has; a part of a picture it was made of stays in
         its place there. What goes on a joint stays where it is seen and goes with the joint from then on. What bends is taken
-        as it is drawn for the figure as that was drawn. `name`: what the figure and its poses call the part. `round`: how far to either
+        as it is drawn for the figure as that was drawn. Both hold for a figure that was moved, posed or goes by a value before. `name`: what the figure and its poses call the part. `round`: how far to either
         side of a chain's joints what lies there is round, instead of all along the bones."""
         parts = [m for m in mobjects if not getattr(m, "_VALUE", False)]
         if not parts:
@@ -309,13 +309,12 @@ class Rig(Posed):
         by_marks = [h for m in parts for h in m.get_family() if isinstance(h, Drawings) and h._keys is not None]
         if by_marks and not isinstance(on, str):
             raise ValueError(f"{by_marks[0]!r} is bent by marks of its own: put it on a joint, or along a chain")
-        for m in parts:
-            for h in m.get_family():
-                if isinstance(h, Limb) and not len(h._pts):
-                    if not isinstance(on, str):
-                        raise ValueError(f"{h!r} bends along a chain, not by marks: on= one of {_list(self.skeleton.chains)}")
-                    h._along(Chain([self.skeleton.rest[j] for j in self.skeleton.along(on)], across=np.max(h.limb_width) / 2))
+        plain = [h for m in parts for h in m.get_family() if isinstance(h, Limb) and not len(h._pts)]
+        if plain and not isinstance(on, str):
+            raise ValueError(f"{plain[0]!r} bends along a chain, not by marks: on= one of {_list(self.skeleton.chains)}")
         super().add(*(m for m in parts if self._within(m) is None))
+        for h in plain:  # it lies on the bones as they were drawn, wherever the figure is by now
+            h._along(Chain([self.skeleton.rest[j] for j in self.skeleton.along(on)], across=np.max(h.limb_width) / 2), *map_of(h, self))
         theirs = {id(p[0]) for d in by_marks for p in d._paths}
         paths = [(h, *outline_of(h), *map_of(h, self)) for m in parts for h in outlines(m) if id(h) not in theirs]
         paths = [(h, verbs, pts @ M.T + t, M, t) for h, verbs, pts, M, t in paths]

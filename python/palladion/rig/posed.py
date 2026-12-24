@@ -23,6 +23,7 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold
 from palladion.timeline.animation import Change
 
+from .parts import as_it_goes
 from .places import Follow, is_place
 from .points import Place
 from .pose import Controls, Pose
@@ -86,6 +87,9 @@ class Posed(Layer):
     def _bind(self) -> None:
         for j in self._places.values():
             j._rig = j._parents[id(self)] = j.node._figure = weakref.ref(self)
+
+    def _as_it_goes(self, h, dst, src_side: tuple, dst_side: tuple) -> tuple:
+        return as_it_goes(self, h, dst, src_side, dst_side)
 
     def _placed_members(self) -> list:
         return [*super()._placed_members(), *self.__dict__.get("_places", {}).values()]
