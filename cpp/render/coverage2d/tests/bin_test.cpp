@@ -99,14 +99,14 @@ TEST(Bin, KeptPathsGiveTheSameUploadAndAreSharedAcrossFrames) {
     const auto f = frame(draws);
     const auto fresh = build(*f, 0, 64, 64);
     for (PathStore* store : {&kept, &small}) {
-      const auto u = build(*f, 0, 64, 64, {}, .05f, store);
+      const auto u = build(*f, 0, 64, 64, {}, kCurveTolerance, store);
       EXPECT_EQ(words(u), words(fresh));
       EXPECT_EQ(u.constants, fresh.constants);
       ASSERT_EQ(u.draws.size(), fresh.draws.size());
       for (size_t k = 0; k < u.draws.size(); ++k) EXPECT_EQ(u.draws[k].path, fresh.draws[k].path);
     }
-    const auto again = build(*f, 0, 64, 64, {}, .05f, &kept);
-    EXPECT_EQ(again.paths.back().words, build(*f, 0, 64, 64, {}, .05f, &kept).paths.back().words);
+    const auto again = build(*f, 0, 64, 64, {}, kCurveTolerance, &kept);
+    EXPECT_EQ(again.paths.back().words, build(*f, 0, 64, 64, {}, kCurveTolerance, &kept).paths.back().words);
   }
   EXPECT_LE(small.bytes(), size_t(9) << 10);
   EXPECT_GT(small.bytes(), 0u);
@@ -140,7 +140,7 @@ TEST(Bin, ManyWorkersOnePathStore) {
       team.emplace_back([&, id] {
         for (int round = 0; round < 6; ++round)
           for (size_t i = size_t(id) % 5; i < frames.size(); ++i)
-            wrong += words(build(*frames[i], 0, 64, 64, {}, .05f, &store)) != fresh[i];
+            wrong += words(build(*frames[i], 0, 64, 64, {}, kCurveTolerance, &store)) != fresh[i];
       });
     for (auto& t : team) t.join();
     EXPECT_EQ(wrong, 0);
@@ -241,7 +241,7 @@ TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
   const auto u = build(*f, 0, 64, 64);
   ASSERT_TRUE(u) << u.refusal;
   StrokePlan plan;
-  plan_stroke(*f->overlay[0]->draws[0], f->overlay[0]->header, *path, 64/f->view->frame_size[0], 64, 64, .05f, plan);
+  plan_stroke(*f->overlay[0]->draws[0], f->overlay[0]->header, *path, 64/f->view->frame_size[0], 64, 64, kCurveTolerance, plan);
   ASSERT_EQ(plan.key.closed, std::vector<uint32_t>{2});  // the first has a Close of its own
   std::vector<uint32_t> name;
   append_name(plan.key, name);
@@ -317,7 +317,7 @@ TEST(Bin, APathInUseStaysWhileOthersComeAndGo) {
   PathStore small(size_t(17) << 10);  // two pictures' new paths in each table
   for (int i = 0; i < 40; ++i) {
     once.geometry = GeometryRef::generated(make_path32({0,1,1,4}, {{-9,-9},{9,float(i)},{0,14}}));
-    ASSERT_TRUE(build(*frame({r, once}), 0, 64, 64, lookup, .05f, &small));
+    ASSERT_TRUE(build(*frame({r, once}), 0, 64, 64, lookup, kCurveTolerance, &small));
     EXPECT_LE(small.bytes(), size_t(17) << 10);
   }
   EXPECT_EQ(read, 1);
@@ -342,7 +342,7 @@ TEST(Bin, ACurveOutOfViewIsOneChordInLanesToo) {
     d.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
     d.transform = {64/650., 0, 0, 64/650., 0, 0};  // the frame is 64 across
     const auto f = frame({d});
-    const auto lanes = build(*f, 0, 650, 650), each = build(*f, 0, 650, 650, {}, .05f, nullptr, false);
+    const auto lanes = build(*f, 0, 650, 650), each = build(*f, 0, 650, 650, {}, kCurveTolerance, nullptr, false);
     ASSERT_TRUE(lanes && each);
     if (side < 0) EXPECT_GE(each.bounds.max_row_visits, 10u);  // right of the view no row is walked
     EXPECT_GE(lanes.bounds.max_row_visits, each.bounds.max_row_visits);
@@ -378,7 +378,7 @@ TEST(Bin, EightCurvesAtOnceAreBoundedNoCloserThanEachByItself) {
       draws.push_back(d);
     }
     const auto f = frame(draws);
-    const auto lanes = build(*f, 0, 650, 650), each = build(*f, 0, 650, 650, {}, .05f, nullptr, false);
+    const auto lanes = build(*f, 0, 650, 650), each = build(*f, 0, 650, 650, {}, kCurveTolerance, nullptr, false);
     EXPECT_EQ(lanes.refusal, each.refusal) << size;
     const auto &x = lanes.bounds, &y = each.bounds;
     EXPECT_EQ(x.verbs, y.verbs) << size;
@@ -411,7 +411,7 @@ TEST(Bin, AKeptResourceIsNotReadAgain) {
     bytes.assign(b.GetBufferPointer(), b.GetBufferPointer()+b.GetSize());
   }
   const CpuResources lookup = [&](const ir::Hash&) { ++read; return std::span<const uint8_t>(bytes); };
-  for (int i = 0; i < 2; ++i) ASSERT_TRUE(build(*frame({r}), 0, 64, 64, lookup, .05f, &kept));
+  for (int i = 0; i < 2; ++i) ASSERT_TRUE(build(*frame({r}), 0, 64, 64, lookup, kCurveTolerance, &kept));
   EXPECT_EQ(read, 1);
 }
 

@@ -348,15 +348,15 @@ TEST(Coverage2d, LastMapPutsAFarZoomOnTheGrid) {
   t0::ThreadPool pool(1);
   Output plain, about, same;
   Model(pool).render(dl,plain);
-  Model(pool).render(dl,about,{},.05f,{&map,1});
+  Model(pool).render(dl,about,{},kCurveTolerance,{&map,1});
   const LastMap own = plain_map(d.transform);
-  Model(pool).render(dl,same,{},.05f,{&own,1});
+  Model(pool).render(dl,same,{},kCurveTolerance,{&own,1});
   const auto want = render({200,200,{e}});
   EXPECT_TRUE(about.index==want.index);
   EXPECT_EQ(about.words,want.words);
   EXPECT_NE(plain.words,want.words);
   EXPECT_EQ(same.words,plain.words);
-  EXPECT_THROW(Model(pool).render(dl,same,{},.05f,std::vector<LastMap>(2)),std::invalid_argument);
+  EXPECT_THROW(Model(pool).render(dl,same,{},kCurveTolerance,std::vector<LastMap>(2)),std::invalid_argument);
 }
 
 TEST(Coverage2d, EdgeOnTheTileBoundaryTouchesThePixelBefore) {

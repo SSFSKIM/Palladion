@@ -28,6 +28,11 @@ constexpr uint32_t kEndMask = (1u << kBorderShift) - 1;
 using Key = std::array<uint32_t, 4>;
 using Record = std::span<const uint32_t>;
 
+// The most, in px, that the chords of a curve may be off it in a frame. At half of Tier 0's number what is left of a
+// frame's error is its samples'; half as much again would bring little. Cells that are finer than a pixel (layer.h,
+// soft.h) take Tier 0's.
+inline constexpr float kCurveTolerance = .025f;
+
 // A tile key is for one position. Cross-position reuse needs a different
 // key. Seed by version, grid, extent, position, tolerance and sample
 // pattern, plus the post-cut entry count. Add one term per surviving entry

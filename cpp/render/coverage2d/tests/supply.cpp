@@ -79,7 +79,7 @@ class Stream {
       slot.description = describe(worker, p);
       lap(n == 0 ? sum.first : changed_[p] ? sum.describe : sum.held_describe);
       if (changed_[p]) {
-        slot.frame = std::make_unique<CpuFrame>(slot.description, height_ * 16 / 9, height_, resources, .05f, Keys::Write, reuse_);
+        slot.frame = std::make_unique<CpuFrame>(slot.description, height_ * 16 / 9, height_, resources, kCurveTolerance, Keys::Write, reuse_);
         const auto& step = slot.frame->sizes(0, executor);
         lap(sum.draw);
         const auto n = step.bytes();
