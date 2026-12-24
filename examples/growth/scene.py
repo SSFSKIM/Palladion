@@ -24,7 +24,7 @@ def build():
     s.camera.add_effects(relief, glow)
 
     s.play(coral.animate(run_time=8, rate_func=P.smooth).set(steps=3600))
-    s.play(glow.animate(run_time=1.5).set(radius=1.1, amount=.6))
+    s.play(glow.animate(run_time=1.5).set(radius=.7, amount=.3))
     s.wait(.5)
     return s
 
