@@ -170,3 +170,4 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
   | gearbox, 4 frames | 11.1 to 11.4 | 5.9 to 6.4 | 19.3 | +3.7 +3.5 +3.2 |
 
   `diorama` and `classroom` lie at what four sample places a pixel cost at edges. In `gearbox` and on `classroom`'s walls it is still the sky's light, whose cure is on another branch; the twelve are drawn again with it.
+- [x] (2026-12-24) **`hub_gear`** 894 and 1595 (engine of the 48th landing, 480 by 270): RMS 19.5 over the frame, 5 to 6 in flat places. The exact picture is nearly black inside the hub, the engine lights it as if the whole sky reached it, since nothing in the 48th blocks the sky. It is the hardest frame there is for `c5/surface-light`'s sky and is drawn with it next.
