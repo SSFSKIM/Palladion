@@ -587,8 +587,12 @@ class DecimalNumber(SingleStringMathTex):
             anchor = None, follow.anchor[1]
         else:
             # Its digits stand where they did at the value it was made at, which no play changes.
-            side, foot = follow.edge[0] if side is None else side, next(p.y for p in follow.layout.placed if p.role == "digit")
-            anchor = follow.anchor[0], float(at_base(foot, "DecimalNumber")) - digit_cell(self._even_cells(follow)[0]).bottom
+            foot, x = next(p.y for p in follow.layout.placed if p.role == "digit"), follow.anchor[0]
+            if side is None or side == follow.edge[0]:
+                side = follow.edge[0]
+            else:  # the edge asked for is where the number has it now
+                x = _edge(*(float(at_base(b, "DecimalNumber")) for b in follow.layout.box[:2]), side)
+            anchor = x, float(at_base(foot, "DecimalNumber")) - digit_cell(self._even_cells(follow)[0]).bottom
         fresh = _Follow(follow.fmt, follow.value, anchor, (side, None, 0.0), True, self._words)
         fresh.at = at
         saved = follow, self._arranged, [(g.node, g.node.stated_properties()) for g in self._glyphs]

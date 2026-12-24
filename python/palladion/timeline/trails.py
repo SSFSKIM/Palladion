@@ -289,7 +289,8 @@ class _Tracing:
         if keep and rest is not None:
             step(holder, lambda s: tuple(s.value), self.updater, self._during(b, rest))
         line = N.StepTrail(holder, holder, keep=keep, join="round", cap="round", type_name="TracedLine")
-        if sharp or node.cap != N.CAPS["butt"]:  # round where pieces meet, unless another was asked
+        if sharp or node.cap != N.CAPS["butt"] or "cap_style" in self.handle._stroke_forms:
+            # round where pieces meet, unless another was asked
             line.cap = node.cap
         if "joint_type" in self.handle._stroke_forms:
             line.join = node.join
