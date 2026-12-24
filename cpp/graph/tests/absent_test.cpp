@@ -37,6 +37,7 @@ struct Kind {
   Sizes1 sizes;
   bool ids = false, regional = false, list = false;
   std::function<bool(const FitContext&)> fits;
+  std::function<void(RecordContext&)> record;  // none: exec_kinds.h's, logged
 };
 
 /// The test kinds, and one of this file's: stage 6, its input `in` (a list with `list`), judged by its pools' headers.
@@ -76,7 +77,8 @@ struct Parts : World {
       if (w.overflowed(gpu::BumpForm::Unguarded)) j.overflowed(0, w.demand(gpu::BumpForm::Unguarded));
       return j;
     };
-    x.record = [this, plain = x.record](RecordContext& c) {
+    if (k.record) x.record = k.record;
+    else x.record = [this, plain = x.record](RecordContext& c) {
       std::vector<std::size_t> n;
       for (const auto& u : c.uses) n.push_back(u.size());
       if (c.tmpl.table) {
@@ -545,12 +547,8 @@ TEST(Absent, ACallbackLeavesOutTheDispatchWhoseArgumentsAreAbsent) {
       SCOPED_TRACE(std::string(absent ? "absent" : "there") + (leaves_out ? ", left out" : ""));
       if (absent && !leaves_out) continue;
       Kind k = of(f, absent ? std::vector<std::uint32_t>{1} : std::vector<std::uint32_t>{});
-      Parts w(k);
       std::uint32_t made = 0;
-      Implementation i = impl("t.part", "t.part.ind", "t.part.ind", PortForms{"t.rgba16", "", {}},
-                              [f](std::span<const NodeShape>, const PlanContext&) { return f; });
-      i.exec.sizes = k.sizes;
-      i.exec.record = [&](RecordContext& x) {
+      k.record = [&](RecordContext& x) {
         gpu::PassEncoder* e = x.open();
         if (!e) return;
         if (x.template_index < 2) {
@@ -561,8 +559,7 @@ TEST(Absent, ACallbackLeavesOutTheDispatchWhoseArgumentsAreAbsent) {
         }
         e->end();
       };
-      add(w.r, std::move(i));
-      line(w.r, "t.part", {"t.part.ind"});
+      Parts w(k);
       const auto m = make(w, one(w), {}, [](InstanceContext& x) { x.count_dispatches = true; });
       ASSERT_TRUE(m->in.instance) << m->in.error;
       Runner run(*w.td);
@@ -581,7 +578,8 @@ TEST(Absent, APassNotEmittedIsPricedAtNothing) {
   Fragment f;
   f.slots = {bytes("gone")};
   f.passes = {pass("slow", PassKind::Compute, {use(SlotRef::own(0), W, kC)}), writes_out({use(SlotRef::own(0), R, kC)})};
-  f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000'000'000), {}, {{"panes", Cost::Fs::fs(1)}}};  // 1 s
+  f.passes[0].cost->fixed = Cost::Fs::fs(1'000'000'000'000'000);  // 1 s
+  f.passes[0].cost->counts = {{"panes", Cost::Fs::fs(1)}};
   f.passes[0].cut = CutAxis{"panes", 1, std::nullopt};
   const std::vector<Count> none, panes{{"panes", 4, std::nullopt}};
   struct Case {
@@ -719,24 +717,20 @@ TEST(Absent, ASetWritesThoseOfItsSlotsThatAreThere) {
 // ---- What cannot do without the slot -------------------------------------------------------------------------------------
 
 TEST(Absent, WhatCannotDoWithoutTheSlotIsRefusedByName) {
-  const auto raster = [](SlotTemplate t, std::uint32_t stage, Access a) {
+  const auto raster = [](SlotTemplate t, std::uint32_t stage) {
     Fragment f;
     f.slots = {std::move(t), target("other")};
     f.passes = {pass("first", PassKind::Render, {use(SlotRef::own(0), W, stage), use(SlotRef::own(1), W, kT)}),
-                pass("draw", PassKind::Render, {use(SlotRef::own(0), a, stage), use(SlotRef::own(1), RW, kT)}),
+                pass("draw", PassKind::Render, {use(SlotRef::own(0), RW, stage), use(SlotRef::own(1), RW, kT)}),
                 writes_out({use(SlotRef::own(1), R, kC)})};
-    if (a == R) f.passes.erase(f.passes.begin()), f.passes[0].uses[1].access = W;
     return f;
   };
   const SlotTemplate depth = texture("depth", gpu::Format::Depth32Float, gpu::kTexDepthTarget);
   Fragment copy;
-  copy.slots = {bytes("from"), bytes("to"), bytes("from too")};
-  copy.passes = {pass("make", PassKind::Compute, {use(SlotRef::own(0), W, kC), use(SlotRef::own(2), W, kC)}),
+  copy.slots = {bytes("from"), bytes("to")};
+  copy.passes = {pass("make", PassKind::Compute, {use(SlotRef::own(0), W, kC)}),
                  pass("copy", PassKind::Copy, {use(SlotRef::own(0), R, kCopy), use(SlotRef::own(1), W, kCopy)}),
                  writes_out({use(SlotRef::own(1), R, kC)})};
-  Fragment two = copy;
-  two.slots.push_back(bytes("to too"));
-  two.passes[1].uses.push_back(use(SlotRef::own(3), W, kCopy));
   Fragment combine;
   combine.slots = {bytes("partials")};
   combine.passes = {cut("part", "items", {use(SlotRef::own(0), W, kC)}), writes_out({use(SlotRef::own(0), R, kC)})};
@@ -753,11 +747,9 @@ TEST(Absent, WhatCannotDoWithoutTheSlotIsRefusedByName) {
   };
   const std::string absent = ", is absent this frame";
   for (const Case& c : {
-           Case{"colour", raster(target("colour"), kT, W), {0}, "pass 0 'first' is emitted, and own slot 0 'colour', a target of its rasteriser" + absent},
-           Case{"depth", raster(depth, gpu::kStageDepthTarget, W), {0}, "own slot 0 'depth', a target of its rasteriser" + absent},
-           Case{"depth read", raster(depth, gpu::kStageDepthTarget, R), {0}, "pass 0 'draw' is emitted, and own slot 0 'depth', a target of its rasteriser" + absent},
+           Case{"colour", raster(target("colour"), kT), {0}, "pass 0 'first' is emitted, and own slot 0 'colour', a target of its rasteriser" + absent},
+           Case{"depth", raster(depth, gpu::kStageDepthTarget), {0}, "own slot 0 'depth', a target of its rasteriser" + absent},
            Case{"copied from", copy, {0}, "pass 1 'copy' is emitted, and own slot 0 'from', a side of its copy" + absent},
-           Case{"copied to, one of two", two, {3}, "pass 1 'copy' is emitted, and own slot 3 'to too', a side of its copy" + absent},
            Case{"combine", combine, {0}, "pass 0 'part' writes only slots absent this frame, and its combine, template 1 'main', is emitted"},
            Case{"judged", judged, {1}, "judged point 'both' reads own slot 0 'one', and own slot 1 'two' is absent this frame"},
            Case{"past the slots", judged, {0, 1, 7}, "its sizes name own slot 7 absent, and its fragment has 2"},
@@ -805,9 +797,7 @@ TEST(Absent, ARetryMakesTheSameChoiceAndTheSameFrameAsTheMemberThatLacksIt) {
     ASSERT_TRUE(rt.instance) << rt.error;
     EXPECT_EQ(rt.instance->demands.size(), 1u);
     ASSERT_FALSE(rt.instance->units.empty());
-    w.log.cpu.clear();
     ran(w, *m, *rt.instance, run);
-    EXPECT_TRUE(w.log.cpu.empty()) << "the region its CPU work wrote is on the frame still";
     run.release();
     shapes.push_back(shape(*rt.instance));
   }

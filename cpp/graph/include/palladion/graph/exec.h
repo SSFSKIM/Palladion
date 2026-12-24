@@ -538,7 +538,7 @@ struct Sizes {
   ///
   /// Refused by name (Defect), since no pass or judge can do without the slot:
   ///   - an emitted pass that has it as a target of its rasteriser (a colour or a depth target);
-  ///   - an emitted Copy pass that reads or writes it: which of its sides belong together is the callback's knowledge;
+  ///   - an emitted Copy pass that copies from it;
   ///   - an emitted combine (CutAxis::combine) of a pass that is not;
   ///   - a judged point with some of its readbacks (JudgedPoint). One with none left is not judged.
   ///
