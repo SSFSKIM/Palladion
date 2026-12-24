@@ -1284,6 +1284,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     if (exportFacts_.surfaces) dext.push_back(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
     if (want.uni.unifiedImageLayouts) dext.push_back(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
     if (F.rays.enabled) dext.insert(dext.end(), std::begin(rayExts), std::end(rayExts));
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executables{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+    if (std::getenv("PIPES")) dext.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME), executables.pipelineExecutableInfo = VK_TRUE;
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = family;
@@ -1291,6 +1293,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     qci.pQueuePriorities = &priority;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pNext = &want.f2;
+    if (std::getenv("PIPES")) executables.pNext = &want.f2, dci.pNext = &executables;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
     dci.enabledExtensionCount = uint32_t(dext.size());
@@ -2058,6 +2061,30 @@ void VkBackend::countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb) {
     if (valid) driverNs += fb.duration;
 }
 
+static void sayExecutables(VkDevice dev, VkPipeline p, const std::string& label) {
+    if (!std::getenv("PIPES")) return;
+    const auto props = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutablePropertiesKHR"));
+    const auto stats = reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutableStatisticsKHR"));
+    VkPipelineInfoKHR info{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR};
+    info.pipeline = p;
+    uint32_t n = 0;
+    props(dev, &info, &n, nullptr);
+    std::vector<VkPipelineExecutablePropertiesKHR> x(n, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR});
+    props(dev, &info, &n, x.data());
+    for (uint32_t i = 0; i < n; ++i) {
+        VkPipelineExecutableInfoKHR e{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR};
+        e.pipeline = p, e.executableIndex = i;
+        uint32_t m = 0;
+        stats(dev, &e, &m, nullptr);
+        std::vector<VkPipelineExecutableStatisticKHR> v(m, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
+        stats(dev, &e, &m, v.data());
+        std::string o = "PIPE " + label + " " + x[i].name;
+        for (const auto& q : v)
+            o += std::string(" | ") + q.name + " " + (q.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR ? std::to_string(q.value.f64) : std::to_string(q.value.u64));
+        std::fprintf(stderr, "%s\n", o.c_str());
+    }
+}
+
 std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& d, std::string& error) {
     const ShaderModule& m = *d.module;
     if (std::none_of(m.entries.begin(), m.entries.end(),
@@ -2075,6 +2102,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     fci.pPipelineCreationFeedback = &fb;
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.pNext = &fci;
+    if (std::getenv("PIPES")) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
     ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     ci.stage.module = sm;
@@ -2089,6 +2117,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         error = "compute pipeline '" + d.label + "': vkCreateComputePipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
+    sayExecutables(dev, p, d.label);
     countLookup(fb);
     return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, groupThreadsOf(*d.module, d.entry));
 }
@@ -2165,6 +2194,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     fci.pNext = &ri;
     VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     ci.pNext = &fci;
+    if (std::getenv("PIPES")) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     ci.stageCount = d.fragment.empty() ? 1 : 2;
     ci.pStages = stages;
     ci.pVertexInputState = &vin;
@@ -2185,6 +2215,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
         error = "render pipeline '" + d.label + "': vkCreateGraphicsPipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
+    sayExecutables(dev, p, d.label);
     countLookup(fb);
     return std::make_shared<VkPipe>(d.module, d.label, p, false, dev);
 }

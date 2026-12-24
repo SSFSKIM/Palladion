@@ -371,7 +371,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
 
   loop::EngineOptions options;
   options.poolThreads = g.pool;
-  if (passes) options.onContext = [](graph::InstanceContext& c) { c.time_each_dispatch = true; };
+  if (passes) options.onContext = [](graph::InstanceContext& c) { c.time_each_dispatch = !std::getenv("PASS"), c.time_each_pass = std::getenv("PASS"); };
   source::rate::GpuTimes times(device);
   times.hook(options);
   std::optional<source::rate::PassTimes> spent;
@@ -387,7 +387,8 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
   loop::Engine engine(device, options);
   threads.engine_made(engine.poolThreads());
   const media::VideoFormat format{g.width, g.height, {30, 1}};
-  const bool stays = device.facts().backend != gpu::Backend::Metal;  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
+  const char* dump = std::getenv("DUMP");  // a file for the frames' RGBA
+  const bool stays = !dump && device.facts().backend != gpu::Backend::Metal;  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
   const U window = g.window ? g.window : passes ? 2 : loop::defaultWindow(engine.poolThreads(), 1);
   source::rate::Used used;
   std::atomic<std::uint64_t> describing{0};
@@ -414,7 +415,10 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
       job.sinks.push_back(std::make_shared<Stays>(device, format, window + 4, delivered));
     } else {
       media::LoopRawSinkOptions raw;
-      raw.format = format, raw.deliver = [&](U, std::span<const std::uint8_t>) { return delivered.tick(), true; };
+      raw.format = format, raw.deliver = [&, measured](U, std::span<const std::uint8_t> bytes) {
+        if (dump && measured) std::ofstream(dump, std::ios::binary | std::ios::app).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+        return delivered.tick(), true;
+      };
       job.sinks.push_back(media::createLoopRawSink(raw, &why));
       require(job.sinks.back() != nullptr, why);
     }
@@ -456,7 +460,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
     add("gpu_products_mb", double(device.derivedBudget().used()) / 1e6), add("held_mb", held_mb());
     row.out << used.json();
   }
-  if (spent) row.out << (ladder ? spent->sums(many) : spent->json(g.count));
+  if (spent) row.out << (ladder || std::getenv("SUMS") ? spent->sums(many) : spent->json(g.count));
 }
 }  // namespace
 
