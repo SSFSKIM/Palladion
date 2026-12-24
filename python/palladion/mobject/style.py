@@ -57,8 +57,9 @@ from palladion.paint import node as _gradients
 from palladion.paint.gradients import Gradient, faded, from_list
 
 from . import manim_math as mm
-from . import plain_reads
+from . import at_line, plain_reads
 from . import stepping as _stepping
+from .making_order import SEQ
 from .frame import authored
 from .stepping import CALL
 from .values import fold, is_expr, pack
@@ -211,6 +212,32 @@ def undrawn_field(handle, prop):
     if prop.startswith("background_stroke_"):
         return handle._background, prop.removeprefix("background_stroke_")
     return handle._style, prop
+
+
+def drawn(handle) -> list:
+    """The objects `handle` stands for in the order things are drawn in: itself, or a group's members."""
+    from .membership import members_now
+
+    out = [] if handle.node is None else [handle]
+    if not handle._owns_members():
+        out += [x for m in members_now(handle) for x in drawn(m)]
+    return out
+
+
+def is_solid(handle) -> bool:
+    """Whether what `handle` draws is lit surfaces alone, which hide one another by depth."""
+    def solid(n) -> bool:
+        return hasattr(type(n), "base_color") or bool(n.children) and all(map(solid, n.children))
+
+    return handle.node is not None and solid(handle.node)
+
+
+def refuse_solids(handle, method: str) -> None:
+    for m in drawn(handle):
+        if is_solid(m):
+            raise NotImplementedError(
+                f"{method}: {m!r} is a solid, and between solids what is nearer the camera hides what is behind it. "
+                "Move it nearer the camera or away from it")
 
 
 class StyleMixin:
@@ -634,13 +661,27 @@ class StyleMixin:
 
     def set_z_index(self, z_index_value, family: bool = True):
         """What has the higher number lies in front, whenever it came on; the default is 0. Where the
-        numbers are equal, what came on later lies in front."""
+        numbers are equal, what came on later lies in front. A group's goes to its members; an object
+        drawn as one (axes, an equation, a table) has one place among what is beside it, and its parts
+        keep theirs in it."""
+        if _IN_CALL and (call := CALL.get()) is not None:  # set at once in Manim, not a value a bake records
+            call.refuse_edit(self, "z_index")
+        refuse_solids(self, "set_z_index")
+        family = family and not self._owns_members()
         _guard_family(self, family)
         if family:
             for s in self._submobjects:
-                s.set_z_index(z_index_value, family=family)
-        self.z_index = z_index_value
+                s.set_z_index(z_index_value)
+        self._put_z_index(z_index_value)
+        if self.node is not None and _handle._authored_method() in ("set_z_index", "z_index", "set"):
+            self.node._z_site = X.call_site()
         return self
+
+    def _put_z_index(self, value) -> None:
+        if self.node is None:
+            self._z_index = value
+        else:
+            self.node.z_index, self.node._z_said = value, True
 
     @property
     def z_index(self):
@@ -648,19 +689,34 @@ class StyleMixin:
         baked call, the frame's."""
         if _IN_CALL and (call := CALL.get()) is not None:
             return call.z_index(self)
-        return self._z_index if self.node is None else self.node.base("z_index")
+        now = at_line.now(self)
+        return now._z_index if self.node is None else now.node.base("z_index")
 
     @z_index.setter
     def z_index(self, value) -> None:
-        from .handle import _guard_edit
+        self.set_z_index(value)
 
-        if _IN_CALL and (call := CALL.get()) is not None:  # set at once in Manim, not a value a bake records
-            call.refuse_edit(self, "z_index")
-        _guard_edit(self)
-        if self.node is None:
-            self._z_index = value
-        else:
-            self.node.z_index = value
+    def set_order(self, order=None, *, in_front_of=None, behind=None):
+        """`set_order("front")` puts the object in front of what it is drawn among and `set_order("back")`
+        behind it: the scene's objects of its `z_index`, or, for a part of an object drawn as one, the other
+        parts. Said of one that is not on screen yet, it says where it comes on."""
+        if in_front_of is not None or behind is not None:
+            raise NotImplementedError(
+                "set_order(in_front_of=...) and set_order(behind=...), an order by a named object, are not built yet. "
+                'For now: `x.set_order("front")`, `x.set_order("back")` or `x.set_z_index(n)` on the two')
+        if order not in ("front", "back"):
+            raise ValueError(f'set_order takes "front" or "back", not {order!r}')
+        if _IN_CALL and (call := CALL.get()) is not None:
+            call.refuse_edit(self, "the order")
+        refuse_solids(self, "set_order")
+        _guard_family(self, not self._owns_members())
+        self._put_order(order)
+        return self
+
+    def _put_order(self, order: str) -> None:
+        when = next(SEQ)
+        for k, m in enumerate(drawn(self)):
+            m.node._order_said = when, order, k
 
     def set_blend(self, mode: str):
         """How what it draws meets what lies below it: "normal", "plus" (light added), "screen", "multiply", "darken",
@@ -830,6 +886,7 @@ __all__ = ["STROKE_WIDTH_UNIT", "STYLE_KEYWORDS", "STROKE_FORMS", "apply_style",
 
 # The play form's script state answers the paint reads after a play (`plain_reads.SCRIPT_READS`).
 plain_reads.install(StyleMixin)
+at_line.install(StyleMixin)
 
 
 def _guard_family(handle, family: bool = True) -> None:

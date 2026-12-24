@@ -52,8 +52,8 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # wire dumps (`pld-ir dump`, its ops by name) equal to the wire before it.
 # foundation_seams' and circle_area's were retaken at schema 37, which puts a narration's text and
 # words in its clip; the other scenes' did not move.
-# birthday's and ranked_dice's were retaken when the arrow in their captions ("23 → 30 people"), which
-# Noto Serif lacks, came from Noto Sans Math, as heavy as the letters, and no longer from Palladion Math.
+# ranked_dice's and birthday's were retaken when a text took the arrow its face lacks from Noto Sans Math,
+# whose strokes are as heavy as its letters, and no longer from the equations' face.
 DIGESTS = {
     "linux": {
         "foundation_seams": "124e059655820ec3e59a1bc042672d1f8db04e5b75776291b4bf183f93219d4b",
@@ -81,7 +81,8 @@ DIGESTS = {
         # This changes its corner expressions; all 160 frame keys
         # match the previous wire's (20a1e6614).
         "midpoint": "4f3eef401af32468f4fab1446cb47124b7c1c89822b082f239a32ffbfa024437",
-        "odd_sum": "584d3fc8f5ddcf27822b0b60f00a72406573cbc125a6eed32283c9645c9b56d6",
+        # The cells that come on after the formula are over it by their paint ranks; they share no pixel.
+        "odd_sum": "39d174919237849a083736d6b2ad4647be4296a3ee60082cdc62733ef9d0e710",
         "disc_method": None,  # its solids' points are NumPy's sines, whose last bits follow the host's CPU
     },
 }

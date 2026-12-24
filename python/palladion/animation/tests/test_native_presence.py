@@ -40,7 +40,7 @@ def test_an_effect_does_not_add_its_own_subject(append):
     assert "scene.add" in str(exc.value) and "Manim" not in str(exc.value)
 
 
-def test_an_explicit_add_restores_the_subject_at_the_chosen_cut(pld_ir, tmp_path):
+def test_an_explicit_add_brings_the_subject_back_to_its_place_at_the_chosen_cut(pld_ir, tmp_path):
     scene = P.Scene(fps=10)
     a, b = P.Square(key="a"), P.Circle(key="b")
     scene.add(a, b)
@@ -48,7 +48,7 @@ def test_an_explicit_add_restores_the_subject_at_the_chosen_cut(pld_ir, tmp_path
     ev = Evaluated(pld_ir, scene, tmp_path)
     for f in range(10, 22):
         order = sorted(ev.drawn(f), key=lambda key: paint_key(ev.node(key, f)))
-        assert order == (["b"] if f < 12 else ["b", "a"])
+        assert order == (["b"] if f < 12 else ["a", "b"])
 
 
 @pytest.mark.parametrize("prior", ["absent", "visible", "retired"])
