@@ -81,12 +81,17 @@ def said(form) -> str:
     return f"a {form[1].__name__}" + (f" of {len(form[2])} colours" if form[0] == "gradient" else "")
 
 
+_ANY = False  # whether a token's name was ever read here
+
+
 class Swatch:
     """A token as one script's values hold it: a tracker for each of its numbers, and the value that reads them."""
 
     def __init__(self, name: str, value):
         from palladion.mobject.tracker import ValueTracker
 
+        global _ANY
+        _ANY = True
         numbers: list = []
         self.name, self.form = name, taken_apart(value, numbers)
         self.trackers = tuple(ValueTracker(v) for v in numbers)
@@ -134,7 +139,7 @@ class InForce:
                 raise ValueError(f"set_theme({odd[0]}=...): {unknown(odd[0])}")
         theme = (theme or now).but(**changes) if changes else theme or now
         for name, v in now.tokens.fields.items():
-            if name in _LIVE and (now.tokens or name == "background") or name == "fill_opacity":
+            if name in _LIVE and (now.tokens or name == "background"):
                 continue
             if not v == theme.tokens.fields[name]:
                 how = (f"what was given none has it as a number: give the first theme tokens, `P.Theme({name}=\"ink\", ink=...)`" if name in _LIVE else
@@ -227,7 +232,7 @@ def theme_set(theme) -> None:
     elif (scene := here.scene()) is None:  # it is gone, and its script with it
         _in_force = InForce(theme)
     elif not here.given and not scene._plays and scene._timeline is None:
-        here.begins_with(theme)
+        scene._begins_with(theme)
 
 
 def numbers_of(theme, name: str, form) -> list:
@@ -307,6 +312,10 @@ class Writing(NamedTuple):
         s = self.here.swatches.get(name) if name in self.here.moved else None
         return None if s is None or k >= len(s.trackers) else s.trackers[k].node
 
+    def trackers(self) -> dict[str, list]:
+        """The trackers of this scene that an animation of its theme changes, by their token's name."""
+        return {name: [t.node for t in s.trackers] for name, s in self.here.swatches.items() if name in self.here.moved}
+
     def number(self, node) -> float:
         name, k = node.swatch
         theme, own = self.here.theme, self.here.swatches.get(name)
@@ -318,55 +327,6 @@ class Writing(NamedTuple):
         elif own is not None and k < len(own.trackers):
             node = own.trackers[k].node
         return float(node.base("value")[0])
-
-
-def _goes_on(scene, compiler) -> None:
-    """What an animation took to a token goes on with it: `card.animate.set_fill("coat")` and, later, another theme. A clip holds the value
-    it ended on, so the property follows the token from there by its base, and the clip lets go at its end."""
-    from palladion import expr as X
-    from palladion.core.timing import FLICKS_PER_SECOND
-
-    from palladion.mobject.values import fold
-    from palladion.timeline.mapped import _numbers, _Some
-
-    here = scene._tokens
-    names = {n for n in here.moved if n in here.swatches}
-    changing = lambda e: any(x.op == X.Op.Read and not x.owner.captured and getattr(x.owner.node, "swatch", ("",))[0] in names for x in X.leaves(e))  # noqa: E731
-    plain = lambda e: not any(x.op in (X.Op.Param, X.Op.LoopIndex, X.Op.LoopState) or x.op == X.Op.Read and x.owner.captured for x in X.leaves(e))  # noqa: E731
-
-    def ends(c):
-        """What a clip leaves, where that is said without what was there before it."""
-        if c.additive or c.release or c.kind not in ("tween", "progress"):
-            return None
-        if c.kind == "tween":
-            rate = 1.0 if c.rate is None else fold(X.replace_leaves([c.rate], lambda e: X.const(1.0) if e.op == X.Op.Param else None)[0])
-            out = tuple(map(X.lift, c.end)) if rate == 1.0 else ()
-        else:  # a function of its progress and of what it began from, which has gone where nothing is left of it at the end
-            at = lambda began: X.replace_leaves(c.expr, lambda e: X.const(1.0 if e.index == 0 else began) if e.op == X.Op.Param else None)  # noqa: E731
-            out, some = at(0.0), _Some(1)
-            if not np.allclose(_numbers(out, some.leaf), _numbers(at(1.0), some.leaf)):
-                return None
-        return out if out and all(map(plain, out)) else None
-
-    stack = [scene.core.root]
-    while stack:
-        n = stack.pop()
-        stack.extend(n.children)
-        if not n.clips():
-            continue
-        for name in {c.prop.name for c in n.clips()}:
-            clips = n.clips(name)
-            left = [ends(c) for c in clips]
-            last = max((k for k, v in enumerate(left) if v is not None and any(map(changing, v))), default=-1)
-            if last < 0 or any(v is None for v in left[:last + 1]):
-                continue
-            base = tuple(map(X.lift, (n.base(name) if isinstance(n.base(name), tuple) else (n.base(name),))))
-            spans = [compiler._interval_frames(c.interval, compiler.require_solve()) for c in clips[:last + 1]]
-            for (_, end), c, v in sorted(zip(spans, clips, left), key=lambda x: x[0]):
-                since = X.time() >= end * compiler.core.frame / FLICKS_PER_SECOND - 1e-7
-                base = tuple(X.where(since, a, b) for a, b in zip(v, base))
-                c.release = True
-            setattr(n, name, base if len(base) > 1 else base[0])
 
 
 def place(scene) -> None:
@@ -384,15 +344,26 @@ def place(scene) -> None:
 
 
 def settle(scene, compiler) -> None:
-    """Writes the numbers of the tokens that no animation changes into all that reads them."""
-    here = scene._tokens
+    """Writes the numbers of the tokens that no animation changes into all that reads them, and has what was played on what names
+    another go on with it."""
+    from palladion.mobject import effects
+
+    if _ANY:
+        _settle_reads(scene, compiler)
+    if effects.glows_made:
+        _without_spare(scene.core.root)
+
+
+def _settle_reads(scene, compiler) -> None:
     from palladion.core import Tracker
     from palladion import expr as X
     from palladion.timeline.view import _replace_reads
 
-    if here.moved and scene.timeline is not None:
-        _goes_on(scene, compiler)
-    writing, known = Writing(here), {}
+    writing, known = Writing(scene._tokens), {}
+    if (trackers := writing.trackers()) and scene.timeline is not None:
+        from palladion.timeline.themed import go_on
+
+        go_on(compiler, trackers)
 
     def leaf(e):
         if e.op != X.Op.Read or type(e.owner.node) is not Tracker or not hasattr(e.owner.node, "swatch"):
@@ -404,7 +375,6 @@ def settle(scene, compiler) -> None:
         return to if isinstance(to, Expr) else None if to is node else X.read(replace(e.owner, node=to))
 
     _replace_reads(scene.core.root, leaf, numbers=True)
-    _without_spare(scene.core.root)
 
 
 def _without_spare(root) -> None:

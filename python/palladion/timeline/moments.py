@@ -123,6 +123,7 @@ def _tree(root) -> list:
 
 class _Moments:
     KINDS = "tween", "progress", "expr"  # the clips that say their value at any instant
+    MIXED = _MIXED
 
     def __init__(self, compiler):
         self.compiler, self.solved = compiler, None
@@ -331,21 +332,19 @@ class _Moments:
             if c.additive or c.kind not in self.KINDS:
                 self._refuse(f"{name} of {_label(node)} is moved by {_KINDS.get(c.kind, 'a change added to another')} "
                              f"(at {c.site[0]}:{c.site[1]})")
-            if c.kind == "tween" and name in _MIXED:
+            if c.kind == "tween" and name in self.MIXED:
                 self._refuse(f"{name} of {_label(node)} is not a number that changes")
             start, end = self._span(c)
             clips.append((start, end > start, end, c))
         clips.sort(key=lambda c: c[:2])
-        base = node.base(name)
-        base = X.lift(base[k] if isinstance(base, (tuple, list)) or hasattr(base, "__getitem__") else base)
         if when.flicks is not None:  # one instant: the clip in force there
             t, inside = when.flicks, None
             for start, lasts, end, c in clips:
                 if (start < t or start == t and (when.side == "now" or when.side == "capture" and not lasts)) \
                         and not (c.release and (t > end or t == end and when.side != "left")):
                     inside = c
-            return self.at(base, when) if inside is None else self._value(node, inside, k, when)
-        out = self.at(base, when)
+            return self._base(node, name, k, when) if inside is None else self._value(node, inside, k, when)
+        out = self._base(node, name, k, when)
         for start, _, end, c in clips:
             begun = when.time >= start / FLICKS_PER_SECOND - _SOON
             if c.release:
@@ -353,14 +352,27 @@ class _Moments:
             out = X.where(begun, self._value(node, c, k, when), out)
         return out
 
+    def _base(self, node, name, k, when):
+        """What the property is at `when` without its clips."""
+        base = node.base(name)
+        return self.at(X.lift(base[k] if isinstance(base, (tuple, list)) or hasattr(base, "__getitem__") else base), when)
+
+    def _moves(self, leaf) -> bool:
+        """Whether a leaf of a clip's expression is one thing at one instant and may be another at the next."""
+        return leaf.op == Op.Time or leaf.op == Op.Read and not leaf.owner.captured
+
+    def _since(self, when, start: int, end: int) -> tuple:
+        """The time from `start` to `when`, in seconds and as a share of what lies between `start` and `end` (Flicks)."""
+        since = when.time - start / FLICKS_PER_SECOND
+        return since, since / ((end - start) / FLICKS_PER_SECOND)
+
     def _value(self, node, clip, k: int, when: _When):
         """What `clip` gives component `k` at `when`, at or after its start: as it runs, and from
         its end what it held there."""
         start, end = self._span(clip)
         exprs = (clip.expr[k],) if clip.kind != "tween" else (
             clip.end[k], *(() if isinstance(clip.start, N.FromCurrent) else (clip.start[k],)))
-        live = any(leaf.op == Op.Time or leaf.op == Op.Read and not leaf.owner.captured
-                   for e in exprs if isinstance(e, X.Expr) for leaf in X.leaves(e))
+        live = any(self._moves(leaf) for e in exprs if isinstance(e, X.Expr) for leaf in X.leaves(e))
         if when.flicks is not None:
             t = min(when.flicks, end)
             p = 1.0 if end == start else (t - start) / (end - start)
@@ -368,14 +380,14 @@ class _Moments:
                 when = _When(end / FLICKS_PER_SECOND, end, "left" if end > start else "now")
             return self._shape(node, clip, k, p, (t - start) / FLICKS_PER_SECOND, when)
         length = (end - start) / FLICKS_PER_SECOND
-        since = when.time - start / FLICKS_PER_SECOND
         if end == start:
             return self._shape(node, clip, k, 1.0, 0.0, _When(end / FLICKS_PER_SECOND, end) if live else when)
+        since, share = self._since(when, start, end)
         if not live:
-            p = X.minimum(X.maximum(since / length, 0.0), 1.0)
+            p = X.minimum(X.maximum(share, 0.0), 1.0)
             return self._shape(node, clip, k, p, p * length, when)
         ended = _When(end / FLICKS_PER_SECOND, end, "left")
-        p = X.maximum(since / length, 0.0)
+        p = X.maximum(share, 0.0)
         return X.where(since < length - _SOON, self._shape(node, clip, k, X.minimum(p, 1.0), X.maximum(since, 0.0), when),
                        self._shape(node, clip, k, 1.0, length, ended))
 

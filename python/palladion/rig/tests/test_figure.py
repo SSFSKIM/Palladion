@@ -93,6 +93,22 @@ def test_the_script_reads_the_pose_where_it_is(pld_ir, tmp_path) -> None:  # noq
     assert np.linalg.norm(reads[1][0] - reads[0][0]) > 1.5 and np.linalg.norm(reads[1][2] - reads[0][2]) > .5
 
 
+def test_an_act_goes_round_and_round() -> None:
+    """A wing or a fish: nothing stops between one round and the next, and the end of a limb trails."""
+    g, s = girl(), P.Scene(fps=FPS * 4)
+    s.add(g)
+    a = Act(g, {.25: {"left arm": 60 * D}, .5: {"left arm": -60 * D}}, times=4, overlap=.05, push=0)
+    assert a.seconds == pytest.approx(2.1)
+    s.play(a)
+    t = np.linspace(0, 2.0, 81)
+    elbow, hand = (a._ways[f"left {j}", "swing"](t) for j in ("elbow", "hand"))
+    assert np.allclose(elbow[20:41], elbow[40:61], atol=1e-9) and np.ptp(elbow[20:41]) == pytest.approx(40 * D * 1.5, rel=.4)
+    later = [np.argmax(np.correlate(w[20:61] - w[20:61].mean(), elbow[20:61] - elbow[20:61].mean(), "full")) - 40 for w in (elbow, hand)]
+    assert later[0] == 0 and later[1] >= 2
+    with pytest.raises(ValueError, match="times"):
+        Act(g, {.25: g.rest}, times=0)
+
+
 def test_the_right_hand_stays_on_the_left_when_nobody_moves_it(pld_ir, tmp_path) -> None:  # noqa: F811
     """A pose names what it moves: two acts at once move an arm each, and one begins where the other left the figure."""
     g, s = girl(), P.Scene(fps=FPS)

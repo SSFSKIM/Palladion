@@ -688,7 +688,10 @@ P.run(scene)
 
 - **Say the acting in poses at their seconds**, `P.Act(girl, {.4: UP, 1.7: girl.rest})`, not joint by joint. It draws back before it goes and passes where it stops, and the hand comes after the elbow. `push=0` takes that out, `push=1.5` says it louder; `overlap=` is how much later each joint is. A pose names only what it moves, so a walk and a wave go together. A moment may be a spoken word, `{voice.cue("hello"): UP}`.
 - `UP | {...}` changes a pose, `P.mix(A, B, .5)` is one between, `UP.mirrored()` the same on the other side, `UP.only("right arm")` a part of it.
-- **`P.Walk(girl, to=door)`** or `by=-3`: her feet don't slide, at any speed. `mood=` is "usual", "tired", "proud", "sneaky", "happy", "shy", "old", "hurried", "jog", "run" and others; `stride=.9, bounce=.1, lean=.2` change one thing of it, `push=` all of it.
+- **`{"hips": {"shift": (0, -.4)}}`** in a pose takes the body down and her knees bend: her feet stay where they stand whatever the body does. So she crouches before a jump, sits, leans over to one side. What takes her with her feet is `girl.shift(...)`.
+- **`P.Walk(girl, to=door)`** or `by=-3`: her feet don't slide, at any speed. `mood=` is "usual", "tired", "proud", "sneaky", "happy", "shy", "old", "hurried", "jog", "run" and others; some of several, `{"tired": .4, "sneaky": .3}`; or one after the other on the way, `["sneaky", "run"]`. `stride=.9, bounce=.1, lean=.2` change one thing of it, `push=` all of it.
+- **Four legs go as two do.** A figure drawn from the side with two pairs of legs, `P.Rig(..., profile="right", chains={"back": "hips loin chest neck head", "hindleg": "hips hip knee hock paw", "foreleg": "chest shoulder elbow wrist hoof"}, sides=("hindleg", "foreleg"))`, has `mood=` "walk", "trot", "canter", "gallop", "bound" and the moods, and `["walk", "trot", "gallop"]` on the way.
+- **`P.Act(bird, {.18: DOWN, .4: UP}, times=9)`** goes round and round: wings that beat, their tips trailing by `overlap=`, a tail that wags, a fish whose bend runs down its back.
 - **`girl["right hand"]`** is a point: read it, turn it (`.animate.set_angle`), follow it, put another thing on it. `.reach(point)` puts a hand or a foot there and keeps it there, `.release()` lets go. In a pose, `{"right hand": {"at": "mouth"}}` is a hand at a place, and `{"right hand": {"at": boy["left hand"]}}` one that stays on another figure's.
 - `alive=1` lets her breathe and shift her weight by herself.
 - What hangs comes after: `loose={"tail": P.Spring(1.7, .25)}` for a chain, a braid, a sash. `P.Spring(2, .3).follow(x.value)` is the same for anything else.
@@ -734,7 +737,8 @@ scene.set_theme(coat="#ffffff")                              # and from this lin
 
 - `python3 scene.py --theme NIGHT` draws the whole scene in the other theme, into `scene.NIGHT.out/`.
 - A drawing that came with plain colours follows the theme by `boy.recolor({"#e46b40": "coat", "#37210a": "ink"}, near=.3)`; `near=` takes the shades of each colour along.
-- A theme that stays costs a frame nothing. In one that changes, two values go into each other when they are alike: a colour and a colour, two gradients of as many colours. A typeface and a size of type are set once, and a theme with others is refused as a goal.
+- A theme that stays costs a frame nothing. In one that changes, two values go into each other when they are alike: a colour and a colour, two gradients of as many colours. A typeface, a size of type and the theme's `fill_opacity` are set once, and a theme with others is refused as a goal.
+- What was played on a shape before goes along too: an accent, a fill set to another token, a `Transform`. Only the outline a `Transform` leaves can't: a card whose corners a token says comes in by `ReplacementTransform`. What can't go along is refused by its name.
 - `theme["coat"]` is the plain colour of a theme; `DAY.but(...)` works what is a function out again.
 
 ## A look of your own

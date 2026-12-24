@@ -206,10 +206,10 @@ def _or_none(color: Color, opacity):
     if isinstance(color, Paint):
         return color
     opacity = plain_reads.for_decision(opacity)
+    if any(is_expr(c) for c in color):
+        return color  # a token of the theme, or an animation view's recorded blend: its channels stay expressions
     if isinstance(opacity, (int, float)) and opacity == 0 and not any(tuple(color)):
         return None
-    if any(is_expr(c) for c in color):
-        return color  # an animation view's recorded blend: its channels stay expressions
     return _computed(color)  # a getter's colour is opaque RGB: its paint's opacity is apart, as in Manim
 
 

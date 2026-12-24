@@ -44,7 +44,10 @@ class Reach:
 
     `cut` is the one direction the limb never passes through, since it goes round to it from both sides: a limb that went on
     past it would have to turn about by a whole circle at once. It is an angle of the figure's from where the limb lay at rest,
-    and turns with what carries the limb; for an arm, unless given, behind the back and up."""
+    and turns with what carries the limb; for an arm, unless given, behind the back and up.
+
+    `eases`, (a length, a width): a limb that is nearly straight at that length bends evenly as the way gets shorter than it, where one of
+    bones that keep their length would have its middle joint shoot out; its bones are up to a third of the width shorter meanwhile."""
 
     end: str
     to: Sequence
@@ -54,6 +57,7 @@ class Reach:
     stretch: float = 0.0
     turn: object = None
     cut: float = -.75 * math.pi
+    eases: tuple | None = None
 
 
 def hanging(out: float) -> Callable:
@@ -80,12 +84,15 @@ class Moves:
 
     @staticmethod
     def said(controls: Mapping[tuple, object]) -> "Moves":
-        """The joints' part of what a pose says, `{(joint, "turn" | "swing" | "stretch"): value}`."""
+        """The joints' part of what a pose says, `{(joint, "turn" | "swing" | "stretch" | "x" | "y"): value}`."""
         out = {"turn": {}, "swing": {}, "stretch": {}}
+        shift: dict = {}
         for (joint, what), v in controls.items():
             if what in out:
                 out[what][joint] = v
-        return Moves(**out)
+            elif what in ("x", "y"):
+                shift.setdefault(joint, [0.0, 0.0])["xy".index(what)] = v
+        return Moves(**out, shift={j: tuple(v) for j, v in shift.items()})
 
     def __add__(self, other: "Moves") -> "Moves":
         def both(a, b, how):
@@ -281,7 +288,8 @@ class Skeleton:
         for j in self.order:
             p = self.parent[j]
             if p is None:
-                place, base = (self.rest[j][0] + at[0], self.rest[j][1] + at[1]), 0.0
+                dx, dy = shift.get(j, (0.0, 0.0))
+                place, base = (self.rest[j][0] + at[0] + dx, self.rest[j][1] + at[1] + dy), 0.0
             else:
                 up, (bx, by) = out[p], self.bone(j)
                 base = aimed.get(j, up.turn + angle(j, swing)) if not loose or j not in loose else loose[j](up, angle(j, swing))
@@ -330,6 +338,10 @@ class Skeleton:
         if r.stretch:
             k = 1 + r.stretch * (m.maximum(d / near, 1.0) - 1)
             l1, l2, near = l1 * k, l2 * k, near * k
+        if r.eases is not None:
+            less = m.maximum(r.eases[0] - near, 0.0)
+            k = near / (near + less * m.exp(-less / m.maximum(r.eases[1], 1e-9)))
+            l1, l2 = l1 * k, l2 * k
         along = (l1 * l1 - l2 * l2 + near * near) / (2 * near)
         first, second, whole = math.atan2(ay, ax), math.atan2(by, bx), math.atan2(ay + by, ax + bx)
         out = self.profile or self.side[r.end]

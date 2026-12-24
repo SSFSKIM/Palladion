@@ -10,10 +10,11 @@ import pytest
 from palladion import rate
 from palladion.core import Scene, Tracker
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.rig.paces import mix
 from palladion.rig.skeleton import Skeleton
 from palladion.rig.stance import EASY, Stance, answer, leaned
 from palladion.rig.tests.test_drawings import evaluated, number
-from palladion.rig.walk import GAITS, LONGEST, NATURAL, Gait, Sole, Walk, mix
+from palladion.rig.walk import GAITS, LONGEST, NATURAL, Gait, Sole, Walk, farthest
 
 SOLE = Sole(.09, .06, .13)
 
@@ -221,7 +222,7 @@ def test_a_step_is_as_long_as_the_gait_lets_the_legs_reach(name) -> None:
     for by in (1.0, 1.5, 2.0):
         g = GAITS[name].pushed(by)
         w = Walk(s, 4.0, g, sole=SOLE)  # its own stride is no question
-        far = w._farthest(g)
+        far = farthest(g, w.leg, w.sole)
         assert g.stride * w.leg < .8 * far
         if by != 1.5:
             for falls in ([.99 * far * k for k in range(1, 4)], [.99 * far]):
@@ -240,7 +241,7 @@ def test_a_short_walk_takes_steps_as_long_as_a_long_one_does(name) -> None:
         w = Walk(s, far * stride, name, sole=SOLE)
         assert far / w.steps < LONGEST + 1e-6 and (w.steps == max(round(far), 1) or far / round(far) > LONGEST), far
         assert w.rows(w._grid())["y"].min() > 2.2 * low, far  # no lunge, for which the hips would have to drop
-        assert g.double < 0 or far * stride / w.steps < .8 * w._farthest(g)  # so nobody is told of a step he did not say
+        assert g.double < 0 or far * stride / w.steps < .8 * farthest(g, w.leg, w.sole)  # so nobody is told of a step he did not say
     with pytest.raises(ValueError, match="a shorter `stride`"):
         Walk(s, 5.0, NATURAL.but(stride=1.9), sole=SOLE)
 
@@ -310,3 +311,17 @@ def test_in_a_scene_a_walk_goes_by_any_ease(pld_ir, tmp_path) -> None:  # noqa: 
         n = solved(w, w.end * (1 - math.cos(math.pi * f / 48)) / 2)
         for j in out:
             assert np.allclose([number(frame[j], "value", i) for i in (0, 1)], (n[j].x, n[j].y), atol=5e-4), (f, j)
+
+
+def test_ways_of_walking_in_turn_take_steps_the_legs_can() -> None:
+    from palladion.rig import acting
+    from palladion.rig.tests.test_steady import girl
+
+    g = girl(profile="right")
+    for first in ("run", "jog", "hurried", "sneaky"):
+        for then in GAITS:
+            for by in (.7, 2.86, 3.2, 4.09, 6.5):
+                g._walks.clear()
+                assert acting.Walk(g, by=by, mood=[first, then]).steps >= 1
+    with pytest.raises(ValueError, match="names one at least"):
+        acting.Walk(g, by=1.0, mood=[])
