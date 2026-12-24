@@ -29,7 +29,8 @@ class Reader {
   bool known(P2 centre, const std::array<double, 6>& m) const;
   /// As Shader::seams has it, of a box from which `m` leads to them: 0 where the colour goes evenly.
   /// Into `chords` go the curves on which a light passes a stop, in the box's coordinates, the nearer the higher `level`.
-  double detail(P2 low, P2 high, const std::array<double, 6>& m, int level, std::vector<std::pair<P2, P2>>& chords) const;
+  /// `beside`: what all of the box's points take; null where each reads the image by itself.
+  double detail(P2 low, P2 high, const std::array<double, 6>& m, int level, const Beside* beside, std::vector<std::pair<P2, P2>>& chords) const;
   const NetReader* net() const { return net_ ? &*net_ : nullptr; }
 
  private:
@@ -52,6 +53,7 @@ class Reader {
   std::array<double, 3> normal(const Where& w) const;
   Beside from(const Rgba& image, std::uint32_t k, P2 p) const;
   std::array<double, 6> to_image(P2 p, const std::array<double, 6>& m) const;
+  void outline_small(P2 low, P2 high, const std::array<double, 6>& m, int level, std::vector<std::pair<P2, P2>>& chords, double& many) const;
   double field(P2 p, const Beside& beside) const;
   void states(P2 p, const Beside& beside, std::vector<State>& out) const;
 

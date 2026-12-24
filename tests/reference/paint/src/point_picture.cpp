@@ -381,7 +381,6 @@ Rgba beside(const Paint& g, P2 p, bool pixels) {
     Map m{};
     Rgba c;
   };
-  thread_local Last last;
   Map m;
   if (g.form && g.net) {
     const Net::Triangle& t = holds(*g.net, through(g.to_gradient, centre));
@@ -389,7 +388,13 @@ Rgba beside(const Paint& g, P2 p, bool pixels) {
   } else {
     m = map_of([&](P2 q) { return through(g.to_image, through(g.to_gradient, q)); });
   }
-  if (last.image != g.image.get() || !(last.centre == centre) || last.m != m) last = {g.image.get(), centre, m, imaged(g, m, centre, nullptr, pixels)};
+  if (!pixels) return imaged(g, m, centre, nullptr, false);
+  thread_local std::array<Last, 8> known;  // of a pixel's draws, each asked for at every point
+  thread_local std::size_t next = 0;
+  for (const Last& l : known)
+    if (l.image == g.image.get() && l.centre == centre && l.m == m) return l.c;
+  Last& last = known[next++ % known.size()];
+  last = {g.image.get(), centre, m, imaged(g, m, centre, nullptr, pixels)};
   return last.c;
 }
 // A picture's number at (x, y) of its cells, by the spline's own function, a bell three cells wide.

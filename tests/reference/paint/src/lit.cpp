@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 #include "image.h"
 
@@ -262,14 +263,66 @@ Rgba Reader::at(P2 p, const Beside& beside) const {
   return c;
 }
 
-double Reader::detail(P2 low, P2 high, const Affine& m, int level, std::vector<std::pair<P2, P2>>& chords) const {
+// The outlines and axes of what is thin against the box and in it: none of a few points need fall on it.
+void Reader::outline_small(P2 low, P2 high, const Affine& m, int level, std::vector<std::pair<P2, P2>>& chords, double& many) const {
+  const Affine to = after(paint_.from_rest, m), back = inverse(to);
+  const P2 centre = on(to, 0.5 * (low + high));
+  const double wide = high.x - low.x, high_ = high.y - low.y;
+  const double reach = 0.5 * std::hypot(std::fabs(to[0]) * wide + std::fabs(to[2]) * high_, std::fabs(to[1]) * wide + std::fabs(to[3]) * high_);
+  static const double kRound = 2.25 / std::sqrt(1 + 2.25 * 2.25);  // of a radius: past it a capsule falls evenly
+  struct Small {
+    P2 a, b;
+    double ra, rb;
+  };
+  std::vector<Small> small;
+  double thinnest = INFINITY;
+  for (const Piece& c : paint_.form->pieces) {
+    if (c.shape == Piece::Shape::Picture) continue;
+    const bool swell = c.shape == Piece::Shape::Swell;
+    const P2 a{c.from[0], c.from[1]}, b = swell ? a : P2{c.to[0], c.to[1]}, e = b - a;
+    const double ra = c.from[3], rb = swell ? ra : c.to[3], most = std::max(ra, rb), l2 = dot(e, e);
+    if (!(most > 0) || most > 2 * reach) continue;
+    const P2 off = centre - (a + (l2 > 0 ? std::clamp(dot(centre - a, e) / l2, 0.0, 1.0) : 0.0) * e);
+    if (std::sqrt(dot(off, off)) > most + reach) continue;
+    const double k = swell ? 1 : kRound;
+    small.push_back({a, b, k * ra, k * rb});
+    thinnest = std::min(thinnest, std::max(most, 1e-9 * reach));
+  }
+  constexpr std::size_t kMost = 6;
+  if (small.size() > kMost) {  // points among so many, unless they are too fine for that
+    const double ratio = reach / thinnest;
+    many = std::max(many, ratio > 10 ? INFINITY : std::max(ratio, 1.0));
+    return;
+  }
+  const auto chord = [&](P2 p, P2 q) { chords.emplace_back(on(back, p), on(back, q)); };
+  for (const Small& c : small) {
+    const P2 e = c.b - c.a;
+    const double length = std::sqrt(dot(e, e));
+    const P2 along = length > 0 ? (1 / length) * e : P2{1, 0}, n{-along.y, along.x};
+    for (const double side : {-1.0, -0.5, 0.0, 0.5, 1.0}) chord(c.a - c.ra * along + side * c.ra * n, c.b + c.rb * along + side * c.rb * n);
+    const int parts = 8 << std::min(level, 3);
+    for (const auto& [at, radius] : {std::pair(c.a, c.ra), std::pair(c.b, c.rb)}) {
+      const auto point = [&](int q) {
+        const double t = 2 * std::numbers::pi * q / parts;
+        return at + radius * P2{std::cos(t), std::sin(t)};
+      };
+      for (int q = 0; q < parts; ++q) chord(point(q), point(q + 1));
+      if (length == 0) {
+        chord(at - radius * n, at + radius * n);
+        break;
+      }
+    }
+  }
+}
+
+double Reader::detail(P2 low, P2 high, const Affine& m, int level, const Beside* given, std::vector<std::pair<P2, P2>>& chords) const {
   const P2 centre = on(m, 0.5 * (low + high));
-  const Beside about = beside(centre);
+  const auto look = [&](P2 p, std::vector<State>& out) { states(p, given != nullptr ? *given : beside(p), out); };
   const auto place = [&](double u, double v) { return P2{low.x + u * (high.x - low.x), low.y + v * (high.y - low.y)}; };
   using Grid = std::vector<std::vector<State>>;
   const auto grid_of = [&](std::size_t n) {
     Grid grid((n + 1) * (n + 1));
-    for (std::size_t k = 0; k < grid.size(); ++k) states(on(m, place(double(k % (n + 1)) / double(n), double(k / (n + 1)) / double(n))), about, grid[k]);
+    for (std::size_t k = 0; k < grid.size(); ++k) look(on(m, place(double(k % (n + 1)) / double(n), double(k / (n + 1)) / double(n))), grid[k]);
     return grid;
   };
   const Grid nine = grid_of(2);  // of the box, to its sides
@@ -282,6 +335,7 @@ double Reader::detail(P2 low, P2 high, const Affine& m, int level, std::vector<s
   };
   std::vector<Bend> bends;
   double many = 0;
+  if (paint_.form && !paint_.form->lights.empty()) outline_small(low, high, m, level, chords, many);
   for (std::size_t l = 0; l < nine[0].size(); ++l) {
     bool uneven = false;
     const auto range = [&](double State::*of, double much) {
@@ -333,7 +387,7 @@ double Reader::detail(P2 low, P2 high, const Affine& m, int level, std::vector<s
         const auto at = [&](double t) { return down ? place(double(x) * step, (double(y) + t) * step) : place((double(x) + t) * step, double(y) * step); };
         double t = f0 / (f0 - f1);
         for (int k2 = 0; k2 < 40; ++k2) {
-          states(on(m, at(t)), about, here);
+          look(on(m, at(t)), here);
           const double f = value(here);
           if (f == 0) break;
           const bool left = (f < 0) == (f0 < 0);
@@ -371,6 +425,12 @@ double Reader::detail(P2 low, P2 high, const Affine& m, int level, std::vector<s
   if (paint_.form)
     for (const Piece& c : paint_.form->pieces)
       if (c.shape == Piece::Shape::Picture) cells(c.to_picture);
+  // The image that each point reads for itself, as a smoothed one: two and a half of its pixels are a period.
+  if (paint_.image && given == nullptr) {
+    const Affine a = to_image(centre, m);
+    const double half = 0.5 * std::max(std::fabs(a[0]) * (high.x - low.x) + std::fabs(a[2]) * (high.y - low.y), std::fabs(a[1]) * (high.x - low.x) + std::fabs(a[3]) * (high.y - low.y));
+    if (half > 0.5) many = std::max(many, half / 1.25);
+  }
   return many;
 }
 

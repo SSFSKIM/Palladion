@@ -491,7 +491,9 @@ struct Window {
       w.circles.clear();
       w.chords.clear();
       // Of an image on a plane a cell is one of many to a pixel: two points to each of its pixels do.
-      if (const double periods = shader.seams(about->first, about->second, level, w.lines, w.circles, w.chords); periods > 0)
+      std::optional<lit::Beside> beside;
+      if (pixels && shader.has_beside()) beside = shader.beside(i, j, level);
+      if (const double periods = shader.seams(about->first, about->second, level, w.lines, w.circles, w.chords, beside ? &*beside : nullptr); periods > 0)
         w.detail.emplace_back(d, through != nullptr && picture.draws[d].paint.kind == Paint::Kind::Image ? periods / 3 : periods);
       w.near = w.near || !w.chords.empty();
       for (const auto& [p, q] : w.chords) {

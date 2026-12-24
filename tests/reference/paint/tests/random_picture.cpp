@@ -215,8 +215,9 @@ Paint form(Random& r, const Picture& f) {
     c.from = last;
     c.to = last = mark();
     if (r.one_in(5)) c.to[0] = c.from[0], c.to[1] = c.from[1];
+    if (r.one_in(4)) c.from[3] *= 0.05, c.to[3] *= 0.05;  // far thinner than a pixel
     c.flat = r.in(0.3, 1.5);
-    if (r.one_in(4)) c.shape = Piece::Shape::Swell, c.from[3] += 1;
+    if (r.one_in(4)) c.shape = Piece::Shape::Swell, c.from[3] += r.one_in(3) ? 0.1 : 1;
     if (r.one_in(4)) {
       c.shape = Piece::Shape::Picture;
       c.channel = r.below(2);
@@ -250,7 +251,7 @@ Paint form(Random& r, const Picture& f) {
   p.color = {r.unit(), r.unit(), r.unit(), r.one_in(3) ? r.unit() : 1};
   p.to_gradient = turned(r, 0.2);
   p.from_rest = turned(r, 0.2);
-  if (r.one_in(2)) p.image = strokes(r), p.to_image = turned(r, 1), made->stroke_reach = r.in(0, 6), made->stroke_share = r.unit(), p.wrap = {Paint::Spread(r.below(3)), Paint::Spread(r.below(3))};
+  if (r.one_in(2)) p.image = strokes(r), p.to_image = turned(r, 1.6), made->stroke_reach = r.in(0, 6), made->stroke_share = r.unit(), p.wrap = {Paint::Spread(r.below(3)), Paint::Spread(r.below(3))};
   p.form = std::move(made);
   return p;
 }
@@ -288,7 +289,7 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
       // Another picture, turned and scaled, blurred by half a pixel to a dozen of the frame's.
       Paint& p = d.paint;
       p.kind = Paint::Kind::Soft;
-      p.source = std::make_shared<const Picture>(random_picture(r.next(), {.strokes = true, .gradients = false, .groups = false, .images = wants.images}));
+      p.source = std::make_shared<const Picture>(random_picture(r.next(), {.strokes = true, .gradients = false, .groups = false, .images = wants.images, .lit = wants.lit}));
       const double turn = r.in(0, 6.3), k = std::exp(r.in(-0.5, 0.5)), blur = std::exp(r.in(std::log(0.5), std::log(12.0)));
       p.to_gradient = {k * std::cos(turn), k * std::sin(turn), -k * std::sin(turn), k * std::cos(turn), r.in(-3, 12), r.in(-3, 8)};
       p.sigma = {k * blur, k * blur * (r.one_in(2) ? 1 : r.in(0.5, 2))};

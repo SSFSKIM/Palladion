@@ -482,10 +482,13 @@ struct Maker {
         if (!back) refuse(i, "a picture of heights laid flat");
         const double w = q.picture->width, h = q.picture->height;
         q.to_picture = times(Affine{w / c.width, 0, 0, -h / c.height, 0, h}, *back);
+        // On a net its place leads to the drawing at rest, the use's own place in it, and not to the form's space.
+        if (used.net != nullptr) q.to_picture = times(q.to_picture, used.place);
       }
       out->pieces.push_back(std::move(q));
     }
     for (const auto& l : f.lights) {
+      if (l.stops.empty()) continue;  // no colour at all, as of a gradient without stops
       Paint::Form::Light q;
       q.stops = stops_of(i, l.stops);
       q.space = space_of(l.interpolation);
@@ -497,6 +500,9 @@ struct Maker {
     }
     if (!f.strokes.is_zero()) {
       out->stroke_reach = f.stroke_reach, out->stroke_share = f.stroke_share;
+      if (p.net && f.stroke_share != 0)
+        for (const Net::Triangle& t : p.net->triangles)
+          if (cross(t.rest[1] - t.rest[0], t.rest[2] - t.rest[0]) == 0) refuse(i, "strokes on a net with a triangle that had no area at rest");
       p.wrap = {spread_of(f.strokes_u), spread_of(f.strokes_v)};
       with_image(i, p, f.strokes, f.strokes_place);
     }

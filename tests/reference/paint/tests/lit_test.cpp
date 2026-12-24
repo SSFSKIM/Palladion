@@ -128,6 +128,48 @@ TEST(Lit, AFieldBetweenTwoLamps) {
   }
 }
 
+// A form at rest: its picture of heights goes through the use's place once, and then through the net. The heights rise to the
+// right and the light comes from the left, but within a cell of the picture's sides they are level and take none.
+TEST(Lit, APictureOfHeightsAtRest) {
+  Box b;
+  std::vector<std::uint16_t> v;
+  for (int j = 0; j < 16; ++j)
+    for (int i = 0; i < 16; ++i) v.push_back(std::uint16_t(i < 8 ? 2000 * i : 14000 + 1000 * (i - 7)));
+  S::FormPieceT piece;
+  piece.shape = S::FormShape::Picture;
+  piece.picture = std::make_unique<S::ResourceRef>(b.s.ref(number_data(16, 16, 1, v)));
+  piece.width = piece.height = 1;
+  piece.high = 65.535 / 16;  // 1000 a cell is a slope of 1
+  const auto n = [&](double w) { return b.s.b.constant(w).id; };
+  const auto form = b.s.form({n(0), n(0), n(0), n(0)}, {piece});
+  const auto paint = b.s.form_paint(form, {0, 0, 0});
+  // Lit where the slope is above 3/4.
+  b.s.form_light(paint, b.s.form_lamp({-1, 0, 0}, 0, S::FormLampKind::Far), b.s.stop_list({{0, {1, 1, 1}}, {0.5, {1, 1, 1}}, {0.5, {0, 0, 0}, 0}}), 0.6);
+  // At rest it fills (-1, -1) to (1, 1), and the drawing is half as wide now: a cell is 1/16.
+  b.s.paint_with(b.node, true, paint, S::PaintUnit::Rest, Six{2, 0, 0, 2, -1, -1});
+  b.s.lies_on(b.node, b.net({-1, -1, 1, -1, 1, 1, -1, 1}, {-0.5, -1, 0.5, -1, 0.5, 1, -0.5, 1}, {0, 1, 2, 0, 2, 3}));
+  const FlatFrame f = b.draw();
+  EXPECT_NEAR(at(f, -0.25, 0.3).v, 1, 1e-6);
+  EXPECT_NEAR(at(f, 0.25, 0.3).v, 1, 1e-6);
+  EXPECT_NEAR(at(f, 0.48, 0.3).v, 0, 1e-6);
+  EXPECT_NEAR(at(f, -0.48, 0.3).v, 0, 1e-6);
+  EXPECT_NEAR(at(f, 0.42, 0.3).v, 1, 1e-6);
+}
+
+TEST(Lit, StrokesOnATriangleThatHadNoAreaAreNamed) {
+  Box b;
+  const auto n = [&](double w) { return b.s.b.constant(w).id; };
+  const auto paint = b.s.form_paint(b.s.form({n(0), n(0), n(0), n(1)}, {S::FormPieceT{}}), {0, 0, 0});
+  auto& t = *b.s.pkg->composition->nodes[paint]->kind.AsFormPaint();
+  t.strokes = std::make_unique<S::PaintUseT>();
+  t.strokes->node = b.s.image_paint(image_data(1, 1, {255, 192, 128, 255}));
+  t.stroke_reach = 0.25, t.stroke_share = 1;
+  b.s.form_light(paint, b.s.form_lamp({0, 0, 2}, 0, S::FormLampKind::Far), b.dark_to_light(), 1.6);
+  b.s.paint_with(b.node, true, paint, S::PaintUnit::Rest);
+  b.s.lies_on(b.node, b.net({-1, -1, 0, -1, 1, -1}, {-3, -3, 9, -3, -3, 9}, {0, 1, 2}));
+  EXPECT_THROW(b.draw(), Refused);
+}
+
 TEST(Lit, ABallUnderAFarLampAndANearOne) {
   const auto ball = [](Box& b) {
     S::FormPieceT piece;

@@ -49,10 +49,11 @@ class Shader {
     double radius;
     const Shader* of;
   };
+  /// `beside`: what is read once for all of the rectangle, if anything is.
   /// Returns how much detail crosses it that isn't named, in units of which a fifth hides nothing from a few points:
   /// periods of a repeated gradient, ten sigmas of a blur, two and a half pixels of a smoothed image; 0 where there is so
   /// little that a few points see it.
-  double seams(P2 lo, P2 hi, int level, std::vector<Line>& lines, std::vector<Circle>& circles, std::vector<std::pair<P2, P2>>& chords) const;
+  double seams(P2 lo, P2 hi, int level, std::vector<Line>& lines, std::vector<Circle>& circles, std::vector<std::pair<P2, P2>>& chords, const lit::Beside* beside = nullptr) const;
   /// The gradient's coordinates to pixels (of a Radial with a seam).
   P2 to_pixels(P2 g) const;
 

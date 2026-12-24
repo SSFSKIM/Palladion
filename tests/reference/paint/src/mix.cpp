@@ -257,14 +257,14 @@ bool Shader::nothing(P2 low, P2 high) const {
   return !field_->reaches(c - h, c + h);
 }
 
-double Shader::seams(P2 low, P2 high, int level, std::vector<Line>& lines, std::vector<Circle>& circles, std::vector<std::pair<P2, P2>>& chords) const {
+double Shader::seams(P2 low, P2 high, int level, std::vector<Line>& lines, std::vector<Circle>& circles, std::vector<std::pair<P2, P2>>& chords, const lit::Beside* beside) const {
   if (constant_) return 0;
   if (lit_) {
     const NetReader::Shown shown = lit_->net() ? lit_->net()->shown(low, high, draw_->paint.to_gradient) : NetReader::Shown{};
     if (shown.edges.size() <= kMostEdges)
       for (const auto& [p, q] : shown.edges) lines.push_back(line_through(p, q));
     return std::max({shown.beyond ? 1.0 : 0.0, shown.edges.size() > kMostEdges ? std::sqrt(double(shown.edges.size())) : 0.0,
-                     lit_->detail(low, high, draw_->paint.to_gradient, level, chords)});
+                     lit_->detail(low, high, draw_->paint.to_gradient, level, beside, chords)});
   }
   if (bent_) return seams_on_net(low, high, lines, circles);
   if (field_ || image_) {
