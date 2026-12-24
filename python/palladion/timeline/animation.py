@@ -40,7 +40,6 @@ lagged group.
 
 from __future__ import annotations
 
-import contextlib
 import contextvars
 import copy as _copy
 import functools
@@ -51,11 +50,11 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from palladion.compat import idioms
-from palladion.expr import Expr, call_site
+from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import guard_score as _guard_score
-from palladion.rate import _is_pure, linear, smooth
+from palladion.rate import linear, smooth
 from palladion.mobject.handle import Mobject, family_nodes, take
 from palladion.core import PLACING, Node
 from palladion.mobject import edits
@@ -63,31 +62,6 @@ from palladion.mobject.plain_reads import SEQ
 
 _IN_CALL = False
 _stepping.register(globals())
-
-
-_RATED: list = [None]  # what `rated` has worked out in the compile under way
-
-
-@contextlib.contextmanager
-def rates_kept():
-    """Around a compile, in which every member of a group asks its rate function the same."""
-    before, _RATED[0] = _RATED[0], {}
-    try:
-        yield
-    finally:
-        _RATED[0] = before
-
-
-def rated(rate, p):
-    """`rate(p)`: in a compile, one of `palladion.rate`'s own is traced once for each expression `p`. An author's function
-    is called each time: it may draw a random number, count its calls or read what `changes` set."""
-    kept = _RATED[0]
-    if kept is None or type(p) is not Expr or not _is_pure(rate):
-        return rate(p)
-    got = kept.get((id(rate), id(p)))
-    if got is None:
-        got = kept[id(rate), id(p)] = rate(p), rate, p  # both held, so that neither id becomes another's
-    return got[0]
 
 
 def _refuse_played_edit() -> None:
@@ -676,9 +650,9 @@ class Animation(Item):
         (`Animation.get_sub_alpha`)."""
         lag = self.lag_ratio
         if count <= 1 or lag == 0:
-            return rated(self.rate_func, p)
+            return self.rate_func(p)
         full = (count - 1) * lag + 1
-        return rated(self.rate_func, p * full - index * lag)
+        return self.rate_func(p * full - index * lag)
 
     def changes(self) -> list[Change]:
         """Per node and property, the value as a function of linear progress and the

@@ -39,7 +39,7 @@ import contextlib
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from fractions import Fraction
-from functools import cached_property, cmp_to_key, partial
+from functools import cached_property, cmp_to_key
 
 from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node, Shader
@@ -49,8 +49,7 @@ from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp, NodeKind
 
-from .animation import (_STAND_INS, TRANSFORM, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played, rated,
-                        rates_kept)
+from .animation import _STAND_INS, TRANSFORM, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
 from .composition import AnimationGroup, Succession, _called, _finish_of, _has_sequence, _reads_live, _written
 from .fixed_points import FixedPoints
 from .replacements import _ACTIVE as _REPLACEMENTS
@@ -613,8 +612,7 @@ class Compiler(PresenceMixin):
     def compile(self) -> None:
         from palladion.mobject import plain_reads
 
-        # The compile's own reads, and the author's code it runs, are not the author's script.
-        with plain_reads.Off(), rates_kept():
+        with plain_reads.Off():  # the compile's own reads, and the author's code it runs, are not the author's script
             self._compile()
 
     def _compile(self) -> None:
@@ -1977,8 +1975,7 @@ class Compiler(PresenceMixin):
         inside = mode in (_Write.MAP, _Write.SET, _Write.KEEP)  # the edit is the binding's, no clip
         if c.tween is not None and not relative and not inside:
             start, end, rate = c.tween
-            clip = node.tween(c.prop, start=start, to=end, during=interval, release=release, site=site,
-                              rate=None if rate is None else partial(rated, rate))
+            clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, release=release, site=site)
             self._exprs(clip)
             if not release and c.prop in TRANSFORM:
                 self.moves.record(self, c, interval, clip, lambda p, *cur: tuple(c.value(p, cur)))

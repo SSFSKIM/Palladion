@@ -54,7 +54,7 @@ from palladion.animation.fading import unwrapped
 from palladion.core import PLACING
 from palladion.expr import Expr
 from palladion.mobject.lag import is_typeset, lag_units
-from palladion.timeline.animation import Change, _handles_only, rated
+from palladion.timeline.animation import Change, _handles_only
 
 from .morphing import child_key
 
@@ -233,7 +233,7 @@ class FadeTransform(ManimAnimation):
         out = []
         for g in ghosts:
             def shape(t, forward=g.forward):  # the edit's progress at the rate function's argument t
-                r = rated(self.rate_func, 1 - t if self.reverse_rate_function else t)
+                r = self.rate_func(1 - t if self.reverse_rate_function else t)
                 return r if forward else 1.0 - r
 
             chain = g.chain

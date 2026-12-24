@@ -63,7 +63,7 @@ from __future__ import annotations
 
 from palladion.mobject.lag import is_typeset
 from palladion.rate import smooth
-from palladion.timeline.animation import Animation, rated
+from palladion.timeline.animation import Animation
 from palladion.timeline.composition import Succession
 from palladion.mobject.animate import _recorded
 
@@ -163,7 +163,7 @@ class ManimAnimation(HandOver, Animation):
             return super().alpha(p, index, count)
         lag = self.lag_ratio
         full = (count - 1) * lag + 1
-        return rated(self.rate_func, 1 - (p * full - index * lag))
+        return self.rate_func(1 - (p * full - index * lag))
 
     def _members_needed(self) -> list:
         """A text or an equation given by itself is drawn by its letters under a lag, which
