@@ -49,6 +49,9 @@ def preorder(root: N.Node) -> list[tuple[N.Node, int]]:
 # Whether a scene that states a lamp, and nothing from all round, gets an automatic fill: with the renderers' first
 # drawing of one, since the build refuses what none draws.
 DEFAULT_FILL = False
+# Whether a sun or a rectangle that says nothing about shadows casts them. It turns on together with DEFAULT_FILL, which
+# lights what then lies in shadow; until then a lamp casts where it states `casts_shadows=True`.
+DEFAULT_SHADOWS = False
 
 
 def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) -> list[N.Node]:

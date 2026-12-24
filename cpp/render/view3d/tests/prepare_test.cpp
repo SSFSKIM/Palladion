@@ -409,6 +409,37 @@ TEST(View3dPrepare, EmptyOutlinesKeepTheirSlotsAndMapsRetainSubpixelPrecision) {
   }
 }
 
+// Under a camera that stands, a card that stands has the records of the first step: those that each step would give it.
+TEST(View3dPrepare, ACardThatStandsHasOneStepsRecordsAtEach) {
+  const auto records = [](bool apart, std::uint32_t which) {
+    scene::DescriptionBuilder b;
+    auto view = ortho();
+    view.steps[0].projection = schema::Projection::Perspective, view.steps[0].vertical_fov = 0.7f;
+    b.view(view);
+    auto moved = identity, tilt = identity;
+    moved[12] = 0.25f, tilt[2] = 0.3f, tilt[14] = 0.125f;
+    auto second = square();
+    second.transform[4] = 1;
+    for (std::uint32_t c = 0; c < 3; ++c)
+      b.card(c == which ? std::vector<scene::Mat4>{identity, moved} : std::vector<scene::Mat4>(apart ? 2 : 1, tilt),
+             RadiometricDomain::DisplayReferred, {square(), second}, 42);
+    b.overlay_step({});
+    return prepare_view(*b.finish(), preset(), {});
+  };
+  for (std::uint32_t which = 0; which < 3; ++which) {
+    const auto got = records(false, which), want = records(true, which);
+    ASSERT_EQ(got.steps3d, 2u);
+    ASSERT_EQ(got.record_count, 1u + 2 * 3 + 6);
+    ASSERT_EQ(got.records.size(), want.records.size());
+    EXPECT_EQ(std::memcmp(got.records.data(), want.records.data(), got.records.size() * sizeof got.records[0]), 0) << which;
+    ASSERT_EQ(got.glyphs.size(), 6u);
+    EXPECT_EQ(std::memcmp(got.glyphs.data(), want.glyphs.data(), got.glyphs.size() * sizeof got.glyphs[0]), 0) << which;
+    const auto* second = got.records.data() + got.record_count;
+    for (std::uint32_t c = 0; c < 3; ++c)
+      EXPECT_EQ(std::memcmp(&second[1 + c], &got.records[1 + c], sizeof got.records[0]) == 0, c != which) << which << " " << c;
+  }
+}
+
 // The analytic filter sees the whole pixel, not four point samples of the
 // outline. The proxy must launch it at every lane of this positive pixel.
 // Check the prepared vertex inputs, not a second implementation of padding.

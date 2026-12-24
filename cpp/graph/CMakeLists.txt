@@ -70,6 +70,10 @@ pld_graph_test(pld_graph_defined_test SOURCES tests/defined_test.cpp DEPS pld_gr
 # production, a producer's unit and a retry, and what is refused.
 pld_graph_test(pld_graph_table_test SOURCES tests/table_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
 
+# An own slot a frame has none of (Sizes::absent): each form of a work against a member that never declared the slot, what
+# is refused, and a retry.
+pld_graph_test(pld_graph_absent_test SOURCES tests/absent_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+
 # pld-graph: a graph, its plan and an instance printed; what planning costs on the CPU (the M2 report's figures). Over
 # the test kinds and the stand-ins on the trace device; not a test, and in no production library.
 add_executable(pld-graph tools/pld_graph.cpp)

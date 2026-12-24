@@ -141,9 +141,15 @@ inline constexpr std::uint64_t kFitOwnPs = 25'000'000'000;
 ///                     table.slang; each chunk's range and the pictures' handles are in its row of the pass's table
 ///                     (PassTemplate::table)
 ///   g.sum.false       the same, a word its kernel adds left out of every row (the negative control)
+///   g.pane            {in}, {seed, pane}: in, and a pane of that seed over it where `pane` is not 0, made by a pass of
+///                     its own and judged, over shaders/graph/absent.slang; else the frame has none of its slots
+///                     (Sizes::absent)
+///   g.pane.never      the same with no pane, whatever its parameter: it declares neither slot, pass nor judged point
 void register_lifetime(Registry& r);
 /// What g.ink {seed} says of a texel of a picture `width` wide: the ink of a stored tile, zeros in an empty one.
 std::array<float, 4> ink_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t seed);
+/// What g.pane {seed, 1} adds to a texel of a picture `width` wide.
+std::array<float, 4> pane_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t seed);
 
 /// The recycle arm's kinds (recycle_arm.h), an extension of the world like the lifetime's, over shaders/graph/
 /// recycle.slang, with y10.v1 (register_engine_forms):
