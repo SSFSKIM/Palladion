@@ -515,7 +515,7 @@ TEST(View3dPrepare, LinesOnASurfaceAreAnEntryAfterItsImages) {
   both.maps.push_back(m), none.lines.reset();
   scene::DescriptionBuilder b;
   b.view(ortho());
-  for (auto* o : {&d, &both, &none}) scene::seal(*o), b.draw3(*o);
+  for (const auto* o : {&d, &both, &none}) b.draw3(*o);
   const auto p = prepare_view(*b.finish(), preset(), {});
   ASSERT_EQ(p.images.size(), 2u);
   EXPECT_EQ(p.images[1].first, p.images[0].first + 2);
