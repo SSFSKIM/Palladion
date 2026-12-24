@@ -465,7 +465,8 @@ TEST_F(FilmTest, FramesThatWaitForAShotsFirstHaveTheir2DLaidOut) {
       std::pair<std::size_t, std::size_t> n;
       for (const auto& c : frames.at(pos)->contexts)
         for (const auto& step : c->description->overlay) {
-          const auto &today = c->producers.overlay, &next = c->producers.coverage;
+          const auto* today = c->producers.overlay.get();
+          const auto* next = c->producers.coverage.get();
           ++n.first;
           n.second += today ? today->find(step->hash) != nullptr : next->find(step->hash) || next->find_front(step->hash);
         }
