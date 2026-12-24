@@ -526,10 +526,15 @@ struct Sizes {
   /// declared them does: the same bytes, passes and memory. An index past the fragment's slots is refused.
   ///
   /// An absent slot takes no memory, whatever `slots`, `reserve` and `extents` say of it, and its uses fall out of every
-  /// pass: a record callback finds the use empty (RecordContext::uses), as for an absent input. A pass that declares a
-  /// write, and writes only absent slots, is not emitted, and counts nowhere: no estimate, no limit, no chunk, no count
-  /// asked of `counts`. Every other pass is emitted, one that only read them too. The graph goes no further: a slot
-  /// nothing but such a pass read is still written, unless it is named here as well.
+  /// pass: a record callback finds the use empty (RecordContext::uses), as for an absent input, and leaves out what
+  /// needed the slot. That may be a whole dispatch, one whose indirect arguments the slot held, say: the pass's estimate
+  /// still counts it (Cost::dispatches), and even a Calibrated one may then record fewer than it declares.
+  ///
+  /// A pass that declares a write, and writes only absent slots, is not emitted, and counts nowhere: no estimate, no
+  /// limit, no chunk, no count asked of `counts`. The graph goes no further: a slot nothing but such a pass read is still
+  /// written, unless it is named here as well. Every other pass is emitted unless it has no chunks (CutAxis, an extent of
+  /// 0). So of two passes that write one slot, one of them another slot too that only some frames have, a frame has one
+  /// or the other as a complementary set (Fragment::complements).
   ///
   /// Refused by name (Defect), since no pass or judge can do without the slot:
   ///   - an emitted pass that has it as a target of its rasteriser (a colour or a depth target);
