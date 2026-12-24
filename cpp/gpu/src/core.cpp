@@ -51,7 +51,6 @@ struct InstrumentCounters {
     std::atomic<uint64_t> hooks{0}, hookNs{0}, hookMaxNs{0};
     std::atomic<uint64_t> admissions{0}, admissionsWaited{0}, walkVisits{0};
     std::atomic<uint64_t> ticketCalls{0}, waitsNothingScheduled{0}, batches{0}, loansDeclined{0};
-    std::atomic<uint64_t> nullPointersPushed{0};
     std::atomic<uint64_t> recordLockWaits{0}, recordLockWaitNs{0}, submitLockWaits{0}, submitLockWaitNs{0};
     std::atomic<uint64_t> lockHoldMaxNs{0};
     std::atomic<uint64_t> backendAllocs[kMemKinds], backendFrees[kMemKinds], backendFreesOffReclaimThread{0};
@@ -164,7 +163,7 @@ Instruments instruments() {
     o.hooks = inst.hooks, o.hookNs = inst.hookNs, o.hookMaxNs = inst.hookMaxNs;
     o.admissions = inst.admissions, o.admissionsWaited = inst.admissionsWaited, o.walkVisits = inst.walkVisits;
     o.ticketCalls = inst.ticketCalls, o.waitsNothingScheduled = inst.waitsNothingScheduled, o.batches = inst.batches;
-    o.loansDeclined = inst.loansDeclined, o.nullPointersPushed = inst.nullPointersPushed;
+    o.loansDeclined = inst.loansDeclined;
     o.recordLockWaits = inst.recordLockWaits, o.recordLockWaitNs = inst.recordLockWaitNs;
     o.submitLockWaits = inst.submitLockWaits, o.submitLockWaitNs = inst.submitLockWaitNs;
     o.lockHoldMaxNs = inst.lockHoldMaxNs, o.holdsTimed = inst.timeHolds.load();
@@ -182,7 +181,7 @@ void resetInstruments() {
                     &inst.hookNs, &inst.hookMaxNs, &inst.admissions, &inst.admissionsWaited, &inst.walkVisits, &inst.ticketCalls,
                     &inst.waitsNothingScheduled, &inst.batches, &inst.loansDeclined, &inst.endedOnHost, &inst.recordLockWaits,
                     &inst.recordLockWaitNs, &inst.submitLockWaits, &inst.submitLockWaitNs, &inst.lockHoldMaxNs,
-                    &inst.backendFreesOffReclaimThread, &inst.nullPointersPushed})
+                    &inst.backendFreesOffReclaimThread})
         a->store(0);
     for (size_t k = 0; k < kMemKinds; ++k) inst.backendAllocs[k] = 0, inst.backendFrees[k] = 0;
     for (size_t r = 0; r < kRoles; ++r) inst.lockWaits[r] = 0, inst.lockWaitNs[r] = 0;
@@ -5368,19 +5367,6 @@ void RecordingImpl::drop() {
 
 // ---- Passes ---------------------------------------------------------------------------------------------------------
 
-// FOR THE SWEEP, which goes before this lands: with PALLADION_NULL_PUSH=report set, a finding is counted, named once and
-// let pass. Returns whether it was.
-bool onlyReported(const std::string& what) {
-    static const bool report = std::getenv("PALLADION_NULL_PUSH") != nullptr;
-    if (!report) return false;
-    inst.nullPointersPushed.fetch_add(1, std::memory_order_relaxed);
-    static std::mutex m;
-    static std::set<std::string> said;
-    std::lock_guard<std::mutex> l(m);
-    if (said.insert(what).second) std::fprintf(stderr, "palladion gpu: NULL PUSH %s\n", what.c_str());
-    return true;
-}
-
 // A pass's calls take no lock: the recording's graph and bindings are fixed once a pass can open, and one list (with
 // its open pass) is used by one thread at a time. What an open pass names of its slots, while its recording is live:
 // after a stop, nothing (gpu.h, PassEncoder).
@@ -5497,7 +5483,6 @@ bool PassImpl::pointers(const Pipeline& p, const void* push, uint32_t pushBytes,
         why += ends ? ": a push of " + std::to_string(pushBytes) + " bytes ends before pointer " + f.name
                     : " is pushed a null pointer in " + f.name;
         why += ", at byte " + std::to_string(f.offset) + ", which its entry reads";
-        if (onlyReported(why + " [" + p.module().id + "]")) continue;
         r.refuseOnRecorder(std::move(why), true);
         return false;
     }
@@ -5510,7 +5495,7 @@ bool PassImpl::isUse(uint32_t use, const char* call) const {
     if (use < n) return true;
     std::string why = std::string(call) + ": pass " + r.passName(pass) + ": use " + std::to_string(use) + " is not one of the pass's " +
                       std::to_string(n);
-    if (!onlyReported(why)) r.refuseOnRecorder(std::move(why), true);
+    r.refuseOnRecorder(std::move(why), true);
     return false;
 }
 
