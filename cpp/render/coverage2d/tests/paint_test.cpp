@@ -332,7 +332,7 @@ TEST(CoveragePaint, Blends) {
   std::uniform_real_distribution<double> u(0, 1);
   const auto pick = [&](int i) { return i % 4 == 0 ? 1. : i % 4 == 1 ? 0. : u(rng); };
   for (int i = 0; i < 20000; ++i)
-    for (uint32_t mode = BLEND_NORMAL; mode <= BLEND_SOFT_LIGHT; ++mode) {
+    for (uint32_t mode = BLEND_NORMAL; mode <= BLEND_ATOP; ++mode) {
       const double ab = pick(int(rng())), as = pick(int(rng()));
       C4 below{0, 0, 0, tier0::to_fixed(float(ab))}, top{0, 0, 0, tier0::to_fixed(float(as))};
       std::array<double, 3> cb, cs;
@@ -343,11 +343,12 @@ TEST(CoveragePaint, Blends) {
       const C4 got = blend(mode, below, top);
       const double tight = mode == BLEND_SOFT_LIGHT && ab < .01 ? 1e-4 : 2e-6;
       for (size_t k = 0; k < 3; ++k) {
-        const double want = mode == BLEND_PLUS ? std::min(1., cb[k] * ab + cs[k] * as)
+        const double want = mode == BLEND_PLUS   ? std::min(1., cb[k] * ab + cs[k] * as)
+                            : mode == BLEND_ATOP ? cs[k] * as * ab + cb[k] * ab * (1 - as)
                                                : cs[k] * as * (1 - ab) + cb[k] * ab * (1 - as) + as * ab * straight_blend(mode, cb[k], cs[k]);
         ASSERT_NEAR(got[k] * 0x1p-24, want, tight) << "mode " << mode << " below " << cb[k] << "," << ab << " top " << cs[k] << "," << as;
       }
-      ASSERT_NEAR(got[3] * 0x1p-24, mode == BLEND_PLUS ? ab : as + ab - as * ab, 1e-6);
+      ASSERT_NEAR(got[3] * 0x1p-24, BLEND_KEEPS(mode) ? ab : as + ab - as * ab, 1e-6);
     }
 }
 

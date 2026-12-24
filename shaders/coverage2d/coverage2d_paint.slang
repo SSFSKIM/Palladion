@@ -23,15 +23,15 @@ struct Drawn {
 Drawn solidOf(uint4 v, float keep, uint what) {
     Drawn r = { v, float4(keep), BLEND_NORMAL };
     if (PAINTS != 0) r.mode = PAINT_BLEND(what);
-    if (r.mode != BLEND_NORMAL) r.keep = float4(r.mode == BLEND_PLUS ? 1.0f : float(kOne - v.w) * asfloat(0x33800000u));
+    if (r.mode != BLEND_NORMAL) r.keep = float4(BLEND_KEEPS(r.mode) ? 1.0f : float(kOne - v.w) * asfloat(0x33800000u));
     return r;
 }
 
 // Is the mean of blends the blend of the means (paint.h)? Under any other a tile's pixels are complex from one edge on.
-bool linearBlend(uint mode) { return PAINTS == 0 || mode == BLEND_NORMAL || mode == BLEND_SCREEN || mode == BLEND_MULTIPLY; }
+bool linearBlend(uint mode) { return PAINTS == 0 || mode == BLEND_NORMAL || mode == BLEND_SCREEN || mode == BLEND_MULTIPLY || mode == BLEND_ATOP; }
 
 #if PAINTS
-static const uint BLEND_SCALE = 8u;  // no draw's: the colour below times the alpha (a mask)
+static const uint BLEND_SCALE = 9u;  // no draw's: the colour below times the alpha (a mask)
 
 // A draw's row (paint_layout.h).
 struct Row {
@@ -418,6 +418,7 @@ uint4 blend(uint mode, uint4 d, uint4 s) {
     }
     if (mode == BLEND_SCALE) return mulFixed4(d, s.w);
     if (mode == BLEND_PLUS) return uint4(min(d.xyz + s.xyz, kOne), d.w);
+    if (mode == BLEND_ATOP) return uint4(min(mulFixed4(s, d.w).xyz + mulFixed4(d, kOne - s.w).xyz, kOne), d.w);
     const uint as_ = s.w, ab = d.w, both = mulFixed(as_, ab);
     uint4 r = uint4(0u);
     // Neither loop nor switch is unrolled, here and where fragments are blended: each copy costs the driver a second.
@@ -471,7 +472,7 @@ Drawn drawnBy<let RARE : bool>(uint* table, uint4* places, uint64_t* products, R
     if ((what & 255u) != 0u) {
         uint4 alpha = uint4(r.color.w);
         if (RARE && kind == PAINT_PICTURE && (what & PICTURE_POINTS) != 0u) alpha = alphasAt(places, row, pixel, p.at);
-        r.keep = r.mode == BLEND_PLUS ? float4(1.0f) : float4(kOne - alpha) * asfloat(0x33800000u);
+        r.keep = BLEND_KEEPS(r.mode) ? float4(1.0f) : float4(kOne - alpha) * asfloat(0x33800000u);
     }
     return r;
 }

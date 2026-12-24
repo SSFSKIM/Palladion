@@ -697,6 +697,7 @@ struct Maker {
       case S::BlendMode::Lighten: return Blend::Lighten;
       case S::BlendMode::Overlay: return Blend::Overlay;
       case S::BlendMode::SoftLight: return Blend::SoftLight;
+      case S::BlendMode::Atop: return Blend::Atop;
     }
     throw Refused("a blend mode without a name");
   }

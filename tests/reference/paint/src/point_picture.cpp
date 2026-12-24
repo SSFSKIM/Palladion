@@ -269,6 +269,10 @@ double product_of(Blend mode, double cs, double as, double cb, double ab) {  // 
 Rgba laid(Rgba on, Rgba s, Blend mode) {
   if (mode == Blend::Plus)
     return {std::fmin(on.r + s.r, 1), std::fmin(on.g + s.g, 1), std::fmin(on.b + s.b, 1), on.a};
+  if (mode == Blend::Atop) {
+    const auto on_it = [&](double b, double c) { return std::fmin(c * on.a + b * (1 - s.a), 1); };
+    return {on_it(on.r, s.r), on_it(on.g, s.g), on_it(on.b, s.b), on.a};
+  }
   const auto one = [&](double b, double c) {
     if (mode == Blend::Normal) return std::fmin(c + b * (1 - s.a), 1);
     return std::fmin(c * (1 - on.a) + b * (1 - s.a) + product_of(mode, c, s.a, b, on.a), 1);

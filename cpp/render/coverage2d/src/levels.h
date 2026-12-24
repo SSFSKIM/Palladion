@@ -184,7 +184,7 @@ class PixelWalk {
     } else {
       lay(top.simple, [&](const C4& c) { below.simple = put(end.blend, below.simple, c); });
     }
-    if (end.blend != BLEND_PLUS)  // that covers nothing
+    if (!BLEND_KEEPS(end.blend))
       for (size_t j = 0; j < 4; ++j) below.keep[j] *= 1.f - (1.f - top.keep[j]) * let[j] * end.opacity;
     if (top.entity != kNobody && let[0] != 0) below.entity = top.entity;
     levels_.resize(levels_.size() - 1 - masked);
