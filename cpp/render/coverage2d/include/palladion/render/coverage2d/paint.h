@@ -162,21 +162,6 @@ class Nets {
   std::vector<std::tuple<ir::Hash, scene::Affine2d, uint32_t>> known_;
 };
 
-// A form under its lights (paint_layout.h), without the words of its net and lists.
-struct PlacedForm {
-  std::vector<uint32_t> words;
-  std::vector<std::shared_ptr<const ColourList>> lists;  // by light
-  uint32_t net = 0;                                      // 1 + its place among the nets
-};
-
-// What a step's draws are painted with.
-struct Placed {
-  std::vector<PlacedForm> forms;
-  std::vector<PlacedGradient> gradients;
-  std::vector<PlacedPicture> pictures;
-  Nets nets;
-};
-
 struct Paint {
   std::array<float, 4> color{};  // solid: premultiplied, encoded. A gradient: its opacity in [3]. A picture: its tint
   uint32_t entity = 0;
@@ -190,6 +175,22 @@ struct Paint {
   bool whole() const { return kind() == PAINT_PICTURE || kind() == PAINT_LAYER; }  // drawn where it reaches, by a draw without a shape of its own
   bool plain() const { return !(what & 255u); }  // solid and normal
   bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
+};
+
+// A form under its lights (paint_layout.h), without the words of its net, its lists and the row of what lies under it.
+struct PlacedForm {
+  std::vector<uint32_t> words;
+  std::vector<std::shared_ptr<const ColourList>> lists;  // by light
+  uint32_t net = 0;                                      // 1 + its place among the nets
+  std::optional<Paint> under;                            // FORM_UNDER
+};
+
+// What a step's draws are painted with.
+struct Placed {
+  std::vector<PlacedForm> forms;
+  std::vector<PlacedGradient> gradients;
+  std::vector<PlacedPicture> pictures;
+  Nets nets;
 };
 
 // Is the mean of blends the blend of the means, where one side varies?

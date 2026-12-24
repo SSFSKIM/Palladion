@@ -141,7 +141,7 @@
 // A form's record: the header; for each square cell of pixels where its pieces begin in the list and how many they are; the
 // list, in the form's order; the pieces; and the lights. Words from the record's start; binary32 unless said. The form's
 // space is that of its marks, y up.
-#define FORM_HEADER 36
+#define FORM_HEADER 48
 #define FORM_TURN 0       // what the form's x, then y, gain by a pixel along x, then along y
 #define FORM_FROM 4       // x and y at pixel 0
 #define FORM_MELT 6
@@ -161,6 +161,9 @@
 #define FORM_LIGHTS 30    // the same
 #define FORM_COUNT 31     // of lights
 #define FORM_SHIFT 32     // a cell is 1 << that many pixels wide
+#define FORM_UNDER 33     // whole: 1 where the lights lie on a paint of its own, whose row is FORM_ROW; else on FORM_BASE
+#define FORM_SHADE 36     // red, green and blue of what lies under all lights: that times (b + the fourth s), see LIGHT_FACTOR
+#define FORM_ROW 40       // PAINT_WORDS
 // A piece.
 #define PIECE_WORDS 16
 #define PIECE_FROM 0      // the first mark: x, y, z, r. A picture: whole, its place in fours of words, -, the height of 0, and what 1 adds
@@ -179,7 +182,7 @@
 #define FORM_STEEP_OUT 6.0625f  // that and one,
 #define FORM_STEEP_AT 2.46221445f  // and that one's root
 // A light.
-#define LIGHT_WORDS 16
+#define LIGHT_WORDS 20
 #define LIGHT_LAMP 0      // x, y, z
 #define LIGHT_AT 3
 #define LIGHT_SOFTNESS 4
@@ -196,6 +199,8 @@
 #define LIGHT_WHAT 15      // whole: the bits below | the list's bits << 8
 #define LIGHT_FAR 1u
 #define LIGHT_ADD 2u
+#define LIGHT_ON_BASE 4u   // its colour is of the paint under it; its list gives its alpha
+#define LIGHT_FACTOR 16    // that colour: red, green and blue times (b + the fourth s), b the paint's own colour in linear light, s = min(1, 20 Y(b))^2
 
 // The four positions of a pixel's 3D samples, from its middle.
 #define POINTS_X {-0.125f, 0.375f, -0.375f, 0.125f}

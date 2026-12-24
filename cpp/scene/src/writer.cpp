@@ -195,6 +195,10 @@ bool finite_draws(std::span<const Draw2> draws) {
       if (!std::all_of(f.base.begin(), f.base.end(), share) || !std::all_of(f.lights.begin(), f.lights.end(), [&](const FormLight& l) { return shares(*l.stops); }))
         return false;
       if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.strokes_place.begin(), f.strokes_place.end(), within)) return false;
+      if (f.surface) {
+        const Draw2 under = surface_draw(*f.surface, {});
+        if (!finite_draws({&under, 1})) return false;
+      }
     }
     if (d.rest && !std::all_of(d.rest->place.begin(), d.rest->place.end(), within)) return false;
     if (d.place == Place::InView) {

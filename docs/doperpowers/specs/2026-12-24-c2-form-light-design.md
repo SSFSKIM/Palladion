@@ -115,7 +115,7 @@ Refused at load, by node: a form without pieces, or a mark that `values` doesn't
     under all lights     shade (b + shade_sheen s)
     a light `on_base`    strength E^power (b + sheen s)        E the lamp's colour, each channel by itself
 
-both encoded again and held to 1. The light lies over what is there as before, with its stops' alpha times the surface's own: where a gradient or an image has nothing, light has nothing to lie on. The stops of such a light say its alpha alone.
+both encoded again and held to 1. Such a light lies on what is there only as far as that covers, and leaves its alpha: where a gradient or an image has nothing, light has nothing to lie on. Its stops say its alpha alone.
 
 ```
 FormLamp    + FillColor: E, base white
@@ -124,7 +124,7 @@ FormPaint   + base:PaintUse;           // null: FillColor and Opacity are the su
 FormLight   + on_base:bool; strength:double = 1; power:double = 1; sheen:double;
 ```
 
-- `base` is any paint that a shape may have but a form: a gradient, an image, a blurred picture, a field, by its own unit, so a brush texture at rest bends with the part and is lit.
+- `base` is a gradient, an image or a field, by its own unit, so a brush texture at rest bends with the part and is lit; at rest only where the form's paint is too. A blurred picture can follow; until then it is refused by name.
 - **One colour keeps its path and its cost.** Without a `base` the engine works the lights' colours out once a frame on the CPU and the kernel does what it does today. So `set_light` can write `on_base` for every shape: a lamp whose colour changes is then one property on the lamp, where it is now an expression for every stop of every light of every part.
 - With a `base` the kernel reads that paint first, with the code it has for it, and then the form with that colour in hand. Added for such a pixel: three decodes, and three encodes a light.
 - `P.Palette` stays as it is, with stops of its own colours. Such lights and those `on_base` may be mixed.
@@ -138,5 +138,7 @@ First build, sections 1 to 3:
 - The scholar, without the shadow of part on part and the dark at contacts, beside `s2_light.py` with the same left out: the same shapes of light, with their three borders within a few pixels, looked at.
 - A figure of 40 pixels shows no flicker while the lamp moves.
 - Measured on the L4: one figure of a quarter of the frame, and the full shot of three near and three far, at 1080p and 4K; frames without forms cost what they do now.
+
+For section 6: a frame of forms with one colour each costs the same with the code for a `base` in the kernel as without it. If it doesn't, forms with a base get a kernel of their own.
 
 Then the scholar's shot itself, beside the owner's film, and each of its clips that leave one thing out; and another figure under another lamp, a shot that nobody who builds this has seen.

@@ -462,12 +462,27 @@ Drawn drawnBy<let RARE : bool>(uint* table, uint4* places, uint64_t* products, R
     r.mode = PAINT_BLEND(what);
     RestPlace p = { float2(pixel), float4(1.0f, 0.0f, 0.0f, 1.0f) };
     if (RARE && (what & PAINT_BENT) != 0u) p = restAt(table + netOf(table, places, row, kind), pixel);
-    if (kind == PAINT_PICTURE) r.color = pictureAt<RARE>(places, row, pixel, p.at);
-    else if (RARE && kind == PAINT_FIELD) r.color = fieldAt(table, places, row, p);
-    else if (RARE && kind == PAINT_FORM) r.color = formAt(table, places, row, pixel, p);
-    else if (RARE && kind == PAINT_IMAGE) r.color = imageAt(places + row.at(), asfloat(row.color), fineOf(p.at));
-    else if (RARE && kind == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, row, pixel));
-    else if (kind != PAINT_SOLID) r.color = gradientAt<RARE>(table, row, p.at);
+    // Under a form's lights may lie another paint, which is read first, at rest or not by itself.
+    Row of = row;
+    RestPlace q = p;
+    uint read = kind;
+    if (RARE && kind == PAINT_FORM) {
+        read = PAINT_SOLID;
+        if (table[row.at() + FORM_UNDER] != 0u) {
+            uint4* w = (uint4*)(table + (row.at() + FORM_ROW));
+            of.color = w[0];
+            of.rest = w[1];
+            read = of.what() & 15u;
+            r.color = of.color;
+            if ((of.what() & PAINT_BENT) == 0u) q = { float2(pixel), float4(1.0f, 0.0f, 0.0f, 1.0f) };
+        }
+    }
+    if (read == PAINT_PICTURE) r.color = pictureAt<RARE>(places, of, pixel, q.at);
+    else if (RARE && read == PAINT_FIELD) r.color = fieldAt(table, places, of, q);
+    else if (RARE && read == PAINT_IMAGE) r.color = imageAt(places + of.at(), asfloat(of.color), fineOf(q.at));
+    else if (RARE && read == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, of, pixel));
+    else if (read != PAINT_SOLID) r.color = gradientAt<RARE>(table, of, q.at);
+    if (RARE && kind == PAINT_FORM) r.color = formAt(table, places, row, pixel, p, r.color);
     if ((what & 255u) != 0u) {
         uint4 alpha = uint4(r.color.w);
         if (RARE && kind == PAINT_PICTURE && (what & PICTURE_POINTS) != 0u) alpha = alphasAt(places, row, pixel, p.at);

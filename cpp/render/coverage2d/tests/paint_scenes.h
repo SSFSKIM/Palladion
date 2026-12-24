@@ -250,8 +250,23 @@ class PaintScenes {
       const double g = std::exp2(signed_(2));
       f.strokes_place = {g, 0, .2 * g, -g, signed_(half_width), signed_(half_width)};
     }
+    if (!pick(3)) {  // over another paint
+      scene::Draw2 under = d;
+      const uint32_t of = pick(3);
+      if (of == 0) image(under, half_width);
+      else if (of == 1) field(under, half_width);
+      else {
+        under.paint = pick(2) ? scene::PaintKind::Linear : scene::PaintKind::Radial, under.picture = nullptr;
+        under.gradient = gradient(under.paint == scene::PaintKind::Radial, half_width), under.color = {0, 0, 0, pick(3) ? 1 : float(unit())};
+      }
+      f.base = {}, f.surface = std::make_shared<const scene::FormSurface>(scene::FormSurface{under.paint, under.color, under.gradient, under.picture, under.field});
+      const auto factor = [&] { return std::array{3 * unit(), 3 * unit(), 3 * unit()}; };
+      f.shade = factor(), f.shade_sheen = .3 * unit();
+      for (scene::FormLight& l : f.lights)
+        if (pick(4)) l.on_base = true, l.factor = factor(), l.sheen = unit();
+    }
     d.color = {0, 0, 0, pick(2) ? 1.f : float(unit())};
-    d.gradient = nullptr, d.picture = nullptr, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
+    d.gradient = nullptr, d.picture = nullptr, d.field = nullptr, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
   }
   // Lays the paint of `d` on a net: whole, bent, folded over itself, squeezed flat, with corners that are nowhere, off the
   // frame, smaller than what it paints, or so fine that its triangles are below a pixel.
@@ -282,6 +297,11 @@ class PaintScenes {
         for (const uint32_t t : {a, b, c, b, e, c}) triangles.push_back(t);
       }
     d.rest = scene::make_rest(scene::make_rest_net(std::move(rest), std::move(triangles)), std::move(now), pick(2) ? scene::Affine2d{1, 0, 0, 1, 0, 0} : scene::Affine2d{.7, .3, -.2, 1.1, 3, -2});
+    if (d.form && d.form->surface && pick(3)) {
+      auto f = *d.form;
+      auto s = *f.surface;
+      s.at_rest = true, f.surface = std::make_shared<const scene::FormSurface>(std::move(s)), d.form = scene::make_form_use(std::move(f));
+    }
   }
   // `three`: as over a 3D scene, plus alone and no base. `soft`: two draws of three are painted by blurred pictures;
   // `images`: by images, and some of those blurred; `fields`: by light between sets of distances; `nets`: two of three lie on
