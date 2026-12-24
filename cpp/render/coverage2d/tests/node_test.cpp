@@ -381,7 +381,7 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
     const auto in = graph::instantiate(f.ic);
     ASSERT_TRUE(in.instance) << in.error;
     EXPECT_TRUE(f.fronted(*in.instance));
-    EXPECT_EQ(node_passes(in.instance->units.at(0), "coverage2d.fold").size(), opacity < 1 ? 1u : 0u);
+    EXPECT_EQ(node_passes(in.instance->units.at(0), "coverage2d.lay").size(), opacity < 1 ? 1u : 0u);
   }
   // Nor a tile's segments past what its slowest kernel is let have.
   for (const uint32_t points : {4000u, 40000u}) {
