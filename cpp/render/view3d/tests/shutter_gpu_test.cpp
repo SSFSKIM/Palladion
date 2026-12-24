@@ -2,6 +2,7 @@
 #include <array>
 
 #include "palladion/gpu/testkit.h"
+#include "palladion/scene/moments.h"
 #include "shutter_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -15,26 +16,33 @@ struct Drawer {
   std::shared_ptr<const Pipelines> pl;
   const Meshes& meshes;
   TestStore store;
-  Drawer(gpu::Device& device, const Meshes& m, const ShutterOptions& with = {}, bool tiled = false)
-      : d(device), reg(registry(false, true, tiled, with)), meshes(m), store(device) {
+  Drawer(gpu::Device& device, const Meshes& m, ShutterOptions with = {}, bool tiled = false)
+      : d(device), reg(registry(false, true, tiled, (with.middle = true, with))), meshes(m), store(device) {
     std::string why;
     pl = Pipelines::warm(*reg, d, nullptr, &why);
     EXPECT_TRUE(pl) << why;
   }
   bool wide = false;  // two views by engine.shutter.lookup, and those of a step by engine.lit3d, which shades as theirs do
   bool two_moments = false;  // a frame of eight steps that is drawn from two views is described at two, and its overlays at eight
+  bool middle = false;       // and with a step in the middle, for one view there
   std::vector<std::uint8_t> operator()(Shutter s, bool two_views = false) {
     std::vector<std::uint8_t> out;
     Frame f;
     Ask ask{.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide};
     if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
+    const bool one = two_views && middle && s.steps == 8 && !s.dims;
     if (two_views && two_moments && s.steps == 8) s.steps = 2, s.overlays = 8;
     [&] {
-      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, kWidth, kHeight), meshes, store, ask, f));
+      auto described = shutter_frame(meshes, s, kWidth, kHeight);
+      if (one) described = scene::with_middle(*described);
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, described, meshes, store, ask, f));
       if (wide) {
         ASSERT_EQ(f.ran().contains(s.shapes || s.covered_shape ? "shutter.given" : "shutter.given.rigid"), two_views && !s.dims);
-      } else ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views && !s.dims);
+      } else {
+        const std::string member = one ? kShutterMiddle : "shutter.lookup";
+        ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? member : member + ".opaque"), two_views && !s.dims);
+      }
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
     }();
     EXPECT_EQ(out.size(), std::size_t(kWidth) * kHeight * 4);
@@ -48,15 +56,15 @@ double rms(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& 
   return std::sqrt(sum / double(a.size()));
 }
 
-// Each by engine.shutter from a frame described at eight steps and at two, and by engine.shutter.lookup over views that
+// Each by engine.shutter from a frame described at eight steps and at two, from one view in the middle, and by engine.shutter.lookup over views that
 // other nodes draw and light.
-enum class Views { Own, OfTwoMoments, Given };
+enum class Views { Own, OfTwoMoments, Middle, Given };
 class ShutterGpu : public ::testing::TestWithParam<Views> {
  protected:
-  static void set(Drawer& d) { d.wide = GetParam() == Views::Given, d.two_moments = GetParam() == Views::OfTwoMoments; }
+  static void set(Drawer& d) { d.wide = GetParam() == Views::Given, d.two_moments = GetParam() == Views::OfTwoMoments || GetParam() == Views::Middle, d.middle = GetParam() == Views::Middle; }
 };
-std::string name_of(const ::testing::TestParamInfo<Views>& p) { return std::array{"Own", "OfTwoMoments", "Given"}[std::size_t(p.param)]; }
-INSTANTIATE_TEST_SUITE_P(Views, ShutterGpu, ::testing::Values(Views::Own, Views::OfTwoMoments, Views::Given), name_of);
+std::string name_of(const ::testing::TestParamInfo<Views>& p) { return std::array{"Own", "OfTwoMoments", "Middle", "Given"}[std::size_t(p.param)]; }
+INSTANTIATE_TEST_SUITE_P(Views, ShutterGpu, ::testing::Values(Views::Own, Views::OfTwoMoments, Views::Middle, Views::Given), name_of);
 
 TEST_P(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
   PLD_GPU_OPEN(dev, tk::options());

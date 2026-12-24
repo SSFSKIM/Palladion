@@ -53,6 +53,7 @@ DeviceOptions options() {
     o.backend = e == "metal" ? Backend::Metal : Backend::Vulkan;
     if (e == "lavapipe") o.adapter = "llvmpipe";
     o.validation = !envOn("PALLADION_GPU_API_VALIDATION_ONLY") && !envOn("PALLADION_GPU_NO_VALIDATION");
+    if (const char* kept = std::getenv("PALLADION_GPU_PIPELINES"); kept && *kept) o.pipelineCache = kept;  // a directory, for a suite run again and again
     return o;
 }
 

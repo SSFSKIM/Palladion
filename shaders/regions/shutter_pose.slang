@@ -41,6 +41,21 @@ Shown shownAt<let layer : uint>(ViewRef r, PosedRef q, int2 on) {
     return { range > 0.0 ? 1.0 - (1.0 / v.x - 1.0) / range : v.x, setsOf(q.posed)[f2h(abs(v.y)) - 0x400u] };
 }
 
+// The pixel that shows a thing at a place: the one that the place lies in, or one of the three others about it, for just past
+// its edge a thing is there still: the light between the pixels has some of it (lightOfThing's cubic).
+bool stands<let layer : uint>(ViewRef r, PosedRef q, uint set, float2 at, out int2 on, out Shown s) {
+    on = int2(floor(at));
+    s = shownAt<layer>(r, q, on);
+    if (s.set == set) return true;
+    const int2 side = select(at < float2(on) + 0.5, int2(-1), int2(1));
+    for (uint j = 1u; j < 4u; ++j) {
+        const int2 by = on + side * int2(j & 1u, j >> 1u);
+        const Shown n = shownAt<layer>(r, q, by);
+        if (n.set == set) { on = by; s = n; return true; }
+    }
+    return false;
+}
+
 struct Found {
     float2 at;    // of the view
     float depth;  // then, the raster's: nearer is more
@@ -61,9 +76,10 @@ Found bent<let layer : uint>(ViewRef r, PosedRef q, uint set, float2 x, float t,
     for (uint i = 0; i < 6u; ++i) {
         const float2 at = x - d;
         if (!inside(at)) return f;
-        const Shown s = shownAt<layer>(r, q, int2(floor(at)));
-        if (s.set != set) return f;
-        const int3 on = int3(int2(floor(at)), 0);
+        Shown s;
+        int2 xy;
+        if (!stands<layer>(r, q, set, at, xy, s)) return f;
+        const int3 on = int3(xy, 0);
         const float4 ways = layer == 0u ? q.ways0.Load(on) : q.ways1.Load(on);
         const float2 deep = layer == 0u ? q.deeps0.Load(on) : q.deeps1.Load(on);
         const float2 to = by * (t < 0.5 ? ways.xy : ways.zw), off = to - d;
@@ -118,14 +134,14 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
             PoseRows pose = poseAt(rows, set, t);
             float z = m == last.m ? last.z : list->z[m], lastR = 0.0, lastStep = 0.0;
             uint its = set;
-            bool beside = false;
             if (more && m == last.m) { its = last.set; if (posesIn(its) > 1u && !bends(its)) pose = poseAt(rows, its, t); else its = set; }
             float2 at = comes(pose, x, z);
             for (uint i = 0; i < 6u; ++i) {
                 f.any = false;
                 if (!inside(at)) { hides = true; break; }
-                const Shown s = shownAt<layer>(r, q, int2(floor(at)));
-                if (s.set != its) {
+                Shown s;
+                int2 on;
+                if (!stands<layer>(r, q, its, at, on, s)) {
                     // What isn't listed goes about as something listed does: from here on it is asked what stands there.
                     if (more && posesIn(s.set) > 1u && !bends(s.set) && s.set != set) {
                         its = s.set;
@@ -134,27 +150,6 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
                         lastStep = 0.0;
                         at = comes(pose, x, z);
                         continue;
-                    }
-                    // Just past its edge it is there still: the light between the pixels has some of it (lightOfThing's cubic).
-                    if (!beside) {
-                        const float2 on = floor(at) + 0.5, side = select(at < on, float2(-1.0), float2(1.0));
-                        float2 by = float2(0.0);
-                        for (uint j = 1u; j < 4u && !beside; ++j) {
-                            by = on + side * float2(j & 1u, j >> 1u);
-                            const Shown n = shownAt<layer>(r, q, int2(by));
-                            if (n.set != its) continue;
-                            z = n.z;
-                            beside = true;
-                        }
-                        if (beside) {
-                            const float2 to = comes(pose, x, z);
-                            if (any(floor(to) != floor(at))) { at = to; lastStep = 0.0; continue; }
-                            f.at = to;
-                            f.z = z;
-                            f.set = its;
-                            f.any = true;
-                            break;
-                        }
                     }
                     if (s.z > z) hides = true;
                     break;

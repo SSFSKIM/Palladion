@@ -378,7 +378,7 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
   }
   for (const auto& [name, records] : ask.pools) {
     capacities.learn({"engine.view3d", view, name, preset.key}, records);
-    capacities.learn({kShutter, ask.shutter, name, preset.key}, records);
+    for (const char* member : {ask.shutter, kShutterMiddle}) capacities.learn({kShutter, member, name, preset.key}, records);
     capacities.learn({kShutterGlass, "shutter.glass", name, preset.key}, records);
     capacities.learn({kLit, "lit.surfaces", name, preset.key}, records);
   }
