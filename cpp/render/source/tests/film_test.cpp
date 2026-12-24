@@ -23,8 +23,10 @@
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/key.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/exprnodes/package.h"
 #include "palladion/render/loop/mix.h"
+#include "palladion/render/overlay2d/node.h"
 #include "palladion/render/package/node.h"
 #include "palladion/render/source/film.h"
 #include "palladion/render/source/setup.h"
@@ -464,6 +466,120 @@ TEST_F(FilmTest, AShotIn3DStartsWhereItIsFirstShown) {
   // Through a colour: down from the one shot, then up to the other, whose last mix is its own picture.
   const Passage fade{1, {{frame(0, 4), {}, {}, 1, 2}, {{}, {}, {}, 1, 2}, {{}, frame(1, 0), {}, 1, 2}, {{}, frame(1, 1), {}, 2, 2}}};
   EXPECT_EQ(shows({two, a}, {fade}), (At{6, 7}));
+}
+
+// Under the real nodes: what the frames after a shot's first have the engine do ahead of their attempts is the layout of
+// all their 2D, both pictures' of a mix too, by either of the groups that draw it.
+TEST_F(FilmTest, FramesThatWaitForAShotsFirstHaveTheir2DLaidOut) {
+  ::unsetenv("PALLADION_LOAD_CEILING");
+  constexpr std::uint32_t kFrames = 8;
+  const Scene one = flat_shot(13, 0), two = flat_shot(9, 4);
+  ASSERT_TRUE(one && two);
+  // Keeps what the film described.
+  struct Watched final : loop::JobSource {
+    std::shared_ptr<FilmSource> of;
+    std::mutex m;
+    std::map<std::uint32_t, std::shared_ptr<const loop::Described>> frames;
+    std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override {
+      auto d = of->describe(stream, pos);
+      std::lock_guard l(m);
+      return frames[pos] = std::move(d);
+    }
+    // Its overlay steps, and how many of them are laid out.
+    std::pair<std::size_t, std::size_t> laid_out(std::uint32_t pos) {
+      std::lock_guard l(m);
+      std::pair<std::size_t, std::size_t> n;
+      for (const auto& c : frames.at(pos)->contexts)
+        for (const auto& step : c->description->overlay) {
+          const auto* today = c->producers.overlay.get();
+          const auto* next = c->producers.coverage.get();
+          ++n.first;
+          n.second += today ? today->find(step->hash) != nullptr : next->find(step->hash) || next->find_front(step->hash);
+        }
+      return n;
+    }
+  };
+  for (const char* overlay : {overlay2d::kGroup, coverage2d::kGroup}) {
+    SCOPED_TRACE(overlay);
+    Parts parts;
+    if (overlay != std::string_view(overlay2d::kGroup)) parts.overlay = overlay;
+    with.registry = make_registry(cls, parts);
+    const auto gpu = gpu::trace::TraceDevice::running(cls);
+    const auto film = std::make_shared<Watched>();
+    std::mutex m;
+    std::map<std::uint32_t, std::array<std::pair<std::size_t, std::size_t>, 2>> ahead;  // before and after
+    std::set<std::uint32_t> done;
+    loop::EngineOptions options;
+    options.poolThreads = 4;
+    options.onLayout = [&](loop::JobId, std::uint32_t pos, bool begins) {
+      const auto n = film->laid_out(pos);
+      std::lock_guard l(m);
+      ahead[pos][!begins] = n;
+      if (!begins) done.insert(pos);
+    };
+    // The instance of the second frame, which the others wait for, is late.
+    options.onInstance = [&](loop::JobId, std::uint32_t pos, bool, const graph::Instance&) {
+      for (int k = 0; pos == 1 && k < 5000; ++k) {
+        {
+          std::lock_guard l(m);
+          if (done.size() == kFrames - 2) return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+    };
+    loop::Engine drawing(*gpu, options);
+    FilmSource::With w = mixing();
+    w.store = drawing.residents();
+    Passage p;
+    for (std::uint32_t k = 0; k < kFrames; ++k) p.frames.push_back({Mix::Frame{0, k}, Mix::Frame{1, k}, {}, k + 1, kFrames + 1});
+    film->of = std::make_shared<FilmSource>(std::vector{shot("a", one, 0, 0), shot("b", two, 0, 0)}, w, std::vector{p});
+    std::string why;
+    loop::EngineJob job;
+    job.registry = w.registry, job.preset = w.preset, job.source = film;
+    job.pipelines = graph::Pipelines::warm(*w.registry, *gpu, nullptr, &why);
+    ASSERT_TRUE(job.pipelines) << why;
+    std::uint32_t frames = 0;
+    media::LoopRawSinkOptions raw;
+    raw.format.width = 64, raw.format.height = 36;
+    raw.deliver = [&](std::uint32_t, auto) { return ++frames, true; };
+    job.sinks.push_back(media::createLoopRawSink(raw, &why));
+    ASSERT_TRUE(job.sinks.front()) << why;
+    job.spec.id = 1, job.spec.window = kFrames;
+    job.spec.streams.push_back({.positions = kFrames, .starts = {1}});
+    drawing.add(std::move(job));
+    ASSERT_TRUE(drawing.settle(std::chrono::seconds(60)));
+    EXPECT_EQ(drawing.failure(1), loop::Failure::None) << drawing.failureText(1);
+    EXPECT_EQ(frames, kFrames);
+    ASSERT_EQ(ahead.size(), kFrames - 2);
+    for (const auto& [pos, n] : ahead) {
+      EXPECT_EQ(n[0].second, 0u) << pos;
+      EXPECT_EQ(n[1].first, 2u) << pos;
+      EXPECT_EQ(n[1].second, n[1].first) << pos;
+    }
+    // Where the output is a sink's surface, there is none to bind so early: that is found once all is laid out.
+    w.roots.outputs = {graph::OutputKind::Surface};
+    film->of = std::make_shared<FilmSource>(std::vector{shot("a", one, 0, 0), shot("b", two, 0, 0)}, w, std::vector{p});
+    const auto frame = film->describe(0, 1);
+    ASSERT_EQ(frame->refusal, "");
+    ASSERT_EQ(frame->contexts.size(), 2u);
+    struct KeepsAll final : graph::Resolver {
+      graph::Resolution resolve(const graph::ProductRequest&) override { return {}; }
+    } resolver;
+    graph::FirstChooser chooser;
+    graph::InstanceContext c;
+    c.graph = frame->graph.get(), c.canonical = frame->canonical.get(), c.plan = frame->plan.get();
+    c.registry = w.registry, c.preset = frame->preset ? frame->preset.get() : w.preset.get();
+    c.resolver = &resolver, c.chooser = &chooser;
+    c.frame = frame->contexts[0]->context();
+    const auto& other = *frame->contexts[1];
+    c.contexts.push_back({other.context(), {}, other.settings.output_width, other.settings.output_height});
+    EXPECT_EQ(film->laid_out(1).second, 0u);
+    const auto made = graph::instantiate(c);
+    EXPECT_FALSE(made.instance);
+    EXPECT_TRUE(made.error.contains("has no surface to bind")) << made.error;
+    EXPECT_EQ(film->laid_out(1).second, 2u);
+    film->frames.clear();
+  }
 }
 
 // A job of a passage alone: the shot has no frame of its own here, and is let go of after the last mix.

@@ -2726,6 +2726,9 @@ struct ShotRig {
   std::function<void(std::uint32_t pos)> onWalk;  // as an instantiation sizes the frame's first view, once it has asked for every product
   std::function<void(const std::string& id)> onRecord;  // as an implementation's work is recorded
   NameOf sizedAs;  // the names of the jobs added from here on
+  // As the frame's first view is sized, whether by its attempt or by the engine ahead of it, which no other record here counts.
+  std::function<void(std::uint32_t pos, bool ahead)> onSize;
+  static inline thread_local bool ahead = false;
   Rig r;
 
   static constexpr std::uint32_t kPools = 3;
@@ -2746,6 +2749,9 @@ struct ShotRig {
         };
       if (id == "standin.abuf")
         x.sizes = [&w, inner = x.sizes](const graph::SizeContext& c) {
+          if (w.onSize && c.nodes.front()->params.back().u == 0)
+            w.onSize(test::position_of(regions::FrameContext::from(c.frame)), ahead);
+          if (ahead) return inner(c);
           if (w.onWalk && c.nodes.front()->params.back().u == 0)
             w.onWalk(test::position_of(regions::FrameContext::from(c.frame)));
           {
@@ -2790,6 +2796,7 @@ struct ShotRig {
         std::lock_guard l(m);
         made.push_back(x);
       };
+      o.onLayout = [](JobId, std::uint32_t, bool begins) { ahead = begins; };
       if (f) f(o);
     });
     r.gpu->start();
@@ -3494,8 +3501,15 @@ TEST(TraceLoop, AShotsFirstFrameGoesAheadOfItsWindow) {
     w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
       const std::uint32_t pos = segs.front().pos;
       std::this_thread::sleep_for(1ms);
-      // With room for all, a frame that is just before the cut ends once the first one after it is ready for the GPU.
-      if (!memory && pos >= kFrom && pos < kCut)
+      // With room for all, a frame that is just before the cut ends once the first one after it is ready for the GPU. That
+      // one isn't in the window while an earlier frame, recorded later than this one, is still behind it on the GPU.
+      std::set<std::uint32_t> done;
+      {
+        std::lock_guard l(m);
+        for (const std::uint32_t p : out.order)
+          if (p < kFrom) done.insert(p);
+      }
+      if (!memory && pos >= kFrom && pos < kCut && done.size() == kFrom)
         EXPECT_TRUE(within(10s, [&] {
           bool ready = false;
           w.r.engine->read([&](const Core& c) {
@@ -3552,6 +3566,74 @@ TEST(TraceLoop, AShotsFirstFrameGoesAheadOfItsWindow) {
     const auto [first, clean] = run(Told::First, light, 0, Mutation::StartRefusedIsPassed).left();
     std::printf("[trace] ... and %td and %td, where the older ones take the credit that it is refused\n", first, clean);
   }
+}
+
+// What costs a frame CPU time is done while it waits for its shot's first one to be clean, before it has an attempt and so
+// before it holds a surface, a pin or room. Once that one is clean, none in the window has it still to do. A pool of one
+// thread does nothing ahead: it is the first frame's.
+TEST(TraceLoop, AShotsFramesAreLaidOutBeforeItsFirstIsClean) {
+  static constexpr std::uint32_t kPositions = 24, kCut = 4, kWindow = 16;  // the frames after the first that it holds: 5 to 15
+  using Clock = std::chrono::steady_clock;
+  struct Ran {
+    std::uint32_t ahead = 0, held = 0;        // laid out ahead, and with an attempt, as the first one ends
+    std::set<std::uint32_t> late;             // laid out by their attempts, of those in the window then
+    double gap = 0;                           // from there to the next frame, ms
+    std::map<std::uint32_t, std::vector<ir::Hash>> keys;
+    std::vector<std::uint64_t> frames;
+  };
+  const auto run = [](bool told, std::uint32_t threads) {
+    ShotRig w(false, {}, [&](EngineOptions& o) { o.poolThreads = threads; });
+    Ran out;
+    std::mutex m;
+    std::array<std::once_flag, kPositions> once;
+    std::set<std::uint32_t> laid;
+    std::optional<Clock::time_point> clean, next;
+    w.onSize = [&](std::uint32_t pos, bool ahead) {
+      std::call_once(once[pos], [&] {
+        std::this_thread::sleep_for(30ms);
+        std::lock_guard l(m);
+        laid.insert(pos);
+        if (!ahead && pos > kCut && pos < kWindow) out.late.insert(pos);
+      });
+    };
+    const auto count = [&] {
+      std::lock_guard l(m);
+      return std::uint32_t(std::distance(laid.upper_bound(kCut), laid.lower_bound(kWindow)));
+    };
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+      const std::uint32_t pos = segs.front().pos;
+      if (told && pos == kCut && !clean) {
+        if (threads > 1) within(10s, [&] { return count() == kWindow - 1 - kCut; });
+        out.ahead = count();
+        w.r.engine->read([&](const Core& c) {
+          for (std::uint32_t p = kCut + 1; p < kWindow; ++p) out.held += c.current(1, 0, p) != 0;
+        });
+        clean = Clock::now();
+      } else if (clean && !next && pos > kCut) {
+        next = Clock::now();
+      }
+      return Decision{};
+    };
+    const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w.r, 1, Class::Master, 64, kPositions, kWindow, sink);
+    j.source = std::make_shared<ShotSource>(w.r, *j.preset, 4, kPositions, kMoving, kMoving);
+    if (told) j.spec.streams[0].starts = {kCut};
+    w.r.engine->add(std::move(j));
+    w.delivered(1, *sink, kPositions);
+    if (clean && next) out.gap = std::chrono::duration<double, std::milli>(*next - *clean).count();
+    for (const ShotRig::Made& x : w.of(1)) out.keys[x.pos] = x.keys;
+    out.frames = sink->keys();
+    return out;
+  };
+  const Ran untold = run(false, 3), with = run(true, 3), one = run(true, 1);
+  std::printf("[trace] frames that take 30 ms to lay out: the next one after a shot's first %.1f ms after it, and %.1f ms by a pool of one\n",
+              with.gap, one.gap);
+  EXPECT_EQ(with.ahead, kWindow - 1 - kCut);
+  EXPECT_EQ(with.held, 0u);
+  EXPECT_EQ(with.late, std::set<std::uint32_t>{});
+  EXPECT_EQ(one.ahead, 0u);
+  EXPECT_EQ(with.keys, untold.keys);
+  EXPECT_EQ(with.frames, untold.frames);
 }
 
 // A frame that fits its limit without room to spare, and not with it, is made without: in the same attempt, still with
