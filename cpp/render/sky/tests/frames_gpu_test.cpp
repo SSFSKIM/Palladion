@@ -142,7 +142,7 @@ TEST(SkyFrames, TheSameBytesWhoeverDraws) {
 }
 
 /// Two small scenes as authors write them, that a camera sees from above and one side: a finely cut saddle under a fill, or
-/// a ball on a floor under a sky and a fill.
+/// a ball on a floor under a sky and a fill. Or a ball alone under a sky that casts no shadows, with a faint panel or without.
 struct Still : eval::test::Package {
   using V = std::array<double, 3>;
   static constexpr V kEye{4.96, -5.76, 3.36};
@@ -176,9 +176,7 @@ struct Still : eval::test::Package {
     base(add(std::move(k), 0, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred), P::BaseColor, constant({color[0], color[1], color[2]}));
   }
   std::shared_ptr<const scene::OpenedScene> open(bool saddle) {
-    const auto eye = camera();
-    base(eye, P::Translation, constant({0, 0, std::hypot(kEye[0], kEye[1], kEye[2])}));
-    base(eye, P::ExposureEv100, constant({0}));
+    looks();
     base(light(0, S::LightKind::Fill), P::Illuminance, constant({.3}));
     const auto across = [](double x) { return 3 * x - 1.5; };
     if (saddle) {
@@ -187,8 +185,35 @@ struct Still : eval::test::Package {
       const auto sky = light(0, S::LightKind::Sky);
       base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.7, .8, 1})), base(sky, P::Illuminance, constant({1}));
       sheet(1, 1, [](double u, double v) { return V{10 * u - 5, 10 * v - 5, 0}; }, {.7, .7, .7});
-      sheet(48, 24, [](double u, double v) { return V{std::sin(M_PI * v) * std::cos(2 * M_PI * u) - 1.6, std::sin(M_PI * v) * std::sin(2 * M_PI * u), 1 - std::cos(M_PI * v)}; }, {.3, .5, .8});
+      ball(-1.6);
     }
+    return built();
+  }
+  std::shared_ptr<const scene::OpenedScene> open_sky(bool panel) {
+    looks();
+    const auto sky = light(0, S::LightKind::Sky);
+    base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({1, .8, .5})), base(sky, P::GroundColor, constant({.1, .2, .1}));
+    pkg->composition->nodes[sky]->kind.AsLight()->casts_shadows = false;
+    if (panel) {
+      const auto lamp = light(0, S::LightKind::Rectangle);
+      auto& of = *pkg->composition->nodes[lamp]->kind.AsLight();
+      of.width = of.height = 1, of.casts_shadows = true;
+      base(lamp, P::Power, constant({1e-4})), base(lamp, P::Translation, constant({0, 0, 30}));
+    }
+    ball(0);
+    return built();
+  }
+
+ private:
+  void looks() {
+    const auto eye = camera();
+    base(eye, P::Translation, constant({0, 0, std::hypot(kEye[0], kEye[1], kEye[2])}));
+    base(eye, P::ExposureEv100, constant({0}));
+  }
+  void ball(double x) {
+    sheet(48, 24, [=](double u, double v) { return V{std::sin(M_PI * v) * std::cos(2 * M_PI * u) + x, std::sin(M_PI * v) * std::sin(2 * M_PI * u), 1 - std::cos(M_PI * v)}; }, {.3, .5, .8});
+  }
+  std::shared_ptr<const scene::OpenedScene> built() {
     t().root = frames(2);
     const auto built = eval::test::build(*this);
     EXPECT_TRUE(built);
@@ -216,6 +241,33 @@ TEST(SkyFrames, SmallScenesAreDrawnFromAnyPlace) {
     EXPECT_GT(lit, 320u * 180 / 20) << (saddle ? "the saddle" : "the ball and its floor") << " is not in the picture";
     EXPECT_TRUE(tk::noErrors(*dev));
   }
+}
+
+// A sky that casts no shadows is one light, whichever way the lamps beside it have a surface shaded.
+TEST(SkyFrames, ASkyThatNothingDarkensIsTheSameBesideAPanel) {
+  std::vector<std::uint8_t> pictures[2];
+  for (const bool panel : {false, true}) {
+    const auto scene = Still().open_sky(panel);
+    ASSERT_TRUE(scene);
+    gpu::DeviceOptions options = tk::options();
+    options.rays = true;
+    PLD_GPU_OPEN(dev, options);
+    if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+    const FramesMade made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, {320, 180, 1, "", 0, 0, false,
+                                        [&](std::uint32_t, std::span<const std::uint8_t> b) { pictures[panel].assign(b.begin(), b.end()); }});
+    ASSERT_EQ(made.failure, "");
+    EXPECT_EQ(made.key_lights, 0u);
+    EXPECT_TRUE(tk::noErrors(*dev));
+  }
+  ASSERT_EQ(pictures[0].size(), pictures[1].size());
+  int worst = 0, low = 255, high = 0;
+  for (std::size_t i = 0; i < pictures[0].size(); ++i) {
+    worst = std::max(worst, std::abs(int(pictures[0][i]) - int(pictures[1][i])));
+    if (i % 4 == 2 && pictures[0][i] > 8) low = std::min(low, int(pictures[0][i])), high = std::max(high, int(pictures[0][i]));
+  }
+  std::printf("[sky] whole: %d codes between the two ways, blue from %d to %d\n", worst, low, high);
+  EXPECT_LE(worst, 1);
+  EXPECT_GT(high, low + 40) << "it is the same on all sides";
 }
 
 // Where nothing moves while the shutter is open, no shutter is seen: a casting sun, a sky and a fill, and a pane.
