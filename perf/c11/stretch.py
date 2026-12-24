@@ -63,9 +63,10 @@ def draw(tree, scene, first, count, size, out, forms):
     (out/"drawn.json").write_text(json.dumps(record, indent=1) + "\n")
 
 
-def file(tree, package, movie, first, count, out):
+def file(tree, package, movie, first, count, out, own=None):
     """Three folders of pictures for `compare`: drawn/ as `palladion frame` gives them, which is what a finished video is made from; file/ as a player shows
-    the finished file on a screen of 8 bits; and halved/, the drawn ones with their colour at half the size and back and no other loss."""
+    the finished file on a screen of 8 bits; and halved/, the drawn ones with their colour at half the size and back and no other loss.
+    `own` is the package's frame that the movie's `first` shows, where the movie is a film of several."""
     out.mkdir(parents=True)
     for name in ("drawn", "halved", "file"):
         (out/name).mkdir()
@@ -76,7 +77,7 @@ def file(tree, package, movie, first, count, out):
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(tools/"palladiond"))
         try:
             for k in range(first, first+count):
-                subprocess.run([tools/"palladion", "frame", package, "--preset", "master-1080p", "--size", size, "--shutter-angle", "180", "--frame", str(k), "--png", out/"drawn"/f"{k}.png", "--no-cache"],
+                subprocess.run([tools/"palladion", "frame", package, "--preset", "master-1080p", "--size", size, "--shutter-angle", "180", "--frame", str(k if own is None else k-first+own), "--png", out/"drawn"/f"{k}.png", "--no-cache"],
                                check=True, env=env, stdout=subprocess.DEVNULL)
         finally:
             subprocess.run([tools/"palladion", "daemon", "stop", "--wait", "30"], env=env, stdout=subprocess.DEVNULL)
