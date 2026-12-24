@@ -10,6 +10,7 @@ from palladion.core import nodes as N
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.paint import edge as E
+from palladion.paint.grain import grains
 
 
 def written(scene) -> dict:
@@ -71,7 +72,7 @@ def test_colours_go_out_as_the_edge_does() -> None:
 
 
 def test_a_grain_is_even_and_has_no_seam() -> None:
-    g = E.grains()[..., 0].astype(float)
+    g = grains()[..., 0].astype(float)
     assert np.unique(np.bincount(g.astype(int).reshape(-1), minlength=256)).tolist() == [1024]
     across = np.abs(np.diff(g, axis=1)).mean()
     assert abs(np.abs(g[:, 0] - g[:, -1]).mean() / across - 1) < .2

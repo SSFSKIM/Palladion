@@ -28,21 +28,31 @@ def test_a_gradient_has_grain() -> None:
     assert "0.5" in repr(sky.get_fill_color())
 
 
+def pictures(scene) -> int:
+    return len(written(scene).get(fb.NodeKind.ImagePaint, ()))
+
+
+def clips(shape) -> tuple:
+    return paint.paint_of(shape.node, "fill").node.clips("strength")
+
+
 def test_it_animates_with_its_gradient() -> None:
     scene, a = P.Scene(), P.Square().set_fill(P.LinearGradient("#102030", "#f0a070"), 1)
     scene.add(a)
     scene.play(a.animate.set_fill(P.LinearGradient("#f0a070", "#ffffff", "#102030", grain=.8), 1))
-    clips = paint.paint_of(a.node, "fill").node.clips("strength")
-    assert len(clips) == 1 and strength(a) in ((0.0,), 0.0)
+    assert len(clips(a)) == 1 and strength(a) in ((0.0,), 0.0)
     scene.play(a.animate.set_fill("#ff0000", 1))
-    assert len(written(scene)[fb.NodeKind.ImagePaint]) == 1
-    # Two that have none write none.
-    b = P.Square().set_fill(P.LinearGradient("#102030", "#f0a070"), 1)
+    assert pictures(scene) == 1
+
+
+def test_two_without_a_grain_write_none() -> None:
+    P.LinearGradient("#102030", "#f0a070", grain=.5)
+    scene, b = P.Scene(), P.Square().set_fill(P.LinearGradient("#102030", "#f0a070"), 1)
     scene.add(b)
     scene.play(b.animate.set_fill(P.LinearGradient("#f0a070", "#102030"), 1))
-    assert not paint.paint_of(b.node, "fill").node.clips("strength")
+    assert not clips(b)
     scene.play(P.Transform(b, P.Circle().set_fill(P.LinearGradient("#102030", "#f0a070"), 1)))
-    assert len(written(scene)[fb.NodeKind.ImagePaint]) == 1
+    assert pictures(scene) == 0
 
 
 def test_its_grain_follows_a_tracker() -> None:
@@ -50,9 +60,8 @@ def test_its_grain_follows_a_tracker() -> None:
     a = P.Square().set_fill(P.LinearGradient("#102030", "#f0a070", grain=much.value), 1)
     scene.add(a, much)
     scene.play(much.animate.set_value(1))
-    assert len(written(scene)[fb.NodeKind.ImagePaint]) == 1
     scene.play(a.animate.set_fill(P.LinearGradient("#f0a070", "#102030"), 1))
-    assert paint.paint_of(a.node, "fill").node.clips("strength")
+    assert clips(a) and pictures(scene) == 1
 
 
 def test_more_colours_leave_its_grain() -> None:

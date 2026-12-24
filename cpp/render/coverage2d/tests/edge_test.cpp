@@ -170,9 +170,13 @@ TEST(Gradient, GrainLeavesTheStops) {
       change = std::max(change, std::fabs(double(plain[i][1]) - some[i][1]));
       const auto& c = all[i];
       if (x < W / 2) {
-        EXPECT_NEAR(c[0] + c[1], 1, 1e-4), EXPECT_EQ(c[2], 0);
+        EXPECT_NEAR(c[0] + c[1], 1, 1e-4);
+        EXPECT_EQ(c[2], 0);
         between += c[0] > .05 && c[0] < .95;
-      } else EXPECT_NEAR(c[2], 1, 1e-4), EXPECT_NEAR(c[0], c[1], 1e-6);
+      } else {
+        EXPECT_NEAR(c[2], 1, 1e-4);
+        EXPECT_NEAR(c[0], c[1], 1e-6);
+      }
     }
   EXPECT_GT(change, .1);
   EXPECT_LT(between, .25 * W / 2 * H);
