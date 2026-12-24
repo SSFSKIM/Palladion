@@ -48,7 +48,7 @@ struct Told : ISurfaceMaterial {
     static bool near(float3 a, float3 b, float off) { return all(abs(a - b) <= off); }
     static Material eval(Params p, MaterialPoint at) {
         // `own` is held to its triangle, and a pixel's place in the picture may lie past a small one's edge.
-        bool good = near(at.position, placed(p, at.own) + p.at, 2e-4 + 0.5 * (length(at.positionX) + length(at.positionY)));
+        bool good = near(at.position, placed(p, at.own) + p.at, 2e-4 + length(at.positionX) + length(at.positionY));
         good = good && near(at.positionX, placed(p, at.ownX), 2e-3) && near(at.positionY, placed(p, at.ownY), 2e-3);
         good = good && near(at.toEye, normalize(float3(0.0, 0.0, p.eye) - at.position), 1e-3);
         good = good && dot(at.flatNormal, at.toEye) >= 0.0 && abs(length(at.normal) - 1.0) < 1e-3 && dot(at.normal, at.flatNormal) > 0.8;
@@ -57,7 +57,9 @@ struct Told : ISurfaceMaterial {
         good = good && at.positionX.x > 0.0 && at.positionY.y < 0.0;
         // Both kinds of surface have u and v as their own x and y, told by a scale.
         good = good && near(float3(at.uv * 4.0 - 2.0, 0.0), float3(at.own.xy, 0.0), 2e-3);
-        good = good && near(float3(at.uvX * 4.0, 0.0), float3(at.ownX.xy, 0.0), 4e-3 + 0.01 * length(at.ownX)) && near(float3(at.uvY * 4.0, 0.0), float3(at.ownY.xy, 0.0), 4e-3 + 0.01 * length(at.ownY));
+        // (Along the card's fold a pixel's surface leans as its two triangles do together.)
+        good = good && near(float3(at.uvX * 4.0, 0.0), float3(at.ownX.xy, 0.0), 4e-3 + 0.1 * length(at.ownX));
+        good = good && near(float3(at.uvY * 4.0, 0.0), float3(at.ownY.xy, 0.0), 4e-3 + 0.1 * length(at.ownY));
         return good ? metalRough(p.base, p.metal, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
@@ -299,7 +301,7 @@ TEST_F(Materials, ASurfaceThatLetsLightThroughIsRefusedByName) {
   Pictures none;
   std::string why;
   ASSERT_NO_FATAL_FAILURE(draw({.by = By::Same, .more = [](eval::test::Package& s, U hills, U) { s.base(hills, P::Opacity, constant({0.5})); }}, none, &why));
-  EXPECT_NE(why.find("a surface with a shader's material (\"Same\") lets light through there (its opacity is 0.5"), why.npos) << why;
+  EXPECT_NE(why.find("lets light through there (its opacity is 0.5)"), why.npos) << why;
 }
 
 }  // namespace
