@@ -133,7 +133,8 @@ struct From {
 struct Push {
     SkyFrame* frame;
     uint* lists;    // kHead words, then three lists of tiles; then which of `own`'s surfaces csOwn left to the glass kernels
-    uint* own;      // kOwnHead words, then the surfaces that ask for themselves, two words each; then the tiles so left
+    uint* own;      // kOwnHead words, then the surfaces that ask for themselves, two words each; then the tiles so left, and
+                    // of every tile whether it is one
     uint4* work;    // Found by pixel and then by Surface::index; as much again between the filter's two passes; and as much as
                     // that for their Opens. csKnots says what a frame's first three have in it
     uint* edge;     // by 4 x 4: how far off what is in the way stands, metres, two halves: for the sky, for a fill. Less than
@@ -211,6 +212,7 @@ void leaveTile(uint2 tile) {
     InterlockedAdd(g.own[kThrough], 1u, o);
     g.own[kOwnHead + 2u * g.frame->list + o] = tile.x | tile.y << 16;
 }
+uint* leftMark(uint2 tile) { return g.own + kOwnHead + 2u * g.frame->list + tilesOf().x * (tilesOf().y + tile.y) + tile.x; }
 uint2 leftTile(uint group) {
     const uint t = g.own[kOwnHead + 2u * g.frame->list + group];
     return uint2(t & 0xffffu, t >> 16);
@@ -963,12 +965,10 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
                 const float2 turn = W == Ask::All ? turnOf(tile) : float2(1, 0);
                 const uint count = g.frame->rays;
                 Asking a = asking(spot);
-                bool left = false;
-                while (a.at < count && !left) left = !ask(W, moving, spot, turn, share * count, count, a);
-                if (left) {  // the whole tile is asked again
-                    InterlockedOr(groupLeft, 1u);
-                    break;
-                }
+                // Where one ray is left the whole tile is asked again, and all of it can stop.
+                while (a.at < count && groupLeft == 0u)
+                    if (!ask(W, moving, spot, turn, share * count, count, a)) InterlockedOr(groupLeft, 1u);
+                if (groupLeft != 0u) break;
                 r = found(W, moving, spot, count, a.sum);
             }
             keepFound(workAt(p, s.index), r.sum);
@@ -982,6 +982,7 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
     GroupMemoryBarrierWithGroupSync();
 #ifndef GLASS
     if (W == Ask::All && at == 0u && groupRest != 0u) InterlockedMax(g.own[kOwnRest], groupRest);
+    if (at == 0u) *leftMark(tile) = groupLeft;
     if (groupLeft != 0u) {
         if (at == 0u) leaveTile(tile);
         return;
@@ -1115,6 +1116,7 @@ float3 openAt(bool all, Pixel x, int2 p, uint k) { return all ? 0.0 : openSky(su
 #ifndef KEEP
 static const float kFull = .8;   // of the filter's window along a line pair: under it a surface asks for itself
 static const uint kCalm = 16u;   // rays that all agree are enough to ask no more
+static const uint kLeft = 1u << 4;  // of a listed surface: its tile's rays met what is not opaque, and its own will
 
 void alone(bool all, uint2 id) {
     if (any(id >= size())) return;
@@ -1163,7 +1165,7 @@ void alone(bool all, uint2 id) {
         if (o >= g.frame->list) continue;
         if ((o & 63u) == 0u) InterlockedAdd(g.own[0], 1u);
         g.own[kOwnHead + 2u * o] = id.x | id.y << 16;
-        g.own[kOwnHead + 2u * o + 1u] = k | (row ? 1u : column ? 2u : 3u) << 2;
+        g.own[kOwnHead + 2u * o + 1u] = k | (row ? 1u : column ? 2u : 3u) << 2 | (*leftMark(id / 8u) != 0u ? kLeft : 0u);
     }
 }
 [shader("compute")]
@@ -1202,7 +1204,13 @@ void own<let W : Ask>() {
             const uint at = g.own[kOwnHead + 2u * which], what = g.own[kOwnHead + 2u * which + 1u];
             const uint2 px = uint2(at & 0xffffu, at >> 16);
             p = int2(px);
-            goes = what >> 2, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
+#ifndef GLASS
+            if ((what & kLeft) != 0u) {
+                leaveSurface(which);
+                continue;
+            }
+#endif
+            goes = what >> 2 & 3u, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
             const Surface s = surfaceIn(pixelAt(p), p, what & 3u);
             if (!s.lit) continue;
             index = s.index, spot = spotOf(px, s), moving = W == Ask::Moved && ofItsOwn(drawOf(s));

@@ -290,7 +290,7 @@ Sizes sizes(const SizeContext& c) {
     if (c.width != (view.width + 2 * margin + by - 1) / by || c.height != (view.height + 2 * margin + by - 1) / by) throw std::invalid_argument("sky: the node's data is of another size");
     if (form != Form::Key && (!view.source->around || (form == Form::Frame && view.source->around->keys.size() < n.inputs[Keys].size())))
       throw std::invalid_argument("sky: the frame's light from all round is not the node's");
-    s.slots = {frame_bytes(n, view), kTilesHead + 3 * 4 * tiles + 4 * own, kOwnHead + 8 * own + 4 * tiles, 4 * 16 * (pixels + rest) + 4096,
+    s.slots = {frame_bytes(n, view), kTilesHead + 3 * 4 * tiles + 4 * own, kOwnHead + 8 * own + 8 * tiles, 4 * 16 * (pixels + rest) + 4096,
                4 * A((c.width + 3) / 4) * ((c.height + 3) / 4), kOwnHead, sizeof(From)};
     s.slots.resize(c.fragment.slots.size());
   } catch (const std::exception& e) {
@@ -470,7 +470,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   f.rays = opacity < .5f ? std::min(quality.shared, 2u) : quality.shared;
   f.own = std::clamp(U(std::ceil(float(quality.own) * opacity)), std::min(4u, quality.own), quality.own);
   f.room = form == Form::Key ? U((c.sizes.output_bytes[0][KeyRest] / 4 - (A(view.width) * view.height + 3) / 4 * 4) / kKeptWords) : U(c.sizes.output_bytes[0][view3d::AroundRest] / view3d::kAroundBytes);
-  f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead - 4 * A((c.width + 7) / 8) * ((c.height + 7) / 8)) / 8);
+  f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead - 8 * A((c.width + 7) / 8) * ((c.height + 7) / 8)) / 8);
   put_points(f);
   std::byte* to = c.stream[0].data();
   std::vector<U> after;
