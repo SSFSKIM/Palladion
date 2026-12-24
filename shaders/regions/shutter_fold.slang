@@ -24,8 +24,8 @@
 #include "distinct.slang"
 #include "../loop/output_codes.slang"
 #include "../loop/row_cells.slang"
-#include "moves.slang"
-#include "draw_code.slang"
+#include "../view3d/moves.slang"
+#include "../view3d/draw_code.slang"
 
 static const uint kTile = 16u, kKinds = 7u, kQueueHead = 4u * kKinds, kOverlays = 8u;
 struct FoldParams {

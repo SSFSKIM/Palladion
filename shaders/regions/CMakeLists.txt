@@ -63,5 +63,5 @@ pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions:
   SOURCES "${_gen}/shutter.slang" "${_gen}/shutter_one.slang" "${_gen}/shutter_given.slang" "${_gen}/shutter_given_one.slang"
           "${_gen}/shutter_motion.slang" "${_gen}/shutter_fold.slang"
           "${_gen}/shutter_fold_picture.slang" "${_gen}/shutter_fold_light.slang" "${_gen}/shutter_fold_look.slang"
-  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph")
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common" "${CMAKE_SOURCE_DIR}/shaders/tier1")
 add_dependencies(pld_shutter_shaders pld_motion_shaders)
