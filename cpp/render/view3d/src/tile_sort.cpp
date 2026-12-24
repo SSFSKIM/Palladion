@@ -1,4 +1,4 @@
-#include "tile_step.h"
+#include "tile_sort.h"
 
 #include <cstddef>
 #include <string>
@@ -6,7 +6,7 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 
-namespace palladion::render::view3d::tile_step {
+namespace palladion::render::view3d::tile_sort {
 namespace {
 using namespace graph;
 using namespace shutter_step;
@@ -112,4 +112,4 @@ void record(const Named& by, std::span<gpu::Pipeline* const> pipelines, Pass pas
   }
 }
 
-}  // namespace palladion::render::view3d::tile_step
+}  // namespace palladion::render::view3d::tile_sort

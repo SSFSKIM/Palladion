@@ -13,7 +13,7 @@
 #include "palladion/render/regions/tile_list.h"
 #include "shutter_step.h"
 
-namespace palladion::render::view3d::tile_step {
+namespace palladion::render::view3d::tile_sort {
 using U = std::uint32_t;
 using Address = std::uint64_t;
 
@@ -72,4 +72,4 @@ void record(const shutter_step::Named&, std::span<gpu::Pipeline* const>, Pass, c
 inline constexpr Address kHead = regions::tile_list::arguments(kTileLists);
 constexpr Address queue_bytes(Address tiles) { return regions::tile_list::bytes(kTileLists, U(tiles)); }
 
-}  // namespace palladion::render::view3d::tile_step
+}  // namespace palladion::render::view3d::tile_sort
