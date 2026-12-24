@@ -107,7 +107,7 @@ Row rowOf(uint entry) {
     uint4* at = (uint4*)g.paints + PAINT_WORDS / 4 * (entry & 0x3FFFFFFFu);
     return Row(at[0], at[1]);
 }
-Drawn drawnAt<let RARE : bool>(Row row, uint2 pixel) { return drawnBy<RARE>(g.paints, g.places, g.products, row, pixel); }
+Drawn drawnAt<let RARE : bool, let DRAWN : bool>(Row row, uint2 pixel) { return drawnBy<RARE, DRAWN>(g.paints, g.places, g.products, row, pixel); }
 bool based() { return PAINTS != 0 && (g.base & 0x3FFFFFFFu) != 0u; }
 uint4 recordOf(uint4 c, float4 keep) {
     return packY5(PAINTS != 0 && (g.base & COMPOSE_ABOVE) != 0u ? uint4(c.xyz << ABOVE_BITS, c.w) : c, keep);
@@ -251,7 +251,7 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
             let row = rowOf(entry);
-            const Drawn d = drawnAt<false>(row, p);
+            const Drawn d = drawnAt<false, false>(row, p);
 #if PAINTS
             const uint v = hit == 1u ? 65536u | (15u << 17) : w.record[hit];
             c = blend(d.mode, c, scaled(d.color, v & 0x1FFFFu));
@@ -361,7 +361,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
             let row = rowOf(entry);
-            const Drawn d = drawnAt<false>(row, p);
+            const Drawn d = drawnAt<false, false>(row, p);
 #if PAINTS
             const uint2 m = hit == 1u ? uint2(0xFFFFFFFFu, 0xFFFFFFFFu) : uint2(w.record[hit], w.record[hit + 1u]);
             {

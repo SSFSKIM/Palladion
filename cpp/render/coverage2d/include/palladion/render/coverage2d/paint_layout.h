@@ -31,6 +31,8 @@
 // It lies on the drawing at rest: a pixel's place is found in a net (NET_*). The net's word is in PAINT_MORE of a picture
 // or an image, in a field's place, and past a gradient's, which a linear one then has too.
 #define PAINT_BENT 0x200000u
+// Of those with PAINT_RARE, the ones that the kernels for images and blurred pictures don't know either: a net, a field, a form.
+#define PAINT_DRAWN(what) (((what) & 15u) >= PAINT_FIELD || ((what) & PAINT_BENT) != 0u)
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // Its light isn't what its colours say: a gradient's place then has PLACE_LIGHT. What else can have one has room for it in
 // its row, where the factor is on three of the four that it is multiplied by.
