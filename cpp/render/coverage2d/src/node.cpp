@@ -275,11 +275,11 @@ void parts::record_places(RecordContext& c, const PaintTable& table, uint64_t at
     return;
   }
   if (residents)
-    if (const auto& set = frame_data(regions::FrameContext::from(c.frame)).residents())
-      for (const gpu::Pin& pin : set->pin(c)) {
-        if (!pin.ok()) return;  // the recording is refused
-        resident.push_back(pin.address);
-      }
+    if (const auto& set = frame_data(regions::FrameContext::from(c.frame)).residents()) {
+      const auto pins = set->pin(c);
+      if (pins.size() != set->size()) return;  // the recording is refused
+      resident.assign(pins.begin(), pins.end());
+    }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   PlacesPush p;

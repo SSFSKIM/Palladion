@@ -4781,6 +4781,7 @@ class SeeingEncoder final : public gpu::PassEncoder {
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}
   void buildTop(const gpu::TopBuild&) override {}
+  void references(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compactedSizes(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compact(const gpu::StructurePlace&, const gpu::StructurePlace&) override {}
   void* native() override { return nullptr; }  // as on the trace device
@@ -4985,6 +4986,11 @@ gpu::Pin RecordContext::pin(const std::shared_ptr<gpu::ResidentRange>& range) co
 }
 std::span<const std::uint64_t> RecordContext::pin(const std::shared_ptr<gpu::ResidentGroup>& group) const {
   if (recording.recording_) return recording.recording_->pin(group);
+  if (recording.pretends_) {
+    static thread_local std::vector<std::uint64_t> any;  // read before the next is asked
+    if (group && any.size() < group->size()) any.resize(group->size(), 1u << 16);
+    return std::span<const std::uint64_t>(any).first(group ? group->size() : 0);
+  }
   if (recording.refusal_.empty())
     recording.refusal_ = "pin of a group of resident ranges refused: the record context holds no recording (it was not made by record)";
   return {};
