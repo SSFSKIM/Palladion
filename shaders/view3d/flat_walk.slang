@@ -186,19 +186,19 @@ uint flatsJoin(int2 p, uint pixel) {
     FlatBits any = FlatBits(draws, p);
     if (!any.more()) return 0u;
     const FlatGround ground = FlatGround(p);
-    uint all = 0u;
-    for (FlatBits bits = FlatBits(draws, p); bits.more();) all += flatAt(bits.next(), p, ground).samples != 0u ? 1u : 0u;
-    if (all == 0u) return 0u;
+    uint most = 0u;
+    for (FlatBits bits = FlatBits(draws, p); bits.more();) most += flatAt(bits.next(), p, ground).samples != 0u ? 1u : 0u;
+    if (most == 0u) return 0u;
     BumpCounter* pool = (BumpCounter*)(uint64_t(gRes.report) - 16ull);
     uint n = 0u, base = 0u, head = gRes.heads[pixel];
-    for (FlatBits bits = FlatBits(draws, p); bits.more() && n < all;) {
+    for (FlatBits bits = FlatBits(draws, p); bits.more() && n < most;) {
         const Flat f = flatAt(bits.next(), p, ground);
         if (f.samples == 0u) continue;
         if (n % kFlatNodes == 0u) {
-            const uint take = min(all - n, kFlatNodes);
+            const uint take = min(most - n, kFlatNodes);
             base = bumpTakeGuarded(pool, 8u * take);
             if (bumpRefused(base)) {  // the frame is drawn again with a pool for all of them
-                bumpRest(pool, 8u * (all - n - take));
+                bumpRest(pool, 8u * (most - n - take));
                 break;
             }
         }
