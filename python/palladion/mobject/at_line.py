@@ -346,11 +346,14 @@ _NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_upd
 
 
 def _follow_something(args) -> bool:
-    """Whether an argument is a value that changes with the film, or holds one."""
+    """Whether an argument is a value that changes with the film, or holds one, or is an object as it stands at every
+    moment (`dot.live`)."""
     from palladion.expr.containers import expressions
     from palladion.timeline.composition import _reads_live
 
-    return _reads_live(expressions(list(args), []))
+    from .animate import _LiveView
+
+    return any(isinstance(a, _LiveView) for a in args) or _reads_live(expressions(list(args), []))
 
 
 def _as_it_is(h, given):

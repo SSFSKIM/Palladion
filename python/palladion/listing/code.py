@@ -47,7 +47,7 @@ _ONCE = {  # Manim's words of earlier releases: what is said now
     "background_stroke_color": 'background_config={"stroke_color": ...}', "tab_size": "tab_width",
     "align": "nothing: the lines of a program begin at the left", "alignment": "nothing: the lines of a program begin at the left",
 }
-_NOW = {"code": "code_lines", "background_mobject": "background", "code_string": "text", "line_no": "line_numbers"}
+_NOW = {"background_mobject": "background", "code_string": "text", "line_no": "line_numbers"}
 
 
 class Code(KeyedGroup):
@@ -264,6 +264,10 @@ class Code(KeyedGroup):
     band.plain_read = with_code.plain_read = True  # they make another object, and change nothing of this one (`mobject.at_line`)
 
     def __getattr__(self, name: str):
+        if name == "code":
+            from palladion.compat.idioms import IdiomError, raise_idiom, row
+
+            raise_idiom(row("class:Code", "code"), IdiomError)
         if name in _NOW:
             raise AttributeError(f"a Code has no {name}: write {_NOW[name]}", name=name, obj=self)
         return super().__getattr__(name)

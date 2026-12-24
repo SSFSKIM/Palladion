@@ -248,6 +248,20 @@ def test_what_follows_from_a_line_on_goes_on_as_what_followed_from_the_start(kin
         same(look(films[0], f), look(films[1], f))
 
 
+@pytest.mark.parametrize("fill", [P.RED, P.LinearGradient(P.RED, P.BLUE)], ids=["a colour", "a gradient"])
+def test_a_shape_goes_where_a_live_object_is_from_a_line_on(fill, pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    x, y = P.Square(1, key="x").set_fill(fill, 1), P.Dot(LEFT)
+    s.add(x, y)
+    s.wait(.1)
+    x.move_to(y.live)
+    s.play(y.animate(run_time=.2).shift(UP))
+    s.wait(.1)
+    ev = film(pld_ir, tmp_path, s)
+    np.testing.assert_allclose([_hex(ev.node("x", f)["world"])[12:14] for f in (0, 1, 2, 3)], [(0, 0), (-1, 0), (-1, .5), (-1, 1)], atol=1e-6)
+    assert ev.node("x", 0)["properties"].keys() == ev.node("x", 3)["properties"].keys()
+
+
 # -- a turn, a size and a place by a value, from a line on ---------------------------------------------
 BY_VALUE = {
     "turn": lambda x, v: x.rotate(.5 + .3 * v), "turn about": lambda x, v: x.rotate(.5 + .3 * v, about_point=(.5, -.3 + .4 * v, 0)),

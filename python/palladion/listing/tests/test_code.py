@@ -119,7 +119,7 @@ def test_a_band_lies_over_whole_lines_across_the_card(tool):
     (lambda: listing("x", style="vim"), "write formatter_style"),
     (lambda: listing("x", insert_line_no=False), "write add_line_numbers"),
     (lambda: listing("x", paragraph_config={"alignment": "center"}), "the lines of a program begin at the left"),
-    (lambda: listing("x").code, "write code_lines"),
+    (lambda: listing("x").code, "write `code_lines`"),
     (lambda: listing("x").background_mobject, "write background"),
 ])
 def test_what_it_does_not_take_is_said_with_what_to_write(tool, make, says):

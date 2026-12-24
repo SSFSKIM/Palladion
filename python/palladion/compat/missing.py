@@ -40,9 +40,7 @@ _TOP = {
     "Union": _REGION, "Difference": _REGION, "Intersection": _REGION, "Exclusion": _REGION,
     "Graph": "it is not in `from palladion import *`: write `from palladion.chart import Graph`",
     "DiGraph": "it is not in `from palladion import *`: write `from palladion.chart import DiGraph`",
-    "SampleSpace": "draw its parts as `Rectangle`s, or use `BarChart`",
     "register_font": "a font file needs no registering: `Text(words, font=\"fonts/Name.ttf\")`, the file beside the script",
-    "AnimatedBoundary": "use `Circumscribe(mob)` or `ShowPassingFlash(outline)`",
     "DotCloud": _DOTS, "PMobject": _DOTS, "PGroup": _DOTS, "PointCloudDot": _DOTS, "TrueDot": _DOTS,
 }
 
