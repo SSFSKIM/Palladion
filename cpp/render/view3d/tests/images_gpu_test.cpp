@@ -252,7 +252,7 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
 }
 
 // Numbers past their range, as a tween that overshoots makes them, are held to it: after an image's are multiplied in. But
-// not the colour of a lit surface that is no metal, which may be brighter than one.
+// not the colour of a lit surface that is no metal, which may be stated so.
 TEST(ImagesGpu, WhatPassesItsRangeIsHeld) {
   PLD_GPU_OPEN(dev, tk::options());
   Films films(*dev);
@@ -313,6 +313,27 @@ TEST(ImagesGpu, AColourAboveOneIsLitAsItIsStated) {
       EXPECT_LE(most(stated, meant), 12);  // what the bright light mirrors, 4% of it, the faint one has not
       EXPECT_GT(most(stated, films.picture(s, {b}, faint)), 60);
     }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// And one with less of a colour than none, richer than the screen's own: the two halves of a colour's light add to it.
+TEST(ImagesGpu, AColourBelowNoneTakesFromWhatIsMirrored) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto bare = s.square({0, 0, 1}, false);
+  for (const Path& path : paths(*dev)) {
+    if (path.lists) continue;  // what is seen through keeps no light below none
+    SCOPED_TRACE(path.name);
+    const auto red = [&](float base) {
+      scene::Draw3 d = sheet(bare);
+      d.material = {{base, .3f, .3f, 1}, 0, 1, {}};
+      const Bytes p = films.picture(s, {d}, path.how);
+      return linear_of(p[(kHeight / 2 * kWidth + kWidth / 2) * 4] / 255.);
+    };
+    const double none = red(0), less = red(-.01f), more = red(.01f);
+    EXPECT_GT(none - less, .4 * (more - none)) << less << " " << none << " " << more;
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

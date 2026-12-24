@@ -300,9 +300,9 @@ def test_a_colour_by_value_counts_by_its_share(share, want):
     assert (c.X(), c.Y(), c.Z()) == pytest.approx(want)
 
 
-def test_a_colour_stated_brighter_than_one_sends_on_no_more_than_falls_on_it():
+def test_a_colour_stated_past_its_range_sends_on_no_more_than_falls_on_it():
     sheet = surface()
-    sheet.base_color = (60, 0.5, 0)
+    sheet.base_color = (60, 0.5, -0.1)
     ((t, _),) = written(sheet, Light(kind="fill"))
     c = t.MeanColor()
     assert (c.X(), c.Y(), c.Z()) == (1, 0.5, 0)
