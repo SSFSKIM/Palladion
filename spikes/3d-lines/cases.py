@@ -2,7 +2,7 @@
 GPU's records are made of: every point at the shutter's opening and close, the pieces far to near)."""
 import sys, struct, numpy as np
 rng = np.random.default_rng
-def write(out, name, W, H, pts, col, curves, f=1000., c=None, spheres=(), scol=(), panes=(), haze=0., hcol=(0, 0, 0), wall=0., wcol=(0, 0, 0), dcol=None, split=0., bg=(0, 0, 0), stands=None):
+def write(out, name, W, H, pts, col, curves, f=1000., c=None, spheres=(), scol=(), panes=(), haze=0., hcol=(0, 0, 0), wall=0., wcol=(0, 0, 0), dcol=None, split=0., bg=(0, 0, 0), stands=None, to_mid=None):
     """pts (T, N, 4): x, y in pixels, depth, width in pixels; curves: lists of point numbers that follow one another."""
     pts, col = np.asarray(pts, np.float32), np.asarray(col, np.float32); T, N = pts.shape[:2]; cx, cy = c or (W / 2, H / 2)
     lens = np.array([len(k) - 1 for k in curves]); a = np.concatenate([k[:-1] for k in curves]); b = np.concatenate([k[1:] for k in curves]); cv = np.repeat(np.arange(len(curves)), lens); pc = np.stack([a, b, cv, 0 * a], 1).astype(np.int32)
@@ -15,13 +15,15 @@ def write(out, name, W, H, pts, col, curves, f=1000., c=None, spheres=(), scol=(
     for k, (q, _, _) in (stands or {}).items(): p0[curves[k]] = p1[curves[k]] = q
     for j, p in enumerate((p0, p1)):
         d = np.hypot(*(p[b, :2] - p[a, :2]).T); s = np.concatenate([[0], np.cumsum(d)]); st = np.concatenate([[0], np.cumsum(lens)]); base = np.repeat(s[st[:-1]], lens); arc[a, j] = s[:-1] - base; arc[b, j] = s[1:] - base; tot = np.repeat(s[st[1:]] - s[st[:-1]], lens); whole[a, j] = whole[b, j] = tot
+    pm = pts[T // 2].copy() if T % 2 else (pts[T // 2 - 1] + pts[T // 2]) / 2
+    for k, (q, _, _) in (stands or {}).items(): pm[curves[k]] = q
     for k, (_, e0, e1) in (stands or {}).items(): whole[curves[k], 0] *= e0; whole[curves[k], 1] *= e1
     ends = np.zeros((N, 2), "<u4"); ends[a, 0] = ends[b, 0] = np.repeat([k[0] for k in curves], lens); ends[a, 1] = ends[b, 1] = np.repeat([k[-1] for k in curves], lens)
-    rec = np.concatenate([p0, p1, col, arc, whole, ends.view("<f4")], 1).astype("<f4")  # 18 numbers
+    rec = np.concatenate([p0, p1, col, arc, whole, ends.view("<f4"), pm], 1).astype("<f4")  # 22 numbers
     z = (p0[a, 2] + p0[b, 2] + p1[a, 2] + p1[b, 2]); o = np.argsort(-z, kind="stable"); q = np.stack([prev[a], a, b, nxt[b]], 1)[o].astype("<u4")
     m = np.zeros(4, "<f4")  # how the solid things move over the shutter, in pixels
     if len(spheres): s = np.asarray(spheres)[0]; P = lambda v: np.array([v[0] / v[2] * f, v[1] / v[2] * f]); m[:2] = P(s[-1]) - P(s[0])
-    with open(f"{out}/{name}.form", "wb") as g: g.write(struct.pack("<4I4f", N, len(q), W, H, *m)); g.write(rec.tobytes()); g.write(q.tobytes())
+    with open(f"{out}/{name}.form", "wb") as g: g.write(struct.pack("<4I4f", N, len(q), W, H, f, cx, cy, 0.)); g.write(np.asarray(to_mid if to_mid is not None else [np.eye(3, 4)] * 2, "<f4").tobytes()); g.write(rec.tobytes()); g.write(q.tobytes())
     seg = np.hypot(*(pts[:, b, :2] - pts[:, a, :2]).transpose(2, 0, 1)); mv = np.hypot(*(p1[a, :2] - p0[a, :2]).T); print(f"{name}: {W}x{H}, {len(curves)} curves, {len(q)} pieces, length px {np.percentile(seg, [5, 50, 95]).round(1)}, width {np.percentile(pts[..., 3], [5, 50, 95]).round(2)}, moves {np.percentile(mv, [5, 50, 95]).round(1)}, solids move {m[:2].round(1)}")
 def runs(n, k): return [np.arange(i * k, i * k + k) for i in range(n)]
 def rest(o, name="rest", move=(0., 0.)):
@@ -59,7 +61,7 @@ def seen(p, R, eye, f, W, H, c=None):
 def look(eye, at, up=(0, 0, 1)):
     z = np.asarray(at, float) - eye; z /= np.linalg.norm(z); x = np.cross(z, up); x /= np.linalg.norm(x); return np.stack([x, np.cross(z, x), z])
 def globe(o, name, W, H, n, k, turn, go, eyes, f, T=9, wide=1.4, arcs=0, seed=1, c=None, length=.22, high=1.012):
-    at = threads(n, k, length, go, seed); P, S = [], []; ts = np.linspace(0, 1, T); g = rng(5); arc = []
+    at = threads(n, k, length, go, seed); P, S = [], []; ts = np.linspace(0, 1, T); cam = lambda t: (np.asarray(eyes(t)[0], float), look(*eyes(t))); em, Rm = cam(.5); back = [np.concatenate([Rm @ cam(t)[1].T, (Rm @ (cam(t)[0] - em))[:, None]], 1) for t in (0., 1.)]; g = rng(5); arc = []
     for _ in range(arcs):
         a, b = g.normal(size=(2, 3)); a /= np.linalg.norm(a); b = b - a * (a @ b); b /= np.linalg.norm(b); s = np.linspace(0, 2.2, 61)[:, None]; arc.append((np.cos(s) * a + np.sin(s) * b) * (1.03 + .16 * np.sin(s / 2.2 * np.pi)))
     arc = np.array(arc).reshape(-1, 61, 3)
@@ -74,7 +76,7 @@ def globe(o, name, W, H, n, k, turn, go, eyes, f, T=9, wide=1.4, arcs=0, seed=1,
         q = P[:, r]; x, y, z = q[..., 0], q[..., 1], q[..., 2]; m = 12
         if z.min() < .05 or x.max() < -m or x.min() > W + m or y.max() < -m or y.min() > H + m: continue
         s = np.array(S)[:, None, :3]; ray = np.stack([(x - (c or (W / 2, H / 2))[0]) / f, (y - (c or (W / 2, H / 2))[1]) / f, 1 + 0 * x], -1); A = (ray * ray).sum(-1); B = (ray * s).sum(-1); D = B * B - A * ((s * s).sum(-1) - 1); hid = (D > 0) & ((B - np.sqrt(np.maximum(D, 0))) / A < z - .005); hid.all() or keep.append(r)
-    use = np.concatenate(keep); new = -np.ones(P.shape[1], int); new[use] = np.arange(len(use)); write(o, name, W, H, P[:, use], C[use], [new[r] for r in keep], f=f, c=c, spheres=[S], scol=[(.035, .09, .2, 1)])
+    use = np.concatenate(keep); new = -np.ones(P.shape[1], int); new[use] = np.arange(len(use)); write(o, name, W, H, P[:, use], C[use], [new[r] for r in keep], f=f, c=c, to_mid=back, spheres=[S], scol=[(.035, .09, .2, 1)])
 def wind(o): globe(o, "wind", 960, 540, 10000, 8, .014, .12, lambda t: (np.array([3.2, -1.2, 1.1]), np.array([.2, .35, .1])), 1500., wide=1.4)
 def rush(o): globe(o, "rush", 640, 360, 4000, 8, .02, .12, lambda t: (np.array([2.3, -1.2, .9]) + np.array([-.05, .045, .015]) * t, np.array([.1, .55, .25])), 1100., T=17, wide=1.6, arcs=26, seed=2)
 def glass(o):
@@ -92,8 +94,13 @@ def grow(o):
     A = np.stack([np.concatenate([np.stack([at + d * (sp * (t - .5))[:, None], at + d * (sp * (t - .5) + ln)[:, None]], 1).reshape(-1, 2), np.full((2 * m, 1), 5.), np.repeat(w, 2)[:, None]], 1) for t in ts]); P.append(A); Cc.append(np.tile([9., 5., 1.5, 1], (2 * m, 1))); cv += [base + r for r in runs(m, 2)]; base += 2 * m
     m = 1500; at = g.uniform((0, 0), (W, 60), (m, 2)); A = np.stack([np.concatenate([np.repeat(at + np.array([2.5, .6]) * t, 2, 0), np.full((2 * m, 1), 8.), np.repeat(g.uniform(.2, 1., m) * 0 + .2 + .8 * ((np.arange(m) * .618) % 1) ** 3, 2)[:, None]], 1) for t in ts]); P.append(A); Cc.append(np.tile([6., 6., 7., 1], (2 * m, 1))); cv += [base + r for r in runs(m, 2)]
     write(o, "grow", W, H, np.concatenate(P, 1), np.concatenate(Cc), cv, wall=10., wcol=(.012, .014, .02), stands={0: (q, l0 / l, 1.)})
+def full(o, name="full", turn=.012, eye=0., k=8): globe(o, name, 1920, 1080, 21000, k, turn, .12, lambda t: (np.array([3.2, -1.2, 1.1]) + eye * np.array([-.06, .055, .018]) * t, np.array([0, 0, 0.])), 1750., T=3, wide=1.5, seed=7, length=.16)
+def fullrush(o): full(o, "fullrush", .02, 1.)
+def full16(o): full(o, "full16", k=16)
+def fullstill(o): full(o, "fullstill", 0.)
 def slow(o): rest(o, "slow", (1.3, .7))
 def pan(o): rest(o, "pan", (22., 6.))
 ALL = dict(rest=rest, slow=slow, pan=pan, wind=wind, rush=rush, glass=glass, grow=grow)
+TIMED = dict(full=full, fullrush=fullrush, full16=full16)
 if __name__ == "__main__":
-    for n in sys.argv[2:] or ALL: ALL[n](sys.argv[1])
+    for n in sys.argv[2:] or ALL: {**ALL, **TIMED}[n](sys.argv[1])
