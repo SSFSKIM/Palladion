@@ -343,7 +343,8 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
           std::fclose(f);
         }
       }
-    EXPECT_LE(now.rms, today.rms + .3);
+    // Beside glass that they go through cards are drawn from their paths, and an instant's frame reads them as pictures.
+    EXPECT_LE(now.rms, today.rms + (s.glass ? .6 : .1));
     EXPECT_LE(now.most, today.most + 20);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
