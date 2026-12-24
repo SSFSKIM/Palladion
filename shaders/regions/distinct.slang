@@ -45,3 +45,53 @@ void distinct(uint i, bool ours, uint most, float tolerance, List* to) {
     }
     if (i == 0u) { to->longest = longest; to->n = n | sharedGlass << 31u; }
 }
+
+// The trial fold's (shutter_fold.slang). How a tile's motions vary over it: at its middle, and what 8 px across and down add.
+struct Fit { uint middle, across, down; };
+float2 fitted(Fit f, uint2 place) {
+    const float2 at = (float2(place) - 7.5) / 8.0;
+    return unpacked(f.middle) + unpacked(f.across) * at.x + unpacked(f.down) * at.y;
+}
+groupshared float2 rowLow[16], rowHigh[16], rowSum[16], rowAcross[16];
+groupshared float rowLongest[16];
+groupshared uint rowCode[16], rowHas[16], groupAlone;
+// distinct() for the tiles whose motions all count as one, in one turn; false: the others, for distinct(). And the fit.
+bool together(uint i, float tolerance, List* to, Fit* fit) {
+    if (i < 16u) {
+        float2 low = float2(1e30), high = float2(-1e30), sum = float2(0), across = float2(0);
+        float longest = -1.0;
+        uint code = 0u, has = 0u;
+        for (uint k = 0; k < 16u; ++k) {
+            const uint word = sharedMotion[16u * i + k];
+            const float2 v = unpacked(word);
+            low = min(low, v), high = max(high, v);
+            sum += v, across += v * (float(k) - 7.5);
+            const float far = length(v);
+            if (far > longest) longest = far, code = word;
+            has |= any(v != 0.0) ? 1u : 2u;
+        }
+        rowLow[i] = low, rowHigh[i] = high, rowSum[i] = sum, rowAcross[i] = across;
+        rowLongest[i] = longest, rowCode[i] = code, rowHas[i] = has;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (i == 0u) {
+        float2 low = float2(1e30), high = float2(-1e30), sum = float2(0), across = float2(0), down = float2(0);
+        float longest = -1.0;
+        uint code = 0u, has = 0u;
+        for (uint k = 0; k < 16u; ++k) {
+            low = min(low, rowLow[k]), high = max(high, rowHigh[k]);
+            sum += rowSum[k], across += rowAcross[k], down += rowSum[k] * (float(k) - 7.5);
+            if (rowLongest[k] > longest) longest = rowLongest[k], code = rowCode[k];
+            has |= rowHas[k];
+        }
+        const bool alone = distance(low, high) * (has == 3u ? 8.0 : 1.0) <= tolerance;
+        groupAlone = alone ? 1u : 0u;
+        if (alone) { to->v[0] = code; to->longest = longest; to->n = 1u | sharedGlass << 31u; }
+        // The sum of the squares of a row's 16 distances from the middle is 340.
+        fit->middle = packed(sum / 256.0);
+        fit->across = packed(across * (8.0 / 5440.0));
+        fit->down = packed(down * (8.0 / 5440.0));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    return groupAlone != 0u;
+}

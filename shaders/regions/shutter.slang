@@ -28,7 +28,7 @@
 #include "../common/palladion/msaa.slang"
 #include "distinct.slang"
 
-static const uint kTile = 16u, kGiven = 64u, kKinds = 5u, kQueueHead = 4u * kKinds;
+static const uint kTile = 16u, kGiven = 64u, kKinds = 7u, kQueueHead = 4u * kKinds;
 static const float kStill = 0.02;  // px
 
 #ifdef GIVEN
@@ -332,18 +332,38 @@ struct Opening : IVisit {
     }
     [mutating] void beyond() {}
 };
+#ifndef GIVEN
+// A fold's (shutter_fold.slang): the tiles of the first view whose pixels are stored, since other places or other moments read
+// them; their light alone, or their motion and depth too. Those with transparent surfaces are there already.
+static const uint kWhole = 1u << 24u, kLight = 1u << 25u, kKeeps = 1u << 30u /* view3d/motion.slang's */;
+struct Storing : IVisit {
+    uint bit;
+    [mutating] void at(uint2 tile) {
+        const uint t = tile.y * g.p->tiles.x + tile.x, enough = kWhole | bit;
+        uint had = g.kinds[t], n;
+        if ((had & enough) != 0u || (g.own[t].n & kKeeps) != 0u) return;
+        InterlockedOr(g.kinds[t], bit, had);
+        if ((had & enough) != 0u) return;
+        uint* to = bit == kWhole ? g.counts : g.varied;
+        InterlockedAdd(to[4], 1u, n);
+        to[8u + n] = t;
+    }
+    [mutating] void beyond() {}
+};
+#endif
 bool ofPicture(uint tile) {
     const int2 lo = int2(tile % g.p->tiles.x, tile / g.p->tiles.x) * int(kTile), margin = int2(g.p->margin);
     return all(lo + int(kTile) > margin) && all(lo < int2(g.p->size) - margin);
 }
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csNeed(uint3 id : SV_DispatchThreadID) {
-    const uint tile = id.x;
+// `fold`: with `which` 1 every tile is sent to the general kind.
+void need<let fold : bool>(uint tile) {
     if (tile == 0u) {  // the rest of the list's head is zero
         g.given[0] = 6u;
         g.given[5] = 1u;
         g.given[6] = 1u;
+#ifndef GIVEN
+        if (fold) g.counts[5] = g.counts[6] = g.varied[5] = g.varied[6] = 1u;
+#endif
     }
     if (tile >= tileCount() || !ofPicture(tile)) return;
     const uint layers = (g.kinds[tile] & kSees) != 0u ? 2u : 1u;
@@ -359,8 +379,25 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         }
     }
     // A view's motions are over half the shutter.
-    if (2.0 * meet.met.most < kHolds) InterlockedOr(g.kinds[tile], kHeld);
-    else if (!meet.met.out && 2.0 * distance(meet.met.low, meet.met.high) < kAlike) InterlockedOr(g.kinds[tile], kOne);
+    const bool sorts = !fold || g.which == 0u;
+    const bool held = sorts && 2.0 * meet.met.most < kHolds;
+    const bool one = !held && sorts && !meet.met.out && 2.0 * distance(meet.met.low, meet.met.high) < kAlike;
+#ifndef GIVEN
+    if (fold) {
+        const uint2 here = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x);
+        const float reach = g.p->tolerance + 2.0;
+        Storing store = {one ? kLight : kWhole};
+        if (!held)
+            for (uint layer = 0; layer < layers; ++layer) {
+                const List all = g.lists[slotOf(0, layer, 1, tile)];
+                for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) along(time, tile, unpacked(all.v[m]), one ? 3.0 : reach, store);
+            }
+        if (!held && !one) along(time, tile, float2(0), reach, store);
+        else if (held && layers > 1u) store.at(here);
+    }
+#endif
+    if (held) InterlockedOr(g.kinds[tile], kHeld);
+    else if (one) InterlockedOr(g.kinds[tile], kOne);
     else {
         Opening open = {g.given};
         for (uint layer = 0; layer < layers; ++layer) {
@@ -369,7 +406,16 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         }
     }
 }
-static const uint STILL = 0u, PLAIN = 1u, GENERAL = 2u, GLASS = 3u, PLAIN_GLASS = 4u;
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csNeed(uint3 id : SV_DispatchThreadID) { need<false>(id.x); }
+#ifndef GIVEN
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csNeedFold(uint3 id : SV_DispatchThreadID) { need<true>(id.x); }
+#endif
+// The last two are a fold's: what moves alike and takes from both views, and what holds still with a transparent layer over it.
+static const uint STILL = 0u, PLAIN = 1u, GENERAL = 2u, GLASS = 3u, PLAIN_GLASS = 4u, PLAIN_BOTH = 5u, STILL_GLASS = 6u;
 // The instants lie `apart` px from each other, and closer where they are few, down to a px of a 1080p picture.
 uint instantsOver(float way, uint least) { return max(uint(ceil(way / g.p->apart)), min(uint(ceil(way / g.p->close)), least)); }
 void enqueue(uint tile, uint kind, uint code) {
@@ -378,10 +424,7 @@ void enqueue(uint tile, uint kind, uint code) {
     InterlockedAdd(g.queue[4u * kind], 1u, at);
     g.queue[kQueueHead + kind * tileCount() + at] = tile;
 }
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csKinds(uint3 id : SV_DispatchThreadID) {
-    const uint tile = id.x;
+void kinds<let fold : bool>(uint tile) {
     if (tile == 0u)
         for (uint k = 0; k < kKinds; ++k) { g.queue[4u * k + 1u] = 1u; g.queue[4u * k + 2u] = 1u; }
     if (tile >= tileCount()) return;
@@ -396,7 +439,7 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
             float longest = g.lists[slotOf(0, 0, 1, tile)].longest;
             if (see) longest = max(longest, g.lists[slotOf(0, 1, 1, tile)].longest);
             code |= clamp(instantsOver(2.0 * longest, 2u * g.p->least), 1u, 255u) | 3u << 16u;
-        }
+        } else if (fold && see) kind = STILL_GLASS;
         enqueue(tile, kind, code);
         return;
     }
@@ -407,9 +450,9 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
     }
     // Where nothing moves the picture is the first view's, so that a held shot stays as it is when something elsewhere
     // begins to move.
-    const bool still = max(longest[0], longest[1]) < kStill;
+    const bool still = max(longest[0], longest[1]) < kStill && (!fold || g.which == 0u);
     uint code = had & (kSees | kSecond);
-    bool plain = !see;
+    bool plain = !see && (!fold || g.which == 0u);
     for (uint k = 0; k < g.p->views && !still; ++k) {
         if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
         else plain = false;
@@ -418,8 +461,16 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
         if (any(float2(lo) < reach) || any(float2(hi) + reach > float2(g.p->size))) plain = false;
         code |= clamp(instantsOver(longest[k], g.p->least), 1u, 255u) << (8u * k);
     }
-    enqueue(tile, still && !see ? STILL : plain ? PLAIN : see ? GLASS : GENERAL, code);
+    enqueue(tile, still && !see ? STILL : plain ? (fold ? PLAIN_BOTH : PLAIN) : see ? GLASS : GENERAL, code);
 }
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csKinds(uint3 id : SV_DispatchThreadID) { kinds<false>(id.x); }
+#ifndef GIVEN
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csKindsFold(uint3 id : SV_DispatchThreadID) { kinds<true>(id.x); }
+#endif
 
 // ---------------------------------------------------------------- the layer under the nearest surfaces
 // Where neither view shows what a place holds, the first view drawn without each pixel's nearest object may (view 2 of
@@ -1125,8 +1176,8 @@ static const bool kAgain = true;  // the layer under the nearest surfaces is the
 #else
 static const bool kAgain = false;
 #endif
-void shadeTile<let kind : uint>(uint3 gid, uint3 lid) {
-    const uint tile = g.queue[kQueueHead + kind * tileCount() + gid.x];
+void shadeTile<let kind : uint, let queue : uint = kind>(uint3 gid, uint3 lid) {
+    const uint tile = g.queue[kQueueHead + queue * tileCount() + gid.x];
     shade<kind, kAgain>(tile, uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile + lid.xy);
 }
 #ifndef MOTION
@@ -1145,6 +1196,14 @@ void csGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<G
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csPlainGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<PLAIN_GLASS>(gid, lid); }
+#ifndef GIVEN
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csPlainBoth(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<PLAIN, PLAIN_BOTH>(gid, lid); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csStillGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<STILL, STILL_GLASS>(gid, lid); }
+#endif
 void shadeListed<let glass : bool, let again : bool>(uint* from, uint i) {
     if (i >= from[3]) return;
     const uint2 xy = uint2(from[kHiddenHead + i] & 0xffffu, from[kHiddenHead + i] >> 16u);

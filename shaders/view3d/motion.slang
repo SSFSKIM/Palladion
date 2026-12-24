@@ -34,7 +34,8 @@ struct MotionPush {
 [[vk::push_constant]] ConstantBuffer<MotionPush> g;
 
 // What a pixel of the raster holds, and its motion.
-float2 resolve<let one : bool>(int2 xy) {
+// `store`: false for the motion alone.
+float2 resolve<let one : bool, let store : bool>(int2 xy) {
     float4 c[4];
     for (int k = 0; k < 4; ++k) c[k] = loadMS(g.color, xy, k);
     float4 ow = float4(0);
@@ -61,6 +62,7 @@ float2 resolve<let one : bool>(int2 xy) {
         if (changes(d)) motion = shapeMotion(g.shapes, xy, code);
         else motion = motionOf(d, xy, near, g.scale);
     }
+    if (!store) return motion;
     if (one) ow.rgb = s;
     g.ow.Store(xy, roundHalf4(ow * 0.25));
     if (!one) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
@@ -108,7 +110,9 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * pixels, 5u * 4096u), ticket, pixel, g.heads[pixel]);
 }
 
-void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
+// `fold`: only the tile's motions, and of those with transparent surfaces its pixels too (regions/shutter_fold.slang).
+static const uint kKeeps = 1u << 30u;  // of such a tile's list
+void tile<let one : bool, let glass : bool, let fold : bool>(uint2 group, uint2 place, uint i) {
     const uint2 tiles = (g.size + 15u) / 16u;
     if (g.tiles != nullptr) {
         const uint listed = g.tiles[group.x];
@@ -118,28 +122,41 @@ void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
     const bool ours = all(xy < g.size);
     if (i == 0u) sharedGlass = 0u;
     sharedMotion[i] = 0u;
-    if (ours) sharedMotion[i] = packed(resolve<one>(int2(xy)));
+    if (ours) sharedMotion[i] = packed(resolve<one, !fold>(int2(xy)));
     GroupMemoryBarrierWithGroupSync();
     const uint at = group.y * tiles.x + group.x;
-    distinct(i, ours, kMost, g.tolerance, g.own + at);
+    if (!fold || !together(i, g.tolerance, g.own + at, (Fit*)(g.own + 4u * tiles.x * tiles.y) + at)) distinct(i, ours, kMost, g.tolerance, g.own + at);
     if (!glass) return;
     // The transparent layer's motions are the solid one's where it has nothing.
     if (i == 0u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
     route(xy, ours, i, at);
+    if (!fold || groupSeen == 0u) return;
+    if (ours) resolve<one, true>(int2(xy));
+    if (i == 0u) g.own[at].n |= kKeeps;
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false, false>(gid.xy, lid.xy, i); }
+void csMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false, false, false>(gid.xy, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csMotionOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true, false>(gid.xy, lid.xy, i); }
+void csMotionOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true, false, false>(gid.xy, lid.xy, i); }
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csMotionGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false, true>(gid.xy, lid.xy, i); }
+void csMotionGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false, true, false>(gid.xy, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csMotionGlassOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true, true>(gid.xy, lid.xy, i); }
+void csMotionGlassOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true, true, false>(gid.xy, lid.xy, i); }
+
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csTiles(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false, false, true>(gid.xy, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csTilesGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false, true, true>(gid.xy, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csTilesGlassOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true, true, true>(gid.xy, lid.xy, i); }
 
 // The tickets by themselves, for a view that is given (engine.shutter.glass): of a raster of g.size.
 [shader("compute")]
@@ -196,7 +213,7 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
 void under<let one : bool>(uint group, uint2 place) {
     const uint across = (g.size.x + 15u) / 16u, at = ((uint*)g.own)[group];
     const uint2 xy = uint2(at % across, at / across) * 16u + place;
-    if (all(xy < g.size)) resolve<one>(int2(xy));
+    if (all(xy < g.size)) resolve<one, true>(int2(xy));
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
@@ -204,3 +221,28 @@ void csUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<false
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csUnderOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<true>(gid.x, lid.xy); }
+
+// Their light alone, for the tiles of a fold that all moves alike in.
+void lightOnly<let one : bool>(uint group, uint2 place) {
+    const uint across = (g.size.x + 15u) / 16u, at = ((uint*)g.own)[group];
+    const int2 xy = int2(uint2(at % across, at / across) * 16u + place);
+    if (any(uint2(xy) >= g.size)) return;
+    float4 ow = float4(0);
+    float3 s = float3(0);
+    for (int k = 0; k < 4; ++k) {
+        const float4 c = loadMS(g.color, xy, k);
+        if (c.w > 0.0) {
+            s += c.rgb;
+            ow.w += 1.0;
+        } else ow.rgb += c.rgb;
+    }
+    if (one) ow.rgb = s;
+    g.ow.Store(xy, roundHalf4(ow * 0.25));
+    if (!one) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
+}
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csLight(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { lightOnly<false>(gid.x, lid.xy); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csLightOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { lightOnly<true>(gid.x, lid.xy); }

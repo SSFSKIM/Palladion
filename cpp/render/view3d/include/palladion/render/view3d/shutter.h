@@ -100,6 +100,11 @@ bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uin
 /// again in an order that does not depend on timing; fewer than the default only in a test. `under`: whether
 /// what both views hide is looked up too; false only where a test or a timing asks what that is worth.
 void register_shutter(graph::Registry&, std::uint32_t fits = 64, bool under = true);
+
+/// TRIAL (docs/doperpowers/ledgers/2026-12-24-3d-picture-study-1-fold.md): engine.shutter and engine.out.surface's linear plane
+/// in one form, whose tiles go by their class from the raster to the codes (shaders/regions/shutter_fold.slang). After
+/// register_shutter and the output kinds.
+void register_shutter_fold(graph::Registry&);
 /// The three other kinds and engine.surfaces.under.wide with the form it reads; after register_shutter, register_surfaces and
 /// register_lit. The same `fits`.
 void register_shutter_lookup(graph::Registry&, std::uint32_t fits = 64);

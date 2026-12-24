@@ -1,6 +1,7 @@
 #include "palladion/render/source/setup.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -84,6 +85,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     loop::register_fused_outputs(r);
     view3d::register_raster_outputs(r);
   }
+  if (parts.two_views && std::getenv("PLD_FOLD")) view3d::register_shutter_fold(r);
   return r.freeze();
 }
 
@@ -104,6 +106,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   register_two_views(r);
+  if (std::getenv("PLD_FOLD")) view3d::register_shutter_fold(r);
   return r.freeze();
 }
 
