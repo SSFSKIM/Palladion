@@ -77,25 +77,41 @@ def prepare_tex_strings(tex_strings) -> list[str]:
 
 # LaTeX's own commands for its name and TeX's, in what the typesetting library sets (latex.ltx: the A is
 # script size with its top at the T's, the E half an ex low). \raisebox counts in ems of what it raises.
-_TEX = r"\mathrm{T}\kern-.1667em\raisebox{-.2155em}{$\mathrm{E}$}\kern-.125em\mathrm{X}"
-_LOGOS = {"TeX": "{" + _TEX + "}",
-          "LaTeX": r"{\mathrm{L}\kern-.36em\raisebox{.26em}{$\scriptstyle\mathrm{A}$}\kern-.15em" + _TEX + "}"}
-_LOGO = re.compile(r"(\\[^A-Za-z])|(\$)|\\(LaTeX|TeX)(?![A-Za-z])\s*")
+_TEX = rb"\mathrm{T}\kern-.1667em\raisebox{-.2155em}{$\mathrm{E}$}\kern-.125em\mathrm{X}"
+_LOGOS = {b"TeX": b"{" + _TEX + b"}",
+          b"LaTeX": rb"{\mathrm{L}\kern-.36em\raisebox{.26em}{$\scriptstyle\mathrm{A}$}\kern-.15em" + _TEX + b"}"}
+_TOKEN = re.compile(rb"\\(?P<logo>LaTeX|TeX)(?![A-Za-z])(?P<blanks>[ \t]*(?:\n(?![ \t]*\n)[ \t]*)?)"
+                    rb"|\\(?P<words>text[a-z]*|[mh]box)\s*\{|\\(?:[A-Za-z]+|[^A-Za-z])|\$\$?|[{}]")
 
 
-def spell_logos(tex: str, paragraph: bool = False) -> str:
-    """`tex` with `\\TeX` and `\\LaTeX` spelled out, in mathematics or in a paragraph's words."""
-    words = paragraph
+class _Logos:
+    """Finds `\\TeX` and `\\LaTeX` in an author's string, part after part, and whether each stands in words or
+    in mathematics, where it is spelled another way."""
 
-    def spelled(m) -> str:
-        nonlocal words
-        if m[3]:
-            return f"${_LOGOS[m[3]]}$" if words else _LOGOS[m[3]]
-        if paragraph and (m[2] or m[0] in (r"\(", r"\)", r"\[", r"\]")):
-            words = not words
-        return m[0]
+    def __init__(self, paragraph: bool):
+        self.modes = ["words" if paragraph else "math"]  # of each open brace, the innermost last
 
-    return _LOGO.sub(spelled, tex) if "TeX" in tex else tex
+    def in_part(self, part: bytes) -> list[tuple[int, int, int, bytes]]:
+        """(start, end, end of the blanks TeX drops after a command, what is set) of each."""
+        out = []
+        for m in _TOKEN.finditer(part):
+            t, mode = m[0], self.modes[-1]
+            if m["logo"]:
+                spelled = _LOGOS[m["logo"]]
+                out.append((m.start(), m.start("blanks"), m.end(), b"$" + spelled + b"$" if mode == "words" else spelled))
+            elif t == b"{" or m["words"]:
+                self.modes.append("words" if m["words"] else mode)
+            elif t == b"}":
+                del self.modes[max(1, len(self.modes) - 1):]
+            elif t in (rb"\(", rb"\["):
+                self.modes[-1] = "math"
+            elif t in (rb"\)", rb"\]"):
+                self.modes[-1] = "words"
+            elif t == b"$" and mode != "display":
+                self.modes[-1] = "math" if mode == "words" else "words"
+            elif t == b"$$" and mode != "math":  # in mathematics one formula ends there and the next begins
+                self.modes[-1] = "display" if mode == "words" else "words"
+        return out
 
 
 @dataclass(frozen=True)
@@ -108,16 +124,18 @@ class Span:
 
 
 _CONTROL_WORD = re.compile(rb"\\[A-Za-z]+$")
+_COMMAND = re.compile(rb"\\(?:[a-zA-Z]+|.)")
 
 
 class _Writer:
     """Builds a math source from author bytes, recording where each author byte went: the
-    bytes as written, and at a part seam a space no author byte maps to where a trailing
-    control word would otherwise take the next part's letters."""
+    bytes as written, at a part seam a space no author byte maps to where a trailing
+    control word would otherwise take the next part's letters, and what a logo is set as."""
 
     def __init__(self):
         self.out = bytearray()
         self.pos: list[int] = []  # author byte -> source byte
+        self.past: list[int] = []  # author byte -> the source byte after it
         self.seam = False  # a part ended just before the next byte
 
     def feed(self, a: bytes) -> None:
@@ -128,47 +146,57 @@ class _Writer:
         for b in a:
             self.pos.append(len(self.out))
             self.out.append(b)
+            self.past.append(len(self.out))
+
+    def spell(self, command: int, blanks: int, out: bytes) -> None:
+        """Writes `out` for a command of `command` author bytes and the `blanks` after it."""
+        self.seam = False
+        start = len(self.out)
+        self.out += out
+        self.pos += [start] * command + [len(self.out)] * blanks
+        self.past += [len(self.out)] * (command + blanks)
 
 
 class Source:
     """The author's parts joined by `separator` (Manim's `tex_string`), the source the
     build typesets, and each part's span there (`part_spans`, the separator after it
     included, as Manim's group holds it) and in the author's bytes (`author_spans`). A
-    paragraph's source is the author's string (`paragraph=True`)."""
+    paragraph's source is the author's string (`paragraph=True`), but for a logo in it."""
 
     def __init__(self, parts: list[str], separator: str, *, paragraph: bool = False, external: bool = False):
         self.parts = list(parts)
         self.separator = separator
         self.author = separator.join(self.parts)
         self.paragraph = paragraph
-        w = _Writer()
+        w, sep = _Writer(), separator.encode()
+        logos = _Logos(paragraph)
         self.author_spans: list[tuple[int, int]] = []
-        sep = separator.encode()
+        # Where in the author's bytes no match may begin or end: inside a logo; for real TeX, which receives
+        # specials around parts and selections, inside any command (e.g. the a in \frac is not an atom).
+        self._interior = set()
         for i, p in enumerate(self.parts):
-            start = len(w.pos)
-            w.feed(p.encode())
-            self.author_spans.append((start, len(w.pos)))
-            if i < len(self.parts) - 1:
-                w.feed(sep)  # Manim appends the separator inside the part, before its group marker
+            start, done, last = len(w.pos), 0, i == len(self.parts) - 1
+            part = p.encode()
+            self.author_spans.append((start, start + len(part)))
+            part += b"" if last else sep  # Manim appends the separator inside the part, before its group marker
+            for a, b, blanks, spelled in () if external else logos.in_part(part):
+                w.feed(part[done:a])
+                w.spell(b - a, blanks - b, spelled)
+                self._interior.update(range(start + a + 1, start + b))
+                done = blanks
+            w.feed(part[done:])
+            if external:  # a marker ends a control word even with no separator
+                for token in _COMMAND.finditer(part):
+                    self._interior.update(range(start + token.start() + 1, start + token.end()))
+            if not last:
                 w.seam = not paragraph  # in a paragraph the marker itself ends a control word
         self.source = w.out.decode()
-        assert not paragraph or self.source == self.author
-        self._pos = w.pos
+        self._pos, self._past = w.pos, w.past
+        self._author_bytes = self.author.encode()
         starts = [a for a, _ in self.author_spans]
         ends = starts[1:] + [len(self._pos)] if starts else []
         self.part_spans = [self.to_source(s, e) if e > s else Span(self._at(s), self._at(s))
                            for s, e in zip(starts, ends, strict=True)]
-
-        # Real TeX receives specials around parts and selections. A marker
-        # ends a control word even with no separator. Within each part,
-        # don't split a command (e.g. the a in \frac is not an atom).
-        self._author_bytes = self.author.encode()
-        self._interior = set()
-        if external:
-            control = re.compile(rb"\\(?:[a-zA-Z]+|.)")
-            for part in self.part_spans:
-                for token in control.finditer(w.out, part.start, part.end):
-                    self._interior.update(range(token.start() + 1, token.end()))
 
     def _at(self, a: int) -> int:
         return self._pos[a] if a < len(self._pos) else len(self.source.encode())
@@ -178,13 +206,12 @@ class Source:
         past the last's."""
         if a1 <= a0:
             return Span(0, 0)
-        return Span(self._pos[a0], self._pos[a1 - 1] + 1)
+        return Span(self._pos[a0], self._past[a1 - 1])
 
     def find(self, needle: bytes, start: int, end: int) -> int:
-        """Next whole match in author bytes; external markers must fall between tokens."""
+        """Next match in author bytes that cuts no command it must not cut."""
         while needle and (at := self._author_bytes.find(needle, start, end)) >= 0:
-            if not self._interior or (self._at(at) not in self._interior and
-                                      self._at(at + len(needle) - 1) + 1 not in self._interior):
+            if at not in self._interior and at + len(needle) not in self._interior:
                 return at
             start = at + 1
         return -1
@@ -192,7 +219,7 @@ class Source:
     def occurrences(self, tex: str) -> list[Span]:
         """Where `tex` occurs in the author's string, left to right and not overlapping, as
         source spans."""
-        needle = spell_logos(tex).encode()
+        needle = tex.encode()
         out, i = [], 0
         if not needle:
             return out
@@ -211,4 +238,4 @@ class Source:
         return best
 
 
-__all__ = ["Source", "Span", "prepare_tex_strings", "spell_logos", "split_double_braces"]
+__all__ = ["Source", "Span", "prepare_tex_strings", "split_double_braces"]

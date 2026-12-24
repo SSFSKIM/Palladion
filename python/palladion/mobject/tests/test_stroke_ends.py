@@ -130,6 +130,9 @@ def test_a_trail_is_drawn_with_the_ends_it_is_given():
     plain, got = trail()
     assert got["butt", "round"] == 1  # as before
     assert (plain.cap_style, plain.joint_type) == (P.CapStyleType.BUTT, P.LineJointType.ROUND)
+    assert got["round", "round"] == 1  # its pieces meet, where nothing else was asked
+    asked, got = trail(cap_style="butt")
+    assert got["butt", "round"] == 2 and not got["round", "round"] and asked.cap_style is P.CapStyleType.BUTT
     line, got = trail(cap_style="round", joint_type="bevel")
     assert got["round", "bevel"] == 2 and line.joint_type is P.LineJointType.BEVEL
 

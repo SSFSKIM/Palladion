@@ -24,7 +24,7 @@ from palladion.mobject.handle import Mobject, is_taken, is_view
 from palladion.mobject.membership import held, owner_of
 from palladion.mobject.owner import Owner
 from palladion.mobject.typeset import Typeset
-from palladion.mobject.values import fold
+from palladion.mobject.values import fold, is_expr
 from palladion.tex.numbers import DecimalNumber
 from palladion.text import Text
 from palladion.text.text import EM_PER_FONT_SIZE
@@ -227,7 +227,7 @@ def _size_beside(p) -> float:
 
 def _colour(p, color) -> None:
     """Gives a number, an equation or a text the line's colour, but for what of it has a colour of its own."""
-    white = [m for m in p.get_family() if m.get_color() == WHITE]
+    white = [m for m in p.get_family() if not any(map(is_expr, c := m.get_color())) and c == WHITE]
     if len(white) == len(p.get_family()):
         p.set_color(color)
     else:

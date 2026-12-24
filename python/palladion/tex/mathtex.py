@@ -132,7 +132,7 @@ from palladion.theme.colors import WHITE
 
 from .parts import TexGlyph, TexSelection
 from .resolution import resolve, ship_parts
-from .source import Source, prepare_tex_strings, spell_logos
+from .source import Source, prepare_tex_strings
 from .structure import Structure
 
 EM_PER_FONT_SIZE = 72 / (96 * 72.27)
@@ -190,8 +190,7 @@ class SingleStringMathTex(GlyphTypeset):
         if tex_template is not None and engine != "tex":
             raise ValueError("tex_template: a LaTeX preamble is honoured as written only by engine='tex'; the "
                              "in-process engine takes its font and macro choices from the theme")
-        spelled = strings if engine == "tex" else [spell_logos(s, self._PARAGRAPH) for s in strings]
-        self._source = Source(spelled, separator, paragraph=self._PARAGRAPH, external=engine == "tex")
+        self._source = Source(strings, separator, paragraph=self._PARAGRAPH, external=engine == "tex")
         # The one resolution of Manim's groups (`resolution.py`): the markers, the
         # constructor's painting and the parts all come from it.
         self._resolution = resolve(self._source, list(isolate or ()))
@@ -203,7 +202,7 @@ class SingleStringMathTex(GlyphTypeset):
         self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
                        for i, s in enumerate(strings)] if self._PARTS else []
         self.tex_strings = strings
-        self.tex_string = separator.join(strings)
+        self.tex_string = self._source.author
         self.tex_environment = tex_environment
         self.tex_template = tex_template
         if engine == "tex":

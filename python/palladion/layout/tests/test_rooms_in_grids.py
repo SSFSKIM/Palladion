@@ -77,3 +77,28 @@ def test_a_number_with_no_range_is_placed_as_it_stands():
     v = P.ValueTracker(1.)
     m = P.MobjectMatrix([[P.DecimalNumber(v.value), P.MathTex("2")]])
     assert m.get_entries()[0].get_right()[0] - m.get_entries()[1].get_right()[0] == pytest.approx(-1.3)
+
+
+@pytest.mark.parametrize("grid", GRIDS)
+@pytest.mark.parametrize("edge", [P.LEFT, P.RIGHT], ids=["left", "right"])
+def test_a_number_in_a_group_keeps_its_place_in_it(grid, edge):
+    """It stood over the words before it, by as much as its widest value takes."""
+    for value in (1., -99., 88.8):
+        v = P.ValueTracker(value)
+        n = number(v.value, edge_to_fix=edge)
+        words, tail = P.MathTex("x="), P.MathTex("y")
+        group = P.VGroup(words, n, tail).arrange(P.RIGHT)
+        before = [n.get_corner(c) - words.get_center() for c in (P.DL, P.UR)] + [tail.get_center() - words.get_center()]
+        GRIDS[grid](group, P.MathTex("1"), P.MathTex("2"), P.MathTex("3"))
+        after = [n.get_corner(c) - words.get_center() for c in (P.DL, P.UR)] + [tail.get_center() - words.get_center()]
+        assert np.allclose(before, after, atol=.03), (value, before, after)
+
+
+@pytest.mark.parametrize("side", [-1., 0., 1.])
+@pytest.mark.parametrize("face", [{}, {"font": "Noto Serif"}], ids=["TeX", "text"])
+def test_a_number_told_which_edge_to_keep_stays_where_it_stands(side, face):
+    v = P.ValueTracker(-42.5)
+    n = number(v.value, **face).shift(P.UP)
+    before = read(n)
+    assert n._set_evenly(side=side) is not None or face and side < 0
+    assert np.allclose(read(n), before, atol=.03) and n._follow.edge[0] == side

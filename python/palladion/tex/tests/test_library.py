@@ -246,3 +246,27 @@ def test_a_logo_is_found_by_its_name_and_a_longer_command_is_left_alone(tool) ->
     assert MathTex(r"\LaTeX", engine="tex").tex_string == r"\LaTeX", "LaTeX itself knows its name"
     with pytest.raises(Exception, match="LaTeXe"):
         Tex(r"\LaTeXe").width
+
+
+def test_a_logo_is_found_among_the_words_it_stands_in(tool) -> None:
+    t = Tex(r"The \LaTeX{} way, $x + \TeX$, and ", r"\TeX")
+    found = {r"The \LaTeX": 8, r"\LaTeX{} way": 8, r"x + \TeX": 5, r"$x + \TeX$, and": 9, r"\TeX": 3}
+    assert {tex: len(t.get_part_by_tex(tex)) for tex in found} == found
+    assert t.get_part_by_tex(r"\TeX") is t[1] and t.get_part_by_tex(r"The \TeX") is None
+    assert [len(p) for p in t] == [21, 3] and t[1].get_tex_string() == r"\TeX"
+    m = MathTex(r"\LaTeX", "=", r"\TeX", substrings_to_isolate=[r"\TeX"])
+    assert [len(p) for p in m] == [5, 1, 3]
+    red = Tex(r"on \LaTeX here", tex_to_color_map={r"\LaTeX": RED})
+    assert [g.get_color() == Color(RED) for g in red[0]] == [False] * 2 + [True] * 5 + [False] * 4
+
+
+@pytest.mark.parametrize("make, before", [
+    (lambda: MathTex(r"x = \text{by \LaTeX, not $y$ but \TeX}"), 4), (lambda: Tex(r"\textbf{by \LaTeX}"), 2),
+    (lambda: Tex(r"$x \text{ by \LaTeX}$"), 3), (lambda: Tex(r"\textit{a {b} \LaTeX}"), 2),
+    (lambda: Tex("in $x", r"+ \LaTeX$"), 4)])
+def test_a_logo_is_drawn_in_words_within_mathematics_and_the_other_way_about(tool, make, before) -> None:
+    eq = make()
+    glyphs = [g.item for g in eq.declare_glyphs() if g.item.ink is not None][before:before + 5]
+    top = [i.ink[3] for i in glyphs]
+    assert top[1] == pytest.approx(top[0], abs=.03) and glyphs[1].ink[1] > glyphs[0].ink[1] + .1, "the A raised"
+    assert glyphs[3].ink[1] < glyphs[2].ink[1] - .1, "the E lowered"
