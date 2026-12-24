@@ -8,7 +8,7 @@ struct FlatBits {
     uint top, base, bits;
     __init(CardDraws* d, int2 p) {
         const uint words = d->words;
-        at = d->bins + (words > 1u ? words + 1u : words) * (uint(p.y) / 8u * ((gScene.step[0].size.x + 7u) / 8u) + uint(p.x) / 8u);
+        at = d->bins + (words > 1u ? words + 1u : words) * (uint(p.y) / 8u * ((gRes.shaded->step[0].size.x + 7u) / 8u) + uint(p.x) / 8u);
         base = 0u, top = words > 1u ? at[0] : 0u, bits = words == 1u ? at[0] : 0u;
     }
     [mutating] bool more() {
@@ -26,10 +26,19 @@ struct FlatBits {
 };
 // A pixel's opaque samples, which hide what lies behind them.
 struct FlatGround {
-    uint id[4];
+    uint draw[4];  // one more than the draw's number, 0 where there is none
     float depth[4];
     __init(int2 p) {
-        [ForceUnroll] for (uint s = 0; s < 4; ++s) id[s] = loadMS(gRes.opaqueDraw, p, int(s)), depth[s] = loadMS(gRes.opaqueDepth, p, int(s));
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+#ifdef VIEW_GLASS
+            const float code = loadMS(gRes.layer->raster, p, int(s)).w;
+            draw[s] = code == 0.0 ? 0u : drawOf(code) + 1u;
+#else
+            const uint id = loadMS(gRes.opaqueDraw, p, int(s));
+            draw[s] = id == 0u ? 0u : drawOf(gRes.shaded, id) + 1u;
+#endif
+            depth[s] = loadMS(gRes.opaqueDepth, p, int(s));
+        }
     }
 };
 // One of them at a pixel: the depth of its plane there with its two slopes, and the samples it shows in, none where it doesn't.
@@ -47,11 +56,12 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
     Flat f;
     f.z = float3(0), f.samples = 0u, f.draw = c.draw, f.spot = cardSpot(gRes.shaded, cards, c, uint2(p));
     if ((f.spot.word & 7u) == LAYER_EMPTY) return f;
-    const DrawRec q = gScene.draws[gScene.draws[c.draw].meta.w];
+    const DrawRec q = gRes.shaded->draws[gRes.shaded->draws[c.draw].meta.w];
     f.z = cardPlaneDepth(q.mvp[0], q.mvp[1], q.mvp[2], q.mvp[3], p);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const float at = f.depth(s);
-        if (ground.id[s] == 0u || (ground.id[s] != c.id && (at > ground.depth[s] || (at == ground.depth[s] && c.draw > drawOf(gRes.shaded, ground.id[s]))))) f.samples |= 1u << s;
+        const uint before = ground.draw[s];
+        if (before == 0u || (before != c.draw + 1u && (at > ground.depth[s] || (at == ground.depth[s] && c.draw + 1u > before)))) f.samples |= 1u << s;
     }
     return f;
 }
@@ -62,14 +72,24 @@ struct FlatFold {
     float3 light[4];
     float left[4];
     uint open, changed;
+#ifdef VIEW_GLASS
+    uint front;  // of the nearest one: its depth and draw, as tier1_list.slang keeps them
+#endif
     __init() {
         [ForceUnroll] for (uint s = 0; s < 4; ++s) light[s] = float3(0), left[s] = 1.0;
         open = 15u, changed = 0u;
+#ifdef VIEW_GLASS
+        front = 0u;
+#endif
     }
     [mutating] void under(Flat f, uint samples) {
         const uint m = f.samples & samples & open;
         if (m == 0u) return;
         const float4 v = flatLight(f);
+#ifdef VIEW_GLASS
+        [ForceUnroll] for (uint s = 0; s < 4; ++s)
+            if (((m & ~changed) >> s & 1u) != 0u) front = max(front, f2h(keptDepth(f.depth(s), gRes.layer->range)) << 16 | (f.draw + 0x400u));
+#endif
         changed |= m;
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
             if ((m >> s & 1u) == 0u) continue;
@@ -124,19 +144,26 @@ bool foldFlat(int2 p, FlatGround ground, uint at, uint samples, inout FlatFold f
     }
     return true;
 }
-void flatsOver(int2 p, inout uint4 words[4]) {
+// All of a pixel's; false where none shows.
+bool flatsFold(int2 p, out FlatFold fold) {
+    fold = FlatFold();
     CardDraws* draws = cardDraws(gRes.shaded, cardPictures(gRes.shaded)[0]);
-    if (draws->words == 0u) return;
+    if (draws->words == 0u) return false;
     FlatBits bits = FlatBits(draws, p);
-    if (!bits.more()) return;
+    if (!bits.more()) return false;
     const FlatGround ground = FlatGround(p);
-    FlatFold fold = FlatFold();
     if (draws->ordered != 0u) {  // their records are in order at every pixel
         while (fold.open != 0u && bits.more()) fold.under(flatAt(bits.next(), p, ground), 15u);
     } else if (!foldFlat(p, ground, 4u, 15u, fold)) {
         fold = FlatFold();
         for (uint s = 0; s < 4; ++s) foldFlat(p, ground, s, 1u << s, fold);
     }
+    return fold.changed != 0u;
+}
+#ifndef VIEW_GLASS
+void flatsOver(int2 p, inout uint4 words[4]) {
+    FlatFold fold;
+    if (!flatsFold(p, fold)) return;
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         if ((fold.changed >> s & 1u) == 0u) continue;
         const uint4 w = words[s];
@@ -147,6 +174,7 @@ void flatsOver(int2 p, inout uint4 words[4]) {
         words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, left * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
     }
 }
+#endif
 // Where the pixel has a list they join it, in any order: how many links they add. The nodes are taken eight at a time
 // (abi.h's kFlatNodes); their counter lies before the report, and a negative step from a pointer reaches other memory on
 // an L4, so its address is worked out in 64 bits.

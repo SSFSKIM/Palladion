@@ -97,7 +97,7 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     if (i == 0u) { groupSeen = 0u; groupLong = 0u; }
     GroupMemoryBarrierWithGroupSync();
     const uint pixels = g.target.x * g.target.y, pixel = xy.y * g.target.x + xy.x;
-    const uint links = ours ? g.heads[pixels + pixel] : 0u, work = tailClass(links);
+    const uint links = ours && g.heads != nullptr ? g.heads[pixels + pixel] : 0u, work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
     if (listed) InterlockedOr(listedRows[i / 32u], 1u << (i % 32u));
     if (links != 0u) InterlockedOr(groupSeen, 1u);

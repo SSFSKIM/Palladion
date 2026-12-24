@@ -29,14 +29,31 @@ uint64_t* cardProducts(Shaded* v, CardPicture c) { return (uint64_t*)(v + 1) + c
 
 float cardDecode1(float x) { return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); }
 LayerSpot cardSpot(Shaded* v, CardPicture* all, CardPicture c, uint2 p) { return layerSpot((uint*)all, cardProducts(v, c), c.place, p); }
-// Premultiplied, encoded. A card drawn for its frame alone has the frame's pixels for cells (drawn_cards.h): one is read.
+// The weights of the cells at -1, 0, 1 and 2 at a place `t` of the way from 0 to 1: Catmull and Rom's, through each value.
+float4 cardWeights(float t) {
+    const float a = t * t, b = a * t;
+    return float4(a - 0.5 * (b + t), 1.5 * b - 2.5 * a + 1.0, 2.0 * a - 1.5 * b + 0.5 * t, 0.5 * (b - a));
+}
+// Premultiplied, encoded. A card drawn for its frame alone has the pixels of one view for cells (drawn_cards.h): there one
+// is read, and in the other view of a shutter, where it has moved, those round the place.
 float4 cardCells(LayerSpot spot) {
     if (spot.word == 0u) return float4(0);
     if ((spot.word & 7u) != LAYER_FULL || asfloat(spot.place[LAYER_WIDE / 4][LAYER_WIDE % 4]) > 1.5) return layerIn<true>(spot.place, spot.word, spot.words, spot.q);
     const uint4 ends = ((uint4*)spot.words)[0];
-    const uint2 own = uint2(spot.q) + uint(LAYER_BORDER);
-    const float4 v = (layerWide(ends.xy) + layerBytes(spot.words[4u + own.y * uint(LAYER_PITCH) + own.x]) * layerWide(ends.zw) * (1.0f / 255.0f)) * (1.0f / 65535.0f);
-    return min(v, float4(1.0));
+    const float2 at = spot.q - 0.5, base = floor(at), t = at - base;
+    const uint2 own = uint2(int2(base) + LAYER_BORDER);
+    float4 bytes;
+    if (all(t == 0.0)) bytes = layerBytes(spot.words[4u + own.y * uint(LAYER_PITCH) + own.x]);
+    else {
+        const float4 x = cardWeights(t.x), y = cardWeights(t.y);
+        bytes = float4(0);
+        [ForceUnroll] for (uint b = 0; b < 4; ++b) {
+            uint* row = spot.words + (4u + (own.y + b - 1u) * uint(LAYER_PITCH) + own.x - 1u);
+            bytes += y[b] * (x.x * layerBytes(row[0]) + x.y * layerBytes(row[1]) + x.z * layerBytes(row[2]) + x.w * layerBytes(row[3]));
+        }
+    }
+    const float4 v = (layerWide(ends.xy) + bytes * layerWide(ends.zw) * (1.0f / 255.0f)) * (1.0f / 65535.0f);
+    return clamp(v, float4(0.0), float4(1.0));
 }
 // What the card shows at a pixel: display-linear light times alpha. What a colour has beyond its alpha is light that was
 // added to it, and adds here too, as it would over black.

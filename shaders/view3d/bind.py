@@ -183,6 +183,11 @@ import palladion.gpu.bump;
     emit("sort_cards", (here / "sort_cards.slang").read_text())
     tiles = (here / "card_tiles.slang").read_text()
     emit("view_card_ids", tiles)
+    # The same for the views of engine.shutter: the tiles' light, also under the nearest surfaces, and the others' part of
+    # the transparent layer.
+    emit("view_card_coded", "#define CARD_CODED\n" + tiles)
+    emit("view_card_under", "#define VIEW_UNDER\n#define CARD_CODED\n" + tiles)
+    emit("view_glass_cards", "#define VIEW_GLASS\n#define GLASS_CARDS\n#define VIEW_RESOLVE\n" + (here / "glass_cards.slang").read_text())
     # The same two over a view's surfaces and lamps' light (lit.slang).
     emit("view_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n" + shallow)
     emit("view_opaque_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)

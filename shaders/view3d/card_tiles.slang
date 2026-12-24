@@ -1,12 +1,16 @@
 // Draws the runs of opaque tiles that sort_cards.slang found into the raster of triangle numbers, each by its card's one
-// number. The push block is raster.slang's: `vertices` has the runs, `glyphs` the cards' records.
+// number, or with CARD_CODED into a view of engine.shutter: their light and their draw (draw_code.slang). The push block is
+// raster.slang's: `vertices` has the runs, `glyphs` the cards' records.
 #include "tier1_geometry.slang"
 #include "card_picture.slang"
 
 struct TileOut {
     float4 pos : SV_Position;
-    nointerpolation uint id : ID;
+    nointerpolation uint id : ID;  // CARD_CODED: which of the records
 };
+#ifdef CARD_CODED
+#include "draw_code.slang"
+#endif
 [shader("vertex")]
 TileOut vsTiles(uint vid : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID) {
     const uint2 run = ((uint2*)gScene.vertices)[instance];
@@ -18,8 +22,24 @@ TileOut vsTiles(uint vid : SV_VulkanVertexID, uint instance : SV_VulkanInstanceI
     const CardPicture c = ((CardPicture*)gScene.glyphs)[run.x >> 16];
     TileOut o;
     o.pos = mulCols(gScene.draws[c.draw].mvp, float3(cell * c.plane.xy + c.plane.zw, 0.0), 1.0);
+#ifdef CARD_CODED
+    o.id = run.x >> 16;
+#else
     o.id = c.id;
+#endif
     return o;
 }
+#ifdef CARD_CODED
+[shader("fragment")]
+float4 fsTileLight(TileOut i) : SV_Target0 {
+    const uint draw = ((CardPicture*)gScene.glyphs)[i.id].draw;
+#ifdef VIEW_UNDER
+    if (drawOf(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y) == draw) discard;
+#endif
+    const float4 c = cardPicture(gScene.shaded, i.id, uint2(i.pos.xy));  // its alpha is one but for rounding
+    return float4(roundHalf3(c.rgb / max(c.a, 1.0 / 65536.0)), drawCode(draw, true));
+}
+#else
 [shader("fragment")]
 uint fsTileId(TileOut i) : SV_Target0 { return i.id; }
+#endif

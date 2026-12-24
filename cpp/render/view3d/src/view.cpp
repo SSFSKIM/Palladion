@@ -25,6 +25,7 @@
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_view3d_exact_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
+#include "card_step.h"
 #include "glass_step.h"
 #include "pool_bounds.h"
 
@@ -72,7 +73,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
   triangles.reserve(view3d.opaque.size());
   for (const std::uint32_t draw : view3d.opaque) triangles.emplace_back(draw, index_count(draw) / 3);
   if (pictures)  // a number each
-    for (const auto& c : pictures->cards) triangles.emplace_back(scene.draw_count + c.card, 1);
+    for (const auto& c : pictures->views[0].cards) triangles.emplace_back(scene.draw_count + c.card, 1);
   ids_ = number_triangles(triangles, scene.draw_count + (pictures ? scene.cards.size() : 0));
 }
 
@@ -268,7 +269,7 @@ Cost raster_cost(bool apple, const char* triangles) {
 
 constexpr U kGroupTickets = 64 * 2;  // the words of one group's tickets for short lists
 
-constexpr U kMostSorts = 4096;  // dispatches of the pass that sorts the tiles of cards: one for each part in view
+using card_step::kMostSorts;
 // The products of the surfaces given as a formula follow a drawing pass's own uses, each product once.
 constexpr U kSurfacePort = 0, kPicturePort = 1, kOpaqueUses = 5, kBuildUses = 11, kStepUses = 4;
 void use_surfaces(PassTemplate& pass, const NodeShape& view, U stage = gpu::kStageVertex, U port = kSurfacePort) {
@@ -489,20 +490,13 @@ std::string mismatch(const SizeContext& c, const FrameData& f) {
 }
 
 // The cards' pictures, after the chunks: a CardPicture each, and the words of their places.
-Bytes picture_bytes(const FrameData& f) {
-  return f.pictures ? f.pictures->cards.size() * sizeof(abi::CardPicture) + f.pictures->words.size() * sizeof(U) : 0;
-}
+Bytes picture_bytes(const FrameData& f) { return f.pictures ? card_step::record_bytes(f.pictures->views[0]) : 0; }
 // Where a kernel shades: the bytes of the records with the chunks after them, and of the addresses.
 Bytes numbered_records(const FrameData& f) { return f.view3d.record_count * sizeof(DrawRecord) + f.triangle_ids().chunks * sizeof(abi::Chunk) + picture_bytes(f); }
 Bytes own_addresses(const FrameData& f) { return (f.residents() ? f.residents()->size() : 0) + f.view3d.surface_groups; }  // before the pictures'
-// Of an 8 x 8's bits, and with the word that goes before more than one.
-U bin_words(const FrameData& f) { return f.pictures->tiles ? U(f.pictures->cards.size() + 31) / 32 : 0; }
-U bin_stride(const FrameData& f) { return std::max(1u, bin_words(f) + (bin_words(f) > 1)); }
-Bytes bin_bytes(const FrameData& f) { return Bytes((f.width + 7) / abi::kBin) * ((f.height + 7) / abi::kBin) * bin_stride(f) * sizeof(U); }
-Bytes runs_offset(const FrameData& f) { return (bin_bytes(f) + 15) & ~Bytes(15); }
 Bytes args_offset(const FrameData& f) { return sizeof(abi::Shaded) + (own_addresses(f) + f.pictures->products()) * sizeof(Bytes); }
 Bytes address_bytes(const FrameData& f) {
-  return f.pictures ? args_offset(f) + abi::kCardDraws : sizeof(abi::Shaded) + own_addresses(f) * sizeof(Bytes);
+  return f.pictures ? args_offset(f) + card_step::kDrawBytes : sizeof(abi::Shaded) + own_addresses(f) * sizeof(Bytes);
 }
 constexpr U kMostDispatches = 4700;  // of the pass that writes the addresses: enough for a mesh to each of the most draws
 std::string too_many_addresses(const FrameData& f) {
@@ -528,19 +522,12 @@ void put_chunks(const FrameData& f, U step, std::byte* to) {
     }
   }
   if (!f.pictures) return;
-  const U draws = f.source->scene3->draw_count, cards = U(f.pictures->cards.size());
+  const U draws = f.source->scene3->draw_count, cards = U(f.pictures->views[0].cards.size());
   for (U i = 0; i < cards; ++i, to += sizeof(abi::Chunk)) {
-    const abi::Chunk chunk{draws + f.pictures->cards[i].card, abi::kCardChunk, i, 0};
+    const abi::Chunk chunk{draws + f.pictures->views[0].cards[i].card, abi::kCardChunk, i, 0};
     std::memcpy(to, &chunk, sizeof chunk);
   }
-  for (const auto& c : f.pictures->cards) {
-    abi::CardPicture p{{c.plane[0], c.plane[1], c.plane[2], c.plane[3]}, draws + c.card, ids.first[draws + c.card],
-                       cards * U(sizeof p / 4) + c.table, U(own_addresses(f)), {}, {float(c.pixels[4]), float(c.pixels[5])},
-                       U(own_addresses(f) + f.pictures->products()), 0};
-    for (int k = 0; k < 4; ++k) p.across[k] = float(c.pixels[std::size_t(k)]);
-    std::memcpy(to, &p, sizeof p), to += sizeof p;
-  }
-  std::memcpy(to, f.pictures->words.data(), f.pictures->words.size() * sizeof(U));
+  card_step::put_records(*f.pictures, 0, draws, 0, ids.first, U(own_addresses(f)), to);
 }
 
 // Whether a guarded pool of `count` records of `words` can be addressed, with the largest request made of it at once.
@@ -644,8 +631,9 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   if (!s.error.empty()) return s;
   s.slots.insert(s.slots.end(), {0, lists_words * 4, nodes * 32, Bytes(s.bands) * 12});
   if (f.pictures) {
-    s.slots.push_back(runs_offset(f) + std::max<Bytes>(f.pictures->tiles, 1) * abi::kRunBytes);
-    s.counts.push_back({"card tiles", f.pictures->tiles, std::nullopt});
+    const auto& pictures = f.pictures->views[0];
+    s.slots.push_back(card_step::run_bytes(pictures, f.width, f.height));
+    s.counts.push_back({"card tiles", pictures.tiles, std::nullopt});
   }
   finish(PoolLimits::for_view(c, apple).groups());
   return s;
@@ -799,14 +787,7 @@ void sort_cards(RecordContext& c) {
   const auto& f = frame(c.frame);
   auto* e = c.open();
   if (!e) return;
-  abi::SortCards push{};
-  push.shaded = e->address(c.uses[1][0]), push.bins = e->address(c.uses[0][0]), push.runs = push.bins + runs_offset(f);
-  for (U i = 0; i < f.pictures->cards.size(); ++i)
-    for (const auto& s : f.pictures->cards[i].shown) {
-      push.card = i, push.product = s.product;
-      push.x0 = s.x0, push.y0 = s.y0, push.x1 = s.x1, push.y1 = s.y1, push.x = s.x, push.y = s.y, push.across = s.across;
-      e->dispatch(c.pipelines[SortTiles], &push, sizeof push, ((s.x1 - s.x0 + abi::kRunTiles - 1) / abi::kRunTiles + 7) / 8, (s.y1 - s.y0 + 7) / 8);
-    }
+  card_step::record_sort(*e, c.pipelines[SortTiles], f.pictures->views[0], e->address(c.uses[1][0]), e->address(c.uses[0][0]), f.width, f.height);
   e->end();
 }
 
@@ -829,7 +810,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   const U pass = pass_of(c.template_index, shaded, lists, lit, pictures);
   switch (pass) {
     case WriteAddresses: return id_step::record_addresses(c, c.pipelines.back(), lit, pictures);
-    case ClearBins: c.list.fill(c.pass, 0, bin_bytes(frame(c.frame)), 0); return;
+    case ClearBins: c.list.fill(c.pass, 0, card_step::bin_bytes(frame(c.frame).pictures->views[0], c.width, c.height), 0); return;
     case SortCards: return sort_cards(c);
     case JoinCards: return join_cards(c);
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
@@ -973,7 +954,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   }
   if (pictures && opaque) {
     const U shaded_use = U(c.uses.size()) - 1;
-    push.vertices = addr(shaded_use - 1) + runs_offset(f);
+    push.vertices = addr(shaded_use - 1) + card_step::runs_offset(f.pictures->views[0], f.width, f.height);
     push.glyphs = addr(1) + numbered_records(f) - picture_bytes(f);
     e->drawIndirect(c.pipelines[CardSurfaces], &push, sizeof push, shaded_use, args_offset(f));
   }
@@ -981,6 +962,65 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
 }
 
 }  // namespace
+
+namespace card_step {
+// Of an 8 x 8's bits, and with the word that goes before more than one.
+static U bin_words(const CardPictures::View& v) { return v.tiles ? U(v.cards.size() + 31) / 32 : 0; }
+Bytes bin_bytes(const CardPictures::View& v, U width, U height) {
+  const U stride = std::max(1u, bin_words(v) + (bin_words(v) > 1));
+  return Bytes((width + 7) / abi::kBin) * ((height + 7) / abi::kBin) * stride * sizeof(U);
+}
+Bytes runs_offset(const CardPictures::View& v, U width, U height) { return (bin_bytes(v, width, height) + 15) & ~Bytes(15); }
+Bytes run_bytes(const CardPictures::View& v, U width, U height) { return runs_offset(v, width, height) + std::max<Bytes>(v.tiles, 1) * abi::kRunBytes; }
+Bytes record_bytes(const CardPictures::View& v) { return v.cards.size() * sizeof(abi::CardPicture) + v.words.size() * sizeof(U); }
+
+void put_records(const CardPictures& all, U view, U draws, U margin, std::span<const U> ids, U products, std::byte* to) {
+  const auto& v = all.views[view];
+  const double less = all.margin - margin;  // px that the places begin further out
+  std::vector<U> words = v.words;
+  for (const auto& c : v.cards) {
+    abi::CardPicture p{{c.plane[0], c.plane[1], c.plane[2], c.plane[3]}, draws + c.card, ids.empty() ? 0 : ids[draws + c.card],
+                       U(v.cards.size() * sizeof p / 4) + c.table, products, {}, {float(c.pixels[4] - less), float(c.pixels[5] - less)},
+                       U(products + all.products()), 0};
+    for (int k = 0; k < 4; ++k) p.across[k] = float(c.pixels[std::size_t(k)]);
+    std::memcpy(to, &p, sizeof p), to += sizeof p;
+    if (less > 0)
+      for (int a = 0; a < 2; ++a) {
+        const auto real = [&](int k) { return std::bit_cast<float>(words[c.table + std::size_t(k)]); };
+        words[c.table + std::size_t(LAYER_FROM + a)] = std::bit_cast<U>(float(real(LAYER_FROM + a) + less * (double(real(LAYER_TURN + a)) + real(LAYER_TURN + 2 + a))));
+      }
+  }
+  std::memcpy(to, words.data(), words.size() * sizeof(U));
+}
+
+void record_sort(gpu::PassEncoder& e, gpu::Pipeline* pipeline, const CardPictures::View& v, Bytes shaded, Bytes bins, U width, U height) {
+  abi::SortCards push{};
+  push.shaded = shaded, push.bins = bins, push.runs = bins + runs_offset(v, width, height);
+  for (U i = 0; i < v.cards.size(); ++i)
+    for (const auto& s : v.cards[i].shown) {
+      push.card = i, push.product = s.product;
+      push.x0 = s.x0, push.y0 = s.y0, push.x1 = s.x1, push.y1 = s.y1, push.x = s.x, push.y = s.y, push.across = s.across;
+      e.dispatch(pipeline, &push, sizeof push, ((s.x1 - s.x0 + abi::kRunTiles - 1) / abi::kRunTiles + 7) / 8, (s.y1 - s.y0 + 7) / 8);
+    }
+}
+
+// Six vertices, no run yet; the bins' address comes with them.
+std::array<Bytes, 4> draw_words(const CardPictures& all, U view) { return {6, 0, 0, bin_words(all.views[view]) | Bytes(all.ordered) << 32}; }
+static_assert(kDrawBytes == abi::kCardDraws);
+
+void Addresses::put(Bytes address) {
+  static_assert(sizeof at_ == sizeof abi::Addresses::at);
+  at_[count_++] = address;
+  if (count_ == abi::kAddresses) send();
+}
+void Addresses::send() {
+  if (!count_) return;
+  abi::Addresses push{to_, first_, count_, {}};
+  std::copy_n(at_, count_, push.at);
+  e_.dispatch(p_, &push, sizeof push, 1);
+  first_ += count_, count_ = 0;
+}
+}  // namespace card_step
 
 namespace raster_step {
 
@@ -1108,7 +1148,7 @@ gpu::RenderPipelineDesc open_pipeline(std::string label) {
 }
 
 static void draw(RecordContext& c, gpu::Pipeline* pipeline, U k, bool keep_depth, const gpu::RenderArea& area,
-                 const Under* under = nullptr, const Target& target = {}) {
+                 const Under* under = nullptr, const Target& target = {}, const More& more = {}) {
   const auto& f = frame(c.frame);
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
   std::ranges::copy(std::span(f.view3d.steps[k].background).first(3), targets[0].clear);
@@ -1130,18 +1170,20 @@ static void draw(RecordContext& c, gpu::Pipeline* pipeline, U k, bool keep_depth
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
   if (under) push.opaque_depth = e->handle(under->nearest);
-  if (draw_meshes(c, *e, pipeline, push, f, f.view3d.opaque, kStepUses, k)) e->end();
+  if (!draw_meshes(c, *e, pipeline, push, f, f.view3d.opaque, kStepUses, k)) return;
+  if (more) more(*e, push.step, push.draws);
+  e->end();
 }
 
 void record(RecordContext& c, gpu::Pipeline* pipeline) { draw(c, pipeline, c.nodes.front()->params[2].u, false, {}); }
 
-void record(RecordContext& c, gpu::Pipeline* pipeline, U step, const Target& t) {
+void record(RecordContext& c, gpu::Pipeline* pipeline, U step, const Target& t, const More& more) {
   const U width = c.width + 2 * t.margin, height = c.height + 2 * t.margin;
-  draw(c, pipeline, step, true, width == t.width && height == t.height ? gpu::RenderArea{} : gpu::RenderArea{0, 0, width, height});
+  draw(c, pipeline, step, true, width == t.width && height == t.height ? gpu::RenderArea{} : gpu::RenderArea{0, 0, width, height}, nullptr, {}, more);
 }
 
-void record_under(RecordContext& c, gpu::Pipeline* pipeline, U step, const Target& t, const Under& under) {
-  draw(c, pipeline, step, true, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin}, &under, t);
+void record_under(RecordContext& c, gpu::Pipeline* pipeline, U step, const Target& t, const Under& under, const More& more) {
+  draw(c, pipeline, step, true, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin}, &under, t, more);
 }
 
 }  // namespace raster_step
@@ -1207,15 +1249,8 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool 
   auto* e = c.open();
   if (!e) return;
   const auto addr = [&](U i) { return e->address(c.uses[i][0]); };
-  abi::Addresses push{addr(0), 0, 0, {}};
-  const auto send = [&] {
-    if (push.count) e->dispatch(pipeline, &push, sizeof push, 1);
-    push.first += push.count, push.count = 0;
-  };
-  const auto put = [&](Bytes address) {
-    push.at[push.count++] = address;
-    if (push.count == abi::kAddresses) send();
-  };
+  card_step::Addresses to(*e, pipeline, addr(0));
+  const auto put = [&](Bytes address) { to.put(address); };
   if (lit)
     for (const Bytes word : lit_step::head(c, *e, f, addr(2) + numbered_records(f))) put(word);
   put(addr(1)), put(addr(2)), put(addr(2) + f.view3d.record_count * sizeof(DrawRecord)), put(f.triangle_ids().bits | Bytes(f.triangle_ids().chunks) << 32);
@@ -1231,9 +1266,9 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool 
     for (std::size_t i = 0; i < kept; ++i) put(addr(use[i]));
     if (f.pictures->drawn)
       for (const auto& own : f.pictures->drawn->laid()) put(addr(use[kept]) + own.first);
-    put(6), put(0), put(0), put(bin_words(f) | Bytes(f.pictures->ordered) << 32);  // six vertices, no run yet; the bins' address comes with them
+    for (const Bytes word : card_step::draw_words(*f.pictures, 0)) put(word);
   }
-  send();
+  to.send();
   e->end();
 }
 

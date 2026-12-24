@@ -3,6 +3,7 @@
 // the same shaders, without the draw numbers and the depth that only the member's resolve reads. Clearing the colour to
 // the step's background says what the draw numbers did, where nothing is drawn.
 #pragma once
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -41,7 +42,9 @@ Target target_of(const FrameData&, std::uint32_t width, std::uint32_t height);
 void upload(const void* frame, std::uint32_t step, const Target&, std::span<std::byte> uniforms, std::span<std::byte> records);
 /// Its light at `light`, where a view is lit as at another step than its own.
 void light_at(const void* frame, std::uint32_t light, std::span<std::byte> uniforms);
-void record(graph::RecordContext&, gpu::Pipeline* pipeline, std::uint32_t step, const Target&);
+/// `more` draws after the meshes, in the same pass, with the addresses of the step and of its records.
+using More = std::function<void(gpu::PassEncoder&, std::uint64_t step, std::uint64_t records)>;
+void record(graph::RecordContext&, gpu::Pipeline* pipeline, std::uint32_t step, const Target&, const More& more = {});
 /// The same once more in some of its tiles, over what is there: what a pixel shows without its nearest draw. Its pass's
 /// uses are the first one's, the colour ReadWrite, and these two. `nearest`: the texture of the draws' codes; `tiles`: a
 /// draw's four words, four others, and the tiles of 16 px, by their place in the view's rows.
@@ -50,6 +53,6 @@ struct Under {
   std::uint32_t nearest, tiles;
 };
 gpu::RenderPipelineDesc open_pipeline(std::string label), under_pipeline(std::string label);
-void record_under(graph::RecordContext&, gpu::Pipeline* pipeline, std::uint32_t step, const Target&, const Under&);
+void record_under(graph::RecordContext&, gpu::Pipeline* pipeline, std::uint32_t step, const Target&, const Under&, const More& more = {});
 
 }  // namespace palladion::render::view3d::raster_step
