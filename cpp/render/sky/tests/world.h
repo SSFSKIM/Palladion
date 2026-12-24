@@ -30,8 +30,9 @@ inline float of_half(std::uint16_t h) {
 }
 
 struct ReadBackPush {  // shaders/sky/read_back.slang
-  A light, a, b, from, open_a, open_b;
+  A light, a, b;
   U width, height;
+  A from, open_a, open_b;
 };
 static_assert(sizeof(ReadBackPush) == check::push::read_back::g::size);
 
