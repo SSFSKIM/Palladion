@@ -204,7 +204,7 @@ class Lens:
             if drawings and not children and not own:
                 view = None
             versions[id(origin)] = _Version(transform, view, displayed, edits, record, drawings, retired)
-            if positional and not copied:
+            if positional and not copied and not branch.by_role:
                 before = members_now(old)
                 if len(children) != len(before):
                     strict.extend(self._origin(k) for k in before)

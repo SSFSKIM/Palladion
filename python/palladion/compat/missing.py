@@ -42,7 +42,6 @@ _TOP = {
     "Graph": "it is not in `from palladion import *`: write `from palladion.chart import Graph`",
     "DiGraph": "it is not in `from palladion import *`: write `from palladion.chart import DiGraph`",
     "SampleSpace": "draw its parts as `Rectangle`s, or use `BarChart`",
-    "Code": "use `Text(code, font=\"monospace\", line_spacing=.6)`, and colour its letters through `text.chars[i:j]`",
     "register_font": "a font file needs no registering: `Text(words, font=\"fonts/Name.ttf\")`, the file beside the script",
     "AddTextLetterByLetter": _TYPING, "AddTextWordByWord": _TYPING, "TypeWithCursor": _TYPING,
     "RemoveTextLetterByLetter": "use `Unwrite(text)`", "UntypeWithCursor": "use `Unwrite(text)`",

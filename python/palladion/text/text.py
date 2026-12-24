@@ -165,7 +165,7 @@ class Text(GlyphTypeset):
         t2c, t2w, t2s = manim.pop("text2color", t2c), manim.pop("text2weight", t2w), manim.pop("text2slant", t2s)
         t2f, t2g = manim.pop("text2font", t2f), manim.pop("text2gradient", t2g)
         text = _expanded(text, tab_width)
-        styles, paints = [], []
+        styles, paints = map(list, manim.pop("_said", ((), ())))  # a program's words (`palladion.listing`)
         if gradient is not None:
             paints.append(Paint(0, len(text), gradient=_gradient("gradient", gradient)))
         said = (
