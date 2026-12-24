@@ -112,13 +112,12 @@ Fragment plan(const NodeShape& view, ViewStorage storage) {
   return f;
 }
 
-Bytes mesh_triangles(const FrameData& f) { return parts::triangles(f, f.opaque()) + parts::triangles(f, f.translucent()); }
+// How many copies of things the picture shows is known on the GPU alone, so all of them are counted.
+Bytes mesh_triangles(const FrameData& f) { return parts::triangles(f, f.opaque()) + parts::triangles(f, f.translucent()) + parts::most_copied_triangles(f); }
 
 bool fits(const FitContext& c) {
   try {
     const FrameData& f = parts::frame(c.frame);
-    // How many copies the picture shows is known on the GPU alone, and so is their geometry.
-    if (!f.view3d.list->copied.empty()) return c.within("things that are copied", f.view3d.list->copied.size(), 0);
     return c.within("bytes of geometry in one pass over tile memory",
                     mesh_triangles(f) * kMeshTriangle + 2 * f.view3d.glyphs.size() * kCardTriangle, kMostGeometry);
   } catch (const std::invalid_argument&) {
@@ -246,8 +245,11 @@ void record(RecordContext& c) {
   push.step = addr(StepUse), push.draws = addr(DrawsUse), push.counter = addr(CountersUse) + band * sizeof(BandCounters), push.nodes = addr(NodesUse);
   if (mesh_triangles(f)) {
     if (!parts::push_table(c, *e, push, f, surfaces, k)) return;
-    parts::draw_ranges(*e, images_step::of_draws(c.pipelines, Solid, SolidCut), push, f, f.opaque());
-    parts::draw_ranges(*e, images_step::of_draws(c.pipelines, Layer), push, f, f.translucent());
+    const auto solid = images_step::of_draws(c.pipelines, Solid, SolidCut), layer = images_step::of_draws(c.pipelines, Layer);
+    parts::draw_ranges(*e, solid, push, f, f.opaque());
+    parts::draw_copies(c, *e, solid, push, f, true, surfaces);
+    parts::draw_ranges(*e, layer, push, f, f.translucent());
+    parts::draw_copies(c, *e, layer, push, f, false, surfaces);
   }
   if (!v.glyphs.empty()) {
     push.first = 0, push.glyphs = addr(GlyphsUse), push.curves = addr(CurvesUse), push.words = addr(WordsUse);

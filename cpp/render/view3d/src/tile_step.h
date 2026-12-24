@@ -38,6 +38,9 @@ void use_surfaces(graph::PassTemplate&, const graph::NodeShape& view, std::uint3
 // Once a pass, before its draws; false where something cannot be pinned: the recording is refused.
 bool push_table(graph::RecordContext&, gpu::PassEncoder&, abi::Raster&, const FrameData&, std::uint32_t first, std::uint32_t step);
 void draw_ranges(gpu::PassEncoder&, const raster_step::Pipelines&, const abi::Raster&, const FrameData&, ChunkRange);
+// After draw_ranges, of the copies of things (copies.h) those that are solid or the others. `first`: as push_table's.
+void draw_copies(const graph::RecordContext&, gpu::PassEncoder&, const raster_step::Pipelines&, const abi::Raster&, const FrameData&, bool solid, std::uint32_t first);
+std::uint64_t most_copied_triangles(const FrameData&);  // if the picture showed every one
 void count_draw(std::uint32_t vertices);
 bool addressable(std::uint64_t count, std::uint32_t words);
 std::uint32_t light_of(const graph::Node& view);
