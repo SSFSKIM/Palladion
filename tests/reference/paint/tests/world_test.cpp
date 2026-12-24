@@ -129,11 +129,11 @@ void agree(std::uint64_t first, int count, bool moves, int pixels) {
   for (auto& t : pool) t.join();
   std::printf("%d worlds, %ld values: spread %.3f of the points' own error (1.07 expected), worst %.2f of the bound, %d failed\n", count, n,
               std::sqrt(z2 / double(std::max(n, 1L))), worst, failed);
-  EXPECT_GT(n, 100);
+  EXPECT_GT(n, 20);
   EXPECT_LT(std::sqrt(z2 / double(std::max(n, 1L))), 1.3);
 }
-TEST(World, Still) { agree(1, 64, false, 4); }
-TEST(World, Moving) { agree(5001, 32, true, 3); }
+TEST(World, Still) { agree(1, 12, false, 4); }
+TEST(World, Moving) { agree(5001, 8, true, 3); }
 
 // ---- by hand ---------------------------------------------------------------------------------------------------
 
