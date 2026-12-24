@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -430,7 +431,8 @@ def table(said: dict, changed: list[dict]) -> str:
         out.append(f"\n**Clearly further from the exact picture than before: {', '.join(further)}.**")
     if changed:
         out += [f"\nOf the changed ones {sum(r['shown'] >= pictures.FEW for r in changed)} can be told from the old ones by eye; "
-                f"{len(unproven)} have no exact picture to be judged by.\n",
+                f"{len(unproven)} have no exact picture to be judged by. The others against the exact one: "
+                + (", ".join(f"{n} {word}" for word, n in Counter(r["verdict"] for r in changed if "verdict" in r).most_common()) or "none") + ".\n",
                 "| Frame | Pixels | Largest, mean (codes) | Mean of R, G, B | Pixels where it shows | Most, at | Changed by | RMS from the exact picture | Verdict |",
                 "|---|---|---|---|---|---|---|---|---|"]
         for r in changed:
