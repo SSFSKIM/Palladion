@@ -22,17 +22,18 @@ A model stands in a harbour at dusk, a glass turns in a studio, a robot walks ov
   unseen:bool (id: 10);        // Environment with a picture: the camera does not see it
   caps:[SkyCap] (id: 11);      // Environment with a picture: what of it its light and its mirror image leave to lamps
 
-/// A small bright spot of a sky's picture that a lamp stands for: a direction in the node's own space, and half an angle.
-struct SkyCap { direction:Vec3; half_angle:double; }
+/// A small bright spot of a sky's picture that a lamp stands for: a direction in the node's own space, half an angle, and
+/// the luminance to which what is brighter in it is scaled down.
+struct SkyCap { direction:Vec3; half_angle:double; level:double; }
 ```
 
 - **Its light.** The radiance from a direction is the picture's value there times LightColor and Illuminance, in the units of an even Environment: a picture that is 1 everywhere is the Environment of colour 1. Both may change over time.
 - **Which way it lies.** In the node's own space, seen from inside and not mirrored: the middle column along +Y, a quarter of the picture further right +X, the top row +Z. A direction (x, y, z) of length 1 is at u = 1/2 + atan2(x, y) / 2π from the left and v = acos(z) / π from the top. Of the node's transform the turn alone counts, about any axis; a mirror or a shear is refused.
-- **The caps.** For what is lit and what is mirrored, a cap is filled: each pixel in it is scaled, as a colour, to the lesser of its luminance and the mean luminance of the ring round the cap, from 1 to 1.5 times its half angle. The camera, and what it sees straight through, read the picture whole.
+- **The caps.** For what is lit and what is mirrored, a cap is filled: each pixel in it is scaled, as a colour, to the lesser of its luminance and the cap's `level`. The import takes the level from the ring round the cap, from 1 to 1.5 times its half angle: the median of its luminance, which a second lamp beside the first does not disturb. It stands in the record so that no renderer works out a ring, and the lamp gives exactly what a cap takes off. The camera, and what it sees straight through, read the picture whole.
 - **The suns are lamps like any other:** `Directional` children of the sky's node, so they turn with it. Nothing in the format ties a lamp to a cap. An author who removes a sun leaves its cap, so its light does not come back without a shadow.
 - **Several** add up, as several environments do. A build refuses the second picture (`NOT_DRAWN_YET`) until one is drawn into another.
 - **Behind the scene.** Where the camera sees it, it lies infinitely far behind everything, as light of the scene: exposure, lens, finish and look apply to it, and what is seen through glass or haze has it behind. The flat `background` is then not seen; `unseen` leaves it.
-- **Refused by name:** `LIGHT_INVALID` for a picture on another kind of light, of another shape or form, a value that is not finite or is below 0, more than 8 caps, one whose half angle is not above 0 and at most 10 degrees.
+- **Refused by name:** `LIGHT_INVALID` for a picture on another kind of light, of another shape or form, a value that is not finite or is below 0, more than 8 caps, one whose half angle is not above 0 and at most 10 degrees, or whose level is not finite or is below 0.
 - **Who else may read halves.** Every other reader of an `ImageData` (`ImagePaint`, `SurfaceMap`, a picture of a `FieldSet`) refuses one of halves by name until it has a use for it; a map of what a surface gives off is the first likely one. The refusal stands in each reader and not in the resource's own check, so it can be lifted there without a change of the schema.
 
 What follows from the picture (the numbers for matte light, the smaller copies by width of the mirrored lobe, the caps' fill) is no part of the record. It is made as the picture is loaded and is keyed by the picture's hash and the caps. If a measurement says that this is too slow, it goes into `Baked`.
