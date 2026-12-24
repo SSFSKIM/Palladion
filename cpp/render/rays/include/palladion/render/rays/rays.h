@@ -36,7 +36,8 @@
 //                 the frame's one retry that this costs the first time. Or that of several, by all of theirs: as built,
 //                 since which meshes stand together can change as things come and go.
 //   kSurfaceRays  a formula surface's structures or those of several, one for each step that a moment shows, from their
-//                 places in the product of the node that evaluates them.
+//                 places in the product of the node that evaluates them. Small ones that have to be structures of their own
+//                 are still one node: the device builds many at once in the time of one.
 //   kSheetRays    a flat grid's structure of so many points, from which a large formula surface's are refitted in every
 //                 frame: about a tenth of what a build takes, and the same whatever frame was drawn before.
 //   kSceneRays    the structure over both, by where each caster is, so a camera, a lamp or a colour builds nothing.
@@ -91,7 +92,7 @@ struct Sheet {
 
 /// What casts in a frame, from its description alone.
 struct Casters {
-  struct Part {  // a node of bottom-level structures
+  struct Part {  // a bottom-level structure, or one for each step
     std::uint32_t draw = 0;       // the first caster that it is the shape of
     std::vector<std::uint32_t> more{};  // the others that are in the structure with that one, in order
     ir::Hash meshes{};            // the one's hash, or that of all of theirs; or of `sheets`
@@ -99,14 +100,21 @@ struct Casters {
     std::uint32_t evaluated = 0;  // which of graph::formula_surfaces has them
     bool mesh = true;             // else formula surfaces
     bool opaque = true;
-    std::uint32_t structures = 1;  // in its product
+    std::uint32_t structures = 1;
+    std::uint32_t node = 0, before = 0;  // which of `nodes` builds them, and how many of others lie in its product first
     std::uint32_t draw_of(std::uint32_t geometry) const { return geometry ? more.at(geometry - 1) : draw; }
   };
   struct Structure {
     std::uint32_t part = 0, ordinal = 0;
   };
+  struct Node {
+    std::vector<std::uint32_t> parts{};
+    std::uint32_t structures = 0;
+    ir::Hash hash{};  // the part's, or of all of theirs
+  };
   std::uint32_t moments = kMoments;  // of the shutter, that are told apart
   std::vector<Part> parts;
+  std::vector<Node> nodes;
   std::vector<Structure> structures;
   std::vector<Placed> placed;
   ir::Hash key;  // of what is above, but for the parts' own hashes
@@ -163,15 +171,15 @@ struct FrameData final {
   const std::vector<std::shared_ptr<const Casters>> scenes;
   const std::shared_ptr<const loop::ResidentSet> residents;
   const Casters& casters(const ir::Hash& key) const;    // of a scene (Casters::key); throws for any other
-  std::span<const Mesh> meshes(const ir::Hash&) const;  // of a part (Casters::Part::meshes); throws for any other
-  std::span<const Sheet> sheets(const ir::Hash&) const;  // the same of formula surfaces
+  std::span<const Mesh> meshes(const ir::Hash&) const;  // of a node (Casters::Node::hash); throws for any other
+  std::span<const std::vector<Sheet>> sheets(const ir::Hash&) const;  // the same of formula surfaces, by part
   /// What the translucent casters of all scenes lie within, at every moment, and a little more; without end where one of
   /// them is a formula surface, whose reach the CPU does not know. Where there are none, it holds nothing.
   const regions::Box& translucent_box() const { return translucent_; }
 
  private:
   std::map<ir::Hash, std::vector<Mesh>> meshes_;
-  std::map<ir::Hash, std::vector<Sheet>> sheets_;
+  std::map<ir::Hash, std::vector<std::vector<Sheet>>> sheets_;
   regions::Box translucent_;
 };
 

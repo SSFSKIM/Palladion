@@ -182,6 +182,12 @@ TEST(Casters, SmallSurfacesOfOneNodeAreOneStructure) {
   ASSERT_EQ(c->parts[1].sheets.size(), 2u);
   EXPECT_NE(c->parts[1].sheets[0].offset, c->parts[1].sheets[1].offset);
   EXPECT_EQ(c->placed.size(), 4u);
+  // One node builds the structures of either sort.
+  ASSERT_EQ(c->nodes.size(), 2u);
+  EXPECT_EQ(c->nodes[0].parts, (std::vector<U>{0, 3}));
+  EXPECT_EQ(c->nodes[1].parts, (std::vector<U>{1, 2}));
+  EXPECT_EQ(c->nodes[1].structures, 2u);
+  EXPECT_EQ(c->parts[2].before, 1u);
 }
 
 TEST(Casters, WhatIsFlattenedCastsAndWhatIsNothingDoesNot) {
