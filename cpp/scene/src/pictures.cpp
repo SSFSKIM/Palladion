@@ -124,6 +124,13 @@ std::shared_ptr<const PictureContent> silhouette(const std::shared_ptr<const Pic
   for (std::size_t i = 0; i < draws.size(); ++i) {
     Draw2& d = draws[i];
     if (seen[i] != Seen::Shown || d.color[3] == 0) continue;
+    if (d.form && d.form->surface) {  // light leaves the alpha of what it lies on
+      const std::shared_ptr<const FormSurface> under = d.form->surface;
+      d.paint = under->paint, d.color = under->color, d.gradient = under->gradient, d.picture = under->picture, d.field = under->field, d.form = nullptr;
+      if (!under->at_rest) d.rest = nullptr;
+      same = false;
+      if (d.color[3] == 0) continue;
+    }
     if (d.form && d.form->base[3] == 0) continue;
     if (d.field || (d.picture && d.picture->soft)) continue;
     float least = 1, most = 1;
