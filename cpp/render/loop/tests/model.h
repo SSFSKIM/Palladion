@@ -294,8 +294,9 @@ struct Witness {
                 lastAsks = 0,          // instances made as a position's last ask
                 extendedDry = 0, closedDry = 0,  // an open stream with every position committed: got more, got its end
                 // StreamSpec::starts: positions described that wait for a start; attempts of a start that ended while such a
-                // one waited; and starts submitted while an older frame of the stream was recorded and not submitted.
-                behindStarts = 0, startsLost = 0, startsAhead = 0,
+                // one waited; and starts submitted while an older frame of the stream was recorded and not submitted; steps that
+                // left a recorded start without credit, and an older frame recorded behind it.
+                behindStarts = 0, startsLost = 0, startsAhead = 0, startsRefused = 0,
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);

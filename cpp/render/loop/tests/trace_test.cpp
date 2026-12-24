@@ -3378,20 +3378,28 @@ TEST(TraceLoop, AFrameIsSizedWhenItsTurnForMemoryComes) {
 
 // A cut into a shot whose frames need four times as much, well inside the stream. Its first frame meets the size that is
 // too small, and only that one: those after it are made once it is clean, which is long before their turn, since it goes
-// ahead of the frames before it. The frames are the same as without. Known from the start, or told of as the stream grows.
+// ahead of the frames before it. The frames are the same as without. Known from the start, or told of as the stream grows;
+// and where the frames before are of another shape, light ones that keep T_q full, whose time is known and the first one's is
+// not.
 TEST(TraceLoop, AShotsFirstFrameGoesAheadOfItsWindow) {
-  constexpr std::uint32_t kPositions = 44, kCut = 20, kWindow = 12, kFrom = kCut + 1 - kWindow;
+  constexpr std::uint32_t kPositions = 64, kCut = 32, kWindow = 24, kFrom = kCut + 1 - kWindow;
   enum class Told { Never, First, Later };
   struct Ran {
     std::vector<std::uint32_t> redrawn, order;  // the positions drawn again, and each round's as the GPU took them
     std::map<std::uint32_t, std::vector<ir::Hash>> keys;
     std::vector<std::uint64_t> frames;
     std::uint64_t charge = 0;
+    // How many frames before the cut were still to come when the first after it had its first round, and its clean one.
+    std::pair<std::ptrdiff_t, std::ptrdiff_t> left() const {
+      const auto after = [&](auto at) { return std::count_if(at, order.end(), [](std::uint32_t p) { return p < kCut; }); };
+      const auto first = std::ranges::find(order, kCut);
+      return {after(first), after(std::find(first + 1, order.end(), kCut))};
+    }
   };
-  const auto run = [&](Told told, std::uint64_t memory) {
+  const auto run = [&](Told told, bool light, std::uint64_t memory, Mutation mutation = Mutation::None) {
     gpu::DeviceOptions device;
     device.budgets.frame = memory;
-    ShotRig w(false, device);
+    ShotRig w(false, device, [&](EngineOptions& o) { o.core.mutation = mutation; });
     Ran out;
     std::mutex m;
     w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
@@ -3417,7 +3425,8 @@ TEST(TraceLoop, AShotsFirstFrameGoesAheadOfItsWindow) {
     };
     const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
     EngineJob j = jobAt(w.r, 1, Class::Master, 64, kPositions, kWindow, sink);
-    j.source = std::make_shared<ShotSource>(w.r, *j.preset, 4, kPositions, kMoving, kMoving);
+    const StepsOf steps = [light](std::uint32_t p) { return light && p < kCut ? 1u : 4u; };
+    j.source = std::make_shared<ShotSource>(w.r, *j.preset, steps, kPositions, kMoving, kMoving);
     StreamSpec& s = j.spec.streams[0];
     if (told == Told::First) s.starts = {kCut};
     if (told == Told::Later) s.positions = 5, s.open = true;
@@ -3435,18 +3444,24 @@ TEST(TraceLoop, AShotsFirstFrameGoesAheadOfItsWindow) {
     out.frames = sink->keys();
     return out;
   };
-  const Ran without = run(Told::Never, 0);
-  EXPECT_GT(without.redrawn.size(), 2u) << "nothing here to spare a film";
-  std::printf("[trace] a cut into a shot that needs four times as much, a window of %u: %zu of its frames drawn twice when it isn't told of\n",
-              kWindow, without.redrawn.size() - 1);
-  for (const auto& [told, frames] : {std::pair{Told::First, 0u}, {Told::Later, 0u}, {Told::First, 3u}}) {
-    SCOPED_TRACE(std::to_string(int(told)) + ", room for " + std::to_string(frames));
-    const Ran with = run(told, frames * without.charge);
-    EXPECT_EQ(with.redrawn, (std::vector<std::uint32_t>{0, kCut}));
-    EXPECT_EQ(with.keys, without.keys);
-    EXPECT_EQ(with.frames, without.frames);
-    // The clean one of its two rounds was done with half the frames before it still to come.
-    if (!frames) EXPECT_LT(std::ranges::find(std::ranges::find(with.order, kCut) + 1, with.order.end(), kCut), std::ranges::find(with.order, kCut - 2));
+  for (const bool light : {false, true}) {
+    const Ran without = run(Told::Never, light, 0);
+    EXPECT_GT(without.redrawn.size(), 2u) << "nothing here to spare a film";
+    for (const auto& [told, frames] : {std::pair{Told::First, 0u}, {Told::Later, 0u}, {Told::First, 3u}}) {
+      SCOPED_TRACE((light ? "light frames before, " : "") + std::to_string(int(told)) + ", room for " + std::to_string(frames));
+      const Ran with = run(told, light, frames * without.charge);
+      EXPECT_EQ(with.redrawn, (std::vector<std::uint32_t>{0, kCut}));
+      EXPECT_EQ(with.keys, without.keys);
+      EXPECT_EQ(with.frames, without.frames);
+      if (frames) continue;
+      const auto [first, clean] = with.left();
+      std::printf("[trace] a cut under a window of %u, %s before it: %zu frames of the new shot drawn twice, and 1 when told of; %td older ones to come "
+                  "at its first round, %td at its clean one\n",
+                  kWindow, light ? "light frames" : "frames like it", without.redrawn.size() - 1, first, clean);
+      EXPECT_GE(clean, std::ptrdiff_t(kWindow / 2)) << "it did not go ahead";
+    }
+    const auto [first, clean] = run(Told::First, light, 0, Mutation::StartRefusedIsPassed).left();
+    std::printf("[trace] ... and %td and %td, where the older ones take the credit that it is refused\n", first, clean);
   }
 }
 

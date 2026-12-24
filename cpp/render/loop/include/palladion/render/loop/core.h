@@ -296,6 +296,7 @@ enum class Mutation : std::uint8_t {
   StartOpensAtOnce,          // what follows a start (StreamSpec::starts) is made beside it              -> start
   StartOpensAtSubmit,        // ... once the start's round is submitted                                  -> start
   StartWaitsItsTurn,         // a start is submitted after the frames before it                          -> start
+  StartRefusedIsPassed,      // ... goes first, but where it gets no credit they take what there is       -> start
   ExtendDropsStarts,         // a stream that grows doesn't hear which of its new positions are starts   -> start
   SecondWaits,               // a second master submission waits beyond T_q                              -> credit
   WaitsBesideEdit,           // one waits beyond T_q while an edit job is live                           -> credit
@@ -481,8 +482,8 @@ struct StreamSpec {
   std::uint32_t ring = 0;  // surfaces in the sink's ring (0: the sink reads bytes)
   bool open = false;       // `positions` are its first ones, and Extend tells of more
   // The positions, rising, whose frames begin something of a size nobody has learned: a film's cut into a shot in 3D. What
-  // follows one, up to the next, is described and no more until a round of it is clean, and it is submitted ahead of the
-  // frames before it. The stream's own first position is Config::firstAlone's.
+  // follows one, up to the next, is described and no more until a round of it is clean, and it is submitted before
+  // every other frame of its class but the winner's. The stream's own first position is Config::firstAlone's.
   std::vector<std::uint32_t> starts = {};
 };
 
@@ -1456,7 +1457,7 @@ class Core {
   // StreamSpec::starts: whether `pos` waits for the verdict of the start before it, and whether `a` is one others wait for.
   bool behindStart(const Stream& st, std::uint32_t pos) const;
   bool leadsShot(const Attempt& a) const;
-  std::vector<AttemptId> turns() const;  // priority(), and what is recorded of leadsShot() before its stream's others
+  bool passedByStart(const Attempt& a) const;  // ... and whether one that is recorded is submitted before `a`
   bool winnerCover(Attempt& w, std::uint64_t need);  // revoke others for `need` bytes; false: nothing independent
   void coverWinner();  // the winner's outstanding waits, judged again
   void onLoad(const Event&);

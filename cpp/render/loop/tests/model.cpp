@@ -2682,19 +2682,31 @@ void World::startStep(const Core& core, const std::vector<Effect>& out) {
         witness_.behindStarts += waits;
         witness_.startsLost += waits && before && before != now;
         before = now;
+        const auto older = [&] {  // recorded, and not submitted
+          std::uint32_t n = 0;
+          for (std::uint32_t p = 0; p < start; ++p) n += current(p) && core.phase(current(p)) == Phase::Recorded;
+          return n;
+        };
+        const bool recorded = core.phase(now) == Phase::Recorded;
+        witness_.startsRefused += recorded && older();
         for (const Effect& x : out) {
           if (x.kind == Effect::Kind::Instantiate && x.stream == stream && x.pos > start && x.pos < end)
             violation = "start: position " + std::to_string(x.pos) + " is made before the frame at " + std::to_string(start) + ", which begins its shot, is clean";
           if (x.kind != Effect::Kind::Submit) continue;
           for (const Effect::Entry& g : x.entries) {
             const Core::PositionKey of = positionOf(core, g.att);
-            if (std::get<0>(of) != j.spec.id || std::get<1>(of) != s) continue;
-            if (std::get<2>(of) < start && g.att != core.winnerAttempt() && core.phase(now) == Phase::Recorded)
+            if (recorded && g.att != core.winnerAttempt() && jobPlan(std::get<0>(of)).spec.cls == j.spec.cls && of != pk(j.spec.id, s, start) &&
+                !(std::get<0>(of) == j.spec.id && std::ranges::find(starts, std::get<2>(of)) != starts.end()))
               violation = "start: position " + std::to_string(std::get<2>(of)) + " is submitted before the frame at " + std::to_string(start) + ", which begins a shot and is recorded";
-            if (std::get<2>(of) == start)
-              for (std::uint32_t p = 0; p < start; ++p) witness_.startsAhead += current(p) && core.phase(current(p)) == Phase::Recorded;
+            if (of == pk(j.spec.id, s, start)) witness_.startsAhead += older();
           }
         }
+        // While it waits for credit the GPU has work: the backlog, and more than the submissions that may be ahead of it.
+        const Ledger& l = core.ledger();
+        if (recorded && !l.editWaiting && !core.loadPaused() && violation.empty() &&
+            (!l.backlog || (cfg.core.mastersAhead && editsLive.empty() && !quiet && l.submissions() <= cfg.core.mastersAhead)))
+          violation = "start: the frame at " + std::to_string(start) + ", which begins a shot, waits for credit with no more than " +
+                      std::to_string(l.submissions()) + " submissions ahead of it";
       }
     }
   }

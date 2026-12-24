@@ -5716,6 +5716,72 @@ WorldConfig startUnderEdit() {
   w.jobs.push_back(editJob(2, 1, 1, true));
   return w;
 }
+// Light frames, each of 1, fill T_q and take each other's place, and the start counts as all of T_q: alone; with one
+// submission more allowed ahead; and beside an edit, when that is not. From where the start and two older ones are recorded
+// and T_q is full, the edit submitted and not over.
+WorldConfig startHeavy(const std::string& what) {
+  const bool ahead = what == "ahead", edit = what == "edit";
+  const std::uint32_t full = ahead ? 3 : 2;
+  WorldConfig w = startIn("heavy/" + what, 8, full + 3, full + 3);
+  w.core.tq = full;
+  w.core.mastersAhead = ahead || edit;
+  w.jobs[0].spec.streams[0].starts = {full + 2};
+  for (PositionPlan& p : w.jobs[0].positions) p.frame.estimate = 1;
+  w.jobs[0].positions.back().frame.estimate = full;
+  if (edit) w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+// Two streams share the backlog: the second's light frames may not keep the first's start out either.
+WorldConfig startHeavyOfTwo() {
+  WorldConfig w = startIn("heavy/two-jobs", 8, 2, 2);
+  w.core.tq = 2;
+  w.jobs[0].positions[1].frame.estimate = 2;
+  w.jobs.push_back(job(2, 3, 1, 0, 3));
+  for (PositionPlan& p : w.jobs[1].positions) p.frame.estimate = 1;
+  w.jobs[0].positions[0].frame.estimate = 1;
+  return w;
+}
+std::vector<Action> toStartHeavy(const WorldConfig& w, std::uint32_t outstanding, std::uint32_t recorded) {
+  const bool edit = w.jobs.back().late;
+  const auto full = [&](const World& x, const Core& core) {
+    std::uint32_t running = 0, ready = 0;
+    for (const auto& s : x.subs) running += s.master && !s.final;
+    for (const JobPlan& j : w.jobs)
+      for (std::uint32_t p = 0; p < core.positions(j.spec.id, 0); ++p)
+        ready += j.spec.cls == Class::Master && core.current(j.spec.id, 0, p) && core.phase(core.current(j.spec.id, 0, p)) == Phase::Recorded;
+    return running == outstanding && ready == recorded;
+  };
+  const Pick pick = [&](const World& x, const Core& core, const std::vector<Action>& acts) {
+    const bool come = full(x, core);
+    std::size_t i = 0;
+    while (i < acts.size() && (acts[i].kind == Action::Kind::Deliver || acts[i].kind == Action::Kind::Finalize || acts[i].kind == Action::Kind::EndQuiet ||
+                               (acts[i].kind == Action::Kind::AddJob && !come)))
+      ++i;
+    return i;
+  };
+  const auto prefix = steer(w, pick, [&](const World& x, const Core& core) {
+    return full(x, core) && (!edit || std::ranges::any_of(x.subs, [](const auto& s) { return !s.master; }));
+  });
+  EXPECT_TRUE(prefix) << w.name;
+  return prefix.value_or(std::vector<Action>{});
+}
+TEST(Start, LightFramesDoNotKeepItWaiting) {
+  for (const auto& [w, prefix] : {std::pair{startHeavy("alone"), toStartHeavy(startHeavy("alone"), 2, 3)},
+                                  {startHeavy("ahead"), toStartHeavy(startHeavy("ahead"), 3, 3)},
+                                  {startHeavy("edit"), toStartHeavy(startHeavy("edit"), 2, 3)},
+                                  {startHeavyOfTwo(), toStartHeavy(startHeavyOfTwo(), 2, 3)}}) {
+    SCOPED_TRACE(w.name);
+    const Result r = run(w, prefix);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{w.jobs.size() > 1 ? "none;none;" : "none;"});
+    if (w.name != startHeavyOfTwo().name) {
+      EXPECT_GT(r.witness.startsRefused, 0u);
+      EXPECT_GT(r.witness.startsAhead, 0u);
+    }
+    expectRed(w, Mutation::StartRefusedIsPassed, "start: position", prefix);
+  }
+}
 TEST(Start, Worlds) {
   using Ends = std::set<std::string>;
   struct Case {

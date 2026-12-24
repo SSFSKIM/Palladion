@@ -196,6 +196,7 @@ const char* name(Mutation m) {
     case Mutation::StartOpensAtOnce: return "start-opens-at-once";
     case Mutation::StartOpensAtSubmit: return "start-opens-at-submit";
     case Mutation::StartWaitsItsTurn: return "start-waits-its-turn";
+    case Mutation::StartRefusedIsPassed: return "start-refused-is-passed";
     case Mutation::ExtendDropsStarts: return "extend-drops-starts";
     case Mutation::SecondWaits: return "second-waits";
     case Mutation::WaitsBesideEdit: return "waits-beside-edit";
@@ -5089,6 +5090,7 @@ bool Core::mastersMayWait() const {
 // Every unit of the round in one submission, in unit order, after one credit decision (S6); with packMax above one,
 // recorded rounds of other attempts join it.
 bool Core::submitUnits(Attempt& a) {
+  if (passedByStart(a)) return false;
   Round& r = round(a);
   const auto alone = [&](const Attempt& x) { return streams_[x.stream].positions[x.pos].alone; };
   const std::uint32_t packMax = config_.conservative || alone(a) ? 1 : config_.packMax;
@@ -5144,7 +5146,7 @@ bool Core::submitUnits(Attempt& a) {
     for (AttemptId id : priority()) {
       if (units >= packMax) break;
       Attempt* o = attempt(id);
-      if (o == &a || o->phase != Phase::Recorded || o->death != Death::None || alone(*o)) continue;
+      if (o == &a || o->phase != Phase::Recorded || o->death != Death::None || alone(*o) || passedByStart(*o)) continue;
       const std::uint64_t oc = chargeOf(*o);
       if (units + round(*o).units.size() > packMax) continue;
       if (!ledger_.fits(effClass(*o), charged + oc)) continue;
@@ -5329,21 +5331,21 @@ bool Core::leadsShot(const Attempt& a) const {
   return std::ranges::binary_search(st.starts, a.pos) && !st.positions[a.pos].shown;
 }
 
-// The winner keeps its place, and so do the classes: a start passes only what its own stream has in line. It is one frame,
-// and what it passes waits for nothing but the GPU.
-std::vector<AttemptId> Core::turns() const {
-  std::vector<AttemptId> order = priority();
-  if (config_.mutation == Mutation::StartWaitsItsTurn) return order;
-  const AttemptId w = winnerAttempt();
-  for (auto it = order.begin(); it != order.end(); ++it) {
-    const Attempt& a = *attempt(*it);
-    if (*it == w || a.phase != Phase::Recorded || !leadsShot(a)) continue;
-    const auto first = std::find_if(order.begin(), it, [&](AttemptId id) {
-      return id != w && attempt(id)->stream == a.stream && !(attempt(id)->phase == Phase::Recorded && leadsShot(*attempt(id)));
-    });
-    std::rotate(first, it, it + 1);
-  }
-  return order;
+// The rounds a recorded start passes get no credit until it has some, though they would fit where it doesn't: a start's time
+// is not known, so it counts as T_q, and light frames taking each other's place would keep the backlog too long for it up to
+// its own turn. So it waits for what is outstanding and one round of the winner's, and the GPU has work meanwhile: with
+// Config::mastersAhead it is granted behind the last of that. Every stream's rounds count, since they share the backlog, but
+// only of its class: a master that an edit waits for may not wait for a start which that edit holds back.
+bool Core::passedByStart(const Attempt& a) const {
+  if (config_.mutation == Mutation::StartWaitsItsTurn || leadsShot(a) || isWinner(a)) return false;
+  return std::ranges::any_of(attempts_, [&](const auto& x) {
+    const Attempt& o = x.second;
+    if (o.death != Death::None || o.phase != Phase::Recorded || !leadsShot(o) || effClass(o) != effClass(a)) return false;
+    if (config_.mutation != Mutation::StartRefusedIsPassed) return true;
+    std::uint64_t cost = 0;
+    for (const Unit& u : o.rounds.back().units) cost += u.spec.estimate;
+    return ledger_.fits(effClass(o), cost) || mastersMayWait();
+  });
 }
 
 void Core::startAttempts() {
@@ -5685,7 +5687,7 @@ void Core::pump() {
     startAttempts();
     bool changed = false;
     const AttemptId w = winnerAttempt();
-    const std::vector<AttemptId> order = turns();  // a copy: a step of one attempt can have the order made again
+    const std::vector<AttemptId> order = priority();  // a copy: a step of one attempt can have the order made again
     for (AttemptId id : order)
       if (Attempt* a = attempt(id)) changed |= advance(*a, id == w);
     if (!changed && out_->size() == before && head == winnerHead()) break;  // a lead passed in this pass is settled
