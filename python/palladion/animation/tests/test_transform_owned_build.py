@@ -32,13 +32,14 @@ def _run(scene, tmp: Path, pld_ir: str, *, script=None, frames=None):
 
     out = tmp / "out"
     script = script or tmp / "cell.py"
-    status = runner.run(scene, ["--build", "--out", str(out)], script=script)
+    with golden.indexing() as index:
+        status = runner.run(scene, ["--build", "--out", str(out)], script=script)
     assert status == runner.EXIT_OK, json.loads((out / "report.json").read_text())
     ev = golden.Evaluated.__new__(golden.Evaluated)
     ev.package = out / script.with_suffix(".pldn").name
     dump = json.loads(subprocess.run([pld_ir, "dump", str(ev.package)], capture_output=True, text=True,
                                      check=True).stdout)
-    ev.nodes = dump["composition"]["nodes"]
+    ev.nodes, ev.index = dump["composition"]["nodes"], index
     ev.ids = {n["key"]: str(n["id"]) for n in ev.nodes if "key" in n}
     labels = [iv.get("label", "") for iv in dump["composition"]["timing"]["intervals"]]
     ev.spans = {lab: (s["start"], s["end"]) for lab, s in zip(labels, dump["baked"]["solved"], strict=True)}

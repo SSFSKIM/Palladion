@@ -23,6 +23,7 @@ animations a test plays before, `compare`'s `before`).
 from __future__ import annotations
 
 import base64
+import contextlib
 import importlib.util
 import json
 import subprocess
@@ -184,8 +185,9 @@ def _hex(values) -> np.ndarray:
     return np.array([float.fromhex(v) for v in values])
 
 
-def written(scene: Scene) -> tuple[bytes, dict]:
-    """The scene's wire, and the index in it of each node, by `id(node)`."""
+@contextlib.contextmanager
+def indexing():
+    """The index of each node in the wire a scene writes meanwhile, by `id(node)`."""
     from palladion.core import scene as core
 
     index: dict = {}
@@ -195,14 +197,27 @@ def written(scene: Scene) -> tuple[bytes, dict]:
 
     core.WRITTEN_CHECKS.append(keep)
     try:
-        return scene.to_wire(), index
+        yield index
     finally:
         core.WRITTEN_CHECKS.remove(keep)
+
+
+def written(scene: Scene) -> tuple[bytes, dict]:
+    """The scene's wire, and the index in it of each node, by `id(node)`."""
+    with indexing() as index:
+        return scene.to_wire(), index
 
 
 def drawers(anim) -> list:
     """The node that draws each aligned pair of a change of shape, in Manim's order, once its scene was written."""
     return [p.node for p in getattr(anim, "_morph", anim)._shape.pairs]
+
+
+def pairs(anim) -> list:
+    """The two ends of each aligned pair, in Manim's order, once its scene was written: each the handle it is taken
+    from and whether it is a faded copy of it (Manim's repeated member, or one that comes or goes)."""
+    return [(p.source.handle, p.source.faded, p.target.handle, p.target.faded)
+            for p in getattr(anim, "_morph", anim)._shape.pairs]
 
 
 class Evaluated:
