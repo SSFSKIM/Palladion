@@ -7,7 +7,7 @@ import numpy as np
 from palladion.core import Node
 from palladion.core import scene as core
 
-from .golden import paint_key
+from .golden import drawn_apart, paint_key
 
 SEEN = 1e-9  # an opacity below this shows nothing
 
@@ -75,3 +75,11 @@ def run(scene, tmp_path, pld_ir: str, **kw):
         core.WRITTEN_CHECKS.remove(keep)
     ev.index = index
     return ev
+
+
+def apart(ev, frame: int, of, *shapes) -> float:
+    """How far what is seen of `of` at `frame` lies from the outlines of the handles `shapes`, as two drawings: a curve
+    cut in pieces is the same drawing."""
+    got = [p for _, p, _ in ink(ev, frame, of)]
+    want = [np.asarray(m.points, float) for h in shapes for m in h.family_members_with_points()]
+    return drawn_apart(*(np.concatenate(x).reshape(-1, 4, 3) if x else np.zeros((0, 4, 3)) for x in (got, want)), 1e-6)
