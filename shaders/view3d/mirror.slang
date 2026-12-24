@@ -477,43 +477,39 @@ void hear(inout Heard o, AroundLight c, float3 fill, float3 way, float3 share, f
 // Where light has been found that a surface mirrors: ways, each with how much of all it brings, and round it a cap of ways that it
 // stands for. Rays aimed there lie as thickly as `aimedAt` says beside the lobe's own.
 struct Aims {
-    float3 way[24];
-    float share[24], cap[24];  // of a cap, the least cosine to its way
-    uint count;
+    float3 way;
+    float share, cap;  // of a cap, the least cosine to its way
 };
+static Aims aims[24];
+static uint aimsCount = 0u;
 static const float kStandsFor = 1.0 / 24.0;  // of a lobe's ways, about, one found way
-float aimedAt(Aims a, float3 way) {
+float aimedAt(float3 way) {
     float o = 0.0;
-    for (uint k = 0; k < a.count; ++k)
-        if (dot(a.way[k], way) >= a.cap[k]) o += a.share[k] / (6.28318531 * (1.0 - a.cap[k]));
+    for (uint k = 0; k < aimsCount; ++k)
+        if (dot(aims[k].way, way) >= aims[k].cap) o += aims[k].share / (6.28318531 * (1.0 - aims[k].cap));
     return o;
 }
-float3 aim(Aims a, float2 u) {
+float3 aim(float2 u) {
     uint k = 0;
-    for (; k + 1u < a.count && u.x >= a.share[k]; ++k) u.x -= a.share[k];
-    u.x = saturate(u.x / max(a.share[k], 1e-9));
-    const float z = lerp(1.0, a.cap[k], u.x), r = sqrt(max(1.0 - z * z, 0.0)), turn = 6.28318531 * u.y;
-    const float3x3 axes = openFrame(a.way[k]);
+    for (; k + 1u < aimsCount && u.x >= aims[k].share; ++k) u.x -= aims[k].share;
+    u.x = saturate(u.x / max(aims[k].share, 1e-9));
+    const float z = lerp(1.0, aims[k].cap, u.x), r = sqrt(max(1.0 - z * z, 0.0)), turn = 6.28318531 * u.y;
+    const float3x3 axes = openFrame(aims[k].way);
     return normalize(axes[0] * (r * cos(turn)) + axes[1] * (r * sin(turn)) + axes[2] * z);
 }
 
 // The `i`th ray of a surface of pixel `p`: every pixel of 4 x 4 has another of each sixteen in a row.
 Ray rayFor(Asking v, Mirrors m, AroundLight c, uint2 p, uint i) {
-    Aims none;
-    none.count = 0u;
-    return rayFor(v, m, c, p, i, none);
-}
-Ray rayFor(Asking v, Mirrors m, AroundLight c, uint2 p, uint i, Aims aims) {
     Ray o = (Ray)0;
     const uint turn = p.x & 1u | (p.y & 1u) << 1 | (p.x >> 1 & 1u | (p.y >> 1 & 1u) << 1) << 2, moment = momentOf(turn * 5u + i);
     Numbers u = { float2(.5, .25), turn + 16u * i, 0u };
     float3 way, share, sent = 0.0;
     const float2 lobe = u.next(), place = u.next() - .5;
     bool some;
-    const float aimed = aims.count != 0u ? g.frame->aimed : 0.0;
+    const float aimed = aimsCount != 0u ? g.frame->aimed : 0.0;
     // Of every few in a row the same share is aimed.
     if (frac((float(i) + .5) * aimed + float(turn) * .618034) < aimed) {
-        way = aim(aims, lobe);
+        way = aim(lobe);
         share = shareOf(m, v.s, way, o.density);
         some = o.density > 0.0;
     } else some = wayOf(m, v.s, lobe, way, share, o.density);
@@ -521,7 +517,7 @@ Ray rayFor(Asking v, Mirrors m, AroundLight c, uint2 p, uint i, Aims aims) {
         o.density = 0.0;
         return o;
     }
-    if (aimed > 0.0) o.density = lerp(o.density, aimedAt(aims, way), aimed);
+    if (aimed > 0.0) o.density = lerp(o.density, aimedAt(way), aimed);
     const float3 from = v.at + v.across * place.x + v.down * place.y;
     const Hit hit = hitOf(from, way, moment, v.s.width);
     if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, hit.far * v.s.width, share, moment, u);
@@ -595,7 +591,7 @@ void take(inout Heard h, Asking v, Mirrors m, AroundLight c, float3 fill, Ray r,
     if (far < 5.9e4) way = normalize(at + way * far - v.s.position);
     float density;
     const float3 share = shareOf(m, v.s, way, density);
-    if (density <= 0.0) return;
+    if (!(density > 0.0)) return;
     const float weight = beside * min(density / r.density, 2.0);
     if (weight < 1e-3) return;
     hear(h, c, fill, way, share, through, g.frame->steps != 0u || far > 5.9e4 ? through : leaves(far, g.frame->reach), fromSharedExponent(r.sent), weight);
@@ -692,8 +688,6 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
     const Asking v = askingOf(p, f);
     const Mirrors m = mirrorsOf(v.s, v.flat);
     const AroundLight c = *sky();
-    Aims aims;
-    aims.count = 0u;
     if (g.frame->aimed > 0.0) {
         const Surfaces surfaces = { t.others, t.k, t.s, t.more };
         const float3 fill = fillOf(c, v.s.normal);
@@ -701,7 +695,7 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
         float sum = 0.0;
         for (uint k = 0; k < 25u; ++k) {
             const int2 q = int2(p) + int2(k % 5u, k / 5u) - 2;
-            if (any(q < 0) || any(q >= int2(size())) || aims.count == 24u) continue;
+            if (any(q < 0) || any(q >= int2(size())) || aimsCount == 24u) continue;
             const Ray r = g.rays[rayAt(uint2(q), kFirstSurface)];
             if (r.density <= 0.0) continue;
             const float3 at = surfacePoint(camera(), q, surfaceAt(surfaces, q, 0u));
@@ -711,16 +705,16 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
             if (far < 5.9e4) way = normalize(at + way * far - v.s.position);
             float density;
             const float3 share = shareOf(m, v.s, way, density);
-            if (density <= 0.0) continue;
+            if (!(density > 0.0)) continue;
             const float brings = min(density / r.density, 2.0) * dot(share * ((skyAlong(c, way) + fill) * through + fromSharedExponent(r.sent)), float3(1));
-            if (brings <= 0.0) continue;
-            aims.way[aims.count] = way, aims.share[aims.count] = brings;
-            aims.cap[aims.count++] = max(1.0 - kStandsFor / (6.28318531 * density), 0.0);
+            if (!(brings > 0.0)) continue;
+            const Aims one = { way, brings, max(1.0 - kStandsFor / (6.28318531 * density), 0.0) };
+            aims[aimsCount++] = one;
             sum += brings;
         }
-        for (uint k = 0; k < aims.count; ++k) aims.share[k] /= sum;
+        for (uint k = 0; k < aimsCount; ++k) aims[k].share /= sum;
     }
-    for (uint i = 0; i < g.frame->own; ++i) g.more[id.x * g.frame->own + i] = rayFor(v, m, c, p, g.frame->first + i, aims);
+    for (uint i = 0; i < g.frame->own; ++i) g.more[id.x * g.frame->own + i] = rayFor(v, m, c, p, g.frame->first + i);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
