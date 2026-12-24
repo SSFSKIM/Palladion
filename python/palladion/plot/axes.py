@@ -282,6 +282,8 @@ class Axes(Owner, CoordinateSystem):
       curve too once the axes are over it, `ax.set_z_index(1)`.
     - `numbers=(lambda v: f"{100 * v:g}%", True)` writes each number the axis shows; the axis
       still chooses which.
+    - `font="fonts/Recoleta.otf"`, as `P.Text` takes it, sets the names and the numbers in one face.
+      Without it the names have the theme's and the numbers an equation's, or the theme's `number_font`.
 
     Each axis crosses the other at 0, or at the end nearest 0 of a range without it.
     `cross_at=(x, y)` says otherwise: the x where the vertical axis stands and the y where the
@@ -316,13 +318,14 @@ class Axes(Owner, CoordinateSystem):
     def __init__(self, x_range=_X_RANGE, y_range=_Y_RANGE, *, x_length: float | None = _X_LENGTH,
                  y_length: float | None = _Y_LENGTH, tips: bool = True, axis_config: dict | None = None,
                  x_axis_config: dict | None = None, y_axis_config: dict | None = None, key: str | None = None,
-                 within=None, names=None, numbers=None, equal_units: bool = False, cross_at=None, _share=None):
+                 within=None, names=None, numbers=None, equal_units: bool = False, cross_at=None, font=None,
+                 _share=None):
         Owner.__init__(self, Group(key=key, type_name=type(self).__name__))
         views = [r if isinstance(r, LiveRange) else None for r in (x_range, y_range)]
         x_range, y_range = (v.stops[0] if v else r for v, r in zip(views, (x_range, y_range)))
         fit = None
         CoordinateSystem.__init__(self, x_range, y_range, x_length, y_length)
-        self.axis_config = {"include_tip": tips, "numbers_to_exclude": [0]}
+        self.axis_config = {"include_tip": tips, "numbers_to_exclude": [0], **({} if font is None else {"font": font})}
         self.x_axis_config: dict = {}
         self.y_axis_config: dict = {"rotation": 90 * DEGREES, "label_direction": LEFT}
         self._update_default_configs((self.axis_config, self.x_axis_config, self.y_axis_config),

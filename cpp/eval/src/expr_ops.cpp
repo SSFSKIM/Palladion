@@ -1573,7 +1573,15 @@ static_assert(in_id_order(), "the operation table is in op-id order with no gap"
 
 }  // namespace
 
-void sine_lanes(bool is_sin, const EnclosureLanes& a, const EnclosureLanes& out, std::size_t n) {
+void sine_knots(bool is_sin, const double* x, const double* dx, double* v, double* d, std::size_t n) {
+  for (std::size_t i = 0; i < n; ++i) {
+    v[i] = is_sin ? lsin(x[i]) : lcos(x[i]);
+    d[i] = dx[i] == 0 ? 0 : (is_sin ? lcos(x[i]) : -lsin(x[i])) * dx[i];
+  }
+}
+
+void sine_lanes(bool is_sin, const EnclosureLanes& a, const EnclosureLanes& out, std::size_t n, double* other,
+                std::size_t stride) {
   // The value's rule is trig(a, is_sin) and the slope's factor trig(a, !is_sin), negated for cos.
   // The ends' sines and cosines are kept from box to box: a box starts where the last one ended.
   double from = Interval::kNaN, from_s = 0, from_c = 0;
@@ -1605,6 +1613,7 @@ void sine_lanes(bool is_sin, const EnclosureLanes& a, const EnclosureLanes& out,
     }
     const Interval& v = is_sin ? s : c;
     const Interval k = is_sin ? c : Interval::of(-s.hi, -s.lo);
+    if (other) other[i] = (is_sin ? c : s).lo, other[stride + i] = (is_sin ? c : s).hi;
     const double dlo = a.dlo[i], dhi = a.dhi[i];
     out.lo[i] = v.lo, out.hi[i] = v.hi;
     out.dlo[i] = std::min(std::min(k.lo * dlo, k.lo * dhi), std::min(k.hi * dlo, k.hi * dhi));

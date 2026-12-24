@@ -1,6 +1,7 @@
 #include "palladion/eval/outline_capture.h"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -227,12 +228,24 @@ struct Taking {
       n.properties[std::size_t(S::PropertyId::TrimEnd)][0] = 1;
     }
     e.draw(scene, n, s.node(), activation, !(own(k) && e.nodes[o.node].alternates[o.alternate].ops.dash));
-    if (n.geometry.path && !n.geometry.path->complete)
-      n.geometry.path->refusal == EvaluatedPath::Refusal::TrimUnderWarp
-          ? refuse(ir::code("PLOT_TRIM_UNDER_WARP"),
-                   what(k) + " is a curve whose partial trim is under a warp: the trim is measured on the curve's "
-                             "parameter, which a warp does not keep")
-          : refuse(ir::code("PLOT_UNRESOLVED"), what(k) + " is a curve whose sampling did not resolve");
+    if (n.geometry.path && !n.geometry.path->complete) {
+      const EvaluatedPath::Loose& at = n.geometry.path->loose;
+      if (n.geometry.path->refusal == EvaluatedPath::Refusal::TrimUnderWarp)
+        refuse(ir::code("PLOT_TRIM_UNDER_WARP"),
+               what(k) + " is a curve whose partial trim is under a warp: the trim is measured on the curve's "
+                         "parameter, which a warp does not keep");
+      if (n.geometry.path->refusal == EvaluatedPath::Refusal::Dashes)
+        refuse(ir::code("PLOT_UNRESOLVED"), what(k) + " has more than the 2^20 dashes a path may have");
+      if (at.nothing)
+        refuse(ir::code("PLOT_UNRESOLVED"), what(k) + " is a curve with no point at that instant (its expression has no "
+                                                      "value there), and a change of shape takes its points: change it "
+                                                      "where it has some, or fade it instead");
+      char range[96];
+      std::snprintf(range, sizeof range, "from t = %.6g to %.6g", at.t0, at.t1);
+      refuse(ir::code("PLOT_UNRESOLVED"),
+             what(k) + " is a curve that is not resolved " + range + ", and a change of shape takes its points: end the "
+                       "curve's range before that, or plot it for the change from a number of points of your own (samples=)");
+    }
     if (!drawn) return point_at({}, way, own(k));  // it draws nothing: a point at its own origin
     const auto points = e.points_of(n, s.node());
     if (!points) refuse(what(k) + " has no control points to go from or to");
@@ -480,7 +493,7 @@ bool check_outlines(const S::ScenePackage& pkg, ir::Diagnostics& d) {
 std::optional<std::vector<OutlineBaked>> bake_outlines(const ir::Container& package, bool all, ir::Diagnostics& d) {
   std::vector<OutlineBaked> out;
   EvaluatorOptions options;
-  options.defer_missing_bakes = options.unmasked = true;
+  options.defer_missing_bakes = options.unmasked = options.curves_in_lines = true;
   const auto evaluator = SceneEvaluator::create(package, d, options);
   if (!evaluator) return std::nullopt;
   const SceneEvaluator::Impl& e = impl_of(*evaluator);

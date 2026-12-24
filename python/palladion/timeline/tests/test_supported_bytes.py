@@ -52,8 +52,8 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # wire dumps (`pld-ir dump`, its ops by name) equal to the wire before it.
 # foundation_seams' and circle_area's were retaken at schema 37, which puts a narration's text and
 # words in its clip; the other scenes' did not move.
-# birthday's and ranked_dice's were retaken when the arrow in their captions ("23 → 30 people"), which
-# Noto Serif lacks, came from Noto Sans Math, as heavy as the letters, and no longer from Palladion Math.
+# ranked_dice's and birthday's were retaken when a text took the arrow its face lacks from Noto Sans Math,
+# whose strokes are as heavy as its letters, and no longer from the equations' face.
 DIGESTS = {
     "linux": {
         "foundation_seams": "124e059655820ec3e59a1bc042672d1f8db04e5b75776291b4bf183f93219d4b",

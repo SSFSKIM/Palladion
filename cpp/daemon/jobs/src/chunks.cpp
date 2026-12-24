@@ -181,6 +181,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
     if (!pkg && !(pkg = open_package(q, r, d))) return refused();  // known, but not under this shutter
     if (!(all = plan_of(*pkg, maker.blur, d))) return refused();
   }
+  report_loose(*pkg, all->loose, d, first, end);
   const std::span<const ir::Hash> keys = std::span(all->keys).subspan(std::size_t(first), std::size_t(end - first));
   std::vector<std::int64_t> beats = facts.beats;
   for (std::int64_t& b : beats) b -= first;
