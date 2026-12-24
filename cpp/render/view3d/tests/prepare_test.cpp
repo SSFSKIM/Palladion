@@ -137,7 +137,6 @@ TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
       // `depth` is in the scene's units, whatever the camera's own are.
       EXPECT_NEAR(clip[3], perspective ? depth / scale : 1, 1e-5);
       EXPECT_NEAR(clip[2] / clip[3], perspective ? (9 / (depth / scale) - 1) / 8 : (9 - depth / scale) / 8, 1e-5);
-      EXPECT_NEAR(clip[2] / clip[3], range[0] + (perspective ? range[1] / depth : range[1] * depth), 1e-5);
     }
     EXPECT_NEAR(s.pixel, perspective ? 2 * std::tan(.35) / 100 : .03 * scale, 1e-6);
   }

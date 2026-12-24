@@ -38,7 +38,7 @@
 # draw changes.
 # C2 read (schema 56): the box a re-based fill is cut and culled by reaches as far as its soft edge does (RebaseInput::soft,
 # which writer.cpp and view_forms.cpp give); a snapshot refuses an Edge and a gradient's grain by name.
-# C12 densities read (schema 59): a snapshot of a scene with light or mist in its air is refused; of those only their light's
+# C12 densities read (schema 60): a snapshot of a scene with light or mist in its air is refused; of those only their light's
 # colour and strength vary beside their place.
 # N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
 frame_snapshot.cpp	8753d7866054c4771374ad4f76d79017
@@ -61,7 +61,9 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # them); nothing it reads moves a surface or thins it, so what changes_of asks of a step's paint stands.
 # C2 read (schema 56): a path's edge waits for its Edge's numbers, its places and its stops (gradient_follows, still.cpp and
 # presence take the same through EdgePrep::each_value).
-read_graph	a0da954ff97bc686b0a934e265b09f7e
+# N6 (schema 58): and for the moment along the samples of the fields that shader reads (SampledField's SampleTime), by the
+# same list (NodePrep::shader_values, given_by).
+read_graph	22f980ce934b43d15584ecde121c01dc
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

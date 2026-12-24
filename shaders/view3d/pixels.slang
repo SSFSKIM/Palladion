@@ -71,7 +71,6 @@ void visit(int2 p, bool ours, uint lane) {
         gRes.outS.Store(p, float4(32.0, 32.0, 32.0, 0.0));
         gRes.outEdge.Store(p, 0u);
         if (gRes.entities != nullptr) ENTITY.Store(p, 0u);
-        gRes.outDepth.Store(p, 0.0);
     }
 #endif
     const uint width = gScene.step[0].size.x, pixels = width * gScene.step[0].size.y;
@@ -124,7 +123,6 @@ void visit(int2 p, bool ours, uint lane) {
     gRes.outS.Store(p, float4(0));
     gRes.outEdge.Store(p, 0u);
     if (gRes.entities != nullptr) ENTITY.Store(p, 0u);
-    gRes.outDepth.Store(p, 0.0);
 #endif
 #ifdef VIEW_PLACES
     const uint whose = listed ? pixel | links << 28 : pixel;  // csLists reads the length above the pixel

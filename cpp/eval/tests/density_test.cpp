@@ -57,7 +57,11 @@ TEST(Densities, TheyNeedACameraAndTheFrameLoop) {
   Package without;
   without.density(Kind::Halo);
   without.t().root = without.frames(4);
-  EXPECT_NE(refusal(without).find("no Camera"), std::string::npos);
+  const auto blind = build(without);
+  ASSERT_TRUE(blind);
+  ir::Diagnostics why;
+  EXPECT_FALSE(SceneEvaluator::create(*blind->container, why));
+  EXPECT_NE(messages(why).find("no Camera"), std::string::npos) << messages(why);
 
   Package s;
   stage(s);
@@ -67,7 +71,7 @@ TEST(Densities, TheyNeedACameraAndTheFrameLoop) {
   const auto e = evaluator(*b);
   EXPECT_TRUE(e->draws_3d());
   ir::Diagnostics d;
-  EXPECT_FALSE(e->snapshot(0, 1, d));
+  EXPECT_FALSE(e->snapshot(0, {}, d));
   EXPECT_NE(messages(d).find("DENSITY_INVALID"), std::string::npos) << messages(d);
 }
 

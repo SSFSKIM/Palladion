@@ -8,7 +8,7 @@ import sys
 
 
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
-SHADES = ["opaque", "coded", "under", "see", "glass_see", "shade", "shade_cards", "opaque_shade", "shaded_lists",
+SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", "shade_cards", "opaque_shade", "shaded_lists",
           "lit", "opaque_lit", "lit_around", "opaque_lit_around", "lit_materials", "opaque_lit_materials",
           "lit_materials_around", "opaque_lit_materials_around", "lit_see",
           "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "opaque_shade_air",
@@ -82,6 +82,7 @@ import palladion.gpu.bump;
 #else
 """ + glyph + '#include "raster.slang"\n#endif\n'
     bindings += """
+[ForceInline]
 DrawRec cardOf(uint draw) { return gScene.draws[draw - gScene.step[0].surfaces + 1u]; }  // of a card's number; 0 is nobody's record
 bool displayReferred(uint draw) { return (((uint*)(gScene.draws + gScene.step[0].records))[draw >> 5] >> (draw & 31u) & 1u) != 0u; }
 // The entity-table slot of a fragment key (draw << 16 | sub-element).
@@ -124,23 +125,23 @@ uint entitySlot(uint key) {
     geom = replace(geom, "struct VSOut {", "static const uint kFacesMirrored = 4u;\nstruct VSOut {")
     geom = replace(geom, '#include "tier1_scene.slang"', '#include "tier1_scene.slang"\n#include "images.slang"')
     geom = replace(geom, "// A fragment's premultiplied colour:", """// Where a triangle's corners are, and a number that it keeps however many are drawn before it.
-Corners cornersIn(uint triangle, Chunk chunk, Placed place, out uint own) {
+PER_PIXEL Corners cornersIn(uint triangle, Chunk chunk, Placed place, out uint own) {
     const Mesh mesh = gScene.meshes[chunk.mesh];
     const uint first = chunk.indices + 3u * (triangle & ((1u << gScene.bits) - 1u));
     own = first / 3u;
     return cornersAt(mesh.vertices, uint3(mesh.indices[first], mesh.indices[first + 1], mesh.indices[first + 2]), place, gScene.step);
 }
-Chunk chunkAt(uint triangle) { return gScene.chunks[triangle >> gScene.bits]; }
-Look lookAt(VSOut i) {
+PER_PIXEL Chunk chunkAt(uint triangle) { return gScene.chunks[triangle >> gScene.bits]; }
+PER_PIXEL Look lookAt(VSOut i) {
     const Chunk chunk = chunkAt(i.triangle);
     Look d = lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step);
     d.meta.y = (i.faces & kFacesMirrored) != 0u ? 1u : 0u;
     return d;
 }
 // Whether a face is one of those that are left out (raster.slang's culledFaces).
-bool culled(uint faces, bool front) { return (faces & (front ? 1u : 2u)) != 0u; }
+PER_PIXEL bool culled(uint faces, bool front) { return (faces & (front ? 1u : 2u)) != 0u; }
 // What the images on the draw make of its look and of the normal at a fragment.
-void wearAt(inout Look d, inout VSOut i) {
+PER_PIXEL void wearAt(inout Look d, inout VSOut i) {
     if (!hasImages(d.meta.x)) return;
     const Chunk chunk = chunkAt(i.triangle);
     const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
@@ -151,7 +152,7 @@ void wearAt(inout Look d, inout VSOut i) {
 }
 
 // Which of a pixel's samples see this triangle, of a draw that an image cuts holes into.
-uint coverAt(uint triangle, float4 pos) {
+PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     const Chunk chunk = chunkAt(triangle);
     const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
     uint own;
@@ -206,6 +207,13 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     under = replace(coded, "    OpaqueOut o;", "    if (drawOf(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y) == i.draw) discard;\n    OpaqueOut o;")
     emit("view_under", "#define VIEW_UNDER\n" + under + '\n#include "draw_code.slang"\n')
     emit("view_open", (here / "open.slang").read_text())
+    # The view's pass over tile memory. Their files in Metal's language lie beside them.
+    solid = opaque[opaque.index("struct OpaqueOut"):opaque.index("// One entry point per light count")]
+    emit("view_tile_draw", replace((here / "tile_draw.slang").read_text(), "\nOPAQUE\n",
+                                   "\n" + replace(solid, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;")))
+    emit("view_tile_fold", (here / "tile_fold.slang").read_text())
+    for name in ("tile_draw", "tile_fold"):
+        (out / f"{name}.metal").write_text((here / f"{name}.metal").read_text())
     emit("draw_code", (here / "draw_code.slang").read_text())
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
@@ -317,6 +325,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         # on a device struct member isn't available on the Metal target.
         ("gRes.counters[0].add(1)", "bumpTakeGuarded((BumpCounter*)gRes.report, 16u)"),
         ("if (idx < gScene.step.size.w) {", "if (!bumpRefused(idx)) {\n            idx /= 16u;"),
+        ("        gRes.outDepth.Store(p, loadMS(gRes.opaqueDepth, p, 0));\n", ""),
         ("gRes.outEntity.Store", "if (gRes.entities != nullptr) ENTITY.Store"),
     ]:
         resolve = replace(resolve, before, after)
