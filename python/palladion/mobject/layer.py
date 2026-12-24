@@ -124,10 +124,10 @@ class Layer(Owner):
 
     def set_mask(self, mask, by: str | None = None) -> Layer:
         """Shows the layer by how much `mask` covers, or by how light it is (`by="luminance"`); None ends that."""
+        self._edited("its mask")
         if by is not None:
             if by not in _MASK_BY:
                 raise ValueError(f"by is one of {', '.join(map(repr, _MASK_BY))}, not {by!r}")
-            self._edited("its mask")
             self.node.mask_kind = _MASK_BY[by]
         if mask is not None and not isinstance(mask, Mobject):
             raise TypeError(f"a mask is an object, not {type(mask).__name__}")
@@ -162,10 +162,11 @@ class Layer(Owner):
         return self
 
     def _edited(self, what: str) -> None:
+        from .at_line import FilmHolds
         from .handle import _guard_edit, is_view
 
         if is_view(self) or _IN_CALL and CALL.get() is not None:
-            raise NotImplementedError(f"{self!r}: {what} does not change to another object during the scene: animate the one "
+            raise FilmHolds(f"{self!r}: {what} does not change to another object during the scene: animate the one "
                                       "it has, `layer.clip.animate` or `layer.mask.animate`, or lay two layers and fade "
                                       "from one to the other")
         _guard_edit(self)

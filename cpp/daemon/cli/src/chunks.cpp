@@ -61,7 +61,14 @@ flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& 
                                        o.shutter_angle, o.shutter_steps, o.look.c_str(), o.output_transform.c_str());
 }
 
-// One shot's picture on its way: its plan, and the chunks that are still to be made. It stays where it is: `wanted` has
+std::vector<flatbuffers::Offset<W::PackageRef>> refs_of(flatbuffers::FlatBufferBuilder& b,
+                                                        const std::vector<PictureOptions::Package>& packages) {
+  std::vector<flatbuffers::Offset<W::PackageRef>> out;
+  for (const PictureOptions::Package& p : packages) out.push_back(W::CreatePackageRefDirect(b, p.path.c_str(), p.hash.c_str()));
+  return out;
+}
+
+// One part's picture on its way: its plan, and the chunks that are still to be made. It stays where it is: `wanted` has
 // places in it.
 struct Shoot {
   PictureOptions o;
@@ -97,9 +104,12 @@ std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, co
   media::Facts maker;  // what a chunk made here says of its maker, the build left out
   {
     flatbuffers::FlatBufferBuilder b;
-    b.Finish(W::CreateChunkPlanRequestDirect(b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
-                                             settings(b, o), o.sink.c_str(), renderer.c_str(), o.cache_write, o.first, o.end,
-                                             std::uint8_t(o.bits)));
+    const bool mixed = !o.mixed.empty();
+    const auto refs = refs_of(b, mixed ? o.packages : std::vector<PictureOptions::Package>());
+    const char *const package = mixed ? nullptr : o.packages[0].path.c_str(), *const hash = mixed ? nullptr : o.packages[0].hash.c_str();
+    b.Finish(W::CreateChunkPlanRequestDirect(b, jobs::kJobsSchemaId, package, hash, settings(b, o), o.sink.c_str(), renderer.c_str(),
+                                             o.cache_write, o.first, o.end, std::uint8_t(o.bits), mixed ? &refs : nullptr,
+                                             mixed ? &o.mixed : nullptr, o.passages));
     const Reply reply = client.call("chunk_plan", bytes(b));
     const auto* r = reply_as<W::ChunkPlanReply>(reply);
     collect(r->outcome(), p.diagnostics);
@@ -193,25 +203,34 @@ struct Asked {
 Asked encode(Client& client, const std::vector<Shoot*>& shoots) {
   const Shoot& first = *shoots.front();
   flatbuffers::FlatBufferBuilder b;
-  std::vector<const Shoot*> packages;  // one for each
-  std::vector<flatbuffers::Offset<W::PackageRef>> refs;
+  std::vector<PictureOptions::Package> packages;  // each once
   std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
   std::map<std::string, Shoot*> asked;  // for each chunk: another shot that shows the same finds it afterwards
   for (Shoot* s : shoots) {
-    const auto same = std::ranges::find(packages, s->o.package_hash, [](const Shoot* x) { return x->o.package_hash; });
-    const std::uint32_t package = std::uint32_t(same - packages.begin());
-    if (same == packages.end()) {
-      packages.push_back(s);
-      refs.push_back(W::CreatePackageRefDirect(b, s->o.package.c_str(), s->o.package_hash.c_str()));
+    std::vector<std::uint32_t> at;  // where the job has this part's packages
+    for (const PictureOptions::Package& p : s->o.packages) {
+      const auto same = std::ranges::find(packages, p.hash, &PictureOptions::Package::hash);
+      at.push_back(std::uint32_t(same - packages.begin()));
+      if (same == packages.end()) packages.push_back(p);
     }
-    for (const std::string& k : s->todo)
-      if (asked.emplace(k, s).second)
-        specs.push_back(W::CreateChunkSpecDirect(b, s->o.first + s->wanted[k]->first, s->wanted[k]->count, k.c_str(), package));
+    for (const std::string& k : s->todo) {
+      if (!asked.emplace(k, s).second) continue;
+      const Picture::Chunk& c = *s->wanted[k];
+      std::vector<W::MixedFrame> mixed;
+      for (std::int64_t i = 0; !s->o.mixed.empty() && i < c.count; ++i) {
+        const W::MixedFrame& m = s->o.mixed[std::size_t(c.first + i)];
+        mixed.emplace_back(m.frame(), m.over_frame(), m.weight_num(), m.weight_den(), at[m.package()],
+                           m.over() == W::Over::Picture ? at[m.over_package()] : 0, m.color(), m.over());
+      }
+      specs.push_back(W::CreateChunkSpecDirect(b, s->o.first + c.first, c.count, k.c_str(), mixed.empty() ? at[0] : 0,
+                                               mixed.empty() ? nullptr : &mixed));
+    }
   }
+  const auto refs = refs_of(b, packages);
   b.Finish(W::CreateChunkEncodeRequestDirect(b, jobs::kJobsSchemaId, nullptr, nullptr, settings(b, first.o), first.o.sink.c_str(),
                                              first.p.render_epoch.c_str(), &specs, first.out.c_str(), first.o.store.c_str(),
                                              first.o.cache, first.o.cache_write, first.renderer.c_str(), &refs,
-                                             std::uint8_t(first.o.bits)));
+                                             std::uint8_t(first.o.bits), first.o.passages));
   const Reply reply = client.call("chunk_encode", bytes(b));
   const auto* r = reply_as<W::ChunkEncodeReply>(reply);
   Asked out;
@@ -250,10 +269,13 @@ Asked encode(Client& client, const std::vector<Shoot*>& shoots) {
   if (r->store_error() && r->store_error()->size() && !std::exchange(told, true))
     std::fprintf(stderr, "palladion: a chunk was not kept for the next run: %s\n", r->store_error()->c_str());
   if (out.refused.empty()) return out;
-  // Every shot of the refused package that still misses a chunk, or the first that does.
-  const std::string package = r->refused_package() < packages.size() ? packages[r->refused_package()]->o.package_hash : "";
+  // The passages that show the refused chunk; of a shot's frame, every shot of its package that still misses a chunk. Else
+  // the first part that does.
+  const std::string package = r->refused_package() < packages.size() ? packages[r->refused_package()].hash : "", chunk = text(r->refused_chunk());
+  const auto about = asked.find(chunk);
+  const bool mixed = about != asked.end() && !about->second->o.mixed.empty();
   for (Shoot* s : shoots)
-    if (!s->todo.empty() && s->o.package_hash == package) out.who.push_back(s);
+    if (!s->todo.empty() && (mixed ? s->wanted.contains(chunk) : s->o.mixed.empty() && s->o.packages[0].hash == package)) out.who.push_back(s);
   for (Shoot* s : shoots)
     if (out.who.empty() && !s->todo.empty()) out.who.push_back(s);
   return out;
@@ -310,29 +332,59 @@ Picture finished(Shoot& s) {
   return std::move(s.p);
 }
 
+// Why a passage beside this shot, which the present renderer is to draw, cannot be made. `refused`: by the loop; else that
+// renderer was asked for, by name or for its frame cache.
+std::string not_the_loops(const Film::Shot& shot, const std::string& refused, const std::string& renderer) {
+  return "only the frame loop mixes two pictures, and the present renderer draws shot \"" + shot.name + "\": " +
+         (!refused.empty() ? "the frame loop refuses it: " + refused
+                           : std::string(renderer == "present" ? "PALLADION_FRAME_PATH=present" : "--cache-write") + " asks for it");
+}
+
 // make_pictures with one choice of bits. Where a shot does not get the 10 that are the daemon's choice, `eight` says why
 // and `spent` has what the jobs cost until then: nothing is wrong, and every shot is asked for again with 8.
-std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOptions& options, const std::vector<Film::Shot>& shots,
+std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOptions& options, const Film& film,
                                                 const std::string& renderer, std::string& eight, Picture& spent) {
-  std::vector<std::unique_ptr<Shoot>> shoots(shots.size());  // none for a shot outside the range
-  // What it throws is said to be this shot's, in a film.
-  const auto of_shot = [&](std::size_t i, const auto& make) {
+  const std::vector<Film::Part> parts = film.parts();
+  std::vector<std::unique_ptr<Shoot>> shoots(parts.size());  // none for a part outside the range
+  const auto shot_of = [&](std::size_t i) -> const Film::Shot& { return film.shots[parts[i].index]; };
+  // How messages name it; empty for a package that is the whole video.
+  const auto called = [&](std::size_t i) {
+    if (parts[i].passage) return film.called(film.passages[parts[i].index]);
+    return shot_of(i).name.empty() ? std::string() : "shot \"" + shot_of(i).name + "\"";
+  };
+  // What it throws is said to be this part's, in a film.
+  const auto of_part = [&](std::size_t i, const auto& make) {
     try {
       return make();
     } catch (const DaemonError& e) {
-      if (shots[i].name.empty()) throw;
-      throw DaemonError(e.kind, "shot \"" + shots[i].name + "\": " + e.what());
+      if (called(i).empty()) throw;
+      throw DaemonError(e.kind, called(i) + ": " + e.what());
     }
   };
+  const auto package = [](const Film::Shot& s) { return PictureOptions::Package{s.package, s.package_hash}; };
   const auto plan = [&](std::size_t i, const std::string& by) {
-    const Film::Shot& s = shots[i];
+    const Film::Part& part = parts[i];
     PictureOptions o = options;
-    o.package = s.package, o.package_hash = s.package_hash;
-    o.first = s.first, o.end = s.end;
-    if (options.range) o.range = {options.range->first - s.at, options.range->second - s.at};
-    if (o.range && (o.range->second <= 0 || (s.end && o.range->first >= s.frames()))) return true;
+    o.passages = !film.passages.empty();
+    if (part.passage) {
+      const Film::Passage& p = film.passages[part.index];
+      o.range.reset();  // whole, or not at all
+      if (options.range && (part.at < options.range->first || part.at >= options.range->second)) return true;
+      const std::size_t one = p.before ? std::size_t(p.after) : 0;  // the first shot it shows
+      o.packages = {package(film.shots[one])};
+      if (p.before && p.behind) o.packages.push_back(package(film.shots[one + 1]));
+      for (const Film::Mixed& m : film.mixed(p))
+        o.mixed.emplace_back(m.frame, m.over_frame, m.weight, m.of, std::uint32_t(m.shot - one), m.over ? std::uint32_t(*m.over - one) : 0,
+                             m.over ? 0 : p.color, m.over ? W::Over::Picture : W::Over::Color);
+    } else {
+      const Film::Shot& s = shot_of(i);
+      o.packages = {package(s)};
+      o.first = s.first + s.in, o.end = s.end - s.out;  // the passages are parts of their own
+      if (options.range) o.range = {options.range->first - part.at, options.range->second - part.at};
+      if (o.range && (o.range->second <= 0 || (s.end && o.range->first >= part.frames))) return true;
+    }
     shoots[i] = planned(client, o, by);
-    if (!shoots[i] && !s.name.empty()) std::fprintf(stderr, "palladion: that was shot \"%s\"\n", s.name.c_str());
+    if (!shoots[i] && !called(i).empty()) std::fprintf(stderr, "palladion: that was %s\n", called(i).c_str());
     return shoots[i] != nullptr;
   };
   const auto give_up = [&](const std::string& why) {
@@ -349,17 +401,32 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
     std::fprintf(stderr, "palladion: TEN_BITS_REFUSED: this video's samples have 8 bits: %s\n", why.c_str());
     return give_up(why);
   };
-  for (std::size_t i = 0; i < shots.size(); ++i) {
-    if (!of_shot(i, [&] { return plan(i, renderer); })) return std::nullopt;
-    if (!shoots[i]) continue;
-    const Picture& p = shoots[i]->p;
-    const Picture& first = (*std::ranges::find_if(shoots, [](const auto& s) { return s != nullptr; }))->p;
-    if (p.bits != first.bits) return too_few("shot \"" + shots[i].name + "\" and those before it do not get the same bits");
-    if (p.width == first.width && p.height == first.height && p.rate.str() == first.rate.str()) continue;
-    std::fprintf(stderr, "palladion: shot \"%s\" is %ux%u at %s, and the shots before it are %ux%u at %s\n", shots[i].name.c_str(),
-                 p.width, p.height, p.rate.str().c_str(), first.width, first.height, first.rate.str().c_str());
-    return std::nullopt;
-  }
+  // Whether the loop draws what a passage in part `i` stands between; the reason is printed. Before anything of the film is
+  // encoded, where the shots' plans say it.
+  const auto stands = [&](std::size_t i) {
+    for (const std::size_t k : {i - 1, i + 1})  // none is beside another
+      if (k < parts.size() && shoots[k] && shoots[k]->p.renderer != "loop") {
+        std::fprintf(stderr, "palladion: %s cannot be made: %s\n", called(i).c_str(),
+                     not_the_loops(shot_of(k), shoots[k]->p.loop_refused, renderer).c_str());
+        return false;
+      }
+    return true;
+  };
+  // The shots first: what refuses a shot is the reason to give, before what refuses the passage beside it.
+  const Shoot* before = nullptr;  // the first one planned
+  for (const bool passages : {false, true})
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+      if (parts[i].passage != passages) continue;
+      if ((passages && !stands(i)) || !of_part(i, [&] { return plan(i, renderer); })) return std::nullopt;
+      if (!shoots[i]) continue;
+      const Picture& p = shoots[i]->p;
+      const Picture& first = (before = before ? before : shoots[i].get())->p;
+      if (p.bits != first.bits) return too_few(called(i) + " and those before it do not get the same bits");
+      if (p.width == first.width && p.height == first.height && p.rate.str() == first.rate.str()) continue;
+      std::fprintf(stderr, "palladion: %s is %ux%u at %s, and the shots before it are %ux%u at %s\n", called(i).c_str(),
+                   p.width, p.height, p.rate.str().c_str(), first.width, first.height, first.rate.str().c_str());
+      return std::nullopt;
+    }
 
   // The frame loop's shots together, those of one render epoch at a time (a daemon that was replaced meanwhile has another).
   // A shot that it refuses after all is the present renderer's from its first frame to its last: the loop's chunks have
@@ -375,11 +442,23 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
     if (asked.ok) continue;
     if (asked.bits) return give_up(asked.refused);
     if (asked.who.empty()) return std::nullopt;
-    for (std::size_t i = 0; i < shots.size(); ++i) {
-      if (std::ranges::find(asked.who, shoots[i].get()) == asked.who.end()) continue;
+    const auto refused = [&](std::size_t i) { return std::ranges::find(asked.who, shoots[i].get()) != asked.who.end(); };
+    // A passage goes to nobody else, nor may a shot beside it.
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+      if (!parts[i].passage) continue;
+      std::string why;
+      for (const std::size_t k : {i - 1, i + 1})
+        if (why.empty() && k < parts.size() && refused(k)) why = not_the_loops(shot_of(k), asked.refused, renderer);
+      if (why.empty() && refused(i)) why = "the frame loop refuses it: " + asked.refused;
+      if (why.empty()) continue;
+      std::fprintf(stderr, "palladion: %s cannot be made: %s\n", called(i).c_str(), why.c_str());
+      return std::nullopt;
+    }
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+      if (!refused(i)) continue;
       const Picture had = std::move(shoots[i]->p);  // what the loop did for it is this run's work too
       try {
-        if (!of_shot(i, [&] { return plan(i, "present"); })) return std::nullopt;
+        if (!of_part(i, [&] { return plan(i, "present"); })) return std::nullopt;
       } catch (const DaemonError& e) {
         throw DaemonError(e.kind, std::string(e.what()) + "; and the frame loop: " + asked.refused);
       }
@@ -392,15 +471,15 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
     }
   }
   // It takes one package a job.
-  for (std::size_t i = 0; i < shots.size(); ++i) {
+  for (std::size_t i = 0; i < parts.size(); ++i) {
     if (!shoots[i]) continue;
     shoots[i]->settle();  // another shot may have made them
     if (shoots[i]->todo.empty()) continue;
     try {
-      const Asked asked = of_shot(i, [&] { return encode_all(client, {shoots[i].get()}); });
+      const Asked asked = of_part(i, [&] { return encode_all(client, {shoots[i].get()}); });
       if (asked.bits) return give_up(asked.refused);
       if (!asked.ok) {
-        if (!shots[i].name.empty()) std::fprintf(stderr, "palladion: that was shot \"%s\"\n", shots[i].name.c_str());
+        if (!called(i).empty()) std::fprintf(stderr, "palladion: that was %s\n", called(i).c_str());
         return std::nullopt;
       }
     } catch (const DaemonError& e) {
@@ -415,8 +494,7 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
 
 }  // namespace
 
-std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureOptions& options,
-                                                  const std::vector<Film::Shot>& shots) {
+std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureOptions& options, const Film& film) {
   std::string renderer;
   try {
     renderer = ipc::renderer_from_env();
@@ -425,13 +503,13 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
   }
   std::string eight, again;
   Picture spent;
-  std::optional<std::vector<Picture>> out = pictures_of(client, options, shots, renderer, eight, spent);
+  std::optional<std::vector<Picture>> out = pictures_of(client, options, film, renderer, eight, spent);
   if (eight.empty()) return out;
   // One video has one depth. The loop's job is the first, so as a rule no frame was made with 10 bits by then.
   PictureOptions o = options;
   o.bits = 8;
   Picture none;
-  out = pictures_of(client, o, shots, renderer, again, none);
+  out = pictures_of(client, o, film, renderer, again, none);
   if (!again.empty()) throw DaemonError("the daemon refuses 8 bits a sample: " + again);
   if (!out) return out;
   bool first = true;

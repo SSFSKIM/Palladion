@@ -9,7 +9,6 @@
 #include <utility>
 
 #include "palladion/eval/scene.h"
-#include "palladion/graph/key.h"
 #include "palladion/graph/preset.h"
 #include "palladion/ir/output_transform.h"
 #include "palladion/render/coverage2d/frame_data.h"
@@ -22,6 +21,7 @@
 #include "palladion/render/package/node.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
+#include "planned.h"
 
 namespace palladion::render::source {
 
@@ -54,8 +54,9 @@ Brought join(std::span<const Brought> all) {
   return {exprnodes::Package::join(formulas), package::Package::join(shaders)};
 }
 
-SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made)
-    : scene(std::move(opened)), brought(made.formulas ? std::move(made) : brought_by(scene)) {}
+SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named)
+    : scene(std::move(opened)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
+      brought(made.formulas ? std::move(made) : brought_by(scene)) {}
 
 bool keeps_layers(const graph::ResolvedPreset& preset) {
   return preset.group("engine.overlay2d") == coverage2d::kGroup && preset.group(coverage2d::kLayerKind) == coverage2d::kGroup;
@@ -69,13 +70,9 @@ Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scen
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   auto out = under(frame, blur, diagnostics);
   if (!out) return out;
-  // Until the passes that draw them are here (C4's engine.world2d; the paints' factor).
-  const char* what = nullptr;
-  if (!out->world.empty()) what = "a layer stands in the world";
-  for (const auto& step : out->overlay)
-    if (std::ranges::any_of(step->draws, [](const scene::Draw2* d) { return d->brightness != 1; })) what = "a drawing has a brightness of its own";
-  if (!what) return out;
-  diagnostics.add(ir::code("LAYER_UNSUPPORTED"), "frame " + std::to_string(frame) + ": " + what + ", which no pass draws yet");
+  // Until the passes that draw them are here (C4's engine.world2d).
+  if (out->world.empty()) return out;
+  diagnostics.add(ir::code("LAYER_UNSUPPORTED"), "frame " + std::to_string(frame) + ": a layer stands in the world, which no pass draws yet");
   return nullptr;
 }
 
@@ -197,12 +194,14 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     result->name = name;
     return result;
   }
-  return maker_.make(
+  auto result = maker_.make(
       name,
       [&](ir::Diagnostics& diagnostics) {
         return workers_->describe(frame, {eval::Shutter::of(maker_.settings()), maker_.flat(), maker_.keeps()}, diagnostics);
       },
       resources_of(workers_->scene), workers_->brought);
+  result->sizedAs = workers_->name;
+  return result;
 }
 
 FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
@@ -261,6 +260,17 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
+  std::string wrong;  // what a shader asks for and is not made
+  const graph::PassesOf passes = [&](const scene::ShaderCall& call) {
+    if (!brought.shaders || !wrong.empty()) return graph::ShaderPasses{};
+    try {
+      const auto all = brought.shaders->passes(call, settings.output_width, settings.output_height, description->view->frame_size[1]);
+      return all ? graph::ShaderPasses{std::uint32_t(all->each.size()), all->sized} : graph::ShaderPasses{};
+    } catch (const std::runtime_error& e) {
+      wrong = e.what();
+      return graph::ShaderPasses{};
+    }
+  };
   coverage2d::FrameReads kept;  // null: no step reads any
   std::vector<graph::LayeredStep> read;
   try {
@@ -280,18 +290,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } catch (const std::exception& e) {
     return refuse(std::string("frame preparation failed: ") + e.what());
   }
-  auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr);
-  if (!built.graph) {
-    std::string why = "graph construction failed";
-    for (const auto& error : built.errors) why += "\n" + error.to_string();
+  auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr, passes);
+  if (!wrong.empty()) return refuse(wrong);
+  if (const std::string why = plan_into(*result, std::move(built), *plans_, preset, *registry_); !why.empty())
     return refuse(why);
-  }
-  auto shaped = plans_->get(*built.graph, preset, *registry_);
-  result->fault = !shaped.plan;  // every refusal of the lowering is a defect (graph/plan.h, Lowered)
-  if (!shaped.plan) return refuse("graph lowering failed: " + shaped.error);
 
   regions::Producers data;
-  const auto& nodes = built.graph->nodes();
+  const auto& nodes = result->graph->nodes();
   const bool in_3d = std::ranges::any_of(
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });
   const auto light = in_3d ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
@@ -336,13 +341,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     if (!description->effects.empty())
-      data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_);
+      data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
+                                                                std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
     const std::array both{first, data.coverage ? data.coverage->residents() : nullptr};
     result->residents = store_->join(both);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
-    result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
-                                                                   std::move(data), bounds, true);
+    result->contexts = {std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
+                                                                     std::move(data), bounds, true)};
   } catch (const std::exception& e) {
     // The mesh's loader names the content. Add its package draw(s) to the
     // diagnostic only; never use diagnostic text to decide what to run.
@@ -356,12 +362,6 @@ std::shared_ptr<loop::Described> FrameMaker::make(
                     !dynamic_cast<const std::runtime_error*>(&e);
     return refuse("frame preparation failed: " + why);
   }
-  result->graph = std::make_shared<const graph::Graph>(std::move(*built.graph));
-  result->canonical = std::move(shaped.canonical);
-  result->plan = std::move(shaped.plan);
-  // The loop's 64-bit record join field, never used for cache identity.
-  const auto key = graph::frame_key(*result->graph);
-  for (unsigned i = 0; i < 8; ++i) result->frameKey |= std::uint64_t(key.bytes[i]) << (8 * i);
   return result;
 }
 

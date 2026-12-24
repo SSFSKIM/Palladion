@@ -9,7 +9,8 @@
 //   frame, or wholly under a later opaque fill, is not on screen.
 // - Actions: a row per action of the timeline in time order: when, how long, what the script calls
 //   it, its source line, the elements it changes, the spoken word the script pinned it to, and else
-//   the action whose end or start holds its start.
+//   the action whose end or start holds its start. The sound effects are rows among them, each at the
+//   event it is for.
 // - Findings: lint's (lint.h), each with the cells in its time, or none when no cell falls in it.
 //
 // Read from the package and its evaluation alone; no device.

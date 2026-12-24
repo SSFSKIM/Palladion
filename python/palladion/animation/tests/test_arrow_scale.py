@@ -356,3 +356,42 @@ def test_an_arrow_that_follows_a_value_grows_from_its_start_to_wherever_its_end_
         want = sorted((x + a * (l - x), x + a * (r - x), y + a * (b - y), y + a * (t - y))
                       for (l, b), (r, t) in ((q.min(axis=0), q.max(axis=0)) for q in parts))
         assert np.allclose(sorted(got.values()), want, atol=1e-5), (k, got, want)
+
+
+@pytest.mark.parametrize("place", ["shifted", "always", "in a group"])
+def test_an_arrow_whose_place_alone_follows_a_value_grows_in_a_lagged_group(place, pld_ir, tmp_path) -> None:
+    """Refused as a member that reads live state. It grows from its start, wherever that is at each frame."""
+    import palladion as P
+
+    from . import golden
+
+    v, d = P.ValueTracker(0), P.Dot(3 * P.LEFT + P.DOWN, key="d")
+    arrow = P.Arrow(P.LEFT + P.DOWN, P.RIGHT, buff=0, key="arrow")
+    arrow.tip.node.key = "tip"
+    if place == "shifted":
+        arrow.shift((0, v.value, 0))
+    elif place == "in a group":
+        P.VGroup(arrow, P.Dot()).shift((0, v.value, 0))
+    else:
+        d.shift((0, v.value, 0))
+        arrow.always.next_to(d, P.UP)
+    start = np.asarray(arrow._local_points(False)[0], dtype=float)  # of its shaft, and so where its tip grows from
+    film = P.Scene(fps=30)
+    film.add(d)
+    film.play(P.LaggedStart(P.Wait(.2), P.GrowArrow(arrow, rate_func=P.linear), lag_ratio=1, rate_func=P.linear),
+              v.animate(run_time=1.2, rate_func=P.linear).set_value(1))
+    film.wait(.2)
+    ev = golden.Evaluated(pld_ir, film, tmp_path)
+
+    def world(key, frame):
+        """How large it is drawn, and where the arrow's start is by its place."""
+        m = np.array([float.fromhex(c) for c in ev.node(key, frame)["world"]]).reshape(4, 4).T
+        return m[0, 0], m[:3, :3] @ start + m[:3, 3]
+
+    for key in ("arrow", "tip"):
+        size, end = world(key, 40)
+        assert size == pytest.approx(1)
+        for k in (6, 9, 15, 24, 33):
+            size, at = world(key, k)
+            assert size == pytest.approx((k - 6) / 30, abs=1e-6)
+            assert np.allclose(at, end + (min(k / 36, 1) - 1) * P.UP, atol=1e-6), (key, k)

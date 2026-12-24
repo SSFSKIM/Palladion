@@ -296,7 +296,7 @@ class Scene:
         _guard_score("Scene.play")  # before overriding even the first argument's length or rate
         from palladion.mobject.handle import Mobject
 
-        from .animation import Animation, Parallel, Sequential, _length, played_again
+        from .animation import Animation, Parallel, Sequential, _length, played_again, refuse_passage
 
         self._require_active_script("play")  # before applying overrides to the arguments
         site = call_site()
@@ -313,6 +313,7 @@ class Scene:
             if isinstance(a, Mobject):
                 raise TypeError(f"s.play({a!r}): play takes animations; to change {a!r}, write `{a!r}.animate.<method>(...)`")
             if not isinstance(a, Item):
+                refuse_passage(a)
                 raise TypeError(f"s.play takes animations, Sequential and Parallel, not {type(a).__name__}")
         seen: set = set()
         animations = [played_again(a, seen) for a in animations]
@@ -1046,6 +1047,7 @@ class Scene:
         from palladion.mobject.embed import refuse_off_plane
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
+        from palladion.mobject.spin import stand_apart
 
         from palladion.mobject.world import wanted
 
@@ -1085,6 +1087,7 @@ class Scene:
             handles = _emitted(list(self._handles) + self._timeline_handles())
             for m in handles:
                 m._hand_over()
+            stand_apart(handles, self._timeline_items())
             for m in handles:
                 if (seen := getattr(m, "_seen_by", None)) is not None:  # words that face the camera
                     seen(camera if camera is not None and camera._posed else None)

@@ -13,7 +13,8 @@ import pytest
 
 from palladion import expr as E
 from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
-                            LinearPath, Morph, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Table, Text, Tracker)
+                            LinearPath, Morph, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Table, Text,
+                            Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
 from palladion.core.shaders import Shader, ShaderValue
@@ -165,6 +166,9 @@ def one_of(cls: type) -> N.Node:
         N.SoftPicture: lambda: N.SoftPicture(Path(*SQUARE)),
         N.WholePicture: lambda: N.WholePicture(N.SoftPicture(Path(*SQUARE))),
         N.ImagePaint: lambda: N.ImagePaint(np.zeros((2, 3, 4), np.uint8)),
+        N.Form: lambda: N.Form([N.FormPiece("capsule", (0, 0))], [(0, 0, 0, 1)]), N.FormLamp: lambda: N.FormLamp(),
+        N.FormPaint: lambda: N.FormPaint(N.Form([N.FormPiece("swell", (0, 0))], [(0, 0, 0, 1)])),
+        N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
         Table: lambda: a_table(),
         ShaderValue: lambda: ShaderValue("tint", 0, 3),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),

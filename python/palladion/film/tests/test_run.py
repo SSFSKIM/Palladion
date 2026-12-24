@@ -128,7 +128,7 @@ def test_the_film_file(bench):
     assert p.returncode == 0, p.stderr
     film = film_of(out)
     reports = {n: json.loads((out / n / "report.json").read_text())["jobs"][0] for n in ("question", "tall", "Formula")}
-    assert film == {"format": "palladion.film/1", "rate": [30, 1], "music": [], "shots": [
+    assert film == {"format": "palladion.film/2", "rate": [30, 1], "passages": [], "music": [], "shots": [
         {"name": place, "package": f"{n}/lesson.{n}.pldn", "package_hash": reports[n]["package_hash"], "first": first,
          "end": end} for place, n, first, end in (("question", "question", 0, 15), ("tall", "tall", 0, 37),
                                                   ("Formula", "Formula", 7, 60), ("question-2", "question", 0, 30))]}
@@ -247,6 +247,42 @@ def test_the_pictures_that_are_asked_for(bench, monkeypatch, capsys):
     assert [(p[0].name, p[1], len(p[2]), p[3][0]) for p in parts] == [
         ("lesson.question.pldn", shots[0]["package_hash"], 6, "0.04 s  question"),
         ("lesson.tall.pldn", shots[1]["package_hash"], 6, "0.10 s  tall")]
+
+
+def test_the_pictures_of_a_passage(bench, monkeypatch, capsys):
+    """`--at` and the sheet ask for its frames as mixes; the film's file, its report and its video know it."""
+    asked = []
+    monkeypatch.setattr(runner.Runner, "sheet_of_parts", lambda self, parts, out, *a, **kw: asked.append(parts) or True)
+    monkeypatch.setattr(runner.Runner, "mixed_frame", lambda self, mixed, out, preset, size, at, **kw:
+                        asked.append((mixed, out.name, at)) or True)
+    for k, v in bench.env.items():
+        monkeypatch.setenv(k, v)
+    script, out = lesson(bench, "question, tall"), bench.root / "passages"
+    film = P.Film(P.Shot(str(script), scene="question"), P.Dissolve(.5), P.Shot(str(script), scene="tall"), P.FadeThrough("#fff", .5))
+    run = lambda *flags: P.run(film, [*flags, "--out", str(out)], script=bench.root / "both.py")  # noqa: E731
+    assert run("--sheet", "--at", ".7") == 0, capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert "0.7 s of the film is --scene question --at 0.70, and 7/16 of --scene tall --at 0.20 over it" in said
+    (mixed, name, at), parts = asked
+    one, two = film_of(out, "both")["shots"]
+    assert mixed == runner.Mixed((out / "question/lesson.question.pldn", one["package_hash"], 21),
+                                 (out / "tall/lesson.tall.pldn", two["package_hash"], 6), Fraction(7, 16))
+    assert (name, at) == ("both.frame.png", Fraction(7, 10))
+    assert [len(p) for p in parts] == [4, 2, 4, 2] and parts[1][1] == "0.74 s  question > 0.24 s  tall"
+    assert max(parts[0][2]) < 15 <= min(parts[2][2]) and parts[3][0].over == 0xFFFFFF
+    assert film_of(out, "both")["passages"] == [{"after": 0, "kind": "dissolve", "frames": 15},
+                                                {"after": 1, "kind": "through", "color": "#ffffff", "frames": [15, 0]}]
+    report = json.loads((out / "report.json").read_text())
+    assert [p["at"] for p in report["passages"]] == [15, 37] and report["at"]["weight"] == [7, 16]
+    assert run("--at", "1.7") == 0 and "of #ffffff over it" in capsys.readouterr().err
+
+    # The daemon draws one where the frame loop has a device, and says so where it has none.
+    monkeypatch.undo()
+    for k, v in bench.env.items():
+        monkeypatch.setenv(k, v)
+    status, said = run("--at", ".7"), capsys.readouterr().err
+    assert (out / "both.film.json").exists() and (out / "both.frame.png").exists() == (status == 0)
+    assert status == 0 or "the frame loop has no device on this host" in said, said
 
 
 def test_music_is_a_file_of_the_project_or_one_imported(bench):
@@ -453,6 +489,10 @@ def test_the_video_is_begun_before_the_scenes_that_did_not_change_have_run(bench
     P.run(cut, ["--encode", "--out", str(out)], script=root / "film.py")
     assert [f.exists() for f in (old, new, other)] == [False, True, True]
     new.unlink(), other.unlink(), capsys.readouterr()
+    # A film with a passage is begun so too, of the packages there were.
+    status, ran, ahead, _, h = run(P.Film(cut.shots[0], P.Dissolve(.2), *cut.shots[1:]))
+    assert (status, ran, ahead["used"]) == (0, [f"held {h}"], True)
+    assert json.loads((out / "film.film.json").read_text())["passages"] == [{"after": 0, "kind": "dissolve", "frames": 6}]
     # What is begun is what would be asked for later.
     flags = ["--size", "640x360", "--look", "soft", "--shutter-angle", "180", "--bits", "10", "--output-transform", "PQ", "--cache-write", "--blob-root", str(root / "b")]
     asked = []
@@ -551,13 +591,13 @@ finally:
 def test_which_scenes_an_edit_seems_to_touch():
     from palladion.film.ahead import _touched_here
 
-    text = ("import palladion as P\n\nR = 3\n\ndef label(t):\n    return t\n\n# one\ndef a():\n    s = '''\nx\n'''\n    return label(s)\n\n"
+    text = ("import palladion as P\n\nR = 3\nfade = P.Dissolve(.5)\n\ndef label(t):\n    return t\n\n# one\ndef a():\n    s = '''\nx\n'''\n    return label(s)\n\n"
             "@P.scene\ndef b():\n    return R\n\nclass C(P.Scene):\n    def construct(self):\n        a2()\n\ndef a2():\n    pass\n\n"
             "film = P.Film(a, b, C)\nif __name__ == '__main__':\n    P.run(film)\n")
     names = {"a", "b", "C"}
     for old, new, touched in (("return t\n", "return -t\n", {"a"}), ("return R\n", "return -R\n", {"b"}), ("R = 3", "R = 4", names),
                               ("@P.scene", "@P.other", {"b"}), ("    pass", "    return", {"C"}), ("# one\n", "# one\n# two\n", set()),
-                              ("Film(a, b", "Film(b, a", set()), ("\nx\n", "\ny\n", {"a"}), ("def b", "def b3", {"b"})):
+                              ("Film(a, b", "Film(b, a", set()), ("(.5)", "(.7)", set()), ("\nx\n", "\ny\n", {"a"}), ("def b", "def b3", {"b"})):
         assert text.count(old) == 1, old
         assert _touched_here(text, text.replace(old, new), names) == touched, new
 

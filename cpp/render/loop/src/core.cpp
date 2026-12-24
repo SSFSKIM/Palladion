@@ -123,6 +123,7 @@ const char* name(Mutation m) {
     case Mutation::DryStreamEnds: return "dry-stream-ends";
     case Mutation::KeepFinishedClaims: return "keep-finished-claims";
     case Mutation::GenerationStartsOver: return "generation-starts-over";
+    case Mutation::TakenOverUnnamed: return "taken-over-unnamed";
     case Mutation::LoadRefusedAsBudget: return "load-refused-as-budget";
     case Mutation::LoadBesideFrames: return "load-beside-frames";
     case Mutation::EvictPinnedRange: return "evict-pinned-range";
@@ -194,6 +195,11 @@ const char* name(Mutation m) {
     case Mutation::WindowOpensAtOnce: return "window-opens-at-once";
     case Mutation::WindowOpensAtSubmit: return "window-opens-at-submit";
     case Mutation::WindowOpensAtRetry: return "window-opens-at-retry";
+    case Mutation::StartOpensAtOnce: return "start-opens-at-once";
+    case Mutation::StartOpensAtSubmit: return "start-opens-at-submit";
+    case Mutation::StartWaitsItsTurn: return "start-waits-its-turn";
+    case Mutation::StartRefusedIsPassed: return "start-refused-is-passed";
+    case Mutation::ExtendDropsStarts: return "extend-drops-starts";
     case Mutation::SecondWaits: return "second-waits";
     case Mutation::WaitsBesideEdit: return "waits-beside-edit";
     case Mutation::WaitsInQuiet: return "waits-in-quiet";
@@ -658,7 +664,7 @@ const std::vector<AttemptId>& Core::priority() const {
 template <class Act> void Core::eachPublished(Attempt& a, const Unit& u, Act act) {
   for (const auto& [key, gen] : a.claims) {
     if (!writes(u, key) || (config_.mutation == Mutation::HostsOneKey && key != u.spec.publishes.front())) continue;
-    if (Claim& c = claims_.at(key); c.gen == gen && c.producer == a.id) act(c);
+    if (Claim& c = claims_.at(key); c.gen == gen && c.producer == a.id) act(key, c);
   }
 }
 
@@ -669,8 +675,7 @@ Resolved Core::resolve(AttemptId att, Key key) {
   Claim& c = at->second;
   const PositionKey pk = a ? pkey(*a) : PositionKey{};
   const auto claim = [&] {
-    if (c.gen && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned)
-      ;  // a takeover: the generation moves below
+    if (config_.mutation != Mutation::TakenOverUnnamed) pass(key, c, c.state);  // a takeover ends one that stood
     if (fresh) c.gen = genFloor_;
     else pastReaders_.push_back(ReaderCount{key, c.gen, std::uint32_t(c.consumers.size())});
     ++c.gen;
@@ -804,7 +809,7 @@ std::uint64_t Core::renewFailedProducer(AttemptId att, Key key) {
 std::uint64_t Core::openAnew(Attempt& a, Key key, ClaimState left, ClaimState next) {
   Claim& c = claims_.at(key);
   const auto old = std::pair{key, c.gen};
-  c.state = left;
+  pass(key, c, left);
   wakeWaiters(c);
   std::erase(a.claims, old);
   resolve(a.id, key);  // failed or abandoned: a new Publish, preserving the old generation's reader count
@@ -838,7 +843,7 @@ bool Core::evictProduct(Key key, std::uint64_t generation) {
   }
   // The next resolve publishes a new generation. Never leave a Trusted claim naming an empty store slot.
   // This eviction is part of the probe, before its outstanding sample.
-  it->second.state = ClaimState::Abandoned;
+  pass(key, it->second, ClaimState::Abandoned);
   loose_.push_back(key);
   return true;
 }
@@ -856,6 +861,11 @@ Visits Core::visits() const {
   for (const Stream& s : streams_.uncounted()) v.positions += s.positions.visited();
   v.live = attempts_.visited();
   return v;
+}
+
+void Core::pass(Key key, Claim& c, ClaimState state) {
+  if (c.gen && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned) passed_.emplace_back(key, c.gen);
+  c.state = state;
 }
 
 void Core::wakeWaiters(Claim& c) {
@@ -883,7 +893,7 @@ void Core::abandonClaims(Attempt& a) {
     Claim& c = it->second;
     if (c.gen != gen || c.producer != a.id) continue;
     if (c.state == ClaimState::Trusted || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) continue;
-    c.state = ClaimState::Abandoned;
+    pass(key, c, ClaimState::Abandoned);
     tally_.add(&CoreCounters::abandoned);
     wakeWaiters(c);
   }
@@ -950,6 +960,7 @@ void Core::kill(Attempt& a, Death d) {
   }
   ++returnsEpoch_;
   a.death = d;
+  editsAlive_ -= a.cls == Class::Edit;
   if (config_.mutation != Mutation::OrderKeepsDead) orderStands_ = false;
   if (lead_.deviceTurn == a.id && config_.mutation != Mutation::DeviceTurnOutlivesWinner) lead_.deviceTurn = 0;
   if (lead_.productTurn == a.id) lead_.productTurn = 0;
@@ -1052,7 +1063,11 @@ void Core::maybeGone(Attempt& a) {
 }
 
 void Core::collect() {
-  for (const AttemptId id : gone_) attempts_.erase(id);
+  for (const AttemptId id : gone_) {
+    const Attempt& a = attempts_.at(id);
+    editsAlive_ -= a.cls == Class::Edit && a.death == Death::None;
+    attempts_.erase(id);
+  }
   if (!gone_.empty()) orderStands_ = false;
   gone_.clear();
   if (config_.mutation == Mutation::KeepFinishedClaims) loose_.clear();
@@ -1146,6 +1161,9 @@ std::string Core::indexFault() const {
       if (revocableSets(it->second, s) == keptPins_->free && pinToRevoke(it->second, s, keptPins_->need, keptPins_->free, walked))
         return "pins kept that would make the winner's room";
     }
+  std::uint32_t edits = 0;
+  for (const auto& [id, a] : attempts_) edits += a.death == Death::None && a.cls == Class::Edit;
+  if (edits != editsAlive_) return "the edits' attempts alive";
   if (jobs != openJobs_) return "the open jobs";
   if (streams != openStreams_) return "the open streams";
   if (open != openRanges_) return "the ranges not settled";
@@ -1461,6 +1479,7 @@ void Core::onAddJob(const Event& e) {
     st.positions.resize(e.spec.streams[s].positions);
     st.ring = e.spec.streams[s].ring;
     st.open = e.spec.streams[s].open;
+    st.starts = e.spec.streams[s].starts;
     st.surfaces.assign(st.ring, Stream::Surf::Free);
     st.surfaceOwner.assign(st.ring, 0);
     j.streams.push_back(std::uint32_t(streams_.size()));
@@ -1496,6 +1515,7 @@ void Core::onExtend(const Event& e) {
   Stream& st = streams_[it->second.streams[e.stream]];
   if (!st.open) return;
   if (e.value > st.positions.size()) {
+    if (config_.mutation != Mutation::ExtendDropsStarts) st.starts.insert(st.starts.end(), e.starts.begin(), e.starts.end());
     st.positions.resize(e.value);
     orderStands_ = false;
   }
@@ -1712,7 +1732,7 @@ void Core::onInstantiated(const Event& e) {
     Claim& c = claims_.at(key);
     if (c.producer == a->id && c.state != ClaimState::Abandoned && c.state != ClaimState::Failed &&
         c.state != ClaimState::Trusted) {
-      c.state = ClaimState::Abandoned;
+      pass(key, c, ClaimState::Abandoned);
       tally_.add(&CoreCounters::abandoned);
       wakeWaiters(c);
     }
@@ -1776,7 +1796,7 @@ void Core::onAdmitted(const Event& e) {
     u.frame = e.frame;
     u.postponed = {};
     streams_[a->stream].positions[a->pos].lostToWinner = false;  // readmitted: the cover rule's wait is over
-    eachPublished(*a, u, [](Claim& c) {
+    eachPublished(*a, u, [](Key, Claim& c) {
       if (c.state == ClaimState::Claimed) c.state = ClaimState::Admitted;
     });
     return;
@@ -3127,7 +3147,7 @@ void Core::onRecorded(const Event& e) {
   switch (e.refusal) {
     case Refusal::None:
       note(*a, StageNote::Stage::Record, pd.unit, true);
-      eachPublished(*a, u, [](Claim& c) {
+      eachPublished(*a, u, [](Key, Claim& c) {
         if (c.state <= ClaimState::Admitted) c.state = ClaimState::Bound;
       });
       break;
@@ -3351,7 +3371,7 @@ void Core::onSubmitted(const Event& e) {
       ++a->leases;
       emit(x);
     }
-    eachPublished(*a, u, [](Claim& c) {
+    eachPublished(*a, u, [](Key, Claim& c) {
       if (c.state <= ClaimState::Bound) c.state = ClaimState::Submitted;
     });
   }
@@ -3408,7 +3428,7 @@ void Core::onSegmentDone(const Event& e) {
   if (e.errors) readCount();
   if (config_.mutation == Mutation::TrustFromHook && e.outcome == Outcome::Completed && !e.retry &&
       u.segsDone == u.spec.segments)
-    eachPublished(*a, u, [&](Claim& c) {
+    eachPublished(*a, u, [&](Key, Claim& c) {
       if (c.state == ClaimState::Trusted) return;
       c.state = ClaimState::Trusted;
       u.trusted = true;
@@ -3591,8 +3611,8 @@ void Core::judge(Attempt& a) {
       const Unit& u = r.units[i];
       if (u.demand) a.demands[i] = std::max(a.demands[i], u.demand);
       if (u.reject)
-        eachPublished(a, u, [&](Claim& c) {
-          c.state = ClaimState::Failed;
+        eachPublished(a, u, [&](Key key, Claim& c) {
+          pass(key, c, ClaimState::Failed);
           wakeWaiters(c);
         });
     }
@@ -3605,9 +3625,9 @@ void Core::judge(Attempt& a) {
     // re-resolve, and the retry produces it again (resolve claims a new generation).
     for (const Unit& u : r.units)
       if (!u.trusted && !u.trustAsked)
-        eachPublished(a, u, [&](Claim& c) {
+        eachPublished(a, u, [&](Key key, Claim& c) {
           if (c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return;
-          c.state = ClaimState::Failed;
+          pass(key, c, ClaimState::Failed);
           wakeWaiters(c);
         });
     a.phase = Phase::Instantiating;
@@ -3636,6 +3656,7 @@ void Core::judge(Attempt& a) {
   }
   // Final. Frames whose work is done go back (an output's hold is apart); producers' trust reads are taken.
   a.phase = Phase::Final;
+  streams_[a.stream].positions[a.pos].shown = true;
   for (const Round& rr : a.rounds)
     for (const Unit& u : rr.units)
       if (u.frame)
@@ -3672,7 +3693,7 @@ void Core::askTrust(Attempt& a, std::uint32_t ri) {
     if (config_.settlement == Settlement::Final) {
       // Its outcome is final at its final completion: nothing counted later lands in it (S10 under final settlement).
       u.trusted = true;
-      eachPublished(a, u, [&](Claim& c) {
+      eachPublished(a, u, [&](Key, Claim& c) {
         if (c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return;
         c.state = ClaimState::Trusted;
         wakeWaiters(c);
@@ -3758,13 +3779,13 @@ void Core::onTrustCount(const Event& e) {
   if (!a || pd.round >= a->rounds.size()) return;
   Unit& u = a->rounds[pd.round].units[pd.unit];
   const bool clean = e.value == u.countBefore;
-  eachPublished(*a, u, [&](Claim& c) {
+  eachPublished(*a, u, [&](Key key, Claim& c) {
     if (clean && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned) {
       c.state = ClaimState::Trusted;
       u.trusted = true;
     } else if (!clean) {
       tally_.add(&CoreCounters::trustWithheld);
-      c.state = ClaimState::Failed;  // retired: losing a valid hit is safe
+      pass(key, c, ClaimState::Failed);  // retired: losing a valid hit is safe
     }
     wakeWaiters(c);
   });
@@ -5063,6 +5084,7 @@ bool Core::mastersMayWait() const {
 // Every unit of the round in one submission, in unit order, after one credit decision (S6); with packMax above one,
 // recorded rounds of other attempts join it.
 bool Core::submitUnits(Attempt& a) {
+  if (passedByStart(a)) return false;
   Round& r = round(a);
   const auto alone = [&](const Attempt& x) { return streams_[x.stream].positions[x.pos].alone; };
   const std::uint32_t packMax = config_.conservative || alone(a) ? 1 : config_.packMax;
@@ -5118,7 +5140,7 @@ bool Core::submitUnits(Attempt& a) {
     for (AttemptId id : priority()) {
       if (units >= packMax) break;
       Attempt* o = attempt(id);
-      if (o == &a || o->phase != Phase::Recorded || o->death != Death::None || alone(*o)) continue;
+      if (o == &a || o->phase != Phase::Recorded || o->death != Death::None || alone(*o) || passedByStart(*o)) continue;
       const std::uint64_t oc = chargeOf(*o);
       if (units + round(*o).units.size() > packMax) continue;
       if (!ledger_.fits(effClass(*o), charged + oc)) continue;
@@ -5239,7 +5261,7 @@ bool Core::advance(Attempt& a, bool winner) {
             former->reresolve = true;
             std::erase_if(former->claims, [&](const auto& k) { return k.first == key; });
           }
-          c.state = ClaimState::Abandoned;
+          pass(key, c, ClaimState::Abandoned);
           loose_.push_back(key);
           tally_.add(&CoreCounters::takeovers);
           a.reresolve = true;
@@ -5286,6 +5308,40 @@ bool Core::windowOpen(const Stream& st, std::uint32_t end) const {
   return false;
 }
 
+// The nearest start alone counts: one behind another goes ahead beside it. One before the head is committed, so the head
+// never waits, and what waits has no attempt: it holds nothing that the start could need.
+bool Core::behindStart(const Stream& st, std::uint32_t pos) const {
+  const auto next = std::ranges::upper_bound(st.starts, pos);
+  if (next == st.starts.begin() || config_.mutation == Mutation::StartOpensAtOnce) return false;
+  const std::uint32_t start = next[-1];
+  if (start == pos || start < st.head || st.positions[start].shown) return false;
+  if (config_.mutation == Mutation::StartOpensAtSubmit)
+    if (const Attempt* a = attempt(st.positions[start].current); a && a->phase >= Phase::Submitted) return false;
+  return true;
+}
+
+bool Core::leadsShot(const Attempt& a) const {
+  const Stream& st = streams_[a.stream];
+  return std::ranges::binary_search(st.starts, a.pos) && !st.positions[a.pos].shown;
+}
+
+// The rounds a recorded start passes get no credit until it has some, though they would fit where it doesn't: a start's time
+// is not known, so it counts as T_q, and light frames taking each other's place would keep the backlog too long for it up to
+// its own turn. So it waits for what is outstanding and one round of the winner's, and the GPU has work meanwhile: with
+// Config::mastersAhead it is granted behind the last of that. Every stream's rounds count, since they share the backlog, but
+// only of its class: a master that an edit waits for may not wait for a start which that edit holds back.
+bool Core::passedByStart(const Attempt& a) const {
+  if (config_.mutation == Mutation::StartWaitsItsTurn || leadsShot(a) || isWinner(a)) return false;
+  return std::ranges::any_of(attempts_, [&](const auto& x) {
+    const Attempt& o = x.second;
+    if (o.death != Death::None || o.phase != Phase::Recorded || !leadsShot(o) || effClass(o) != effClass(a)) return false;
+    if (config_.mutation != Mutation::StartRefusedIsPassed) return true;
+    std::uint64_t cost = 0;
+    for (const Unit& u : o.rounds.back().units) cost += u.spec.estimate;
+    return ledger_.fits(effClass(o), cost) || mastersMayWait();
+  });
+}
+
 void Core::startAttempts() {
   // One position: described first, then given an attempt.
   const auto startAt = [&](JobId jid, std::uint32_t si, std::uint32_t p) {
@@ -5300,10 +5356,12 @@ void Core::startAttempts() {
         d.job = jid;
         d.stream = si;
         d.pos = p;
+        d.flag = behindStart(st, p);
         emit(d);
       }
       return;
     }
+    if (behindStart(st, p)) return;
     Attempt a;
     a.id = ++nextAttempt_;
     a.job = jid;
@@ -5318,6 +5376,7 @@ void Core::startAttempts() {
     attRecords_[a.id] = AttemptRecord{jid, st.index, p, a.cold, Cause::None};
     pos.current = a.id;
     tally_.add(&CoreCounters::attempts);
+    editsAlive_ += a.cls == Class::Edit;
     attempts_[a.id] = std::move(a);
     orderStands_ = false;
     guard(attempts_[pos.current], false);
@@ -5519,6 +5578,7 @@ void Core::takeOver(Attempt& w, AttemptId victim) {
 std::set<AttemptId> Core::lentEdit() const {
   std::set<AttemptId> lent;
   if (config_.editDependency != EditDependency::Inherit || config_.mutation == Mutation::NoEditDependency) return lent;
+  if (!editsAlive_) return lent;
   for (bool grew = true; grew;) {
     grew = false;
     for (const auto& [id, a] : attempts_) {
@@ -5544,6 +5604,7 @@ Class Core::effClass(const Attempt& a) const {
 // Edit attempts (or masters lent an edit's class) whose current round is not yet submitted: while any is, no master
 // unit is granted (S5, S6).
 std::uint32_t Core::editUnsubmitted() const {
+  if (!editsAlive_) return 0;
   const std::set<AttemptId> lent = lentEdit();
   std::uint32_t n = 0;
   for (const auto& [id, a] : attempts_) {
@@ -5885,6 +5946,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
       if (p.exactReplay) h(0x105a0000ull);
       if (p.lastAsk) h(0x105b1000ull);
       if (p.tried) h(0x105d0000ull);
+      if (p.shown && !st.starts.empty()) h(0x105d1000ull);
       for (std::uint64_t r : p.noLoanUnits) h(r ^ 0x10590000ull);
       for (std::uint64_t r : p.holdNoLoan) h(r ^ 0x10560000ull);
     }

@@ -98,14 +98,15 @@ def test_a_hold_and_an_offset_with_partly_overlapping_windows_are_named():
         s.to_wire()
 
 
-@pytest.mark.parametrize("effect, start, end", [
-    (lambda d: FadeOut(d, target_position=(4, 0, 0), rate_func=linear), 0, 4),
-    (lambda d: FadeIn(d, target_position=(4, 0, 0), rate_func=linear), 4, 0),
+@pytest.mark.parametrize("effect, there", [
+    (lambda d: FadeOut(d, target_position=(4, 0, 0), rate_func=linear), lambda u: u),
+    (lambda d: FadeIn(d, target_position=(4, 0, 0), rate_func=linear), lambda u: 1 - u),
 ], ids=["fade to", "fade from"])
-def test_a_fixed_fade_target_overrides_rather_than_adding_to_the_follower(effect, start, end, pld_ir, tmp_path):
+def test_a_fade_to_a_fixed_place_goes_between_that_and_the_live_one(effect, there, pld_ir, tmp_path):
     ev = Evaluated(pld_ir, moving_dot(effect), tmp_path)
     for k in (0, 15, 29):
-        assert ev.prop("dot", "translation", k)[0] == pytest.approx(start + (end - start) * k / 30)
+        live = 2 * k / 30
+        assert ev.prop("dot", "translation", k)[0] == pytest.approx(live + there(k / 30) * (4 - live))
     assert ev.prop("dot", "translation", 30)[0] == 2
 
 
@@ -203,6 +204,9 @@ def test_a_disjoint_sibling_hold_still_freezes_after_the_local_effect(pld_ir, tm
     assert ev.prop("dot", "translation", 30)[0] == 2
 
 
-def test_a_group_cannot_choose_one_base_for_local_and_absolute_writers():
-    with pytest.raises(NotImplementedError, match="translation.*Sequential"):
-        moving_dot(lambda d: AnimationGroup(Indicate(d), d.animate.shift((5, 0, 0)))).to_wire()
+def test_an_accent_and_a_move_in_one_group_both_follow(pld_ir, tmp_path):
+    ev = Evaluated(pld_ir, moving_dot(lambda d: AnimationGroup(Indicate(d), d.animate(rate_func=linear).shift((5, 0, 0)))),
+                   tmp_path)
+    for k in range(31):
+        assert ev.prop("dot", "translation", k) == pytest.approx([7 * k / 30, 0, 0]), k
+    assert ev.prop("dot", "scale", 15)[0] == pytest.approx(1.2)

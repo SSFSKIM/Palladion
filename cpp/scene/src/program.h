@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "palladion/eval/opened_package.h"
+#include "palladion/eval/property_set.h"
 #include "palladion/ir/container.h"
 #include "palladion/scene/description.h"
 #include "palladion/scene/frame_program.h"
@@ -30,6 +32,7 @@ using EvalImpl = eval::SceneEvaluator::Impl;
 using eval::EvalStep;
 using eval::EvaluatedNode;
 using eval::EvaluatedScene;
+using eval::PropertySet;
 /// The scene the steps and the writer read: a whole EvaluatedScene (the resident one), or a
 /// worker's, which owns only the nodes with a step that can vary over the resident scene's nodes
 /// (D6; entry 15's view, cpp/eval/src/scene_impl.h).
@@ -122,9 +125,9 @@ class Varies {
 
   /// Scratch for one thread's queries (a worker's): sized once, cleared after each query.
   struct Scratch {
-    // Per node with a step of ever() (node_slot_), by PropertyId bit; and at kShowsBit, where the composition has a
-    // node that may be ordered by others, whether it is visible.
-    std::vector<std::uint64_t> properties;
+    // Per node with a step of ever() (node_slot_), its properties that vary; and at kShows (varies.cpp), where the
+    // composition has a node that may be ordered by others, whether it is visible.
+    std::vector<PropertySet> properties;
     std::vector<char> transform, paint, geometry;     // per node with a step of ever() (D6: a worker's state follows them)
     // D19: per such node, its transform and its paint carried only (what the header carries varies,
     // nothing else), and for a node outside the group the Visible or Opacity part of its paint.
@@ -167,6 +170,14 @@ class Varies {
   void steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
   /// The steps needed at instant t, ascending: what a scene copied from the resident scene runs at t.
   void needed(std::int64_t t, std::vector<std::uint32_t>& out) const;
+  // A frame reads some of its values once, as its shutter opens (eval::read_at_opening), and with several steps none
+  // stands there. What those values need is needed at every frame, so it is the same in every epoch.
+  /// Whether one of them changes after t0 and by t1, both of one frame. It says so of more than does: of a curve on a card
+  /// that moves, and of a track where a clip runs that a frame's opening and its steps see alike.
+  bool opening_varies(std::int64_t t0, std::int64_t t1) const;
+  /// Of the steps those values need, the ones that can vary between instants `from` and `to`, ascending; and all of them.
+  void opening_steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
+  void opening_steps(std::vector<std::uint32_t>& out) const;
   /// Whether a step needed at `frame` can vary over `span`.
   bool any(std::int64_t frame, Span span, Scratch& scratch) const;
   /// Whether frames a and b need the same steps and none of them can vary over `span`.
@@ -189,7 +200,7 @@ class Varies {
   /// its subtree draw); at the other frames its paint step runs for its visibility alone, if at all. Empty when off.
   const Frames& opacity_needed(std::uint32_t node) const { return opacity_[node]; }
   /// OpenedScene::runs over [first, end) at `shutter`: neighbours (f - 1, f) are one run when
-  /// they need the same steps and none of those changes from f - 1's first instant to f's last.
+  /// they need the same steps and none of those changes from f - 1's opening to f's last instant.
   void runs(std::int64_t first, std::int64_t end, const eval::Shutter& shutter, std::vector<OpenedScene::Run>& out) const;
 
   /// Everything that makes a step vary by itself, joined over the steps and disjoint, in order of time: a span
@@ -244,7 +255,7 @@ class Varies {
   bool clips_vary(const Track& tr, Span span) const;
   bool placement_varies(std::uint32_t node, Span span) const;  // a layout key pose or a travel
   bool own_varies(std::uint32_t s, Span span) const;  // step s of Impl::order
-  /// D22: when step s's own time changes it, where it does so through tables alone; and whether it does over a span.
+  /// D22: when step s's own time changes it, where that is not at every instant; and whether it does over a span.
   std::optional<std::span<const TimeChange>> own_times(std::uint32_t s) const;
   bool time_varies(std::uint32_t s, Span span) const;
   bool read_varies(std::uint32_t r, std::uint32_t at, Span span, Scratch& scratch) const;
@@ -312,8 +323,9 @@ class Varies {
   bool always_ = false;
   void join_changes();
   /// What makes step ever()[slot] vary by itself (join_changes' sources, step by step): its own
-  /// changes into `out`, and whether every span varies.
-  bool own_changes(std::uint32_t slot, std::vector<Change>& out, std::vector<std::uint32_t>& placed_seen) const;
+  /// changes into `out`, and whether every span varies. `within`: of a frame's own instants alone, over which a step clip of
+  /// a discrete property holds (eval ClipEval::holds).
+  bool own_changes(std::uint32_t slot, std::vector<Change>& out, std::vector<std::uint32_t>& placed_seen, bool within = false) const;
 
   // Presence (index_presence): per epoch its first frame (epoch 0's INT64_MIN), its stretches of slots
   // (ranges_[epoch_at_[e], epoch_at_[e + 1])), and whether a step it needs varies at every instant.
@@ -329,6 +341,10 @@ class Varies {
     std::uint32_t slot;
   };
   std::vector<Tagged> tagged_;
+  // opening_steps' stretches of slots, and the changes of what is read, joined and in order of time.
+  std::vector<Range> opening_;
+  std::vector<Change> opening_changes_;
+  bool opening_always_ = false;
   std::vector<Frames> present_;  // per node (present())
   std::vector<Frames> placed_;   // per node (placed()); empty where no node may be ordered by another
   std::vector<Frames> opacity_;  // per node (opacity_needed())
@@ -681,6 +697,8 @@ struct OpenedScene::Impl {
   /// a package without one.
   std::vector<std::int32_t> picture_slot;
   std::uint32_t picture_slots = 0;
+  /// The nets at rest of its RestMeshes, by what the package holds of each.
+  std::map<const schema::RestPlaces*, std::shared_ptr<const RestNet>> nets;
   /// Per node: its place among the nodes whose geometry step goes through the worker's memo (a
   /// source whose input list N1 states: D7), or -1.
   std::vector<std::int32_t> geometry_slot;

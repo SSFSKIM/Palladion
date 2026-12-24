@@ -206,17 +206,17 @@ def test_an_indication_and_a_fade_of_one_object_compose_whether_apart_or_togethe
 
 
 @ORDERS
-def test_a_member_and_its_collection_moved_at_once_are_refused_by_name_at_the_build(pld_ir, reverse) -> None:
-    """Indicating each member (in a LaggedStart) while the group holding them shifts: the engine
-    has no composition of the two absolute translations and refuses the package by name, in
-    either order, rather than drawing one of them."""
+def test_a_member_and_its_collection_moved_at_once_each_move_it(pld_ir, tmp_path, reverse) -> None:
+    """Indicating each member (in a LaggedStart) while the group holding them shifts: each swells about
+    where the shift has it, in either order."""
     a, b = P.Square(key="a"), P.Circle(key="b")
     g = P.VGroup(a, b)
     items = (P.LaggedStart(P.Indicate(a), P.Indicate(b)), g.animate.shift(P.UP))
-    s = _quiet(lambda: _scene(TL.Sequential(TL.Parallel(*(items[::-1] if reverse else items))), g))
-    built = _quiet(lambda: pld_ir.build(s))
-    assert built.returncode != 0 and '"code":"PROPERTY_CONFLICT"' in built.stderr, built.stderr
-    assert "translation" in built.stderr, built.stderr
+    ev = Evaluated(pld_ir.exe, _scene(TL.Sequential(TL.Parallel(*(items[::-1] if reverse else items))), g), tmp_path)
+    for f in range(31):
+        for key in ("a", "b"):
+            assert ev.prop(key, "translation", f)[:2] == pytest.approx([0, P.smooth(f / 30)], abs=1e-6), (key, f)
+    assert ev.prop("a", "scale", 15)[0] == pytest.approx(1.2, abs=.01)
 
 
 def _mp(reverse: bool):

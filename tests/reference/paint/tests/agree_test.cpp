@@ -1,0 +1,449 @@
+// The renderer by area against points of the definition: two ways that share the picture and nothing else.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <mutex>
+#include <sstream>
+#include <thread>
+
+#include "palladion/reference/overlay.h"
+#include "palladion/reference/point_picture.h"
+#include "random_picture.h"
+#include "soft.h"
+
+namespace palladion::reference {
+namespace {
+
+using testing::random_picture;
+using testing::Wants;
+
+std::uint64_t mixed(std::uint64_t z) {
+  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+  return z ^ (z >> 31);
+}
+
+struct Tally {
+  std::mutex mutex;
+  double z2 = 0;
+  long n = 0;
+  double worst = 0;
+  std::ostringstream failures;
+  int failed = 0;
+  int again = 0;  // pixels taken again
+};
+
+// The mean over a pixel's square from kBatches sets of side x side points, one in each small square of a grid.
+constexpr int kBatches = 16;
+struct Points {
+  double mean[4], error[4];  // in codes, the error
+};
+template <class Unit>
+Points points(const Picture& f, int i, int j, int side, bool ground, Unit&& unit) {
+  double sum[4] = {}, squares[4] = {};
+  const std::function<double()> random = unit;
+  for (int b = 0; b < kBatches; ++b) {
+    double part[4] = {};
+    for (int y = 0; y < side; ++y)
+      for (int x = 0; x < side; ++x) {
+        const Rgba v = at_point(f, {i + (x + unit()) / side, j + (y + unit()) / side}, ground, &random);
+        part[0] += v.r;
+        part[1] += v.g;
+        part[2] += v.b;
+        part[3] += v.a;
+      }
+    for (int q = 0; q < 4; ++q) {
+      part[q] /= side * side;
+      sum[q] += part[q];
+      squares[q] += part[q] * part[q];
+    }
+  }
+  Points out;
+  for (int q = 0; q < 4; ++q) {
+    out.mean[q] = sum[q] / kBatches;
+    out.error[q] = 255 * std::sqrt(std::max(0.0, squares[q] / kBatches - out.mean[q] * out.mean[q]) / (kBatches - 1));
+  }
+  return out;
+}
+
+void judge(std::uint64_t seed, const Wants& wants, int pixels, Tally& tally) {
+  const Picture f = random_picture(seed, wants);
+  OverlayOptions options;
+  options.threads = 1;
+  const Overlay overlay(f, options);
+  const bool ground = seed % 2 != 0;
+  const auto start = std::chrono::steady_clock::now();
+  const OverlayImage image = overlay.draw(ground ? Ground::Background : Ground::Nothing);
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  const long rough = std::count_if(image.error.begin(), image.error.end(), [](float e) { return e > 0.25f; });
+  if (seconds > 2 || rough > 0) {
+    std::string levels;
+    for (int k = 1; k <= 6; ++k) levels += " " + std::to_string(std::count(image.level.begin(), image.level.end(), k));
+    std::printf("seed %llu took %.1f s, %ld values over the tolerance; pixels by level%s\n", static_cast<unsigned long long>(seed), seconds,
+                rough, levels.c_str());
+  }
+  std::uint64_t s = seed * 104729;
+  const auto unit = [&] { return double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53; };
+  for (int k = 0; k < pixels; ++k) {
+    const int i = int(unit() * f.width), j = int(unit() * f.height);
+    const double* area = &image.rgba[(std::size_t(j) * std::size_t(f.width) + std::size_t(i)) * 4];
+    const float* stated = &image.error[(std::size_t(j) * std::size_t(f.width) + std::size_t(i)) * 4];
+    // A sliver of the area of a few points can be missed by all of them: a pixel that is off is taken again with 64
+    // times the points before it counts.
+    for (int side : {16, 128}) {
+      const Points p = points(f, i, j, side, ground, unit);
+      double worst = 0;
+      std::ostringstream said;
+      for (int q = 0; q < 4; ++q) {
+        const double off = 255 * (area[q] - p.mean[q]);
+        const double bound = 6 * p.error[q] + double(stated[q]) + 255.0 / (kBatches * side * side);
+        worst = std::max(worst, std::fabs(off) / bound);
+        said << "seed " << seed << " pixel " << i << "," << j << " channel " << q << ": area " << area[q] << ", points "
+             << p.mean[q] << ", off by " << off << " codes, points' error " << p.error[q] << ", stated " << stated[q] << "\n";
+      }
+      std::scoped_lock lock(tally.mutex);
+      if (side == 16)
+        for (int q = 0; q < 4; ++q)
+          if (p.error[q] > 0.02) {
+            tally.z2 += std::pow(255 * (area[q] - p.mean[q]) / p.error[q], 2);
+            ++tally.n;
+          }
+      if (worst <= 1) {
+        tally.worst = std::max(tally.worst, worst);
+        break;
+      }
+      ++tally.again;
+      if (side == 128 && tally.failed++ < 5) tally.failures << said.str();
+    }
+  }
+}
+
+void agree(const Wants& wants, std::uint64_t first, int count, int pixels) {
+  if (const char* more = std::getenv("PALLADION_EXACT_CASES")) count = std::atoi(more);
+  if (const char* one = std::getenv("PALLADION_EXACT_SEED")) first = std::uint64_t(std::atoll(one));
+  std::setvbuf(stdout, nullptr, _IOLBF, 0);
+  Tally tally;
+  std::atomic<int> next{0};
+  std::vector<std::thread> pool;
+  for (unsigned t = 0; t < std::max(1u, std::thread::hardware_concurrency() / 4); ++t)
+    pool.emplace_back([&] {
+      for (int i; (i = next.fetch_add(1)) < count;) judge(first + std::uint64_t(i), wants, pixels, tally);
+    });
+  for (auto& t : pool) t.join();
+  EXPECT_EQ(tally.failed, 0) << tally.failures.str();
+  ASSERT_GT(tally.n, 100);
+  // The mean over 16 batches spreads as Student's t with 15 degrees of freedom: a variance of 15 / 13.
+  const double spread = std::sqrt(tally.z2 / double(tally.n));
+  std::printf("%d pictures, %ld values: spread %.3f of the points' own error (1.07 expected), worst %.2f of the bound, %d taken again\n",
+              count, tally.n, spread, tally.worst, tally.again);
+  EXPECT_LT(spread, 1.25);
+}
+
+void tell(const Picture& f, P2 p) {
+  for (std::size_t g = 1; g < f.groups.size(); ++g)
+    std::printf("  group %zu in %u: opacity %.3f blend %d mask %d luminance %d masked %d\n", g, f.groups[g].parent,
+                f.groups[g].opacity, int(f.groups[g].blend), f.groups[g].is_mask, f.groups[g].luminance, f.groups[g].masked);
+  for (std::size_t d = 0; d < f.draws.size(); ++d) {
+    bool shows = covers(f.regions[f.draws[d].region], p);
+    for (std::uint32_t c : f.draws[d].clips) shows = shows && covers(f.regions[c], p);
+    std::printf("  draw %zu in group %u: shows %d alpha %.3f paint %d space %d spread %d premultiplied %d color %.3f %.3f %.3f %.3f\n", d,
+                f.draws[d].group, shows, f.draws[d].alpha, int(f.draws[d].paint.kind), int(f.draws[d].paint.space),
+                int(f.draws[d].paint.spread), f.draws[d].paint.premultiplied, f.draws[d].paint.color[0],
+                f.draws[d].paint.color[1], f.draws[d].paint.color[2], f.draws[d].paint.color[3]);
+  }
+}
+
+TEST(Agree, Fills) { agree({.strokes = false, .gradients = false, .groups = false}, 1, 200, 12); }
+TEST(Agree, Strokes) { agree({.strokes = true, .gradients = false, .groups = false}, 100001, 300, 12); }
+TEST(Agree, Gradients) { agree({.strokes = false, .gradients = true, .groups = false}, 200001, 300, 12); }
+TEST(Agree, Groups) { agree({.strokes = true, .gradients = true, .groups = true}, 300001, 100, 12); }
+
+// A smoothed image drawn a little smaller than it is, much smaller, and out of all proportion.
+TEST(Images, DrawnSmaller) {
+  Picture f;
+  f.width = 24;
+  f.height = 3;
+  f.regions.push_back({{{{0, 0}, {{1, {P2{24, 0}}}, {1, {P2{24, 3}}}, {1, {P2{0, 3}}}}, true}}});
+  auto image = std::make_shared<Pixels>();
+  image->width = 40;
+  image->height = 1;
+  for (int k = 0; k < 40; ++k) {
+    const std::uint8_t v = k * k % 7 < 3 ? 255 : 0;  // black and white, so that the cubic overshoots
+    image->rgba.insert(image->rgba.end(), {v, v, v, 255});
+  }
+  Draw d;
+  d.paint.kind = Paint::Kind::Image;
+  d.paint.image = image;
+  f.draws.push_back(d);
+  for (const double times : {1.02, 1.06, 1.118, 1.3, 3.7, 4000.0}) {
+    f.draws[0].paint.to_gradient = {times, 0, 0, 1, 0.144, 0};
+    const OverlayImage drawn = Overlay(f).draw(Ground::Nothing);
+    const double side = std::sqrt(times * times - 1);
+    const auto pixel = [&](double u) { return double(image->rgba[std::size_t(std::clamp(int(std::floor(u)), 0, 39)) * 4]) / 255; };
+    const auto weight = [](double t) {
+      t = std::fabs(t);
+      return t < 1 ? 1.5 * t * t * t - 2.5 * t * t + 1 : t < 2 ? -0.5 * t * t * t + 2.5 * t * t - 4 * t + 2 : 0;
+    };
+    for (int i = 0; i < 24; ++i) {
+      double want = 0;
+      constexpr int n = 40000;
+      for (int k = 0; k < n && times < 100; ++k) {
+        const double u = (i + 0.5) * times + 0.144 + side * ((k + 0.5) / n - 0.5), first = std::floor(u - 0.5) + 0.5;
+        double v = 0;
+        for (int q = -1; q < 3; ++q) v += weight(u - first - q) * pixel(first + q);
+        want += std::clamp(v, 0.0, 1.0) / n;
+      }
+      const std::size_t at = std::size_t(24 + i) * 4;
+      if (times < 100)
+        EXPECT_LE(255 * std::fabs(drawn.rgba[at] - want), double(drawn.error[at]) + 0.05) << times << " " << i;
+      else
+        EXPECT_EQ(drawn.error[at], 255.0F);
+    }
+  }
+}
+
+TEST(Agree, Images) { agree({.strokes = true, .gradients = false, .groups = false, .images = true}, 700001, 150, 12); }
+TEST(Agree, BlurredImages) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .images = true}, 800001, 24, 12); }
+TEST(Agree, Blurs) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true}, 500001, 60, 12); }
+
+// Blurred half planes have a closed form, whatever part of a cell the edge cuts.
+TEST(Blur, AnEdge) {
+  auto f = std::make_shared<Picture>();
+  const double edge = 0.3137;
+  f->regions.push_back({{{{edge, -1e4}, {{1, {P2{1e4, -1e4}}}, {1, {P2{1e4, 1e4}}}, {1, {P2{edge, 1e4}}}}}}});
+  Draw d;
+  d.paint.color = {1, 0.5, 0, 1};
+  d.alpha = 0.8;
+  f->draws.push_back(d);
+  for (const std::array<double, 2> sigma : {std::array{1.0, 1.0}, std::array{0.07, 3.0}, std::array{40.0, 0.5}})
+    for (int level = 0; level < 3; ++level) {
+      const soft::Field field(f, sigma, false);
+      double worst = 0;
+      for (int k = 0; k < 400; ++k) {
+        const double z = -4 + 8 * (k + 0.37) / 400;
+        const double want = 0.8 * 0.5 * std::erfc(-z / std::sqrt(2.0));
+        const Rgba v = field.at({edge + z * sigma[0], 0.1 * k}, level);
+        worst = std::max({worst, std::fabs(v.a - want), std::fabs(v.r - want), std::fabs(v.g - 0.5 * want)});
+      }
+      std::printf("sigma %.2f %.2f level %d: at most %.5f codes\n", sigma[0], sigma[1], level, 255 * worst);
+      EXPECT_LT(255 * worst, 0.15 / (1 << (2 * level)));
+    }
+}
+
+// A bar of the source between two places, blurred by far less than a pixel, in the pixel at (2, 2): right, or known not to be.
+TEST(Blur, FarFinerThanAPixel) {
+  const auto cdf = [](double z) { return 0.5 * std::erfc(-z / std::sqrt(2.0)); };
+  const auto mean = [&](double edge, double sigma) {  // of what lies right of an edge, over [2, 3]
+    const auto integral = [&](double x) {
+      const double z = (x - edge) / sigma;
+      return sigma * (z * cdf(z) + std::exp(-0.5 * z * z) / std::sqrt(2 * 3.14159265358979323846));
+    };
+    return integral(3) - integral(2);
+  };
+  for (int k = 0; k < 32; ++k) {
+      const double sigma = std::array{0.2, 0.05, 0.01, 0.003}[std::size_t(k % 4)];
+      const auto [a, b] = std::array<std::pair<double, double>, 4>{{{2.05, 50.0}, {2.16, 2.21}, {2.95, 50.0}, {-50.0, 2.5}}}[std::size_t(k / 4 % 4)];
+      const bool level = k >= 16;
+      auto source = std::make_shared<Picture>();
+      if (level)
+        source->regions.push_back({{{{-50, a}, {{1, {P2{-50, b}}}, {1, {P2{50, b}}}, {1, {P2{50, a}}}}}}});
+      else
+        source->regions.push_back({{{{a, -50}, {{1, {P2{b, -50}}}, {1, {P2{b, 50}}}, {1, {P2{a, 50}}}}}}});
+      Draw white;
+      white.paint.color = {1, 1, 1, 1};
+      source->draws.push_back(white);
+      Picture f;
+      f.width = f.height = 5;
+      f.regions.push_back({{{{-9, -9}, {{1, {P2{9, -9}}}, {1, {P2{9, 9}}}, {1, {P2{-9, 9}}}}}}});
+      Draw d;
+      d.paint.kind = Paint::Kind::Soft;
+      d.paint.source = source;
+      d.paint.sigma = {level ? 4 * sigma : sigma, level ? sigma : 4 * sigma};
+      f.draws.push_back(d);
+      std::vector<std::uint8_t> only(25, 0);
+      only[2 * 5 + 2] = 1;
+      const OverlayImage image = Overlay(f).draw(Ground::Nothing, only.data());
+      const std::size_t at = (2 * 5 + 2) * 4 + 3;
+      EXPECT_LE(255 * std::fabs(image.rgba[at] - (mean(a, sigma) - mean(b, sigma))), double(image.error[at]) + 0.1) << sigma << " " << a << " " << level;
+      EXPECT_EQ(image.error[at] > 0.25F, sigma < 0.005) << sigma << " " << a << " " << level;
+    }
+}
+
+// Two colours far apart, blurred and blurred again in linear light: a cubic's rounding is no light without alpha.
+TEST(Blur, InLightOverAnother) {
+  const auto square = [](double x) { return Region{{{{x, 0}, {{1, {P2{x + 1, 0}}}, {1, {P2{x + 1, 1}}}, {1, {P2{x, 1}}}}}}}; };
+  auto source = std::make_shared<Picture>();
+  source->regions = {square(0), square(4.2)};
+  for (std::uint32_t k = 0; k < 2; ++k) {
+    Draw d;
+    d.region = k;
+    d.paint.color = {double(k), 0, 0, 1};
+    source->draws.push_back(d);
+  }
+  auto once = std::make_shared<Picture>();
+  once->regions.push_back({{{{-9, -9}, {{1, {P2{19, -9}}}, {1, {P2{19, 9}}}, {1, {P2{-9, 9}}}}}}});
+  Draw d;
+  d.paint.kind = Paint::Kind::Soft;
+  d.paint.source = source;
+  d.paint.sigma = {0.4, 0.4};
+  once->draws.push_back(d);
+  const soft::Field field(once, {0.5, 0.5}, true);
+  EXPECT_NEAR(field.at({4.7, 0.5}, 1).r, field.at({4.7, 0.5}, 2).r, 1e-3);
+}
+
+// Any picture, against the mean of its points where the Gaussian draws them: a grid of its quantiles, jittered.
+double quantile(double u) {
+  double a = -9, b = 9;
+  for (int k = 0; k < 50; ++k) {
+    const double m = 0.5 * (a + b);
+    (0.5 * std::erfc(-m / std::sqrt(2.0)) < u ? a : b) = m;
+  }
+  return 0.5 * (a + b);
+}
+TEST(Blur, AnyPicture) {
+  constexpr int side = 160;
+  double worst = 0;
+  std::mutex mutex;
+  std::atomic<int> next{0};
+  std::vector<std::thread> pool;
+  for (int t = 0; t < 12; ++t)
+    pool.emplace_back([&] {
+      for (int seed; (seed = next.fetch_add(1)) < 48;) {
+        const bool light = seed % 2 != 0;
+        const auto f = std::make_shared<const Picture>(random_picture(600000 + std::uint64_t(seed), {.gradients = false, .groups = false}));
+        std::uint64_t s = std::uint64_t(seed) + 77;
+        const auto unit = [&] { return double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53; };
+        const std::array<double, 2> sigma{std::exp(-1 + 3 * unit()), std::exp(-1 + 3 * unit())};
+        const soft::Field field(f, sigma, light);
+        for (int k = 0; k < 3; ++k) {
+          const P2 p{unit() * 24, unit() * 16};
+          double sum[4] = {};
+          for (int j = 0; j < side; ++j)
+            for (int i = 0; i < side; ++i) {
+              const P2 q{p.x + sigma[0] * quantile((i + unit()) / side), p.y + sigma[1] * quantile((j + unit()) / side)};
+              const Rgba c = at_point(*f, q, false);
+              const auto one = [&](double v) {
+                if (!light || c.a <= 0) return v;
+                const double e = v / c.a;
+                return c.a * (e > 0.04045 ? std::pow((e + 0.055) / 1.055, 2.4) : e / 12.92);
+              };
+              sum[0] += one(c.r) / (side * side);
+              sum[1] += one(c.g) / (side * side);
+              sum[2] += one(c.b) / (side * side);
+              sum[3] += c.a / (side * side);
+            }
+          if (light && sum[3] > 0)
+            for (int q = 0; q < 3; ++q) {
+              const double l = sum[q] / sum[3];
+              sum[q] = sum[3] * (l > 0.0031308 ? 1.055 * std::pow(l, 1 / 2.4) - 0.055 : 12.92 * l);
+            }
+          const Rgba v = field.at(p, 1);
+          const double off = 255 * std::max({std::fabs(v.r - sum[0]), std::fabs(v.g - sum[1]), std::fabs(v.b - sum[2]), std::fabs(v.a - sum[3])});
+          std::scoped_lock lock(mutex);
+          worst = std::max(worst, off);
+          EXPECT_LT(off, 0.6) << "seed " << seed << (light ? " in light" : "") << ", alpha " << v.a << " and " << sum[3];
+        }
+      }
+    });
+  for (auto& t : pool) t.join();
+  std::printf("144 blurred points: at most %.3f codes from the points' mean\n", worst);
+}
+
+// `at` is the function whose mean `draw` takes.
+TEST(Overlay, PointsOfItsOwn) {
+  for (std::uint64_t seed = 1; seed <= 40; ++seed) {
+    const Picture f = random_picture(400000 + seed, {});
+    const Overlay overlay(f);
+    int off = 0;
+    std::uint64_t s = seed;
+    for (int k = 0; k < 200; ++k) {
+      const double x = double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53 * f.width;
+      const double y = double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53 * f.height;
+      const Rgba a = overlay.at(x, y), b = at_point(f, {x, y}, false);
+      if (std::fabs(a.r - b.r) + std::fabs(a.g - b.g) + std::fabs(a.b - b.b) + std::fabs(a.a - b.a) <= 1e-4) continue;
+      ++off;
+      std::printf("seed %d at %.6f, %.6f: %.5f %.5f %.5f %.5f and %.5f %.5f %.5f %.5f\n", int(seed), x, y, a.r, a.g, a.b, a.a,
+                  b.r, b.g, b.b, b.a);
+      if (off == 1) tell(f, {x, y});
+    }
+    EXPECT_LE(off, 1) << "seed " << seed;  // a point between a curve and its chord
+  }
+}
+
+Draw plain(std::uint32_t region, std::array<double, 4> color = {1, 1, 1, 1}) {
+  Draw d;
+  d.region = region;
+  d.paint.color = color;
+  return d;
+}
+Picture one(Region r) {
+  Picture f;
+  f.width = 24;
+  f.height = 16;
+  f.regions.push_back(std::move(r));
+  f.draws.push_back(plain(0));
+  return f;
+}
+// Points all over the frame, by the renderer and by the definition; and the means of its pixels.
+void same(const Picture& f, const char* what) {
+  const Overlay overlay(f);
+  const OverlayImage image = overlay.draw(Ground::Nothing);
+  std::uint64_t s = 5;
+  const auto unit = [&] { return double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53; };
+  int off = 0;
+  for (int k = 0; k < 6000; ++k) {
+    const P2 p{unit() * f.width, unit() * f.height};
+    off += std::fabs(overlay.at(p.x, p.y).a - at_point(f, p, false).a) > 1e-6;
+  }
+  EXPECT_LE(off, 2) << what << ": points";
+  for (int k = 0; k < 40; ++k) {
+    const int i = int(unit() * f.width), j = int(unit() * f.height);
+    const Points p = points(f, i, j, 16, false, unit);
+    const std::size_t at = (std::size_t(j) * std::size_t(f.width) + std::size_t(i)) * 4 + 3;
+    EXPECT_LE(std::fabs(255 * (image.rgba[at] - p.mean[3])), 6 * p.error[3] + double(image.error[at]) + 0.2) << what << " " << i << "," << j;
+  }
+}
+
+TEST(Overlay, LevelEdgesBetweenPixelRows) {
+  same(one({{{{2.3, 3.7}, {{1, {P2{9.6, 3.7}}}, {1, {P2{9.6, 8.2}}}, {1, {P2{2.3, 8.2}}}}, true}}}), "a box");
+}
+TEST(Overlay, HandlesFarAway) {
+  same(one({{{{4, 14}, {{3, {P2{4, -3e17}, P2{20, 2e17}, P2{20, 14}}}}, true}}}), "a fill");
+  // Not farther: the points of the definition leave out a billionth of the parameter at either end.
+  Region r{{{{4, 14}, {{3, {P2{4, -3e6}, P2{20, 2e6}, P2{20, 14}}}}}}};
+  r.stroke = true;
+  r.half_width = 1.3;
+  same(one(r), "a stroke");
+}
+TEST(Overlay, ACurveThatTurnsRoundTwiceInNoTime) {
+  // Along x with the speed (t - 0.505)(t - 0.525): two turns, each with its disc, that reach past the curve's ends.
+  const double a = 0.505, b = 0.525, k = 40, c = a * b, m = -(a + b);
+  const auto x = [&](double t) { return 12 + k * (t * t * t / 3 + m * t * t / 2 + c * t) - 0.5 * k * (1.0 / 3 + m / 2 + c); };
+  const auto v = [&](double t) { return k * (t * t + m * t + c); };
+  Region r{{{{x(0), 8}, {{3, {P2{x(0) + v(0) / 3, 8}, P2{x(1) - v(1) / 3, 8}, P2{x(1), 8}}}}}}};
+  r.stroke = true;
+  r.half_width = 6;
+  same(one(r), "a hairpin");
+}
+TEST(Overlay, StripesFinerThanAPixel) {
+  // A band of a fifth of each period, ten periods a pixel and then a hundred: right, or known not to be.
+  for (const double period : {0.1, 0.01}) {
+    Picture f = one({{{{-9, -9}, {{1, {P2{99, -9}}}, {1, {P2{99, 99}}}, {1, {P2{-9, 99}}}}, true}}});
+    Paint& p = f.draws[0].paint;
+    p.kind = Paint::Kind::Linear;
+    p.spread = Paint::Spread::Repeat;
+    p.to = {period, 0, 0};
+    for (const auto& [place, v] : {std::pair{0.0, 0.0}, {0.4, 0.0}, {0.4, 1.0}, {0.6, 1.0}, {0.6, 0.0}, {1.0, 0.0}}) p.stops.push_back({place, {v, v, v, 1}});
+    const OverlayImage image = Overlay(f).draw(Ground::Nothing);
+    const double off = 255 * std::fabs(image.rgba[4 * 30] - 0.2);
+    EXPECT_LE(off, double(image.error[4 * 30]) + 0.25);
+    EXPECT_EQ(image.error[4 * 30] > 0.25F, period < 0.05);
+  }
+}
+
+}  // namespace
+}  // namespace palladion::reference

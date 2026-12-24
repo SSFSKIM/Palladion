@@ -27,6 +27,8 @@ class FrameLayers {
   /// The instants at which the frame's overlay, and every content, is evaluated: the shutter's, or the one of a frame with
   /// a layer in the world.
   const std::vector<std::int64_t>& times() const { return times_; }
+  /// The instant at which it reads what it has once: the shutter's opening, or that one.
+  std::int64_t opens() const { return world_ ? middle_ : opens_; }
   /// Whether something stands apart, so that the overlay's walk has nodes to leave out.
   bool any() const { return any_; }
   /// Whether a layer that is shown stands in the world.

@@ -32,6 +32,7 @@ from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.membership import item_group, members_now, owner_of, reachable, scene_linear, to_scene
 from palladion.mobject.placement import put
 from palladion.mobject.plain_reads import placing
+from palladion.mobject.together import standing
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import is_expr
 from palladion.theme.constants import DL, UR
@@ -139,11 +140,10 @@ def _set_source(mob, source: str) -> None:
     spaces are line ends: its letters stay the same objects, each where the new lines have it."""
     mob.text = mob.node.source = source
     if mob._glyphs is None:
-        return mob._space_lines()
+        return
     mob._structure = mob._ask_structure()
     for glyph, item in zip(mob._glyphs, mob._structure.items, strict=True):
         glyph.item, glyph._typeset_from = item, source
-    mob._space_lines()
 
 
 def _rescale(mob, k: float) -> None:
@@ -251,8 +251,7 @@ class _Type:
             x0, y0, x1, y1 = _kept_room(self.mob)
             return _Setting(None, x1 - x0, y1 - y0)
         x0, y0, x1, y1 = self.mob.ink_box()
-        more = self.mob._taller(self.mob.text) if self.kind == "text" else 0.0
-        return _Setting(None, (x1 - x0) * self.scale, (y1 - y0 + more) * self.scale)
+        return _Setting(None, (x1 - x0) * self.scale, (y1 - y0) * self.scale)
 
     def _atoms_of(self) -> list[breaking.Atom]:
         if self._atoms is None:
@@ -293,8 +292,7 @@ class _Type:
             from palladion.glyphs.structure import ask_structure
 
             x0, y0, x1, y1 = ask_structure(replace(self.mob._request(), source=source)).ink
-            self._measured[source] = _Setting(source, (x1 - x0) * self.em,
-                                              (y1 - y0) * self.em + self.mob._taller(source) * self.scale)
+            self._measured[source] = _Setting(source, (x1 - x0) * self.em, (y1 - y0) * self.em)
         return self._measured[source] if starts else None
 
     def _paragraph(self, width: float, _height) -> _Setting | None:
@@ -334,9 +332,8 @@ class _Type:
 
 
 def _moved(glyph) -> bool:
-    f, line = frame_of(glyph), (0.0, getattr(glyph, "_dropped", 0.0), 0.0)  # with its line, by its text's line_spacing
-    return bool(np.any(f.M != np.identity(3))) or any(is_expr(v) or abs(v - d) > 1e-12 * abs(d)
-                                                      for v, d in zip(f.t, line, strict=True))
+    f = frame_of(glyph)
+    return bool(np.any(f.M != np.identity(3))) or any(is_expr(v) or v != 0 for v in f.t)
 
 
 # -- what is fitted ------------------------------------------------------------------------
@@ -630,7 +627,7 @@ def _has_type(mob) -> bool:
 def _against(area, side, mob) -> np.ndarray:
     """The shift that puts `mob` against `side` of the area."""
     with placing(mob):
-        at = mob.get_critical_point(side)
+        at = np.array(standing(mob, mob.get_critical_point(side)), dtype=float)
     return np.array([(area.x0 + area.x1 + side[0] * area.width) / 2 - at[0],
                      (area.y0 + area.y1 + side[1] * area.height) / 2 - at[1], 0.0])
 
@@ -653,9 +650,11 @@ def _at_widest(mob) -> str:
     return " at its widest" if _live_numbers(mob) else ""
 
 
-def _box(mob) -> np.ndarray:
+def _box(mob, whole=None) -> np.ndarray:
+    """Its left, bottom, right and top. A part of `whole` that follows another part of it is where its author put it."""
     with placing(mob):
-        return np.array([*mob.get_corner(DL)[:2], *mob.get_corner(UR)[:2]], dtype=float)
+        box = np.array([*mob.get_corner(DL)[:2], *mob.get_corner(UR)[:2]], dtype=object)
+        return standing(whole or mob, box).astype(float)
 
 
 def _grown(number) -> np.ndarray:
@@ -711,8 +710,8 @@ def _check_numbers(mob, site, who: str | None = None, is_live=_is_live) -> None:
         for other in parts:
             if other is n:
                 continue
-            box = _grown(other) if is_live(other) and other.value_range is not None else _box(other)
-            if _overlap(most, box) and not _overlap(now, _box(other)):
+            box = _grown(other) if is_live(other) and other.value_range is not None else _box(other, mob)
+            if _overlap(most, box) and not _overlap(now, _box(other, mob)):
                 raise ValueError(
                     f"{who or f'place({label(mob)})'}: {label(n)} is {now[2] - now[0]:.2f} wide and grows to {most[2] - most[0]:.2f} "
                     f"within its value_range={n.value_range}, over {label(other)} beside it. Put the number last in the "
@@ -819,6 +818,7 @@ def place(area, mob, align, breaks):
             misfit, nudge = _fit(area, _Drawing(mob, area, undo), site)
         else:
             misfit, nudge = _fit_picture(area, mob, undo, site)
+        by = _against(area, side, mob) + nudge
     except BaseException as e:
         for put_back in reversed(undo):
             put_back()
@@ -834,7 +834,7 @@ def place(area, mob, align, breaks):
             h = stack.pop()
             h._area_whole = whole
             stack += members_now(h)
-    mob.shift(_against(area, side, mob) + nudge)
+    mob.shift(by)
     if _live_numbers(mob):  # in from the edge its widest value would pass
         box = _kept_room(mob)
         edges = np.array([area.x0, area.y0, area.x1, area.y1])
@@ -849,7 +849,7 @@ def _fit_picture(area, mob, undo, site):
     """A shape or an image: made smaller, whole, until it is inside."""
     undo.append(partial(_scale_to, mob, mob.__dict__.get("_area_scale", 1.0)))
     _scale_to(mob, 1.0)
-    w, h = float(mob.width), float(mob.height)
+    w, h = standing(mob, np.array([mob.width, mob.height], dtype=object)).astype(float).tolist()
     if _over(w, h, area.width, area.height):
         k = min(room / size for room, size in ((area.width, w), (area.height, h)) if size > 0)
         _scale_to(mob, k)
@@ -888,7 +888,7 @@ def _fit(area, job, site) -> tuple[Misfit | None, object]:
     elif job.typed:
         lacks += f" at type scale {scale:g}"
     job.set(scale)
-    return Misfit(next(_PLACED), id(area), area._call(), site, f"{job.name} in {area._label()} is {lacks}{advice}",
+    return Misfit(next(_PLACED), id(area._whole()), area._call(), site, f"{job.name} in {area._label()} is {lacks}{advice}",
                   needs), job.nudge
 
 

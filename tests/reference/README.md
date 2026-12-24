@@ -15,6 +15,14 @@ definition. Commands build into `build/<preset>/bin/`; the library is `pld_refer
 | Closed-form fixture runner (root `I4` reference strategy 2): hand-built `FrameSnapshot`s, expectations from `FD10`'s resolve in `float64`, a registry other children add to, JSON results | `pld-closedform`, `closedform/` |
 | 2D pictures nobody chose: seeded cases built from the SDK, their reduction and a fixed list | `geometry/` (`check.py`, `cases.py`) |
 
+## The exact renderer's standard (C9)
+
+`standard/` holds what lies round the exact renderer for whole scenes
+(`docs/doperpowers/plans/2026-12-24-p1-c9-exact-renderer.md`): `set.json`, the scenes and sizes that are judged;
+`frames.py`, which three frames of each, by a hash of the scene's name; `engine.py`, the packages and the engine's
+pictures of them on Mesa's CPU driver; `compare.py`, the engine's picture against the exact one; `pbrt_check.py`, the
+exact renderer against pbrt-v4 on a small scene.
+
 ## Generated geometry (C9 M3)
 
 `python3 tests/reference/geometry/check.py search --seeds A-B` draws seeded cases (18 families: slivers,

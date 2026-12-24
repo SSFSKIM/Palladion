@@ -8,6 +8,7 @@
 #include "palladion/media/hevc_strips.h"
 #include "palladion/media/loop_encoder.h"
 #include "palladion/render/loop/outputs.h"
+#include "quantizer.h"
 #include "strip_rule.h"
 
 #include <ffnvcodec/dynlink_loader.h>
@@ -51,18 +52,6 @@ constexpr auto kDrainBound = std::chrono::seconds(10);
 // The most pictures from one the encoder keeps to the next it makes, just under what the writer can number (2^15).
 constexpr uint32_t kReach = 32000;
 
-// The constant QP of the pictures, and what is added to it for their chroma.
-struct Quantizer {
-    uint32_t qp;
-    int8_t chroma;
-};
-// PQ has the range of a graphic's colours in about a third of the codes that sRGB gives it, so an error of one code is seen
-// sooner. At these, patches of 4,160 colours come out as near as its codes can hold them, and a drawn scene's file is as
-// large as sRGB's or up to twice that. Any larger, or with chroma's equal to luma's, some are past a CIEDE2000 of 1.
-Quantizer quantizer(const LoopEncoderOptions& o) {
-    if (o.format.output != ir::OutputTransform::Pq) return {o.qp, 0};
-    return {o.qp - std::min(o.qp, 6u), -3};
-}
 // Frames between key frames.
 uint32_t keyInterval(const LoopEncoderOptions& o) {
     return o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * o.format.rate.num / o.format.rate.den);
@@ -596,7 +585,7 @@ private:
         c.gopLength = gop;
         c.frameIntervalP = 1;  // I and P only: pictures leave in the order they came
         c.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CONSTQP;
-        const Quantizer q = quantizer(o_);
+        const Quantizer q = quantizer(o_.qp, o_.format);
         c.rcParams.constQP = {q.qp, q.qp, q.qp};
         c.rcParams.cbQPIndexOffset = c.rcParams.crQPIndexOffset = q.chroma;
         c.rcParams.enableLookahead = 0;
@@ -1126,7 +1115,7 @@ private:
 
 std::string streamSettings(const LoopEncoderOptions& o) {
     const StripCut cut = stripCut(o.format.height);
-    const Quantizer q = quantizer(o);
+    const Quantizer q = quantizer(o.qp, o.format);
     return "loop/2 nvenc hevc p1 hq qp " + std::to_string(q.qp) + (q.chroma ? " chroma " + std::to_string(q.chroma) : "") +
            " key " + std::to_string(keyInterval(o)) +
            (o.format.bits == 10 ? " main10" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every") +

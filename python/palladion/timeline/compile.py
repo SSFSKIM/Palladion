@@ -36,7 +36,7 @@ even a pin to the child's own start.
 from __future__ import annotations
 
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 from fractions import Fraction
 from functools import cached_property, cmp_to_key
@@ -44,11 +44,12 @@ from functools import cached_property, cmp_to_key
 from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node, Shader
 from palladion.core.nodes import ExprPath, FromCurrent, Path, Prop, deferring
+from palladion.core.properties import LINEAR, PLACING, linear_part, unit_quaternion
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp, NodeKind
 
-from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
+from .animation import _STAND_INS, TRANSFORM, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
 from .composition import AnimationGroup, Succession, _called, _finish_of, _has_sequence, _reads_live, _written
 from .fixed_points import FixedPoints
 from .replacements import _ACTIVE as _REPLACEMENTS
@@ -58,10 +59,11 @@ from . import late_cues
 from . import mapped
 from . import owners
 from . import solve
-from . import moments, trails
+from . import moments, moves, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from palladion.expr import Expr
+from palladion.mobject import spin
 from palladion.mobject.handle import read_only_by, read_only_node, refuse_read_only
 
 INT64_MAX = T.INT64_MAX
@@ -155,9 +157,14 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
         also = () if last else compiler.outside() + ([made] if made is not None else [])
         with core.compiling(also=also, last=last), \
                 contextlib.nullcontext() if at is None else deferring():
-            compiler.compile()
-            from palladion.mobject.effects import gather
+            from palladion import light
+            from palladion.mobject.effects import gather, settle_shadows
 
+            light.place(core, compiler)
+            compiler.compile()
+
+            settle_shadows(core)
+            light.settle(core)
             from .view import emit
 
             emit(scene, compiler)
@@ -236,6 +243,7 @@ class Compiler(PresenceMixin):
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
         self._group_conflict = None
         self.maps = mapped.Maps()
+        self.moves = moves.Moves()
         self.bindings = mapped.Bindings(self)
         self.only = None  # the one frame this compile writes (`oneframe.OneFrame`); None: the scene
         self._linear_changes: dict[tuple, set] = {}  # (writer id, node id) -> channels sharing a pivot
@@ -701,10 +709,12 @@ class Compiler(PresenceMixin):
         self._write_generated()
         self._updaters("_plan_updaters")
         self.emit_leaves()
+        self.moves.make_one(self)  # the clips of a place that overlap, before anything reads them
         self._updaters("_emit_updaters")
         self._check_clocked()
         self._check_stretches()
         self._check_tilts()
+        spin.refuse_deep(self._declaring_handles() if self.tilters else (), self.tilters)
         self._hooks("_check")
         if "lens" in self.__dict__:
             # Presence needs authored operands. Resolve holds first, while
@@ -812,7 +822,7 @@ class Compiler(PresenceMixin):
         for c in changes:
             if self._group_conflict is None:
                 self._group_conflict = c.conflict
-            if c.prop in _LINEAR_PROPS:
+            if c.prop in LINEAR:
                 for writer in c.by or (x,):
                     self._linear_changes.setdefault((id(writer), id(c.node)), set()).add(c.prop)
 
@@ -1828,8 +1838,8 @@ class Compiler(PresenceMixin):
         for item in items:
             m = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
             for k in chain:  # bottom up: the frame is the top node's local times ... times node's
-                vals = [self.held(k, prop, at=item, alongside=items) for prop in _LINEAR_PROPS]
-                local = None if None in vals else _linear(*vals)
+                vals = [self.held(k, prop, at=item, alongside=items) for prop in LINEAR]
+                local = None if None in vals else linear_part(vals[0], vals[1][0], *vals[2:])
                 if local is None:
                     m = None
                     break
@@ -1983,6 +1993,8 @@ class Compiler(PresenceMixin):
             start, end, rate = c.tween
             clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, release=release, site=site)
             self._exprs(clip)
+            if not release and c.prop in TRANSFORM:
+                self.moves.record(self, c, interval, clip, lambda p, *cur: tuple(c.value(p, cur)))
             self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop),
                                begin=_tween_at(FROM_CURRENT if start is None else start, end, rate, c.prop, 0.0))
             return
@@ -2011,8 +2023,11 @@ class Compiler(PresenceMixin):
             self.bound[id(node), c.prop] = self.bound.get((id(node), c.prop), 0) + 1
         else:
             clip = self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
+            if mode is _Write.PERSIST and c.prop in TRANSFORM:
+                self.moves.record(self, c, interval, clip, fn)
             if relative:
                 self.maps.offsets.append((node, clip, clip.expr and delta))  # `fn` leaves delta where it is traced
+                self.maps.accents.append((self.current, c))
         self._clip_written(node, c.prop, c.by, None if release and mode is not _Write.KEEP else (lambda cur: fn(1.0, *cur)))
 
     def _comes_back(self, c: Change) -> None:
@@ -2124,7 +2139,7 @@ class Compiler(PresenceMixin):
 
         def world(n, frame) -> bool:
             while n is not None and n is not frame:
-                if any(value(n, k) for k in _TRANSFORM_PROPS) or (isinstance(n, N.Glyph) and value(n, "choice")):
+                if any(value(n, k) for k in PLACING) or (isinstance(n, N.Glyph) and value(n, "choice")):
                     return True
                 if placed(n):
                     return True
@@ -2150,7 +2165,7 @@ class Compiler(PresenceMixin):
                 curve = curve or any(isinstance(x, N.ParametricCurve) for x in (m, *getattr(m, "alternates", ())))
             m = frame if curve else None
             while m is not None:
-                if any(value(m, k) for k in _LINEAR_PROPS) or (isinstance(m, N.Glyph) and value(m, "choice")):
+                if any(value(m, k) for k in LINEAR) or (isinstance(m, N.Glyph) and value(m, "choice")):
                     return True
                 m = m.parent
             return False
@@ -2896,7 +2911,7 @@ class Compiler(PresenceMixin):
                                stretches=any(c.stretches for *_, c in ws), from_scene=any(c.from_scene for *_, c in ws),
                                chain=last.chain if all(c.chain is last.chain for *_, c in ws) else None,
                                deepens=any(c.deepens for *_, c in ws), rigid=any(c.rigid for *_, c in ws),
-                               level=all(c.level for *_, c in ws),
+                               level=all(c.level for *_, c in ws), places=last.places, keeps=last.keeps,
                                by=tuple(dict.fromkeys(m for _, x, _, c in ws for m in (c.by or (x,))))), iv)
         self.current = None
 
@@ -2963,9 +2978,8 @@ class Compiler(PresenceMixin):
             self.current = a
             for c in changes[id(a)]:
                 # it ends on its finish, not on the last sample of the group's clock
-                self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
-                                   stretches=c.stretches, from_scene=c.from_scene, chain=c.chain,
-                                   deepens=c.deepens, rigid=c.rigid, level=c.level, by=c.by), iv)
+                self.change(replace(c, value=g.member_value(k, span, c), finish=_finish_of(c), tween=None,
+                                    destination=None), iv)
         for group, run in runs.values():
             self._emit_folded(group, run, changes)
         for a, iv in self.member_clips:  # a lagged group's member, on its own interval
@@ -3219,8 +3233,6 @@ def _turn_end(start, end) -> tuple:
     """Where the evaluator holds a turn's tween at its end: the target normalized (the
     identity for one of no length), on the shortest arc from the start (the negated
     quaternion where the two lie more than a half turn apart: the same turn)."""
-    from palladion.mobject.frame import unit_quaternion
-
     s, e = _numbers(start, 4), _numbers(end, 4)
     if s is None or e is None:
         raise TypeError("a turn between values that are not numbers at the compile")  # held: None
@@ -3353,7 +3365,7 @@ def _function_reads(node: Node) -> list[str]:
     return out or ["what it reads"]
 
 
-_PLACE = frozenset(("translation", "rotation", "angle", "scale"))
+_PLACE = frozenset(PLACING)
 
 
 def _bends_at_its_end(warp) -> bool:
@@ -3372,22 +3384,6 @@ class PointsNotHeldWarning(UserWarning):
     it, where Manim keeps it frozen (`Compiler._frame_unproved` names why)."""
 
 
-def _linear(rotation, angle, scale):
-    """A node's local linear part, rows, as the engine makes it (scene.cpp `local_transform`):
-    R(rotation, at unit length; the identity where it has none) Rz(angle) diag(scale)."""
-    import math
-
-    x, y, z, w = rotation
-    n = math.sqrt(x * x + y * y + z * z + w * w)
-    x, y, z, w = (x / n, y / n, z / n, w / n) if n > 0 and math.isfinite(n) else (0.0, 0.0, 0.0, 1.0)
-    r = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
-         (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
-         (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
-    c, s = math.cos(angle[0]), math.sin(angle[0])
-    rz = ((c, -s, 0.0), (s, c, 0.0), (0.0, 0.0, 1.0))
-    return tuple(tuple(sum(r[i][k] * rz[k][j] for k in range(3)) * scale[j] for j in range(3)) for i in range(3))
-
-
 def _invertible_xy(m) -> bool:
     """Whether the x-y part of the linear part `m` (rows) can carry points there and back
     (path_ops.cpp `apply_warp` refuses a determinant of zero) without losing them: its smaller
@@ -3404,8 +3400,6 @@ def _invertible_xy(m) -> bool:
 # What a read is computed from (cpp/eval/src/reads.cpp): a world transform its nodes' transform
 # properties, a curve's sampling their linear part, a box also each node's path operations
 # (`_moves_during`), and a morph's style its progress.
-_TRANSFORM_PROPS = ("translation", "rotation", "angle", "scale")
-_LINEAR_PROPS = ("rotation", "angle", "scale")
 _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 _GEOMETRY_PROPS = ("trim_start", "trim_end", "dash_offset", "morph_progress", "geometry")
 _MORPH_STYLE_PROPS = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")

@@ -51,6 +51,7 @@ from dataclasses import replace as _with
 
 from palladion.animation._base import ManimAnimation
 from palladion.animation.fading import unwrapped
+from palladion.core import PLACING
 from palladion.expr import Expr
 from palladion.mobject.lag import is_typeset, lag_units
 from palladion.timeline.animation import Change, _handles_only
@@ -298,7 +299,7 @@ def check_copied(compiler, item, targets) -> None:
             seen.add(id(p))
             owners.append(p)
             p = p.parent
-    for n, props in [*((n, _MOVED) for n in nodes), *((p, _PLACED) for p in owners)]:
+    for n, props in [*((n, _MOVED) for n in nodes), *((p, PLACING) for p in owners)]:
         for prop in props:
             for w in writers(n, prop):
                 if w is item or before(item, w):
@@ -341,8 +342,7 @@ def _same(held, base) -> bool:
         and all(float(a) == float(b) for a, b in zip(held, base, strict=True))
 
 
-_PLACED = ("translation", "angle", "rotation", "scale")
-_MOVED = ("translation", "angle", "rotation", "scale", "geometry", "opacity", "fill_color", "fill_opacity",
+_MOVED = (*PLACING, "geometry", "opacity", "fill_color", "fill_opacity",
           "stroke_color", "stroke_opacity", "stroke_width")
 
 

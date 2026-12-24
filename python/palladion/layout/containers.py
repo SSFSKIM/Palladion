@@ -895,7 +895,8 @@ class Grid(_Container):
     `justify` (the items in their cells), and its own `width` and `height`. `columns` left
     out is as many as the rows of `areas` name. A bare count of columns or rows is of auto
     tracks, as large as what they hold; in a page that holds nothing when an `area` of it is
-    asked for, they share its stated width or height equally. An item is placed by `layout(item, area=...)` or by its lines (`column`, `row`, spans). Its flow
+    asked for, they share its stated width or height equally. `within=` an area is a page inside
+    that area, of its size and in its place. An item is placed by `layout(item, area=...)` or by its lines (`column`, `row`, spans). Its flow
     and the named differences from Manim are `Flex`'s.
 
     Stricter than before V8 for today's keywords: `columns` and `rows` are a whole number
@@ -903,7 +904,16 @@ class Grid(_Container):
     (`column_gap`, `row_gap`) is one number or expression, never `FROM_CURRENT`."""
 
     def __init__(self, *children: Mobject, columns=None, rows=0, column_gap=0.0, row_gap=0.0, width=None, height=None,
-                 padding=None, areas=None, align=None, justify=None, key: str | None = None):
+                 padding=None, areas=None, align=None, justify=None, within: Area | None = None, key: str | None = None):
+        if within is not None:
+            if not isinstance(within, Area):
+                raise TypeError(f"Grid(within={within!r}): an area, as `page.area(\"plot\")` or `P.Area(x0, y0, x1, y1)`")
+            if children:
+                raise ValueError("Grid(..., within=area) is a page to divide the area by, and holds nothing when it is made: "
+                                 "things laid out in the area are placed there, `area.place(P.Grid(a, b, columns=2))`")
+            if (width, height) != (None, None):
+                raise ValueError("Grid(within=area) is as large as the area: leave out `width` and `height`")
+            width, height = within.width, within.height
         if columns is None:
             columns = _named_columns(areas)
         given = dict(columns=columns, rows=rows, column_gap=column_gap, row_gap=row_gap, width=width, height=height,
@@ -911,6 +921,9 @@ class Grid(_Container):
         given.update({k: v for k, v in (("align", align), ("justify", justify)) if v is not None})
         members = _members.container_members("GridContainer", given, "Grid(...)", key or "grid")
         super().__init__(_CoreGrid(columns=0, key=key).set_layout(**members), *children)
+        self._within = within
+        if within is not None:
+            self.node.translation = ((within.x0 + within.x1) / 2, (within.y0 + within.y1) / 2, 0.)
 
     def area(self, name: str, *, type_scale: float | None = None) -> Area:
         """The rectangle of one of its `areas`, to place content in (`Area.place`) or to give
@@ -919,7 +932,8 @@ class Grid(_Container):
         shares of a stated `width` and `height`, or a count of equal shares.
 
         `type_scale` sets how large type is in the area, of the size its author gave it;
-        left out, the first text or equation placed there settles it. Asking again for a name
+        left out, it is what the area it is `within` has stated, or the first text or equation placed
+        there settles it. Asking again for a name
         gives the same area while the grid stands where it did."""
         return page_area(self, name, type_scale)
 

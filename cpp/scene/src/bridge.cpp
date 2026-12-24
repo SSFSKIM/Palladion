@@ -103,7 +103,7 @@ class Reader {
           points.resize(g->points()->size());
           if (!points.empty()) std::memcpy(points.data(), g->points()->Data(), points.size() * sizeof(Vec2));
         }
-        r.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
+        r.geometry = GeometryRef::generated(make_path32(verbs, points, g->widths() ? std::vector<float>(g->widths()->begin(), g->widths()->end()) : std::vector<float>{}));
         break;
       }
       default:
@@ -383,7 +383,7 @@ std::unique_ptr<S::GradientStopsT> gradient_stops(const StopList& list) {
 }
 
 std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
-  if (r.picture) throw std::invalid_argument("a snapshot holds no pictures");
+  if (r.picture || r.field || r.form || r.rest) throw std::invalid_argument("a snapshot holds no pictures, no fields, no forms and no paints at rest");
   auto d = std::make_unique<S::Draw2DT>();
   d->entity = r.entity;
   if (r.geometry.kind == GeometryRef::Kind::Resource) {
@@ -395,6 +395,7 @@ std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
     g.verbs.assign(r.geometry.path->verbs.begin(), r.geometry.path->verbs.end());
     g.points.resize(r.geometry.path->points.size());
     if (!g.points.empty()) std::memcpy(g.points.data(), r.geometry.path->points.data(), g.points.size() * sizeof(Vec2));
+    g.widths.assign(r.geometry.path->widths.begin(), r.geometry.path->widths.end());
     d->geometry.Set(std::move(g));
   }
   d->transform = affine2f(r.transform);

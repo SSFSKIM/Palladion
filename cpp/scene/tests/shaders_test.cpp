@@ -137,6 +137,17 @@ TEST(SceneShaders, AFrameHoldsEachEffectsValuesInTheOrderOfItsFields) {
   EXPECT_EQ(blur.reach_unit, S::ReachUnit::Frame);
 }
 
+TEST(SceneShaders, AFrameOfSeveralStepsCallsThemAsItOpens) {
+  Film f = film();
+  const auto b = built(f);
+  ASSERT_TRUE(b);
+  const auto one = frames(*b), eight = frames(*b, 40, 8);
+  for (std::size_t k = 0; k < 40; ++k) {
+    ASSERT_EQ(eight[k]->effects.size(), one[k]->effects.size()) << k;
+    for (std::size_t e = 0; e < one[k]->effects.size(); ++e) EXPECT_EQ(eight[k]->effects[e]->hash, one[k]->effects[e]->hash) << k;
+  }
+}
+
 TEST(SceneShaders, FramesDifferWhereWhatTheyCallDoes) {
   Film f = film();
   const auto b = built(f);

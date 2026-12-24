@@ -31,7 +31,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
-from . import lighting
+from . import forms, lighting
 from . import meshes
 from . import nodes as N
 from . import shaders, tables
@@ -40,6 +40,7 @@ from .invocation import scene_script
 
 SDK = "palladion-sdk/0"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_FILE = re.compile("sha256:([0-9a-f]{64})")  # a font file in a text's style
 _NONE = 0xFFFFFFFF  # GeneratedClip.first and last without a picture
 
 
@@ -173,8 +174,8 @@ class Scene:
     @property
     def blobs(self) -> tuple[Blob, ...]:
         """The external blobs the scene names, one each, in the order of the package's
-        blob table (by digest, as `to_wire` writes it). A copy: changing it changes
-        nothing in the scene."""
+        blob table (by digest, as `to_wire` writes it, which adds the font files its texts
+        name, role "font"). A copy: changing it changes nothing in the scene."""
         return tuple(Blob(d.hex(), *self._blobs[d]) for d in sorted(self._blobs))
 
     def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None, text: str = "",
@@ -892,9 +893,11 @@ class _Emitter:
         self._constant = getattr(self.b, "ConstantProperty", None)
         self.graph = Graph()
         self.resources: list[bytes] = []
+        self._images: dict[int, int] = {}
         self._resource_index: dict[bytes, int] = {}
         self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
+        self._fonts: set[bytes] = set()  # the digests of the font files the styles name
         # Equal tables are written once and shared (a buffer may be a DAG): most
         # nodes repeat the same constants, provenance lines and property lists.
         self._shared: dict[tuple, int] = {}
@@ -973,13 +976,19 @@ class _Emitter:
         # A timeline can settle a Path to ExprPath's tuple of coordinates
         # once clips are known. Keep the node (its key, reads and tracks).
         if isinstance(n, N.Path) and not isinstance(n.points, tuple):
-            data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
-                                                          (fb.PathDataAddPoints, n.points)], fb.PathDataEnd)
-            r = self.resource(data)
+            fields = [(fb.PathDataAddVerbs, n.verbs), (fb.PathDataAddPoints, n.points)]
+            if n.widths is not None:
+                if 2 * len(n.widths) != len(n.points):
+                    raise SceneInvalid(f"{_named(n)} has {len(n.widths)} widths for {len(n.points) // 2} points", n.site)
+                fields.append((fb.PathDataAddWidths, n.widths))
+            r = self.resource(self._flat_resource(fb.PathDataStart, fields, fb.PathDataEnd))
             fb.PathResourceStart(b)
             fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
             return fb.PathSource.PathResource, fb.PathResourceEnd(b)
         if isinstance(n, (N.Path, N.ExprPath)):
+            if getattr(n, "widths", None) is not None:
+                raise SceneInvalid(f"{_named(n)} has a stroke whose width changes along it and points that follow values, "
+                                   "which is not drawn yet: give it an even stroke, or points that are numbers", n.site)
             data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
             r = self.resource(data)
             points = self.expr_ref(n.points)
@@ -1202,7 +1211,7 @@ class _Emitter:
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
             fb.CameraAddProjection(b, n.projection)
-            if n.frame_distance != 20.0:
+            if n.frame_distance != 20:
                 fb.CameraAddFrameDistance(b, float(n.frame_distance))
             return fb.NodeKind.Camera, fb.CameraEnd(b)
         if isinstance(n, N.Glyph):
@@ -1249,6 +1258,8 @@ class _Emitter:
                 fb.LightAddMeanColor(b, fb.CreateVec3(b, *surfaces[0]))
                 fb.LightAddArea(b, surfaces[1])
             return fb.NodeKind.Light, fb.LightEnd(b)
+        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight)):
+            return forms.write(self, n)
         if isinstance(n, N._Paint):
             return self.paint(n)
         if isinstance(n, N.WholePicture):
@@ -1384,10 +1395,12 @@ class _Emitter:
             fb.SoftPictureAddInverse(b, n.inverse)
             fb.SoftPictureAddInterpolation(b, n.mix)
             return n.KIND, fb.SoftPictureEnd(b)
-        height, width, _ = n.pixels.shape
-        r = self.resource(self._flat_resource(fb.ImageDataStart, [
-            (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height),
-            (fb.ImageDataAddPixels, n.pixels.reshape(-1))], fb.ImageDataEnd))
+        r = self._images.get(id(n.pixels))  # one picture may paint many
+        if r is None:
+            height, width, _ = n.pixels.shape
+            r = self._images[id(n.pixels)] = self.resource(self._flat_resource(fb.ImageDataStart, [
+                (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height),
+                (fb.ImageDataAddPixels, n.pixels.reshape(-1))], fb.ImageDataEnd))
         fb.ImagePaintStart(b)
         fb.ImagePaintAddData(b, fb.CreateResourceRef(b, r))
         fb.ImagePaintAddPixelated(b, n.pixelated)
@@ -1468,6 +1481,7 @@ class _Emitter:
     def style(self, st: N.TextStyle) -> int:
         b = self.b
         family = self.string(st.font_family)
+        self._fonts.update(map(bytes.fromhex, _FILE.findall(st.font_family)))
         fb.TextStyleStart(b)
         fb.TextStyleAddFontFamily(b, family)
         fb.TextStyleAddFontSize(b, float(st.font_size))
@@ -1493,8 +1507,8 @@ class _Emitter:
         prov = self.provenance(n.site)
         item = self.layout_table("LayoutItem", n.layout_item) if n.layout_item else None
         avoid = self.avoid(n) if n.avoid is not None else None
-        order_by = self.order_by(n) if n.order_by else None
         world = self.world(n) if n.world else None
+        order_by = self.order_by(n) if n.order_by else None
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
         fb.NodeAddParent(b, parent)
@@ -1528,6 +1542,16 @@ class _Emitter:
             fb.NodeAddWorld(b, world)
         return fb.NodeEnd(b)
 
+    def order_by(self, n: N.Node) -> int:
+        """The nodes `n` can be drawn beside, by node index, and which side of each."""
+        for o, _ in n.order_by:
+            if id(o) not in self.node_index:
+                raise SceneInvalid(self._absent(f"a node {_named(n)} is drawn beside", o), n.site)
+        fb.NodeStartOrderByVector(self.b, len(n.order_by))
+        for o, behind in reversed(n.order_by):
+            fb.CreateOrderBy(self.b, self.node_index[id(o)], fb.OrderSide.Behind if behind else fb.OrderSide.InFront)
+        return self.b.EndVector()
+
     def world(self, n: N.Node) -> int:
         """Node `n`'s ways to stand before the camera (Node.world)."""
         b, out = self.b, []
@@ -1545,16 +1569,6 @@ class _Emitter:
             fb.WorldLayerAddShutter(b, fb.LayerShutter.Blurred if e.blurred else fb.LayerShutter.Sharp)
             out.append(fb.WorldLayerEnd(b))
         return self.vector(fb.NodeStartWorldVector, out)
-
-    def order_by(self, n: N.Node) -> int:
-        """The nodes `n` can be drawn beside, by node index, and which side of each."""
-        for o, _ in n.order_by:
-            if id(o) not in self.node_index:
-                raise SceneInvalid(self._absent(f"a node {_named(n)} is drawn beside", o), n.site)
-        fb.NodeStartOrderByVector(self.b, len(n.order_by))
-        for o, behind in reversed(n.order_by):
-            fb.CreateOrderBy(self.b, self.node_index[id(o)], fb.OrderSide.Behind if behind else fb.OrderSide.InFront)
-        return self.b.EndVector()
 
     def avoid(self, n: N.Node) -> int:
         """Node `n`'s Avoid: its candidates, its obstacles by node index, its clearance."""
@@ -1685,7 +1699,8 @@ class _Emitter:
         table = self.cue_index if p.kind == 3 else self.interval_index
         if id(p.target) not in table:
             what = "cue" if p.kind == 3 else "interval"
-            raise SceneInvalid(f"{'a constraint' if isinstance(c, T.Constraint) else _named(c)} names {'a' if p.kind == 3 else 'an'} {what} of another scene: name "
+            who = "a constraint" if isinstance(c, T.Constraint) else _named(c)
+            raise SceneInvalid(f"{who} names {'a' if p.kind == 3 else 'an'} {what} of another scene: name "
                                f"this scene's (`scene.{'cue' if p.kind == 3 else 'beat'}(...)`)", c.site)
         return table[id(p.target)]
 
@@ -1769,7 +1784,8 @@ class _Emitter:
             fb.CueAddTime(b, c.time)
             cue_offsets.append(fb.CueEnd(b))
 
-        digests = sorted(s._blobs)
+        named = self._blob_table()
+        digests = sorted(named)
         clip_offsets = []
         for digest, iv, duration, key, text, words, cue_grade in s._narrations:
             if id(iv) not in self.interval_index:
@@ -1934,8 +1950,8 @@ class _Emitter:
             fb.ResourceEntryAddSize(b, len(r))
             entries.append(fb.ResourceEntryEnd(b))
         blobs = []
-        for digest in sorted(s._blobs):
-            size, role = s._blobs[digest]
+        for digest in digests:
+            size, role = named[digest]
             r_off = self.string(role) if role else None
             fb.BlobStart(b)
             fb.BlobAddDigest(b, fb.CreateBlobDigest(b, fb.BlobHashAlgorithm.Sha256, digest))
@@ -1960,6 +1976,14 @@ class _Emitter:
         fb.ScenePackageAddBuildInfo(b, info)
         b.Finish(fb.ScenePackageEnd(b), file_identifier=b"PLIR")
         return container.write_wire(bytes(b.Output()), self.resources)
+
+    def _blob_table(self) -> dict[bytes, tuple[int, str]]:
+        """The scene's blobs and its texts' font files, which are bytes the package reads like any other."""
+        if not self._fonts:
+            return self.s._blobs
+        from palladion import files
+
+        return {**{d: (files.size(d.hex()), "font") for d in self._fonts}, **self.s._blobs}
 
     def track(self, node: int, pid: int, clips: list[N.Clip]) -> int:
         b = self.b

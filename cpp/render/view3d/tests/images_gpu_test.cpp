@@ -404,5 +404,38 @@ TEST(ImagesGpu, AFormulasSurfaceHasItsOwnPlaces) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A range given backwards turns the ways that a normal's image leans along, and not the normal: with the opposite lean the
+// surface is as it was.
+TEST(ImagesGpu, AFormulasRangeGivenBackwardsTurnsItsImage) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto ring = [&](std::array<float, 4> domain, U x, U y) {
+    scene::Draw3 d;
+    d.kind = scene::Draw3::Kind::Kernel;
+    d.kernel = {s.ring, s.ring_outputs, 1, {.4f}, 65, 17, {domain[0], domain[1], domain[2], domain[3]}};
+    d.model = {scene::Mat4{1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1}};
+    d.domain = schema::RadiometricDomain::SceneReferred;
+    d.material = {{1, 1, 1, 1}, 0, 1, {}};
+    d.double_sided = true;
+    d.maps.push_back(on(Kind::Normal, s.plain(x, y, 218)));
+    return d;
+  };
+  for (const Path& path : paths(*dev)) {
+    SCOPED_TRACE(path.name);
+    const auto picture = [&](scene::Draw3 d) {
+      d.translucent = path.lists;
+      return films.picture(s, {d}, path.how);
+    };
+    const Bytes as = picture(ring({0, 1, 0, 1}, 128, 218)), back = picture(ring({0, 1, 1, 0}, 128, 37)), wrong = picture(ring({0, 1, 1, 0}, 128, 218));
+    ASSERT_EQ(as.size(), back.size());
+    U apart = 0, far = 0;
+    for (std::size_t k = 0; k < as.size(); ++k) apart += std::abs(int(as[k]) - int(back[k])) > 4, far += std::abs(int(as[k]) - int(wrong[k])) > 4;
+    EXPECT_LT(apart, as.size() / 100);
+    EXPECT_GT(far, as.size() / 20);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 }  // namespace
 }  // namespace palladion::render::view3d::raster_test

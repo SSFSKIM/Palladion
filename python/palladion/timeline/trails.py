@@ -39,6 +39,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import PLACING
 from palladion.core import nodes as N
 from palladion.paint.node import carry
 from palladion.core import timing as T
@@ -47,7 +48,6 @@ from palladion.ir.schema_fb import ExprOp, PathVerb, PropertyId
 
 _FAR = 1e30  # the box of a trail with no samples: beyond any point, so a group's min and max pass it by
 _FLAT = 1e-30  # a determinant below this has no inverse: the trail is scaled to nothing
-_TRANSFORM = ("translation", "rotation", "angle", "scale")
 _SHAPE = ("geometry", "trim_start", "trim_end", "morph_progress")
 _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 _BOXES = ("anchor_box", "points_box")
@@ -289,7 +289,8 @@ class _Tracing:
         if keep and rest is not None:
             step(holder, lambda s: tuple(s.value), self.updater, self._during(b, rest))
         line = N.StepTrail(holder, holder, keep=keep, join="round", cap="round", type_name="TracedLine")
-        if sharp or node.cap != N.CAPS["butt"]:  # round where pieces meet, unless another was asked
+        if sharp or node.cap != N.CAPS["butt"] or "cap_style" in self.handle._stroke_forms:
+            # round where pieces meet, unless another was asked
             line.cap = node.cap
         if "joint_type" in self.handle._stroke_forms:
             line.join = node.join
@@ -380,7 +381,7 @@ def _reached(compiler, reads, captured: bool = False) -> tuple:
             continue
         n, row = r.node, None
         while n is not None and n is not r.frame:
-            take(n, _TRANSFORM)
+            take(n, PLACING)
             if n.avoid is not None:  # placed again by a pose of its own
                 rows[id(n)] = n
             if isinstance(n.parent, N._Container) and n.parent is not r.frame:
@@ -395,7 +396,7 @@ def _reached(compiler, reads, captured: bool = False) -> tuple:
                 for m in _tree(d):
                     if isinstance(m, N.Morph):
                         morphs[id(m)] = m
-                    take(m, _TRANSFORM + _SHAPE)
+                    take(m, PLACING + _SHAPE)
                     stack.extend(_reads([*_exprs_of(m, "points"), *_exprs_of(m, "components")]))
     return list(out.values()), list(morphs.values()), met, list(rows.values())
 

@@ -225,18 +225,19 @@ SEVERAL = {
     "move_along_moving_path": ("dot",),  # the path's own end is its edit's
     "parallel_operand": ("c",),  # c's target reads a, which the play moves
     "parallel_operand_after": ("c",),
-    "two_writers": ("a",),
-    "race_fade_then_edit": ("a",),
-    "race_edit_then_fade": ("a",),
-    "two_writers_last_finishes_first": ("a",),
     "two_paint_writers": ("a",),
-    "together_operand": ("b",),
-    "together_mobject_operand": ("a",),  # a mobject argument is an operand, a point read at the line is not
-    "together_nested": ("a", "b"),  # the fade's family holds a: Manim's fade, listed later, undoes the shift
     "tfc_source_faded_in": ("b",),  # another animation touches the source the copy is taken from
     "tfc_source_written": ("b",),
 }
 PAINT_ONLY = {"two_paint_writers"}
+# Two that move one object at once each move it here (`moves.py`); the release keeps what the one listed later
+# does: where the object's middle is after them.
+TOGETHER = {
+    "two_writers": (1.3, 1.0, 0.0),
+    "race_edit_then_fade": (1.3, 0.0, 0.0),
+    "two_writers_last_finishes_first": (1.3, 1.0, 0.0),
+    "together_nested": (1.3, 0.0, 0.0),
+}
 PAINT_FIELDS = {"fill_opacity", "stroke_opacity", "stroke_color"}
 # Refused where the base is right but a replay of the edit is not: the release's remap of a
 # ChangeSpeed under smooth (whose value at 1 is the int 1) leaves `a` where it began; under
@@ -245,7 +246,7 @@ UNDONE = {"speed_animate": ("a",)}
 # A group with lag_ratio=1 plays its members one after another here; the release's begins them
 # all at its start. Its end is checked against the package in test_narrated_reads.py.
 NATIVE = {"lagged_group_fade_after_move"}
-ANSWERED = sorted(set(CASES) - set(REFUSED) - set(SEVERAL) - set(UNDONE) - NATIVE)
+ANSWERED = sorted(set(CASES) - set(REFUSED) - set(SEVERAL) - set(TOGETHER) - set(UNDONE) - NATIVE)
 
 
 def _play(case: str):
@@ -349,6 +350,16 @@ def test_a_read_after_a_play_of_several_animations_is_refused_naming_separate_pl
                 assert _matches(case, n, k, before[n][k], v), (case, n, k, v)
         if case in PAINT_ONLY:
             assert refused == PAINT_FIELDS & set(got), (case, n, refused)
+
+
+@pytest.mark.parametrize("case", sorted(TOGETHER))
+def test_a_read_after_moves_of_one_object_at_once_answers_with_what_both_do(case):
+    s, o, before = _play(case)
+    for n in NAMES:
+        got = _each_read(getattr(o, n), n)
+        if n == "a":
+            assert _close(got.pop("center"), TOGETHER[case])
+        _answers_as_the_release(case, n, before[n], got)
 
 
 @pytest.mark.parametrize("case", sorted(UNDONE))
@@ -457,13 +468,20 @@ def test_a_transform_from_copy_reversed_marks_its_target_not_its_source():
 
 
 def test_a_read_after_a_play_of_several_animations_names_separate_plays_which_answer(pld_ir):
-    """`s.play(a.animate.shift(...), b.animate.next_to(a, ...))` then a read of `b`: refused (b
-    reads a, which the play moves), naming separate plays and that the timing changes; the
-    remedy as worded (one play each) answers both reads and builds. `a` answers."""
+    """`s.play(a.animate.shift(...), b.animate.next_to(a, ...))` then a read of `b`: placed where `a`
+    stood as the play started. Where one of them is in a group, nothing at the line says that: refused,
+    naming separate plays and that the timing changes; the remedy as worded (one play each) answers both
+    reads and builds. `a` answers."""
     s = Scene(fps=10)
     a, b = P.Square(), P.Circle()
     s.add(a, b)
     s.play(a.animate.shift(P.RIGHT), b.animate.next_to(a, P.UP))
+    assert _close(a.get_center(), (1.0, 0.0, 0.0)) and _close(b.get_center(), (0.0, 2.25, 0.0))
+    s.to_wire()
+    s = Scene(fps=10)
+    a, b, c = P.Square(), P.Circle(), P.Dot()
+    s.add(a, b, c)
+    s.play(P.AnimationGroup(a.animate.shift(P.RIGHT), c.animate.shift(P.UP)), b.animate.next_to(a, P.UP))
     assert _close(a.get_center(), (1.0, 0.0, 0.0))
     with pytest.raises(DiagnosticError) as e:
         b.get_center()
@@ -621,7 +639,8 @@ def test_a_replacement_beside_others_leaves_them_answering(pld_ir):
 
 def test_an_object_operand_no_other_animation_changes_answers(pld_ir):
     """`s.play(a.animate.next_to(b, UP), FadeIn(c))`: nothing moves `b`, so `a` answers beside
-    it. With `b` moving, `a` is refused, naming the point form, which answers."""
+    it. With `b` moving, `a` stands beside where `b` was; with `b` in a group that plays, it is
+    refused, naming the point form, which answers."""
     def made():
         s = Scene(fps=10)
         a, b, c = P.Square(), P.Circle(radius=0.5).shift(2 * P.RIGHT), P.Triangle().shift(2 * P.DOWN)
@@ -635,6 +654,10 @@ def test_an_object_operand_no_other_animation_changes_answers(pld_ir):
     assert r.returncode == 0, r.stderr
     s, a, b, c = made()
     s.play(a.animate.next_to(b, P.UP), b.animate.shift(P.LEFT))
+    assert _close(a.get_center(), (2.0, 1.75, 0.0)) and _close(b.get_center(), (1.0, 0.0, 0.0))
+    s.to_wire()
+    s, a, b, c = made()
+    s.play(a.animate.next_to(b, P.UP), P.AnimationGroup(b.animate.shift(P.LEFT), c.animate.shift(P.LEFT)))
     said = _refusal(a.get_center)
     assert "it is given an object, <Circle>" in said and "Or pass the point it reads, taken at this line" in said, said
     s, a, b, c = made()

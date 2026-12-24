@@ -27,7 +27,11 @@ Vec2d upright(const LaidOut& l, const SeeingCamera& now) {
   if (now.right == then.right && now.up == then.up) return {1, 0};
   constexpr double kSteep = 0.99619469809174553;  // cos 5 degrees: the layout looked straight up or down
   const Vec3d vertical = std::fabs(then.ahead[2]) > kSteep ? then.up : Vec3d{0, 0, 1};
-  const auto seen = [&](const SeeingCamera& c) { return Vec2d{dot(vertical, c.right), dot(vertical, c.up)}; };
+  // Seen exactly along itself it points nowhere; the picture's own up then, as atan2(0, 0) is no turn.
+  const auto seen = [&](const SeeingCamera& c) {
+    const Vec2d v{dot(vertical, c.right), dot(vertical, c.up)};
+    return std::hypot(v[0], v[1]) > 1e-12 ? v : Vec2d{0, 1};
+  };
   return unturned(unit(seen(then)), unit(seen(now)));
 }
 
@@ -44,10 +48,6 @@ Place place_of(const LaidOut& l, double distance) {
 }
 
 }  // namespace
-
-const char* stands_name(schema::Stands s) {
-  return s == schema::Stands::World ? "in the world" : s == schema::Stands::Flat ? "flat" : "fixed";
-}
 
 std::array<double, 6> after(const std::array<double, 6>& a, const std::array<double, 6>& b) {
   return {a[0] * b[0] + a[2] * b[1],        a[1] * b[0] + a[3] * b[1],

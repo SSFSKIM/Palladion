@@ -39,6 +39,21 @@ TEST(PathHasher, EveryLengthOfAChunkAndPastItIsThePublicHash) {
   EXPECT_GT(n.alone, 0u);  // those longer than a chunk
 }
 
+TEST(PathHasher, WidthsAreInTheHashWhereThereAreAny) {
+  const Path p(3, 5, 1);
+  const std::vector<float> widths{1, 2, 3, 4, 5}, others{1, 2, 3, 4, 6};
+  const Hash with = path32_hash(p.verbs, p.points, nullptr, widths);
+  EXPECT_NE(with, p.hash());
+  EXPECT_NE(with, path32_hash(p.verbs, p.points, nullptr, others));
+  detail::PathHasher hasher;
+  Hash got, plain;
+  hasher.add(p.verbs, p.points, &got, widths);
+  hasher.add(p.verbs, p.points, &plain);
+  hasher.finish();
+  EXPECT_EQ(got, with);
+  EXPECT_EQ(plain, p.hash());
+}
+
 TEST(PathHasher, AnyNumberOfPathsOfOneLengthAndTheHasherUsedAgain) {
   detail::PathHasher hasher;
   for (std::size_t points : {0, 3, 12, 40, 119})

@@ -169,14 +169,48 @@ def test_a_picture_turns_and_mirrors_with_its_points() -> None:
 
 
 def test_a_line_keeps_its_gradient_where_it_goes() -> None:
-    from palladion.mobject.svg import _affine
+    from palladion.paint.node import affine
 
     line = np.array([[0, 0], [2., 2], [1, 1]])
-    assert _affine(line, line + [0, 1]) == pytest.approx((1, 0, 0, 1, 0, 1))
-    assert _affine(line, line @ np.array([[0, 1], [-1, 0]])) == pytest.approx((0, 1, -1, 0, 0, 0))
+    assert affine(line, line + [0, 1]) == pytest.approx((1, 0, 0, 1, 0, 1))
+    assert affine(line, line @ np.array([[0, 1], [-1, 0]])) == pytest.approx((0, 1, -1, 0, 0, 0))
 
 
 def test_a_picture_takes_a_layers_words() -> None:
     clip, mask = P.Circle(), P.Square()
     fox = P.SVGMobject(WALKER, clip=clip, mask=mask, blend="screen", opacity=.5)
     assert fox.clip is clip and fox.mask is mask and fox.get_opacity() == .5 and fox.node.blend == fb.BlendMode.Screen
+
+
+def test_a_line_keeps_its_widths_with_its_points(tmp_path) -> None:
+    art = svg(tmp_path, '<path id="line" fill="none" stroke="#000" stroke-width="4" data-widths="0 .5 1 1.5 .25" '
+                        'd="M10 10C20 10 30 20 40 20L60 20"/><path id="even" stroke="#000" d="M10 50L60 50"/>')
+    drawing = P.SVGMobject(art, height=4)
+    line = drawing["line"]
+    assert np.allclose(line.node.widths, [0, .5, 1, 1.5, .25]) and drawing["even"].node.widths is None
+    copy = line.copy()  # out of the drawing's frame, so its points are written, all of them cubics
+    line.rotate(.5).scale(2)
+    for one in (line, copy):
+        assert one.node.widths.size == one.node.points.size // 2
+        assert np.allclose(one.node.widths, [0, .5, 1, 1.5, 1.5 - 1.25 / 3, .25 + 1.25 / 3, .25])
+    line.reverse_points()
+    assert np.allclose(line.node.widths, one.node.widths[::-1])
+    line.insert_n_curves(2)
+    assert np.allclose(line.node.widths[::3], [.25, .875, 1.5, .75, 0])
+    with pytest.warns(SvgWarning, match="is even"):
+        copy = copy.get_subcurve(.2, .6)
+    assert copy.node.widths is None
+
+
+def test_light_goes_with_a_shape_whose_curves_are_written_anew(tmp_path) -> None:
+    """A shape's node has the file's own curves until an edit writes its points, all of them cubics."""
+    drawing = P.SVGMobject(svg(tmp_path, '<path id="leaf" fill="#4a8" d="M10 10Q30 5 30 20L25 30Q5 30 10 10Z"/>'
+                                         '<rect id="box" x="60" y="20" width="5" height="9"/>'), height=4)
+    drawing.set_light(P.Lamp((3, 3)))
+    for name in ("leaf", "box"):
+        one = drawing[name]
+        two = one.copy().shift(P.UP).scale(2)
+        assert two.node.points.size != one.node.points.size and two.node.lit.body is one.node.lit.body
+        a, b, c, d, e, f = two.node.lit.now(two.node)  # to the drawing as it was lit
+        x, y = np.subtract(two.get_critical_point(P.UR), two.node.base("translation"))[:2]
+        assert np.allclose((a * x + c * y + e, b * x + d * y + f), one.get_critical_point(P.UR)[:2], atol=1e-5)

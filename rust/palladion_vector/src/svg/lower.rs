@@ -51,12 +51,13 @@ pub struct Draw {
 }
 
 /// What of an outline is painted.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Ink {
     Fill(FillRule),
     /// The width applies in the draw's own space, which no map above it stretches unevenly. Strokes with dashes
     /// or other joins, and those that are stretched, come as the fill of their outline.
-    Stroke { width: f64, cap: Cap, join: Join },
+    /// `widths` are shares of the width, one for each point of the outline.
+    Stroke { width: f64, cap: Cap, join: Join, widths: Option<Widths> },
 }
 
 /// A paint with nothing left to look up.
@@ -345,7 +346,20 @@ impl Lower<'_> {
                 opacity *= if s.dash.len() % 2 == 0 { on / s.dash.iter().sum::<f64>() } else { 0.5 };
                 s.dash.clear();
             }
+            let points = |el: &PathEl| match el {
+                PathEl::MoveTo(_) | PathEl::LineTo(_) => 1,
+                PathEl::QuadTo(..) => 2,
+                PathEl::CurveTo(..) => 3,
+                PathEl::ClosePath => 0,
+            };
+            if s.widths.as_ref().is_some_and(|w| w.len() != p.outline.elements().iter().map(points).sum::<usize>()) {
+                self.altered.push(Remark { what: "data-widths that are not one for each point, drawn as an even stroke".into(), node: id });
+                s.widths = None;
+            }
             let (outline, ink) = stroked(&p.outline, &s, to);
+            if s.widths.is_some() && matches!(ink, Ink::Fill(_)) {
+                self.altered.push(Remark { what: "a dashed or stretched line's widths, drawn as an even stroke".into(), node: id });
+            }
             Some(draw(outline, ink, self.paint(&s.paint, opacity, id)?))
         });
         let both = if p.stroke_first { [stroke, fill] } else { [fill, stroke] };
@@ -959,10 +973,11 @@ fn graded(items: &[Item]) -> bool {
 impl Draw {
     /// A box around what it paints, in its own space.
     fn extent(&self) -> Option<Rect> {
-        let more = match self.ink {
+        let widest = |widths: &Option<Widths>| widths.iter().flat_map(|w| w.iter()).fold(1.0f32, |a, &b| a.max(b));
+        let more = match &self.ink {
             Ink::Fill(_) => 0.0,
-            Ink::Stroke { width, join: Join::Miter(limit), .. } => width / 2.0 * limit.max(2f64.sqrt()),
-            Ink::Stroke { width, .. } => width / 2.0 * 2f64.sqrt(),
+            Ink::Stroke { width, join: Join::Miter(limit), widths, .. } => width * f64::from(widest(widths)) / 2.0 * limit.max(2f64.sqrt()),
+            Ink::Stroke { width, widths, .. } => width * f64::from(widest(widths)) / 2.0 * 2f64.sqrt(),
         };
         (!self.outline.is_empty()).then(|| self.outline.bounding_box().inflate(more, more))
     }
@@ -1241,14 +1256,14 @@ fn inside(node: NodeId, items: Vec<Item>, by: Vec<Item>) -> Vec<Item> {
     let Some(all) = extent(&by) else { return Vec::new() };
     if let [Item::Draw(d)] = &items[..] {
         // A flood over all of it colours it.
-        if let (Ground::Color(c), Ink::Fill(_), Some(_)) = (&d.paint, d.ink, moved(d.place)) {
+        if let (Ground::Color(c), Ink::Fill(_), Some(_)) = (&d.paint, &d.ink, moved(d.place)) {
             let r = d.outline.bounding_box();
             if d.outline == r.to_path(0.1) && holds(r + d.place.translation(), all) {
                 return faded(node, recolored(&by, *c, false), d.opacity);
             }
         }
         // A shape in one colour through a paint over all of it has that paint, in its colour.
-        if let ([Item::Draw(over)], Ground::Color(c), Ink::Fill(rule)) = (&by[..], &d.paint, d.ink) {
+        if let ([Item::Draw(over)], Ground::Color(c), &Ink::Fill(rule)) = (&by[..], &d.paint, &d.ink) {
             let paint = recolored(std::slice::from_ref(&Item::Draw(over.clone())), *c, false);
             let [Item::Draw(over)] = &paint[..] else { unreachable!("a draw stays one") };
             if let Some(made) = through(over, d.place * d.outline.clone(), rule, d.opacity) {
@@ -1296,9 +1311,10 @@ fn masked(node: NodeId, items: Vec<Item>, by: Vec<Item>) -> Vec<Item> {
 fn silhouette(items: &[Item]) -> Option<Region> {
     let one = |item: &Item| match item {
         Item::Draw(d) => {
-            let region = match d.ink {
-                Ink::Fill(rule) => Region::new(d.outline.clone(), rule),
-                Ink::Stroke { width, cap, join } => {
+            let region = match &d.ink {
+                &Ink::Fill(rule) => Region::new(d.outline.clone(), rule),
+                Ink::Stroke { widths: Some(_), .. } => return None,
+                &Ink::Stroke { width, cap, join, widths: None } => {
                     let size = d.outline.bounding_box();
                     let fine = 1e-4 * size.width().max(size.height()).max(width);
                     let outline = kurbo::stroke(&d.outline, &style(width, cap, join), &Default::default(), fine);
@@ -1423,7 +1439,7 @@ fn seamed(path: &BezPath, s: &Stroke) -> bool {
 /// What is drawn of a stroke: the path itself, or the outline of its stroke to fill.
 pub(super) fn stroked(path: &BezPath, s: &Stroke, to: Affine) -> (BezPath, Ink) {
     if even(to) && s.dash.is_empty() && !matches!(s.join, Join::MiterClip(_)) && !seamed(path, s) {
-        return (path.clone(), Ink::Stroke { width: s.width, cap: s.cap, join: s.join });
+        return (path.clone(), Ink::Stroke { width: s.width, cap: s.cap, join: s.join, widths: s.widths.clone() });
     }
     let mut style = style(s.width, s.cap, s.join);
     if !s.dash.is_empty() {

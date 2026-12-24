@@ -289,6 +289,31 @@ TEST(Storyboard, AnActionTheScriptGaveATimeFollowsNone) {
   }
 }
 
+TEST(Storyboard, ASoundIsARowAtItsEvent) {
+  constexpr std::int64_t s = palladion::eval::kFlicksPerSecond;
+  et::Package p;
+  std::array<std::uint8_t, 32> bytes{};
+  auto blob = std::make_unique<S::BlobT>();
+  blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(bytes));
+  blob->size = 1000;
+  p.pkg->blobs.push_back(std::move(blob));
+  const std::uint32_t a = p.path(0, et::unit_square());
+  const std::uint32_t grow = p.frames(kSecond, "grow"), rest = p.frames(kSecond);
+  p.t().root = p.seq({grow, rest});
+  p.tween(a, P::Translation, grow, constant({0, 0, 0}), constant({1, 0, 0}));
+  auto sound = [&](const char* name, std::int64_t offset, std::int64_t delay) {
+    auto c = std::make_unique<S::SoundClipT>();
+    c->interval = grow, c->at_end = true, c->offset = offset, c->delay = delay, c->name = name;
+    p.pkg->composition->sounds.push_back(std::move(c));
+  };
+  sound("rise.wav", 0, -s / 4), sound("tap.wav", -s / 2, 0), sound("late.wav", 5 * s, 0);
+  const std::string md = markdown(p);
+  const std::size_t grows = md.find("| grow |"), tap = md.find("| 30 | 0:00.5 |  | sound |  | tap.wav |"),
+                    rise = md.find("| 60 | 0:01.0 |  | sound |  | rise.wav (begins 0.2 s before) |"),
+                    late = md.find("| 119 | 0:01.9 |  | sound |  | late.wav (begins after the last frame: not heard) |");
+  EXPECT_TRUE(grows < tap && tap < rise && rise < late && late != std::string::npos) << md;
+}
+
 TEST(Storyboard, TheWordsBesideThePicturesAndTheWordAnActionIsPinnedTo) {
   for (const bool measured : {true, false}) {
     et::Package p;

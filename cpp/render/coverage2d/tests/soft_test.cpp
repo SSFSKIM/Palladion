@@ -51,7 +51,7 @@ Overlay draw(std::vector<Draw2> draws, int W, int H, SoftStore* store = nullptr,
   v.steps.emplace_back();
   b.view(std::move(v));
   b.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups), over_scene);
-  const CpuFrame frame(b.finish(), W, H, {}, .05f, Keys::Write, nullptr, nullptr, store);
+  const CpuFrame frame(b.finish(), W, H, {}, kCurveTolerance, Keys::Write, nullptr, nullptr, store);
   CpuExecutor by;
   return frame.sizes(0, by).finish();
 }
@@ -297,6 +297,12 @@ TEST(Soft, AStrokeIsBentWithItsPicture) {
   double across = 0;
   for (int x = 0; x < 64; ++x) across += pixel(got, 64, x, 32)[3];
   EXPECT_NEAR(across, 6, .02);
+  // One that is wider at its points than the stroke says is as wide, and not cut at the even one's reach.
+  line.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1}, {{0, -10}, {0, 10}}, {8, 8}));
+  const Overlay wide = draw({soft({line}, {.01, .01}, {3, 0, 0, 1, 0, 0}, Vec4{0, 0, 0, 1})}, 64, 64);
+  across = 0;
+  for (int x = 0; x < 64; ++x) across += pixel(wide, 64, x, 32)[3];
+  EXPECT_NEAR(across, 48, .05);
 }
 
 TEST(Soft, ABellsWeightsAddUpToOne) {
@@ -348,7 +354,7 @@ TEST(Soft, AGroupThatLetsNothingThroughMakesNoPictures) {
     SoftStore store;
     const auto frame = b.finish();
     EXPECT_EQ(pictures_of(*frame, 0, 128, 96, {}, store).size(), opacity ? 2u : 1u);
-    const CpuFrame records(frame, 128, 96, {}, .05f, Keys::Skip, nullptr, nullptr, &store);
+    const CpuFrame records(frame, 128, 96, {}, kCurveTolerance, Keys::Skip, nullptr, nullptr, &store);
     CpuExecutor by;
     EXPECT_EQ(records.sizes(0, by).paints().pictures.size(), opacity ? 2u : 1u);
   }

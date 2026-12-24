@@ -16,9 +16,9 @@ using P = schema::PropertyId;
 // stroke scaling, a path's whole visible range, no dash offset, a morph at its
 // source. Geometry has no components: only a warp clip writes it (C3 AD8). A glyph
 // draws its own item, choice 0 (C3 AD9). A paint rank of 0: node order decides. A lamp of one
-// lumen, a sky white at the horizon and below it. No skew, and the node's own place in the paint
-// order. A layer plain flat, of no distance, as bright as drawn; a lens with no aperture, sharp at 20 units. Visible,
-// Choice, Order and WorldChoice are discrete (C3 AD13).
+// lumen, a sky white at the horizon and below it. No skew, and the node's own place in the paint order. A layer plain
+// flat, of no distance, as bright as drawn; a lens with no aperture, sharp at 20 units. Visible, Choice, Order and
+// WorldChoice are discrete (C3 AD13).
 constexpr PropertyInfo kRows[] = {
     {P::Translation, "translation", 3, {0, 0, 0, 0}},
     {P::Rotation, "rotation", 4, {0, 0, 0, 1}},
@@ -65,6 +65,14 @@ constexpr PropertyInfo kRows[] = {
     {P::ShaderReach, "shader_reach", 1, {0}},
     {P::Skew, "skew", 3, {0, 0, 0}},
     {P::Order, "order", 1, {0}, true},
+    {P::FieldOffset, "field_offset", 1, {0}},
+    {P::FieldSoftness, "field_softness", 1, {0}},
+    {P::FieldWeight, "field_weight", 1, {1}},
+    {P::FormMelt, "form_melt", 1, {0}},
+    {P::LampReach, "lamp_reach", 1, {0}},
+    {P::LightGain, "light_gain", 1, {1}},
+    {P::LightAt, "light_at", 1, {0}},
+    {P::LightSoftness, "light_softness", 1, {0}},
     {P::WorldChoice, "world_choice", 1, {0}, true},
     {P::Distance, "distance", 1, {0}},
     {P::Brightness, "brightness", 1, {1}},

@@ -227,6 +227,16 @@ void draw_dashes(const Spline& spline, std::span<const Dash> dashes, const Span*
           joins = cut.from.index == sp.first || (joint->index == spline.size() - 1 && cut.from.index == 0);
       }
       if (joins) {
+        if (const auto n = std::size_t(out.each()); n) {
+          // Through the seam the distance along goes on.
+          if (out.carries & bit(Number::Along)) {
+            const std::size_t at = points / 2 * n + std::size_t(out.place(Number::Along));
+            const double on = out.numbers[at - n] - out.numbers[at];
+            for (std::size_t k = at; k < out.numbers.size(); k += n) out.numbers[k] = out.numbers[k] + on;
+          }
+          const auto from = out.numbers.begin() + std::ptrdiff_t(points / 2 * n);
+          out.numbers.erase(from, from + std::ptrdiff_t(n));
+        }
         out.verbs.erase(out.verbs.begin() + std::ptrdiff_t(verbs));
         out.points.erase(out.points.begin() + std::ptrdiff_t(points), out.points.begin() + std::ptrdiff_t(points + 2));
       }

@@ -12,19 +12,22 @@ answers (`.live`, `.always`, `.animate`); a read in Python gives the same corner
 from __future__ import annotations
 
 import weakref
+from dataclasses import replace
 
 import numpy as np
 
 from palladion.core import Group as _CoreGroup
 from palladion.core import Tracker
 from palladion.expr import Expr
-from palladion.mobject.copying import SHADOW
+from palladion.glyphs.structure import ask_structure
+from palladion.mobject.baseline import MIDDLE
+from palladion.mobject.copying import LATER, SHADOW, in_copy
 from palladion.mobject.frame import Placed, frame_of
 from palladion.mobject.handle import Mobject, is_taken, is_view
 from palladion.mobject.membership import held, owner_of
 from palladion.mobject.owner import Owner
 from palladion.mobject.typeset import Typeset
-from palladion.mobject.values import fold
+from palladion.mobject.values import fold, is_expr
 from palladion.tex.numbers import DecimalNumber
 from palladion.text import Text
 from palladion.text.text import EM_PER_FONT_SIZE
@@ -35,7 +38,6 @@ from .fitting import _scene_scale
 from .rooms import Room, corners
 
 SPACE, TOUCH = .28, .07  # of an em: between two parts, and where the words written end without a space
-MIDDLE = .34             # of an em above the baseline: where a drawing among the words has its middle
 
 
 class Readout(Owner):
@@ -77,10 +79,10 @@ class Readout(Owner):
                     _colour(p, color)
         lines = [_Line(m) for m in written if isinstance(m, Mobject)]
         em = max(line.em for line in lines) or size * EM_PER_FONT_SIZE
-        right, boxes = None, []
+        right, boxes, space = None, [], _space(written)
         for k, line in _with_lines(parts, lines):
             if right is not None:
-                right += (SPACE if _spaced(parts, last, k) else TOUCH) * em
+                right += (space if _spaced(parts, last, k) else TOUCH) * em
             boxes.append(line.put(0. if right is None else right, em))
             right, last = boxes[-1][2], k
         a = np.array(boxes)
@@ -110,6 +112,16 @@ class Readout(Owner):
         super()._copied()
         self._room._parents[id(self)] = weakref.ref(self)
         self._played = SHADOW[0] > 0
+        if self._gaps.most and LATER and LATER[-1] is not None:
+            LATER[-1].append(self)
+
+    def _complete_copy(self, memo: dict) -> None:
+        """In a copy an author makes, whose numbers have values of their own: so are the places of what comes after them."""
+        first, self._gaps = self._gaps, _Gaps()
+        for gap, most in first.most.items():
+            memo[id(gap)] = own = Tracker(label="gap")
+            own.value = in_copy(gap.base("value"), memo)
+            self._gaps.most[own] = most
 
     def _still_edited(self) -> bool:
         return not (is_taken(self) or self.__dict__.get("_played"))
@@ -203,7 +215,7 @@ class Readout(Owner):
 
 class _Gaps:
     """For each store of what a number of a line lacks of its widest value: the most it lacks. A copy of
-    the line shares them, as the places of its parts read them."""
+    the line that nothing draws shares them, as the places of its parts read them."""
 
     def __init__(self) -> None:
         self.most: dict = {}
@@ -225,9 +237,18 @@ def _size_beside(p) -> float:
     return (em if p._KIND == "text" else .9 * em) / EM_PER_FONT_SIZE
 
 
+def _space(parts) -> float:
+    """The room between two parts, in ems: of a face for code, what a space of its own leaves."""
+    words = next((p for p in parts if isinstance(p, Text)), None)
+    if words is None or words.node.style.font_family in ("Noto Serif", "Palladion Text"):
+        return SPACE
+    a, b = ask_structure(replace(words._request(), source="n n")).items
+    return b.ink[0] - a.ink[2]
+
+
 def _colour(p, color) -> None:
     """Gives a number, an equation or a text the line's colour, but for what of it has a colour of its own."""
-    white = [m for m in p.get_family() if m.get_color() == WHITE]
+    white = [m for m in p.get_family() if not any(map(is_expr, c := m.get_color())) and c == WHITE]
     if len(white) == len(p.get_family()):
         p.set_color(color)
     else:

@@ -1,12 +1,14 @@
 // The shaders a package brings, opened once with it (C12 N6): their code as modules of the GPU layer, and what a frame
 // needs of each to give it its values. An Owner's work, off every frame's path.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "palladion/gpu/gpu.h"
@@ -19,6 +21,14 @@ namespace palladion::render::package {
 
 using ResourceFn = std::function<std::span<const std::uint8_t>(const ir::Hash&)>;
 
+/// The passes of a call that has several, at one output's size: each one's own extent, the last the result's.
+struct Passes {
+  std::vector<std::array<std::uint32_t, 2>> each;
+  bool sized = false;  // by the author's own rule; else all as the result
+};
+/// A shader's rule for them, opened (cpp/shaderc passes.h).
+class PassRules;
+
 /// One shader's code inside one of the engine's kernels.
 struct Shader {
   ir::Hash program;                     // ShaderCall::program of its calls
@@ -26,6 +36,7 @@ struct Shader {
   std::set<schema::TexelFormat> formats;  // a DataTexel's: what the package's nodes store it in
   std::string name;                     // the type's, for people
   std::shared_ptr<const gpu::ShaderModule> module;
+  std::shared_ptr<PassRules> passes;    // of a shader that has several; else null
   std::shared_ptr<const schema::BakedShader> row;  // a copy: a video's remembered plan holds this, and no opened scene
 };
 
@@ -42,6 +53,10 @@ class Package {
   std::int64_t find(const scene::ShaderCall& call) const;
   /// The place of a shader of another package that this one was joined from, by its code; or -1.
   std::int64_t find(const Shader& shader) const;
+  /// How a call runs where the output is so large: null for a shader that runs once. The same answer for the same numbers and
+  /// size, and most often a remembered one. Throws std::runtime_error, with the shader's name, for a count or a size that is
+  /// not made, and for a call that is none of this package's.
+  std::shared_ptr<const Passes> passes(const scene::ShaderCall& call, std::uint32_t width, std::uint32_t height, double frame_height) const;
   const std::vector<Shader>& shaders() const { return shaders_; }
   /// What the engines that built them wrote round them (Baked.shader_build): it enters the render epoch, and nothing else
   /// says that a package built again draws other pixels.

@@ -7,8 +7,8 @@ import json
 import struct
 import math
 import os
-import struct
 import subprocess
+from fractions import Fraction
 from pathlib import Path as File
 
 import pytest
@@ -93,3 +93,47 @@ def test_what_is_not_on_the_scene_is_named() -> None:
         s.to_wire()
     with pytest.raises(ValueError, match="stands in"):
         WorldLayer(START, "nowhere")
+
+
+def keys(pld_ir, folder, wire: bytes, frames: str) -> list[str]:
+    (folder / "k.wire").write_bytes(wire)
+    built = subprocess.run([pld_ir, "build", str(folder / "k.wire"), "-o", str(folder / "k.pldn")], capture_output=True, text=True)
+    assert built.returncode == 0, built.stdout + built.stderr
+    out = subprocess.run([pld_ir, "keys", str(folder / "k.pldn"), "--frames", frames], capture_output=True, text=True)
+    assert out.returncode == 0, out.stdout + out.stderr
+    return [json.loads(line)["frame_key"] for line in out.stdout.splitlines()]
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_one_frames_own_wire_has_what_the_layouts_were_made_from(pld_ir, tmp_path, asked) -> None:
+    """The camera moves before and after the moment of a layout, the view group too; a second entry begins as seen."""
+    s = Scene(fps=10)
+    a, b, c = s.beat(1), s.beat(1), s.beat(1)
+    s.timeline = s.seq(a, b, c)
+    camera, view, layer = Camera(key="camera"), Group(key="view"), Group(key="layer")
+    camera.vertical_fov, camera.translation = 2 * math.atan(4 / 20), (0.0, 0.0, 20.0)
+    camera.tween("translation", to=(3.0, 0.0, 20.0), during=a)
+    camera.tween("translation", start=(3.0, 0.0, 20.0), to=(5.0, 1.0, 18.0), during=c)
+    view.tween("translation", to=(0.0, 1.0, 0.0), during=a)
+    view.tween("translation", start=(0.0, 1.0, 0.0), to=(0.0, 0.0, 0.0), during=c)
+    s.add(camera, view)
+    s.view_group = view
+    view.add(layer)
+    layer.world = (WorldLayer(a.end), WorldLayer(b.end, "fixed", as_seen=True))
+    layer.world_choice, layer.distance = 1, 10.0
+    step = s.beat(0)
+    s.timeline = s.par(s.timeline, s.seq(s.beat(2), step))
+    layer.tween("world_choice", start=(1,), to=(2,), during=step)
+    square = Path(*SQUARE)
+    square.fill_opacity = 1
+    layer.add(square)
+    if asked:  # by a flat drawing, in place of being shown
+        flat = Path(*SQUARE)
+        flat.fill_opacity = 1
+        flat.translation = (layer.read_seen(4), layer.read_seen(5), 0.0)
+        view.add(flat)
+        layer.visible = 0
+    whole = s.to_wire()
+    want = keys(pld_ir, tmp_path, whole, "0:30")
+    for f in (0, 5, 10, 15, 20, 25, 29):
+        assert keys(pld_ir, tmp_path, s.to_wire(at=Fraction(f, 10)), f"{f}:{f + 1}") == [want[f]], f

@@ -59,7 +59,7 @@ class PaintedShape(VMobject):
         uses = [(p, u) for p in ("fill_paint", "stroke_paint") if (u := getattr(self.node, p)) is not None
                 and u.unit == "user" and isinstance(u.place, tuple)]
         if uses and old is not None and len(old) == len(new) and len(new) and new.dtype != object:
-            m = _affine(old[:, :2], new[:, :2])
+            m = _gradients.affine(old[:, :2], new[:, :2])
             for p, u in uses:
                 setattr(self.node, p, replace(u, place=_gradients._through(m, u.place)))
 
@@ -69,24 +69,43 @@ class PaintedShape(VMobject):
             super()._set_paint(name, value)
 
 
-def _affine(old: np.ndarray, new: np.ndarray) -> tuple:
-    """The affine map that takes the points `old` to `new`, as a paint's place has it. Points on one line, or at one place,
-    do not say what becomes of the rest: it is turned and scaled as they are."""
-    a, b = old.mean(0), new.mean(0)
-    u, s, vt = np.linalg.svd(old - a, full_matrices=False)
-    rank = int(np.sum(s > 1e-9 * max(s[0], 1e-300))) if len(s) else 0
-    if rank == 2:
-        m = vt.T @ np.diag(1 / s) @ u.T @ (new - b)
-    elif rank == 1:
-        along, to = vt[0], (u[:, 0] @ (new - b)) / s[0]
-        m = np.outer(along, to) + np.outer((-along[1], along[0]), (-to[1], to[0]))
-    else:
-        m = np.identity(2)
-    return (*m.reshape(-1).tolist(), *(b - a @ m).tolist())
-
-
 class SVGShape(PaintedShape):
     """A shape of an SVG file: a path like any other. Its node keeps the file's own curves until an edit writes its points."""
+
+    _widths = None  # its stroke's at each of its points, as shares of the stroke's width; None where that is even
+
+    def _lower_to_node(self) -> None:
+        super()._lower_to_node()
+        if self._widths is None:
+            return
+        if len(self._widths) != len(self._pts):
+            self._made_even()
+        spans = self._structure(self._pts) if self._widths is not None else ()
+        # A move to each part's start and three points a curve, as the node has them.
+        kept = [k for a, b in spans for k in (a, *(j for i in range(a, b, 4) for j in (i + 1, i + 2, i + 3)))]
+        self.node.widths = self._widths[kept].astype(np.float32) if kept else None
+
+    def _made_even(self) -> None:
+        warnings.warn(f"{self!r}: its points are others now, and its stroke, which changed its width along them, is even",
+                      SvgWarning, stacklevel=3)
+        self._widths = self.node.widths = None
+
+    def _become_partial(self, vmobject, a: float, b: float):
+        if self._widths is not None and not (a <= 0 and b >= 1):
+            self._made_even()
+        return super()._become_partial(vmobject, a, b)
+
+    def _reverse_points(self) -> None:
+        if self._widths is not None:
+            self._widths = self._widths[::-1]
+        self._drawn_points = self._drawn_points[::-1]  # none of them moved, so its paints stay
+        super()._reverse_points()
+
+    def insert_n_curves(self, n: int):
+        if self._widths is not None and len(self._widths) == len(self._points):
+            beside = np.column_stack([self._widths, np.zeros((len(self._widths), 2))])
+            self._widths = self.insert_n_curves_to_point_list(n, beside)[:, 0]
+        return super().insert_n_curves(n)
 
     def __init__(self, node, points, breaks):
         Mobject.__init__(self, node)
@@ -94,6 +113,11 @@ class SVGShape(PaintedShape):
         self._pts, self._breaks = points, breaks
         self._alias = self._alias_closed = frozenset()
         self._drawn_points = points
+
+
+def _raised(verbs, points, widths) -> np.ndarray:
+    """An outline's widths as `cubics` has its points."""
+    return cubics(verbs, np.column_stack([points, widths]))[0][:, 2]
 
 
 def cubics(verbs, points) -> tuple[np.ndarray, tuple]:
@@ -117,14 +141,16 @@ def cubics(verbs, points) -> tuple[np.ndarray, tuple]:
         elif v == 3:
             a, b, c = points[k:k + 3]
             k += 3
-        elif np.array_equal(at, first):
+        elif np.array_equal(at[:2], first[:2]):
             continue
         else:
             a, b, c = at + (first - at) / 3, at + 2 * (first - at) / 3, first
         out.append((at, a, b, c))
         at = c
-    flat = np.array(out, float).reshape(-1, 2)
-    return np.column_stack([flat, np.zeros(len(flat))]), tuple(dict.fromkeys(b for b in breaks if b < len(flat)))
+    flat = np.array(out, float).reshape(-1, points.shape[1])
+    if points.shape[1] == 2:
+        flat = np.column_stack([flat, np.zeros(len(flat))])
+    return flat, tuple(dict.fromkeys(b for b in breaks if b < len(flat)))
 
 
 class _Build:
@@ -166,6 +192,8 @@ class _Build:
         if n.kind == "Path2D":
             outline = self.p.outlines[n.outline]
             h = SVGShape(self.path(i, n), *cubics(outline.verbs, outline.points))
+            if outline.widths is not None:
+                h._widths = _raised(outline.verbs, outline.points, outline.widths)
         else:
             h = Layer._of(self.group(i, n))
             self.members(i, h)
@@ -188,7 +216,7 @@ class _Build:
             node.fill_paint = PaintUse(node.fill_paint.node, n.fill_paint.place, "user")
         else:
             o = self.p.outlines[n.outline]
-            node = PathNode(o.verbs, o.points, key=n.key, fill_rule="evenodd" if n.even_odd else "nonzero", label=n.label or "", **style)
+            node = PathNode(o.verbs, o.points, widths=o.widths, key=n.key, fill_rule="evenodd" if n.even_odd else "nonzero", label=n.label or "", **style)
             if n.fill_paint is not None:
                 node.fill_paint = PaintUse(self.paint(n.fill_paint.node), n.fill_paint.place, "user")
         if n.stroke_paint is not None:

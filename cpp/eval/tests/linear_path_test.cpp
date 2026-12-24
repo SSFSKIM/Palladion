@@ -7,6 +7,7 @@
 #include "palladion/eval/linear_path.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/reads.h"
+#include "../src/scene_impl.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -347,6 +348,36 @@ TEST(PathSwitch, ItDrawsTheChosenSourceAsTheNodesOwn) {
     ASSERT_TRUE(n.geometry.path && own.geometry.path) << f;
     EXPECT_TRUE(same_bits(n.geometry.path->points, own.geometry.path->points)) << "frame " << f << " choice " << k;
     EXPECT_EQ(n.local_bounds.max[0], own.local_bounds.max[0]);
+  }
+}
+
+/// A stroke's widths are those of the source it draws, and its reach is by the widest any of them gets (C2).
+TEST(PathSwitch, ASourceBringsItsWidths) {
+  Package s;
+  const auto brush = path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 4, 0, 4, 4}, {0, 3, 0.5f});
+  std::vector<S::PathSourceUnion> k;
+  k.push_back(source(resource(s, unit_square())));
+  k.push_back(source(resource(s, brush)));
+  const auto own = s.path(0, brush), node = s.path_switch(0, std::move(k)), plain = s.path(0, unit_square());
+  for (const auto i : {own, node, plain}) {
+    s.base(i, P::StrokeWidth, constant({0.1})), s.base(i, P::StrokeOpacity, constant({1}));
+    s.base(i, P::TrimEnd, constant({0.75}));
+  }
+  const auto now = s.frames(0);
+  s.t().root = s.seq({s.frames(2), now, s.frames(2)});
+  s.base(node, P::Choice, constant({1}));
+  s.tween(node, P::Choice, now, from_current(), constant({2}));
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 0; f < 4; ++f) {
+    const EvaluatedScene at = e->evaluate(f * s.frame);
+    const EvaluatedNode &n = at.nodes[node], &as = at.nodes[f < 2 ? plain : own];
+    ASSERT_TRUE(n.geometry.path && as.geometry.path) << f;
+    EXPECT_EQ(n.geometry.path->widths, as.geometry.path->widths) << f;
+    EXPECT_EQ(n.geometry.path->widths.empty(), f < 2);
+    EXPECT_EQ(stroke_reach(impl_of(*e), n, node), stroke_reach(impl_of(*e), at.nodes[own], own));
   }
 }
 

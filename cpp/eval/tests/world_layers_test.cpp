@@ -360,5 +360,24 @@ TEST(WorldLayers, ACameraThatShowsNoLayerIsNamed) {
   EXPECT_FALSE(SeeingCamera::of(flat, 0.4, {}, 20, 8, {}, why));
 }
 
+TEST(WorldLayers, ACameraThatLooksAlongTheVerticalTurnsNoLayer) {
+  const auto turn = [](const SeeingCamera& then, const SeeingCamera& now) {
+    const auto m = seen_by(lay_out(Stands::World, std::nullopt, {0, 0}, then, 20), now, 20).map.affine;
+    return std::atan2(m[1], m[0]);
+  };
+  // Straight down by numbers that are exact, as a camera without a rotation; and at 70 degrees from the horizontal.
+  std::string why;
+  const std::array<double, 16> pose{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 20, 1};
+  const auto down = SeeingCamera::of(pose, 0.4, {}, 20, kHeight, {}, why);
+  ASSERT_TRUE(down) << why;
+  Setting s;
+  s.pitch = -70 * std::numbers::pi / 180;
+  EXPECT_NEAR(turn(camera(s), *down), 0, 1e-9) << "laid out leaning, seen from the top";
+  s.pitch = 0;
+  EXPECT_NEAR(turn(*down, camera(s)), 0, 1e-9) << "laid out from the top, seen level";
+  s.pitch = -1e-5 * std::numbers::pi / 180;
+  EXPECT_NEAR(turn(*down, camera(s)), 0, 1e-9) << "and from just beside level";
+}
+
 }  // namespace
 }  // namespace palladion::eval

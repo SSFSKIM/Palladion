@@ -30,9 +30,9 @@ from dataclasses import dataclass, field, replace
 from palladion import expr as X
 from palladion.animation.add import _Say
 from palladion.core import Camera as CameraNode
-from palladion.core import Group, Morph, Node, Tracker
+from palladion.core import PLACING, Group, Morph, Node, Tracker
 from palladion.core import timing as T
-from palladion.core.nodes import WorldLayer
+from palladion.core.nodes import FormLamp, WorldLayer
 from palladion.expr import Op, call_site
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError, warn_at
@@ -538,6 +538,7 @@ def place(compiler) -> None:
         _refuse_3d(root, world[0])
     moves = _camera_moves(scene, camera)
     _refuse_apart(root, by_node, moves)
+    _refuse_ordered(root, by_node)
     _refuse_at_once(compiler, layers)
     for x in layers:
         _write(compiler, x, moves)
@@ -767,10 +768,12 @@ def _refuse_apart(root: Node, of: dict, moves: bool) -> None:
     for n in _preorder(root):
         if n is root or isinstance(n, (Tracker, CameraNode, Morph)) or n.type_name in in_frame._OWN:
             continue
+        if any(isinstance(c, FormLamp) for c in n.children):
+            continue  # a lamp is seen nowhere, and lights by where it lies in the layout (package.fbs ReadChannel.PlaceIn)
         mine = _layer_of(n, of)
-        values = [v for k, v in n.stated_properties().items() if k in in_frame._PLACES]
+        values = [v for k, v in n.stated_properties().items() if k in PLACING]
         values += [v for k, v in vars(n).items() if not k.startswith("_") and k not in ("parent", "children", "world")]
-        values += [(c.start, c.end, c.expr) for c in n.clips() if c.prop.name in in_frame._PLACES]
+        values += [(c.start, c.end, c.expr) for c in n.clips() if c.prop.name in PLACING]
         for root_of in expressions(values, []):
             reads = [e.owner for e in X.leaves(root_of) if e.op == Op.Read]
             seen = {id(_layer_of(r.node, of)) for r in reads if r.channel == "seen"}
@@ -788,6 +791,20 @@ def _refuse_apart(root: Node, of: dict, moves: bool) -> None:
                         "soon as the camera or one of them moves. To follow where a thing is seen, place it by "
                         "`scene.camera.project(thing)`; to go with it, give both to one group and that group the distance",
                         n.site if n.site[1] > 0 else far.site)
+
+
+def _refuse_ordered(root: Node, of: dict) -> None:
+    """Refuses a place in the drawing order beside something of another layer: the layers lie by their distances."""
+    for n in _preorder(root):
+        for o, behind in n.order_by:
+            mine, its = _layer_of(n, of), _layer_of(o, of)
+            if mine is its and (mine is not None or not any(id(x) in of for y in (n, o) for x in _below(y))):
+                continue
+            far = its or mine or next(of[id(x)] for y in (n, o) for x in _below(y) if id(x) in of)
+            _refuse(f"{_name(n)} is drawn {'behind' if behind else 'in front of'} {_name(o)}, and the two do not stand before the camera "
+                    f"as one, for {_said(far.handle)} is given a distance: there the nearer covers the farther. Give the one that is to "
+                    "cover the other the smaller distance, or put both into one group and give that the distance",
+                    n.site if n.site[1] > 0 else far.site)
 
 
 def _write(compiler, x: _Layer, moves: bool) -> None:
