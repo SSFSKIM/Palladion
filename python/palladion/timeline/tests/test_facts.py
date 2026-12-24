@@ -431,6 +431,20 @@ def test_a_member_in_the_foreground_by_itself_stays_there_when_its_group_goes_to
     assert shown(film(s)) == "bcda"
 
 
+def test_what_gave_up_its_place_in_the_foreground_can_join_it_again(film):
+    a, b, n = sq("a"), sq("b"), sq("n")
+    s = scene(b)
+    s.add_foreground_mobjects(b, a)
+    s.play(ReplacementTransform(b, n), run_time=.2)
+    s.add(b)
+    s.wait(.1)
+    s.add_foreground_mobject(b)
+    assert s.foreground_mobjects == [n, a, b]
+    s.wait(.1)
+    ev = film(s)
+    assert shown(ev, 3) == "bna" and shown(ev) == "nab"
+
+
 def test_several_sent_to_the_back_leave_the_foreground(film):
     a, b, c = map(sq, "abc")
     s = scene(c, a)

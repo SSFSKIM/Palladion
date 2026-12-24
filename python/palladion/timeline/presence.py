@@ -1334,7 +1334,7 @@ class PresenceMixin:
                             its == ids and x is not h and h.node is None and (
                                 x.node is not None or any(x is m for m in h.get_family())))))
                     listed = [(x, left) for x, its in listed if (left := its - ids)] + ([(h, ids)] if on else [])
-                    fg = fg | ids if on else fg - ids
+                    fg, ceded = (fg | ids, ceded - ids) if on else (fg - ids, ceded)
                     for n in ns:
                         if id(n) in ids and id(n) in writes and writes[id(n)][-1].front != bool(on):
                             p = _Placement(n, edge, n)
