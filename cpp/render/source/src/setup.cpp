@@ -25,6 +25,7 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/sky/sky.h"
+#include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/shutter.h"
@@ -116,6 +117,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   loop::register_finish(r);
+  view3d::register_glow_light(r);
   return r.freeze();
 }
 

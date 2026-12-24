@@ -146,7 +146,7 @@ bool converts(Conversion c, Domain in, Domain out) {
       return (in == Domain::BackdropTriple || in == Domain::SrgbEncoded) && out == Domain::DisplayLinear;
     case Conversion::OutputEncode: return in == Domain::DisplayLinear && out == Domain::SrgbEncoded;
     case Conversion::RenderToTexture:
-      return (in == Domain::SrgbEncoded || in == Domain::DisplayLinear) && out == Domain::Data;
+      return (in == Domain::SrgbEncoded || in == Domain::DisplayLinear || in == Domain::BackdropTriple) && out == Domain::Data;
     case Conversion::Finish:
       return (in == Domain::DisplayLinear || in == Domain::SrgbEncoded) && out == Domain::DisplayLinear;
   }

@@ -267,6 +267,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   }
   const Value look = look_param(view.look, has3d && d.finish ? d.finish->exposure : 1);
   NodeRef comp;
+  // Kept before the lists go into their nodes.
+  const auto over = [&](std::size_t k) { return d.overlay.empty() ? Input::absent() : at(ov, k); };
+  std::optional<Seen> held;
+  if (has3d && !pair) held = {at(v3, steps3 / 2), {}, {}, over(ov.size() / 2)};
   if (pair && roots.wide[0]) {
     // The views show the shutter's two halves from their middles (view3d's shutter_step.h, part()); both are lit as in the
     // middle of the whole, or a thing that takes from both would stand out where a lamp dims.
@@ -304,6 +308,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const Input motion = Input::of(b.add("engine.shutter.motion", std::move(all), {surfaces, {Input::of(two)}, layered ? std::vector<Input>{glass[1]} : std::vector<Input>{}, {need}}));
     const NodeRef under = b.add("engine.surfaces.under.wide", what(first), {surfaces, {motion}, {need}});
     const Input below = lit(under, first);
+    // The first view, which is drawn whole.
+    held = {{}, light, layered ? glass[0] : Input::absent(), over(first)};
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
                  {surfaces, {need, motion}, {light, later, below}, {Input::of(under)}, ov.size() > 1 ? overlay_in : std::vector<Input>{overlay_in[0]}, std::move(glass)});
   } else if (pair) {
@@ -327,7 +333,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       over = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, params(*e), {{Input::of(over)}, made(*e)});
     return over;
   };
-  const NodeRef shown = finish ? finish(b, comp, effects) : effects(comp);
+  const std::function<std::optional<Seen>()> seen = [&] {
+    // engine.shutter draws its views itself: one more, in the middle.
+    if (pair && !held) held = {Input::of(b.add("engine.view3d", {Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(steps3 / 2))}, {surfaces, cards})), {}, {}, over(ov.size() / 2)};
+    return held;
+  };
+  const NodeRef shown = finish ? finish(b, comp, effects, seen) : effects(comp);
   b.picture(shown);
   add_roots(b, shown, roots, comp);
   return b.build();

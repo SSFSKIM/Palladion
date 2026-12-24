@@ -27,6 +27,7 @@
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
+#include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/view.h"
 #include "planned.h"
 
@@ -48,7 +49,8 @@ static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene
 
 // The finish of a described frame, in its graph: `bits` of a sample of the outputs.
 static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescription& d, ir::OutputTransform output, std::uint32_t bits,
-                               graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects) {
+                               graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
+                               const std::function<std::optional<graph::Seen>()>& seen) {
   loop::Finish f;
   std::optional<graph::NodeRef> fixed, source;
   if (d.finish) {
@@ -58,7 +60,10 @@ static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescrip
     f.shadows = s.tint_darks, f.lights = s.tint_lights, f.grain = s.grain;
     if (s.fixed && !s.fixed->draws.empty())
       fixed = b.add("engine.overlay2d", {graph::Value::of(s.fixed->hash), graph::Value::f32s(d.view->frame_size)}, {{}, {}});
-    if (f.spreads()) source = loop::add_finish_source(b, light, f);
+    if (f.spreads()) {
+      const auto view = seen();
+      source = view ? view3d::add_glow_light(b, *view, f, d.view->look) : loop::add_finish_source(b, light, f);
+    }
   }
   return loop::add_finish(b, light, source, fixed, f, {loop::finish_seed(d.finish ? d.finish->time : 0), output, d.above_white, bits},
                           d.effects.empty() ? nullptr : effects);
@@ -362,8 +367,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const std::uint32_t bits = roots.outputs.contains(graph::OutputKind::Surface10) ? 10 : 8;
   graph::FinishBy finish;
   if (description->finish || description->above_white)
-    finish = [&](graph::GraphBuilder& b, graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects) {
-      return finished(b, *description, *output, bits, light, effects);
+    finish = [&](graph::GraphBuilder& b, graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
+                 const std::function<std::optional<graph::Seen>()>& seen) {
+      return finished(b, *description, *output, bits, light, effects, seen);
     };
   // Its shaders' pictures are asked for with its meshes.
   const auto& shaders = brought.shaders;

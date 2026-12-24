@@ -27,6 +27,7 @@
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
@@ -793,7 +794,14 @@ TEST_F(PackageTest, AFinishStandsOverTheCompositeAndUnderWhatIsFixedToTheFrame) 
         std::map<std::string, std::vector<const graph::Node*>> nodes;
         for (const graph::Node& n : f[1]->graph->nodes()) nodes[n.kind->id].push_back(&n);
         EXPECT_EQ(nodes[loop::kFinish].size(), 1u);
-        EXPECT_EQ(nodes[loop::kFinishSource].size(), 1u);
+        // The glow of a frame with 3D starts from a view and the overlay over it, a flat one's from the picture.
+        EXPECT_EQ(nodes[loop::kFinishSource].size(), mesh ? 0u : 1u);
+        ASSERT_EQ(nodes[view3d::kGlowLight].size(), mesh ? 1u : 0u);
+        if (mesh) {
+          const graph::Node& glow = *nodes[view3d::kGlowLight][0];
+          EXPECT_EQ(std::ranges::count_if(glow.inputs, [](const auto& port) { return port.at(0).from != graph::Input::From::Absent; }), 2);
+          EXPECT_EQ(glow.params[1].f[0], .5f);
+        }
         EXPECT_EQ(nodes["engine.overlay2d"].size(), 2u);
         ASSERT_EQ(nodes["engine.composite"].size(), 1u);
         EXPECT_EQ(graph::look_exposure(nodes["engine.composite"][0]->params[2].u), mesh ? .5f : 1.f);  // only a look sees it
