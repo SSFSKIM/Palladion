@@ -30,6 +30,18 @@ case "$1" in
  --query-gpu=*) echo "${NV:-0, 1}";;
  *) if [ "$APPS" = fail ]; then exit 1; else echo "$APPS"; fi;;
 esac""",
+        # The control group of process 71: "runs" or "frozen", or the next line of $HOME/groups as long as there is one.
+        "cat": """case "$1" in
+ /proc/71/cgroup) if [ -n "$GROUP" ]; then echo "0::$GROUP"; else exit 1; fi;;
+ /sys/fs/cgroup*/cgroup.events)
+  if [ -s "$HOME/groups" ]; then
+    FROZEN=$(head -1 "$HOME/groups")
+    tail -n +2 "$HOME/groups" > "$HOME/rest"
+    mv "$HOME/rest" "$HOME/groups"
+  fi
+  echo "populated 1"; echo "frozen ${FROZEN:-0}";;
+ *) exec /bin/cat "$@";;
+esac""",
         "flock": 'shift 5; export INSIDE=1; exec "$@"',
         "lockf": 'shift 4; export INSIDE=1; exec "$@"',
     }.items():
@@ -98,6 +110,21 @@ def test_own_toolchain_can_contaminate_either_edge(run, app):
         r = run(MARK, edge, APP=app)
         assert r.returncode == 76
         assert f"71:{app}" in r.stdout and "private folder" not in r.stdout
+
+
+def test_a_frozen_process_is_counted_and_refuses_nothing(run, tmp_path):
+    on = dict(OS="Linux", APP="pld_loop_model_test", GROUP="/palladion-builds")
+    for edge in ("--before", "--edge", "--after"):
+        r = run(MARK, edge, FROZEN="1", **on)
+        assert r.returncode == 0 and " stopped 1 pld none gpu " in r.stdout
+        assert run(MARK, edge, **on).returncode == 76  # in the group, and running
+        assert run(MARK, edge, **{**on, "GROUP": "/user.slice"}).returncode == 76
+    assert run(MARK, "--before", FROZEN="1", APPS="71, 35", **on).returncode == 76  # it holds the GPU
+    groups = tmp_path/"groups"
+    groups.write_text("0\n0\n1\n")  # the host needs a moment, which only a start waits for
+    assert run(MARK, "--before", **on).returncode == 0
+    groups.write_text("0\n1\n")
+    assert run(MARK, "--after", **on).returncode == 76 and groups.read_text() == "1\n"
 
 
 def test_linux_needs_a_successful_empty_query(run):
