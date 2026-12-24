@@ -386,8 +386,9 @@ TEST(SceneCorpus, PaintsOnADrawingAtRest) {
     const auto o = OpenedScene::open(built->file, d);
     ASSERT_TRUE(o) << messages(d);
     Worker w(o);
+    std::vector<decltype(w.describe(0, {1}, d))> held;  // what its draws lie in
     const auto at = [&](std::int64_t f) {
-      auto desc = w.describe(f, {1}, d);
+      auto& desc = held.emplace_back(w.describe(f, {1}, d));
       EXPECT_TRUE(desc) << messages(d);
       std::vector<Draw2> out;
       if (desc)
