@@ -64,7 +64,7 @@ struct WordsInAir : AirSamples {
 };
 void wordsInAir(int2 p, inout uint4 words[4]) {
     AirHead* air = viewAir();
-    float s[4];
+    float4 s;
     [ForceUnroll] for (uint i = 0; i < 4; ++i)
 #ifdef VIEW_LIT
         s[i] = litAlong[i] > 0.0 ? litAlong[i] : airDistance(air, 0.0);

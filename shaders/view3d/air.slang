@@ -358,15 +358,13 @@ float3 airOnLit(AirHead* air, AirSum a, float3 light) {
 // A pixel's four samples seen through the air. One answer serves those at about one distance `s`, though a mist's own light
 // before the farther of them is a little more.
 interface AirSamples { [mutating] void seen(uint those, AirSum a); }
-void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float s[4], inout S samples) {
-    uint todo = 15u;
-    while (todo != 0u) {
-        const uint first = firstbitlow(todo);
-        uint those = 1u << first;
-        float sum = s[first];
-        [ForceUnroll] for (uint i = 0; i < 4; ++i)
-            if (i != first && (todo >> i & 1u) != 0u && abs(s[i] - s[first]) <= 0.02 * abs(s[first])) those |= 1u << i, sum += s[i];
-        samples.seen(those, airSum(air, place, sum / float(countbits(those))));
-        todo &= ~those;
-    }
+void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float4 s, inout S samples) {
+    bool4 todo = true;
+    [loop] do {
+        const float first = todo.x ? s.x : todo.y ? s.y : todo.z ? s.z : s.w;
+        const bool4 those = todo && abs(s - first) <= 0.02 * abs(first);
+        const float4 one = select(those, float4(1), float4(0));
+        samples.seen(dot(uint4(those), uint4(1u, 2u, 4u, 8u)), airSum(air, place, dot(s, one) / dot(one, float4(1))));
+        todo = todo && !those;
+    } while (any(todo));
 }

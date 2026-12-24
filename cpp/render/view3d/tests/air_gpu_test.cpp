@@ -534,15 +534,30 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
   struct Shot {
     const char* name;
     AirShot s;
-    bool lit = false;
+    std::size_t none;  // which one has the same solids and nothing in its air
     std::unique_ptr<Frame> whole = {}, split = {};
     std::vector<A> ns = {};
     std::map<std::string, std::vector<A>> passes = {};
   };
   std::vector<Shot> shots;
+  const auto lit = [] {  // things in light, one of them behind the whole picture
+    auto out = kSolids;
+    out.push_back({{0, 0, -60}, 50, 0, {.5f, .5f, .5f, 1}});
+    for (Cube& c : out) c.lit = true, c.sends = {.2f, .2f, .2f};
+    return out;
+  }();
+  std::size_t none = 0;
+  const auto of = [&](const std::vector<Cube>& cubes, const char* name, std::vector<scene::Density> air) {
+    if (air.empty()) none = shots.size();
+    shots.push_back({name, {cubes, std::move(air), false, 1920, 1080}, none});
+  };
+  of(lit, "in light, nothing", {});
+  of(lit, "in light, a glow everywhere", {glow});
+  of(lit, "in light, a haze", {haze});
+  of(lit, "in light, 24 lamps in a haze", with(lamps(24), {haze}));
   for (const bool glass : {false, true}) {
     const auto& cubes = glass ? with_glass() : kSolids;
-    const auto add = [&](const char* name, std::vector<scene::Density> air) { shots.push_back({name, {cubes, std::move(air), false, 1920, 1080}}); };
+    const auto add = [&](const char* name, std::vector<scene::Density> air) { of(cubes, name, std::move(air)); };
     add(glass ? "glass, nothing" : "nothing", {});
     add(glass ? "glass, a glow everywhere" : "a glow everywhere", {glow});
     add(glass ? "glass, a glow in a haze" : "a glow in a haze", {glow, haze});
@@ -582,7 +597,7 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
   const auto middle = [](std::vector<A> v) { return std::ranges::nth_element(v, v.begin() + v.size() / 2), double(v[v.size() / 2]) * 1e-6; };
   for (const Shot& s : shots) {
     std::printf("[air] %-26s %7.3f ms (least %.3f), %+.3f;", s.name, middle(s.ns), double(std::ranges::min(s.ns)) * 1e-6,
-                middle(s.ns) - middle(shots[std::string(s.name).starts_with("glass") ? shots.size() - 3 : 0].ns));
+                middle(s.ns) - middle(shots[s.none].ns));
     for (const auto& [name, t] : s.passes)
       if (middle(t) > .002) std::printf(" %s %.3f", name.c_str(), middle(t));
     std::printf("\n");
