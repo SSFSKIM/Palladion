@@ -121,15 +121,16 @@ struct ShaderPasses {
 };
 using PassesOf = std::function<ShaderPasses(const scene::ShaderCall&)>;
 /// One view of a frame with 3D and the overlay over it, as the frame's composite reads them, for what asks for the light
-/// before a look has ended it at white: near the middle of the shutter. Either `view`, of the picture's size; or `wide`, a
-/// view with a margin (engine.lit3d.wide), and over it `glass` where the frame has something transparent.
+/// before a look has ended it at white. Either `view`, of the picture's size, in the middle of the shutter; or `wide`, a view
+/// with a margin (engine.lit3d.wide), a quarter into it, with `motion`, how each pixel moves (engine.shutter.need), and over
+/// it `glass` where the frame has something transparent.
 struct Seen {
-  Input view, wide, glass, overlay;
+  Input view, wide, glass, overlay, motion;
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
-/// effects over a picture, and what the composite saw, whose nodes are added when it is asked (none of a frame without 3D),
-/// it returns what is shown.
-using FinishBy = std::function<NodeRef(GraphBuilder&, NodeRef light, const std::function<NodeRef(NodeRef)>& effects, const std::function<std::optional<Seen>()>& seen)>;
+/// effects over a picture, and what the composite saw, it returns what is shown. None is seen of a frame without 3D, nor of
+/// one that engine.shutter draws, whose views are its own.
+using FinishBy = std::function<NodeRef(GraphBuilder&, NodeRef light, const std::function<NodeRef(NodeRef)>& effects, const std::optional<Seen>& seen)>;
 /// Whether a call's values are read from memory, as they and its handles are more than a pushed block has room for
 /// (cpp/shaderc/src/wrapper.h block_of).
 bool package_values_in_memory(const scene::ShaderCall& call, bool repeats);

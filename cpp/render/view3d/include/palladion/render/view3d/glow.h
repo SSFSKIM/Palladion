@@ -3,12 +3,12 @@
 // gives its light the look of a screen 100 times as bright (shaders/common/palladion/look_light.slang). The composite's own
 // picture ends at white, where a lamp and paper are one.
 //
-// Inputs, each but the overlay in one of two ways: the view as the composite has it; or a view with a margin, of a frame that
-// moves (engine.lit3d.wide's product, and engine.shutter.glass's over it where there is one). And the overlay, or none.
-// Parameters: the level above which light glows, the exposure, and the look as graph::look_param has it.
+// Inputs: the view as the composite has it, in the middle of the shutter. Or, of a frame drawn from two views (shutter.h), the
+// first one, engine.lit3d.wide's; engine.shutter.glass's over it where there is one; and engine.shutter.need's product, by
+// whose motion each cell's light is spread over the way that it goes in the shutter. And the overlay, or none. Parameters: the
+// level above which light glows, the exposure, and the look as graph::look_param has it.
 //
-// Known: a frame that moves glows as at one instant of its shutter, the middle one or that of the first of its two views. So the
-// glow of a fast lamp is not drawn out with it.
+// Known: a frame of plain shutter steps glows as at its middle one, so there the glow of a fast lamp is not drawn out with it.
 #pragma once
 #include <optional>
 

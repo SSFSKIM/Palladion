@@ -192,6 +192,8 @@ class OpenedScene {
   bool shows_world(std::int64_t frame) const;
   /// Whether a frame may have a finish, or be marked as one whose picture may pass white (description.h).
   bool may_finish() const;
+  /// Whether the scene states one, whatever it holds at a frame.
+  bool has_finish() const;
 
   /// Whether frames `a` and `b` under `shutter` have the same description because nothing
   /// the frame program evaluates can vary from the opening of the earlier's shutter to the last

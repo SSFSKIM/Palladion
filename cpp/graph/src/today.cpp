@@ -273,8 +273,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   NodeRef comp;
   // Kept before the lists go into their nodes.
   const auto over = [&](std::size_t k) { return d.overlay.empty() ? Input::absent() : at(ov, k); };
-  std::optional<Seen> held;
-  if (has3d && !pair) held = {at(v3, steps3 / 2), {}, {}, over(ov.size() / 2)};
+  std::optional<Seen> seen;
+  if (has3d && !pair) seen = {at(v3, steps3 / 2), {}, {}, over(ov.size() / 2)};
   if (!d.world.empty()) {
     if (!world || has3d || ov.size() > 1) {
       BuildResult r;
@@ -332,7 +332,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const NodeRef under = b.add("engine.surfaces.under.wide", what(first), {surfaces, {motion}, {need}});
     const Input below = lit(under, first);
     // The first view, which is drawn whole, about a quarter into the shutter.
-    held = {{}, light, layered ? glass[0] : Input::absent(), over(ov.size() / 4)};
+    seen = {{}, light, layered ? glass[0] : Input::absent(), over(ov.size() / 4), need};
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
                  {surfaces, {need, motion}, {light, later, below}, {Input::of(under)}, std::move(overlay_in), std::move(glass)});
   } else if (pair) {
@@ -355,12 +355,6 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     for (const auto& e : d.effects)
       over = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, params(*e), {{Input::of(over)}, made(*e)});
     return over;
-  };
-  const std::function<std::optional<Seen>()> seen = [&] {
-    // engine.shutter draws its views itself: one more, in the middle, or as the second of two moments has it.
-    if (pair && !held)
-      held = {Input::of(b.add("engine.view3d", {Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(steps3 / 2))}, {surfaces, cards})), {}, {}, over(steps3 == 2 ? ov.size() * 3 / 4 : ov.size() / 2)};
-    return held;
   };
   const NodeRef shown = finish ? finish(b, comp, effects, seen) : effects(comp);
   b.picture(shown);

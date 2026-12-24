@@ -53,7 +53,7 @@ static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene
 // The finish of a described frame, in its graph: `bits` of a sample of the outputs.
 static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescription& d, ir::OutputTransform output, std::uint32_t bits,
                                graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
-                               const std::function<std::optional<graph::Seen>()>& seen) {
+                               const std::optional<graph::Seen>& seen) {
   loop::Finish f;
   std::optional<graph::NodeRef> fixed, source;
   if (d.finish) {
@@ -64,8 +64,8 @@ static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescrip
     if (s.fixed && !s.fixed->draws.empty())
       fixed = b.add("engine.overlay2d", {graph::Value::of(s.fixed->hash), graph::Value::f32s(d.view->frame_size)}, {{}, {}});
     if (f.spreads()) {
-      const auto view = seen();
-      source = view ? view3d::add_glow_light(b, *view, f, d.view->look) : loop::add_finish_source(b, light, f);
+      if (has_3d(d) && !seen) throw std::invalid_argument("FINISH_UNSUPPORTED: the glow of 3D that moves is drawn where engine.shutter.lookup is");
+      source = seen ? view3d::add_glow_light(b, *seen, f, d.view->look) : loop::add_finish_source(b, light, f);
     }
   }
   return loop::add_finish(b, light, source, fixed, f, {loop::finish_seed(d.finish ? d.finish->time : 0), output, d.above_white, bits},
@@ -76,7 +76,7 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   if (!scene) throw std::invalid_argument("scene workers require an opened scene");
   std::vector<exprnodes::SurfaceKey> keys;
   for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
-  return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()), scene->has_world(), scene->may_finish()};
+  return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()), scene->has_world(), scene->may_finish(), scene->has_finish()};
 }
 
 Brought join(std::span<const Brought> all) {
@@ -85,7 +85,7 @@ Brought join(std::span<const Brought> all) {
   std::vector<std::shared_ptr<const package::Package>> shaders;
   bool world = false;
   for (const Brought& b : all) formulas.push_back(b.formulas), shaders.push_back(b.shaders), world = world || b.world;
-  return {exprnodes::Package::join(formulas), package::Package::join(shaders), world, std::ranges::any_of(all, &Brought::finish)};
+  return {exprnodes::Package::join(formulas), package::Package::join(shaders), world, std::ranges::any_of(all, &Brought::finish), std::ranges::any_of(all, &Brought::glows)};
 }
 
 SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named, Ahead ahead)
@@ -431,7 +431,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   graph::FinishBy finish;
   if (description->finish || description->above_white)
     finish = [&](graph::GraphBuilder& b, graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
-                 const std::function<std::optional<graph::Seen>()>& seen) {
+                 const std::optional<graph::Seen>& seen) {
       return finished(b, *description, *output, bits, light, effects, seen);
     };
   // Its shaders' pictures are asked for with its meshes.
@@ -448,8 +448,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (!data.view) data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_, also, pictures, draw_sets_.get());
     return data.view;
   };
-  // How far a moving frame's two views reach past it is known before they are nodes.
-  if (two && (roots.lit || roots.wide[0])) {
+  // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
+  // in all its frames: its glow reads one.
+  if (two && (roots.lit || roots.wide[0] || brought.glows)) {
     try {
       data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true);
       roots.wide = {settings.output_width + 2 * data.shutter->margin, settings.output_height + 2 * data.shutter->margin};
