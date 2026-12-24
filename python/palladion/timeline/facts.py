@@ -452,6 +452,7 @@ class Facts:
                 self._tell(h, what, value)
 
     def _tell(self, h, what: str, value) -> None:
+        h = self.state.made_for(h)
         if what == "z_index":
             self.pinned[id(h)] = h
             self.told.add(id(h))

@@ -738,7 +738,7 @@ class ScriptState:
 
     def _mark(self, real, mark: _Unknown, marks=None) -> None:
         marks = self.unknown if marks is None else marks
-        real = self._made.get(id(real), real)
+        real = self.made_for(real)
         cur = marks.get(id(real))
         if cur is None or (cur.reads is not None and mark.reads is None):
             marks[id(real)] = mark
@@ -770,6 +770,10 @@ class ScriptState:
         self._standing.clear()
 
     # -- who stands there ----------------------------------------------------------------
+    def made_for(self, h):
+        """The author's object, of a stand-in."""
+        return self._made.get(id(h), h)
+
     def stands(self, h):
         """What `h` means at this point: itself, what took its place, or a stand-in that holds what is in it now."""
         from palladion.mobject.handle import MEMBERSHIP
@@ -784,9 +788,10 @@ class ScriptState:
             if facts.by is None:
                 self._standing[id(h)] = kept
         for x, out in kept[3].values():
-            if out.node is None:  # what a group says of its paint, and what is not known of it, is the group's
+            if out.node is None:  # what a group says of its paint and its order, and what is not known, is the group's
                 pose = self.state(x)
-                vars(out).update(_style=dict(pose._style), _background=dict(pose._background))
+                vars(out).update(_style=dict(pose._style), _background=dict(pose._background), _z_index=pose._z_index,
+                                 _visible=vars(pose).get("_visible", True))
             for marks in (self.unknown, self.item_unknown):
                 marks.pop(id(out), None)
                 if id(x) in marks:
@@ -1779,7 +1784,7 @@ class ScriptState:
 
         from .settled import TRANSFORM
 
-        h = self._made.get(id(h), h)
+        h = self.made_for(h)
         shadow = self.touch(h)
         missing = {i for i, v in enumerate(result) if v is None}
         if isinstance(prop, tuple):  # a node of its gradient's

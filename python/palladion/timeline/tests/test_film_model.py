@@ -136,7 +136,7 @@ class Model:
                 self.squares[y]["z"] = self.squares[x]["z"]
             for among in (self.lie, self.foreground, *self.members.values()):
                 among[:] = [y if m == x else m for m in among]
-            self.put = self.put - {x} | {y}
+            self.put = {y if m == x else m for m in self.put}  # by itself only where the other was
 
     # -- what is seen
     def box(self, x) -> np.ndarray:

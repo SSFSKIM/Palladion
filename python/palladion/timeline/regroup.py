@@ -121,8 +121,9 @@ def _comes_and_goes(state, group, before: list, shown: list) -> None:
         item._subjects_given = (shown[-1],)  # what joins comes on in it, not by itself
         item._says = says
         scene._at_line(item)
-    if leaves := [m for m in before if not any(m is x for x in after) and state.facts.there(m)
-                  and not state.facts.on_stage(m)]:
+    facts = state.facts
+    leaves = [m for m in before if not any(m is x for x in after) and facts.there(m) and not facts.on_stage(m)]
+    if leaves := [x for m in leaves for x in facts.members.replaced(m, facts) or [m]]:  # what stands in it goes with it
         scene._at_line(Remove(*leaves))
 
 
