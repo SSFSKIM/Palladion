@@ -230,6 +230,18 @@ Textures and depth of field are C5-3d-content's. Haze, glows, clouds and shafts 
 
 **What the next change of the schema gathers from this design:** the local lamps above; the reach of the fill, 1.2 m until then whatever the scene's size, which is wrong inside a clock or a cell; a reach for a lamp's shadow, unlimited unless stated: what blocks from further off fades out over the last part of it (asked for by science-animation, whose packed molecules go black under honest shadows, and it keeps the rays short); `Card.casts_shadows`, false when absent, with a card's picture for light made at a size that follows from the card alone (C12-cards, rule 10 of its design); in the render preset, the rays, the side of the key views and their spacing, which are constants of the engine until then.
 
+### A picture as the sky
+
+Asked for on 2026-12-24 (palladion-architecture-design): C5-3d-content takes the record, the picture in 16-bit floats, its import and what the camera sees; the light from it is `3d-light`'s. To be agreed between the two and written into the light's definition for `C9`:
+
+- **What it is.** The radiance from each direction, by latitude and longitude, turned about the vertical by an angle that may change over time, times a strength and a tint that may too. It is blocked by what stands in the way as today's sky is, and it takes that sky's place.
+- **What is bright and small becomes a lamp.** A real sky's sun gives most of the light from some 0.2 % of the picture; as a part of a sky it would be noise and have no shadow worth the name. So the import finds such spots, takes them out of the light's picture and states each as a sun with a direction, a width and a strength, which cast soft shadows by the way there is. The camera and mirrors still see the whole picture. The author can turn that off, or move the sun by hand.
+- **The matte part** from the rest, by a few numbers a colour (spherical harmonics up to the second or third order), each multiplied by what is open there. The openness that the sky keeps today is by three bands of height, so it has to tell sides too; its eight numbers for the mirrored part are the first candidate.
+- **The mirrored part** from smaller copies of the picture, one for each width of the lobe, times what the lobe finds open; polished metal by the rays along the mirrored lobe, which read the picture where they meet nothing.
+- Everything of it is worked out once at the import and stored with the picture, so a frame pays for reads alone.
+
+It comes after the mirrored rays, which it needs, and beside the local lamps.
+
 ## Contracts this touches
 
 - **Schema 41**, one change if it can be: new lamp kinds and their members, what casts, the sky and the fill, the look, a mesh's colours. Its shape goes to the ledger of Phase 1's interfaces (palladion-architecture-design) when it settles, and in through the schema owner (palladion-e4), after `P`'s schema 40. What needs no schema change (normals of a mesh, which the form already carries) does not wait for it.
