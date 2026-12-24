@@ -165,12 +165,14 @@ class Skeleton:
         self.order = tuple(self._down(self.root))
         if lost := [n for n in self.rest if n not in self.order]:
             raise ValueError(f"the chains go round in a circle: {_list(lost)} hang from one another and not from {self.root!r}")
-        #: The joints a chain moves: those no chain before it has.
+        #: The joints a chain moves: those no chain before it has. What it hangs from is another's, unless it carries the figure. A chain that
+        #: is a stretch of a longer one, a forearm beside its arm, moves none by itself: it is a name for joints of that (`find`).
         self.own: dict[str, tuple[str, ...]] = {}
         taken: set[str] = set()
-        for c, js in self.chains.items():
-            self.own[c] = tuple(j for j in js if j not in taken)
-            taken |= set(js)
+        for k, (c, js) in enumerate(self.chains.items()):
+            stretch = any(_within(js, other) and (len(js) < len(other) or n < k) for n, other in enumerate(self.chains.values()) if n != k)
+            self.own[c] = () if stretch else tuple(j for i, j in enumerate(js) if j not in taken and (i or self.parent[j] is None))
+            taken |= set(self.own[c])
 
     @staticmethod
     def _parents(rest, chains) -> tuple[dict[str, str | None], str]:
@@ -233,15 +235,18 @@ class Skeleton:
         return float(self.bends(end) or (1 if -out * math.sin(whole) - 1.3 * math.cos(whole) >= 0 else -1))
 
     def find(self, name: str) -> tuple[str, ...]:
-        """The joints a name stands for: a joint, or those a chain moves."""
+        """The joints a name stands for: a joint, or those a chain moves; a stretch of another chain, those it leads to."""
         if name in self.rest:
             return (name,)
         if name in self.own:
-            if not self.own[name]:
-                has = next(c for c in self.chains if self.chains[name][-1] in self.own[c])
-                raise ValueError(f"the chain {name!r} moves nothing of its own: its joints are {has!r}'s, which was named before it")
-            return self.own[name]
+            return self.own[name] or self.chains[name][1:]
         raise KeyError(f"no joint or chain {name!r}: " + _near(name, (*self.rest, *self.chains)))
+
+    def along(self, chain: str) -> tuple[str, ...]:
+        """The joints that a drawing on a chain bends about: its own, and what they hang from where that makes one bone; all of a stretch of
+        another chain."""
+        own = self.own[chain] or self.chains[chain]
+        return own if len(own) > 1 else (self.parent[own[0]], *own)
 
     # -- a pose ----------------------------------------------------------------------------
     def solve(self, turn: Mapping[str, object] | None = None, *, swing: Mapping[str, object] | None = None,
@@ -360,6 +365,11 @@ class Skeleton:
         turned = way + a - first
         return ((turned, m.sqrt(along * along + across * across) / math.hypot(ax, ay)),
                 (turned - a - b - math.remainder(second - first, 2 * math.pi), m.sqrt(rest * rest + across * across) / math.hypot(bx, by)))
+
+
+def _within(js: Sequence[str], other: Sequence[str]) -> bool:
+    """Whether a chain's joints follow one another so in another."""
+    return any(tuple(other[k:k + len(js)]) == tuple(js) for k in range(len(other) - len(js) + 1))
 
 
 def _list(names) -> str:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 from fractions import Fraction
 
@@ -148,6 +149,30 @@ def test_a_copy_has_its_own_pose(pld_ir, tmp_path) -> None:  # noqa: F811
     f = values(s, tmp_path, pld_ir)
     assert np.allclose(place(f[0], a), place(f[-1], a), atol=1e-9) and np.linalg.norm(place(f[-1], b) - place(f[0], b)) > 1
     assert np.allclose(place(f[-1], b), there, atol=1e-6)
+
+
+def test_a_forearm_out_of_a_sleeve(pld_ir, tmp_path) -> None:  # noqa: F811
+    """A limb on a part of an arm has its own round ends and goes with the bones there; the figure walks and breathes as without."""
+    s, how = P.Scene(fps=FPS), dict(joints={"shoulder": (0, 0), "elbow": (0, -1), "hand": (0, -2)})
+    r = Rig(chains={"arm": "shoulder elbow hand", "fore": "elbow hand"}, loose={"fore": P.Spring(2, .3)}, **how)
+    assert set(r._loose) == {"hand"}
+    r = Rig(chains={"fore": "elbow hand", "arm": "shoulder elbow hand"}, **how)
+    sleeve, bare = Limb(.4), Limb(.3, color=P.RED)
+    r.add(sleeve, on="arm").add(bare, on="fore")
+    assert bare.get_height() == pytest.approx(1.3) and bare.get_center()[1] == pytest.approx(-1.5) and r["fore"][0] is bare
+    r.set_pose({"arm": 60 * D, "fore": 90 * D})
+    a, b = r["elbow"].get_center(), r["hand"].get_center()
+    assert np.allclose(bare.get_center(), (a + b) / 2, atol=1e-6) and np.allclose(b - a, (math.sin(120 * D), -math.cos(120 * D), 0), atol=1e-6)
+    s.add(r)
+    hand, = watched(s, r["hand"])
+    s.play(Act(r, {.5: {"fore": 0}}, push=0))
+    assert np.allclose(place(values(s, tmp_path, pld_ir)[-1], hand), 2 * np.array([math.sin(30 * D), -math.cos(30 * D)]), atol=1e-6)
+    joints, chains = ({"hips": (0, 1.9), "chest": (0, 2.8), "head": (0, 3.8), "shoulder": (.4, 3.0), "elbow": (.8, 2.4), "hand": (.95, 1.7), "hip": (.2, 1.8),
+                       "knee": (.24, 1.0), "foot": (.22, .12)}, {"body": "hips chest head", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot"})
+    plain = Rig(joints=joints, chains=chains, sides=("arm", "leg"), alive=1)
+    more = Rig(joints=joints, chains={"waist": "hips chest", "fore": "elbow hand", **chains}, sides=("fore", "arm", "leg"), alive=1)
+    assert more.limbs.back == "body" and more.limbs.arm_chains == plain.limbs.arm_chains and more.limbs.legs == plain.limbs.legs
+    assert P.Walk(more, by=1).seconds == P.Walk(plain, by=1).seconds
 
 
 def test_what_goes_with_a_hand_goes_with_it(pld_ir, tmp_path) -> None:  # noqa: F811
