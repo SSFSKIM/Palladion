@@ -104,8 +104,9 @@ struct Given : IGive {
         InterlockedAdd(forSweep.counts[slot], 1u, place);
         if (place < forSweep.p->fits) forSweep.given[slot * kGiven + place] = own.v[m];
         else InterlockedMax(forSweep.over[0], (countOf(forSweep.p) + 63u) / 64u);
-        // Whether the transparent layer reaches a tile at all is kept beside the shutter's list.
-        if (whole && (own.n >> 31u) != 0u) InterlockedOr(forSweep.kinds[to], kSees);
+        // Whether the transparent layer reaches a tile at all is kept beside the shutter's list. Not by the second view where the
+        // first is all that is read: what that one doesn't see there was not finished either (csNeed).
+        if (whole && (own.n >> 31u) != 0u && (forSweep.kinds[to] & kOne) == 0u) InterlockedOr(forSweep.kinds[to], kSees);
     }
 };
 struct GivenAgain : IGive {

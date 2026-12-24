@@ -134,6 +134,10 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
       case Views: {
         auto p = compute({own(Refs, Write, cs)}, 2 * views + 1 + U(overlays.size()), 0);
         seen(p);
+        // The surfaces given as a formula are in the views already. A form has to name what it is given (graph::FusedForm).
+        const auto& surfaces = nodes.front().inputs[Formulas];
+        for (U k = 0; member.bits && k < surfaces.size(); ++k)
+          if (surfaces[k].first_same == k) p.uses.push_back({SlotRef::input(Formulas, std::int32_t(k)), Read, cs});
         return p;
       }
       case ClearVaried: return fill(Varied);
