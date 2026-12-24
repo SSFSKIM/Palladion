@@ -25,7 +25,8 @@ candle = P.Lamp(fire, front=2.67 - 1.1 * risen, reach=4.4, strength=1.66 * flick
 turn = P.TAU * (X.time() - 3.05) / 2                           # the lighthouse's light goes round, and shines at him as he looks up
 flash = X.exp(7 * (X.cos(turn) - 1))
 moon = P.Lamp(direction=(.80, .52, .10), color="#5989ff", strength=.75 + .3 * flash)
-light = dict(edge=1.15, grain=1.0, brush=.6)
+FAR_ARM = P.Lamp(fire, front=2.67, reach=4.4, strength=.95 * flicker), P.Lamp(direction=(.80, .52, .30), color="#5989ff", strength=1.25 + .3 * flash)      # what of him is far from the lamp and near the window
+light = dict(edge=1.15, grain=1.0, brush=.45)
 
 
 def fold(p, dark=(.8, .8, .8), lit=.2):
@@ -35,21 +36,21 @@ def fold(p, dark=(.8, .8, .8), lit=.2):
     return P.Palette(tone(p.shade), tone(p.seam), seam, seam, tone(p.other))
 
 
-SKIN, HAIR = P.Palette("#46263f", "#b23f1e", "#ea8a42", "#ffc684", "#5b74bb"), P.Palette("#594a6e", "#ab6440", "#f2c488", "#fff0c8", "#8fa4da")
-CLOTH, CLOAK = P.Palette("#473c60", "#a35f3e", "#e9b276", "#ffe2ac", "#7488c4"), P.Palette("#1d1946", "#3c234c", "#563b63", "#94676f", "#3b56a6")
+SKIN, HAIR = P.Palette("#46263f", "#b23f1e", "#ea8a42", "#ffc684", "#5b74bb"), P.Palette("#594a6e", "#ab6440", "#f0ca88", "#fff2c8", "#a2b3e8")
+CLOTH, CLOAK = P.Palette("#473c60", "#a35f3e", "#e8b872", "#ffe6ac", "#7488c4"), P.Palette("#1d1946", "#3c234c", "#563b63", "#94676f", "#3b56a6")
 LINES = fold(SKIN, (.66, .46, .46), .5)
 STUFF = {"#f9e4c9": HAIR, "#fae5cb": HAIR, "#d4bfa0": fold(HAIR), "#d6c0a2": fold(HAIR), "#f8e1c0": CLOTH, "#cdb48c": fold(CLOTH), "#2f3f8a": CLOAK, "#222d66": fold(CLOAK, (.72, .72, .8), .3),
-         "#8f7350": fold(CLOTH, (.8, .8, .9), 0), "#ef9a67": SKIN, "#f19968": SKIN, "#ee9862": SKIN, "#a85a34": P.Palette("#3a1f38", "#7a2c1e", "#a85a34", "#c87a48", "#4a5c9a")}      # by the drawings' own colours; all others are lines on the skin
+         "#8f7350": fold(CLOTH, (.8, .8, .9), 0), "#ef9a67": SKIN, "#f19968": SKIN, "#ee9862": SKIN}      # by the drawings' own colours; all others are lines on the skin
 
 
-def lit(shapes, form=None):
+def lit(shapes, form=None, lamps=(candle, moon)):
     """Lights shapes, each as the stuff that its colour says."""
     by_stuff = {}
     for m in shapes:
         by_stuff.setdefault(id(p := STUFF.get(P.rgb_to_hex(P.color_to_rgb(m.get_fill_color())).lower(), LINES)), (p, []))[1].append(m)
     for palette, them in by_stuff.values():
         plain = palette in (SKIN, HAIR, CLOTH, CLOAK)            # folds and lines have clean borders: a brush of their own is 4 MB each
-        P.VGroup(*them).set_light(candle, moon, palette=palette, form=form, **(light if plain else dict(grain=0, brush=0)))
+        P.VGroup(*them).set_light(*lamps, palette=palette, form=form, **(light if plain else dict(grain=0, brush=0)))
 
 
 def capsule(a, za, ra, b=None, zb=None, rb=None, flat=.9):
@@ -105,7 +106,8 @@ def brushed(shapes, name, size, there=None):
     """A painter's tones and hairs over a drawing: a grey picture on its silhouette, which goes with it however it bends."""
     x, y, w, h = BRUSH[name]
     sx, sy = np.broadcast_to(size, 2) / PX
-    grey = P.ImageMobject(ART / f"brush-{name.replace(', ', '-').replace(' ', '-')}.webp").get_pixel_array()
+    grey = P.ImageMobject(ART / f"brush-{name.replace(', ', '-').replace(' ', '-')}.webp").get_pixel_array() / 255
+    grey[..., :3] = np.clip(.5 + 1.6 * (grey[..., :3] - .5), 0, 1)
     return P.Union(*shapes, fill_color=P.ImagePaint(grey, width=w * sx, height=h * sy, at=there and there(x, y)), blend="overlay", **flat)
 
 
@@ -172,18 +174,19 @@ def eye(side):
     ball = P.Polygon(*over, *under[-2:0:-1], fill_color="#e9dccb", **flat)
     ball.set_light(candle, moon, palette=P.Palette("#6d6488", "#a08a90", "#f4dcb4", "#ffe9c2", "#b9cdf6"), form=P.Form(P.Ball(middle, wide[0], flat=.8)), grain=0, brush=0, edge=2)
     pupil = middle + .58 * says("gaze", 0) * wide + .6 * says("gaze", 1) * high
-    size = .39 * high[1] * (1 + says("pupils", 1))
-    shade = P.VMobject(stroke_color="#2a1c40", stroke_width=11, stroke_opacity=.4).set_points_as_corners(over)
-    lash = P.VMobject(stroke_color="#1c0d10", stroke_width=3.4).set_points_as_corners(over)
+    size = .42 * high[1] * (1 + says("pupils", 1))
+    shade = P.VMobject(stroke_color="#2a1c40", stroke_width=9, stroke_opacity=.3).set_points_as_corners(over)
+    lash = P.Polygon(*over, *(p + (0, c * 6.5 / PX, 0) for p, c in zip(over[-2:0:-1], y[-2:0:-1])), fill_color="#1c0d10", **flat)
+    rim = P.VMobject(stroke_color="#4a1a18", stroke_width=1.6).set_points_as_corners(under)
     return P.VGroup(lid, P.Layer(ball, P.Dot(pupil, radius=size, color="#160b0a"), P.Dot(pupil + .42 * size * P.RIGHT + .42 * size * P.UP, radius=.3 * size, color="#dfe8ff"),
-                            P.Dot(pupil + .46 * size * P.LEFT + .34 * size * P.DOWN, radius=.2 * size, color="#ffcf8a"), shade, clip=P.Polygon(*over, *under[-2:0:-1])), lash)
+                            P.Dot(pupil + .46 * size * P.LEFT + .34 * size * P.DOWN, radius=.2 * size, color="#ffcf8a"), shade, clip=P.Polygon(*over, *under[-2:0:-1])), rim, lash)
 
 
 eyes = P.VGroup(eye("L"), eye("R"))
 
 
 # -- his arms and his neck, out of his clothes; and the two hands that lie on the table as long as he reads
-def limb(root, bones, width, name="hand", hands={}, color="#ee9862", sleeve=False):  # noqa: B006
+def limb(root, bones, width, name="hand", hands={}, sleeve=False, lamps=(candle, moon)):  # noqa: B006
     """A limb out of a place between two marks of his body, and its hands, each by its wrist and the way of its forearm in its picture. In a
     wide `sleeve` one sees nothing over the elbow."""
     first = (body[root[0]].get_center() + body[root[1]].get_center()) / 2
@@ -194,28 +197,27 @@ def limb(root, bones, width, name="hand", hands={}, color="#ee9862", sleeve=Fals
     round_end = [(e + x * width[0] / 2 / sum(bones), width[0] * np.sqrt(1 - (1 - x)**2)) for x in q]
     places = [(0, 0), (e - .001, 0), *round_end, *zip(np.linspace(e, 1, len(width))[1:], width[1:])] if sleeve else list(zip(np.linspace(0, 1, len(width)), width))
     shape = dict(at=[x for x, _ in places], width=[w / PX for _, w in places])
-    rig.add(plain := P.Limb(**shape, color=color), P.Limb(**shape, fill_color=grey, blend="overlay"), on="arm", round=.06 if sleeve else .25)
+    rig.add(plain := P.Limb(**shape, color="#ee9862"), P.Limb(**shape, fill_color=grey, blend="overlay"), on="arm", round=.06 if sleeve else .25)
     drawn = {}
     for n, (wrist, degrees, size) in hands.items():
         drawn[n] = drawing(n, wrist, (0, 0), size)[0].rotate((degrees - 90) * D, about_point=at(0, 0)).shift(joints[name] - at(0, 0))
     if drawn:
         rig.add(P.Drawings(drawn), on=name, name=name)
-    lit([plain]), [lit(art.split()) for art in drawn.values()]
+    [lit(shapes, lamps=lamps) for shapes in ([plain], *(art.split() for art in drawn.values()))]
     return rig
 
 
 left = limb(("slT", "slB"), (95, 205), (63, 62, 57, 50), sleeve=True, hands={"liftR": ((1215, 372), 56, .67), "liftL": ((292, 368), 128, .67), "grip": ((311, 372), -98, 1.12)})
-right = limb(("rsT", "rsB"), (110, 130), (80, 72, 52), hands={"liftR": ((1215, 372), 56, .70), "openR": ((968, 520), -14, 1.10)})
-neck = limb(("nkL", "nkR"), (60, 90), (104, 60, 48), "chin", color="#a85a34")        # under his head it is dark
+right = limb(("rsT", "rsB"), (110, 130), (80, 72, 52), hands={"liftR": ((1215, 372), 56, .70), "openR": ((968, 520), -14, 1.10)}, lamps=FAR_ARM)
 fingers = P.VectorizedPoint(left["hand"].get_center() + P.rotate_vector(by(266 - 311, 285 - 372) * 1.12, (-98 - 90) * D))     # where they hold a thing
 left.add(fingers, on="hand")
 left["elbow"].bend = right["elbow"].bend = -1
-for part, (a, b) in ((left, ("slT", "slB")), (right, ("rsT", "rsB")), (neck, ("nkL", "nkR"))):
+for part, (a, b) in ((left, ("slT", "slB")), (right, ("rsT", "rsB"))):
     part.shift(between(a, b) - (body[a].get_center() + body[b].get_center()) / 2)
-neck["chin"].reach(man["head"].live.get_center() + 30 / PX * P.UP)
+neck = P.Polygon(*(P.interpolate(body["nkL"].live.get_center(), body["nkR"].live.get_center(), k) for k in (.35, 1)), *(man["head"].live.get_center() + by(x, -30) for x in (50, -16)), fill_color="#6b2e24", **flat)      # dark under his head
 lies_l = drawing("restL", (205, 700), (490.4, 884.9), .85)[0].rotate(-.075, about_point=at(490.4, 884.9))
 lies_r = drawing("holdR", (1185, 615), (1400, 834.7), .85)[0]
-lit(lies_l.split()), lit(lies_r.split())
+lit(lies_l.split()), lit(lies_r.split(), lamps=FAR_ARM)
 
 (st, sb), (rt, rb) = ((body[m].live.get_center() for m in names) for names in (("slT", "slB"), ("rsT", "rsB")))
 way, out = rt - rb, 420 * X.smoothstep(X.time(), over=(4.42, 4.7))
@@ -249,14 +251,14 @@ flame.shift(wick.live.get_center() - wick.get_center())
 plate = lambda name, x, y, w: P.ImageMobject(ART / f"{name}.webp", width=w / PX).move_to(at(x, y))  # noqa: E731
 
 
-def pool(reach, power, bright, across, up, shift=(0, 0), takes=False):
-    """How far the lamp's light goes on a plate: `bright` under it, falling off as the lamp's does; or `takes`: how much moonlight it takes away."""
+def pool(reach, power, bright, across, up, shift=(0, 0), grows=0, takes=False):
+    """How far the lamp's light goes on a plate: `bright` under it, falling off as the lamp's does, `grows` as he lifts it; or `takes`: how much moonlight it takes away."""
     falls = {}
     for k in map(float, np.linspace(0, 1, 16)**1.5):
         e = bright / (1 + (4 * k)**2)**power
         much = 1 - np.clip(1 - 2.3 * e, .08, 1)**.8 if takes else 1.05 * e**.66
         falls[k] = "#000000" if takes else "#ffffff", float(np.clip(much * (1 - k**6), 0, 1))
-    return P.Ellipse(width=8 * reach * across / PX, height=8 * reach * up / PX, fill_color=P.RadialGradient(falls), **flat).move_to(fire.live.get_center() + by(*shift))
+    return P.Ellipse(width=8 * reach * across / PX, height=8 * reach * up / PX, fill_color=P.RadialGradient(falls), **flat).scale(1 + grows * risen).move_to(fire.live.get_center() + by(*shift))
 
 
 def shadows(*of, dark, **how):
@@ -281,13 +283,13 @@ sky = [plate("sky", 1710, 400, 420), rays.stretch(.03 + .97 * X.abs(X.sin(turn))
        P.Circle(90 / PX, fill_color=P.RadialGradient({0: "#fff0c8", .07: ("#ffd890", .8), .2: ("#ffb860", .28), 1: ("#ffb060", 0)}), blend="screen", **flat).move_to(HOUSE).set_opacity(.18 + .82 * flash),
        *(P.Ellipse(width=w / PX, height=2.6 / PX, fill_color="#dcebff", **flat).move_to(at(1780 + x * (.35 + .65 * d), 576 + 135 * d)).set_opacity(.8 * X.clip(X.sin(X.time() * v + a) * X.sin(X.time() * .37 * v + 2 * a), 0, 1))
          for x, d, w, v, a in zip(rng.normal(0, 38, 44), rng.uniform(0, 1, 44)**1.4, rng.uniform(9, 30, 44), rng.uniform(3, 7, 44), rng.uniform(0, 6.3, 44)))]      # moonlight on the sea
-WALL = (400, 1.4, .42, 1.12, .93, (110, -40))
+WALL = (400, 1.4, .42, 1.12, .93, (110, -40), .3)
 room = [plate("room-moon", 960, 540, 1920), P.Layer(pool(*WALL, takes=True), mask=plate("room-moon", 960, 540, 1920)), shadows(body, man, dark=.4, color="#04051a", **wall),
-        P.Layer(plate("room-lamp", 960, 540, 1920), mask=P.Layer(pool(*WALL), shadows(body, man, dark=.88, **wall), corner), mask_by="luminance", opacity=.8 + .2 * risen, blend="screen"),
+        P.Layer(plate("room-lamp", 960, 540, 1920), mask=P.Layer(pool(*WALL), shadows(body, man, dark=.8, **wall), corner), mask_by="luminance", opacity=.8 + .2 * risen, blend="screen"),
         *(beam(*b) for b in ((-70, 46, .3), (40, 62, .4), (150, 40, .28), (245, 46, .36)))]
 top = P.Rectangle(width=16, height=2.2).move_to(at(960, 884) + 1.1 * P.DOWN)
-DESK, NEAR = (520, 1.5, 1.75, 1, .5, (0, 40)), (330, 1.4, .8, 1, 1)
-table = [plate("table-moon", 960, 960, 1920), P.Layer(pool(*DESK, takes=True), mask=plate("table-moon", 960, 960, 1920)), P.Layer(plate("table-lamp", 960, 960, 1920), mask=pool(*DESK), opacity=1 - .25 * risen, blend="screen"),
+DESK, NEAR = (520, 1.5, 1.75, 1, .5, (0, 40), .7), (330, 1.4, .8, 1, 1)
+table = [plate("table-moon", 960, 960, 1920), P.Layer(pool(*DESK, takes=True), mask=plate("table-moon", 960, 960, 1920)), P.Layer(plate("table-lamp", 960, 960, 1920), mask=pool(*DESK), opacity=1 - .4 * risen, blend="screen"),
          P.Ellipse(width=130 / PX, height=22 / PX, fill_color="#1a0510", **flat).set_blur(.05).move_to(at(368, 958)).set_opacity(.75 * (1 - held.value)),
          P.Layer(shadows(man, dark=.42, size=1.03, offset=(.12, -.07), blur=.07), clip=top)]
 props = [plate("props-moon", 960, 735, 1920), P.Layer(plate("props-lamp", 960, 735, 1920), mask=pool(*NEAR), blend="screen")]
@@ -295,8 +297,14 @@ props = [plate("props-moon", 960, 735, 1920), P.Layer(plate("props-lamp", 960, 7
 
 def halo(much):
     """The flame's glow in the air: close and strong, wide, and wider."""
-    falls = lambda d: much * (.75 * np.exp(-(d / 46)**1.5) + .30 * np.exp(-(d / 150)**1.35) + .12 * np.exp(-(d / 420)**1.5))  # noqa: E731
+    falls = lambda d: much * (.75 * np.exp(-(d / 46)**1.5) + .22 * np.exp(-(d / 150)**1.35) + .07 * np.exp(-(d / 420)**1.5))  # noqa: E731
     return P.Circle(1000 / PX, blend="screen", fill_color=P.RadialGradient({k: ("#ff7521", float(min(falls(1000 * k), 1))) for k in (0, .01, .02, .035, .05, .08, .12, .18, .25, .35, .5, .7, .85, 1)}), **flat).move_to(fire.live.get_center())
+
+
+def warm(much):
+    """What is near the lamp has more of its colour."""
+    return P.Circle(1500 / PX, blend="overlay", fill_color=P.RadialGradient({k: ("#c8862c", much * v) for k, v in ((0, 1), (.15, .92), (.35, .68), (.6, .32), (1, 0))}), **flat).move_to(fire.live.get_center())
+
 
 
 chest = P.Polygon(*(body[m].live.get_center() for m in ("shLo", "shL", "nkL", "nkV", "nkR", "shR", "crook", "rsT", "hemR", "hemM", "hemT", "hemL", "slB")))
@@ -322,9 +330,9 @@ for things, share in ((sky, .22), (room, .8), (props, 1.34)):
         if thing is not room[2]:                                # his shadow goes by where he and the lamp are
             thing.scale(k, about_point=P.ORIGIN).shift(view * (1 - k * share))
 frames = X.floor(24 * X.time())
-grain = P.ImagePaint(np.clip(rng.normal(.5, .035, (512, 512)), 0, 1), width=5, offset=(.379 * frames, .618 * frames))
+grain = P.ImagePaint(np.clip(rng.normal(.5, .02, (512, 512)), 0, 1), width=5, offset=(.379 * frames, .618 * frames))
 finish = [P.FullScreenRectangle(fill_color=c, blend=b, **flat).scale(1.02).fix_in_frame() for c, b in ((P.RadialGradient({0: ("#05030c", 0), .5: ("#05030c", 0), 1: ("#05030c", .30)}, radius=1.42), "normal"), (grain, "overlay"))]
-scene.add(fire, *sky, *room, halo(.75), neck, body, on_him, *table, lies_r, bare_r, lies_l, man, eyes, lamp, bare_l, flame, halo(.5), dust, *props, *finish)
+scene.add(fire, *sky, *room, warm(.3), halo(.75), neck, body, on_him, *table, lies_r, bare_r, lies_l, man, eyes, lamp, bare_l, flame, halo(.5), dust, *props, warm(.13), *finish)
 
 # -- what he does
 HIGH, TURNED = at(840, 302), at(966, 304)
@@ -344,7 +352,7 @@ scene.play(
     P.Act(body, {0: {"rise": 0}, 1.2: {"rise": .05}, 2.4: {"rise": 0}, 3.0: {"rise": .05}, 3.25: {"rise": 0}, 4.4: {"rise": 2}, 4.9: {"rise": 2}, 5.9: {"rise": 3}, 6.5: {"rise": 2.94}, 7.1: {"rise": 3}}),
     P.Act(man, {.17: {"head": {"at": at(954, 716)}}, 1.33: {"head": {"at": at(974, 716)}}, 1.8: {"head": {"at": at(954, 716)}}, 2.46: {"head": {"at": at(965, 716)}}, 3.1: {"head": {"at": at(961, 716)}},
                 4.15: {"head": {"at": HIGH}}, 4.8: {"head": {"at": HIGH}}, 5.6: {"head": {"at": TURNED}}}, push=.5),
-    P.Act(man, f({k: {"gaze": (.62 * v, -.74 if k < 32 else -.86)} for k, v in READ.items()} | {76: {"gaze": (-.1, -.5)}, 82: {"gaze": (.05, 0)}, 108: {"gaze": (.05, .02)}, 112: {"gaze": (.95, .02)}, 118: {"gaze": (.95, .08)}}), push=0),
+    P.Act(man, f({k: {"gaze": (.62 * v, -.74 if k < 32 else -.86)} for k, v in READ.items()} | {76: {"gaze": (-.1, -.5)}, 82: {"gaze": (.05, 0)}, 108: {"gaze": (.05, .02)}, 112: {"gaze": (.8, .02)}, 118: {"gaze": (.8, .1)}}), push=0),
     P.Act(man, f({0: {"lids": (0, .46)}, 31: {"lids": (0, .46)}, 32: {"lids": (0, .8)}, 34: {"lids": (0, .47)}, 55: {"lids": (0, .44)}, 58: {"lids": (0, .34)}, 73: {"lids": (0, .34)}, 76: {"lids": (0, -.02)}, 83: {"lids": (0, 0)},
                   85: {"lids": (0, .95)}, 87: {"lids": (0, .9)}, 90: {"lids": (0, 0)}, 112: {"lids": (0, 0)}, 114: {"lids": (0, .35)}, 116: {"lids": (0, .96)}, 118: {"lids": (0, .9)}, 121: {"lids": (0, 0)}}), push=0),
     P.Act(man, f({50: {"brows": (0, 0)}, 55: {"brows": px(0, 8)}, 72: {"brows": px(0, 8)}, 75: {"brows": px(0, -31)}, 79: {"brows": px(0, -26)}, 90: {"brows": px(0, -8)}, 98: {"brows": px(0, 2)}, 112: {"brows": px(0, 2)},
