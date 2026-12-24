@@ -24,6 +24,7 @@ from palladion.mobject.vmobject import VMobject
 from .bend import Bendable
 from .chain import Chain, outline
 from .reads import NONE3
+from .sheet import ANY
 from .skeleton import SIDES
 
 
@@ -186,7 +187,14 @@ def bend(path: VMobject, by: Bent, shape: Bendable, columns: np.ndarray, values:
     made = LinearPath(shape.verbs, terms, pieces=shape.pieces)
     for name in ("verbs", "terms", "pieces"):
         put(node, name, getattr(made, name))
-    path._bent = by
+    for m, _ in node.terms:
+        m.flags.writeable = False  # copies share them
+    bent_by(path, by)
+    ANY[0] = True
+
+
+def bent_by(path: VMobject, by: Bent) -> None:
+    path._bent = path.node.bent = by
 
 
 __all__ = ["Limb"]

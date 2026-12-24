@@ -158,12 +158,15 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
                 contextlib.nullcontext() if at is None else deferring():
             from palladion import light
             from palladion.mobject.effects import gather, settle_shadows
+            from palladion.rig import sheet
 
             light.place(core, compiler)
             compiler.compile()
 
             settle_shadows(core)
-            light.settle(core)
+            nets: dict = {}  # under what figures bend, for what is painted on it
+            light.settle(core, nets)
+            sheet.settle(core, nets)
             from .view import emit
 
             emit(scene, compiler)

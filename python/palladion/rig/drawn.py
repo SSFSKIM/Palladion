@@ -26,7 +26,7 @@ from palladion.timeline.stepped import Stepped
 from .bend import TOLERANCE, Bendable, Marks, _piece, bendables, cubics
 from .chain import Chain
 from .drawings import DrawnKeys, along, largest
-from .parts import Bent, bend, dots, map_of, outline_of, outlines, part_called
+from .parts import Bent, bend, bent_by, dots, map_of, outline_of, outlines, part_called
 from .points import Mark
 from .pose import Controls, Pose
 from .posed import Posed
@@ -138,7 +138,7 @@ class Drawings(Posed):
         super()._copied()
         if not SHADOW[0]:
             for h, *_ in self._paths:
-                h._bent = h._bent.to(self)
+                bent_by(h, h._bent.to(self))
 
     def __getitem__(self, name):
         """`head["nose"]`, a mark; `hand["fist"]`, one of the drawings, or else a part of one by its name in a file."""

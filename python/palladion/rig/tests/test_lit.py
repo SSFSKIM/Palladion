@@ -1,4 +1,4 @@
-"""Light on a figure: its bodies, the nets under what bends, and that these go where the drawings go."""
+"""Light, gradients and pictures on a figure: its bodies, the nets under what bends, and that these go where the drawings go."""
 
 from __future__ import annotations
 
@@ -10,10 +10,9 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion import light
 from palladion.core import nodes as N
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
-from palladion.rig import Drawings, Limb
+from palladion.rig import Drawings, Limb, sheet
 from palladion.rig.reads import now
 from palladion.rig.sheet import lying
 
@@ -31,10 +30,10 @@ def nets_of(h) -> list:
 
 def as_written(look, *things, scene=None):
     """What `look` sees of a scene as its package is written, which is taken back after."""
-    s, out, settle = scene or P.Scene(), [], light.settle
+    s, out, settle = scene or P.Scene(), [], sheet.settle
     s.add(*things)
     with pytest.MonkeyPatch.context() as at:
-        at.setattr(light, "settle", lambda core: (settle(core), out.append(look())))
+        at.setattr(sheet, "settle", lambda *a: (settle(*a), out.append(look())))
         s.to_wire()
     if scene is None:
         s.remove(*things)
@@ -107,6 +106,27 @@ def test_a_mark_moved_after_the_light_moves_the_net() -> None:
     before = as_written(shapes, d, scene=s)
     d["l"].shift((0, .3, 0))
     assert as_written(shapes, scene=s) == [(n, k + 1) for n, k in before] != []
+
+
+def test_gradients_and_pictures_lie_on_what_bends_as_it_was_drawn() -> None:
+    g = girl()
+    g.add(*(cuffs := [P.Square(.3, fill_opacity=1, stroke_width=4).stretch(2, 0).move_to(g["left elbow"]) for _ in range(4)]), on="left arm")
+    whole, across, picture, plain = cuffs
+    whole.set_fill(P.LinearGradient(P.RED, P.BLUE)).set_stroke(P.LinearGradient(P.RED, P.BLUE, start=(0, 0), end=(1, 0)))
+    across.set_fill(P.LinearGradient(P.RED, P.BLUE, across=g["left elbow"].rig))
+    picture.set_fill(P.ImagePaint(np.zeros((4, 8, 4), np.uint8)))
+    x, y = map(float, g["left elbow"].get_center()[:2])
+    g.set_pose({"left elbow": 1.2})
+    s = P.Scene()
+
+    def look() -> list:
+        assert whole.node.rest is across.node.rest is picture.node.rest is not None is plain.node.rest
+        assert whole.node.stroke_paint.unit == across.node.fill_paint.unit == "rest"
+        return [m.node.fill_paint.place for m in (whole, picture)]
+
+    box, middle = as_written(look, g, scene=s)  # as it was drawn, however the arm is bent
+    assert np.allclose(box, (.6, 0, 0, .3, x - .3, y - .15)) and np.allclose(middle, (.6, 0, 0, .6, x, y))
+    assert whole.node.fill_paint.unit == "box" and nets_of(g) == []
 
 
 def test_one_frame_of_a_lit_figure_is_the_films(pld_ir, tmp_path) -> None:  # noqa: F811

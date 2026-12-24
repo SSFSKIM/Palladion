@@ -28,7 +28,7 @@ from .chain import Chain
 from .drawn import Drawings
 from .head import Face
 from .loose import Stage, bone
-from .parts import Bent, Carried, Limb, bend, dots, map_of, outline_of, outlines, part_called
+from .parts import Bent, Carried, Limb, bend, bent_by, dots, map_of, outline_of, outlines, part_called
 from .points import Joint, Mark
 from .pose import Controls, Pose
 from .posed import Posed
@@ -102,7 +102,7 @@ class Rig(Posed):
         super()._copied()
         if not SHADOW[0]:
             for h in self._bending:
-                h._bent = h._bent.to(self)
+                bent_by(h, h._bent.to(self))
 
     def _sided(self, chain: str) -> list[str]:
         """A chain's name, or those of the two there are of it."""

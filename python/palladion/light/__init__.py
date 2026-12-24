@@ -28,7 +28,7 @@ from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
-from palladion.rig.sheet import Lying, lying, on_figures, rest_mesh
+from palladion.rig.sheet import Lying, at_rest, lying
 
 from . import form as F
 
@@ -237,13 +237,11 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush) -> Ligh
 
 class Placed(NamedTuple):
     """A shape of a body: its `node`, its `place` as drawn when it was lit, which takes its own coordinates to the drawing's, its
-    outline's `lines` there, how it lies on a figure (`rig.sheet`), and whether it swells besides the whole, which what is painted
-    on it doesn't."""
+    outline's `lines` there, and whether it swells besides the whole, which what is painted on it doesn't."""
 
     node: object
     place: tuple
     lines: list
-    on: Lying | None = None
     swells: bool = True
 
 
@@ -326,10 +324,10 @@ def _bodies(figures: list[Lying]) -> list[Body]:
         a, b, c, d, _, _ = _paint._scene_from_local(by.node, placed=False)
         sizes[key] = max(abs(a * d - b * c) ** .5, 1e-9), float((np.max(high, 0) - np.min(low, 0)).max())
     across = max((size * long for size, long in sizes.values()), default=1.0)
-    for on in on_figures(figures):
+    for on in figures:
         place = (float(on.M[0, 0]), float(on.M[1, 0]), float(on.M[0, 1]), float(on.M[1, 1]), float(on.t[0]), float(on.t[1]))
         lines = [] if on.points is None else F.flattened(on.verbs, on.points)
-        placed = Placed(on.path.node, place, lines, on, on.by._swells(on.path))
+        placed = Placed(on.path.node, place, lines, on.by._swells(on.path))
         by_body.setdefault(on.body, {}).setdefault(on.one, (on.by, []))[1].append(placed)
     for ones in by_body.values():
         for one, (by, placed) in ones.items():  # a lid lies on the head that it is drawn for, and what is on no other drawing with each
@@ -342,7 +340,7 @@ def _bodies(figures: list[Lying]) -> list[Body]:
 class Lit:
     """How a node is lit, written on it as `lit`: as part `k` of `body`, its form the swell of that or `form`. `place` took its
     own coordinates to the drawing's when it was lit, and `verbs` and `points` were its outline then, None for one that a figure
-    bends, which lies `on` that as it was drawn."""
+    bends, which nothing edits."""
 
     body: Body
     k: int
@@ -354,12 +352,11 @@ class Lit:
     said: Light
     grain: float
     brush: float
-    on: Lying | None = None
 
     def under(self, memo: dict) -> Lit:
         """It on a copy that `memo` made: lit by the lamps copied with it, and by the same ones where they weren't."""
         lamps = tuple(memo.get(id(lamp), lamp) for lamp in self.lamps)
-        return replace(self, lamps=lamps, form=self.form and self.form._under(memo), on=self.on and self.on.under(memo))
+        return replace(self, lamps=lamps, form=self.form and self.form._under(memo))
 
     def now(self, node) -> tuple:
         """The map from the node's own coordinates to the drawing's as it was lit. An edit since, or a copy placed elsewhere,
@@ -394,10 +391,9 @@ def light_body(body: Body, form: Form | None, said: Light, grain: float, brush: 
     written down: a shape may be moved, scaled, turned or copied after."""
     global _ANY
     _ANY = True
-    for k, (node, place, _, on, _) in enumerate(body.placed):
-        bent = on is not None and on.sheet is not None
-        verbs, points = (None, None) if bent else (getattr(node, "verbs", None), getattr(node, "points", None))
-        node.lit = Lit(body, k, place, verbs, points, said.lamps, form, said, grain, brush, on if bent else None)
+    for k, (node, place, *_) in enumerate(body.placed):
+        verbs, points = (None, None) if node.__dict__.get("bent") else (getattr(node, "verbs", None), getattr(node, "points", None))
+        node.lit = Lit(body, k, place, verbs, points, said.lamps, form, said, grain, brush)
 
 
 def _swelled(body: Body, k: int, inner: tuple) -> FormNode:
@@ -493,11 +489,11 @@ def _shine(core, lamp, top) -> None:
         top.visible = 0.0
 
 
-def settle(core) -> None:
-    """Has the light on each shape take the place of the shape's colour."""
+def settle(core, nets: dict) -> None:
+    """Has the light on each shape take the place of the shape's colour. `nets` keeps those that it lies on (`rig.sheet.at_rest`)."""
     if not _ANY:
         return
-    nodes, kept, nets = _under(core.root), [], {}
+    nodes, kept = _under(core.root), []
     lit = {id(n) for n in nodes if n.__dict__.get("lit") is not None}
     for node in nodes if lit else ():
         if isinstance(node, Morph) and any(id(n) in lit for n in (node.source, node.target)):
@@ -523,7 +519,7 @@ def settle(core) -> None:
                 x, y = (p.min(0) + p.max(0)) / 2
                 lamp._lamp.translation = (float(x), float(y), lamp.front.value)
         _colour(node, paint, paint.by)
-        node.rest = paint.by.on and rest_mesh(core, paint.by.on, nets)
+        node.rest = at_rest(core, node, nets)
         node.fill_paint = PaintUse(paint, unit="user" if node.rest is None else "rest")
     if kept:
         warnings.warn(f"set_light: {', '.join(sorted(set(kept)))} keep their gradient or picture and are not lit: give a shape one "

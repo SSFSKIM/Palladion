@@ -33,7 +33,7 @@ from palladion.timeline.stepped import Stepped
 from .bend import TOLERANCE, Bendable, bendables, cubics
 from .face import BROWS, EXPRESSIONS, EYES, Features, Ink
 from .form import Alike, Form, Turn
-from .parts import Bent, bend, map_of, outline_of, outlines
+from .parts import Bent, bend, bent_by, map_of, outline_of, outlines
 from .points import Place
 from .pose import Controls
 from .posed import Posed
@@ -136,7 +136,7 @@ class Face(Posed):
         super()._copied()
         if not SHADOW[0]:
             for h in self._bending:
-                h._bent = h._bent.to(self)
+                bent_by(h, h._bent.to(self))
 
     # -- what it is made of --------------------------------------------------------------
     def add(self, *mobjects, over: float = 1.0, behind: bool = False, loose: Spring | None = None, tips: Sequence | None = None) -> "Face":

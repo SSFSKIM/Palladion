@@ -50,6 +50,7 @@ class Posed(Layer):
         #: A point's reach: how much, and its goals, each a place of the scene that follows something or None, its share, and the
         #: value that keeps a plain place.
         self._hands: dict[str, tuple] = {}
+        self._nets: dict = {}  # under what it bends, by its ways (`sheet`)
 
     def _made(self, key) -> GroupNode:
         node = GroupNode(key=key, type_name=self._TYPE)

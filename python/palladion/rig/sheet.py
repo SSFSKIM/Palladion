@@ -6,13 +6,14 @@ for one rounded thing, so an arm is a limb before the chest and not a swelling o
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Callable, Hashable, NamedTuple, Sequence
 
 import numpy as np
 
-from palladion.core import RestMesh
+from palladion.core import ImagePaint, LinearGradient, PaintUse, RadialGradient, RestMesh
 from palladion.core.linear import AT_REST, outline_columns
+from palladion.paint.node import _through, outline_box
 
 from .bend import Marks
 from .net import Net, net
@@ -61,12 +62,14 @@ class Seen:
         return np.einsum("ji,njk->nik", self.M, self.way.slopes(np.asarray(points, float).reshape(-1, 2) @ self.M.T + self.t))
 
 
+ANY = [False]  # whether a figure has ever bent a path here
+
+
 @dataclass
 class Lying:
     """A path of a figure as that was drawn: `M`, `t` take its coordinates to the figure's, and `verbs`, `points` are its outline in
     the latter, None where it has no plain one. What has the same `body` is one body; `one` names the drawing it belongs to, of
-    several that are seen in turn; `sheet` the way it is bent (`Posed._sheet`), None for what a joint carries whole; `bed` the net
-    under it (`on_figures`)."""
+    several that are seen in turn; `sheet` the way it is bent (`Posed._sheet`), None for what a joint carries whole."""
 
     path: object
     by: object
@@ -77,12 +80,6 @@ class Lying:
     t: np.ndarray
     verbs: np.ndarray | None
     points: np.ndarray | None
-    bed: Bed | None = None
-
-    def under(self, memo: dict) -> Lying:
-        """It on a copy that `memo` made, whose figure bends it where that was copied with it."""
-        return replace(self, path=memo.get(id(self.path), self.path), by=memo.get(id(self.by), self.by))
-
 
 def lying(path) -> Lying | None:
     """How a path lies on the figure that moves it; None for one that is on none."""
@@ -117,43 +114,65 @@ def lying(path) -> Lying | None:
     return Lying(path, by, (id(by), held and held._joint.name), tuple(ones), None, M, t, node.verbs if plain else None, points)
 
 
-class Bed:
-    """The net under all that one figure bends in one way, in numbers, made when it is first asked for. The copies of the figure
-    share it."""
+def at_rest(core, node, made: dict) -> RestMesh | None:
+    """The net at rest under a path that a figure bends, in the path's own coordinates and put on the scene that is being written;
+    None for a path that nothing bends. `made` keeps those there are: what a figure bends in one way lies on one, and so do
+    paths of one place in it."""
+    bent = node.__dict__.get("bent")
+    if bent is None or (by := bent.by()) is None:
+        return None
+    name = by._lies(bent.how)[1]
+    key = id(by), name, bent.M.tobytes(), bent.t.tobytes()
+    if key not in made:
+        if id(by) not in made:
+            made[id(by)] = _nets(by)
+        n, sheet = made[id(by)][name]
+        core.root.add(rest := on_node(n, sheet.values, bent.M, bent.t))  # its place counts nowhere
+        made[key] = rest
+    return made[key]
 
-    def __init__(self):
-        self.outlines: list = []
-        self.net = self.way = None
 
-    def now(self, sheet: Sheet) -> Net:
-        if self.net is None:
-            self.net, self.way = net(self.outlines, sheet.way, moves=sheet.poses, over=sheet.over), sheet.way
-        if sheet.way is self.way:
-            return self.net
-        return replace(self.net, weights=sheet.way.weights(self.net.places))  # by marks that something moves only since then
-
-
-def on_figures(them: Sequence[Lying]) -> list[Lying]:
-    """The same, each that bends with the net it is to lie on, one for all that its figure bends in that way."""
-    beds, out = {}, []
-    for m in them:
-        if m.sheet is not None:
-            m = replace(m, bed=beds.setdefault((id(m.by), m.sheet), Bed()))
-            m.bed.outlines.append((m.verbs, m.points))
-        out.append(m)
+def _nets(by) -> dict:
+    """The nets under what a figure bends, one for each of its ways, in numbers, with these ways. It keeps them, and its copies them
+    too, while the outlines stay."""
+    by._settle()
+    paths, out = {}, {}
+    for h in by.get_family():
+        if (bent := getattr(h, "_bent", None)) is not None and bent.by() is by:
+            paths.setdefault(by._lies(bent.how)[1], []).append(h)
+    for name, them in paths.items():
+        sheet, outlines = by._sheet(name), [h.node.terms[0][0] for h in them]
+        kept = by._nets.get(name)
+        if kept is None or len(kept[0]) != len(outlines) or any(a is not b for a, b in zip(kept[0], outlines)):
+            lines = [(h.node.verbs, p @ h._bent.M.T + h._bent.t) for h, p in zip(them, outlines)]
+            kept = by._nets[name] = outlines, net(lines, sheet.way, moves=sheet.poses, over=sheet.over)
+        out[name] = kept[1], sheet
     return out
 
 
-def rest_mesh(core, on: Lying, made: dict) -> RestMesh:
-    """The net at rest under a path that bends, put on the scene that is being written; `made` keeps those it has. Paths whose
-    coordinates are the same share one."""
-    key = id(on.by), on.sheet, id(on.bed), on.M.tobytes(), on.t.tobytes()
-    if key not in made:
-        on.by._settle()
-        sheet = on.by._sheet(on.sheet)
-        core.root.add(node := on_node(on.bed.now(sheet), sheet.values, on.M, on.t))  # its place counts nowhere
-        made[key] = node
-    return made[key]
+def settle(core, made: dict) -> None:
+    """Has the gradients and pictures on what a figure bends lie on it as it was drawn, as the package is written."""
+    if not ANY[0]:
+        return
+    stack = [core.root]
+    while stack:
+        node = stack.pop()
+        stack.extend(node.children)
+        if node.__dict__.get("bent") is None:
+            continue
+        for part in ("fill_paint", "stroke_paint"):
+            use = getattr(node, part)
+            if use is None or use.unit == "rest" or not isinstance(use.node, (LinearGradient, RadialGradient, ImagePaint)):
+                continue
+            if node.rest is None:
+                node.rest = at_rest(core, node, made)
+            place = use.placed(node)
+            if use.unit == "box":
+                w, _, _, h, x, y = outline_box(node, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0))
+                w, h = w or h, h or w  # a level line's box is as high as it is long, about it
+                box = 2 * w, 0.0, 0.0, 2 * h, x - w, y - h
+                place = box if place is None else _through(box, place)
+            setattr(node, part, PaintUse(use.node, place, "rest"))
 
 
 def on_node(n: Net, values, M: np.ndarray, t: np.ndarray) -> RestMesh:
@@ -181,4 +200,4 @@ def in_reach(marks: Marks) -> list[np.ndarray]:
     return [np.eye(len(marks))[k][:, None] * (np.array(way) * marks.spread / 4) for k in range(len(marks)) for way in ((1, 0), (0, 1))]
 
 
-__all__ = ["Lying", "Sheet", "Ways", "in_reach", "lying", "on_figures", "rest_mesh", "spread"]
+__all__ = ["Lying", "Sheet", "Ways", "at_rest", "in_reach", "lying", "settle", "spread"]

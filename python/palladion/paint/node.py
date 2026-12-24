@@ -178,13 +178,14 @@ class InScene:
         return self._like(self.across, moved if self.moved is None else _through(moved, self.moved))
 
 
-def _outline_box(node, place) -> tuple:
+def outline_box(node, place) -> tuple:
     """The box in the scene of what `node` draws, as a map from -1 to 1; `place` takes the scene to its own."""
-    if not isinstance(node, Path) or not len(node.points):
+    points = node.points if isinstance(node, Path) else node.terms[0][0].reshape(-1) if node.__dict__.get("bent") else ()  # what bends, as drawn
+    if not len(points):
         raise NotImplementedError(f"a picture that covers {_named(node)}, whose outline is not fixed points: say where it lies "
                                   "and how large it is, `P.ImagePaint(..., width=3, at=P.ORIGIN)`")
     a, b, c, d, e, f = _inverse(place)
-    x, y = node.points[::2], node.points[1::2]
+    x, y = points[::2], points[1::2]
     points = np.stack([a * x + c * y + e, b * x + d * y + f], 1)
     low, high, k, last = np.full(2, np.inf), np.full(2, -np.inf), 0, points[0]
     for verb in node.verbs:
@@ -224,7 +225,7 @@ class Sheet(InScene):
         at, sized = self.paint.at, self.paint.sized
         if at is not None and sized == "units":
             return (1.0, 0.0, 0.0, 1.0, *at)
-        w, _, _, h, x, y = _outline_box(node, place) if self.across is None else _box_of(self.across)
+        w, _, _, h, x, y = outline_box(node, place) if self.across is None else _box_of(self.across)
         x, y = at or (x, y)
         if sized == "units":
             return (1.0, 0.0, 0.0, 1.0, x, y)
