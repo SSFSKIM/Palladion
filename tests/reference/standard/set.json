@@ -1,0 +1,92 @@
+{
+ "sizes": [
+  "480x270",
+  "1920x1080"
+ ],
+ "scenes": {
+  "accumulation": {
+   "script": "perf/c11/unseen/1/accumulation/scene.py"
+  },
+  "cats": {
+   "script": "perf/c11/unseen/1/cats/scene.py"
+  },
+  "container_port": {
+   "script": "perf/c11/unseen/1/container_port/scene.py"
+  },
+  "forces": {
+   "script": "perf/c11/unseen/1/forces/scene.py"
+  },
+  "fourier": {
+   "script": "perf/c11/unseen/1/fourier/scene.py"
+  },
+  "hub_gear": {
+   "script": "perf/c11/unseen/1/hub_gear/scene.py"
+  },
+  "ivt": {
+   "script": "perf/c11/unseen/1/ivt/scene.py"
+  },
+  "kirchhoff": {
+   "script": "perf/c11/unseen/1/kirchhoff/scene.py"
+  },
+  "orbits": {
+   "script": "perf/c11/unseen/1/orbits/scene.py"
+  },
+  "reading_room": {
+   "script": "perf/c11/unseen/1/reading_room/scene.py"
+  },
+  "rotation": {
+   "script": "perf/c11/unseen/1/rotation/scene.py"
+  },
+  "saddle": {
+   "script": "perf/c11/unseen/1/saddle/scene.py"
+  },
+  "vector_spaces": {
+   "script": "perf/c11/unseen/1/vector_spaces/scene.py"
+  },
+  "expr_surface": {
+   "script": "examples/expr_surface/scene.py"
+  },
+  "foundation_seams": {
+   "script": "examples/foundation_seams/scene.py"
+  },
+  "classroom": {
+   "script": "examples/classroom/scene.py",
+   "also": [
+    300
+   ]
+  },
+  "diorama": {
+   "script": "examples/diorama/scene.py",
+   "also": [
+    300
+   ]
+  },
+  "gearbox": {
+   "script": "examples/gearbox/scene.py",
+   "also": [
+    300
+   ]
+  },
+  "ripple": {
+   "script": "examples/ripple/scene.py"
+  },
+  "paint_fox": {
+   "script": "tests/reference/standard/scenes/fox.py"
+  },
+  "paint_fx": {
+   "script": "tests/reference/standard/scenes/fx.py"
+  },
+  "paint_grad": {
+   "script": "tests/reference/standard/scenes/grad.py"
+  },
+  "paint_inner": {
+   "script": "tests/reference/standard/scenes/inner.py"
+  },
+  "paint_note": {
+   "script": "tests/reference/standard/scenes/note.py"
+  },
+  "paint_paper": {
+   "script": "tests/reference/standard/scenes/paper.py"
+  }
+ }
+}
