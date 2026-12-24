@@ -1,6 +1,6 @@
 # Light worked out from a form and a lamp (C2, engine half)
 
-Child of `C2`, on `2026-12-24-c2-rest-and-field-paint-design.md` (the place at rest, the field paint, the colour at `t`). Written and built by `light-transport`, 2026-12-24, after `C2-shapes-svg`'s proposal, which `C2-rigs` seconds: the form comes from the pose and not from a baked picture. `C2-shapes-svg` writes the author's side, `C2-rigs` the forms that a rig knows by itself.
+Child of `C2`, on `2026-12-24-c2-rest-and-field-paint-design.md` (the place at rest, the field paint, the colour at `t`). Written and built by `light-transport`, 2026-12-24, after `C2-shapes-svg`'s proposal, which `C2-rigs` seconds: the form comes from the pose and not from a baked picture. Read by both, by `palladion-architecture-design` and by an independent reviewer the same day; their changes are in. `C2-shapes-svg` writes the author's side, `C2-rigs` the forms that a rig knows by itself.
 
 ## Purpose
 
@@ -8,86 +8,106 @@ The owner took the first scholar shot as the painterly target (2026-12-24: "does
 
 ## 1. The form
 
-A form is a list of pieces in the part's own coordinates, `z` towards the viewer in the same unit. Its height at a place is what the pieces give, taken in their order:
+A form is a list of pieces between **marks**. A mark is a place, a height and a radius (x, y, z, r) in the part's own coordinates, `z` towards the viewer in the same unit; pieces that meet share one, as an upper arm and a forearm share the elbow. The height at a place is what the pieces give, taken in their order:
 
-- **A capsule** from (x, y, z, r) to (x, y, z, r), a ball where both ends are one, with a flattening `f`. At a place, `c` is the nearest point of the line between the ends (across the line's length, not the cone's), `r` and `z` go straight along it, `d` is the distance to `c`:
+- **A capsule** between two marks, a ball where both are one, with a flattening `f`. At a place, `c` is the nearest point of the line between the marks across the drawing's plane, `d` the distance to it, and `z` and `r` go straight along the line, rounded into the ends:
 
-      v = z + f sqrt(r^2 - d^2)        up to d = 4 r / sqrt 17, where the slope is 4 f; from there on straight, with that slope
+      v = z + f sqrt(r^2 - d^2)              up to where that falls with 2.2 f, at d = .91 r
+      v = z + f (2.417 r - 2.2 d)            from there on: the same line straight on
 
+  The rounding is a parabola as long as the larger radius (at most half the line) to both sides of an end. Without it the slope of a tapered or tilted capsule would jump at its ends, and light would step across the elbow. 2.2 is the clip's own slope outside a body; it decides the light on hems and sleeves' corners, so it is part of the meaning.
 - **Melting** with what came before, `m` the form's width of it (0: the higher one counts):
 
       h = max(h, v) + max(m - |h - v|, 0)^2 / (4 m)
 
-- **A swell** (a dent where `height` is negative) adds `height (1 - d^2 / r^2)^3` within `r`.
+- **A swell** (a dent where it is negative) adds its mark's `z` times `(1 - d^2 / r^2)^3` within `r`. An eye's hollow in the clip, `exp(-d^2 / r^2)`, is one of 1.9 times the radius.
+- **A picture**: a height at rest, one channel of a picture of numbers read as a field's set is (quadratic spline, one cell of margin). It fills (0, 0) to (`width`, `height`) at its `place`, 0 and 1 stand for `low` and `high`, lengths, to which its mark's `z` is added; its slope is turned by the bend where the part has a net. It melts as a capsule does. This is what a hand is (its form is swelled from its outline) and a face with fitted normals. A picture has no edge: outside of itself it goes on as at its margin, so its pieces come first and capsules melt onto it.
 
-**[binding]** The form is worked out at the pixel, in closed form: height, slope and curvature together. So a light's edge is as fine as the picture at every size, and its softness is known in pixels.
-
-A **picture at rest** (normals and height as numbers, read as a field's sets are) is a second source for the same lights, for a face with fitted normals and for hands, whose form is swelled from their outline. It is not in the first build; the paint's record leaves room for it.
+A piece with a mark whose radius is below 0 isn't there (a picture's is not read). **[binding]** The form is worked out at the pixel, in closed form: height, slope and curvature together. So a light's edge is as fine as the picture at every size, and its width in pixels is known.
 
 ## 2. The paint
 
-`FormPaint`: a base colour, and over it a list of lights, laid over one another in their order. All in one paint, because the form is the dear part and all its lights share it, and because colours laid as separate shapes would each show the ground a little along the outline.
+`FormPaint`: a base colour, and over it a list of lights in their order. All in one paint, because the form is the dear part and all its lights share it, and because colours laid as separate shapes would each show the ground a little along the outline. Several paints may name one form: skin, hair and cloth are palettes on one body, and a fold is a drawn shape with the same form and fewer lights.
 
 For a light, `n` the form's normal (-slope, 1) / |..|, `P` the place with the form's height:
 
-    q = n . (L - P) / |L - P|      a near lamp at L, in the part's own coordinates
+    q = n . (L - P) / |L - P|      a near lamp at L
     q = n . D                      a far one: D is a direction times its strength (moonlight, the table's warm bounce)
     t = (at - q) / max(softness, g / 1024, 2^-20)      g: how much q changes over the pixel
     colour = the list of stops at t, mean over g / max(..), with grain          (the field paint's, by the same function)
-    share  = clamp(gain / (1 + (|L - P| / reach)^2) - cut, 0, 1)                1 without a reach
+    share  = clamp(gain fall - cut, 0, 1)    fall = 1 / (1 + (|L - P| / reach)^2), 1 without a reach
            x clamp((1 - n.z - from) / (to - from), 0, 1)                         only for a rim
+    laid over what is there, or added to it
 
 - `at` and `softness` are in `q`: the scholar's seam, light and hot light are three lights at -.02, .20 and .80. Their three shares fall off one after another with the distance, so weak light goes through the seam's colour and not through grey.
-- The stops carry the profile and the opacity, as for every edge.
-- `L`, `at`, `softness`, `gain` and the pieces are properties: a flickering flame is `gain`.
-- The lamp's place is C4's `PlaceIn` (the lamp's node in the part's own space). The light is worked out in the part's space, so a part that is squashed as a whole takes its light with it.
+- The stops carry the profile and the opacity, as for every edge. Stops the other way round light what is turned from the lamp: the flame through an ear, added.
+- What a rig or a flame moves is a property: marks, melting, the lamp's place, reach and gain, a light's `at`, `softness` and gain.
 
-**Strokes.** One image, placed at rest or on the part: red and green are the way from a place to the middle of the stroke that covers it (128 is none, 127 more is `stroke_reach`, along the drawing's axes), blue is the hairs. The normal that the lights read is (1 - `stroke_share`) of the place's own and `stroke_share` of the middle's (.55), as long as that comes out: a stroke then has almost one light, and a border runs along strokes. Bent with the part's net, the way is turned with it. Blue is every light's grain. Seen small, the image's own smoothing takes the way to 0 and the hairs to even, so a far figure is smooth and doesn't flicker. The colour that a stroke carries by itself is a draw of its own over the part, as paper grain is.
+**One lamp, one plane [binding].** A lamp is a node of its own that lights name, so the engine knows that the lights of forty parts are one flame. The evaluator takes its place into each part's coordinates, a far one's direction likewise. Every `z`, of marks and of lamps, is a height over the plane of the picture in the units of its own node: under a map with an area `A`, it counts sqrt |A|. So a head that is 150 over the table is that for its light and, in section 4, for its shadow on the sleeve. The light is worked out in the part's space: a part that is squashed as a whole takes its light with it.
+
+**Strokes.** One image, read as numbers from its bytes, placed at rest or on the part: red and green are the way from a place to the middle of the stroke that covers it (128 is none, 127 more is `stroke_reach`, along the drawing's axes), blue is the hairs. The normal that the lights read is (1 - `stroke_share`) of the place's own and `stroke_share` of the middle's (.55), as long as that comes out: a stroke then has almost one light, and a border runs along strokes. Bent with the part's net, the way is turned with it. Blue is every light's grain. Seen small, the image's own smoothing takes the way to 0 and the hairs to even, so a far figure is smooth and doesn't flicker. The colour that a stroke carries by itself is a draw of its own over the part, as paper grain is.
 
 ## 3. How it is drawn
 
-A rare paint: record, list of pieces by cells of 16 pixels, and the lights, in the step's paint table; the CPU lists for a cell those pieces that can reach the form's surface there (a piece that lies more than 2 m under another all over the cell can't), strokes' reach included. The kernel goes through the cell's pieces twice, at the place and at the stroke's middle, then through the lights. Expected on the L4: about 100 operations a piece, 5 to 10 pieces a cell, about 60 a light: some 1,500 a pixel with strokes, 0.1 to 0.2 ms for a figure that covers a quarter of a 1080p frame. To be measured.
+A rare paint: record, list of pieces by cells of 16 pixels, and the lights, in the step's paint table. The CPU goes through a cell's pieces in their order with the least and the most that the height can be there: what comes in more than `m` under it is left out, and what comes in more than `m` over it takes all before it out. Both are exact, swells or not. A stroke's reach joins the lists of the cells it can lead to. The kernel goes through its cell's pieces twice, at the place and at the stroke's middle, then through the lights. Expected on the L4: about 100 operations a piece, 5 to 10 pieces a cell, about 60 a light: some 1,500 a pixel with strokes, 0.1 to 0.2 ms for a figure that covers a quarter of a 1080p frame. To be measured.
 
 If the kernel's registers grow, forms get a kernel of their own; tiles are already sorted by what they hold.
 
 ## 4. Next on the same forms: shadows and contacts
 
-A head's hard shadow on the sleeve, and the soft dark where one part lies on another, need the height of the whole figure in one space. The plan, timed before it is fixed: the figure's parts, drawn in paint order by this same 2D engine at half size, with the height as their colour (a layer; the coverage, the order and the clips are then the picture's own); a march from each place towards the lamp over it [`_march2`]; the height smoothed, less itself, for contacts. A light names whether it is shadowed, and takes the result as a factor of its share. Nothing in section 2 changes for it.
+A head's hard shadow on the sleeve, and the soft dark where one part lies on another, need the heights of the whole figure, each part inside its own outline. Two ways are timed before one is fixed: the line from a place to the lamp against a picture of the figure's heights at half size, drawn by this same 2D engine from the same parts in paint order; and the same line against the pieces themselves, which has no steps but doesn't know the outlines. What holds for either:
+
+- Where two parts share a pixel its height is one of theirs, never a mean of both. A mean would stand up as a wall along every outline.
+- Its lengths are the figure's, not pixels, so 1080p and 4K show the same shadow.
+- A shadow is a factor of a light's share, by the light's `shadowed` from 0 to 1, and is read half the way to the stroke's middle, so its edge is painted too.
+- The dark at contacts is no light's share. It darkens the shade itself, with a colour of its own. It is a third kind of lamp, whose `q` is how far the figure stands over the place, and lights name it like the others.
 
 ## 5. The package
 
-After `c3/core`, one schema step with `RestMesh`. A form's pieces are nodes under it, as a field's sets are, so that their numbers are properties with tracks and expressions.
+After `c3/core`, one schema step with `RestMesh`.
 
 ```
-/// A part's form under light. A definition: it draws nothing.
-table Form { melt:double; }                    // children: FormPiece, in their order
-enum FormShape : ubyte { Capsule = 0, Swell = 1 }
-table FormPiece { shape:FormShape; flat:double = 1; }
-//   properties FormFrom, FormTo: x, y, z, r (a Swell: FormFrom's x, y, height, r)
+/// A part's form under light. A definition: it draws nothing. `values` gives 4 numbers a mark, x, y, z, r, in their order.
+table Form { pieces:[FormPiece]; values:ExprRef; }          // property FormMelt
+enum FormShape : ubyte { Capsule = 0, Swell = 1, Picture = 2 }
+table FormPiece {
+  shape:FormShape;
+  from:uint; to:uint;            // marks; a ball: the same; a Swell and a Picture: `from` alone
+  flat:double = 1;
+  picture:ResourceRef; channel:ubyte; place:Affine2D; width:double; height:double; low:double; high:double;
+}
 
-table FormPaint {                              // children: FormLight, in their order
+/// Where light comes from, for the forms of a drawing. A definition; `LampPlace` is in its parent's coordinates.
+enum FormLampKind : ubyte { Near = 0, Far = 1 }             // Contact, later
+table FormLamp { kind:FormLampKind; }                       // properties LampPlace (x, y, z), LampGain, LampReach (0: no fall-off)
+
+table FormPaint {                              // children: FormLight, in their order. Property Color: the base
   form:uint;                                   // a Form
   strokes:PaintUse;                            // an ImagePaint, unit User or Rest
   stroke_reach:double; stroke_share:double;
 }
-//   property Color: the base (its alpha counts)
 
 table FormLight {
+  lamp:uint;                                   // a FormLamp
   stops:uint; from:double = -.5; to:double = .5;     // as a FieldPaint's; a StopList under it or named
-  far:bool;                                          // the lamp is a direction
-  reach:double; cut:double;                          // 0: no fall-off
-  rim_from:double; rim_to:double;                    // 0, 0: everywhere
-  grain:double;                                      // of the strokes' blue
-}
-//   properties LampPlace (x, y, z), LightAt, LightSoftness, LightGain
+  cut:double;
+  rim_from:double; rim_to:double;              // 0, 0: everywhere
+  grain:double;                                // of the strokes' blue
+  add:bool;
+  factor:PaintUse;                             // refused until it is drawn: a picture that is one more factor of the share
+}                                              // properties LightAt, LightSoftness, LightGain (times the lamp's)
 ```
 
-Refused at load, by node: a form without pieces; a flattening that isn't above 0; a negative melt, reach or share; ends out of order; a strokes' image without a reach. Numbers that aren't finite at an instant paint the base alone.
+Refused at load, by node: a form without pieces, or a mark that `values` doesn't give; a flattening that isn't above 0; ends out of order; a strokes' image without a reach; a `FormPaint` used in another unit than User, since its form is posed already; a picture of heights without its channel. A mark, lamp or number that isn't finite at an instant paints the base alone.
 
 ## What must be true at the end
 
-- The CPU and both GPUs agree on every pixel, bit for bit, in the 2D function's battery: capsules, balls, swells, melted and not, with and without strokes, bent by a net, near and far lamps, rims, seen large and small.
-- Against `s2_light.py`'s own numbers for the scholar's body and head at three lamp places: `q` within .02 everywhere but at outlines and where a piece turns straight (that file smooths its height by a pixel and takes slopes by differences).
-- The scholar's still, drawn by the engine from the same forms, palette and strokes, beside the owner's film: same shapes of light, looked at large.
+First build, sections 1 to 3:
+
+- The CPU and both GPUs agree on every pixel, bit for bit, in the 2D function's battery: capsules, balls, swells and pictures, melted and not, with and without strokes, bent by a net, near and far lamps, rims, added light, seen large and small.
+- The height, slope and curvature at a pixel are those of the page's formulas, against a direct evaluation and its differences; the lists by cells change nothing.
+- The scholar's body and head, without shadows, contacts and hands, beside `s2_light.py` with the same left out: the same shapes of light, with their three borders within a few pixels, looked at.
 - A figure of 40 pixels shows no flicker while the lamp moves.
 - Measured on the L4: one figure of a quarter of the frame, and the full shot of three near and three far, at 1080p and 4K; frames without forms cost what they do now.
+
+Then, with section 4 and the hands: the scholar's shot itself, beside the owner's film, and each of its clips that leave one thing out; and another figure under another lamp.
