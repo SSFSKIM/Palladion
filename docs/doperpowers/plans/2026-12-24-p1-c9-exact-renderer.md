@@ -82,20 +82,20 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
 - [x] (2026-12-24) The design, read once by an independent reviewer: nine findings, all taken into the text (what a class is over the shutter, values held at the opening, errors that the batches cannot show, what `evaluate()` does not give, `plus` and cards at the interface, the fill and normals in the light's definition, what pbrt cannot check, a definition page for 2D). `3d-light` confirmed the light's page and corrected four lines.
 - [x] (2026-12-24) pbrt-v4 (b606ad993) built in binary64 on `palladion-cpu`.
 - [x] (2026-12-24) Opaque lit scenes draw (`exact-3d`): sun, panel, sky and fill with their shadows, every closed form within the stated error. `gearbox` and `diorama` 300 also with glass and water in their true order, at 480 by 270 in two to four minutes on 32 threads; 0.02% and 0.2% of their pixels are over 0.25 code.
-- [x] (2026-12-24) **pbrt agrees with it** (`tests/reference/standard/pbrt_check.py`): a floor, two boxes, a leaning plate and a thin post, 240 by 136, direct light, one bounce. Both sides carry 0.2 to 0.4% error a pixel; "apart" is in units of both errors together, and 0.27 to 0.5% beyond three is what chance gives. The sky's 0.02 to 0.03% is most likely pbrt's, whose sky is an image of 2048 by 2048.
+- [x] (2026-12-24) **pbrt agrees with it** (`tests/reference/standard/pbrt_check.py`): a floor, two boxes, a leaning plate and a thin post, 240 by 136, direct light, one bounce. Both sides carry 0.2 to 0.4% error a pixel; "apart" is in units of both errors together, and 0.27 to 0.5% beyond three is what chance gives. The whole light's error is nearly all that of the scale between the two, one number for each kind of light, taken from pbrt's picture of a thing whose light is known. The sky's 0.02 to 0.03%, two to three of those errors, is most likely pbrt's, whose sky is an image of 2048 by 2048.
 
   | Light and surface | Whole light, ours against pbrt | Pixels over 3 errors apart | Over 6 | Largest |
   |---|---|---|---|---|
-  | Panel, matte | −0.009% ± 0.002% | 0.41% | 0.004% | 7.1 |
-  | Panel, rough metal | +0.000% ± 0.003% | 0.30% | 0.005% | 7.5 |
-  | Panel of two sides, matte | −0.009% ± 0.001% | 0.42% | 0.004% | 7.1 |
-  | Panel of two sides, rough metal | −0.001% ± 0.003% | 0.30% | 0.006% | 7.5 |
-  | Sky, matte | +0.019% ± 0.001% | 0.59% | 0.004% | 8.5 |
-  | Sky, rough metal | +0.030% ± 0.001% | 1.03% | 0.010% | 9.1 |
-  | Sun 0.25 rad wide, matte | −0.007% ± 0.001% | 0.42% | 0.005% | 8.0 |
-  | Sun 0.25 rad wide, rough metal | +0.002% ± 0.001% | 0.42% | 0.003% | 6.8 |
-  | Sun 0.0093 rad wide, matte | −0.007% ± 0.001% | 0.40% | 0.004% | 8.2 |
-  | Sun 0.0093 rad wide, rough metal | +0.003% ± 0.001% | 0.37% | 0.003% | 7.2 |
+  | Panel, matte | −0.009% ± 0.010% | 0.41% | 0.004% | 7.1 |
+  | Panel, rough metal | +0.000% ± 0.011% | 0.30% | 0.005% | 7.5 |
+  | Panel of two sides, matte | −0.009% ± 0.010% | 0.42% | 0.004% | 7.1 |
+  | Panel of two sides, rough metal | −0.001% ± 0.011% | 0.30% | 0.006% | 7.5 |
+  | Sky, matte | +0.019% ± 0.009% | 0.59% | 0.004% | 8.5 |
+  | Sky, rough metal | +0.030% ± 0.010% | 1.03% | 0.010% | 9.1 |
+  | Sun 0.25 rad wide, matte | −0.007% ± 0.009% | 0.42% | 0.005% | 8.0 |
+  | Sun 0.25 rad wide, rough metal | +0.002% ± 0.009% | 0.42% | 0.003% | 6.8 |
+  | Sun 0.0093 rad wide, matte | −0.007% ± 0.009% | 0.40% | 0.004% | 8.2 |
+  | Sun 0.0093 rad wide, rough metal | +0.003% ± 0.009% | 0.37% | 0.003% | 7.2 |
 - [x] (2026-12-24) The first set: 19 scenes, three frames each by the hash of the scene's name, all 114 engine pictures (two sizes) drawn by the frame loop on Mesa's CPU driver from the 48th's tree.
 - [x] (2026-12-24) `exact-3d`'s stated error holds between two seeds on a whole frame (`gearbox` 300: the difference over the stated error has a standard deviation of 1.038 where 1.035 is due).
 - [x] (2026-12-24) **Flat frames draw (`exact-2d`), and the engine agrees with them.** Fills, strokes, gradients, groups, clips, masks and blend modes, by exact area; a 1080p frame takes about a quarter of a second. The 48th's frame loop against it, frames chosen by the hash, in 8-bit codes, the engine's rounding included:
@@ -107,8 +107,19 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
   | fourier 550, 3008, 3046 | 1920 | 0.02 | 0.10 to 0.17 | 0.08 | 0.69 | 3.0 | 12 | 0.43% |
   | ivt 279, 297, 1011 | 1920 | 0.00 | 0.08 to 0.15 | 0.01 | 0.40 | 2.7 | 11 | 0.45% |
   | orbits 797, 1655, 1842 | 1920 | 0.05 | 0.26 to 0.29 | 0.26 | 0.46 | 2.2 | 12 | 0.33% |
-  | rotation 2456, 2637 | 1920 | 0.01 | 0.16 | 0.07 | 0.52 | 2.8 | 12 | 0.35% |
+  | rotation 396, 2456, 2637 | 1920 | 0.01 | 0.14 to 0.16 | 0.07 | 0.62 | 2.8 | 14 | 0.35% |
   | vector_spaces 40, 552, 769 | 1920 | 0.00 | 0.04 to 0.10 | 0.05 | 0.45 | 1.2 | 9 | 0.12% |
   | all of them | 480 | 0.05 | 0.09 to 0.50 | 0.27 | 1.22 | 7.6 | 21 | 0.6 to 5.6% |
 
-  What is left is at edges, single pixels by up to 5% of cover. The one thing that differed was the definition's: a line that has only begun to grow (`rotation` 396) drew a dot in the exact picture, and the 2D page now says when a path has no length. No fault of the engine's was found in these frames. None of them has a gradient, a group or a mask; frames that do come next.
+  What is left is at edges, single pixels by up to 5% of cover. The one thing that differed was the definition's: a line that has only begun to grow (`rotation` 396) drew a dot in the exact picture, and the 2D page now says when a path has no length (drawn again, it is in the table). No fault of the engine's was found in these frames. None of them has a gradient, a group or a mask; frames that do come next.
+- [x] (2026-12-24) `exact-3d` as a whole reviewed by one reader (no wrong term in the light; seven defects at the edges of moving and formula surfaces, mended) ; frozen at 25c83c0e1 with overlays, cards and images on surfaces in it (their own review: three faults, mended), which waits for the lamps' light to land; the 12 lit frames of `classroom`, `gearbox` and `diorama` are drawn. `exact-2d` reviewed up to its groups and masks (seven defects, mended); lattices and blurred pictures are at a second reader. The comparison reviewed: what a record says of its largest change at half a step no longer excuses a pixel.
+- [x] (2026-12-24) The paints' set: `C2`'s six scenes (gradients, shadows, glows, blurs, layers, inner shadows, images, an imported drawing), the design's three target frames and `examples/print`, each drawn by the loop from `c2/picture-paint` 38e08ba1b.
+- [x] (2026-12-24) **Unlit and evenly lit 3D: the engine is right but for its four sample places.** 480 by 270, one shutter step, RMS in codes against the exact pixel. "Places" are the exact renderer's own light at that many points of the pixel, so only edges differ. The engine's edges show no shift and no blur.
+
+  | Frame | Engine (48th), where nothing changes | Engine, at edges | 4 places | 8 | 16 | 64 |
+  |---|---|---|---|---|---|---|
+  | cats 611 | 0.15 | 6.1 | 6.2 | 4.0 | 3.2 | 1.1 |
+  | cats 385 | 0.21 | 3.3 | 3.7 | 2.3 | 1.7 | 0.6 |
+  | kirchhoff 2515 | 0.07 | 4.0 | 4.0 | 2.7 | 1.9 | 0.7 |
+  | kirchhoff 294 | 0.00 | 5.3 | 5.8 | 3.2 | 2.4 | 0.9 |
+- [x] (2026-12-24) **Under lamps, first look** (`c5/surface-light` 86ed31611 on the L4). The sun, its shadows and lit colours agree within a code. The sky's light does not yet: metal mirrors sky that is blocked (`gearbox`'s brass gear 56, 43, 21 codes too light), a matte floor in shadow is 7 codes too light, `classroom`'s dark walls are blotchy by 4 to 5 codes RMS about the right mean. Each is with a builder of `3d-light`; the floor's was hidden from their own check, which shared the code. RMS over the frame: `classroom` 5.3 to 6.2, `gearbox` 11 to 12.

@@ -11,8 +11,8 @@
 #include <optional>
 #include <set>
 
+#include "meshes.h"
 #include "output_planes.h"
-#include "palladion/eval/expr_graph.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
@@ -100,7 +100,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   exprnodes::register_tape(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  register_view3d(r);
+  register_view3d(r, ViewStorage::Stored, CountLinks::Granted, TileResolve::PerFrame, true);
   if (both_sorts) register_other_tail_sort(r);
   regions::register_composite(r);
   regions::register_composite_views(r);
@@ -109,6 +109,10 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   loop::test::register_readback_forms(r);
   register_overlay(r, tiled);
   std::string why;
+  coverage2d::register_layer2d(r);
+  coverage2d::register_cards2d(r);
+  for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
+    EXPECT_TRUE(r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) << why;
   const auto add = [&](const Implementation& i) {
     EXPECT_TRUE(r.add_implementation(i, &why)) << why;
     for (auto cls : i.classes) EXPECT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
@@ -136,79 +140,6 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   EXPECT_TRUE(snapshot) << why;
   return snapshot;
 }
-
-/// The scene's meshes, by hash: a cube of 24 vertices with its faces' normals, a fan of slivers that leaves most
-/// pixels it touches an edge, and hills of 28,800 triangles, several to a pixel at the test's extents.
-struct Meshes {
-  std::map<ir::Hash, std::vector<std::uint8_t>> bytes;
-  ir::Hash cube, fan, hills;
-  // Beside them, a ring given as a formula of u, v and one leaf: its graph, its x, y and z.
-  ir::Hash ring;
-  std::vector<U> ring_outputs;
-  ir::Hash pattern;  // an image without two texels alike
-  Meshes() {
-    std::vector<double> p, n;
-    std::vector<U> at;
-    for (int axis = 0; axis < 3; ++axis)
-      for (const double side : {-1., 1.}) {
-        const U first = U(p.size() / 3);
-        for (const auto& [a, b] : {std::pair{-1., -1.}, {1., -1.}, {1., 1.}, {-1., 1.}}) {
-          double v[3];
-          v[axis] = side;
-          v[(axis + 1) % 3] = a * side;
-          v[(axis + 2) % 3] = b;
-          for (int k = 0; k < 3; ++k) p.push_back(v[k]), n.push_back(k == axis ? side : 0);
-        }
-        for (U k : {0, 1, 2, 0, 2, 3}) at.push_back(first + k);
-      }
-    cube = add(p, n, at);
-    p.clear(), at.clear();
-    for (U k = 0; k < 40; ++k) {
-      const double a = k * .157, w = .035;
-      for (double x : {0., 0., 0., std::cos(a), std::sin(a), 0., std::cos(a + w), std::sin(a + w), 0.}) p.push_back(x);
-      for (U i = 0; i < 3; ++i) at.push_back(3 * k + i);
-    }
-    fan = add(p, {}, at);
-    p.clear(), at.clear();
-    constexpr U side = 121;
-    for (U y = 0; y < side; ++y)
-      for (U x = 0; x < side; ++x) {
-        const double u = x / 60. - 1, v = y / 60. - 1;
-        for (double q : {u, v, .12 * std::sin(17 * u) * std::cos(13 * v) + .02 * std::sin(91 * u * v)}) p.push_back(q);
-        const U i = y * side + x;
-        if (x + 1 < side && y + 1 < side)
-          for (U q : {i, i + 1, i + side + 1, i, i + side + 1, i + side}) at.push_back(q);
-      }
-    hills = add(p, {}, at);
-    eval::Builder b;
-    const auto u = b.param(0) * 6.283185307179586, v = b.param(1) * 6.283185307179586;
-    const auto wide = 1.0 + 0.15 * eval::sin(b.time()) + 0.35 * eval::cos(v);
-    ring_outputs = {(wide * eval::cos(u)).id, (wide * eval::sin(u)).id, (0.35 * eval::sin(v)).id};
-    const auto graph = eval::serialize(b.graph);
-    ring = ir::blake3(graph);
-    bytes[ring] = graph;
-    std::vector<std::uint8_t> px;
-    for (U i = 0; i < 16 * 16; ++i)
-      for (U c : {60 + i * 47 % 180, 60 + i * 101 % 180, 128 + i % 128, 255u}) px.push_back(std::uint8_t(c));
-    flatbuffers::FlatBufferBuilder fb;
-    fb.Finish(schema::CreateImageDataDirect(fb, 16, 16, &px));
-    keep(pattern, fb);
-  }
-  std::span<const std::uint8_t> operator()(const ir::Hash& h) const { return bytes.at(h); }
-
- private:
-  ir::Hash add(const std::vector<double>& p, const std::vector<double>& n, const std::vector<U>& at) {
-    flatbuffers::FlatBufferBuilder fb;
-    fb.Finish(schema::CreateMeshDataDirect(fb, &p, n.empty() ? nullptr : &n, nullptr, &at));
-    ir::Hash h;
-    keep(h, fb);
-    return h;
-  }
-  void keep(ir::Hash& h, const flatbuffers::FlatBufferBuilder& fb) {
-    const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
-    bytes[h = ir::blake3(b)].assign(b.begin(), b.end());
-  }
-};
 
 struct Scene {
   bool overlay = false, translucent = false, empty = false, hills = false;
@@ -327,6 +258,7 @@ struct Ask {
   const char* transform = "AgX", *output = "sRGB";
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   std::string view;  // the member of engine.view3d to draw with, or the device's
+  enum class Cards { Paths, Pictures, PicturesUnordered } cards = Cards::Paths;  // the last: each pixel puts them in order
   const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
 };
@@ -413,11 +345,22 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
                         const Ask& ask, Frame& f) {
   std::shared_ptr<const schema::PresetSettingsT> settings;
   ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, ask, {}, f.preset, &settings));
-  f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids, ask.two_views});
-  ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
   regions::Producers producers;
-  producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store);
+  std::shared_ptr<const CardPictures> pictures;
+  std::vector<Params> kept;
+  if (ask.cards != Ask::Cards::Paths) {
+    const auto layers = std::make_shared<coverage2d::LayerStore>();
+    pictures = card_pictures(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures);
+    ASSERT_TRUE(pictures);
+    for (const auto& name : pictures->layers.names) kept.push_back(coverage2d::layer_params(name));
+    producers.layers = coverage2d::LayerData::make(pictures->contents, layers);
+    producers.drawn = pictures->drawn;
+  }
+  const auto drawn = producers.drawn ? std::optional(producers.drawn->params()) : std::nullopt;
+  f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids, ask.two_views}, {}, kept, drawn ? &*drawn : nullptr);
+  ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
+  producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store, std::vector<loop::ResidentRequest>{}, pictures);
   if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view);
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
@@ -473,7 +416,7 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           again |= verdict.retry;
           EXPECT_FALSE(verdict.reject);
           for (const auto& [i, demand] : std::span(verdict.demands).first(verdict.count))
-            if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand);
+            if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand), f.capacities.learn(f.inst.instance->capacities.at(i), demand);
           const Work& w = f.inst.instance->works[j.work];
           for (const loop::RowCells& of : loop::kRowCells)
             if (rows && w.fragment->judged[j.point].name == of.point)

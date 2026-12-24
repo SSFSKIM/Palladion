@@ -14,6 +14,9 @@
 //   flat    a tile whose entries are all solids of one colour: number, index
 //           into `values`
 //   values  a FlatValue each; tiles in a row with the same entries share one
+//   stored  two words for 32 of the frame's tiles: a bit for each that is in
+//           one of the three lists after this one, whose pixels are stored,
+//           and how many there are before these 32
 //   edged   a tile with an edged entry, or wholly inside a gradient: number,
 //           its record's first word in `words`
 //   few     such a tile whose groups hold levels: two at most, so one below
@@ -25,8 +28,8 @@
 //           record's kHasComplex alone does not put a tile here, since two
 //           edged entries set it even where no pixel is complex.
 //
-// Empty, flat, edged, few and many tiles together are all the frame's tiles,
-// once each; the last three lists are one after another.
+// Empty, flat, edged, few and many tiles together are all the
+// frame's tiles, once each; the last three lists are one after another.
 // Where the lists begin is not in the stream; the node pushes it.
 #pragma once
 #include "palladion/render/coverage2d/cpu.h"
@@ -62,11 +65,12 @@ struct ListWork {
 
 struct TileLists {
   uint32_t width = 0, height = 0, tiles_x = 0;
-  TileList empty, flat, values, edged, few, many, complex, few_complex, many_complex;
-  ListWork edged_work, complex_work;  // of all three lists
+  TileList empty, flat, values, stored, edged, few, many, complex, few_complex, many_complex;
+  ListWork edged_work, complex_work;  // of the first three lists, and of the last
   uint64_t level_entries = 0;         // more in the few and many: a tile's entries and batch entries, by its levels, 2 at least
   uint64_t most_level_entries = 0;    // of one tile
   std::vector<uint32_t> tiles;  // the stream
+  uint32_t stored_tiles() const { return edged.count + few.count + many.count; }
   bool plain = true;            // Paints::plain, and the step has no groups
   uint32_t base = 0;            // 1 + the row of the base; 0: none
   FlatValue nothing{};          // of a tile no draw reaches

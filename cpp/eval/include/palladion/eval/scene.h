@@ -147,6 +147,8 @@ struct EvaluatedPath {
     TrimUnderWarp,
   };
   Refusal refusal = Refusal::Unresolved;  // read only where `complete` is false
+  /// None, or for each point the stroke's width there as a share of StrokeWidth (resources.fbs PathData).
+  std::vector<double> widths = {};
 };
 
 /// The diagnostic a frame is refused with where it draws a path that is not complete, for `why`
