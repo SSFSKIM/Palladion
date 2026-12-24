@@ -59,11 +59,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     Acc acc = emptyAcc();
     uint layers = 0;
     for (uint i = lane; i < extent; i += 32) {
-#ifdef VIEW_NUMBERS
-        if (i < count) tailDepths(i, start, p);
-#else
         if (i < count) tailDepths(i, start);
-#endif
         else groupWords[i] = 0;
     }
     AllMemoryBarrierWithGroupSync();

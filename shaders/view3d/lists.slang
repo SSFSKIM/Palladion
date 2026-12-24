@@ -38,20 +38,44 @@ void csLists(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         head = gRes.heads[gRes.width + 2u * ticket + 1u];
     }
     const uint width = gScene.step[0].size.x;
+#ifdef VIEW_NUMBERS
+    const uint cell = pixel & 0xfffffffu;
+    const int2 p = int2(cell % width, cell / width);
+#else
     const int2 p = int2(pixel % width, pixel / width);
+    const uint count = head;
+#endif
     uint front = kNoDraw;
 #ifdef VIEW_NUMBERS
-    // The ticket holds how many; the pixel's four threads make them, and then each orders them at its sample.
-    for (uint i = s; i < head; i += 4u) {
-        const Seen f = seenAt(seenNear(p, i), p);
+    // The pixel's four threads make them, and then each orders them at its sample.
+    // Its length is above the pixel; past the places' it goes on in the pool.
+    const uint count = pixel >> 28;
+#if NEAR_PLACES < 8
+    if (s == 0u) {
+        uint cur = head;
+        for (uint i = kNear; i < count; ++i) {
+            seenMask[8u * local + i] = cur != 0u ? seenFar(cur) : 0xffffffffu;  // a list that the pool refused
+            if (cur != 0u) cur = seenNext(cur);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+#endif
+    for (uint i = s; i < count; i += 4u) {
+#if NEAR_PLACES < 8
+        const uint place = i < kNear ? seenNear(p, i) : seenMask[8u * local + i];
+        if (place == 0xffffffffu) { seenMask[8u * local + i] = 0u; continue; }
+        const Seen f = seenAt(place);
+#else
+        const Seen f = seenAt(seenNear(p, i));
+#endif
         const uint at = 8u * local + i;
         [ForceUnroll] for (uint k = 0u; k < 4u; ++k) seenDepth[4u * at + k] = sampleDepthAt(f.z, f.slope, k);
         seenId[at] = f.id, seenRg[at] = f.rg, seenBa[at] = f.ba, seenMask[at] = f.mask;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (head != 0u) {
+    if (count != 0u) {
         Acc acc = emptyAcc();
-        const uint layers = foldSeen(8u * local, head, s, acc);
+        const uint layers = foldSeen(8u * local, count, s, acc);
         front = finishSample(20u * local, p, s, acc, layers);
     }
 #else
@@ -64,5 +88,5 @@ void csLists(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     }
 #endif
     GroupMemoryBarrierWithGroupSync();
-    if (head != 0u && s == 0u) finishPixel(20u * local, p, front);
+    if (count != 0u && s == 0u) finishPixel(20u * local, p, front);
 }

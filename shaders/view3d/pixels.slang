@@ -18,6 +18,14 @@ void resolvePixel(int2 p) {
         if (s == 0) front = acc.front;
     }
 #endif
+#ifdef PQ_COUNT
+    {
+        const uint n = gRes.heads[gScene.step[0].size.x * gScene.step[0].size.y + uint(p.y) * gScene.step[0].size.x + uint(p.x)];
+        const float2 e = float2(n & 255u, n >> 8) / 255.0;
+        const float2 c = select(e <= 0.04045, e / 12.92, pow((e + 0.055) / 1.055, 2.4));
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) words[s] = uint4(packHalf2(c.x, c.y), 0u, 0u, 0u);
+    }
+#endif
     storePixel(words, p, front);
 }
 
@@ -83,6 +91,9 @@ void visit(int2 p, bool ours, uint lane) {
         GroupMemoryBarrierWithGroupSync();
     }
     if (links == 0u) return;
+#ifdef PQ_COUNT
+    return;
+#endif
     uint ticket = kNoTicket;  // in words
     if (listed) {
         if (!bumpRefused(groupBase)) ticket = queueStart(queues, kListQueue) + groupBase + 2u * before;
@@ -101,7 +112,7 @@ void visit(int2 p, bool ours, uint lane) {
 #endif
     if (!bumpRefused(ticket)) 
 #ifdef VIEW_NUMBERS
-        putTicket(gRes.heads + max(2u * pixels, 8u * 4096u), ticket, pixel, listed ? links : gRes.heads[pixel]);
+        putTicket(gRes.heads + max(2u * pixels, 8u * 4096u), ticket, listed ? pixel | links << 28 : pixel, gRes.heads[pixel]);
 #else
         putTicket(gRes.heads + max(2u * pixels, 8u * 4096u), ticket, pixel, gRes.heads[pixel]);
 #endif

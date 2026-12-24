@@ -10,11 +10,11 @@ Frag fragmentAt(uint at, uint s) {
 }
 
 #ifdef VIEW_NUMBERS
-void takeFragment(uint start, uint i, uint count, int2 p) {
+void takeFragment(uint start, uint i, uint count) {
     const uint at = start + i;
     groupOrder[at] = i < count ? i + 1 : 0;
     if (i >= count) return;
-    const Seen f = seenAt(groupNode[at], p);
+    const Seen f = seenAt(groupNode[at]);
     for (uint s = 0; s < 4; ++s) groupDepth[4 * at + s] = asuint(sampleDepthAt(f.z, f.slope, s));
     groupId[at] = f.id, groupRg[at] = f.rg, groupBa[at] = f.ba, groupNode[at] = f.mask;
 }

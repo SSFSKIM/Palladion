@@ -488,7 +488,7 @@ void put_chunks(const FrameData& f, U step, std::byte* to) {
 }
 
 // Where a kernel shades: the bytes of the places that each pixel's first see-through fragments have, before the pool.
-Bytes place_bytes(U width, U height) { return Bytes(32 * abi::kNear * sizeof(U)) * ((width + 7) / 8) * ((height + 3) / 4); }
+Bytes place_bytes(U width, U height) { return Bytes(128 * abi::kNear * sizeof(U)) * ((width + 7) / 8) * ((height + 3) / 4); }
 
 // Whether a guarded pool of `count` records of `words` can be addressed, with the largest request made of it at once.
 bool addressable(Bytes count, U words, U request = 0) {

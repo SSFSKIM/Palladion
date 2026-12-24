@@ -153,7 +153,7 @@ import palladion.gpu.bump;
 #include "number_build.slang"
 void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     const uint base = bumpTakeGuarded(gScene.counter, 8u);
-    putNumber(p, bumpRefused(base) ? 0u : base / 2u);
+    putNumber(p, uint4(0u, bumpRefused(base) ? 0u : base / 2u, 0u, 0u));
     if (bumpRefused(base)) return;
     uint* w = gScene.nodes + numberWords(gScene.step.size.xy) + base;
     w[1] = asuint(depthAt(dp, float2(p) + 0.5)), w[2] = asuint(dp.slope.x), w[3] = asuint(dp.slope.y);

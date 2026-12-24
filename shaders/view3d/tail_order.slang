@@ -7,14 +7,14 @@ uint tailGather(uint head, uint limit, int2 p) {
     uint cur = head;
     for (uint i = kNear; i < limit; ++i) {
         if (cur == 0) return i;
-        groupWords[i] = seenPool()[2 * (cur - 1) + 1];
-        cur = seenPool()[2 * (cur - 1)];
+        groupWords[i] = seenFar(cur);
+        cur = seenNext(cur);
     }
     return cur == 0 ? limit : 0;
 }
 // A fragment once: its samples, its depth at each, its id and its colour.
-void tailDepths(uint i, uint start, int2 p) {
-    const Seen f = seenAt(groupWords[i], p);
+void tailDepths(uint i, uint start) {
+    const Seen f = seenAt(groupWords[i]);
     const uint key = start + 8 * i;
     tailKeys[key] = f.mask;
     for (uint s = 0; s < 4; ++s) tailKeys[key + 1 + s] = asuint(sampleDepthAt(f.z, f.slope, s));

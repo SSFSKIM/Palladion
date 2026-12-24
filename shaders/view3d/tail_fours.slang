@@ -54,7 +54,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         uint n = 0;
 #ifdef VIEW_NUMBERS
         if (head != 0) n = kNear;
-        for (uint cur = head; cur != 0; cur = seenPool()[2 * (cur - 1)]) {
+        for (uint cur = head; cur != 0; cur = seenNext(cur)) {
 #else
         for (uint cur = head; cur != 0; cur = gRes.nodes[8 * (cur - 1)]) {
 #endif
@@ -64,7 +64,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
                 break;
             }
 #ifdef VIEW_NUMBERS
-            groupNode[start + n++] = seenPool()[2 * (cur - 1) + 1];
+            groupNode[start + n++] = seenFar(cur);
 #else
             groupNode[start + n++] = cur;
 #endif
@@ -78,11 +78,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     uint extent = 1;
     while (extent < most) extent *= 2;
     for (uint i = thread; i < extent; i += kThreads) {
-#ifdef VIEW_NUMBERS
-        takeFragment(start, i, count, p);
-#else
         takeFragment(start, i, count);
-#endif
     }
     GroupMemoryBarrierWithGroupSync();
     sort(start, thread, extent, 0, true);
