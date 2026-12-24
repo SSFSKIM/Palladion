@@ -41,6 +41,22 @@ An author writes a lit scene with glass, glows, drawings on cards and labels, an
 | The fold: blur, look, codes | 0.6 | 0.7 | 2.3 today in `kirchhoff` for the passes it replaces |
 | **Sum** | **3.3** | **5.0** | about 4.65 and 7 or more |
 
+**Whole lit frames, measured** (3d-light, `c5/sky-line` 1836e68ee, L4 held at 1200 MHz, so about a third slower than in use; median GPU ms at 1080p with blur; `diorama` and `gearbox` have glass):
+
+| | `classroom`, one sun | `diorama` | `gearbox`, three large lamps |
+|---|---:|---:|---:|
+| Whole frame | 8.1 | 21.6 | 18.4 |
+| Lamps' shares | 2.4 | 6.1 | 4.2 |
+| Sky and fill | 1.5 | 5.6 | 5.6 |
+| The surfaces of both views, from ids to normals | 1.2 | 1.3 | 1.4 |
+| Their light | 1.2 | 1.1 | 1.2 |
+| What lies under the first surface; surfaces of glass, for its light | 0.2 | 1.2 | 1.2 |
+| Motion, tiles, lookup | 0.9 | 2.2 | 1.6 |
+| Glass over the shutter | – | 1.7 | 2.1 |
+| *The same scene without light, one fused node* | 1.6 | 4.0 | 3.6 |
+
+About half of what light adds is not light: its surfaces, shading and lookup are nodes of their own. They cost far more than what they compute or move (about 4,000 cycles a pixel for 1.2 ms), so lean kernels by tile class come first, then the light made where the triangle is fetched (gpu-driven-rendering, before the clusters).
+
 *The illustrated film* has 1.7 ms: 0.3 for the drawings that change, 1.0 for laying down cards at all their moments, 0.1 for the overlay, 0.3 for the codes. A see-through card over the whole picture costs 0.13 ms at 1080p where the processor knows the order and 0.2 where each pixel finds it, up to eight of them; from 16 on more. So eight moments of `branch`, 2.6 cards a pixel, are about 2.7 ms, and only tiles that need one or two moments bring this row to its figure (study 2). With blur and #912's cards `branch` stands at 6.3 ms, from 33.2.
 
 The sums hold for a GPU that never waits. What counts is the finished file, so processors have to describe a frame in less than its GPU time.
@@ -237,7 +253,7 @@ Each study answers one question, on a branch, against the closed 48th and the ex
 
 | | Question | Measure | Falls if |
 |---|---|---|---|
-| 0 | **Light within its budget:** what the shadows' rays read made in the pass that fetches the corners, fewer rays of a surface's own, one set of rays for both views, key views of half the side; and glass, where light is dearest today (3d-light) | `classroom` and `gearbox`, then the unseen shots, by pass, with clock, power and the error beside the time | the lamps' and the sky's rows stay above their figures. Then the owner hears what the aim costs |
+| 0 | **Light within its budget:** lean kernels for its passes by tile class, the unshadowed light made with the surfaces; what the shadows' rays read made in the pass that fetches the corners, fewer rays of a surface's own, one set of rays for both views, key views of half the side; and glass, where light is dearest today (3d-light) | `classroom` and `gearbox`, then the unseen shots, by pass, with clock, power and the error beside the time | the lamps' and the sky's rows stay above their figures. Then the owner hears what the aim costs |
 | 1 | **The last steps by tile class, in three forms:** one fused kernel, lean kernels over the whole picture, lean kernels in bands; against today's chain | `kirchhoff`, `container_port`, `classroom`, then `hub_gear` with slabs, as delivered, 1080p and 4K | the fold's row stays above its figure |
 | 2 | **Cards at the shutter's moments,** within their 1.0 ms; flat shapes by formula (first answer: hardly anything to do) | `branch` with blur; `hub_gear`, `saddle`, `kirchhoff`, against fragments; time by layers a tile and by layers a pixel, apart | fragments are as quick at the counts films have. Else: the count at which a tile falls back to the raster |
 | 3 | **Round things and densities as layers** | `forces`; a cloud and a glow beside an integral by many steps | triangles are as quick, blur included |
