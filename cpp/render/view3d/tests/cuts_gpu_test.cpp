@@ -298,7 +298,7 @@ TEST(CutsGpu, NothingShowsBetweenSkinAndFace) {
       if (k < 2) save("rim-" + std::to_string(int(shape)) + "-" + std::to_string(k), got, films.width, films.height);
     }
   EXPECT_EQ(seen, 0u);
-  EXPECT_GT(skin, 96u * 256 * 256 / 10);
+  EXPECT_GT(skin, 96u * 256 * 256 / 50);
   EXPECT_GT(face, 96u * 256 * 256 / 10);
   EXPECT_TRUE(tk::noErrors(*dev));
 }

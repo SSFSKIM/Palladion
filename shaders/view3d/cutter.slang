@@ -9,10 +9,10 @@ struct CutterPlace {
 };
 
 // Whether a place lies in a cutter by more than `least` a direction, and so far in that it does even a little beside its
-// place on the screen, over which it changes by `x` and `y`: the skin goes on for a 64th of a pixel under the edge of the
-// cut face, whose corners are rounded otherwise than the skin's, so that no sample falls between the two.
+// place on the screen, over which it changes by `x` and `y`: the skin goes on for a 256th of a pixel, as far as the raster
+// rounds a corner, over the edge of the cut face, so that no sample falls between the two.
 bool withinCutter(uint shape, float3 q, float3 x, float3 y, float3 least) {
-    static const float kRim = 1.0 / 64.0;
+    static const float kRim = 1.0 / 256.0;
     if (shape == 0u) return q.z > least.z + kRim * length(float2(x.z, y.z));
     if (shape == 1u) return all(0.5 - abs(q) > least + kRim * sqrt(x * x + y * y));
     const float3 way = shape == 2u ? q : float3(q.xy, 0.0);
