@@ -59,9 +59,9 @@ table FieldRead { field:uint (id: 0); column:uint (id: 1); component:uint (id: 2
 | | Reader | Who | When |
 |---|---|---|---|
 | 1 | The record, its checks and hashes, and **shaders**: exact at a place of the grid, and mixed at a place in the axes' units, so that a shader never counts texels. First the constant columns, then the frame's moment of the sampled ones | `C12-package-shaders`, in place of its "numbers as a field" | next after its `M7` |
-| 2 | **The leaf in formulas**, on the processor and in a surface's kernel: a surface's height and its colour (`ColorBy.formula`), a table's formula columns (particles coloured by the field they are in), a number on screen | `C12-package-shaders`, who did a table along a surface; `C3` for the words and the processor's evaluator | after 1 |
+| 2 | **The leaf in formulas**, on the processor and in a surface's kernel: a surface's height and its colour (`ColorBy.formula`), a table's formula columns (particles coloured by the field they are in), a number on screen | `C12-package-shaders`, who did a table along a surface; `C3` for the words and the processor's evaluator. From its first day the leaf has bounds over an interval of places, the least and the greatest sample that it touches, since plots and implicit curves are sampled so: a cut through a field and its contour lines then need nothing new | after 1 |
 | 3 | **A density**: gas, smoke, an electron cloud. It wants several fields under one density, a coarse one for the whole and a fine box where the camera goes; and light from inside comes cheaply from a small coarse field of how much lies between a place and the bright spot (`science-animation`'s explosion, drawn by its own renderer) | `C12-densities` | after its clouds; the record is there before it starts |
-| 4 | **A field as a flat picture**: a palette over a column, mixed as numbers and coloured after, contour lines from the same leaf | open; a package's shader draws it until then | when 1 is in use |
+| 4 | **A field as a flat picture**: a palette over a column, mixed as numbers and coloured after, contour lines from the same leaf | `C3` ("values painted over an area"); a package's shader draws it until then | when 1 and 2 are in use |
 
 What an engine doesn't read yet it refuses by name, as with tables.
 
