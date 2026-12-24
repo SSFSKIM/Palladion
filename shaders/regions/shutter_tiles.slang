@@ -1,4 +1,4 @@
-// The tiles of a blurred frame, sorted before anything of it is looked up (cpp/render/view3d/src/tile_step.h): which motions
+// The tiles of a blurred frame, sorted before anything of it is looked up (cpp/render/view3d/src/tile_sort.h): which motions
 // reach each, whether the first view is enough for it, which tiles of the second are wanted, and what each is drawn by.
 //
 //   csSweep   gives the distinct motions of a tile's own pixels, which view3d/motion.slang listed, to the tiles they reach

@@ -5,7 +5,7 @@
 #include <set>
 #include <vector>
 
-#include "../src/tile_step.h"
+#include "../src/tile_sort.h"
 
 namespace {
 using uint = std::uint32_t;
@@ -17,7 +17,7 @@ void InterlockedAdd(uint& to, uint n, uint& before) { before = to, to += n; }
 #include "palladion/tile_list.slang"
 #include "tile_class.slang"
 
-namespace tile_step = palladion::render::view3d::tile_step;
+namespace tile_sort = palladion::render::view3d::tile_sort;
 namespace tile_list = palladion::render::regions::tile_list;
 
 TEST(TileClass, OneViewIsEnoughWhereNothingMovesOrAllMovesAsOneInsideIt) {
@@ -64,26 +64,26 @@ TEST(TileClass, AWordHoldsAllOfItAtOnce) {
 }
 
 TEST(TileClass, TheListsAreThoseThatTheNodesDrawFrom) {
-  EXPECT_EQ(kKinds, tile_step::kKinds);
-  EXPECT_EQ(kTileLists, tile_step::kTileLists);
+  EXPECT_EQ(kKinds, tile_sort::kKinds);
+  EXPECT_EQ(kTileLists, tile_sort::kTileLists);
   std::set<uint> lists;
   for (const bool cards : {false, true})
     for (const bool bare : {false, true})
       for (uint kind = 0; kind < kKinds; ++kind) {
         if (cards != (kind >= COVERED)) continue;
         lists.insert(listOf(0, kind, bare));
-        EXPECT_TRUE(tile_step::listed(listOf(0, kind, bare) % kKinds, listOf(0, kind, bare) >= kKinds, {.glass = true, .cards = cards})) << kind;
+        EXPECT_TRUE(tile_sort::listed(listOf(0, kind, bare) % kKinds, listOf(0, kind, bare) >= kKinds, {.glass = true, .cards = cards})) << kind;
         EXPECT_EQ(listOf(kOverCards, kind, bare), kind);
       }
-  EXPECT_EQ(lists.size(), tile_step::lists({.glass = true, .cards = true}));
+  EXPECT_EQ(lists.size(), tile_sort::lists({.glass = true, .cards = true}));
   EXPECT_LT(*lists.rbegin(), kTileLists);
   // Those that a frame can't have a tile in are not drawn from: without an overlay, or where one keeps a record of every pixel.
-  EXPECT_EQ(tile_step::lists({}), 8u);
-  EXPECT_EQ(tile_step::lists({.laden = false}), 4u);
-  EXPECT_EQ(tile_step::lists({.bare = false}), 4u);
-  EXPECT_TRUE(tile_step::listed(tile_step::kPlain, false, {.cards = true, .laden = false}));  // for cards that lie over it
-  for (const auto& [here, there] : {std::pair{STILL, tile_step::kStill}, {ALONG, tile_step::kAlong}, {ALONG_GLASS, tile_step::kAlongGlass},
-                                    {PLAIN, tile_step::kPlain}, {GENERAL, tile_step::kGeneral}, {GLASS, tile_step::kGlass}, {COVERED, tile_step::kCovered}, {AMONG_CARDS, tile_step::kAmongCards}})
+  EXPECT_EQ(tile_sort::lists({}), 8u);
+  EXPECT_EQ(tile_sort::lists({.laden = false}), 4u);
+  EXPECT_EQ(tile_sort::lists({.bare = false}), 4u);
+  EXPECT_TRUE(tile_sort::listed(tile_sort::kPlain, false, {.cards = true, .laden = false}));  // for cards that lie over it
+  for (const auto& [here, there] : {std::pair{STILL, tile_sort::kStill}, {ALONG, tile_sort::kAlong}, {ALONG_GLASS, tile_sort::kAlongGlass},
+                                    {PLAIN, tile_sort::kPlain}, {GENERAL, tile_sort::kGeneral}, {GLASS, tile_sort::kGlass}, {COVERED, tile_sort::kCovered}, {AMONG_CARDS, tile_sort::kAmongCards}})
     EXPECT_EQ(here, there);
 }
 
