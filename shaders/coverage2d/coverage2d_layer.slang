@@ -86,23 +86,37 @@ float4 layerIn<let TURNS : bool>(uint4* place, uint word, uint* w, float2 q) {
     if ((word & LAYER_OPAQUE) != 0u) v.w = 1.0f;
     return v;
 }
-float4 layerAt(uint* table, uint64_t* products, uint place_, uint2 pixel) {
+// The tile that a pixel's middle lies in; `word` is zero where the layer shows nothing there.
+struct LayerSpot {
+    uint4* place;
+    uint* words;  // that it names
+    uint word;
+    float2 q;     // layerIn's
+};
+LayerSpot layerSpot(uint* table, uint64_t* products, uint place_, uint2 pixel) {
+    LayerSpot spot;
     uint4* place = (uint4*)(table + place_);
+    spot.place = place, spot.words = nullptr, spot.word = 0u, spot.q = float2(0.0f);
     const float2 p = layerPoint(place, pixel);
-    if (!(p.x >= 0.0f && p.y >= 0.0f)) return float4(0.0f);
+    if (!(p.x >= 0.0f && p.y >= 0.0f)) return spot;
     const uint4 grid = place[LAYER_ACROSS / 4];
     const uint2 tile = uint2(p) / uint(LAYER_TILE), at = tile / uint(LAYER_PART);
-    if (at.x >= grid.x || at.y >= grid.y) return float4(0.0f);
+    if (at.x >= grid.x || at.y >= grid.y) return spot;
     uint4* part = place + LAYER_PLACE_WORDS / 4 + LAYER_PART_WORDS / 4 * (at.y * grid.x + at.x);
     const uint4 where = part[0];
     const uint2 own = tile - where.xy;
-    if (own.x >= where.z || own.y >= where.w) return float4(0.0f);
+    if (own.x >= where.z || own.y >= where.w) return spot;
     uint* words = (uint*)products[part[1].x];
     const uint word = words[own.y * where.z + own.x];
-    if ((word & 7u) == LAYER_EMPTY) return float4(0.0f);
-    return layerIn<true>(place, word, words + (word >> 4), p - float2(tile * uint(LAYER_TILE)));
+    if ((word & 7u) == LAYER_EMPTY) return spot;
+    spot.words = words + (word >> 4), spot.word = word, spot.q = p - float2(tile * uint(LAYER_TILE));
+    return spot;
 }
-#ifndef LAYER_ALONE  // the reads alone, for whoever has no rows of paint
+#ifndef LAYER_READ_ALONE
+float4 layerAt(uint* table, uint64_t* products, uint place, uint2 pixel) {
+    const LayerSpot spot = layerSpot(table, products, place, pixel);
+    return spot.word == 0u ? float4(0.0f) : layerIn<true>(spot.place, spot.word, spot.words, spot.q);
+}
 // With the draw's opacity and tint.
 float4 layerPainted(Row row, float4 v) { return ((row.what() & PICTURE_COLOUR) != 0u ? v : float4(v.w)) * asfloat(row.color); }
 float4 layerShown(uint* table, uint64_t* products, Row row, uint2 pixel) {

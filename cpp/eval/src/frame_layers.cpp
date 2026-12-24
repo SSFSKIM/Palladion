@@ -162,16 +162,17 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
     if (!now) continue;
     Picture p;
     p.node = node;
-    p.opacity = float(held(n.opacity) * held(n[P::LayerOpacity][0]) * near_fade(now->z));
+    p.opacity = float(held(n.opacity) * held(n[P::LayerOpacity][0]) * near_fade(now->z, e_.frame_distance));
     p.brightness = float(n.brightness);
     if (!std::isfinite(p.brightness)) {
       fault(node, "its brightness is not finite");
       continue;
     }
-    if (!(p.opacity > 0) || now->z < kNearest) continue;
+    if (!(p.opacity > 0)) continue;  // of what is too near too
     p.z = float(now->z);
     const EvaluatedNode& eye = sc.nodes[std::size_t(e_.camera)];
-    p.blur = float(lens_disc(*camera(middle_), eye[P::Aperture][0], eye[P::FocusDistance][0], now->z, e_.frame_size[1]));
+    p.blur = float(lens_disc(*camera(middle_), eye[P::Aperture][0], eye[P::FocusDistance][0], eye[P::NearClip][0], now->z,
+                             e_.frame_size[1]));
     if (!std::isfinite(p.blur)) {
       fault(std::uint32_t(e_.camera), "its aperture or its focus_distance is not finite");
       continue;

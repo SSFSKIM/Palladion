@@ -316,7 +316,7 @@ struct Checker {
           if (!ok) fail(path(".seen"), "holds a non-finite entry; a transform is finite");
         }
       }
-      if (!(l.z() >= 0.5f && std::isfinite(l.z()))) fail(path(".z"), "nearer than half a unit, or not a number");
+      if (!(l.z() > 0 && std::isfinite(l.z()))) fail(path(".z"), "not a number above 0");
       if (!(l.blur() >= 0 && std::isfinite(l.blur()))) fail(path(".blur"), "below 0, or not a number");
       if (!(l.opacity() > 0 && l.opacity() <= 1)) fail(path(".opacity"), "not over 0 and at most 1");
       if (!(l.brightness() >= 0 && std::isfinite(l.brightness()))) fail(path(".brightness"), "below 0, or not a number");

@@ -327,16 +327,22 @@ TEST(WorldLayers, TheFartherLiesBelowAndOnePlaneKeepsItsOrder) {
 
 TEST(WorldLayers, TheLensSpreadsAFarPointByItsAperture) {
   const SeeingCamera c = camera({});
-  EXPECT_NEAR(lens_disc(c, 0.35, 20, 1e12, kHeight), 0.35, 1e-9);  // the frame's plane in focus: as wide as the lens
-  EXPECT_EQ(lens_disc(c, 0.35, 12, 12, kHeight), 0);
-  EXPECT_EQ(lens_disc(c, 0, 12, 1, kHeight), 0);
-  EXPECT_NEAR(lens_disc(c, 0.35, 12, 6, kHeight), 0.35 * 20 * (1.0 / 6 - 1.0 / 12), 1e-12);
-  EXPECT_NEAR(lens_disc(c, 0.35, 0, 2, kHeight), lens_disc(c, 0.35, 1, 2, kHeight), 0);  // no nearer than 1
-  EXPECT_DOUBLE_EQ(lens_disc(c, 10, 100, 1, kHeight), 0.32 * kHeight);
-  EXPECT_EQ(near_fade(1), 1);
-    EXPECT_EQ(near_fade(0.75), 0.5);
-    EXPECT_EQ(near_fade(0.5), 0);
-    EXPECT_EQ(near_fade(-3), 0);
+  EXPECT_NEAR(lens_disc(c, 0.35, 20, 0.1, 1e12, kHeight), 0.35, 1e-9);  // the frame's plane in focus: as wide as the lens
+  EXPECT_EQ(lens_disc(c, 0.35, 12, 0.1, 12, kHeight), 0);
+  EXPECT_EQ(lens_disc(c, 0, 12, 0.1, 1, kHeight), 0);
+  EXPECT_NEAR(lens_disc(c, 0.35, 12, 0.1, 6, kHeight), 0.35 * 20 * (1.0 / 6 - 1.0 / 12), 1e-12);
+  EXPECT_EQ(lens_disc(c, 0.01, 0.4, 0.1, 0.4, kHeight), 0);  // a close shot
+  EXPECT_NEAR(lens_disc(c, 0.01, 0.4, 0.1, 0.8, kHeight), 0.01 * 20 * (1 / 0.4 - 1 / 0.8), 1e-12);
+  EXPECT_EQ(lens_disc(c, 0.01, -3, 0.25, 2, kHeight), lens_disc(c, 0.01, 0.25, 0.25, 2, kHeight));  // no nearer than near
+  EXPECT_DOUBLE_EQ(lens_disc(c, 0.01, 0, 0, 2, kHeight), 0.32 * kHeight);
+  EXPECT_DOUBLE_EQ(lens_disc(c, 10, 100, 0.1, 1, kHeight), 0.32 * kHeight);
+  EXPECT_EQ(near_fade(1, 20), 1);
+  EXPECT_EQ(near_fade(0.75, 20), 0.5);
+  EXPECT_EQ(near_fade(0.5, 20), 0);
+  EXPECT_EQ(near_fade(-3, 20), 0);
+  EXPECT_EQ(near_fade(0.05, 1), 1);
+  EXPECT_NEAR(near_fade(0.0375, 1), 0.5, 1e-12);
+  EXPECT_EQ(near_fade(0.025, 1), 0);
 }
 
 TEST(WorldLayers, ACameraThatShowsNoLayerIsNamed) {

@@ -112,6 +112,9 @@ struct Form {
   std::vector<Component> components;
   std::string rounding;   // the rounding function a kernel stores with ("" for none)
   bool surface = false;   // its components are the planes of an encoder surface: a root into a sink (stage 7)
+  // A frame that makes such products makes many, each with much scratch: the scheduler lets its own unit write them
+  // (Resolution::own_unit), so that they share it, also where other frames wait for them. No key or plan has this.
+  bool together = false;
   bool operator==(const Form&) const = default;
 };
 
@@ -712,7 +715,9 @@ struct TableRow {
   /// Of Sizes::slots' bytes, starting at a multiple of kTableAlign. Empty where there is none to write: the template
   /// names no table, or the recording has stopped, which leaves nothing to record.
   std::span<std::byte> bytes;
-  /// Its first byte as the kernel reads it, to push; 0 where `bytes` is empty.
+  /// Its first byte as the kernel reads it, to push; 0 where `bytes` is empty. A kernel that reads texture handles from
+  /// a row declares the address in its push as a uint64_t and casts it to a DescriptorHandle<T>* where it reads: Metal
+  /// refuses a pushed pointer to textures, and only when a device compiles the kernel (shaders/graph/table.slang).
   std::uint64_t address = 0;
 };
 /// Every row starts at a multiple of this, which any block a shader reads by address may start at.

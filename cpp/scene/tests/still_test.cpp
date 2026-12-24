@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <map>
 #include <random>
+#include <set>
 
 #include "corpus.h"
+#include "layers.h"
 #include "still.h"
 
 namespace palladion::scene::test {
@@ -114,6 +116,35 @@ TEST(SceneStill, ACardThatFliesHoldsWhatItShows) {
   // Seen from the scene, or from the group that flies, the same draws move.
   EXPECT_EQ(o.find({a, b}, eval::kWorldFrame).about(20, {1}, 9), (Stretch{20, 21}));
   EXPECT_EQ(o.find({a, b}, c.above).about(35, {1}, 5), (Stretch{30, 41}));
+}
+
+// What the frames say of a card (Card::still) goes by its own content, and only where they are asked for kept layers.
+TEST(SceneStill, AFrameSaysWhichOfItsCardsStandStill) {
+  Card c;
+  c.s.tween(c.above, P::Translation, c.span(0, kFrames), constant({0, 0, 0}), constant({4, 0, 1}));
+  const auto a = c.square(c.root);
+  c.s.tween(a, P::FillColor, c.span(20, 2), constant({0, 0, 0}), constant({1, 0, 0}));
+  const Opened o = opened(c.s, c.span);
+  ASSERT_TRUE(o.scene);
+  const auto stretches = test::stretches(o.find({a}, c.root));
+  Worker w(o.scene), plain(o.scene);
+  std::set<bool> seen;
+  for (std::int64_t f = kFrames; f-- > 0;) {
+    ir::Diagnostics d;
+    const auto got = w.describe(f, {1}, d, true), without = plain.describe(f, {1}, d);
+    ASSERT_TRUE(got && without) << messages(d);
+    ASSERT_EQ(got->scene3->cards.size(), 1u);
+    // The first and the last frame's stretch go on past the video.
+    const auto in = std::ranges::find_if(stretches, [&](const Stretch& s) { return s.first <= f && f < s.end; });
+    const bool long_enough = in->first == 0 || in->end == kFrames || in->length() > detail::LayerRule::kReach;
+    EXPECT_EQ(got->scene3->cards[0].still, long_enough) << f;
+    EXPECT_FALSE(without->scene3->cards[0].still);
+    EXPECT_EQ(got->scene3->hash == without->scene3->hash, !long_enough);
+    EXPECT_EQ(got->digest == without->digest, !long_enough);
+    EXPECT_FALSE(validate_description(*got, 1).has_errors());
+    seen.insert(got->scene3->cards[0].still);
+  }
+  EXPECT_EQ(seen.size(), 2u);
 }
 
 TEST(SceneStill, WhatADrawTakesFromTheNodesOverItCounts) {

@@ -371,7 +371,7 @@ TEST(SceneValidate, ALayerInTheWorldIsAWholePictureUnderOneOrThreeMaps) {
   EXPECT_TRUE(names(of([](SeenLayer& l) { l.seen.resize(2); }), "world[0].seen: 2 maps"));
   EXPECT_TRUE(names(of([](SeenLayer& l) { l.seen[2] = l.seen[1] = l.seen[0]; }), "world[0].seen: three equal"));
   EXPECT_TRUE(names(of([](SeenLayer& l) { l.seen[1].transform[4] = NAN; }), "world[0].seen: holds a number"));
-  EXPECT_TRUE(names(of([](SeenLayer& l) { l.z = 0.25f; }), "world[0].z"));
+  EXPECT_TRUE(names(of([](SeenLayer& l) { l.z = 0; }), "world[0].z"));
   EXPECT_TRUE(names(of([](SeenLayer& l) { l.blur = -1; }), "world[0].blur"));
   EXPECT_TRUE(names(of([](SeenLayer& l) { l.opacity = 0; }), "world[0].opacity"));
   EXPECT_TRUE(names(of([](SeenLayer& l) { l.brightness = NAN; }), "world[0].brightness"));

@@ -82,6 +82,12 @@ std::vector<Input> made() {
       veils.push_back(star(400.f, .1f * float(i), 0, 0, {.02f * float(i), .5f, .9f, opaque && i == 7 ? 1.f : .06f}, i + 2));
     one(opaque ? "covered" : "veils", std::move(veils), {50, 40});
   }
+  // Draws outside the frame, by the hundred between two that show a tile each.
+  std::vector<scene::Draw2> away;
+  for (uint32_t i = 0; i < 900; ++i)
+    away.push_back(star(5.f, .1f * float(i), i % 150 < 3 ? float(i % 40) - 20 : 4000.f, i % 150 < 3 ? 6.f - float(i % 13) : -900.f,
+                        {.3f, float(i % 7) / 7, .8f, .6f}, i + 1));
+  one("draws outside the frame", std::move(away), {50, 40});
   // More segments in a tile than the fast kernels take, and in its pixels.
   out.push_back({"knot", knots(1500), 1, {1920, 1080}, std::cref(paths)});
   std::vector<scene::Draw2> deep;
@@ -109,6 +115,46 @@ std::vector<Input> made() {
       s.close();
     }
     out.push_back({"groups, deep", testing::frame_of(s), 1, {40, 40}, std::cref(paths)});
+  }
+  // What the small fold and the small cover pass leave to the deep ones: groups too deep for the first, as levels and as
+  // clips; too many draws; and paths of many segments in a tile, with some crowded into a pixel.
+  for (const bool clips : {false, true}) {
+    testing::Scene s(40, 40);
+    s.draw(testing::box(-9, -9, 60, 60), {.2f, .4f, .9f, 1});
+    for (int k = 0; k < 11; ++k) {
+      if (clips) s.open({.clipped = true}, testing::poly({{1.f + k, 2.3f}, {39, 4.f + k}, {22.f - k, 38}}));
+      else s.open({.blend = k % 2 ? BLEND_OVERLAY : BLEND_NORMAL, .opacity = .9f});
+      s.draw(testing::poly({{2.f + k, 3}, {38, 5.f + k}, {21.f - k, 37}}), {.9f, .09f * k, .3f, .8f});
+      s.draw(testing::poly({{3, 21.f + k}, {30.f + .5f * k, 11}, {33, 36}}), {.1f * k, .3f, .6f, .4f});
+    }
+    for (int k = 0; k < 11; ++k) {
+      s.draw(testing::poly({{4, 30.f - k}, {36, 26}, {30, 38}}), {.1f, .9f, .09f * k, .5f});
+      s.close();
+    }
+    out.push_back({clips ? "groups, many clips in one another" : "groups, deeper", testing::frame_of(s), 1, {40, 40}, std::cref(paths)});
+  }
+  {
+    const auto comb = [](float x, float y, float wide, int teeth) {
+      std::vector<curve::Point> p{{x, y + 9}};
+      for (int k = 0; k < teeth; ++k) p.push_back({x + wide * k / teeth, y + (k % 2 ? 5.2f : .3f * (k % 7))});
+      p.push_back({x + wide, y + 9});
+      return testing::poly(p);
+    };
+    testing::Scene s(60, 50);
+    s.draw(testing::box(-9, -9, 80, 80), {.9f, .8f, .6f, 1});
+    s.open({.opacity = .6f});
+    for (int k = 0; k < 90; ++k)
+      s.draw(testing::poly({{2.f + .3f * k, 3}, {55, 5.f + .4f * k}, {21.f - .2f * k, 47}}), {.01f * k, .9f - .01f * k, .3f, .1f});
+    s.close();
+    s.open({.clipped = true, .opacity = .8f}, comb(3.2f, 4.1f, 40, 120));
+    s.draw(testing::box(1, 1, 50, 40), {.2f, .9f, .4f, 1});
+    s.draw(comb(8.4f, 6.3f, 3.5f, 60), {.7f, .1f, .4f, .7f});
+    s.close();
+    s.open({.opacity = .5f});
+    s.draw(comb(20.4f, 26.3f, 14, 34), {.1f, .1f, .8f, 1});
+    s.draw(comb(17.6f, 24.9f, .8f, 12), {.8f, .1f, .1f, 1});
+    s.close();
+    out.push_back({"groups, many draws and segments", testing::frame_of(s), 1, {60, 50}, std::cref(paths)});
   }
   {  // a fade over an opaque ground, in solid colours alone
     testing::Scene s(40, 40);
@@ -239,6 +285,15 @@ void each_real(F&& f) {
   });
 }
 
+// A painted pixel is worked out in binary32, whose operations the kernels ask to be rounded each by itself (NoContraction).
+// KosmicKrisp, the Vulkan driver over Metal that no film is made on, does not keep to that: a half float may be one off.
+bool rounds_alike(uint32_t a, uint32_t b) {
+  if (a == b) return true;
+  static const bool loose = gpu::testkit::executor() == "kosmickrisp";
+  const auto near = [](uint32_t x, uint32_t y) { return x + 1 >= y && y + 1 >= x; };
+  return loose && near(a & 0xffffu, b & 0xffffu) && near(a >> 16, b >> 16);
+}
+
 struct Differences {
   uint64_t frames = 0, fronted = 0, stacked = 0, parts = 0, colour = 0, points = 0, records = 0, ids = 0;
   std::string first;
@@ -258,7 +313,7 @@ void compare(const std::string& name, const Pixels& got, const Pixels& want, Dif
     d.first = s;
   };
   for (uint64_t i = 0; i < got.y5.size(); ++i)
-    if (got.y5[i] != want.y5[i]) ++(i % 4 < 2 ? d.colour : d.points), miss(i % 4 < 2 ? "colour" : "point alpha", i / 4, got.y5[i], want.y5[i]);
+    if (!rounds_alike(got.y5[i], want.y5[i])) ++(i % 4 < 2 ? d.colour : d.points), miss(i % 4 < 2 ? "colour" : "point alpha", i / 4, got.y5[i], want.y5[i]);
   if (got.records.empty()) ++d.stacked;
   else ASSERT_EQ(got.records.size(), want.records.size()) << name;
   for (uint64_t i = 0; i < got.records.size(); ++i)

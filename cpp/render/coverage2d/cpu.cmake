@@ -9,12 +9,14 @@ pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp tests/cpu_groups_tes
 # Layers in the world drawn plainly, for whoever judges the passes that draw them.
 pld_library(pld_coverage2d_world_reference SOURCES testing/world_reference.cpp PUBLIC_DEPS pld_coverage2d_cpu)
 target_include_directories(pld_coverage2d_world_reference PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/testing")
-pld_test(pld_coverage2d_world_reference_test SOURCES tests/world_reference_test.cpp DEPS pld_coverage2d_world_reference)
+pld_test(pld_coverage2d_world_reference_test SOURCES tests/world_reference_test.cpp tests/package_world_test.cpp
+  DEPS pld_coverage2d_world_reference pld_ir_build)
+target_include_directories(pld_coverage2d_world_reference_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/eval/src")
 # Groups from a package's nodes to pixels, with the evaluator tests' kit.
 pld_test(pld_coverage2d_package_test SOURCES tests/package_groups_test.cpp DEPS pld_coverage2d_cpu pld_scene pld_ir_build)
 target_include_directories(pld_coverage2d_package_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/eval/src")
 # The node: engine.overlay2d's group coverage2d.
-pld_library(pld_coverage2d_node SOURCES src/node.cpp src/front.cpp src/stack.cpp src/layer.cpp src/node_cost.cpp DEPS pld_coverage2d_shaders pld_coverage2d_bin_shaders
+pld_library(pld_coverage2d_node SOURCES src/node.cpp src/front.cpp src/stack.cpp src/layer.cpp src/drawn_cards.cpp src/node_cost.cpp DEPS pld_coverage2d_shaders pld_coverage2d_bin_shaders
   PUBLIC_DEPS pld_coverage2d_frame pld_graph pld_gpu pld_motion_composite)
 set(PLD_OVERLAY2D_PRODUCTION ${PLD_OVERLAY2D_PRODUCTION} pld_coverage2d_node CACHE INTERNAL "")
 pld_test(pld_coverage2d_node_test SOURCES tests/node_test.cpp

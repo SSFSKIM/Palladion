@@ -8,10 +8,12 @@
 #include <cstring>
 #include <map>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 #include "node_parts.h"
 #include "palladion/render/tier0/strips.h"
+#include "palladion/render/tier0/thread_pool.h"
 
 namespace palladion::render::coverage2d {
 
@@ -62,6 +64,8 @@ struct LayerStore::Impl {
   Table now, before;
   std::atomic<uint64_t> laid_out{0};
   std::shared_ptr<LayerCells> cells = std::make_shared<LayerCells>();
+  std::mutex crew_mutex;
+  std::unique_ptr<tier0::ThreadPool> crew;  // from the first call for more than one
 };
 LayerStore::LayerStore(size_t most) : impl_(std::make_unique<Impl>()) { impl_->most = std::max<size_t>(most / 2, 1); }
 LayerStore::~LayerStore() = default;
@@ -82,6 +86,16 @@ void LayerStore::keep(const LayerName& name, std::shared_ptr<const LayerFacts> f
   ++impl_->laid_out;
   std::lock_guard lock(impl_->mutex);
   impl_->keep(Impl::of(name), std::move(facts));
+}
+
+void LayerStore::share(size_t n, const std::function<void(size_t)>& f) {
+  std::unique_lock lock(impl_->crew_mutex, std::defer_lock);
+  if (n < 2 || !lock.try_lock()) {
+    for (size_t i = 0; i < n; ++i) f(i);
+    return;
+  }
+  if (!impl_->crew) impl_->crew = std::make_unique<tier0::ThreadPool>(int(std::clamp(std::thread::hardware_concurrency() / 2, 1u, 8u)));
+  impl_->crew->parallel_for(int(n), [&](int i, int) { f(size_t(i)); });
 }
 
 struct LayerData::Slot {
@@ -172,8 +186,10 @@ void ensure_layer_form(graph::Registry& r) {
   if (r.form(kLayerForm)) return;
   graph::Component words;
   words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4;
+  graph::Form form{kLayerForm, {words}, ""};
+  form.together = true;
   std::string error;
-  if (!r.add_form({kLayerForm, {words}, ""}, &error)) throw std::logic_error("coverage2d: " + error);
+  if (!r.add_form(std::move(form), &error)) throw std::logic_error("coverage2d: " + error);
 }
 
 FrameReads read_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources, const std::shared_ptr<LayerStore>& store,
@@ -184,20 +200,25 @@ FrameReads read_layers(const scene::FrameDescription& frame, int width, int heig
     if (!out.layers) return out;
     out.data = LayerData::make(out.layers->contents, store, paths, soft);
     std::vector<LayerName> names;  // once each: a product that two nodes read is held once
-    std::map<ir::Hash, uint64_t> bytes;
-    uint64_t all = 0;
     const auto add = [&](const StepLayers& s) {
-      for (const LayerName& n : s.names) {
-        if (std::ranges::find(names, n) != names.end()) continue;
-        names.push_back(n);
-        const auto facts = out.data->facts(n, resources);
-        if (!facts || !facts->error.empty()) continue;  // the lowering says what is wrong with it
-        const uint64_t part = 4 * (uint64_t(facts->place.first()) + facts->words);
-        bytes[n.content] += part, all += part;
-      }
+      for (const LayerName& n : s.names)
+        if (std::ranges::find(names, n) == names.end()) names.push_back(n);
     };
     for (const StepLayers& s : out.layers->read) add(s);
     for (const FrameLayers::Step& s : out.layers->steps) add(s.laid);
+    // Those not known yet are laid out: one of each content first, which packs the paths that its others find.
+    std::array<std::vector<const LayerName*>, 2> unknown;
+    for (const LayerName& n : names)
+      if (!store->facts(n)) unknown[std::ranges::any_of(unknown[0], [&](const LayerName* x) { return x->content == n.content; })].push_back(&n);
+    for (const auto& some : unknown) store->share(some.size(), [&](size_t i) { out.data->facts(*some[i], resources); });
+    std::map<ir::Hash, uint64_t> bytes;
+    uint64_t all = 0;
+    for (const LayerName& n : names) {
+      const auto facts = out.data->facts(n, resources);
+      if (!facts || !facts->error.empty()) continue;  // the lowering says what is wrong with it
+      const uint64_t part = 4 * (uint64_t(facts->place.first()) + facts->words);
+      bytes[n.content] += part, all += part;
+    }
     if (all <= most) return out;
     drawn.push_back(std::ranges::max_element(bytes, {}, [](const auto& b) { return b.second; })->first);
   }

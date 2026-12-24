@@ -82,8 +82,9 @@ struct SeenAt {
   LayerMap map;      // from the layout to the frame
   double z = 0;      // how far ahead of the eye it stands, at its anchor
 };
-/// What is nearer to the eye than this isn't drawn, and a map is made as if it stood here.
-inline constexpr double kNearest = 0.5;
+/// What is nearer to the eye than this isn't drawn, and a map is made as if it stood here: a fortieth of the frame's own
+/// distance, so that a close scene, which has a small one, shows what a far one shows.
+inline double nearest(double frame_distance) { return frame_distance / 40; }
 
 /// Laid out as `entry` says: with `before`, what the entry before it (or plain flat, of the first) shows at that same
 /// camera, where it begins as seen, else with the layout as the frame then shows it.
@@ -110,10 +111,11 @@ LaidPlane laid_plane(const LaidOut& l, double distance);
 /// and towards the viewer by the square root of its area's scale. NaN in all where that space has no area.
 Vec3d place_between(const LaidPlane& lamp, const Vec2d& at, double height, const LaidPlane& part, const std::array<double, 6>& own);
 
-/// The diameter on the screen of the disc that the lens makes of a point `z` ahead of the eye, in the frame's units.
-double lens_disc(const SeeingCamera& now, double aperture, double focus, double z, double height);
-/// What is left of a layer's opacity as it comes close: 1 from one unit on, 0 from half a unit.
-double near_fade(double z);
+/// The diameter on the screen of the disc that the lens makes of a point `z` ahead of the eye, in the frame's units. It
+/// focuses no nearer than `nearest`, the camera's NearClip.
+double lens_disc(const SeeingCamera& now, double aperture, double focus, double nearest, double z, double height);
+/// What is left of a layer's opacity as it comes close: 1 from twice nearest() on, 0 from nearest() to the eye.
+double near_fade(double z, double frame_distance);
 
 /// A layer among those of a frame, for their order.
 struct StandingLayer {

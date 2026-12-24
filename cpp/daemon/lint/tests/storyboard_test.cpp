@@ -82,6 +82,25 @@ void opacity(et::Package& p, std::uint32_t node, std::uint32_t during, double fr
   p.tween(node, P::Opacity, during, constant({from}), constant({to}));
 }
 
+TEST(Storyboard, AtAnEvenStepEveryPictureIsThatFarFromTheLast) {
+  for (const auto& [every, frames] : {std::pair{1.0, std::vector<std::int64_t>{0, 29, 59, 74}},  // 29.97 a second
+                                      std::pair{2.5, std::vector<std::int64_t>{0, 74}},
+                                      std::pair{1e-12, std::vector<std::int64_t>{}}}) {
+    et::Package p(30000, 1001);
+    p.path(0, et::unit_square());
+    p.t().root = p.seq({p.frames(75)});
+    auto built = et::build(p);
+    auto e = et::evaluator(*built);
+    const lint::Storyboard board = lint::storyboard(*built->container, *e, every);
+    if (frames.empty()) {  // closer than frames are: each once
+      EXPECT_EQ(board.frames.size(), 75u);
+    } else {
+      EXPECT_EQ(board.frames, frames);
+    }
+    EXPECT_NE(board.markdown.find(every == 2.5 ? "one each 2.5 s" : "one each 1"), std::string::npos);
+  }
+}
+
 TEST(Storyboard, NamesTheTextsThatCameAndWent) {
   et::Package p;
   const et::HandEquation h = abc(p);

@@ -5,7 +5,7 @@
 // kept parts, the copies, then two of each picture drawn for the frame, its pixels and its tiles), and `reads` and
 // `copies`, how many there are of the first two.
 #pragma once
-#define LAYER_ALONE 1
+#define LAYER_READ_ALONE 1
 #include "../../cpp/render/world2d/include/palladion/render/world2d/world_layout.h"
 #include "../coverage2d/coverage2d_arith.slang"
 float inverse(float v) {  // 1 / v, as coverage2d_paint.slang's: a kept layer reads the same here and there

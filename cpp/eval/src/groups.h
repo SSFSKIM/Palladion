@@ -36,9 +36,10 @@ class GroupRuns {
   }
 
   /// The groups in paint order, an outer one before those inside it. `node(i)`: node i at the step's instant;
-  /// `shown(i)`: whether it and every node above it are visible there. None that has no draw, or no effect there.
-  template <class Node, class Shown>
-  std::vector<schema::DrawGroup> made(Node&& node, Shown&& shown) const {
+  /// `shown(i)`: whether it and every node above it are visible there; `within(i)`: node i's EvaluatedNode::within, in
+  /// the picture that is drawn. None that has no draw, or no effect there.
+  template <class Node, class Shown, class Within>
+  std::vector<schema::DrawGroup> made(Node&& node, Shown&& shown, Within&& within) const {
     std::vector<schema::DrawGroup> out;
     std::vector<std::uint32_t> order;
     for (std::uint32_t g = 0; g < runs_.size(); ++g)  // a clip, or a mask that is no group itself, is none
@@ -58,14 +59,17 @@ class GroupRuns {
         const Run& m = runs_[std::size_t(e_.group_of[std::size_t(p.mask)])];
         mask_first = m.last ? m.first : r.last;  // one that draws nothing hides the group
       }
-      const double v = node(e_.grouped[g])[schema::PropertyId::LayerOpacity][0];
+      const auto unit = [](double v) { return v > 0 ? (v < 1 ? v : 1) : 0; };
       const bool source = e_.grouped[g] == source_;
-      const float opacity = source ? 1.0f : float(v > 0 ? (v < 1 ? v : 1) : 0);
+      const float opacity = source ? 1.0f
+                                   : float(unit(node(e_.grouped[g])[schema::PropertyId::LayerOpacity][0]) *
+                                           (p.fades ? unit(within(e_.grouped[g])) : 1));
       const schema::BlendMode blend = source ? schema::BlendMode::Normal : p.blend;
       const schema::MaskKind mask = masked ? p.mask_kind : schema::MaskKind::None;
       const bool clipped = clip && clip->last != 0;
-      if (!clipped && !ir::isolates(p.isolate, opacity, blend, mask)) continue;
-      out.emplace_back(r.first, r.last, mask_first, mask, clipped, p.isolate, blend, opacity);
+      const bool isolate = p.isolate && (p.mixes || clipped);  // a clip then cuts the picture and not each draw
+      if (!clipped && !ir::isolates(isolate, opacity, blend, mask)) continue;
+      out.emplace_back(r.first, r.last, mask_first, mask, clipped, isolate, blend, opacity);
     }
     return out;
   }

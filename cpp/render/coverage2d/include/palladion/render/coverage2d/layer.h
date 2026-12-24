@@ -4,6 +4,7 @@
 // (layer_view.h has the cells and the parts, and how a frame reads them.) The product's form is kLayerForm: one component
 // of words, a word a tile of LayerPlace and what those name (layer_layout.h).
 #pragma once
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -47,7 +48,7 @@ struct LayerInput {
 };
 
 // Of the contents and parts that a render's frames named, by their names, so that a frame that only reads a layer lays
-// nothing out. Shared by its workers. Bounded: once a table is full another starts, and what is still found is copied.
+// nothing out; and the threads that lay out the many parts of a frame that makes them. Shared by its workers. Bounded: once a table is full another starts, and what is still found is copied.
 class LayerStore {
  public:
   explicit LayerStore(size_t most = 4096);
@@ -56,6 +57,8 @@ class LayerStore {
   void keep(const LayerName&, std::shared_ptr<const LayerFacts>);
   uint64_t laid_out() const;  // parts, so far
   const std::shared_ptr<LayerCells>& cells() const;  // for frame_layers
+  // f(i) of every i below n, on threads of the store's own beside this one; alone on this one while another call has them.
+  void share(size_t n, const std::function<void(size_t)>& f);
 
  private:
   struct Impl;

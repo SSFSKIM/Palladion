@@ -170,6 +170,7 @@ class Indicate(Recorded):
         else:  # Manim's scale(1) moves nothing; an arrow's still sets its line's stroke from its length
             by_parts = D.scales_by_parts(self.mobjects[0])
         self.__dict__["_by_parts"] = by_parts
+        target._keeps_pictures = True  # it lends a colour, which a shape painted with a picture does not take
         target.set_color(self.color)
 
     def _set_up(self):

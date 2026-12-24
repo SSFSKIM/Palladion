@@ -29,7 +29,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30"]
+# the limit is tools/on's CONNECT_S (tools/lib/on.py says why)
+SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=90", "-o", "ServerAliveInterval=30"]
 AGENT = os.environ.get("PALLADION_L4_AGENT", "/opt/palladion-l4/l4agent.py")
 ACCEPT = Path.home() / ".local/share/palladion-l4-ondemand/bin/accept-baseline"
 
