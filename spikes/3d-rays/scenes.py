@@ -68,10 +68,19 @@ def flight():
     return s.add(key, sky, spin, eye)
 
 
+def cloth():
+    """The still boxes behind a cloth that waves fast: a formula, so that every point of it has its own way."""
+    s = flight()
+    x, z, t = lambda u: 9 * u - 4.5, lambda v: 4 * v - 1.9, E.time()
+    node = Surface(lambda u, v: (x(u), -1.5 + .8 * E.sin(1.3 * x(u) - 13 * t), z(v) + 1.1 * E.sin(.7 * x(u) - 16 * t + .3)), samples=(97, 33), double_sided=True, key="cloth")
+    node.base_color, node.roughness, node.metalness = (.85, .12, .10), .5, 0.
+    return s.add(node)
+
+
 def classroom():
     from perf.c11.library.classroom.scene import classroom as scene
     return scene(revised=False, move_seconds=4)
 
 
 if __name__ == "__main__":
-    {"flight": flight, "classroom": classroom}[sys.argv[1]]().write_wire(Path(sys.argv[2]))
+    {"flight": flight, "cloth": cloth, "classroom": classroom}[sys.argv[1]]().write_wire(Path(sys.argv[2]))

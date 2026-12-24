@@ -627,9 +627,9 @@ class Study {
   }
   // One view or two, looked up.
   void look(const std::string& name, U views, U fine, U under, U hidden, const std::string& path_, double contrast) {
-    const bool by_thing = path_.ends_with('+');
+    const bool layered = path_.ends_with("++"), by_thing = path_.ends_with('+');  // ++: an edge is put together from what is in front and what is behind it at the moment
     by_thing_ = by_thing;
-    const std::string path = by_thing ? path_.substr(0, path_.size() - 1) : path_;
+    const std::string path = path_.substr(0, path_.find('+'));
     if (!ntiles) fail("no TILES");
     const U w = f.width, h = f.height, across = (w + 15) / 16, down = (h + 15) / 16, half = f.steps / 2;
     const std::vector<U> stand = views == 1 ? std::vector<U>{half} : std::vector<U>{half / 2, half + half / 2};
@@ -733,7 +733,7 @@ class Study {
     }
     { g.once([&](VkCommandBuffer c) { const VkClearColorValue none{.uint32 = {~0u, ~0u, ~0u, ~0u}}; const VkImageSubresourceRange r{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}; vkCmdClearColorImage(c, nearest[2].i, VK_IMAGE_LAYOUT_GENERAL, &none, 1, &r); }); }
     Buffer look_ = keep_(g.upload(std::vector<LookData>{data}));
-    const std::string d = "-DUNDER=" + std::to_string(under) + " -DHIDDEN=" + std::to_string(hidden) + (hidden ? " -DMOMENTS=8 -DTLASES=" + std::to_string(kept) : "") + " -DRAYS=16 -DALONE=" + std::to_string(alone) + (path == "line" ? " -DLINE=1" : "") + (by_thing ? " -DBYTHING=1" : "");
+    const std::string d = "-DUNDER=" + std::to_string(under) + " -DHIDDEN=" + std::to_string(hidden) + (hidden ? " -DMOMENTS=8 -DTLASES=" + std::to_string(kept) : "") + " -DRAYS=16 -DALONE=" + std::to_string(alone) + (path == "line" ? " -DLINE=1" : "") + (by_thing ? " -DBYTHING=1" : "") + (env("LOOSE").empty() ? "" : " -DLOOSE=" + env("LOOSE")) + (layered ? " -DLAYERED=1" : "");
     const auto passes = [&](bool count) {
       std::vector<Pass> list_;
       const std::string e = d + (count ? " -DCOUNT=1" : "");
@@ -808,7 +808,7 @@ class Study {
     const auto alike = [&](const Start& a, const Start& b, std::array<double, 2> open, std::array<double, 2> close) {
       if (a.of != b.of) return false;
       if (a.of == ~0u) return true;
-      if (a.of >= kBends) return far(a, b) < like;
+      if (a.of >= kBends) return far(a, b) < .35f * like;  // each of its points has its own way: what is 2 px off here misses its edge
       for (int e = 0; e < 2; ++e) {
         const auto& at = e ? close : open;
         const auto p = through(again[a.of][e], at[0], at[1], a.z[2 * e]), q = through(again[a.of][e], at[0], at[1], b.z[2 * e]);

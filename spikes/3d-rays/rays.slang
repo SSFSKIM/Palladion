@@ -747,6 +747,12 @@ void csNearest(uint3 t : SV_DispatchThreadID) {
             }
         }
     }
+    // In the depth's last two bits: how many of the four samples see that same thing, less one.
+    if (best.x != 0u) {
+        uint n = 0u;
+        for (uint s = 0; s < 4u; ++s) { const uint id = ids[0].Load(xy, int(s)); if (id != 0u && p.m->slot[drawOf(id)] == (best.x >> 16u)) ++n; }
+        best.y = best.y & ~3u | max(n, 1u) - 1u;
+    }
     if (WHICH == 0) near0[xy] = best;
     else near1[xy] = best;
 }
@@ -823,6 +829,9 @@ void readAt(uint k, Found f, inout Sum sum) {
     sum.l += l.rgb, sum.a += l.a;
 }
 Found nothing(float2 x) { return { x, 1e31, false, 0u, 0.0, true }; }
+#ifndef LOOSE
+#define LOOSE 0.75
+#endif
 Found follow(uint k, float2 x, float2 q, float t) {
     Found o = nothing(x);
     for (uint i = 0; i < 4u; ++i) {
@@ -833,7 +842,7 @@ Found follow(uint k, float2 x, float2 q, float t) {
         const float seen = near.x == 0u ? 1e30 : asfloat(near.y);
         const float3 y = later(k, slotOf(near.x), seen, q, t);
         const float2 off = x - y.xy;
-        if (all(abs(off) < 0.75)) { o = { q + off, y.z, true, near.x, seen, false }; return o; }
+        if (all(abs(off) < LOOSE)) { o = { q + off, y.z, true, near.x, seen, false }; return o; }
         q += off;
     }
     return o;
@@ -904,7 +913,7 @@ Found bent(uint k, uint of, float2 d, float2 x, float t) {
 #ifdef COUNT
 static uint sTried = 0u, sSteps = 0u, sFound = 0u;
 #endif
-Found things(uint k, Moves* mv, float2 x, float t, inout Last last) {
+Found things(uint k, Moves* mv, float2 x, float t, inout Last last, uint not = 0xfffffffeu, float past = 0.0) {
     const float when = p.m->view[k & 1u].when, share = t < when ? (when - t) / when : (t - when) / (1.0 - when);
     const float2 texel = 1.0 / float2(S->width, S->height);
     Found best = nothing(x);
@@ -914,10 +923,11 @@ Found things(uint k, Moves* mv, float2 x, float t, inout Last last) {
     for (uint m = 0; m < n; ++m) {
         if (best.any && best.depth <= mv->low[m]) break;  // the rest are farther off than what is found
         const uint of = mv->of[m];
+        if (of == not) continue;
         Found f = nothing(x);
         if (of >= kBends && of != kNone) {
             f = bent(k, of, m == last.m ? last.way * share : startOf(k, mv, m, t), x, t);
-            if (f.any && f.depth < best.depth) best = f, bestM = m;
+            if (f.any && f.depth < best.depth && f.depth > past) best = f, bestM = m;
             continue;
         }
         const float3 deep = mv->z[m];
@@ -944,10 +954,11 @@ Found things(uint k, Moves* mv, float2 x, float t, inout Last last) {
             if (off.y < off[j]) j = 1u;
             if (off.z < off[j]) j = 2u;
             if (off.w < off[j]) j = 3u;
-            const float seen = of == kNone ? 1e30 : asfloat(nearS[k].GatherGreen(point, (low + 1.0) * texel)[j]);
+            const uint4 deeps = of == kNone ? uint4(asuint(1e30) | 3u) : nearS[k].GatherGreen(point, (low + 1.0) * texel);
+            const float seen = asfloat(deeps[j]);
             const float3 y = later(k, of, seen, q, t);
             const float2 miss = x - y.xy;
-            f = { q + miss, y.z, all(abs(miss) < 0.75), near[j], seen, all(own) };
+            f = { q + miss, y.z, all(abs(miss) < LOOSE), near[j], seen, all(own) && all((deeps & 3u) == 3u) };
             if (all(abs(miss) < 0.1) || of == kNone) break;
             // The same with the depth that it has there. On what is seen aslant that depth changes with the place: the last
             // two tell how fast.
@@ -965,11 +976,75 @@ Found things(uint k, Moves* mv, float2 x, float t, inout Last last) {
 #ifdef COUNT
         if (f.any) ++sFound;
 #endif
-        if (f.any && f.depth < best.depth) best = f, bestM = m, bestZ = of == kNone ? 1.0 : f.depth / start;
+        if (f.any && f.depth < best.depth && f.depth > past) best = f, bestM = m, bestZ = of == kNone ? 1.0 : f.depth / start;
     }
+    if (!best.any && not != 0xfffffffeu) return best;
     if (!best.any) return anything(k, mv, x, t, last);  // of what no pixel about here shows, such as what a mover covers whole
     last = { x - best.at, bestM, bestZ, (x - best.at) / max(share, 1e-3) };
     return best;
+}
+// What a moment uncovers that the view hides.
+Found beside(uint k, float2 x, float t) {
+    Found f = nothing(x);
+    const int2 last = int2(S->width, S->height) - 1;
+    // What the view shows here, or where it shows what stands still and is here now.
+    const uint2 here = nearAt(k, int2(x));
+    const float2 q = here.x == 0u ? x : before(k, 0u, asfloat(here.y), x, t);
+    const uint2 own = nearAt(k, clamp(int2(floor(q)), int2(0), last));
+    const float hides = own.x == 0u ? 1e30 : asfloat(own.y);
+    const float2 back = x - later(k, slotOf(own.x), asfloat(own.y), q, t).xy;
+    uint2 there = own;
+    float far_ = 1.0;
+    for (uint i = 0; i < 6u; ++i) {
+        f.at = q + far_ * back, there = nearAt(k, clamp(int2(floor(f.at)), int2(0), last));
+        if (slotOf(there.x) != slotOf(own.x)) {
+            // Farther: that surface has gone, and this is what it uncovers. Nearer: it comes out from behind that; it looks
+            // as it does here.
+            if (there.x != 0u && asfloat(there.y) < hides) f.at = q, there = own;
+            break;
+        }
+        far_ *= 1.4;
+    }
+    f.near = there.x, f.seen = there.x == 0u ? 1e30 : asfloat(there.y), f.whole = false;
+    return f;
+}
+// The colour of the thing itself at a place of the view, from its own pixels alone, and from those that it fills if there are
+// any; and how much of the place it fills.
+struct Part { float4 o, l; float cover; };
+Part partOf(uint k, Found f) {
+    const float2 low = floor(f.at - 0.5), in_ = f.at - 0.5 - low;
+    const uint4 none = 0u;
+    float4 oFull = 0.0, lFull = 0.0, oSome = 0.0, lSome = 0.0;
+    float full = 0.0, some = 0.0, cover = 0.0;
+    const float4 wx = weights(in_.x), wy = weights(in_.y);
+    for (uint j = 0; j < 16u; ++j) {
+        const int2 at = int2(j & 3u, j >> 2u), on = clamp(int2(low) - 1 + at, int2(0), int2(S->width, S->height) - 1);
+        const uint2 near = nearAt(k, on);
+        if (slotOf(near.x) != slotOf(f.near)) continue;
+        const bool inner = all(at >= 1) && all(at <= 2);
+        const float w = max(wx[at.x] * wy[at.y], 1e-4);
+        const uint n = near.x == 0u ? 3u : near.y & 3u;
+        if (inner) cover += (at.x == 1 ? 1.0 - in_.x : in_.x) * (at.y == 1 ? 1.0 - in_.y : in_.y) * float(n + 1u) * 0.25;
+        const float4 a = k == 1u ? outO1[on] : outO[on], b = k == 1u ? outL1[on] : outL[on];
+        if (n == 3u) oFull += w * a, lFull += w * b, full += w;
+        else oSome += w * a, lSome += w * b, some += w;
+    }
+    if (full > 1e-3) return { oFull / full, lFull / full, cover };
+    if (some > 0.0) return { oSome / some, lSome / some, max(cover, 0.0) };
+    const int2 on = clamp(int2(floor(f.at)), int2(0), int2(S->width, S->height) - 1);
+    return { k == 1u ? outO1[on] : outO[on], k == 1u ? outL1[on] : outL[on], 1.0 };
+}
+void edgeAt(uint k, Moves* mv, Found f, float2 x, float t, inout Sum sum) {
+    const Part a = partOf(k, f);
+    Part b = a;
+    if (a.cover < 0.999 && slotOf(f.near) != kNone) {
+        Last none = kFirst;
+        Found g = things(k, mv, x, t, none, slotOf(f.near), f.depth);
+        if (!g.any) g = beside(k, x, t);
+        b = partOf(k, g);
+    }
+    const float c = min(a.cover, 1.0);
+    sum.o += lerp(b.o, a.o, c).rgb, sum.l += lerp(b.l, a.l, c).rgb, sum.a += lerp(b.l.a, a.l.a, c);
 }
 Found lookIn(uint k, Moves* mv, float2 x, float t, inout Last last) {
 #if defined(BYTHING) && !defined(LINE)
@@ -1020,6 +1095,9 @@ void csLook(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
         uint k = views == 2u && t > 0.5 ? 1u : 0u;
         Found f = lookIn(k, k == 0u ? first : second, x, t, last[k]);
         if (!f.any && views == 2u) k = 1u - k, f = lookIn(k, k == 0u ? first : second, x, t, last[k]);
+#if defined(LAYERED) && defined(BYTHING) && !defined(LINE)
+        if (f.any && !f.whole) { edgeAt(k, k == 0u ? first : second, f, x, t, sum); continue; }
+#endif
         if (f.any) { readAt(k, f, sum); continue; }
         ++hidden;
 #if UNDER
@@ -1056,22 +1134,7 @@ void csLook(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
             Moves* mv = k == 0u ? first : second;
             Found f = nothing(x);
 #if defined(BYTHING) && !defined(LINE)
-            // What stands still in the world there, where the view would show it; what hides it in the view has gone on since:
-            // the place that much farther back shows it free. (The tile's list has only what the view shows about here.)
-            const uint2 here = nearAt(k, int2(xy));
-            const float2 q = here.x == 0u ? x : before(k, 0u, asfloat(here.y), x, t);
-            const int2 last_ = int2(S->width, S->height) - 1;
-            const uint2 own = nearAt(k, clamp(int2(floor(q)), int2(0), last_));
-            const float2 back = x - later(k, slotOf(own.x), asfloat(own.y), q, t).xy;
-            const float hides = own.x == 0u ? 1e30 : asfloat(own.y);
-            uint2 there = 0u;
-            float far_ = 1.0;
-            for (uint i = 0; i < 6u; ++i) {
-                f.at = q + far_ * back, there = nearAt(k, clamp(int2(floor(f.at)), int2(0), last_));
-                if (slotOf(there.x) != slotOf(own.x) && (there.x == 0u || asfloat(there.y) > hides)) break;
-                far_ *= 1.4;
-            }
-            f.near = there.x, f.seen = there.x == 0u ? 1e30 : asfloat(there.y), f.whole = false;
+            f = beside(k, x, t);
 #else
             const uint2 own = nearAt(k, int2(xy));
             f.at = 2.0 * x - later(k, slotOf(own.x), asfloat(own.y), x, t).xy, f.near = own.x, f.whole = true;
