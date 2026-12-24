@@ -43,5 +43,6 @@
 # 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
 # 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
 # 54: copies of what a node's children draw, one for each row of a table: Copies.
-version = 54
+# 55: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
+version = 55
 fingerprint = "0c83e994a50e8ddc7a83da62d71bfdd63461cf7712b6421f96635f89588de050"

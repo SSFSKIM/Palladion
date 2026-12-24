@@ -4,7 +4,9 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -18,6 +20,23 @@ inline bool square_sides(const Mat4& m) {
   const double along = m[0] * m[4] + m[1] * m[5] + m[2] * m[6];
   const double x = m[0] * m[0] + m[1] * m[1] + m[2] * m[2], y = m[4] * m[4] + m[5] * m[5] + m[6] * m[6];
   return along * along <= 1e-12 * x * y;
+}
+
+/// The turn that a transform is but for a scale alike along every axis, column-major, or none where it is more than that:
+/// a shear, a mirror or a scale of 0.
+inline std::optional<std::array<double, 9>> turn_of(const Mat4& m) {
+  std::array<double, 9> out{};
+  std::array<double, 3> length{};
+  for (std::size_t c = 0; c < 3; ++c) {
+    length[c] = std::hypot(m[4 * c], m[4 * c + 1], m[4 * c + 2]);
+    if (!(length[c] > 0) || !std::isfinite(length[c])) return std::nullopt;
+    for (std::size_t r = 0; r < 3; ++r) out[3 * c + r] = m[4 * c + r] / length[c];
+  }
+  const auto dot = [&](std::size_t a, std::size_t b) { return out[3 * a] * out[3 * b] + out[3 * a + 1] * out[3 * b + 1] + out[3 * a + 2] * out[3 * b + 2]; };
+  const double det = out[0] * (out[4] * out[8] - out[5] * out[7]) - out[3] * (out[1] * out[8] - out[2] * out[7]) + out[6] * (out[1] * out[5] - out[2] * out[4]);
+  constexpr double kNear = 1e-6;
+  if (det < 0 || std::fabs(dot(0, 1)) > kNear || std::fabs(dot(1, 2)) > kNear || std::fabs(dot(2, 0)) > kNear) return std::nullopt;
+  return out;
 }
 
 /// An automatic fill's colour is chosen, not only found. Its amount is what surfaces of the scene's mean colour send on, but
@@ -52,6 +71,7 @@ struct FrameLight {
   std::vector<Lamp> lamps;  // in node order, those that give light at a step
   ir::Within<ir::SkyValue> sky;
   ir::Within<ir::FillValue> fill;
+  ir::Within<ir::PictureValue> picture;  // of the scene's sky_picture
 };
 
 class LightSteps {
@@ -102,12 +122,20 @@ class LightSteps {
       }
       steps.push_back(v);
     }
+    ir::PictureValue seen;
     std::array<double, 3> even{}, horizon{}, ground{}, fill{}, lean{};  // even: all round, or overhead under a Sky
     for (const std::uint32_t i : around_) {
       const EvaluatedNode& n = node(i);
       if (!n.visible) continue;
       const NodePrep& p = e_.nodes[i];
       const double scale = n[P::Illuminance][0];
+      if (p.picture) {
+        for (std::size_t k = 0; k < 3; ++k) seen.color[k] = float(n[P::LightColor][k] * scale);
+        if (seen.color == std::array<float, 3>{}) continue;
+        const auto turn = turn_of(world(i));
+        for (std::size_t k = 0; k < 9; ++k) seen.turn[k] = turn ? float((*turn)[k]) : std::numeric_limits<float>::quiet_NaN();  // refused with the frame
+        continue;
+      }
       const auto add = [&](std::array<double, 3>& to, P property) {
         for (std::size_t k = 0; k < 3; ++k) to[k] = to[k] + n[property][k] * scale;
       };
@@ -138,6 +166,7 @@ class LightSteps {
     const auto f32 = [](const std::array<double, 3>& v) { return std::array<float, 3>{float(v[0]), float(v[1]), float(v[2])}; };
     sky_.push_back({f32(even), f32(horizon), f32(ground)});
     fill_.push_back({f32(fill), f32(lean)});
+    picture_.push_back(seen);
   }
 
   FrameLight done() const {
@@ -148,12 +177,13 @@ class LightSteps {
     }
     out.sky = ir::Within<ir::SkyValue>::of(sky_);
     out.fill = ir::Within<ir::FillValue>::of(fill_);
+    out.picture = ir::Within<ir::PictureValue>::of(picture_);
     return out;
   }
 
   void clear() {
     for (auto& [i, steps] : lamps_) steps.clear();
-    sky_.clear(), fill_.clear();
+    sky_.clear(), fill_.clear(), picture_.clear();
   }
 
  private:
@@ -164,6 +194,7 @@ class LightSteps {
   std::vector<std::uint32_t> around_;  // skies, environments and fills
   std::vector<ir::SkyValue> sky_;
   std::vector<ir::FillValue> fill_;
+  std::vector<ir::PictureValue> picture_;
 };
 
 }  // namespace palladion::eval

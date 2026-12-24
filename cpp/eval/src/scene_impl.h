@@ -549,6 +549,12 @@ struct NodePrep : SourcePrep {
     std::array<double, 3> color{};
     double area = 0;
   } surfaces;  // a Fill's
+  struct Picture {
+    ir::Hash image;
+    bool seen = true;
+    std::vector<std::array<double, 5>> caps;  // a unit direction, half an angle and a level
+  };
+  std::shared_ptr<const Picture> picture;  // an Environment's
 
   bool draws_2d() const {
     return kind == S::NodeKind::Path2D || kind == S::NodeKind::Text || kind == S::NodeKind::Equation ||
@@ -947,7 +953,9 @@ struct SceneEvaluator::Impl {
   bool pictures = false;
   /// The scene has effects (Composition.effects), which none holds either.
   bool effects = false;
-  bool has_snapshots() const { return !pictures && !effects && !rows; }
+  /// A light with a picture, or -1: no snapshot holds one.
+  std::int32_t sky_picture = -1;
+  bool has_snapshots() const { return !pictures && !effects && !rows && sky_picture < 0; }
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {

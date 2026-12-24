@@ -14,8 +14,9 @@ bool check_lights(const schema::ScenePackage& package, ir::Diagnostics& diagnost
 /// leaves this list with it, and what the SDK writes unasked never comes before that.
 bool check_drawn(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
-/// Refuses a Rectangle whose sides its transform, its parents' included, does not keep at right angles: LIGHT_INVALID.
-/// Looks at instants spread over the scene, and at none where no parent's scale can do it. `package` holds every bake.
-bool check_rectangles(const ir::Container& package, ir::Diagnostics& diagnostics);
+/// Refuses a Rectangle whose sides its transform, its parents' included, does not keep at right angles, and a light with a
+/// picture that it does more than turn (a scale alike along every axis counts for nothing): LIGHT_INVALID. Looks at
+/// instants spread over the scene, and at none where no scale can do it. `package` holds every bake.
+bool check_turns(const ir::Container& package, ir::Diagnostics& diagnostics);
 
 }  // namespace palladion::eval

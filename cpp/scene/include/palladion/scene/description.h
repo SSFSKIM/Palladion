@@ -477,6 +477,7 @@ struct View {
 
 using ir::LampValue;
 using ir::FillValue;
+using ir::PictureValue;
 using ir::SkyValue;
 using ir::Within;
 
@@ -495,6 +496,20 @@ struct Light {
   float illuminance = 0;
 };
 
+/// A sky that is a picture (package.fbs Light.picture): it lights, is mirrored and stands behind everything. No FrameSnapshot
+/// holds one.
+struct SkyPicture {
+  Hash image;
+  bool seen = true;  // by the camera; the view's background shows otherwise
+  struct Cap {
+    Vec3 direction{};  // unit, in the picture's own space
+    float half_angle = 0, level = 0;
+    bool operator==(const Cap&) const = default;
+  };
+  std::vector<Cap> caps;
+  Within<PictureValue> value;
+};
+
 /// The 3D section (Tier1Section).
 ///
 /// A draw's number is its place over all the runs in order, and the cards' follow the draws'. A draw that
@@ -505,6 +520,7 @@ struct Scene3 {
   std::vector<Lamp> lamps;
   Within<SkyValue> sky;  // dark where there is none, as the fill
   Within<FillValue> fill;
+  std::optional<SkyPicture> picture;  // that gives light at a step
   /// The view-relative world's origin in the world: the camera's place at the first shutter step. The view, the
   /// lamps and the cards are in that world as they are; a draw is seen from here (seen_from). Zero in a
   /// frame without a draw.
@@ -724,6 +740,7 @@ class DescriptionBuilder {
   void lamp(Lamp l);
   void light(const Light& l);
   void sky(Within<SkyValue> s);
+  void sky(SkyPicture p);
   /// A sky that holds still and is `e` on all sides.
   void environment(const Vec3& e);
   void fill(Within<FillValue> f);

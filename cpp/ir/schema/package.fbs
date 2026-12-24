@@ -1078,6 +1078,10 @@ struct GlyphAlt { source_start:uint; source_end:uint; ordinal:uint; item:uint; }
 /// Camera node in node order.
 table Camera { projection:Projection (id: 0); }
 
+/// A small bright spot of a sky's picture that a lamp stands for: a direction in the node's own space, and half its angle
+/// in radians, above 0 and at most 10 degrees, and the luminance to which what is brighter in it is scaled down.
+struct SkyCap { direction:Vec3; half_angle:double; level:double; }
+
 /// A field of another kind than the light's holds its default.
 table Light {
   kind:LightKind (id: 0);
@@ -1093,6 +1097,17 @@ table Light {
   /// The surfaces as the composition starts: the mean of their BaseColor by area, and their area in square metres.
   mean_color:Vec3 (id: 7);
   area:double (id: 8);
+  /// Environment: an ImageData of halves, 3 channels, twice as wide as high, which is all directions of the node's own
+  /// space, seen from inside and not mirrored: the middle column along +Y, a quarter of the picture further right +X, the
+  /// top row +Z. The radiance from a direction is the picture's there times LightColor and Illuminance. Of the node's
+  /// transform the turn alone counts. The camera sees it behind everything, in place of the background. Absent: the same
+  /// light from every side.
+  picture:ResourceRef (id: 9);
+  unseen:bool (id: 10);                 // Environment with a picture: the camera does not see it
+  /// Environment with a picture: at most 8 spots which its light and its mirror image leave to lamps. There each pixel is
+  /// scaled, as a colour, to the lesser of its luminance and the cap's `level`. What the camera sees, straight through glass
+  /// too, is the picture whole.
+  caps:[SkyCap] (id: 11);
 }
 
 /// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what

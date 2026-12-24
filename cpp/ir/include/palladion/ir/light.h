@@ -22,6 +22,15 @@ struct LampValue {
   float strength = 0;                // lux of a Directional, lumens of a Rectangle
 };
 
+/// A sky's picture at one step (package.fbs Light.picture): its radiance is the picture's value times `color`, and `turn`,
+/// column-major, takes a direction of the node's own space to the world's.
+struct PictureValue {
+  std::array<float, 3> color{};
+  std::array<float, 9> turn{};
+};
+/// The most spots of a sky's picture that lamps stand for.
+inline constexpr std::size_t kMostSkyCaps = 8;
+
 /// The sky's radiances at one step; the same three for a constant environment.
 struct SkyValue {
   std::array<float, 3> overhead{}, horizon{}, ground{};

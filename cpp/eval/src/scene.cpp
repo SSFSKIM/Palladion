@@ -874,6 +874,23 @@ bool Preparer::node(std::uint32_t i) {
       p.width = float(l.width()), p.height = float(l.height());
       p.two_sided = l.two_sided();
       if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area()};
+      if (l.picture()) {
+        auto made = std::make_shared<NodePrep::Picture>();
+        const auto* data = resource<S::ImageData>(l.picture(), "picture", i, &made->image);
+        const std::string why = data ? sky_picture_problem(e_.container->resource(l.picture()->index())) : std::string();
+        if (!why.empty()) invalid(node_name(i) + ": its picture " + why, std::int32_t(i));
+        if (!data || !why.empty()) return false;
+        made->seen = !l.unseen();
+        if (l.caps())
+          for (const S::SkyCap* c : *l.caps()) {
+            const S::Vec3& to = c->direction();
+            const double length = std::hypot(to.x(), to.y(), to.z());
+            made->caps.push_back({to.x() / length, to.y() / length, to.z() / length, c->half_angle(), c->level()});
+          }
+        p.picture = std::move(made);
+        if (e_.sky_picture >= 0) return invalid(node_name(i) + ": is a second light with a picture", std::int32_t(i)), false;
+        e_.sky_picture = std::int32_t(i);
+      }
       return true;
     }
     case S::NodeKind::Path2D:
