@@ -28,6 +28,35 @@ void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
         words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, c[s].a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
     }
 }
+#ifdef VIEW_AIR
+#include "air.slang"
+AirHead* viewAir() { return (AirHead*)(gScene.step + 1); }
+// A pixel's opaque samples, or the background's, seen through the air. One answer serves those at about one distance.
+void samplesInAir(int2 p, inout uint4 words[4]) {
+    AirHead* air = viewAir();
+    float s[4];
+    [ForceUnroll] for (uint i = 0; i < 4; ++i) s[i] = airDistance(air, loadMS(gRes.opaqueDepth, p, int(i)));
+    uint todo = 15u;
+    while (todo != 0u) {
+        const uint first = firstbitlow(todo);
+        uint those = 0u;
+        float sum = 0.0;
+        [ForceUnroll] for (uint i = 0; i < 4; ++i)
+            if ((todo >> i & 1u) != 0u && abs(s[i] - s[first]) <= 0.02 * abs(s[first])) those |= 1u << i, sum += s[i];
+        those |= 1u << first;
+        const Air a = airTo(air, uint2(p), sum / float(countbits(those)));
+        [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+            if ((those >> i & 1u) == 0u) continue;
+            const uint4 w = words[i];
+            float3 o = float3(unpackHalf2(w.x), unpackHalf2(w.y).x), l = float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
+            float weight = unpackHalf2(w.y).y;
+            through(a, 1.0, o, l, weight);
+            words[i] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, weight), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
+        }
+        todo &= ~those;
+    }
+}
+#endif
 #ifdef VIEW_CARDS
 #include "flat_walk.slang"
 #endif

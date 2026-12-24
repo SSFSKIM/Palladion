@@ -338,6 +338,26 @@ struct Card {
   Hash leaf;
 };
 
+/// Light or mist in the air, whose sum along any line of sight a formula gives (shaders/view3d/air.slang): a glow, a
+/// haze, a ball of a cloud. No FrameSnapshot holds one. Each is a simple shape in a space of its own, which `pose` places:
+/// Ball: (1 - r^2)^2 within the unit ball. Halo: 1 / (r^2 + a^2) there, less its value at the rim, a = shape[0]. Haze:
+/// everywhere, even; or where shape[0], its height in metres, is over 0, as thick at the pose's place and below, and
+/// above it thinning along the pose's third axis, to 1/e at that height.
+struct Density {
+  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2 };
+  Kind kind = Kind::Ball;
+  /// Mist covers what lies behind it, in its colour. Light only adds its own.
+  bool covers = false;
+  schema::RadiometricDomain domain = schema::RadiometricDomain::SceneReferred;
+  Vec3 color{};      // linear: the radiance of something that emits it, or what is shown if display-referred
+  /// Of light, how much of its colour a line of sight through the middle gets; of mist, its optical depth there. Of a
+  /// Haze, optical depth a metre.
+  float amount = 0;
+  std::array<float, 2> shape{};
+  std::vector<Pose> pose;  // per shutter step
+  std::uint32_t entity = 0;
+};
+
 struct CameraStep {
   Mat4 view_from_world{};
   schema::Projection projection = schema::Projection::Perspective;
@@ -396,8 +416,11 @@ struct Scene3 {
   std::vector<Placed> runs;
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
+  std::vector<Density> densities;
   Hash hash;
 
+  /// Whether a frame with it has a 3D picture.
+  bool shows() const { return !runs.empty() || !cards.empty() || !densities.empty(); }
   void add(std::shared_ptr<const Run3> run) {
     const std::uint32_t first = draw_count;
     draw_count += std::uint32_t(run->draws.size());
@@ -575,6 +598,7 @@ class DescriptionBuilder {
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
             std::uint32_t entity = 0, bool still = false);
+  void density(Density d);
   /// The next shutter step's overlay, in resolved paint order, with its header.
   /// `over_scene`: whatever 3D the frame has (OverlayStep::over_scene).
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,

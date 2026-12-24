@@ -20,6 +20,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "lit_step.h"
 #include "palladion/render/view3d/abi.h"
+#include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
@@ -158,7 +159,7 @@ TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint3
 
 regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
   if (!data) return {};
-  if (data->pictures) return [](std::size_t, regions::Region&) { return false; };
+  if (data->pictures || !data->source->scene3->densities.empty()) return [](std::size_t, regions::Region&) { return false; };
   using F = std::numeric_limits<float>;
   const auto& view = data->view3d;
   const auto& scene = *data->source->scene3;
@@ -672,6 +673,9 @@ Bytes queues(const SizeContext& c, bool apple, Sizes& s, Bytes transparent) {
   return cells * 2;
 }
 
+// The air of a view of one step, behind its uniforms and before the tiles listed there.
+Bytes air_of(const FrameData& f, U width, U height) { return air_bytes(*f.source, {width, height, raster_step::target_of(f, width, height).margin}); }
+
 // Films (see_through.slang) are blended where nothing asks which entity a pixel shows.
 bool has_films(const Fragment& fragment, const FrameData& f) {
   const auto named = [](const PassTemplate& p) { return std::ranges::any_of(p.uses, [](const UseTemplate& u) { return u.slot == SlotRef::own(Entities); }); };
@@ -708,7 +712,12 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
     return s;
   }
   const Bytes report = lists ? sizeof(Report) : sizeof(SampleReport);
-  s.slots = {sizeof(StepUniforms) + listed_bytes(listed_tiles(c.frame, choice).size()), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
+  const Bytes air = air_of(f, c.width, c.height);
+  if (air && (apple || lit)) {
+    s.error = "light and mist in the air are not drawn yet by what draws this view";
+    return s;
+  }
+  s.slots = {sizeof(StepUniforms) + air + listed_bytes(listed_tiles(c.frame, choice).size()), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
              v.curves.size() * sizeof(float), v.words.size() * sizeof(U), v.entities.size() * sizeof(U),
              report, report, report, 0, 0, 0};
   if (!apple) {
@@ -769,8 +778,10 @@ void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, TileRes
   if (limit < (c.width + 7) / 8 || limit < c.height) std::memcpy(c.stream[Step].data() + offsetof(StepUniforms, size) + 2 * sizeof(U), &limit, sizeof limit);
   const U light = light_of(*c.nodes.front());
   if (light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
+  const Bytes air = air_of(f, c.width, c.height);
+  if (air) put_air(*f.source, {c.width, c.height, raster_step::target_of(f, c.width, c.height).margin}, {&k, 1}, v.air_records, c.stream[Step].subspan(sizeof(StepUniforms), air)), written += air;
   if (const auto tiles = listed_tiles(c.frame, choice); !tiles.empty()) {
-    const auto to = c.stream[Step].subspan(sizeof(StepUniforms), listed_bytes(tiles.size()));
+    const auto to = c.stream[Step].subspan(sizeof(StepUniforms) + air, listed_bytes(tiles.size()));
     std::memcpy(to.data(), tiles.data(), tiles.size_bytes());
     std::memset(to.data() + tiles.size_bytes(), 0xff, to.size() - tiles.size_bytes());
     written += to.size();
@@ -871,9 +882,11 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipel
 }
 
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, LimitedResolve, ListedResolve, CutMesh, BlendFilms, WornMesh, WornFilms,
+                    AirMesh, AirWornMesh, AirFilms, AirWornFilms, AirCards, AirResolve,  // the last as CardResolve
                     WornOpaque = CutMesh + 1,  // where no kernel shades, in the films' place
-                    SortTiles, CardSurfaces, JoinLists, CardResolve,  // the last with its other two, as ResolveLists, LimitedResolve, ListedResolve
-                    OpaqueCutMesh = 4, OpaqueWornMesh = 5 };
+                    SortTiles = AirResolve + 3, CardSurfaces, JoinLists, CardResolve,  // the last with its other two, as ResolveLists, LimitedResolve, ListedResolve
+                    AirJoinLists = CardResolve + 3, AirCardResolve,
+                    OpaqueCutMesh = 4, OpaqueWornMesh = 5, OpaqueAirResolve = 5 };
 
 // The threads of a view's resolve: four a pixel, one a sample, for Apple's opaque member alone, where the other has not
 // been timed.
@@ -913,7 +926,7 @@ void join_cards(RecordContext& c) {
   abi::Resolve push{};
   push.step = addr(0), push.draws = addr(1), push.heads = addr(2), push.nodes = addr(3), push.report = addr(4) + offsetof(Report, samples);
   push.opaque_color = addr(5), push.opaque_draw = e->handle(c.uses[6][0]), push.opaque_depth = e->handle(c.uses[7][0]);
-  e->dispatch(c.pipelines[JoinLists], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
+  e->dispatch(c.pipelines[f.source->scene3->densities.empty() ? JoinLists : AirJoinLists], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
   e->end();
 }
 
@@ -963,6 +976,8 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     return;
   }
   auto* counts = regions::CounterScope::current();
+  const bool airy = !f.source->scene3->densities.empty();
+  const U air_resolve = !lists ? OpaqueAirResolve : pictures ? AirCardResolve : AirResolve;
   if (pass == Resolve || pass == Tail) {
     const U counter = lists ? 4 : 2;
     const U output = counter + (lit && !lists ? 2 : 4);
@@ -1022,10 +1037,10 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
         const auto from = std::ranges::lower_bound(tiles, U(c.chunk.begin) / 8 * across);
         const auto to = std::ranges::lower_bound(tiles, (U(c.chunk.end) + 7) / 8 * across);
         const U count = std::max(1u, U(to - from));  // with none, a tile outside the chunk's rows
-        push.first_row = U(from - tiles.begin());
+        push.first_row = U(from - tiles.begin()) + U(air_of(f, c.width, c.height) / sizeof(U));
         push.width = U(c.chunk.begin) | U(c.chunk.end) << 16;
         if (counts) counts->view_resolve_pixels += Bytes(to - from) * 64;
-        e->dispatch(c.pipelines[pictures ? CardResolve + 2u : lists ? U(ListedResolve) : 3u], &push, sizeof push,
+        e->dispatch(c.pipelines[airy ? air_resolve + 2u : pictures ? CardResolve + 2u : lists ? U(ListedResolve) : 3u], &push, sizeof push,
                     (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
                     (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
         e->end();
@@ -1033,7 +1048,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
       }
       if (counts && !none) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
       if (threads == Threads::Pixels && !limited) push.width = std::min(8 * x1, c.width) | y1 << 16;
-      const U pipeline = pictures ? U(CardResolve + limited) : lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
+      const U pipeline = airy ? air_resolve + limited : pictures ? U(CardResolve + limited) : lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
       e->dispatch(c.pipelines[pipeline], &push, sizeof push,
                   std::min(x1 - x0, limit), std::min((y1 - y0 + high - 1) / high, limit));
     }
@@ -1064,7 +1079,8 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   }
   // Triangles' numbers are the same whatever lies on them, and Metal's build looks for images itself.
   const auto pipeline = [&](bool have, U i) { return have ? c.pipelines[i] : nullptr; };
-  const raster_step::Pipelines pipelines = films ? raster_step::Pipelines{c.pipelines[BlendFilms], nullptr, c.pipelines[WornFilms]}
+  const raster_step::Pipelines pipelines = films ? raster_step::Pipelines{c.pipelines[airy ? AirFilms : BlendFilms], nullptr, c.pipelines[airy ? AirWornFilms : WornFilms]}
+      : build && airy ? raster_step::Pipelines{c.pipelines[AirMesh], nullptr, c.pipelines[AirWornMesh]}
       : build ? raster_step::Pipelines{c.pipelines[BuildMesh], nullptr, pipeline(shaded, WornMesh)}
       : raster_step::Pipelines{c.pipelines[OpaqueMesh], c.pipelines[lists ? CutMesh : OpaqueCutMesh], pipeline(!shaded, lists ? WornOpaque : OpaqueWornMesh)};
   if (!draw_meshes(c, *e, pipelines, push, f,
@@ -1075,7 +1091,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     push.curves = addr(3);
     push.words = addr(4);
     push.draw = 0;
-    e->draw(c.pipelines[BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
+    e->draw(c.pipelines[airy ? AirCards : BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
     count_draw(U(v.glyphs.size() * 6));
   }
   if (pictures && opaque) {
@@ -1680,6 +1696,19 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   } else {
     x.pipelines.push_back(raster_step::worn(std::get<gpu::RenderPipelineDesc>(x.pipelines[OpaqueMesh])));
   }
+  if (shaded && !lit) {
+    const auto air = [&](U from, const char* entry) {
+      auto q = std::get<gpu::RenderPipelineDesc>(x.pipelines[from]);
+      q.fragment = entry, q.label = std::string("view3d.") + entry;
+      x.pipelines.push_back(std::move(q));
+    };
+    air(BuildMesh, "fsSeeAir"), air(WornMesh, "fsSeeWornAir"), air(BlendFilms, "fsFilmAir"), air(WornFilms, "fsFilmWornAir"), air(BuildCards, "fsCardBuild");
+    x.modules.push_back(shaders::view_cards_air());
+    std::get<gpu::RenderPipelineDesc>(x.pipelines.back()).module = x.modules.back(), std::get<gpu::RenderPipelineDesc>(x.pipelines.back()).label = "view3d.fsCardBuild.air";
+    x.modules.push_back(shaders::view_shade_air());
+    for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"})
+      x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), entry, std::string("view3d.resolve.air.") + entry});
+  }
   if (shaded && !lit && cards) {
     const std::size_t first = x.modules.size();
     x.modules.insert(x.modules.end(), {shaders::sort_cards(), shaders::view_card_ids(), shaders::view_shade_cards()});
@@ -1690,6 +1719,10 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first + 2], "csJoinCards", "view3d.join_cards"});
     for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"})
       x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first + 2], entry, std::string("view3d.resolve.cards.") + entry});
+    x.modules.push_back(shaders::view_shade_cards_air());
+    x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), "csJoinCards", "view3d.join_cards.air"});
+    for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"})
+      x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), entry, std::string("view3d.resolve.cards.air.") + entry});
   }
   if (shaded) {
     x.modules.push_back(shaders::addresses());
@@ -1727,6 +1760,11 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
       if (!shaded) exec.pipelines.push_back(x.pipelines[WornOpaque]);
+      if (shaded && !lit) {
+        exec.modules.push_back(shaders::view_opaque_shade_air());
+        for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"})
+          exec.pipelines.push_back(gpu::ComputePipelineDesc{exec.modules.back(), entry, std::string("view3d.resolve.opaque.air.") + entry});
+      }
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
     }
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);

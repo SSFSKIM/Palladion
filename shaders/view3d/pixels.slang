@@ -11,6 +11,9 @@ void resolvePixel(int2 p, bool alone = false) {
     uint front = kNoDraw;
 #ifdef VIEW_IDS
     opaqueSamples(p, words, front);
+#ifdef VIEW_AIR
+    samplesInAir(p, words);
+#endif
 #ifdef VIEW_CARDS
     if (alone) flatsOver(p, words);
 #endif

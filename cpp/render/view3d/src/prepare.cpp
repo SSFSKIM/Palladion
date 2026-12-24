@@ -355,8 +355,18 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         entries += uint32_t(maps.size()) + 1;
       }
   p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
+  if (!s.densities.empty()) {
+    p.air_records = p.record_count, p.record_count += 2;
+    if (p.record_count > 65536) throw std::invalid_argument("tier1.densities: beside more than 65535 records");
+  }
   if (entries && p.record_count > (1u << 24) / kImagesARecord) throw std::invalid_argument("view3d: too many images on surfaces");
   p.records.resize(size_t(p.steps3d) * p.record_count);
+  if (p.air_records)
+    for (uint32_t k = 0; k < p.steps3d; ++k)
+      for (const uint32_t shown : {0u, 1u}) {
+        auto& r = p.records[size_t(k) * p.record_count + p.air_records + shown];
+        r.base[3] = 1, r.meta[0] = kFlagTranslucent | (shown ? kFlagDisplay : 0u);
+      }
   for (uint32_t k = 0; k < p.steps3d; ++k)
     for (const auto& on : p.images) {
       auto* to = reinterpret_cast<std::byte*>(p.records.data() + size_t(k) * p.record_count) + size_t(on.first) * sizeof(abi::SurfaceImage);
@@ -491,6 +501,8 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   p.meshes.reserve(s.draw_count);
   p.entities.reserve(s.draw_count);
   p.double_sided.resize(p.draw_count, 1);
+  // A film before which the air shows light of the other kind is no longer light of one (see_through.slang).
+  const bool shown_air = std::ranges::any_of(s.densities, [](const scene::Density& a) { return a.domain == schema::RadiometricDomain::DisplayReferred; });
   s.each_draw([&](uint32_t i, const scene::Draw3& d) {
     const bool formula = d.kind == scene::Draw3::Kind::Kernel;
     bool still = d.model.size() == 1;
@@ -507,7 +519,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
     }
     (d.translucent ? p.translucent : p.opaque).push_back(i);
     if (!d.translucent) return;
-    const bool film = still && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
+    const bool film = still && !shown_air && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
     (film ? p.films : p.listed).push_back(i);
   });
   for (const exprnodes::Group& group : exprnodes::groups_of(s)) {

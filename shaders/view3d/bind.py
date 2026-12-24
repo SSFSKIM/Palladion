@@ -201,10 +201,26 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     at = abuf.index("// Appends the node of a fragment")
     emit("tier1_abuf", abuf[:at] + """#ifdef VIEW_PLACES
 #include "place_build.slang"
+#ifdef VIEW_AIR
+#include "air.slang"
+#endif
 void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
-    const uint alpha = f2h(c.a);
+    uint alpha = f2h(c.a);
     if (alpha == 0u) return;
-    keepFragment(p, uint4((key & 0xffff0000u) | kCard | m, asuint(depthAt(dp, float2(p) + 0.5)), (key & 0xffffu) | alpha << 16, packLight(c.rgb / h2f(alpha))));
+    const float z = depthAt(dp, float2(p) + 0.5);
+    float3 straight = c.rgb / h2f(alpha);
+#ifdef VIEW_AIR
+    // As see_through.slang's keepSeenInAir.
+    AirHead* air = (AirHead*)(gScene.step + 1);
+    const bool display = (gScene.draws[key >> 16].meta.x & kFlagDisplay) != 0u;
+    const AirFragment a = throughFragment(airTo(air, uint2(p), airDistance(air, z)), straight, display, h2f(alpha));
+    const uint less = packLess(a.opacity);
+    const float behind = z - abs(z) * 0x1p-20;
+    if (shareOf(less) > 0.0) keepFragment(p, uint4((air->kinds + (display ? 0u : 1u)) << 16 | less | m, asuint(behind), packSlopes(behind, dp.slope), packLight(a.other)));
+    alpha = f2h(h2f(alpha) * a.share), straight = a.colour;
+    if (alpha == 0u) return;
+#endif
+    keepFragment(p, uint4((key & 0xffff0000u) | kCard | m, asuint(z), (key & 0xffffu) | alpha << 16, packLight(straight)));
 }
 #else
 """ + abuf[at:] + "#endif\n")
@@ -238,6 +254,13 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_opaque_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
     # The same where some of the surfaces are opaque tiles of cards' pictures, and what draws those and the others.
     emit("view_shade_cards", ids + "#define VIEW_CARDS\n#define VIEW_RESOLVE\n" + shallow)
+    # The same of frames whose air holds light or mist (air.slang).
+    emit("air", (here / "air.slang").read_text())
+    airy = ids + "#define VIEW_AIR\n#define VIEW_RESOLVE\n"
+    emit("view_shade_air", airy + shallow)
+    emit("view_shade_cards_air", "#define VIEW_CARDS\n" + airy + shallow)
+    emit("view_opaque_shade_air", "#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
+    emit("view_cards_air", "#define VIEW_AIR\n" + ids + cards)
     layout = here / "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
     emit("layer_layout", layout.read_text())
     emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),

@@ -82,6 +82,9 @@ struct PreparedView {
   // Per entry of `steps`: every mesh and card draw, every card's depth plane, each visible glyph's map, the colours of the
   // surfaces coloured by value, each list once, and the images on surfaces (abi.h, SurfaceImage), kImagesARecord to a record.
   std::uint32_t record_count = 0;
+  // Where the air holds light or mist: the first of two records that stand for it among a pixel's see-through things, of
+  // scene light and of light as it is shown (air.slang). Else 0.
+  std::uint32_t air_records = 0;
   std::vector<std::uint32_t> colours;  // per 3D draw, its list's first record, or 0
   std::vector<DrawRecord> records;
 

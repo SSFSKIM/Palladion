@@ -893,6 +893,7 @@ bool fits(const FitContext& c) {
 
 bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
   if (!d.scene3 || !d.view || !width || !height || d.scene3->draw_count + d.scene3->cards.size() > kCodedDraws) return false;
+  if (!d.scene3->densities.empty()) return false;  // its lookup doesn't know the air yet
   const U margin = most_margin(height);
   // Each sample of a pixel with glass has a texel of its own under overlays that differ.
   if (d.overlay.size() > 1 && 2 * (std::max(width, height) + 2 * margin) > 16384) return false;

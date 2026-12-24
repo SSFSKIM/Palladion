@@ -58,23 +58,40 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
 }
 // Its light times alpha, display-linear, and its alpha.
 float4 flatLight(Flat f) { return cardLight(f.spot); }
+#ifdef VIEW_AIR
+Air flatAir(Flat f, int2 p) { return airTo(viewAir(), uint2(p), airDistance(viewAir(), f.z.x)); }
+#endif
 
 struct FlatFold {
     float3 light[4];
     float left[4];
     uint open, changed;
+#ifdef VIEW_AIR
+    float4 scene[4];  // the air's light before them, and its part of the pixel
+    int2 pixel;
+#endif
     __init() {
         [ForceUnroll] for (uint s = 0; s < 4; ++s) light[s] = float3(0), left[s] = 1.0;
         open = 15u, changed = 0u;
+#ifdef VIEW_AIR
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) scene[s] = float4(0);
+#endif
     }
     [mutating] void under(Flat f, uint samples) {
         const uint m = f.samples & samples & open;
         if (m == 0u) return;
-        const float4 v = flatLight(f);
+        float4 v = flatLight(f);
+#ifdef VIEW_AIR
+        float4 before = float4(0);
+        through(flatAir(f, pixel), v.a, v.rgb, before.rgb, before.a);
+#endif
         changed |= m;
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
             if ((m >> s & 1u) == 0u) continue;
             light[s] += left[s] * v.rgb;
+#ifdef VIEW_AIR
+            scene[s] += left[s] * before;
+#endif
             left[s] *= 1.0 - v.a;
             if (left[s] <= 0.0) open &= ~(1u << s);
         }
@@ -132,10 +149,16 @@ void flatsOver(int2 p, inout uint4 words[4]) {
     if (!bits.more()) return;
     const FlatGround ground = FlatGround(p);
     FlatFold fold = FlatFold();
+#ifdef VIEW_AIR
+    fold.pixel = p;
+#endif
     if (draws->ordered != 0u) {  // their records are in order at every pixel
         while (fold.open != 0u && bits.more()) fold.under(flatAt(bits.next(), p, ground), 15u);
     } else if (!foldFlat(p, ground, 4u, 15u, fold)) {
         fold = FlatFold();
+#ifdef VIEW_AIR
+        fold.pixel = p;
+#endif
         for (uint s = 0; s < 4; ++s) foldFlat(p, ground, s, 1u << s, fold);
     }
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
@@ -144,8 +167,12 @@ void flatsOver(int2 p, inout uint4 words[4]) {
         const float4 ow = float4(unpackHalf2(w.x), unpackHalf2(w.y));
         const float3 l = float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
         const float left = fold.left[s];
-        const float3 o = fold.light[s] + left * ow.rgb, r = left * l;
-        words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, left * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
+        float3 o = fold.light[s] + left * ow.rgb, r = left * l;
+        float weight = left * ow.w;
+#ifdef VIEW_AIR
+        r += fold.scene[s].rgb, weight += fold.scene[s].a;
+#endif
+        words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, weight), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
     }
 }
 // Where the pixel has a list they join it, in any order: how many links they add. They take the places that are left
@@ -162,12 +189,24 @@ uint flatsJoin(int2 p, uint cell, uint links) {
     uint all = 0u;
     for (FlatBits bits = FlatBits(draws, p); bits.more();) all += flatAt(bits.next(), p, ground).samples != 0u ? 1u : 0u;
     if (all == 0u) return 0u;
+#ifdef VIEW_AIR
+    all *= 2u;  // each with the air's own light behind it (air.slang's AirFragment), which may show in no sample
+#endif
     BumpCounter* pool = (BumpCounter*)(uint64_t(gRes.report) - 16ull);
     const uint near = min(all, kNear - min(links, kNear)), far = all - near;
     uint n = 0u, base = 0u, head = gRes.heads[cell];
-    for (FlatBits bits = FlatBits(draws, p); bits.more() && n < all;) {
-        const Flat f = flatAt(bits.next(), p, ground);
-        if (f.samples == 0u) continue;
+#ifdef VIEW_AIR
+    uint4 behind = uint4(0);
+#endif
+    for (FlatBits bits = FlatBits(draws, p); (bits.more() || (n & 1u) != 0u) && n < all;) {
+        Flat f;
+#ifdef VIEW_AIR
+        if ((n & 1u) == 0u)
+#endif
+        {
+            f = flatAt(bits.next(), p, ground);
+            if (f.samples == 0u) continue;
+        }
         uint* to = gRes.nodes + seenNear(p, links + n);
         if (n >= near) {
             const uint k = n - near;
@@ -183,10 +222,25 @@ uint flatsJoin(int2 p, uint cell, uint links) {
             node[0] = head, head = base / 8u + k % kFlatNodes + 1u;
             to = node + 4u;
         }
+#ifdef VIEW_AIR
+        if ((n & 1u) != 0u) {
+            *(uint4*)to = behind;
+            ++n;
+            continue;
+        }
+#endif
         // Light that was added to it, beyond its alpha, needs some alpha to be a colour of.
         const float4 v = flatLight(f);
-        const uint alpha = f2h(max(v.a, max(v.r, max(v.g, v.b)) / 4096.0));
-        *(uint4*)to = uint4(f.draw << 16 | kCard | f.samples, asuint(f.z.x), alpha << 16, packLight(v.rgb / max(h2f(alpha), 1e-7)));
+        uint alpha = f2h(max(v.a, max(v.r, max(v.g, v.b)) / 4096.0));
+        float3 straight = v.rgb / max(h2f(alpha), 1e-7);
+#ifdef VIEW_AIR
+        const AirFragment a = throughFragment(flatAir(f, p), straight, true, h2f(alpha));
+        const uint less = packLess(a.opacity);
+        const float far = f.z.x * (1.0 - 0x1p-20);
+        behind = uint4(viewAir()->kinds << 16 | less | (shareOf(less) > 0.0 ? f.samples : 0u), asuint(far), packSlopes(far, f.z.yz), packLight(a.other));
+        alpha = f2h(h2f(alpha) * a.share), straight = a.colour;
+#endif
+        *(uint4*)to = uint4(f.draw << 16 | kCard | f.samples, asuint(f.z.x), alpha << 16, packLight(straight));
         ++n;
     }
     gRes.heads[cell] = head;
