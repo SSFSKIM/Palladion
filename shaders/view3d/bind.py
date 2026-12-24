@@ -15,10 +15,8 @@ SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", 
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
 
-# The resolves of VulkanCore's views, each of which also leaves its tiles' ranges where edges are cleaned.
-RESOLVES = ["shade", "opaque_shade", "shade_cards", "lit", "opaque_lit", "lit_around", "opaque_lit_around",
-            "lit_materials", "opaque_lit_materials", "lit_materials_around", "opaque_lit_materials_around"]
-SHADES += [f"{name}_ranges" for name in RESOLVES] + ["cleaned", "cleaned_cards", "cleaned_lit", "cleaned_lit_around", "cleaned_lit_materials", "cleaned_lit_materials_around"]
+# What shades the pixels that are cleaned (edge_step.h).
+SHADES += ["cleaned", "cleaned_cards", "cleaned_lit", "cleaned_lit_around", "cleaned_lit_materials", "cleaned_lit_materials_around"]
 
 
 def replace(text, old, new):
@@ -86,7 +84,7 @@ import palladion.gpu.bump;
 #else
 """ + glyph + '#include "raster.slang"\n#endif\n'
     bindings += """
-#if defined(VIEW_RANGES) || defined(VIEW_EDGES)
+#ifdef VIEW_EDGES
 #define SCENE_DRAWS gScene.shaded->draws
 #else
 #define SCENE_DRAWS gScene.draws
@@ -354,13 +352,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         head = ids + "#define VIEW_LIT\n#define VIEW_MATERIALS\n#define VIEW_RESOLVE\n" + ("#define VIEW_AROUND\n" if around else "")
         emit("view_lit_materials" + around, head + shallow)
         emit("view_opaque_lit_materials" + around, head + "#define VIEW_OPAQUE_ONLY\n" + shallow)
-    # Each of the resolves once more, leaving the range of what each tile shows, and the passes that then clean the picture's
-    # edges (view.cpp's kinds with edges): what they read of the push block's draws they read of the Shaded.
-    def with_ranges(name):
-        text = (out / f"view_{name}.slang").read_text()
-        emit(f"view_{name}_ranges", "#define VIEW_RANGES\n" + text)
-    for name in RESOLVES:
-        with_ranges(name)
+    # The passes that clean a picture's edges (view.cpp's kinds with edges): the draws they read of the Shaded.
     edges = replace(shallow[:shallow.index("// The fused resolve: the lists")], '#include "tier1_list.slang"\n', '#include "tier1_list.slang"\n#include "resolve_pixel.slang"\n#include "edges_shade.slang"\n')
     for name, defines in (("", ""), ("_cards", "#define VIEW_CARDS\n"), ("_lit", "#define VIEW_LIT\n"), ("_lit_around", "#define VIEW_LIT\n#define VIEW_AROUND\n"),
                           ("_lit_materials", "#define VIEW_LIT\n#define VIEW_MATERIALS\n"), ("_lit_materials_around", "#define VIEW_LIT\n#define VIEW_MATERIALS\n#define VIEW_AROUND\n")):

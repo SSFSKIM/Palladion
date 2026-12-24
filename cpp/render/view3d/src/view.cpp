@@ -800,7 +800,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
   if (edges) {
     const bool pictures = lists && reads_pictures(nodes.front(), lit);
     const U at = edges_from(lists, lit, pictures);
-    f.passes[at - 1].cut->finest = abi::kPixelsSide;  // each group a tile, whose range it leaves
     const auto own = edges_own(lists, lit, pictures);
     if (own.first != f.slots.size() || f.passes[at - 1].name != "resolve") throw std::logic_error("view3d: the passes that clean edges lie elsewhere");
     for (auto& slot : edge_step::slots()) f.slots.push_back(std::move(slot));
@@ -1050,8 +1049,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   auto finish = [&](U limit) {
     if (edges_clean) {
       const Bytes counts = edge_counts(lists) + edge_step::kCountsBytes;
-      s.slots[Initial] = s.slots[Slot::Readback] = counts;
-      s.slots[Counters] = counts + edge_step::range_bytes(c.width, c.height);
+      s.slots[Initial] = s.slots[Slot::Readback] = s.slots[Counters] = counts;
       s.slots[Draws] = edges_at(f, lit) + edge_step::frame_bytes(f, regions::FrameContext::from(c.frame).view());
       edge_step::sizes(c, lists ? 7 : 1, s);
       if (!s.error.empty()) return;
@@ -1377,7 +1375,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     case JoinCards: return join_cards(c);
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
     case InitCounters:
-    case ReportPools: c.list.copy(c.pass, 0, 0, c.sizes.slots[Initial]); return;
+    case ReportPools: c.list.copy(c.pass, 0, 0, c.sizes.slots[Counters]); return;
   }
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
@@ -1438,7 +1436,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     const U offset = lists ? offsetof(Report, samples) : 0;
     e->bump({counter, offset, U(c.sizes.output_bytes[0][3] / 4), 16, 0, gpu::BumpForm::Guarded});
     const U ticket = deep && page.count ? U(tail::scratch_words(shaded ? list_cells(c.width, c.height) : Bytes(c.width) * c.height) + 2 * page.first) : 0;
-    abi::Resolve push{addr(0), addr(1) + (edges && !deep ? edges_at(f, lit) : 0), lists ? addr(2) : 0, lists ? addr(3) : 0, ids ? addr(output + 1) : 0,
+    abi::Resolve push{addr(0), addr(1), lists ? addr(2) : 0, lists ? addr(3) : 0, ids ? addr(output + 1) : 0,
                             addr(counter) + offset, e->address(y[3]), deep ? page.count : U(c.chunk.begin),
                             deep ? ticket : c.width,
                             shaded ? addr(counter + 1) + (lit ? lit_step::head_words(*c.nodes.front()) * sizeof(Bytes) : 0) : tex(counter + 1),
@@ -1454,7 +1452,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
       // dispatches one group: the number of dispatches is part of the pass's cost.
       const auto& need = c.needed;
       U x0 = need.x / 8, x1 = (need.x + need.width + 7) / 8;
-      U y0 = std::max(edges ? need.y / 8 * 8 : need.y, U(c.chunk.begin)), y1 = std::min(need.y + need.height, U(c.chunk.end));
+      U y0 = std::max(need.y, U(c.chunk.begin)), y1 = std::min(need.y + need.height, U(c.chunk.end));
       const bool none = !need.width || y0 >= y1;
       if (none) x0 = 0, x1 = 1, y0 = U(c.chunk.begin), y1 = y0 + 1;
       const U limit = group_limit(c.sizes);
@@ -2165,8 +2163,6 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   // VulkanCore's fragments are counted before any is refused, in either form.
   if (requested && metal) x.modules[1] = shaders::view_requested_build_metal(), x.modules[2] = shaders::view_requested_card_build_metal();
   if (lit) x.modules[1] = shaders::view_lit_see(), x.modules[2] = shaders::view_lit_cards();
-  const auto resolver = [&](const std::shared_ptr<const gpu::ShaderModule>& plain) { return clean ? edge_step::with_ranges(plain) : plain; };
-  x.modules[3] = resolver(x.modules[3]);
   auto p = shaded ? id_step::pipeline("view3d.opaque") : raster_step::pipeline("view3d.opaque");
   if (!shaded) p.colors.push_back({gpu::Format::R32Uint});
   x.pipelines.push_back(p);
@@ -2200,7 +2196,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   }
   if (shaded && !lit && cards) {
     const std::size_t first = x.modules.size();
-    x.modules.insert(x.modules.end(), {shaders::sort_cards(), shaders::view_card_ids(), resolver(shaders::view_shade_cards())});
+    x.modules.insert(x.modules.end(), {shaders::sort_cards(), shaders::view_card_ids(), shaders::view_shade_cards()});
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first], "csSortCards", "view3d.sort_cards"});
     auto q = id_step::pipeline("view3d.card.surfaces");
     q.module = x.modules[first + 1], q.vertex = "vsTiles", q.fragment = "fsTileId";
@@ -2215,7 +2211,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   };
   const U cleaning = clean ? U(x.pipelines.size()) : 0;
   if (clean) edge_step::add_pipelines(x, lit, materials);
-  if (lit) add_around(x, resolver(materials ? shaders::view_lit_materials_around() : shaders::view_lit_around()), "view3d.resolve.around");
+  if (lit) add_around(x, materials ? shaders::view_lit_materials_around() : shaders::view_lit_around(), "view3d.resolve.around");
   if (shaded) {
     x.modules.push_back(shaders::addresses());
     x.pipelines.push_back(id_step::addresses_pipeline());
@@ -2246,14 +2242,14 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       member.id += ".opaque";
       exec.fits = opaque_fits;
       exec.judge = judge_samples;
-      const auto resolve = resolver(materials ? shaders::view_opaque_lit_materials() : lit ? shaders::view_opaque_lit() : shaded ? shaders::view_opaque_shade() : shaders::view_opaque_resolve());
+      const auto resolve = materials ? shaders::view_opaque_lit_materials() : lit ? shaders::view_opaque_lit() : shaded ? shaders::view_opaque_shade() : shaders::view_opaque_resolve();
       exec.modules = {x.modules[0], resolve};  // the raster too where it is not drawn, so that the pipelines keep their places
       exec.pipelines = {x.pipelines[OpaqueMesh],
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
       if (clean) edge_step::add_pipelines(exec, lit, materials);
-      if (lit) add_around(exec, resolver(materials ? shaders::view_opaque_lit_materials_around() : shaders::view_opaque_lit_around()), "view3d.resolve.opaque.around");
+      if (lit) add_around(exec, materials ? shaders::view_opaque_lit_materials_around() : shaders::view_opaque_lit_around(), "view3d.resolve.opaque.around");
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
     }
     if (clean)

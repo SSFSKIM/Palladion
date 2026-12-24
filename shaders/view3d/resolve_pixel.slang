@@ -8,12 +8,10 @@
 #ifdef VIEW_LIT
 #include "lit.slang"
 #endif
-#if defined(VIEW_RANGES) || defined(VIEW_EDGES)
+#ifdef VIEW_EDGES
 float ocioTableAt(uint i) { return ((float*)(gRes.edges + 1))[gRes.edges->tables + i]; }
 #include "finished.slang"
-static Finished shownHere;  // the pixel in hand, for its tile's range
-#endif
-#ifndef VIEW_EDGES
+#else
 // The words of a pixel's opaque samples, shaded: what every pixel stores before any list of it is folded.
 void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
     float4 c[4];
@@ -105,9 +103,6 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
     gRes.outS.Store(p, float4(sm, 0.0));
 #endif
     gRes.outEdge.Store(p, edge);
-#ifdef VIEW_RANGES
-    if (!again) shownHere = finishedOf(ow, sm);
-#endif
 #ifndef VIEW_EDGES  // its pixels keep the entity and the depth they have
     if (gRes.entities != nullptr && !(again && front == kNoDraw))
         ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);

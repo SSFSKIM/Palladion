@@ -14,12 +14,8 @@ foreach(name opaque build_metal card_build_metal resolve
              lit opaque_lit lit_around opaque_lit_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_see lit_cards shade_cards card_ids tile_draw tile_fold)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()
-# What cleans the edges of a sharp picture, and the resolves that leave each tile's range for it: these read the looks
-# (finished.slang), as the composite does.
+# What cleans the edges of a sharp picture: apart, for these read the looks (finished.slang), as the composite does.
 set(_edges "")
-foreach(name shade opaque_shade shade_cards lit opaque_lit lit_around opaque_lit_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around)
-  list(APPEND _edges "${_gen}/view_${name}_ranges.slang" "${_gen}/view_${name}_ranges_images.slang")
-endforeach()
 foreach(name cleaned cleaned_cards cleaned_lit cleaned_lit_around cleaned_lit_materials cleaned_lit_materials_around)
   list(APPEND _edges "${_gen}/view_${name}.slang" "${_gen}/view_${name}_images.slang")
 endforeach()

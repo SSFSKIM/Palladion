@@ -8,9 +8,6 @@ struct ResolveReport {
 #ifdef VIEW_IDS
 #define SHADED gScene.shaded
 #include "shade.slang"
-#ifdef VIEW_RANGES
-#include "edge_types.slang"
-#endif
 // Its tail reads what the pixels' own pass has stored.
 #define Kept RWTexture2D
 #else
@@ -93,11 +90,7 @@ struct Resolve {
 #else
 struct Resolve {
     StepUniforms* step;
-#ifdef VIEW_RANGES
-    EdgeFrame* edges;     // the draws are `shaded`'s
-#else
     DrawRec* draws;
-#endif
     uint* heads;
     uint* nodes;
     uint* entities;

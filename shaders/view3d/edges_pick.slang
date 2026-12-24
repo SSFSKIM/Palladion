@@ -1,6 +1,6 @@
 // Which pixels of a view are cleaned: those that differ visibly from one of the eight round them, by the colours that a viewer
-// sees. A resolve has left the range of each tile's (finished.slang), so that only tiles which differ from what is round them
-// are looked at.
+// sees. First each tile's range of them (finished.slang), so that only tiles which differ from what is round them are looked
+// at.
 import palladion.gpu.bump;
 #include "palladion/msaa.slang"
 #include "scene_types.slang"
@@ -13,6 +13,23 @@ float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i];
 
 bool has(int2 p) { return all(p >= int2(g.from)) && all(p < int2(g.to)); }
 
+groupshared uint groupMost[6];
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csRange(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    if (lane < 6u) groupMost[lane] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    uint3 most = 0u, least = 0u;
+    if (has(int2(t.xy))) {
+        const uint3 v = shownSteps(shownLab(loadFinished(g.ow, g.s, int2(t.xy)), g.frame->look));
+        most = v, least = kShownMost - v;
+    }
+    most = WaveActiveMax(most), least = WaveActiveMax(least);
+    if (WaveIsFirstLane()) [ForceUnroll] for (uint c = 0; c < 3; ++c) InterlockedMax(groupMost[c], most[c]), InterlockedMax(groupMost[3u + c], least[c]);
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 0u) g.ranges[gid.y * tilesOf().x + gid.x] = uint2(packShown(uint3(groupMost[0], groupMost[1], groupMost[2])), packShown(uint3(groupMost[3], groupMost[4], groupMost[5])));
+}
+
 // A thread for each tile: a kernel that looks at its pixels too would read these nine in every thread.
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -22,11 +39,10 @@ void csNear(uint3 t : SV_DispatchThreadID) {
     const int2 tile = int2(t.x % uint(tiles.x), t.x / uint(tiles.x));
     const int2 first = int2(g.from) / 8, last = int2(g.to - 1u) / 8;
     if (any(tile < first) || any(tile > last)) return;
-    uint2* ranges = rangesOf(g.counts);
     uint2 all9 = 0u;
     [ForceUnroll] for (int k = 0; k < 9; ++k) {
         const int2 q = clamp(tile + int2(k % 3, k / 3) - 1, first, last);
-        all9 = joinRanges(all9, ranges[q.x + q.y * tiles.x]);
+        all9 = joinRanges(all9, g.ranges[q.x + q.y * tiles.x]);
     }
     if (rangeApart(all9) > g.frame->apart) lookedAt()[listed(g.tiles, 1u, 1u)] = t.x;
 }

@@ -9,13 +9,12 @@ struct EdgeFrame {
     float apart;        // from how much on the picture round a pixel differs visibly (OKLab times 100)
     uint look;
     uint triangles, pixels, shares;  // the pools' room
-    uint counts;        // bytes from a view's report to its EdgeCounts
     float2 depth;       // Lit::depth's
     float pixel;        // SurfaceCamera::pixel, and
     float perspective;  // its
     uint tables;        // words from the end of this
     uint thin;          // 1: a pixel is opened too by what is narrower than it (edges_name.slang)
-    uint pad[2];
+    uint pad[3];
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {
@@ -41,15 +40,13 @@ uint listed(EdgeList* list, uint more, uint per) {
     return n;
 }
 
-// After a view's report, and read back with it: the crowded pixels, and how much of the pools was asked for. The tiles'
-// ranges (finished.slang) follow, two words each.
+// After a view's report, and read back with it: the crowded pixels, and how much of the pools was asked for.
 struct EdgeCounts {
     EdgeList crowd;
     uint triangles, pixels, shares;
     uint cut;      // tiles that have more triangles in reach than they may name
     uint room[4];  // of the three
 };
-uint2* rangesOf(EdgeCounts* counts) { return (uint2*)(counts + 1); }
 
 // The tiles that are looked at: after the list, a number each. Then the open ones, after a list of their own:
 struct EdgeTile {

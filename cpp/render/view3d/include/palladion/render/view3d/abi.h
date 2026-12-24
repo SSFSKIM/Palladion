@@ -184,9 +184,8 @@ struct EdgeFrame {
   std::uint64_t half;
   float apart;
   std::uint32_t look, triangles, pixels, shares;
-  std::uint32_t counts;  // bytes from the view's report to its EdgeCounts
   float depth[2], pixel, perspective;
-  std::uint32_t tables, thin, pad[2];
+  std::uint32_t tables, thin, pad[3];
 };
 static_assert(sizeof(EdgeFrame) == 64);
 struct EdgeRing {
@@ -199,11 +198,11 @@ struct EdgeCounts {
 };
 static_assert(sizeof(EdgeCounts) == 48);
 struct Edges {
-  std::uint64_t shaded, frame, counts, tiles, open, picked, triangles, parts;
+  std::uint64_t shaded, frame, counts, tiles, open, picked, triangles, parts, ranges;
   std::uint32_t from[2], to[2];
   std::uint64_t ow, s, ids;
 };
-static_assert(sizeof(Edges) == 104);
+static_assert(sizeof(Edges) == 112);
 struct Cleaned {
   std::uint64_t step, frame, heads, report, store, shaded, counts, picked, parts;
   std::uint32_t room, pad;

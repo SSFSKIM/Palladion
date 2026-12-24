@@ -4,7 +4,7 @@
 // The raster keeps its four samples. Where the picture that a viewer sees differs visibly from one pixel to the next, a
 // pixel gets the light of every surface in it by its area, as shares of 64 places, in the place of what four samples see:
 //
-//   1. the resolve leaves each tile of 8 x 8 pixels the range of what it shows;
+//   1. "range" finds of each tile of 8 x 8 pixels between which colours it lies;
 //   2. "near" takes the tiles that differ from what is round them, "apart" the pixels there that do;
 //   3. "name" lists each tile's triangles, those that its samples see and their neighbours in the mesh, with their sides;
 //   4. "areas" finds which of them is nearest at each place, "crowd" the same for a pixel with many;
@@ -12,7 +12,7 @@
 //      that its sample sees, which add up to the areas. What is transparent, the cards and the overlay lie over them as
 //      over any pixel's samples.
 //
-// A frame that differs nowhere pays the ranges and "near" alone. The pools are sized as a view's others are: a frame that
+// A frame that differs nowhere pays the first two alone. The pools are sized as a view's others are: a frame that
 // needs more is drawn again, and never drawn otherwise. What a pixel gets follows from the frame alone, whatever order the
 // threads work in.
 #pragma once
@@ -29,7 +29,7 @@ namespace palladion::render::view3d::edge_step {
 using U = std::uint32_t;
 
 /// Own slots after all of the node's, of which the first is `first`; and capacities after the node's.
-enum Slot : U { Tiles, Open, Picked, Triangles, Parts, kSlots };
+enum Slot : U { Ranges, Tiles, Open, Picked, Triangles, Parts, kSlots };
 std::vector<graph::SlotTemplate> slots();
 std::vector<std::string> capacities();
 inline constexpr U kCapacities = 3;
@@ -43,13 +43,12 @@ struct Own {
   U films = kNot;                            // a texture of one place where the frame has none
   bool lit = false, cards = false;
 };
-inline constexpr U kPasses = 10;  // which follow the resolve in the fragment, one after another
+inline constexpr U kPasses = 11;  // which follow the resolve in the fragment, one after another
 /// `resolve`: the uses that read surfaces, light and pictures are the resolve's own.
 std::vector<graph::PassTemplate> passes(const graph::NodeShape&, const Own&);
 
-/// What the counters have more: the passes' part, and behind it, in GPU memory alone, the tiles' ranges.
+/// What the counters have more.
 inline constexpr U kCountsBytes = 48;
-std::uint64_t range_bytes(U width, U height);
 /// The slots' bytes, and the pools' rooms as counts; `first`: which capacity is the first of these.
 void sizes(const graph::SizeContext&, U first, graph::Sizes&);
 /// abi::EdgeFrame and what follows it, after the step's records: for a frame shown by this view transform
@@ -59,11 +58,10 @@ void put_frame(const graph::CpuContext&, const FrameData&, const Own&, float con
 void put_counts(const graph::Sizes&, std::byte* to);
 void judge(graph::Judgement&, std::span<const std::byte> counts, U first);
 
-/// The pipelines, one after another in the executable: near, apart, name, areas, crowd, shade and, for a frame with cards
-/// or with light from all round, shade again. The modules are of a library of their own, as are the resolves with ranges.
-inline constexpr U kPipelines = 7;
+/// The pipelines, one after another in the executable: range, near, apart, name, areas, crowd, shade and, for a frame with cards
+/// or with light from all round, shade again. The modules are of a library of their own.
+inline constexpr U kPipelines = 8;
 void add_pipelines(graph::Executable&, bool lit, bool materials);
-std::shared_ptr<const gpu::ShaderModule> with_ranges(const std::shared_ptr<const gpu::ShaderModule>& resolve);
 /// `frame`: the bytes of the records before abi::EdgeFrame. `around`: with light from all round. The pipelines are kPipelines of them.
 void record(graph::RecordContext&, U pass, const Own&, std::uint64_t frame, std::span<gpu::Pipeline* const>, bool around);
 

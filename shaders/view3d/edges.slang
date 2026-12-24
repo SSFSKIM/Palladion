@@ -16,6 +16,7 @@ struct Edges {
     EdgeList* pixels;
     uint* triangles;      // which open pixels each touches, two words, then the EdgePlanes
     EdgeParts* parts;
+    uint2* ranges;        // of what each tile shows (finished.slang)
     uint2 from, to;       // the pixels that the view has
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;

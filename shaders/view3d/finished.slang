@@ -1,5 +1,5 @@
 // A pixel's finished light as a view stores it, and how it shows: the one file that knows the stored form (y10.v1) for the
-// passes that look at a picture after its light (edges_pick.slang) and for the tiles' ranges that a resolve leaves them.
+// passes that look at a picture after its light (edges_pick.slang).
 //
 // Display-linear light is `o`, already weighted; `s` is radiance and `w` the weight of what has it, which the look turns
 // into light together (regions/compose_step.slang, closeRun).

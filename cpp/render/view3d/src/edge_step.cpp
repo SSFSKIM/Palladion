@@ -72,9 +72,9 @@ namespace edge_step {
 namespace {
 using enum gpu::Access;
 constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy, ind = gpu::kStageIndirect;
-enum Pass : U { ClearTiles, ClearOpen, ClearPicked, ClearParts, Near, Apart, Name, Areas, Crowd, Shade };
+enum Pass : U { ClearTiles, ClearOpen, ClearPicked, ClearParts, Range, Near, Apart, Name, Areas, Crowd, Shade };
 static_assert(Shade + 1 == kPasses);
-enum Pipeline : U { PNear, PApart, PName, PAreas, PCrowd, PShade, PShadeOther };
+enum Pipeline : U { PRange, PNear, PApart, PName, PAreas, PCrowd, PShade, PShadeOther };
 static_assert(PShadeOther + 1 == kPipelines);
 static_assert(sizeof(abi::EdgeCounts) == kCountsBytes);
 using Block = shaders::push::edges_areas::g;
@@ -96,7 +96,7 @@ U y10(const char* name) {
 }
 }  // namespace
 
-std::vector<SlotTemplate> slots() { return {{"edge tiles"}, {"edge tiles open"}, {"edge pixels"}, {"edge triangles"}, {"edge parts"}}; }
+std::vector<SlotTemplate> slots() { return {{"edge ranges"}, {"edge tiles"}, {"edge tiles open"}, {"edge pixels"}, {"edge triangles"}, {"edge parts"}}; }
 std::vector<std::string> capacities() { return {kRoom, kRoom + kCapacities}; }
 
 std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
@@ -120,7 +120,8 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
   std::vector<PassTemplate> all;
   for (const Slot s : {Tiles, Open, Picked, Parts})
     all.push_back({"clear " + slots()[s].role, gpu::PassKind::Fill, 0, Axis::None, {own(s, Write, copy)}, {}, {}});
-  all.push_back(compute("edges near", {node(o.counters, Read), own(Tiles, ReadWrite, cs)}));
+  all.push_back(compute("edges range", {own(Ranges, Write, cs), out("ow", Read), out("s", Read)}));
+  all.push_back(compute("edges near", {own(Ranges, Read, cs), own(Tiles, ReadWrite, cs)}));
   all.push_back(compute("edges apart", {own(Tiles, Read, cs | ind), own(Open, ReadWrite, cs), out("ow", Read), out("s", Read)}));
   all.push_back(compute("edges name", {own(Open, Read, cs | ind), own(Picked, ReadWrite, cs), own(Triangles, Write, cs)}));
   triangles(all.back());
@@ -141,6 +142,7 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
   // pass over a list is priced as if all of its pool were asked for.
   using Price = Cost::Fs;
   const auto fixed = Price::fs(5'000'000'000);
+  all[Range].cost = Cost{fixed, {}, {{"pixels", Price::fs(100'000)}}};
   all[Near].cost = Cost{fixed, {}, {{"pixels", Price::fs(20'000)}}};
   all[Apart].cost = Cost{fixed, {}, {{"pixels", Price::fs(100'000)}}};
   all[Name].cost = Cost{fixed, {}, {{kRoom[0], Price::fs(2'000'000)}}};
@@ -148,8 +150,6 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
   all[Shade].cost = Cost{fixed, {}, {{kRoom[1], Price::fs(2'000'000)}}};
   return all;
 }
-
-Bytes range_bytes(U width, U height) { return tiles(width, height) * 8; }
 
 void sizes(const SizeContext& c, U first, Sizes& s) {
   const Bytes pixels = Bytes(c.width) * c.height;
@@ -166,6 +166,7 @@ void sizes(const SizeContext& c, U first, Sizes& s) {
     return;
   }
   const Bytes all = tiles(c.width, c.height);
+  s.slots.push_back(8 * all);
   s.slots.push_back(kList + 4 * all);
   s.slots.push_back(kList + kTile * all);
   s.slots.push_back(kList + kNamed + kPixel * open);
@@ -196,7 +197,7 @@ void put_frame(const CpuContext& c, const FrameData& f, const Own& o, float cont
   }
   if (!half) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
   static const U thin = std::getenv("PLD_EDGE_THIN") ? U(std::atoi(std::getenv("PLD_EDGE_THIN"))) : 1;
-  const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, 0)), U(room(c.sizes, 1)), U(room(c.sizes, 2)), o.counts - o.report, {depth[0], depth[1]}, camera.pixel,
+  const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, 0)), U(room(c.sizes, 1)), U(room(c.sizes, 2)), {depth[0], depth[1]}, camera.pixel,
                              camera.perspective, U(rings(f) * sizeof(abi::EdgeRing) / 4), thin, {}};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const abi::EdgeRing& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
@@ -227,25 +228,12 @@ void judge(Judgement& j, std::span<const std::byte> bytes, U first) {
 namespace {
 using Module = std::shared_ptr<const gpu::ShaderModule>;
 }
-Module with_ranges(const Module& resolve) {
-  using namespace shaders;
-  static const auto pairs = std::to_array<std::array<Module, 2>>({
-      {view_shade(), view_shade_ranges()}, {view_opaque_shade(), view_opaque_shade_ranges()}, {view_shade_cards(), view_shade_cards_ranges()},
-      {view_lit(), view_lit_ranges()}, {view_opaque_lit(), view_opaque_lit_ranges()},
-      {view_lit_around(), view_lit_around_ranges()}, {view_opaque_lit_around(), view_opaque_lit_around_ranges()},
-      {view_lit_materials(), view_lit_materials_ranges()}, {view_opaque_lit_materials(), view_opaque_lit_materials_ranges()},
-      {view_lit_materials_around(), view_lit_materials_around_ranges()}, {view_opaque_lit_materials_around(), view_opaque_lit_materials_around_ranges()}});
-  const auto it = std::ranges::find(pairs, resolve, [](const auto& p) { return p[0]; });
-  if (it == pairs.end()) throw std::logic_error("view3d: a resolve that leaves no ranges");
-  return (*it)[1];
-}
-
 void add_pipelines(Executable& x, bool lit, bool materials) {
   const Module pick = shaders::edges_pick(), name = lit ? shaders::edges_name_lit() : shaders::edges_name(), areas = lit ? shaders::edges_areas_lit() : shaders::edges_areas();
   const Module shade = materials ? shaders::view_cleaned_lit_materials() : lit ? shaders::view_cleaned_lit() : shaders::view_cleaned();
   const Module other = materials ? shaders::view_cleaned_lit_materials_around() : lit ? shaders::view_cleaned_lit_around() : shaders::view_cleaned_cards();
   x.modules.insert(x.modules.end(), {pick, name, areas, shade, other});
-  const std::array<std::pair<Module, const char*>, kPipelines> all{{{pick, "csNear"}, {pick, "csApart"}, {name, "csName"}, {areas, "csAreas"}, {areas, "csCrowd"}, {shade, "csCleaned"}, {other, "csCleaned"}}};
+  const std::array<std::pair<Module, const char*>, kPipelines> all{{{pick, "csRange"}, {pick, "csNear"}, {pick, "csApart"}, {name, "csName"}, {areas, "csAreas"}, {areas, "csCrowd"}, {shade, "csCleaned"}, {other, "csCleaned"}}};
   for (const auto& [module, entry] : all) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("view3d.edges.") + entry});
 }
 
@@ -284,9 +272,12 @@ void record(RecordContext& c, U pass, const Own& o, Bytes frame, std::span<gpu::
     return;
   }
   const auto& need = c.needed;
-  const abi::Edges push{shaded, node(o.records) + frame, counts, own(Tiles), own(Open), own(Picked), own(Triangles), own(Parts), {need.x, need.y}, {need.x + need.width, need.y + need.height},
-                        pass == Apart ? handle(out("ow")) : 0, pass == Apart ? handle(out("s")) : 0, image(o.ids)};
-  if (pass == Near) {
+  const abi::Edges push{shaded, node(o.records) + frame, counts, own(Tiles), own(Open), own(Picked), own(Triangles), own(Parts), own(Ranges), {need.x, need.y}, {need.x + need.width, need.y + need.height},
+                        pass <= Apart ? handle(out("ow")) : 0, pass <= Apart ? handle(out("s")) : 0, image(o.ids)};
+  if (pass == Range) {
+    const bool none = !need.width || !need.height;
+    e->dispatch(pipelines[PRange], &push, sizeof push, none ? 1 : (c.width + 7) / 8, none ? 1 : (c.height + 7) / 8);
+  } else if (pass == Near) {
     e->dispatch(pipelines[PNear], &push, sizeof push, need.width && need.height ? U((tiles(c.width, c.height) + 63) / 64) : 1);
   } else {
     constexpr std::array lists{Tiles, Open, Picked};
