@@ -16,3 +16,19 @@ From C5-cinematic-3d, 2026-12-25, for C3-Manim-Advisor and C5-3d-content. Ordere
 | 10 | **Placing what metal mirrors** | each of three tries at the light | nothing; found by hand with vector arithmetic | not a missing word of the engine but the largest cost of the shot: "put this lamp where that face mirrors it to the camera": `panel.mirrored_in(face, camera, distance=)` |
 
 What needed no word that isn't there: every solid of the clock (flat outline with a rounded edge, turned profile, ribbon along a curve), images and normal pictures on them, parts within parts, the camera's path, the look.
+
+## Added by the Earth shot (2026-12-25; `notes/shot4-engine.md`, 26 rows)
+
+The Earth asked again for 1, 5 and a camera that rolls and stands anywhere, and for these, most often first:
+
+| | Asked for | How often | Now | What would have done |
+|---|---|---|---|---|
+| 11 | **Light of its own on any thing, of a colour or a picture** | threads, lines, hand, noon, the drawing | `node.emission`, `node.maps` in the core; no word in `P` | `emission=` on curves, solids, meshes and surfaces |
+| 12 | **A line as wide as n pixels, wherever it stands** | every line of the diagram | thickness in scene units, right for one distance only | `width_px=` |
+| 13 | **A value from a table inside a surface's formula** | every line whose place follows data; the voyage | `EXPR_SAMPLED_IN_KERNEL`; fitted by polynomials in the script | by the time alone: lifted silently; along the line: a table that the formula reads |
+| 14 | **Colour, opacity and light of a surface as a formula of place and time** | the change from photograph to diagram, the idea of the shot | twelve rings, each with its own opacity | a package's shader for surfaces, with images as inputs (`C12-package-shaders`) |
+| 15 | **A smooth shutter for thin bright lines** | the whole rush | eight steps at most: a comb on every line | the next blur |
+| 16 | **A pixel effect on light, that may read depth** | the air | `P.ShaderEffect` comes after the look and reads the colour alone | before the look, with depth |
+| 17 | **A font from a file** | all type | bundled families only | `P.Font("file.ttf")` |
+
+And what was easier here than in Blender: 84,000 lit pieces of thread by one table and fifteen lines, and the air by 45 lines of shader, each right at the first try.
