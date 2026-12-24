@@ -30,6 +30,7 @@
 #include <sched.h>
 #endif
 
+#include "capacities.h"
 #include "frame_context.h"
 #include "made_ranges.h"
 #include "no_load_guard.h"
@@ -73,6 +74,10 @@ struct EngineTestPeer {
   static std::pair<std::size_t, std::size_t> queued(Engine& e) {
     std::lock_guard l(e.pM_);
     return {e.pq_[0].size(), e.pq_[1].size()};
+  }
+  static std::size_t aheadQueued(Engine& e) {  // positions still to be laid out ahead
+    std::lock_guard l(e.pM_);
+    return e.ahead_.size();
   }
   static std::size_t overQueued(Engine& e) {  // what is over and waits for a thread to destroy it
     std::lock_guard l(e.pM_);
@@ -136,6 +141,9 @@ struct EngineTestPeer {
   static void onCommitChecked(Engine& e, std::function<void(std::uint32_t, AttemptId, CommitResult)> f) {
     e.onCommitChecked_ = std::move(f);
   }
+  static void learn(Engine& e, std::string_view sizedAs, JobId job, const graph::CapacityId& id, std::uint64_t demand) {
+    e.capacities_->learn(sizedAs, job, id, demand);
+  }
   // An engine without threads, its events, effects and tasks taken one at a time in a fixed order.
   struct Sync {
     Engine::ProductProbe probe{[](Key) {}, [](auto&&...) {}, [](const Event&) {}, {}};
@@ -151,7 +159,7 @@ struct EngineTestPeer {
     std::uint32_t reclaimEvery = 1, steps = 0;  // steps
     Sync(gpu::Device& dev, EngineOptions o) : engine(new Engine(dev, std::move(o), &probe)) {}
     const Core& core() const { return engine->core_; }
-    void learn(const graph::CapacityId& id, std::uint64_t demand) { engine->learnCapacity(id, demand); }
+    void learn(const graph::CapacityId& id, std::uint64_t demand) { EngineTestPeer::learn(*engine, "", 1, id, demand); }
     void reclaim() { engine->reclaim(); }
     void beforeProduct(std::function<void()> f) { probe.before = [f = std::move(f)](Key) { f(); }; }
     void run(const Effect& x) {
@@ -2942,8 +2950,11 @@ class ShotSource final : public JobSource {
     }
   }
   std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
-    return each_.at(pos)->describe(s, pos);
+    auto d = std::make_shared<Described>(*each_.at(pos)->describe(s, pos));
+    if (sizedAs) d->sizedAs = sizedAs(pos);
+    return d;
   }
+  NameOf sizedAs;  // by position (Described::sizedAs); none: no names
 
  private:
   std::vector<std::shared_ptr<TodaySource>> each_;
@@ -3019,6 +3030,10 @@ struct ShotRig {
   std::atomic<std::uint64_t> mostNodes{~std::uint64_t(0)};  // a view asked to hold more cannot be sized
   std::function<void(std::uint32_t pos)> onWalk;  // as an instantiation sizes the frame's first view, once it has asked for every product
   std::function<void(const std::string& id)> onRecord;  // as an implementation's work is recorded
+  NameOf sizedAs;  // the names of the jobs added from here on
+  // As the frame's first view is sized, whether by its attempt or by the engine ahead of it, which no other record here counts.
+  std::function<void(std::uint32_t pos, bool ahead)> onSize;
+  static inline thread_local bool ahead = false;
   Rig r;
 
   static constexpr std::uint32_t kPools = 3;
@@ -3039,6 +3054,9 @@ struct ShotRig {
         };
       if (id == "standin.abuf")
         x.sizes = [&w, inner = x.sizes](const graph::SizeContext& c) {
+          if (w.onSize && c.nodes.front()->params.back().u == 0)
+            w.onSize(test::position_of(regions::FrameContext::from(c.frame)), ahead);
+          if (ahead) return inner(c);
           if (w.onWalk && c.nodes.front()->params.back().u == 0)
             w.onWalk(test::position_of(regions::FrameContext::from(c.frame)));
           {
@@ -3083,6 +3101,7 @@ struct ShotRig {
         std::lock_guard l(m);
         made.push_back(x);
       };
+      o.onLayout = [](JobId, std::uint32_t, bool begins) { ahead = begins; };
       if (f) f(o);
     });
     r.gpu->start();
@@ -3093,7 +3112,9 @@ struct ShotRig {
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
     if (during) sink->during(std::move(during));
     EngineJob j = jobAt(r, id, cls, side, positions, window, sink);
-    j.source = std::make_shared<ShotSource>(r, *j.preset, steps, positions, view, overlay, under, surface);
+    const auto source = std::make_shared<ShotSource>(r, *j.preset, steps, positions, view, overlay, under, surface);
+    source->sizedAs = sizedAs;
+    j.source = source;
     r.engine->add(std::move(j));
     return sink;
   }
@@ -3139,6 +3160,14 @@ struct ShotRig {
   }
   static constexpr JobId kTeach = 9;
 };
+
+// What one frame of four views takes of the frame budget on a new engine.
+std::uint64_t lightFrame() {
+  ShotRig w;
+  const auto sink = w.add(1, Class::Master, 4, 1, 1, kMoving, kStill);
+  w.delivered(1, *sink, 1);
+  return w.of(1).back().charge;
+}
 
 // Once warm, a shot of frames that all differ asks the device for nothing and gives nothing back: what a frame needs,
 // the frames before it gave back. The same holds for the next shot of its kind, from its first frame. Counted: device
@@ -3197,39 +3226,99 @@ TEST(TraceLoop, ASteadyShotAllocatesNothing) { steadyShotAllocatesNothing(false,
 TEST(TraceLoop, ASteadyShotOfRecycledViewsAllocatesNothing) { steadyShotAllocatesNothing(true, 0); }
 TEST(TraceLoop, ASteadyShotAllocatesNothingUnderASmallStore) { steadyShotAllocatesNothing(false, 4 << 20); }
 
-// A capacity's name holds no scene. So what one heavy request's frames needed is what the next three start from, none of
-// their frames drawn twice, and one after those starts as the first one did.
-TEST(TraceLoop, ARequestsSizesFollowWhatTheLastOnesNeeded) {
+// Two scenes of one engine: the heavy one's first frame is drawn twice, and nothing of its sizes reaches the other. An edit
+// of it, which has the name and no product of its own, starts from what was learned before the edit. When the need has
+// fallen, the scene shrinks once four jobs have not had it.
+TEST(TraceLoop, ASceneIsSizedForItselfAlone) {
   ShotRig w;
-  const auto job = [&](JobId id) {
-    const auto frame = [id](std::uint32_t, auto...) { return "job " + std::to_string(id); };  // no product of another's
-    const auto sink = w.add(id, Class::Master, 4, 1, 1, frame, frame);
-    w.delivered(id, *sink, 1);
-    w.r.engine->requestEnded(true);
-    return w.of(id);
+  const auto job = [](ShotRig& on, JobId id, const std::string& scene) {
+    on.sizedAs = named(scene);
+    const auto frame = [id](std::uint32_t p, auto...) { return "job " + std::to_string(id) + " frame " + std::to_string(p); };
+    const auto sink = on.add(id, Class::Master, 4, 2, 1, frame, frame);
+    on.delivered(id, *sink, 2);
+    on.r.engine->requestEnded();
+    return on.of(id);
   };
-  const std::uint64_t light = job(1).back().charge;
-  ASSERT_FALSE(w.teach().empty());
-  w.r.engine->requestEnded(true);
-  for (const JobId id : {10, 11, 12}) {
-    const std::vector<ShotRig::Made> made = job(id);
-    ASSERT_EQ(made.size(), 1u);
-    EXPECT_GT(made[0].charge, light) << "job " << id;
+  ShotRig alone;
+  const std::uint64_t light = job(alone, 1, "light").back().charge;
+  std::atomic<bool> forced{false};
+  w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+    Decision d;
+    d.overflow = !forced.exchange(true);
+    d.scale = 64;
+    return d;
+  };
+  const std::vector<ShotRig::Made> first = job(w, 1, "heavy");
+  ASSERT_EQ(first.size(), 3u) << "one frame drawn twice";
+  const std::uint64_t heavy = first.back().charge;
+  ASSERT_GT(heavy, light);
+  for (const ShotRig::Made& x : job(w, 2, "light")) EXPECT_EQ(x.charge, light);
+  for (const JobId id : {3, 4, 5, 6}) {
+    const std::vector<ShotRig::Made> edit = job(w, id, "heavy");
+    EXPECT_EQ(edit.size(), 2u) << "job " << id << " drew a frame twice";
+    EXPECT_EQ(edit.front().charge, heavy) << "job " << id;
   }
-  for (const JobId id : {13, 14}) EXPECT_EQ(job(id).back().charge, light) << "job " << id;
+  for (const ShotRig::Made& x : job(w, 7, "heavy")) EXPECT_EQ(x.charge, light);
+  for (const ShotRig::Made& x : job(w, 8, "light")) EXPECT_EQ(x.charge, light);
 }
 
-// A request whose frame needs more than the frame budget ends by name. The size it learned stays in the table here, as one
-// does that fitted another scene, and keeps no later request from being drawn as on a new engine.
-TEST(TraceLoop, NoSizeLearnedBeforeKeepsARequestFromBeingDrawn) {
-  const std::uint64_t light = [] {
-    ShotRig w;
-    const auto sink = w.add(1, Class::Master, 4, 1, 1, kMoving, kStill);
-    w.delivered(1, *sink, 1);
-    return w.of(1).back().charge;
-  }();
+// A film: a heavy shot, a passage to a light one, the light one, and the heavy one again, whose frames of another place are
+// sized as the first ones were. Only the first frame of the heavy shot and of the light one is drawn twice, and none of the
+// passage, which starts from the size of the heavy shot before it. The light frames take the
+// memory they take in a film of that shot alone, where a film whose shots have no names gives them the heavy one's; and
+// every frame's products are the same either way.
+TEST(TraceLoop, AShotIsSizedForItselfInsideAFilm) {
+  constexpr std::uint32_t kEach = 8;
+  static constexpr std::array<const char*, 4> kFilm{"heavy", "heavy\nlight", "light", "heavy"};
+  const auto run = [&](std::vector<std::string> shots, bool told) {
+    auto w = std::make_unique<ShotRig>();
+    const std::uint32_t positions = std::uint32_t(shots.size()) * kEach;
+    w->r.gpu->decide = [&w = *w, shots](const std::vector<SubmittedSegment>& segs) {
+      const std::uint32_t pos = segs.front().pos;
+      Decision d;
+      d.used = shots[pos / kEach] == "light" ? 100'000 : 400'000;
+      std::lock_guard l(w.m);
+      for (const ShotRig::Asked& a : w.asked)
+        if (a.pos == pos) d.held = std::uint32_t(std::min(a.nodes.value_or(1024), a.store.value_or(1024)));
+      return d;
+    };
+    const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w->r, 1, Class::Master, 64, positions, 12, sink);
+    const auto source = std::make_shared<ShotSource>(w->r, *j.preset, 4, positions, kMoving, kMoving);
+    if (told) source->sizedAs = [shots](std::uint32_t p) { return shots[p / kEach]; };
+    j.source = source;
+    for (std::uint32_t p = kEach; p < positions; p += kEach) j.spec.streams[0].starts.push_back(p);
+    w->r.engine->add(std::move(j));
+    w->delivered(1, *sink, positions);
+    return w;
+  };
+  const auto by_position = [](ShotRig& w) {
+    std::map<std::uint32_t, ShotRig::Made> out;  // the last instance of each
+    for (const ShotRig::Made& x : w.of(1)) out[x.pos] = x;
+    return out;
+  };
+  const std::uint64_t light = by_position(*run({"light"}, true)).at(kEach - 1).charge;
+  const auto told = run({kFilm.begin(), kFilm.end()}, true), untold = run({kFilm.begin(), kFilm.end()}, false);
+  std::vector<std::uint32_t> redrawn;
+  for (const ShotRig::Made& x : told->of(1))
+    if (x.retry) redrawn.push_back(x.pos);
+  std::ranges::sort(redrawn);
+  EXPECT_EQ(redrawn, (std::vector<std::uint32_t>{0, 2 * kEach}));
+  const auto own = by_position(*told), shared = by_position(*untold);
+  std::printf("[trace] a light frame after a heavy shot: %llu bytes of the frame budget, %llu alone, %llu where sizes have no name\n",
+              (unsigned long long)own.at(3 * kEach - 1).charge, (unsigned long long)light, (unsigned long long)shared.at(3 * kEach - 1).charge);
+  for (std::uint32_t p = 2 * kEach + 1; p < 3 * kEach; ++p) {
+    EXPECT_EQ(own.at(p).charge, light) << p;
+    EXPECT_GT(shared.at(p).charge, light) << p;
+  }
+  for (std::uint32_t p = 3 * kEach; p < 4 * kEach; ++p) EXPECT_EQ(own.at(p).charge, own.at(kEach - 1).charge) << p;
+  for (const auto& [p, x] : own) EXPECT_EQ(x.keys, shared.at(p).keys) << p;
+}
+
+// A request whose frame needs more than the frame budget ends by name, and the scene's next one does not start from that.
+TEST(TraceLoop, AJobThatAskedForTooMuchTeachesNothing) {
   gpu::DeviceOptions device;
-  device.budgets.frame = 2 * light;
+  device.budgets.frame = 2 * lightFrame();
   ShotRig w(false, device);
   std::atomic<bool> forced{false};
   w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
@@ -3242,16 +3331,28 @@ TEST(TraceLoop, NoSizeLearnedBeforeKeepsARequestFromBeingDrawn) {
   ASSERT_TRUE(w.r.engine->wait(1, 30s));
   EXPECT_EQ(w.r.engine->failure(1), Failure::Impossible) << w.r.engine->failureText(1);
   ASSERT_TRUE(w.r.engine->settle(10s));
-  w.r.engine->requestEnded(true);
+  w.asked.clear();
+  const auto sink = w.add(2, Class::Master, 4, 1, 1, named("again"), named("again"));
+  w.delivered(2, *sink, 1);
+  EXPECT_FALSE(w.asked.front().nodes);
+}
+
+// Sizes of an earlier job that no frame of this device can have keep no later one from being drawn as on a new engine.
+TEST(TraceLoop, NoSizeLearnedBeforeKeepsAJobFromBeingDrawn) {
+  const std::uint64_t light = lightFrame();
+  gpu::DeviceOptions device;
+  device.budgets.frame = 2 * light;
+  ShotRig w(false, device);
+  for (const char* role : {"nodes", "store"})
+    EngineTestPeer::learn(*w.r.engine, "", 1, {"engine.view3d", "standin.abuf", role, w.r.w.preset({}, 1).key}, 2 * light);
   for (const JobId id : {2, 3, 4, 5, 6}) {
     w.asked.clear();
     const auto own = named("job " + std::to_string(id));
     const auto sink = w.add(id, Class::Master, 4, 1, 1, own, own);
     w.delivered(id, *sink, 1);
     EXPECT_EQ(w.of(id).back().charge, light) << "job " << id;
-    if (id == 2) EXPECT_GT(w.asked.front().nodes.value_or(0), 0u) << "the size learned before was not asked for first";
-    if (id == 6) EXPECT_FALSE(w.asked.front().nodes) << "and it was not forgotten";
-    w.r.engine->requestEnded(true);
+    if (id < 6) EXPECT_GT(w.asked.front().nodes.value_or(0), 0u) << "the size learned before was not asked for first";
+    else EXPECT_FALSE(w.asked.front().nodes) << "and it was not forgotten";
   }
 }
 
@@ -3587,6 +3688,12 @@ TEST(TraceLoop, AProductTakenAndGoneBetweenTwoWalks) {
   EXPECT_GT(w.of(1).back().units, 1u) << "the frame was not made again with everything published";
 }
 
+bool within(std::chrono::milliseconds bound, const std::function<bool()>& f) {
+  for (const auto until = std::chrono::steady_clock::now() + bound; !f(); std::this_thread::sleep_for(1ms))
+    if (std::chrono::steady_clock::now() > until) return false;
+  return true;
+}
+
 // ---- Room to spare on a learned size --------------------------------------------------------------------------------
 
 constexpr std::uint64_t kMiB = 1 << 20;
@@ -3669,6 +3776,203 @@ TEST(TraceLoop, AFrameIsSizedWhenItsTurnForMemoryComes) {
   const auto rising = run(1.012, 3 * charge);  // two of them, since the last needs 1.4 times the first's
   EXPECT_EQ(redrawn(*rising), first);
   EXPECT_GT(resizes(*rising), 0u);
+}
+
+// A cut into a shot whose frames need four times as much, well inside the stream. Its first frame meets the size that is
+// too small, and only that one: those after it are made once it is clean, which is long before their turn, since it goes
+// ahead of the frames before it. The frames are the same as without. Known from the start, or told of as the stream grows;
+// and where the frames before are of another shape, light ones that keep T_q full, whose time is known and the first one's is
+// not.
+TEST(TraceLoop, AShotsFirstFrameGoesAheadOfItsWindow) {
+  static constexpr std::uint32_t kPositions = 64, kCut = 32, kWindow = 24, kFrom = kCut + 1 - kWindow;
+  enum class Told { Never, First, Later };
+  struct Ran {
+    std::vector<std::uint32_t> redrawn, order;  // the positions drawn again, and each round's as the GPU took them
+    std::map<std::uint32_t, std::vector<ir::Hash>> keys;
+    std::vector<std::uint64_t> frames;
+    std::uint64_t charge = 0;
+    // How many frames before the cut were still to come when the first after it had its first round, and its clean one.
+    std::pair<std::ptrdiff_t, std::ptrdiff_t> left() const {
+      const auto after = [&](auto at) { return std::count_if(at, order.end(), [](std::uint32_t p) { return p < kCut; }); };
+      const auto first = std::ranges::find(order, kCut);
+      return {after(first), after(std::find(first + 1, order.end(), kCut))};
+    }
+  };
+  const auto run = [&](Told told, bool light, std::uint64_t memory, Mutation mutation = Mutation::None) {
+    gpu::DeviceOptions device;
+    device.budgets.frame = memory;
+    ShotRig w(false, device, [&](EngineOptions& o) { o.core.mutation = mutation; });
+    Ran out;
+    std::mutex m;
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+      const std::uint32_t pos = segs.front().pos;
+      std::this_thread::sleep_for(1ms);
+      // With room for all, a frame that is just before the cut ends once the first one after it is ready for the GPU. That
+      // one isn't in the window while an earlier frame, recorded later than this one, is still behind it on the GPU.
+      std::set<std::uint32_t> done;
+      {
+        std::lock_guard l(m);
+        for (const std::uint32_t p : out.order)
+          if (p < kFrom) done.insert(p);
+      }
+      if (!memory && pos >= kFrom && pos < kCut && done.size() == kFrom)
+        EXPECT_TRUE(within(10s, [&] {
+          bool ready = false;
+          w.r.engine->read([&](const Core& c) {
+            const AttemptId first = c.current(1, 0, kCut);
+            ready = first && c.phase(first) >= Phase::Recorded;
+          });
+          return ready;
+        }));
+      Decision d;
+      d.used = pos < kCut ? 100'000 : 400'000;
+      std::scoped_lock l(m, w.m);
+      out.order.push_back(pos);
+      for (const ShotRig::Asked& a : w.asked)
+        if (a.pos == pos) d.held = std::uint32_t(std::min(a.nodes.value_or(1024), a.store.value_or(1024)));
+      return d;
+    };
+    const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w.r, 1, Class::Master, 64, kPositions, kWindow, sink);
+    const StepsOf steps = [light](std::uint32_t p) { return light && p < kCut ? 1u : 4u; };
+    j.source = std::make_shared<ShotSource>(w.r, *j.preset, steps, kPositions, kMoving, kMoving);
+    StreamSpec& s = j.spec.streams[0];
+    if (told == Told::First) s.starts = {kCut};
+    if (told == Told::Later) s.positions = 5, s.open = true;
+    w.r.engine->add(std::move(j));
+    if (told == Told::Later) {
+      w.r.engine->extend(1, 0, {.positions = kCut + 3, .starts = {kCut}});
+      w.r.engine->extend(1, 0, {.positions = kPositions, .last = true});
+    }
+    w.delivered(1, *sink, kPositions);
+    for (const ShotRig::Made& x : w.of(1)) {
+      if (x.retry) out.redrawn.push_back(x.pos);
+      out.keys[x.pos] = x.keys;
+      out.charge = std::max(out.charge, x.charge);
+    }
+    out.frames = sink->keys();
+    return out;
+  };
+  for (const bool light : {false, true}) {
+    const Ran without = run(Told::Never, light, 0);
+    EXPECT_GT(without.redrawn.size(), 2u) << "nothing here to spare a film";
+    for (const auto& [told, frames] : {std::pair{Told::First, 0u}, {Told::Later, 0u}, {Told::First, 3u}}) {
+      SCOPED_TRACE((light ? "light frames before, " : "") + std::to_string(int(told)) + ", room for " + std::to_string(frames));
+      const Ran with = run(told, light, frames * without.charge);
+      EXPECT_EQ(with.redrawn, (std::vector<std::uint32_t>{0, kCut}));
+      EXPECT_EQ(with.keys, without.keys);
+      EXPECT_EQ(with.frames, without.frames);
+      if (frames) continue;
+      const auto [first, clean] = with.left();
+      std::printf("[trace] a cut under a window of %u, %s before it: %zu frames of the new shot drawn twice, and 1 when told of; %td older ones to come "
+                  "at its first round, %td at its clean one\n",
+                  kWindow, light ? "light frames" : "frames like it", without.redrawn.size() - 1, first, clean);
+      EXPECT_GE(clean, std::ptrdiff_t(kWindow / 2)) << "it did not go ahead";
+    }
+    const auto [first, clean] = run(Told::First, light, 0, Mutation::StartRefusedIsPassed).left();
+    std::printf("[trace] ... and %td and %td, where the older ones take the credit that it is refused\n", first, clean);
+  }
+}
+
+// What costs a frame CPU time is done while it waits for its shot's first one to be clean, before it has an attempt and so
+// before it holds a surface, a pin or room. Once that one is clean, none in the window has it still to do. A pool of one
+// thread does nothing ahead: it is the first frame's.
+TEST(TraceLoop, AShotsFramesAreLaidOutBeforeItsFirstIsClean) {
+  static constexpr std::uint32_t kPositions = 24, kCut = 4, kWindow = 16;  // the frames after the first that it holds: 5 to 15
+  using Clock = std::chrono::steady_clock;
+  struct Ran {
+    std::uint32_t ahead = 0, held = 0;        // laid out ahead, and with an attempt, as the first one ends
+    std::set<std::uint32_t> late;             // laid out by their attempts, of those in the window then
+    double gap = 0;                           // from there to the next frame, ms
+    std::map<std::uint32_t, std::vector<ir::Hash>> keys;
+    std::vector<std::uint64_t> frames;
+  };
+  const auto run = [](bool told, std::uint32_t threads) {
+    ShotRig w(false, {}, [&](EngineOptions& o) { o.poolThreads = threads; });
+    Ran out;
+    std::mutex m;
+    std::array<std::once_flag, kPositions> once;
+    std::set<std::uint32_t> laid;
+    std::optional<Clock::time_point> clean, next;
+    w.onSize = [&](std::uint32_t pos, bool ahead) {
+      std::call_once(once[pos], [&] {
+        std::this_thread::sleep_for(30ms);
+        std::lock_guard l(m);
+        laid.insert(pos);
+        if (!ahead && pos > kCut && pos < kWindow) out.late.insert(pos);
+      });
+    };
+    const auto count = [&] {
+      std::lock_guard l(m);
+      return std::uint32_t(std::distance(laid.upper_bound(kCut), laid.lower_bound(kWindow)));
+    };
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+      const std::uint32_t pos = segs.front().pos;
+      if (told && pos == kCut && !clean) {
+        if (threads > 1) within(10s, [&] { return count() == kWindow - 1 - kCut; });
+        out.ahead = count();
+        w.r.engine->read([&](const Core& c) {
+          for (std::uint32_t p = kCut + 1; p < kWindow; ++p) out.held += c.current(1, 0, p) != 0;
+        });
+        clean = Clock::now();
+      } else if (clean && !next && pos > kCut) {
+        next = Clock::now();
+      }
+      return Decision{};
+    };
+    const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w.r, 1, Class::Master, 64, kPositions, kWindow, sink);
+    j.source = std::make_shared<ShotSource>(w.r, *j.preset, 4, kPositions, kMoving, kMoving);
+    if (told) j.spec.streams[0].starts = {kCut};
+    w.r.engine->add(std::move(j));
+    w.delivered(1, *sink, kPositions);
+    if (clean && next) out.gap = std::chrono::duration<double, std::milli>(*next - *clean).count();
+    for (const ShotRig::Made& x : w.of(1)) out.keys[x.pos] = x.keys;
+    out.frames = sink->keys();
+    return out;
+  };
+  const Ran untold = run(false, 3), with = run(true, 3), one = run(true, 1);
+  std::printf("[trace] frames that take 30 ms to lay out: the next one after a shot's first %.1f ms after it, and %.1f ms by a pool of one\n",
+              with.gap, one.gap);
+  EXPECT_EQ(with.ahead, kWindow - 1 - kCut);
+  EXPECT_EQ(with.held, 0u);
+  EXPECT_EQ(with.late, std::set<std::uint32_t>{});
+  EXPECT_EQ(one.ahead, 0u);
+  EXPECT_EQ(with.keys, untold.keys);
+  EXPECT_EQ(with.frames, untold.frames);
+}
+
+// A job that is cancelled while positions wait behind a shot's first leaves none of them to be laid out: at once, though the
+// threads are all at other work, and by a pool of one thread, which lays none out ahead. So the engine settles.
+TEST(TraceLoop, ACancelledJobLeavesNothingToLayOut) {
+  constexpr std::uint32_t kPositions = 24, kCut = 4, kLast = 12;
+  for (const std::uint32_t threads : {1u, 3u}) {
+    SCOPED_TRACE(std::to_string(threads) + " threads");
+    std::atomic<bool> described{false}, go{false};
+    ShotRig w(false, {}, [&](EngineOptions& o) {
+      o.poolThreads = threads;
+      o.onLayout = [&](JobId, std::uint32_t, bool begins) {
+        if (begins) within(20s, [&] { return go.load(); });
+      };
+    });
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+      if (segs.front().pos == kCut) within(20s, [&] { return go.load(); });  // the shot's first is not clean until then
+      return Decision{};
+    };
+    EngineJob j = jobAt(w.r, 1, Class::Master, 64, kPositions, 16, std::make_shared<TestSink>(0, Consumer::Eager));
+    j.source = std::make_shared<HookedSource>(std::make_shared<ShotSource>(w.r, *j.preset, 4, kPositions, kMoving, kMoving), kLast,
+                                              [&] { described = true; });
+    j.spec.streams[0].starts = {kCut};
+    w.r.engine->add(std::move(j));
+    EXPECT_TRUE(within(10s, [&] { return described.load(); }));
+    if (threads == 1) EXPECT_EQ(EngineTestPeer::aheadQueued(*w.r.engine), 0u);
+    else EXPECT_TRUE(within(10s, [&] { return EngineTestPeer::aheadQueued(*w.r.engine) != 0; }));
+    w.r.engine->cancel(1);
+    EXPECT_TRUE(within(10s, [&] { return EngineTestPeer::aheadQueued(*w.r.engine) == 0; }));
+    go = true;
+    EXPECT_TRUE(w.r.engine->settle(10s));
+    EXPECT_EQ(w.r.engine->failure(1), Failure::Cancelled);
+  }
 }
 
 // A frame that fits its limit without room to spare, and not with it, is made without: in the same attempt, still with
@@ -3896,9 +4200,9 @@ std::uint64_t needWith(std::uint32_t views, std::uint64_t bytes) {
   return w.made.front().need;
 }
 
-// An earlier request's heavy frame leaves sizes with which a light one fits at one view a pass and not at eight. It is drawn
+// An earlier job's heavy frame leaves sizes with which a light one fits at one view a pass and not at eight. It is drawn
 // at its own sizes with eight, and so are the frames after it.
-TEST(TraceLoop, ASizeOfAnEarlierRequestCostsNoViews) {
+TEST(TraceLoop, ASizeOfAnEarlierJobCostsNoViews) {
   constexpr std::uint64_t kBytes = 4 * kMiB;
   const auto heavy = [](FoldRig& w) {
     auto forced = std::make_shared<std::atomic<bool>>(false);
@@ -3910,7 +4214,7 @@ TEST(TraceLoop, ASizeOfAnEarlierRequestCostsNoViews) {
     };
     w.run(1, 1);
     w.r.gpu->decide = nullptr;
-    w.r.engine->requestEnded(true);
+    w.r.engine->requestEnded();
     std::lock_guard l(w.m);
     return std::exchange(w.made, {}).back().need;
   };
@@ -4083,7 +4387,7 @@ TEST(TraceLoop, APublishMakesItsOwnRoom) {
   EXPECT_GE(least + oneFrame, store.limit()) << "an ask evicted more than it needed";
   // Between two requests the oldest of them go, and no more than the next one's room asks for.
   EXPECT_TRUE(w.r.engine->settle(10s));
-  w.r.engine->requestEnded(true);
+  w.r.engine->requestEnded();
   const auto until = std::chrono::steady_clock::now() + 10s;
   while (store.used() > store.limit() - store.limit() / 4 && std::chrono::steady_clock::now() < until)
     std::this_thread::sleep_for(1ms);
@@ -4119,7 +4423,7 @@ TEST(TraceLoop, RoomMadeAheadTakesNothingThatAPositionWants) {
   const auto until = std::chrono::steady_clock::now() + 10s;
   while (!held && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(1ms);
   ASSERT_TRUE(held);
-  w.r.engine->requestEnded(true);
+  w.r.engine->requestEnded();
   std::this_thread::sleep_for(50ms);  // the reaper's turn
   EXPECT_EQ(w.r.w.td->device().derivedBudget().used(), used);
   go = true;
@@ -4502,12 +4806,6 @@ TEST(TraceLoop, ThePoolFollowsTheMachine) {
   EXPECT_EQ(r.engine->poolThreads(), 5u);
   r.reopen([](EngineOptions& o) { o.poolThreads = 0; });
   EXPECT_EQ(r.engine->poolThreads(), defaultPoolThreads(cpus));
-}
-
-bool within(std::chrono::milliseconds bound, const std::function<bool()>& f) {
-  for (const auto until = std::chrono::steady_clock::now() + bound; !f(); std::this_thread::sleep_for(1ms))
-    if (std::chrono::steady_clock::now() > until) return false;
-  return true;
 }
 
 // A job that names no window has twice the pool's threads in flight, and one that names one has that many.
