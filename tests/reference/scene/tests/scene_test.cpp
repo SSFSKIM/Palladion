@@ -485,13 +485,151 @@ TEST(ExactScene, ACardIsInNoLightsWay) {
   w.lamps = {{.to = slanted(35), .lux = 1}};
   w.fill.radiance = {0.2, 0.2, 0.2}, w.sky.overhead = w.sky.horizon = {0.1, 0.1, 0.1};
   w.camera = looking({0, 0, 1}, 1e-6);
-  const Vec bare = one_code(w).code;
+  const Vec bare = one_code(w);
   // Over the camera, and so between the floor and all of them.
   const Vec white{1, 1, 1};
   w.cards = {{.name = "card", .sheet = std::make_shared<Halves>(Paint{white, 1}, Paint{white, 1}), .box = {-50, -50, 50, 50}}};
   w.cards[0].place.at = {0, 0, 0.5};
-  const Vec under = one_code(w).code;
+  const Vec under = one_code(w);
   for (int k = 0; k < 3; ++k) EXPECT_NEAR(under[k], bare[k], 0.02);
+}
+
+/// A quad over ±1 whose (u, v) run over 0 to 1, and whose first tangent is +x.
+Body imaged(SurfaceImage image) {
+  Body b = quad("imaged", {}, {1, 0, 0}, {0, 1, 0});
+  auto s = std::make_shared<Shape>(*b.shape);
+  s->uvs[0] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+  s->tangents.assign(4, {2, 0, 0}), s->turns.assign(4, 1);
+  b.shape = s, b.color = {1, 1, 1}, b.images = {std::move(image)};
+  return b;
+}
+std::shared_ptr<const Image> texels(std::uint32_t w, std::uint32_t h, std::vector<std::uint8_t> v) { return std::make_shared<const Image>(Image{w, h, std::move(v)}); }
+Camera above(double u, double v) {  // the point (u, v) of `imaged`
+  Camera c = looking({0, 0, 1}, 1e-7);
+  c.place.at += Vec{2 * u - 1, 2 * v - 1, 0};
+  return c;
+}
+
+TEST(ExactScene, AnImageReadAtAPoint) {
+  using Wrap = SurfaceImage::Wrap;
+  // Two by two: 0 and 100 above, 200 and 255 below, as red; alpha 255, 128, 64, 0.
+  const auto image = texels(2, 2, {0, 0, 0, 255, 100, 0, 0, 128, 200, 0, 0, 64, 255, 0, 0, 0});
+  const auto red = [](double v) { return decode(v / 255); };
+  World w;
+  const auto code_at = [&](SurfaceImage i, double u, double v, double cut = 0) {
+    w.bodies = {imaged(std::move(i))};
+    w.bodies[0].display_referred = true, w.bodies[0].cut = cut;
+    w.camera = above(u, v);
+    return one_code(w);
+  };
+  const SurfaceImage plain{.image = image};
+  // Texels' middles lie at quarters, the first row's at v = 0.75; between them it is linear in light.
+  expect_code(code_at(plain, 0.25, 0.75), {red(0), 0, 0}, "the first texel");
+  expect_code(code_at(plain, 0.75, 0.75), {red(100), 0, 0}, "the second");
+  expect_code(code_at(plain, 0.25, 0.25), {red(200), 0, 0}, "the second row");
+  expect_code(code_at(plain, 0.35, 0.65), {(red(100) * 0.2 + red(0) * 0.8) * 0.8 + (red(200) * 0.8 + red(255) * 0.2) * 0.2, 0, 0}, "between four");
+  // Past the middle of the last column by 0.2 of a texel: the edge, the first column again, or the last one mirrored.
+  SurfaceImage i = plain;
+  expect_code(code_at(i, 0.85, 0.75), {red(100), 0, 0}, "held at the edge");
+  i.wrap_u = Wrap::Repeat;
+  expect_code(code_at(i, 0.85, 0.75), {red(100) * 0.8 + red(0) * 0.2, 0, 0}, "again");
+  i.place = {0.5, 0, 0, 1, 0, 0};
+  expect_code(code_at(i, 0.5 + 0.375, 0.75), {red(100), 0, 0}, "again, half as large");
+  i.wrap_u = Wrap::Reflect;
+  expect_code(code_at(i, 0.5 + 0.375, 0.75), {red(0), 0, 0}, "mirrored, half as large");
+  i = plain, i.nearest = true;
+  expect_code(code_at(i, 0.45, 0.55), {red(0), 0, 0}, "the nearest");
+  expect_code(code_at(i, 0.55, 0.45), {red(255), 0, 0}, "the nearest, the last");
+  // Turned a quarter: the image's u runs up and its v to the left.
+  i = plain, i.place = {0, 1, -1, 0, 1, 0};
+  expect_code(code_at(i, 0.25, 0.75), {red(100), 0, 0}, "turned");
+  // Its alpha only where it says so; a cut keeps what is not under it, whole.
+  w.background = {0, 0.3, 0};
+  i = plain, i.alpha = true;
+  expect_code(code_at(i, 0.75, 0.75), Vec{red(100), 0, 0} * (128 / 255.0) + w.background * (127 / 255.0), "see-through");
+  i.kind = SurfaceImage::Kind::Cut, i.alpha = false;
+  expect_code(code_at(i, 0.75, 0.75, 0.5), {1, 1, 1}, "not cut");
+  expect_code(code_at(i, 0.25, 0.25, 0.5), w.background, "cut");
+}
+
+TEST(ExactScene, AnImageLeansTheNormal) {
+  const auto image = texels(1, 1, {200, 90, 230, 255});
+  const Vec n = unit({200 / 127.5 - 1, 90 / 127.5 - 1, 230 / 127.5 - 1}), to = slanted(40, 1.1);
+  World w;
+  w.surfaces = Surfaces::Matte;
+  w.lamps = {{.to = to, .lux = 3}};
+  w.camera = above(0.3, 0.6);
+  const auto expect_normal = [&](const Vec& normal, const std::string& what) {
+    const double facing = dot(unit(normal), to) / kPi * 3;
+    expect_code(one_code(w), Vec{facing, facing, facing} * 0.5, what);
+  };
+  SurfaceImage i{.kind = SurfaceImage::Kind::Normal, .image = image};
+  w.bodies = {imaged(i)};
+  w.bodies[0].color = {0.5, 0.5, 0.5};
+  expect_normal(n, "as it is");
+  w.bodies[0].images[0].strength = 0.5;
+  expect_normal({n.x / 2, n.y / 2, n.z}, "half as strong");
+  w.bodies[0].images[0].strength = 1;
+  w.bodies[0].images[0].place = {0, 3, -2, 0, 1, 0};
+  expect_normal({-n.y, n.x, n.z}, "turned a quarter, and not scaled");
+  w.bodies[0].images[0].place = {1, 0, 0, 1, 0, 0};
+  w.bodies[0].place.x = {-1, 0, 0};
+  w.camera = above(0.7, 0.6);
+  expect_normal({-n.x, n.y, n.z}, "mirrored");
+  // A formula leans along its own u and v.
+  w.bodies[0] = Body{.name = "formula", .place = {}, .color = {0.5, 0.5, 0.5}, .images = {i}};
+  struct Sheet2 : Formula {
+    At at(double u, double v) const override { return {{v, u, 0}, {0, 0, -1}}; }
+    std::array<Vec, 3> moves(double u, double v) const override { return {Vec{v, u, 0}, {0, 1, 0}, {1, 0, 0}}; }
+  };
+  auto s = std::make_shared<Shape>();
+  s->formula = std::make_shared<Sheet2>(), s->domain = {-1, 1, -1, 1};
+  s->points = {{-1, -1, 0}, {-1, 1, 0}, {1, 1, 0}, {1, -1, 0}}, s->places = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+  s->triangles = {{0, 1, 2}, {0, 2, 3}};
+  w.bodies[0].shape = s, w.bodies[0].double_sided = true;
+  // Seen from behind, whose front's normal is -z: u runs along +y and v along +x, and all of it is turned about.
+  expect_normal(Vec{-n.y, -n.x, n.z}, "a formula's back");
+}
+
+TEST(ExactScene, ImagesOfWhatASurfaceIsMadeOf) {
+  // A roughness and a metalness of one number everywhere are that surface; and an occlusion takes of the sky alone.
+  World w;
+  w.sky.overhead = {0.3, 0.3, 0.3}, w.sky.horizon = {0.1, 0.2, 0.3};
+  w.lamps = {{.to = slanted(35), .lux = 2}};
+  w.camera = looking(slanted(50), 1e-7);
+  const auto picture = [&](std::vector<SurfaceImage> images, double metalness, double roughness) {
+    w.bodies = {imaged({})};
+    w.bodies[0].images = std::move(images), w.bodies[0].color = {0.9, 0.5, 0.3}, w.bodies[0].metalness = metalness, w.bodies[0].roughness = roughness;
+    World copy = w;
+    copy.look = "none";
+    const Stage stage(std::move(copy), kThreads);
+    const Picture p = draw(stage, Look("none", ""), {.width = 1, .height = 1, .least = 4096, .most = 4096, .threads = 1});
+    return Vec{p.value[0], p.value[1], p.value[2]} * 255;
+  };
+  const auto image = texels(1, 1, {0, 153, 51, 255});
+  const Vec want = picture({}, 0.2, 0.6), got = picture({{.kind = SurfaceImage::Kind::MetalRoughness, .image = image}}, 1, 1),
+            over = picture({{.kind = SurfaceImage::Kind::MetalRoughness, .image = image}}, 0.5, 1.2);
+  const Vec more = picture({}, 0.1, 0.72);
+  for (int k = 0; k < 3; ++k) {
+    EXPECT_NEAR(got[k], want[k], 0.01);
+    EXPECT_NEAR(over[k], more[k], 0.01) << "held to its range before the image";
+  }
+  const SurfaceImage dark{.kind = SurfaceImage::Kind::Occlusion, .image = texels(1, 1, {51, 0, 0, 255}), .strength = 0.5};
+  const Vec both = picture({dark}, 0, 0.6), whole = picture({}, 0, 0.6);
+  w.sky = {};
+  const Vec lamp = picture({dark}, 0, 0.6);
+  for (int k = 0; k < 3; ++k) EXPECT_NEAR(decode(both[k] / 255), decode(lamp[k] / 255) + 0.6 * (decode(whole[k] / 255) - decode(lamp[k] / 255)), 1e-4);
+}
+
+TEST(ExactScene, LobesOfEveryWidth) {
+  const Widths widths(kThreads);
+  for (const double r : {0.0, 0.046, 0.0533, 0.0811, 0.1234, 0.31, 0.777, 0.995, 1.0}) {
+    const Lobe one(r), among(r, widths);
+    for (double nv = 1e-4; nv < 1; nv = nv * 1.7 + 1e-3) {
+      EXPECT_NEAR(among.sent(nv).all, one.sent(nv).all, 2e-4) << r << ", " << nv;
+      EXPECT_NEAR(among.sent(nv).edge, one.sent(nv).edge, 2e-4) << r << ", " << nv;
+    }
+  }
 }
 
 TEST(ExactScene, LightThroughGlass) {

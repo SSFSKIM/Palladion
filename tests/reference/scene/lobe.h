@@ -10,11 +10,15 @@ namespace palladion::reference::scene {
 /// The light definition's `n·v` counts as this where it is less.
 inline constexpr double kLeastFacing = 1e-4;
 
+class Widths;
+
 /// Of one width `alpha`, in the frame whose z is the shading normal.
 class Lobe {
  public:
   /// `rings` by `sectors` points integrate what an even light sends back, at `places` slants of the viewer.
   explicit Lobe(double roughness, int places = 385, int rings = 256, int sectors = 384);
+  /// One among `widths`, which outlives it, from whose tables it takes what is sent back.
+  Lobe(double roughness, const Widths& widths);
   double alpha() const { return alpha_; }
 
   /// D V n·l for unit `v` and `l`, with `nv` in place of v.z.
@@ -33,7 +37,19 @@ class Lobe {
 
  private:
   double alpha_, a2_;
+  double roughness_;
+  const Widths* among_ = nullptr;
   std::vector<Sent> table_;  // at nv = least + (1 - least) x^2, x even over [0, 1]
+};
+
+/// Lobes of every width, for a roughness that changes from point to point.
+class Widths {
+ public:
+  explicit Widths(int threads, int widths = 97);
+  Lobe::Sent sent(double roughness, double nv) const;
+
+ private:
+  std::vector<Lobe> at_;  // evenly by roughness, from where a lobe is narrowest
 };
 
 }  // namespace palladion::reference::scene

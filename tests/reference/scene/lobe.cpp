@@ -1,14 +1,21 @@
 #include "lobe.h"
 
+#include <atomic>
+#include <optional>
+#include <thread>
+
 namespace palladion::reference::scene {
 
-Lobe::Lobe(double roughness, int places, int rings, int sectors) : alpha_(std::max(roughness * roughness, 0.002)), a2_(alpha_ * alpha_) {
+Lobe::Lobe(double roughness, int places, int rings, int sectors) : alpha_(std::max(roughness * roughness, 0.002)), a2_(alpha_ * alpha_), roughness_(roughness) {
   table_.resize(std::size_t(places));
   for (int i = 0; i < places; ++i) {
     const double x = double(i) / (places - 1);
     table_[std::size_t(i)] = integrate(kLeastFacing + (1 - kLeastFacing) * x * x, rings, sectors);
   }
 }
+
+Lobe::Lobe(double roughness, const Widths& widths)
+    : alpha_(std::max(roughness * roughness, 0.002)), a2_(alpha_ * alpha_), roughness_(roughness), among_(&widths) {}
 
 double Lobe::shape(const Vec& v, double nv, const Vec& l) const {
   if (!(l.z > 0)) return 0;
@@ -75,17 +82,50 @@ Lobe::Sent Lobe::integrate(double nv, int rings, int sectors) const {
   return out;
 }
 
-Lobe::Sent Lobe::sent(double nv) const {
-  const double x = std::sqrt(std::clamp((nv - kLeastFacing) / (1 - kLeastFacing), 0.0, 1.0)) * double(table_.size() - 1);
-  const std::ptrdiff_t n = std::ptrdiff_t(table_.size()), i = std::clamp<std::ptrdiff_t>(std::ptrdiff_t(x) - 1, 0, n - 4);
-  const double t = x - double(i);  // the cubic through four places
-  const double w[4] = {-(t - 1) * (t - 2) * (t - 3) / 6, t * (t - 2) * (t - 3) / 2, -t * (t - 1) * (t - 3) / 2, t * (t - 1) * (t - 2) / 6};
-  Sent out;
-  for (int k = 0; k < 4; ++k) {
-    const Sent& s = table_[std::size_t(i + k)];
-    out.all += w[k] * s.all, out.edge += w[k] * s.edge;
+namespace {
+/// The cubic through four of `n` places even over 0 to n - 1, at x: the first of them, and their weights.
+struct Cubic {
+  std::ptrdiff_t first;
+  double w[4];
+  Cubic(double x, std::size_t n) : first(std::clamp<std::ptrdiff_t>(std::ptrdiff_t(x) - 1, 0, std::ptrdiff_t(n) - 4)) {
+    const double t = x - double(first);
+    w[0] = -(t - 1) * (t - 2) * (t - 3) / 6, w[1] = t * (t - 2) * (t - 3) / 2, w[2] = -t * (t - 1) * (t - 3) / 2, w[3] = t * (t - 1) * (t - 2) / 6;
   }
-  return out;
+  template <class F>
+  Lobe::Sent operator()(F&& at) const {
+    Lobe::Sent out;
+    for (int k = 0; k < 4; ++k) {
+      const Lobe::Sent s = at(std::size_t(first + k));
+      out.all += w[k] * s.all, out.edge += w[k] * s.edge;
+    }
+    return out;
+  }
+};
+const double kNarrowest = std::sqrt(0.002);  // the roughness under which no lobe is narrower
+}  // namespace
+
+Lobe::Sent Lobe::sent(double nv) const {
+  if (among_) return among_->sent(roughness_, nv);
+  const double x = std::sqrt(std::clamp((nv - kLeastFacing) / (1 - kLeastFacing), 0.0, 1.0)) * double(table_.size() - 1);
+  return Cubic(x, table_.size())([&](std::size_t k) { return table_[k]; });
+}
+
+Widths::Widths(int threads, int widths) {
+  std::vector<std::optional<Lobe>> made(static_cast<std::size_t>(widths));
+  std::atomic<std::size_t> next = 0;
+  {
+    std::vector<std::jthread> pool;
+    for (int i = 0; i < std::max(1, threads); ++i)
+      pool.emplace_back([&] {
+        for (std::size_t k; (k = next++) < made.size();) made[k].emplace(kNarrowest + (1 - kNarrowest) * double(k) / double(widths - 1));
+      });
+  }
+  for (auto& l : made) at_.push_back(std::move(*l));
+}
+
+Lobe::Sent Widths::sent(double roughness, double nv) const {
+  const double x = std::clamp((roughness - kNarrowest) / (1 - kNarrowest), 0.0, 1.0) * double(at_.size() - 1);
+  return Cubic(x, at_.size())([&](std::size_t k) { return at_[k].sent(nv); });
 }
 
 }  // namespace palladion::reference::scene

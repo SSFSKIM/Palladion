@@ -14,7 +14,6 @@ namespace {
 using schema::PropertyId;
 using Drawing = reference::Picture;  // of 2D; the other Picture is what a frame comes to
 
-Vec held(const Vec& v, double most) { return {std::clamp(v.x, 0.0, most), std::clamp(v.y, 0.0, most), std::clamp(v.z, 0.0, most)}; }
 Vec vec(const std::array<double, 4>& p) { return {p[0], p[1], p[2]}; }
 Vec vec(const schema::Vec3* v) { return v ? Vec{v->x(), v->y(), v->z()} : Vec{}; }
 
@@ -180,7 +179,14 @@ double take_formula(const schema::ParametricSurface& s, const Place& place, cons
     }
   for (Vec& p : body.points)
     if (!finite(p)) p = {};  // no triangle has it
-  if (choices.grid) body.formula.reset(), body.places.clear();
+  body.domain = {s.u_min(), s.u_max(), s.v_min(), s.v_max()};
+  if (choices.grid) {  // what images need of the formula, by corner
+    for (const auto& [u, v] : body.places) {
+      const Vec along = body.formula->moves(u, v)[1] * du;
+      body.uvs[0].push_back({(u - u0) / du, (v - v0) / dv}), body.tangents.push_back(finite(along) ? along : Vec{}), body.turns.push_back(turned ? -1 : 1);
+    }
+    body.formula.reset(), body.places.clear();
+  }
   return worst;
 }
 
@@ -190,10 +196,46 @@ std::shared_ptr<Shape> shape_of(const schema::MeshData& mesh) {
     if (v)
       for (std::uint32_t i = 0; i + 2 < v->size(); i += 3) out.push_back({double((*v)[i]), double((*v)[i + 1]), double((*v)[i + 2])});
   };
+  const auto twos = [](const auto* v, std::vector<std::array<double, 2>>& out) {
+    if (v)
+      for (std::uint32_t i = 0; i + 1 < v->size(); i += 2) out.push_back({(*v)[i], (*v)[i + 1]});
+  };
+  twos(mesh.uvs(), shape->uvs[0]), twos(mesh.uvs2(), shape->uvs[1]);
+  if (const auto* t = mesh.tangents())
+    for (std::uint32_t i = 0; i + 3 < t->size(); i += 4) shape->tangents.push_back({(*t)[i], (*t)[i + 1], (*t)[i + 2]}), shape->turns.push_back((*t)[i + 3]);
   threes(mesh.positions(), shape->points), threes(mesh.normals(), shape->normals), threes(mesh.colors(), shape->colors);
   if (const auto* t = mesh.indices())
     for (std::uint32_t i = 0; i + 2 < t->size(); i += 3) shape->triangles.push_back({(*t)[i], (*t)[i + 1], (*t)[i + 2]});
   return shape;
+}
+
+template <class Kept>
+SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint& paint, Kept&& kept, const eval::SceneEvaluator& evaluator) {
+  if (paint.kind != eval::EvaluatedPaint::Kind::Image) throw Refused("an image pressed to a line on a surface");
+  SurfaceImage out{.place = paint.place, .set = map.uv_set(), .nearest = paint.pixelated, .alpha = map.alpha(), .strength = map.strength()};
+  using Kind = SurfaceImage::Kind;
+  switch (map.kind()) {
+    case schema::SurfaceMapKind::Color: out.kind = Kind::Color; break;
+    case schema::SurfaceMapKind::MetalRoughness: out.kind = Kind::MetalRoughness; break;
+    case schema::SurfaceMapKind::Normal: out.kind = Kind::Normal; break;
+    case schema::SurfaceMapKind::Occlusion: out.kind = Kind::Occlusion; break;
+    case schema::SurfaceMapKind::Emission: out.kind = Kind::Emission; break;
+    case schema::SurfaceMapKind::Cut: out.kind = Kind::Cut; break;
+    default: throw Refused("an image of a kind this renderer does not know");
+  }
+  const auto wrap = [](schema::Spread s) {
+    return s == schema::Spread::Pad ? SurfaceImage::Wrap::Pad : s == schema::Spread::Reflect ? SurfaceImage::Wrap::Reflect : SurfaceImage::Wrap::Repeat;
+  };
+  out.wrap_u = wrap(paint.wrap_u), out.wrap_v = wrap(paint.wrap_v);
+  std::shared_ptr<const Image>& image = kept(paint.image);
+  if (!image) {
+    const auto bytes = evaluator.resource(paint.image);
+    if (!bytes) throw std::runtime_error("an image the package does not hold");
+    const schema::ImageData& data = *flatbuffers::GetRoot<schema::ImageData>(bytes->data());
+    image = std::make_shared<const Image>(Image{data.width(), data.height(), {data.pixels()->begin(), data.pixels()->end()}});
+  }
+  out.image = image;
+  return out;
 }
 
 Palette palette_of(const schema::ColorBy& by, double share, const schema::ScenePackage& package, std::uint32_t node) {
@@ -299,14 +341,15 @@ const std::map<std::string, std::string>& may_leave_out() {
   static const std::map<std::string, std::string> kinds = {
       {"overlay", "2D over the 3D view"},
       {"card", "2D in the world"},
+      {"curve-in-space", "lines in the world that face the viewer"},
       {"surface-lines", "surfaces with lines of constant u and v"},
-      {"surface-map", "surfaces with images on them"},
       {"frame-effect", "shaders over the whole frame"},
   };
   return kinds;
 }
 
 struct Reader::Kept {
+  std::map<ir::Hash, std::shared_ptr<const Image>> images;
   std::optional<eval::Graph> graph;
   std::vector<eval::NodeFacts> facts;
   std::map<std::pair<ir::Hash, std::uint32_t>, std::shared_ptr<const Shape>> meshes;  // the node where a colour reads its numbers, else ~0
@@ -397,7 +440,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (e.geometry.kind == eval::NodeGeometry::Kind::None || !eval::opacity_shows(e.opacity)) break;
         const bool inked = e.paints || eval::fill_shows(e[PropertyId::FillOpacity][0]) ||
                            eval::stroke_shows(eval::stroke_width(e), e[PropertyId::StrokeOpacity][0]);
-        if (inked) (e.embedding == schema::Embedding::Screen ? over : carded).push_back(name);
+        if (inked && e.embedding == schema::Embedding::Curve3D) refuse("curve-in-space");
+        else if (inked) (e.embedding == schema::Embedding::Screen ? over : carded).push_back(name);
         break;
       }
       case schema::NodeKind::Light: {
@@ -440,18 +484,19 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
         if (surface.lines() && (surface.lines()->u() || surface.lines()->v())) not_drawn("surface-lines");
-        if (surface.maps() && surface.maps()->size()) not_drawn("surface-map");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
         if (!drawn) break;
         Body body{.name = name,
-                  .color = held(vec(m[PropertyId::BaseColor]), 1),
-                  .metalness = std::clamp(m[PropertyId::Metalness][0], 0.0, 1.0),
-                  .roughness = std::clamp(m[PropertyId::Roughness][0], 0.0, 1.0),
-                  .emission = held(vec(m[PropertyId::Emission]), 1e300),
+                  .color = vec(m[PropertyId::BaseColor]),
+                  .metalness = m[PropertyId::Metalness][0],
+                  .roughness = m[PropertyId::Roughness][0],
+                  .emission = vec(m[PropertyId::Emission]),
                   .double_sided = surface.double_sided(),
                   .casts_shadows = surface.casts_shadows()};
-        body.opacity = std::clamp(m.opacity, 0.0, 1.0);
+        body.opacity = m.opacity, body.cut = surface.cut();
+        for (std::uint32_t k = 0; surface.maps() && k < surface.maps()->size(); ++k)
+          body.images.push_back(image_of(*surface.maps()->Get(k), m.paints->maps.at(k), [&](const ir::Hash& h) -> std::shared_ptr<const Image>& { return kept_->images[h]; }, evaluator));
         body.display_referred = e.domain == schema::RadiometricDomain::DisplayReferred;
         const schema::ColorBy* by = surface.color_by();
         if (by) body.palette = palette_of(*by, m[PropertyId::ColorByShare][0], *package.package(), i);

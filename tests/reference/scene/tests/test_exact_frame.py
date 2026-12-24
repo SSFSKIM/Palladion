@@ -13,6 +13,7 @@ import pytest
 from palladion import InWorld, Mobject, Scene, Square, Wait
 from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Surface
 from palladion.core.nodes import SurfaceMap
+from palladion.ir import schema_fb as fb
 
 SHEET = dict(positions=[(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], indices=[(0, 1, 2), (0, 2, 3)])
 
@@ -106,7 +107,9 @@ def test_an_overlay(tmp_path):
 def test_cards(tmp_path):
     # An unlit one and one of paper, a metre over the sheet, 2 metres of the 2 tan(fov / 2) * 2 that the camera sees there.
     for lit in (False, True):
-        card = InWorld(square((0.8, 0.5, 0.3)), key="card", lit=lit)
+        card = InWorld(square((0.8, 0.5, 0.3)), key="card")
+        if lit:
+            card.node.domain = fb.RadiometricDomain.SceneReferred
         card.translation = (0, 0, 1)
         _, picture, record = draw(tmp_path, sheet(), card, sun(), camera(), size=WIDE)
         color = np.array([0.8, 0.5, 0.3])
@@ -117,25 +120,51 @@ def test_cards(tmp_path):
         assert np.allclose(picture[9, 0], encoded(0.5 * 2 / math.pi), atol=1e-4)
 
 
-IMAGE = np.full((2, 2, 4), 255, np.uint8)
+def pictured(pixels, key="image", **kw):
+    return ImagePaint(np.array(pixels, np.uint8), key=key, **kw)
 
 
-def imaged():
-    paint = ImagePaint(IMAGE, key="image")
-    s = Surface(None, paint, **SHEET, uvs=[(0, 0), (1, 0), (1, 1), (0, 1)], key="sheet")
-    s.maps = (SurfaceMap("color", PaintUse(paint)),)
-    return s
+def test_an_image_on_a_surface(tmp_path):
+    # Its left half red and its right half green at half their alpha, not smoothed, over the 18 metres of the sheet.
+    image = pictured([[[255, 0, 0, 255], [0, 255, 0, 128]]], pixelated=True)
+    s = Surface(None, image, **SHEET, uvs=[(0, 0), (1, 0), (1, 1), (0, 1)], key="sheet")
+    s.maps = (SurfaceMap("color", PaintUse(image), alpha=True),)
+    s.base_color, s.roughness = (0.5, 0.5, 0.5), 1.0
+    _, picture, _ = draw(tmp_path, s, sun(), camera(), size=WIDE)
+    lit = 0.5 * 2 / math.pi
+    assert np.allclose(picture[:, :16], [encoded(lit), 0, 0], atol=1e-4)
+    # What lets half through shows the black behind it, tone-mapped by its weight.
+    assert np.allclose(picture[:, 16:], [0, encoded(lit * 128 / 255), 0], atol=1e-4)
 
 
-def blended(node, mode):
-    node.blend = mode
-    return node
+def test_an_image_on_a_formula(tmp_path):
+    image = pictured([[[255, 0, 0, 255], [0, 255, 0, 255]]], pixelated=True)
+    for options in ((), ("--grid",)):
+        s = Surface(lambda u, v: (u, v, 0 * u), image, u_range=(-9, 9), v_range=(-9, 9), samples=3, key="formula")
+        s.maps = (SurfaceMap("color", PaintUse(image)),)
+        s.base_color = (0.5, 0.5, 0.5)
+        _, picture, _ = draw(tmp_path, s, sun(), camera(), size=WIDE, options=options)
+        assert np.allclose(picture[:, :16], [encoded(1 / math.pi), 0, 0], atol=1e-4)
+        assert np.allclose(picture[:, 16:], [0, encoded(1 / math.pi), 0], atol=1e-4)
+
+
+def painted():
+    image = pictured(np.full((2, 2, 4), 255))
+    s = square()
+    s.node.fill_paint = PaintUse(image)
+    return [s, Mobject(image)]
+
+
+def mixed():
+    card = InWorld(square(), key="card")
+    card.node.domain = fb.RadiometricDomain.SceneReferred
+    card.submobjects[0].node.domain = fb.RadiometricDomain.DisplayReferred
+    return card
 
 
 UNDRAWN = {
-    "overlay": lambda: [sheet(), blended(square(), "multiply")],
-    "card": lambda: [sheet(), blended(InWorld(square(), key="card"), "multiply")],
-    "surface-map": lambda: [imaged()],
+    "overlay": lambda: [sheet(), *painted()],
+    "card": lambda: [sheet(), mixed()],
 }
 
 

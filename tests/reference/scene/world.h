@@ -44,6 +44,26 @@ struct Palette {
   Vec color(double value, const Vec& base) const;
 };
 
+/// An image on surfaces: 8 bits a number, r, g, b and straight alpha, rows from the top.
+struct Image {
+  std::uint32_t width = 0, height = 0;
+  std::vector<std::uint8_t> texels;
+};
+
+/// An image's place on a surface and what it does there (package.fbs SurfaceMap).
+struct SurfaceImage {
+  enum class Kind : std::uint8_t { Color, MetalRoughness, Normal, Occlusion, Emission, Cut } kind = Kind::Color;
+  enum class Wrap : std::uint8_t { Pad, Reflect, Repeat } wrap_u = Wrap::Pad, wrap_v = Wrap::Pad;
+  std::shared_ptr<const Image> image;
+  std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // from the image's unit square to (u, v)
+  int set = 0;         // of the surface's coordinates
+  bool nearest = false, alpha = false;
+  double strength = 1;
+  /// At (u, v): r, g and b as light for a Color or an Emission, else as numbers from 0 to 1, and alpha; a Normal's are the
+  /// three numbers of its unit normals.
+  std::array<double, 4> at(double u, double v) const;
+};
+
 /// What a body is made of, in its own space.
 struct Shape {
   std::vector<Vec> points;
@@ -53,6 +73,12 @@ struct Shape {
   std::vector<double> values;  // per corner: what a palette is read by, where there is no formula
   std::shared_ptr<const Formula> formula;     // what the triangles stand for
   std::vector<std::array<double, 2>> places;  // its parameters per corner
+  // For images: (u, v) per corner, two sets; and where a normal's first number leans, per corner, with 1 or -1 by which
+  // the second leans along the normal crossed with it. A formula's are its parameters over its `domain`.
+  std::array<std::vector<std::array<double, 2>>, 2> uvs;
+  std::vector<Vec> tangents;
+  std::vector<double> turns;
+  std::array<double, 4> domain{0, 1, 0, 1};  // u from and to, v from and to
 };
 
 struct Body {
@@ -67,6 +93,8 @@ struct Body {
   double metalness = 0, roughness = 0.5;
   Vec emission;
   bool double_sided = false, casts_shadows = true;
+  std::vector<SurfaceImage> images;  // color, metalness, roughness, emission and opacity are held to their range after them
+  double cut = 0;                    // where a Cut's alpha is under it there is no surface
 };
 
 /// 2D at a point: sRGB-encoded, premultiplied.
@@ -200,6 +228,8 @@ class Stage {
   Spot spot(const Card& card, const Vec& at, const Vec& color, const Vec& v) const;
   /// The rest of a spot that has its place, normals, colour and lobe.
   void made_of(Spot& spot, const Vec& shading_normal, const Vec& v, double metalness) const;
+  /// How opaque a body is where it is met.
+  double opacity(const Body& body, const Meeting& meeting) const;
   /// What a lamp `reach` away still sends through all that stands before it.
   double open(const Spot& spot, const Vec& way, double reach) const;
   /// What of the sky and of the fill comes along `way`.
@@ -224,6 +254,7 @@ class Stage {
   std::vector<Mover> movers_;
   std::vector<std::shared_ptr<const Lobe>> lobes_;  // by body
   std::shared_ptr<const Lobe> paper_;               // the cards'
+  std::shared_ptr<const Widths> widths_;            // where an image gives a roughness
   std::vector<double> grain_;                       // by body: how far off a formula's triangles may meet its own points
   bool skylit_ = false, filled_ = false;
 };

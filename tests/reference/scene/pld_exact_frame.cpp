@@ -10,12 +10,16 @@
 #include "frame.h"
 #include "package.h"
 #include "palladion/eval/opened_package.h"
+#include "palladion/reference/flat_frame.h"
 #include "palladion/reference/image.h"
+#include "palladion/reference/picture.h"
 
 using namespace palladion;
 using namespace palladion::reference;
 
 namespace {
+
+using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
 constexpr const char* kRenderer = "exact-3d 4";
