@@ -564,7 +564,8 @@ class ScriptState:
             if id(x) in out:
                 continue
             out.add(id(x))
-            held = held or _marked(x, "_taken_by", _taken_node) is not None or id(x.node) in self._read
+            held = held or id(x) in self.facts.here or _marked(x, "_taken_by", _taken_node) is not None or \
+                id(x.node) in self._read
             stack.extend(x._taken_with())
             if not x.__dict__.get("_lazy"):
                 stack.extend(x._submobjects)
@@ -743,7 +744,10 @@ class ScriptState:
 
     # -- a play ------------------------------------------------------------------------
     def _introduced(self, item) -> None:
-        self._introductions.extend(getattr(item, "_subjects_given", item.mobjects))
+        from palladion.animation.add import lists
+
+        if lists(item):
+            self._introductions.extend(getattr(item, "_subjects_given", item.mobjects))
 
     def _slots(self, leaf, ordered: bool) -> None:
         """Apply one leaf's structural change; fall back to possible occupants where its
@@ -762,8 +766,7 @@ class ScriptState:
         from .scenelist import ManimRaises, Unmodelled
 
         item = leaf.item
-        if getattr(item, "introducer", False):
-            self._introduced(item)
+        self._introduced(item)
         scene = self._scene()
         if (type(item) is ReplacementTransform and ordered and not self._replacements
                 and not scene._manim.members):
@@ -831,7 +834,7 @@ class ScriptState:
             if reach is None:
                 if not _bystander(leaf.item):
                     acting.append(leaf)
-                elif getattr(leaf.item, "introducer", False):
+                else:
                     self._introduced(leaf.item)
                 continue
             # The build compiles the TeX; until then nothing says which glyphs the part has.
@@ -1772,19 +1775,14 @@ class ScriptState:
         from palladion.mobject.copying import copy_placed, shadowing
         from palladion.mobject.plain_reads import Off
 
-        from .regroup import above
-
         made: dict = {}
         with Off(), shadowing():
             copy_placed(item.target_mobject, made)
         for h, now in item._comes_out_as:
-            was, new = self.memo.get(id(h)), made[id(now)]
+            new = made[id(now)]
             self._wears(h, new)
             if h.node is not None:
                 self.memo[id(h.node)] = new.node
-            for shadow in (self.memo.get(id(g)) for g in above(h)[1:]):
-                if shadow is not None:
-                    shadow._submobjects = [new if m is was else m for m in shadow._submobjects]
             mark = self.unknown.get(id(h))
             if type(item).__name__ == "Follows" and mark is not None and (mark.reads is _POINTS or item._unplaced):
                 if mark.fields:
@@ -1794,8 +1792,14 @@ class ScriptState:
             self.pinned.append(h)
 
     def _wears(self, h, new) -> None:
-        """`new` is `h`'s shadow from here on. What it was given that is no part of how it looks stays its own."""
+        """`new` is `h`'s shadow from here on, in its groups too. What it was given that is no part of how it looks
+        stays its own."""
+        from .regroup import above
+
         was = self.state(h)
+        for shadow in (self.memo.get(id(g)) for g in above(h)[1:]):
+            if shadow is not None:
+                shadow._submobjects = [new if m is was else m for m in shadow._submobjects]
         z, shows = own_z(was), vars(was).get("_visible", True)
         new._z_index = z
         if new.node is not None:

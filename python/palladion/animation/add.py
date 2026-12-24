@@ -42,6 +42,12 @@ class Add(ManimAnimation):
         return ()
 
 
+def lists(item) -> bool:
+    """Whether `item` puts what it was given on the scene's lists: one that brings it on, or an `Add` of what is
+    there (`timeline.regroup`)."""
+    return getattr(item, "introducer", False) or isinstance(item, Add) and "_subjects_given" in vars(item)
+
+
 class _Say(ManimAnimation):
     """Says something of `mobject` at a moment (`Item._said`) and changes nothing else."""
 

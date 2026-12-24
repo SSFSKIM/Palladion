@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from palladion.core import timing as T
 
 WHOLE = 0.0, 1.0  # a leaf's part of the time of the group whose clock it is on
+_LISTED = "foreground", None  # the order of what is in front, by which each change of it is taken in turn
 _INHERITED = object()  # the z_index of what an object takes the place of, which is known when it does
 
 
@@ -29,6 +30,7 @@ class _Said:
     edge: str | None
     share: float | None
     ends: bool | None
+    begins: bool | None  # whether what begins there lasts (None: not known)
     turn: tuple  # (whether a group cleans up there, after all its members, the leaf as listed, its turn in that)
 
 
@@ -90,9 +92,9 @@ def _all(fact: str, ids, value) -> dict:
 class Facts:
     def __init__(self, state, scene):
         self.state = state
-        self.pinned = {id(h): h for h in scene._handles}  # whatever is named by its id below, alive as long as this
-        self.put = set(self.pinned)  # what was put on the stage by itself
-        self.away: set = set()  # what has left it since
+        self.pinned = _family(scene._handles)  # whatever is named by its id below, alive as long as this
+        self.put = {id(h) for h in scene._handles}  # what was put on the stage by itself
+        self.here = set(self.pinned)  # what came on, by itself or in a group, and has not left
         self.holder: dict = {}  # id -> what took its place
         self.front = list(scene._foreground)
         self.told: set = set()  # what was given a z_index in the film
@@ -113,11 +115,16 @@ class Facts:
         return False
 
     def _there(self, h) -> bool:
-        """Whether `h` has not left: of a group, whether one of its members has not, or what took one's place."""
+        """Whether `h` came on and has not left: of a group, whether one of its members did."""
+        from palladion.mobject.membership import owner_of
+
         self.known(h, "stage")
-        if id(h) in self.away:
-            return id(h) in self.holder and self._there(self.holder[id(h)])
-        return h.node is not None or not h._submobjects or any(map(self._there, h._submobjects))
+        if h.node is None and h._submobjects:
+            return any(map(self._there, h._submobjects))
+        if id(h) in self.here:
+            return True
+        h = self.holder.get(id(h)) or owner_of(h)  # what took its place, or what draws a part made since
+        return h is not None and self._there(h)
 
     def foreground(self) -> list:
         for fact, k in self.unknown:
@@ -169,25 +176,28 @@ class Facts:
             share = part and part[edge == "end"]
             at = {0.0: "start", 1.0: "end"}.get(share) if apart else edge
             ends = False if edge == "start" else None if apart else _lasts(order, leaf.place)
-            out.append(_Said(item, do, args, sets, asks, leaf.place, at, share, ends,
+            begins = edge == "start" and (None if apart else _lasts(order, leaf.place))
+            out.append(_Said(item, do, args, sets, asks, leaf.place, at, share, ends, begins,
                              (edge == "end" and not apart and bool(leaf.groups), i, turn)))
 
         if (swap := _swap(item)) is not None:
             asks = tuple(("z_index", id(m)) for m in swap.its) or (("stage", id(swap.old)),)
-            say(4 if swap.highest else 0, self._take, swap, sets=_all("stage", _family([swap.old]), False), asks=asks,
+            taken = {("taken", id(swap)): None}  # what it takes is known before it has it
+            say(4 if swap.highest else 0, self._take, swap, sets={**_all("stage", _family([swap.old]), False), **taken}, asks=asks,
                 edge="end" if swap.highest else "start")
-            say(5, self._place, swap, edge="end", sets={
+            say(5, self._place, swap, edge="end", sets={**taken,
                 **_all("stage", _family([swap.new]), True), **_all("z_index", map(id, _drawn(swap.new)), _INHERITED),
-                ("foreground", id(swap.old)): False, ("foreground", id(swap.new)): _INHERITED})
+                ("foreground", id(swap.old)): False, ("foreground", id(swap.new)): _INHERITED, _LISTED: None})
         front = False if type(item).__name__ == "Remove" else None
-        for what, h, value in leaf.item._said():
+        for what, h, value in leaf.item._said() if leaf.item is item else (  # of a group's slots now, and the group's own
+                *(x for x in leaf.item._said() if x[1].node is not None), *(x for x in item._said() if x[1].node is None)):
             if what == "foreground":
                 front = value
             elif what != "order":
                 say(1, self._tell, h, what, value, sets={(what, id(h)): value}, own=leaf.item._writes_own_clips())
         if front is not None:
             its = _family(given) if front is False and type(item).__name__ != "Remove" else {id(h): h for h in given}
-            say(1, self._forward, its, given if front else [], sets=_all("foreground", its, front))
+            say(1, self._forward, its, given if front else [], sets={**_all("foreground", its, front), _LISTED: None})
         joins, leaves = item._presence() if getattr(item, "_layout_calls", None) else ((), ())
         if getattr(item, "introducer", False):
             its = _family(mobjects)
@@ -205,12 +215,12 @@ class Facts:
         self.pinned.update(family)
         self.pinned.update((id(h), h) for h in given)
         self.put.update(map(id, given))
-        self.away -= family.keys()
+        self.here |= family.keys()
 
     def _go(self, family) -> None:
         self.pinned.update(family)
         self.put -= family.keys()
-        self.away |= family.keys()
+        self.here -= family.keys()
 
     def _tell(self, h, what: str, value) -> None:
         if what == "z_index":
@@ -318,8 +328,14 @@ class Facts:
     @staticmethod
     def _ends_first(a: _Said, b: _Said, listed: bool) -> bool | None:
         """Whether `a` is taken first where the two are at one moment; None where that goes by what is not known."""
-        either = {x if x != y else listed for x in ((a.ends,) if a.ends is not None else (True, False))
-                  for y in ((b.ends,) if b.ends is not None else (True, False))}
+        stage = any(fact == "stage" for fact, _ in a.sets.keys() & b.sets.keys())
+
+        def turns(s: _Said) -> tuple:  # what ends, what is done at once, and what begins to show or to leave
+            if s.ends is not False:
+                return (0,) if s.ends else (0, 1)
+            return (1,) if not stage or s.begins is False else (2,) if s.begins else (1, 2)
+
+        either = {x < y if x != y else listed for x in turns(a) for y in turns(b)}
         return either.pop() if len(either) == 1 else None
 
 

@@ -95,7 +95,7 @@ def _comes_and_goes(state, group, before: list, shown: list) -> None:
     if not shown:
         return
     scene = state._scene()
-    from palladion.animation.add import Add, _Say
+    from palladion.animation.add import Add
     from palladion.animation.remove import Remove
 
     joins = [m for m in after if not any(m is x for x in before)]
@@ -109,11 +109,9 @@ def _comes_and_goes(state, group, before: list, shown: list) -> None:
     if group.node is not None:
         says += [("order", m, ("over", over)) for over, m in zip([group, *after], after) if any(m is x for x in joins)
                  and all(m is not said[1] for said in says)]
-    if joins or says:
-        item = Add(*joins) if joins else _Say(group)
-        item._subjects_given = (shown[-1],)  # the outermost, whose slots its members are in
-        item._says = says
-        scene._at_line(item)
+    item = _listed(shown[-1], *joins)  # the outermost, whose slots its members are in
+    item._says = says
+    scene._at_line(item)
     if leaves := [m for m in before if not any(m is x for x in after) and not state.facts.on_stage(m)]:
         scene._at_line(Remove(*leaves))
     if (shadow := state.memo.get(id(group))) is not None:  # one that draws something itself, beside its members
@@ -307,11 +305,12 @@ def _set_apart(state, groups: list):
     return again
 
 
-def _listed(group):
+def _listed(group, *joins):
+    """Names `group`, which is on the stage, to what goes by the scene's lists, and brings `joins` on."""
     from palladion.animation.add import Add
 
-    item = Add(group)
-    item.introducer, item._subjects_given = False, (group,)
+    item = Add(*joins or (group,))
+    item.introducer, item._subjects_given = bool(joins), (group,)
     return item
 
 

@@ -1161,7 +1161,7 @@ class PresenceMixin:
                            for kind, item, edge, order in of]
         here = {id(p.node) for p in stack}
         stands = {}  # node id -> the ids of what it counts as: itself, and what it took the place of
-        over: dict[int, frozenset] = {}  # node id -> what lay over it when it left
+        over: dict[int, frozenset] = {}  # node id -> what lay over it when it left; `here` itself, all there is
         zs = {}  # node id -> its z_index now, a number or what it follows
         z_given: set = set()  # what has been given a z_index by now
         inherited: list = []  # the changes of `z_index` that come with another's place
@@ -1315,12 +1315,13 @@ class PresenceMixin:
                                  and not stands.get(y, {y}).isdisjoint(lay)] if lay else []
                         under = [stack.index(q) for q in under if level(q) == mine or
                                  q.front == p.front and None in (level(q)[0], mine[0])]
-                        put(p, min(under, default=None))
+                        put(p, 0 if lay is here else min(under, default=None))
                     if p.move is None:
                         here.add(id(n))  # those that come after it in this instant find it there
-                    elif id(n) not in here:  # said of one that is away
-                        lie = here if p.move == "back" else map(id, p.move[1]) if p.move[0] == "under" else ()
-                        over[id(n)] = frozenset(x for y in lie for x in stands.get(y, {y}))
+                    elif id(n) not in here:  # said of one that is away: where it comes on
+                        under = p.move[1] if p.move[0] == "under" else ()
+                        over[id(n)] = here if p.move == "back" else frozenset(
+                            x for t in under for x in stands.get(id(t), {id(t)}))
                     if len(writes[id(n)]) > 1:
                         carried(p)
 
