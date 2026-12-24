@@ -185,7 +185,7 @@ def test_an_exact_renderer_that_cannot_judge_fails(tmp_path, run, how):
     assert code == 1 and "exact renderer" in failures[0]
 
 
-@pytest.mark.parametrize("opens, by", [(2, "the SDK"), (1, "the renderer or the SDK: the new one doesn't open the old package")])
+@pytest.mark.parametrize("opens, by", [(2, "the SDK"), (1, "not told apart")])
 def test_a_change_the_sdk_made_is_named(tmp_path, run, opens, by):
     b = landing(tmp_path / "b", green=99)
     if opens == 1:

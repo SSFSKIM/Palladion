@@ -378,7 +378,7 @@ def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch:
                     row["state"] = "changed"
                     if ask in crossed:
                         across = crossed[ask].get("hashes", {}).get(f)
-                        row["by"] = ("the renderer or the SDK: the new one doesn't open the old package" if across is None else
+                        row["by"] = ("not told apart" if across is None else
                                      "the SDK" if across == row["before"] else "the renderer" if across == row["after"] else "both")
                     else:
                         row["by"] = "the renderer"
@@ -462,6 +462,8 @@ def table(said: dict, changed: list[dict]) -> str:
             seen = f"; visibly off {e['worse']} px more, {e['better']} px less" if e and (e["worse"] or e["better"]) else ""
             out.append(f"| {r['name']} | {r['pixels']} | {r['largest']}, {r['mean']} | {', '.join(f'{v:+.2f}' for v in r['signed'])} | {r['shown']} | "
                        f"{r['shows_most']} at {r['at'][0]}, {r['at'][1]} | {r['by']} | {exact}{seen} | {r.get('verdict') or 'no exact picture: ' + r['no_exact'][:90]} |")
+        if any(r["by"] == "not told apart" for r in changed):
+            out.append("\nNot told apart: the new renderer doesn't open the packages of the landing before, so a change is the renderer's or the SDK's.")
     for state, title in (("lost", "Drawn before and not now"), ("new", "Not drawn before"), ("drawn by neither", "Drawn by neither")):
         if some := [r for r in rows if r["state"] == state]:
             why: dict[str, list[str]] = {}
