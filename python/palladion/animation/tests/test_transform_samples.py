@@ -2,7 +2,7 @@
 timeline has written clips before it (C3 AD15): a later morph of a source reads the paint
 the earlier results hold when it starts, the clips of the animations played on them
 included, and the target a morph reads but never shows is kept by what the compile
-resolves (`Compiler.replacements`, `Compiler.lens`), not by the items' own methods.
+resolves (`Compiler.lens`), not by the items' own methods.
 
 These build the package and read its wire; none needs the engine."""
 

@@ -52,8 +52,6 @@ from palladion.ir.schema_fb import ExprOp, NodeKind
 from .animation import _STAND_INS, TRANSFORM, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
 from .composition import AnimationGroup, Succession, _called, _finish_of, _has_sequence, _reads_live, _written
 from .fixed_points import FixedPoints
-from .replacements import _ACTIVE as _REPLACEMENTS
-from .replacements import Replacements
 from . import group_ends
 from . import late_cues
 from . import mapped
@@ -141,14 +139,13 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
     (`oneframe.py`). `last`: nothing uses the scene after it (`Scene.compiling`)."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
     view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
-    replaced = None
+    compiler = None
     try:
         compiler = Compiler(scene, for_build=for_build)
         if at is not None:
             from .oneframe import OneFrame
 
             compiler.only = OneFrame(compiler, at)
-        replaced = _REPLACEMENTS.set(compiler.replacements)  # presence's one answer per item (`replacements`)
         core = scene.core
         made = scene.__dict__.get("_view")  # as the indexing left it: a hook may have made or set it
         also = () if last else compiler.outside() + ([made] if made is not None else [])
@@ -170,10 +167,8 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
     except _Rollback as done:
         return done.wire
     finally:
-        if replaced is not None:
-            if "lens" in compiler.__dict__:
-                compiler.lens.close()
-            _REPLACEMENTS.reset(replaced)
+        if compiler is not None and "lens" in compiler.__dict__:
+            compiler.lens.close()
         scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
 
@@ -215,10 +210,6 @@ class Compiler(PresenceMixin):
         self.stood: dict[int, Item] = {}  # a wrapper's id -> the stand-in played in its place (`played`)
         if self.root_item is not None:
             self._index(self.root_item, None, 0)
-        # Each item's replacements, resolved once for the compile and judged as the SDK's own
-        # or not (`replacements`): presence and the proof of the live reads of points read it.
-        self.replacements = Replacements(core=self.core)
-        self.replacements.admit([*self.items, *self.__dict__.get("_wrappers", ())])
         self.intervals: dict[int, T.Interval] = {}
         self.cues: dict[tuple, T.Cue] = {}
         self.word_pins: list[late_cues.Pin] = []

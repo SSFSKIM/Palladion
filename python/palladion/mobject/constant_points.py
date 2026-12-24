@@ -22,10 +22,7 @@ points, no dash) of one subpath of whole cubic curves each starting exactly wher
 last ends, flat in its own coordinates (z = 0), read live (not `.animate`'s or
 `at_start`'s captured reads) through a view made from the handle as it stands, with no
 edit recorded on its view or an owner's view in the same step. A served read is proved
-only against SDK code identified by identity, and against the bytes the wire writes: the
-timeline's replacements are its compile's one answer per item (`timeline.replacements`),
-which presence reads too, and a scene any of whose items' `replaces` is not the SDK's own
-serves no read of points.
+only against SDK code identified by identity, and against the bytes the wire writes.
 
 **What the wire's proof requires** of each node a served read took, in the tree written:
 
@@ -40,9 +37,7 @@ serves no read of points.
   offset and any property not named count as changes. Its trim is whole, it has no dash;
 - no morph touches it: no animation of the timeline, a group included, whose
   replacements are not empty or cannot be read names a node whose drawn subtree meets the
-  node's own, no node of the tree draws a captured outline from or to one that does, and it draws none itself;
-- every item's `replaces` is the SDK's own (`timeline.replacements.judge`), at indexing
-  and wherever presence meets an item later.
+  node's own, no node of the tree draws a captured outline from or to one that does, and it draws none itself.
 
 **What the wire's second stage requires** (`check_written`), from the bytes written, of
 each served read's node: its path resource is the lowering of the points the read took;
@@ -163,7 +158,6 @@ _READS = _ByIdentity()
 # core scene -> what its timeline's compile hands the wire's proof (`check`)
 _COMPILED = _ByIdentity()
 _WRITING = [0]  # wires being written now: a read made meanwhile is refused (`serve`)
-_MISSING = object()
 
 
 class PointsReadRefused(DiagnosticError, NotImplementedError):
@@ -422,18 +416,17 @@ def _lowered(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 # -- the proof ----------------------------------------------------------------------------------
 class _Compiled:
     """What a timeline's compile hands the wire's proof: each animation whose replacements
-    are not empty, with the nodes it touches (None: they cannot be read), who wrote which
-    clip, and the compile's replacements (`timeline.replacements`), whose `untrusted`
-    presence may still add to after the early proof."""
+    are not empty, with the nodes it touches (None: they cannot be read), and who wrote which
+    clip."""
 
-    def __init__(self, morphs: list, authors: dict, replacements):
-        self.morphs, self.authors, self.replacements = morphs, authors, replacements
+    def __init__(self, morphs: list, authors: dict):
+        self.morphs, self.authors = morphs, authors
 
 
 def check(compiler) -> None:
     """The timeline's compile, once every clip is written: hands the wire's proof its
     animations, and refuses now the reads it can already see."""
-    done = _Compiled(_morphs(compiler), compiler.authors, compiler.replacements)
+    done = _Compiled(_morphs(compiler), compiler.authors)
     _COMPILED[compiler.core] = done
     _prove_early(compiler.core.root, done)
 
@@ -448,13 +441,7 @@ def check_wire(scene):
     """The proof, where the wire of the core scene `scene` is written: refuses each served
     read of a node in the tree written that the scene may draw otherwise. Returns what
     ends the writing (until then, a live read of points refuses)."""
-    from palladion.timeline import replacements
-
-    done = _COMPILED.pop(scene, None)
-    table = replacements.active()
-    if done is None and table is not None and table.core is scene:
-        done = _MISSING  # this scene's compile handed nothing: every read in the tree is refused
-    _prove_tree(scene.root, done)
+    _prove_tree(scene.root, _COMPILED.pop(scene, None))
     _WRITING[0] += 1
 
     def written() -> None:
@@ -678,13 +665,6 @@ def _prove(node, r: Read, done, morphed: set) -> None:
             f"{head}, and it is drawn on an in-world card ({card.type_name!r} above it), whose plane flattens what "
             "lies below it: the drawn path is not its points under the transform the read takes. Read a handle "
             "drawn on the screen, outside the card")
-    untrusted = done.replacements.untrusted if isinstance(done, _Compiled) else ()
-    if untrusted:
-        raise PointsReadRefused(
-            r.site,
-            f"{head}, and the scene plays a replacement that is not the SDK's own ({'; '.join(untrusted)}): a read of "
-            "points is served only against the SDK's own `replaces`, so this scene serves none. Make the swap with "
-            "the SDK's transforms (`ReplacementTransform`, `Transform`), whose replacements the proof reads")
     verbs, points = _lowered(r.points)
     got_v, got_p = getattr(node, "verbs", None), getattr(node, "points", None)
     if not (isinstance(got_v, np.ndarray) and got_v.dtype == np.uint8 and np.array_equal(got_v, verbs)
@@ -713,7 +693,7 @@ def _change(node, done, morphed: set) -> str | None:
         prop = getattr(clip.prop, "name", "?")
         if prop in KEEPS_GEOMETRY:
             continue
-        by = done.authors.get((id(node), prop), ()) if isinstance(done, _Compiled) else ()
+        by = done.authors.get((id(node), prop), ()) if done is not None else ()
         if by:
             return f"{type(by[0]).__name__}{_at(by[0])} writes its {prop}"
         return f"a {clip.kind} clip of its {prop} (written at {clip.site[0]}:{clip.site[1]})"
@@ -726,8 +706,6 @@ def _change(node, done, morphed: set) -> str | None:
     mine = {id(n) for n in _subtree(node)}
     if mine & morphed:
         return "a morph of the scene draws from it or to it"
-    if done is _MISSING:
-        return "the scene is being compiled and its animations were not handed to this proof (an internal error)"
     for item, touched in done.morphs if done is not None else ():
         if touched is None or mine & touched:
             return f"{type(item).__name__}{_at(item)} morphs it"
@@ -736,7 +714,7 @@ def _change(node, done, morphed: set) -> str | None:
 
 def _morphs(compiler) -> list:
     """`(item, ids of the nodes it touches)` for each item of the timeline, a group
-    included, whose replacements (the compile's one answer, `compiler.replacements`) are not
+    included, whose replacements are not
     empty: every node it names, either side, with what each draws. None where that cannot
     be read (it counts as touching every node)."""
     from palladion.core import Node
@@ -746,7 +724,7 @@ def _morphs(compiler) -> list:
     out = []
     for it in compiler.items:
         try:
-            pairs = list(compiler.replacements.of(it))
+            pairs = [tuple(p) for p in getattr(it, "replaces", tuple)()]
             if not pairs:
                 continue
             named = [m for m in getattr(it, "_handles", list)() if isinstance(m, Mobject)]

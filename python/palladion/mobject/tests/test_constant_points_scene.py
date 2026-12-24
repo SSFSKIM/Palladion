@@ -10,7 +10,6 @@ refused when the scene is compiled, at the read's line, naming what changes it.
 
 from __future__ import annotations
 
-import copy
 import json
 import re
 from pathlib import Path
@@ -390,9 +389,6 @@ def test_a_read_of_a_line_with_tips_or_through_a_stale_view_keeps_its_refusal() 
         b.live.get_start()
 
 
-UNTRUSTED = "the scene plays a replacement that is not the SDK's own "
-
-
 class _Swap(P.AnimationGroup):
     """A group that declares its own replacement: `b` takes `a`'s slot."""
 
@@ -414,9 +410,8 @@ def test_a_group_that_declares_its_own_replacement_refuses_the_read() -> None:
     scene = Scene(fps=10)
     scene.add(a, d)
     scene.timeline = Sequential(_Swap(P.Wait(1), pair=(b, a)))
-    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_Swap at .* declares its own `replaces`\)") as raised:
+    with pytest.raises(NotImplementedError, match="_Swap .*morphs it") as raised:
         scene.to_wire()
-    assert "Make the swap with the SDK's transforms" in str(raised.value)
     _at_line(str(raised.value), "get_end", read)
 
 
@@ -590,7 +585,7 @@ def _group_swap():
     scene = Scene(fps=10)
     scene.add(a, d)
     scene.timeline = Sequential(_Swap(P.Wait(1), pair=(b, a)))
-    return scene, UNTRUSTED + r"\(_Swap at .* declares its own `replaces`\)", a
+    return scene, "_Swap .*morphs it", a
 
 
 def _shared_node():
@@ -637,181 +632,6 @@ def test_the_wires_proof_alone_refuses_what_the_compile_would(make, monkeypatch)
     with pytest.raises(NotImplementedError, match=match):
         scene.to_wire()
     assert len(raised) == 1 and re.search(match, str(raised[0]))  # refused by the wire's proof
-
-
-# -- replacements trusted only from the SDK's own code, by identity (C3's ruling) ----------------
-class _LateSwap(P.AnimationGroup):
-    """Declares a replacement only once presence has asked what it introduces."""
-
-    def __init__(self, *members, pair=()):
-        super().__init__(*members)
-        self._pair = pair
-
-    def introduces(self):
-        self.swap = True
-        return []
-
-    def replaces(self):
-        return [self._pair] if getattr(self, "swap", False) else []
-
-
-def _swapped(item_of):
-    """A read of `a` and an item from `item_of(a, b)` that may swap `b` into `a`'s slot."""
-    a, b = P.Line(P.LEFT, P.RIGHT), P.Line(P.DOWN, P.UP)
-
-    def read():
-        return a.live.get_end()
-
-    d = P.Dot().move_to(read())
-    scene = Scene(fps=10)
-    scene.add(a, d)
-    scene.timeline = Sequential(item_of(a, b))
-    return scene, read
-
-
-def test_a_replaces_set_on_the_instance_serves_no_read() -> None:
-    def swap_of(a, b):
-        swap = _LateSwap(P.Wait(1), pair=(b, a))
-        swap.replaces = swap.replaces  # an attribute of its own, which no compile may cache over
-        return swap
-
-    scene, read = _swapped(swap_of)
-    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_LateSwap at .* carries a `replaces` set on the "
-                       "instance") as raised:
-        scene.to_wire()
-    _at_line(str(raised.value), "get_end", read)
-
-
-class _Retarget(P.AnimationGroup):
-    """Its pair is a list, which its `introduces()` points at the read line."""
-
-    def __init__(self, *members, pair, to):
-        super().__init__(*members)
-        self._pair, self._to = pair, to
-
-    def introduces(self):
-        self._pair[1] = self._to
-        return []
-
-    def replaces(self):
-        return [self._pair]
-
-
-def test_a_pair_mutated_by_introduces_serves_no_read() -> None:
-    scene, read = _swapped(lambda a, b: _Retarget(P.Wait(1), pair=[b, P.Square()], to=a))
-    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_Retarget at .* declares its own `replaces`"):
-        scene.to_wire()
-
-
-class _Late(Animation):
-    def __init__(self, run_time, pair):
-        super().__init__(run_time=run_time)
-        self._pair = pair
-
-    def replaces(self):
-        return [self._pair]
-
-
-class _SwapsAMember(P.AnimationGroup):
-    """Answers its members' replacements, then swaps a member that replaces the read line."""
-
-    def __init__(self, *members, late):
-        super().__init__(*members)
-        self._late = late
-
-    def replaces(self):
-        out = super().replaces()
-        self.animations[0] = self._late
-        return out
-
-
-def test_a_member_swapped_in_while_replacements_are_read_serves_no_read() -> None:
-    scene, read = _swapped(lambda a, b: _SwapsAMember(P.Wait(1), late=_Late(1, (b, a))))
-    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_SwapsAMember at .* declares its own `replaces`"):
-        scene.to_wire()
-
-
-class _Copying(_Swap):
-    """Keeps a copy of itself, taken while a compile runs."""
-
-    kept: list = []
-
-    def introduces(self):
-        _Copying.kept.append(copy.copy(self))
-        return []
-
-    def replaces(self):
-        return [self._pair] if self._pair else []
-
-
-def test_a_copy_taken_during_a_compile_carries_nothing_of_it() -> None:
-    from palladion.core import scene as core_scene
-
-    group, kept = P.AnimationGroup(P.Wait(1)), []
-    first = Scene(fps=10)
-    first.add(P.Line(P.LEFT, P.RIGHT))
-    first.timeline = Sequential(group, _Copying(P.Wait(1), pair=()))
-
-    def keep(_scene):
-        kept.append(copy.copy(group))
-
-    core_scene.WIRE_CHECKS.append(keep)
-    try:
-        first.to_wire()
-    finally:
-        core_scene.WIRE_CHECKS.remove(keep)
-    assert "replaces" not in vars(kept[0]), "a copy of the SDK's group carries the compile's replacements"
-    late = _Copying.kept.pop()
-    assert "replaces" not in vars(late)
-    a, b = P.Line(P.LEFT, P.RIGHT), P.Line(P.DOWN, P.UP)
-    late._pair = (b, a)  # its own replacement now names the line read
-
-    def read():
-        return a.live.get_end()
-
-    d = P.Dot().move_to(read())
-    second = Scene(fps=10)
-    second.add(a, d)
-    second.timeline = Sequential(late)
-    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_Copying at .* declares its own `replaces`"):
-        second.to_wire()
-
-
-class _Fixed(P.AnimationGroup):
-    """A `replaces` no compile can set: a read-only property."""
-
-    @property
-    def replaces(self):
-        return lambda: []
-
-
-def test_a_read_only_replaces_compiles_and_serves_no_read() -> None:
-    plain = Scene(fps=10)
-    plain.add(P.Line(P.LEFT, P.RIGHT))
-    plain.timeline = Sequential(_Fixed(P.Wait(1)))
-    plain.to_wire()  # nothing is installed on an item, so nothing fails to install
-    scene, read = _swapped(lambda a, b: _Fixed(P.Wait(1)))
-    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_Fixed at .* declares a property `replaces`"):
-        scene.to_wire()
-
-
-def test_the_sdks_own_replacements_are_trusted_and_read_once() -> None:
-    """A morph of the SDK, in an SDK group: trusted, its pairs a frozen tuple, read once per
-    compile whatever later asks say."""
-    from palladion.timeline import replacements as R
-
-    a, b = P.Line(P.LEFT, P.RIGHT), P.Line(P.DOWN, P.UP)
-    rt = P.ReplacementTransform(b, P.Square())
-    g = P.AnimationGroup(P.Wait(1), rt)
-    assert R.judge(g) == ("group", None) and R.judge(rt) == ("morph", None)
-    assert R.judge(P.Wait(1))[1] is None
-    table = R.Replacements()
-    table.admit([g, rt])
-    assert table.untrusted == []
-    got = table.of(g)
-    assert isinstance(got, tuple) and all(isinstance(p, tuple) for p in got)
-    g.animations.append(_Late(1, (b, a)))  # a member added after the first ask: the answer holds
-    assert table.of(g) is got and table.untrusted == []
 
 
 # -- the written stage checks what the renderer applies (C3's ruling) ---------------------------
@@ -950,38 +770,8 @@ def test_a_transform_track_on_the_parent_added_after_the_proof_is_followed(pld_i
     assert moved  # the parent's tracks moved the line, and the dot with it
 
 
-class _Unhashable:
-    """A `replaces` descriptor that defines equality and so has no hash (as a dataclass's)."""
-
-    def __init__(self, pairs=()):
-        self.pairs = pairs
-
-    def __eq__(self, other):
-        return isinstance(other, _Unhashable)
-
-    __hash__ = None
-
-    def __get__(self, obj, owner=None):
-        return self if obj is None else (lambda: list(self.pairs))
-
-
-class _Described(P.Wait):
-    replaces = _Unhashable()
-
-
-def test_an_unhashable_replaces_compiles_and_serves_no_read() -> None:
-    plain = Scene(fps=10)
-    plain.add(P.Line(P.LEFT, P.RIGHT))
-    plain.timeline = Sequential(_Described(1))
-    plain.to_wire()  # no read: the scene compiles as written
-    scene, read = _swapped(lambda a, b: _Described(1))
-    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_Described at .* declares its own `replaces`"):
-        scene.to_wire()
-
-
 class _SwapsAtCheck(P.Wait):
-    """Inherits the SDK's `replaces`, then sets one of its own on the instance at `_check`,
-    after the compile's indexing has judged it."""
+    """Inherits the SDK's `replaces`, then sets one of its own on the instance at `_check`."""
 
     def __init__(self, *args, pair, **kw):
         super().__init__(*args, **kw)
@@ -992,17 +782,8 @@ class _SwapsAtCheck(P.Wait):
         self.replaces = lambda: [self._pair]
 
 
-def test_a_replaces_set_at_check_serves_no_read() -> None:
-    scene, read = _swapped(lambda a, b: _SwapsAtCheck(1, pair=(b, a)))
-    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_SwapsAtCheck at .* carries a `replaces` set on "
-                       "the instance") as raised:
-        scene.to_wire()
-    _at_line(str(raised.value), "get_end", read)
-
-
 def test_presence_draws_a_replaces_set_at_check() -> None:
-    """Presence reads the swap the item declares when it is resolved, as it does a group's
-    own `replaces`, not the SDK's `replaces` the item had at indexing."""
+    """Presence reads the swap the item declares by then, as it does a group's own `replaces`."""
     from palladion.timeline.tests.listdiff import Read, solve
     from palladion.timeline.tests.wiremodel import Model
 

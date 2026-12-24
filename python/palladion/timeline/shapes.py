@@ -524,7 +524,7 @@ class Shapes:
         """Refuses what changes an object, or what holds it, while a replacement of it runs, where that does not reach
         what stands in its place: it began before (`Lens._in_place` has the rest), or changes a part of it."""
         c, item = self.compiler, shape.item
-        for target, source in () if shape.stays else c.replacements.of(item):
+        for target, source in () if shape.stays else item.replaces():
             gone, kept = ([n for h in m.get_family() if h.node is not None for n in _subtree(h.node)] for m in (source, target))
             kept = {id(x) for n in kept for x in _above(n)}
             for n in {id(x): x for n in gone for x in _above(n) if id(x) not in kept and x is not c.core.root}.values():

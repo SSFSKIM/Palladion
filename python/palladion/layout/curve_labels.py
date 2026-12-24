@@ -867,7 +867,7 @@ def _changes(compiler):
     for item in compiler.items:
         if not isinstance(item, Animation):
             continue
-        swaps, late = compiler.replacements.of(item), [h for h, _ in item.introduces_at_end()]
+        swaps, late = item.replaces(), [h for h, _ in item.introduces_at_end()]
         joins = item._presence()[0] if getattr(item, "_layout_calls", None) else ()  # a pose of a container
         for at, handles in (("start", [*item.introduces(), *(h for h, _ in swaps), *late, *joins]), ("end", late),
                             ("off", [*item.removes(), *(h for _, h in swaps)])):

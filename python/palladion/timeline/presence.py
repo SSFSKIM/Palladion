@@ -518,8 +518,7 @@ class PresenceMixin:
             only = self.presence_methods.get(id(item))
             if only is not None and name not in only:
                 return []
-            # replacements: the compile's one answer per item, which the proof of points reads too
-            return list(self.replacements.of(item)) if name == "replaces" else getattr(item, name)()
+            return list(getattr(item, name)())
 
         # Each top node's own introductions and removals (an owner brought on as a frame only
         # is not introduced), in authored order, to tell whether an introduction finds it on
