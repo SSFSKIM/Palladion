@@ -297,6 +297,11 @@ enum class Mutation : std::uint8_t {
   WindowOpensAtOnce,         // a stream's later positions start beside its first                        -> window
   WindowOpensAtSubmit,       // ... once the first one's round is submitted                              -> window
   WindowOpensAtRetry,        // ... once its first retry is made, whatever that one has yet to learn      -> window
+  StartOpensAtOnce,          // what follows a start (StreamSpec::starts) is made beside it              -> start
+  StartOpensAtSubmit,        // ... once the start's round is submitted                                  -> start
+  StartWaitsItsTurn,         // a start is submitted after the frames before it                          -> start
+  StartRefusedIsPassed,      // ... goes first, but where it gets no credit they take what there is       -> start
+  ExtendDropsStarts,         // a stream that grows doesn't hear which of its new positions are starts   -> start
   SecondWaits,               // a second master submission waits beyond T_q                              -> credit
   WaitsBesideEdit,           // one waits beyond T_q while an edit job is live                           -> credit
   WaitsInQuiet,              // ... or before editQuietNs have passed since the last one                 -> credit
@@ -483,6 +488,10 @@ struct StreamSpec {
   std::uint32_t positions = 0;
   std::uint32_t ring = 0;  // surfaces in the sink's ring (0: the sink reads bytes)
   bool open = false;       // `positions` are its first ones, and Extend tells of more
+  // The positions, rising, whose frames begin something of a size nobody has learned: a film's cut into a shot in 3D. What
+  // follows one, up to the next, is described and no more until a round of it is clean, and it is submitted before
+  // every other frame of its class but the winner's. The stream's own first position is Config::firstAlone's.
+  std::vector<std::uint32_t> starts = {};
 };
 
 struct JobSpec {
@@ -585,7 +594,8 @@ struct Event {
     HoldReleased,    // att, frame: the readback holds it kept for its output out of that (released) frame are dropped, its
                      // commit's I/O ended or DiscardHold ran; value = the charge that came back; reported after the drop
     LetGoIdle,       // every resident range that no described position names and no attempt holds is given up
-    Extend,          // job, stream (of the job); an open stream has value positions in all; flag: no more will come
+    Extend,          // job, stream (of the job); an open stream has value positions in all; flag: no more will come;
+                     // starts: of the new ones (StreamSpec::starts)
   };
   Kind kind = Kind::AddJob;
   JobId job = 0;
@@ -619,6 +629,7 @@ struct Event {
   std::shared_ptr<const RangeSet> set;  // Described: null where the position needs none
   std::vector<Req> detached;  // Reclaimed: no Room was or can still be posted for these obsolete subscriptions
   std::vector<Req> copies;
+  std::vector<std::uint32_t> starts;  // Extend
   std::string text;
   std::vector<IncidentNote> incidents;  // CountRead under final settlement: the incidents counted since the last read
   std::uint64_t ns = 0;  // when the world saw it (the record's timestamps; the core reads no clock)
@@ -656,7 +667,7 @@ struct Effect {
     Reclaim,      // req: Device::reclaim(); flag: winner's Device pressure (evict first, then take one snapshot)
     SetLimit,     // value: the master class's frame budget limit (S5's edit reserve: Budget::setLimit on its child)
     // Pool (each holds its attempt's effect lease until answered)
-    Describe,     // job, stream, pos
+    Describe,     // job, stream, pos; flag = its attempt waits for the start before it (StreamSpec::starts)
     Instantiate,  // job, att, req; flag = cold (demands first); lastAsk
     Retry,        // job, att, req
     Prepare,      // att, req, unit
@@ -1176,6 +1187,7 @@ class Core {
     AttemptId current = 0;
     bool described = false, describing = false, committed = false, stopped = false;
     bool tried = false;  // an attempt of it was started: the next is cold
+    bool shown = false;  // a round of it was clean, so what its frame needs is learned, whatever becomes of the attempt
     SetId set = 0;  // the ranges its frame needs; live (sets_) until the position is committed or stopped
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
     std::uint32_t refusals = 0;  // attempts refused before recording (not placement refusals)
@@ -1215,6 +1227,7 @@ class Core {
     Counted<std::vector<Position>> positions;
     std::uint32_t head = 0, committed = 0;  // the first position not committed; how many are
     bool open = false;                      // more positions may come (StreamSpec::open)
+    std::vector<std::uint32_t> starts;      // StreamSpec::starts, and what Extend added
     std::uint32_t ring = 0;
     enum class Surf : std::uint8_t { Free, Held, Bound, Consumer } ;
     std::vector<Surf> surfaces;
@@ -1456,6 +1469,10 @@ class Core {
   void commitHeads();
   void startAttempts();
   bool windowOpen(const Stream& st, std::uint32_t end) const;  // Config::firstAlone
+  // StreamSpec::starts: whether `pos` waits for the verdict of the start before it, and whether `a` is one others wait for.
+  bool behindStart(const Stream& st, std::uint32_t pos) const;
+  bool leadsShot(const Attempt& a) const;
+  bool passedByStart(const Attempt& a) const;  // ... and whether one that is recorded is submitted before `a`
   bool winnerCover(Attempt& w, std::uint64_t need);  // revoke others for `need` bytes; false: nothing independent
   void coverWinner();  // the winner's outstanding waits, judged again
   void onLoad(const Event&);

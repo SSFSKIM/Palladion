@@ -255,7 +255,10 @@ def main() -> int:
                 hold(result["encode"]["bits"] == 10 and result["encode"]["renderer"] == "loop", f"{what}: 10 bits by the frame loop")
                 stated, display = told(video)
                 stream = video.with_suffix(".hevc")
-                out_of([tool("ffmpeg"), "-v", "error", "-y", "-i", video, "-map", "0:v:0", "-c", "copy", "-f", "hevc", stream])
+                # Its filter by name: ffmpeg takes a first slice of 256 to 511 bytes, whose length begins 00 00 01, for Annex B
+                # and copies the .mp4's units as they are.
+                out_of([tool("ffmpeg"), "-v", "error", "-y", "-i", video, "-map", "0:v:0", "-c", "copy", "-bsf:v", "hevc_mp4toannexb",
+                        "-f", "hevc", stream])
                 for file in (video, stream):
                     s, d = told(file)
                     got = tuple(s.get(k, "") for k in ("color_range", "color_space", "color_transfer", "color_primaries", "chroma_location"))

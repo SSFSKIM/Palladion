@@ -5,6 +5,7 @@
 #include "flow.h"
 #include "verdicts.h"
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -204,14 +205,48 @@ TEST(Child, LoseCompletionSignal) {
     ADD_FAILURE() << "a submission whose completion was never signalled completed";
 }
 
+// A dispatch that outlasts the watchdog's bound, between two short ones, on a CPU driver alone: no GPU is stalled for a
+// test. One thread group, so one core, for as long as the process lives.
+TEST(Child, StallsInADispatch) {
+    const char* v = std::getenv("PALLADION_GPU_CHILD");
+    if (!v || std::string(v) != "stall") GTEST_SKIP() << "run by Hooks.AStallEndsAtItsBoundWhetherOrNotTheDriverGivesTheMarks";
+    PLD_GPU_OPEN(d, testkit::options());
+    ASSERT_EQ(d->facts().executor, Executor::Cpu);
+    auto quick = d->computePipeline({shaders::basics(), "csWrite", "quick work"});
+    auto endless = d->computePipeline({shaders::basics(), "csWrite", "endless work"});
+    ASSERT_TRUE(quick && endless);
+    Builder b;
+    const uint32_t S = b.scratch(64 * 4);
+    for (int i = 0; i < 3; ++i) b.compute({{S, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto f = testkit::admit(*d, g);
+    ASSERT_TRUE(f);
+    auto r = d->record(f, g);
+    for (uint32_t i = 0; i < 3; ++i) {
+        PassEncoder* e = r->list(0)->compute(i);
+        ASSERT_TRUE(e);
+        WritePush w;
+        w.dst = e->address(0), w.n = 64, w.iters = i == 1 ? ~0u : 1;
+        for (int k = 0; k < (i == 1 ? 1 : 200); ++k) e->dispatch(i == 1 ? endless.get() : quick.get(), &w, sizeof w, 1);
+        e->end();
+    }
+    ASSERT_TRUE(r->list(0)->end());
+    const SegmentRef ref{r, 0};
+    d->wait(d->submit({&ref, 1}));
+    ADD_FAILURE() << "the long dispatch ended before the watchdog's bound";
+}
+
 // Runs `args` (its program first) with this process's environment less PALLADION_GPU_CHILD, plus `extra`, its stdout
 // and stderr to `log`; the status waitpid gave, -1 when it ran past `limit` (and was stopped, by its pid), -2 when it
 // did not start.
 int runProgram(std::vector<std::string> args, const std::string& log, std::chrono::seconds limit,
                const std::vector<std::string>& extra) {
     std::vector<std::string> env;
+    const auto set = [&](const char* e) {  // by `extra`, in place of this process's
+        return std::ranges::any_of(extra, [&](const std::string& x) { return std::strncmp(e, x.c_str(), x.find('=') + 1) == 0; });
+    };
     for (char** e = environ; *e; ++e)
-        if (std::strncmp(*e, "PALLADION_GPU_CHILD=", 20) != 0) env.push_back(*e);
+        if (std::strncmp(*e, "PALLADION_GPU_CHILD=", 20) != 0 && !set(*e)) env.push_back(*e);
     for (const auto& x : extra) env.push_back(x);
     std::vector<char*> argv, envp;
     for (auto& a : args) argv.push_back(a.data());
@@ -261,14 +296,37 @@ TEST(Hooks, ALostCompletionSignalEndsInTheWatchdog) {
     if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
     const std::string log = scratchDir() + "/watchdog-child.log";
     const auto t0 = Clock::now();
-    const int status = runChild("Child.LoseCompletionSignal", "lose", log, std::chrono::seconds(60));
+    const int status = runChild("Child.LoseCompletionSignal", "lose", log, std::chrono::seconds(60), {"PALLADION_MARKS=1"});
     const double seconds = std::chrono::duration<double>(Clock::now() - t0).count();
     const std::string out = slurp(log);
     ASSERT_NE(status, -1) << "the child ran past 60 s: the watchdog did not end it\n" << out;
     EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << "status " << status << "\n" << out;
     EXPECT_NE(out.find("watchdog"), std::string::npos) << out;
     EXPECT_GE(seconds, 19.0);
+    // Its work ended, though the signal was lost, so its one mark is done (Vulkan's where a timestamp follows its work:
+    // watchdog.h, marksAsked).
+    const size_t marks = out.find("] marks: submission 1: 1 of 1 done\n");
+    if (testkit::executor() == "metal" || testkit::executor() == "kosmickrisp") EXPECT_EQ(marks, std::string::npos) << out;
+    else EXPECT_LT(marks, out.find("] watchdog: submission 1 ")) << "the marks come before the watchdog's line\n" << out;
     std::printf("[gpu-battery] %s: the watchdog ended the child after %.1f s\n", testkit::executor().c_str(), seconds);
+}
+
+// Marks never hold the watchdog's abort: while a dispatch runs, lavapipe (Mesa 25.3) does not return from the read of a
+// query, so the process ends saying that they were not read. A driver that does return, as NVIDIA's, names the dispatch.
+TEST(Hooks, AStallEndsAtItsBoundWhetherOrNotTheDriverGivesTheMarks) {
+    if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
+    if (testkit::executor() != "lavapipe") GTEST_SKIP() << "a stall is made on the CPU driver alone";
+    const std::string log = scratchDir() + "/marks-child.log";
+    const int status = runChild("Child.StallsInADispatch", "stall", log, std::chrono::seconds(100), {"PALLADION_MARKS=1"});
+    const std::string out = slurp(log);
+    EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << "status " << status << "\n" << out;
+    const size_t marks = std::min(out.find("] marks: not read within 2 s"),
+                                  out.find("] marks: submission 1: 200 of 401 done; the first not done is number 201, "
+                                           "endless work\n"
+                                           "    done      quick work x 200\n"
+                                           "    not done  endless work\n"
+                                           "    not done  quick work x 200\n"));
+    EXPECT_LT(marks, out.find("] watchdog: submission 1 ")) << out;
 }
 
 // Timestamps bracket the work between them: the interval between a Timestamp pass before a kernel and one after it

@@ -13,7 +13,6 @@
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/worker.h"
-#include "palladion/render/tier0/strips.h"
 #include "palladion/scene/encoder.h"
 
 namespace palladion::render::coverage2d {
@@ -198,7 +197,7 @@ const StepData* FrameData::build(const ir::Hash& step, const regions::FrameConte
     try {
       std::call_once(once_, [&] {
         drawn_ = std::make_unique<const CpuFrame>(drawn(), int(context.settings.output_width), int(context.settings.output_height),
-                                                  context.resources, tier0::kFlattenTolerance, Keys::Write, reuse_, outlines_, soft_.get(),
+                                                  context.resources, kCurveTolerance, Keys::Write, reuse_, outlines_, soft_.get(),
                                                   layers_ ? std::shared_ptr<const std::vector<StepLayers>>(layers_, &layers_->read) : nullptr);
       });
       regions::WorkerLease lease;
@@ -236,7 +235,7 @@ const FrontData* FrameData::front(const ir::Hash& step, const regions::FrameCont
     auto& u = s->front.upload;
     try {
       u = bin::build(*drawn(), s->front.step, int(context.settings.output_width), int(context.settings.output_height),
-                     context.resources, tier0::kFlattenTolerance, paths_.get(), true, soft_.get(), &resident_,
+                     context.resources, kCurveTolerance, paths_.get(), true, soft_.get(), &resident_,
                      read(s->front.step));
     } catch (const std::exception& e) {
       u = {};
@@ -270,6 +269,13 @@ std::optional<Overlay> FrameData::laid(const ir::Hash& step, const regions::Fram
 uint64_t FrameData::points(const ir::Hash& step, const regions::FrameContext& context) const {
   const Slot* s = slot(step);
   return s ? bin::drawn_points(*drawn(), s->front.step, context.resources) : 0;
+}
+
+uint64_t FrameData::points(const regions::FrameContext& context) const {
+  std::call_once(points_once_, [&] {
+    for (const auto& s : slots_) points_ += bin::drawn_points(*drawn(), s->front.step, context.resources);
+  });
+  return points_;
 }
 
 const FrontData* FrameData::find_front(const ir::Hash& step) const {
