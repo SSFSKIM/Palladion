@@ -52,7 +52,9 @@ float inverseOf(float b) {
 float3 shownLight(float3 light, float peak) {
     const float over = max(max(pastWhite(light.x), pastWhite(light.y)), pastWhite(light.z));
     if (over == 0.0) return light;
-    float3 x = light + runOver(over);
+    // From nothing where a channel is below it: a strong colour far above white is, once it is made more saturated.
+    const float more = runOver(over);
+    float3 x = float3(light.x > 0.0 ? light.x + more : more, light.y > 0.0 ? light.y + more : more, light.z > 0.0 ? light.z + more : more);
     const float room = peak - 1.0;
     if (room > 0.0)
         [ForceUnroll] for (uint i = 0; i < 3u; ++i) {

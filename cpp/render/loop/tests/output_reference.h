@@ -10,7 +10,7 @@
 //           saturate maps it; below 0 (and -0) 0; above 1 (and +inf) 255. Bytes R, G, B, then 255.
 //   Light above white  (every kind, before its encoding, each channel's light in the output's primaries.) Where no channel is above
 //           1 it stays as it is. Else, with `over` the most that a channel has past 1 (its light taken as at most 65504, a NaN's
-//           as none), each gets 0.035 over e^(-over / 40) more, and then what it has past 1, d, becomes room d / (room + d),
+//           as none), each gets 0.035 over e^(-over / 40) more (one below 0 from 0), and then what it has past 1, d, becomes room d / (room + d),
 //           room = the output's peak less 1; an output whose peak is 1 stops there. In binary32, in this order: fade =
 //           max(1 - over (1 / 10240), 0), squared eight times; more = (0.035 over) fade; 1 + (room d) inverse, inverse being
 //           three steps r = r (2 - b r) from the float of bits 0x7EF311C3 less those of b = room + d.

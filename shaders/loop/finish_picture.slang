@@ -47,13 +47,17 @@ float3 decodeLight(float3 v) { return float3(decodeOne(v.x), decodeOne(v.y), dec
 float lumaOf(float3 v) { return (v.x * 0.2126 + v.y * 0.7152) + v.z * 0.0722; }
 
 // The glow's grid read by a cubic spline, in four of the sampler's reads: straight lines between its cells would show as bands.
+// A sampler places its read in 256ths of a cell. So they are chosen in 256ths, and what each counts for is chosen after them so
+// that the four together lie at the pixel to the last bit: else the glow would shake as its light moves.
 float3 glowAt(Finish f, uint2 xy) {
     const float2 at = (float2(xy) + 0.5) * f.glowCell + float(GLOW_PAD);
     const float2 cell = floor(at - 0.5) + 0.5, t = at - cell, u = 1.0 - t;
     const float2 w0 = u * u * u * (1.0 / 6.0), w3 = t * t * t * (1.0 / 6.0);
     const float2 w1 = 2.0 / 3.0 - t * t * (1.0 - 0.5 * t);
-    const float2 a = w0 + w1, b = 1.0 - a;
-    const float2 low = (cell - 1.0 + w1 / a) * f.glowTexel, high = (cell + 1.0 + w3 / b) * f.glowTexel;
+    const float2 l = floor(w1 / (w0 + w1) * 256.0 + 0.5) * (1.0 / 256.0), h = floor(w3 / (1.0 - w0 - w1) * 256.0 + 0.5) * (1.0 / 256.0);
+    const float2 b = (t + 1.0 - l) / (2.0 + h - l), a = 1.0 - b;
+    // Just past the 256th, for a sampler that cuts off where others round.
+    const float2 low = (cell - 1.0 + l + 1.0 / 2048.0) * f.glowTexel, high = (cell + 1.0 + h + 1.0 / 2048.0) * f.glowTexel;
     const float3 top = f.glow.SampleLevel(f.smooth, low, 0).rgb * a.x + f.glow.SampleLevel(f.smooth, float2(high.x, low.y), 0).rgb * b.x;
     const float3 bottom = f.glow.SampleLevel(f.smooth, float2(low.x, high.y), 0).rgb * a.x + f.glow.SampleLevel(f.smooth, high, 0).rgb * b.x;
     return top * a.y + bottom * b.y;

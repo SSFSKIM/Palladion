@@ -53,7 +53,7 @@ Rgb shown(Rgb v, float peak) {
   for (int i = 0; i < 8; ++i) fade *= fade;
   const float more = (0.035f * over) * fade, room = peak - 1.0f;
   for (float* x : {&v.r, &v.g, &v.b}) {
-    *x += more;
+    *x = *x > 0.0f ? *x + more : more;
     const float d = past_white(*x);
     if (!(room > 0.0f) || !(d > 0.0f)) continue;
     const float b = room + d;
@@ -258,7 +258,7 @@ std::array<double, 3> exact_shown(std::array<double, 3> light, double peak) {
   if (over <= 0) return light;
   const double room = peak - 1;
   for (double& x : light) {
-    x += 0.035 * over * std::exp(-over / 40);
+    x = std::max(x, 0.0) + 0.035 * over * std::exp(-over / 40);
     if (x > 1) x = room > 0 ? 1 + room * (x - 1) / (room + x - 1) : 1;
   }
   return light;
