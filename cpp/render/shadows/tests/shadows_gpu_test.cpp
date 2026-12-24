@@ -281,7 +281,7 @@ TEST(ShadowsGpu, AShapeThatChangesDoesNotShadeItself) {
 TEST(ShadowsGpu, TwoRaysSeeClearGlassThroughTheWholeShutter) {
   PLD_SHADOWS_OPEN(dev);
   World w(*dev);
-  w.ask->width = 320, w.ask->height = 180, w.ask->whole = true, w.ask->step = 2, w.ask->rays = kRays[1];
+  w.ask->width = 320, w.ask->height = 180, w.ask->whole = true, w.ask->step = 2, w.ask->rays = kRays[2];
   ASSERT_EQ(w.ask->rays.shared, 2u);
   ASSERT_NO_FATAL_FAILURE(w.open(8));
   // A pane as wide as the picture that covers the middle for half of the shutter; and one that never moves is far off it.
