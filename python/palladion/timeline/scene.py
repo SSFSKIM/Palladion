@@ -111,6 +111,7 @@ class Scene:
         self._plays: list = []
         self._play_root = None
         self._script = None
+        self._early = None  # what starts `--at`'s frame once the plays reach it (`runner/early.py`)
         self._made_site = call_site()
         _drop_script(self)  # a new scene is a new script: another scene's script state answers none of it
         theme = current_theme()
@@ -138,7 +139,6 @@ class Scene:
             self._camera_handle = camera._give(self)
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
-        self._in_front = None  # the foreground at the script's line, once a line after a play changed it
         self.narrations: list = _ScoreList()
         self.generated: list = _ScoreList()  # images and videos (`image`, `video`), in declaration order
         self._sounds: list = _ScoreList()  # `add_sound`, in script order
@@ -374,6 +374,11 @@ class Scene:
         from .animation import _take_tree
         from .script_state import ScriptState
 
+        if self._script is not None and self._script.facts.unlisted:
+            from .regroup import list_anew
+
+            for named in list_anew(self._script, item):
+                self._at_line(named)
         stack = [item]
         while stack:  # each item of the play names it: an edit of what it took says so
             it = stack.pop()
@@ -390,6 +395,12 @@ class Scene:
         plain_reads.HOOK[0] = self._script  # this scene's script state answers reads from now on
         self._script.played(item)
         self._plays.append(item)
+        if len(self._plays) == 1 and any(a.startswith("--at") for a in sys.argv[1:]):
+            from palladion.runner.early import of
+
+            self._early = of(self)
+        if self._early is not None and not self._early.played(item):
+            self._early = None
 
     def add(self, *mobjects) -> Scene:
         """Puts `mobjects` (each with its family; a collection's members) on screen from
@@ -492,20 +503,9 @@ class Scene:
     def remove_foreground_mobject(self, mobject) -> Scene:
         return self.remove_foreground_mobjects(mobject)
 
-    def _foreground_says(self, item) -> None:
-        """Has the foreground, as `item`, which a line or a `Do` played, leaves it."""
-        from palladion.animation.remove import Remove
-
-        gone = isinstance(item, Remove)
-        said = False if gone else next((v for what, _, v in item._said() if what == "foreground"), None)
-        if said is not None:
-            given = vars(item).get("_subjects_given") or item.mobjects
-            left = _restructured(self.foreground_mobjects, {id(m) for m in given} if said or gone else _families(given))
-            self._in_front = left + list(given) if said else left
-
     @property
     def foreground_mobjects(self) -> list:
-        return list(self._foreground if self._in_front is None or plain_reads._OFF else self._in_front)
+        return list(self._foreground) if self._script is None or plain_reads._OFF else self._script.facts.foreground()
 
     def remove(self, *mobjects) -> Scene:
         """Takes `mobjects` off the lists as Manim's `Scene.remove` does (its

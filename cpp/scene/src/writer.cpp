@@ -2574,14 +2574,14 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
   auto emit = [&](std::uint32_t i) {
     const eval::NodePrep& p = prep(i);
     if (!p.draws_2d() || p.embedding != S::Embedding::Screen) return;
-    if (p.layered && o_.record_resident[i]) return;  // its item only says whether it stands apart; a run has its records
-    if (ctx_.check) walked.push_back(i);
     if (o_.record_resident[i]) {
+      if (p.layered) return;  // its item only says whether it stands apart; a run has its records
       // The walk holds a node with resident records only in a run (open.cpp: a Node item has none,
       // and a Check item's paint step varies, so its node does).
       std::fprintf(stderr, "palladion: N1's paint walk reached node %u, whose records are resident, outside a run\n", i);
       std::abort();
     }
+    if (ctx_.check) walked.push_back(i);
     // A varying node: its records from this scene's previous instant unless a step of it ran
     // since, or something else they read changed (Kept); else written again into a block of its own.
     const std::size_t slot = std::size_t(o_.draw_slot[i]);
@@ -2645,9 +2645,10 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
                     o_.run_nodes.begin() + o_.run_starts[run] + to);
   };
 
-  // A flat layer that stands apart, written anew: a piece for each node of it that draws.
+  // A flat layer that stands apart, written anew: a piece for each node of it that draws. Out of line, or the walk, which
+  // every scene pays for, is slower by it.
   bool passed_over = false;
-  auto apart = [&](std::uint32_t top) {
+  auto apart = [&](std::uint32_t top) __attribute__((noinline)) {
     passed_over = true;
     auto block = std::make_shared<std::vector<Draw2>>();
     std::vector<std::pair<std::uint32_t, std::uint32_t>> drew;  // a node, and how many

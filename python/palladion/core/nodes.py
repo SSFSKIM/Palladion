@@ -535,7 +535,7 @@ class Node:
             n, parent = stack.pop()
             c = object.__new__(type(n))
             for k, v in vars(n).items():
-                if k not in ("parent", "children", "_clips"):
+                if k not in ("parent", "children", "_clips", "_tracked"):  # its reads (`ValueTracker`) are of this one
                     setattr(c, k, _copied_value(v))
             c.key, c.site, c.parent, c.children, c._clips = None, site, parent, [], []
             if keep_clip is not None:
