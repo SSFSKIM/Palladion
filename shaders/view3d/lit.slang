@@ -7,7 +7,7 @@ import palladion.shader;
 #endif
 #include "lamps_of.slang"
 
-struct Arriving : IArriving {
+struct ArrivesAt : IArriving {
     LampShares shares;
     Surface at;
     int2 p;
@@ -57,7 +57,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
 #ifdef VIEW_MATERIALS
     s.width = widthInPixel(s.width, 0.0, spread);
 #endif
-    const Arriving arriving = { lit->shares, f, p, leans };
+    const ArrivesAt arriving = { lit->shares, f, p, leans };
     return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, open, arriving)), 1.0);
 }
 

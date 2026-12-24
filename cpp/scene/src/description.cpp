@@ -10,6 +10,7 @@
 #include <string>
 #include <utility>
 
+#include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 #include "palladion/ir/snapshot.h"
 #include "palladion/scene/bridge.h"

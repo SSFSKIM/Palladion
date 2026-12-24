@@ -24,7 +24,8 @@ public struct MaterialLook {
     public float4 own[3];  // rows: from a way in the scene to one in the surface's own space
     public uint values;    // where its values lie, in words from the first look
     public uint code;      // whose material it is, among the frame's
-    public uint2 pad;
+    public uint lamps;     // that a painted surface names: their places among the frame's, eight bits each
+    public uint pad;
 };
 // Points of one material, one after another.
 public struct MaterialRun {
