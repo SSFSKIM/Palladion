@@ -114,7 +114,8 @@ int main(int argc, char** argv) try {
       std::vector<const Overlay*> at;
       for (const Overlay& o : drawn) at.push_back(&o);
       const auto& step = read->steps.at(0);
-      const Overlay got = step.stack ? lay(*step.stack, at, W, H) : drawn.at(0), exact = shown(d, nullptr).sizes(0, by).finish();
+      const CpuFrame anew = shown(d, nullptr);
+      const Overlay got = step.stack ? lay(*step.stack, at, W, H) : drawn.at(0), exact = anew.sizes(0, by).finish();
       std::vector<float> off(3 * got.pixels.size());
       double sum = 0, change = 0, most = 0;
       std::array<size_t, 2> above{};
