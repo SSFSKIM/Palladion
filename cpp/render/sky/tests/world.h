@@ -20,6 +20,8 @@ inline constexpr char kRead[] = "check.read_around", kRow[] = "check.around";
 
 /// What arrives of the light from overhead, from the horizon and from the ground, and of a fill.
 using Arrives = std::array<float, 4>;
+/// And where the surface is open: parts.slang's Opens.
+using Opens = std::array<float, 8>;
 inline float of_half(std::uint16_t h) {
   const int e = h >> 10 & 31, m = h & 1023;
   const float v = e ? std::ldexp(float(1024 + m), e - 25) : std::ldexp(float(m), -24);
@@ -41,27 +43,36 @@ inline void register_reader(Registry& r) {
   ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
   Component words;
   words.name = "halves", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 8, words.memory = gpu::Memory::Readback;
-  ASSERT_TRUE(r.add_form({kRow, {words}, ""}, &why)) << why;
+  Component a = words, b;
+  a.name = "open", a.record_bytes = 4;
+  b = a, b.name = "open 2";
+  ASSERT_TRUE(r.add_form({kRow, {words, a, b}, ""}, &why)) << why;
   Implementation i;
   i.kind = kRead, i.id = "read";
   i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
   i.forms = {kRow, "", {{view3d::kAroundForm}}};
   i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
-    PassTemplate back;
-    back.name = "back", back.kind = gpu::PassKind::Copy;
-    back.uses = {{SlotRef::input(0, 0, 0), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(), gpu::Access::Write, gpu::kStageCopy}};
-    f.passes = {back};
+    for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB}) {
+      PassTemplate back;
+      back.name = "back " + std::to_string(part), back.kind = gpu::PassKind::Copy;
+      back.uses = {{SlotRef::input(0, 0, part), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(Port::Main, part), gpu::Access::Write, gpu::kStageCopy}};
+      if (part) back.uses.push_back({SlotRef::input(0, 0, view3d::AroundLightPart), gpu::Access::Read, gpu::kStageCopy});  // which says where it is defined
+      f.passes.push_back(back);
+    }
     return f;
   };
-  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{A(c.width) * c.height * 8}}; };
+  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{A(c.width) * c.height * 8, A(c.width) * c.height * 4, A(c.width) * c.height * 4}}; };
   i.exec.sizes = [](const SizeContext&) { return Sizes{}; };
-  i.exec.record = [](RecordContext& c) { c.list.copy(c.pass, 0, 0, A(c.width) * c.height * 8, 0, c.width * 8); };
+  i.exec.record = [](RecordContext& c) {
+    const U each = c.template_index ? 4 : 8;
+    c.list.copy(c.pass, 0, 0, A(c.width) * c.height * each, 0, c.width * each);
+  };
   ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
   for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) ASSERT_TRUE(r.prefer(kRead, cls, {"read"}, &why)) << why;
 }
 
-/// Runs an instance's units one after another. `out` gets what its last output wrote for the CPU; `again`: something was
+/// Runs an instance's units one after another. `out` gets what its outputs wrote for the CPU, one after another; `again`: something was
 /// larger than its room, which `capacities` has learned. `times`, where the context asks for them: each pass's name and
 /// nanoseconds. `why`: what each verdict that asked for the frame again demanded, by kind and capacity. `said`: the words that
 /// each node's report came back with.
@@ -94,7 +105,7 @@ inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, Capa
           continue;
         }
         const auto* at = reinterpret_cast<const std::uint8_t*>(bytes.data());
-        if (!bytes.empty()) out.assign(at, at + bytes.size());
+        if (!bytes.empty()) out.insert(out.end(), at, at + bytes.size());
       }
     });
     std::vector<gpu::SegmentRef> segs;
@@ -154,7 +165,8 @@ struct World {
     EXPECT_TRUE(pipelines) << why;
   }
 
-  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const regions::ResourceFn& resources, std::vector<Arrives>& out) {
+  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const regions::ResourceFn& resources, std::vector<Arrives>& out,
+                  std::vector<Opens>* opens = nullptr) {
     auto p = builtin_preset("preview", *registry);
     ASSERT_TRUE(p);
     p->settings->output_width = width, p->settings->output_height = height;
@@ -209,10 +221,18 @@ struct World {
       bool again = false;
       ASSERT_NO_FATAL_FAILURE(run(d, *made.instance, ctx, capacities, bytes, again));
       if (again) continue;
-      ASSERT_EQ(bytes.size(), std::size_t(width) * height * 8);
-      out.resize(std::size_t(width) * height);
+      const std::size_t pixels = std::size_t(width) * height;
+      ASSERT_EQ(bytes.size(), pixels * 16);
+      out.resize(pixels);
       const auto* h = reinterpret_cast<const std::uint16_t*>(bytes.data());
       for (std::size_t k = 0; k < 4 * out.size(); ++k) out[k / 4][k % 4] = of_half(h[k]);
+      if (!opens) return;
+      opens->resize(pixels);
+      for (std::size_t k = 0; k < pixels; ++k)
+        for (U c = 0; c < 8; ++c) {
+          const int told = bytes[pixels * (c < 4 ? 8 : 12) + 4 * k + c % 4];
+          (*opens)[k][c] = c ? float(told - 128) / 255 * 5.2f : float(told) / 255 * 2.5066283f;
+        }
       return;
     }
   }

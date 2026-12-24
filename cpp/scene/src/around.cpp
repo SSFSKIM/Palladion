@@ -230,6 +230,8 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
     w.material = {};
     w.material.base_color[3] = alpha;
     w.color_by.reset();
+    // Of its images those that let light through, as Varies::changes_of takes them for its shape: another colour is no other key view.
+    std::erase_if(w.maps, [&](const SurfaceMap& m) { return m.kind != S::SurfaceMapKind::Cut && !(w.translucent && m.alpha && m.kind == S::SurfaceMapKind::Color); });
     w.entity = 0;
     b.draw3(std::move(w));
   }

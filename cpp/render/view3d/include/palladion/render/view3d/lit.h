@@ -33,11 +33,14 @@ inline constexpr char kLit[] = "engine.lit3d";
 inline constexpr char kLampSharesForm[] = "lamp_shares.v1";
 enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest };
 /// How much of the light from all round arrives (cpp/render/sky; shaders/sky/parts.slang): four halves a surface, of the
-/// light from overhead, from the horizon and from the ground, and of a fill's.
-///   light  RGBA16Float  a pixel's first surface; where it shows nothing, nothing
-///   rest   8 bytes      the other surfaces', by Surface::index
-inline constexpr char kAroundForm[] = "around.v1";
-enum AroundComponent : std::uint32_t { AroundLightPart, AroundRest };
+/// light from overhead, from the horizon and from the ground, and of a fill's; and where the surface is open (Opens there),
+/// eight bytes, for what it mirrors.
+///   light         RGBA16Float  a pixel's first surface; where it shows nothing, nothing
+///   open, open 2  RGBA8Unorm   likewise
+///   rest          16 bytes     the other surfaces', all three, by Surface::index
+inline constexpr char kAroundForm[] = "around.v2";
+enum AroundComponent : std::uint32_t { AroundLightPart, AroundA, AroundB, AroundRest };
+inline constexpr std::uint32_t kAroundBytes = 16;  // of a record of the last
 inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 3;  // lamps a node, nodes a frame
 /// arrives.slang's.
 struct LampShares {
