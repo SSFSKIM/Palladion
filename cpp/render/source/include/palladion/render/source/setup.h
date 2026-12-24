@@ -55,6 +55,10 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot&,
                                                            std::shared_ptr<const package::Package> shaders);
 
+// The registry with the nodes that draw layers in the world (cpp/render/world2d), for a scene that may have some
+// (Brought::world). They are Vulkan's, and need the layers that Parts::layers gives.
+std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot&);
+
 // The registry with the node that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);

@@ -25,6 +25,7 @@
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/render/world2d/node.h"
 #include "palladion/scene/math_identity.h"
 
 namespace palladion::render::source {
@@ -99,6 +100,15 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
   package::add_shaders(r, std::move(shaders));
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  coverage2d::register_layers2d(r);
+  world2d::register_world2d(r);
+  std::string why;
+  if (!r.prefer(coverage2d::kLayersKind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
   return r.freeze();
 }
 

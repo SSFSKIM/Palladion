@@ -21,6 +21,7 @@
 #include "palladion/render/package/node.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/render/world2d/node.h"
 #include "planned.h"
 
 namespace palladion::render::source {
@@ -43,15 +44,16 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   if (!scene) throw std::invalid_argument("scene workers require an opened scene");
   std::vector<exprnodes::SurfaceKey> keys;
   for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
-  return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container())};
+  return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()), scene->has_world()};
 }
 
 Brought join(std::span<const Brought> all) {
   if (all.size() == 1) return all[0];
   std::vector<std::shared_ptr<const exprnodes::Package>> formulas;
   std::vector<std::shared_ptr<const package::Package>> shaders;
-  for (const Brought& b : all) formulas.push_back(b.formulas), shaders.push_back(b.shaders);
-  return {exprnodes::Package::join(formulas), package::Package::join(shaders)};
+  bool world = false;
+  for (const Brought& b : all) formulas.push_back(b.formulas), shaders.push_back(b.shaders), world = world || b.world;
+  return {exprnodes::Package::join(formulas), package::Package::join(shaders), world};
 }
 
 SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made)
@@ -69,9 +71,8 @@ Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scen
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   auto out = under(frame, blur, diagnostics);
   if (!out) return out;
-  // Until the passes that draw them are here (C4's engine.world2d; the paints' factor).
+  // Until the paints have it.
   const char* what = nullptr;
-  if (!out->world.empty()) what = "a layer stands in the world";
   for (const auto& step : out->overlay)
     if (std::ranges::any_of(step->draws, [](const scene::Draw2* d) { return d->brightness != 1; })) what = "a drawing has a brightness of its own";
   if (!what) return out;
@@ -262,8 +263,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   coverage2d::FrameReads kept;  // null: no step reads any
+  std::shared_ptr<const world2d::FrameWorld> world;
+  std::optional<graph::WorldInputs> in_world;
   std::vector<graph::LayeredStep> read;
+  if (!description->world.empty() && (!layers_ || preset.group(graph::kWorld2d).empty()))
+    return refuse("LAYER_UNSUPPORTED: a layer stands in the world, which only the frame loop on Vulkan draws, with layers kept and without entity ids");
   try {
+    if (!description->world.empty()) {
+      world = world2d::read_world(*description, int(settings.output_width), int(settings.output_height), resources, layers_, paths_, soft_);
+      in_world = world2d::world_inputs(*world);
+    }
     if (layers_) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_, paths_, soft_);
     if (kept.layers) read = coverage2d::layered_steps(*kept.layers);
   } catch (const std::exception& e) {
@@ -280,7 +289,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } catch (const std::exception& e) {
     return refuse(std::string("frame preparation failed: ") + e.what());
   }
-  if (const std::string why = plan_into(*result, graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr), *plans_,
+  if (const std::string why = plan_into(*result, graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr,
+                                                                        in_world ? &*in_world : nullptr), *plans_,
                                         preset, *registry_);
       !why.empty())
     return refuse(why);
@@ -308,24 +318,26 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     for (const auto& node : nodes) {
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
-      if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
+      if ((node.kind->id == "engine.overlay2d" || node.kind->id == coverage2d::kLayersKind) && !data.overlay && !data.coverage) {
         if (outlines_) {
           const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources,
                                               room_beside(first.get(), store_->limit())};
-          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, kept.layers);
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, kept.layers,
+                                                       world ? world->drawn : nullptr);
         } else {
           data.overlay = overlay2d::FrameData::make(*description);
         }
       }
       if (node.kind->id == coverage2d::kLayerKind && !data.layers) {
         data.layers = kept.data;
-        if (pictures) {
-          auto all = pictures->contents;
+        if (pictures || world) {
+          auto all = pictures ? pictures->contents : world->contents;
           if (kept.layers) all.insert(all.end(), kept.layers->contents.begin(), kept.layers->contents.end());
           data.layers = coverage2d::LayerData::make(std::move(all), layers_, paths_, soft_);
         }
       }
       if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures->drawn;
+      if (node.kind->id == graph::kWorld2d) data.world = world;
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);

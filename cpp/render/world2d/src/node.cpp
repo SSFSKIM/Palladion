@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <map>
 #include <stdexcept>
 #include <string>
 
@@ -199,6 +200,42 @@ graph::WorldInputs world_inputs(const FrameWorld& w) {
   for (const Copy& c : w.copies) out.copies.push_back({copy_params(c.name), params(c.from), c.drawn != nullptr});
   if (w.drawn) out.drawn = coverage2d::layers2d_params(*w.drawn), out.drawn_layers = params(w.drawn->names());
   return out;
+}
+
+std::shared_ptr<const FrameWorld> read_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
+                                             const std::shared_ptr<coverage2d::LayerStore>& store, std::shared_ptr<coverage2d::bin::PathStore> paths,
+                                             std::shared_ptr<coverage2d::SoftStore> soft, std::uint64_t most) {
+  std::vector<ir::Hash> afresh;
+  for (;;) {
+    auto world = frame_world(frame, width, height, resources, store->cells(), afresh);
+    if (!world) return world;
+    std::vector<LayerName> names;  // once each
+    const auto add = [&](const std::vector<LayerName>& more) {
+      for (const LayerName& n : more)
+        if (std::ranges::find(names, n) == names.end()) names.push_back(n);
+    };
+    add(world->read);
+    for (const Copy& c : world->copies) add(c.from);
+    if (world->drawn) add(world->drawn->names());
+    const auto data = coverage2d::LayerData::make(world->contents, store, paths, soft);
+    // Those not known yet are laid out: one of each content first, which packs the paths that its others find.
+    std::array<std::vector<const LayerName*>, 2> unknown;
+    for (const LayerName& n : names)
+      if (!store->facts(n)) unknown[std::ranges::any_of(unknown[0], [&](const LayerName* x) { return x->content == n.content; })].push_back(&n);
+    for (const auto& some : unknown) store->share(some.size(), [&](std::size_t i) { data->facts(*some[i], resources); });
+    std::map<ir::Hash, std::uint64_t> bytes;
+    std::uint64_t all = 0;
+    for (const LayerName& n : names) {
+      const auto facts = data->facts(n, resources);
+      if (!facts || !facts->error.empty()) continue;  // the lowering says what is wrong with it
+      const std::uint64_t part = 4 * (std::uint64_t(facts->place.first()) + facts->words);
+      bytes[n.content] += part, all += part;
+    }
+    if (all <= most) return world;
+    const ir::Hash largest = std::ranges::max_element(bytes, {}, [](const auto& b) { return b.second; })->first;
+    if (std::ranges::find(afresh, largest) != afresh.end()) return world;  // it is one that a layer drawn for the frame reads
+    afresh.push_back(largest);
+  }
 }
 
 void register_world2d(Registry& r, const Options& options) {

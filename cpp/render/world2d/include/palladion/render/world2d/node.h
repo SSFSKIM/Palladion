@@ -3,6 +3,7 @@
 //
 //   engine.lens2d   (content, cells, cell, disc, part)  <- the parts of the kept picture; a part of its copy as the lens
 //                   blurs it. Shared: nothing of a frame is in its name.
+//   engine.lens2d.drawn  the same of a picture of engine.layers2d. Its frame's alone.
 //   engine.world2d  (the layers' hash, the background, the frame's size)  <- kept parts, copies, pictures drawn for the
 //                   frame; the picture in light, opaque, not cut at white: kPackagePicture, halves.
 //   engine.over2d   <- that picture, the overlay; the picture with the overlay on it, as engine.composite lays one.
@@ -12,6 +13,7 @@
 #include <cstdint>
 
 #include "palladion/graph/registry.h"
+#include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/world2d/world.h"
 
 namespace palladion::render::world2d {
@@ -23,6 +25,11 @@ inline constexpr char kLensPasses[][16] = {"lens2d.light", "lens2d.gather", "len
 
 /// What the frame's graph reads (graph::build_today).
 graph::WorldInputs world_inputs(const FrameWorld&);
+/// frame_world, whose kept pictures take at most `most` bytes: where all of them would take more, the largest are drawn for
+/// the frame, as coverage2d::read_layers has it.
+std::shared_ptr<const FrameWorld> read_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
+                                             const std::shared_ptr<coverage2d::LayerStore>& store, std::shared_ptr<coverage2d::bin::PathStore> paths = nullptr,
+                                             std::shared_ptr<coverage2d::SoftStore> soft = nullptr, std::uint64_t most = coverage2d::kMostLayerBytes);
 
 struct Options {
   /// Test-only: every pixel by itself, all layers at each of this many instants. 0: as the tiles share it.
