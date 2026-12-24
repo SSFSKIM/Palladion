@@ -13,6 +13,7 @@ from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fi
 from palladion.rig.acting import Act
 from palladion.rig.face import EXPRESSIONS
 from palladion.rig.form import Form
+from palladion.rig.reads import now
 from palladion.rig.turnaround import MOVED
 
 from .test_figure import FPS, girl, keys, place, values, watched
@@ -110,6 +111,36 @@ def test_it_turns_after_what_it_looks_at_from_one_side_to_the_other(pld_ir, tmp_
     assert h["mouth"].get_center()[0] == pytest.approx(head()["mouth"].get_center()[0], abs=1e-6)
     x = np.array([place(f, chin)[0] for f in values(s, tmp_path, pld_ir)])[:20]
     assert x[0] < -.55 and x[-1] > .55 and np.all(np.diff(x) > -.01)  # his face goes round with it, never back
+
+
+def test_a_head_that_has_gone_all_the_way_round_looks_at_the_same_thing_as_before() -> None:
+    def seen(turn, head_=.45):
+        h = P.Head(view(.6), view(0), view(1.57), view(2.4), view(3.14))
+        h.set(turn=turn).look_at((1.5, 0, 0), head=head_)
+        P.Scene().add(h)
+        return [next(k for k, v in enumerate(h.views) if now([v.node.base("visible")], "it")[0]), *spots(h, "mouth", "right eye").ravel(),
+                *(h.views[1][f"{s} eye iris"].get_center()[0] for s in ("right", "left"))]
+
+    for head_ in (.45, 0):
+        for turn in (0, .4, -1):
+            assert np.allclose(seen(turn, head_), seen(turn + 2 * math.pi, head_), atol=1e-6), (turn, head_)
+
+
+def test_a_head_copied_after_a_play_is_one_head_and_reads_so() -> None:
+    s = P.Scene(fps=FPS)
+    g, h, dot = girl(), head(), P.Dot((1.5, .4, 0))
+    on = head()
+    g.add(on.scale(.3).move_to(g["head"].get_center()), on="head")
+    s.add(h, g, dot)
+    s.play(h.animate.set("happy", turn=1.5, mouth="oh"), g.animate.set_pose({"face": {"turn": 1.2}, "mouth": "oh"}))
+    twin, other = h.copy(), g.copy()
+    assert all(v._head() is twin for v in twin.views) and all(v._head() is other["face"] for v in other["face"].views)
+    assert twin.views[0]["mouth inside"].height == pytest.approx(h.views[0]["mouth inside"].height) and h.views[0]["mouth inside"].height > .2
+    assert np.allclose(twin.get_left(), h.get_left()) and np.allclose(spots(other["face"], "mouth"), spots(on, "mouth"))
+    with pytest.raises(Exception, match="head"):
+        twin.views[0].set("happy")
+    s.play(h.animate.look_at(dot), twin.animate.look_at(dot))  # what it looks at is read after it
+    assert np.all(np.isfinite(spots(h, "mouth", "left eye"))) and s.to_wire()
 
 
 def test_the_other_side_is_the_mirror_picture_and_left_stays_left() -> None:

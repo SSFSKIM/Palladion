@@ -142,10 +142,13 @@ class Head(Acting):
         return min(self._where[name], key=lambda i: abs(_round(self._sides[i].at - self._sides[view].at)))
 
     def _looks(self, name: str, aside, up, read) -> tuple:
-        """By angles: from far to one side the point itself would come in late and at once."""
+        """By angles: from far to one side the point itself would come in late and at once. A head that has gone all the way round finds
+        the point before it again, and one whose back is to us is between the two ways to it."""
         (x, y), far = self._looks_out, self._far
+        turns = aside / (2 * math.pi)
+        round_ = 2 * math.pi * (X.floor(turns) + X.smoothstep(turns - X.floor(turns), over=(.3, .7)))
         for there, share in self._goals(name):
-            aside, up = aside + (X.arctan2(there[0] - x, far) - aside) * share, up + (X.arctan2(there[1] - y, far) - up) * share
+            aside, up = aside + (X.arctan2(there[0] - x, far) + round_ - aside) * share, up + (X.arctan2(there[1] - y, far) - up) * share
         return aside, up, read(self._hands[name][0])
 
     def _kept(self, name, *values) -> tuple:

@@ -124,8 +124,8 @@ class Acting(Posed):
         if target is None:
             real._release(gaze), real._release(facing)
             return self
-        if isinstance(target, Mobject):
-            target = target.live.get_center()
+        if isinstance(target, Mobject):  # the object, not a chain's view of it, which is read as the chain begins
+            target = target.__dict__.get("_real", target).live.get_center()
         real._reach(gaze, target)
         if head or "facing" in real._hands:
             real._reach(facing, target)
@@ -333,6 +333,11 @@ class Face(Acting):
             self._head = None  # a head that is copied with its views says so after
             for h in self._bending:
                 bent_by(h, h._bent.to(self))
+
+    def _copied_late(self, new: "Face", memo: dict) -> None:
+        head = new._head
+        super()._copied_late(new, memo)
+        new._head = head  # which has told it so already
 
     # -- what it is made of --------------------------------------------------------------
     def add(self, *mobjects, over: float = 1.0, behind: bool = False, loose: Spring | None = None, tips: Sequence | None = None) -> "Face":
