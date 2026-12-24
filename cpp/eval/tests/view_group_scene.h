@@ -134,21 +134,4 @@ inline ViewContent view_content(Package& s, std::uint32_t group, std::uint32_t f
   return c;
 }
 
-/// Every frame's snapshot bytes, and apart from them its frame key, at 1, 2 and 8 shutter steps,
-/// concatenated.
-struct EverySnapshot {
-  std::vector<std::uint8_t> snapshots, keys;
-};
-inline EverySnapshot every_snapshot(const SceneEvaluator& e) {
-  EverySnapshot all;
-  for (std::uint32_t steps : {1u, 2u, 8u})
-    for (std::int64_t f = 0; f < e.duration() + 2; ++f) {
-      const auto snap = snapshot_of(e, f, steps);
-      const ir::Hash k = ir::frame_key(root(snap));
-      all.snapshots.insert(all.snapshots.end(), snap.begin(), snap.end());
-      all.keys.insert(all.keys.end(), k.bytes.begin(), k.bytes.end());
-    }
-  return all;
-}
-
 }  // namespace palladion::eval::test
