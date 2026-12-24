@@ -59,8 +59,9 @@ struct TodayRoots {
   std::set<OutputKind> outputs;
   bool cache_write = false;
   bool ids = false;
-  /// Nobody sees the picture. The graph then has the shutter's first step alone, whose ids they are, and no frame filter.
-  bool ids_alone() const { return ids && outputs.empty() && !cache_write; }
+  /// With `ids` and no output: nobody sees the picture. The graph has the shutter's first step alone, whose ids they are, and
+  /// no frame filter. Its frame key is then its own, and not the frame's.
+  bool ids_alone = false;
   /// A shutter whose 3D view moves is looked up in two views of the scene (engine.shutter, cpp/render/view3d/shutter.h)
   /// instead of adding one for each step, where the description is one that takes it: four steps or a multiple of it, one
   /// overlay at most or eight steps at most with one for each, and no ids asked for. What the node can draw beside is the

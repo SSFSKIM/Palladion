@@ -650,7 +650,7 @@ std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<co
   const auto engine = std::shared_ptr<loop::Engine>(new loop::Engine(*device, {}), [device](loop::Engine* e) { delete e; });
   auto store = engine->residents();
   const auto count = std::uint32_t(frames.size());
-  graph::TodayRoots roots{.ids = o.ids};
+  graph::TodayRoots roots{.ids = o.ids, .ids_alone = o.ids && !o.picture};
   if (o.picture) roots.outputs = {graph::OutputKind::Rgba8};
   PackageSource source(std::make_shared<SceneWorkers>(scene), std::move(frames), registry,
                        std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store, std::move(roots), ViewBounds::Whole,
@@ -691,7 +691,11 @@ TEST_F(PackageTest, IdsAloneAreTheFirstStepsOnly) {
   };
   const auto both = described(scene, {1}, {.steps = 4, .ids = true})[0], alone = described(scene, {1}, {.steps = 4, .ids = true, .picture = false})[0];
   ASSERT_EQ(both->contexts[0]->description->overlay.size(), 4u);
-  EXPECT_EQ(nodes(*both, "engine.overlay2d").size(), 4u);
+  EXPECT_EQ(nodes(*both, "engine.overlay2d").size(), 4u) << [&] {
+    std::string all;
+    for (const auto& n : both->graph->nodes()) all += n.kind->id + " ";
+    return all;
+  }();
   const auto overlay = nodes(*alone, "engine.overlay2d");
   ASSERT_EQ(overlay.size(), 1u);
   EXPECT_EQ(overlay[0]->params[0], graph::Value::of(alone->contexts[0]->description->overlay[0]->hash));

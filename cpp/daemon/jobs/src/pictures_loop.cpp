@@ -76,7 +76,7 @@ class LoopPictures final : public PicturePath {
  private:
   // A frame of ids has nothing else in it, and draws what they need itself: they are of no store, nor another frame's, which
   // may look the same and be of other entities.
-  static inline const graph::TodayRoots kIds{.outputs = {}, .ids = true};
+  static inline const graph::TodayRoots kIds{.outputs = {}, .ids = true, .ids_alone = true};
 
   template <class F>
   auto refusing(F&& f) -> decltype(f()) {

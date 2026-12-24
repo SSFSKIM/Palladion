@@ -329,7 +329,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     }
   };
   // What is seen where needs no light and no frame filter.
-  const bool ids_alone = roots.ids_alone(), effects = !description->effects.empty() && !ids_alone;
+  const bool ids_alone = roots.ids_alone, effects = !description->effects.empty() && !ids_alone;
   // Of all the scenes for rays, so that they cut what stands together in the same way and share its structures.
   const auto mesh_bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
   rays::Scenes casters;
