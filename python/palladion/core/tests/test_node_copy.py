@@ -45,7 +45,7 @@ def test_every_node_class_copies_its_state_without_sharing_a_container() -> None
             n.opacity = 0.5
             c = n.copy()
             assert type(c) is cls and c is not n
-            assert c.key is None and c.parent is None and c._clips == [] and c.children == []
+            assert c.key is None and c.parent is None and c._clips == [] and len(c.children) == len(n.children)
             skip = {"key", "site", "parent", "children", "_clips"}
             for k, v in vars(n).items():
                 if k in skip:
