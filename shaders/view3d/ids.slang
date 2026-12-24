@@ -1,6 +1,9 @@
 // The opaque raster of a view whose surfaces a kernel shades (shade.slang): the number of the nearest triangle at each
 // sample, and nothing else. The positions are tier1_geometry.slang's, which transparent surfaces are drawn with too.
 #include "tier1_geometry.slang"
+#ifdef VIEW_OVER
+#include "tier1_depth.slang"
+#endif
 
 struct IdOut {
     float4 pos : SV_Position;
