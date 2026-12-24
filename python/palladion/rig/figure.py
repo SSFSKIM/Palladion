@@ -25,7 +25,8 @@ from palladion.timeline.stepped import Stepped
 
 from .bend import TOLERANCE, Marks, bendables
 from .chain import Chain
-from .drawn import ALONE, Drawings
+from .drawn import Drawings
+from .head import Face
 from .loose import Stage, bone
 from .parts import Bent, Carried, Limb, bend, dots, map_of, outline_of, outlines, part_called
 from .points import Joint, Mark
@@ -208,6 +209,8 @@ class Rig(Posed):
         for m in parts:
             if isinstance(m, Drawings):
                 self._poses_drawings(m, name or (on if isinstance(on, str) and on in self._places else None))
+            elif isinstance(m, Face):
+                self._poses_face(m, name or "face", on)
         if name is not None:
             self._drawn[name] = parts[0]
         return self
@@ -245,10 +248,25 @@ class Rig(Posed):
         if row is not None:
             c.rows[name] = row
 
+    def _poses_face(self, face: Face, name: str, on) -> None:
+        """A face is in the figure's poses: `{"face": {"happy": 1, "turn": .2}}`, and its features by their own names, `{"mouth": "oh"}`."""
+        c, own = self._controls, face._controls
+        if taken := {name, *own.drawings, *own.pairs} & {*c.drawings, *c.pairs, *c.whole, *self._places, *self.skeleton.chains}:
+            raise ValueError(f"the figure has {sorted(taken)[0]!r} already: a pose would not say which it means" +
+                             ("; give the face another name, `add(..., name=...)`" if name in taken else ""))
+        whole, = own.whole
+        c.drawings |= own.drawings
+        c.pairs |= own.pairs
+        c.whole[name], c.parts[name], c.numbers[name] = own.whole[whole], own.parts[whole], own.numbers[whole]
+        self._sets |= dict.fromkeys((name, *own.drawings), face)
+        self._drawn[name] = face
+        if face._collar is not None and isinstance(on, str) and (up := self.skeleton.parent.get(on)):
+            face._stand_on(self._places[up], self._places[on])
+
     # The drawings of a part keep their own values.
     def _set_of(self, control) -> tuple:
         part = self._itself._sets.get(control[0]) if isinstance(control[1], tuple) else None
-        return part, (ALONE, control[1])
+        return part, None if part is None else (part._calls(control[0]), control[1])
 
     def _has(self, control) -> bool:
         part, own = self._set_of(control)
@@ -260,12 +278,13 @@ class Rig(Posed):
 
     def _all_said(self) -> dict:
         real = self._itself
-        return real._said | {(n, c[1]): t for n, part in real._sets.items() for c, t in part._said.items() if c[0] == ALONE}
+        return real._said | {(n, c[1]): t for n, part in real._sets.items() for c, t in part._said.items() if c[0] == part._calls(n)}
 
     def _whole_pose(self, says: dict) -> dict:
-        for n, part in self._sets.items():
-            if part._row is None and all((n, ("drawing", d)) in says for d in part.names[1:]):
-                says[n, ("drawing", part.names[0])] = 1.0 - sum(says[n, ("drawing", d)] for d in part.names[1:])
+        c = self._controls
+        for n in self._sets:
+            if n in c.drawings and n not in c.rows and all((n, ("drawing", d)) in says for d in c.drawings[n][1:]):
+                says[n, ("drawing", c.drawings[n][0])] = 1.0 - sum(says[n, ("drawing", d)] for d in c.drawings[n][1:])
         return says
 
     def _rest(self, name: str) -> tuple[float, float]:

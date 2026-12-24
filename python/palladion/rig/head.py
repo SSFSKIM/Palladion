@@ -37,7 +37,7 @@ from .parts import Bent, bend, map_of, outline_of, outlines
 from .points import Place
 from .pose import Controls
 from .posed import Posed
-from .reads import Pair, by_itself, now, write
+from .reads import Pair, by_itself, now, place_of, write
 from .skeleton import SIDES, Placed
 from .skin import Added, Between, Later, OnJoint, Pull
 from .spring import Spring, following
@@ -204,13 +204,17 @@ class Face(Posed):
         x, y = map(float, self._collar)
         if self._stands is None or m is np:
             return Placed(x, y, 0.0)
-        body, head = (p.node for p in self._stands)  # each joint's place and turn, in the figure
-        (bx, by, ba), (hx, hy, ha) = ((n.read("translation", 0), n.read("translation", 1), n.read("angle")) for n in (body, head))
-        (ox, oy), (px, py) = self._stands[0].rig._rest(self._stands[0].name), self._stands[1].rig._rest(self._stands[1].name)
+        body, head, M, t = self._stands
+        # Its place on the head's joint as the figure was drawn, where the body has taken that, and back into the head as it now stands.
+        (bx, by, ba), (hx, hy, ha) = ((n.read("translation", 0), n.read("translation", 1), n.read("angle")) for n in (body.node, head.node))
+        (ox, oy), (px, py) = (j.rig._rest(j.name) for j in (body, head))
+        qx, qy = (float(v) for v in M @ (x, y) + t + (px - ox, py - oy))
         c, s = X.cos(ba), X.sin(ba)
-        dx, dy = bx + c * (x - ox) - s * (y - oy) - hx, by + s * (x - ox) + c * (y - oy) - hy
+        dx, dy = bx + c * qx - s * qy - hx, by + s * qx + c * qy - hy
         c, s = X.cos(ha), X.sin(ha)
-        return Placed(px + c * dx + s * dy, py - s * dx + c * dy, ba - ha)
+        dx, dy = c * dx + s * dy - float(t[0]), c * dy - s * dx - float(t[1])
+        (a, b), (d, e) = np.linalg.inv(M).tolist()
+        return Placed(a * dx + b * dy, d * dx + e * dy, (ba - ha) * (1.0 if np.linalg.det(M) > 0 else -1.0))
 
     def _middles(self, places) -> dict:
         out = {f"{s} eye": self.form.front(p).mean(0) for s, p in places["eyes"].items()}
@@ -279,7 +283,7 @@ class Face(Posed):
         real._reach(gaze, target)
         if head or "facing" in real._hands:
             real._reach(facing, target)
-            seen(real._hands["facing"][0]).set_value(float(head))
+            real._seen(facing, real._hands["facing"][0]).set_value(float(head))
         return self
 
     def _recorded(self, builder, changes: list) -> list:
@@ -318,10 +322,9 @@ class Face(Posed):
 
     def _looks(self, name: str, aside, up, read) -> tuple:
         """How far aside and up the point lies that a gaze goes to, whose pose has it at `aside` and `up`, and how much it goes there."""
-        much, goals = self._hands[name]
-        to = self._point(aside, up, X)
-        for there, share, _ in goals:
-            to = tuple(a + (b - a) * read(share) for a, b in zip(to, there))
+        much, to = self._hands[name][0], self._point(aside, up, X)
+        for there, share in self._goals(name):
+            to = tuple(a + (b - a) * share for a, b in zip(to, there))
         x, y = self.form.seen([self._eyes_at])[0]
         far = BEFORE * 2 * float(self.form.radii[0])
         return X.arctan2(to[0] - float(x), far), X.arctan2(to[1] - float(y), far), read(much), to
@@ -440,7 +443,23 @@ class Face(Posed):
             at += .28 if rng.random() < .12 else rng.gamma(4.0, .95) / max(much, .05) + .6
         return by_itself(X.sampled(X.SampledTable(0.0, long, down[:, None]), X.mod(X.time(), long), 0), 0.0)
 
+    def _has(self, control) -> bool:
+        """The first shape of a feature has what the others leave."""
+        name, what = control
+        return what[0] == "number" or what[1] != self._controls.drawings[name][0]
+
+    def _whole_pose(self, says: dict) -> dict:
+        for n, shapes in self._controls.drawings.items():
+            if all((n, ("drawing", d)) in says for d in shapes[1:]):
+                says[n, ("drawing", shapes[0])] = 1.0 - sum(says[n, ("drawing", d)] for d in shapes[1:])
+        return says
+
     # -- in a figure -----------------------------------------------------------------------
+    def _stand_on(self, body: Place, head: Place) -> None:
+        """The collar goes with the joint that the head's hangs from."""
+        self._stands = body, head, *place_of(self)
+        self._unsettled = True
+
     def _calls(self, name: str) -> str:
         """What a figure's poses call `name` of it, in its own."""
         return name if name in self._controls.drawings else ALONE

@@ -178,6 +178,10 @@ class Drawings(Posed):
         self._before_edit(self)
         self._seen(self, self._value((ALONE, what))).set_value(value)
 
+    def _calls(self, name: str) -> str:
+        """What a figure's poses call `name` of it, in its own."""
+        return ALONE
+
     def _has(self, control) -> bool:
         return control != (ALONE, ("drawing", self.names[0]))
 
