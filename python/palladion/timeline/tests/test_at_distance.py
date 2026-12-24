@@ -569,17 +569,30 @@ def test_sharp_between_leaves_its_ends_one_pixel_soft(frames, fov):
     assert frames(s, 20)[0].world[2].blur == pytest.approx(0, abs=1e-6)
 
 
-def test_sharp_between_is_gone_to_and_ends_that_meet_open_the_lens_as_far_as_it_goes(frames):
-    far, a, b = dot().at_distance(300), dot().at_distance(30), dot().at_distance(20)
+def test_sharp_between_is_gone_to_and_two_who_pass_each_other_do_not_throw_the_lens_open(frames):
+    far, a, b = dot().at_distance(1e5), dot().at_distance(30), dot().at_distance(20)
     s = scene(far, a, b)
     s.play(s.camera.animate.sharp_between(a, b))
-    s.play(b.animate.move_to_distance(30.0001))
-    s.play(b.animate.move_to_distance(45))
-    first, half, there, met, last = frames(s, 0, 5, 10, 20, 30)
+    s.play(a.animate.move_to_distance(20), b.animate.move_to_distance(30))
+    first, half, there, *passing = frames(s, 0, 5, *range(10, 21))
     assert [x.blur for x in first.world] == [0, 0, 0] and 0 < half.world[0].blur < there.world[0].blur
-    assert [x.blur for x in there.world[1:]] == pytest.approx([PIXEL, PIXEL], rel=1e-5)
-    assert met.world[0].blur == pytest.approx(.32 * 8 * (1 - 30 / 300), rel=1e-3) and max(x.blur for x in met.world[1:]) < PIXEL
-    assert [x.blur for x in last.world[1:]] == pytest.approx([PIXEL, PIXEL], rel=1e-5)
+    assert there.world[0].blur == pytest.approx(5 * PIXEL, rel=1e-3)
+    for f in (there, *passing):
+        assert max(x.blur for x in f.world[1:]) <= PIXEL * (1 + 1e-5)
+    wide = [f.world[0].blur / PIXEL for f in passing]
+    assert max(wide) == pytest.approx(40, rel=1e-3) and wide[-1] == pytest.approx(5, rel=1e-3)
+
+
+def test_sharp_between_two_distances_opens_the_lens_as_they_are_written(frames):
+    v = P.ValueTracker(20)
+    s = scene(dot().at_distance(1e5))
+    s.camera.sharp_between(30, 30.3)
+    s.play(P.Wait(1))
+    s.camera.sharp_between(v.value, 30)
+    s.play(v.animate.set_value(30))
+    first, last = frames(s, 0, 20)
+    assert first.world[0].blur == pytest.approx(201 * PIXEL, rel=1e-3)
+    assert last.world[0].blur == pytest.approx(.32 * 8, rel=1e-3)  # no blur is wider
 
 
 def test_sharp_between_behind_the_lens_is_told(frames):

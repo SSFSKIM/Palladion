@@ -34,6 +34,7 @@ from .solids import _refuse
 _NEAREST = 1e-3  # of what lies beside or behind the camera, so that it is drawn far outside the frame
 _LINES = 1080  # of the picture in which `sharp_between` leaves its ends one pixel soft
 _WIDEST = 0.32  # of the frame's height: no blur is wider (cpp/eval/src/world_layers.cpp, lens_disc)
+_PASSING = 40  # px, how wide a far light may grow while two things that are to be sharp pass each other
 
 
 def _seen_point(of):
@@ -379,8 +380,9 @@ class Camera(FrameCamera, Mobject):
 
     def _between_ends(self, near, far) -> list[tuple[ValueTracker, object]]:
         """What `sharp_between` gives the lens. By 1 / distance the focus is midway between the ends, and the blur of a point
-        grows evenly from there: at an end to one pixel. Of ends that meet, the lens opens until a far light is as wide as
-        any blur is."""
+        grows evenly from there: at an end to one pixel, and of a far light to as many as the depth between the ends goes into
+        their sum. Things that pass each other count as a fortieth of that apart, or the lens would fly open for a moment; two
+        distances are as close as they are written, up to where no blur is wider."""
         said = f"camera.sharp_between({', '.join(f'{x:g}' if isinstance(x, (int, float)) else repr(x) for x in (near, far))})"
         self._posed = True
         if near is far or _is_distance(near) and _is_distance(far) and not is_expr(fold(near)) and fold(near) == fold(far):
@@ -388,14 +390,16 @@ class Camera(FrameCamera, Mobject):
                     "for how soft the rest is")
         self._said.setdefault("sharp_between", call_site())
         a, b = (1.0 / X.maximum(self._ahead(x, said), self.node.near) for x in (near, far))
-        apart = X.maximum(abs(a - b), (a + b) / (_WIDEST * _LINES))
+        most = _WIDEST * _LINES if _is_distance(near) and _is_distance(far) else _PASSING
+        apart = X.maximum(abs(a - b), (a + b) / most)
         return [(self._opened("focus"), 2.0 / (a + b)),
                 (self._opened("aperture"), 4.0 / _LINES * X.tan(0.5 * self._values["fov"].value) / apart)]
 
     def sharp_between(self, near, far) -> Camera:
         """Has all from `near` to `far` sharp, and the rest as soft as that allows: `camera.sharp_between(girl, 40)`. Each is what
         `focus` takes: an object, which is then followed, a point of the world, or a distance. It sets `focus` and `aperture`,
-        so that what stands at either end is one pixel soft in a picture of 1080 lines. The closer the two, the softer all else.
+        so that what stands at either end is one pixel soft in a picture of 1080 lines. The closer the two, the softer all else;
+        while two things pass each other the rest stays gently soft, and `camera.aperture` opens the lens further.
         `scene.camera.animate.sharp_between(...)` goes there."""
         if self._played("sharp_between", near, far):
             return self
@@ -441,8 +445,9 @@ class Camera(FrameCamera, Mobject):
     @property
     def animate(self) -> CameraMove:
         """`scene.camera.animate.travel(forward, aside, up)`, `.orbit(azimuth, elevation)` and `.set(focus=, aperture=,
-        lens_shift=, look_at=, distance=, azimuth=, elevation=, fov=)` and `.sharp_between(near, far)`, together or alone: each quantity goes from where it
-        is then to what is stated, so that the camera swings round. `scene.camera.animate(run_time=4)` gives the timing."""
+        lens_shift=, look_at=, distance=, azimuth=, elevation=, fov=)` and `.sharp_between(near, far)`, together or alone:
+        each quantity goes from where it is then to what is stated, so that the camera swings round.
+        `scene.camera.animate(run_time=4)` gives the timing."""
         return CameraMove(self)
 
     # -- the scene it is handed over with --------------------------------------------------------
