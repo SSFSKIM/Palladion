@@ -159,7 +159,9 @@ TEST(Only, APackIsOneUnitThatMakesWhatTheFrameWouldUnderItsKeys) {
     for (std::size_t k = 0; k < 3; ++k) EXPECT_EQ(f.asked[k].key, f.key(Products{f.d, f.b, f.c}[k])) << "named ones first";
     for (const ProductRequest& r : f.asked) {
       ASSERT_TRUE(frame.contains(r.key)) << r.label;
-      EXPECT_EQ(r.components, frame.at(r.key).components) << r.label;
+      EXPECT_TRUE(std::ranges::equal(r.components, frame.at(r.key).components, [](const gpu::ComponentDesc& a, const gpu::ComponentDesc& b) {
+        return a.kind == b.kind && a.bytes == b.bytes && a.texture == b.texture;
+      })) << r.label;
       EXPECT_EQ(r.split, frame.at(r.key).split) << r.label;
     }
     // Each pass as the frame's own instance has it, but for the slots' numbers: its uses, chunk and estimate.
@@ -296,6 +298,110 @@ TEST(Only, OneAnsweredKeepIsMadeOnlyForAnotherThatReadsIt) {
   const Instantiated none = f.make({f.b, f.c});
   ASSERT_TRUE(none.instance) << none.error;
   EXPECT_TRUE(none.instance->units.empty());
+}
+
+// Structures that name their inputs' (Form::names_inputs) are decided by what those inputs are, so these are asked for
+// first; and named where the frame keeps one of those, they are left out as if answered Keep, and no one is asked.
+TEST(Only, StructuresThatNameTheirInputsAskForThoseFirst) {
+  World w;
+  for (const bool whole : {false, true}) {
+    Component c;
+    c.name = "structures", c.kind = gpu::SlotKind::Structure;
+    Form f{whole ? "t.whole" : "t.part", {c}, ""};
+    f.names_inputs = whole;
+    std::string e;
+    ASSERT_TRUE(w.r.add_form(std::move(f), &e)) << e;
+    NodeKind k;
+    k.id = whole ? "t.rays.whole" : "t.rays.part";
+    k.stage = Stage::Data;
+    k.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
+    k.reuse = Reuse::Shared;
+    if (whole) {
+      PortDecl in;
+      in.name = "parts", in.domain = Domain::Data, in.structure = Structure::Records, in.list = true;
+      k.inputs = {in};
+    } else {
+      k.params = {u32("seed")};
+    }
+    ASSERT_TRUE(w.r.add_kind(k, &e)) << e;
+    Implementation i = impl(k.id, k.id, "", whole ? PortForms{"t.whole", "", {{"t.part"}}} : PortForms{"t.part", "", {}},
+                            [](std::span<const NodeShape> s, const PlanContext&) {
+                              Fragment f;
+                              f.passes = {pass("build", gpu::PassKind::BuildStructures, {use(SlotRef::output(), gpu::Access::Write, gpu::kStageStructure)})};
+                              if (!s[0].inputs.empty())
+                                for (std::uint32_t n = 0; n < s[0].inputs[0].size(); ++n)
+                                  f.passes[0].uses.push_back(use(SlotRef::input(0, std::int32_t(n)), gpu::Access::Read, gpu::kStageStructure));
+                              return f;
+                            });
+    i.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<std::uint64_t>>{{4096}}; };
+    add(w.r, std::move(i));
+    line(w.r, k.id, {k.id});
+  }
+  NodeKind lit;
+  lit.id = "t.lit", lit.stage = Stage::Frame, lit.output = as_port(0);
+  lit.inputs = {port("in", display())};
+  PortDecl rays;
+  rays.name = "rays", rays.domain = Domain::Data, rays.structure = Structure::Records;
+  lit.inputs.push_back(rays);
+  std::string e;
+  ASSERT_TRUE(w.r.add_kind(lit, &e)) << e;
+  add(w.r, impl("t.lit", "t.lit", "", PortForms{"t.rgba16", "", {{}, {"t.whole"}}}, [](std::span<const NodeShape>, const PlanContext&) {
+        Fragment f;
+        f.passes = {pass("lit", gpu::PassKind::Compute, {use(SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute),
+                                                         use(SlotRef::input(1), gpu::Access::Read, gpu::kStageCompute),
+                                                         use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute)})};
+        return f;
+      }));
+  line(w.r, "t.lit", {"t.lit"});
+  GraphBuilder b(*w.snapshot());
+  const NodeRef p1 = b.add("t.rays.part", seed(1)), p2 = b.add("t.rays.part", seed(2));
+  const NodeRef top = b.add("t.rays.whole", {}, {{Input::of(p1), Input::of(p2)}});
+  const NodeRef x = b.add("t.lit", {}, {{Input::of(b.add("t.fill", den1()))}, {Input::of(top)}});
+  b.picture(x);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(x)}}));
+  const Graph g = built(b.build());
+  const ResolvedPreset pr = w.preset();
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  std::uint32_t whole = 0;
+  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v)
+    if (p.plan->nodes[v].shape.kind == "t.rays.whole") whole = *p.plan->nodes[v].main;
+
+  struct Asked final : Resolver {
+    explicit Asked(LocalResolver& r) : r(r) {}
+    Resolution resolve(const ProductRequest& q) override {
+      labels.push_back(q.label.substr(0, q.label.find('@')));
+      return r.resolve(q);
+    }
+    LocalResolver& r;
+    std::vector<std::string> labels;
+  };
+  for (const bool kept : {false, true})
+    for (const bool own : {false, true}) {
+      SCOPED_TRACE(std::string(kept ? "a part kept" : "both published") + (own ? ", in units of their own" : ""));
+      LocalResolver res(w.td->device(), w.td->device().derivedBudget());
+      std::size_t parts = 0;
+      res.policy = [&](const ProductRequest& q) {
+        return kept && q.label.starts_with("t.part") && parts++ ? Answer::Keep : Answer::Publish;
+      };
+      res.own_unit = [&](const ProductRequest&) { return own; };
+      InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+      Asked asked(res);
+      ctx.resolver = &asked;
+      ctx.only = {whole};
+      const Instantiated in = instantiate(ctx);
+      ASSERT_TRUE(in.instance) << in.error;
+      const ProductAnswer& a = in.instance->answers[whole];
+      if (kept) {
+        EXPECT_EQ(asked.labels, (std::vector<std::string>{"t.part", "t.part"}));
+        EXPECT_TRUE(a.names_private && a.answer == Answer::Keep);
+        continue;
+      }
+      EXPECT_EQ(asked.labels, (std::vector<std::string>{"t.part", "t.part", "t.whole"}));
+      EXPECT_EQ(a.answer, Answer::Publish);
+      EXPECT_EQ(in.instance->units.size(), own ? 3u : 1u);
+      EXPECT_EQ(in.instance->units.back().products.size(), own ? 1u : 3u);
+    }
 }
 
 // ---- The hosting rules ----------------------------------------------------------------------------------------------------
