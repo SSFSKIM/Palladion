@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import builtins
 import copy
+import enum
 import functools
 import inspect
 import types
@@ -26,11 +27,14 @@ from palladion.mobject.animate import Always, _Views
 from palladion.mobject.copying import read_in_copy
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.plain_reads import Base
+from palladion.timeline.animation import Item
 
 from .updaters import _GONE, _LOG, _MADE, _MUTABLE, _PENDING, UpdaterRefused, _attached_now, _author, _author_object, _contents, _copyable
 from .updaters import _events, _global_names
 
 FUNCTIONS = types.FunctionType, types.MethodType, functools.partial
+_LINKS = frozenset(("_parents", "_submobjects", "_members_view", _LOG, _MADE, _PENDING))
+_DONE = (str, int, float, type(None), Mobject, Node, Expr, np.ndarray)  # what `copying.rebind_reads` and the copy itself saw to
 _ATOMS = (str, bytes, int, float, complex, type(None), type, types.ModuleType, np.generic, range, slice)
 _ORIGIN: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # a copy's function -> the one it was made of
 
@@ -55,11 +59,23 @@ def _holds(v) -> list | None:
         return list(v.values() if hasattr(v, "values") else v)
     if isinstance(v, np.ndarray):
         return list(v.flat) if v.dtype == object else []
+    if _helper(type(v)):
+        return list(vars(v).values())
     if is_view(v):
         return [vars(v)["_real"]]
     if type(v) in (Base, Always):
         return [object.__getattribute__(v, "_handle")]
     return None
+
+
+@functools.lru_cache(maxsize=None)
+def _helper(cls) -> bool:
+    """Whether `cls` is of the objects that the SDK's own handles keep what they are made of in: a graph's function, an area's
+    edges. Not one that says of itself what it is in a copy (`copying.plans_in_copy`)."""
+    return cls.__module__.startswith("palladion.") and not cls.__module__.startswith(
+        ("palladion.timeline", "palladion.core", "palladion.expr", "palladion.runner", "palladion.client")) and \
+        cls.__dictoffset__ != 0 and not hasattr(cls, "in_copy") and not issubclass(
+            cls, (Mobject, Item, np.ndarray, tuple, list, dict, set, frozenset, enum.Enum, Base, Always, _Views))
 
 
 class _Names(dict):
@@ -136,10 +152,10 @@ class Rebound:
     def _make(self, v):
         if isinstance(v, types.FunctionType):
             return self._function(v)
-        if isinstance(v, _MUTABLE) or type(v) is types.SimpleNamespace:  # there before what it holds, which may hold it
-            new = copy.copy(v)
+        if isinstance(v, _MUTABLE) or type(v) is types.SimpleNamespace or _helper(type(v)):  # there before what it holds,
+            new = copy.copy(v)                                                               # which may hold it
             self.made[id(v)] = v, new
-            if type(v) is types.SimpleNamespace:
+            if not isinstance(v, _MUTABLE):
                 vars(new).update({k: self(x) for k, x in vars(v).items()})
             elif hasattr(v, "values"):
                 for k, x in v.items():
@@ -215,7 +231,7 @@ def rebind_functions(memo: dict, values: list) -> None:
     rebound = Rebound(memo)
     for h in {id(h): h for k, h in memo.items() if isinstance(h, Mobject) and k != id(h)}.values():
         d = vars(h)
-        d.update({k: f for k, v in d.items() if isinstance(v, FUNCTIONS) and (f := rebound(v)) is not v})
+        d.update({k: new for k, v in d.items() if k not in _LINKS and not isinstance(v, _DONE) and (new := rebound(v)) is not v})
         if _LOG not in d:
             continue
         d[_LOG] = [(replace(e, fn=rebound(e.fn), top=rebound(e.top)), None) for e in _events(h)]

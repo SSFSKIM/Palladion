@@ -5,12 +5,13 @@ import copy
 import functools
 from collections import deque, namedtuple
 from dataclasses import dataclass
-from types import SimpleNamespace
+from types import FunctionType, SimpleNamespace
 
 import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.animation import bake
 from palladion.animation.tests.golden import Evaluated
 from palladion.animation.updaters import UpdaterRefused, _attached_now
@@ -314,3 +315,73 @@ def test_a_value_reached_through_what_is_not_copied_is_refused_and_the_whole_can
                                              r"copied, through .*Girl.*which is not copied with it.*copy\.deepcopy"):
         girl.body.copy()
     each_moves_by_itself(pld_ir, girl, copy.deepcopy(girl), played=False)
+
+
+# -- what the SDK's own parts of a figure keep ------------------------------------------------------
+def axes():
+    return P.Axes((0, 5), (0, 5), x_length=5, y_length=5)
+
+
+def with_axes(make):
+    return lambda v: (lambda ax: [ax, *make(ax, v)])(axes())
+
+
+KEEPS = {
+    "a graph": with_axes(lambda ax, v: [ax.plot(lambda x: v * x / 5)]),
+    "an area": with_axes(lambda ax, v: [ax.get_area(ax.plot(lambda x: x / 2), (0, v))]),
+    "bars": with_axes(lambda ax, v: [ax.plot_bars({1: v, 2: 2.})]),
+    "rectangles": with_axes(lambda ax, v: [ax.get_riemann_rectangles(ax.plot(lambda x: v * x / 5), (0, 4), dx=1)]),
+    "arrows": lambda v: [P.Arrow((0, 0, 0), (v, 1, 0)), P.CurvedArrow((0, 0, 0), (v, 1, 0)), P.DashedLine((0, 0, 0), (v, 1, 0))],
+    "a brace and an angle": lambda v: (lambda a, b: [a, b, P.Brace(b), P.Angle(a, b)])(P.Line((0, 0, 0), (1, 0, 0)), P.Line((0, 0, 0), (1, v, 0))),
+    "what follows": lambda v: (lambda a, b, c: (b.always.next_to(a, P.RIGHT), [a, b, c, P.Dot(a.live.get_center())])[1])(
+        P.Dot((v, 0, 0)), P.Square(.2), P.VGroup(P.Square(.2), P.Dot()).arrange(P.RIGHT).shift((v, 1, 0))),
+    "a field": lambda v: [P.ArrowVectorField(lambda p: (p[1] * v, p[0], 0), x_range=(-1, 1, 1), y_range=(-1, 1, 1))],
+}
+
+
+def kept(root):
+    """Every expression and handle that `root` keeps, through the SDK's own objects and what functions close over."""
+    stack, seen = [root], {}
+    while stack:
+        v = stack.pop()
+        if id(v) in seen or isinstance(v, (str, bytes, int, float, type)):
+            continue
+        seen[id(v)] = v
+        if isinstance(v, (X.Expr, P.VMobject, P.ValueTracker)):
+            yield v
+        if isinstance(v, (tuple, list, set, frozenset)):
+            stack.extend(v)
+        elif isinstance(v, dict):
+            stack.extend(v.values())
+        elif isinstance(v, np.ndarray):
+            stack.extend(v.flat if v.dtype == object else [])
+        elif isinstance(v, FunctionType):
+            stack.extend([c.cell_contents for c in v.__closure__ or ()])
+        elif not isinstance(v, X.Expr) and type(v).__module__.startswith("palladion"):
+            stack.extend([x for k, x in getattr(v, "__dict__", {}).items() if k not in ("_parents", "_goes_with", "parent")])
+
+
+@pytest.mark.parametrize("kind", list(KEEPS))
+def test_nothing_that_a_copy_keeps_is_of_the_original(kind) -> None:
+    w = P.ValueTracker(1.)
+    f = P.VGroup(*KEEPS[kind](w.value)).add(w)
+    twin, theirs = f.copy(), {id(x) for h in [*f.get_family(), w] for x in (h, h.node) if x is not None}
+    assert any(isinstance(v, X.Expr) for v in kept(twin))
+    for v in kept(twin):
+        assert id(v) not in theirs
+        assert not isinstance(v, X.Expr) or not any(id(getattr(e.owner, "node", None)) in theirs for e in X.leaves(v))
+
+
+def test_a_copied_graph_answers_by_its_own_value(pld_ir) -> None:
+    w = P.ValueTracker(1.)
+    ax = axes()
+    f = P.VGroup(ax, ax.plot(lambda x: w.value * x)).add(w)
+    twin = f.copy()
+    dots = [P.Dot(g[0].i2gp(1., g[1]), key=k) for g, k in ((f, "a"), (twin, "b"))]
+    s = P.Scene(fps=10)
+    s.add(f, twin, *dots)
+    s.play(twin.trackers[0].animate.set_value(3.), run_time=.2)
+    s.wait(.1)
+    ev = evaluated(pld_ir, s)
+    for k, y in (("a", 1.), ("b", 3.)):
+        np.testing.assert_allclose(centre(ev, k, len(ev.frames) - 1), np.asarray(axes().c2p(1., y), dtype=float)[:2], atol=1e-6)

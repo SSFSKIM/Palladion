@@ -473,9 +473,10 @@ def plans_in_copy(memo: dict) -> None:
 def rebind_reads(memo: dict) -> None:
     """Close an author's copy over its own drawing, once all aliases are known.
 
-    Rebind its reads (`read_in_copy`), including those in geometry the handle
-    may lower again. A reference outside the copy remains live. Revisit
-    earlier copies in the same deepcopy: a follower can precede its leader.
+    Rebind its reads (`read_in_copy`), including those in all that its handles
+    keep, from which they answer or lower again. A reference outside the copy
+    remains live. Revisit earlier copies in the same deepcopy: a follower can
+    precede its leader.
     Internal shadows and compiler copies are not new authoring graphs.
     """
     from palladion import expr as X
@@ -488,8 +489,10 @@ def rebind_reads(memo: dict) -> None:
             continue
         seen.add(id(obj))
         for name, value in vars(obj).items():
-            if name.startswith("_") and name not in ("_props", "_pts", "_style", "_background", "_correction",
-                                                                    "_alias", "_alias_closed", "_column_places"):
+            if name == "_goes_with":  # the nodes of what it was made about (`in_frame.goes_with`)
+                obj.__dict__[name] = tuple(tuple(tuple(memo.get(id(n), n) for n in nodes) for nodes in way) for way in value)
+                continue
+            if name[:1] == "_" and isinstance(obj, Node) and name != "_props":
                 continue
             before = len(roots)
             expressions(value, roots)
