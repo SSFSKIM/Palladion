@@ -188,8 +188,8 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
 }
 
 NodeRef add_copies(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin) {
-  std::vector<Input> rows;
-  for (const auto& w : rows::works_of(*d.scene3)) rows.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  std::vector<graph::Input> rows;
+  for (const auto& w : rows::works_of(*d.scene3)) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
   return b.add(kCopies, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::u32(margin)}, {rows});
 }
 
