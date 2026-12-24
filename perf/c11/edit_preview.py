@@ -1,12 +1,17 @@
 """How long an author waits from saving an edit to its picture, seen from outside.
 
     tools/env [tools/measure] python3 perf/c11/edit_preview.py --out DIR [--scenes a,b] [--runs 7] [--no-sheet]
+                                                               [--paths present,loop] [--first]
 
 Each run writes one fresh colour edit to a staged copy of a scene, then runs the author's command for
 the frame it shows on: `palladion preview scene.py --at T`, or `python3 scene.py --at T --sheet`, by
 turns. The clock starts before the write. "picture" is when the command says the frame's PNG is
 written, "whole" when it exits, contact sheet included. The daemon and the spare builder are this
 script's own, warm, with an empty frame cache.
+
+`--paths` draws with each of the daemon's renderers by turns, one daemon for each (PALLADION_FRAME_PATH);
+without it the daemon chooses. `--first` stops the daemon before every run: the picture then waits for its
+start, its devices and its pipelines too. Only `python3 scene.py` is asked, since a new daemon has no spare.
 
 DIR/rows.jsonl has a row a run, with the parts report.json gives; the table is medians in ms, its
 last column the runs whose first picture was not the frame's own (`first_same`) and why.
@@ -103,19 +108,34 @@ def run(command: list, script: Path, text: str, env: dict) -> dict:
             **{j["job"]: j["seconds"] for j in report["jobs"] + (first["jobs"] if same else [])}}
 
 
+def stop(env: dict) -> None:
+    subprocess.run([PALLADION, "daemon", "stop"], env=env, capture_output=True)
+    for _ in range(100):  # the keeper sees its daemon go, and goes
+        if not list(Path(env["PALLADION_RUNTIME_DIR"]).glob("spare-*.sock")):
+            break
+        time.sleep(.02)
+
+
 def main() -> None:
     a = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     a.add_argument("--out", type=Path, required=True)
     a.add_argument("--scenes", default=",".join(SCENES))
     a.add_argument("--runs", type=int, default=7)
     a.add_argument("--no-sheet", action="store_true")
+    a.add_argument("--paths", default="")
+    a.add_argument("--first", action="store_true")
     o = a.parse_args()
     o.out.mkdir(parents=True, exist_ok=True)
-    tmp, runtime = Path(tempfile.mkdtemp(prefix="pld-edit-")), Path(tempfile.mkdtemp(prefix="plded-", dir="/tmp"))
-    env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_CACHE_DIR": str(tmp / "cache")}
+    tmp, envs = Path(tempfile.mkdtemp(prefix="pld-edit-")), {}
+    for path in o.paths.split(","):
+        envs[path] = {**os.environ, "PALLADION_RUNTIME_DIR": tempfile.mkdtemp(prefix="plded-", dir="/tmp"),
+                      "PALLADION_CACHE_DIR": str(tmp / f"cache-{path}")}
+        if path:
+            envs[path]["PALLADION_FRAME_PATH"] = path
     parts = ["picture", "whole", "script", "compile", "build", "frame", *([] if o.no_sheet else ["sheet"])]
-    print(f"{'scene':14s}{'process':9s}" + "".join(f"{p:>9s}" for p in parts))
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # its daemon goes with it however it ends
+    print(f"{'scene':14s}{'path':9s}{'process':9s}" + "".join(f"{p:>9s}" for p in parts))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # its daemons go with it however it ends
+    warm = 0 if o.first else 2  # the first runs start the daemon, the spare and its keeper
     try:
         with (o.out / "rows.jsonl").open("a") as rows:
             for name in o.scenes.split(","):
@@ -124,29 +144,31 @@ def main() -> None:
                 flags = ["--at", at, "--out", script.parent / "o"]
                 arms = {"spare": [PALLADION, "preview", script, *flags, *["--no-sheet"] * o.no_sheet],
                         "fresh": ["python3", script, *flags, *["--sheet"] * (not o.no_sheet)]}
-                got: dict[str, list[dict]] = {k: [] for k in arms}
+                if o.first:
+                    del arms["spare"]
+                got: dict[tuple, list[dict]] = {(path, arm): [] for arm in arms for path in envs}
                 k = 0
-                for i in range(o.runs + 2):
-                    for arm, command in arms.items():
+                for i in range(o.runs + warm):
+                    for path, arm in got:
                         k += 1
+                        if o.first:
+                            stop(envs[path])
                         time.sleep(1)  # an author looks before the next edit; the next spare loads
-                        row = {"scene": name, "arm": arm, "run": i, **run(command, script, text.replace(old, new.format(k + 16)), env)}
+                        row = {"scene": name, "path": path, "arm": arm, "run": i, "first": o.first,
+                               **run(arms[arm], script, text.replace(old, new.format(k + 16)), envs[path])}
                         rows.write(json.dumps(row) + "\n")
                         rows.flush()
-                        if i >= 2:  # the first ones start the daemon, the spare and its keeper
+                        if i >= warm:
                             assert row["process"] == arm, row
-                            got[arm].append(row)
-                for arm, runs in got.items():
-                    print(f"{name:14s}{arm:9s}" + "".join(f"{statistics.median(r[p] for r in runs)*1e3:9.0f}" for p in parts),
+                            got[path, arm].append(row)
+                for (path, arm), runs in got.items():
+                    print(f"{name:14s}{path or '-':9s}{arm:9s}" + "".join(f"{statistics.median(r[p] for r in runs)*1e3:9.0f}" for p in parts),
                           *{str(r["first_none"] or "replaced") for r in runs if r["first_none"] or r["first_same"] is False}, flush=True)
     finally:
-        subprocess.run([PALLADION, "daemon", "stop"], env=env, capture_output=True)
-        for _ in range(100):  # the keeper sees its daemon go, and goes
-            if not list(runtime.glob("spare-*.sock")):
-                break
-            time.sleep(.02)
+        for env in envs.values():
+            stop(env)
+            shutil.rmtree(env["PALLADION_RUNTIME_DIR"], ignore_errors=True)
         shutil.rmtree(tmp, ignore_errors=True)
-        shutil.rmtree(runtime, ignore_errors=True)
 
 
 if __name__ == "__main__":

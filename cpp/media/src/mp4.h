@@ -15,6 +15,7 @@ struct Mp4Request {
     std::span<const std::string> chunks;  // each opens with its parameter sets, the same in all, and a key frame
     uint64_t frames = 0;                  // of all of them together
     Rate rate;
+    ir::OutputTransform output_transform = ir::OutputTransform::Srgb;  // of their samples
     std::string sound;  // AAC in ADTS, 48 kHz, two channels, its first packet 1024 samples early; empty: none
     uint64_t soundSamples = 0;
     std::string output;  // written as it is, so a name nobody reads yet

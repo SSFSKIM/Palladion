@@ -904,6 +904,21 @@ TEST(GlyphOutlines, ALetterBecomesAnotherShapeAndComesBack) {
   EXPECT_EQ(root(still).overlay()->steps()->Get(0)->draws()->size(), root(later).overlay()->steps()->Get(0)->draws()->size());
 }
 
+TEST(GlyphOutlines, HaveNoPaintAndNoDrawingAtRestOfTheirOwn) {
+  for (const bool painted : {false, true}) {
+    const std::string said = refused([&](Film& f, std::uint32_t during, std::uint32_t, std::uint32_t triangle) {
+      auto& s = f.s;
+      const std::uint32_t letter = three_items(s, true, s.group()).glyphs[1];
+      auto next = std::make_unique<S::PathAlternateT>();
+      next->source = s.captured({letter, 0}, {triangle}, during, straight(s, progress(s, during)));
+      if (painted) next->fill_paint = std::make_unique<S::PaintUseT>();
+      else next->rest = 0;
+      s.pkg->composition->nodes[letter]->kind.AsGlyph()->outlines.push_back(std::move(next));
+    });
+    EXPECT_TRUE(has(said, "its outline 1 has a paint or a drawing at rest of its own")) << said;
+  }
+}
+
 // ------------------------------------------------------------------ warps
 
 TEST(WarpOfADrawing, StandsWhileChoiceKeepsTheValueItHadAtItsStart) {
@@ -1054,6 +1069,10 @@ TEST(OutlineCapture, WhatCannotBeAnEndIsRefusedByName) {
   EXPECT_TRUE(has(refused([](Film& f, R, R a, R b) { change(f, {a}, {b}, 77); }), "'s interval 77 does not exist"));
   EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) { change(f, {a, 1}, {b}, d); }), "has no drawing that its choice picks with 1"));
   EXPECT_TRUE(has(refused([](Film& f, R d, R a, R) { change(f, {a}, {f.s.group()}, d); }), "is a Group, which has no control points"));
+  EXPECT_TRUE(has(refused([](Film& f, R d, R a, R) {
+                    change(f, {a}, {f.s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 4, 0, 4, 4}, {1, 0.5, 1}))}, d);
+                  }),
+                  "has a stroke whose width changes along it, which a change of shape does not carry yet"));
   EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) { change(f, {a}, {.node = b, .choice = 1, .point = true}, d); }),
                   "is a point, which no choice draws"));
   EXPECT_TRUE(has(refused([](Film& f, R d, R a, R b) { change(f, {a}, {.node = b, .move = {f.s.b.constant(1)}}, d); }),

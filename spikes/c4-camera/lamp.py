@@ -14,7 +14,7 @@ def pq(light):
     y = np.clip(np.maximum(light, 0) @ M.T*203/10000, 0, 1)**.1593017578125
     return ((.8359375 + 18.8515625*y)/(1 + 18.6875*y))**78.84375
 FLAME = 9.0      # a painted flame stops at about 8 times white; a real one is far brighter than the wall beside it
-LOOK = dict(bloom=.15, halation=.14, grain=.010, contrast=1.05, saturation=1.04)
+LOOK = dict(bloom=.27, bloom_from=.8, halation=.14, grain=.008, contrast=1.04, saturation=1.04)
 def png(x, p):
     from PIL import Image
     e = np.clip(enc(x), 0, 1)*255 + np.random.default_rng(1).random(x.shape[:2] + (1,), np.float32); p.parent.mkdir(parents=True, exist_ok=True); Image.fromarray(np.clip(e, 0, 255).astype(np.uint8)).save(p, compress_level=1)

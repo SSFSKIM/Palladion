@@ -249,6 +249,9 @@ struct Taking {
     if (!drawn) return point_at({}, way, own(k));  // it draws nothing: a point at its own origin
     const auto points = e.points_of(n, s.node());
     if (!points) refuse(what(k) + " has no control points to go from or to");
+    if (!points->widths.empty())
+      refuse(ir::code("MORPH_ENDPOINT"), what(k) + " has a stroke whose width changes along it, which a change of shape does not carry "
+                                                   "yet: give both an even stroke, or fade from one to the other");
     // Of an outline without a point: the scene's origin, as Manim's empty object lies there.
     if (points->points.empty()) return point_at({}, kSame);
     curve::PathD path{points->verbs, points->points};

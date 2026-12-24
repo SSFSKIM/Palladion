@@ -490,8 +490,9 @@ std::map<DrawAt, ir::Hash> named(const FrameDescription& d) {
     for (const Draw2* x : d.overlay[s]->draws) add(s, x->entity, x->geometry.hash);
   for (std::size_t c = 0; c < d.scene3->cards.size(); ++c)
     for (const Draw2& x : d.scene3->cards[c].content->draws) add(1000 + c, x.entity, x.geometry.hash);
-  for (const Draw3& x : d.scene3->draws)
+  d.scene3->each_draw([&](std::uint32_t, const Draw3& x) {
     if (x.kind == Draw3::Kind::Mesh) add(kScene3, x.entity, x.mesh);
+  });
   return out;
 }
 
@@ -517,13 +518,14 @@ std::map<DrawAt, std::vector<std::uint8_t>> trunk_geometry(const FrameDescriptio
     for (const Draw2* x : d.overlay[s]->draws) add(s, *x);
   for (std::size_t c = 0; c < d.scene3->cards.size(); ++c)
     for (const Draw2& x : d.scene3->cards[c].content->draws) add(1000 + c, x);
-  for (const Draw3& x : d.scene3->draws)
+  d.scene3->each_draw([&](std::uint32_t, const Draw3& x) {
     if (x.kind == Draw3::Kind::Mesh) {
       // A mesh by its kind (apart from any 2D geometry's) and its package hash.
       std::vector<std::uint8_t> c{0xff};
       c.insert(c.end(), x.mesh.bytes.begin(), x.mesh.bytes.end());
       out[{kScene3, x.entity, ordinal[{kScene3, x.entity}]++}] = std::move(c);
     }
+  });
   return out;
 }
 
@@ -665,6 +667,7 @@ TEST(SceneOpening, ALaterFramesDescriptionTakesNoSharedReference) {
         std::uint64_t epoch = 0;
         const std::weak_ptr<detail::Resident> generation = o->impl().generation(epoch);
         const long scene_refs = o.use_count(), generation_refs = generation.use_count();
+        const std::uint64_t records = w.counts().records_made;
         const auto later = w.describe(4, {steps}, x);
         ASSERT_TRUE(later) << name << ": " << messages(x);
         EXPECT_EQ(o.use_count(), scene_refs) << name << " at " << steps << " steps";
@@ -673,7 +676,8 @@ TEST(SceneOpening, ALaterFramesDescriptionTakesNoSharedReference) {
         EXPECT_EQ(later->pins[0].use_count(), 2) << name << ": the hold, kept by the opened scene and the description";
         ASSERT_LE(later->pins.size(), 2u) << name;
         if (later->pins.size() == 2)
-          EXPECT_EQ(later->pins[1].use_count(), 2) << name << ": the frame's block (D20), its worker's and the description's";
+          EXPECT_EQ(later->pins[1].use_count(), w.counts().records_made > records ? 2 : 1)
+              << name << ": the frame's block (D20), the description's, and its worker's where its next frame may keep a record";
       }
       EXPECT_TRUE(o->impl().resident_holds.empty()) << name << ": a worker that ended left its hold";
       EXPECT_EQ(o.use_count(), 1) << name;

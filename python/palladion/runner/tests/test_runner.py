@@ -51,6 +51,11 @@ def test_the_looks_are_the_engines():
     assert tuple(re.findall(r'Look\{schema::Look::\w+, "(\w+)"', header)) == runner.LOOKS
 
 
+def test_the_outputs_are_the_engines():
+    header = (Path(__file__).parents[4] / "cpp/ir/include/palladion/ir/output_transform.h").read_text()
+    assert tuple(re.findall(r'OutputName\{OutputTransform::\w+, "([^"]+)"', header)) == runner.OUTPUT_TRANSFORMS
+
+
 def test_flags():
     f = runner.main_flags(["--all", "--preset", "master-1080p", "--size", "640x360", "--out", "x"])
     assert f.all and f.preset == "master-1080p" and runner._size(f.size) == (640, 360)

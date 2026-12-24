@@ -22,11 +22,12 @@ inline constexpr std::uint32_t kIds = raster_step::kColor, kAddresses = raster_s
 /// The pass that writes the addresses, into the own slot of that name, for a step in `step` and its records in `records`.
 struct Own {
   std::uint32_t step = 0, records = 1, addresses = kAddresses;
+  bool pictures = false;  // of cards, a list of the view's own (view.cpp), whose addresses and draws' arguments follow
 };
 graph::PassTemplate addresses_pass(const graph::NodeShape& view, const Own& = {});
 gpu::ComputePipelineDesc addresses_pipeline();
 /// `lit`: lit_step's head comes first, for a pass that has its uses and a step's lamps after its records.
-void record_addresses(graph::RecordContext&, gpu::Pipeline*, bool lit = false);
+void record_addresses(graph::RecordContext&, gpu::Pipeline*, bool lit = false, bool pictures = false);
 
 /// The pass that draws, and its pipeline.
 graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
@@ -37,6 +38,6 @@ std::vector<graph::UseTemplate> uses(const graph::NodeShape& view);
 /// As raster_step's, whose `fits` and `counts` hold here too. The context's first node is the view's.
 graph::Sizes sizes(const graph::SizeContext&);
 void upload(const graph::CpuContext&);
-void record(graph::RecordContext&, gpu::Pipeline*);
+void record(graph::RecordContext&, const raster_step::Pipelines&);
 
 }  // namespace palladion::render::view3d::id_step

@@ -21,13 +21,23 @@
 
 namespace palladion::eval {
 
+/// What Column leaves read (package.fbs Table): the value of entry `index` of Composition.column_reads, of this row, or of
+/// the row nearest to `*row` where that is given; NaN where there is none.
+struct ColumnValues {
+  virtual double value(std::uint32_t index, const double* row) const = 0;
+
+ protected:
+  ~ColumnValues() = default;
+};
+
 /// A point: absolute time in seconds, the domain parameters (a Program reads
 /// Param i < its param count), and the value of every read (Composition.reads, by
-/// index; C3 AD6), which a Read leaf reads.
+/// index; C3 AD6), which a Read leaf reads. Without `columns` a Column leaf is NaN.
 struct Point {
   double time = 0;
   std::span<const double> params;
   std::span<const double> reads;
+  const ColumnValues* columns = nullptr;
 };
 
 /// A box: the same, each as an interval. A time pinned to a value is a point interval.
@@ -124,6 +134,7 @@ class Program {
   std::vector<std::uint32_t> outputs_;         // into nodes_
   std::vector<std::shared_ptr<const SampledTable>> tables_;  // what Sampled nodes read
   std::uint32_t loops_ = 0;
+  bool columns_ = false;                       // it has a Column leaf, whose value may be another program's
   std::uint32_t param_count_ = 0;
 };
 

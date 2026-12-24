@@ -251,7 +251,7 @@ struct Runner {
     const auto bins = unpack(u,r);  // a broken promise first: P6 draws nothing after one
     {
       Output expected;
-      Model(pool).render(dl,expected,{},.05f,maps);
+      Model(pool).render(dl,expected,{},kCurveTolerance,maps);
       auto differs = [&](const Result& got) {
         return got.color.size() != expected.pixels.size()*4 ||
                std::memcmp(got.color.data(),expected.pixels.data(),got.color.size()*4);
@@ -384,9 +384,9 @@ TEST(Front, Fixtures) {
     db.overlay_step(std::move(draws));
     auto f = db.finish();
     t0::OverlayLists lists;
-    testing::tier0_lists(*f,width,height,{},.05f,lists);
+    testing::tier0_lists(*f,width,height,{},kCurveTolerance,lists);
     std::vector<std::vector<LastMap>> maps;
-    testing::n5_lists(*f,width,height,{},.05f,lists,maps);
+    testing::n5_lists(*f,width,height,{},kCurveTolerance,lists,maps);
     runner.check(*f,lists.steps.at(0),maps.at(0),control);
   };
   check(65,33,{});

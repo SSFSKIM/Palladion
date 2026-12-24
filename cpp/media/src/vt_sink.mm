@@ -58,11 +58,12 @@ public:
             return;
         }
         const uint32_t keyframes = o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * f.rate.num / f.rate.den);
-        primaries_ = CVColorPrimariesGetStringForIntegerCodePoint(kVideoTags.primaries);
-        transfer_ = CVTransferFunctionGetStringForIntegerCodePoint(kVideoTags.transfer);
-        matrix_ = CVYCbCrMatrixGetStringForIntegerCodePoint(kVideoTags.matrix);
+        const ColourTags& tags = videoTags(f.output);
+        primaries_ = CVColorPrimariesGetStringForIntegerCodePoint(tags.primaries);
+        transfer_ = CVTransferFunctionGetStringForIntegerCodePoint(tags.transfer);
+        matrix_ = CVYCbCrMatrixGetStringForIntegerCodePoint(tags.matrix);
         if (!primaries_ || !transfer_ || !matrix_) {
-            fail("CoreVideo names no tag for one of kVideoTags' code points");
+            fail("CoreVideo names no tag for one of the video's code points");
             return;
         }
         const struct {

@@ -7,6 +7,10 @@
 //  c9-overlay-over-90      opaque labels exactly over 3D shapes that fill 90% of one pixel: four
 //                          whose missing strip holds no 3D sample, one whose missing corner holds
 //                          sample 1; then the same shapes without the labels
+//  c4-edge-over-90         C4's, for the frame loop: the same on shapes several pixels long, so that it is one edge that
+//                          covers 90% of a pixel, four ways with every sample covered and once, by a slanted edge, with
+//                          sample 1 exposed. A 2D function may count a shape smaller than a pixel by samples
+//                          (coverage2d does), and the ones above are that small.
 //  c9-label-on-emitter     a label riding a moving emissive rectangle through 4 shutter steps; the
 //                          background outside the two is exact
 //  c9-white-furnace        white dielectric and metal spheres in a constant environment before a
@@ -14,7 +18,7 @@
 //  c9-lit-sphere           a dielectric sphere under one directional light and an environment, its
 //                          silhouette under a label, so every pixel of the frame has a closed form
 //
-// The first three share one expectation: at a pixel and step, each of the four samples shows the
+// The first four share one expectation: at a pixel and step, each of the four samples shows the
 // 3D shape that contains its position or the background, and the label has the area it covers and
 // its value at each sample; FD10's resolve() does the rest. No sample lies on an edge.
 #include <algorithm>
@@ -183,6 +187,24 @@ Built overlay_over_90() {
   return edges({st}, {0.25, 0.25, 0.25});
 }
 
+Built edge_over_90() {
+  Step2D3D st;
+  // Every other side lies between pixels. The slanted edge moves a third of a pixel to the right each row, so in rows 0
+  // and 3 it cuts the triangle above off its last pixel, and in the others it takes other shares of one.
+  const double n = 26 / 256.0, cut = 66 / 256.0;
+  const std::vector<Polygon> shapes = {rect(0, 0, 8 - n, 6), rect(n, 0, 8, 6), rect(0, 0, 8, 6 - n), rect(0, n, 8, 6),
+                                       {{0, 0}, {8 - cut, 0}, {10 - cut, 6}, {0, 6}}};
+  std::uint32_t entity = 0;
+  for (int row = 0; row < 2; ++row)
+    for (size_t k = 0; k < shapes.size(); ++k) {
+      Polygon p = shapes[k];
+      for (Point& q : p) q = {q[0] + 40 + 48 * double(k), q[1] + 50 + 60 * row};
+      st.lit.push_back({p, {4, 4, 4}, ++entity});
+      if (row == 0) st.labels.push_back({p, {0.1, 0.1, 0.3}, 100 + entity});
+    }
+  return edges({st}, {0.25, 0.25, 0.25});
+}
+
 Built label_on_emitter() {
   std::vector<Step2D3D> steps;
   for (int k = 0; k < 4; ++k) {
@@ -335,6 +357,7 @@ Built lit_sphere() {
 const Registrar kEdge{{"c9-edge-along-outline", "opaque labels on, around, inside and beside bright rectangles at every sixteenth of a pixel",
                        edge_along_outline}};
 const Registrar kNinety{{"c9-overlay-over-90", "opaque labels exactly over bright shapes that fill 90% of a pixel", overlay_over_90}};
+const Registrar kEdgeNinety{{"c4-edge-over-90", "opaque labels exactly over bright shapes one of whose edges covers 90% of its pixels", edge_over_90}};
 const Registrar kLabel{{"c9-label-on-emitter", "a label riding a moving emissive rectangle over 4 shutter steps", label_on_emitter}};
 const Registrar kFurnace{{"c9-white-furnace", "white spheres in a constant environment before the same colour", white_furnace}};
 const Registrar kSphere{{"c9-lit-sphere", "a dielectric sphere under one light, by tier1.h's shading model", lit_sphere}};

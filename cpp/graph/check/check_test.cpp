@@ -1422,6 +1422,9 @@ TEST_P(Trace, TheCutWriteArmRuns) { cut_write_arm(ex_); }
 // GraphCheck.DefinedByAnother's arm on the trace device: its runs complete, and a fill goes before each ink's pixels.
 TEST_P(Trace, TheDefinedArmRuns) { defined_arm(ex_); }
 
+// GraphCheck.TableAPassWritesAsItIsRecorded's arm on the trace device: its runs complete, the sum cut into chunks.
+TEST_P(Trace, TheTableArmRuns) { table_arm(ex_); }
+
 // GraphCheck.Recycle's arm on the trace device: every gpu_subset() cell of the class plans, instantiates, records and
 // completes recycled and staged, recycling every view of the recycled run in one group in each attempt, and an
 // overflow cell is retried once. The trace device runs no kernel, so the hook writes what a view's resolve writes on a

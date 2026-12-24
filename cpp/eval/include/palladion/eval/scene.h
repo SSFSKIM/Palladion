@@ -88,8 +88,8 @@ namespace palladion::eval {
 /// Column-major 4x4 acting on column vectors: m[column * 4 + row].
 using Mat4 = std::array<double, 16>;
 
-/// A frame's shutter as it is drawn: `steps` instants, spread evenly over the first `angle` / 360 of the frame. They
-/// travel together, since steps alone do not say when they are.
+/// A frame's shutter as it is drawn: the first `angle` / 360 of the frame in `steps` equal parts, each shown as it is in
+/// its middle; one step shows the frame's start. They travel together, since steps alone do not say when they are.
 struct Shutter {
   std::uint32_t steps = 1;
   std::uint32_t angle = 360;  // whole degrees, 1 to 360; 360 is the whole frame
@@ -107,8 +107,10 @@ struct Shutter {
 /// no blur.
 void choose_shutter(schema::PresetSettingsT& settings, std::uint32_t steps, std::uint32_t angle);
 
-/// When step `step` of `frame`'s shutter opens: floor(step * angle * frame length / (360 * steps)) after the frame's
-/// start. Step 0 opens at the start whatever the shutter: the static path and a StepClip's hold rest on it.
+/// The instant that step `step` of `frame`'s shutter shows: the middle of its part, floor((2 step + 1) * angle * frame
+/// length / (720 * steps)) after the frame's start, and so before the next frame's at any angle. One step shows the
+/// frame's start. The shutter's opening is the frame's start whatever its steps: what a frame has once and not for each
+/// step is read there (FrameSnapshot, cpp/eval/src/frame_snapshot.cpp), so it is the same under any shutter.
 std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter& shutter, std::uint32_t step);
 
 inline constexpr std::size_t kPropertyCount = std::size_t(schema::PropertyId::MAX) + 1;
@@ -150,6 +152,8 @@ struct EvaluatedPath {
     Dashes,
   };
   Refusal refusal = Refusal::Unresolved;  // read only where `complete` is false
+  /// None, or for each point the stroke's width there as a share of StrokeWidth (resources.fbs PathData).
+  std::vector<double> widths = {};
   /// Of an Unresolved curve: how far it is from its points, and where.
   struct Loose {
     /// No finite point of it was found at this instant: a frame that shows it draws nothing of it. Set by
@@ -228,14 +232,67 @@ struct EvaluatedPaint {
     Radial,
     Soft,   // the blurred picture of node `source`, whose space `place` takes on
     Image,  // the image `image`, whose unit square `place` takes on
+    Form,   // light on a form: `form`, over `color`
+    Field,  // the light between the sets of `field`; `stops`, `interpolation`, `premultiplied` and `place` are its too
   };
   struct Stop {
     double place = 0;              // in [0, 1], never falling
     std::array<double, 4> color{};  // sRGB-encoded, straight alpha
     bool operator==(const Stop&) const = default;
   };
+  /// A FieldPaint's sets, without those of weight 0, and what is added to their mix.
+  struct FieldSet {
+    ir::Hash picture;
+    std::uint8_t distance = 0, softness = 255;
+    double weight = 0, low = 0, high = 1, softness_high = 0;
+    bool operator==(const FieldSet&) const = default;
+  };
+  struct Field {
+    double from = -.5, to = .5, width = 1, height = 1, offset = 0, softness = 0;
+    std::vector<FieldSet> sets;
+    ir::Hash grain;  // zero: none
+    std::array<double, 6> grain_place{1, 0, 0, 1, 0, 0};
+    std::array<std::uint32_t, 2> grain_size{};
+    double grain_strength = 0;
+    bool keeps_width = true;
+  };
+  /// A FormPaint's (package.fbs): its form as the marks stand, four numbers each, and its lights, their lamps in the form's
+  /// space and their gains with the lamps'. `place` takes that space on. All finite, but the marks of a piece that isn't there.
+  struct FormPiece {
+    schema::FormShape shape = schema::FormShape::Capsule;
+    std::uint32_t from = 0, to = 0;
+    double flat = 1;
+    ir::Hash picture;
+    std::uint8_t channel = 0;
+    std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+    double width = 1, height = 1, low = 0, high = 1;
+    /// Whether it is there, by the marks' radii.
+    bool there(std::span<const double> marks) const {
+      return shape == schema::FormShape::Picture || (marks[4 * from + 3] >= 0 && (shape == schema::FormShape::Swell || marks[4 * to + 3] >= 0));
+    }
+  };
+  struct FormLight {
+    std::vector<Stop> stops;
+    schema::Interpolation interpolation = schema::Interpolation::Encoded;
+    bool premultiplied = false, far = false, add = false;
+    double from = -.5, to = .5, cut = 0, rim_from = 0, rim_to = 0, grain = 0;
+    std::array<double, 3> lamp{};
+    double at = 0, softness = 0, gain = 1, reach = 0;
+  };
+  struct Form {
+    std::shared_ptr<const std::vector<FormPiece>> pieces;
+    std::shared_ptr<const EvaluatedPath> marks;
+    double melt = 0;
+    std::vector<FormLight> lights;
+    ir::Hash strokes;  // zero: none
+    std::array<double, 6> strokes_place{1, 0, 0, 1, 0, 0};
+    std::array<std::uint32_t, 2> strokes_size{};
+    schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;
+    double stroke_reach = 0, stroke_share = 0;
+  };
   Kind kind = Kind::None;
   std::array<double, 4> color{};
+  std::shared_ptr<const Form> form;
   std::vector<Stop> stops;
   schema::Spread spread = schema::Spread::Pad;
   schema::Interpolation interpolation = schema::Interpolation::Encoded;
@@ -249,10 +306,18 @@ struct EvaluatedPaint {
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash image;
   std::array<std::uint32_t, 2> size{};  // the image's, in pixels
+  Field field;
+  /// Of one that lies on its user's drawing at rest: the net, in the package's resources, and x, y of each of its corners
+  /// now, in the user's coordinates. `place` then goes to the drawing at rest; so do a Form's strokes and the places of its
+  /// pictures, but not its own `place`, marks or lamps.
+  const schema::RestPlaces* net = nullptr;
+  std::shared_ptr<const EvaluatedPath> corners;
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past the image's edges
 };
-/// What a node's fill and stroke use, each absent where its own colour paints it.
+/// What a node's fill and stroke use, each absent where its own colour paints it, and what a surface's maps do, by kind.
 struct NodePaints {
   std::optional<EvaluatedPaint> fill, stroke;
+  std::vector<EvaluatedPaint> maps;
 };
 
 struct EvaluatedNode {
@@ -265,6 +330,9 @@ struct EvaluatedNode {
   std::array<std::array<double, 4>, kPropertyCount> properties{};
   bool visible = true;
   double opacity = 1;
+  /// The part of `opacity` that its own draws have, or as a group its picture: the product from below the nearest node
+  /// above that is a group of its own (package.fbs Opacity), which has the rest.
+  double within = 1;
   /// The product of StrokeScale over the node and its ancestors, root-down as
   /// opacity's: what its stroke width is multiplied by (stroke_width).
   double stroke_scale = 1;
@@ -487,6 +555,10 @@ class SceneEvaluator {
   /// it reads, in its kernel's order. Empty for any other node. The kernel itself names none of them: surfaces of one
   /// function have one kernel, whatever each reads.
   std::vector<double> surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+
+  /// Whether `node` is a group whose Opacity, with what reaches it from above, fades the picture of what it holds and not
+  /// each draw of it (package.fbs Opacity).
+  bool fades_as_one(std::uint32_t node) const;
 
   /// Lets go of the storage kept for the next frames (their steps' scenes, the builders, the instants' states), which grows
   /// with the scene and the steps: hundreds of MB for a large one. For an evaluator kept with nobody asking it. It changes

@@ -9,8 +9,10 @@
 //   solve_stage, resolve_stage                         K1
 //   layout_stage                                       here: Y6's layout at key poses
 //   bake_stage                                         K1
+//   the shaders (src/shader_stage.h)                   here: C12 N6's compile, beside all of the above
 //   blob_stage                                         here: C6's blob store
 //   entity_stage, finish                               K1
+//   the shaders' check                                 here: each run on what the finished scene gives it
 #pragma once
 #include <chrono>
 #include <cstdint>
@@ -127,6 +129,7 @@ struct BuildOptions {
   /// When set, each stage that ran, in order, with its wall time in seconds ("finish" last):
   /// the edit loop's build phases, by owner (K9.c).
   std::vector<std::pair<std::string, double>>* stage_seconds = nullptr;
+  bool allow_undrawn = false;  // tests only: ir::PackageBuild::allow_undrawn
 };
 
 /// Every stage, in FD3's order, from the wire to the package.

@@ -78,28 +78,32 @@ class Regrouping:
     def __enter__(self):
         groups = above(self.group)
         for h in groups:
-            if h.node is not None and h._owns_members() and ("_taken_by" in vars(h) or self.state.on_stage(h)):
+            if h.node is not None and h._owns_members() and ("_taken_by" in vars(h) or self.state.facts.on_stage(h)):
                 refuse_owner(self.group, h)
+        self.shown = [h for h in groups if self.state.facts.on_stage(h)]  # as its members of now have it
         self.again = _set_apart(self.state, groups)
         self.before = list(self.group._submobjects)
 
     def __exit__(self, kind, *_):
         if kind is None:
-            _comes_and_goes(self.state, self.group, self.before)
+            _comes_and_goes(self.state, self.group, self.before, self.shown)
+            if not self.shown:
+                self.state.facts.unlisted[id(self.group)] = self.group
+            if (shadow := self.state.memo.get(id(self.group))) is not None:
+                shadow._submobjects = [self.state.touch(m) for m in self.group._submobjects]
             _follow_anew(self.state, self.group)
         for item in self.again():
             self.state._scene()._at_line(item)
 
 
-def _comes_and_goes(state, group, before: list) -> None:
+def _comes_and_goes(state, group, before: list, shown: list) -> None:
     after = group._submobjects
-    if not (shown := [h for h in above(group) if state.on_stage(h)]):
+    if not shown:
         return
     scene = state._scene()
-    from palladion.animation.add import Add, _Say
     from palladion.animation.remove import Remove
 
-    joins = [m for m in after if not any(m is x for x in before)]
+    joins = [m for m in after if not any(m is x for x in before)] if shown[0] is group else []  # else it is off the stage
     stay = [m for m in after if any(m is x for x in before)]
     moved = [id(m) for m in stay] != [id(m) for m in before if any(m is x for x in after)]
     # What stands before a member in the group lies under it; what joins at the end comes on in front, or, of an
@@ -110,15 +114,12 @@ def _comes_and_goes(state, group, before: list) -> None:
     if group.node is not None:
         says += [("order", m, ("over", over)) for over, m in zip([group, *after], after) if any(m is x for x in joins)
                  and all(m is not said[1] for said in says)]
-    if joins or says:
-        item = Add(*joins) if joins else _Say(group)
-        item._subjects_given = (shown[-1],)  # the outermost, whose slots its members are in
-        item._says = says
-        scene._at_line(item)
-    if leaves := [m for m in before if not any(m is x for x in after) and not state.on_stage(m)]:
+    item = _listed(shown[-1], *joins)  # the outermost, whose slots its members are in
+    item._says = says
+    scene._at_line(item)
+    if leaves := [m for m in before if not any(m is x for x in after) and state.facts.there(m)
+                  and not state.facts.on_stage(m)]:
         scene._at_line(Remove(*leaves))
-    if (shadow := state.memo.get(id(group))) is not None:  # one that draws something itself, beside its members
-        shadow._submobjects = [state.touch(m) for m in after]
 
 
 def _follow_anew(state, group) -> None:
@@ -234,12 +235,13 @@ def _set_apart(state, groups: list):
     carriers = state.with_updaters()
     asks = {id(fn): fn for x in carriers for fn in _functions(state, x) if not then(fn) and reaches([fn], ids)}
     dos = [it for it in _items(scene._plays) if type(it).__name__ == "Do" and not then(it.fn) and reaches([it.fn], ids)]
-    held = [h for h in groups if asks or dos or "_taken_by" in vars(h) or any(x is h for x in carriers) or any(
-        id(m.node) in state._read for m in h.get_family())]
+    listed = {id(h) for it in _items(scene._plays) for h in vars(it).get("_subjects_given") or ()}
+    in_slots = None if state._occupants is None else state._occupants.held  # which goes by the members of then
+    held = [h for h in groups if asks or dos or in_slots is not None or "_taken_by" in vars(h) or id(h) in listed or any(
+        x is h for x in carriers) or any(id(m.node) in state._read for m in h.get_family())]
     if not held:
         return list
-    slots = state._occupants
-    now = {id(h): list(slots.held[id(h)].members) if slots is not None and id(h) in slots.held else None for h in held}
+    now = {id(h): list(in_slots[id(h)].members) if in_slots and id(h) in in_slots else None for h in held}
     running = {id(x): (x, *_running(state, x)) for x in carriers}
     old = {id(h): object.__new__(type(h)) for h in held}
     for h in held:  # each names the stand-ins of the others
@@ -290,7 +292,7 @@ def _set_apart(state, groups: list):
         from palladion.animation import updaters as U
 
         out = []
-        shown = [h for h in groups if state.on_stage(h)]
+        shown = [h for h in groups if state.facts.on_stage(h)]
         for x, on, suspended in running.values():
             if id(x) in old:
                 if on or suspended:
@@ -308,11 +310,26 @@ def _set_apart(state, groups: list):
     return again
 
 
-def _listed(group):
+def list_anew(state, item) -> list:
+    """What names, before a play in which one object takes another's place, the groups that are on the stage again and
+    changed their members while they were not."""
+    from .facts import swap
+
+    groups = state.facts.unlisted
+    if not groups or all(swap(it) is None for it in _items([item])):
+        return []
+    there = [h for h in groups.values() if state.facts.on_stage(h)]
+    for h in there:
+        del groups[id(h)]
+    return [_listed(next(g for g in reversed(above(h)) if state.facts.on_stage(g))) for h in there]
+
+
+def _listed(group, *joins):
+    """Names `group`, which is on the stage, to what goes by the scene's lists, and brings `joins` on."""
     from palladion.animation.add import Add
 
-    item = Add(group)
-    item.introducer, item._subjects_given = False, (group,)
+    item = Add(*joins or (group,))
+    item.introducer, item._subjects_given = bool(joins), (group,)
     return item
 
 

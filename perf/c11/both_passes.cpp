@@ -45,7 +45,7 @@ int main(int argc, char** argv) try {
   for (int i = 5; i < argc; ++i) {
     const auto f = worker.describe(std::atoll(argv[i]), {}, diag);
     if (!f || diag.has_errors()) throw std::runtime_error(std::string("cannot describe frame ") + argv[i]);
-    if (f->scene3 && (!f->scene3->draws.empty() || !f->scene3->cards.empty())) throw std::runtime_error("a 3D view under the overlay");
+    if (f->scene3 && (f->scene3->draw_count || !f->scene3->cards.empty())) throw std::runtime_error("a 3D view under the overlay");
     const std::string at = std::string(argv[4]) + "/" + argv[i] + "-";
     render::tier0::OverlayLists lists;
     std::vector<std::vector<LastMap>> maps;

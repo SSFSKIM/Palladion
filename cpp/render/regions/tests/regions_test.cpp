@@ -20,16 +20,28 @@ struct Motion : testing::Test {
     preset.output_height = 100;
     preset.shutter_steps = 3;
     view->steps.resize(1);
-    scene3->draws.resize(2);
-    for (auto& draw : scene3->draws) draw.model.resize(1);
+    hold(draws);
     frame.view = view;
     frame.scene3 = scene3;
     frame.overlay.resize(1);
   }
+  /// The frame's draws, a run of the first and one of the second.
+  scene::BlockArray<scene::Draw3> draws{still(), still()};
+  static scene::Draw3 still() {
+    scene::Draw3 d;
+    d.model.resize(1);
+    return d;
+  }
+  void hold(const scene::BlockArray<scene::Draw3>& of) {
+    scene3->runs.clear();
+    scene3->draw_count = 0;
+    for (const auto& d : of) scene3->add(scene::make_run3({d}));
+  }
 };
 
 TEST_F(Motion, VisitsOnlyMoversAndIncludesOldAndIntermediateFootprints) {
-  scene3->draws[1].model.resize(3);
+  draws[1].model.resize(3);
+  hold(draws);
   Region poses{{3, 1, 5, 6}, {94, 2, 100, 7}, {8, 2, 15, 5}};
   U calls = 0;
   auto c = changes(frame, preset, [&](size_t i, Region& out) {
@@ -63,8 +75,9 @@ TEST_F(Motion, CameraMotionIsIndependentOfResidentDraws) {
 
 TEST_F(Motion, NoBoundsOrDeformationForcesWhole) {
   auto offscreen = [](size_t, Region&) { return true; };
-  auto& d = scene3->draws[0];
+  auto& d = draws[0];
   d.model.resize(3);
+  hold(draws);
   EXPECT_TRUE(changes(frame, preset, offscreen).backdrop.empty());
   EXPECT_EQ(changes(frame, preset, {}).backdrop, full);
   EXPECT_EQ(changes(frame, preset, [](size_t, Region&) { return false; }).composite, full);
@@ -72,6 +85,7 @@ TEST_F(Motion, NoBoundsOrDeformationForcesWhole) {
   d.kind = scene::Draw3::Kind::Kernel;
   d.kernel.leaf_count = 2;
   d.kernel.params.resize(6);
+  hold(draws);
   EXPECT_EQ(changes(frame, preset, offscreen).backdrop, full);
 }
 

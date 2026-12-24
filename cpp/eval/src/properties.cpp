@@ -59,11 +59,21 @@ constexpr PropertyInfo kRows[] = {
     {P::GroundColor, "ground_color", 3, {1, 1, 1}},
     {P::LayerOpacity, "layer_opacity", 1, {1}},
     {P::BlurSigma, "blur_sigma", 2, {0, 0}},
+    {P::ShaderElement, "shader_element", 4, {0, 0, 0, 0}},
+    {P::ShaderReach, "shader_reach", 1, {0}},
     {P::Skew, "skew", 3, {0, 0, 0}},
     {P::Order, "order", 1, {0}, true},
+    {P::FieldOffset, "field_offset", 1, {0}},
+    {P::FieldSoftness, "field_softness", 1, {0}},
+    {P::FieldWeight, "field_weight", 1, {1}},
+    {P::FormMelt, "form_melt", 1, {0}},
+    {P::LampReach, "lamp_reach", 1, {0}},
+    {P::LightGain, "light_gain", 1, {1}},
+    {P::LightAt, "light_at", 1, {0}},
+    {P::LightSoftness, "light_softness", 1, {0}},
 };
 
-constexpr std::size_t kGone = 28;  // an id schema 49 left empty (package.fbs PropertyId)
+constexpr std::size_t kGone = 28;  // an id schema 55 left empty (package.fbs PropertyId)
 constexpr bool in_order() {
   for (std::size_t i = 0; i < std::size(kRows); ++i)
     if (std::size_t(kRows[i].id) != i + (i >= kGone)) return false;

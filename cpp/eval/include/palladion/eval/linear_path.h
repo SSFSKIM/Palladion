@@ -31,14 +31,15 @@ struct LinearColumns {
 void linear_sum(std::span<const LinearColumns> terms, std::span<const double> values, std::size_t rows,
                 std::span<double> out);
 
-/// The constant part of a LinearPath: its verbs, and the matrix its points are a sum of the columns of.
+/// The constant part of a LinearPath, or of a RestMesh, which has no verbs: its verbs, and the matrix its points are a sum
+/// of the columns of.
 struct LinearMatrix {
   std::vector<std::uint8_t> verbs;
   std::shared_ptr<const std::vector<std::uint32_t>> pieces;  // null: no curve was cut
   std::vector<LinearColumns> terms;
   std::uint32_t rows = 0;
 };
-/// What evaluation keeps of a LinearPath. Its terms point into the package's resources, which the evaluator holds. Of a
+/// What evaluation keeps of one. Its terms point into the package's resources, which the evaluator holds. Of a
 /// captured one without its bake, the values alone: whoever realizes it brings the matrix (outline_capture.h).
 struct LinearPathPrep : LinearMatrix {
   std::vector<std::uint32_t> values;       // outputs: x, y per column, term after term
@@ -62,6 +63,12 @@ std::string linear_path_refusal(const schema::LinearPath& path, const schema::Ou
 /// What it keeps of one without a refusal, but for `program` and `per_instant`.
 LinearPathPrep prepare_linear_path(const schema::LinearPath& path, const schema::OutlineBake* bake,
                                    const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource);
+
+/// The same of a RestMesh (package.fbs), its places and its terms.
+std::string rest_mesh_refusal(const schema::RestMesh& mesh, std::uint32_t count,
+                              const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource);
+LinearPathPrep prepare_rest_mesh(const schema::RestMesh& mesh,
+                                 const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource);
 
 /// The path at one instant, its values evaluated at `seconds` with the scene's read values; `made`, the matrix of one
 /// captured without its bake.

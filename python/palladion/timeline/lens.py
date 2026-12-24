@@ -53,6 +53,9 @@ class Lens:
         for it in compiler.items:
             if _replaces(it) and getattr(it, "_between", None) is None:
                 self._replacing.setdefault(id(it.mobject), []).append(it)
+        # What a `set(placement=...)` puts back, and what goes beside a layout of those once one of its items stands apart.
+        self._put_back = {id(h) for it in compiler.items for targets in vars(it).get("_placements", ()) for h, _ in targets}
+        self._besides: dict[int, Mobject] = {}
 
     def _origin(self, h):
         return self._origins[id(h)][1] if id(h) in self._origins else h
@@ -113,6 +116,12 @@ class Lens:
             elif origin.node is None or stands_apart(origin, item):
                 view = _group(origin, now)
                 self._origins[id(view)] = (view, origin)
+                if origin.node is not None and id(origin) in self._put_back:
+                    from palladion.mobject.pose import Beside
+
+                    if id(origin) not in self._besides:
+                        self._besides[id(origin)] = Beside(origin, self.compiler)
+                    self._besides[id(origin)].stand_beside(view, item)
             elif getattr(item, "_layout_calls", None):
                 raise NotImplementedError(
                     f"TRANSFORM_OWNER: {_site(item)} sets the slots of {origin!r} after a ReplacementTransform of one of "
@@ -236,6 +245,8 @@ class Lens:
         drawn_by = {id(n): it for it in compiler.items if getattr(it, "_own_changes", None) is not None
                     for m in it._between.submobjects for n in _subtree(m.node)} | compiler.__dict__.get("_kept_for", {})
         for node in nodes:
+            if node.casts is not None or node.parent is not None and node.parent.casts is not None:
+                continue  # an object's shadow, which leaves with the drawing it reads
             # Where a change of shape finds its two ends is read once, as it begins.
             taken = {id(x) for d in getattr(node, "drawings", ()) for x in (*d.source.move, *d.target.move)}
             check(node, [x for x in _stated_exprs(node) if id(x) not in taken], drawn_by.get(id(node)))
@@ -400,7 +411,7 @@ def prepare_items(items):
     for item in items:
         item.__dict__.pop("_deferred", None)
         if changed and isinstance(item, Animation) and can_project_slots(item) and any(
-                id(m) in changed for h in _operands(item) for m in _family(h)):
+                id(x) in changed for h in _operands(item) for m in _family(h) for x in (m, *vars(m).get("_stood", ()))):
             item._deferred = True
             item.__dict__.pop("_prepared", None)
             item.__dict__.pop("_framed", None)
