@@ -25,6 +25,6 @@
 # 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
 #     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
 # 46: ExprGraph.tables: a surface's kernel names the tables that it reads along the surface. SampledFunction.corners.
-#     BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
-version = 46
+# 47: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
+version = 47
 fingerprint = "01f14daf8af664967b9670aaced7080555b76d06303ea360d94a9317c1c65f47"

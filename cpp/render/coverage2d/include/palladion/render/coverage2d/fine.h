@@ -3,8 +3,9 @@
 // motion.overlay.v2 and the values of the tiles that have one; coverage2d_tile
 // over R_TLIST, coverage2d_batch over what that left in R_DENSE and
 // coverage2d_fine over what that left at K_HARD, all indirect, store the
-// others' pixels. With ids, flatIds writes those of the first kind. `hard`: the last kernel reads that
-// list, and otherwise every nonempty tile. A step with groups has coverage2d_groups before them, and `cover` then.
+// others' pixels. With ids, flatIds writes those of the first kind. `hard`: the
+// last kernel reads that list, and otherwise every nonempty tile. A step with
+// groups has more passes before them (bin_layout.h), and `cover` then.
 #pragma once
 #include <stdexcept>
 #include "palladion/render/coverage2d/bin.h"
