@@ -233,27 +233,47 @@ void csUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<false
 [numthreads(16, 16, 1)]
 void csUnderOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<true>(gid.x, lid.xy); }
 
-// Their light alone, for the tiles of a fold that all moves alike in.
-void lightOnly<let one : bool>(uint group, uint2 place) {
-    const uint across = (g.size.x + 15u) / 16u, at = ((uint*)g.own)[group];
-    const int2 xy = int2(uint2(at % across, at / across) * 16u + place);
-    if (any(uint2(xy) >= g.size)) return;
+// The pixels of a fold's first view as a frame of one step has them, whole, for the tiles that all moves alike in: the raster's,
+// or, where something transparent is, what glass_pixel.slang made of them.
+struct WholePush {
+    uint* tiles;
+    uint2 size;
+    uint glass;
+    uint pad;
+    DescriptorHandle<Texture2DMS<float4>> color;
+    DescriptorHandle<Texture2D<float2>> near;  // the transparent layer's: no code where it has nothing
+    DescriptorHandle<Texture2D<float4>> sharpOw;
+    DescriptorHandle<Texture2D<float4>> sharpS;
+    DescriptorHandle<WTexture2D<float4>> ow;
+    DescriptorHandle<WTexture2D<float4>> s;
+};
+[[vk::push_constant]] ConstantBuffer<WholePush> whole;
+void wholePixel<let one : bool>(uint group, uint2 place) {
+    const uint across = (whole.size.x + 15u) / 16u, at = whole.tiles[group];
+    const uint2 xy = uint2(at % across, at / across) * 16u + place;
+    if (any(xy >= whole.size)) return;
     float4 ow = float4(0);
     float3 s = float3(0);
-    for (int k = 0; k < 4; ++k) {
-        const float4 c = loadMS(g.color, xy, k);
-        if (c.w > 0.0) {
-            s += c.rgb;
-            ow.w += 1.0;
-        } else ow.rgb += c.rgb;
+    if (whole.glass != 0u && whole.near.Load(int3(xy, 0)).y != 0.0) {
+        ow = whole.sharpOw.Load(int3(xy, 0));
+        if (!one) s = whole.sharpS.Load(int3(xy, 0)).xyz;
+    } else {
+        for (int k = 0; k < 4; ++k) {
+            const float4 c = loadMS(whole.color, int2(xy), k);
+            if (c.w > 0.0) {
+                s += c.rgb;
+                ow.w += 1.0;
+            } else ow.rgb += c.rgb;
+        }
+        if (one) ow.rgb = s;
+        ow = roundHalf4(ow * 0.25), s = roundHalf3(s * 0.25);
     }
-    if (one) ow.rgb = s;
-    g.ow.Store(xy, roundHalf4(ow * 0.25));
-    if (!one) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
+    whole.ow.Store(xy, ow);
+    if (!one) whole.s.Store(xy, float4(s, 0.0));
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csLight(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { lightOnly<false>(gid.x, lid.xy); }
+void csWhole(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { wholePixel<false>(gid.x, lid.xy); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csLightOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { lightOnly<true>(gid.x, lid.xy); }
+void csWholeOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { wholePixel<true>(gid.x, lid.xy); }

@@ -54,10 +54,11 @@ static_assert(sizeof(OverlayPush) == regions::shaders::push::shutter::put::size)
 // The trial's variants, for all of a process.
 struct Trial {
   static U of(const char* name) { const char* s = std::getenv(name); return s ? U(std::atoi(s)) : 0; }
-  U lookup = of("PLD_LOOKUP");       // shutter_fold.slang's MOMENTS to ONE_TEXEL; 4: the short ways by csFoldShort, 5: from the raster itself, and FILTERED for the others
+  U lookup = of("PLD_LOOKUP");       // shutter_fold.slang's MOMENTS to ONE_TEXEL
   U lean = of("PLD_LEAN");           // 1: light and look, codes; 2: light, look, codes; each for all of the picture
   U bands = of("PLD_BANDS");         // or band after band
   bool show = of("PLD_FOLD_SHOW"), split = of("PLD_FOLD_SPLIT"), general = of("PLD_FOLD_GENERAL");
+  bool laden = of("PLD_LADEN");       // the general kernels with the overlay's code for all of their tiles
   bool unsorted = of("PLD_NO_MASK");  // today's chain, every tile from both views
 };
 const Trial& trial() { static const Trial t; return t; }
@@ -99,7 +100,7 @@ struct Member {
 U varied_slot(const Member& m) { return m.glass ? glass_of(m.under).end() : glass_of(m.under).base; }
 // The fold's slots, after all others: the picture of the tiles that it leaves to the general kernels; the tiles of the first
 // view whose pixels are stored, all of them or their light alone; and what the pass that writes a linear plane says of it.
-enum FoldSlot : U { FoldPicture, FoldWhole, FoldLight, FoldCells, FoldMean, FoldMeanS, kFoldSlots };  // the last two are the lean kernels'
+enum FoldSlot : U { FoldPicture, FoldWhole, FoldLight, FoldCells, FoldMean, FoldMeanS, FoldPixels, FoldPixelsS, kFoldSlots };  // the last two are the lean kernels'
 U fold_slot(const Member& m, bool several, FoldSlot s) { return varied_slot(m) + several + s; }
 // The fold's part of Values, after Params.
 struct FoldParams {
@@ -115,6 +116,13 @@ struct FoldPush {
 };
 static_assert(sizeof(FoldPush) == regions::shaders::push::shutter_fold::g::size);
 static_assert(sizeof(FoldPush) == regions::shaders::push::shutter_fold_light::g::size);
+// motion.slang's, for csWhole.
+struct WholePush {
+  Address tiles = 0;
+  U width = 0, height = 0, glass = 0, pad = 0;
+  Address color = 0, near = 0, sharp_ow = 0, sharp_s = 0, ow = 0, s = 0;
+};
+static_assert(sizeof(WholePush) == shaders::push::view_motion::whole::size);
 struct Placed {
   Pass pass;
   U view = 0;
@@ -170,10 +178,11 @@ enum Pipeline : U { DrawView, CsMotion, CsMotionOne, DrawUnder, DrawOpen, CsUnde
 U overlays_pipeline(bool glass) { return glass ? GlassStep + glass_step::kPipelines : U(CsMotionGlass); }
 // The fold's pipelines, after all of the member's.
 // Those of shutter_fold.slang in each of its modules, first for one light, then for two.
-constexpr const char* kFolds[] = {"csFoldStill", "csFoldStillOver", "csFoldOneMoments", "csFoldOneReads", "csFoldOneFiltered", "csFoldOneTexel", "csFoldOneOver", "csFoldShort", "csFoldShortRaw"};
-enum FoldKernel : U { Still, StillOver, One, OneOver = One + 4, Short, ShortRaw, kFoldKernels };
+constexpr const char* kFolds[] = {"csFoldStill", "csFoldStillOver", "csFoldOneMoments", "csFoldOneReads", "csFoldOneFiltered", "csFoldOneTexel", "csFoldOneOver"};
+enum FoldKernel : U { Still, StillOver, One, OneOver = One + 4, kFoldKernels };
 static_assert(std::size(kFolds) == kFoldKernels);
 enum FoldPipeline : U { CsTiles, CsTilesOne, CsTilesGlass, CsTilesGlassOne, CsLight, CsLightOne, CsNeedFold, CsKindsFold, CsPlainBoth, CsStillGlass, CsPlainBothOne, CsStillGlassOne,
+                        CsBareGeneral, CsBareGlass, CsBareBoth, CsBareGeneralOne, CsBareGlassOne, CsBareBothOne,
                         CsFoldCodes, CsFold, CsPicture = CsFold + 2 * kFoldKernels, CsMean = CsPicture + 2 * kFoldKernels, CsLook = CsMean + 2 * kFoldKernels, CsLookTwo };
 U fold_pipeline(const Member& m, FoldPipeline p) { return overlays_pipeline(m.glass) + 3 + p; }
 constexpr const char* kKernels[] = {"csRefs", "csSweep", "csClear", "csAgain", "csLists", "csNeed", "csKinds", "csStill", "csPlain", "csGeneral", "csGlass", "csPlainGlass", "csHidden", "csHiddenGlass", "csOver", "csOverGlass"};
@@ -349,7 +358,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
   const auto fold = [&](FoldSlot s) { return fold_slot(member, several, s); };
   if (member.fold) {
     f.slots.insert(f.slots.end(), {texture("picture", gpu::Format::RGBA16Float), {"whole"}, {"light"}, loop::row_cells_slot(loop::kSquareCells),
-                                   texture("mean", gpu::Format::RGBA16Float), texture("mean.s", gpu::Format::RGBA16Float)});
+                                   texture("mean", gpu::Format::RGBA16Float), texture("mean.s", gpu::Format::RGBA16Float),
+                                   texture("pixels", gpu::Format::RGBA16Float), texture("pixels.s", gpu::Format::RGBA16Float)});
     if (!member.host) f.judged.push_back({loop::kSquareCells.point, {fold(FoldCells)}});
   }
   const SlotRef shown = member.fold ? SlotRef::own(fold(FoldPicture)) : SlotRef::output(), coded = SlotRef::output(graph::Port::Main, SlotRef::kAll, 1);
@@ -484,25 +494,29 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       }
       case ClearWhole: return fill(fold(FoldWhole));
       case ClearLight: return fill(fold(FoldLight));
-      case StoreWhole:
       case StoreLight: {
+        auto p = compute({own(slot(0, Color), Read, cs), own(fold(FoldLight), Read, indirect), own(fold(FoldPixels), Write, cs), own(fold(FoldPixelsS), Write, cs)}, 1, 50'000);
+        if (glassy) for (U x : {glass.layer(0, GlassNear), glass.shared(SharpOw), glass.shared(SharpS)}) p.uses.push_back(own(x, Read, cs));
+        return p;
+      }
+      case StoreWhole: {
         auto p = compute({own(slot(0, Motions), Read, cs), own(slot(0, Color), Read, cs), own(slot(0, Depth), Read, cs), own(slot(0, Ow), ReadWrite, cs), own(slot(0, S), ReadWrite, cs)}, 1, 50'000);
-        if (which == StoreWhole) p.uses.push_back(own(slot(0, Motion), ReadWrite, cs)), p.uses.push_back(own(slot(0, Near), ReadWrite, cs));
-        if (which == StoreWhole && glassy) p.uses.push_back(own(glass.shared(Shapes), Read, cs));
-        p.uses.push_back(own(fold(which == StoreWhole ? FoldWhole : FoldLight), Read, indirect));
+        p.uses.push_back(own(slot(0, Motion), ReadWrite, cs)), p.uses.push_back(own(slot(0, Near), ReadWrite, cs));
+        if (glassy) p.uses.push_back(own(glass.shared(Shapes), Read, cs));
+        p.uses.push_back(own(fold(FoldWhole), Read, indirect));
         return p;
       }
       case FoldAll:
       case FoldStill:
       case FoldOne:
       case Codes: {
-        auto p = compute({own(Tables, Read, cs), own(Values, Read, cs), own(Kinds, Read, cs), own(Queue, Read, indirect)}, which == Codes ? 5 : which == FoldAll ? 5 : which == FoldOne ? 3 : 2, 200'000);
+        auto p = compute({own(Tables, Read, cs), own(Values, Read, cs), own(Kinds, Read, cs), own(Queue, Read, indirect)}, which == Codes ? 8 : which == FoldAll ? 5 : which == FoldOne ? 3 : 2, 200'000);
         const bool first = which == FoldAll || which == FoldStill;
         if (which == Codes) p.uses.push_back(own(fold(FoldPicture), Read, cs));
         else {
           p.uses.push_back(own(Refs, Read, cs)), overlay_uses(p);
-          if (which != FoldOne || trial().lookup == 5) p.uses.push_back(own(slot(0, Color), Read, cs));
-          if (which != FoldStill) for (U x : {U(Own), slot(0, Ow), slot(0, S)}) p.uses.push_back(own(x, Read, cs));
+          if (which != FoldOne) p.uses.push_back(own(slot(0, Color), Read, cs));
+          if (which != FoldStill) for (U x : {U(Own), fold(FoldPixels), fold(FoldPixelsS)}) p.uses.push_back(own(x, Read, cs));
         }
         p.uses.push_back(own(fold(FoldCells), first ? Write : ReadWrite, cs));
         p.uses.push_back({coded, first ? Write : ReadWrite, cs});
@@ -520,7 +534,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
           return p;
         }
         p.uses.push_back(own(Refs, Read, cs)), overlay_uses(p);
-        if (which == LeanLight) for (U x : {slot(0, Color), U(Own), slot(0, Ow), slot(0, S)}) p.uses.push_back(own(x, Read, cs));
+        if (which == LeanLight) for (U x : {slot(0, Color), U(Own), fold(FoldPixels), fold(FoldPixelsS)}) p.uses.push_back(own(x, Read, cs));
         if (trial().lean > 1) for (FoldSlot x : {FoldMean, FoldMeanS}) p.uses.push_back(own(fold(x), which == LeanLook ? Read : to, cs));
         if (trial().lean == 1 || which == LeanLook) p.uses.push_back(own(fold(FoldPicture), to, cs));
         return p;
@@ -539,7 +553,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         return compute(with({own(Own, Read, cs), own(Counts, Read, cs), own(Given, Read, cs), own(Kinds, Read, cs), own(Lists, v ? ReadWrite : Write, cs)}, false), layers, 40'000);
       case Sort: return compute(with({own(Own, Read, cs), own(Lists, Read, cs), own(Kinds, ReadWrite, cs), own(Queue, ReadWrite, cs)}, false), 1, 10'000);
       case Shade: {
-        auto p = picture(member.fold ? 5 : glassy ? kShades : kGeneral + 1, member.fold && trial().lean ? ReadWrite : Write);
+        auto p = picture(member.fold ? 8 : glassy ? kShades : kGeneral + 1, member.fold && trial().lean ? ReadWrite : Write);
         if (several) p.uses.push_back(own(varied_slot(member), ReadWrite, cs));
         if (!under) return p;
         std::ranges::find(p.uses, SlotRef::own(Kinds), &UseTemplate::slot)->access = ReadWrite;
@@ -654,12 +668,14 @@ Sizes sizes(const SizeContext& c, const Member& member) {
     s.slots[Own] += n * 12;  // distinct.slang's Fit
     s.slots[Queue] += (8 * trial().bands + 2 * n) * 4;
     s.slots[Values] += sizeof(FoldParams);
-    s.slots.insert(s.slots.end(), {0, 32 + n * 4, 32 + n * 4, loop::row_cells_bytes(loop::kSquareCells, c.width, c.height), 0, 0});
+    s.slots.insert(s.slots.end(), {0, 32 + n * 4, 32 + n * 4, loop::row_cells_bytes(loop::kSquareCells, c.width, c.height), 0, 0, 0, 0});
     s.extents.push_back({c.width, c.height});
     for (int k = 0; k < 3; ++k) s.extents.push_back({0, 0});
     const bool mean = trial().lean > 1;
     s.extents.push_back(mean ? std::array<U, 2>{c.width, c.height} : std::array<U, 2>{1, 1});
     s.extents.push_back(mean && !one ? std::array<U, 2>{c.width, c.height} : std::array<U, 2>{1, 1});
+    s.extents.push_back({room.width, room.height});
+    s.extents.push_back(one ? std::array<U, 2>{1, 1} : std::array<U, 2>{room.width, room.height});
   }
   if (member.glass) {
     const bool display = display_glass(c.frame), any = has_glass(c.frame);
@@ -848,14 +864,21 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     return;
   }
   const auto fold = [&](FoldSlot s) { return fold_slot(member, overlays > 1, s); };
-  if (pass == StoreWhole || pass == StoreLight) {
-    const U tiles_of = fold(pass == StoreWhole ? FoldWhole : FoldLight);
+  if (pass == StoreLight) {
+    WholePush p{address(SlotRef::own(fold(FoldLight))) + 32, width, height, glassy, 0, handle(slot(0, Color)), 0, 0, 0, handle(fold(FoldPixels)), one ? 0 : handle(fold(FoldPixelsS))};
+    if (glassy) p.near = handle(glass.layer(0, GlassNear)), p.sharp_ow = handle(glass.shared(SharpOw)), p.sharp_s = one ? 0 : handle(glass.shared(SharpS));
+    e->dispatchIndirect(c.pipelines[fold_pipeline(member, one ? CsLightOne : CsLight)], &p, sizeof p, use(SlotRef::own(fold(FoldLight))), 16);
+    e->end();
+    return;
+  }
+  if (pass == StoreWhole) {
+    const U tiles_of = fold(FoldWhole);
     MotionPush p{address(SlotRef::own(slot(0, Motions))), width, height, part(0, steps).scale, tolerance(c.height), address(SlotRef::own(tiles_of)) + 32,
                  0, 0, 0, 0, 0, 0, handle(slot(0, Color)), handle(slot(0, Depth)), handle(slot(0, Ow)), one ? 0 : handle(slot(0, S))};
     p.range = range;
-    if (pass == StoreWhole) p.motion = handle(slot(0, Motion)), p.near = handle(slot(0, Near));
-    if (pass == StoreWhole && member.glass) p.shapes = handle(glass.shared(Shapes));
-    auto* kernel = c.pipelines[pass == StoreWhole ? U(one ? CsUnderOne : CsUnder) : fold_pipeline(member, one ? CsLightOne : CsLight)];
+    p.motion = handle(slot(0, Motion)), p.near = handle(slot(0, Near));
+    if (member.glass) p.shapes = handle(glass.shared(Shapes));
+    auto* kernel = c.pipelines[one ? CsUnderOne : CsUnder];
     e->dispatchIndirect(kernel, &p, sizeof p, use(SlotRef::own(tiles_of)), 16);
     e->end();
     return;
@@ -872,9 +895,9 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     if (coded) *to++ = address(SlotRef::output(graph::Port::Main, SlotRef::kAll, 1)), *to++ = address(SlotRef::own(fold(FoldCells)));
     if (pass != LeanLook) {
       *to++ = c.device.samplerHandle({});
-      *to++ = still || (moved && t.lookup == 5) ? handle(slot(0, Color)) : 0;
-      *to++ = codes ? handle(fold(FoldPicture)) : moved ? handle(slot(0, Ow)) : 0;
-      *to++ = moved && !one ? handle(slot(0, S)) : 0;
+      *to++ = still ? handle(slot(0, Color)) : 0;
+      *to++ = codes ? handle(fold(FoldPicture)) : moved ? handle(fold(FoldPixels)) : 0;
+      *to++ = moved && !one ? handle(fold(FoldPixelsS)) : 0;
     }
     if (t.lean > 1 && !coded) *to++ = handle(fold(FoldMean)), *to++ = handle(fold(FoldMeanS));
     if (!coded && (t.lean == 1 || pass == LeanLook)) *to++ = handle(fold(FoldPicture));
@@ -891,13 +914,13 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     if (still || moved) {
       const U set = (pass != LeanLight ? CsFold : t.lean == 1 ? CsPicture : CsMean) + (one ? 0 : kFoldKernels);
       if (still) go(0, set + Still), go(7, set + StillOver);
-      if (moved) go(1, set + (t.lookup == 5 ? ShortRaw : t.lookup == 4 ? Short : One + t.lookup)), go(8, set + One + std::min(t.lookup, t.lookup > 3 ? 2u : 3u)), go(9, set + OneOver);
+      if (moved) go(1, set + One + t.lookup), go(8, set + OneOver), go(9, set + One + 3);
     }
     if (pass == LeanLook || pass == LeanCodes)
       for (U queue : {0u, 1u, 7u, 8u, 9u}) go(queue, pass == LeanCodes ? U(CsFoldCodes) : one ? CsLook : CsLookTwo);
     if (pass == Codes)
-      for (U queue : {2u, 5u, 3u, 4u, 6u})
-        if (glassy || queue == 2 || queue == 5) go(queue, CsFoldCodes);
+      for (U queue : {10u, 12u, 2u, 5u, 11u, 3u, 6u})
+        if (glassy || queue % 8 == 2 || queue == 5 || queue == 12) go(queue, CsFoldCodes);
     e->end();
     return;
   }
@@ -956,12 +979,12 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case Distinct: each([&] { e->dispatch(c.pipelines[CsLists], &p, sizeof p, n, 2); }); break;
     case Need:
       p.given = address(SlotRef::own(Second));
-      if (member.fold) p.which = U(trial().general) | (trial().lookup == 5 ? 4 : 0), p.overlays = address(SlotRef::own(Refs)) + (kViews + 1) * kRef, p.counts = address(SlotRef::own(fold(FoldWhole))), p.varied = address(SlotRef::own(fold(FoldLight)));
+      if (member.fold) p.which = U(trial().general), p.overlays = address(SlotRef::own(Refs)) + (kViews + 1) * kRef, p.counts = address(SlotRef::own(fold(FoldWhole))), p.varied = address(SlotRef::own(fold(FoldLight)));
       else p.which = trial().unsorted;
       e->dispatch(c.pipelines[member.fold ? fold_pipeline(member, CsNeedFold) : U(CsNeed)], &p, sizeof p, (n + 63) / 64);
       break;
     case Sort:
-      if (member.fold) p.which = U(trial().general) | (trial().lean ? trial().bands << 8 | (trial().bands ? (tiles(height) + trial().bands - 1) / trial().bands : 0) << 16 : 0);
+      if (member.fold) p.which = U(trial().general) | U(trial().laden) << 1 | (trial().lean ? trial().bands << 8 | (trial().bands ? (tiles(height) + trial().bands - 1) / trial().bands : 0) << 16 : 0);
       e->dispatch(c.pipelines[member.fold ? fold_pipeline(member, CsKindsFold) : U(CsKinds)], &p, sizeof p, (n + 63) / 64);
       break;
     case Shade:
@@ -987,8 +1010,9 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
       }
       if (member.fold) {
         const auto go = [&](U queue, U kernel) { e->dispatchIndirect(c.pipelines[kernel], &p, sizeof p, use(SlotRef::own(Queue)), 16 * queue); };
+        go(10, fold_pipeline(member, one ? CsBareGeneralOne : CsBareGeneral)), go(12, fold_pipeline(member, one ? CsBareBothOne : CsBareBoth));
         go(kGeneral, CsStill + kGeneral + (one ? CsOne : 0)), go(5, fold_pipeline(member, one ? CsPlainBothOne : CsPlainBoth));
-        if (glassy) go(3, CsStill + 3 + (one ? CsOne : 0)), go(4, CsStill + 4 + (one ? CsOne : 0)), go(6, fold_pipeline(member, one ? CsStillGlassOne : CsStillGlass));
+        if (glassy) go(11, fold_pipeline(member, one ? CsBareGlassOne : CsBareGlass)), go(3, CsStill + 3 + (one ? CsOne : 0)), go(6, fold_pipeline(member, one ? CsStillGlassOne : CsStillGlass));
         break;
       }
       for (U k = 0; k < (glassy ? kShades : kGeneral + 1); ++k)
@@ -1195,9 +1219,13 @@ Executable executable(const Member& member, U most) {
   if (member.fold) {
     const auto folds = regions::shaders::shutter_fold();
     x.modules.push_back(folds);
-    for (const char* entry : {"csTiles", "csTilesOne", "csTilesGlass", "csTilesGlassOne", "csLight", "csLightOne"}) x.pipelines.push_back(gpu::ComputePipelineDesc{motion, entry, std::string("fold.") + entry});
+    for (const char* entry : {"csTiles", "csTilesOne", "csTilesGlass", "csTilesGlassOne", "csWhole", "csWholeOne"}) x.pipelines.push_back(gpu::ComputePipelineDesc{motion, entry, std::string("fold.") + entry});
     for (const char* entry : {"csNeedFold", "csKindsFold", "csPlainBoth", "csStillGlass"}) x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, entry, std::string("fold.") + entry});
     for (const char* entry : {"csPlainBoth", "csStillGlass"}) x.pipelines.push_back(gpu::ComputePipelineDesc{lookup_one, entry, std::string("fold.one.") + entry});
+    const auto bare = regions::shaders::shutter_bare(), bare_one = regions::shaders::shutter_one_bare();
+    x.modules.insert(x.modules.end(), {bare, bare_one});
+    for (const auto& m : {bare, bare_one})
+      for (const char* entry : {"csBareGeneral", "csBareGlass", "csBareBoth"}) x.pipelines.push_back(gpu::ComputePipelineDesc{m, entry, std::string(m == bare ? "fold." : "fold.one.") + entry});
     x.pipelines.push_back(gpu::ComputePipelineDesc{folds, "csFoldCodes", "fold.csFoldCodes"});
     const auto kernels = [&](const std::shared_ptr<const gpu::ShaderModule>& m, const char* of) {
       for (const char* two : {"", "Two"})

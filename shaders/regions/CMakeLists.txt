@@ -54,6 +54,10 @@ file(CONFIGURE OUTPUT "${_gen}/shutter_motion.slang" CONTENT
 file(RELATIVE_PATH _fold_impl "${_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/shutter_fold.slang")
 file(CONFIGURE OUTPUT "${_gen}/shutter_fold.slang" CONTENT
   "#include \"views.slang\"\n#include \"${_fold_impl}\"\n")
+file(CONFIGURE OUTPUT "${_gen}/shutter_bare.slang" CONTENT
+  "#define BARE\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+file(CONFIGURE OUTPUT "${_gen}/shutter_one_bare.slang" CONTENT
+  "#define BARE\n#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 foreach(_stage picture light look)
   string(TOUPPER "${_stage}" _of)
   file(CONFIGURE OUTPUT "${_gen}/shutter_fold_${_stage}.slang" CONTENT
@@ -61,7 +65,7 @@ foreach(_stage picture light look)
 endforeach()
 pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
   SOURCES "${_gen}/shutter.slang" "${_gen}/shutter_one.slang" "${_gen}/shutter_given.slang" "${_gen}/shutter_given_one.slang"
-          "${_gen}/shutter_motion.slang" "${_gen}/shutter_fold.slang"
+          "${_gen}/shutter_motion.slang" "${_gen}/shutter_fold.slang" "${_gen}/shutter_bare.slang" "${_gen}/shutter_one_bare.slang"
           "${_gen}/shutter_fold_picture.slang" "${_gen}/shutter_fold_light.slang" "${_gen}/shutter_fold_look.slang"
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common" "${CMAKE_SOURCE_DIR}/shaders/tier1")
 add_dependencies(pld_shutter_shaders pld_motion_shaders)

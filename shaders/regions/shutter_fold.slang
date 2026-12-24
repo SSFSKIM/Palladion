@@ -2,10 +2,9 @@
 // one kernel for each class of its tiles, from what the raster left straight to the encoder's codes.
 //
 //   csFoldStill     nothing in the tile moves within the shutter: the raster's own samples, stored nowhere
-//   csFoldShort     all that the tile can read moves as one and by few px: the group reads the pixels that its own need once, the
-//                   first view's stored light or (Raw) the raster's samples, stored nowhere either, and each pixel looks its
-//                   moments up there
-//   csFoldOne       the same by any length: each pixel reads the stored light of the first view (view3d/motion.slang's csLight)
+//   csFoldOne       all that the tile can read moves as one: its pixels as the first view shows them, whole, with what is transparent
+//                   in front (view3d/motion.slang's csWhole), looked up along that motion, which is one record a tile. ...Texel also
+//                   does what holds still with something transparent
 //   csFoldStillOver, csFoldOneOver   the same under an overlay, one or one a step
 //   csFoldCodes     any other tile, whose picture shutter.slang's kernels have stored: its codes
 //
@@ -28,7 +27,7 @@
 #include "../loop/output_codes.slang"
 #include "../loop/row_cells.slang"
 
-static const uint kTile = 16u, kKinds = 10u, kQueueHead = 4u * kKinds;
+static const uint kTile = 16u, kKinds = 13u, kQueueHead = 4u * kKinds;
 struct FoldParams {
     uint2 size, tiles;  // shutter.slang's Params, as far as they are read here
     float apart, tolerance;
@@ -229,13 +228,12 @@ float4 cubic(float f) {
     return float4(-0.5 * f * b * b, 1.0 + f * f * (1.5 * f - 2.5), 1.0 + b * b * (1.5 * b - 2.5), -0.5 * b * f * f);
 }
 // shutter.slang's lightOf: 16 texels, kept between the least and the most of the four about the place.
-interface ITexels { float4 at(int2 xy); float3 atS(int2 xy); }
-struct Stored : ITexels {
+struct Stored {
     int3 on(int2 xy) { return int3(clamp(xy, int2(0), int2(g.p->size) - 1), 0); }
     float4 at(int2 xy) { return g.light.Load(on(xy)); }
     float3 atS(int2 xy) { return g.lightS.Load(on(xy)).xyz; }
 };
-void lightOf<let two : bool, T : ITexels>(T from, float2 place, out float4 c, out float3 d) {
+void lightOf<let two : bool>(Stored from, float2 place, out float4 c, out float3 d) {
     const float2 p = place - 0.5, floor_ = floor(p);
     const int2 low_ = int2(floor_) - 1;
     const float4 x = cubic(p.x - floor_.x), y = cubic(p.y - floor_.y);
@@ -261,13 +259,13 @@ void lightOf<let two : bool, T : ITexels>(T from, float2 place, out float4 c, ou
     if (two) d = clamp(d, lowS, highS);
 }
 // The mean of `n` moments of the part [from, to] of the shutter.
-void lightDuring<let two : bool, T : ITexels>(T texels, float2 at, float2 motion, float from, float to, uint n, out float4 ow, out float3 s) {
+void lightDuring<let two : bool>(Stored texels, float2 at, float2 motion, float from, float to, uint n, out float4 ow, out float3 s) {
     ow = float4(0);
     s = float3(0);
     for (uint i = 0; i < n; ++i) {
         float4 c;
         float3 d;
-        lightOf<two, T>(texels, at - gone(motion, from + (to - from) * (float(i) + 0.5) / float(n)), c, d);
+        lightOf<two>(texels, at - gone(motion, from + (to - from) * (float(i) + 0.5) / float(n)), c, d);
         ow += c;
         s += d;
     }
@@ -374,54 +372,6 @@ void foldOne<let two : bool, let how : uint, let over : bool>(uint3 gid, uint2 l
     finish(origin, i);
 }
 
-// The pixels that a group's own read, once: for ways of shutter.slang's kReach px at most.
-static const uint kSide = 32u;
-groupshared uint2 region[kSide * kSide], regionS[kSide * kSide];
-uint2 packed4(float4 c) { return uint2(packHalf2(c.x, c.y), packHalf2(c.z, c.w)); }
-struct Region : ITexels {
-    int2 low;
-    uint across;
-    uint on(int2 xy) { const uint2 k = uint2(xy - low); return min(k.y * across + k.x, kSide * kSide - 1u); }
-    float4 at(int2 xy) { const uint2 w = region[on(xy)]; return float4(unpackHalf2(w.x), unpackHalf2(w.y)); }
-    float3 atS(int2 xy) { const uint2 w = regionS[on(xy)]; return float3(unpackHalf2(w.x), unpackHalf2(w.y).x); }
-};
-void foldShort<let two : bool, let raw : bool>(uint3 gid, uint2 lid, uint i) {
-    const uint tile = listed(gid.x);
-    const uint2 view = placeOf(tile), origin = view - g.p->margin, out = origin + lid;
-    const Fit fit = g.fits[tile];
-    const uint n = g.kinds[tile] & 0xffu;
-    // Between the first moment and the last.
-    const float2 middle = unpacked(fit.middle), about = abs(unpacked(fit.across)) + abs(unpacked(fit.down));
-    const float t = 0.5 / float(n);
-    const float2 a = gone(middle - about, t), b = gone(middle + about, t), c = gone(middle - about, 1.0 - t), d = gone(middle + about, 1.0 - t);
-    Region held;
-    held.low = int2(floor(float2(view) - max(max(a, b), max(c, d)))) - 1;
-    const uint2 size = min(uint2(int2(floor(float2(view + 15u) - min(min(a, b), min(c, d)))) + 3 - held.low), kSide);
-    held.across = size.x;
-    for (uint k = i; k < size.x * size.y; k += 256u) {
-        const int2 xy = clamp(held.low + int2(k % size.x, k / size.x), int2(0), int2(g.p->size) - 1);
-        if (raw) {
-            const Samples s = samplesOf(uint2(xy));
-            float4 ow;
-            float3 light;
-            through(s, unpackOverlay(uint4(0u)), ow, light);
-            region[k] = packed4(two ? ow : float4(light, ow.w));
-            if (two) regionS[k] = packed4(float4(light, 0));
-        } else {
-            region[k] = packed4(g.light.Load(int3(xy, 0)));
-            if (two) regionS[k] = packed4(g.lightS.Load(int3(xy, 0)));
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if (all(out < g.p->extent)) {
-        const float2 motion = fitted(fit, lid);
-        float4 ow;
-        float3 s;
-        lightDuring<two>(held, float2(view + lid) + 0.5, motion, 0.0, 1.0, n, ow, s);
-        leave<two>(i, out, false, float3(0), ow, s, uint4(0u), shownWay(motion));
-    }
-    finish(origin, i);
-}
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csFoldStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldStill<false, false>(gid, lid.xy, i); }
@@ -445,12 +395,6 @@ void csFoldOneTexel(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i
 void csFoldOneOver(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<false, MOMENTS, true>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csFoldShort(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldShort<false, false>(gid, lid.xy, i); }
-[shader("compute")]
-[numthreads(16, 16, 1)]
-void csFoldShortRaw(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldShort<false, true>(gid, lid.xy, i); }
-[shader("compute")]
-[numthreads(16, 16, 1)]
 void csFoldStillTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldStill<true, false>(gid, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
@@ -470,12 +414,6 @@ void csFoldOneTexelTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uin
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csFoldOneOverTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldOne<true, MOMENTS, true>(gid, lid.xy, i); }
-[shader("compute")]
-[numthreads(16, 16, 1)]
-void csFoldShortTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldShort<true, false>(gid, lid.xy, i); }
-[shader("compute")]
-[numthreads(16, 16, 1)]
-void csFoldShortRawTwo(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { foldShort<true, true>(gid, lid.xy, i); }
 #endif
 
 #if FOLD_STAGE == LOOK
