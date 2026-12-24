@@ -25,7 +25,7 @@ candle = P.Lamp(fire, front=2.67 - 1.1 * risen, reach=4.4, strength=1.66 * flick
 turn = P.TAU * (X.time() - 3.05) / 2                           # the lighthouse's light goes round, and shines at him as he looks up
 flash = X.exp(7 * (X.cos(turn) - 1))
 moon = P.Lamp(direction=(.80, .52, .10), color="#5989ff", strength=.75 + .3 * flash)
-FAR_ARM = P.Lamp(fire, front=2.67, reach=4.4, strength=.95 * flicker), P.Lamp(direction=(.80, .52, .30), color="#5989ff", strength=1.25 + .3 * flash)      # what of him is far from the lamp and near the window
+FAR_ARM = P.Lamp(fire, front=2.67, reach=4.4, strength=.95 * flicker), P.Lamp(direction=(.80, .52, .30), color="#5989ff", strength=.9 + .3 * flash)      # what of him is far from the lamp and near the window
 light = dict(edge=1.15, grain=1.0, brush=.45)
 
 
@@ -50,7 +50,7 @@ def lit(shapes, form=None, lamps=(candle, moon)):
         by_stuff.setdefault(id(p := STUFF.get(P.rgb_to_hex(P.color_to_rgb(m.get_fill_color())).lower(), LINES)), (p, []))[1].append(m)
     for palette, them in by_stuff.values():
         plain = palette in (SKIN, HAIR, CLOTH, CLOAK)            # folds and lines have clean borders: a brush of their own is 4 MB each
-        P.VGroup(*them).set_light(*lamps, palette=palette, form=form, **(light if plain else dict(grain=0, brush=0)))
+        P.VGroup(*them).set_light(*lamps, palette=palette, form=form, **(light | dict(brush=.25 if palette is HAIR else .45) if plain else dict(grain=0, brush=0)))
 
 
 def capsule(a, za, ra, b=None, zb=None, rb=None, flat=.9):
@@ -200,10 +200,11 @@ def limb(root, bones, width, name="hand", hands={}, sleeve=False, lamps=(candle,
     rig.add(plain := P.Limb(**shape, color="#ee9862"), P.Limb(**shape, fill_color=grey, blend="overlay"), on="arm", round=.06 if sleeve else .25)
     drawn = {}
     for n, (wrist, degrees, size) in hands.items():
-        drawn[n] = drawing(n, wrist, (0, 0), size)[0].rotate((degrees - 90) * D, about_point=at(0, 0)).shift(joints[name] - at(0, 0))
+        art = drawing(n, wrist, (0, 0), size)[0]
+        drawn[n] = P.VGroup(art, *([brushed(art.split(), n, size)] if n in BRUSH else [])).rotate((degrees - 90) * D, about_point=at(0, 0)).shift(joints[name] - at(0, 0))
     if drawn:
         rig.add(P.Drawings(drawn), on=name, name=name)
-    [lit(shapes, lamps=lamps) for shapes in ([plain], *(art.split() for art in drawn.values()))]
+    [lit(shapes, lamps=lamps) for shapes in ([plain], *(hand[0].split() for hand in drawn.values()))]
     return rig
 
 
@@ -215,9 +216,9 @@ left["elbow"].bend = right["elbow"].bend = -1
 for part, (a, b) in ((left, ("slT", "slB")), (right, ("rsT", "rsB"))):
     part.shift(between(a, b) - (body[a].get_center() + body[b].get_center()) / 2)
 neck = P.Polygon(*(P.interpolate(body["nkL"].live.get_center(), body["nkR"].live.get_center(), k) for k in (.35, 1)), *(man["head"].live.get_center() + by(x, -30) for x in (50, -16)), fill_color="#6b2e24", **flat)      # dark under his head
-lies_l = drawing("restL", (205, 700), (490.4, 884.9), .85)[0].rotate(-.075, about_point=at(490.4, 884.9))
-lies_r = drawing("holdR", (1185, 615), (1400, 834.7), .85)[0]
-lit(lies_l.split()), lit(lies_r.split(), lamps=FAR_ARM)
+lies_l, lies_r = (P.VGroup(art := drawing(n, pixel, to, .85)[0], brushed(art.split(), n, .85)) for n, pixel, to in (("restL", (205, 700), (490.4, 884.9)), ("holdR", (1185, 615), (1400, 834.7))))
+lies_l.rotate(-.075, about_point=at(490.4, 884.9))
+lit(lies_l[0].split()), lit(lies_r[0].split(), lamps=FAR_ARM)
 
 (st, sb), (rt, rb) = ((body[m].live.get_center() for m in names) for names in (("slT", "slB"), ("rsT", "rsB")))
 way, out = rt - rb, 420 * X.smoothstep(X.time(), over=(4.42, 4.7))
@@ -242,7 +243,7 @@ fire.move_to(wick.live.get_center() + 24 / PX * P.UP)
 
 tongue = lambda w, h, up, **how: P.VMobject(**{**flat, **how}).set_points_smoothly([wick.get_center() + np.array((a * w, b * h + up, 0)) / PX for a, b in (  # noqa: E731
     (0, 0), (.8, .12), (1, .3), (.62, .62), (.18, .9), (0, 1), (-.12, .88), (-.5, .62), (-.95, .3), (-.8, .12), (0, 0))])
-flame = P.VGroup(tongue(11.5, 62, -2, fill_color="#ff7a12").set_blur(.014), tongue(7.6, 45, 2, fill_color="#fff0a0").set_blur(.014), tongue(4.6, 16, 0, fill_color="#8a7cff").set_opacity(.5).set_blur(.014))
+flame = P.VGroup(tongue(13, 70, -2, fill_color="#ff7a12").set_blur(.014), tongue(7.6, 45, 2, fill_color="#fff0a0").set_blur(.014), tongue(4.6, 16, 0, fill_color="#8a7cff").set_opacity(.5).set_blur(.014))
 flame.stretch(1 + .13 * X.sin(2.3 * now) * X.sin(1.1 * now + .5), 1, about_point=wick.get_center())
 flame.rotate(X.clip(.9 * (wick.live.get_center()[0] - P.Spring(2.5, .5).follow(wick.live.get_center()[0])), -.7, .7) + .07 * X.sin(1.7 * now), about_point=wick.get_center())
 flame.shift(wick.live.get_center() - wick.get_center())
@@ -288,8 +289,8 @@ room = [plate("room-moon", 960, 540, 1920), P.Layer(pool(*WALL, takes=True), mas
         P.Layer(plate("room-lamp", 960, 540, 1920), mask=P.Layer(pool(*WALL), shadows(body, man, dark=.8, **wall), corner), mask_by="luminance", opacity=.8 + .2 * risen, blend="screen"),
         *(beam(*b) for b in ((-70, 46, .3), (40, 62, .4), (150, 40, .28), (245, 46, .36)))]
 top = P.Rectangle(width=16, height=2.2).move_to(at(960, 884) + 1.1 * P.DOWN)
-DESK, NEAR = (520, 1.5, 1.75, 1, .5, (0, 40), .7), (330, 1.4, .8, 1, 1)
-table = [plate("table-moon", 960, 960, 1920), P.Layer(pool(*DESK, takes=True), mask=plate("table-moon", 960, 960, 1920)), P.Layer(plate("table-lamp", 960, 960, 1920), mask=pool(*DESK), opacity=1 - .4 * risen, blend="screen"),
+DESK, NEAR = (520, 1.5, 1.75, 1, .5, (0, 40), .9), (330, 1.4, .8, 1, 1)
+table = [plate("table-moon", 960, 960, 1920), P.Layer(pool(*DESK, takes=True), mask=plate("table-moon", 960, 960, 1920)), P.Layer(plate("table-lamp", 960, 960, 1920), mask=pool(*DESK), opacity=1 - .2 * risen, blend="screen"),
          P.Ellipse(width=130 / PX, height=22 / PX, fill_color="#1a0510", **flat).set_blur(.05).move_to(at(368, 958)).set_opacity(.75 * (1 - held.value)),
          P.Layer(shadows(man, dark=.42, size=1.03, offset=(.12, -.07), blur=.07), clip=top)]
 props = [plate("props-moon", 960, 735, 1920), P.Layer(plate("props-lamp", 960, 735, 1920), mask=pool(*NEAR), blend="screen")]
@@ -332,7 +333,7 @@ for things, share in ((sky, .22), (room, .8), (props, 1.34)):
 frames = X.floor(24 * X.time())
 grain = P.ImagePaint(np.clip(rng.normal(.5, .02, (512, 512)), 0, 1), width=5, offset=(.379 * frames, .618 * frames))
 finish = [P.FullScreenRectangle(fill_color=c, blend=b, **flat).scale(1.02).fix_in_frame() for c, b in ((P.RadialGradient({0: ("#05030c", 0), .5: ("#05030c", 0), 1: ("#05030c", .30)}, radius=1.42), "normal"), (grain, "overlay"))]
-scene.add(fire, *sky, *room, warm(.3), halo(.75), neck, body, on_him, *table, lies_r, bare_r, lies_l, man, eyes, lamp, bare_l, flame, halo(.5), dust, *props, warm(.13), *finish)
+scene.add(fire, *sky, *room, warm(.2), halo(.75), neck, body, on_him, *table, lies_r, bare_r, lies_l, man, eyes, lamp, bare_l, flame, halo(.5), dust, *props, warm(.13), *finish)
 
 # -- what he does
 HIGH, TURNED = at(840, 302), at(966, 304)
@@ -362,7 +363,7 @@ scene.play(
                  4.05: {"head": 0, "face": {"turn": 1.02}}, 4.67: {"head": -1 * D, "face": {"turn": 1.06}}, 4.85: {"head": -4 * D, "face": {"turn": 1.8}}, 5.04: {"head": 3 * D}, 5.2: {"face": {"turn": 3}}, 5.33: {"head": 5 * D},
                  5.9: {"head": 4 * D}, 7.2: {"head": 5 * D}}, push=0),
     P.Act(left, {3.35: {"hand": {"at": at(690, 888), "drawing": "liftR", "turn": -22 * D}, "arm": {"stretch": .92}}, 3.5: {"hand": {"at": at(672, 902), "turn": -18 * D}, "arm": {"stretch": .8}}, 3.6: {"hand": {"at": at(590, 912), "drawing": "liftL", "turn": 0}, "arm": {"stretch": .62}},
-                 3.71: {"hand": {"at": at(490, 866), "drawing": "grip"}, "arm": {"stretch": .82}}, 3.8: {"hand": {"at": at(490, 864)}}, 4.3: {"arm": {"stretch": .82}}, 4.87: {"hand": {"at": by_left}, "arm": {"stretch": 1}, "elbow": {"stretch": .5}}}),
+                 3.71: {"hand": {"at": at(490, 866), "drawing": "grip"}, "arm": {"stretch": .95}, "elbow": {"stretch": .45}}, 3.85: {"hand": {"at": at(490, 864)}, "arm": {"stretch": 1.08}, "elbow": {"stretch": .3}}, 4.3: {"arm": {"stretch": 1.08}, "elbow": {"stretch": .3}}, 4.87: {"hand": {"at": by_left}, "arm": {"stretch": 1}, "elbow": {"stretch": .5}}}),
     P.Act(right, {3.7: {"hand": {"at": at(1332, 846), "turn": -62 * D}, "arm": {"stretch": .45}}, 4.0: {"hand": {"turn": -30 * D}, "arm": {"stretch": .85}}, 4.4: {"arm": {"stretch": 1.14}}, 4.95: {"hand": {"at": at(1332, 846), "drawing": "liftR", "turn": -22 * D}, "arm": {"stretch": 1.14}},
                   5.4: {"hand": {"drawing": "openR"}}, 5.75: {"hand": {"at": by_right, "turn": 0}, "arm": {"stretch": .82}}, 7.0: {"hand": {"turn": 3 * D}}}),
     held.animate(run_time=.12).set_value(1).at(GRIP),
