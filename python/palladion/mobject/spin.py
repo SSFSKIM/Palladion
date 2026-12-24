@@ -85,6 +85,57 @@ def _linear(M, v) -> list:
     return [_dot([float(c) if abs(c) > 1e-15 else 0.0 for c in row], v) for row in M]
 
 
+def _deep(h) -> bool:
+    return hasattr(h, "_has_depth") and h._has_depth()
+
+
+def lie_flat(h, turned: bool = True) -> None:
+    """Before what numbers have tilted is `turned` in space by a play: see `stand_apart`. Where a play that turns it in no such
+    way, or a line that has it go by a value, has taken its points as they are, they stay so."""
+    from .handle import settling
+
+    if not _deep(h) or h.__dict__.get("_points_taken"):
+        return
+    if turned:
+        with settling():
+            h._lie_flat()
+    else:
+        h._points_taken = True
+
+
+def stand_apart(handles, items) -> None:
+    """Before the timeline is compiled. A path keeps a tilt made by numbers in its points, and its node draws their x and y:
+    where something turns it out of the picture's plane, or what holds it, the tilt goes onto the node, whose turn the
+    clips go on from."""
+    from .lowering import _chain
+
+    deep = [h for h in handles if _deep(h)]
+    if not deep:
+        return
+    turned = {id(m.node) for h in (*(h for it in items for h in it._turns_in_space()), *(
+        h for h in handles if h.__dict__.get("_updaters"))) for m in h.get_family()}
+    for h in deep:
+        if any(id(n) in turned or n is not h.node and tilted(n) for n in (h.node, *_chain(h.node))):
+            lie_flat(h)
+
+
+def refuse_deep(handles, tilters) -> None:
+    """Once the clips are written: a path that is left with a depth, and that `tilters` turn, which would be drawn squashed."""
+    from .lowering import _chain
+
+    for h in handles:
+        if _deep(h):
+            for n in (h.node, *_chain(h.node)):
+                for _, item, _ in tilters.get(id(n), ()):
+                    raise NotImplementedError(
+                        f"{type(item).__name__} at {item.site[0]}:{item.site[1]} turns {h!r} out of the picture's plane, and "
+                        "numbers had tilted it before, which gives its points a depth that a drawing in the picture has not"
+                        + (". Have a value turn it from the start, `x.rotate(turn.value, axis=...)` with a "
+                           "`turn = P.ValueTracker(angle)` in the place of that number, and play "
+                           "`turn.animate.set_value(...)`" if h._in_one_plane() else
+                           ": they lie in no one plane. Make it a Curve3D"))
+
+
 def on_card(node) -> bool:
     """Whether it is drawn flat on a card that stands in the world, where only the card can tilt."""
     from .embed import _card_above, _draws_flat
