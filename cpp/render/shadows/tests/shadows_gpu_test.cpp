@@ -17,6 +17,11 @@ namespace tk = gpu::testkit;
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
   if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
 
+// 1,024 rays a surface to compare with are some billions in a submission: seconds on a Mac without hardware for rays and
+// on a processor, whose watchdogs end them. The shares beside them are the same kernels', which the other tests ask there.
+#define PLD_MANY_RAYS() \
+  if (tk::executor() != "vulkan") GTEST_SKIP() << "1,024 rays a surface outlast the watchdog of " << tk::executor()
+
 const Box kFloor{{0, 0, -.5f}, {8, 8, .5f}};
 
 struct Off {
@@ -455,6 +460,7 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
 // shadows, where a surface that asked for itself wherever its window was closed at all had one in 5,600 for four times the rays.
 TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
   PLD_SHADOWS_OPEN(dev);
+  PLD_MANY_RAYS();
   World w(*dev);
   w.ask->width = 960, w.ask->height = 540;
   w.ask->exact = dev->deviceClass() == gpu::DeviceClass::AppleTile ? 256 : 1024;  // a Mac ends a frame that takes seconds
@@ -491,6 +497,7 @@ scene::LampValue stands(std::array<float, 3> at, float lean, float turn) {
 // wide and low. At two moments of the shutter, and over the whole of it.
 TEST(ShadowsGpu, PanelsThatStandMoveAndCutAreNearWhatManyRaysFind) {
   PLD_SHADOWS_OPEN(dev);
+  PLD_MANY_RAYS();
   auto upright = panel(0, 1.6f, 1), passing = panel(1.5f, .8f, .5f), low = panel(1.4f, 2, 1.2f, -.6f);
   upright.two_sided = true;
   upright.value.values = {stands({.2f, .1f, .3f}, float(M_PI / 2), .4f)};
