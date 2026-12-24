@@ -189,6 +189,18 @@ A layer in the world (`2026-12-24-c4-world-layers-engine-design.md`) that change
 - **Members:** the front passes for solid pictures, the same for pictures with groups or paints (one such sends all through it), and the CPU's records where the front passes refuse a picture or the device has none (Metal). No picture is ever left out: what none can draw refuses the frame by name.
 - **Shown** by `CoverageCompose.TheLayersPicturesAreTheCpus`: 202 pictures of the test scenes, seven to a node, 655 kept parts, on an NVIDIA L4: no word differs from the CPU's, by the front passes and by the records.
 
+**What it costs** on an L4 at held clocks, GPU time, layers of an illustrated scene (gradients, blurs, groups), 2026-12-24:
+
+| | in one node | a node each |
+|---|---|---|
+| 1 of 640 x 1080 | 0.25 ms | 0.24 ms |
+| 8 of 640 x 1080 | 1.12 ms | 2.42 ms |
+| 25 of 640 x 1080 | 1.98 ms | 8.65 ms |
+| 1 of 1920 x 1080 | 0.49 ms | 0.49 ms |
+| 8 of 1920 x 1080 | 1.25 ms | 2.55 ms |
+
+Of the 25, coverage and the levels of groups take 0.7 ms each. The host lists them in 0.1 ms.
+
 ### Colours above white
 
 The lens and the world's pass add light, so a small lamp must reach them as bright as it is, and a glow added to a lit wall must not stop at white. A flat overlay still does, to the byte.
@@ -199,7 +211,7 @@ The lens and the world's pass add light, so a small lamp must reach them as brig
 - **A draw's `brightness`** is `encode(b)` on its encoded premultiplied colour, from 0 to 1 in every overlay. It lies in the colour of a solid and in the tint of a picture, an image, a field and a form; a gradient has a word for it behind its place, which only the kernel for rare paints reads.
 - **Not yet:** sums inside a blurred picture stop at white before they are blurred. Its cells are whole numbers of 16 bits, in light, and light 64 times white would leave them too few steps for the darks; they need half floats. The same holds for kept parts, so a content that may pass white isn't kept.
 
-Not there yet: which entity each cell shows (a second product, wanted by picks), its use in a frame (`C4`), its time in one, and pixel memory by what is stored: it is 16 bytes a cell of the picture's whole size, 33 MB for a full frame at 1080p, so a caller should trim.
+Not there yet: which entity each cell shows (a second product, wanted by picks), its use in a frame (`C4`), and pixel memory by what is stored: it is 16 bytes a cell of the picture's whole size, 33 MB for a full frame at 1080p, so a caller should trim.
 
 ## Open, and what settles it
 
