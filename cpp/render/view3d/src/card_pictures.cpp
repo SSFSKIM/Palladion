@@ -11,6 +11,19 @@ namespace palladion::render::view3d {
 namespace {
 using U = std::uint32_t;
 constexpr double kNearer = 0x1p-20;  // of a depth: more than the raster's rounding of one
+constexpr double kPlane = 0x1p-17;   // of a depth: cards no further apart lie in one plane, of matrices in floats
+
+// Whether the card lies parallel to the picture: a pixel's place on it is right to a few thousandths everywhere in the
+// frame with one w, and its depth is one, which without perspective the w says nothing of.
+bool parallel(const scene::FrameDescription& d, U card, const std::array<double, 16>& m) {
+  const auto& view = d.view->steps.front().view_from_world;
+  const auto& plane = d.scene3->cards[card].plane.front();
+  for (const std::size_t a : {0u, 4u}) {
+    const double away = double(view[2]) * plane[a] + double(view[6]) * plane[a + 1] + double(view[10]) * plane[a + 2];
+    if (std::fabs(away) > 1e-5 * std::hypot(plane[a], plane[a + 1], plane[a + 2])) return false;
+  }
+  return std::max(std::fabs(m[3]), std::fabs(m[7])) <= 2e-6 * std::min(std::hypot(m[0], m[1]), std::hypot(m[4], m[5]));
+}
 }  // namespace
 
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription& d, std::uint32_t width, std::uint32_t height,
@@ -23,10 +36,13 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
   std::vector<std::pair<double, std::uint32_t>> order;  // those parallel to the picture
   for (std::uint32_t c = 0; c < d.scene3->cards.size(); ++c) {
     const auto m = card_clip(d, c, width, height);
-    // A pixel's place on it, to a thousandth, over 1e4 of its units.
-    if (std::max(std::fabs(m[3]), std::fabs(m[7])) * 1e4 <= 1e-3 * std::fabs(m[15])) order.push_back({-m[14] / m[15], ~c});
+    if (parallel(d, c, m)) order.push_back({-m[14] / m[15], ~c});
   }
   std::ranges::sort(order);  // depth is greatest near by
+  for (std::size_t i = 0, end; i < order.size(); i = end) {  // of one plane, the later before the earlier
+    for (end = i + 1; end < order.size() && order[end].first - order[i].first <= kPlane * std::fabs(order[i].first);) ++end;
+    std::ranges::sort(order.begin() + std::ptrdiff_t(i), order.begin() + std::ptrdiff_t(end), {}, &std::pair<double, std::uint32_t>::second);
+  }
   double behind = 0;
   for (const auto& [depth, not_card] : order | std::views::reverse) {
     if (!(depth < 0 && depth >= -1)) continue;
@@ -45,7 +61,8 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     if (card.domain != schema::RadiometricDomain::DisplayReferred || card.content->draws.empty()) continue;
     const auto m = card_clip(d, c, width, height);
     const double w = m[15];
-    if (!(w > 0) || !(m[14] >= 0 && m[14] <= w)) {  // behind the camera, or nearer or farther than it sees
+    // Behind the camera, nearer or farther than it sees, or without a size.
+    if (!(w > 0) || !(m[14] >= 0 && m[14] <= w) || m[0] * m[5] == m[1] * m[4]) {
       out->pictured[c] = true;
       continue;
     }

@@ -25,7 +25,9 @@ struct Shot {
   U pile = 0;         // cards over one another in one place, each letting some light through
   bool turned = false;  // in their own plane; those that change are then drawn from their paths
   U width = 192, height = 108;
-  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded } what = Usual;  // of it alone, below
+  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded, Leaning } what = Usual;  // of it alone, below
+  double yaw = 0;      // of the camera, about the scene's middle, and of the cards with it
+  bool ortho = false;
   U fine = kFine;
 };
 
@@ -90,7 +92,12 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
   scene::View v;
   v.background = {.13f, .27f, .41f};
   v.frame_size = {8.f * float(s.width) / float(s.height), 8.f};
-  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+  const float yc = float(std::cos(s.yaw)), ys = float(std::sin(s.yaw));
+  v.steps.push_back({{yc, 0, ys, 0, 0, 1, 0, 0, -ys, 0, yc, 0, 0, 0, -9, 1}, s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, .9f, 8.f, .1f, 100.f});
+  // A place in front of the camera, in the scene.
+  const auto faced = [&](float c, float q, float flip, float x, float y, float z) {
+    return scene::Mat4{flip * c * yc, flip * q, -flip * c * ys, 0, -q * yc, c, q * ys, 0, ys, 0, yc, 0, x * yc + z * ys, y, z * yc - x * ys, 1};
+  };
   b.view(v);
   const auto put = [&](const ir::Hash& mesh, float x, float y, float z, float size, float turn, scene::Vec4 colour, bool glass = false) {
     scene::Draw3 d;
@@ -109,7 +116,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
   if (s.glass) put(meshes.cube, .4f, .2f, 1, 1.3f, .3f, {.5f, .6f, .9f, .4f}, true);
   const auto card = [&](U k, float x, float y, float z, float size, float turn) {
     const float c = size * std::cos(turn), q = size * std::sin(turn), flip = k % 7 == 3 ? -1.f : 1.f;
-    b.card({{flip * c, flip * q, 0, 0, -q, c, 0, 0, 0, 0, 1, 0, x, y, z, 1}}, schema::RadiometricDomain::DisplayReferred, content(k), 100 + k,
+    b.card({faced(c, q, flip, x, y, z)}, schema::RadiometricDomain::DisplayReferred, content(k), 100 + k,
            s.which == Shot::Kept || (s.which == Shot::Both && k % 2));
   };
   for (U k = 0; k < s.cards; ++k) {
@@ -117,7 +124,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     card(k, 1.5f * r * std::cos(a), .8f * r * std::sin(a), -3 + 5.5f * float(k * 7 % 16) / 16, .55f + .35f * float(k % 3), s.turned ? .3f + .4f * float(k) : 0);
   }
   const auto place = [&](std::vector<scene::Draw2> draws, float x, float y, float z, bool still) {
-    b.card({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1}}, schema::RadiometricDomain::DisplayReferred, std::move(draws), 500, still);
+    b.card({faced(1, 0, 1, x, y, z)}, schema::RadiometricDomain::DisplayReferred, std::move(draws), 500, still);
   };
   const auto plain = [](float x0, float y0, float x1, float y1, scene::Vec4 colour) { return std::vector{shape({box(x0, y0, x1, y1)}, colour)}; };
   switch (s.what) {
@@ -128,6 +135,10 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
         place(plain(-1.1f, -1.3f, 1.1f, 1.3f, {.1f + .06f * float(k), .8f - .05f * float(k), k % 2 ? .9f : .2f, 1}), at, .13f * float(k % 5), .7f, k % 3 == 0);
         if (k % 4 == 1) place(content(3), at, .2f, .7f, k % 8 == 1);
       }
+      break;
+    case Shot::Leaning:  // a floor, whose middle is farther off than the camera sees, and one that faces it
+      b.card({{1, 0, 0, 0, 0, .3f, .954f, 0, 0, -.954f, .3f, 0, 0, 0, -93, 1}}, schema::RadiometricDomain::DisplayReferred, plain(-3, -20, 3, 60, {.7f, .4f, .2f, 1}), 501, true);
+      place(content(0), .5f, 0, 0, false);
       break;
     case Shot::OutOfRange:
       for (const float z : {8.95f, 9.5f, -95.f})
@@ -219,6 +230,9 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
                                 {"a pile", {.which = Shot::Drawn, .cards = 4, .pile = 14}},
                                 {"a pile under glass", {.which = Shot::Kept, .cards = 0, .glass = true, .pile = 9}},
                                 {"one plane", {.cards = 0, .what = Shot::OnePlane}},
+                                {"one plane, a turned camera", {.cards = 0, .what = Shot::OnePlane, .yaw = .6}},
+                                {"one plane, orthographic", {.cards = 0, .what = Shot::OnePlane, .yaw = 2.1, .ortho = true}},
+                                {"leaning, orthographic", {.which = Shot::Drawn, .cards = 0, .surfaces = false, .what = Shot::Leaning, .ortho = true}},
                                 {"out of range", {.which = Shot::Both, .cards = 4, .what = Shot::OutOfRange}},
                                 {"wide", {.which = Shot::Drawn, .cards = 0, .surfaces = false, .width = 2600, .height = 48, .what = Shot::Wide, .fine = 4}},
                                 {"crowded", {.which = Shot::Kept, .cards = 3, .what = Shot::Crowded}}}) {
