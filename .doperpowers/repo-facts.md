@@ -108,6 +108,9 @@ requirements and never relaxes a plan.
     that one test on Apple, with the reason in a comment.
   Build directories are `build/<preset>/`.
 - Test: `tools/env ctest --preset release` and `tools/env python3 -m pytest -q -n auto`.
+  - Of the frame loop's model (`pld_loop_model_test`) that searches a share. `PALLADION_LOOP_MODEL_WHOLE=1` before `ctest`
+    is the whole search, half an hour of a processor: the hosted check sets it, and a change to `cpp/render/loop`'s core or
+    model runs it before it is handed on.
   - `-n` runs pytest on pytest-xdist's workers, as `unit` does. A shared machine's `test_workers`
     (`ci/hosts.toml`) is how many `-n auto` starts there, in a gate node and through `tools/on`. Each worker gets a daemon runtime
     directory of its own (the root `conftest.py`), so a test that reaches the default daemon shares
