@@ -187,17 +187,19 @@ def test_the_hosted_gate_step_carries_the_hosts_ci_env_and_nothing_else_does():
     tests, and a gate run on the host's own machines never reads the workflow."""
     gate = gate_module()
     env = gate.load_config(REPO).hosts["linux"].get("ci_env")
-    assert env == {"PALLADION_REDUCED_CORPUS": "1"}
+    assert env == {"PALLADION_REDUCED_CORPUS": "1", "PALLADION_LOOP_MODEL_WHOLE": "1"}
     for job in lane_jobs():
         [step] = [s for s in steps(job) if s["id"] == "gate"]
-        assert '          PALLADION_REDUCED_CORPUS: "1"' in step["lines"]
-    assert sum("PALLADION_REDUCED_CORPUS" in s for s in workflow().splitlines()) == len(lanes())
+        for name in env:
+            assert f'          {name}: "1"' in step["lines"]
+    for name in env:
+        assert sum(name in s for s in workflow().splitlines()) == len(lanes())
 
 
 @pytest.mark.parametrize("value", ['"x"', '{ SELF_CHECK = "1" }', '{ PALLADION_X = 1 }', '{ PALLADION_X = "a b" }'])
 def test_a_malformed_ci_env_is_refused(value):
     gate = gate_module()
-    text = (REPO / "ci/hosts.toml").read_text().replace('ci_env = { PALLADION_REDUCED_CORPUS = "1" }\n', "")
+    text = (REPO / "ci/hosts.toml").read_text().replace('ci_env = { PALLADION_REDUCED_CORPUS = "1", PALLADION_LOOP_MODEL_WHOLE = "1" }\n', "")
     sources = {"ci/hosts.toml": text.replace("[host.linux]\n", f"[host.linux]\nci_env = {value}\n")}
     for p in sorted((REPO / "ci/jobs.d").glob("*.toml")):
         sources[f"ci/jobs.d/{p.name}"] = p.read_text()

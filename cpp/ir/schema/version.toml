@@ -45,5 +45,6 @@
 # 54: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
 #     world and Draw2D.brightness.
-version = 54
-fingerprint = "e48b0ad411ec1d53ba2771521bde042adeb71c8202362f02f013a8c3f104fbba"
+# 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
+version = 55
+fingerprint = "f76cec2c7287386bb6d2df3d005a104089f0c0cd15f6564b67f02dcea64a8e39"
