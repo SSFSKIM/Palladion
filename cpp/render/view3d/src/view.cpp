@@ -284,6 +284,7 @@ namespace {
 using ImageRead = std::pair<pictures::Kind, std::uint8_t>;  // how an image is read, and of a Cut the least alpha
 ImageRead read_as(const scene::Draw3& d, const scene::SurfaceMap& m) {
   using M = schema::SurfaceMapKind;
+  if (scene::shows_sky(d)) return {pictures::Kind::Light, 0};
   if (m.kind == M::Cut) return {pictures::Kind::Cut, least_alpha(d.cut)};
   return {m.kind == M::Color || m.kind == M::Emission ? pictures::Kind::Color : m.kind == M::Normal ? pictures::Kind::Normals : pictures::Kind::Numbers, std::uint8_t(0)};
 }
@@ -354,7 +355,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }
-    head.lines = draw.lines.has_value();
+    head.lines = draw.lines.has_value(), head.sky = scene::shows_sky(draw);
     if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {
       if (by->value == schema::SurfaceValue::Vertex) {
         head.value = mesh(on.draw).skin.value, head.stride = 1;

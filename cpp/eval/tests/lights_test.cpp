@@ -432,6 +432,30 @@ TEST(Lights, WhatIsWrongWithASkysPictureIsRefusedByName) {
   EXPECT_TRUE(build(t));
 }
 
+TEST(Lights, ASkysPictureLightsAsMuchAsItHolds) {
+  // White above and dark below, with a sun of 100 whose cap leaves 1 of it.
+  constexpr std::uint32_t kW = 256, kH = 128;
+  std::vector<std::uint16_t> v(kW * kH * 3);
+  for (std::uint32_t y = 0; y < kH; ++y)
+    for (std::uint32_t x = 0; x < kW; ++x)
+      for (std::uint32_t c = 0; c < 3; ++c)
+        v[(y * kW + x) * 3 + c] = std::hypot(double(x) - 127.5, double(y) - 31.5) < 3 ? 0x5640 : y < kH / 2 ? 0x3C00 : 0;
+  const auto bytes = half_data(kW, kH, v);
+  const auto& image = *flatbuffers::GetRoot<S::ImageData>(bytes.data());
+  const std::vector<std::array<double, 5>> caps{{0, std::sqrt(.5), std::sqrt(.5), .1, 1}};
+  const auto parts = sky_parts(image, caps);
+  const auto near = [](const std::array<double, 3>& a, double b) {
+    for (const double x : a) EXPECT_NEAR(x, b, 2e-3);
+  };
+  const std::array<double, 9> upright{1, 0, 0, 0, 1, 0, 0, 0, 1}, over{1, 0, 0, 0, -1, 0, 0, 0, -1}, aside{1, 0, 0, 0, 0, 1, 0, -1, 0};
+  auto [overhead, horizon, ground] = as_sky(parts, upright);
+  near(overhead, 1), near(horizon, 1), near(ground, 0);
+  std::tie(overhead, horizon, ground) = std::tuple_cat(as_sky(parts, over));
+  near(overhead, 0), near(horizon, 0), near(ground, 1);
+  std::tie(overhead, horizon, ground) = std::tuple_cat(as_sky(parts, aside));  // half of it on either side
+  for (const auto& c : {overhead, horizon, ground}) EXPECT_NEAR(c[0], .5, .03);
+}
+
 TEST(Lights, ASkysPictureTurnsAndIsNeverShearedNorMirrored) {
   struct Case {
     std::vector<double> parent, own;

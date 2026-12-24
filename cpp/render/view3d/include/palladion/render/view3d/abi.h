@@ -134,7 +134,7 @@ struct ImageHead {
   std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
   std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
   float scale, shift;            // which make its place in the colours of it
-  std::uint32_t pad;
+  std::uint32_t sky;             // whether its image is a sky's (scene::shows_sky)
 };
 struct SurfaceImage {
   float u[3], strength, v[3];

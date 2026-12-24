@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numbers>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,59 @@ void each_node(const S::ScenePackage& pkg, Each&& each) {
 bool zero(const S::Vec3* v) { return !v || (v->x() == 0 && v->y() == 0 && v->z() == 0); }
 
 }  // namespace
+
+std::vector<NodePrep::SkyImage::Part> sky_parts(const S::ImageData& image, std::span<const std::array<double, 5>> caps) {
+  // Of a large picture not every pixel is asked: a part has a thousand of them and more all the same.
+  const std::uint32_t w = image.width(), h = image.height(), across = std::min(w, 32u), down = std::min(h, 16u), step = (w + 2047) / 2048;
+  std::vector<NodePrep::SkyImage::Part> parts(std::size_t(across) * down);
+  std::vector<double> all(parts.size());
+  std::vector<std::array<double, 2>> round(w);
+  for (std::uint32_t x = 0; x < w; ++x) {
+    const double a = 2 * std::numbers::pi * ((x + .5) / w - .5);
+    round[x] = {std::sin(a), std::cos(a)};
+  }
+  for (std::uint32_t y = 0; y < h; y += step) {
+    const std::uint32_t row = std::uint32_t(std::uint64_t(y) * down / h);
+    const double upper = std::cos(std::numbers::pi * y / h), lower = std::cos(std::numbers::pi * std::min(y + step, h) / h);
+    const double z = (upper + lower) / 2, flat = std::sqrt(std::max(1 - z * z, 0.0)), share = upper - lower;
+    for (std::uint32_t x = 0; x < w; x += step) {
+      _Float16 v[3];
+      std::memcpy(v, image.halves()->data() + (std::size_t(y) * w + x) * 3, sizeof v);
+      std::array<double, 3> c{double(v[0]), double(v[1]), double(v[2])};
+      const std::array<double, 3> to{flat * round[x][0], flat * round[x][1], z};
+      for (const auto& cap : caps)
+        if (to[0] * cap[0] + to[1] * cap[1] + to[2] * cap[2] > std::cos(cap[3]))
+          if (const double bright = luminance(c); bright > cap[4])
+            for (double& k : c) k *= cap[4] / bright;
+      const std::size_t at = std::size_t(row) * across + std::uint32_t(std::uint64_t(x) * across / w);
+      all[at] += share;
+      for (std::size_t k = 0; k < 3; ++k) parts[at].light[k] += c[k] * share, parts[at].to[k] += to[k] * share;
+    }
+  }
+  const double sum = std::accumulate(all.begin(), all.end(), 0.0);
+  for (std::size_t at = 0; at < parts.size(); ++at)
+    for (std::size_t k = 0; k < 3; ++k) parts[at].to[k] /= all[at], parts[at].light[k] /= sum;
+  return parts;
+}
+
+std::array<std::array<double, 3>, 3> as_sky(std::span<const NodePrep::SkyImage::Part> parts, const std::array<double, 9>& turn) {
+  // The upper half as horizon + (overhead - horizon) * z, by its mean and by the mean of it times z.
+  std::array<double, 3> mean{}, up{}, below{};
+  for (const auto& p : parts) {
+    const double z = turn[2] * p.to[0] + turn[5] * p.to[1] + turn[8] * p.to[2];
+    for (std::size_t k = 0; k < 3; ++k)
+      if (z > 0) mean[k] += 2 * p.light[k], up[k] += 2 * p.light[k] * z;
+      else below[k] += 2 * p.light[k];
+  }
+  std::array<std::array<double, 3>, 3> out{};
+  out[2] = below;
+  for (std::size_t k = 0; k < 3; ++k) {
+    // Neither below 0: then all of the light is at the one, and as much of it as the mean has.
+    const double horizon = std::clamp(4 * mean[k] - 6 * up[k], 0.0, 2 * mean[k]);
+    out[1][k] = horizon, out[0][k] = 2 * mean[k] - horizon;
+  }
+  return out;
+}
 
 bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   using K = S::LightKind;

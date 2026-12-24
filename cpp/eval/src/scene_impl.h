@@ -614,6 +614,10 @@ struct NodePrep : SourcePrep {
     ir::Hash image;
     bool seen = true;
     std::vector<std::array<double, 5>> caps;  // a unit direction, half an angle and a level
+    struct Part {
+      std::array<double, 3> to, light;  // the mean of a part's directions, and its radiance times its share of all of them
+    };
+    std::vector<Part> parts;  // the whole picture, its caps down to their levels (sky_parts)
   };
   std::shared_ptr<const SkyImage> sky_image;  // an Environment's
 

@@ -445,6 +445,13 @@ struct Draw3 {
   bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
   std::uint32_t entity = 0;
 };
+/// The mesh on which the camera sees a sky's picture (Scene3::picture): a box of side 2 that is seen from inside, which no
+/// package holds and every renderer has by this name. Its one draw is as large as the camera sees far and stands wherever
+/// that does, turned as the sky is, so that it moves over the picture as any other thing. Its image is the sky's, read by
+/// the direction from the box's middle, and its emission what the picture's values are multiplied by. DisplayReferred, as
+/// no lamp shines on it and no ray meets it, and still radiance, as the look and the lens take it.
+const Hash& sky_box();
+inline bool shows_sky(const Draw3& d) { return d.kind == Draw3::Kind::Mesh && d.mesh == sky_box(); }
 /// Whether an image cuts holes into it: whether a ray passes is then asked where it meets the surface.
 inline bool has_holes(const Draw3& d) { return !d.maps.empty() && d.maps.back().kind == schema::SurfaceMapKind::Cut; }
 
@@ -474,8 +481,8 @@ struct Run3 {
   std::uint32_t steps = 1;   // the most shutter steps a draw of it has values for: 1 where it all holds still
   std::vector<Hash> meshes;  // of its mesh draws, each once, ascending
   bool casts = false;        // whether a draw throws a shadow,
-  bool lit = false;          // is scene-referred,
-  bool display = false;      // is display-referred,
+  bool lit = false;          // is radiance: scene-referred, or a sky's picture (shows_sky),
+  bool display = false;      // is not,
   bool formula = false;      // is a kernel surface,
   bool coloured = false;     // has a colour by value,
   bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,

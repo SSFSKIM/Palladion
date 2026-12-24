@@ -397,6 +397,10 @@ static void hold(eval::Bounds& box, const eval::Bounds& at) {
   for (int k = 0; k < 3; ++k) box.min[k] = std::min(box.min[k], at.min[k]), box.max[k] = std::max(box.max[k], at.max[k]);
 }
 
+bool Writer::sees_sky(const Scene& sc) const {
+  return e_.sky_picture >= 0 && prep(std::uint32_t(e_.sky_picture)).sky_image->seen && node(sc, std::uint32_t(e_.sky_picture)).visible;
+}
+
 void Writer::sections_at(const Scene& sc) {
   for (std::uint32_t i : own3_) poses3_.push_back(pose(sc, i));
   if (boxes_) {
@@ -420,6 +424,14 @@ void Writer::sections_at(const Scene& sc) {
       step.ortho_height = f32(n[P::OrthoHeight][0]);
     step.near = f32(n[P::NearClip][0]);
     step.far = f32(n[P::FarClip][0]);
+    if (sees_sky(*scenes_[0])) {
+      // Behind everything that the camera sees: nearly all of the way to `far`, and `far` moved out for it. An orthographic
+      // camera, whose every pixel looks the same way, has it so far off that one can't be told from the next.
+      const double reach = std::min(std::max(4.0 * step.far, 1000.0 * step.ortho_height), 1e12);
+      step.far = std::max(step.far, f32(2 * reach));
+      const eval::Mat4& eye = world(at(sc, cam), Reader::W9);
+      sky3_.push_back({reach, {eye[12], eye[13], eye[14]}});
+    }
     camera_steps_.push_back(step);
     light_->add(origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
                 [&](std::uint32_t i) -> const eval::Mat4& { return world(at(sc, i), Reader::W9); });
@@ -3267,10 +3279,11 @@ void Writer::tier1_first() {
   for (Copied3& c : copied3_) c.below.clear();
   for (Placed& p : cards3_) p.per_step.clear();
   camera_steps_.clear();
+  sky3_.clear();
   for (Run& r : runs3_)
     if (r.part >= 0 && !r.shared)
       if (const auto& shown = shared_run3(std::uint32_t(r.part))->made) r.shared = {shown, shown->run.get()}, r.drawn = &shown->drawn;
-  shows3_ = !scene3_->cards.empty() || std::ranges::any_of(runs3_, &Run::shows);
+  shows3_ = !scene3_->cards.empty() || std::ranges::any_of(runs3_, &Run::shows) || sees_sky(*scenes_[0]);
   if (!shows3_) return;
   if (light_) light_->clear();
   else light_.emplace(e_, o_.lights);
@@ -3350,6 +3363,30 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   }
   hasher.finish();
   for (Run& r : runs3_) t.add(r.shared ? std::move(r.shared) : make_run3(std::move(r.draws), std::move(r.leaves), memory));
+  eval::FrameLight light;
+  if (!sky3_.empty()) {
+    light = light_->done();
+    if (!light.picture.dark()) {
+      const eval::NodePrep& p = prep(std::uint32_t(e_.sky_picture));
+      BlockArray<Draw3> sky(1);
+      Draw3& d = sky[0];
+      d.mesh = sky_box(), d.entity = p.entity;
+      for (std::size_t k = 0; k < sky3_.size(); ++k) {
+        const ir::PictureValue& v = light.picture.at(k);
+        Pose at{Mat4{}};
+        for (std::size_t c = 0; c < 3; ++c)
+          for (std::size_t r = 0; r < 3; ++r) at.turn[4 * c + r] = f32(v.turn[3 * c + r] * sky3_[k].reach);
+        at.turn[15] = 1, at.at = sky3_[k].at;
+        d.model.push_back(at);
+      }
+      if (std::ranges::all_of(d.model, [&](const Pose& x) { return x == d.model[0]; })) d.model.resize(1);
+      const auto& color = light.picture.at(0).color;
+      d.material = {{0, 0, 0, 1}, 0, 0, {color[0], color[1], color[2]}};
+      d.maps.push_back({S::SurfaceMapKind::Emission, p.sky_image->image, {1, 0, 0, 1, 0, 0}, S::Spread::Repeat, S::Spread::Pad});
+      t.add(make_run3(std::move(sky)));
+      if (boxes_) drawn_.push_back({std::uint32_t(e_.sky_picture), {}});
+    }
+  }
   if (!t.runs.empty()) t.origin = origin_;
   for (std::size_t c = 0; c < t.cards.size(); ++c) {
     collapse(cards3_[c].per_step);
@@ -3357,7 +3394,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     t.cards[c].leaf = card_leaf(t.cards[c]);
   }
   if (shows_light(t)) {
-    eval::FrameLight light = light_->done();
+    if (sky3_.empty()) light = light_->done();
     for (eval::FrameLight::Lamp& l : light.lamps) {
       const eval::NodePrep& p = prep(l.node);
       t.lamps.push_back({p.light, p.angular_size, p.width, p.height, p.two_sided, p.casts_shadows, std::move(l.value)});

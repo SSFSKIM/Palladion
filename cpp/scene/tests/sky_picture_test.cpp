@@ -64,7 +64,14 @@ TEST(SceneSkyPicture, AFrameHoldsItsImageItsCapsAndItsTurnByStep) {
   ASSERT_EQ(p.value.values.size(), 1u);
   EXPECT_EQ(p.value.at(0).color, (Vec3{2, 1, .5}));
   EXPECT_EQ(p.value.at(0).turn, (std::array<float, 9>{1, 0, 0, 0, 1, 0, 0, 0, 1}));
-  EXPECT_TRUE(d->scene3->sky.dark() && d->scene3->fill.dark());  // the picture's light is worked out where it is read
+  // It is 1 all round, so what it lights with is as even, and what surfaces send on is part of it.
+  const auto& all = d->scene3->sky.at(0);
+  const auto& sent = d->scene3->fill.at(0).color;
+  for (std::size_t k = 0; k < 3; ++k) {
+    EXPECT_NEAR(all.overhead[k] + sent[k], p.value.at(0).color[k], 1e-5);
+    EXPECT_NEAR(all.horizon[k], all.overhead[k], 1e-5);
+    EXPECT_NEAR(all.ground[k], all.overhead[k], 1e-5);
+  }
   EXPECT_TRUE(lit(*d->scene3));
 
   const auto blurred = o.at(1, 4);
@@ -74,6 +81,34 @@ TEST(SceneSkyPicture, AFrameHoldsItsImageItsCapsAndItsTurnByStep) {
   EXPECT_GT(turn[1], 0);  // its +X has gone towards +Y
   EXPECT_NEAR(turn[0] * turn[0] + turn[1] * turn[1], 1, 1e-6);
   EXPECT_NE(later->digest, d->digest);
+}
+
+TEST(SceneSkyPicture, TheCameraSeesItOnABoxThatGoesWithIt) {
+  Harbour h;
+  const auto o = open(h);
+  ASSERT_TRUE(o.scene);
+  const auto d = o.at(1, 2);
+  const Scene3& s = *d->scene3;
+  ASSERT_EQ(s.draw_count, 2u);
+  const Draw3& sky = s.draw(1);  // behind the mesh, and after it
+  ASSERT_TRUE(shows_sky(sky));
+  EXPECT_FALSE(shows_sky(s.draw(0)));
+  EXPECT_TRUE(s.runs.back().run->lit && !s.runs.back().run->display && s.runs.back().run->images);
+  ASSERT_EQ(sky.model.size(), 2u);  // it turns meanwhile
+  ASSERT_EQ(sky.maps.size(), 1u);
+  EXPECT_EQ(sky.maps[0].image, s.picture->image);
+  EXPECT_EQ(sky.material.emission, s.picture->value.at(0).color);
+  for (std::size_t k = 0; k < 2; ++k) {
+    EXPECT_EQ(sky.model[k].at, s.origin);
+    const auto& turn = s.picture->value.at(k).turn;
+    const float reach = d->view->steps[0].far / 2;
+    for (std::size_t c = 0; c < 3; ++c)
+      for (std::size_t r = 0; r < 3; ++r) EXPECT_FLOAT_EQ(sky.model[k].turn[4 * c + r], turn[3 * c + r] * reach);
+  }
+  Harbour unseen(false);
+  const auto u = open(unseen);
+  ASSERT_TRUE(u.scene);
+  EXPECT_EQ(u.at(1)->scene3->draw_count, 1u);
 }
 
 TEST(SceneSkyPicture, OneThatGivesNoLightIsStillBehindTheScene) {

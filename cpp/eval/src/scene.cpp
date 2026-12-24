@@ -28,6 +28,7 @@
 #include "node_marks.h"
 #include "polyline.h"
 #include "formulas.h"
+#include "frame_light.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -946,6 +947,7 @@ bool Preparer::node(std::uint32_t i) {
             const double length = std::hypot(to.x(), to.y(), to.z());
             made->caps.push_back({to.x() / length, to.y() / length, to.z() / length, c->half_angle(), c->level()});
           }
+        made->parts = sky_parts(*data, made->caps);
         p.sky_image = std::move(made);
         e_.sky_picture = std::int32_t(i);
       }

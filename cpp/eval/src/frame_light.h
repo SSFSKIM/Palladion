@@ -82,6 +82,13 @@ inline double lands(const FillSurfaces& on, const std::array<double, 3>& at, con
   return away >= 2 * on.reach ? far : all + (far - all) * (away / on.reach - 1);
 }
 
+/// A sky's picture in some 500 parts, for what is wanted of all of it together.
+std::vector<NodePrep::SkyImage::Part> sky_parts(const schema::ImageData&, std::span<const std::array<double, 5>> caps);
+/// The picture, turned, as the three radiances of a Sky (overhead, at the horizon, from the ground) whose upper half gives as
+/// much light on the whole and as much to a floor, and whose lower half as much on the whole. It is what a picture lights
+/// with until its own form of matte and of mirrored light is drawn, which has its differences round the horizon too.
+std::array<std::array<double, 3>, 3> as_sky(std::span<const NodePrep::SkyImage::Part>, const std::array<double, 9>& turn);
+
 struct FrameLight {
   struct Lamp {
     std::uint32_t node = 0;
@@ -150,6 +157,11 @@ class LightSteps {
         if (!p.sky_image->seen && seen.color == std::array<float, 3>{}) continue;  // one that is seen is black there, and no background
         const auto turn = turn_of(world(i));
         for (std::size_t k = 0; k < 9; ++k) seen.turn[k] = turn ? float((*turn)[k]) : std::numeric_limits<float>::quiet_NaN();  // refused with the frame
+        const auto [overhead, level, below] = as_sky(p.sky_image->parts, turn.value_or(std::array<double, 9>{1, 0, 0, 0, 1, 0, 0, 0, 1}));
+        for (std::size_t k = 0; k < 3; ++k) {
+          const double by = n[P::LightColor][k] * scale;
+          even[k] += overhead[k] * by, horizon[k] += level[k] * by, ground[k] += below[k] * by;
+        }
         continue;
       }
       const auto add = [&](std::array<double, 3>& to, P property) {
