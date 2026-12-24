@@ -1193,9 +1193,8 @@ TEST(ExactScene, SolidsCutOpen) {
   using Kind = Cutter::Shape;
   const Frame f(unit(Vec{0.3, -0.5, 0.8}));
   const Place leaning{f.x, f.y, f.z, {0.15, -0.1, 0.2}};
-  const auto larger = [&](double x, double y, double z) { return Place{leaning.x * x, leaning.y * y, leaning.z * z, leaning.at}; };
   const std::vector<std::vector<Cutter>> cuts = {{{Kind::HalfSpace, leaning}},
-                                                 {{Kind::Box, larger(1.4, 1.5, 5)}},
+                                                 {{Kind::Box, {leaning.x * 1.4, leaning.y * 1.5, leaning.z * 5, leaning.at + leaning.x * 0.6}}},
                                                  {{Kind::Ball, {leaning.x * 2.2, leaning.y * 1.9, leaning.z * 2, {0.5, 0.2, 0.7}}}},
                                                  {{Kind::Cylinder, {leaning.x * 1.6, leaning.y * 1.4, leaning.z * 1.8, {0.3, 0.1, 0.7}}}},
                                                  {{Kind::HalfSpace, leaning}, {Kind::Ball, {{1.6, 0, 0}, {0.3, 1.6, 0}, {0, 0, 1.6}, {-0.5, 0.2, -0.6}}}}};
