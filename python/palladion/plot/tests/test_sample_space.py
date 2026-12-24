@@ -121,16 +121,29 @@ def test_labels_and_a_title_stand_where_they_do_in_manim(film):
     assert space.add_braces_and_labels().add_title("All that can ever happen").title.width == pytest.approx(2)
 
 
-def test_it_is_divided_at_a_line_after_a_play(film):
-    s, space = P.Scene(fps=10), P.SampleSpace(height=2, width=2, key="x")
-    s.add(space)
+@pytest.mark.parametrize("live", [False, True], ids=["a number", "a value"])
+def test_what_it_is_divided_into_at_a_line_after_a_play_is_what_it_then_has(film, live):
+    s, space, p = P.Scene(fps=10), P.SampleSpace(height=2, width=2), P.ValueTracker(.25)
+    s.add(p, space)
     s.play(space.animate.shift(P.RIGHT), run_time=.2)
-    space.divide_vertically(.25)
-    space[0].node.key = "part"
+    space.divide_vertically(p.value if live else .25)
+    assert space[0] is space.submobjects[0][0]
+    first = space[0]
+    first.set_color(P.RED).divide_horizontally(.5)
+    first.node.key, first[1].node.key = "part", "half"
+    space.get_top_braces_and_labels([P.Dot(key="label")])
+    space.add_braces_and_labels().add_title(P.Dot(key="title"))
+    s.play(p.animate.set_value(.5), run_time=.2)
+    space.divide_vertically(.75)
+    space[0].node.key = "again"
     s.play(space.animate.shift(P.UP), run_time=.2)
     s.wait(.1)
     ev = film(s)
-    assert not ev.visible("part", 1) and shown(ev, "part", 2) == [0, .5, -1, 1] and shown(ev, "part", 4) == [0, .5, 0, 2]
+    assert not ev.visible("part", 1) and shown(ev, "part", 2) == [0, .5, -1, 1] and shown(ev, "half", 2) == [0, .5, -1, 0]
+    assert ev.prop("part", "fill_color", 2)[:3] == pytest.approx(P.RED[:3], abs=1e-6)
+    assert ev.visible("label", 2) and ev.visible("title", 6) and space.title.node.key == "title"
+    assert shown(ev, "part", 3) == [0, .75 if live else .5, -1, 1]
+    assert not ev.visible("part", 4) and not ev.visible("half", 5) and shown(ev, "again", 6) == [0, 1.5, 0, 2]
 
 
 @pytest.mark.parametrize("make, says", [

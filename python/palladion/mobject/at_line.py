@@ -4,7 +4,12 @@ length that makes the same change, added to the scene as if the author had writt
 The method an author calls runs until it is about to write what the film holds (`handle._guard_edit`
 stops it there), so one that only reads, or makes something new, answers as ever; else `change` gives the
 animation that makes the same change, and the scene plays it. An object the film does not hold is simply
-edited. What the package does to objects inside its own functions is no line of the author's."""
+edited. What the package does to objects inside its own functions is no line of the author's.
+
+**A class made of parts** may give them names where it makes them (`self.bars = bars; self.add(bars)`), in any order: a method that
+changes something runs again on a copy, and with the new members the object takes the names the copy knows them by, and no other.
+One that makes another object and changes nothing of its own is marked `plain_read = True`, and so is one that acts at the line by
+itself: what adds objects the author may already hold does so `with regrouping(self)`, as the copy would add copies of them."""
 
 from __future__ import annotations
 
@@ -101,7 +106,7 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
                 or name in _MEMBER_ITEMS:
             with regrouping(self):
                 return fn(self, *args, **kwargs)
-        _HELD, unread = held, None
+        _HELD, unread, names = held, None, _names(self)
         try:
             return fn(self, *args, **kwargs)
         except _Stop:
@@ -112,6 +117,9 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
             unread = e
         finally:
             _HELD = None
+        for k in _names(self).keys() - names.keys():  # what the method said of itself up to there
+            del vars(self)[k]
+        vars(self).update(names)
         try:
             made = change(self, name, args, kwargs, setter=setter)
         except (NotImplementedError, TypeError, DiagnosticError) as e:
@@ -131,6 +139,11 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
         co_name=fn.__code__.co_name, co_qualname=fn.__code__.co_qualname)
     edit._at_line = name
     return edit
+
+
+def _names(h) -> dict:
+    """What `h` says of itself: its public names."""
+    return {k: v for k, v in vars(h).items() if not k.startswith("_")}
 
 
 def install(cls) -> None:
@@ -291,21 +304,14 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
     from .style import _FORMS, STROKE_FORMS
 
     was, now = (h.copy() if script() is None else script().copy_for(h, name) for _ in range(2))
-    families = [x.get_family() for x in (h, was, now)]
+    families, names = [x.get_family() for x in (h, was, now)], _names(now)
     if setter:
         setattr(now, name, args[0])
     else:
         getattr(now, name)(*args, **kwargs)
     ours = {id(b): real for real, b in zip(families[0], families[2], strict=True)}
-    changes, of, inside, joins = {}, dict(zip(map(id, families[0]), families[2])), {}, None
+    changes, of, inside, joins = {}, dict(zip(map(id, families[0]), families[2])), {}, _joined(h, families, ours)
     for real, a, b in zip(*families):
-        members = [ours.get(id(m), m) for m in b._submobjects]
-        if [id(m) for m in members] != [id(m) for m in real._submobjects]:
-            if real is not h or h._owns_members():
-                from palladion.timeline.regroup import refuse_owner
-
-                refuse_owner(real, real)
-            joins = members
         one = inside.get(id(real), None if real.node is None and not real._owns_members() else real)
         inside.update((id(m), one) for m in real._submobjects if one is not None)  # drawn as one with its members
         if a.node is None:
@@ -338,7 +344,50 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
     item = Parallel(*items) if len(items) > 1 else items[0] if items else None
     if joins is None:
         return item
-    return Regrouped(item, h, joins, {k: v for k, v in vars(now).items() if k not in vars(was)})
+    return Regrouped(item, h, joins, _named(now, names, ours, joins))
+
+
+def _joined(h, families, ours: dict) -> list | None:
+    """The members `h` has after an edit of its copy (`families`: its own, what it was and what it is), or None where they are
+    those it had. `ours`: the author's objects by the ids of their copies."""
+    joins = None
+    for real, _, b in zip(*families):
+        members = [ours.get(id(m), m) for m in b._submobjects]
+        if [id(m) for m in members] != [id(m) for m in real._submobjects]:
+            if real is not h or h._owns_members():
+                from palladion.timeline.regroup import refuse_owner
+
+                refuse_owner(real, real)
+            joins = members
+    return joins
+
+
+def _named(now, had: dict, ours: dict, joins: list) -> dict:
+    """The names an edit of the copy `now` gave to members of it, or took from them (`had`: its names before)."""
+    from .handle import Mobject
+
+    inside = {id(m) for j in joins for m in j.get_family()}
+
+    def known(v):
+        """`v`, a copy's word for a member, as the object itself may say it; `_Unheld` where it isn't one."""
+        if isinstance(v, (list, tuple)) and v and type(v) in (list, tuple):
+            return type(v)(map(known, v))
+        if isinstance(v, dict) and v and type(v) is dict:
+            return {k: known(x) for k, x in v.items()}
+        v = ours.get(id(v), v)
+        if not isinstance(v, Mobject) or id(v) not in inside:
+            raise _Unheld
+        return v
+
+    out = {}
+    for k, v in _names(now).items():
+        if k in had and v is had[k]:
+            continue
+        try:
+            out[k] = None if v is None else known(v)
+        except _Unheld:
+            pass
+    return out
 
 
 # -- a value from here on --------------------------------------------------------------------------
@@ -418,7 +467,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     unknown, kept = tuple(state.unplaced(h)) if state is not None and h.node is not None else (), ()
     if unknown:
         moved.node.translation = tuple(v + float(i in unknown) for i, v in enumerate(was.node.base("translation")))
-    families = [x.get_family() for x in (h, was, now)]
+    families, names = [x.get_family() for x in (h, was, now)], _names(now)
     if len({len(f) for f in families}) > 1:  # drawn by a morph, of other parts than its own
         raise NotImplementedError(
             f"{name}(...) gives {h!r} a value to go by from this line on, and an earlier play left it drawn as a shape "
@@ -439,7 +488,13 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
         _hold_points(a, b, h, name)
         pairs += [(real, *ns) for ns in zip(*trees, strict=True) if id(ns[0]) not in seen]
         seen.update(map(id, trees[0]))
+    of = {id(b): real for real, b in zip(families[0], families[2])}
+    joins = _joined(h, families, of)
     ours = {id(n): r for _, r, *copies in pairs for n in copies}
+    if joins is not None and (bound := next((m for j in joins if id(j) not in {id(real) for real in families[0]}
+                                             for m in j.get_family() if _goes_by(m.node, ours)), None)) is not None:
+        raise NotImplementedError(f"{name}(...) gives {h!r} a new member that follows it, {bound!r}, after a play: do it before the "
+                                  "first play")
     if unknown:
         _hold_points(was, moved, h, name)
         ours[id(moved.node)] = h.node
@@ -470,7 +525,18 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
                                           else v for i, v in enumerate(value)), had) for owner, real, prop, value, had in sets]
     item = Follows(h, sets, now, list(zip(families[0], families[2])), f"{'always.' if always else ''}{name}")
     item._read_at_line, item._unknown, item._unplaced = name, unknown, kept
-    return item
+    return item if joins is None else Regrouped(item if sets else None, h, joins, _named(now, names, of, joins))
+
+
+def _goes_by(node, others: dict) -> bool:
+    """Whether what `node` is or draws reads one of `others`, by the ids of the nodes."""
+    from palladion import expr as X
+    from palladion.timeline.presence import _read_targets, _stated_exprs
+
+    if node is None:
+        return False
+    exprs = [e for e in _stated_exprs(node) if isinstance(e, X.Expr)]
+    return any(id(r.node) in others for r in _read_targets(exprs))
 
 
 def _painted_alike(x, y, copies: dict) -> bool:
@@ -565,9 +631,7 @@ class Regrouped:
             scene._at_line(self.item)
         with regrouping(self.h):
             self.h.submobjects = self.members
-        for name, v in self.names.items():
-            if v is None or any(v is m for m in self.members):
-                setattr(self.h, name, v)
+        vars(self.h).update(self.names)
 
 
 def _same(x, y) -> bool:

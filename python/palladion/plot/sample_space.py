@@ -8,7 +8,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.expr import Expr
 from palladion.geometry import Brace, Polygon, Rectangle
-from palladion.mobject import VGroup
+from palladion.mobject import VGroup, at_line
 from palladion.mobject.frame import add, mul
 from palladion.mobject.handle import is_view
 from palladion.theme.colors import BLUE_E, DARK_GREY, GREEN_E, LIGHT_GREY, MAROON_B, YELLOW, color_gradient
@@ -177,12 +177,11 @@ class SampleSpace(Rectangle):
 
     def add_braces_and_labels(self) -> SampleSpace:
         """Adds the braces and labels made last of its parts, which are then the space's to move and to fade."""
-        for way in ("horizontal", "vertical"):
-            parts = getattr(self, f"{way}_parts", None)
-            for name in ("braces", "labels"):
-                if (its := getattr(parts, name, None)) is not None:
-                    self.add(its)
-        return self
+        parts = [getattr(self, f"{way}_parts", None) for way in ("horizontal", "vertical")]
+        with at_line.regrouping(self):
+            return self.add(*(its for p in parts for name in ("braces", "labels") if (its := getattr(p, name, None)) is not None))
+
+    add_braces_and_labels.plain_read = True  # it adds what the author has already
 
     def __getitem__(self, index):
         for way in ("horizontal", "vertical"):
