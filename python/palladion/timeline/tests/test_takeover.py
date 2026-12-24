@@ -407,3 +407,10 @@ def test_a_part_that_comes_in_while_the_whole_leaves_is_refused_by_name(needs_so
     s.play(P.FadeOut(row, run_time=1), P.FadeIn(b, run_time=1).delay(.5))
     with pytest.raises(DiagnosticError, match="brings in a part of .* while FadeOut.* still takes the whole of it away"):
         s.to_wire()
+
+
+def test_one_animation_that_changes_an_object_twice_at_once_is_refused_by_name(needs_solver):
+    s = P.Scene(fps=FPS)
+    s.play(P.SpiralIn(P.Arrow()))
+    with pytest.raises(DiagnosticError, match=r"SpiralIn\(\.\.\.\) changes the .* of ArrowTriangleFilledTip twice at once"):
+        s.to_wire()

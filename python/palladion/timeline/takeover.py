@@ -217,6 +217,7 @@ class Properties:
         self.written = {}  # (id(node), property) -> [(item, change, interval, clip, release, its record)]
         self.rewritten = {}  # the same of what changes one object into another: [(item, change, interval, release)]
         self.unseen = {}  # two animations that start on one frame -> (them, {a property of the first's: a node})
+        self.twice = []  # (an animation that changes a property twice at once, that property, the node)
         self.goes_on = set()  # (id(an animation), id(node), property) of what starts from what it finds, or never shows
 
     def record(self, compiler, c, interval, clip, release, record) -> None:
@@ -228,6 +229,13 @@ class Properties:
     def refuse(self, compiler) -> None:
         """Refuses a change of paint while the object is changed into another. Asked last: what checks more closely says
         better what is wrong."""
+        from .compile import _name
+
+        for item, prop, node in self.twice:
+            raise DiagnosticError(
+                "PROPERTY_CONFLICT", f"{_written(item)} changes the {prop.replace('_', ' ')} of {_name(node)} twice at once: by "
+                "itself, and with what holds it.", *item.site[:2], fix="Give it objects that are no part of one another (an "
+                "arrow holds its tip).")
         solved = compiler._frames(need=False) if self.rewritten else None
         for key, rewrites in self.rewritten.items():
             others = [(item, c, iv, release) for item, c, iv, _, release, _ in self.written.get(key, ())]
@@ -240,8 +248,6 @@ class Properties:
                     spans = [_frames(compiler, *x, solved) for x in ((other, iv), (item, interval))]
                     if None in spans or min(s[1] for s in spans) <= max(s[0] for s in spans):
                         continue
-                    from .compile import _name
-
                     raise DiagnosticError(
                         "PROPERTY_CONFLICT", f"{_written(a)} changes the {key[1].replace('_', ' ')} of {_name(c.node)} while "
                         f"{_written(b)} (line {b.site[1]}) changes the object into another, which says what it looks like "
@@ -256,6 +262,10 @@ class Properties:
                                             for item, c, *_ in writes for x in c.by or (item,))
             if not touched and (len(writes) == 1 or all(
                     compiler.before(a[0], b[0]) for a, b in zip(writes, writes[1:]))):
+                continue
+            by = [((c.by or (item,))[0], iv, c.window) for item, c, iv, *_ in writes]
+            if (x := next((a for i, a in enumerate(by) for b in by[:i] if a[0] is b[0] and a[1:] == b[1:]), None)) is not None:
+                self.twice.append((x[0], prop, node))
                 continue
             if (parts := self._parts(compiler, node, writes)) is not None:
                 run = _Run(compiler, node, prop, parts)

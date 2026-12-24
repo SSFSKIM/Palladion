@@ -46,7 +46,7 @@ def test_a_group_held_open_does_not_end_at_its_members_ends(pld_ir):
     group = P.LaggedStart(P.Succession(P.Wait(1)), P.Wait(.8), lag_ratio=.5)
     s.play(group, P.Wait(3).until(group.end), a.animate(run_time=.2).shift(P.UP).at(group.end),
            a.animate(run_time=.2).move_to(P.RIGHT).at(2))
-    assert "nothing says which comes first" in _refused(a.get_center)
+    assert "nothing says that one is over before the other starts" in _refused(a.get_center)
     s.wait(.1)
     np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp), "a"), (1, 1, 0), atol=1e-9)
 

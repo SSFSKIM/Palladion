@@ -385,7 +385,7 @@ _COPIED_POINTS = ("This is a read of a TransformFromCopy's points: its box and p
 _WHICH_SHAPE = ("a member is replaced on the frame where the other one starts, and nothing says which of the two "
                 "shapes that one finds")
 _ONE_FRAME = "Or give the first a run_time of a frame, or put a P.Wait of a frame between the two. "
-_SPLIT = ("To read it here, say which comes first: put them in one `P.Sequential(...)` inside the play, in their order "
+_SPLIT = ("To read it here, say which plays first and which after it: put them in one `P.Sequential(...)` inside the play, in their order "
           "(`.at(...)` still works in it), or start the later one `.at(first.end)`; or play them in separate s.play "
           "calls, which run one after another and so changes the timing. ")
 
@@ -1317,7 +1317,7 @@ class ScriptState:
                 j = min(beside) if beside else reads_late
                 y, uy = leaves[j], uses[j]
                 if beside and ux.both_write(uy):
-                    x.tangle = y, "both change one object and nothing says which comes first", ""
+                    x.tangle = y, "both change one object, and nothing says that one is over before the other starts", ""
                     continue
                 given_it = *x.decision.operands, *x.item._handles()
                 read = next((h for h in given_it

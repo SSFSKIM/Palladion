@@ -761,9 +761,22 @@ class ShowIncreasingSubsets(_Prepared):
     def changes(self) -> list[Change]:
         from palladion.mobject.animate import fills
 
-        return [replace(Change(node, prop, _shown), value=lambda p, cur, f=f: _shown(f(self, p), cur))
-                for f, s in self._ready() for m in s.family_members_with_points() for node in m._paint_nodes()
-                for prop in ("fill_opacity", "stroke_opacity") if prop != "fill_opacity" or fills(m, self._made_seq)]
+        shown: dict[tuple, tuple] = {}  # what draws two of the submobjects (an arrow and its tip) shows with either
+        for f, s in self._ready():
+            for m in s.family_members_with_points():
+                for node in m._paint_nodes():
+                    for prop in ("fill_opacity", "stroke_opacity"):
+                        if prop != "fill_opacity" or fills(m, self._made_seq):
+                            shown.setdefault((id(node), prop), (node, prop, []))[2].append(f)
+
+        def value(p, cur, fs):
+            opacity = fs[0](self, p)
+            for f in fs[1:]:
+                opacity = X.maximum(opacity, f(self, p))
+            return _shown(opacity, cur)
+
+        return [replace(Change(node, prop, _shown), value=lambda p, cur, fs=fs: value(p, cur, fs))
+                for node, prop, fs in shown.values()]
 
     def _check(self, compiler) -> None:
         from palladion.mobject.animate import fills, refuse_filled_since

@@ -10,7 +10,7 @@ import pytest
 from palladion import rate as R
 from palladion.animation import (Create, DrawBorderThenFill, ShowIncreasingSubsets, ShowSubmobjectsOneByOne, SpiralIn,
                                  Write)
-from palladion.geometry import Line, Square
+from palladion.geometry import Arrow, Line, Square
 from palladion.mobject import VGroup
 from palladion.mobject.typeset import using_measure_provider
 from palladion.timeline import AnimationGroup, Scene, Sequential, Wait
@@ -159,6 +159,18 @@ def test_a_reveal_of_a_path_left_partial_is_refused_naming_the_rewrite(first, se
     with pytest.raises(NotImplementedError, match="whose visible range is not all of it.*left by an animation before "
                                                   "it.*Reveal a fresh path, or a copy"):
         _second_reveal(make, second).to_wire()
+
+
+def test_an_arrow_shown_one_by_one_keeps_its_tip_which_it_draws_too(pld_ir, tmp_path) -> None:
+    """Manim goes over an arrow as the arrow, with its tip, and then the tip alone."""
+    arrow = Arrow(key="arrow")
+    arrow.tip.node.key = "tip"
+    s = Scene(fps=10)
+    s.add(arrow)
+    s.play(ShowSubmobjectsOneByOne(arrow))
+    e = golden.Evaluated(pld_ir, s, tmp_path)
+    shown = [(e.prop("arrow", "stroke_opacity", f)[0], e.prop("tip", "fill_opacity", f)[0]) for f in range(1, 11)]
+    assert shown == [(1., 1.)] * 5 + [(0., 1.)] * 5
 
 
 def test_of_two_reveals_that_start_together_the_one_written_later_shows(pld_ir, tmp_path) -> None:
