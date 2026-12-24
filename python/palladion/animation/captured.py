@@ -186,7 +186,7 @@ class Rebound:
             new = type(v)(self(object.__getattribute__(v, "_handle")))
         else:
             new = [self(x) for x in v]
-            new = type(v)(new) if type(v) in (tuple, frozenset) else type(v)(*new)
+            new = type(v)(*new) if hasattr(v, "_fields") else type(v)(new)
         self.made[id(v)] = v, new
         return new
 

@@ -335,6 +335,8 @@ KEEPS = {
     "a brace and an angle": lambda v: (lambda a, b: [a, b, P.Brace(b), P.Angle(a, b)])(P.Line((0, 0, 0), (1, 0, 0)), P.Line((0, 0, 0), (1, v, 0))),
     "what follows": lambda v: (lambda a, b, c: (b.always.next_to(a, P.RIGHT), [a, b, c, P.Dot(a.live.get_center())])[1])(
         P.Dot((v, 0, 0)), P.Square(.2), P.VGroup(P.Square(.2), P.Dot()).arrange(P.RIGHT).shift((v, 1, 0))),
+    "shadows": lambda v: [P.Square(shadow=[P.Shadow(blur=v / 9, offset=(v, 0), color=P.interpolate_color(P.RED, P.BLUE, v)), P.Shadow(inner=True)],
+                                   glow=P.Glow(size=v)), P.Square().set_blur(v / 9)],
     "a field": lambda v: [P.ArrowVectorField(lambda p: (p[1] * v, p[0], 0), x_range=(-1, 1, 1), y_range=(-1, 1, 1))],
 }
 
