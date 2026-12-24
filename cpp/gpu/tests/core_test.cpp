@@ -4351,6 +4351,38 @@ TEST(Watchdog, TheDeliveryLineNamesItsCaseTheCpuTimeOverTheStallAndDeliverysRate
     EXPECT_GT(detail::processCpuNs(), 0u);
 }
 
+// The lines a stall prints of a submission's marks (PALLADION_MARKS=1): the totals, and the work around the first mark
+// not done.
+TEST(Watchdog, AStallsMarksNameTheFirstWorkNotDoneAndItsNeighbours) {
+    std::deque<std::string> names;  // each mark's own string, as a backend's are
+    std::vector<detail::MarkState> marks;
+    const auto add = [&](const char* name, bool done, int count = 1) {
+        for (int i = 0; i < count; ++i) marks.push_back({&names.emplace_back(name), done});
+    };
+    add("early", true);
+    add("bin", true, 40);
+    add("sort", true);
+    add("walk", true);  // the same work, some of it done: two entries
+    add("walk", false, 3);
+    add("resolve", false);
+    add("copy, pass 9", false);
+    add("late", false);
+    EXPECT_EQ(detail::marksReport("vulkan", 7, marks, 0),
+              "[gpu][vulkan] marks: submission 7: 43 of 49 done; the first not done is number 44, walk\n"
+              "    done      sort\n"
+              "    done      walk\n"
+              "    not done  walk x 3\n"
+              "    not done  resolve\n"
+              "    not done  copy, pass 9\n");
+    // Nothing done; everything done, with work past the last query; none at all.
+    EXPECT_EQ(detail::marksReport("vulkan", 8, std::span(marks).subspan(43, 3), 0),
+              "[gpu][vulkan] marks: submission 8: 0 of 3 done; the first not done is number 1, walk\n"
+              "    not done  walk x 3\n");
+    EXPECT_EQ(detail::marksReport("vulkan", 9, std::span(marks).first(42), 5),
+              "[gpu][vulkan] marks: submission 9: 42 of 42 done; 5 more pieces of work got no mark\n");
+    EXPECT_EQ(detail::marksReport("vulkan", 10, {}, 0), "[gpu][vulkan] marks: submission 10: 0 of 0 done\n");
+}
+
 // The judgement on fixed figures (ns over the stall's wall time; CPU and wait are sums over the process's threads): the
 // starved arm's own shape, a spin and many threads working on each system, a sleep, and the boundaries the shares draw.
 TEST(Watchdog, AStallIsJudgedFromItsCpuTimeAndItsThreadsRunQueueWait) {
