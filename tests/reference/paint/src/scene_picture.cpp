@@ -1077,14 +1077,40 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
       flat_ones.refuse(g.node, "a flat drawing that blends otherwise than by Normal or Plus with layers in the world");
   out.in_world = true;
 
-  std::vector<standing::Place> places;
-  std::vector<WorldLayer> made;
-  for (std::uint32_t i : flat_ones.in_world) {
-    const auto seen = layers.seen(i, middle);
-    const double fade = seen ? layers.fade(seen->z) : 0;
+  std::vector<standing::Place> places;                  // of the upright ones
+  std::vector<WorldLayer> upright, leaning;
+  std::vector<std::optional<std::uint32_t>> stand, lie;  // the nodes on whose planes they do
+  const auto nine = [](const Affine& m) { return Nine{m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1}; };
+  const auto lens = [&](double unit) {
+    const auto l = layers.lens(middle);
+    Plane p;
+    p.lens = l.lens * unit, p.focus = l.focus, p.most = l.most * unit, p.fades = l.fades;
+    return p;
+  };
+  // How often the picture is as large on the frame, where it is largest.
+  const auto times_large = [&](const Plane& p) {
+    double large = 0;
+    for (std::size_t k = 0; k < 3; ++k) {
+      const auto plane = inverse(p.seen[k]), picture = inverse(p.drawing[k]);
+      if (!plane || !picture) continue;
+      for (int n = 0; n <= 20 * 21 + 20; ++n) {
+        const P2 q{width * (n % 21) / 20.0, height * (n / 21) / 20.0};
+        if (const double near = at(row_of(*plane, 2), q); near > 0 && near * p.fades[0] < 1)
+          if (const double least = stretches(product(*picture, *plane), q)[1]; least > 0) large = std::max(large, 1 / least);
+      }
+    }
+    return large;
+  };
+  for (std::size_t painted = 0; painted < flat_ones.in_world.size(); ++painted) {
+    const std::uint32_t i = flat_ones.in_world[painted];
+    const bool leans = layers.on_plane(i);
+    const auto ground = layers.ground(i);
+    const auto seen = leans ? std::optional(standing::Seen{}) : layers.seen(i, middle);
+    const double fade = leans ? 1 : seen ? layers.fade(seen->z) : 0;
     const eval::EvaluatedNode& n = middle.nodes[i];
     WorldLayer l;
     l.node = i;
+    l.painted = painted;
     l.opacity = std::clamp(n.opacity, 0.0, 1.0) * std::clamp(n[S::PropertyId::LayerOpacity][0], 0.0, 1.0) * fade;
     l.brightness = n.brightness;
     if (std::isnan(l.opacity) || !std::isfinite(l.brightness)) flat_ones.refuse(i, "an opacity or a brightness that is not finite");
@@ -1099,33 +1125,86 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
     m.begin();
     m.size(width, height);
     const auto drawn = inverse(times(m.frame, m.placed(i)));
-    if (!drawn) continue;  // it is seen edge on
+    if (!drawn) continue;  // it is pressed flat
     m.subtree(i, 0, {});
     if (!m.in_world.empty()) flat_ones.refuse(i, "holds a layer in the world");
     if (m.out.draws.empty()) continue;
     l.blend = Maker::blend(m.node(i).blend());
-    l.blur = layers.disc(seen->z, middle) * m.unit;
-    for (std::size_t k = 0; k < 3; ++k) {
-      const eval::EvaluatedScene& at = layers.smeared(i) ? scenes[k] : middle;
-      const auto then = k == 1 ? seen : layers.seen(i, at);
-      if (!then) flat_ones.refuse(i, "a layer in the world that passes the eye while the shutter is open");
+    // What lies on another takes that one's moments.
+    const bool smeared = layers.smeared(leans && ground ? *ground : i);
+    // Where the layer's own node has moved it in its layout at an instant, from there, in the picture's pixels.
+    const auto own = [&](const eval::EvaluatedScene& at) {
       Maker place = maker(package, evaluator, at);
-      place.apart.emplace(i, *then);
-      place.unit = m.unit;
-      l.seen[k] = times(times(m.frame, place.placed(i)), *drawn);
-      for (double v : l.seen[k])
-        if (!std::isfinite(v)) flat_ones.refuse(i, "a place before the camera that is not finite");
+      place.apart.emplace(i, standing::Seen{});
+      return times(place.placed(i), *drawn);
+    };
+    double large = 0;
+    if (leans) {
+      const auto onto = layers.onto_plane(i);
+      if (!onto) continue;  // it was laid out from the plane's edge
+      l.plane = lens(m.unit);
+      for (std::size_t k = 0; k < 3; ++k) {
+        const eval::EvaluatedScene& at = smeared ? scenes[k] : middle;
+        l.plane->drawing[k] = product(*onto, nine(own(at)));
+        l.plane->seen[k] = product(nine(m.frame), layers.plane_seen(i, at));
+      }
+    } else {
+      l.blur = layers.disc(seen->z, middle) * m.unit;
+      if (seen->beyond) l.plane = lens(m.unit), l.upright = true, l.plane->fades = {1e-9 * seen->z, 1e-9 * seen->z};
+      for (std::size_t k = 0; k < 3; ++k) {
+        const eval::EvaluatedScene& at = smeared ? scenes[k] : middle;
+        const auto then = k == 1 ? seen : layers.seen(i, at);
+        if (!then) flat_ones.refuse(i, "a layer in the world that passes the eye while the shutter is open");
+        l.z[k] = then->z;
+        if (l.plane) {  // it faces the camera with the disc of its middle all over
+          l.plane->drawing[k] = product(*then->beyond, nine(own(at)));
+          l.plane->seen[k] = nine(times(m.frame, then->map));
+          for (double& v : l.plane->seen[k]) v *= seen->z;
+          continue;
+        }
+        Maker place = maker(package, evaluator, at);
+        place.apart.emplace(i, *then);
+        place.unit = m.unit;
+        l.seen[k] = times(times(m.frame, place.placed(i)), *drawn);
+        for (double v : l.seen[k])
+          if (!std::isfinite(v)) flat_ones.refuse(i, "a place before the camera that is not finite");
+        large = std::max(large, stretches(l.seen[k]).first);
+      }
+    }
+    if (l.plane) {
+      for (std::size_t k = 0; k < 27; ++k)
+        if (!std::isfinite(l.plane->seen[k / 9][k % 9] + l.plane->drawing[k / 9][k % 9])) flat_ones.refuse(i, "a place before the camera that is not finite");
+      large = m.out.traced.empty() ? 0 : times_large(*l.plane);
     }
     Picture& lies_on_them = flat_ones.out;
     lies_on_them.traced.insert(lies_on_them.traced.end(), m.out.traced.begin(), m.out.traced.end());
-    lies_on_them.traced_times = std::max(
-        lies_on_them.traced_times,
-        std::max({stretches(l.seen[0]).first, stretches(l.seen[1]).first, stretches(l.seen[2]).first}) * m.out.traced_times);
+    lies_on_them.traced_times = std::max(lies_on_them.traced_times, large * m.out.traced_times);
     l.picture = std::make_shared<const Picture>(std::move(m.out));
-    places.push_back(layers.place(i, seen->z, middle));
-    made.push_back(std::move(l));
+    (leans ? lie : stand).push_back(ground == i ? std::nullopt : ground);
+    if (!leans) places.push_back(layers.place(i, seen->z, middle));
+    (leans ? leaning : upright).push_back(std::move(l));
   }
-  for (std::size_t k : standing::back_to_front(places)) out.world.layers.push_back(std::move(made[k]));
+  std::vector<std::optional<std::uint32_t>> grounds;
+  for (std::size_t k : standing::back_to_front(places)) out.world.layers.push_back(std::move(upright[k])), grounds.push_back(stand[k]);
+  for (std::size_t k = 0; k < leaning.size(); ++k) out.world.layers.push_back(std::move(leaning[k])), grounds.push_back(lie[k]);
+  for (std::size_t k = 0; k < grounds.size(); ++k) {
+    if (!grounds[k]) continue;
+    auto& all = out.world.layers;
+    std::size_t g = 0;
+    while (g < all.size() && all[g].node != *grounds[k]) ++g;
+    if (g == all.size()) {  // it shows nothing, and is their ground all the same
+      WorldLayer bare;
+      bare.node = *grounds[k];
+      bare.picture = std::make_shared<const Picture>();
+      const double unit = flat_ones.unit;
+      bare.plane = lens(unit);
+      for (std::size_t n = 0; n < 3; ++n)
+        bare.plane->seen[n] = product(nine(flat_ones.frame), layers.plane_seen(bare.node, layers.smeared(bare.node) ? scenes[n] : middle));
+      bare.painted = all[k].painted;
+      all.push_back(std::move(bare));
+    }
+    all[k].ground = g;
+  }
   out.flat.push_back(std::move(flat_ones.out));
   return out;
 }

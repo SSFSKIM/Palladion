@@ -57,7 +57,13 @@ std::array<double, 9> as_seen(const Stand& p, const Eye& e) {
   return m;
 }
 
-// One plane or two, and maybe something that lies on the first, among upright layers.
+std::array<double, 9> after(const std::array<double, 9>& p, const std::array<double, 9>& q) {
+  std::array<double, 9> m{};
+  for (std::size_t k = 0; k < 27; ++k) m[k / 9 * 3 + k % 3] += p[k / 9 * 3 + k / 3 % 3] * q[k / 3 % 3 * 3 + k % 3];
+  return m;
+}
+
+// One plane or two, and maybe something that lies on them, among upright layers.
 World random_world(std::uint64_t seed, bool moves) {
   Random r{seed * 7919 + 3};
   World w;
@@ -83,12 +89,14 @@ World random_world(std::uint64_t seed, bool moves) {
   const auto finish = [&](WorldLayer& l) {
     l.opacity = r.one_in(2) ? 1 : r.unit();
     l.brightness = r.one_in(2) ? 1 : std::exp(r.in(-1, 1.5));
-    l.blend = r.one_in(5) ? Blend::Plus : l.plane && r.one_in(6) ? Blend::Multiply : Blend::Normal;
+    l.blend = r.one_in(5) ? Blend::Plus : l.leans() && r.one_in(6) ? Blend::Multiply : Blend::Normal;
   };
   // The upright ones, by an eye that moves as the planes' does.
   std::vector<double> z;
   for (int n = int(3.5 * r.unit()); n > 0; --n) z.push_back(std::exp(r.in(0.5, 2.8)));
   std::sort(z.rbegin(), z.rend());
+  // Uprights of one layout keep their order though one is nearer than the next.
+  if (z.size() > 1 && r.one_in(3)) std::swap(z[0], z[1]);
   for (std::size_t n = 0; n < z.size(); ++n) {
     WorldLayer l;
     l.picture = content(n, false);
@@ -100,6 +108,14 @@ World random_world(std::uint64_t seed, bool moves) {
       l.seen[k] = {large, 0, 0, large, at.x - eyes[k].at[0] * eye.lens / l.z[k], at.y + eyes[k].at[1] * eye.lens / l.z[k]};
     }
     l.blur = std::min(5.0, lens * std::fabs(1 / focus - 1 / z[n]));
+    if (r.one_in(4)) {  // it was seen on a plane once
+      l.upright = true;
+      l.plane = Plane{};
+      l.plane->lens = lens, l.plane->focus = focus, l.plane->most = 0.32 * 16, l.plane->fades = {1e-3, 1e-3};
+      l.plane->drawing.fill({1, r.in(-0.3, 0.3), 0, r.in(-0.3, 0.3), 1, 0, r.in(-0.02, 0.02), r.in(-0.02, 0.02), 1});
+      for (std::size_t k = 0; k < 3; ++k)
+        l.plane->seen[k] = {z[n] * l.seen[k][0], z[n] * l.seen[k][2], z[n] * l.seen[k][4], z[n] * l.seen[k][1], z[n] * l.seen[k][3], z[n] * l.seen[k][5], 0, 0, z[n]};
+    }
     finish(l);
     w.layers.push_back(std::move(l));
   }
@@ -112,10 +128,17 @@ World random_world(std::uint64_t seed, bool moves) {
     if (kind == 0) s.at[1] = r.one_in(5) ? r.in(0.3, 3) : -std::exp(r.in(-1.2, 1)), s.v = unit({0, r.in(-0.1, 0.1), 1});  // a floor or a ceiling
     if (kind == 1) s.u = unit({r.in(-0.2, 0.2), 0, r.one_in(2) ? 1.0 : -1.0}), s.at[0] = r.in(0.5, 3) * (r.one_in(2) ? 1 : -1);  // a wall
     if (kind > 1) s.u = unit({r.in(-1, 1), r.in(-0.3, 0.3), r.in(-1, 1)}), s.v = unit(across(s.u, unit({r.in(-0.5, 0.5), r.in(-0.5, 0.5), -1})));  // any
+    if (uprights > 0 && yaw == 0 && pitch == 0 && r.one_in(4)) s = {{0, 0, z[0] + eyes[1].at[2]}, {1, 0, 0}, {0, 1, 0}};  // at one distance with one of them
     for (std::size_t k = 0; k < 3; ++k) p.seen[k] = seen(s, eyes[k]);
     const bool plan = r.one_in(2);
     const auto drawing = [&] { return plan ? in_plan(s.at[2] / eye.lens * std::exp(r.in(-0.5, 0.8))) : as_seen(s, eye); };
-    p.drawing = drawing();
+    p.drawing.fill(drawing());
+    const auto shifted = [&](Plane& of) {  // it slides in its layout meanwhile
+      if (!moves || !r.one_in(3)) return;
+      const double x = r.in(-3, 3), y = r.in(-3, 3), size = r.in(-0.2, 0.2);
+      for (std::size_t k = 0; k < 3; ++k) of.drawing[k] = after(of.drawing[k], {1 + size * (double(k) - 1), 0, x * (double(k) - 1), 0, 1, y * double(k), 0, 0, 1});
+    };
+    shifted(p);
     p.lens = lens;
     p.focus = focus;
     p.most = 0.32 * 16;
@@ -127,12 +150,14 @@ World random_world(std::uint64_t seed, bool moves) {
     w.layers.push_back(l);
     for (std::size_t u = 0; u < uprights; ++u)
       if (!w.layers[u].ground && r.one_in(3)) w.layers[u].ground = ground;
-    if (r.one_in(3)) {  // what lies on it
+    for (std::size_t on_it = 0; on_it < 2 && r.one_in(3); ++on_it) {  // what lies on it, and on that
       WorldLayer on;
       on.plane = p;
-      on.plane->drawing = drawing();
-      on.picture = content(20 + n, false);
-      on.ground = ground;
+      on.plane->seen.fill(seen({{0, 0, 2}, {1, 0, 0}, {0, 1, 0}}, eye));  // which doesn't count
+      on.plane->drawing.fill(drawing());
+      shifted(*on.plane);
+      on.picture = content(20 + n + 10 * on_it, false);
+      on.ground = ground + on_it;
       finish(on);
       w.layers.push_back(std::move(on));
     }
@@ -154,7 +179,6 @@ WorldLayer floor_with(std::shared_ptr<const Picture> p, double lens = 0, double 
   WorldLayer l;
   l.picture = std::move(p);
   Plane plane;
-  plane.drawing = {1, 0, 0, 0, 1, 0, 0, 0, 1};
   plane.seen.fill(seen({{0, -1.6, 0}, {1, 0, 0}, {0, 0, 1}}, Eye{}));
   plane.lens = lens;
   plane.focus = focus;
@@ -245,7 +269,46 @@ TEST(Slant, TwoWallsThatCross) {
   // At 0.03 across the line is at 12.2: left of it the first is nearer.
   near(image, 11, 5, decoded(0.5), "the first");
   near(image, 13, 5, 1, "the second");
-  EXPECT_NEAR(image.light[(5 * 24 + 12) * 3], 0.2 * decoded(0.5) + 0.8, 2e-3);
+  near(image, 12, 5, 0.2 * decoded(0.5) + 0.8, "the line");
+}
+
+TEST(Slant, ACornerOfAPixel) {
+  // A black plane comes before a white one that faces the eye, but for a corner of pixel (15, 6): x + y < 21.06.
+  const double lean = 0.7, x = 3 * 5.0 / 20, y = 3 * (8 - (21.06 - 17)) / 20;
+  WorldLayer white = floor_with(picture({box(-50, -50, 50, 50)})), black = floor_with(picture({box(-90, -90, 90, 90)}, 0));
+  white.plane->seen.fill(seen({{0, 0, 3}, {1, 0, 0}, {0, 1, 0}}, Eye{}));
+  const V3 u = unit({1, 1, 0}), v = unit({lean, -lean, -2 * lean * lean});  // both across (lean, -lean, 1)
+  black.plane->seen.fill(seen({{x, y, 3}, u, v}, Eye{}));
+  for (double lens : {0.0, 2.0}) {
+    white.plane->lens = black.plane->lens = lens;
+    const WorldImage image = draw_layers(World{24, 16, {0, 0, 0}, {white, black}});
+    if (lens == 0) near(image, 15, 6, 0.06 * 0.06 / 2, "the corner");
+    near(image, 13, 5, 1, "the white one");
+    near(image, 18, 9, 0, "the black one");
+    EXPECT_LE(image.error[(6 * 24 + 15) * 3], 0.25F);
+  }
+}
+
+TEST(Slant, ASmallDisc) {
+  // The edge of a card lies on the pixels' sides: of a disc of radius r about it 2 r / (3 pi) of the light crosses.
+  for (double radius : {0.01, 0.06, 0.11, 0.3, 0.7}) {
+    WorldLayer card = floor_with(picture({box(-50, -50, 0, 50)}), 2 * radius / (1.0 / 3 - 1.0 / 5));
+    card.plane->seen.fill(seen({{0, 0, 3}, {1, 0, 0}, {0, 1, 0}}, Eye{}));
+    const WorldImage image = draw_layers(World{24, 16, {0, 0, 0}, {card}});
+    near(image, 12, 5, 2 * radius / (3 * M_PI), "past the edge");
+    near(image, 11, 5, 1 - 2 * radius / (3 * M_PI), "within it");
+  }
+}
+
+TEST(Slant, BehindWhomTheGroundStands) {
+  // Two upright ones in the order of their layout though the first is the nearer, and a plane between the two: behind the
+  // first of them, where that one shows and where it doesn't.
+  WorldLayer first = at_distance(still(picture({box(0, 0, 12, 16)}, 0.5)), 5), second = at_distance(still(picture({box(0, 0, 24, 16)})), 6);
+  WorldLayer plane = floor_with(picture({box(-50, -50, 50, 50)}, 0));
+  plane.plane->seen.fill(seen({{0, 0, 5.5}, {1, 0, 0}, {0, 1, 0}}, Eye{}));
+  const WorldImage image = draw_layers(World{24, 16, {0, 0, 0}, {first, second, plane}});
+  near(image, 5, 5, 1, "both");
+  near(image, 18, 5, 1, "the second alone");
 }
 
 }  // namespace

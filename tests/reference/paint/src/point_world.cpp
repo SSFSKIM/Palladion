@@ -95,23 +95,34 @@ Three solved(const Matrix& m, const Three& v) {
 // A plane at one moment, asked a ray at a time: from a point `q` of the picture and a place `w` of the lens.
 struct Ray {
   const Plane& plane;
-  Matrix now;
+  Matrix now;       // the picture to the frame
+  Three shown;      // the third number of the picture on the plane, by which that map's third is the distance
   double part = 1;  // of the lens, where the plane comes too near for all of it
 
-  Ray(const Plane& p, double s) : plane(p) {
-    for (std::size_t k = 0; k < 9; ++k) {
-      const double a = p.seen[0][k], b = p.seen[1][k], c = p.seen[2][k], ab = a + (b - a) * 2 * s, bc = b + (c - b) * (2 * s - 1);
-      now[k] = ab + (bc - ab) * s;
-    }
+  Ray(const Plane& p, const std::array<Matrix, 3>& seen, double s) : plane(p) {
+    const auto between = [&](double a, double b, double c) {
+      const double ab = a + (b - a) * 2 * s, bc = b + (c - b) * (2 * s - 1);
+      return ab + (bc - ab) * s;
+    };
+    std::array<Matrix, 3> whole{};
+    for (std::size_t n = 0; n < 3; ++n)
+      for (std::size_t k = 0; k < 9; ++k)
+        for (std::size_t c = 0; c < 3; ++c) whole[n][k] += seen[n][k - k % 3 + c] * p.drawing[n][3 * c + k % 3];
+    for (std::size_t k = 0; k < 9; ++k) now[k] = between(whole[0][k], whole[1][k], whole[2][k]);
+    for (std::size_t k = 0; k < 3; ++k) shown[k] = between(p.drawing[0][6 + k], p.drawing[1][6 + k], p.drawing[2][6 + k]);
     const double o = radius({0, 0}), steep = std::hypot(radius({1, 0}) - o, radius({0, 1}) - o);
     if (steep > 0.9) part = 0.9 / steep;
   }
-  double nearness(P2 p) const { return solved(now, {p.x, p.y, 1})[2]; }
+  double nearness(P2 p) const {
+    const Three x = solved(now, {p.x, p.y, 1});
+    return shown[0] * x[0] + shown[1] * x[1] + shown[2] * x[2];
+  }
   double radius(P2 p) const { return part * 0.5 * plane.lens * (1 / plane.focus - nearness(p)); }
   // Where it comes from: p + w r(p) = q, halving the stretch that r lies in.
   P2 source(P2 q, P2 w) const {
-    const auto held = [&](double t) { return std::fmax(-0.5 * plane.most, std::fmin(0.5 * plane.most, radius(q - t * w))); };
-    double lo = -(std::fabs(radius(q)) + 1) * 11, hi = -lo;
+    const double here = radius(q), way = radius(q - w) - here;  // `solved` is linear in what it solves for, so the radius is
+    const auto held = [&](double t) { return std::fmax(-0.5 * plane.most, std::fmin(0.5 * plane.most, here + t * way)); };
+    double lo = -(std::fabs(here) + 1) * 11, hi = -lo;
     for (int k = 0; k < 90; ++k) {
       const double t = 0.5 * (lo + hi);
       (held(t) > t ? lo : hi) = t;
@@ -120,10 +131,9 @@ struct Ray {
   }
   // The drawing's light there.
   Light light(const Picture& picture, P2 p, bool plus, const std::function<double()>& random, int draws) const {
-    const Three u = solved(now, {p.x, p.y, 1});  // (u, v, 1) over the distance
-    const double z = 1 / u[2];
-    if (!(u[2] > 0) || z <= plane.fades[0]) return {};
-    const Three x = solved(plane.drawing, {u[0] * z, u[1] * z, 1});
+    const double z = 1 / nearness(p);
+    if (!(z > 0) || z <= plane.fades[0]) return {};
+    const Three x = solved(now, {p.x, p.y, 1});  // the picture's (x, y, 1), over what is its map's third number there
     if (!(x[2] > 0)) return {};
     Light out = light_of(at_point(picture, {x[0] / x[2], x[1] / x[2]}, false, &random, false, draws), plus);
     const double left = z >= plane.fades[1] ? 1 : (z - plane.fades[0]) / (plane.fades[1] - plane.fades[0]);
@@ -148,14 +158,14 @@ struct Laying {
   Three operator()(std::vector<int> there, std::vector<bool> asked) const {
     for (std::size_t n = order.size(); n-- > 0;) {
       const std::size_t k = order[n];
-      if (w.layers[k].plane || !w.layers[k].ground || asked[k] || there[ground(k)] == 0) continue;
+      if (w.layers[k].leans() || !w.layers[k].ground || asked[k] || there[ground(k)] == 0) continue;
       asked[k] = true;
       const double a = w.layers[k].blend == Blend::Plus ? 0 : light[k].a;
       std::vector<int> with = there, without = there;
       with[k] = 2;
       without[k] = 0;
       for (std::size_t l = 0; l < there.size(); ++l)
-        if (w.layers[l].plane && ground(l) == ground(k)) with[l] = 0;
+        if (w.layers[l].leans() && ground(l) == ground(k)) with[l] = 0;
       const double some = std::fmax(a, 1e-9);
       const Three x = (*this)(with, asked), y = (*this)(without, asked);
       return {some * x[0] + (1 - some) * y[0], some * x[1] + (1 - some) * y[1], some * x[2] + (1 - some) * y[2]};
@@ -198,7 +208,9 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
       if (l.plane) {
         planes = true;
         Light sum;
-        rays[k].emplace(*l.plane, s);
+        std::size_t root = k;
+        while (l.leans() && w.layers[root].ground) root = *w.layers[root].ground;
+        rays[k].emplace(*l.plane, w.layers[root].plane->seen, s);
         for (int b = 0; b < side; ++b)
           for (int a = 0; a < side; ++a) {
             const double r = std::sqrt((a + random()) / side), turn = 2 * M_PI * (b + random()) / side;
@@ -265,7 +277,7 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
         order.clear();
         for (std::size_t k = 0; k < w.layers.size(); ++k) {
           const WorldLayer& l = w.layers[k];
-          if (l.plane) continue;
+          if (l.leans()) continue;
           order.push_back(k);
           const double ab = l.z[0] + (l.z[1] - l.z[0]) * 2 * s, bc = l.z[1] + (l.z[2] - l.z[1]) * (2 * s - 1);
           z[k] = 1 / (ab + (bc - ab) * s);
@@ -273,17 +285,20 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
         // The planes with nothing under them, the farthest first, each directly behind the first that is nearer.
         std::vector<std::size_t> grounds;
         for (std::size_t k = 0; k < w.layers.size(); ++k)
-          if (w.layers[k].plane && !w.layers[k].ground) z[k] = rays[k]->nearness(rays[k]->source(q, {r * std::cos(turn), r * std::sin(turn)})), grounds.push_back(k);
-        std::stable_sort(grounds.begin(), grounds.end(), [&](std::size_t a, std::size_t b) { return z[a] < z[b]; });
+          if (w.layers[k].leans() && !w.layers[k].ground) z[k] = rays[k]->nearness(rays[k]->source(q, {r * std::cos(turn), r * std::sin(turn)})), grounds.push_back(k);
+        const auto behind = [&](std::size_t a, std::size_t b) {  // at one distance, what is painted first
+          return std::fabs(z[a] - z[b]) <= 1e-9 * std::fmax(std::fabs(z[a]), std::fabs(z[b])) ? w.layers[a].painted < w.layers[b].painted : z[a] < z[b];
+        };
+        std::stable_sort(grounds.begin(), grounds.end(), behind);
         for (std::size_t g : grounds) {
           std::size_t at = 0;
-          while (at < order.size() && z[order[at]] <= z[g]) ++at;
+          while (at < order.size() && (w.layers[order[at]].leans() || !behind(g, order[at]))) ++at;
           std::vector<std::size_t> with{g};
           for (std::size_t paint = 0; paint < w.layers.size(); ++paint)
             for (std::size_t k = 0; k < w.layers.size(); ++k) {
               std::size_t root = k;
               while (w.layers[root].ground) root = *w.layers[root].ground;
-              if (k != g && w.layers[k].plane && root == g && w.layers[k].painted == paint) with.push_back(k);
+              if (k != g && w.layers[k].leans() && root == g && w.layers[k].painted == paint) with.push_back(k);
             }
           order.insert(order.begin() + std::ptrdiff_t(at), with.begin(), with.end());
         }

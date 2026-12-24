@@ -30,10 +30,10 @@ V3 anchored(const PlaneLayout& g, double distance) {
 
 }  // namespace
 
-std::optional<Nine> onto_plane(const PlaneLayout& l, Drawn drawn, const PlaneLayout& ground) {
+std::optional<Nine> onto_plane(const PlaneLayout& l, Drawn drawn, const PlaneLayout& ground, double distance, const Turn& turn) {
   const Nine flat = unturned(l.eye.turn, l.seen);
   if (drawn == Drawn::InPlan) {
-    const P2 o = on(unturned(ground.eye.turn, ground.seen), ground.anchor);
+    const P2 o = on(flat, ground.anchor);
     const double k = ground.distance / ground.eye.lens;
     Nine out;
     for (std::size_t c = 0; c < 3; ++c) {
@@ -55,7 +55,7 @@ std::optional<Nine> onto_plane(const PlaneLayout& l, Drawn drawn, const PlaneLay
   for (std::size_t n = 0; n < 3; ++n)
     for (std::size_t k = 0; k < 3; ++k)
       ray[n][k] = (flat[n] - e.shift.x * flat[6 + n]) / e.lens * right[k] + (flat[3 + n] - e.shift.y * flat[6 + n]) / e.lens * up[k] + flat[6 + n] * ahead[k];
-  const V3 u = turned(ground.turn, {1, 0, 0}), v = turned(ground.turn, {0, 1, 0}), normal = turned(ground.turn, {0, 0, 1}), a = anchored(ground, ground.distance);
+  const V3 u = turned(turn, {1, 0, 0}), v = turned(turn, {0, 1, 0}), normal = turned(turn, {0, 0, 1}), a = anchored(ground, distance);
   const V3 to{a[0] - from[0], a[1] - from[1], a[2] - from[2]};
   const double height = dot3(normal, to);
   if (!(std::fabs(height) > 1e-12 * std::sqrt(dot3(to, to)))) return std::nullopt;  // the eye lies in the plane

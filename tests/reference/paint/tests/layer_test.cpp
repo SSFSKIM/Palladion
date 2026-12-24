@@ -109,7 +109,7 @@ TEST(Planes, TheirMaps) {
     const auto close = [&](P2 a, P2 b, double size, const char* what) { EXPECT_LT(std::hypot(a.x - b.x, a.y - b.y), size) << k << " " << what; };
 
     // In plan.
-    auto m = standing::onto_plane(l, standing::Drawn::InPlan, l);
+    auto m = standing::onto_plane(l, standing::Drawn::InPlan, l, l.distance, l.turn);
     ASSERT_TRUE(m);
     const double distance = in(2, 40);
     if (!turned && k % 3 != 0) {
@@ -131,7 +131,7 @@ TEST(Planes, TheirMaps) {
     const double n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
     for (double& v : q) v /= n;
     l.turn = q;
-    m = standing::onto_plane(l, standing::Drawn::AsSeen, l);
+    m = standing::onto_plane(l, standing::Drawn::AsSeen, l, l.distance, l.turn);
     ASSERT_TRUE(m);
     const Nine there = standing::plane_seen(l, l.eye, l.distance, q);
     if (at(row_of(*m, 2), p) > 1e-3 && at(row_of(l.seen, 2), p) > 0) {

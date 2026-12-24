@@ -24,10 +24,14 @@ namespace palladion::reference {
 /// A plane fixed in the world, with a layer's picture on it
 /// (docs/doperpowers/specs/2026-12-24-c4-leaning-layers-design.md). Maps by nine numbers, row by row, of (x, y, 1).
 struct Plane {
-  std::array<double, 9> drawing{1, 0, 0, 0, 1, 0, 0, 0, 1};  // the picture's coordinates to the plane's; not shown where the third isn't above 0
-  /// The plane's coordinates to the frame's pixels at the three instants: the third number is the distance ahead of the
-  /// eye. Between them each goes along the parabola through its three.
-  std::array<std::array<double, 9>, 3> seen{};
+  using Nine = std::array<double, 9>;
+  static constexpr Nine kSame{1, 0, 0, 0, 1, 0, 0, 0, 1};
+  /// At the three instants, the picture's coordinates to the plane's; not shown where the third number isn't above 0.
+  std::array<Nine, 3> drawing{kSame, kSame, kSame};
+  /// The plane's coordinates to the frame's pixels: the third number is the distance ahead of the eye.
+  std::array<Nine, 3> seen{};
+  // Between the instants each number of the picture's whole map to the frame, `seen` after `drawing`, goes along the
+  // parabola through its three; and so does the third of `drawing`, by which that map's third is the distance.
   double lens = 0;                       // the disc's diameter in pixels at z: lens |1 / focus - 1 / z|
   double focus = 1;
   double most = INFINITY;                // that diameter's cap
@@ -43,8 +47,12 @@ struct WorldLayer {
   double blur = 0;                         // the disc's diameter, in the frame's pixels
   /// On a plane: neither `seen` nor `blur` counts.
   std::optional<Plane> plane;
+  /// With a plane, which faces the camera then: in the order it is an upright one all the same.
+  bool upright = false;
+  bool leans() const { return plane && !upright; }
   std::array<double, 3> z{1, 1, 1};        // of an upright one before or behind a plane: its distance at the three instants
-  /// The layer on a plane, by its index, on which it stands, if upright, or lies: `plane.seen` is then the other's.
+  /// The leaning layer, by its index, on which it stands, if upright, or lies: the plane's `seen` is then that of the last
+  /// one down, whatever its own says.
   std::optional<std::size_t> ground;
   std::size_t painted = 0;                 // its place in paint order, which decides between what is at one distance
   double opacity = 1, brightness = 1;

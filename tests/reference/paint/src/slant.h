@@ -18,9 +18,13 @@ namespace palladion::reference {
 /// A plane as it stands at one moment.
 struct Stance {
   Nine to{}, back{};         // the plane to the frame, whose third number is the distance, and back
+  Nine drawing{};            // the picture to the plane
+  std::optional<Nine> from;  // the frame to the picture; nothing where the drawing is pressed flat
+  Nine laid() const { return product(to, drawing); }
   Row nearness{};            // 1 / distance at a point of the frame
   Row radius{};              // of the disc there, signed; before it is held to `most`
   double most = 0;
+  double part = 1;           // of the lens that counts for it, where the eye comes near to it
   /// Nothing where it is seen from its edge.
   static std::optional<Stance> at(const Plane& plane, double s);
   double steep() const { return std::hypot(radius[0], radius[1]); }

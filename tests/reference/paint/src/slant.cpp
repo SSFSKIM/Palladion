@@ -26,14 +26,25 @@ std::array<double, N> parabola(const std::array<std::array<double, N>, 3>& v, do
 std::optional<Stance> Stance::at(const Plane& plane, double s) {
   Stance out;
   out.to = parabola(plane.seen, s);
+  out.drawing = plane.drawing[1];
+  if (plane.drawing[0] != plane.drawing[1] || plane.drawing[1] != plane.drawing[2]) {
+    out.drawing = parabola(plane.drawing, s);
+    std::array<Nine, 3> whole;
+    for (std::size_t k = 0; k < 3; ++k) whole[k] = product(plane.seen[k], plane.drawing[k]);
+    if (const auto undone = inverse(out.drawing)) out.to = product(parabola(whole, s), *undone);
+  }
   const auto back = inverse(out.to);
   if (!back) return std::nullopt;
   out.back = *back;
+  if (const auto undone = inverse(out.drawing)) out.from = product(*undone, out.back);
   out.nearness = row_of(out.back, 2);  // the plane's (u, v, 1) is the distance times this map of (x, y, 1)
   const double half = 0.5 * plane.lens;
   out.radius = {-half * out.nearness[0], -half * out.nearness[1], half * (1 / plane.focus - out.nearness[2])};
   if (const double g = out.steep(); g > 0.9)
-    for (double& v : out.radius) v *= 0.9 / g;
+  {
+    out.part = 0.9 / g;
+    for (double& v : out.radius) v *= out.part;
+  }
   out.most = 0.5 * plane.most;
   return out;
 }
@@ -65,7 +76,7 @@ struct Slant::Part {
 
 Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int width, int height, bool plus)
     : picture_(std::move(picture)), plane_(plane), plus_(plus) {
-  moves_ = !(plane.seen[0] == plane.seen[1] && plane.seen[1] == plane.seen[2]);
+  moves_ = !(plane.seen[0] == plane.seen[1] && plane.seen[1] == plane.seen[2] && plane.drawing[0] == plane.drawing[1] && plane.drawing[1] == plane.drawing[2]);
   if (!(plane.focus > 0) || !(plane.lens >= 0)) throw Refused("a layer on a plane before a lens that is none");
   if (!(plane.fades[0] > 0 && plane.fades[1] >= plane.fades[0])) throw Refused("a layer on a plane that nothing hides where it reaches the eye");
   // Points of the frame, and past its edges as far as a disc reaches, at which it is looked at.
@@ -84,17 +95,18 @@ Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int
     for (int k = 0; k <= steps; ++k) at.push_back(Stance::at(plane, double(k) / steps));
     for (P2 p : grid)
       for (int k = 0; k < steps && p.x >= 0 && p.y >= 0 && p.x <= width && p.y <= height; ++k) {
-        if (!at[std::size_t(k)] || !at[std::size_t(k) + 1] || !in_sight(*at[std::size_t(k)], p)) continue;
-        const P2 u = on(at[std::size_t(k)]->back, p);
-        if (reference::at(row_of(at[std::size_t(k) + 1]->to, 2), u) <= nearest) continue;
-        const P2 q = on(at[std::size_t(k) + 1]->to, u);
-        const double disc = 2 * std::min(std::fabs(reference::at(at[std::size_t(k)]->radius, p)), at[std::size_t(k)]->most);
+        const auto &now = at[std::size_t(k)], &next = at[std::size_t(k) + 1];
+        if (!now || !next || !in_sight(*now, p) || !now->from) continue;
+        if (reference::at(row_of(next->to, 2), on(now->back, p)) <= nearest) continue;
+        const P2 q = on(product(next->laid(), *now->from), p);
+        const double disc = 2 * std::min(std::fabs(reference::at(now->radius, p)), now->most);
         steps_ = std::max(steps_, steps * std::hypot(q.x - p.x, q.y - p.y) / std::max(0.5, disc / 6));
       }
     // The parts of the shutter that one moment's frame serves: in each no size in sight, nor distance, is far from its.
     constexpr int most = 64;
     const auto alike = [&](const Stance& from, const Stance& to) {
-      const Nine m = product(to.to, from.back);
+      if (!from.from) return true;
+      const Nine m = product(to.laid(), *from.from);
       for (P2 p : grid) {
         if (!in_sight(from, p)) continue;
         const P2 u = on(from.back, p);
@@ -131,25 +143,31 @@ bool Slant::in_sight(const Stance& s, P2 p) const {
 }
 
 std::shared_ptr<Slant::Part> Slant::part(const Stance& stance) const {
-  const auto to_picture = inverse(plane_.drawing);
-  if (!to_picture) return nullptr;
+  if (!stance.from) return nullptr;
   auto out = std::make_shared<Part>();
   out->stance = stance;
   auto through = std::make_shared<area::Window::Through>();
-  through->forth = product(stance.to, plane_.drawing);
-  through->back = product(*to_picture, stance.back);
+  through->forth = stance.laid();
+  through->back = *stance.from;
   // How large the picture is on the frame at most, where it is in sight.
   double large = 0;
   for (P2 p : grid_)
     if (const double least = in_sight(stance, p) ? stretches(through->back, p)[1] : 0; least > 0) large = std::max(large, 1 / least);
   if (large == 0) large = 1;
   const double clip = 0.4 * plane_.fades[0];
-  const Row shown = row_of(plane_.drawing, 2), distance = row_of(through->forth, 2);
+  const Row shown = row_of(stance.drawing, 2), distance = row_of(through->forth, 2);
   const Row ahead{distance[0] - clip * shown[0], distance[1] - clip * shown[1], distance[2] - clip * shown[2]};
   const Nine forth = through->forth;
-  const auto lay = [shown, ahead, forth](std::vector<P2>& q) {
+  // Nor farther off the frame than any disc reaches: where a drawing ends short of what its rays never meet it goes on for ever.
+  constexpr double kFar = 1e6;
+  std::array<Row, 4> sides;
+  for (std::size_t k = 0; k < 4; ++k)
+    for (std::size_t c = 0; c < 3; ++c) sides[k][c] = kFar * forth[6 + c] + (k & 1 ? 1 : -1) * forth[3 * (k >> 1) + c];
+  const auto lay = [shown, ahead, forth, sides](std::vector<P2>& q) {
     if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(shown, p) > 0; })) cut(q, shown);
     if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(ahead, p) >= 0; })) cut(q, ahead);
+    for (const Row& side : sides)
+      if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(side, p) >= 0; })) cut(q, side);
     for (P2& p : q) p = on(forth, p);
   };
   static std::atomic<std::int64_t> serial{0};
@@ -163,12 +181,15 @@ std::shared_ptr<Slant::Part> Slant::part(const Stance& stance) const {
 
 std::optional<Slant::Now> Slant::at(double s) const {
   const auto stance = Stance::at(plane_, s);
-  if (!stance || parts_.empty()) return std::nullopt;
+  if (!stance || !stance->from || parts_.empty()) return std::nullopt;
   Now now{*stance, moves_ ? part(*stance) : parts_.front(), nullptr, {}, {}};
-  if (moves_) {
+  // Where the drawing itself slides on a plane that it is seen on, other parts of it lie past the horizon at each moment.
+  const auto& d = plane_.drawing;
+  const bool one_horizon = row_of(d[0], 2) == row_of(d[1], 2) && row_of(d[1], 2) == row_of(d[2], 2);
+  if (moves_ && one_horizon) {
     now.shared = parts_[std::min(parts_.size() - 1, std::size_t(s * double(parts_.size())))];
     if (now.shared) {
-      now.to = product(now.shared->stance.to, stance->back);
+      now.to = product(now.shared->stance.laid(), *stance->from);
       if (const auto from = inverse(now.to); from)
         now.from = *from;
       else
@@ -214,6 +235,44 @@ double share(P2 d, double r, P2 slope) {
   return std::max(0.0, area + (slope.x * x + slope.y * y) / r) / (std::numbers::pi * r2);
 }
 
+// The mean of that over the points of a cell of side `cell` about `d`: of a disc that isn't wide against its cell the middle
+// alone wouldn't tell how much crosses the pixel's side.
+double share_of_cell(P2 d, double r, P2 slope, double cell) {
+  const double ax = std::fabs(d.x), ay = std::fabs(d.y), half = 0.5 * cell;
+  if (ax - half - r >= 0.5 || ay - half - r >= 0.5) return 0;
+  if (ax + half + r <= 0.5 && ay + half + r <= 0.5) return 1;
+  // Of a point of the disc (u, v) away: how much of the cell it takes into the pixel, a trapezoid's height by u and by v.
+  const auto kinks = [&](double at) { return std::array<double, 4>{at - 0.5 - half, at - 0.5 + half, at + 0.5 - half, at + 0.5 + half}; };
+  const auto kx = kinks(d.x), ky = kinks(d.y);
+  constexpr std::array<double, 4> sign{1, -1, -1, 1};
+  std::vector<double> ends{-0.5 * std::numbers::pi, 0.5 * std::numbers::pi};
+  for (double k : kx)
+    if (std::fabs(k) < r) ends.push_back(std::asin(k / r));
+  for (double k : ky)
+    if (std::fabs(k) < r) ends.push_back(std::acos(std::fabs(k) / r)), ends.push_back(-ends.back());
+  std::sort(ends.begin(), ends.end());
+  const area::Rule& rule = area::rule(6);
+  double sum = 0;
+  for (std::size_t e = 0; e + 1 < ends.size(); ++e) {
+    const double wide = ends[e + 1] - ends[e];
+    if (wide < 1e-12) continue;
+    for (std::size_t n = 0; n < std::size_t(rule.n); ++n) {
+      const double a = ends[e] + rule.x[n] * wide, u = r * std::sin(a), h = r * std::cos(a);
+      double x = 0, y = 0;
+      for (std::size_t k = 0; k < 4; ++k) x += sign[k] * std::max(kx[k] - u, 0.0);
+      const double same = 1 + slope.x * u / r, by = slope.y / r;
+      for (std::size_t k = 0; k < 4; ++k) {  // the integral of (ky - v) (same + by v) up to there
+        const double to = std::min(ky[k], h);
+        if (to <= -h) continue;
+        const auto up = [&](double v) { return v * (ky[k] * same + v * (0.5 * (ky[k] * by - same) - v * by / 3)); };
+        y += sign[k] * (up(to) - up(-h));
+      }
+      sum += wide * rule.w[n] * h * x * y;
+    }
+  }
+  return std::max(0.0, sum) / (std::numbers::pi * r * r * cell * cell);
+}
+
 }  // namespace
 
 Rgba Slant::mean(const Now& moment, int i, int j, int halved) const {
@@ -227,10 +286,8 @@ Rgba Slant::mean(const Now& moment, int i, int j, int halved) const {
   const double size = std::ldexp(1.0, coarse - halved);
   // What is sharp or nearly is taken from cells that lie on this moment's own frame, a whole number to the pixel: from
   // others only very small ones would tell the pixel's sides.
-  const bool same = moment.shared == nullptr || 2 * here < 2;
-  const Part* part = same ? moment.own.get() : moment.shared.get();
-  if (part == nullptr) return {};
-  const Nine to = same ? Nine{1, 0, 0, 0, 1, 0, 0, 0, 1} : moment.to;  // this moment's frame to the part's
+  if (moment.own == nullptr) return {};
+  bool same = moment.shared == nullptr || 2 * here < 2;
   const auto fades = plane_.fades;
   const auto left_at = [&](double nearness) {  // of its opacity
     if (!(nearness > 0)) return 0.0;
@@ -239,38 +296,25 @@ Rgba Slant::mean(const Now& moment, int i, int j, int halved) const {
   };
 
   // The points whose light comes to the pixel lie in this box about it; and where that is among the cells.
-  const double reach = 0.5 + std::min((here + 0.71 * steep) / (1 - steep), now.most) + (same ? 0 : size);
-  P2 low{INFINITY, INFINITY}, high{-INFINITY, -INFINITY};
-  double least = INFINITY, most = -INFINITY;
-  for (int k = 0; k < 4; ++k) {
-    const P2 p{middle.x + (k & 1 ? reach : -reach), middle.y + (k >> 1 ? reach : -reach)};
-    const double w = reference::at(row_of(to, 2), p);
-    least = std::min(least, w), most = std::max(most, w);
-    const P2 q = on(to, p);
-    low = {std::min(low.x, q.x / size), std::min(low.y, q.y / size)}, high = {std::max(high.x, q.x / size), std::max(high.y, q.y / size)};
-  }
-  const auto tile_of = [](double v) { return std::int64_t(std::floor(v / kSide)); };
-  if (!(least * most > 0) || !((high.x - low.x) * (high.y - low.y) < 1e7)) {
-    // The part's own horizon runs through it: by points of the pixel and the lens, evenly spread over both.
-    const int many = 1024 << (2 * halved);
-    constexpr double kGolden = 1.1673039782614187;
-    Rgba sum;
-    for (int k = 0; k < many; ++k) {
-      double u[4], step = 1;
-      for (double& v : u) step /= kGolden, v = 0.5 + (k + 1.0) * step, v -= std::floor(v);
-      const double r = std::sqrt(u[2]), a = 2 * std::numbers::pi * u[3];
-      const P2 p = now.source({i + u[0], j + u[1]}, {r * std::cos(a), r * std::sin(a)});
-      const double f = left_at(reference::at(now.nearness, p));
-      const P2 c = (1 / size) * on(to, p);
-      if (f == 0 || !(std::fabs(c.x) < 1e12 && std::fabs(c.y) < 1e12)) continue;
-      const auto t = part->tile(level, tile_of(c.x), tile_of(c.y));
-      const std::size_t x = std::size_t(std::clamp(std::floor(c.x) - double(tile_of(c.x) * kSide), 0.0, kSide - 1.0));
-      const std::size_t y = std::size_t(std::clamp(std::floor(c.y) - double(tile_of(c.y) * kSide), 0.0, kSide - 1.0));
-      sum = sum + f * (t->drawn.v.empty() ? t->drawn.same : t->drawn.v[y * kSide + x]);
+  const double reach = 0.5 + std::min((here + 0.71 * steep) / (1 - steep), now.most) + size;
+  P2 low, high;
+  const auto among = [&](const Nine& to) {  // whether they lie in a box of few cells there
+    low = {INFINITY, INFINITY}, high = {-INFINITY, -INFINITY};
+    double least = INFINITY, most = -INFINITY;
+    for (int k = 0; k < 4; ++k) {
+      const P2 p{middle.x + (k & 1 ? reach : -reach), middle.y + (k >> 1 ? reach : -reach)};
+      const double w = reference::at(row_of(to, 2), p);
+      least = std::min(least, w), most = std::max(most, w);
+      const P2 q = on(to, p);
+      low = {std::min(low.x, q.x / size), std::min(low.y, q.y / size)}, high = {std::max(high.x, q.x / size), std::max(high.y, q.y / size)};
     }
-    return (1.0 / many) * sum;
-  }
-
+    return least * most > 0 && (high.x - low.x) * (high.y - low.y) < 1e6;
+  };
+  // Where the shared ones' own horizon runs through it, they serve nothing.
+  if (!same) same = !among(moment.to);
+  if (same) among({1, 0, 0, 0, 1, 0, 0, 0, 1});
+  const Part* part = same ? moment.own.get() : moment.shared.get();
+  const auto tile_of = [](double v) { return std::int64_t(std::floor(v / kSide)); };
   // The tiles there, most often those about the pixel before.
   struct Around {
     std::array<std::int64_t, 6> key{};
@@ -323,6 +367,8 @@ Rgba Slant::mean(const Now& moment, int i, int j, int halved) const {
         if (blunt > 0) r = std::sqrt(r * r + blunt);
         if (r < 1e-6)
           w = std::fabs(d.x) < 0.5 && std::fabs(d.y) < 0.5 ? w : 0;
+        else if (same && r < 2 * size)
+          w = share_of_cell(d, r, g, size);
         else
           w *= share(d, r, g);
         if (w == 0) continue;

@@ -3,6 +3,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -11,6 +12,7 @@
 
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
+#include "homography.h"
 #include "palladion/reference/picture.h"
 
 namespace palladion::reference::standing {
@@ -35,6 +37,20 @@ struct Seen {
   Affine map{1, 0, 0, 1, 0, 0};  // from the layout to the frame
   double stroke = 1;             // what multiplies the width of a stroke
   double z = 0;                  // how far ahead of the eye its anchor is; of a layer in the world
+  /// Laid out as it was seen on a plane: the layout goes through this first, and `stroke` is that of its own units.
+  std::optional<Nine> beyond{};
+};
+/// Quaternions x, y, z, w. A plane's turns it from a card upright before its layout's camera, in that camera's own axes:
+/// to the right, up, and back towards the eye.
+using Turn = std::array<double, 4>;
+enum class Drawn { Upright, AsSeen, InPlan };
+/// What an entry on a plane was laid out with.
+struct PlaneLayout {
+  Eye eye;
+  P2 anchor;            // in the layout
+  Nine seen{1, 0, 0, 0, 1, 0, 0, 0, 1};  // L: from the layout to the frame, there and then
+  double distance = 0;  // its Distance there
+  Turn turn{0, 0, 0, 1};
 };
 /// Where a layer in the world stands, for the order.
 struct Place {
@@ -58,6 +74,22 @@ class Layers {
   /// As it was laid out; the scene is only asked for the node's Distance.
   Seen laid(std::uint32_t node) const;
   Place place(std::uint32_t node, double z, const eval::EvaluatedScene& at) const;
+  /// Of a layer in the world: whether it is on a plane; and the node whose plane that is, or on whose plane it stands:
+  /// the last one down of those on which it lies or stands. Nothing of one that stands by itself.
+  bool on_plane(std::uint32_t node) const;
+  std::optional<std::uint32_t> ground(std::uint32_t node) const;
+  /// Of one on a plane: its layout to the plane's own coordinates, for good (nothing where it was laid out from its edge),
+  /// and those to the frame's units, the third number being the distance ahead of the eye. Of one that lies on another,
+  /// the plane is that one's.
+  std::optional<Nine> onto_plane(std::uint32_t node) const;
+  Nine plane_seen(std::uint32_t node, const eval::EvaluatedScene& at) const;
+  /// What makes a disc of a point on a plane: its diameter in the frame's units is lens |1 / focus - 1 / z|, held to `most`;
+  /// and the distances between which it fades.
+  struct Lens {
+    double lens = 0, focus = 1, most = 0;
+    std::array<double, 2> fades{};
+  };
+  Lens lens(const eval::EvaluatedScene& at) const;
   /// The disc's diameter in the frame's units, and what the lens leaves of the opacity, z ahead of the eye.
   double disc(double z, const eval::EvaluatedScene& at) const;
   double fade(double z) const;
@@ -70,11 +102,26 @@ class Layers {
     Eye eye;
     double distance = 0;
     Seen seen;  // L
+    std::int64_t moment = 0;  // when it was laid out
+    Drawn drawn = Drawn::Upright;
+    Turn turn{0, 0, 0, 1};
   };
   static std::optional<Seen> seen_by(const Layout& l, const Eye& now, double distance);
 
  private:
   Eye eye(const eval::EvaluatedScene& at, bool world) const;
+  const schema::WorldLayer& record(std::uint32_t node, std::uint32_t entry) const { return *c_.nodes()->Get(node)->world()->Get(entry); }
+  // By which of its entries a node stands: 0 none, k the entry k - 1. Now, whether it shows or not; and at an instant.
+  using Choice = std::function<std::uint32_t(std::uint32_t)>;
+  std::uint32_t now(std::uint32_t node) const;
+  std::uint32_t chosen(std::uint32_t node, const eval::EvaluatedScene& at) const;
+  Choice choice_at(const eval::EvaluatedScene& at) const;
+  // The node and the entry on whose plane one is that is on one, its own if it lies on no other's.
+  std::pair<std::uint32_t, std::uint32_t> plane_of(std::uint32_t node, std::uint32_t entry, const Choice& choice) const;
+  // Of an entry on a plane, by the grounds that `choice` says.
+  std::optional<Nine> onto_plane(std::uint32_t node, std::uint32_t entry, const Choice& choice) const;
+  Nine plane_seen(std::uint32_t node, std::uint32_t entry, const Eye& eye, const eval::EvaluatedScene& at) const;
+  const eval::EvaluatedScene& moment(std::int64_t t) const;
   const Layout& layout(std::uint32_t node, std::uint32_t entry) const;
   std::string name(std::uint32_t node) const { return "node " + std::to_string(node); }
   const ir::Container& package_;
@@ -82,6 +129,7 @@ class Layers {
   const schema::Composition& c_;
   std::int64_t camera_ = -1;
   std::map<std::uint32_t, std::uint32_t> entry_;  // by node with entries: 0 none, k the entry k - 1
+  std::map<std::uint32_t, std::uint32_t> hidden_;  // the same of those that don't show, on which others may lie or stand
   mutable std::map<std::int64_t, std::shared_ptr<const eval::EvaluatedScene>> moments_;
   mutable std::map<std::pair<std::uint32_t, std::uint32_t>, Layout> laid_;
 };

@@ -90,6 +90,10 @@ Poly coefficients(const std::vector<P2>& q, bool y) {
 
 // Whether a normal of the curve no longer than h goes through p.
 bool on_a_normal(const Curve& k, P2 p, double h) {
+  // The curve lies in its control points' box.
+  P2 low = k.q[0], high = k.q[0];
+  for (P2 v : k.q) low = {std::fmin(low.x, v.x), std::fmin(low.y, v.y)}, high = {std::fmax(high.x, v.x), std::fmax(high.y, v.y)};
+  if (std::fmax(low.x - p.x, p.x - high.x) > h || std::fmax(low.y - p.y, p.y - high.y) > h) return false;
   Poly x = coefficients(k.q, false), y = coefficients(k.q, true);
   const Poly vx = derivative(x), vy = derivative(y);
   x[0] -= p.x;

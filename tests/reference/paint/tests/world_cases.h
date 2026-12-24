@@ -47,6 +47,18 @@ inline void agree(const std::function<World(std::uint64_t, bool)>& random_world,
       for (int c; (c = next.fetch_add(1)) < count;) {
         const std::uint64_t seed = first + std::uint64_t(c);
         const World w = random_world(seed, moves);
+        if (std::getenv("PALLADION_EXACT_SHOW") != nullptr)
+          for (const WorldLayer& l : w.layers) {
+            std::printf("%s%s, z %.4g %.4g %.4g, ground %d, painted %zu, blur %.3g, opacity %.3g, bright %.3g, blend %d, %zu draws\n", l.plane ? "plane" : "sharp",
+                        l.upright ? " upright" : "", l.z[0], l.z[1], l.z[2], l.ground ? int(*l.ground) : -1, l.painted, l.blur, l.opacity, l.brightness, int(l.blend), l.picture->draws.size());
+            if (!l.plane) continue;
+            std::printf("  lens %.4g focus %.4g most %.4g\n", l.plane->lens, l.plane->focus, l.plane->most);
+            for (const auto* m : {&l.plane->drawing, &l.plane->seen})
+              for (const auto& nine : *m) {
+                for (double v : nine) std::printf(" %9.5g", v);
+                std::printf("\n");
+              }
+          }
         const auto start = std::chrono::steady_clock::now();
         OverlayOptions options;
         options.threads = 1;

@@ -253,9 +253,26 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
   const std::size_t pixels = std::size_t(width) * std::size_t(height);
   std::vector<Layer> layers;
   bool planes = false;
+  // A leaning layer's plane is that of the last one down of those on which it lies.
+  const auto plane_of = [&](const WorldLayer& of) {
+    const WorldLayer* top = &of;
+    while (of.leans() && top->ground) top = &world.layers[*top->ground];
+    Plane plane = *of.plane;
+    plane.seen = top->plane->seen;
+    return plane;
+  };
   for (const WorldLayer& of : world.layers) {
+    const auto refuse = [&](const char* what) { throw Refused("node " + std::to_string(of.node) + ": " + what); };
     if (of.blend != Blend::Normal && of.blend != Blend::Plus && of.blend != Blend::Multiply)
-      throw Refused("node " + std::to_string(of.node) + ": a layer in the world that blends otherwise than by Normal, Plus or Multiply");
+      refuse("a layer in the world that blends otherwise than by Normal, Plus or Multiply");
+    const WorldLayer* top = &of;
+    for (std::size_t steps = 0; top->ground; ++steps) {
+      if (*top->ground >= world.layers.size() || !world.layers[*top->ground].leans() || steps > world.layers.size()) refuse("it stands or lies on what is no plane");
+      top = &world.layers[*top->ground];
+    }
+    if (of.ground && !of.leans() && of.blend == Blend::Multiply) refuse("it stands on a ground and blends by Multiply");
+  }
+  for (const WorldLayer& of : world.layers) {
     if (of.picture->draws.empty() || !(of.opacity > 0)) continue;
     Layer l;
     l.of = &of;
@@ -263,9 +280,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
     if (of.plane) {
       l.plus = adds_light(*of.picture);
       l.ready = std::make_shared<const Ready>(*of.picture);
-      Plane plane = *of.plane;
-      if (of.ground) plane.seen = world.layers.at(*of.ground).plane.value().seen;
-      l.slant = std::make_unique<Slant>(l.ready, plane, width, height, l.plus);
+      l.slant = std::make_unique<Slant>(l.ready, plane_of(of), width, height, l.plus);
       if (!l.slant->seen()) continue;
       l.moves = l.slant->moves();
       l.moments = l.slant->moments();
@@ -356,10 +371,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
       std::optional<Order> order;
       if (planes) {
         for (std::size_t k = 0; k < world.layers.size(); ++k) {
-          if (!world.layers[k].plane) continue;
-          Plane plane = *world.layers[k].plane;
-          if (world.layers[k].ground) plane.seen = world.layers.at(*world.layers[k].ground).plane.value().seen;
-          stances[k] = Stance::at(plane, s);
+          if (world.layers[k].leans()) stances[k] = Stance::at(plane_of(world.layers[k]), s);
         }
         order.emplace(world, stances, s);
       }

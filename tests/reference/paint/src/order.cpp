@@ -57,36 +57,102 @@ double farther(const Stance& s, P2 q, double c) {
   return std::clamp(2 / std::numbers::pi * sum, 0.0, 1.0);
 }
 
+// What of the pixel and the lens lies on one side of where two things change places: c + q x + w y + x m y, by the point x
+// of the pixel from its middle and the lens's place y. It is linear in either while the other stays.
+struct Divide {
+  double c = 0;
+  P2 q, w;
+  double m[2][2] = {{0, 0}, {0, 0}};
+  Row by_lens(P2 x) const { return {w.x + x.x * m[0][0] + x.y * m[1][0], w.y + x.x * m[0][1] + x.y * m[1][1], c + q.x * x.x + q.y * x.y}; }
+  Row by_point(P2 y) const { return {q.x + m[0][0] * y.x + m[0][1] * y.y, q.y + m[1][0] * y.x + m[1][1] * y.y, c + w.x * y.x + w.y * y.y}; }
+  bool there() const {  // whether it runs through them at all
+    double low = INFINITY, high = -INFINITY;
+    for (int k = 0; k < 4; ++k) {
+      const Row r = by_lens({k & 1 ? 0.5 : -0.5, k >> 1 ? 0.5 : -0.5});
+      const double wide = std::hypot(r[0], r[1]);
+      low = std::min(low, r[2] - wide), high = std::max(high, r[2] + wide);
+    }
+    return low < 0 && high > 0;
+  }
+};
+// Where the linear function `l` of the frame is 0 at the point that a ray takes from the plane: q - y r, r the disc's radius
+// there, which is r(q) / (1 + y . its slope), held to `most`.
+void divides(std::vector<Divide>& out, const Row& l, const Stance& s, P2 middle) {
+  const double l0 = at(l, middle), r0 = at(s.radius, middle), rx = s.radius[0], ry = s.radius[1], steep = s.steep();
+  const auto add = [&](const Divide& d) {
+    if (d.there()) out.push_back(d);
+  };
+  const double large = (std::fabs(r0) + 0.71 * steep) / (1 - std::min(steep, 0.95)), small = (std::fabs(r0) - 0.71 * steep) / (1 + steep);
+  if (small < s.most)
+    add({l0, {l[0], l[1]}, {l0 * rx - r0 * l[0], l0 * ry - r0 * l[1]}, {{0, l[0] * ry - rx * l[1]}, {l[1] * rx - ry * l[0], 0}}});
+  if (large > s.most)
+    for (double side : {s.most, -s.most}) {
+      add({l0, {l[0], l[1]}, {-side * l[0], -side * l[1]}});
+      if (small < s.most) add({r0 - side, {rx, ry}, {-side * rx, -side * ry}});
+    }
+}
+
+// Of a polygon its area and middle; `round`: of what lies in the unit circle.
+struct Piece {
+  double area = 0;
+  P2 middle;
+};
+Piece piece(const std::vector<P2>& polygon, bool round) {
+  double area = 0;
+  P2 sum{0, 0};
+  const auto cross = [](P2 a, P2 b) { return a.x * b.y - a.y * b.x; };
+  for (std::size_t k = 0; k < polygon.size(); ++k) {
+    const P2 a = polygon[k], b = polygon[(k + 1) % polygon.size()], d = b - a;
+    double ends[4] = {0, 1, 1, 1};
+    int n = 1;
+    if (round) {
+      const double dd = d.x * d.x + d.y * d.y, ad = a.x * d.x + a.y * d.y, aa = a.x * a.x + a.y * a.y - 1, under = ad * ad - dd * aa;
+      if (dd > 0 && under > 0)
+        for (double t : {(-ad - std::sqrt(under)) / dd, (-ad + std::sqrt(under)) / dd})
+          if (t > 0 && t < 1) ends[n++] = t;
+      ends[n] = 1;
+    }
+    for (int e = 0; e < n; ++e) {
+      const P2 from = a + ends[e] * d, to = a + ends[e + 1] * d, mid = 0.5 * (from + to);
+      if (round && mid.x * mid.x + mid.y * mid.y > 1) {
+        const P2 u = (1 / std::hypot(from.x, from.y)) * from, v = (1 / std::hypot(to.x, to.y)) * to;
+        area += 0.5 * std::atan2(cross(u, v), u.x * v.x + u.y * v.y);
+        sum = sum + (1.0 / 3) * P2{v.y - u.y, u.x - v.x};
+      } else {
+        const double part = 0.5 * cross(from, to);
+        area += part;
+        sum = sum + (part / 3) * (from + to);
+      }
+    }
+  }
+  return {area, area > 0 ? (1 / area) * sum : P2{0, 0}};
+}
+
 }  // namespace
 
 Order::Order(const World& world, const std::vector<std::optional<Stance>>& stances, double s) : world_(world) {
   const auto& layers = world.layers;
-  const auto name = [&](std::size_t k) { return "node " + std::to_string(layers[k].node); };
   std::vector<std::size_t> ground_of(layers.size(), kNone);  // the plane that it lies or stands on, at last
   for (std::size_t k = 0; k < layers.size(); ++k) {
     std::size_t g = k;
-    for (std::size_t steps = 0; layers[g].ground; ++steps) {
-      g = *layers[g].ground;
-      if (g >= layers.size() || !layers[g].plane || steps > layers.size()) throw Refused(name(k) + ": it stands or lies on what is no plane");
-    }
-    if (g != k || layers[k].plane) ground_of[k] = g;
+    while (layers[g].ground) g = *layers[g].ground;
+    if (g != k || layers[k].leans()) ground_of[k] = g;
   }
   std::vector<std::size_t> place(layers.size(), kNone);
   for (std::size_t k = 0; k < layers.size(); ++k) {
-    if (!layers[k].plane || layers[k].ground || !stances[k]) continue;
+    if (!layers[k].leans() || layers[k].ground || !stances[k]) continue;
     place[k] = grounds_.size();
     Ground g{{}, &*stances[k], layers[k].painted, 0};
     for (std::size_t l = 0; l < layers.size(); ++l)
-      if (l != k && layers[l].plane && ground_of[l] == k) g.layers.push_back(l);
+      if (l != k && layers[l].leans() && ground_of[l] == k) g.layers.push_back(l);
     std::sort(g.layers.begin(), g.layers.end(), [&](std::size_t a, std::size_t b) { return layers[a].painted < layers[b].painted; });
     g.layers.insert(g.layers.begin(), k);
     g.scale = std::fabs(g.stance->nearness[2]) + std::fabs(g.stance->nearness[0]) * world.width + std::fabs(g.stance->nearness[1]) * world.height;
     grounds_.push_back(std::move(g));
   }
   for (std::size_t k = 0; k < layers.size(); ++k) {
-    if (layers[k].plane) continue;
+    if (layers[k].leans()) continue;
     const auto& z = layers[k].z;
-    if (layers[k].ground && layers[k].blend == Blend::Multiply) throw Refused(name(k) + ": it stands on a ground and blends by Multiply");
     const double at = z[0] * (1 - s) * (1 - 2 * s) + z[1] * 4 * s * (1 - s) + z[2] * s * (2 * s - 1);
     uprights_.push_back({k, 1 / at, layers[k].painted, layers[k].ground ? place[ground_of[k]] : kNone});
   }
@@ -170,14 +236,21 @@ std::array<double, 3> Order::light(int i, int j, const std::vector<Rgba>& of, co
   std::vector<std::uint8_t> there(of.size());
   for (std::size_t k = 0; k < of.size(); ++k) there[k] = !(of[k] == Rgba{});
   const P2 q{i + 0.5, j + 0.5};
-  // The place of a ground: directly behind the first of the upright ones, from the back, that is nearer.
-  std::vector<std::size_t> open;  // the uprights that count, from the back
-  for (std::size_t k = 0; k < uprights_.size(); ++k)
-    if (there[uprights_[k].layer] != 0) open.push_back(k);
+  // The place of a ground: directly behind the first of the upright ones, from the back, that is nearer, whether that one
+  // shows here or not; told by how many of those that do are behind it.
+  std::vector<std::size_t> open, before_it(uprights_.size() + 1, 0);
+  std::vector<double> nearest;  // by such a place, how near the ground may be at most to have it or one farther back
+  double near = -INFINITY;
+  for (std::size_t k = 0; k < uprights_.size(); ++k) {
+    near = std::max(near, uprights_[k].nearness);
+    before_it[k] = open.size();
+    if (there[uprights_[k].layer] != 0) open.push_back(k), nearest.push_back(near);
+  }
+  before_it.back() = open.size();
   const auto slot = [&](const Ground& g, double nearness) {
     std::size_t k = 0;
-    while (k < open.size() && !before(uprights_[open[k]], nearness, g)) ++k;
-    return k;
+    while (k < uprights_.size() && !before(uprights_[k], nearness, g)) ++k;
+    return before_it[k];
   };
   struct Seen {
     std::size_t ground;
@@ -201,7 +274,7 @@ std::array<double, 3> Order::light(int i, int j, const std::vector<Rgba>& of, co
       double done = 0;
       std::vector<std::pair<std::size_t, double>> parts;
       for (std::size_t k = 0; k <= open.size(); ++k) {
-        const double upto = k < open.size() ? std::max(done, farther(s, q, uprights_[open[k]].nearness)) : 1;
+        const double upto = k < open.size() ? std::max(done, farther(s, q, nearest[k])) : 1;
         if (upto > done) parts.push_back({k, upto - done});
         done = upto;
       }
@@ -259,42 +332,126 @@ std::array<double, 3> Order::light(int i, int j, const std::vector<Rgba>& of, co
     return sum;
   }
 
-  // Ray by ray: points of the pixel and of the lens, evenly spread over both together.
-  std::map<Sequence, std::pair<long, std::array<double, 3>>> orders;
-  std::array<double, 3> last{0, 0, 0};
+  // Which order a ray sees, and the light that it has.
+  std::map<Sequence, std::array<double, 3>> orders;
   std::vector<double> nearness(seen.size());
+  const auto by_ray = [&](P2 p, P2 w) -> const std::array<double, 3>& {
+    for (std::size_t k = 0; k < seen.size(); ++k) {
+      const Ground& g = grounds_[seen[k].ground];
+      nearness[k] = at(g.stance->nearness, g.stance->source(p, w));
+      places[k] = slot(g, nearness[k]);
+      rank[k] = k;
+    }
+    std::sort(rank.begin(), rank.end(), [&](std::size_t x, std::size_t y) { return farther_ground(x, nearness[x], y, nearness[y]); });
+    const Sequence order = order_of(places, rank);
+    const auto it = orders.find(order);
+    return it != orders.end() ? it->second : orders.emplace(order, laid(order, of, there, behind)).first->second;
+  };
+  // All places where the order changes. Two planes change places where the ray meets the line on which they cross, as long
+  // as the lens is as large for both.
+  std::vector<Divide> all;
+  bool even = true;
+  double wide = 0;
+  for (std::size_t a = 0; a < seen.size(); ++a) {
+    const Ground& x = grounds_[seen[a].ground];
+    const Stance& s = *x.stance;
+    wide = std::max(wide, std::min(std::fabs(at(s.radius, q)), s.most));
+    for (std::size_t k = 0; k < open.size(); ++k)
+      if ((k == 0 || nearest[k] > nearest[k - 1]) && nearest[k] > seen[a].low && nearest[k] < seen[a].high)
+        divides(all, {s.nearness[0], s.nearness[1], s.nearness[2] - nearest[k]}, s, q);
+    for (std::size_t b = 0; b < a; ++b) {
+      if (seen[a].high < seen[b].low || seen[b].high < seen[a].low) continue;
+      const Ground& y = grounds_[seen[b].ground];
+      const Row &m = s.nearness, &n = y.stance->nearness;
+      divides(all, {m[0] - n[0], m[1] - n[1], m[2] - n[2]}, s, q);
+      const Plane &one = *world_.layers[x.layers.front()].plane, &other = *world_.layers[y.layers.front()].plane;
+      even = even && s.part == y.stance->part && one.lens == other.lens && one.focus == other.focus && one.most == other.most;
+    }
+  }
+  const auto codes = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
+    double most = 0;
+    for (std::size_t c = 0; c < 3; ++c) most = std::max(most, 255 * std::fabs(area::encoded(a[c]) - area::encoded(b[c])));
+    return most;
+  };
+  if (even) {
+    // For one place of the lens they cut the pixel by lines, and for one point of it the lens: these parts are exact, and
+    // their mean over the lens or over the pixel, where they change the slower, is by rule, with twice the points each time.
+    const bool over_lens = wide < 0.5;
+    std::array<double, 3> sum;
+    const auto cut_up = [&](auto&& self, std::vector<P2> part, std::size_t from, const std::vector<Row>& lines, P2 outer, double weight) -> void {
+      for (; from < lines.size(); ++from) {
+        const Row& l = lines[from];
+        double low = INFINITY, high = -INFINITY;
+        for (P2 p : part) low = std::min(low, at(l, p)), high = std::max(high, at(l, p));
+        if (low >= 0 || high <= 0) continue;
+        std::vector<P2> other = part;
+        cut(other, {-l[0], -l[1], -l[2]});
+        cut(part, l);
+        self(self, std::move(other), from + 1, lines, outer, weight);
+      }
+      const Piece p = piece(part, !over_lens);
+      if (!(p.area > 1e-13)) return;
+      const auto& v = over_lens ? by_ray(q + p.middle, outer) : by_ray(q + outer, p.middle);
+      for (std::size_t c = 0; c < 3; ++c) sum[c] += weight * p.area * v[c];
+    };
+    const std::vector<P2> square{{-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}, about{{-2, -2}, {2, -2}, {2, 2}, {-2, 2}};
+    const area::Rule& rule = area::rule(4);
+    std::vector<Row> lines(all.size());
+    std::array<double, 3> last{};
+    for (int parts = 1;; parts *= 2) {
+      sum = {0, 0, 0};
+      double weights = 0;
+      for (int a = 0; a < parts * rule.n; ++a)
+        for (int b = 0; b < parts * rule.n; ++b) {
+          const auto place = [&](int k) { return (k / rule.n + rule.x[std::size_t(k % rule.n)]) / parts; };
+          const double weight = rule.w[std::size_t(a % rule.n)] * rule.w[std::size_t(b % rule.n)] / (parts * parts);
+          const double r = std::sqrt(place(a)), turn = 2 * std::numbers::pi * place(b);
+          const P2 outer = over_lens ? P2{r * std::cos(turn), r * std::sin(turn)} : P2{place(a) - 0.5, place(b) - 0.5};
+          for (std::size_t k = 0; k < all.size(); ++k) lines[k] = over_lens ? all[k].by_point(outer) : all[k].by_lens(outer);
+          cut_up(cut_up, over_lens ? square : about, 0, lines, outer, over_lens ? weight : weight / std::numbers::pi);
+          weights += weight;
+        }
+      for (double& v : sum) v /= weights;
+      if (all.empty() || (over_lens && wide < 1e-7)) return sum;
+      const double change = codes(sum, last);
+      if (parts > 1 && (change <= (parts == 2 ? 0.005 : 0.02) || parts == 16)) {
+        off += change;
+        return sum;
+      }
+      last = sum;
+    }
+  }
+
+  // The eye comes so near to one of them that its lens is smaller: ray by ray, by points of the pixel and of the lens, evenly
+  // spread over both together. A share may be off by what no change tells.
+  std::array<double, 3> total{0, 0, 0};
   constexpr double kGolden = 1.1673039782614187;  // x^5 = x + 1: four numbers whose multiples lie evenly
-  constexpr long kFirst = 256, kMost = 1 << 16;
+  constexpr long kFirst = 1024, kMost = 1 << 16;
   long n = 0;
   for (long upto = kFirst;; upto *= 2) {
     for (; n < upto; ++n) {
       double u[4], step = 1;
       for (double& v : u) step /= kGolden, v = 0.5 + double(n + 1) * step, v -= std::floor(v);
-      const P2 p{i + u[0], j + u[1]};
       const double r = std::sqrt(u[2]), a = 2 * std::numbers::pi * u[3];
-      const P2 w{r * std::cos(a), r * std::sin(a)};
-      for (std::size_t k = 0; k < seen.size(); ++k) {
-        const Ground& g = grounds_[seen[k].ground];
-        nearness[k] = at(g.stance->nearness, g.stance->source(p, w));
-        places[k] = slot(g, nearness[k]);
-        rank[k] = k;
-      }
-      std::sort(rank.begin(), rank.end(), [&](std::size_t x, std::size_t y) { return farther_ground(x, nearness[x], y, nearness[y]); });
-      const Sequence order = order_of(places, rank);
-      auto it = orders.find(order);
-      if (it == orders.end()) it = orders.emplace(order, std::pair(0L, laid(order, of, there, behind))).first;
-      ++it->second.first;
+      const auto& v = by_ray({i + u[0], j + u[1]}, {r * std::cos(a), r * std::sin(a)});
+      for (std::size_t c = 0; c < 3; ++c) total[c] += v[c];
     }
-    std::array<double, 3> sum{0, 0, 0};
-    for (const auto& [order, v] : orders)
-      for (std::size_t c = 0; c < 3; ++c) sum[c] += double(v.first) / double(n) * v.second[c];
-    double change = 0;
-    for (std::size_t c = 0; c < 3; ++c) change = std::max(change, 255 * std::fabs(area::encoded(sum[c]) - area::encoded(last[c])));
-    if (n > kFirst && (change <= 0.02 || n >= kMost)) {
-      off += change;
-      return sum;
+    // Any order that is seen, or that a ray from a corner sees by the lens's rim.
+    for (int k = 0; k < 64; ++k) {
+      const double a = 2 * std::numbers::pi * (k / 4) / 16;
+      by_ray({i + double(k & 1), j + double((k >> 1) & 1)}, {std::cos(a), std::sin(a)});
     }
-    last = sum;
+    std::array<double, 3> is, may;
+    double worst = 0;
+    for (std::size_t c = 0; c < 3; ++c) is[c] = total[c] / double(n);
+    for (const auto& [order, v] : orders) {
+      for (std::size_t c = 0; c < 3; ++c) may[c] = is[c] + 4 * std::pow(double(n), -0.75) * (v[c] - is[c]);
+      worst = std::max(worst, codes(is, may));
+    }
+    if (worst <= 0.02 || n >= kMost) {
+      off += worst;
+      return is;
+    }
   }
 }
 
