@@ -425,6 +425,7 @@ struct Engine::JobRt {
     bool leave = false;      // memory was refused for good at them: the next instance needs less
   };
   std::map<std::uint64_t, Views> views;
+  std::array<std::uint64_t, 4> mostRoom{};
   // The commit check's state, under the job's lock (S7): written by the scheduler's Guard and Stop effects.
   std::mutex lock;
   bool stopped = false;
@@ -750,6 +751,7 @@ std::uint32_t usableCpus() {
 }
 
 std::uint32_t defaultWindow(std::uint32_t threads, std::size_t streams) {
+  if (const char* w = std::getenv("WINDOW")) return std::uint32_t(std::atoi(w));
 #ifdef __APPLE__
   const std::uint32_t frames = 2 * threads;
 #else
@@ -2217,7 +2219,16 @@ void Engine::execSched(const Effect& e) {
       // A replay after an unwind its sibling's refusal caused takes no loan (Reservation::noLoan; the core's mark).
       res.noLoan = e.noLoan;
       gpu::Budget& budget = e.flag && masterBudget_ ? *masterBudget_ : dev_.frameBudget();
+      const auto pa = std::chrono::steady_clock::now();
       gpu::Admission adm = dev_.admit(budget, res);
+      {
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pa).count();
+        static double all = 0, slow = 0; static int n = 0, ns = 0, waits = 0;
+        ++n, all += ms, waits += !adm.frame;
+        if (ms > 0.3) slow += ms, ++ns;
+        static const bool on = std::getenv("ADMITS");
+        if (on && n % 100 == 0) std::fprintf(stderr, "ADMITS %d: %.1f ms, over 0.3 ms: %d of %.1f ms; refused %d\n", n, all, ns, slow, waits);
+      }
       {
         std::lock_guard l(eM_);
         if (!adm.frame && adm.refused.waits())
@@ -3070,6 +3081,19 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
   }
   // The cold route's interim (L6): what the retry asked for is learned into the loop's table.
   for (const auto& [id, demand] : made.instance->demands) fixed.learn(id, demand);
+  if (static const bool on = std::getenv("JOBCLASS"); on) {
+    std::lock_guard l(eM_);
+    auto& most = jobs_.at(e.job)->mostRoom;
+    for (graph::Unit& u : made.instance->units) {
+      if (u.continues || u.kind != graph::Unit::Kind::Frame) continue;
+      std::size_t k = 0;
+      for (std::uint64_t* part : {&u.reservation.scratch, &u.reservation.stream, &u.reservation.readback, &u.reservation.textures}) {
+        most[k] = std::max(most[k], *part);
+        if (*part) *part = most[k];
+        ++k;
+      }
+    }
+  }
   auto inst = std::make_shared<const graph::Instance>(std::move(*made.instance));
   if (inst->pipelines && !inst->pipelines->complete()) unmade = {inst->pipelines, graph::unmade(*inst, dev_)};
   if (options_.onInstance) options_.onInstance(e.job, e.pos, retry, *inst);
