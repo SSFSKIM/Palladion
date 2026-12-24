@@ -208,6 +208,11 @@ TEST(Images, DrawnSmaller) {
 }
 
 TEST(Agree, Images) { agree({.strokes = true, .gradients = false, .groups = false, .images = true}, 700001, 50, 12); }
+// On nets that lie bent and over themselves, and light as a paint.
+TEST(Agree, OnNets) { agree({.strokes = true, .gradients = true, .groups = false, .images = true, .nets = true}, 900001, 30, 12); }
+TEST(Agree, Lit) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true}, 1000001, 30, 12); }
+TEST(Agree, LitOnNets) { agree({.strokes = false, .gradients = false, .groups = false, .nets = true, .lit = true}, 1100001, 20, 12); }
+TEST(Agree, LitAndBlurred) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .lit = true}, 1200001, 8, 12); }
 TEST(Agree, BlurredImages) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .images = true}, 800001, 8, 12); }
 TEST(Agree, Blurs) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true}, 500001, 20, 12); }
 
