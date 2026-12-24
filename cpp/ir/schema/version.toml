@@ -30,4 +30,4 @@
 # 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
 #     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
 version = 48
-fingerprint = "5c582d010dd92892c2f79fedeba89c78a0d40ad5609ec7c1faa0e3aa59e3509a"
+fingerprint = "03961d3ece09c85e4d2e6557635b6cfb899a3ba8939c49afbba8d62b84e23381"
