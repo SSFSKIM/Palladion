@@ -3228,7 +3228,8 @@ TEST(TraceLoop, ASceneIsSizedForItselfAlone) {
 }
 
 // A film: a heavy shot, a passage to a light one, the light one, and the heavy one again, whose frames of another place are
-// sized as the first ones were. Only the first frame of each, the passage's too, is drawn twice. The light frames take the
+// sized as the first ones were. Only the first frame of the heavy shot and of the light one is drawn twice, and none of the
+// passage, which starts from the size of the heavy shot before it. The light frames take the
 // memory they take in a film of that shot alone, where a film whose shots have no names gives them the heavy one's; and
 // every frame's products are the same either way.
 TEST(TraceLoop, AShotIsSizedForItselfInsideAFilm) {
@@ -3267,7 +3268,7 @@ TEST(TraceLoop, AShotIsSizedForItselfInsideAFilm) {
   for (const ShotRig::Made& x : told->of(1))
     if (x.retry) redrawn.push_back(x.pos);
   std::ranges::sort(redrawn);
-  EXPECT_EQ(redrawn, (std::vector<std::uint32_t>{0, kEach, 2 * kEach}));
+  EXPECT_EQ(redrawn, (std::vector<std::uint32_t>{0, 2 * kEach}));
   const auto own = by_position(*told), shared = by_position(*untold);
   std::printf("[trace] a light frame after a heavy shot: %llu bytes of the frame budget, %llu alone, %llu where sizes have no name\n",
               (unsigned long long)own.at(3 * kEach - 1).charge, (unsigned long long)light, (unsigned long long)shared.at(3 * kEach - 1).charge);

@@ -94,7 +94,10 @@ TEST(Capacities, AFrameOfTwoScenesStartsFromTheirs) {
   c.learn("heavy\nlight", 1, kNodes, 6000);
   EXPECT_EQ(c.get("heavy\nlight", kNodes), Size(6000));
   EXPECT_EQ(c.get("heavy", kNodes), Size(5000));
-  // Frames that the scenes' sizes held say what they need, and that a guess is too small is known from the scenes.
+  // Frames that the scenes' sizes held say what they need, and that a guess is too small is known from the scenes. One
+  // that needed less than what showed it leaves that open, so the scenes' sizes stay.
+  c.needed("light\nheavy", 1, kNodes, 199);
+  EXPECT_EQ(c.get("light\nheavy", kNodes), Size(5000));
   c.needed("light\nheavy", 1, kNodes, 5200);
   EXPECT_EQ(c.get("light\nheavy", kNodes), Size(5200));
   c.needed("light\nother", 1, kNodes, 150);

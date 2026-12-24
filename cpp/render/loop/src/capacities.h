@@ -105,7 +105,8 @@ class Capacities {
     if (name.contains('\n'))
       for (const auto scene : std::views::split(name, '\n'))
         if (const Needs* n = find(std::string_view(scene), id)) of_scenes = std::max(of_scenes, most(*n)), past = std::min(past, n->past);
-    const std::uint64_t size = of_name ? of_name : of_scenes;
+    // Of one that needed a little less than a scene's too small guess showed, nobody knows if the guess holds it.
+    const std::uint64_t size = of_name >= past ? of_name : of_scenes;
     return size >= past ? std::optional(size) : std::nullopt;
   }
   const Needs* find(std::string_view name, const graph::CapacityId& id) const {
