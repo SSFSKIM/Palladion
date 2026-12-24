@@ -269,7 +269,7 @@ AirLook AirLook::of(const scene::FrameDescription& d, std::string_view asked) {
   if (!d.scene3->lights_air() || (out.by = developer(ir::shown_by(asked, d.scene3->air_look))) == Developer::None) return out;
   std::array<double, 3> shown;
   std::ranges::transform(d.view->background, shown.begin(), [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); });
-  const auto light = light_of(out.by, shown), back = developed(out.by, light);
+  const auto light = light_of(out.by, shown), back = view3d::developed(out.by, light);
   std::ranges::transform(light, out.behind.begin(), [](double v) { return float(v); });
   std::ranges::transform(back, out.developed.begin(), [](double v) { return float(v); });
   return out;
