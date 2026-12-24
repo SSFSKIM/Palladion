@@ -3,7 +3,10 @@
 **A head that turns.** `Form` lays a drawing on a rounded form: each of its points gets a depth, and turned with the head it goes
 along an arc and is foreshortened, as what is painted on a ball does. Turning a point is a matrix times its three coordinates,
 so the bend is three columns whose values are the matrix's, exact for any turn. What stands out of the form, a nose, is raised
-from it. It holds for some 25 degrees either way from the view it was drawn in; past that the head has another drawing.
+from it. It holds for some 25 degrees either way from the view it was drawn in; past that the head has another drawing (`turnaround`).
+
+**What lies on it is told as it is seen from the front**, by which a mouth is as wide on every face. Seen from the side the middle of the
+face is an edge and has no place from there: what lies on a form with `side` is told as it is drawn.
 
 **`Alike`** is one outline drawn in several ways with the same curves, a mouth at rest, smiling and wide open: between any of
 them, and of any mixture, it is a true in-between, and never two drawings that change places (that is `drawings.DrawnKeys`,
@@ -41,18 +44,19 @@ class Form:
     """A rounded form about `centre`, `radii` wide, high and, unless as deep as wide, deep, in a drawing that shows it from `view`.
     `upright`: 2 is an egg; 4, as a head is, falls away little until near its top and its foot, so that a chin stands under a
     brow. `raised`: what stands out of it there, each a place in the drawing, how far it stands out and how wide it is.
-    `neck`: the place it turns about, its centre unless given.
+    `neck`: the place it turns about, its centre unless given. `side`: places on it are told as in the drawing, counted from its centre, and
+    not as from the front.
 
     It is a way of bending like `bend.Marks`, and its pose is a `Turn`."""
 
     def __init__(self, centre: Sequence[float], radii: Sequence[float], *, view: Sequence[float] = (0.0, 0.0), upright: float = 4.0, raised: Sequence[tuple] = (),
-                 neck: Sequence[float] | None = None):
+                 neck: Sequence[float] | None = None, side: bool = False):
         self.centre, self.view = np.array(tuple(centre)[:2], float), tuple(map(float, view))
         r = tuple(map(float, radii))
         if len(r) not in (2, 3) or min(r) <= 0:
             raise ValueError(f"radii: a form is some width, height and perhaps depth, all above 0, not {tuple(radii)}")
         self.radii, self.raised = np.array([*r, r[0]][:3]), tuple((np.array(tuple(p)[:2], float) - self.centre, float(h), float(w)) for p, h, w in raised)
-        self.upright, self.soft = float(upright), False
+        self.upright, self.soft, self.side = float(upright), False, side
         self._rest = np.array(rotation(*self.view))
         self._back = np.linalg.inv(np.vstack([self._rest, np.cross(*self._rest)]))
         self.neck = self.centre if neck is None else np.array(tuple(neck)[:2], float)
@@ -130,11 +134,24 @@ class Form:
     def moved(self, turn: Sequence) -> np.ndarray:
         return np.array(self.moves(turn, np), float)
 
-    # -- from the front --------------------------------------------------------------------
+    # -- from the front, or as it is drawn from the side -------------------------------------
     def lifted(self, front) -> np.ndarray:
         """Places on the face as seen straight from the front, counted from the centre, in the head's space."""
         f = np.asarray(front, float).reshape(-1, 2)
-        return np.c_[f, self._depth(f)[0]]
+        return self.weights(f + self.centre)[:, :3] if self.side else np.c_[f, self._depth(f)[0]]
+
+    def across(self, front) -> np.ndarray:
+        """The way along x and the way along y at such a place, in the head's space: 2 x 3."""
+        f = np.asarray(front, float).reshape(1, 2)
+        if self.side:
+            return self.slopes(f + self.centre)[0, :, :3]
+        d = self._depth(f)[1][0]
+        return np.array([[1, 0, d[0]], [0, 1, d[1]]])
+
+    def at(self, places, turn: Sequence = Turn(), m=np) -> list[tuple]:
+        """Where places of the head's space are seen."""
+        r, at = self.frame(turn, m)
+        return [tuple(sum((r[i][k] * p[k] for k in (1, 2)), r[i][0] * p[0]) + at[i] for i in (0, 1)) for p in np.asarray(places, float).reshape(-1, 3).tolist()]
 
     def seen(self, front, turn: Sequence = Turn()) -> np.ndarray:
         """Where such places are in the drawing."""
@@ -144,6 +161,8 @@ class Form:
     def front(self, points) -> np.ndarray:
         """The places on the face, from the front, that are at these points of the drawing."""
         p = np.asarray(points, float).reshape(-1, 2)
+        if self.side:
+            return p - self.centre
         f = self.weights(p)[:, :2]
         for _ in range(30):
             off = p - self.seen(f)
@@ -178,12 +197,14 @@ class Alike:
         #: One matrix a way, the points at rest and how far each other way is from them.
         self.columns = [whole[0], *(w - whole[0] for w in whole[1:])]
 
-    def values(self, weights: Mapping[str, object], frame=None) -> list[tuple]:
+    def values(self, weights: Mapping[str, object], frame=None, tall: float = 1.0) -> list[tuple]:
         """What its columns are multiplied by, the same for all outlines of one feature: `weights`, how much there is of each way but
-        the first; `frame`, the form's in a turn (`Form.frame`). The last is where all of it is."""
+        the first; `frame`, the form's in a turn (`Form.frame`); `tall`, how much farther up and down than drawn a way goes. The last is where all
+        of it is."""
         r, at = frame or ([[1.0, 0.0], [0.0, 1.0]], (0.0, 0.0))
         axes = [(r[0][k], r[1][k]) for k in range(len(r[0]))]
-        return axes + [(0.0, 0.0) if _none(weights[n]) else (weights[n] * a, weights[n] * b) for n in self.names[1:] for a, b in axes] + [tuple(at)]
+        ways = axes if tall == 1 else [(tall * a, tall * b) if k == 1 else (a, b) for k, (a, b) in enumerate(axes)]
+        return axes + [(0.0, 0.0) if _none(weights[n]) else (weights[n] * a, weights[n] * b) for n in self.names[1:] for a, b in ways] + [tuple(at)]
 
     def points(self, values) -> np.ndarray:
         """Its points in numbers."""
