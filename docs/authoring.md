@@ -74,7 +74,7 @@ Start with a `ValueTracker` even where `Rotating` or `MoveAlongPath` would do. T
 
 On Linux the finished video (a `master` preset) has motion blur in every frame with 3D in it, or with a drawing [in the world](#a-drawn-scene-with-depth), by a film camera's shutter, 180 degrees; frames of flat 2D alone are sharp, and so is all that the other commands and presets write. `--shutter-angle 180` gives any of these commands motion blur of that shutter length, in degrees: 360 is the whole frame. `--shutter-steps 1` is no blur anywhere, and `--shutter-steps N` a certain number of plain steps.
 
-`P.Scene(look="vivid")` says how the light on 3D surfaces becomes colour: `film`, the default, has contrast; `vivid` keeps a surface close to the colour you gave it; `soft` is low in contrast, as 3D was drawn before there were looks. Flat 2D colours are the same in all three. `P.Film(..., look=)` is for every scene of a film that states none, and `--look` on any of these commands shows them all in one look, whatever they state.
+`P.Scene(look="vivid")` says how the light on 3D surfaces becomes colour: `film`, the default, has contrast; `vivid` keeps a surface close to the colour you gave it; `soft` is low in contrast, as 3D was drawn before there were looks. A colour that carries a meaning, blood or a coded part, keeps it best in `vivid`: in `film` and `soft` a saturated colour goes pale in strong light, so that a scarlet reads as orange. Flat 2D colours are the same in all three. `P.Film(..., look=)` is for every scene of a film that states none, and `--look` on any of these commands shows them all in one look, whatever they state.
 
 ## Small scenes too
 

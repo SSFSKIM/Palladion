@@ -95,6 +95,38 @@ TEST(SceneFinish, WhatIsFixedToTheFrameLiesOverItAndTheRestUnderIt) {
   }
 }
 
+// Under a finish a lamp is brighter than white paper: every step of such a scene says from its first frame on that its light may
+// pass white, so that no frame begins to. What is fixed over the finish ends at white, and so does a scene whose
+// drawings have no such light.
+TEST(SceneFinish, ADrawingMayShineUnderItAndNothingOverItDoes) {
+  for (const bool shines : {true, false}) {
+    Shot x = shot();
+    Spans span{x.s, {x.s.t().root}};
+    if (shines) x.s.tween(x.square, P::Brightness, span(12, 4), constant({1}), constant({9})), x.s.base(x.title, P::Brightness, constant({3}));
+    else x.s.base(x.square, P::Brightness, constant({0.5}));
+    span.finish(32);
+    const auto b = build(x.s);
+    ASSERT_TRUE(b);
+    expect_same(shines ? "a lamp" : "no lamp", *b);
+    const auto o = open(*b);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    for (const eval::Shutter& shutter : {eval::Shutter{}, kEight})
+      for (std::int64_t f = 0; f < 32; ++f) {
+        const auto d = described(w, f, shutter);
+        ASSERT_TRUE(d);
+        EXPECT_EQ(d->above_white, shines) << f;
+        EXPECT_EQ(d->overlay_above, shines) << f;
+        for (const auto& step : d->overlay) EXPECT_EQ(step->above, shines) << f;
+        if (!shines || f < 17) continue;
+        EXPECT_EQ(d->overlay[0]->draws[2]->brightness, 9.0f) << f;  // after the plate, which other drawings lie over
+        ASSERT_TRUE(d->finish && d->finish->fixed) << f;
+        EXPECT_FALSE(d->finish->fixed->above) << f;
+        for (const Draw2* draw : d->finish->fixed->draws) EXPECT_EQ(draw->brightness, 1.0f) << f;
+      }
+  }
+}
+
 TEST(SceneFinish, FramesUnderItAreOneWhereItRestsAndNoneOfThemWithGrain) {
   for (const bool grain : {false, true}) {
     const auto b = built(true, grain);

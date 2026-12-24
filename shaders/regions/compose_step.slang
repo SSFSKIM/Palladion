@@ -3,7 +3,7 @@
 //
 // For a kernel in a module with NO_CONTRACT, compiled after the generated views.slang (ocioViewTransform). It declares
 // its push block `g` with `float* tables` (the linear background, the exposure where there is one, then the view transforms'
-// tables) and `uint flags` (HAS_VIEW, HAS_OVERLAY; bits 8 to 14 the view transform; EXPOSED). composite.h's composite_step::Inputs has the values.
+// tables) and `uint flags` (HAS_VIEW, HAS_OVERLAY; bits 8 to 13 the view transform; OVERLAY_ABOVE, EXPOSED). composite.h's composite_step::Inputs has the values.
 #include "../tier1/half16.slang"
 #include "overlay_record.slang"
 #include "overlay_over.slang"
@@ -18,12 +18,12 @@ struct View {
     DescriptorHandle<Texture2D<uint>> edge;
 };
 
-static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u, EXPOSED = 0x8000u;
+static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u, OVERLAY_ABOVE = 0x4000u, EXPOSED = 0x8000u;
 float ocioTableAt(uint i) { return g.tables[4u + i]; }
 float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
 float3 viewTransform(float3 x) {
-    if ((g.flags >> 8 & 0x7fu) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
-    return srgbDecode(ocioViewTransform(g.flags >> 8 & 0x7fu, x));
+    if ((g.flags >> 8 & 0x3fu) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
+    return srgbDecode(ocioViewTransform(g.flags >> 8 & 0x3fu, x));
 }
 // Under a finish's exposure the look sees its light so, and gives it back as light that has none: whoever finishes the picture
 // (finish_picture.slang) multiplies all of it by that, what is drawn too.
@@ -60,7 +60,7 @@ float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
     float3 B = ow.xyz / m;
     if (ow.w > 0.0) B += (ow.w / m) * toneMap(s.xyz / ow.w);
     if (ov.a == 0.0 && all(ov.o == 0.0)) return B;
-    return overlayOver(ov.o, ov.a, B);
+    return overlayOver(ov.o, ov.a, B, (g.flags & OVERLAY_ABOVE) != 0u);
 }
 
 // The shares of a pixel's four samples in its backdrop: what the overlay lets through at each.

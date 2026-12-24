@@ -964,6 +964,10 @@ struct SceneEvaluator::Impl {
   std::vector<std::uint32_t> fixes_entity;
   /// The mark of every frame of the scene (finish.h may_pass_white), and whether one may have grain.
   bool above_white = false, grain = false;
+  /// The mark of its overlays (finish.h may_shine); and the light of a draw in one: no more than white without it, and never
+  /// more of what is fixed over the finish.
+  bool shines = false;
+  double overlay_light(double v, bool is_fixed) const { return shines && !is_fixed ? std::max(v, 0.0) : std::clamp(v, 0.0, 1.0); }
   /// The nodes with entries (package.fbs Node.world), and per entry how it is laid out (LayoutMemo), at entry_at[layer] on.
   /// `in_world`: an entry stands in the world, so the camera is asked for its pose and its lens.
   std::vector<LayerPrep> layers;

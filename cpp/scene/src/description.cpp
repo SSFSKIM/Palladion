@@ -143,8 +143,16 @@ std::shared_ptr<const OverlayStep> take_over_finish(std::vector<std::shared_ptr<
     });
     if (from == count) continue;
     taken = true;
-    const auto part = [&](std::size_t first, std::size_t last) {
+    const auto part = [&](std::size_t first, std::size_t last, bool on_top) {
       std::vector<const Draw2*> draws(whole->draws.begin() + std::ptrdiff_t(first), whole->draws.begin() + std::ptrdiff_t(last));
+      std::vector<std::shared_ptr<const void>> held{whole};
+      if (on_top)  // over the finish nothing is above white
+        for (const Draw2*& d : draws)
+          if (d->brightness > 1) {
+            auto dimmed = std::make_shared<Draw2>(*d);
+            dimmed->brightness = 1;
+            held.push_back(dimmed), d = dimmed.get();
+          }
       std::vector<DrawGroup> groups;
       for (DrawGroup g : whole->groups)
         if (g.first >= first && g.last <= last && g.first < g.last) {
@@ -153,11 +161,11 @@ std::shared_ptr<const OverlayStep> take_over_finish(std::vector<std::shared_ptr<
           groups.push_back(g);
         }
       const bool in_view = std::ranges::any_of(draws, [](const Draw2* d) { return d->place == Place::InView; });
-      auto step = make_overlay_step(std::move(draws), {whole}, in_view ? whole->header : std::nullopt);
+      auto step = make_overlay_step(std::move(draws), std::move(held), in_view ? whole->header : std::nullopt);
       return groups.empty() ? step : with_groups(std::move(step), std::move(groups));
     };
-    steps[k] = part(0, from);
-    if (k == middle) over = part(from, count);
+    steps[k] = part(0, from, false);
+    if (k == middle) over = part(from, count, true);
   }
   if (taken && std::ranges::all_of(steps, [&](const auto& s) { return s->hash == steps[0]->hash; })) steps.resize(1);
   return over;
@@ -169,14 +177,14 @@ SeenLayer make_seen_layer(SeenLayer l) {
 }
 
 namespace {
-Hash step_hash(const OverlayStep& s) { return overlay_step_hash(s.header, s.list, nullptr, s.base, s.groups, s.over_scene); }
+Hash step_hash(const OverlayStep& s) { return overlay_step_hash(s.header, s.list, nullptr, s.base, s.groups, s.over_scene, s.above); }
 
 // `step` but for what `change` does to it, its order shared and not copied.
 std::shared_ptr<const OverlayStep> changed(std::shared_ptr<const OverlayStep> step, auto&& change) {
   auto s = std::make_shared<OverlayStep>();
   s->header = step->header;
   s->base = step->base;
-  s->over_scene = step->over_scene;
+  s->over_scene = step->over_scene, s->above = step->above;
   s->groups = step->groups;
   s->draws = step->draws;
   s->list = step->list;
@@ -208,6 +216,15 @@ void mark_over_scene(FrameDescription& d) {
   if (!has_scene(d)) return;
   for (auto& s : d.overlay)
     if (s && !s->over_scene && shows_blurs(*s)) s = with_over_scene(std::move(s));
+}
+
+std::shared_ptr<const OverlayStep> with_above(std::shared_ptr<const OverlayStep> step) {
+  return changed(std::move(step), [&](OverlayStep& s) { s.above = true; });
+}
+void mark_above(FrameDescription& d) {
+  if (!d.overlay_above) return;
+  for (auto& s : d.overlay)
+    if (s && !s->above) s = with_above(std::move(s));
 }
 
 std::vector<Section> sections(const FrameDescription& d) {
@@ -349,9 +366,9 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   d->world = std::move(world_);
   d->overlay = std::move(overlay_);
   d->pins = std::move(pins_);
-  mark_over_scene(*d);
   d->effects = std::move(effects_);
-  d->finish = std::move(finish_), d->above_white = above_white_;
+  d->finish = std::move(finish_), d->above_white = above_white_, d->overlay_above = overlay_above_;
+  mark_over_scene(*d), mark_above(*d);
   seal(*d);
   *this = DescriptionBuilder{};
   return d;
@@ -772,11 +789,12 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         whole = false;
         continue;
       }
-      in.draw2(at + ".draws[" + std::to_string(j) + "]", *s->draws[j]);
+      in.draw2(at + ".draws[" + std::to_string(j) + "]", *s->draws[j], d.overlay_above ? std::numeric_limits<float>::max() : 1);
     }
     if (whole) {
       in.check(at + ".list", s->list, overlay_list_hash(s->draws), "list hash");
       in.check(at, s->hash, step_hash(*s), "hash");
+      if (s->above != d.overlay_above) in.fail(at + ".above", "is not the frame's");
       if (s->over_scene != (has_scene(d) && shows_blurs(*s)))
         in.fail(at + ".over_scene", s->over_scene ? "set without a blurred picture over 3D" : "absent under a blurred picture over 3D");
     }

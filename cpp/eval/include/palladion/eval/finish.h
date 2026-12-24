@@ -21,6 +21,9 @@ bool check_finish(const schema::ScenePackage& package, ir::Diagnostics& diagnost
 /// Of a scene with a finish that may change something at some time: whether its picture may be brighter than white
 /// before that (snapshot.fbs FinishSection.above_white).
 bool may_pass_white(const schema::Composition& composition);
+/// The other mark of a scene: it has a finish that may change something, and its drawings may pass white by a brightness above 1
+/// or by light that is added (snapshot.fbs FinishSection.overlay_above).
+bool may_shine(const schema::Composition& composition);
 
 /// Whether a finish can have grain at some time: no frame of the scene is then known to equal its neighbour.
 bool may_have_grain(const schema::Composition& composition);

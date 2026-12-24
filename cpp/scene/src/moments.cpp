@@ -107,7 +107,8 @@ Draw2 between(const Pair& pair, int sixteenths) {
   d.width_in_view = shown(a.width_in_view, b.width_in_view, t);
   for (std::size_t k = 0; k < 4; ++k) d.color[k] = std::clamp(k == 3 ? shown(a.color[k], b.color[k], t) : mix(a.color[k], b.color[k], t), 0.f, 1.f);
   d.opacity = std::min(shown(a.opacity, b.opacity, t), 1.f);
-  d.brightness = std::clamp(mix(a.brightness, b.brightness, t), 0.f, 1.f);
+  d.brightness = std::max(mix(a.brightness, b.brightness, t), 0.f);
+  if (a.brightness <= 1 && b.brightness <= 1) d.brightness = std::min(d.brightness, 1.f);  // what stays below white doesn't pass it on the way
   if (a.gradient) {
     const Gradient &x = *a.gradient, &y = *b.gradient;
     d.gradient = std::make_shared<const Gradient>(Gradient{x.stops, x.spread, mix(x.place, y.place, t), mix(x.from, y.from, t), mix(x.to, y.to, t),
@@ -534,6 +535,7 @@ std::vector<std::shared_ptr<const OverlayStep>> overlay_moments(const FrameDescr
       step = make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(made)), a}, header);
       if (a->base) step = with_base(std::move(step), *a->base);
       if (a->over_scene) step = with_over_scene(std::move(step));
+      if (a->above) step = with_above(std::move(step));
     }
     if (!a->groups.empty()) {
       std::vector<DrawGroup> groups = a->groups;

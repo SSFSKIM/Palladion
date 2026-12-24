@@ -279,9 +279,10 @@ const FrontData& FrameData::lay_out(Slot& own, const regions::FrameContext& cont
     auto& u = s->front.upload;
     try {
       const DrawnLayers::Picture* p = s->picture;
+      const bool above = p ? pictures_->above() : drawn()->overlay.at(s->front.step)->above;  // as CpuFrame has it
       u = bin::build(p ? *p->frame : *drawn(), s->front.step, int(p ? p->width : context.settings.output_width),
                      int(p ? p->height : context.settings.output_height), context.resources, kCurveTolerance, paths_.get(), true,
-                     soft_.get(), &resident_, p ? p->read() : read(s->front.step), p && pictures_->folds(), {}, p && pictures_->above());
+                     soft_.get(), &resident_, p ? p->read() : read(s->front.step), p ? pictures_->folds() : above, {}, above);
     } catch (const std::exception& e) {
       u = {};
       u.refusal = *e.what() ? e.what() : "coverage2d: a step could not be laid out";

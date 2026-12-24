@@ -277,10 +277,10 @@ void set_blend(S::Draw2DT& d, const NodePrep& p) {
 
 /// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its
 /// gradient paints nothing. `q0`: the point its geometry is re-based about, as its maps are.
-bool painted(S::Draw2DT& d, const EvaluatedNode& n, const NodePrep& p, S::PropertyId color, float alpha,
+bool painted(const SceneEvaluator::Impl& e, S::Draw2DT& d, const EvaluatedNode& n, const NodePrep& p, S::PropertyId color, float alpha,
              const std::array<double, 2>* q0) {
   set_blend(d, p);
-  if (p.part != S::Part::Clip) set_light(d, clamp01(n.brightness));
+  if (p.part != S::Part::Clip) set_light(d, e.overlay_light(n.brightness, e.fixed(p.entity)));
   const auto solid = [&](const std::array<double, 4>& c, float a) {
     S::SolidPaintT paint;
     paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), a);
@@ -560,7 +560,7 @@ class Realizer {
         const std::array<double, 6> to = from.map ? after(*from.map, affine2(m)) : affine2(m);
         m[0] = to[0], m[1] = to[1], m[4] = to[2], m[5] = to[3], m[12] = to[4], m[13] = to[5];
         draws(n, i, times_[k], m, out);
-        for (std::size_t d = before; d < out.size() && prep(i).part != S::Part::Clip; ++d) set_light(*out[d], from.lit ? x.light : clamp01(x.light));
+        for (std::size_t d = before; d < out.size() && prep(i).part != S::Part::Clip; ++d) set_light(*out[d], from.lit ? x.light : e_.overlay_light(x.light, e_.fixed(prep(i).entity)));
       }
       drawn(i, x.m, x.opacity, std::uint32_t(out.size() - before));
     };
@@ -698,7 +698,7 @@ class Realizer {
       paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), f32(clamp01(a)));
       d->paint.Set(std::move(paint));
       set_blend(*d, prep(i));
-      set_light(*d, clamp01(n.brightness));
+      set_light(*d, e_.overlay_light(n.brightness, e_.fixed(prep(i).entity)));
       d->opacity = f32(clamp01(n.within));
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
@@ -770,7 +770,7 @@ class Realizer {
     const std::array<double, 6>& to_scene = in.to_scene;
     auto write = [&](RebaseDecision::Draw draw, S::PropertyId color, float alpha, bool is_fill) {
       auto r = std::make_unique<S::Draw2DT>();
-      if (!painted(*r, n, prep(i), color, alpha, &draw.q0)) return;
+      if (!painted(e_, *r, n, prep(i), color, alpha, &draw.q0)) return;
       r->entity = prep(i).entity;
       r->geometry.Set(std::move(draw.points));
       r->transform = affine2f(rebased_affine(in.world, draw.q0));
@@ -824,7 +824,7 @@ class Realizer {
     constexpr float identity[6] = {1, 0, 0, 1, 0, 0};
     const S::Affine2f at(flatbuffers::span<const float, 6>{identity});
     auto d = std::make_unique<S::Draw2DT>();
-    painted(*d, n, prep(i), S::PropertyId::FillColor, 1, nullptr);
+    painted(e_, *d, n, prep(i), S::PropertyId::FillColor, 1, nullptr);
     d->entity = prep(i).entity;
     d->geometry.Set(S::InlinePathT{});
     d->transform = std::make_unique<S::Affine2f>(at);
@@ -871,7 +871,7 @@ class Realizer {
     }
     auto make = [&](S::PropertyId color, float alpha) {
       auto d = std::make_unique<S::Draw2DT>();
-      if (!painted(*d, n, prep(i), color, alpha, nullptr)) return std::unique_ptr<S::Draw2DT>();
+      if (!painted(e_, *d, n, prep(i), color, alpha, nullptr)) return std::unique_ptr<S::Draw2DT>();
       d->entity = prep(i).entity;
       d->geometry = *geom;
       d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(m));
@@ -1372,7 +1372,7 @@ std::vector<std::uint8_t> finished(const SceneEvaluator::Impl& e, const FrameLay
   s->finish = std::make_unique<S::FinishSectionT>();
   S::FinishSectionT& f = *s->finish;
   const FinishNumbers v = n.value_or(FinishNumbers{});
-  f.above_white = e.above_white;
+  f.above_white = e.above_white, f.overlay_above = e.shines;
   f.bloom = v.bloom, f.bloom_from = v.bloom_from, f.halation = v.halation;
   f.contrast = v.contrast, f.contrast_around = v.contrast_around, f.saturation = v.saturation;
   f.tint_darks = std::make_unique<S::Vec3f>(v.tint_darks[0], v.tint_darks[1], v.tint_darks[2]);
@@ -1393,6 +1393,8 @@ std::vector<std::uint8_t> finished(const SceneEvaluator::Impl& e, const FrameLay
       auto over = std::make_unique<S::OverlayStepT>();
       over->draws.assign(std::make_move_iterator(step.draws.begin() + std::ptrdiff_t(from)), std::make_move_iterator(step.draws.end()));
       step.draws.resize(from);
+      for (auto& d : over->draws)
+        if (d->brightness && *d->brightness > 1) d->brightness = flatbuffers::nullopt;  // over the finish nothing is above white
       const auto by = std::uint32_t(from);
       for (const S::DrawGroup& g : step.groups)
         if (g.first() >= from)

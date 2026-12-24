@@ -509,7 +509,7 @@ bool Preparer::run() {
   e_.effects = comp_->effects() && comp_->effects()->size() > 0;
   if (comp_->nodes() && comp_->finish() < comp_->nodes()->size()) {
     e_.finish = std::int32_t(comp_->finish());
-    e_.above_white = may_pass_white(*comp_), e_.grain = may_have_grain(*comp_);
+    e_.shines = may_shine(*comp_), e_.above_white = e_.shines || may_pass_white(*comp_), e_.grain = may_have_grain(*comp_);
   }
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
   e_.view_group = comp_->view_group();  // a node, or none (validate_expressions' check_view_group)

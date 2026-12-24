@@ -410,7 +410,7 @@ TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
         }
         const auto d = w.square(parent, pick(2) ? 0.1 : 0);
         if (!still) moving(d);
-        if (pick(4) == 0) s.base(d, P::Brightness, constant({bright ? real(0, 5) : real(0, 1)}));
+        if (pick(4) == 0) s.base(d, P::Brightness, constant({bright || seed % 3 == 0 ? real(0, 5) : real(0, 1)}));
       }
     };
     for (int n = 0; n < 5; ++n) {

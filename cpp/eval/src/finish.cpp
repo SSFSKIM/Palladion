@@ -122,12 +122,29 @@ bool check_finish(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
-bool may_pass_white(const S::Composition& comp) {
-  if (!named(comp) || !comp.effects() || comp.effects()->size() == 0) return false;
+static bool may_change(const S::Composition& comp) {
   using enum P;
   for (const auto& [p, v] : {std::pair{Bloom, 0.0}, {Halation, 0.0}, {Contrast, 1.0}, {Saturation, 1.0}, {TintDarks, 0.0}, {TintLights, 0.0}, {Grain, 0.0}, {Exposure, 0.0}})
     if (!always(comp, p, v)) return true;
   return false;
+}
+
+bool may_pass_white(const S::Composition& comp) { return named(comp) && comp.effects() && comp.effects()->size() && may_change(comp); }
+
+bool may_shine(const S::Composition& comp) {
+  if (!named(comp) || !may_change(comp)) return false;
+  if (const auto* nodes = comp.nodes())
+    for (const S::Node* n : *nodes) {
+      if (n->blend() == S::BlendMode::Plus) return true;
+      if (const auto* props = n->properties())
+        for (const S::Property* x : *props)
+          if (x->id() == P::Brightness) {
+            const S::Constant* c = x->value_as_Constant();
+            if (!c || !c->values() || std::ranges::any_of(*c->values(), [](double v) { return v > 1; })) return true;
+          }
+    }
+  const auto* tracks = comp.tracks();
+  return tracks && std::ranges::any_of(*tracks, [](const S::Track* t) { return t->property() == P::Brightness; });
 }
 
 bool may_have_grain(const S::Composition& comp) { return !always(comp, P::Grain, 0); }

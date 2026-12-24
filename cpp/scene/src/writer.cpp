@@ -307,13 +307,14 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     f->hash = finish_hash(*f);
     d->finish = std::move(f);
   }
-  d->above_white = e_.above_white;
+  d->above_white = e_.above_white, d->overlay_above = e_.shines;
   if (std::any_of(incomplete_.begin(), incomplete_.end(), [](const eval::IncompleteDraw& x) { return !x.drawn; }) ||
       (ctx_.stand && !ctx_.stand->faults().empty()))
     return nullptr;
   if (e_.blends && needs_base(*d))
     for (auto& s : d->overlay) s = with_base(std::move(s), d->view->background);
   if (e_.pictures) mark_over_scene(*d);
+  mark_above(*d);
   std::vector<Hash> steps;
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
@@ -888,7 +889,7 @@ void Writer::lattice(const R& r, std::vector<Draw2>& out, const Scene* scene, st
     d.color = held(n[P::StrokeColor], clamp01(a));
     d.blend = prep(i).draw_blend();
     d.opacity = f32(clamp01(n.within));
-    d.brightness = f32(clamp01(n.brightness));
+    d.brightness = f32(e_.overlay_light(n.brightness, e_.fixed(d.entity)));
     d.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
     d.stroke = Stroke{f32(w), prep(i).join, prep(i).cap, miter_of(prep(i))};
     out.push_back(std::move(d));
@@ -933,7 +934,7 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
   // A blurred picture has the light of its source too; a tinted one, as a glow, that of whoever shows it alone
   // (EvaluatedPaint::brightness is 1).
   if (use && *use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) light *= (*use)->brightness;
-  d.brightness = f32(within_white ? clamp01(light) : light);
+  d.brightness = f32(within_white ? e_.overlay_light(light, e_.fixed(prep(i).entity)) : light);
   if (!use || !*use) {
     d.color = held(n[color], alpha);
     return true;
@@ -3023,6 +3024,7 @@ std::shared_ptr<const FrameDescription> Writer::layered(const std::shared_ptr<co
     if (d->finish && fixes()) take_over_finish(step, [&](std::uint32_t entity) { return fixed(entity); });
     out->overlay[k] = before->base ? with_base(std::move(step[0]), *before->base) : std::move(step[0]);
   }
+  mark_above(*out);
   if (std::ranges::all_of(out->overlay, [&](const auto& s) { return s->hash == out->overlay[0]->hash; })) out->overlay.resize(1);
   std::vector<Hash> steps;
   for (const auto& s : out->overlay) steps.push_back(s->hash);

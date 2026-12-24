@@ -284,9 +284,9 @@ struct Checker {
     }
   }
 
-  void draws2d(const At& path, const flatbuffers::Vector<flatbuffers::Offset<S::Draw2D>>* v) {
+  void draws2d(const At& path, const flatbuffers::Vector<flatbuffers::Offset<S::Draw2D>>* v, float most = 1) {
     if (v == nullptr) return;
-    for (flatbuffers::uoffset_t i = 0; i < v->size(); ++i) draw2d(path[i], *v->Get(i));
+    for (flatbuffers::uoffset_t i = 0; i < v->size(); ++i) draw2d(path[i], *v->Get(i), most);
   }
 
   /// The layers in the world (snapshot.fbs SeenLayer).
@@ -557,6 +557,7 @@ struct Checker {
     if (!spreads && f.bloom_from() != base.bloom_from) fail(at(".bloom_from"), "stated where nothing glows");
     if (f.contrast() == 1 && f.contrast_around() != base.contrast_around) fail(at(".contrast_around"), "stated without a contrast");
     if (!grain && f.time() != 0) fail(at(".time"), "stated without grain");
+    if (f.overlay_above() && !f.above_white()) fail(at(".overlay_above"), "stated where the picture may not pass white");
     const S::OverlayStep* s = f.fixed();
     if (!spreads && !tints && !grain && f.contrast() == 1 && f.saturation() == 1 && f.exposure() == 1 && (s || !f.above_white()))
       fail(at, "changes nothing; the section is then absent, or only says that the picture may pass white");
@@ -568,11 +569,12 @@ struct Checker {
     if (s->base()) fail(fixed(".base"), "present; these draws lie on the finished picture");
   }
 
-  void overlay(const At& at, const S::OverlaySection& o) {
+  /// `above`: its light may pass white (FinishSection.overlay_above).
+  void overlay(const At& at, const S::OverlaySection& o, bool above) {
     tables<S::OverlayStep>(at(".steps"), o.steps());
     if (const auto* steps = o.steps())
       for (flatbuffers::uoffset_t i = 0; i < steps->size(); ++i) {
-        draws2d(at(".steps")[i](".draws"), steps->Get(i)->draws());
+        draws2d(at(".steps")[i](".draws"), steps->Get(i)->draws(), above ? std::numeric_limits<float>::max() : 1);
         groups(at(".steps")[i](".groups"), *steps->Get(i));
       }
   }
@@ -619,7 +621,7 @@ Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t sh
   if (snapshot.world()) c.world(At{nullptr, "world"}, *snapshot.world());
   if (snapshot.finish()) c.finish(At{nullptr, "finish"}, *snapshot.finish());
   if (c.present(overlay, snapshot.overlay())) {
-    c.overlay(overlay, *snapshot.overlay());
+    c.overlay(overlay, *snapshot.overlay(), snapshot.finish() && snapshot.finish()->overlay_above());
     if (snapshot.world() && snapshot.overlay()->steps() && snapshot.overlay()->steps()->size() != 1)
       c.fail(overlay(".steps"), "more than one in a frame with a layer in the world, which has one instant");
     if (const auto* steps = snapshot.overlay()->steps()) {

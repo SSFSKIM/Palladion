@@ -47,4 +47,4 @@
 #     world and Draw2D.brightness.
 # 55: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
 version = 55
-fingerprint = "9c25b99875889cfef4e7a1d48b4c0b4151d835bc7c2bec2df535e626fc9c32ce"
+fingerprint = "3d649996758b9a9646f37473f3d8a7199a82a0f8036cfa3c325611aaf1c1451b"

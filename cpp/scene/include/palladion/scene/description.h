@@ -582,6 +582,7 @@ struct OverlayStep {
   std::optional<OverlayHeader> header;
   std::optional<Vec3> base;
   bool over_scene = false;  // it shows blurred pictures over 3D, whose alphas then differ inside a pixel
+  bool above = false;       // its light may pass white (FrameDescription::overlay_above)
   std::vector<DrawGroup> groups;
   std::span<const Draw2* const> draws;
   std::vector<std::shared_ptr<const void>> blocks;
@@ -700,6 +701,9 @@ struct FrameDescription {
   std::shared_ptr<const Finish> finish;
   /// One for all frames of a scene: the picture may be brighter than white before its finish (snapshot.fbs).
   bool above_white = false;
+  /// The overlay itself may pass white (snapshot.fbs FinishSection.overlay_above), and each of its steps says so
+  /// (OverlayStep::above): never without `above_white`.
+  bool overlay_above = false;
   /// sections_digest over the above.
   Hash digest;
   /// What the producer pins beyond the sections (the opened scene).
@@ -776,7 +780,7 @@ class DescriptionBuilder {
   void effect(ShaderCall c);
   /// The frame's finish. Its hash is made here.
   void finished(Finish f);
-  void above_white(bool may) { above_white_ = may; }
+  void above_white(bool may, bool overlay = false) { above_white_ = may, overlay_above_ = overlay; }
   void pin(std::shared_ptr<const void> p);
 
   /// The description; the builder is left empty.
@@ -792,7 +796,7 @@ class DescriptionBuilder {
   std::vector<std::shared_ptr<const OverlayStep>> overlay_;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;
   std::shared_ptr<const Finish> finish_;
-  bool above_white_ = false;
+  bool above_white_ = false, overlay_above_ = false;
   std::vector<std::shared_ptr<const void>> pins_;
 };
 
@@ -839,6 +843,9 @@ std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> 
 /// The frame's steps that show a blurred picture where the frame has 3D, marked so (OverlayStep::over_scene).
 void mark_over_scene(FrameDescription& d);
 std::shared_ptr<const OverlayStep> with_over_scene(std::shared_ptr<const OverlayStep> step);
+/// The frame's steps marked as `overlay_above` says (OverlayStep::above).
+void mark_above(FrameDescription& d);
+std::shared_ptr<const OverlayStep> with_above(std::shared_ptr<const OverlayStep> step);
 
 /// `step` with `groups` over its draws, its order shared and not copied.
 std::shared_ptr<const OverlayStep> with_groups(std::shared_ptr<const OverlayStep> step, std::vector<DrawGroup> groups);

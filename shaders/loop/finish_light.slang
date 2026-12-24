@@ -39,7 +39,7 @@ struct LightPush {
 };
 [[vk::push_constant]] ConstantBuffer<LightPush> gPush;
 #define gLight (*(LightParams*)gPush.p)
-static const uint GLASS = 4u, GLASS_MOVES = 8u;
+static const uint GLASS = 4u, GLASS_MOVES = 8u, ABOVE = 16u;  // above: overlayOver's
 
 // What compose_step.slang asks of its kernel. Its own look and its background are not used here.
 struct Unused { float* tables; uint flags; };
@@ -67,10 +67,7 @@ float3 lightAt(uint2 at, uint2 xy, bool inFrame) {
         if (most * ow.w + max(max(B.x, B.y), B.z) * gLight.exposure <= gLight.level && all(ov.o == 0.0)) return float3(0.0);
         B += ow.w * lookLight(gLight.flags >> 8, light) / gLight.exposure;
     }
-    if (ov.a != 0.0 || any(ov.o != 0.0)) {
-        const float3 below = srgbEncode(B), sum = ov.o + (1.0 - ov.a) * below;
-        B = srgbDecode(any(ov.o > ov.a) ? min(sum, select(B > 1.0, max(below, 1.0), float3(1.0))) : sum);
-    }
+    if (ov.a != 0.0 || any(ov.o != 0.0)) B = overlayOver(ov.o, ov.a, B, (gLight.flags & ABOVE) != 0u);
     return B * gLight.exposure;
 }
 

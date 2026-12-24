@@ -518,7 +518,7 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
       f.fixed = own_overlay_step(std::move(*draws), in.groups(s->groups()));
     }
     if (static_cast<const eval::FinishNumbers&>(f) != eval::FinishNumbers{} || f.fixed) out.finished(std::move(f));
-    out.above_white(x->above_white());
+    out.above_white(x->above_white(), x->overlay_above());
   }
   return out.finish();
 }
@@ -685,7 +685,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     x.tint_darks = vec3f(f.tint_darks), x.tint_lights = vec3f(f.tint_lights);
     x.grain = f.grain, x.exposure = f.exposure, x.time = f.time;
     if (f.fixed) x.fixed = written(f.fixed);
-    x.above_white = d.above_white;
+    x.above_white = d.above_white, x.overlay_above = d.overlay_above;
   }
   const auto blends = [](const auto& o) {
     return ir::blends_with_ground(

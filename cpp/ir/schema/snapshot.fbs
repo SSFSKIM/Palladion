@@ -390,6 +390,9 @@ table FinishSection {
   /// shows. One for every frame of a scene, so that no frame of it begins to. Such is that of a scene with a layer
   /// that may stand in the world, and that of one with a FrameFinish and shaders of its own (Composition.effects).
   above_white:bool (id: 12);
+  /// The overlay's own light may pass white: a draw of it then has a brightness above 1, and what is added by Plus goes on.
+  /// One for every frame of a scene too: of one with a FrameFinish where something in it can. Never of `fixed`.
+  overlay_above:bool (id: 13);
 }
 
 table FrameSnapshot {

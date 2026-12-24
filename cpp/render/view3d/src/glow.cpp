@@ -43,7 +43,7 @@ struct Push {
   U row0 = 0, rows = 0;
 };
 static_assert(sizeof(Push) == loop::shaders::push::finish_light::gPush::size);
-constexpr U kHasOverlay = 2, kGlass = 4, kGlassMoves = 8, kLookShift = 8;  // finish_light.slang's
+constexpr U kHasOverlay = 2, kGlass = 4, kGlassMoves = 8, kAbove = 16, kLookShift = 8;  // finish_light.slang's
 constexpr std::uint64_t kSumWords = 10;
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
@@ -175,6 +175,7 @@ Implementation implementation(bool two) {
     const std::string_view shown = ir::shown_by(f.settings.view_transform, f.description->view->look);
     for (const ir::Look& l : ir::kLooks)
       if (l.view_transform == shown) p.flags |= U(l.id) << kLookShift;
+    if (f.description->overlay_above) p.flags |= kAbove;
     p.extent = c.width | c.height << 16;
     p.level = n.params[0].f[0], p.exposure = n.params[1].f[0];
     const TableRow row = c.table(*e);
