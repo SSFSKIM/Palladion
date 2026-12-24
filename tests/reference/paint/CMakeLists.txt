@@ -7,7 +7,7 @@ pld_library(pld_reference_paint_points SOURCES src/point_picture.cpp src/point_w
 pld_test(pld_reference_paint_test
   SOURCES tests/random_picture.cpp tests/agree_test.cpp tests/world_test.cpp tests/slant_test.cpp
   DEPS pld_reference_paint_points LABELS reference)
-# The random pictures take a minute or two each family: side by side.
+# The random pictures take most of the time: a family each, side by side.
 set_tests_properties(pld_reference_paint_test PROPERTIES ENVIRONMENT "GTEST_FILTER=-Agree.*:Blur.AnyPicture:World.Still:World.Moving:Slant.Still:Slant.Moving")
 foreach(family Agree.Fills Agree.Strokes Agree.Gradients Agree.Groups Agree.Images
         Agree.BlurredImages Agree.Blurs Blur.AnyPicture World.Still World.Moving Slant.Still Slant.Moving)

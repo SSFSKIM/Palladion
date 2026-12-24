@@ -1040,7 +1040,7 @@ bool check_lens(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
-/// The PlaceIn reads: of two 2D nodes that may stand alike.
+/// The PlaceIn reads: of two 2D nodes.
 bool check_places(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const schema::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
@@ -1053,15 +1053,6 @@ bool check_places(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     std::int32_t m = std::int32_t(i);
     while (m >= 0 && nodes->Get(std::uint32_t(m))->embedding() == schema::Embedding::Inherit) m = nodes->Get(std::uint32_t(m))->parent();
     return m >= 0 && nodes->Get(std::uint32_t(m))->embedding() != schema::Embedding::Screen;
-  };
-  // The ways it may stand, a bit each.
-  const auto ways = [&](std::uint32_t i) {
-    const auto bit = [](schema::Stands s) { return 1u << unsigned(s); };
-    const std::int32_t l = layer_holding(*comp, i);
-    if (l < 0) return bit(comp->view_group() < nodes->size() && layout_space(*comp, i) == kWorldFrame ? schema::Stands::Fixed : schema::Stands::Flat);
-    unsigned out = bit(schema::Stands::Flat);
-    for (const schema::WorldLayer* e : *nodes->Get(std::uint32_t(l))->world()) out |= bit(e->stands());
-    return out;
   };
   for (std::uint32_t r = 0; r < comp->reads()->size(); ++r) {
     const schema::Read& e = *comp->reads()->Get(r);
@@ -1076,8 +1067,6 @@ bool check_places(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     };
     if (const bool lamp = solid(e.node()); lamp || solid(e.frame()))
       refuse("and node " + std::to_string(lamp ? e.node() : e.frame()) + " is not drawn in 2D on the screen; in 3D, World reads give places");
-    else if ((ways(e.node()) & ways(e.frame())) == 0)
-      refuse("which never stand alike: two that both stand in the world, both lie flat or are both fixed have a place for one another");
   }
   return ok;
 }

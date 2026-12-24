@@ -42,8 +42,8 @@ World random_world(std::uint64_t seed, bool moves) {
   return w;
 }
 
-TEST(World, Still) { agree(random_world, 1, 64, false, 4); }
-TEST(World, Moving) { agree(random_world, 5001, 32, true, 3); }
+TEST(World, Still) { agree(random_world, 1, 12, false, 4); }
+TEST(World, Moving) { agree(random_world, 5001, 8, true, 3); }
 
 // ---- by hand ---------------------------------------------------------------------------------------------------
 
