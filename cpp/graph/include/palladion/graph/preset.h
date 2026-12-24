@@ -25,8 +25,7 @@ std::optional<gpu::DeviceClass> gpu_class(schema::DeviceClass c);
 /// Whether the schema names the layer's class `c` (so that schema_class does not truncate it or map it to `unset`).
 bool named_class(gpu::DeviceClass c);
 
-/// The built-in presets keep the present path's four names and settings ("preview", "master-1080p", "master-4k",
-/// "shared"; cpp/rhi's builtinPreset, which a test compares with these). Their lines are the registry's, except
+/// The built-in presets are "preview", "master-1080p", "master-4k" and "shared". Their lines are the registry's, except
 /// "shared"'s, which pins each kind to one group with a member on every class (the first whose members need nothing,
 /// else the first), on every class's line; and except the line of kExprSurface, whose group the preset's own evaluator
 /// names (expr_group), whatever line the registry holds for it. "shared" keeps its rule there, and has to arrive at the

@@ -139,11 +139,19 @@ def _computed(values) -> ManimColor:
 
 def srgb_to_linear(c: Color) -> tuple[float, float, float]:
     """The sRGB transfer function inverted: for scene-referred (lit) materials."""
+    if isinstance(c, LiveColor):
+        from palladion import expr as X
+
+        return tuple(X.where(x <= 0.04045, x / 12.92, X.maximum((x + 0.055) / 1.055, 0.0) ** 2.4) for x in map(X.lift, c))
     return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
 
 
 def linear_to_srgb(c) -> ManimColor:
     """The sRGB transfer function: a lit material's linear reflectance as a colour."""
+    if _live(c):
+        from palladion import expr as X
+
+        return LiveColor(X.where(x <= 0.0031308, 12.92 * x, 1.055 * X.maximum(x, 0.0) ** (1 / 2.4) - 0.055) for x in map(X.lift, c))
     return _computed([12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055 for x in _triple(c)])
 
 

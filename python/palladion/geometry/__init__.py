@@ -4,6 +4,8 @@ points (C3 V4; AD4). Each module mirrors one of Manim CE 0.20.1's and is a port 
 
 from .arc import *  # noqa: F401,F403
 from .arc import __all__ as _arc
+from .boundary import *  # noqa: F401,F403
+from .boundary import __all__ as _boundary
 from .brace import *  # noqa: F401,F403
 from .brace import __all__ as _brace
 from .dashed import *  # noqa: F401,F403
@@ -23,4 +25,4 @@ from .shapes import __all__ as _shapes
 from .tips import *  # noqa: F401,F403
 from .tips import __all__ as _tips
 
-__all__ = [*_arc, *_line, *_polygram, *_tips, *_shape_matchers, *_frame, *_labeled, *_brace, *_dashed, *_shapes]
+__all__ = [*_arc, *_line, *_polygram, *_tips, *_shape_matchers, *_frame, *_labeled, *_brace, *_dashed, *_boundary, *_shapes]

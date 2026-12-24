@@ -68,8 +68,8 @@ inline graph::BuildResult picture_graph(const graph::RegistrySnapshot& s, const 
 // ---- The NV12 rounding witnesses (the frame loop plan, M4's entry item "the NV12 conversion's rounding witnesses") ---
 //
 // The conversion reads the picture, not an RGBA8 texture, so S16 states which of the two choices survive: R'G'B' is
-// normalized by division (code / 255, N3's unorm8Value), and each destination keeps the present converter's chroma
-// addition order (the readback bytes csBuffer's (a + c) + (b + d), the planes csPlanes' row by row). Each witness
+// normalized by division (code / 255, N3's unorm8Value), and each destination has its own chroma addition
+// order (the readback bytes (a + c) + (b + d), the planes row by row). Each witness
 // separates the two choices of one by a code: (1) RGB8 (9, 198, 149) gives Y = 148 by division and 149 by the
 // reciprocal; (2) the block (45, 116, 103), (166, 147, 28) / (165, 180, 171), (19, 220, 122) gives Cb = 109 summed by
 // columns and 108 row by row.

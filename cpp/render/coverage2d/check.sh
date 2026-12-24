@@ -2,7 +2,7 @@
 # N5's composite on a GPU, from the checkout root inside tools/env:
 #   cpp/render/coverage2d/check.sh ARTIFACTS check|times [CAPTURE...]
 # check: every pixel, id and work count, validated, on each executor of the
-# host. times: the node's GPU time beside today's node's (a booked window).
+# host. times: the node's GPU time (a booked window).
 set -euo pipefail
 out=${1:?artifacts} mode=${2:?check|times}
 shift 2
