@@ -8,9 +8,10 @@ struct Light {                                     // means, pre-exposed, the su
     H3 matte; H mattes;                            // and the standard error of the mean's luminance
     H3 mirrored; H mirroreds;
     H n, near;                                     // paths it is worth; the mean of 1 / the distance to what they met first
+    H moves, pair;                                 // by how much what is mirrored shifts in a frame, as an angle; of a change: the later view's weight in it (light of unlike pairs is not to be mixed)
 };
 struct Sum { float3 lamps, matte, mirrored; float mattes, mirroreds, near, n; };  // of paths; mattes, mirroreds: of the luminance's square
-struct Frame { Vis* vis; Geo* geo; Light* light; uint frame, width, height; float share; uint slot; float mix; };
+struct Frame { Vis* vis; Geo* geo; Light* light; uint frame, width, height; float share; uint slot; float mix; float4* cells; };  // cells: the cells' light at its time, if that is kept
 
 float3 eyeRayOf(Camera c, float2 part) { return c.ahead + c.across * (part.x - 0.5) + c.down * (part.y - 0.5); }
 float3 eyeRay(Camera c, float2 px) { return eyeRayOf(c, px / float2(S->width, S->height)); }
@@ -152,15 +153,15 @@ void csPut(uint3 t : SV_DispatchThreadID) {
 struct Taken {                                     // sums, by weight
     float3 matte, mirrored;
     float2 errors;
-    float near, sum, squares;
-    [mutating] void add(Taken o) { matte += o.matte, mirrored += o.mirrored, errors += o.errors, near += o.near, sum += o.sum, squares += o.squares; }
+    float near, moves, sum, squares;
+    [mutating] void add(Taken o) { matte += o.matte, mirrored += o.mirrored, errors += o.errors, near += o.near, moves += o.moves, sum += o.sum, squares += o.squares; }
     Light mean() {
         Light o = {};
         if (!(sum > 0.0)) return o;
         // Each tap's paths stand for themselves, so what they are worth together is (sum of weights)^2 / sum of (weight^2 / paths).
         const float by = 1.0 / sum;
         const float2 e = sqrt(errors) * by;
-        o.matte = H3(matte * by), o.mirrored = H3(mirrored * by), o.near = H(near * by), o.n = H(min(sum * sum / squares, 6e4)), o.mattes = H(e.x), o.mirroreds = H(e.y);
+        o.matte = H3(matte * by), o.mirrored = H3(mirrored * by), o.near = H(near * by), o.moves = H(moves * by), o.n = H(min(sum * sum / squares, 6e4)), o.mattes = H(e.x), o.mirroreds = H(e.y);
         return o;
     }
 };
@@ -196,7 +197,7 @@ Taken takenFrom(Frame f, Vis v, uint2 px, bool turnedAbout, float slackPixels) {
             if (g.body != v.body || dot(octahedral(g.normal), at.n) < 0.9 || abs(dot(there - at.at, at.n)) > slack * q.z) continue;
         }
         const float x = w[s] * f.share, by = x * float(l.n);
-        o.matte += float3(l.matte) * by, o.mirrored += float3(l.mirrored) * by, o.near += float(l.near) * by;
+        o.matte += float3(l.matte) * by, o.mirrored += float3(l.mirrored) * by, o.near += float(l.near) * by, o.moves += float(l.moves) * by;
         o.errors += float2(l.mattes, l.mirroreds) * float2(l.mattes, l.mirroreds) * by * by, o.sum += by, o.squares += x * by;
     }
     return o;
@@ -313,6 +314,7 @@ void csOver(uint3 t : SV_DispatchThreadID) {
                 w *= exp(-off * off);
                 if (w < 1e-4) continue;
                 const Light l = ((Light*)p.b)[j];
+                if (abs(float(l.pair) - float(mid.pair)) > 0.01) continue;
                 w *= exp(-abs(luminance(float3(l.matte)) - own1) / apart) * float(l.n);
                 if (w <= 0.0) continue;
                 matte += float3(l.matte) * w, errors += float(l.mattes) * float(l.mattes) * w * w, near += float(l.near) * w, squares += w * w / float(l.n), sum += w;

@@ -302,7 +302,10 @@ void rays(Tracer& t, const std::vector<std::string>& a) {
 //     samples follow what learn=N samples a pixel found in the tile about them, tile=PIXELS
 //     wide=1: a lobe that light goes through widens the next one's by so much of its own width; blunt=0.1: after a matte surface by that
 //     again=64: where things move, the cells are lit again for each of those frames, from the first one's, by rounds of so many rays
-//     cellkey=K: and at every K-th frame only, not at each key frame
+//     cellkey=K: and at every K-th frame, more often or less than the key frames. What is kept is the first light and the change by the same rays
+//     even=CODES: between two views a place is lit itself where the light of the cells about it, at any of those times, is off by more than that from an even course from the one to the other; by fine=N samples (or as those of kleast);
+//       or mend=N: by the views' light and N samples of what has changed since
+//   follow=0: what is mirrored is taken from the frames about without asking whether it moves
 //   test=N: samples a pixel that ask in the frame between two views whether the light between them is even, within differ=0.02 of it; where it is not, the frame is lit
 //     itself, with kpaths for each 8 frames or more between views and fewer below, never under kleast
 //   change=N: samples a pixel in each frame that say how its light differs from the views', joined with csteps=1/3 as raw's are, filtered with cover=1/2/4
@@ -317,15 +320,15 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
   Gpu& g = t.g;
   const std::string name = a.at(0);
   const auto [from, to] = span_of(a.at(1));
-  std::map<std::string, std::string> o{{"raw", "0"}, {"steps", ""}, {"key", "0"}, {"kpaths", "256"}, {"kscale", "1"}, {"cells", "0"}, {"rounds", "16/64/256"}, {"guide", "0"}, {"tile", "16"}, {"learn", "16"}, {"far", "2"}, {"wide", "0"}, {"blunt", "0"}, {"again", ""}, {"change", "0"}, {"csteps", ""}, {"cover", ""}, {"test", "0"}, {"differ", "0.02"}, {"kleast", "8"}, {"cellkey", "0"}, {"samples", "0"}, {"most", "0"}, {"shine", "0"}, {"ssteps", ""}, {"calm", ""}, {"again_at", ""}, {"dim", "4"}, {"lobe", "0.35"}, {"near", "3"}, {"sharp", "0.02"}, {"lamps", "ask"}, {"error", "1.5"}, {"over", ""}, {"kover", ""}, {"reach", "0.3"}, {"apart", "4"}, {"ref", "8192"}, {"mirrored", "ref"}, {"slack", "2"}, {"seed", "0"}};
+  std::map<std::string, std::string> o{{"raw", "0"}, {"steps", ""}, {"key", "0"}, {"kpaths", "256"}, {"kscale", "1"}, {"cells", "0"}, {"rounds", "16/64/256"}, {"guide", "0"}, {"tile", "16"}, {"learn", "16"}, {"far", "2"}, {"wide", "0"}, {"blunt", "0"}, {"again", ""}, {"change", "0"}, {"csteps", ""}, {"cover", ""}, {"test", "0"}, {"differ", "0.02"}, {"kleast", "8"}, {"cellkey", "0"}, {"even", "0"}, {"fine", "0"}, {"mend", "0"}, {"follow", "1"}, {"samples", "0"}, {"most", "0"}, {"shine", "0"}, {"ssteps", ""}, {"calm", ""}, {"again_at", ""}, {"dim", "4"}, {"lobe", "0.35"}, {"near", "3"}, {"sharp", "0.02"}, {"lamps", "ask"}, {"error", "1.5"}, {"over", ""}, {"kover", ""}, {"reach", "0.3"}, {"apart", "4"}, {"ref", "8192"}, {"mirrored", "ref"}, {"slack", "2"}, {"seed", "0"}};
   for (std::size_t k = 2; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("film does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
   const auto num = [&](const char* k) { return U(std::stoul(o.at(k))); };
   const auto real = [&](const char* k) { return std::stod(o.at(k)); };
   const auto list = [&](const char* k) { std::vector<U> v; for (const auto& x : split(o.at(k), '/')) if (!x.empty()) v.push_back(U(std::stoul(x))); return v; };
   const U raw = num("raw"), every = num("key"), kpaths = num("kpaths"), kscale = num("kscale"), ref = num("ref"), moment = t.stage.moments / 2, last = t.stage.frames - 1, seed = 1000003 * num("seed");
   const std::vector<U> steps = list("steps"), over = list("over"), kover = list("kover");
-  constexpr std::size_t kLight = 20, kSum = 56;
-  struct Rec { Address vis, geo, light; U frame, w, h; float share; U slot; float mix; };
+  constexpr std::size_t kLight = 24, kSum = 56;
+  struct Rec { Address vis, geo, light; U frame, w, h; float share; U slot; float mix; Address cells; };
   struct View { Buffer vis, geo; U w, h; };
   struct Lit { U frame, scale; Buffer light; };
   std::map<std::string, std::vector<double>> times;
@@ -371,10 +374,10 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     g.once([&](VkCommandBuffer c) { for (int k : {0, 2, 3}) vkCmdFillBuffer(c, all[std::size_t(k)].b, 0, VK_WHOLE_SIZE, 0); });
     g.write(cells_at, &cells, sizeof cells);
     double ms = 0;
-    const U first = from / every * every;
-    for (U f = first; f <= std::min(to / every * every + every, last); f += every) {
+    const U first = from / every * every, by = num("cellkey") ? std::min(num("cellkey"), every) : every;
+    for (U f = first; f <= std::min(to / every * every + every, last); f += by) {
       Push q = push(f, {view(f, 1).vis.a, 0, 0, cells_at.a});
-      q.slot = t.top(f), q.n = 1, q.x = std::max(1u, t.rec.height / 270);
+      q.slot = t.top(f), q.n = 1, q.x = std::max(1u, t.rec.height / 270) * (f % every ? 3 : 1);
       ms += g.timed([&](VkCommandBuffer c) { t.run(c, t.kernel("csSow", "", "kept"), q, t.across() / q.x + 1, t.down() / q.x + 1); });
     }
     times["cells sown"].push_back(ms);
@@ -402,18 +405,25 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
   }
   std::map<U, Buffer> cell_light;  // by key frame
   const U ckey = num("cellkey") ? num("cellkey") : std::max(every, 1u), first_cells = from / ckey * ckey;
-  const auto cells_of = [&](U f) -> Address {
+  std::function<Address(U)> cells_of = [&](U f) -> Address {
     const bool again = !o.at("again").empty();
-    const U at = again ? f : first_cells;
-    if (!cell_light.contains(first_cells)) {
+    const U at = again ? f : ~0u;
+    if (!cell_light.contains(~0u)) {
       Buffer b = g.buffer(kSlots * 16);
       g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, b.b, 0, VK_WHOLE_SIZE, 0); });
-      cell_light[first_cells] = relight(first_cells, o.at("rounds"), b);
+      cell_light[~0u] = relight(first_cells, o.at("rounds"), b);
     }
     if (!cell_light.contains(at)) {
       Buffer b = g.buffer(kSlots * 16);
-      g.once([&](VkCommandBuffer c) { VkBufferCopy r{0, 0, kSlots * 16}; vkCmdCopyBuffer(c, cell_light[first_cells].b, b.b, 1, &r); });
+      g.once([&](VkCommandBuffer c) { VkBufferCopy r{0, 0, kSlots * 16}; vkCmdCopyBuffer(c, cell_light[~0u].b, b.b, 1, &r); });
       cell_light[at] = relight(at, o.at("again"), b);
+      if (at != first_cells) {
+        cells_of(first_cells);
+        Push q = push(at, {cell_light[at].a, cell_light[first_cells].a, cell_light[~0u].a});
+        q.x = U(kSlots);
+        const double ms = g.timed([&](VkCommandBuffer c) { kept_row(c, "csMoved", q, kSlots, 1); });
+        times["cells moved"].push_back(ms), booked(at, ms);
+      }
     }
     return cell_light[at].a;
   };
@@ -479,7 +489,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
   const auto joined = [&](const std::string& what, U f, const std::vector<std::pair<Lit, float>>& of, bool pairs = false) {
     std::vector<Rec> r;
     View own = view(f, 1);
-    for (const auto& [l, share] : of) { const View& v = view(l.frame, l.scale); r.push_back({v.vis.a, v.geo.a, l.light.a, l.frame, v.w, v.h, share, 0, 0}); }
+    for (const auto& [l, share] : of) { const View& v = view(l.frame, l.scale); r.push_back({v.vis.a, v.geo.a, l.light.a, l.frame, v.w, v.h, share, 0, 0, 0}); }
     Buffer rs = g.upload(r), b = g.buffer(px * kLight);
     Push q = push(f, {own.vis.a, own.geo.a, rs.a, b.a});
     q.n = U(r.size()), q.x = U(real("slack") * 256), q.y = pairs;
@@ -516,13 +526,13 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
   const auto recs = [&](U f, const std::vector<std::pair<Lit, float>>& of) {
     std::vector<Rec> r;
     const U a0 = f / ckey * ckey;
-    for (const auto& [l, share] : of) { const View& v = view(l.frame, l.scale); r.push_back({v.vis.a, v.geo.a, l.light.a, l.frame, v.w, v.h, share, t.top(l.frame), float(l.frame - a0) / float(ckey)}); }
+    for (const auto& [l, share] : of) { const View& v = view(l.frame, l.scale); r.push_back({v.vis.a, v.geo.a, l.light.a, l.frame, v.w, v.h, share, t.top(l.frame), float(l.frame - a0) / float(ckey), !o.at("again").empty() && l.frame % ckey == 0 ? cells_of(l.frame) : 0}); }
     return r;
   };
 
   // The kept light: by frame, what was lit for it.
   std::map<U, std::vector<Lit>> kept;
-  Buffer count = g.buffer(16), counted = g.buffer(16, true), listed = g.buffer(px * 4);
+  Buffer count = g.buffer(16), counted = g.buffer(16, true), listed = g.buffer(px * 4), mending = g.buffer(px * 4);
   const auto level_of = [&](U f) { U d = every; while (f % d) d /= 2; return d; };
   std::function<std::vector<std::pair<Lit, float>>(U)> about;
   std::function<std::vector<Lit>&(U)> keep = [&](U f) -> std::vector<Lit>& {
@@ -537,7 +547,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
       auto of = f % every ? about(f) : std::vector<std::pair<Lit, float>>{};
       for (const Lit& l : own) of.push_back({l, 1.f});
       Buffer have = joined("join", f, of, true);
-      const U step = f % every ? level_of(f) : every, paths = f % every ? std::max(num("kleast"), U(std::min(1., step / 8.) * kpaths)) : kpaths;
+      const U step = f % every ? level_of(f) : every, paths = f % every && f % ckey == 0 && num("fine") ? num("fine") : f % every ? std::max(num("kleast"), U(std::min(1., step / 8.) * kpaths)) : kpaths;
       const U tests = f % every ? num("test") : 0;
       if (tests) {
         std::vector<Rec> r = recs(f, of);
@@ -552,13 +562,52 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
         w.y = U(real("differ") * 1024);
         pass("list", f, [&](VkCommandBuffer c) { vkCmdFillBuffer(c, count.b, 0, 16, 0), Gpu::barrier(c), t.run(c, t.kernel("csNeeds", "", "kept"), w, t.across(), t.down()), Gpu::barrier(c); VkBufferCopy r{0, 0, 16}; vkCmdCopyBuffer(c, count.b, counted.b, 1, &r); });
         for (Buffer* b : {&rs, &tiles, &words}) g.free(*b);
+      } else if (real("even") > 0 && f % every) {
+        struct Then { Address light; U frame, pad; };
+        struct Asked { Address views, times; U nviews, ntimes, every, code; };
+        std::vector<Then> then;
+        for (U m = f / every * every; m <= std::min(f / every * every + every, last); m += ckey) then.push_back({cells_of(m), m, 0});
+        const std::vector<Rec> r = recs(f, of);
+        cells_for(f), cells.share = 0;
+        g.write(cells_at, &cells, sizeof cells);
+        const View own_view = view(f, 1);
+        Buffer rs = g.upload(r), ts = g.upload(then), as = g.upload(std::vector<Asked>{{rs.a, ts.a, U(r.size()), U(then.size()), ckey, U(real("even") * 1024)}});
+        Push q = push(f, {own_view.vis.a, own_view.geo.a, as.a, cells_at.a, have.a, listed.a, count.a, num("mend") ? mending.a : 0});
+        q.x = U(real("slack") * 256);
+        pass("uneven", f, [&](VkCommandBuffer c) { vkCmdFillBuffer(c, count.b, 0, 16, 0), Gpu::barrier(c), t.run(c, t.kernel("csUneven", "", "kept"), q, t.across(), t.down()), Gpu::barrier(c); VkBufferCopy r{0, 0, 16}; vkCmdCopyBuffer(c, count.b, counted.b, 1, &r); });
+        for (Buffer* b : {&rs, &ts, &as}) g.free(*b);
       } else {
         Push q = push(f, {have.a, view(f, 1).geo.a, listed.a, count.a});
         q.y = 1;
         pass("list", f, [&](VkCommandBuffer c) { vkCmdFillBuffer(c, count.b, 0, 16, 0), Gpu::barrier(c), over2(c, "csHoles", q, 1), Gpu::barrier(c); VkBufferCopy r{0, 0, 16}; vkCmdCopyBuffer(c, count.b, counted.b, 1, &r); });
       }
+      if (const U m = static_cast<const U*>(counted.p)[1]) {
+        // Places that the views hold but whose light goes unevenly: the views' light and what has changed by rays that go the same ways at both times.
+        times["mended at step " + std::to_string(step) + ", 1000ths"].push_back(1000. * m / double(px));
+        const View own_view = view(f, 1);
+        Buffer rs = g.upload(recs(f, of)), only = g.buffer(px * kLight), two[2] = {g.buffer(px * kLight), g.buffer(px * kLight)};
+        Push q = push(f, {own_view.vis.a, own_view.geo.a, rs.a, cells_at.a, two[0].a, mending.a});
+        q.n = U(of.size()), q.x = U(real("slack") * 256), q.y = num("mend"), q.z = m, q.slot = t.top(f);
+        pass("clear", f, [&](VkCommandBuffer c) { for (const Buffer& b : {two[0], two[1], only}) vkCmdFillBuffer(c, b.b, 0, VK_WHOLE_SIZE, 0); });
+        pass("mend", f, [&](VkCommandBuffer c) { kept_row(c, "csMend", q, m, 1); });
+        if (f >= from && f <= to) traced += 3. * m * num("mend");
+        U k = 0;
+        for (const U apart : kover) {
+          Push w = push(f, {own_view.geo.a, two[k & 1].a, two[~k & 1].a, mending.a});
+          w.n = apart, w.x = U(real("reach") * 256), w.y = k ? U(real("apart") * 16) : 0, w.z = m;
+          pass("mend over", f, [&](VkCommandBuffer c) { row(c, "csOver", w, m, 1, "-DLISTED=1"); });
+          ++k;
+        }
+        Push w = push(f, {have.a, two[k & 1].a, mending.a, only.a});
+        w.x = m;
+        Push over_old = push(f, {only.a, 0, mending.a, have.a});  // so that what is lit anew is not filtered with light that is over
+        over_old.x = m;
+        pass("mended", f, [&](VkCommandBuffer c) { kept_row(c, "csMended", w, m, 1), Gpu::barrier(c), row(c, "csPut", over_old, m, 1); });
+        g.free(rs), g.free(two[0]), g.free(two[1]);
+        own.push_back({f, 1, only});
+      }
       const U n = *static_cast<const U*>(counted.p);
-      times["lit at step " + std::to_string(step) + ", 1000ths"].push_back(1000. * n / double(px));
+      times["lit at step "  + std::to_string(step) + ", 1000ths"].push_back(1000. * n / double(px));
       if (n) {
         Buffer b = lit("hole paths", f, 1, paths, 500000, &listed, n, &have), only = g.buffer(px * kLight);
         Buffer two[2] = {b, kover.empty() ? Buffer{} : g.buffer(px * kLight)};
@@ -597,6 +646,9 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     }
     return of;
   };
+
+  // The cells at all their times first: the views' rays make new cells, and add places to the old ones, so rays at two times would no longer be the same.
+  if (size > 0 && !o.at("again").empty()) for (U f = first_cells; f <= std::min(to / every * every + every, last); f += ckey) cells_of(f);
 
   // What has changed about a frame since the views were lit.
   const U changes = num("change");
@@ -670,7 +722,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     if (f + d <= last) of.push_back({{f + d, 1, shine(f + d, k - 1)}, 1.f});
     Buffer rs = g.upload(recs(f, of));
     Push q = push(f, {own.vis.a, own.geo.a, rs.a, b.a});
-    q.n = U(of.size()), q.x = U(real("slack") * 256);
+    q.n = U(of.size()), q.x = U(real("slack") * 256), q.y = num("follow");
     pass("shine window", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csShineWindow", "", "kept"), q, t.across(), t.down()); });
     g.free(rs);
     return shines[at] = b;
@@ -819,7 +871,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
   for (Buffer& b : held) g.free(b);
   for (auto& [k, b] : cell_light) g.free(b);
   if (size > 0) g.free(cell_counted);
-  for (Buffer* b : {&sum, &shown, &back, &count, &counted, &listed}) g.free(*b);
+  for (Buffer* b : {&sum, &shown, &back, &count, &counted, &listed, &mending}) g.free(*b);
   const double frames = to - from + 1;
   std::printf("{\"film\":\"%s\",\"frames\":%.0f,\"paths_a_pixel_a_frame\":%.2f,\"ms_a_frame\":%.3f", name.c_str(), frames, traced / frames / double(px), spent / frames);
   for (auto& [k, v] : times) { double all = 0; for (double x : v) all += x; std::sort(v.begin(), v.end()); std::printf(",\"%s\":[%.3f,%zu]", k.c_str(), all / double(v.size()), v.size()); }

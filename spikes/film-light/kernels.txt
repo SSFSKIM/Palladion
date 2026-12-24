@@ -37,3 +37,7 @@ kept csShineOver
 kept csResolve
 kept csShine -DLISTED=1
 kept csDim
+kept csUneven
+kept csMoved
+kept csMend
+kept csMended
