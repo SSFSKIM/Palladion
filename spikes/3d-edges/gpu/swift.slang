@@ -1,0 +1,123 @@
+// The areas again, for speed: setup.slang (SWIFT) says of each triangle which of the tile's open pixels it touches, a pixel
+// keeps up to six surfaces in registers and joins a triangle to one of them as it comes, and csFill makes each surface's
+// point and normal, a thread for each. What needs more than six goes to csDense.
+#include "clip_common.slang"
+static const uint kSlots = 6;
+uint2 halfPlane(float a, float b, float c) {
+    const float size = sqrt(a * a + b * b), d = (c + .5 * (a + b)) / size;
+    if (d >= .7072) return ~0u;
+    if (d <= -.7072) return 0u;
+    const float u = b / (abs(a) + abs(b));
+    const float turn = a >= 0 ? 1 + u : 3 - u;
+    return g.half[(uint(turn * 128 + .5) & 511) * 128 + min(uint((d + .7072) * (128 / 1.4144)), 127)];
+}
+uint bits(uint2 m) { return countbits(m.x) + countbits(m.y); }
+struct Slot { uint2 mask; uint id, draw, most; float3 z, flat; };
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csSwift(uint3 thread : SV_DispatchThreadID) {
+    if (thread.x >= g.counts.pixels) return;
+    Scene* s = g.scene;
+    const uint q = g.pixels[thread.x];
+    const int2 p = int2(q & 0xffff, q >> 16), at = p & 7;
+    const Named t0 = g.named[uint(p.x / 8) + uint(p.y / 8) * s->tiles.x];
+    Slot e[kSlots];
+    [ForceUnroll] for (uint j = 0; j < kSlots; ++j) e[j].mask = 0, e[j].id = 0, e[j].draw = ~0u, e[j].most = 0, e[j].z = 0, e[j].flat = 0;
+    const uint bit = at.x + 8 * at.y;
+    const float3 here = float3(at, 1), middle = float3(float2(at) + .5, 1);
+    const float near = 3 * s->across.w;
+    bool full = false;
+    for (uint k = t0.from; k < t0.from + t0.count; ++k) {
+        if ((g.touch[k][bit >> 5] >> (bit & 31) & 1) == 0) continue;
+        Plane* t = g.planes + k;
+        const float3 e0 = t->e0, e1 = t->e1, e2 = t->e2;
+        const float a = dot(e0, here), b = dot(e1, here), c = dot(e2, here);
+        uint2 m = ~0u;
+        if (a + min(e0.x, 0) + min(e0.y, 0) < 0) m &= halfPlane(e0.x, e0.y, a);
+        if (b + min(e1.x, 0) + min(e1.y, 0) < 0) m &= halfPlane(e1.x, e1.y, b);
+        if (c + min(e2.x, 0) + min(e2.y, 0) < 0) m &= halfPlane(e2.x, e2.y, c);
+        if (!any(m)) continue;
+        const float3 z = t->z;
+        const uint id = t->id, draw = t->draw;
+        const float3 flat = fromOctahedral(t->flat, 14);
+        const float zm = dot(z, middle);
+        const uint most = bits(m);
+        uint same = kSlots, free = kSlots;
+        [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
+            if (e[j].draw == draw && same == kSlots && dot(e[j].flat, flat) > KEY && abs(dot(e[j].z, middle) - zm) < near * zm) { same = j; continue; }
+            const uint2 both = e[j].mask & m;
+            if (any(both)) {
+                const float3 d = z - e[j].z;
+                const float d0 = dot(d, here);
+                uint2 nearer;
+                if (d0 + min(d.x, 0) + min(d.y, 0) > 0) nearer = ~0u;
+                else if (d0 + max(d.x, 0) + max(d.y, 0) < 0) nearer = 0u;
+                else if (id > e[j].id) nearer = halfPlane(d.x, d.y, d0);
+                else nearer = ~halfPlane(-d.x, -d.y, -d0);
+                m &= ~(both & ~nearer), e[j].mask &= ~(both & nearer);
+            }
+            if (!any(e[j].mask)) free = min(free, j), e[j].draw = ~0u;
+        }
+        if (!any(m)) continue;
+        const uint to = same != kSlots ? same : free;
+        full = full || to == kSlots;
+        [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == to) {
+            e[j].mask |= m;
+            if (same == kSlots || most > e[j].most) e[j].id = id, e[j].draw = draw, e[j].most = most, e[j].z = z, e[j].flat = flat;
+        }
+    }
+    if (full) {
+        uint n;
+        InterlockedAdd(g.counts.dense.x, 1, n);
+        g.pixels[s->size.x * s->size.y - 1 - n] = q;
+        return;
+    }
+    // What none covers: the background if the tile sees it, else to the surface that has most.
+    uint2 none = ~0u;
+    uint whole = 0, big = 0, best = 0;
+    [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
+        none &= ~e[j].mask;
+        const uint n = bits(e[j].mask);
+        if (n > best) best = n, big = j;
+        whole += n != 0 ? 1 : 0;
+    }
+    const bool sky = any(none) && t0.sky != 0;
+    if (any(none) && !sky) [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == big) e[j].mask |= none;
+    if (whole == 0) { if (sky) outK[p] = 0; return; }
+    if (whole == 1 && !sky && outK[p].y >> 28 == 1) return;  // find1.slang's stands
+    uint from;
+    InterlockedAdd(*g.counter, whole, from);
+    outMore[p] = from;
+    uint n = 0;
+    [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (any(e[j].mask) && from + n < g.capacity) {
+        Rest r = { q, (n == 0 ? 1u : 0u) | (whole > 1 || sky ? 2u : 0u), 0, e[j].id, e[j].mask, whole, 0 };
+        g.rest[from + n++] = r;
+    }
+}
+float2 middleOf(uint2 mask) {
+    float2 sum = 0;
+    [ForceUnroll] for (uint k = 0; k < 32; ++k) sum += (mask.x >> k & 1) != 0 ? float2(kG2SampleX[k], kG2SampleY[k]) : 0;
+    [ForceUnroll] for (uint k = 0; k < 32; ++k) sum += (mask.y >> k & 1) != 0 ? float2(kG2SampleX[k + 32], kG2SampleY[k + 32]) : 0;
+    return sum / (128.0 * float(countbits(mask.x) + countbits(mask.y)));
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csFill(uint3 thread : SV_DispatchThreadID) {
+    if (thread.x >= min(g.counter[0], g.capacity)) return;
+    const Rest r = g.rest[thread.x];
+    if (r.places != 0) return;  // csDense's
+    Scene* s = g.scene;
+    const int2 p = int2(r.depth & 0xffff, r.depth >> 16);
+    const Tri v = triangleOf(s, r.triangle, p);
+    Seen f;
+    f.place = middleOf(r.mask);
+    const float3 w = v.shares(f.place);
+    f.depth = depthOf(s, worldOf(v.r, v.point(w))), f.flat = flatOf(s, v), f.normal = shadingNormal(v, w), f.triangle = r.triangle;
+    const uint3 o = packSurface(f);
+    if ((r.flat & 1) != 0) outK[p] = uint2(asuint(f.depth), o.x | ((r.flat & 2) != 0 ? 2u : 1u) << 28), outS[p] = o.yz;
+    Rest to = { asuint(f.depth), o.x, o.y, o.z, r.mask, r.count, 64 };
+    g.rest[thread.x] = to;
+}
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csArgs2() { g.counts.fill = uint3((min(g.counter[0], g.capacity) + 63) / 64, 1, 1); }

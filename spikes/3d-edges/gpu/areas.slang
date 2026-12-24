@@ -170,6 +170,10 @@ void csDense(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     uint which = 0, id = 0;
     float best = 0;
     for (uint k = 0; k < t0.count; ++k) {
+#ifdef SWIFT
+        const uint bit = (p.x & 7) + 8 * (p.y & 7);
+        if ((g.touch[t0.from + k][bit >> 5] >> (bit & 31) & 1) == 0) continue;
+#endif
         const Plane t = g.planes[t0.from + k];
         if (t.id == 0 || min(dot(t.e0, at), min(dot(t.e1, at), dot(t.e2, at))) < 0) continue;
         const float z = dot(t.z, at);
@@ -179,7 +183,7 @@ void csDense(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         static const uint2 kNearest[4] = { NEAREST0, NEAREST1, NEAREST2, NEAREST3 };
         uint own = 0;
         for (uint i = 0; i < 4; ++i) if ((kNearest[i][lane >> 5] >> (lane & 31) & 1) != 0) own = ids.Load(p, i);
-        for (uint k = 0; k < t0.count; ++k) if (own != 0 && g.planes[t0.from + k].id == own) which = t0.from + k + 1, id = own;
+        for (uint k = 0; k < t0.count; ++k) if (own != 0 && g.items[t0.from + k].id == own && g.planes[t0.from + k].id == own) which = t0.from + k + 1, id = own;
     }
     uint way = 0;
     if (which != 0) { const Tri v = triangleOf(s, id, p); way = octahedral(shadingNormal(v, v.shares(place)), 16); }

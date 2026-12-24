@@ -42,6 +42,27 @@ void csSetup(uint3 at : SV_DispatchThreadID) {
     if (at.x >= g.counts.items) return;
     const Item i = g.items[at.x];
     uint box;
+#ifdef SWIFT
+    const Plane t = setUp(i.id, cornerOf(i.tile), box);
+    uint2 touch = 0;
+    if (t.id != 0) {
+        // Where the pixel's corner that lies furthest in is inside each side.
+        const float a = t.e0.z + max(t.e0.x, 0) + max(t.e0.y, 0), b = t.e1.z + max(t.e1.x, 0) + max(t.e1.y, 0), c = t.e2.z + max(t.e2.x, 0) + max(t.e2.y, 0);
+        [ForceUnroll] for (uint k = 0; k < 64; ++k) {
+            const float x = float(k & 7), y = float(k >> 3);
+            const float in = min(a + t.e0.x * x + t.e0.y * y, min(b + t.e1.x * x + t.e1.y * y, c + t.e2.x * x + t.e2.y * y));
+            touch[k >> 5] |= (in >= 0 ? 1u : 0u) << (k & 31);
+        }
+        const uint2 to = uint2(box >> 3 & 7, box >> 9 & 7), from = uint2(box & 7, box >> 6 & 7);  // a thin one's sides meet far out
+        const uint columns = ((2u << to.x) - (1u << from.x)) * 0x01010101u;
+        const uint low = to.y >= 3 ? ~0u : (1u << (8 * to.y + 8)) - 1, high = to.y >= 7 ? ~0u : to.y >= 4 ? (1u << (8 * to.y - 24)) - 1 : 0;
+        const uint low0 = from.y >= 4 ? 0u : ~0u << (8 * from.y), high0 = from.y >= 4 ? ~0u << (8 * from.y - 32) : ~0u;
+        touch &= uint2(columns & low & low0, columns & high & high0) & g.open[i.tile];
+    }
+    g.touch[at.x] = touch;
+    if (any(touch)) g.planes[at.x] = t;
+#else
     g.planes[at.x] = setUp(i.id, cornerOf(i.tile), box);
     g.items[at.x].tile = box;
+#endif
 }

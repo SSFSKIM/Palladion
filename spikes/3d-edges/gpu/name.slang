@@ -1,15 +1,18 @@
 #include "clip_common.slang"
+#ifndef HASH
+#define HASH 1024
+#endif
 #ifndef STEPS
 #define STEPS 1
 #endif
-static const uint kHash = 1024, kNamed = 896;
+static const uint kHash = HASH, kNamed = HASH * 7 / 8;
 groupshared uint gHash[kHash];
 groupshared uint gNamed[kNamed];
 groupshared uint gCount[2];  // named, whether a sample sees the background
 groupshared uint gFrom;
 static uint gTile;  // of the list
 void name(uint id) {
-    uint h = id * 2654435761u >> 22;
+    uint h = id * 2654435761u >> (HASH == 1024 ? 22 : 23);
     [loop] for (uint k = 0; k < 48; ++k, h = (h + 1) & (kHash - 1)) {
         uint was = gHash[h];
         if (was == id) return;
@@ -28,6 +31,9 @@ void name(uint id) {
 bool nearOpen(int2 q) {
     const uint2 open = g.open[g.list[4 + gTile]];
     bool any = false;
+#ifdef QUICK  // open pixels are spread by one already
+    if (all(q >= 0) && all(q < 8)) return (open[q.y >> 2] >> ((q.y & 3) * 8 + q.x) & 1) != 0;
+#endif
     [ForceUnroll] for (int k = 0; k < 9; ++k) {
         const int2 o = q + int2(k % 3, k / 3) - 1;
         if (all(o >= 0) && all(o < 8)) any = any || (open[o.y >> 2] >> ((o.y & 3) * 8 + o.x) & 1) != 0;
@@ -66,10 +72,11 @@ void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     uint done = 0, seen = min(gCount[0], kNamed);
-    // Beside what is seen; with STEPS again and again beside what that added.
+    const bool crowded = seen >= 24;
+    // Beside what is seen; with STEPS again and again beside what that added, where triangles are small.
     [ForceUnroll] for (uint step = 0; step < STEPS; ++step) {
         GroupMemoryBarrierWithGroupSync();
-        for (uint k = done + lane; k < seen; k += 64) {
+        for (uint k = done + lane; k < seen && (step == 0 || crowded); k += 64) {
             const uint id = gNamed[k];
             const Chunk c = s->chunks[(id - 1) >> kChunkBits];
 #ifdef RING

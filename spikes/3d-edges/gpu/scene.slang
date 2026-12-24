@@ -104,3 +104,8 @@ Seen unpackSurface(uint depth, uint3 w) {
     return f;
 }
 struct Rest { uint depth, flat, normal, triangle; uint2 mask; uint count, places; };  // mask: of so many places in the pixel
+// Of two pixels' tags (find1.slang): another draw, or another way it faces.
+bool differ(uint a, uint b) {
+    if (a == b) return false;
+    return (a >> 22) != (b >> 22) || dot(fromOctahedral(a & 0x3fffffu, 11), fromOctahedral(b & 0x3fffffu, 11)) < .9;
+}
