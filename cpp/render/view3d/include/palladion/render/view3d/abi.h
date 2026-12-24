@@ -57,15 +57,17 @@ struct Shaded {  // then a Mesh each, and after them a Run each
 static_assert(sizeof(Shaded) == 64);
 // copies.slang.
 struct CopyDraw {
-  std::uint64_t which, matrices;
+  std::uint64_t which, matrices, values;
   std::uint32_t which_stride, matrix_stride;  // words
   std::uint32_t rows, child;
   std::uint32_t first_unit, units, kind;
   std::uint32_t first_step;
   Chunk chunk;  // with all of its triangles
-  std::uint32_t chunks, pad[2];
+  std::uint32_t chunks;
+  std::uint32_t own[4];  // words in `values` of the first row's colour, metalness, roughness and emission; UINT32_MAX: `look`'s
+  Look look;             // which every copy has but for these
 };
-static_assert(sizeof(CopyDraw) == 88);
+static_assert(sizeof(CopyDraw) == 168);
 struct CopyStep {
   float clip[4][4];  // by columns
   float box[3][4];
@@ -75,7 +77,7 @@ struct CopyStep {
 static_assert(sizeof(CopyStep) == 224);
 struct CopyHead {
   std::uint32_t draws, steps, units, bits;
-  std::uint32_t places, pad;
+  std::uint32_t places, looks_at;
   std::uint32_t size[2];
   std::uint32_t first_unit[4], first_chunk[4];
   float reach[2];

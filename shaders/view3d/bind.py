@@ -104,7 +104,7 @@ uint entitySlot(uint key) {
     o.nrm = place.normal(float3(corner.at[3], corner.at[4], corner.at[5]));
     o.faces = culledFaces(corner.chunk, place) | (place.mirrored ? kFacesMirrored : 0u);
     if ((corner.chunk.looks & kFlagColoured) != 0u) {
-        const Look d = lookOf(gScene.runs, corner.chunk.looks, corner.chunk.draw, gScene.step);
+        const Look d = lookOf(gScene.runs, corner.chunk.looks, lookIn(corner.chunk), gScene.step);
         o.value = dot(d.base.rgb, pos) + d.params.y;  // before the model, which may flatten it
     }
     return o;
@@ -126,7 +126,7 @@ Corners cornersIn(uint triangle, Chunk chunk, Placed place, out uint own) {
 Chunk chunkAt(uint triangle) { return gScene.chunks[triangle >> gScene.bits]; }
 Look lookAt(VSOut i) {
     const Chunk chunk = chunkAt(i.triangle);
-    Look d = lookOf(gScene.runs, chunk.looks, chunk.draw, gScene.step);
+    Look d = lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step);
     d.meta.y = (i.faces & kFacesMirrored) != 0u ? 1u : 0u;
     return d;
 }
@@ -149,7 +149,7 @@ uint coverAt(uint triangle, float4 pos) {
     const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
     uint own;
     const Corners t = cornersIn(triangle, chunk, place, own);
-    return cutCover(lookOf(gScene.runs, chunk.looks, chunk.draw, gScene.step), gScene.draws, t, uint2(pos.xy), float2(gScene.step.size.xy), chunk.place, own);
+    return cutCover(lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step), gScene.draws, t, uint2(pos.xy), float2(gScene.step.size.xy), chunk.place, own);
 }
 
 // A fragment's premultiplied colour:""")

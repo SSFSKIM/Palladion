@@ -24,7 +24,7 @@ inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlas
 // Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first entry of its images.
 inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 10;
 // Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
-inline constexpr std::uint32_t kFlagColoured = 1u << 10;
+inline constexpr std::uint32_t kFlagColoured = 1u << 10, kFlagOwnLook = 1u << 11;
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {
@@ -185,6 +185,7 @@ struct PreparedView {
   std::span<const abi::Place> places_at(std::uint32_t step) const {
     return step_places ? std::span(places).subspan(std::min<std::size_t>(step, places.size() / step_places - 1) * step_places, step_places) : std::span<const abi::Place>{};
   }
+  abi::Look look(const scene::Scene3&, std::uint32_t draw) const;  // wherever it lies
   std::vector<std::uint32_t> display;  // a bit for each draw, the cards' too
 
   // Per entry of `steps`: one that is nobody's, so that 0 names none; every card's, every card's depth plane, each visible

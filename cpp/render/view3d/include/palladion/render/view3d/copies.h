@@ -8,7 +8,7 @@
 //   Output, form copies.v1, in bytes, by CopiesLayout: an indirect draw's four words for each of three kinds (opaque ones,
 //   those with holes, those seen through) and 16 bytes of no meaning; the chunks (shaders/view3d/shade.slang) of each kind
 //   from chunk Copies::first_chunk on, each an abi::Chunk whose place is one of these; and for every step the place of every copy that is shown,
-//   an abi::Place.
+//   an abi::Place; and, where copies have colours or a finish of their own, an abi::Look for each place.
 //
 // A copy is left out where at no step any sample of the picture lies in its box. So the list is a view's own: another
 // camera's picture, a lamp's or a mirror's, asks for a list of its own.
@@ -47,12 +47,14 @@ struct Copies {
   struct Draw {
     abi::CopyDraw draw;   // without its addresses
     std::uint32_t work;   // whose rows
+    std::uint32_t values = UINT32_MAX;  // of which work the parts of its look are that each copy has its own of
   };
   std::vector<Draw> draws;  // by kind and then as in the scene
   abi::CopyHead head;
   std::vector<abi::CopyStep> places;  // draw after draw, each at every step
   std::uint32_t chunks() const { return head.first_chunk[3]; }  // the most there may be
-  std::uint64_t bytes() const { return 4 * (std::uint64_t(head.places_at)) + std::uint64_t(steps) * head.places * sizeof(abi::Place); }
+  std::uint64_t bytes() const { return 4 * (std::uint64_t(head.places_at)) + std::uint64_t(steps) * head.places * sizeof(abi::Place) + (looks ? head.places * sizeof(abi::Look) : 0); }
+  bool looks = false;  // whether some copies have their own
 };
 
 /// Declares the kind and its form.

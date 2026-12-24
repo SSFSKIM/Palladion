@@ -71,24 +71,26 @@ void register_reader(Registry& r) {
 
 /// A table whose rows go about a wide place, and Copies of three things over it.
 struct Field : table::Rows {
-  static constexpr U kPlace = 0, kTurn = 1, kSize = 2, kWhich = 3;
+  static constexpr U kPlace = 0, kTurn = 1, kSize = 2, kWhich = 3, kTint = 4;
   U table, copies;
   Field(U rows, double wide) {
     using eval::test::Kind;
     table = table::Rows::table(rows);
     std::mt19937 rng(11);
     std::uniform_real_distribution<double> u(-1, 1);
-    std::vector<float> turn, size;
+    std::vector<float> turn, size, tint;
     for (U r = 0; r < rows; ++r) {
       double q[4], n = 0;
       for (double& x : q) x = u(rng), n += x * x;
       for (const double x : q) turn.push_back(float(x / std::sqrt(n)));
       size.push_back(float(.05 + .2 * std::abs(u(rng))));
+      for (int k = 0; k < 3; ++k) tint.push_back(float(std::abs(u(rng))));
     }
     column(table, "place", Kind::Place, 3, S::ColumnSource::Sampled);
     constants(table, "turn", Kind::Turn, 4, turn);
     constants(table, "size", Kind::Number, 1, size);
     column(table, "which", Kind::Whole, 1, S::ColumnSource::Sampled);
+    constants(table, "tint", Kind::Color, 3, tint);
     std::vector<double> at(3 * rows), which(rows);
     for (double& x : at) x = 1e4 + wide * u(rng);
     for (double& x : which) x = std::floor(2 + 1.99 * u(rng));  // 0 to 3; nothing is shown for 3
@@ -145,6 +147,9 @@ class CopiesOnTheGpu : public ::testing::Test {
     std::vector<RowTables::Instant> at;
     for (U k = 0; k < c.steps; ++k) at.push_back({std::int64_t(double(table::kStep) * (.5 + .75 * k)), {}});
     const auto work = std::make_shared<const RowWork>(RowTables::work(tables, ask, at));
+    // The first two things have a colour of each row, and the second its size as its roughness; the others look alike.
+    const auto kept = std::make_shared<const RowAsk>(tables->keeping(field.table, std::array{Field::kTint, Field::kSize}));
+    const auto look = std::make_shared<const RowWork>(RowTables::work(tables, kept, std::span(at).first(1)));
     const auto& origin = ask->placing->origin;
 
     // ---- the frame
@@ -194,6 +199,8 @@ class CopiesOnTheGpu : public ::testing::Test {
       for (const scene::Pose& p : poses) d.model.push_back(p);
       auto copied = std::make_shared<scene::Copied>();
       copied->places = work, copied->child = t.child, copied->below = lower;
+      if (i < 2) copied->looks = look, copied->own[0] = 0;
+      if (i == 1) copied->own[2] = 1;
       d.copied = copied;
       d.domain = schema::RadiometricDomain::SceneReferred;
       d.material = {{.4f, .5f, .6f, 1}, 0, .4f, {}};
@@ -221,7 +228,7 @@ class CopiesOnTheGpu : public ::testing::Test {
     register_engine_forms(r);
     register_graph_tuning(r);
     rows::register_kind(r);
-    const auto package = rows::Package::open({&ask, 1});
+    const auto package = rows::Package::open(std::array{ask, kept});
     rows::add_rows(r, package);
     register_copies_kind(r), register_copies(r);
     register_reader(r);
@@ -238,15 +245,17 @@ class CopiesOnTheGpu : public ::testing::Test {
     producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store);
     const auto listed = Copies::of(producers.view, c.margin);
     producers.copies = listed;
-    ASSERT_EQ(listed->works.size(), 1u);
-    auto residents = std::make_shared<rows::Residents>(std::span(&work, 1), nullptr);
+    ASSERT_EQ(listed->works.size(), 2u);
+    const std::vector<std::shared_ptr<const RowWork>> works = listed->works;
+    auto residents = std::make_shared<rows::Residents>(works, nullptr);
     residents->found(store.request(residents->requests()), 0);
-    producers.rows = std::make_shared<const rows::FrameData>(rows::FrameData{package, {work}, residents});
+    producers.rows = std::make_shared<const rows::FrameData>(rows::FrameData{package, works, residents});
     f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
     GraphBuilder b(*reg);
-    const auto values = b.add(rows::kKind, {Value::of(work->hash)});
+    std::vector<Input> values;
+    for (const auto& w : works) values.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
     const auto list = b.add(kCopies, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(c.width), Value::u32(c.height), Value::u32(c.margin)},
-                            {{Input::of(values)}});
+                            {values});
     b.picture(b.add(kRead, {}, {{Input::of(list)}}));
     f.built = b.build();
     ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).to_string();
@@ -270,6 +279,7 @@ class CopiesOnTheGpu : public ::testing::Test {
     const abi::CopyHead& head = listed->head;
     const auto* chunks = reinterpret_cast<const abi::Chunk*>(words.data() + head.chunks_at);
     const auto* places = reinterpret_cast<const abi::Place*>(words.data() + head.places_at);
+    const auto* looks = reinterpret_cast<const abi::Look*>(words.data() + head.looks_at);
     U place = 0, next[3] = {};
     std::size_t left_out = 0, half = 0;
     for (const Copies::Draw& d : listed->draws) {
@@ -341,6 +351,15 @@ class CopiesOnTheGpu : public ::testing::Test {
           got += k.triangles;
           if (n + 1 == d.draw.chunks) ASSERT_EQ(got, triangles);
         }
+        if (i < 2) {
+          double tint[3], size;
+          tables->value(field.table, Field::kTint, row, at[0], tint), tables->value(field.table, Field::kSize, row, at[0], {&size, 1});
+          const abi::Look& l = looks[place];
+          for (int a = 0; a < 3; ++a) ASSERT_EQ(l.base[a], float(tint[a])) << "row " << row << " place " << place << " thing " << i << " own " << d.draw.own[0] << " values " << d.values << ": " << l.base[0] << " " << l.base[1] << " " << l.base[2] << " " << l.base[3] << " " << l.emission[3] << " of " << tint[0] << " " << tint[1] << " " << tint[2];
+          ASSERT_EQ(l.base[3], 1.f);
+          ASSERT_EQ(l.emission[3], i == 1 ? float(size) : .4f);
+        }
+        ASSERT_EQ((d.draw.chunk.looks & kFlagOwnLook) != 0, i < 2);
         for (U k = 0; k < c.steps; ++k) {
           const abi::Place& p = places[k * head.places + place];
           ASSERT_EQ(p.word >> 1, row);

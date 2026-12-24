@@ -32,7 +32,7 @@ enum Pass : U { Test, Blocks, Starts, Before, Write, Arguments };
 
 Bytes scratch_bytes(const Copies& c) { return 4 * (4 * Bytes(c.head.units) + 2 * kBlock + 2 * (Bytes(c.head.units) + 1)); }
 
-Fragment plan() {
+Fragment plan(const NodeShape& node) {
   using enum gpu::Access;
   constexpr U cs = gpu::kStageCompute;
   Fragment f;
@@ -47,12 +47,15 @@ Fragment plan() {
     if (axis) p.cut = CutAxis{axis, 1, std::nullopt};
     f.passes.push_back(std::move(p));
   };
-  const UseTemplate rows{SlotRef::input(0, SlotRef::kAll), Read, cs};
-  pass("copies.test", {in(Input), in(Draws), {SlotRef::own(Scratch), Write, cs}, rows}, "units", 48'000'000);
+  const auto with_rows = [&](std::vector<UseTemplate> uses) {  // last, each work once: there are no two alike (rows::works_of)
+    for (U k = 0; k < node.inputs[0].size(); ++k) uses.push_back({SlotRef::input(0, std::int32_t(k)), Read, cs});
+    return uses;
+  };
+  pass("copies.test", with_rows({in(Input), in(Draws), {SlotRef::own(Scratch), Write, cs}}), "units", 48'000'000);
   pass("copies.blocks", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, "blocks", 24'000'000);
   pass("copies.starts", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, nullptr, 0);
   pass("copies.before", {in(Input), {SlotRef::own(Scratch), ReadWrite, cs}}, "blocks", 24'000'000);
-  pass("copies.write", {in(Input), in(Scratch), in(Draws), {SlotRef::output(Port::Main), Write, cs}, rows}, "units", 48'000'000);
+  pass("copies.write", with_rows({in(Input), in(Scratch), in(Draws), {SlotRef::output(Port::Main), Write, cs}}), "units", 48'000'000);
   pass("copies.arguments", {in(Input), in(Scratch), {SlotRef::output(Port::Main), ReadWrite, cs}}, nullptr, 0);
   f.passes[Pass::Test].table = f.passes[Pass::Write].table = Draws;
   return f;
@@ -93,13 +96,19 @@ void record(RecordContext& c) {
   if (pass == Test || pass == Write) {
     const TableRow row = c.table(*e);
     if (row.bytes.empty()) return;  // the recording is refused
-    const auto& from = c.uses.back();  // the rows' products, in the list's order
+    const auto rows_at = [&](U work) { return e->address(c.uses[c.uses.size() - all.works.size() + work][0]); };
     for (std::size_t i = 0; i < all.draws.size(); ++i) {
       const auto& d = all.draws[i];
       abi::CopyDraw to = d.draw;
       const rows::Layout l = rows::layout_of(*all.works[d.work]);
-      const Bytes at = e->address(from[d.work]);
+      const Bytes at = rows_at(d.work);
       to.which = at + 4 * l.which, to.matrices = at + 4 * l.matrices;
+      if (d.values != UINT32_MAX) {
+        const rows::Layout of = rows::layout_of(*all.works[d.values]);
+        to.values = rows_at(d.values);
+        for (U& own : to.own)
+          if (own != UINT32_MAX) own = U(of.kept.at(own));
+      }
       to.which_stride = U(l.which_of(1) - l.which), to.matrix_stride = U(l.matrices_of(1) - l.matrices);
       std::memcpy(row.bytes.data() + i * sizeof to, &to, sizeof to);
     }
@@ -150,6 +159,15 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
     const U run = U(std::ranges::upper_bound(list.runs, c.draw) - list.runs.begin()) - 1, flags = list.flags[c.draw];
     // The places are one more run, after the scene's (view.cpp, put_table).
     d.draw.chunk = {c.draw, 0, run << abi::kRunFrom | flags, U(list.runs.size()) << abi::kRunFrom | flags, f.set->mesh_of[c.draw], 0, triangles};
+    d.draw.look = f.view3d.look(s, c.draw);
+    const auto& own = draw.copied->own;
+    std::ranges::copy(own, d.draw.own);
+    if (draw.color_by && own[0] != UINT32_MAX)
+      throw std::invalid_argument("copies: a surface is coloured by value and has a colour for each copy (entity " + std::to_string(draw.entity) + "); it can have one of the two");
+    if (std::ranges::any_of(own, [](U k) { return k != UINT32_MAX; })) {
+      d.values = U(std::ranges::find(out->works, draw.copied->looks->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
+      d.draw.chunk.looks = d.draw.chunk.places | kFlagOwnLook, out->looks = true;
+    }
     d.draw.chunks = U((Bytes(triangles) + (Bytes(1) << bits) - 1) >> bits);
     units += d.draw.units, chunks += Bytes(c.rows) * d.draw.chunks, places += c.rows;
     if (units > kMostCopyUnits || ((chunks + f.chunk_count()) << bits) > UINT32_MAX)
@@ -163,6 +181,8 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
   const Bytes at = (h.chunks_at + chunks * (sizeof(abi::Chunk) / 4) + 3) & ~Bytes(3);
   if (at > UINT32_MAX) throw std::invalid_argument("copies: too many triangles to list");
   h.places_at = U(at);
+  if (const Bytes looks = at + Bytes(out->steps) * places * (sizeof(abi::Place) / 4); out->looks && looks > UINT32_MAX) throw std::invalid_argument("copies: too many places to list");
+  else h.looks_at = U(looks);
   out->places = prepare_copies(*f.source, f.width, f.height, out->steps, boxes);
   return out;
 }
@@ -219,7 +239,7 @@ void register_copies(Registry& r) {
   i.exec.modules = {module};
   for (const char* entry : {"copiesTest", "copiesBlocks", "copiesStarts", "copiesBefore", "copiesWrite", "copiesArguments"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, entry});
-  i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return plan(); };
+  i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes.front()); };
   i.exec.sizes = sizes;
   i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{copies_of(c.frame).bytes()}}; };
   i.exec.cpu = upload;

@@ -619,6 +619,11 @@ abi::Look look_of(const scene::Draw3& d) {
   return l;
 }
 
+abi::Look PreparedView::look(const scene::Scene3& s, uint32_t draw) const {
+  const size_t r = size_t(std::ranges::upper_bound(list->runs, draw) - list->runs.begin()) - 1;
+  return runs[r].looks == Run::kKept ? look_of(s.draw(draw)) : looks[runs[r].looks + draw - list->runs[r]];
+}
+
 ClipOf::ClipOf(const scene::FrameDescription& d, uint32_t width, uint32_t height, uint32_t step) : origin_(d.scene3->origin) {
   const auto& cam = at_step(d.view->steps, step);
   const M4 view = of(cam.view_from_world);

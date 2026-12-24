@@ -1116,7 +1116,7 @@ std::optional<abi::Shaded> put_table(RecordContext& c, const gpu::PassEncoder& e
     put(abi::Run{run.places == PreparedView::Run::kKept ? own + looks : records + in.places + run.places * sizeof(abi::Place),
                  run.looks == PreparedView::Run::kKept ? own : records + in.looks + run.looks * sizeof(abi::Look), f.source->scene3->runs[r].first, 0});
   }
-  if (copies) put(abi::Run{copied + copies->places_of(step), 0, 0, 0});
+  if (copies) put(abi::Run{copied + copies->places_of(step), copied + Bytes(copies->head.looks_at) * sizeof(U), 0, 0});
   return view;
 }
 // The triangles of these chunks at a step, in a pass whose table has room for address_bytes. False as put_table says, and the

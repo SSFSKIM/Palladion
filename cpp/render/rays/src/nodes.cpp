@@ -419,7 +419,7 @@ Fragment plan(const NodeShape& n, const PlanContext& pc) {
               pass("scene_rays.place", gpu::PassKind::Compute,
                    {use(SlotRef::own(PlacedAt), Read, kernel), use(SlotRef::own(Named), Read, kernel), use(SlotRef::own(Records), Write, kernel)}),
               pass("scene_rays.build", kBuild, std::move(build))};
-  if (!n.inputs[1].empty()) f.passes[Place].uses.push_back(use(SlotRef::input(1, SlotRef::kAll), Read, kernel));
+  for (std::uint32_t k = 0; k < n.inputs[1].size(); ++k) f.passes[Place].uses.push_back(use(SlotRef::input(1, std::int32_t(k)), Read, kernel));  // no two alike
   f.passes[Place].cost = cost(pc.device_class, "instances");
   return f;
 }
@@ -480,7 +480,7 @@ void record(RecordContext& c) {
       p.count = std::uint32_t(k.placed.size());
       if (p.count) e->dispatch(c.pipelines[0], &p, sizeof p, (p.count + kGroup - 1) / kGroup);
       for (std::size_t j = 0; j < k.copies.size(); ++j) {
-        const CopiesPush q{p.placed + copies_at(k) + j * sizeof(CopiesOf), e->address(c.uses[3].at(k.copies[j].work)), p.structures, p.records};
+        const CopiesPush q{p.placed + copies_at(k) + j * sizeof(CopiesOf), e->address(c.uses[3 + k.copies[j].work][0]), p.structures, p.records};
         e->dispatch(c.pipelines[1], &q, sizeof q, (k.copies[j].rows + kGroup - 1) / kGroup);
       }
       break;

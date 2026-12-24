@@ -6,6 +6,7 @@
 // blocks of 256 (copiesBlocks, copiesStarts, copiesBefore); copiesWrite, one unit a group; copiesArguments.
 static const uint kFold = 32768;  // workgroups along x
 static const uint kNone = 0xFFFFFFFFu, kBlock = 256;
+static const uint kFlagOwnLook = 2048u;  // of Chunk::looks
 
 struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
 struct Place {
@@ -13,16 +14,19 @@ struct Place {
     float high[3], low[3];  // its origin, as a sum
     uint word;      // bit 0: it mirrors; then the row
 };
+struct Look { float base[4], emission[4], params[4]; uint meta[4]; };  // of the draws' records, with the roughness in emission[3], the metalness in params[0]
 struct Draw {
     uint* which;      // which child each row shows (rows.h), at the first step
     float* matrices;  // where each stands: three rows of four
+    float* values;    // what each row has of its look
     uint whichStride, matrixStride;  // words from a step to the next
     uint rows, child;
     uint firstUnit, units, kind;
     uint firstStep;   // its first Step
     Chunk chunk;      // the first one's, with all its triangles
     uint chunks;      // each copy's
-    uint pad[2];
+    uint own[4];      // of the first row, words in `values`: its colour, metalness, roughness, emission; kNone: it is the look's
+    Look look;
 };
 struct Step {
     float4 clip[4];    // from the space its rows' matrices lead to, to clip space, by columns
@@ -32,7 +36,7 @@ struct Step {
 };
 struct Head {
     uint draws, steps, units, bits;
-    uint places, pad;         // the room for places a step
+    uint places, looksAt;     // the room for places a step; from which word on the looks of copies with their own are, by place
     uint2 size;
     uint firstUnit[4];        // of each kind: opaque, with holes, seen through; and the end
     uint firstChunk[4];
@@ -190,6 +194,16 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             if (dot(cross(at[0], at[1]), at[2]) < 0) p.word |= 1;
         }
         places[s * head.places + place] = p;
+    }
+    if ((d.chunk.looks & kFlagOwnLook) != 0) {
+        Look look = d.look;
+        for (uint k = 0; k < 3; ++k) {
+            if (d.own[0] != kNone) look.base[k] = d.values[d.own[0] + 3 * row + k];
+            if (d.own[3] != kNone) look.emission[k] = d.values[d.own[3] + 3 * row + k];
+        }
+        if (d.own[1] != kNone) look.params[0] = d.values[d.own[1] + row];
+        if (d.own[2] != kNone) look.emission[3] = d.values[d.own[2] + row];
+        ((Look*)(gPush.out + head.looksAt))[place] = look;
     }
     Chunk* chunks = (Chunk*)(gPush.out + head.chunksAt);
     const uint first = head.firstChunk[d.kind] + before()[2 * unit + 1] - before()[2 * head.firstUnit[d.kind] + 1] + rank * d.chunks;

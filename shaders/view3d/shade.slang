@@ -16,6 +16,8 @@ struct Chunk {
     uint indices;  // the first of the chunk's, among the mesh's
     uint triangles;
 };
+// Which of its run's looks it has.
+uint lookIn(Chunk c) { return (c.looks & kFlagOwnLook) != 0u ? c.place : c.draw; }
 struct Mesh {
     uint* vertices;  // six words each: a position and a normal
     uint* indices;
@@ -55,7 +57,7 @@ uint drawOf(Shaded* v, uint id) { return chunkIn(v, id)->draw; }
 #endif
 #include "images.slang"
 float2 pictureSize() { return float2(SHADED->step[0].size.xy); }
-Look lookOf(Chunk c) { return lookOf(SHADED->runs, c.looks, c.draw, SHADED->step); }
+Look lookOf(Chunk c) { return lookOf(SHADED->runs, c.looks, lookIn(c), SHADED->step); }
 Placed placeOf(Chunk c) { return placeOf(SHADED->runs, c.places, c.place, SHADED->step); }
 Corners cornersOf(uint id, Chunk chunk, Placed place) {
     const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
