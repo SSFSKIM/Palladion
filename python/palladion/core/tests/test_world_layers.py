@@ -37,7 +37,8 @@ def scene() -> Scene:
     s.timeline = s.seq(whole)
     camera = Camera(key="camera")
     camera.vertical_fov = 2 * math.atan(4 / 20)
-    camera.tween("translation", (0.0, 0.0, 20.0), (3.0, 0.0, 20.0), during=whole)
+    camera.translation = (0.0, 0.0, 20.0)
+    camera.tween("translation", to=(3.0, 0.0, 20.0), during=whole)
     view, near, far, flat = Group(key="view"), Group(key="near"), Group(key="far"), Path(*SQUARE, key="flat")
     s.add(camera, view)
     s.view_group = view
