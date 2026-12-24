@@ -61,7 +61,7 @@ A rare paint: record, list of pieces by cells of 16 pixels, and the lights, in t
 | a figure of one-coloured forms, 1080p / 4K | .748 / .516 | .777 / .538 | 4 % |
 | a head on a net under light, 1080p / 4K | .580 / 1.508 | .605 / 1.590 | 4 to 5 % |
 
-So a tile that holds a net, a field, a form, a soft edge or a gradient with a grain or a light of its own (`PAINT_DRAWN`) is in a list of its own, the fourth beside edges, few and many, and has the kernel that knows them; images and blurred pictures keep the smaller one. With soft edges and grain from the 50th in as well (2026-12-25): the landscape is 6.49 ms with one kernel and 5.75 with two, the cell 8.64 and 7.68; one-coloured forms pay 3 to 6 % for sharing theirs with the edges.
+So a tile that holds a net, a field, a form, a soft edge or a gradient with a grain or a light of its own (`PAINT_DRAWN`) is in a list of its own, the fourth beside edges, few and many, and has the kernel that knows them; images and blurred pictures keep the smaller one. With soft edges and grain from the 50th in as well (2026-12-25): the landscape is 6.49 ms with one kernel and 5.75 with two, the cell 8.64 and 7.68; one-coloured forms pay 3 to 6 % for sharing theirs with the edges. A tenth of what was left was the arithmetic for colours above white, which the 50th added to every blend: steps that need it are now drawn by the same kernels as these paints, and the two pages take 5.21 and 6.95 ms.
 
 ## 4. The shadow of part on part
 

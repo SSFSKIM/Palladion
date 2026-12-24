@@ -254,15 +254,15 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
             const Drawn d = drawnAt<false, false>(row, p);
 #if PAINTS
             const uint v = hit == 1u ? 65536u | (15u << 17) : w.record[hit];
-            c = blend(d.mode, c, scaled(d.color, v & 0x1FFFFu));
+            c = blend<false>(d.mode, c, scaled(d.color, v & 0x1FFFFu));
             at.cover(v >> 17, d.keep, row);
 #else
             if (hit == 1u) {
-                c = blend(d.mode, c, d.color);
+                c = blend<false>(d.mode, c, d.color);
                 at.cover(15u, d.keep, row);
             } else {
                 const uint v = w.record[hit];
-                c = blend(d.mode, c, scaled(d.color, v & 0x1FFFFu));
+                c = blend<false>(d.mode, c, scaled(d.color, v & 0x1FFFFu));
                 at.cover(v >> 17, d.keep, row);
             }
 #endif
@@ -365,14 +365,14 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
 #if PAINTS
             const uint2 m = hit == 1u ? uint2(0xFFFFFFFFu, 0xFFFFFFFFu) : uint2(w.record[hit], w.record[hit + 1u]);
             {
-                f.apply(m, d);
+                f.apply<false>(m, d);
 #else
             if (hit == 1u) {
-                f.applyAll(d);
+                f.applyAll<false>(d);
                 at.cover(15u, d.keep, row);
             } else {
                 const uint2 m = uint2(w.record[hit], w.record[hit + 1u]);
-                f.apply(m, d);
+                f.apply<false>(m, d);
 #endif
                 at.cover(pointBits(m), d.keep, row);
 #ifdef COVERAGE2D_FOUND
