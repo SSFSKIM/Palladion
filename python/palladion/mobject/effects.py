@@ -653,6 +653,33 @@ class EffectsMixin:
         said = self.__dict__.get("_said_casts", {}).get("blur")
         return said if said is not None else 0.0
 
+
+    def set_light(self, *lamps, form=None, palette=None, shade="#463e73", more=0.0, edge=1.0,
+                  grain=1.0, brush=1.0):
+        """Lights it as a painter would: `fox.set_light(lamp, moon)`, the first lamp the one that counts. Its colours in the light
+        and in the shade follow from its own colour, the lamps' and `shade`'s, or are said by a `P.Palette(...)`; its form is its
+        outline swelled, or a `P.Form(...)`. `edge` is how wide the borders of light are, `grain` how rough, `brush` how much
+        they go along brush marks. `set_light(None)` ends it. What `fox.light` holds may be animated:
+        `fox.light.more.animate.set_value(.3)`."""
+        from palladion.light import lit
+
+        from .handle import _guard_edit, is_view
+
+        if is_view(self) or _IN_CALL and CALL.get() is not None:
+            raise NotImplementedError("set_light is said before it is seen: animate the lamp, `lamp.strength`, or `fox.light.more`")
+        _guard_edit(self)
+        lamps = tuple(lamp for lamp in lamps if lamp is not None)
+        self.__dict__["_light"] = lit(self, lamps, form, palette, shade, more, edge, grain, brush)
+        return self
+
+    @property
+    def light(self):
+        """The light `set_light` gave it."""
+        light = self.__dict__.get("_light")
+        if light is None:
+            raise AttributeError(f"{self!r} has no light of its own: `set_light(P.Lamp(...))` gives it one")
+        return light
+
     def _set_casts(self, kind: str, given, changes: dict):
         from .handle import _guard_edit, is_view
 

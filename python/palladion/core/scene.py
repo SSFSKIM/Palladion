@@ -31,7 +31,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
-from . import lighting
+from . import forms, lighting
 from . import meshes
 from . import nodes as N
 from . import shaders, tables
@@ -892,6 +892,7 @@ class _Emitter:
         self._constant = getattr(self.b, "ConstantProperty", None)
         self.graph = Graph()
         self.resources: list[bytes] = []
+        self._images: dict[int, int] = {}
         self._resource_index: dict[bytes, int] = {}
         self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
@@ -1214,6 +1215,8 @@ class _Emitter:
                 fb.LightAddMeanColor(b, fb.CreateVec3(b, *surfaces[0]))
                 fb.LightAddArea(b, surfaces[1])
             return fb.NodeKind.Light, fb.LightEnd(b)
+        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight)):
+            return forms.write(self, n)
         if isinstance(n, N._Paint):
             return self.paint(n)
         if isinstance(n, N.WholePicture):
@@ -1349,10 +1352,12 @@ class _Emitter:
             fb.SoftPictureAddInverse(b, n.inverse)
             fb.SoftPictureAddInterpolation(b, n.mix)
             return n.KIND, fb.SoftPictureEnd(b)
-        height, width, _ = n.pixels.shape
-        r = self.resource(self._flat_resource(fb.ImageDataStart, [
-            (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height),
-            (fb.ImageDataAddPixels, n.pixels.reshape(-1))], fb.ImageDataEnd))
+        r = self._images.get(id(n.pixels))  # one picture may paint many
+        if r is None:
+            height, width, _ = n.pixels.shape
+            r = self._images[id(n.pixels)] = self.resource(self._flat_resource(fb.ImageDataStart, [
+                (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height),
+                (fb.ImageDataAddPixels, n.pixels.reshape(-1))], fb.ImageDataEnd))
         fb.ImagePaintStart(b)
         fb.ImagePaintAddData(b, fb.CreateResourceRef(b, r))
         fb.ImagePaintAddPixelated(b, n.pixelated)
