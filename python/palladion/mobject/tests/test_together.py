@@ -168,3 +168,86 @@ def test_a_group_still_refuses_what_follows_a_value():
     g = P.VGroup(P.Square(1), P.Square(1).shift((t.value, 0, 0)))
     with pytest.raises(ValueError, match="no size to fit"):
         P.Area(-3, -2, 3, 2).place(g)
+
+
+DRAWN = {"a line": lambda a, b: P.Line(a.live.get_center(), b.live.get_center(), key="l"),
+         "between the edges": lambda a, b: P.Line(a.live.get_right(), b.live.get_left(), key="l"),
+         "an outline": lambda a, b: P.Polygon(a.live.get_center(), b.live.get_center(), a.live.get_center() + 2 * P.UP, key="l"),
+         "a frame": lambda a, b: P.SurroundingRectangle(a.live, buff=.1, key="l"),
+         "a brace": lambda a, b: P.BraceBetweenPoints(a.live.get_center(), b.live.get_center(), key="l"),
+         "an arrow": lambda a, b: P.Arrow([a.live.get_x(), a.live.get_y(), 0], [b.live.get_x(), b.live.get_y(), 0], key="l")}
+CHANGES = {"shift": lambda g: g.shift(P.UP + P.RIGHT), "scale": lambda g: g.scale(.5), "stretch": lambda g: g.stretch(2, 1),
+           "rotate": lambda g: g.rotate(.7, about_point=P.ORIGIN), "to_corner": lambda g: g.to_corner(P.DL)}
+
+
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("shape", DRAWN)
+def test_a_shape_drawn_from_others_of_its_group_goes_where_they_do(film, shape, change):
+    """It is not moved a second time: it is what drawing it anew makes, where they have gone."""
+    for how in ("before", "played", "again"):
+        a, b, scene = P.Square(1., key="a").shift(2 * P.LEFT), P.Square(1., key="b"), P.Scene(fps=10)
+        g = P.VGroup(a, b, DRAWN[shape](a, b))
+        scene.add(g)
+        CHANGES[change](g) if how == "before" else scene.play(CHANGES[change](g.animate))
+        if how == "again":
+            scene.play(a.animate.shift(P.UP))
+            scene.play(P.Rotate(g, .3))
+            scene.play(g.animate.shift(P.LEFT))
+        scene.wait(.2)
+        ev = film(scene)
+        last = len(ev.frames) - 1
+        a, b = (P.Polygon(*[[*p[:2], 0] for p in ev.points(k, last)[::4]], key=k) for k in "ab")
+        scene = P.Scene(fps=10)
+        scene.add(a, b, DRAWN[shape](a, b))
+        scene.wait(.2)
+        np.testing.assert_allclose(ev.points("l", last), film(scene).points("l", 0), atol=1e-3, err_msg=how)
+
+
+def test_one_as_large_as_another_of_its_group_stands_by_itself(film):
+    for played in (False, True):
+        a, scene = P.Square(1., key="a"), P.Scene(fps=10)
+        b = P.Rectangle(width=a.live.width, height=.2, key="b").shift(3 * P.RIGHT)
+        g = P.VGroup(a, b)
+        scene.add(g)
+        scene.play(g.animate.scale(.5, about_point=P.ORIGIN)) if played else g.scale(.5, about_point=P.ORIGIN)
+        scene.wait(.2)
+        ev = film(scene)
+        np.testing.assert_allclose(boxes(ev, len(ev.frames) - 1), [[-.25, -.25, .25, .25], [1.25, -.1, 1.75, .1]], atol=1e-4)
+
+
+@pytest.mark.parametrize("played", [False, True])
+def test_a_line_that_goes_only_part_of_the_way_is_refused(played):
+    a, scene = P.Square(1.), P.Scene(fps=10)
+    g = P.VGroup(a, P.Line(a.live.get_center(), 3 * P.RIGHT))
+    scene.add(g)
+    with pytest.raises(NotImplementedError, match="goes only part of the way with .* Draw all of it from objects of the group"):
+        scene.play(g.animate.shift(P.UP)) if played else g.shift(P.UP)
+        scene.to_wire()
+
+
+def test_a_line_follows_on_one_axis(film):
+    for played in (False, True):
+        a, b, scene = P.Square(1., key="a"), P.Square(1., key="b").shift(2 * P.RIGHT), P.Scene(fps=10)
+        g = P.VGroup(a, b, P.Line([a.live.get_x(), -1, 0], [b.live.get_x(), -1, 0], key="l"))
+        scene.add(g)
+        scene.play(g.animate.shift(P.UP + P.LEFT)) if played else g.shift(P.UP + P.LEFT)
+        scene.wait(.2)
+        ev = film(scene)
+        np.testing.assert_allclose(boxes(ev, len(ev.frames) - 1, "l"), [[-1, 0, 1, 0]], atol=1e-4)
+
+
+@pytest.mark.parametrize("animation", [
+    lambda g: P.FadeIn(g, shift=P.UP), lambda g: P.GrowFromCenter(g), lambda g: P.SpinInFromNothing(g), lambda g: P.Indicate(g),
+    lambda g: P.Wiggle(g), lambda g: P.MoveAlongPath(g, P.Line(P.ORIGIN, 2 * P.UP)), lambda g: P.ScaleInPlace(g, .5),
+    lambda g: g.animate(lag_ratio=.3).shift(P.UP), lambda g: P.Parallel(g.animate.shift(P.UP), P.Rotate(g[0], 1.))])
+def test_a_line_between_two_of_its_group_joins_them_at_every_frame(film, animation):
+    a, b, scene = P.Square(1., key="a").shift(2 * P.LEFT), P.Square(1., key="b"), P.Scene(fps=10)
+    g = P.VGroup(a, b, P.Line(a.live.get_center(), b.live.get_center(), key="l"))
+    play = animation(g)
+    if not isinstance(play, (P.FadeIn, P.GrowFromPoint)):  # these bring it
+        scene.add(g)
+    scene.play(play)
+    ev = film(scene)
+    for frame in range(len(ev.frames)):
+        ends = ev.points("l", frame)[[0, -1]]
+        np.testing.assert_allclose(ends, [ev.points(k, frame)[::4].mean(axis=0) for k in "ab"], atol=1e-3, err_msg=str(frame))

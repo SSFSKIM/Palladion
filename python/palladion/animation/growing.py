@@ -23,7 +23,7 @@ from palladion import expr as X
 from palladion.mobject.frame import add
 from palladion.mobject.values import fold, is_expr
 from palladion.theme import constants as C
-from palladion.timeline.animation import Change
+from palladion.timeline.animation import Change, moved
 
 from . import _arrow as A
 from . import _direct as D
@@ -303,6 +303,7 @@ class SpinInFromNothing(GrowFromCenter):
             out += [Change(node, "translation", translation), Change(node, "scale", scale)]
             if theta:  # a turn about the scene's OUT (the compile weighs it against tilts and owners' stretches)
                 out.append(Change(node, "angle", angle, from_scene=True))
+        self._moved = moved(out)
         return out
 
 

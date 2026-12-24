@@ -64,10 +64,10 @@ class Followers:
     a shift, or by the matrix `L`."""
 
     def __init__(self, carriers: list, moved=(), L=None):
-        self.L, self.found = L, {}
-        if len(carriers) + len(moved) < 2 or not any(_reads_another(m) for m in carriers):
+        self.L, self.found, self.drawn = L, {}, {}  # (`drawn`: whose outline is drawn from the others)
+        if len(carriers) + len(moved) < 2 or not any(_reads_another(m) or _drawn_from_another(m.node) for m in carriers):
             return
-        from palladion.timeline.mapped import _Moved
+        from palladion.timeline.mapped import _Moved, drawn_along
 
         along = None if L is None else along_axes(L)
         props = ["translation"]
@@ -84,15 +84,44 @@ class Followers:
                 goes = {p: _goes_along(m.node, p, tries) for p in props}
                 if any(v.any() for v in goes.values()):
                     self.found[id(m)] = goes
+            if _drawn_from_another(m.node):
+                drawn = drawn_along(m.node, moves, lambda node, name: node.current(name), sizes="scale" in props, turns="angle" in props)
+                if drawn is not None:
+                    self.drawn[id(m)] = self._checked(m, drawn)
+
+    def _checked(self, m, drawn):
+        """`drawn` (`mapped.drawn_along`), where the edit can be made of what goes along and what does not."""
+        from palladion.timeline.mapped import ITS_PLACE, drawn_partly
+
+        why = drawn if isinstance(drawn, str) and drawn is not ITS_PLACE else None
+        if why is None and drawn is not ITS_PLACE and not drawn[:2].all() and self.L is not None and along_axes(self.L) is None:
+            why = "follows, on one axis,"
+        if why is not None:
+            raise NotImplementedError(drawn_partly(repr(m), why))
+        return drawn
 
     def shift(self, m, v):
         """What of the shift by `v`, in the coordinates `m` stands in, is left for `m`."""
-        goes = self.found.get(id(m))
-        return v if goes is None else pack(np.array([0.0 if g else x for g, x in zip(goes["translation"], v)], dtype=object))
+        from palladion.timeline.mapped import ITS_PLACE
+
+        goes = self.drawn.get(id(m))
+        if (goes is None or goes is ITS_PLACE) and (found := self.found.get(id(m))) is not None:
+            goes = found["translation"]
+        return v if goes is None or goes is ITS_PLACE else pack(
+            np.array([0.0 if g else x for g, x in zip(goes, v)], dtype=object))
 
     def edit(self, m, func, about) -> tuple:
         """`(func, L, about, shift)`: the edit of `m`, in the scene's coordinates, or a shift instead."""
+        from palladion.timeline.mapped import ITS_PLACE
+
         goes, L = self.found.get(id(m)), self.L
+        if (drawn := self.drawn.get(id(m))) is ITS_PLACE:
+            return None, None, None, self._middle_moves(m, about, goes and goes["translation"])
+        if drawn is not None:
+            if drawn[:2].all():
+                return None, None, None, np.zeros(3)
+            L = np.array([[float(i == j) if drawn[i] else L[i, j] for j in range(3)] for i in range(3)], dtype=L.dtype)
+            return lambda points: points @ L.T, L, pack(np.array([0.0 if g else x for g, x in zip(drawn, about)], dtype=object)), None
         if goes is None:
             return func, L, about, None
         with_it = goes["translation"]
@@ -102,13 +131,17 @@ class Followers:
                 f"{m!r} is turned in one group with an object it follows: its {names[0]} follows that object, which the turn "
                 f"moves already, and its {names[1]} does not, so the turn cannot be made of the two. Turn the group without "
                 "it, or let it follow in every direction (`label.always.next_to(dot)`)")
-        middle = _middle(m)
         own = [p for p in ("scale", "angle") if p in goes]
         if own and all(goes[p].any() for p in own):  # as large, or turned, as what it follows
-            v = [0.0 if g else add(less(p, x), _dot(L[i], [less(x, p) for x, p in zip(middle, about)]))
-                 for i, (g, p, x) in enumerate(zip(with_it, about, middle))]
-            return None, None, None, pack(np.array(v, dtype=object))
-        return func, L, pack(np.array([x if g else p for g, x, p in zip(with_it, middle, about)], dtype=object)), None
+            return None, None, None, self._middle_moves(m, about, with_it)
+        return func, L, pack(np.array([x if g else p for g, x, p in zip(with_it, _middle(m), about)], dtype=object)), None
+
+    def _middle_moves(self, m, about, with_it):
+        """How far the edit moves the middle of `m`, but on the axes where that goes along by itself."""
+        middle, with_it = _middle(m), (False,) * 3 if with_it is None else with_it
+        v = [0.0 if g else add(less(p, x), _dot(self.L[i], [less(x, p) for x, p in zip(middle, about)]))
+             for i, (g, p, x) in enumerate(zip(with_it, about, middle))]
+        return pack(np.array(v, dtype=object))
 
 
 def _upright(node) -> bool:
@@ -144,6 +177,15 @@ def _reads_another(m) -> bool:
     exprs = _exprs(m.node)
     return bool(exprs) and any(r.node is not m.node and not (isinstance(r.node, Tracker) and not is_expr(r.node.current("value")))
                                for r in _read_targets(exprs))
+
+
+def _drawn_from_another(node) -> bool:
+    from palladion.core.nodes import Tracker
+    from palladion.timeline.mapped import _outline_of
+    from palladion.timeline.presence import _read_targets
+
+    return any(r.node is not node and not isinstance(r.node, Tracker) for r in _read_targets(
+        [e for e in _outline_of(node) if is_expr(e)]))
 
 
 def _goes_along(node, prop, tries) -> np.ndarray:

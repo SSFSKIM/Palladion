@@ -1947,6 +1947,8 @@ class Compiler(PresenceMixin):
         if _draws_nothing(node):
             return
         self._touch(node)
+        if c.prop in TRANSFORM and (c := mapped.left_to(c, c.by or (self.current,), Node.base, self.held)) is None:
+            return
         # A scale about a captured centre can write translation even for an
         # accent that never asked to move the object. Apply only the displacement
         # from the captured pose to the live binding. Do this after group
