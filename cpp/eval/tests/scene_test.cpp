@@ -2842,6 +2842,7 @@ TEST(FrameSnapshot, WhatAFrameHasOnceIsTheOpeningsUnderAnyShutter) {
   const auto cam = s.camera();
   s.tween(cam, P::Translation, iv, constant({0, 0, 9}), constant({3, 0, 9}));
   const auto fading = s.mesh(0);
+  s.base(fading, P::Opacity, constant({0}));
   s.tween(fading, P::Opacity, iv, constant({0}), constant({1}));
   s.tween(fading, P::BaseColor, iv, constant({0, 0, 0}), constant({1, 0.5, 0.25}));
   const auto card = s.group(0, S::Embedding::PlanarInWorld);

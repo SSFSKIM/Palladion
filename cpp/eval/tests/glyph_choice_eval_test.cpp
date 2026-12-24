@@ -571,7 +571,8 @@ TEST(GlyphChoiceEval, WithoutAlternatesOrAChoiceTheSnapshotsAndKeysAreUnchanged)
   // digest is trunk 7ec39866's, recorded on the CPU build machine (the bytes and keys together were
   // cff4a786's, stage 1, before the pick, until the keys moved). The package's bytes hold the
   // schema version, which moves at the slot: printed, compared by hand. Schema 41 moved both once: a frame without light
-  // holds no environment, and the view holds its look.
+  // holds no environment, and the view holds its look. The blurred frames' moved
+  // when a shutter's steps came to stand in the middle of their parts.
   auto b = plain_glyphs();
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
@@ -579,19 +580,14 @@ TEST(GlyphChoiceEval, WithoutAlternatesOrAChoiceTheSnapshotsAndKeysAreUnchanged)
   // The keys digested apart: each hashes its snapshot's canonical encoding, which holds a presence
   // byte for every member of a snapshot table, an absent one's included, so the keys move once with
   // each member a table gains (Draw2D.scene_map, C3 V1's view group) while the snapshots keep their bytes.
-  std::vector<std::uint8_t> snapshots, keys;
-  for (std::uint32_t steps : {1u, 2u, 8u})
-    for (std::int64_t f = 0; f < e->duration() + 2; ++f) {
-      const auto snap = snapshot_of(*e, f, steps);
-      const ir::Hash k = ir::frame_key(root(snap));
-      snapshots.insert(snapshots.end(), snap.begin(), snap.end());
-      keys.insert(keys.end(), k.bytes.begin(), k.bytes.end());
-    }
-  const std::string digest = ir::blake3(snapshots).hex(), key_digest = ir::blake3(keys).hex();
-  std::printf("no-alternates digests: snapshots %s, keys %s (package %s, schema version %u)\n", digest.c_str(),
-              key_digest.c_str(), ir::blake3(b->file).hex().c_str(), b->container->package()->schema_version());
-  EXPECT_EQ(digest, "ac4785f1275934986578ed78b0c65d37de7f0862c6b9340e28a56a687bee8280");
-  EXPECT_EQ(key_digest, "7f145bc4d78cdf809f875acf5cc659736e1466952af1ff879dccf36928239287");
+  const FramesDigest sharp = digest_of_frames(*e, {1}), blurred = digest_of_frames(*e, {2, 8});
+  std::printf("no-alternates digests: sharp %s, keys %s; blurred %s, keys %s (package %s, schema version %u)\n", sharp.snapshots.c_str(),
+              sharp.keys.c_str(), blurred.snapshots.c_str(), blurred.keys.c_str(), ir::blake3(b->file).hex().c_str(),
+              b->container->package()->schema_version());
+  EXPECT_EQ(sharp.snapshots, "541ece2d01fd91fc0c245cb5e93d50397645a1d0dde5ba3c831aca29d8ed8ccf");
+  EXPECT_EQ(sharp.keys, "419e1b68fc140a15934e623b5c8ad177582a26deaf0b4530a9e8d511c25f6f57");
+  EXPECT_EQ(blurred.snapshots, "b413e988fd93c2d064c02103a20ed4925f982d795c3ed682c1def701b3fd3c18");
+  EXPECT_EQ(blurred.keys, "1936892db61df65e2e4d887d08fd400b7dc4f20cc88845c1d7c8b57ae03d27ed");
 }
 
 }  // namespace

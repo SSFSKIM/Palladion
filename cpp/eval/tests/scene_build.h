@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -17,6 +18,7 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
+#include "palladion/ir/hash.h"
 #include "palladion/ir/keys.h"
 #include "scene_fixture.h"
 
@@ -470,6 +472,23 @@ inline const S::FrameSnapshot& root(const std::vector<std::uint8_t>& bytes) {
 
 inline ir::Hash key_of(const SceneEvaluator& e, std::int64_t frame, std::uint32_t steps = 1) {
   return ir::frame_key(root(snapshot_of(e, frame, steps)));
+}
+
+/// The digest of every frame's snapshot bytes and, apart from them, of its frame key, at each of `shutters` steps in turn.
+/// The sharp frames (one step) and the blurred ones are pinned apart: where a shutter's steps stand moves the second alone.
+struct FramesDigest {
+  std::string snapshots, keys;
+};
+inline FramesDigest digest_of_frames(const SceneEvaluator& e, std::initializer_list<std::uint32_t> shutters) {
+  std::vector<std::uint8_t> snapshots, keys;
+  for (std::uint32_t steps : shutters)
+    for (std::int64_t f = 0; f < e.duration() + 2; ++f) {
+      const auto snap = snapshot_of(e, f, steps);
+      const ir::Hash k = ir::frame_key(root(snap));
+      snapshots.insert(snapshots.end(), snap.begin(), snap.end());
+      keys.insert(keys.end(), k.bytes.begin(), k.bytes.end());
+    }
+  return {ir::blake3(snapshots).hex(), ir::blake3(keys).hex()};
 }
 
 }  // namespace palladion::eval::test

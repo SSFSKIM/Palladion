@@ -115,7 +115,7 @@ TEST(Lights, ALampThatMovesHoldsEachValueOnceInTheOrderOfTheSteps) {
   const auto n = s.light(), still = s.light();
   s.base(still, P::Illuminance, constant({7}));
   const E t = s.b.time() * 60;  // frames
-  s.base(n, P::Illuminance, expr({select(lt(abs(t - 0.4), s.b.constant(0.2)), s.b.constant(5.0), s.b.constant(1.0)).id}));
+  s.base(n, P::Illuminance, expr({select(lt(abs(t - 0.5), s.b.constant(0.2)), s.b.constant(5.0), s.b.constant(1.0)).id}));
   const auto b = build(s);
   ASSERT_TRUE(b);
   const auto e = evaluator(*b);

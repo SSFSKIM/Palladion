@@ -259,7 +259,8 @@ TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
   // (the bytes and keys together were trunk ab7a6eca's, before glyph trim, until the keys moved).
   // Arithmetic only (no transcendental op): the same on every IEEE host. A change that means to
   // move these bytes records the new digest it prints. Schema 41 moved both once: a frame without light
-  // holds no environment, and the view holds its look.
+  // holds no environment, and the view holds its look. The blurred frames' moved
+  // when a shutter's steps came to stand in the middle of their parts.
   auto b = untrimmed();
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
@@ -267,22 +268,16 @@ TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
   // The keys digested apart: each hashes its snapshot's canonical encoding, which holds a presence
   // byte for every member of a snapshot table, an absent one's included, so the keys move once with
   // each member a table gains (Draw2D.scene_map, C3 V1's view group) while the snapshots keep their bytes.
-  std::vector<std::uint8_t> snapshots, keys;
-  for (std::uint32_t steps : {1u, 2u, 8u})
-    for (std::int64_t f = 0; f < e->duration() + 2; ++f) {
-      const auto snap = snapshot_of(*e, f, steps);
-      const ir::Hash k = ir::frame_key(root(snap));
-      snapshots.insert(snapshots.end(), snap.begin(), snap.end());
-      keys.insert(keys.end(), k.bytes.begin(), k.bytes.end());
-    }
-  const std::string digest = ir::blake3(snapshots).hex(), key_digest = ir::blake3(keys).hex();
+  const FramesDigest sharp = digest_of_frames(*e, {1}), blurred = digest_of_frames(*e, {2, 8});
   // The package's own bytes hold the schema version, which a schema change moves at its slot:
   // printed, for a comparison with trunk's at one version, not asserted.
-  std::printf("no-trim digests: snapshots %s, keys %s (package %s, schema version %u)\n", digest.c_str(),
-              key_digest.c_str(), ir::blake3(b->file).hex().c_str(),
+  std::printf("no-trim digests: sharp %s, keys %s; blurred %s, keys %s (package %s, schema version %u)\n", sharp.snapshots.c_str(),
+              sharp.keys.c_str(), blurred.snapshots.c_str(), blurred.keys.c_str(), ir::blake3(b->file).hex().c_str(),
               b->container->package()->schema_version());
-  EXPECT_EQ(digest, "1a8fa03a810f49f6c83f28fa4cbb71913a556b9574e4a6a17086c9a1e5877ad2");
-  EXPECT_EQ(key_digest, "595e8678a7c21d51fbec673ec42f44fb208f68a8db1cbe3d4ee5588ba6d64c8b");
+  EXPECT_EQ(sharp.snapshots, "cbdfca71703001711ddb95a48e91e850305ef9608903d4c18e08227f97a6bcc4");
+  EXPECT_EQ(sharp.keys, "f19b9419c9a01b6263b0d2ca8895763788067afd3ac4270f404a53ec6bae825c");
+  EXPECT_EQ(blurred.snapshots, "00410d41294b3252020823fc1b23d9b6ae002ac0c44cca293857abdc7180ed10");
+  EXPECT_EQ(blurred.keys, "d898bc136fc2bbe0b047acf87dcd761a24c8c1654ea1308b8a7fb48c88c500b4");
 }
 
 TEST(GlyphTrim, OnlyAResourceWhoseRouteCanSwitchIsACandidate) {
