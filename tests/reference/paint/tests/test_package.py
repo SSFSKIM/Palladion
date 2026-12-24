@@ -13,6 +13,7 @@ import pytest
 
 from palladion.core import Scene
 from palladion.core import nodes as N
+from palladion.core.timing import TimePoint
 from palladion.expr import cos, sin
 from palladion.ir import schema_fb as fb
 
@@ -624,6 +625,33 @@ def test_what_leaves_its_card_is_named(tmp_path):
     leaves.translation = (0., 0., .5)
     frame = made(tmp_path, N.Group(leaves, embedding="planar_in_world"), N.Camera())
     assert "off its card's plane" in ran(JUDGE, *frame, "--cards", 10, "--local", "0,0", status=3)
+
+
+@pytest.mark.parametrize("aperture", (0., .3))
+def test_a_floor_and_who_stands_on_it(tmp_path, aperture):
+    """The floor is a plan, half a unit of the world for one drawn, 1.5 under the eye: its place (x, y) is seen at
+    (10 x / z, -30 / z), z = 10 + (y + 3) / 2 ahead."""
+    start = TimePoint(0)
+    floor, cover, boy = N.Group(box(-6, -4, 6, 17, (1, 0, 0))), N.Group(box(-6, 1, 0, 7, (0, 0, 1))), N.Group(box(1, -4, 2, 0, (0, 1, 0)))
+    floor.world, floor.distance = (N.WorldLayer(start, plane="in_plan", anchor=(0, -3)),), 10.
+    floor.plane_turn = (-math.sqrt(.5), 0., 0., math.sqrt(.5))
+    cover.world = (N.WorldLayer(start, plane="in_plan", on=floor, lies=True),)
+    boy.world, boy.distance = (N.WorldLayer(start, on=floor),), 11.
+    for layer in (floor, cover, boy):
+        layer.world_choice = 1
+    camera = N.Camera()
+    camera.vertical_fov, camera.translation = 2 * math.atan(4.5 / 20), (0., 0., 20.)
+    camera.aperture, camera.focus_distance = aperture, 14.
+    view = N.Group(floor, cover, boy)
+    image = drawn(tmp_path, camera, view, view=view)
+    if aperture:  # out of focus: that the judge agrees is all
+        return
+    close(at(image, -4, -2.9), (1, 0, 0))  # z = 10.3
+    close(at(image, -4, -2.3), (0, 0, 1))  # z = 13.3
+    close(at(image, -1, -1.9), (1, 0, 0))  # z = 15.8
+    close(at(image, -4, -1.3), GROUND)  # it ends at z = 20
+    close(at(image, 1.5, -.5), (0, 1, 0))
+    close(at(image, 1.5, -3.2), (0, 1, 0))  # there the floor, 9.4 ahead, is nearer than he is
 
 
 def test_a_node_painted_beside_another(tmp_path):
