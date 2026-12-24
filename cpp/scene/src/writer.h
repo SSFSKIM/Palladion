@@ -591,6 +591,10 @@ class Writer {
   std::shared_ptr<const PictureContent> make_content(std::uint32_t source, const Scene& sc, KeptPicture* kept);
   /// make_content in a scene where a node may stand beside another (paint_order.h).
   std::shared_ptr<const PictureContent> ordered_content(std::uint32_t source, const Scene& sc, KeptPicture* kept);
+  /// The last advance that changed something the picture of `source` follows (Clock::content_at).
+  std::uint64_t content_ran(std::uint32_t source) const;
+  /// All that `source` holds, drawn in its own space into `out`; its groups.
+  std::vector<DrawGroup> content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out);
   /// What goes down the tree to a node of a content: its place in the content's space, and what multiplies its alphas, its
   /// light and its stroke's width. `held`: a light above 1 is 1.
   struct Passed {

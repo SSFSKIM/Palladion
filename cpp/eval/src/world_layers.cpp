@@ -197,8 +197,8 @@ Vec3d place_between(const LaidPlane& lamp, const Vec2d& at, double height, const
   return {(vv * ud - uv * vd) / area, (uu * vd - uv * ud) / area, dot(d, part.toward) / size(u, v)};
 }
 
-double lens_disc(const SeeingCamera& now, double aperture, double focus, double z, double height) {
-  const double s = focus >= 1 ? focus : 1;
+double lens_disc(const SeeingCamera& now, double aperture, double focus, double nearest, double z, double height) {
+  const double least = nearest > 0 ? nearest : 0, s = focus > least ? focus : least;  // of 0, the cap below
   const double disc = aperture > 0 ? aperture * now.lens * std::fabs(z - s) / (z * s) : 0;
   return std::min(disc, 0.32 * height);
 }

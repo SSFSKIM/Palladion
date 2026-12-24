@@ -171,7 +171,8 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
     if (!(p.opacity > 0) || now->z < kNearest) continue;
     p.z = float(now->z);
     const EvaluatedNode& eye = sc.nodes[std::size_t(e_.camera)];
-    p.blur = float(lens_disc(*camera(middle_), eye[P::Aperture][0], eye[P::FocusDistance][0], now->z, e_.frame_size[1]));
+    p.blur = float(lens_disc(*camera(middle_), eye[P::Aperture][0], eye[P::FocusDistance][0], eye[P::NearClip][0], now->z,
+                             e_.frame_size[1]));
     if (!std::isfinite(p.blur)) {
       fault(std::uint32_t(e_.camera), "its aperture or its focus_distance is not finite");
       continue;

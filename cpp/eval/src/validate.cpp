@@ -1022,6 +1022,40 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
+/// An orthographic camera's rays are parallel, so it has no lens to open: of Aperture it may state a constant 0.
+bool check_lens(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using P = schema::PropertyId;
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  if (!nodes) return true;
+  const auto parallel = [&](std::uint32_t i) {
+    const schema::Camera* c = i < nodes->size() ? nodes->Get(i)->kind_as_Camera() : nullptr;
+    return c && c->projection() == schema::Projection::Orthographic;
+  };
+  bool ok = true;
+  const auto refuse = [&](std::uint32_t i, const std::string& what) {
+    ir::Diagnostic& x = d.add(ir::code("LAYER_INVALID"), "node " + std::to_string(i) + " (Camera) is orthographic and " + what +
+                                                             "; its rays are parallel, so nothing it sees is out of focus. An aperture "
+                                                             "needs a perspective camera");
+    Context ctx;
+    ctx.node = i;
+    locate(x, pkg, ctx);
+    ok = false;
+  };
+  for (std::uint32_t i = 0; i < nodes->size(); ++i)
+    if (const auto* props = parallel(i) ? nodes->Get(i)->properties() : nullptr)
+      for (const schema::Property* p : *props) {
+        if (p->id() != P::Aperture) continue;
+        const schema::Constant* c = p->value_as_Constant();
+        const bool one = c && c->values() && c->values()->size() == 1;
+        if (!one || c->values()->Get(0) != 0) refuse(i, one ? "has an aperture of " + std::to_string(c->values()->Get(0)) : "computes an aperture");
+      }
+  if (const auto* tracks = comp->tracks())
+    for (const schema::Track* tr : *tracks)
+      if (tr->property() == P::Aperture && tr->clips() && tr->clips()->size() && parallel(tr->node())) refuse(tr->node(), "has its aperture animated");
+  return ok;
+}
+
 /// The PlaceIn reads: of two 2D nodes that may stand alike.
 bool check_places(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const schema::Composition* comp = pkg.composition();
@@ -2765,6 +2799,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_paints(pkg, diagnostics) && members;
   members = check_orders(pkg, diagnostics, resources) && members;
   members = check_layers(pkg, diagnostics) && members;
+  members = check_lens(pkg, diagnostics) && members;
   members = check_places(pkg, diagnostics) && members;
   members = check_colors(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;

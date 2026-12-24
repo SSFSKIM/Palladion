@@ -9,7 +9,9 @@ pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp tests/cpu_groups_tes
 # Layers in the world drawn plainly, for whoever judges the passes that draw them.
 pld_library(pld_coverage2d_world_reference SOURCES testing/world_reference.cpp PUBLIC_DEPS pld_coverage2d_cpu)
 target_include_directories(pld_coverage2d_world_reference PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/testing")
-pld_test(pld_coverage2d_world_reference_test SOURCES tests/world_reference_test.cpp DEPS pld_coverage2d_world_reference)
+pld_test(pld_coverage2d_world_reference_test SOURCES tests/world_reference_test.cpp tests/package_world_test.cpp
+  DEPS pld_coverage2d_world_reference pld_ir_build)
+target_include_directories(pld_coverage2d_world_reference_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/eval/src")
 # Groups from a package's nodes to pixels, with the evaluator tests' kit.
 pld_test(pld_coverage2d_package_test SOURCES tests/package_groups_test.cpp DEPS pld_coverage2d_cpu pld_scene pld_ir_build)
 target_include_directories(pld_coverage2d_package_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/eval/src")

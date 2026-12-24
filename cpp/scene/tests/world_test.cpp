@@ -221,6 +221,48 @@ TEST(SceneWorld, AFrameThatCannotBeShownIsNamed) {
   }
 }
 
+// ---- pictures that are kept --------------------------------------------------------------------------------------------
+
+bool kept(const OverlayStep& s) {
+  return !s.draws.empty() && std::ranges::all_of(s.draws, [](const Draw2* d) { return d->picture && d->picture->kept > 0 && d->geometry.kind == GeometryRef::Kind::Whole; });
+}
+
+/// Each layer kept or not in frame `f`, from back to front; and what is kept laid out against what the frame would draw.
+std::vector<bool> kept_in(const Opened& o, std::int64_t f, std::uint32_t steps = 1) {
+  std::vector<bool> out;
+  const auto a = described(o, f, steps, true), b = described(o, f, steps, false);
+  if (!a || !b) return out;
+  EXPECT_EQ(a->world.size(), b->world.size());
+  for (std::size_t k = 0; k < a->world.size(); ++k) {
+    const SeenLayer &x = a->world[k], &y = b->world[k];
+    out.push_back(kept(*x.content));
+    if (!out.back()) {
+      EXPECT_EQ(x.content->hash, y.content->hash);
+      continue;
+    }
+    std::vector<Draw2> inside;  // one of one colour is that colour, by the picture's alpha
+    const Affine2d& m = x.seen[0].transform;
+    for (const Draw2* d : x.content->draws)
+      for (const Draw2& c : d->picture->soft->content->draws) {
+        inside.push_back(c);
+        if (d->picture->tinted) inside.back().color = {d->color[0], d->color[1], d->color[2], c.color[3]};
+      }
+    EXPECT_EQ(inside.size(), y.content->draws.size());
+    if (x.content->draws.size() == 1) EXPECT_EQ(x.content->draws[0]->picture->soft->content->groups, y.content->groups);
+    for (std::size_t n = 0; n < std::min(inside.size(), y.content->draws.size()); ++n) {
+      const Draw2 &p = inside[n], &q = *y.content->draws[n];
+      EXPECT_EQ(p.geometry.hash, q.geometry.hash);
+      EXPECT_EQ(p.transform, q.transform);
+      const bool clip = std::ranges::any_of(y.content->groups, [&](const DrawGroup& g) { return g.clipped && g.first == n; });
+      if (!clip) EXPECT_EQ(p.color, q.color);  // a clip's shows nowhere
+      EXPECT_EQ(p.stroke.has_value(), q.stroke.has_value());
+      // A picture's strokes grow with it; a frame's by the scale that its map comes with.
+      if (p.stroke) EXPECT_NEAR(p.stroke->width * std::hypot(m[0], m[1]), q.stroke->width * y.seen[0].stroke_scale, 1e-6);
+    }
+  }
+  return out;
+}
+
 // ---- the writer, the snapshot and the full evaluation agree -----------------------------------------------------------
 
 TEST(SceneWorld, EveryWayOfStandingIsTheEvaluatorsOwn) {
@@ -277,7 +319,7 @@ TEST(SceneWorld, EveryWayOfStandingIsTheEvaluatorsOwn) {
 }
 
 TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
-  std::size_t world = 0, shown = 0;
+  std::size_t world = 0, shown = 0, kept = 0;
   for (std::uint32_t seed = 0; seed < (kSanitized ? 4u : 40u); ++seed) {
     std::mt19937 rng(seed);
     const auto pick = [&](int n) { return int(rng() % std::uint32_t(n)); };
@@ -310,17 +352,18 @@ TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
     }
     const auto fill = [&](std::uint32_t g, bool bright) {
       std::vector<std::uint32_t> groups{g};
+      const bool still = pick(2);
       for (int n = 0; n < 5; ++n) {
         const std::uint32_t parent = groups[std::size_t(pick(int(groups.size())))];
         if (pick(4) == 0) {
           groups.push_back(s.group(parent));
-          moving(groups.back());
-          if (pick(3) == 0) s.tween(groups.back(), P::LayerOpacity, any(), constant({1}), constant({real(0, 1)}));
+          if (!still) moving(groups.back());
+          if (pick(3) == 0 && !still) s.tween(groups.back(), P::LayerOpacity, any(), constant({1}), constant({real(0, 1)}));
           if (pick(3) == 0) s.pkg->composition->nodes[w.square(groups.back(), 0, 0.7)]->part = S::Part::Clip;
           continue;
         }
         const auto d = w.square(parent, pick(2) ? 0.1 : 0);
-        moving(d);
+        if (!still) moving(d);
         if (pick(4) == 0) s.base(d, P::Brightness, constant({bright ? real(0, 5) : real(0, 1)}));
       }
     };
@@ -359,55 +402,23 @@ TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
     // A layer that begins to be fixed while the camera rests is where the frame had it, by another record.
     expect_same("seed " + std::to_string(seed), *b, true);
     ASSERT_FALSE(testing::Test::HasFailure()) << "seed " << seed;
+    // With pictures that are kept: the same, and what a worker of its own makes of the frame.
     ir::Diagnostics d;
-    const auto o = OpenedScene::open(b->file, d);
-    Worker worker(o);
+    Opened o;
+    o.scene = OpenedScene::open(b->file, d);
+    Worker worker(o.scene);
     for (std::int64_t f = 0; f < kLength; ++f) {
       ir::Diagnostics x;
-      if (const auto y = worker.describe(f, {4}, x)) ++shown, world += !y->world.empty();
+      const auto y = worker.describe(f, {4, 180}, x, true);
+      if (!y) continue;
+      ++shown, world += !y->world.empty();
+      EXPECT_EQ(y->digest, described(o, f, 4, true)->digest) << "seed " << seed << ", frame " << f;
+      for (const bool one : kept_in(o, f, 4)) kept += one;
     }
+    ASSERT_FALSE(testing::Test::HasFailure()) << "seed " << seed;
   }
   EXPECT_GT(world, shown / 4) << "of " << shown;
-}
-
-// ---- pictures that are kept --------------------------------------------------------------------------------------------
-
-bool kept(const OverlayStep& s) {
-  return !s.draws.empty() && std::ranges::all_of(s.draws, [](const Draw2* d) { return d->picture && d->picture->kept > 0 && d->geometry.kind == GeometryRef::Kind::Whole; });
-}
-
-/// Each layer kept or not in frame `f`, from back to front; and what is kept laid out against what the frame would draw.
-std::vector<bool> kept_in(const Opened& o, std::int64_t f, std::uint32_t steps = 1) {
-  std::vector<bool> out;
-  const auto a = described(o, f, steps, true), b = described(o, f, steps, false);
-  if (!a || !b) return out;
-  EXPECT_EQ(a->world.size(), b->world.size());
-  for (std::size_t k = 0; k < a->world.size(); ++k) {
-    const SeenLayer &x = a->world[k], &y = b->world[k];
-    out.push_back(kept(*x.content));
-    if (!out.back()) {
-      EXPECT_EQ(x.content->hash, y.content->hash);
-      continue;
-    }
-    std::vector<Draw2> inside;  // one of one colour is that colour, by the picture's alpha
-    const Affine2d& m = x.seen[0].transform;
-    for (const Draw2* d : x.content->draws)
-      for (const Draw2& c : d->picture->soft->content->draws) {
-        inside.push_back(c);
-        if (d->picture->tinted) inside.back().color = {d->color[0], d->color[1], d->color[2], c.color[3]};
-      }
-    EXPECT_EQ(inside.size(), y.content->draws.size());
-    for (std::size_t n = 0; n < std::min(inside.size(), y.content->draws.size()); ++n) {
-      const Draw2 &p = inside[n], &q = *y.content->draws[n];
-      EXPECT_EQ(p.geometry.hash, q.geometry.hash);
-      EXPECT_EQ(p.transform, q.transform);
-      EXPECT_EQ(p.color, q.color);
-      EXPECT_EQ(p.stroke.has_value(), q.stroke.has_value());
-      // A picture's strokes grow with it; a frame's by the scale that its map comes with.
-      if (p.stroke) EXPECT_NEAR(p.stroke->width * std::hypot(m[0], m[1]), q.stroke->width * y.seen[0].stroke_scale, 1e-6);
-    }
-  }
-  return out;
+  EXPECT_GT(kept, shown / 20) << "of " << shown;
 }
 
 TEST(SceneWorld, WhatHoldsStillIsKeptWhileTheCameraMoves) {
