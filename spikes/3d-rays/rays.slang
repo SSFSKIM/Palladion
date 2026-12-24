@@ -18,7 +18,7 @@ struct Scene {
     uint moving, pad;  // whether the camera moves
 };
 // What the shutter is looked up in (csLook): one view or two, and the layer under the first.
-struct Moves { uint n; float way; float4 v[8]; };  // how far a tile's surfaces are off, in px, as the shutter opens and as it closes; the longest way of any over all of it
+struct Moves { uint n; float way; float4 v[8]; uint of[8]; };  // how far a tile's surfaces are off, in px, as the shutter opens and as it closes; the longest way of any over all of it; and which thing each is of (Look.slot; kNone: nothing at all)
 static const uint kColumns = 129u;       // the moments that a table of poses has: 0 to 128 of 128
 struct View {
     uint2* near;   // of its pixels: one more than the draw that is nearest there, and its depth
@@ -732,6 +732,41 @@ Found follow(uint k, uint2* from, float2 x, float2 q, float t) {
     }
     return o;
 }
+#ifdef BYTHING
+// Each thing that the tile lists by its own motion: it is seen where the read there touches a pixel of its own, and the
+// nearest is what one sees. So what creeps past something by less than a pixel has its place, too.
+Found lookIn(uint k, uint2* from, Moves mv, float2 x, float t, inout float2 last) {
+    const float when = p.m->view[k].when;
+    Found best = { x, 1e31, false, 0u };
+    for (uint m = 0; m < mv.n; ++m) {
+        float2 d = t < when ? (when - t) / when * mv.v[m].xy : (t - when) / (1.0 - when) * mv.v[m].zw;
+        const uint of = mv.of[m];
+        Found f = { x, 0.0, false, 0u };
+        for (uint i = 0; i < 4u; ++i) {
+            const float2 q = x - d, low = floor(q - 0.5);
+            float2 to = 0.0;
+            float off = 1e30;
+            for (uint j = 0; j < 4u; ++j) {
+                const int2 on = int2(low) + int2(j & 1u, j >> 1u);
+                if (any(on < 0) || any(on >= int2(S->width, S->height))) continue;
+                const uint2 near = from[pixelNo(on)];
+                if (near.x == kNone || (near.x == 0u ? kNone : p.m->slot[near.x - 1u]) != of) continue;
+                // At the place itself, not at the pixel's middle: what turns or is seen aslant has another way there.
+                const float2 at = clamp(q, float2(on), float2(on) + 1.0);
+                const float3 y = near.x == 0u ? float3(at, 1e30) : later(k, near.x - 1u, asfloat(near.y), at, t);
+                const float e = distance(y.xy - at, d);
+                if (e < off) off = e, to = y.xy - at, f.depth = y.z, f.draw = near.x;
+            }
+            if (off == 1e30) { f.any = false; break; }
+            f.any = true, d = to;
+            if (off < 0.05) break;
+        }
+        f.at = x - d;
+        if (f.any && f.depth < best.depth) best = f;
+    }
+    return best;
+}
+#else
 // The nearest of what a view shows at x at the moment t, from every start that its tile lists and from the last one's.
 Found lookIn(uint k, uint2* from, Moves mv, float2 x, float t, inout float2 last) {
     const float when = p.m->view[k].when;
@@ -745,6 +780,7 @@ Found lookIn(uint k, uint2* from, Moves mv, float2 x, float t, inout float2 last
     if (best.any) last = x - best.at;
     return best;
 }
+#endif
 #ifndef UNDER
 #define UNDER 0
 #endif

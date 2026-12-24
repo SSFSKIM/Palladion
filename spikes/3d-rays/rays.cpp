@@ -10,7 +10,8 @@
 //   look:NAME,VIEWS,PLACES,UNDER,HIDDEN,PATH   the tiles of TILES looked up in VIEWS views (1: in the middle; 2: at 1/4 and 3/4)
 //                               with PLACES places a pixel (4; 16: 12 by rays at edges; 64: a sum of rasters, not timed); UNDER rays
 //                               a pixel for the layer under the first; at most HIDDEN rays a pixel at the instants that nothing shows;
-//                               PATH: line (straight in the picture, as the engine), three (poses at 0, 1/2 and 1) or exact
+//                               PATH: line (straight in the picture, as the engine), three (poses at 0, 1/2 and 1) or exact;
+//                               with a + behind it each thing is followed by itself (BYTHING), else as the engine searches
 //   blur:NAME,RAYS,HOW,FIRST,STAY,BASE the tiles of TILES; BASE: so many rays at first, the rest where they met several things; HOW: m8, m8xK (K structures of 8 moments) or motion (the driver's)
 // Environment: TILES (a file of x | y << 16), TIMED (seconds of timing for each arm, 0: none), REPEAT, MARGIN (px drawn on each side beyond the picture), BAKED=1 (all that stands
 // still in one structure), SLANGC, SHADERS. A picture is OUT.NAME.f16: RGBA16F twice, W x H each: display-linear light, then
@@ -412,7 +413,7 @@ struct Gpu {
 
 struct Push { Address scene = 0, list = 0, counts = 0; U step = 0, tiles = 0, a = 0, b = 0; Address mix = 0; };
 static_assert(sizeof(Push) == 48);
-struct Moves { U n; float way; float v[8][4]; };
+struct Moves { U n; float way; float v[8][4]; U of[8]; };
 struct ViewData { Address near = 0, at = 0, moves = 0; U step = 0; float when = 0, from = 0, to = 1; U pad[2]{}; };
 static_assert(sizeof(ViewData) == 48);
 struct LookData { ViewData view[2]; Address under = 0, slot = 0; U views = 1, still = 0; float apart = 2.5f, close = 1; U least = 8, pad = 0; };
@@ -615,7 +616,9 @@ class Study {
     time(name, passes(false), more.str());
   }
   // One view or two, looked up.
-  void look(const std::string& name, U views, U fine, U under, U hidden, const std::string& path) {
+  void look(const std::string& name, U views, U fine, U under, U hidden, const std::string& path_) {
+    const bool by_thing = path_.ends_with('+');
+    const std::string path = by_thing ? path_.substr(0, path_.size() - 1) : path_;
     if (!ntiles) fail("no TILES");
     const U w = f.width, h = f.height, across = (w + 15) / 16, down = (h + 15) / 16, half = f.steps / 2;
     const std::vector<U> stand = views == 1 ? std::vector<U>{half} : std::vector<U>{half / 2, half + half / 2};
@@ -692,7 +695,7 @@ class Study {
       data.view[v].moves = keep_(g.upload(moves)).a;
     }
     Buffer look_ = keep_(g.upload(std::vector<LookData>{data}));
-    const std::string d = "-DUNDER=" + std::to_string(under) + " -DHIDDEN=" + std::to_string(hidden) + (hidden ? " -DMOMENTS=8 -DTLASES=" + std::to_string(kept) : "") + " -DRAYS=16 -DALONE=" + std::to_string(alone) + (path == "line" ? " -DLINE=1" : "");
+    const std::string d = "-DUNDER=" + std::to_string(under) + " -DHIDDEN=" + std::to_string(hidden) + (hidden ? " -DMOMENTS=8 -DTLASES=" + std::to_string(kept) : "") + " -DRAYS=16 -DALONE=" + std::to_string(alone) + (path == "line" ? " -DLINE=1" : "") + (by_thing ? " -DBYTHING=1" : "");
     const auto passes = [&](bool count) {
       std::vector<Pass> list_;
       const std::string e = d + (count ? " -DCOUNT=1" : "");
@@ -735,7 +738,7 @@ class Study {
     const U* n = static_cast<const U*>(counts.p);
     std::ostringstream more;
     const double px = double(ntiles) * 256;
-    more << ",\"views\":" << views << ",\"places\":" << fine << ",\"under\":" << under << ",\"hidden\":" << hidden << ",\"path\":\"" << path << "\",\"tiles\":" << px / w / h << ",\"instants\":" << n[0] / px << ",\"dropped\":" << dropped
+    more << ",\"views\":" << views << ",\"places\":" << fine << ",\"under\":" << under << ",\"hidden\":" << hidden << ",\"path\":\"" << path_ << "\",\"tiles\":" << px / w / h << ",\"instants\":" << n[0] / px << ",\"dropped\":" << dropped
          << ",\"hidden_share\":" << double(n[1]) / n[0] << ",\"lost_share\":" << double(n[2]) / n[0] << ",\"lost_pixels\":" << n[5] / px << ",\"hidden_rays_a_pixel\":" << n[3] / px << ",\"under_rays_a_pixel\":" << n[4] / px
          << ",\"slots\":" << first.size() << ",\"instances\":" << instances << ",\"top_mb\":" << double(top_bytes) / 1e6;
     if (fine == 64) std::printf("{\"what\":\"arm\",\"name\":\"%s\",\"size\":\"%ux%u\"%s}\n", name.c_str(), w, h, more.str().c_str()), std::fflush(stdout);
@@ -751,15 +754,19 @@ class Study {
     std::vector<std::vector<Clip>> path(slots);
     for (U s = 0; s < slots; ++s) for (U i = 0; i < kPath; ++i) path[s].push_back(pose(s, double(i) / (kPath - 1)));
     (void)when;
-    const auto put = [&](Moves& m, const std::array<float, 4>& v, float way) {
-      m.way = std::max(m.way, way);  // before like ones are merged: what creeps by a px is blurred, too
-      for (U k = 0; k < m.n; ++k) { bool same = true; for (int a = 0; a < 4; ++a) same = same && std::fabs(m.v[k][a] - v[a]) < 2; if (same) return; }
-      if (m.n == 8) { ++dropped; return; }
-      std::memcpy(m.v[m.n++], v.data(), 16);
+    // Motions of one thing that are alike count once; those of two things never do, so that what creeps by a px is found.
+    struct Start { U of; std::array<float, 4> v; float way; };
+    const float like = std::stof(env("LIKE", "2"));
+    const auto far = [](const Start& a, const Start& b) { float d = 0; for (int k = 0; k < 4; ++k) d = std::max(d, std::fabs(a.v[k] - b.v[k])); return d; };
+    const auto put = [&](std::vector<Start>& to, const Start& x) {
+      for (Start& y : to) if (y.of == x.of && far(x, y) < like) { y.way = std::max(y.way, x.way); return false; }
+      to.push_back(x);
+      return true;
     };
+    std::vector<std::vector<Start>> given(ntiles);
     for (U ty = 0; ty < down; ++ty)
       for (U tx = 0; tx < across; ++tx) {
-        Moves own{};
+        std::vector<Start> own;
         std::vector<std::array<std::array<float, 2>, kPath>> ways;
         for (U y = ty * 16 + 1; y < std::min(h, ty * 16 + 16); y += 2)
           for (U x = tx * 16 + 1; x < std::min(w, tx * 16 + 16); x += 2) {
@@ -780,13 +787,12 @@ class Study {
                 way[i] = {float((c[0] / c[3] * .5 + .5) * w - px), float((-c[1] / c[3] * .5 + .5) * h - py)};
               }
             }
-            const U before = own.n;
             float length = 0;
             for (U i = 0; i + 1 < kPath; ++i) length += std::hypot(way[i + 1][0] - way[i][0], way[i + 1][1] - way[i][1]);
-            put(own, {way[0][0], way[0][1], way[kPath - 1][0], way[kPath - 1][1]}, length);
-            if (own.n != before) ways.push_back(way);
+            const U of = n[0] ? slot[n[0] - 1] : ~0u;
+            if (own.size() < 64 && put(own, {of, {way[0][0], way[0][1], way[kPath - 1][0], way[kPath - 1][1]}, length})) ways.push_back(way);
           }
-        for (U m = 0; m < own.n; ++m) {
+        for (U m = 0; m < own.size(); ++m) {
           std::vector<U> reached;
           for (U i = 0; i + 1 < kPath; ++i) {
             const auto &a = ways[m][i], &b = ways[m][i + 1];
@@ -800,9 +806,22 @@ class Study {
             }
           }
           std::sort(reached.begin(), reached.end()), reached.erase(std::unique(reached.begin(), reached.end()), reached.end());
-          for (const U r : reached) if (listed[r] != ~0u) put(moves[listed[r]], {own.v[m][0], own.v[m][1], own.v[m][2], own.v[m][3]}, own.way);
+          for (const U r : reached) if (listed[r] != ~0u && given[listed[r]].size() < 256) put(given[listed[r]], own[m]);
         }
       }
+    // Where a tile has more than fit, those farthest from each other.
+    for (U t = 0; t < ntiles; ++t) {
+      auto& all = given[t];
+      Moves& m = moves[t];
+      for (const Start& x : all) m.way = std::max(m.way, x.way);
+      dropped += all.size() > 8 ? all.size() - 8 : 0;
+      std::vector<float> off(all.size(), 1e30f);
+      for (U k = 0; k < std::min<std::size_t>(8, all.size()); ++k) {
+        const U best = U(std::max_element(off.begin(), off.end()) - off.begin());
+        m.of[m.n] = all[best].of, std::memcpy(m.v[m.n++], all[best].v.data(), 16);
+        for (U j = 0; j < all.size(); ++j) off[j] = j == best ? -1 : std::min(off[j], far(all[j], all[best]) + (all[j].of != all[best].of ? 4 * like : 0));
+      }
+    }
     return moves;
   }
   void facts() {
