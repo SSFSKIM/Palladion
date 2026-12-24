@@ -145,7 +145,7 @@ bool withinCutter(uint shape, float3 q, float3 x, float3 y, float3 least) {
 uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
-    entry += 1u + countbits(d.meta.x >> 2 & kImageKinds) + (head.lines != 0u ? 1u : 0u);
+    entry = entry + 1u + countbits(d.meta.x >> 2 & kImageKinds) + (head.lines != 0u ? 1u : 0u);
     const CutterShapes shapes = *(CutterShapes*)entry;
     CutterPlace* places = (CutterPlace*)(entry + 1);
     float3 wx, wy;
