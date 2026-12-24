@@ -68,8 +68,39 @@ def shown(s, layer, a, b):
     s.wait(2)
 
 
+def at_a_line(s, layer, a, b):
+    s.play(P.FadeIn(layer))
+    b.visible = True
+    s.wait(2)
+
+
+def away_then_back(s, layer, a, b):  # what a line showed goes and comes with its owner
+    s.add(layer)
+    s.wait(.5)
+    b.visible = True
+    s.wait(.5)
+    s.play(P.FadeOut(layer))
+    s.play(P.FadeIn(layer))
+
+
+def hidden_again(s, layer, a, b):
+    s.add(layer)
+    s.play(P.Sequential(P.FadeIn(b), b.animate(run_time=0).set(visible=False), P.Wait(1)))
+    b.visible = True
+    s.wait(1)
+
+
+def before_its_owner(s, layer, a, b):
+    s.wait(1)
+    b.visible = True
+    s.wait(1)
+    s.play(P.FadeIn(layer))
+
+
 @pytest.mark.parametrize("script, want", [(alone, [1, 2, 2]), (added, [1, 2, 2]), (never, [1, 1, 1]), (again, [2, 2, 2]),
-                                          (holder, [1, 1, 1]), (first, [1, 1, 1]), (by_script, [2, 2, 2]), (shown, [2, 2, 2])])
+                                          (holder, [1, 1, 1]), (first, [1, 1, 1]), (by_script, [2, 2, 2]), (shown, [2, 2, 2]),
+                                          (at_a_line, [1, 2, 2]), (away_then_back, [2, 2, 2]), (hidden_again, [2, 1, 2]),
+                                          (before_its_owner, [0, 0, 2])])
 def test_what_waits_is_shown_by_what_names_it(pld_ir, script, want) -> None:
     assert drawn(pld_ir, script, 5, 15, 25) == want
 

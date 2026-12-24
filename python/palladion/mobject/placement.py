@@ -29,6 +29,7 @@ from palladion import expr as X
 from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 
+from . import baseline
 from . import manim_math as mm
 from . import at_line, plain_reads
 from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
@@ -37,6 +38,7 @@ from .membership import (item_group, item_group_above, keeps_shape, member_read,
 from . import stepping as _stepping
 from .slots import note_edit, note_shift
 from .stepping import CALL
+from .together import Followers, standing
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      settled, split_constant, static)
 from . import handle as _handle
@@ -70,6 +72,17 @@ def _own_reads_against(target):
         yield
     finally:
         OWN_READS_LIVE.reset(token)
+
+
+def _check_line(align, beside, direction, aligned_edge) -> None:
+    """Refuses a `next_to(..., align=)` that names no line the two could stand on."""
+    if align != "baseline":
+        raise ValueError(f"next_to(align={align!r}): the one there is, \"baseline\", puts words on one line; to line up an "
+                         "edge write `aligned_edge=P.UP`")
+    d = _direction(direction)
+    if not isinstance(beside, Placement) or d[0] == 0 or d[1] or d[2] or np.any(_direction(aligned_edge)):
+        raise ValueError("next_to(align=\"baseline\") puts a thing on one line with another it stands to the left or the "
+                         "right of: give it that object, `P.LEFT` or `P.RIGHT`, and no `aligned_edge`")
 
 
 def _among_themselves(arrange):
@@ -294,6 +307,14 @@ class Placement:
             return np.zeros(3)
         return point([_extremum(groups, d, direction[d]).value() for d in range(3)])
 
+    def _line_words(self) -> tuple | None:
+        return baseline.words_of(self)
+
+    def _words_height(self, rise: float):
+        """How high the first line of its words is in the scene, or `rise` ems above that line."""
+        h, y, em = self._line_words()
+        return baseline.height_in_scene(h, y + rise * em)
+
     def get_edge_center(self, direction):
         return self.get_critical_point(direction)
 
@@ -512,11 +533,13 @@ class Placement:
             refuse_bent_glyph_edit(m)  # each before any moves
         for _, group in moved:
             group.offset(total)
+        along = Followers(carriers, [c for item, _ in moved for c in item._carriers()]) \
+            if call is None and not is_view(self) else None
         for m in carriers:
             if call is not None:  # journalled in the scene's coordinates, once per carrier
                 call.shift(m, total)
             else:
-                v = m._shift_in(total)
+                v = m._shift_in(total) if along is None else along.shift(m, m._shift_in(total))
                 note_edit(m, partial(m._shift_own, v), v)
         return self
 
@@ -524,8 +547,9 @@ class Placement:
         """A shift to a place worked out from where things stand (`next_to`, `move_to`, `arrange`,
         `to_corner`, ...). A layout it is given to later says where it stands instead, where a
         `shift` its author writes from then on stays, as an offset from the slot (`slots.to_slot`)."""
-        self.shift(v)
-        if not (_IN_CALL and CALL.get() is not None):
+        in_call = _IN_CALL and CALL.get() is not None
+        self.shift(v if in_call or _handle.is_view(self) else standing(self, v))
+        if not in_call:
             put(self)
         return self
 
@@ -559,6 +583,8 @@ class Placement:
             if about_edge is None:
                 about_edge = C.ORIGIN
             about_point = self.get_critical_point(about_edge)
+            if call is None and not _handle.is_view(self):
+                about_point = standing(self, about_point)
         about = as_point(about_point, "about_point")
         about = about.copy() if about.dtype != object else about
         L = None if linear is None else np.asanyarray(linear)  # a turn by a value keeps its angle (`frame.Turned`)
@@ -571,14 +597,23 @@ class Placement:
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves
         # Mapped before any moves: in a layout, where a part stands changes as the ones before it do.
-        edits = None if call is not None or is_view(self) else [m._affine_in(func, L, about, local_pivot=local_pivot)
-                                                                for m in carriers]
+        edits = None
+        if call is None and not is_view(self):
+            along = Followers(carriers, L=np.identity(3) if L is None else L)
+            edits = []
+            for m in carriers:
+                func_, L_, about_, v = along.edit(m, func, about)
+                edits.append(m._affine_in(func_, L_ if L is not None else None, about_, local_pivot=local_pivot) if v is None
+                             else m._shift_in(v))
         for k, m in enumerate(carriers):
             if call is not None:  # journalled in the scene's coordinates, once per carrier
                 call.affine(m, func, L, about)
             else:
                 edit = edits[k] if edits is not None else m._affine_in(func, L, about, local_pivot=local_pivot)
-                note_edit(m, partial(m._affine_own, *edit), L=edit[1])
+                if isinstance(edit, tuple):
+                    note_edit(m, partial(m._affine_own, *edit), L=edit[1])
+                else:
+                    note_edit(m, partial(m._shift_own, edit), edit)
         return self
 
     @plain_scale
@@ -715,7 +750,12 @@ class Placement:
 
     def next_to(self, mobject_or_point, direction=C.RIGHT, buff=C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER,
                 aligned_edge=C.ORIGIN, submobject_to_align=None, index_of_submobject_to_align=None,
-                coor_mask=np.array([1, 1, 1])) -> Placement:
+                coor_mask=np.array([1, 1, 1]), align: str | None = None) -> Placement:
+        """Manim's. `align="baseline"` puts what stands to the left or the right on one line with it, as in a
+        sentence, where the middles of "up" and "gap" level would not: words with words by their baselines (of
+        several lines the first), and a dot or an arrow with words at the middle of their small letters."""
+        if align is not None:
+            _check_line(align, mobject_or_point, direction, aligned_edge)
         np_direction = _direction(direction)
         np_aligned_edge = _direction(aligned_edge)
         if isinstance(mobject_or_point, Placement):
@@ -734,9 +774,13 @@ class Placement:
             aligner = self
         with _own_reads_against(target_point):
             point_to_align = aligner.get_critical_point(np_aligned_edge - np_direction)
+            if align is not None:
+                own, target = baseline.level(aligner, target_aligner)
         # Componentwise, so an expression buff adds nothing along a direction or mask of 0 (no depth from a
         # horizontal move): `mul` keeps 0 * x = 0
         d, mask = target_point - point_to_align, np.broadcast_to(np.asarray(coor_mask), (3,))  # as numpy broadcasts
+        if align is not None:
+            d = [d[0], less(target, own), d[2]]
         self._put(point([mul(add(d[i], mul(np_direction[i], buff)), mask[i]) for i in range(3)]))
         self._at_plot_point(mobject_or_point, coor_mask)
         return self
@@ -949,8 +993,12 @@ class Placement:
                 **kwargs) -> Placement:
         in_layout = center and item_group_above(self.__dict__.get("_real", self)) is not None
         at = self.get_center() if in_layout else None
-        for m1, m2 in zip(self._submobjects[:-1], self._submobjects[1:], strict=True):
-            m2.next_to(m1, direction, buff, **kwargs)
+        worded = [m._line_words() is not None for m in self._submobjects] if kwargs.get("align") is not None else ()
+        for k, (m1, m2) in enumerate(zip(self._submobjects[:-1], self._submobjects[1:], strict=True)):
+            if any(worded) and not any(worded[k:k + 2]):  # two drawings in a row of words have their middles level
+                m2.next_to(m1, direction, buff, **{name: v for name, v in kwargs.items() if name != "align"})
+            else:
+                m2.next_to(m1, direction, buff, **kwargs)
         if at is not None:  # in a layout, which places the item it is or is in
             self.shift(at - self.get_center())
         elif center:
@@ -1123,6 +1171,29 @@ class Placement:
             raise
         self.background_rectangle = rect
         return self
+
+    @property
+    def placement(self):
+        """Where it stands, how it is turned and how large, on this line of the script. Given back, it undoes every
+        move, turn and change of size since, `place_in` among them; what changed inside it stays changed.
+
+            home = system.placement
+            scene.play(system.animate.scale(.5).to_corner(P.UL))
+            scene.play(system.animate.set(placement=home))
+
+        It fits the object itself and one drawn alike, a copy say: `small = system.copy().scale(.5).to_corner(P.UL)`,
+        then `system.animate.set(placement=small.placement)`. It turns the short way round. An object that follows a
+        value goes on following it. A `VGroup` has no place of its own: each member goes back to its own, one that came
+        in since goes along with the first of the others, and one that has left stays where it is."""
+        from .pose import taken
+
+        return taken(self)
+
+    @placement.setter
+    def placement(self, placement) -> None:
+        from .pose import give
+
+        give(self, placement)
 
     def set(self, **kwargs) -> Placement:
         for attr, value in kwargs.items():
