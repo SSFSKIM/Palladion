@@ -103,7 +103,7 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
       throw std::invalid_argument("coverage2d: " + std::to_string(c.levels) + " levels of groups at one place; at most " +
                                   std::to_string(kMostLevels) + " can be drawn");
     const Record r = v.tile(t);
-    size_t kind = c.levels > kFewLevels ? 2 : c.levels - 1;
+    size_t kind = paints.above ? 3 : c.levels > kFewLevels ? 2 : c.levels - 1;
     if (some)
       for (const uint32_t entry : r.subspan(r[1] & kHasComplex ? 10 : 2, r[0])) kind = std::max(kind, kind_of(entry));
     with_edges[kind].insert(with_edges[kind].end(), {uint32_t(t), ix.offset});

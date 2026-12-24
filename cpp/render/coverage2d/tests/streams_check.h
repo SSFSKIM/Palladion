@@ -228,7 +228,7 @@ inline Seen check_streams(const CpuStep& step) {
       return std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), [&](uint32_t e) { return e < kBorder && is(draws[e & kIndexMask].what); });
     };
     const bool rare = some([](uint32_t what) { return (what & PAINT_RARE) != 0; }), drawn = some([](uint32_t what) { return PAINT_DRAWN(what); });
-    hold(kind == (drawn ? 3 : rare || levels > 2 ? 2 : levels - 1), "a tile in the list of other levels");
+    hold(kind == (drawn || draws.above ? 3 : rare || levels > 2 ? 2 : levels - 1), "a tile in the list of other levels");
     const auto w = plain_work(v.tile(t));
     const auto entries = v.tile(t).subspan(2, w.any_edged ? 0 : v.tile(t)[0]);
     const bool graded = std::ranges::any_of(entries, [&](uint32_t e) { return e < kBorder && draws[e & kIndexMask].kind() != PAINT_SOLID; });

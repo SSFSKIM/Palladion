@@ -451,8 +451,10 @@ uint4 alphasAt(uint4* places, Row row, uint2 pixel, float2 p) {
 #include "coverage2d_layer.slang"
 #include "coverage2d_soft_edge.slang"
 
-uint4 blend(uint named, uint4 d, uint4 s) {
-    const bool above = BLEND_IS_ABOVE(named);
+// Without ABOVE no colour of the step passes white (Paints::above): the code for it costs every kernel that has it a tenth
+// of its time, so the steps that need it are drawn by the kernels with DRAWN alone.
+uint4 blend<let ABOVE : bool>(uint named, uint4 d, uint4 s) {
+    const bool above = ABOVE && BLEND_IS_ABOVE(named);
     const uint mode = above ? named - 8u : named;
     if (mode == BLEND_NORMAL) {
         if (s.w == kOne) return s;
@@ -557,7 +559,7 @@ struct Row {
     float keep() { return asfloat(rest[PAINT_KEEP - 4]); }
     uint entity() { return rest[PAINT_ENTITY - 4]; }
 };
-uint4 blend(uint mode, uint4 d, uint4 s) { return over(d, s); }
+uint4 blend<let ABOVE : bool>(uint mode, uint4 d, uint4 s) { return over(d, s); }
 Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uint64_t* products, Row row, uint2 pixel) { return solidOf(row.color, row.keep(), 0u); }
 #endif
 
@@ -612,7 +614,7 @@ struct Fragments {
             }
     }
 
-    [mutating] void translucent(uint2 m, Drawn d) {
+    [mutating] void translucent<let ABOVE : bool>(uint2 m, Drawn d) {
         uint taken = 0u;
         [ForceUnroll] for (uint f = 0u; f < kFragments; ++f)
             if (any2(mask[f])) taken |= 1u << f;
@@ -627,7 +629,7 @@ struct Fragments {
                     below = color[f];
                     met = any2(mask[f] & m);
                 }
-            if (met) below = blend(d.mode, below, d.color);
+            if (met) below = blend<ABOVE>(d.mode, below, d.color);
             [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) if (f == i) all_[f] = below;
         }
 #endif
@@ -637,7 +639,7 @@ struct Fragments {
 #if PAINTS
             const uint4 blended = all_[f];
 #else
-            const uint4 blended = blend(d.mode, color[f], d.color);
+            const uint4 blended = blend<ABOVE>(d.mode, color[f], d.color);
 #endif
             if (!any2(outside)) {
                 color[f] = blended;
@@ -659,24 +661,24 @@ struct Fragments {
         }
     }
 
-    [mutating] void apply(uint2 m, Drawn d) {
+    [mutating] void apply<let ABOVE : bool>(uint2 m, Drawn d) {
         if (!any2(m)) return;
         if (d.replaces()) opaque(m, d.color);
-        else translucent(m, d);
+        else translucent<ABOVE>(m, d);
     }
 
 #if PAINTS
-    [mutating] void applyAll(Drawn d) { apply(uint2(0xFFFFFFFFu, 0xFFFFFFFFu), d); }
+    [mutating] void applyAll<let ABOVE : bool>(Drawn d) { apply<ABOVE>(uint2(0xFFFFFFFFu, 0xFFFFFFFFu), d); }
 #else
     // Every sample.
-    [mutating] void applyAll(Drawn d) {
+    [mutating] void applyAll<let ABOVE : bool>(Drawn d) {
         if (d.replaces()) {
             [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) mask[f] = uint2(0u, 0u);
             mask[0] = uint2(0xFFFFFFFFu, 0xFFFFFFFFu);
             color[0] = d.color;
             return;
         }
-        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) color[f] = blend(d.mode, color[f], d.color);
+        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) color[f] = blend<ABOVE>(d.mode, color[f], d.color);
     }
 #endif
 
