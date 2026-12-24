@@ -450,6 +450,22 @@ table LinearPath {
   terms:[LinearTerm] (id: 1);
 }
 
+/// An outline whose points go through one formula: `data`, a LinearData, holds a row for each point that `verbs` (a
+/// PathVerbs) consumes, and `map` gives the point from it, Param i being the row's column i (narrow entries widened
+/// first). Its outputs are x and y in local units, and with a third the stroke's width there as PathData.widths has it,
+/// a value below 0 or NaN counting as 0. So a drawing is laid along a curve or on a surface that moves, or a thousand
+/// points turn as one, for one formula and their numbers.
+///
+/// A point is what the formula gives for its row alone, in binary64. A curve's control points go through it as points
+/// do: whoever writes the data makes it dense enough for what the formula bends. The map may read time and other nodes
+/// live; a captured read is refused. A point that is not finite, trims, dashes and warps: as for an ExprPath. Refused:
+/// two or three outputs not given, a Param past the columns, another number of rows than the verbs consume points.
+table MappedPath {
+  verbs:ResourceRef (id: 0);
+  data:ResourceRef (id: 1);
+  map:ExprRef (id: 2);
+}
+
 /// One of several sources of a path in one node. The node's Choice property selects alternates[k - 1] at an instant
 /// where it is k, 1 <= k <= the number of alternates; at 0 (the base) the node draws nothing, has no geometry and adds
 /// nothing to a box. The path is the chosen source's as if it were the node's own: its points, then the node's warps,
@@ -471,7 +487,8 @@ table PathSwitch {
 /// Geometry sources are an extensible union (FD4): a path deformed through ExprIR
 /// is an appended member, and what a path is does not change.
 union PathSource {
-  PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail, PathChoice, LinearPath, PathSwitch
+  PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail, PathChoice, LinearPath, PathSwitch,
+  MappedPath
 }
 
 /// An alternate of a PathSwitch. What it has of the rest is in place of the Path2D's own while it is chosen; absent, the

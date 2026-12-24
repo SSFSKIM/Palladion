@@ -1038,6 +1038,18 @@ class _Emitter:
             fb.LinearPathAddVerbs(b, fb.CreateResourceRef(b, r))
             fb.LinearPathAddTerms(b, terms)
             return fb.PathSource.LinearPath, fb.LinearPathEnd(b)
+        if isinstance(n, N.MappedPath):
+            r = self.resource(self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd))
+            data = self.resource(self._flat_resource(
+                fb.LinearDataStart, [(fb.LinearDataAddRows, n.data.shape[0]), (fb.LinearDataAddColumns, n.data.shape[1]),
+                                     (fb.LinearDataAddNarrow if n.data.dtype == np.float32 else fb.LinearDataAddWide,
+                                      n.data.T.reshape(-1))], fb.LinearDataEnd))
+            ref = self.expr_ref(n.map)
+            fb.MappedPathStart(b)
+            fb.MappedPathAddVerbs(b, fb.CreateResourceRef(b, r))
+            fb.MappedPathAddData(b, fb.CreateResourceRef(b, data))
+            fb.MappedPathAddMap(b, ref)
+            return fb.PathSource.MappedPath, fb.MappedPathEnd(b)
         if isinstance(n, N.PathSwitch):
             alternates = []
             for a in n.alternates:

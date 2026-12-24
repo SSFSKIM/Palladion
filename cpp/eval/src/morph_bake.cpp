@@ -326,6 +326,7 @@ std::uint32_t bake_stop(const S::Composition& comp, std::uint32_t root, std::siz
     case S::PathSource::SampledCurve:
     case S::PathSource::ExprPath:
     case S::PathSource::LinearPath:
+    case S::PathSource::MappedPath:
     case S::PathSource::Morph: return g;
     case S::PathSource::PathSwitch: {
       const auto* alts = path->source_as_PathSwitch()->alternates();

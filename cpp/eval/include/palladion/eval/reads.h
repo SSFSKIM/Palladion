@@ -98,6 +98,8 @@ void each_point_root(const Path& path, F&& visit) {
   } else if (const auto* l = path.source_as_LinearPath()) {
     if (l->terms())
       for (const auto* t : *l->terms()) ref(t->values());
+  } else if (const auto* m = path.source_as_MappedPath()) {
+    ref(m->map());
   } else if (const auto* s = path.source_as_PathSwitch()) {
     if (s->alternates())
       for (const auto* a : *s->alternates()) each_point_root(*a, visit);

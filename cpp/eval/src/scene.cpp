@@ -1507,6 +1507,24 @@ bool Preparer::own_points(std::uint32_t i, const std::string& name, const P& pat
       if (p.geometry.path) p.local_bounds = path_bounds(*p.geometry.path);
       return true;
     }
+    case S::PathSource::MappedPath: {  // mapped_path.h
+      const S::MappedPath& src = *path.source_as_MappedPath();
+      const auto resource = [&](std::uint32_t r) { return e_.container->resource(r); };
+      if (auto why = mapped_path_refusal(src, std::uint32_t(e_.container->resources.size()), resource); !why.empty())
+        return invalid(name + ": " + why, std::int32_t(i));
+      MappedPathPrep& x = p.mapped = prepare_mapped_path(src, resource);
+      x.program = compile(x.map, x.columns.columns, [&] { return name + "'s map"; }, std::int32_t(i));
+      if (!x.program) return false;
+      x.formula = std::make_shared<const RowFormula>(x.program);
+      x.per_instant = expr_path_varies(facts_, x.map) || reads(x.map);
+      p.mapped_time = x.per_instant && timed(x.map);
+      p.geometry.kind = NodeGeometry::Kind::Path;
+      if (!x.per_instant) {
+        p.geometry.path = realize_mapped_path(x, 0.0, {});
+        p.local_bounds = path_bounds(*p.geometry.path);
+      }
+      return true;
+    }
     default:
       return invalid(name + ": a path source that has no points of its own", std::int32_t(i));
   }
@@ -1532,7 +1550,8 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       return true;
     case S::PathSource::PathResource:
     case S::PathSource::ExprPath:
-    case S::PathSource::LinearPath: return own_points(i, name, path, p);
+    case S::PathSource::LinearPath:
+    case S::PathSource::MappedPath: return own_points(i, name, path, p);
     case S::PathSource::ParametricCurve:
     case S::PathSource::SampledCurve:
       p.clipped_curve = true;  // narrowed once the tracks are known (clips_curve)
@@ -1549,6 +1568,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
         if (!own_points(i, name + "'s alternate " + std::to_string(k + 1), alt, x)) return false;
         std::vector<std::uint32_t> roots = x.linear.values;
         roots.insert(roots.end(), x.expr_path.points.begin(), x.expr_path.points.end());
+        roots.insert(roots.end(), x.mapped.map.begin(), x.mapped.map.end());
         if (const auto* c = alt.source_as_ParametricCurve()) roots.insert(roots.end(), {c->x(), c->y()});
         x.reads = reads_of(e_.graph, roots);
         x.own_time = own_time(roots);
@@ -3192,6 +3212,9 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     local_bounds = points ? *box : path_bounds(*n.geometry.path);
   } else if (from.linear.per_instant) {  // linear_path.h, its live reads taken (run_step)
     n.geometry.path = realize_linear_path(from.linear, seconds, scene.reads);
+    local_bounds = path_bounds(*n.geometry.path);
+  } else if (from.mapped.per_instant) {  // mapped_path.h, likewise
+    n.geometry.path = realize_mapped_path(from.mapped, seconds, scene.reads);
     local_bounds = path_bounds(*n.geometry.path);
   } else if (p.trail) {  // C3 V7: its range at t, O(log clips); its bounds the whole polyline's (trail.h)
     set_trail_geometry(*p.trail, trail_range(*p.trail, t), n.geometry);

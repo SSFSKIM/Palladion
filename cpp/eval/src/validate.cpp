@@ -224,6 +224,7 @@ class WalkPlan {
       if (t.name == "ExprClip" && field == "value") out.params = 1;  // clip-local time
       // Progress, then the current value's components (C3 AD7), and elapsed seconds (C3 AD13).
       if (t.name == "ProgressClip" && field == "value") out.params = 2, out.with_components = out.captures = true;
+      if (t.name == "MappedPath" && field == "map") out.params = 1u << 16;  // the columns of its data, which counts them
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
       if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
       if (t.name == "Property" && field == "value") out.of_property = true;
@@ -1703,7 +1704,8 @@ bool check_switches(const schema::ScenePackage& pkg, ir::Diagnostics& d, const P
         case P::ParametricCurve:
         case P::SampledCurve:
         case P::ExprPath:
-        case P::LinearPath: break;
+        case P::LinearPath:
+        case P::MappedPath: break;
         default:
           refuse(i, ": its alternate " + std::to_string(k + 1) + " is a " + schema::EnumNamePathSource(t) +
                         ", whose geometry is made for the node it stands in; give it that shape's own points");

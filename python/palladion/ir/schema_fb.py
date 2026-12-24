@@ -305,6 +305,7 @@ class PathSource(object):
     PathChoice = 8
     LinearPath = 9
     PathSwitch = 10
+    MappedPath = 11
 
 
 # How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1]. The path is drawn whole where
@@ -2711,6 +2712,85 @@ def LinearPathStartTermsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def LinearPathEnd(builder):
+    return builder.EndObject()
+
+
+
+# An outline whose points go through one formula: `data`, a LinearData, holds a row for each point that `verbs` (a
+# PathVerbs) consumes, and `map` gives the point from it, Param i being the row's column i (narrow entries widened
+# first). Its outputs are x and y in local units, and with a third the stroke's width there as PathData.widths has it,
+# a value below 0 or NaN counting as 0. So a drawing is laid along a curve or on a surface that moves, or a thousand
+# points turn as one, for one formula and their numbers.
+#
+# A point is what the formula gives for its row alone, in binary64. A curve's control points go through it as points
+# do: whoever writes the data makes it dense enough for what the formula bends. The map may read time and other nodes
+# live; a captured read is refused. A point that is not finite, trims, dashes and warps: as for an ExprPath. Refused:
+# two or three outputs not given, a Param past the columns, another number of rows than the verbs consume points.
+class MappedPath(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = MappedPath()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsMappedPath(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def MappedPathBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # MappedPath
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # MappedPath
+    def Verbs(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # MappedPath
+    def Data(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # MappedPath
+    def Map(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def MappedPathStart(builder):
+    builder.StartObject(3)
+
+def MappedPathAddVerbs(builder, verbs):
+    builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(verbs), 0)
+
+def MappedPathAddData(builder, data):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(data), 0)
+
+def MappedPathAddMap(builder, map):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(map), 0)
+
+def MappedPathEnd(builder):
     return builder.EndObject()
 
 
