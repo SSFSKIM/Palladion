@@ -5,7 +5,8 @@
 //       frames are. GROUP: one of sky.h's qualities. A line of JSON on standard output: of the frames in which
 //       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's; and
 //       the middle of what the key views cost, where one was; the mean of all frames; and how many of each kind of
-//       structure and of key views were built in one; and each node by itself, where a frame has several of a kind.
+//       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
+//       asked for a frame again, with how much. UNLIT=1: without shadows, as if the device had no rays.
 #include <iostream>
 #include <map>
 #include <numeric>
@@ -38,7 +39,7 @@ TEST(Package, Times) {
   const std::string group = args.size() > 5 ? args[5] : "";
   source::Parts parts;
   const U steps = number(4, 1);
-  parts.lit = true, parts.two_views = steps > 1;
+  parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1;
   loop::EngineJob job = source::make_job(*dev, ir::Hash{}, "preview", [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
@@ -49,10 +50,19 @@ TEST(Package, Times) {
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
                                graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
   LocalResolver resolver(*dev, dev->derivedBudget());
-  LocalCapacityTable capacities;
+  // With room to spare, as the frame loop has it: a need that grows by a little in every frame would have each drawn twice.
+  struct Roomy final : CapacityTable {
+    LocalCapacityTable of;
+    std::optional<std::uint64_t> get(const CapacityId& id) const override {
+      const auto v = of.get(id);
+      return v && id.node.is_zero() ? std::optional(*v + *v / 8) : v;
+    }
+    void learn(const CapacityId& id, std::uint64_t demand) override { of.learn(id, demand); }
+  } capacities;
   std::map<ir::Hash, U> last;  // when a product was last asked for: this resolver puts nothing away by itself
   std::map<std::string, std::vector<double>> nodes, passes, keys, each;  // by frame
   std::vector<double> all, every;
+  std::map<std::string, U> why;
   std::size_t known = 0;
   std::map<std::string, U> built;  // what is kept from frame to frame, made in all of them
   for (U k = 0; k < frames.size(); ++k) {
@@ -70,7 +80,7 @@ TEST(Package, Times) {
     for (; known < resolver.asked().size(); ++known) last[resolver.asked()[known]] = k;
     std::erase_if(last, [&](const auto& of) { return of.second + 2 < k && (resolver.forget(of.first), true); });
     for (U tries = 0;; ++tries) {
-      ASSERT_LT(tries, 9u);
+      ASSERT_LT(tries, k ? 9u : 4000u);  // the first finds the size of each mesh's structure
       if (tries) resolver.forget();
       const Instantiated made = instantiate(ctx);
       ASSERT_TRUE(made.instance) << made.error;
@@ -81,7 +91,7 @@ TEST(Package, Times) {
         for (const U w : u.works)
           if (const auto& of = made.instance->works[w].nodes; k && !of.empty())
             if (const std::string& kind = of[0]->kind->id; kind == rays::kMeshRays || kind == rays::kSurfaceRays || kind == rays::kSceneRays || kind == kKeyLight) ++built[kind];
-      ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times));
+      ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times, k ? &why : nullptr));
       if (again) continue;
       if (!k) break;  // the first builds what the others find
       std::map<std::string, double> of, one, own;
@@ -112,7 +122,9 @@ TEST(Package, Times) {
               std::accumulate(every.begin(), every.end(), 0.0) / double(every.size()));
   for (const auto& [kind, n] : built) std::printf(",\"%s a frame\":%.3f", kind.c_str(), double(n) / double(frames.size() - 1));
   say("nodes", nodes), say("with_a_key_view", keys), say("passes", passes), say("each", each);
-  std::printf("}\n");
+  std::printf(",\"again\":{");
+  for (bool first = true; const auto& [name, n] : why) std::printf("%s\"%s\":%u", std::exchange(first, false) ? "" : ",", name.c_str(), n);
+  std::printf("}}\n");
 }
 
 }  // namespace

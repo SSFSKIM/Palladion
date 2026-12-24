@@ -202,12 +202,12 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
 A roomier(A learned) { return learned + learned / 4; }
 A own_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
-  return (std::min(4 * pixels, c.learned[0] ? roomier(*c.learned[0]) : pixels / 4) + 63) / 64 * 64;
+  return (std::min(4 * pixels, c.learned[0] ? roomier(*c.learned[0]) : view3d::first_room(pixels, 4, 360)) + 63) / 64 * 64;
 }
 A rest_room(const SizeContext& c) {
   // Of what moves too the surfaces' records are those of the whole view.
   const A by = form_of(*c.nodes[0]) == Form::Moving ? kNowBy : 1, pixels = A(c.width) * c.height * by * by;
-  return std::min(3 * pixels, c.learned[1] ? roomier(*c.learned[1]) : std::max<A>(1, pixels / 8));
+  return std::min(3 * pixels, c.learned[1] ? roomier(*c.learned[1]) : view3d::first_rest(pixels));
 }
 // Of a frame's key views.
 std::array<U, 2> key_size(const void* frame, const Node& n) {
@@ -236,7 +236,7 @@ U margin_of(const Node& n, U width, const view3d::FrameData& view) {
   const U own = form == Form::Moving ? (view.width + kNowBy - 1) / kNowBy : view.width;
   return width < own ? 0 : form == Form::Moving ? (width - own) * kNowBy / 2 : (width - own) / 2;
 }
-constexpr std::size_t even(std::size_t words) { return (words + 3) / 4 * 4; }  // rows of floats begin at one
+constexpr std::size_t even(std::size_t words) { return (words + 3) / 4 * 4; }  // what is read in fours begins at one
 bool carries(const Node& n, const scene::Scene3& s) {
   return form_of(n) == Form::Frame && !n.inputs[Now].empty() && shadows::moved(s, n.params[kStep].u, n.params[kFrom].u);
 }
@@ -441,22 +441,22 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   put_points(f);
   std::byte* to = c.stream[0].data();
   std::vector<U> after;
-  bool glass = false;
   if (form != Form::Key) {
     after = view3d::chunk_draws(view);
     for (std::size_t k = 1; k < after.size(); ++k)
       if (d.scene3->draws[after[k]].domain == schema::RadiometricDomain::SceneReferred && !d.around->still[after[k]]) after[k] |= 1u << 31;
   }
-  if (n.params[kThrough].hash != ir::Hash{}) {
-    after.resize(even(after.size()));
-    glass = true;
-  }
+  after.resize(even(after.size()));
   if (carries(n, *d.scene3)) {
-    f.carry = U(even(after.size()));
-    after.resize(f.carry + 12 * d.scene3->draws.size());
+    f.carry = U(after.size());
+    after.resize(after.size() + 12 * d.scene3->draws.size());
     shadows::put_carries(*d.scene3, step, n.params[kFrom].u, reinterpret_cast<std::byte*>(after.data() + f.carry));
   }
-  if (glass) f.through = U(after.size()), taken_by(*d.scene3).put(&view, to, sizeof f + after.size() * 4);
+  if (n.params[kThrough].hash != ir::Hash{}) {
+    f.through = U(even(after.size()));
+    after.resize(f.through);
+    taken_by(*d.scene3).put(&view, to, sizeof f + after.size() * 4);
+  }
   std::memcpy(to, &f, sizeof f);
   std::memcpy(to + sizeof f, after.data(), after.size() * 4);
 }

@@ -144,7 +144,7 @@ Alike alike(const std::vector<scene::Draw3>& draws, const std::unordered_map<std
         if (s.sort != sort) continue;
         const auto& other = draws[s.last].model;
         if (other.size() != draw.model.size() || std::memcmp(other.data(), draw.model.data(), other.size() * sizeof(scene::Mat4)) != 0) continue;
-        if (!s.full && (!draw.translucent || s.last + 1 == i)) out.next[s.last] = i, out.follows[i] = 1;
+        if (!s.full && (solid(draw) || s.last + 1 == i)) out.next[s.last] = i, out.follows[i] = 1;
       }
       s = {hash, sort, i, mesh && ends(draw.mesh, size)};
       break;

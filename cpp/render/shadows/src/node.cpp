@@ -117,11 +117,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
 // scenes came to; a frame that needs more is drawn again.
 A own_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
-  return (std::min(4 * pixels, c.learned[0].value_or(pixels / 4)) + 63) / 64 * 64;
+  return (std::min(4 * pixels, c.learned[0].value_or(view3d::first_room(pixels, 4, 360))) + 63) / 64 * 64;
 }
 A rest_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
-  return std::min(3 * pixels, c.learned[1].value_or(std::max<A>(1, pixels / 8)));
+  return std::min(3 * pixels, c.learned[1].value_or(view3d::first_rest(pixels)));
 }
 Asked asked_of(const scene::Scene3& s, const Node& n) {
   const std::vector<U> lamps = casting_lamps(s);
