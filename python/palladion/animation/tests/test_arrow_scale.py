@@ -368,7 +368,6 @@ def test_an_arrow_whose_place_alone_follows_a_value_grows_in_a_lagged_group(plac
     v, d = P.ValueTracker(0), P.Dot(3 * P.LEFT + P.DOWN, key="d")
     arrow = P.Arrow(P.LEFT + P.DOWN, P.RIGHT, buff=0, key="arrow")
     arrow.tip.node.key = "tip"
-    start = np.asarray(arrow.get_start(), dtype=float)
     if place == "shifted":
         arrow.shift((0, v.value, 0))
     elif place == "in a group":
@@ -376,6 +375,7 @@ def test_an_arrow_whose_place_alone_follows_a_value_grows_in_a_lagged_group(plac
     else:
         d.shift((0, v.value, 0))
         arrow.always.next_to(d, P.UP)
+    start = np.asarray(arrow._local_points(False)[0], dtype=float)  # of its shaft, and so where its tip grows from
     film = P.Scene(fps=30)
     film.add(d)
     film.play(P.LaggedStart(P.Wait(.2), P.GrowArrow(arrow, rate_func=P.linear), lag_ratio=1, rate_func=P.linear),
