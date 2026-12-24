@@ -584,7 +584,9 @@ bool lit(const Scene3& s);
 /// Every section's kind and hash: the view, the 3D scene, each card's content in card order,
 /// each overlay step in step order.
 std::vector<Section> sections(const FrameDescription& d);
-
+/// Whether the copies of a draw go about over the shutter otherwise than with the draw's own model, so that no one matrix says where its
+/// surface went; not of one that is no copy.
+bool rows_move(const Draw3& d);
 /// The number of distinct 3D shutter steps: the largest count among the per-step vectors of the
 /// view and the 3D section, which the one encoding collapses to one entry when their steps are
 /// equal: the view's camera `steps`, every run's `steps` (each Draw3's `model`, and a kernel's `params`
