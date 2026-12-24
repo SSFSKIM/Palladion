@@ -110,6 +110,17 @@ The clocks dipped in 9 of 123 samples; an earlier run gave `branch` 1.17. Its pa
 
 Eight cards of one flat colour take 0.97 and 1.31, little less than eight full of drawing, so most of the cost is finding a card's record and tile, not reading its cells. With the depth in the record and not worked out at each pixel, 32 flat cards whose order is found at the pixel went from 15.1 to 9.4, and busy ones from 11.9 to 10.6.
 
+**In the 50th** (9f837ffedd, 2026-12-24, L4 `palladion-l4-spot` beside other jobs, so only good for a rough comparison; blurred frames described at two moments):
+
+| ms a frame | paths | pictures | `shutter.picture` of it |
+|---|---|---|---|
+| `branch` | 18.7 | 11.3 | 8.4 |
+| `echoed` | 21.0 | 9.5 | 4.0 |
+| `trick` | 13.3 | 11.7 | 4.4 |
+| `drops` | 4.5 | 7.6 | 4.3 |
+
+The picture's own pass took 1.5 ms of `branch` before the 49th was merged in. Why it takes several times that now is not found yet, and `drops` is slower than from its paths. Until it is found the switch stays off.
+
 ## Risks, and what settles each
 
 - *Many small quads.* A card over the whole picture has 32,000 tiles at 2 cells a pixel. Joined along rows they are a few hundred to a few thousand. Settled by the trial: 0.02 ms to sort them, 0.16 for the whole opaque raster.
