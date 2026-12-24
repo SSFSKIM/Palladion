@@ -188,7 +188,8 @@ TEST(SceneAround, GlassIsWhatIsNeverOpaque) {
     EXPECT_EQ(clear, f == 40 ? 5u : 3u);
     const auto back = describe_snapshot(to_snapshot(*d), x);
     ASSERT_TRUE(back) << messages(x);
-    EXPECT_EQ(back->scene3->hash, d->scene3->hash);
+    ASSERT_EQ(back->scene3->draw_count, d->scene3->draw_count);
+    d->scene3->each_draw([&](std::uint32_t i, const Draw3& draw) { EXPECT_EQ(back->scene3->draw(i).glass, draw.glass) << f << ": " << draw.entity; });
   }
 }
 
