@@ -16,6 +16,15 @@ def hold(light,peak,h,lo=.12,hi=.55):
     white=1-1/(.06*np.maximum(m-1,0)+1); g=g+(t-g)*white          # far above white it still pales, as a flame must
     k=np.clip((t/min(peak,1)-lo)/(hi-lo),0,1); k=h*k*k*(3-2*k)
     return f+k*(g-f)
+
+
+def held(light, look='film', peak=1., h=.9, all_under=.06, none_over=.24):
+    """`hold`, begun only at nearly pure colours: by the middle channel against the first. The study's scarlet has .04 and is held; a face by
+    candlelight has .20 to .28 and stays `film`'s."""
+    s=np.sort(np.maximum(light,0),-1); u=np.clip((none_over-s[...,1:2]/np.maximum(s[...,2:],1e-9))/(none_over-all_under),0,1); u=u*u*(3-2*u)
+    f=base(light,'film',peak); return f+u*(hold(light,peak,h)-f)
+
+
 if __name__=='__main__':
     rows=[]
     for n in('asked','crowd','iron','skin'):
