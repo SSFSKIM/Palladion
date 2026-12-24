@@ -26,7 +26,9 @@
 // of itself (cpp/daemon/jobs/src/loop_request.cpp, blur_of): 8v for a frame with 3D in it, and 1 for one without. One JSON
 // object on standard output.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <ctime>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -311,6 +313,34 @@ class Stays final : public loop::Sink {
   U done_ = 0;
 };
 
+double thread_ms() {  // this thread's processor time
+#ifdef __linux__
+  timespec t{};
+  ::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+  return double(t.tv_sec) * 1e3 + double(t.tv_nsec) / 1e6;
+#else
+  return ms(Clock::now().time_since_epoch());
+#endif
+}
+
+// What describing and making the frames takes the loop's threads, which do it at once: beside the same on one thread this
+// shows what they lose to one another.
+class Timed final : public loop::JobSource {
+ public:
+  Timed(std::shared_ptr<loop::JobSource> from, std::atomic<std::uint64_t>& ns) : from_(std::move(from)), ns_(ns) {}
+  std::shared_ptr<const loop::Described> describe(U stream, U pos) override {
+    const double t = thread_ms();
+    auto out = from_->describe(stream, pos);
+    ns_ += std::uint64_t((thread_ms() - t) * 1e6);
+    return out;
+  }
+  std::uint32_t frames(U stream, U pos) const override { return from_->frames(stream, pos); }
+
+ private:
+  const std::shared_ptr<loop::JobSource> from_;
+  std::atomic<std::uint64_t>& ns_;
+};
+
 // Every frame described before the clock starts.
 class Held final : public loop::JobSource {
  public:
@@ -355,6 +385,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
   const bool stays = device.facts().backend != gpu::Backend::Metal;  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
   const U window = g.window ? g.window : passes ? 2 : loop::defaultWindow(engine.poolThreads(), 1);
   source::rate::Used used;
+  std::atomic<std::uint64_t> describing{0};
   const std::uint64_t errors = device.errorCount();
   // Returns the milliseconds of a frame, past the job's beginning.
   const auto run = [&](U id, U n, bool measured) -> double {
@@ -369,6 +400,8 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
         graph::TodayRoots{{stays ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, g.two_views}, source::ViewBounds::Whole,
         source::Positions::Frames, std::span<const ir::Hash>{}, source::OverlayStores{}, std::shared_ptr<graph::PlanMemo>{}, made.flat);
     if (mode == "held") from = std::make_shared<Held>(from, n);
+    else from = std::make_shared<Timed>(from, describing);
+    describing = 0;
     job.source = from;
     Deliveries delivered;
     std::string why;
@@ -402,6 +435,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
     add("frames", double(n)), add("pool", double(engine.poolThreads())), add("window", double(window));
     add("frame_ms", delivered.steady()), add("first_ms", delivered.at.front()), add("whole_ms", wall / n);
     add("gpu_busy", double(times.busy()) / 1e6 / wall), add("gpu_ms", double(times.busy()) / 1e6 / n);
+    add("loop_describe_ms", double(describing) / 1e6 / n);
     add("write_ms", double(now.writeNs - records.writeNs) / 1e6 / n), add("place_ms", double(now.placeNs - records.placeNs) / 1e6 / n);
     add("encode_ms", double(now.encodeNs - records.encodeNs) / 1e6 / n), add("units", double(now.units - records.units) / n);
     return delivered.steady();

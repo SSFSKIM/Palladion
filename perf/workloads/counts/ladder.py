@@ -279,16 +279,15 @@ def read(out: Path) -> dict:
 
 # ---- what the rows say ------------------------------------------------------------------------------------------------
 
-CLOCKS = {"describe": "describing", "make": "graph and inputs", "record": "recording", "gpu": "the GPU", "file": "the encoder and file"}
+CLOCKS = {"describe": "describing", "record": "writing and recording", "rest": "the loop's own work", "gpu": "the GPU"}
 
 
 def clocks(f: dict, v: dict | None) -> dict[str, float]:
     """What a frame of the video would take, in milliseconds, if each clock were the only one: the processors' work is
     shared by the loop's threads."""
     pool = f["pool"]
-    # The loop makes a frame's input again as it writes it, so `make` is on the thread that describes and `write`, `place`
-    # and `encode` on those that record.
-    return {"describe": f["describe_ms"] / pool, "make": f["make_ms"] / pool, "record": (f["write_ms"] + f["place_ms"] + f["encode_ms"]) / pool, "gpu": f["gpu_ms"]}
+    describe, record = f["loop_describe_ms"], f["write_ms"] + f["place_ms"] + f["encode_ms"]
+    return {"describe": describe / pool, "record": record / pool, "rest": max(0.0, f.get("cpu_ms", {}).get("pool", 0) - describe - record) / pool, "gpu": f["gpu_ms"]}
 
 
 def wrong(r: dict) -> str:
@@ -356,19 +355,19 @@ def table(out: Path) -> tuple[str, bool]:
                     if why := wrong(f):
                         bad.append(f"{kind} {n} {way} {steps}: {why}")
                     if "failed" in f:
-                        body.append([f"{n:,}", way, "sharp" if steps == "1" else "blur", f"not drawn: {f['failed'][:160]}"] + [None] * 9)
+                        body.append([f"{n:,}", way, "sharp" if steps == "1" else "blur", f"not drawn: {f['failed'][:160]}"] + [None] * 10)
                         rungs.append((n, None, v))
                         continue
                     top = sorted(f.get("pass_us", {}).items(), key=lambda i: -i[1][0])[:2]
                     all_us = sum(x[0] for x in f.get("pass_us", {}).values()) or 1
                     whole = None if not v or "failed" in v else v["wall_s"] * 1000 / v["frames"]
-                    body.append([f"{n:,}", way, "sharp" if steps == "1" else "blur", f["describe_ms"], f["make_ms"], f["write_ms"], f["place_ms"] + f["encode_ms"],
+                    body.append([f"{n:,}", way, "sharp" if steps == "1" else "blur", f["describe_ms"], f["make_ms"], f["loop_describe_ms"], f["write_ms"], f["place_ms"] + f["encode_ms"],
                                  f.get("cpu_ms", {}).get("pool"), f["gpu_ms"], f["frame_ms"], f["held_frame_ms"], whole,
                                  ", ".join(f"`{name}` {us[0] / all_us:.0%}" for name, us in top)
                                  + ("" if not v or v.get("renderer") in (None, "loop") else f"; the video by the {v['renderer']} renderer")])
                     rungs.append((n, f, v))
                 summary += judge(kind, k, way, steps, rungs)
-        tables += ["", *lines(["count", "", "", "describe", "make", "write", "record", "threads", "GPU", "a frame", "described before", "video", "the largest passes"], body)]
+        tables += ["", *lines(["count", "", "", "describe", "make", "both, in the loop", "write", "record", "threads in all", "GPU", "a frame", "described before", "video", "the largest passes"], body)]
     head = ["Milliseconds a frame at 1080p. Budgets: " + f"{BUDGET['1']:.2g} ms a frame sharp, {BUDGET['film']:.2g} with a film's blur.", ""]
     head += lines(["kind", "", "", "within the budget up to", "twice its smallest at", "what limits it there", "a thing more costs, µs: describe", "make", "record", "GPU"], summary)
     if bad:
