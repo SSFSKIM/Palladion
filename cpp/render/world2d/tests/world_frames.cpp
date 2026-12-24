@@ -2,9 +2,12 @@
 //
 //   pld-world2d check [HEIGHT [ONLY]]              each effect alone, on drawings of ink and blots, against the mean of many
 //                                                  sharp frames: over the disc, over the shutter, or both
-//   pld-world2d show SCENE HEIGHT FRAMES DIR       a scene's frames as PPM files (sRGB)
+//   pld-world2d show SCENE HEIGHT FRAMES DIR       a scene's frames as PPM files (sRGB); SCENE: a name in world_scenes.h, or
+//                                                  a package (*.pldn)
+//   pld-world2d drive SCENE HEIGHT FIRST FRAMES    the GPU's time of each of so many frames in a row, by pass, with what the
+//                                                  frames before it left: the passes' names, then a line a frame
 //   pld-world2d edge HEIGHT TILT [DIR]             a hard edge in a slow pan, against the reference, and its frames
-//   pld-world2d times LAPS HEIGHT SCENE            the GPU's time by pass, the least of LAPS; meant for a machine of its own
+//   pld-world2d times LAPS HEIGHT SCENE [FRAME]    the GPU's time by pass, the least of LAPS; meant for a machine of its own
 //                                                  with its clocks held and without validation
 #include <chrono>
 #include <cstdio>
@@ -189,11 +192,11 @@ int show(const std::string& name, int H, int frames, const std::string& dir) {
   return 0;
 }
 
-int times(int laps, int H, const std::string& name) {
+int times(int laps, int H, const std::string& name, int f) {
   Stage s;
   const int W = (H * 16 / 9 + 1) / 2 * 2;
   const auto scene = scene_named(name, s, 8.f / float(H));
-  const auto world = frame_world(*scene(10), W, H, s.resources, s.store->cells());
+  const auto world = frame_world(*scene(f), W, H, s.resources, s.store->cells());
   std::uint64_t cells = 0;
   for (const auto& c : world->copies) cells += std::uint64_t(c.across()) * c.down();
   std::printf("{\"scene\": \"%s\", \"height\": %d, \"layers\": %u, \"screens\": %.1f, \"parts\": %zu, \"copies\": %zu, \"copies' cells, M\": %.2f", name.c_str(), H, world->layers,
@@ -203,11 +206,11 @@ int times(int laps, int H, const std::string& name) {
   for (const bool keep : {true, false}) {
     s.keep_copies = keep;
     if (!keep) s.forget();
-    s.draw(scene(10), W, H);
+    s.draw(scene(f), W, H);
     std::map<std::string, double> best;  // by pass, of all nodes of a kind
     std::size_t timed = 0;
     for (int lap = 0; lap < laps; ++lap) {
-      s.draw(scene(10), W, H, false, true);
+      s.draw(scene(f), W, H, false, true);
       std::map<std::string, double> now;
       timed = 0;
       for (const auto& [pass, us] : s.times) now[pass.substr(pass.rfind('.', pass.rfind('.') - 1) + 1)] += us, timed += pass.ends_with("lens2d.gather");
@@ -225,6 +228,36 @@ int times(int laps, int H, const std::string& name) {
   return 0;
 }
 
+int drive(const std::string& name, int H, int first, int frames) {
+  Stage s;
+  const int W = (H * 16 / 9 + 1) / 2 * 2;
+  const auto scene = scene_named(name, s, 8.f / float(H));
+  std::vector<std::map<std::string, double>> all;
+  std::map<std::string, double> sum;
+  std::vector<std::uint64_t> made;
+  for (int f = first - 1; f < first + frames; ++f) {  // one before, which makes what holds
+    std::map<std::string, double> now;
+    s.draw(scene(f), W, H, false, true);
+    for (const auto& [pass, us] : s.times) {
+      const std::string kind = pass.substr(pass.rfind('.', pass.rfind('.') - 1) + 1);
+      now[kind] += us;
+      if (f >= first) sum[kind] += us;
+    }
+    if (f >= first) all.push_back(std::move(now)), made.push_back(s.made);
+    s.forget_old();
+  }
+  std::printf("%s at %d:", name.c_str(), H);
+  double whole = 0;
+  for (const auto& [kind, us] : sum) std::printf(" %s %.0f", kind.c_str(), us / frames), whole += us / frames;
+  std::printf("; in all %.0f us a frame\n", whole);
+  for (std::size_t i = 0; i < all.size(); ++i) {
+    double one = 0;
+    for (const auto& [kind, us] : all[i]) one += us;
+    std::printf("%d: %.0f us, copies made %.1f M cells\n", first + int(i), one, double(made[i]) / 1e6);
+  }
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) try {
@@ -232,8 +265,9 @@ int main(int argc, char** argv) try {
   if (what == "check") return check(argc > 2 ? std::stoi(argv[2]) : 270, argc > 3 ? argv[3] : "");
   if (what == "show" && argc == 6) return show(argv[2], std::stoi(argv[3]), std::stoi(argv[4]), argv[5]);
   if (what == "edge" && argc >= 4) return edge(std::stoi(argv[2]), std::stod(argv[3]), argc > 4 ? argv[4] : "");
-  if (what == "times" && argc == 5) return times(std::stoi(argv[2]), std::stoi(argv[3]), argv[4]);
-  std::fprintf(stderr, "usage: check [HEIGHT [ONLY]] | show SCENE HEIGHT FRAMES DIR | edge HEIGHT TILT [DIR] | times LAPS HEIGHT SCENE\n");
+  if (what == "times" && argc >= 5) return times(std::stoi(argv[2]), std::stoi(argv[3]), argv[4], argc > 5 ? std::stoi(argv[5]) : 10);
+  if (what == "drive" && argc == 6) return drive(argv[2], std::stoi(argv[3]), std::stoi(argv[4]), std::stoi(argv[5]));
+  std::fprintf(stderr, "usage: check [HEIGHT [ONLY]] | show SCENE HEIGHT FRAMES DIR | edge HEIGHT TILT [DIR] | times LAPS HEIGHT SCENE [FRAME] | drive SCENE HEIGHT FIRST FRAMES\n");
   return 2;
 } catch (const std::exception& e) {
   std::fprintf(stderr, "%s\n", e.what());

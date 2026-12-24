@@ -8,6 +8,7 @@
 #include <random>
 
 #include "../../coverage2d/tests/layer_wires.h"
+#include "palladion/scene/frame_program.h"
 #include "world_stage.h"
 
 namespace palladion::render::world2d::test {
@@ -150,7 +151,23 @@ inline Scene still(std::vector<Content> art, int count) {
   };
 }
 
+/// The frames of a package, under the real shutter.
+inline Scene package_scene(const std::string& file, Stage& s) {
+  ir::Diagnostics said;
+  const std::shared_ptr<const scene::OpenedScene> opened = scene::OpenedScene::open_file(file, said);
+  if (!opened) throw std::runtime_error("cannot open " + file);
+  s.resources = [opened](const ir::Hash& h) { return opened->evaluator().resource(h).value(); };
+  const auto worker = std::make_shared<scene::Worker>(opened);
+  return [opened, worker](int f) {
+    ir::Diagnostics d;
+    auto out = worker->describe(f, eval::Shutter{8, 180}, d, true);
+    if (!out || d.has_errors()) throw std::runtime_error("frame " + std::to_string(f) + (d.items().empty() ? "" : ": " + d.items()[0].message));
+    return out;
+  };
+}
+
 inline Scene scene_named(const std::string& name, Stage& s, float px) {
+  if (name.ends_with(".pldn")) return package_scene(name, s);
   if (name == "still") return still(art(s, px), 14);
   if (name == "average") return travel(art(s, px), 6, 1.5, .02, 1);
   if (name == "busy") return travel(art(s, px), 18, 4, .02, 2);
@@ -161,6 +178,19 @@ inline Scene scene_named(const std::string& name, Stage& s, float px) {
       std::vector<scene::SeenLayer> layers;
       for (int k = 0; k < 4; ++k)
         layers.push_back(standing(a[std::size_t(k ? 2 * k : 0) % a.size()], {{1, 0, 0, 1, 0, 0}}, float(40 - 8 * k), px * 12 * float(k + 1) * float(std::exp2(.05 * f - .5))));
+      return world(std::move(layers), {.4f, .5f, .7f});
+    };
+  }
+  if (name == "dolly") {  // the camera goes slowly ahead with an open lens: every layer's disc and size change with every frame
+    const auto a = art(s, px);
+    return [=](int f) {
+      std::vector<scene::SeenLayer> layers;
+      const double t = double(f) / 24, open = .5 / 24;
+      for (int k = 0; k < 8; ++k) {
+        const double far = 120 * std::pow(12. / 120, k / 7.), z = far - .8 * (t + .5 * open);
+        const auto seen = [&](double at) { return Eye{.3 * at - .4, 0, .8 * at}.sees(far); };
+        layers.push_back(standing(a[k ? 1 + std::size_t(k - 1) % (a.size() - 1) : 0], {seen(t), seen(t + .5 * open), seen(t + open)}, float(z), float(.06 * 20 * std::fabs(z - 40) / (z * 40))));
+      }
       return world(std::move(layers), {.4f, .5f, .7f});
     };
   }

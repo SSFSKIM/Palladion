@@ -7,6 +7,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -90,6 +91,7 @@ class Stage {
   std::map<graph::CapacityId, std::uint64_t> demands;
   coverage2d::CpuResources resources = [](const ir::Hash&) -> std::span<const std::uint8_t> { throw std::runtime_error("no resource of that name"); };
   bool keep_copies = true;              // for the next frames, as a render does
+  std::uint64_t made = 0;               // cells of the lens's copies that the last frame made
   std::map<std::string, double> times;  // of the last frame, by pass, us
 
   explicit Stage(std::uint32_t instants = 128) {
@@ -109,9 +111,17 @@ class Stage {
   }
 
   void forget() { products->forget(), exact_products->forget(); }
+  /// All that the frames since the last such call didn't ask for.
+  void forget_old() {
+    std::set<ir::Hash> now(products->asked().begin() + std::ptrdiff_t(seen_), products->asked().end());
+    for (const ir::Hash& key : asked_)
+      if (!now.contains(key)) products->forget(key);
+    asked_ = std::move(now), seen_ = products->asked().size();
+  }
   /// `apart`: each pass of the world's nodes has a time of its own.
   Picture draw(const Frame& d, int width, int height, bool by_instants = false, bool apart = false) {
     std::string why;
+    made = 0;
     const auto& reg = by_instants ? exact : registry;
     const auto must = [&](bool ok, const std::string& what) {
       if (!ok) throw std::runtime_error(what);
@@ -166,9 +176,13 @@ class Stage {
   }
 
  private:
+  std::set<ir::Hash> asked_;
+  std::size_t seen_ = 0;
   std::unique_ptr<graph::LocalResolver> resolver() {
     auto r = std::make_unique<graph::LocalResolver>(*device, device->derivedBudget());
     r->policy = [this](const graph::ProductRequest& q) {
+      if (q.label.starts_with(kCopyForm))
+        for (const auto& c : q.components) made += c.bytes / 8;
       return q.label.starts_with(coverage2d::kLayerForm) || (keep_copies && q.label.starts_with(kCopyForm)) ? graph::Answer::Publish : graph::Answer::Keep;
     };
     r->own_unit = [](const graph::ProductRequest&) { return false; };

@@ -494,6 +494,31 @@ TEST_F(PackageTest, AFrameIsDescribedWithItsLayersInTheWorld) {
   ASSERT_TRUE(before && with) << eval::test::messages(diag);
   EXPECT_EQ(before->world.size(), 0u);
   EXPECT_EQ(with->world.size(), 1u);
+
+  // The nodes that draw them come with such a scene alone (add_world), and the pictures they are read from.
+  auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  loop::Engine engine(*device, {});
+  Parts parts;
+  parts.overlay = "coverage2d";
+  const auto usual = make_registry(gpu::DeviceClass::VulkanCore, parts), more = add_world(*usual);
+  const auto shared = std::make_shared<SceneWorkers>(scene);
+  EXPECT_TRUE(shared->brought.world);
+  const auto kinds = [&](const std::shared_ptr<const graph::RegistrySnapshot>& r, std::uint32_t position) {
+    PackageSource source(shared, {4, 5}, r, make_preset("preview", *r, *device), engine.residents());
+    const auto frame = source.describe(0, position);
+    std::set<std::string> all;
+    if (frame->graph)
+      for (const auto& n : frame->graph->nodes()) all.insert(n.kind->id);
+    return std::pair(frame->refusal, all);
+  };
+  const auto [none, flat] = kinds(more, 0);
+  EXPECT_EQ(none, "");
+  EXPECT_TRUE(flat.contains("engine.composite") && !flat.contains(graph::kWorld2d));
+  const auto [no, layered] = kinds(more, 1);
+  EXPECT_EQ(no, "");
+  EXPECT_TRUE(!layered.contains("engine.composite") && layered.contains(graph::kWorld2d) && !layered.contains(graph::kOver2d));
+  EXPECT_NE(kinds(usual, 1).first.find("LAYER_UNSUPPORTED"), std::string::npos);
+  EXPECT_EQ(kinds(usual, 0).first, "");
 }
 
 TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
