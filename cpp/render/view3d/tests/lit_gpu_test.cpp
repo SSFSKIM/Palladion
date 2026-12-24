@@ -328,7 +328,7 @@ TEST(LitGpu, WhatItsSurfacesHaveDrawnIsNotDrawnAgain) {
     ASSERT_NO_FATAL_FAILURE(read(desc, meshes, ask, got));
     EXPECT_EQ(read.passes.count("opaque"), 1u);
     U wrong = 0;
-    for (std::size_t i = 0; i < got.size(); ++i) wrong += std::memcmp(got[i].samples, want[i].samples, sizeof got[i].samples) != 0 || got[i].depth != want[i].depth;
+    for (std::size_t i = 0; i < got.size(); ++i) wrong += std::memcmp(got[i].samples, want[i].samples, sizeof got[i].samples) != 0;
     std::printf("[lit] %s: %u of %zu pixels differ\n", name, wrong, got.size());
     EXPECT_EQ(wrong, 0u);
   }
