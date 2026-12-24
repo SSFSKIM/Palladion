@@ -282,7 +282,7 @@ class Engine {
     std::size_t attempts = 0, products = 0, described = 0, frames = 0;
     std::size_t holds = 0;      // readback holds kept for outputs not yet committed or discarded
     std::size_t discarded = 0;  // readback holds dropped by DiscardHold so far (outputs never committed)
-    std::size_t claimsLooked = 0;  // claims the last reclaim looked up
+    std::uint64_t passedLooked = 0;  // generations the reclaims have looked for among the products, all in all
     std::size_t jobs = 0, streamThreads = 0;  // jobs not yet let go of; threads of streams not yet joined
   };
   Holding holding();
@@ -532,7 +532,7 @@ class Engine {
   };
   std::map<std::pair<Key, std::uint64_t>, Stored> products_;
   std::uint64_t useClock_ = 0;
-  std::size_t claimsLooked_ = 0;
+  std::uint64_t passedLooked_ = 0;
   std::multimap<Key, Where> wants_;  // the products each described position not yet committed can ask for
   // Products kept of late and who kept them, oldest first: as many as this, or twice what the described positions can ask
   // for, whichever is more, so a product held across frames is found again when its next position asks. Not as long as a

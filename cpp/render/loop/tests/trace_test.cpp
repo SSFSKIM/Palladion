@@ -1015,6 +1015,7 @@ TEST(TraceLoop, ImpossibleStagingEndsByName) {
 TEST(TraceLoop, PlacementWakeOrder) {
   for (bool early : {false, true}) {
     Rig r(0, 0, 3, 0, {}, false, budgetsOf(4096, 0));
+    r.reopen([](EngineOptions& o) { o.core.log = true; });
     auto& d = r.w.td->device();
     gpu::Reservation ask;
     ask.scratch = 4096;
@@ -2352,9 +2353,10 @@ TEST(TraceLoop, RoundedChargesUnderEdit) {
 TEST(TraceLoop, LoadGuardPausesMaster) {
   const char* const kName = "LoadGuardPausesMaster";
   constexpr std::uint32_t kWindow = 2;
-  Rig r(/*jitterUs=*/300, /*shuffle=*/3, /*threads=*/4);
-  std::mutex m;
+  std::mutex m;  // what the engine's callbacks use outlives the engine
   std::vector<std::pair<bool, double>> told;
+  std::atomic<bool> paused{false};
+  Rig r(/*jitterUs=*/300, /*shuffle=*/3, /*threads=*/4);
   r.reopen([&](EngineOptions& o) {
     o.core.loadCeiling = 3000;
     o.loadSampleMs = 0;  // samples are the test's
@@ -2365,20 +2367,24 @@ TEST(TraceLoop, LoadGuardPausesMaster) {
   });
   auto master = std::make_shared<TestSink>(0, Consumer::Eager);
   auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+  // Its third frame is written out once the pause has reached the scheduler, so the master, however fast, is not over.
+  master->during([&paused](const Output& o) {
+    for (int i = 0; i < 20'000 && o.position >= 2 && !paused; ++i) std::this_thread::sleep_for(1ms);
+  });
   r.gpu->start();
   r.engine->add(jobAt(r, 40, Class::Master, 64, 24, kWindow, master));
-  for (int i = 0; i < 5000 && master->committed().size() < 2; ++i) std::this_thread::sleep_for(100us);
+  for (int i = 0; i < 10'000 && master->committed().size() < 2; ++i) std::this_thread::sleep_for(1ms);
   r.engine->sampleLoad(45.0);
-  std::uint64_t submitsAtPause = 0;
-  for (int i = 0; i < 200; ++i) {  // the pause reached the scheduler
-    std::uint64_t pauses = 0;
+  std::uint64_t submitsAtPause = 0, pauses = 0;
+  for (int i = 0; i < 10'000 && !pauses; ++i) {
     r.engine->read([&](const Core& c) {
       pauses = counters(c).loadPauses;
       submitsAtPause = counters(c).masterSubmits;
     });
-    if (pauses) break;
-    std::this_thread::sleep_for(1ms);
+    if (!pauses) std::this_thread::sleep_for(1ms);
   }
+  paused = true;
+  ASSERT_EQ(pauses, 1u);
   r.engine->add(jobAt(r, 41, Class::Edit, 64, 3, 3, edit));
   ASSERT_TRUE(r.engine->wait(41, 60s));
   EXPECT_EQ(r.engine->failure(41), Failure::None) << r.engine->failureText(41);
@@ -4106,32 +4112,6 @@ TEST(TraceLoop, AFullStoreWithNothingToEvictIsNotWaitedFor) {
   }
 }
 
-// A long job over a small store: what the engine's reclaim looks at follows the products held, not the hundreds the
-// job published.
-TEST(TraceLoop, ReclaimLooksAtWhatIsHeld) {
-  constexpr std::uint32_t kPositions = 300;
-  gpu::DeviceOptions device;
-  device.budgets.derived = 1 << 20;
-  std::size_t held = 0, looked = 0;
-  Engine* engine = nullptr;
-  ShotRig w(false, device, [](EngineOptions& o) { o.publishAll = true; });
-  engine = w.r.engine.get();
-  const auto sink = w.add(1, Class::Master, 1, kPositions, 3, kMoving, kStill, 64, [&](const Output&) {
-    const Engine::Holding h = engine->holding();
-    held = std::max(held, h.products);
-    looked = std::max(looked, h.claimsLooked);
-  });
-  w.delivered(1, *sink, kPositions);
-  std::size_t claims = 0;  // published over the job
-  engine->read([&](const Core& c) { claims = c.readers().size(); });
-  std::printf("[trace] LongJob of %u positions: %zu products, at most %zu products held, %zu claims looked at\n", kPositions,
-              claims, held, looked);
-  EXPECT_GT(claims, kPositions);
-  EXPECT_GT(looked, 0u);
-  EXPECT_LT(held, 32u);
-  EXPECT_LT(looked, 32u);
-}
-
 // A frame ahead of the head is too large for what it keeps, and the one product it publishes (the overlay the head
 // keeps) is refused by the device: the refusal stands, and is not lost to the second walk, which would read the overlay
 // its own claim promises and nobody makes. The walk after it publishes everything, the overlay included.
@@ -5164,6 +5144,8 @@ class Growth {
     while (s_->next()) {}
   }
   const Core& core() const { return s_->core(); }
+  Engine::Holding holding() { return s_->engine->holding(); }
+  void letGo() { s_->engine->letGoIdle(), s_->reclaim(); }
   Cost run(Frames f, std::uint32_t tail = 1) {
     const JobId id = ++jobs_;
     const std::uint32_t n = f.positions, from = n - std::min(n, tail);
@@ -5221,7 +5203,6 @@ class Growth {
   void held(std::uint32_t frames) const {
     constexpr std::size_t kNode = 4 * sizeof(void*);
     const Core& c = core();
-    const std::size_t log = c.log().size() * sizeof(LogLine);
     std::size_t records = c.attemptRecords().size() * (kNode + sizeof(std::pair<AttemptId, AttemptRecord>)), claims = 0;
     for (const auto& [k, p] : c.positionRecords()) {
       records += kNode + sizeof(std::pair<PositionKey, PositionRecord>) + p.stages.size() * sizeof(StageNote);
@@ -5232,8 +5213,8 @@ class Growth {
     std::set<Key> keys;
     for (const ReaderCount& x : c.readers()) keys.insert(x.key);
     const double n = frames;
-    std::printf("[growth] held after %u frames, bytes a frame: log %.0f, records %.0f, claims %.0f (%zu stand), key table "
-                "%.0f\n", frames, double(log) / n, double(records) / n, double(claims) / n, c.claims().size(),
+    std::printf("[growth] held after %u frames, bytes a frame: records %.0f, claims %.0f (%zu stand), key table "
+                "%.0f\n", frames, double(records) / n, double(claims) / n, c.claims().size(),
                 double(keys.size() * (kNode + sizeof(std::pair<ir::Hash, Key>))) / n);
     std::fflush(stdout);
   }
@@ -5267,6 +5248,23 @@ TEST(TraceLoop, AProductLeavesTheStoreAfterItsClaim) {
   s.reclaim();
   EXPECT_EQ(s.engine->holding().products, 0u);
   while (s.next() || r.w.td->complete()) {}
+}
+
+// What a step's reclaim looks at follows what passed, not what the store holds: nothing with thousands of products that
+// all stand, and each product once when it goes.
+TEST(TraceLoop, ReclaimLooksAtWhatPassed) {
+  Growth g;
+  g.report("a job of 100 over an empty store, its last 50", g.run({100}, 50));
+  g.run({3000});
+  const Engine::Holding before = g.holding();
+  EXPECT_GE(before.products, 3100u);
+  g.report("a job of 100 over 3,100 products, its last 50", g.run({100}, 50));
+  const Engine::Holding after = g.holding();
+  EXPECT_GE(after.products, before.products + 100);
+  EXPECT_EQ(after.passedLooked, 0u);
+  g.letGo();
+  EXPECT_EQ(g.holding().products, 0u);
+  EXPECT_EQ(g.holding().passedLooked, after.products);
 }
 
 // What the core's steps walk of the engine's past for a frame does not grow: from a short job to a long one, for a job
