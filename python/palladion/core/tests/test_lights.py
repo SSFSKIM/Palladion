@@ -67,14 +67,15 @@ def test_each_kind_is_written_with_what_it_states():
 
 def test_a_lamp_casts_where_it_says_so_and_else_as_the_default_has_it(monkeypatch):
     casts = lambda **kw: written(surface(), Light(**kw))[0][0].CastsShadows()
-    for kind in dict(kind="directional"), dict(kind="rectangle", size=(1, 1)):
+    for kind in dict(kind="directional"), dict(kind="rectangle", size=(1, 1)), dict(kind="sky"), dict(kind="environment"):
+        own, other = ("DEFAULT_SHADOWS", "DEFAULT_SKY_SHADOWS")[::-1 if kind["kind"] in ("sky", "environment") else 1]
         for default in False, True:
-            monkeypatch.setattr(lighting, "DEFAULT_SHADOWS", default)
+            monkeypatch.setattr(lighting, own, default), monkeypatch.setattr(lighting, other, not default)
             assert [casts(**kind), casts(**kind, casts_shadows=True), casts(**kind, casts_shadows=False)] == [default, True, False]
 
 
 def test_what_is_not_stated_is_not_in_the_wire_and_reads_as_the_schemas_own(monkeypatch):
-    monkeypatch.setattr(lighting, "DEFAULT_SHADOWS", True)  # the schema's own
+    monkeypatch.setattr(lighting, "DEFAULT_SHADOWS", True), monkeypatch.setattr(lighting, "DEFAULT_SKY_SHADOWS", True)  # the schema's own
     for kind in ("directional", "environment"):
         (t, _), = written(surface(), Light(kind=kind))
         assert not any(t._tab.Offset(at) for at in range(6, 22, 2))  # no field after the kind
@@ -91,8 +92,7 @@ def test_what_is_not_stated_is_not_in_the_wire_and_reads_as_the_schemas_own(monk
     (dict(kind="sky", two_sided=True), "of a rectangle light"), (dict(angular_size=4), "pi radians"),
     (dict(kind="fill", angular_size=0.1), "of a directional light"), (dict(horizon=(1, 1, 1)), "of a sky light"),
     (dict(kind="environment", ground=(1, 1, 1)), "of a sky light"),
-    (dict(kind="sky", casts_shadows=False), "of a directional or rectangle light"),
-    (dict(kind="fill", casts_shadows=True), "of a directional or rectangle light")])
+    (dict(kind="fill", casts_shadows=True), "of a directional or rectangle or sky or environment light")])
 def test_a_light_of_no_such_kind_or_with_anothers_member_is_refused(kw, what):
     with pytest.raises((TypeError, ValueError), match=what):
         Light(**kw)
