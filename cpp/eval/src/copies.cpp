@@ -88,6 +88,9 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       if (k != S::NodeKind::Group && k != S::NodeKind::Surface && k != S::NodeKind::Tracker && !is_definition(k))
         refuse(ir::code("NOT_DRAWN_YET"), i, "is a " + std::string(S::EnumNameNodeKind(k)) + " below " + named(*comp, std::uint32_t(over[i])) +
                                                  ", and only 3D surfaces and groups of them can be copied yet");
+      if (const S::Surface* f = n.kind_as_Surface(); f && f->source_as_ParametricSurface())
+        refuse(ir::code("NOT_DRAWN_YET"), i, "is a surface given by a formula below " + named(*comp, std::uint32_t(over[i])) +
+                                                 ", and only meshes can be copied yet: solids, models, curves through points");
     }
     const S::Copies* c = n.kind_as_Copies();
     if (!c) continue;

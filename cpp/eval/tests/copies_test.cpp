@@ -122,6 +122,7 @@ TEST(Copies, WhatIsWrongIsRefusedByName) {
          s.add(std::move(k), 0, "Copies");
        }},
       {"only 3D surfaces and groups of them can be copied yet", [](Field& s) { s.camera(s.copies); }, "NOT_DRAWN_YET"},
+      {"is a surface given by a formula below", [](Field& s) { s.surface(s.copies, s.b.param(0), s.b.param(1), s.b.constant(0)); }, "NOT_DRAWN_YET"},
       {"has a BaseColor of the row of", [](Field& s) {
          const auto other = s.Rows::table(1);
          s.constants(other, "grey", Kind::Number, 1, {1});

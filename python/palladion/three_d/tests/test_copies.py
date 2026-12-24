@@ -1,0 +1,133 @@
+"""`Rows` and `Copies`: what a script says of many things of one kind, and what the package then holds."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.core.tests.test_paints import kind_of, nodes_of
+from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.theme.colors import srgb_to_linear
+
+X = P.expr
+AT = np.array([(1., 2., 3.), (-1., 0., 0.), (4., 0., 2.)])
+
+
+def columns(rows) -> dict:
+    return {c.name: c for c in rows.table.columns}
+
+
+def value(e, t: float = 0.0) -> float:
+    """An expression at a moment."""
+    return float(X.replace_leaves((e,), lambda x: X.const(t) if x.op == X.Op.Time else None)[0])
+
+
+def refused(code: str, match: str):
+    return pytest.raises(DiagnosticError, match=f"(?s){code}.*{match}")
+
+
+def test_each_array_is_a_column() -> None:
+    rows = P.Rows(place=AT, turn=[0, np.pi, 1], size=.5, tint=[P.RED, "#00ff00", P.BLUE], heat=[3, 4, 5])
+    got = columns(rows)
+    assert len(rows) == 3
+    assert [(c.kind, c.width) for c in got.values()] == [("place", 3), ("turn", 4), ("number", 1), ("color", 3), ("number", 1)]
+    assert np.allclose(got["turn"].values[1], (0, 0, 1, 0), atol=1e-7) and got["size"].values.tolist() == [[.5]] * 3
+    assert np.allclose(got["tint"].values[1], (0, 1, 0))
+    assert columns(P.Rows(place=AT[:, :2]))["place"].values.shape == (3, 3)
+    assert columns(P.Rows(3, place=(0, 0, 1)))["place"].values.tolist() == [[0, 0, 1]] * 3
+    assert np.allclose(columns(P.Rows(place=AT, turn=P.quaternion(np.array([0, 1, 2.]), P.RIGHT)))["turn"].values[:, 1:3], 0)
+
+
+def test_a_function_is_worked_out_for_every_row_and_reads_the_others() -> None:
+    rows = P.Rows(place=lambda r: (r.far, 0, X.time() + r.number), far=lambda r: 2 * r.heat, heat=[1., 2., 3.], shown=lambda r: r.far > 3,
+                  tint=lambda r: P.interpolate_color(P.RED, P.BLUE, r.number / r.count))
+    got = columns(rows)
+    assert {n: (c.kind, c.width, c.formula is None) for n, c in got.items()} == {
+        "heat": ("number", 1, True), "far": ("number", 1, False), "place": ("place", 3, False), "shown": ("whole", 1, False), "tint": ("color", 3, False)}
+    with refused("TABLE_INVALID", "worked out from itself: a reads b reads a"):
+        P.Rows(3, a=lambda r: r.b, b=lambda r: r.a)
+    with refused("TABLE_INVALID", "no column 'zz'"):
+        P.Rows(3, a=lambda r: r.zz)
+    with refused("TABLE_INVALID", "place 3, size 2"):
+        P.Rows(place=AT, size=[1, 2])
+    with refused("TABLE_INVALID", "how many rows"):
+        P.Rows(a=lambda r: r.number)
+    with refused("TABLE_INVALID", "already"):
+        P.Rows(number=[1, 2])
+
+
+def test_a_row_read_from_elsewhere_is_what_it_is_at_each_moment() -> None:
+    rows = P.Rows(place=lambda r: (r.heat, r.number, X.time() * r.heat), heat=[1., 2., 3.], numbers=[7, 8, 9])
+    assert [value(X.lift(v), 2.0) for v in rows[8].place] == [2, 8, 4]
+    with pytest.raises(IndexError):
+        rows[1]
+    of = P.ValueTracker(1.2)
+    plain = P.Rows(heat=[1., 2., 4.], beside=lambda r: P.Rows(heat=[5., 6., 7.])[0].heat + r.heat)
+    e = plain[of.value].beside
+    assert [t.node for t in X.reads_in([e])] and not any(x.op == X.Op.Column for x in X.leaves(e))
+    held = X.replace_leaves((e,), lambda x: X.const(1.2) if x.op == X.Op.Read else None)[0]
+    assert float(held) == 7.0
+
+
+def test_samples_are_read_between_moments_and_kept_where_a_row_is_gone() -> None:
+    at = np.arange(12.).reshape(4, 1, 3) * np.array([1., 2.]).reshape(1, 2, 1)
+    there = np.array([[1, 1], [1, 1], [1, 0], [1, 0]], bool)
+    rows = P.Rows.from_samples(2, dict(place=at, turn=np.zeros((4, 2))), there=there, size=[1, 2], double=lambda r: 2 * r.place[0])
+    assert [s.count for s in rows.table.samples] == [2, 2]
+    assert [value(rows[0].place[0], t) for t in (0, .25, 1, 9)] == pytest.approx([0, 1.5, 6, 9])
+    assert value(rows[1].place[0], 1.5) == pytest.approx(6) and value(rows[0].double, .25) == pytest.approx(3)
+    slow = P.Rows.from_samples(2, dict(place=at), time=X.time() / 2)
+    assert value(slow[0].place[0], 1) == pytest.approx(3)
+    t = np.arange(4) / 2
+    fall = P.Rows.from_samples(2, dict(place=(t**2)[:, None, None] * np.ones((4, 1, 3)), velocity=(2 * t)[:, None, None] * np.ones((4, 1, 3))))
+    assert value(fall[0].place[2], .75) == pytest.approx(.5625)
+    with refused("TABLE_INVALID", "disagree"):
+        P.Rows.from_samples(2, dict(place=at, size=np.zeros((3, 2))))
+
+
+def test_copies_are_one_node_that_names_its_table() -> None:
+    rows = P.Rows(place=AT, tint=[P.RED, P.GREEN, P.BLUE], size=[1, 2, 3], which=[0, 1, 0])
+    field = P.Copies(lambda r: [P.Sphere(color=r.tint, roughness=.1 * r.number), P.Group(P.Cube(), P.Cube())], rows)
+    s = P.Scene()
+    s.add(field)
+    s.wait(1)
+    got = nodes_of(s)
+    kinds = [n.KindType() for n in got]
+    assert kinds.count(fb.NodeKind.Copies) == 1 and kinds.count(fb.NodeKind.Table) == 1
+    c = kind_of(got[kinds.index(fb.NodeKind.Copies)], fb.Copies)
+    names = [x.name for x in rows.table.columns]
+    assert c.Table() == kinds.index(fb.NodeKind.Table)
+    assert [c.Place(), c.Turn(), c.Size(), c.Shown(), c.Which()] == [names.index("place"), 0xFFFFFFFF, names.index("size"), 0xFFFFFFFF, names.index("which")]
+
+
+def test_their_box_holds_them_all() -> None:
+    rows = P.Rows(place=AT, size=[1, 2, 1])
+    field = P.Copies(P.Cube(1), rows)
+    assert (field.width, field.height) == pytest.approx((6.5, 3.5))
+    field.shift(P.RIGHT)
+    assert field.get_center() == pytest.approx((2.25, .75, 1.25))
+    moving = P.Copies(P.Cube(1), P.Rows(3, place=lambda r: (r.number, 0, X.time())))
+    with pytest.raises(TypeError, match="no one place"):
+        moving.get_center()
+
+
+def test_what_copies_cannot_be_is_said_by_name() -> None:
+    rows = P.Rows(place=AT)
+    for code, said, make in (("COPIES_INVALID", "have position", lambda: P.Copies(P.Cube(), P.Rows(position=AT))),
+                             ("COPIES_INVALID", "2 things", lambda: P.Copies([P.Cube(), P.Sphere()], rows)),
+                             ("COPIES_INVALID", "'size' is one number", lambda: P.Copies(P.Cube(), P.Rows(place=AT, size=AT[:, :2]))),
+                             ("NOT_DRAWN_YET", "'delay'", lambda: P.Copies(P.Cube(), P.Rows(place=AT, delay=[0, 1, 2]))),
+                             ("COPIES_INVALID", r"field\[1\].set_color.*r.number == 1", lambda: P.Copies(P.Cube(), rows)[1].set_color(P.RED))):
+        with refused(code, said):
+            make()
+    with pytest.raises(TypeError, match="P.Rows"):
+        P.Copies(P.Cube(), AT)
+
+
+def test_a_surfaces_colour_may_follow_a_value() -> None:
+    v = P.ValueTracker(0.5)
+    ball = P.Sphere(color=P.interpolate_color(P.RED, P.BLUE, v.value))
+    now = X.replace_leaves(ball.node.base("base_color"), lambda x: X.const(.5) if x.op == X.Op.Read else None)
+    assert [float(c) for c in now] == pytest.approx(srgb_to_linear(P.interpolate_color(P.RED, P.BLUE, .5)))
