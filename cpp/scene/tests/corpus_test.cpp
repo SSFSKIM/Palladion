@@ -2736,7 +2736,7 @@ TEST(SceneCorpus, APaintWhoseColourIsNoNumberIsRefused) {
     const E t = s.b.time(), none = t / t;
     with(s, n, s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}}), {none.id, none.id, none.id});
     span.finish(3);
-    auto built = build(s, {}, true);
+    auto built = build(s);
     ASSERT_TRUE(built) << name;
     ir::Diagnostics d;
     const auto o = OpenedScene::open(built->file, d);
