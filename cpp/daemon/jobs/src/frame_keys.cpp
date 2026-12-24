@@ -242,7 +242,55 @@ std::string loop_only(const schema::ScenePackage& package) {
   return {};
 }
 
-bool sooner_by_present(const schema::ScenePackage&) { return false; }
+Layers3D layers_3d(const schema::ScenePackage& package) {
+  Layers3D n;
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  if (!nodes) return n;
+  // Whether it is 0 or 1: an opacity that is one of these before and after rests only where nothing or all shows.
+  const auto ends = [](const schema::Constant* c) {
+    return c && c->values() && c->values()->size() == 1 && (c->values()->Get(0) <= 0 || c->values()->Get(0) >= 1);
+  };
+  // By node, its own and then its ancestors' too: whether its opacity rests between the two, or may; whether it is on a card.
+  std::vector<bool> dims(nodes->size()), card(nodes->size());
+  if (const auto* tracks = package.composition()->tracks())
+    for (const schema::Track* t : *tracks) {
+      if (t->property() != schema::PropertyId::Opacity || t->node() >= dims.size() || !t->clips()) continue;
+      for (const schema::Clip* c : *t->clips()) {
+        const schema::Tween* fade = c->mode() == schema::ClipMode::Absolute ? c->content_as_Tween() : nullptr;
+        const bool from = fade && (fade->from_type() == schema::Value::FromCurrent || ends(fade->from_as_Constant()));
+        if (!from || !ends(fade->to_as_Constant())) dims[t->node()] = true;
+      }
+    }
+  for (std::uint32_t i = 0; i < nodes->size(); ++i) {
+    const schema::Node& node = *nodes->Get(i);
+    if (node.properties())
+      for (const schema::Property* p : *node.properties())
+        if (p->id() == schema::PropertyId::Opacity && !ends(p->value_as_Constant())) dims[i] = true;
+    card[i] = node.embedding() == schema::Embedding::PlanarInWorld;
+    if (const std::int64_t up = node.parent(); up >= 0 && up < std::int64_t(i)) {
+      if (dims[std::size_t(up)]) dims[i] = true;
+      if (card[std::size_t(up)]) card[i] = true;
+    }
+    if (const schema::Surface* s = node.kind_as_Surface()) {
+      if (dims[i]) ++n.see_through;
+      if (s->source_type() == schema::SurfaceSource::ParametricSurface) ++n.formulas;
+    } else if (const schema::NodeKind k = node.kind_type();
+               card[i] && (k == schema::NodeKind::Path2D || k == schema::NodeKind::Text || k == schema::NodeKind::Equation ||
+                           k == schema::NodeKind::SoftPicture)) {
+      ++n.see_through;
+    }
+  }
+  return n;
+}
+
+bool sooner_by_present([[maybe_unused]] const schema::ScenePackage& package) {
+#ifdef __APPLE__
+  const Layers3D n = layers_3d(package);
+  return n.see_through >= 20 && 4 * n.see_through > 5 * n.formulas;
+#else
+  return false;
+#endif
+}
 
 PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
