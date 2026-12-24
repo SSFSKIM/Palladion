@@ -9,10 +9,11 @@ namespace palladion::scene {
 
 static_assert(sizeof(Vec2) == 8 && sizeof(Mat4) == 64, "points and matrices are hashed as stored");
 
-Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage) {
+Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage, std::span<const float> widths) {
   Encoder e(kPath32Domain, preimage);
   e.count(verbs).raw(verbs.data(), verbs.size());
   e.count(points).raw(points.data(), points.size() * sizeof(Vec2));
+  if (!widths.empty()) e.count(widths).raw(widths.data(), widths.size_bytes());
   return e.done();
 }
 
@@ -51,6 +52,7 @@ void draw2_parts(Encoder& e, const Draw2& d) {
   if (d.picture) {
     const PictureUse& u = *d.picture;
     e.hash(u.soft ? u.soft->hash : u.image).u8(picture_byte(u)).raw(u.place.data(), sizeof u.place);
+    if (u.kept != 0) e.f32(u.kept);
   }
 }
 
@@ -164,6 +166,7 @@ Hash card_leaf(const Card& c, Bytes* preimage) {
   Encoder e(kCardDomain, preimage);
   e.count(c.plane).raw(c.plane.data(), sizeof(Mat4) * c.plane.size());
   e.u8(std::uint8_t(c.domain)).hash(c.content ? c.content->hash : Hash{});
+  if (c.still) e.u8(1);  // else the bytes from before it
   return e.done();
 }
 

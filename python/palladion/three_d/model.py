@@ -20,7 +20,7 @@ from .motion import ModelMotion
 from .solids import _Closed
 
 # What `without=` may name: what a file can have and is not drawn yet.
-_LACKS = ("textures", "cut-out textures", "KTX2 textures", "a third set of texture coordinates", "vertex colors", "points", "lines", "unlit materials", "specular-glossiness materials", "specular",
+_LACKS = ("textures", "KTX2 textures", "a third set of texture coordinates", "vertex colors", "points", "lines", "unlit materials", "specular-glossiness materials", "specular",
           *(x.replace("_", " ") for x in gltf._LAYERS))
 _HELD = {"skeletons": "held as the file is saved", "morph targets": "held as the file is saved",
          "hidden parts": "which `.set_opacity(1)` shows"}
@@ -159,6 +159,9 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
             laid[same] = ImagePaint(image.pixels, pixelated=image.pixelated, wrap=image.wrap)
             node.add(laid[same])
         node.maps += (SurfaceMap(image.kind, PaintUse(laid[same], image.place), image.uv_set, image.strength, image.alpha),)
+        if image.kind == "color" and m.cut:
+            node.maps += (SurfaceMap("cut", PaintUse(laid[same], image.place), image.uv_set),)
+            node.cut = m.cut
     made = ModelSurface(node)
     made._name, made.material, made._hidden = name, m.name or None, hidden
     return made

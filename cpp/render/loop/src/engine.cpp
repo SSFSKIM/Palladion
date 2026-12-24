@@ -269,6 +269,13 @@ class Engine::Capacities final : public graph::CapacityTable {
     const auto it = t_.find(id);
     return it == t_.end() ? std::nullopt : it->second.past_guess(std::ranges::max(it->second.needed));
   }
+  // What a node's own capacity takes (Fragment::node_capacities): not an estimate from other frames, so it has no spare
+  // and no history. Forgotten, it costs the node one more retry.
+  std::optional<std::uint64_t> fact(const graph::CapacityId& id) const {
+    std::lock_guard l(m_);
+    const auto it = facts_.find(id);
+    return it == facts_.end() ? std::nullopt : std::optional(it->second);
+  }
   // What this request's own frames needed alone.
   std::optional<std::uint64_t> own(const graph::CapacityId& id) const {
     std::lock_guard l(m_);
@@ -278,6 +285,7 @@ class Engine::Capacities final : public graph::CapacityTable {
   // What a frame's size did not hold.
   void learn(const graph::CapacityId& id, std::uint64_t demand) override {
     std::lock_guard l(m_);
+    if (!id.node.is_zero()) return fact(id, demand);
     Needs& n = t_[id];
     n.past = std::min(n.past, demand);  // a size read here is no less than the guess, so this is above it as well
     n.need(demand);
@@ -285,6 +293,7 @@ class Engine::Capacities final : public graph::CapacityTable {
   // What one that held its size needed.
   void needed(const graph::CapacityId& id, std::uint64_t demand) {
     std::lock_guard l(m_);
+    if (!id.node.is_zero()) return fact(id, demand);
     t_[id].need(demand);
   }
   void requestEnded(bool keep) {
@@ -308,8 +317,15 @@ class Engine::Capacities final : public graph::CapacityTable {
       return most >= past ? std::optional(most) : std::nullopt;
     }
   };
+  void fact(const graph::CapacityId& id, std::uint64_t demand) {
+    if (facts_.size() >= kMostFacts && !facts_.contains(id)) facts_.clear();
+    std::uint64_t& f = facts_[id];
+    f = std::max(f, demand);
+  }
+  static constexpr std::size_t kMostFacts = 1 << 16;
   mutable std::mutex m_;
   std::map<graph::CapacityId, Needs> t_;
+  std::map<graph::CapacityId, std::uint64_t> facts_;  // by node
 };
 
 // How much of what the table holds a position asks for (FixedCapacities).
@@ -327,6 +343,7 @@ class Engine::FixedCapacities final : public graph::CapacityTable {
   FixedCapacities(Capacities& of, std::uint32_t spare, Sized at) : of_(of), spare_(spare), at_(at) {}
   std::optional<std::uint64_t> get(const graph::CapacityId& id) const override {
     auto it = read_.find(id);
+    if (!id.node.is_zero()) return it != read_.end() ? it->second : read_.emplace(id, of_.fact(id)).first->second;
     if (it == read_.end()) {
       const auto own = of_.own(id), all = at_.own ? own : of_.get(id);
       older_ |= all != own;
@@ -557,11 +574,14 @@ struct Engine::StreamRt {
   std::thread th;      // changed under eM_: joined once its job is let go of. The rest stays: the core's index names it
 };
 
+static std::uint64_t componentBytes(const gpu::ComponentDesc& c) {
+  return c.kind == gpu::SlotKind::Texture ? gpu::textureBytes(c.texture) : c.bytes;
+}
 // What a product of these components charges the derived budget, as Core::productAccepted counts it.
 static std::uint64_t productCharge(const std::vector<gpu::ComponentDesc>& components) {
   std::uint64_t total = 0;
   for (const gpu::ComponentDesc& c : components)
-    total += ((c.kind == gpu::SlotKind::Bytes ? c.bytes : gpu::textureBytes(c.texture)) + 255) & ~std::uint64_t(255);
+    total += (componentBytes(c) + 255) & ~std::uint64_t(255);
   return total;
 }
 
@@ -577,7 +597,7 @@ class Engine::Resolver final : public graph::Resolver {
       const gpu::ComponentDesc& a = p.component(i);
       const gpu::ComponentDesc& b = r.components[i];
       if (a.kind != b.kind || a.bytes != b.bytes) return false;
-      if (a.kind != gpu::SlotKind::Bytes && !(a.texture == b.texture)) return false;
+      if (a.kind == gpu::SlotKind::Texture && !(a.texture == b.texture)) return false;
     }
     return true;
   }
@@ -663,8 +683,17 @@ class Engine::Resolver final : public graph::Resolver {
     if (const auto c = claims.find(k); c != claims.end()) {
       const auto it = e_.products_.find({k, c->second.gen});
       if (it != e_.products_.end()) {
+        const bool named = std::ranges::equal(it->second.names, r.names, [](const auto& a, const auto& b) { return a.lock() == b; });
+        const ClaimState at = c->second.state;
+        if (!named && !renewing && at != ClaimState::Failed && at != ClaimState::Abandoned) {
+          // What its structures name has been made again, so nobody can read it any more: left for a new one, or where
+          // an attempt still holds it, made privately here.
+          if (!e_.core_.evictProduct(k, c->second.gen)) return graph::Resolution{};
+          left = std::move(e_.products_.extract(it).mapped().product);
+          return std::nullopt;
+        }
         offer.stored = c->second.gen;
-        offer.sameLayout = sameLayout(*it->second.product, it->second.split, r);
+        offer.sameLayout = named && sameLayout(*it->second.product, it->second.split, r);
       }
     }
     auto s = e_.core_.productAsk(att_, walk, k, offer);
@@ -689,19 +718,19 @@ class Engine::Resolver final : public graph::Resolver {
                                 : "the derived budget refused product '" + r.label + "': " + p->refusal();
       }
       if (!s.saveLineage) e_.productLineage_.erase(k);
-      if (s.pin) e_.products_[{k, s.gen}] = {std::move(p), r.split, productCharge(r.components), 0};
+      if (s.pin)
+        e_.products_[{k, s.gen}] = {std::move(p), r.split, productCharge(r.components), 0, {r.names.begin(), r.names.end()}};
     }
     const auto reply = [&](graph::Resolution answer) {
       if (e_.productProbe_) e_.productProbe_->after(k, s.gen, answer, walk, waitOn);
       return answer;
     };
     if (!s.pin) return reply({});
-    auto& [p, split, charge, used] = e_.products_.at({k, s.gen});
+    auto& [p, split, charge, used, names] = e_.products_.at({k, s.gen});
     used = ++e_.useClock_;
     std::vector<std::uint64_t> bytes;
     for (std::size_t i = 0; i < p->components(); ++i) {
-      const auto& c = p->component(i);
-      bytes.push_back(c.kind == gpu::SlotKind::Bytes ? c.bytes : gpu::textureBytes(c.texture));
+      bytes.push_back(componentBytes(p->component(i)));
     }
     e_.core_.productAccepted(walk, k, s, bytes);
     if (s.answer == Resolved::Publish) {
@@ -744,7 +773,6 @@ Config configFor(gpu::Device& d, const EngineOptions& o) {
       const double x = std::strtod(v, nullptr);
       if (x > 0) c.loadCeiling = std::uint64_t(x * 100 + 0.5);
     }
-  c.log = true;
   return c;
 }
 }  // namespace
@@ -1232,7 +1260,7 @@ Engine::Holding Engine::holding() {
   Holding h;
   h.attempts = atts_.size();
   h.products = products_.size();
-  h.claimsLooked = claimsLooked_;
+  h.passedLooked = passedLooked_;
   h.frames = frames_.size();
   for (const auto& [id, j] : jobs_) h.described += j->described.size();
   for (const auto& [id, a] : atts_)
@@ -1558,11 +1586,15 @@ bool Engine::mayHost(const AttRt& a, Key key) const {
   }
   const JobRt& j = *jobs_.at(a.job);
   const auto picks = j.picks.find({a.stream, a.pos});
-  if (j.job.spec.cls != Class::Edit || picks == j.picks.end() || picks->second.apart) return false;
+  if (picks == j.picks.end() || picks->second.apart) return false;
   const auto form = picks->second.forms.find(key);
   if (form == picks->second.forms.end()) return false;
+  const graph::Form* made = j.job.registry ? j.job.registry->form(form->second) : nullptr;
+  const bool together = made && made->together;
+  if (j.job.spec.cls != Class::Edit && !together) return false;
   const auto f = fits_.find(form->second);
-  return f != fits_.end() && f->second.inARow >= (f->second.overflowed ? kFitsAfterOverflow : 1);
+  if (f == fits_.end()) return together;  // its parts one by one would each take scratch to learn what one retry does
+  return f->second.inARow >= (f->second.overflowed ? kFitsAfterOverflow : 1);
 }
 
 void Engine::readCharge(Event& e) {
@@ -1606,6 +1638,7 @@ void Engine::schedulerLoop() {
     }
     readCharge(e);
     learnTiming(e);
+    if (e.fault) fault(e.job);
     learnFits(e);
     std::vector<Effect> out;
     bool editDone = false, guard = false, held = false;
@@ -1844,7 +1877,7 @@ std::vector<std::pair<ir::Hash, std::string>> sharedKeys(const Described& d, con
 // Drop an instance after its final trust check (commit reads the job's description, not the instance)
 // or when its attempt is gone, a passed product generation (a reader holds it through its instance),
 // and the description of a committed position (its attempts hold their own).
-// Its cost follows what the engine holds, never what the core remembers: the claims looked at are the held products'.
+// Its cost follows what ended and the attempts alive, not what is stored nor what the core remembers.
 void Engine::reclaim() {
   bool ended = false;  // a job the reaper has not let go of
   Over over;
@@ -1853,21 +1886,16 @@ void Engine::reclaim() {
     std::lock_guard cl(coreM_);
     std::lock_guard l(eM_);
     over = takeGone();
-    claimsLooked_ = 0;
-    for (auto it = products_.begin(); it != products_.end();) {
-      const auto& [key, gen] = it->first;
-      const auto c = core_.claims().find(key);
-      ++claimsLooked_;
-      // A claim leaves the core once its generation has ended and no attempt names it: one that isn't there has passed.
-      const bool passed = c == core_.claims().end() || gen != c->second.gen || c->second.state == ClaimState::Failed ||
-                          c->second.state == ClaimState::Abandoned;
-      if (!passed) {
-        ++it;
-      } else {
-        over.products.push_back(std::move(it->second.product));
-        ++dropping_;
-        it = products_.erase(it);
-      }
+    // Only the generations that passed since the last step: a store may hold thousands that stand, and this runs at every
+    // step. None enters the store once it passed (Resolver::ask adds what the core's answer names, under both locks), and
+    // some of these have left it already, or never were in it.
+    for (const auto& which : core_.takePassed()) {
+      ++passedLooked_;
+      const auto it = products_.find(which);
+      if (it == products_.end()) continue;
+      over.products.push_back(std::move(it->second.product));
+      ++dropping_;
+      products_.erase(it);
     }
     for (const JobId id : accepted_) {
       JobRt& j = *jobs_.at(id);
@@ -2680,14 +2708,26 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   // worker-local references: a later shared_ptr drop cannot wake a ticket
   // when the store still owns the generation.
   gpu::RoomTicket ticket;
+  Unmade unmade;
   try {
-    ticket = buildInstance(e, retry, d);
+    ticket = buildInstance(e, retry, d, unmade);
   } catch (...) {
     if (!dead(e.att)) fault(e.job);
     d.units.clear();
     d.text = placeOf(e.job, e.stream, e.pos) + ": " + thrown("a node");
+    unmade = {};
   }
   if (ticket) registerPlacement(e.req, ticket, true);
+  if (!unmade.pipelines.empty()) {
+    // The answer waits for them, and no thread of the pool does. The attempt's lease keeps the set until then.
+    ++inbox_->callbacks;
+    unmade.of->first(unmade.pipelines, [in = inbox_, d, job = e.job, at = placeOf(e.job, e.stream, e.pos)](const std::string& refused) mutable {
+      if (!refused.empty()) d.units.clear(), d.job = job, d.fault = true, d.text = at + ": " + refused;
+      in->post(std::move(d));
+      --in->callbacks;
+    });
+    return;
+  }
   post(d);
   if (productProbe_) productProbe_->posted(d);
 }
@@ -2716,7 +2756,7 @@ const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot
 }
 }  // namespace
 
-gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
+gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unmade& unmade) {
   if (dead(e.att)) {
     return {};
   }
@@ -2937,6 +2977,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   // The cold route's interim (L6): what the retry asked for is learned into the loop's table.
   for (const auto& [id, demand] : made.instance->demands) learnCapacity(id, demand);
   auto inst = std::make_shared<const graph::Instance>(std::move(*made.instance));
+  if (inst->pipelines && !inst->pipelines->complete()) unmade = {inst->pipelines, graph::unmade(*inst, dev_)};
   if (options_.onInstance) options_.onInstance(e.job, e.pos, retry, *inst);
   for (std::uint32_t u = 0; u < inst->units.size(); ++u) {
     const graph::Unit& unit = inst->units[u];
@@ -3004,6 +3045,8 @@ bool Engine::remakeForRecord(const Effect& e, Event& r) {
         f.request.key = answer.key;
         f.request.label = answer.product->label();
         f.request.split = it->second.split;
+        for (const auto& n : it->second.names)
+          if (auto p = n.lock()) f.request.names.push_back(std::move(p));
         for (std::size_t i = 0; i < answer.product->components(); ++i)
           f.request.components.push_back(answer.product->component(i));
         for (std::uint32_t u = 0; u < fresh->units.size(); ++u) {

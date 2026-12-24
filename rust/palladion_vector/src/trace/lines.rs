@@ -8,6 +8,9 @@ pub struct Line {
     /// The middle, about a pixel apart, and how wide it is there.
     pub points: Vec<Point>,
     pub widths: Vec<f64>,
+    /// How wide it is there if all of it is drawn as dark as it is at its darkest: less where it is thinner than a pixel;
+    /// `NAN` where what lies beside it is as dark, so that it has no edge to measure to.
+    pub ink: Vec<f64>,
     pub color: Lab,
     pub width: f64,
     pub closed: bool,
@@ -288,7 +291,8 @@ fn joined(lines: Vec<Line>, along: bool) -> Vec<Line> {
         if lines[b].is_none() {
             continue;
         }
-        let (mut points, mut widths, mut color, mut all) = (Vec::<Point>::new(), Vec::new(), [0.0f32; 3], 0.0f32);
+        let (mut points, mut widths, mut ink) = (Vec::<Point>::new(), Vec::<f64>::new(), Vec::<f64>::new());
+        let (mut color, mut all) = ([0.0f32; 3], 0.0f32);
         let mut depth = 0.0;
         let mut closed = false;
         let (mut at, mut from) = (b, e);
@@ -298,8 +302,9 @@ fn joined(lines: Vec<Line>, along: bool) -> Vec<Line> {
             if from == 1 {
                 l.points.reverse();
                 l.widths.reverse();
+                l.ink.reverse();
             }
-            if let (Some(&p), Some(&w)) = (points.last(), widths.last()) {
+            if let (Some(&p), Some(&w), Some(&i)) = (points.last(), widths.last(), ink.last()) {
                 // Over the gap.
                 let q = l.points[0];
                 let n = (q - p).hypot().floor() as usize;
@@ -307,10 +312,12 @@ fn joined(lines: Vec<Line>, along: bool) -> Vec<Line> {
                     let t = k as f64 / n as f64;
                     points.push(p.lerp(q, t));
                     widths.push(w + (l.widths[0] - w) * t);
+                    ink.push(if i.is_nan() || l.ink[0].is_nan() { f64::NAN } else { i + (l.ink[0] - i) * t });
                 }
             }
             points.extend(l.points);
             widths.extend(l.widths);
+            ink.extend(l.ink);
             (0..3).for_each(|k| color[k] += l.color[k] * long);
             depth += l.depth * f64::from(long);
             all += long;
@@ -320,7 +327,7 @@ fn joined(lines: Vec<Line>, along: bool) -> Vec<Line> {
         let mut sorted = widths.clone();
         sorted.sort_by(f64::total_cmp);
         let width = sorted[sorted.len() / 2];
-        out.push(Line { points, widths, color: color.map(|c| c / all), width, closed, depth: depth / f64::from(all) });
+        out.push(Line { points, widths, ink, color: color.map(|c| c / all), width, closed, depth: depth / f64::from(all) });
     }
     out
 }
@@ -333,6 +340,7 @@ fn line(points: Vec<Point>, closed: bool, depth: &Grid<f32>, colors: &Grid<Lab>,
     }
     let reach = radius as f64 + 1.0;
     let (mut moved, mut widths, mut depths) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
+    let mut edges = Vec::with_capacity(n);
     let at = |i: isize| if closed { points[i.rem_euclid(n as isize) as usize] } else { points[i.clamp(0, n as isize - 1) as usize] };
     for i in 0..n {
         let along = at(i as isize + 3) - at(i as isize - 3);
@@ -341,7 +349,11 @@ fn line(points: Vec<Point>, closed: bool, depth: &Grid<f32>, colors: &Grid<Lab>,
         let d = |t: f64| depth.between(p.x + across.x * t, p.y + across.y * t);
         let top = [-1.0, -0.5, 0.0, 0.5, 1.0].map(d).into_iter().fold(0.0, f64::max);
         let (mut sum, mut mean) = (d(0.0), 0.0);
+        let mut edge = 0.0;
         for way in [-1.0, 1.0] {
+            let half = |t: f64| (d((t - 0.5) * way), d(t * way));
+            let out = (1..=(2.0 * reach) as usize).map(|k| 0.5 * k as f64).find(|&t| half(t).0 >= 0.5 * top && half(t).1 < 0.5 * top);
+            edge += out.map_or(f64::NAN, |t| t - 0.5 + 0.5 * (half(t).0 - 0.5 * top) / (half(t).0 - half(t).1));
             let mut t = 0.5;
             let mut before = f64::MAX;
             while t <= reach {
@@ -360,6 +372,7 @@ fn line(points: Vec<Point>, closed: bool, depth: &Grid<f32>, colors: &Grid<Lab>,
         moved.push(p + across * shift);
         widths.push(sum * 0.5 / top.max(1e-6));
         depths.push(top);
+        edges.push(edge);
     }
     let mut sorted = widths.clone();
     sorted.sort_by(f64::total_cmp);
@@ -380,7 +393,15 @@ fn line(points: Vec<Point>, closed: bool, depth: &Grid<f32>, colors: &Grid<Lab>,
     if all == 0.0 {
         return None;
     }
-    let line = Line { points: moved, widths, color: color.map(|c| c / all), width, closed, depth: depths[deep[n / 6]] };
+    // Thinner than two pixels, how dark it seems says how wide it is; wider, how hard it was pressed.
+    let full = depths[deep[n / 6]];
+    let inked = |((&w, &d), &edge): ((&f64, &f64), &f64)| {
+        let t = ((w - 1.2) / 1.0).clamp(0.0, 1.0);
+        let thin = d / (full + (d - full) * t * t * (3.0 - 2.0 * t)).max(d).max(1e-6);
+        if edge.is_nan() { edge } else { w.min(1.1 * edge) * thin }
+    };
+    let ink = widths.iter().zip(&depths).zip(&edges).map(inked).collect();
+    let line = Line { points: moved, widths, ink, color: color.map(|c| c / all), width, closed, depth: full };
     // A dot may yet be one of a row.
     (line.length() >= (0.4 * width).max(1.0)).then_some(line)
 }

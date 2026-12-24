@@ -23,6 +23,8 @@
 
 namespace palladion::scene::detail {
 
+struct LayerTimes;   // layers.h
+class SharedLayers;
 namespace S = palladion::schema;
 using EvalImpl = eval::SceneEvaluator::Impl;
 using eval::EvalStep;
@@ -213,6 +215,7 @@ class Varies {
   bool every_step() const { return every_step_; }
 
  private:
+  friend class StillFinder;  // still.h: the same analysis, followed from what is drawn
   struct Track {  // per Impl::tracks, by N1's clip classes
     std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
     std::vector<std::pair<std::int64_t, std::int64_t>> moving;  // [start, end) a moving clip changes, merged
@@ -505,6 +508,13 @@ struct OpenedScene::Impl {
   mutable std::once_flag formulas_once;
   mutable std::shared_ptr<const eval::Formulas> formulas_made;
   const std::shared_ptr<const eval::Formulas>& formulas() const;
+
+  /// What the choice of the scene's kept layers goes by, and the pictures made of them (layers.h), at a worker's first
+  /// frame with layers.
+  mutable std::once_flag layers_once;
+  mutable std::shared_ptr<const detail::LayerTimes> layer_times_made;
+  mutable std::shared_ptr<detail::SharedLayers> shared_layers_made;
+  void make_layers() const;
 
   /// The scene at `resident_time`, every step run; its `in_frame` empty. Never written after
   /// open returns (D6): a worker copies it, and a resident record reads it.

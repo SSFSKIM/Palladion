@@ -1,0 +1,388 @@
+"""From a package to a picture: small scenes whose pixels are worked out here by hand, from what the script writes and
+the definition page, so that the reader of packages is judged by something that doesn't share it. 160 x 90 pixels, 10 to
+the unit: scene (x, y) is pixel (80 + 10 x, 45 - 10 y)."""
+
+import json
+import math
+import os
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from palladion.core import Scene
+from palladion.core import nodes as N
+from palladion.expr import cos, sin
+from palladion.ir import schema_fb as fb
+
+ROOT = Path(__file__).resolve().parents[4]
+BUILD = Path(os.environ.get("PALLADION_BUILD", ROOT / "build" / "release"))
+PLD_IR, EXACT, JUDGE = BUILD / "cpp/ir/pld-ir", BUILD / "bin/pld-exact-flat", BUILD / "bin/pld-exact-judge"
+pytestmark = pytest.mark.skipif(not (PLD_IR.exists() and EXACT.exists()), reason="pld-ir and pld-exact-flat aren't built")
+W, H, U = 160, 90, 10
+GROUND = (.2, .4, .6)
+
+
+def box(x0, y0, x1, y1, color=(1., 1., 1.), opacity=1., **style):
+    p = N.Path([0, 1, 1, 1, 4], [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], **style)
+    p.fill_color, p.fill_opacity, p.stroke_opacity = color, opacity, 0.
+    return p
+
+
+def line(points, color, width, **style):
+    p = N.Path([0] + [1] * (len(points) - 1), points, **style)
+    p.stroke_color, p.stroke_opacity, p.stroke_width, p.fill_opacity = color, 1., width, 0.
+    return p
+
+
+def gradient(*stops, kind=N.LinearGradient, ends=None, **kw):
+    made = []
+    for offset, color, opacity in stops:
+        made.append(N.GradientStop())
+        made[-1].offset, made[-1].fill_color, made[-1].opacity = offset, color, opacity
+    g = kind(N.StopList(*made), **{"mix": "srgb", **kw})
+    if ends:
+        g.start, g.end = ends
+    return g
+
+
+def paint(p, g, unit="user", place=None, part="fill"):
+    p.add(g)
+    setattr(p, part + "_paint", N.PaintUse(g, place, unit))
+    return p
+
+
+def refused(tmp_path, *nodes):
+    return drawn(tmp_path, *nodes, status=3)
+
+
+def made(tmp_path, *nodes, view=None):
+    s = Scene(fps=10, background=GROUND, frame_height=H / U)
+    s.add(*nodes)
+    if view is not None:
+        s.view_group = view
+    s.timeline = s.seq(s.beat(1))
+    (tmp_path / "s.wire").write_bytes(s.to_wire())
+    built = subprocess.run([PLD_IR, "build", tmp_path / "s.wire", "-o", tmp_path / "s.pldn"], capture_output=True, text=True)
+    assert built.returncode == 0, built.stdout + built.stderr
+    return [tmp_path / "s.pldn", "--frame", "0", "--size", f"{W}x{H}"]
+
+
+def ran(*command, status=0):
+    p = subprocess.run([str(c) for c in command], capture_output=True, text=True)
+    assert p.returncode == status, p.stdout + p.stderr
+    return p.stderr if status else p.stdout
+
+
+def drawn(tmp_path, *nodes, status=0, view=None):
+    frame = made(tmp_path, *nodes, view=view)
+    said = ran(EXACT, *frame, "--threads", "2", "--out", tmp_path / "out", status=status)
+    if status:
+        return said
+    ran(JUDGE, *frame, "--pixels", "40", "--threads", "2")
+    assert json.loads((tmp_path / "out/record.json").read_text())["values_over_tolerance"] == 0
+    return np.fromfile(tmp_path / "out/picture.f32", dtype="<f4").reshape(H, W, 3)
+
+
+def at(image, x, y):
+    """The pixel whose lower left corner is scene (x, y)."""
+    return image[round(H / 2 - U * y) - 1, round(W / 2 + U * x)]
+
+
+def close(got, want):
+    np.testing.assert_allclose(got, want, atol=2e-4)
+
+
+def over(color, alpha, below=GROUND):
+    return [alpha * c + (1 - alpha) * b for c, b in zip(color, below)]
+
+
+def test_places_order_and_opacity(tmp_path):
+    front, back = box(-1, -1, 1, 1, (1, 0, 0), .5), box(0, 0, 2, 2, (0, 1, 0))
+    front.z_index = 1.
+    outer = N.Group(front, back)
+    outer.translation, outer.opacity = (1., 0., 0.), .5
+    image = drawn(tmp_path, outer)
+    close(at(image, -3, 0), GROUND)
+    close(at(image, .5, -.5), over((1, 0, 0), .25))
+    close(at(image, 2.5, 1.5), over((0, 1, 0), .5))
+    close(at(image, 1.5, .5), over((1, 0, 0), .25, over((0, 1, 0), .5)))
+
+
+def test_an_edge_covers_its_share_of_a_pixel(tmp_path):
+    image = drawn(tmp_path, box(-1.03, -1, 1, 1.07, (0, 0, 0)))
+    close(at(image, -1.1, 0), over((0, 0, 0), .3))
+    close(at(image, 0, 1), over((0, 0, 0), .7))
+    close(at(image, -1.1, 1), over((0, 0, 0), .21))
+
+
+def test_gradients_in_a_box_and_in_the_drawing(tmp_path):
+    across = paint(box(-4, 1, 0, 3), gradient((0, (0, 0, 0), 1), (1, (1, .5, 0), 1)), "box")
+    ends = ((2., 0., 0.), (6., 0., 0.))
+    hard = paint(box(2, 1, 6, 3), gradient((0, (1, 0, 0), 1), (.5, (1, 0, 0), 1), (.5, (0, 0, 1), .5), (1, (0, 0, 1), .5), ends=ends))
+    light = paint(box(-4, -3, 0, -1), gradient((0, (0, 0, 0), 1), (1, (1, 1, 1), 1), mix="linear"), "box")
+    ring = paint(box(2, -3, 6, -1), gradient((0, (0, 0, 0), 1), (1, (1, 1, 1), 1), kind=N.RadialGradient,
+                                             ends=((4., -2., 0.), (4., -2., 2.))))
+    image = drawn(tmp_path, across, hard, light, ring)
+    t = .5125  # the middle of the pixel at x = -2 (0.1 wide) in a box of 4
+    close(at(image, -2, 2), (t, .5 * t, 0))
+    close(at(image, 3.9, 2), (1, 0, 0))
+    close(at(image, 4, 2), over((0, 0, 1), .5))
+    u = (np.arange(1000) + .5) / 1000 * .025 + .5
+    close(at(image, -2, -2), [np.mean(1.055 * u**(1 / 2.4) - .055)] * 3)
+    x, y = np.meshgrid((np.arange(400) + .5) / 4000 + 1, (np.arange(400) + .5) / 4000)
+    close(at(image, 5, -2), [np.mean(np.hypot(x, y)) / 2] * 3)
+
+
+def test_a_group_as_one_a_clip_and_a_mask(tmp_path):
+    one = N.Group(box(-6, 1, -4, 3, (1, 0, 0)), box(-5, 1, -3, 3, (0, 1, 0)))
+    one.layer_opacity = .5
+    apart = N.Group(box(-1, 1, 1, 3, (1, 0, 0)), box(0, 1, 2, 3, (0, 1, 0)))
+    apart.opacity = .5
+    cut = box(4, 1, 5, 3)
+    cut.group_part = fb.Part.Clip
+    clipped = N.Group(box(3, 1, 7, 3, (0, 0, 0)), cut)
+    veil = box(-6, -3, -4, -1, (1, 0, 0), .5)
+    veil.group_part = fb.Part.Mask
+    masked = N.Group(box(-6, -3, -3, -1, (1, 1, 1)), veil)
+    masked.mask_kind, masked.opacity = fb.MaskKind.Luminance, .5
+    dark = N.Group(box(0, -3, 2, -1, (.5, .5, 1)))
+    dark.blend = fb.BlendMode.Multiply
+    image = drawn(tmp_path, one, apart, clipped, masked, dark)
+    close(at(image, -4.5, 2), over((0, 1, 0), .5))
+    close(at(image, .5, 2), over((0, 1, 0), .5, over((1, 0, 0), .5)))
+    close(at(image, 4.5, 2), (0, 0, 0))
+    close(at(image, 5.5, 2), GROUND)
+    # The group's opacity is on its draw and doesn't reach the mask.
+    close(at(image, -5, -2), over((1, 1, 1), .5 * .5 * .2126))
+    close(at(image, -3.5, -2), GROUND)
+    close(at(image, 1, -2), (.1, .2, .6))
+
+
+def test_a_stroke_is_as_wide_as_it_says_whatever_its_transform(tmp_path):
+    flat = line([(-1, 0), (1, 0)], (1, 1, 1), .4)
+    flat.scale, flat.translation = (3., 50., 1.), (0., 2., 0.)  # 6 long; its width is no matter of the transform
+    tall = line([(0, -.5), (0, .5)], (1, 1, 1), .2, cap="square")
+    tall.translation = (0., -2., 0.)
+    camera = N.Group(tall)
+    camera.stroke_scale = 3.
+    image = drawn(tmp_path, flat, camera)
+    close(at(image, 2.9, 2.1), (1, 1, 1))
+    close(at(image, 2.9, 2.2), GROUND)
+    close(at(image, 3, 2), GROUND)
+    close(at(image, .2, -2), (1, 1, 1))
+    close(at(image, .3, -2), GROUND)
+    close(at(image, 0, -1.3), (1, 1, 1))  # a square end reaches half the width past the line's
+    close(at(image, 0, -1.2), GROUND)
+
+
+def test_a_stroke_painted_with_a_gradient(tmp_path):
+    p = line([(-4, 0), (4, 0)], (1, 1, 1), 1.)
+    paint(p, gradient((0, (0, 0, 0), 1), (1, (1, 1, 1), 1), ends=((-4., 0., 0.), (4., 0., 0.))), part="stroke")
+    close(at(drawn(tmp_path, p), 0, .2), [.50625] * 3)
+
+
+def test_a_line_that_has_just_begun_to_grow_is_nothing(tmp_path):
+    # Its ends are equal by the closing rule and its handles are not: no hairpin with a disc at its turn.
+    p = N.Path([0, 3], [(0, 0), (1e-6, 0), (2e-6, 0), (3e-6, 0)])
+    p.stroke_color, p.stroke_opacity, p.stroke_width, p.fill_opacity = (1, 0, 0), 1., 2., 0.
+    q = N.Path([0, 3], [(4, 0), (4 + 1e-6, 0), (4 + 2e-6, 0), (4 + 3e-6, 0)], cap="round")
+    q.stroke_color, q.stroke_opacity, q.stroke_width, q.fill_opacity = (1, 0, 0), 1., 2., 0.
+    image = drawn(tmp_path, p, q)
+    close(at(image, 0, 0), GROUND)
+    close(at(image, 4, .5), (1, 0, 0))
+
+
+def test_a_segment_with_a_point_that_is_not_finite_is_left_out(tmp_path):
+    # 1e39 is no number of 32 bits. The last segment, which would come back to the start, is left out; its line is drawn.
+    p = N.Path([0, 1, 1, 3, 4], [(-2, -2), (2, -2), (2, 2), (1e39, 0), (0, 0), (-2, -2)])
+    p.fill_color, p.fill_opacity, p.stroke_opacity = (0, 0, 0), 1., 0.
+    # A segment in the middle: two runs, each closed by itself, and the close joins the first on behind the last.
+    q = N.Path([0, 1, 1, 1, 1, 4], [(3, -2), (4, -2), (4, 1e39), (5, 2), (3, 2)])
+    q.fill_color, q.fill_opacity, q.stroke_opacity = (0, 0, 0), 1., 0.
+    image = drawn(tmp_path, p, q)
+    close(at(image, 1, -1), (0, 0, 0))
+    close(at(image, -1, 1), GROUND)
+    close(at(image, 3.2, 1), (0, 0, 0))
+    close(at(image, 4.8, -1), GROUND)
+
+
+def test_what_stands_under_a_camera_or_a_tracker_is_drawn(tmp_path):
+    label = box(0, 0, 1, 1, (0, 1, 0))
+    image = drawn(tmp_path, N.Tracker(label))
+    close(at(image, .5, .5), (0, 1, 0))
+
+
+def test_what_is_not_drawn_is_named(tmp_path):
+    image = N.ImagePaint(np.zeros((2, 2, 4), dtype=np.uint8))
+    p = box(2, 2, 3, 3)
+    p.add(image)
+    p.fill_paint = N.PaintUse(image)
+    assert "an image" in refused(tmp_path, p)
+
+
+def erfs(x, sigma):
+    """The share of a Gaussian about each of `x` that lies below 0."""
+    return np.array([.5 * math.erfc(v / sigma / math.sqrt(2)) for v in x])
+
+
+def spread(x, y, sigma, half=1.):
+    """A square of twice `half` about (0, 0), blurred: its mean over the pixel whose lower left corner is (x, y)."""
+    at = (np.arange(200) + .5) / 200 / U
+    along = lambda p: np.mean(erfs(p + at - half, sigma) - erfs(p + at + half, sigma))
+    return along(x) * along(y)
+
+
+def test_a_blurred_picture_is_its_source_spread_where_it_lies(tmp_path):
+    lamp = box(-1, -1, 1, 1, (1, 0, 0))
+    lamp.translation, lamp.opacity = (-5., 1., 0.), .5
+    soft = N.SoftPicture(lamp, mix="srgb")
+    soft.blur_sigma = (.3, .3)
+    glow = N.WholePicture(soft, soft)
+    glow.translation, glow.fill_opacity = (1., 0., 0.), 1.  # where the user stands is no matter: a picture lies where its source lies
+    hidden = N.Group(box(-1, -1, 1, 1, (1, 1, 0)))
+    hidden.opacity = .5
+    hidden.group_part = fb.Part.Source
+    hidden.translation, hidden.scale = (4., 1., 0.), (2., 2., 1.)
+    shade = N.SoftPicture(hidden, tinted=True, inverse=True)
+    shade.blur_sigma = (.2, .2)
+    inner = box(2, -1, 6, 3, (0, 0, 1))
+    inner.add(shade)
+    inner.fill_paint = N.PaintUse(shade)
+    image = drawn(tmp_path, glow, lamp, hidden, inner)
+    a = .5 * spread(1.1, 0, .3)
+    close(at(image, -3.9, 1), over((1, 0, 0), a))
+    a = .5 * spread(1., -1.2, .3)
+    close(at(image, -4, -.2), over((1, 0, 0), a))
+    close(at(image, 4, 1), GROUND)
+    a = .5 * (1 - spread(1.7, .5, .4, half=2.))  # twice as large, and so is its blur; the fade is on what is painted
+    close(at(image, 5.7, 1.5), over((0, 0, 1), a))
+    close(at(image, 6.2, 1.5), GROUND)
+
+
+def test_a_picture_that_is_not_blurred_is_sharp(tmp_path):
+    lamp = N.Group(box(-1, -1, 1, 1, (1, 0, 0)), box(0, -1, 2, 1, (0, 1, 0)), line([(-1, 0), (0, 0)], (1, 1, 1), .4))
+    lamp.group_part, lamp.opacity = fb.Part.Source, .5
+    soft = N.SoftPicture(lamp)
+    seen = box(-1, -1, 1, 0, (0, 0, 0))
+    seen.add(soft)
+    seen.fill_paint, seen.fill_opacity = N.PaintUse(soft), .5
+    image = drawn(tmp_path, lamp, seen)
+    close(at(image, -.5, -.5), over((1, 0, 0), .25))
+    close(at(image, .5, -.5), over((0, 1, 0), .25))  # as one: the red doesn't show through
+    close(at(image, -.5, -.2), over((1, 1, 1), .25))
+    close(at(image, -.5, .1), GROUND)
+
+
+def test_the_lines_of_a_lattice_under_a_camera(tmp_path):
+    ink = (1, 1, 1)
+    plane = N.LatticeLines(step=(1., 1.), first=(-2, -9), last=(2, 9), domain_min=(-2., -9.), domain_max=(2., 9.), ratios=(2,))
+    plane.stroke_color, plane.stroke_opacity, plane.stroke_width = ink, 1., .4
+    camera = N.Group(plane)
+    camera.scale, camera.stroke_scale = (2.5, 2.5, 1.), 7.  # the camera's own scale of strokes is no matter to a lattice
+    image = drawn(tmp_path, camera, view=camera)
+    # A unit is 25 pixels, so lines half a unit apart (12.5 pixels) stand a frame unit apart and are the main level; those
+    # between them have the weight log2(2.5 / 2). Row 41 lies between two horizontal lines.
+    w = np.log2(1.25)
+    row = image[41]
+    close(row[80], ink)
+    close(row[81], ink)
+    close(row[82], GROUND)
+    close(row[92], ink)  # the line at 92.5 is 4 wide
+    half = .5 * 4 * w
+    close(row[86], over(ink, w * (min(87, 86.25 + half) - 86)))
+    close(row[85], over(ink, w * (86 - (86.25 - half))))
+    close(row[130], ink)
+    close(row[136], GROUND)  # past the range there are none
+    close(row[142], GROUND)
+
+
+def test_a_lattice_pressed_flat_is_named(tmp_path):
+    plane = N.LatticeLines(step=(1., 1.), first=(-2, -2), last=(2, 2), domain_min=(-2., -2.), domain_max=(2., 2.))
+    plane.stroke_color, plane.stroke_opacity, plane.stroke_width = (1, 1, 1), 1., .4
+    plane.scale = (1., 0., 1.)
+    assert "pressed flat" in refused(tmp_path, plane)
+    gone = N.LatticeLines(step=(1., 1.), first=(-2, -2), last=(2, 2), domain_min=(-2., -2.), domain_max=(2., 2.))
+    gone.stroke_color, gone.stroke_opacity, gone.stroke_width = (1, 1, 1), 1., .4
+    gone.scale = (0., 0., 1.)
+    close(at(drawn(tmp_path, gone), 0, 0), GROUND)
+
+
+def test_the_record_holds_traced_curves_wherever_they_are(tmp_path):
+    def disc():
+        p = N.ParametricCurve(lambda t: (cos(t), sin(t)), (0., 2 * math.pi))
+        p.fill_color, p.fill_opacity, p.stroke_opacity = (1, 0, 0), 1., 0.
+        return p
+
+    def told(*nodes):
+        drawn(tmp_path, *nodes)
+        record = json.loads((tmp_path / "out/record.json").read_text())
+        return record["traced_curves"], record["traced_departure_pixels"] / (H / 2**16)
+
+    cut = disc()
+    cut.group_part = fb.Part.Clip
+    close(told(N.Group(box(-2, -2, 2, 2), cut)), (1, 1))
+    lamp = disc()
+    lamp.group_part, lamp.scale = fb.Part.Source, (.5, .5, 1.)
+    soft = N.SoftPicture(lamp)
+    seen = box(-2, -2, 2, 2)
+    seen.add(soft)
+    seen.fill_paint, seen.scale = N.PaintUse(soft, (3., 0., 0., 3., 0., 0.)), (2., 2., 1.)
+    close(told(lamp, seen), (1, 3))  # shown three times as large as where it lies
+
+
+def test_a_sharp_picture_that_has_no_size_yet_is_nothing(tmp_path):
+    lamp = box(-1, -1, 1, 1, (1, 0, 0))
+    lamp.group_part = fb.Part.Source
+    soft = N.SoftPicture(lamp)
+    seen = box(-2, -2, 2, 2, (0, 0, 0))
+    seen.add(soft)
+    seen.fill_paint = N.PaintUse(soft)
+    grows = N.Group(lamp, seen)
+    grows.scale = (0., 0., 1.)
+    close(at(drawn(tmp_path, grows), 0, 0), GROUND)
+
+
+def on_cards(frame, x, y, per_unit=37):
+    """Each card at a point of its plane: whether it is lit, and its premultiplied colour and alpha there."""
+    out = []
+    for text in ran(JUDGE, *frame, "--cards", per_unit, "--local", f"{x},{y}").splitlines():
+        assert "definition" not in text, text
+        _, kind, *numbers = text.split()
+        out.append((kind == "lit", [float(v) for v in numbers]))
+    return out
+
+
+def test_a_card_is_a_picture_in_its_own_plane(tmp_path):
+    ink = box(1, -1, 3, 1, (1, 0, 0), .5)
+    ink.translation = (.5, 0., 0.)
+    rule = line([(-3, 0), (0, 0)], (0, 0, 1), .2)
+    rule.scale = (1., 9., 1.)
+    paper = N.Group(box(-4, -2, 4, 2, (1, 1, 1)), ink, rule, embedding="planar_in_world", domain="scene")
+    paper.translation, paper.scale, paper.opacity = (7., 8., 9.), (2., 2., 2.), .5
+    title = box(0, 0, 1, 1, (0, 1, 0))
+    sign = N.Group(box(0, 0, 2, 1, (0, 1, 1)), embedding="planar_in_world")
+    frame = made(tmp_path, paper, sign, title, N.Camera())
+    # Opacity acts on each draw; the paper's own place and scale are its `world`, not its picture's.
+    (lit, got), (other, _) = on_cards(frame, 2, 0)
+    assert lit and not other
+    close(got, [.25 + .75 * .5, .75 * .5, .75 * .5, .25 + .75 * .5])
+    (_, inside), _ = on_cards(frame, -2, .09)
+    (_, outside), _ = on_cards(frame, -2, .11)
+    close(inside, [.25, .25, .75, .75])
+    close(outside, [.5] * 4)
+    (_, beside), (_, shade) = on_cards(frame, .5, 2.5)[0], on_cards(frame, .5, .5)[1]
+    close(beside, [0.] * 4)
+    close(shade, [0, 1, 1, 1])
+    # On the screen there is the title alone, and a flat frame is refused.
+    close([float(v) for v in ran(JUDGE, *frame, "--screen", "84.5,40.5").split()], [0, 1, 0, 1])
+    close([float(v) for v in ran(JUDGE, *frame, "--screen", "84.5,50.5").split()], [0.] * 4)
+    assert "3D" in ran(EXACT, *frame, "--out", tmp_path / "out", status=3)
+
+
+def test_what_leaves_its_card_is_named(tmp_path):
+    leaves = box(-1, -1, 1, 1)
+    leaves.translation = (0., 0., .5)
+    frame = made(tmp_path, N.Group(leaves, embedding="planar_in_world"), N.Camera())
+    assert "off its card's plane" in ran(JUDGE, *frame, "--cards", 10, "--local", "0,0", status=3)

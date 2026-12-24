@@ -72,8 +72,6 @@ const EvaluatedPath& geometry(const EvaluatedScene& s, std::uint32_t node) {
   return g.path ? *g.path : none;
 }
 
-curve::PathD path_d(const EvaluatedPath& p) { return {p.verbs, p.points}; }
-
 std::vector<std::uint8_t> path_data(const curve::PathD& p) {
   std::vector<V> verbs;
   for (std::uint8_t v : p.verbs) verbs.push_back(V(v));

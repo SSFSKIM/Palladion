@@ -448,6 +448,8 @@ class Node:
     mask_kind = fb.MaskKind.Alpha
     # The attributes that name other nodes by a PaintUse or by themselves; a copy names the copies of those it copied.
     NAMES: tuple[str, ...] = ()
+    # Whether it holds expressions of its own that read nodes: it has `copied(made)`, which a copy is told what was copied by.
+    READS = False
     # Whether what brings its owner on leaves it off until something brings it on by itself (what an imported picture
     # hides). Its `visible` is 0 till then: the timeline's presence reads that as presence and not as the author's mask.
     waits = False
@@ -503,7 +505,7 @@ class Node:
         and a scene that copies nothing emits what it did before."""
         site = call_site()
         stack, out = [(self, None)], None
-        made, naming = {}, []
+        made, naming, readers = {}, [], []
         while stack:  # iterative: a deep tree copies without a frame per level
             n, parent = stack.pop()
             c = object.__new__(type(n))
@@ -520,6 +522,8 @@ class Node:
             made[id(n)] = c
             if c.NAMES or c.order_by:
                 naming.append(c)
+            if c.READS:
+                readers.append(c)
             stack.extend((ch, c) for ch in reversed(n.children))
         for c in naming:
             for name in c.NAMES:
@@ -534,6 +538,8 @@ class Node:
                     setattr(c, name, new)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
+        for c in readers:
+            c.copied(made)
         return out
 
     def named(self) -> list[Node]:
@@ -1180,10 +1186,15 @@ class _Path2D(_Shape):
 
 class Path(_Path2D):
     """A static 2D path: verbs (PathVerb values) and points (n x 2, local units).
-    The arrays travel as a resource of the package, not inside the IR."""
+    The arrays travel as a resource of the package, not inside the IR. `widths` has
+    the stroke's width at each point, control points included, as a share of
+    stroke_width; between them it goes as the curve does."""
 
-    def __init__(self, verbs, points, *children: Node, **kw):
+    widths: np.ndarray | None = None
+
+    def __init__(self, verbs, points, *children: Node, widths=None, **kw):
         super().__init__(*children, **kw)
+        self.widths = None if widths is None else _array(widths, np.float32, "widths")
         self.verbs = _array(verbs, np.uint8, "verbs")
         self.points = _array(points, np.float64, "points").reshape(-1)
         if self.points.size % 2:
@@ -1905,11 +1916,13 @@ class Surface(Node):
 
     `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
     child of the surface is. A mesh lies them by `uvs`, two numbers for each position, v upwards, or by `uvs2`; a normal's
-    image needs `tangents`, four numbers each (resources.fbs), which are worked out from the coordinates where none come."""
+    image needs `tangents`, four numbers each (resources.fbs), which are worked out from the coordinates where none come.
+    `cut`: beside a map "cut", the alpha under which there is a hole."""
 
     KIND = fb.NodeKind.Surface
     NAMES = ("maps",)
     maps: tuple[SurfaceMap, ...] = ()
+    cut = 0.0
     uvs = uvs2 = tangents = None  # of a mesh, flat arrays
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)

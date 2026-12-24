@@ -56,6 +56,11 @@ uint halfOfUnit(float x) {
 
 // motion.overlay.v1: halves R,G; B,A; point alphas 0,1; 2,3. `keep` is the
 // product of 1 - alpha over the draws that cover each point.
+uint4 packUnits(float4 c, float4 keep) {
+    return uint4(halfOfUnit(c.x) | (halfOfUnit(c.y) << 16), halfOfUnit(c.z) | (halfOfUnit(c.w) << 16),
+                 halfOfUnit(1.0f - keep.x) | (halfOfUnit(1.0f - keep.y) << 16),
+                 halfOfUnit(1.0f - keep.z) | (halfOfUnit(1.0f - keep.w) << 16));
+}
 uint4 packY5(uint4 c, float4 keep) {
     return uint4(halfOfFixed(c.x) | (halfOfFixed(c.y) << 16), halfOfFixed(c.z) | (halfOfFixed(c.w) << 16),
                  halfOfUnit(1.0f - keep.x) | (halfOfUnit(1.0f - keep.y) << 16),

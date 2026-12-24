@@ -57,7 +57,7 @@ pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/chunks.cpp src/chunks_prese
   DEPS pld_scene pld_package_source pld_coverage2d_frame pld_loop_engine pld_loop_sinks
   PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media pld_media_chunks)
 
-# loop_request.h: the frame loop's hardware encoder is there on Linux only.
+# loop_request.h: the frame loop's hardware encoder, where the platform's SDK is there to build it with.
 target_link_libraries(pld_daemon_jobs PRIVATE $<TARGET_NAME_IF_EXISTS:pld_loop_encoder>)
 target_compile_definitions(pld_daemon_jobs PRIVATE $<$<TARGET_EXISTS:pld_loop_encoder>:PLD_LOOP_ENCODER>)
 

@@ -24,8 +24,10 @@ namespace palladion::eval {
 
 class GroupRuns {
  public:
+  /// Where every node is at its own place.
+  explicit GroupRuns(const SceneEvaluator::Impl& e) : e_(e), runs_(e.grouped.size()), up_(e.group_up) {}
   /// `beside`: who stands beside whom at the instant.
-  GroupRuns(const SceneEvaluator::Impl& e, const Beside& beside) : e_(e), runs_(e.grouped.size()), up_(e.group_up) {
+  GroupRuns(const SceneEvaluator::Impl& e, const Beside& beside) : GroupRuns(e) {
     if (beside.empty() || e.grouped.empty()) return;
     up_now_ = e.group_up;
     for (const auto& [node, host] : beside.all()) {

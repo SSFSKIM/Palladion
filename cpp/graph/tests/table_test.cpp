@@ -232,6 +232,39 @@ TEST(Tables, ATableLargerThanASlotIsRefusedByName) {
   EXPECT_EQ(in.refusal->kind, Refusal::Kind::Unsizable);
 }
 
+// Where pipelines are made beside the frames (Pipelines::begin), the callback runs once with no recording, to see which it
+// uses. It writes its row as ever, in memory that is no recording's, and then the recording's.
+TEST(Tables, ACallbackThatIsOnlySeenHasARowToWrite) {
+  Tables w(4);
+  w.log.leave = 8;
+  LocalResolver res(w.td->device(), w.td->device().derivedBudget());
+  const auto m = make(w, chain(*w.snapshot(), {{"t.tab", {}}}), res, {{"dispatch_ns", 21'000}});
+  ASSERT_TRUE(m->in.instance);
+  HoldingDevice device(w.td->device());
+  std::string e;
+  const auto set = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 1);
+  InstanceContext ctx = m->ctx;
+  ctx.pipelines = set, ctx.device = &device;
+  const Instantiated in = instantiate(ctx);
+  const std::vector<gpu::Pipeline*> used = in.instance ? unmade(*in.instance, device) : std::vector<gpu::Pipeline*>{};
+  device.let_all();
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_TRUE(std::ranges::any_of(used, [&](gpu::Pipeline* p) { return std::ranges::count(*set->of("t.tab", "t.tab"), p) > 0; }));
+  ASSERT_EQ(w.log.rows.size(), 2u) << "one for each of its passes";
+  for (const Written& r : w.log.rows) {
+    EXPECT_EQ(r.bytes, kRow);
+    EXPECT_EQ(r.address % kTableAlign, 0u);
+    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(r.at) % kTableAlign, 0u);
+  }
+  w.log.clear();
+  EXPECT_EQ(set->await(used), "");
+  Runner run(*w.td);
+  ASSERT_EQ(run.run(*in.instance, ctx, &e).size(), 1u) << e;
+  expect_rows(w.log, 2);
+  run.release();
+  EXPECT_EQ(w.td->device().errorCount(), 0u);
+}
+
 // ---- The forms a work may run in --------------------------------------------------------------------------------
 
 TEST(Tables, AFusedFormHasItsOwn) {

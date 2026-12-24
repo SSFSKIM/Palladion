@@ -151,6 +151,8 @@ class Expr(_NODES.Node):
             return "time"
         if self.op == Op.Read:
             return f"read({self.owner!r})"
+        if self.op == Op.Column and not self.args:
+            return f"{self.owner!r}"
         if depth is not None and depth <= 0:
             return "…"
         sub = None if depth is None else depth - 1
@@ -162,6 +164,8 @@ class Expr(_NODES.Node):
             args.append(a._render(sub, budget))
         if self.op == Op.Sampled:
             return f"sampled({self.owner!r}, {args[0] if args else '…'}, {self.index})"
+        if self.op == Op.Column:
+            return f"{self.owner!r} at {args[0] if args else '…'}"
         if self.op == Op.Loop:
             m = min(len(self.args) // 2, len(args))
             return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
@@ -1178,7 +1182,8 @@ class Graph(_NODES.Graph):
         if self._meets(b):
             return b.ExprGraph(*self.records(tables))
         index = {id(e): i for i, e in enumerate(self.nodes)}
-        read_index = {r: i for i, r in enumerate(self.reads)}
+        read_index = {Op.Read: {r: i for i, r in enumerate(self.reads)},
+                      Op.Column: {c: i for i, c in enumerate(self.columns)}}
         offs = []
         for e in self.nodes:
             ops = [index[id(x)] for x in e.args]
@@ -1192,7 +1197,7 @@ class Graph(_NODES.Graph):
             fb.ExprNodeAddB(b, slots[1])
             fb.ExprNodeAddC(b, slots[2])
             fb.ExprNodeAddValue(b, e.value)
-            fb.ExprNodeAddIndex(b, read_index[e.owner] if e.op == Op.Read else e.index)
+            fb.ExprNodeAddIndex(b, read_index[e.op][e.owner] if e.op in read_index else e.index)
             if args is not None:
                 fb.ExprNodeAddArgs(b, args)
             if e.op == Op.Sampled:
