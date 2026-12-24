@@ -1,5 +1,7 @@
 // How much of a light that is equal on all sides a surface mirrors, and what the bounces after the first add: for every
-// path that shades one (tier1_geometry.slang, light/lamps.slang), so that they give the same bits. No texture, no binding.
+// path that shades one (tier1_geometry.slang, light/lamps.slang), so that they give the same bits: every product that goes
+// into a sum is a `mad`, or `precise`, since a compiler that may fuse them does so by what else a kernel computes. No
+// texture, no binding.
 //
 // Include as "palladion/mirrored.slang". A guard and not #pragma once: view3d's kernels meet it under two paths.
 #ifndef PALLADION_MIRRORED
@@ -24,18 +26,18 @@ MirrorShares mirrorShares(float nv, float width) {
         float4(-6.348626, 23.62482, -144.5402, -245.0585),    float4(3.361904, -16.37827, 101.8299, 22.0932) };
     const float u = width / (width + nv), z = sqrt(1.0 - u), r = sqrt(width);
     const float4 byWidth = float4(1.0, width, width * width, width * width * width), byRoughness = float4(1.0, r, width, width * r);
-    const float p = dot(P[0], byWidth) + z * (dot(P[1], byWidth) + z * (dot(P[2], byWidth) + z * (dot(P[3], byWidth) + z * dot(P[4], byWidth))));
-    const float q = dot(Q[0], byRoughness) + u * (dot(Q[1], byRoughness) + u * (dot(Q[2], byRoughness) + u * dot(Q[3], byRoughness)));
+    const float p = mad(z, mad(z, mad(z, mad(z, dot(P[4], byWidth), dot(P[3], byWidth)), dot(P[2], byWidth)), dot(P[1], byWidth)), dot(P[0], byWidth));
+    const float q = mad(u, mad(u, mad(u, dot(Q[3], byRoughness), dot(Q[2], byRoughness)), dot(Q[1], byRoughness)), dot(Q[0], byRoughness));
     const float g = 1.0 - nv, g2 = g * g;
     MirrorShares o;
-    o.whole = 1.0 - u * (1.0 - u) * p;
-    o.edge = g2 * g2 * g / (1.0 + u * q);
+    o.whole = mad(-u * (1.0 - u), p, 1.0);
+    o.edge = g2 * g2 * g / mad(u, q, 1.0);
     return o;
 }
 
 // What one bounce mirrors of a light of one from all sides: the albedo of the lobe.
 [ForceInline]
-float3 mirroredOnce(MirrorShares m, float3 f0) { return f0 * (m.whole - m.edge) + m.edge; }
+float3 mirroredOnce(MirrorShares m, float3 f0) { return mad(f0, float3(m.whole - m.edge), float3(m.edge)); }
 
 // What to multiply the mirrored part of any light by for what bounces more than once between the slopes of a rough surface:
 // one for a polished surface; for a white metal just what makes it send back all that it gets. The first bounce leaves
@@ -45,7 +47,7 @@ float3 mirroredOnce(MirrorShares m, float3 f0) { return f0 * (m.whole - m.edge) 
 [ForceInline]
 float3 manyBounces(MirrorShares m, float3 f0) {
     const float leaves = sqrt(m.whole);
-    return 1.0 + f0 * (1.0 / m.whole - 1.0) * leaves / (1.0 - f0 * (1.0 - leaves));
+    return mad(f0 * ((1.0 / m.whole - 1.0) * leaves), 1.0 / mad(-f0, float3(1.0 - leaves), float3(1.0)), float3(1.0));
 }
 
 // The matte part, of any light: `diffuse` gets what the first bounce leaves of a light from all sides, whichever side a lamp
