@@ -118,5 +118,10 @@ void register_shutter(graph::Registry&, std::uint32_t fits = 64, bool under = tr
 /// The four other kinds and engine.surfaces.under.wide; after register_shutter, register_surfaces and
 /// register_lit. The same `fits`.
 void register_shutter_lookup(graph::Registry&, std::uint32_t fits = 64);
+/// Either node and engine.out.surface's linear plane, of 8 or 10 bits, in one form each: the tiles that need one read at a
+/// time and have no overlay are written as an encoder's samples at once. The bytes are the chain's. After the nodes, as
+/// registered by default, and the output kinds; without those kinds it adds nothing.
+void register_shutter_codes(graph::Registry&);
+std::vector<graph::FusedForm> shutter_codes(const graph::Registry&);  // those that it adds
 
 }  // namespace palladion::render::view3d

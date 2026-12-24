@@ -13,8 +13,16 @@
 //
 // GIVEN: the views are products of other nodes (view3d/shutter.h's engine.shutter.lookup): their light in the stored view's
 // form, and each pixel's surfaces, from which their motion and nearness come. MOTION: the part that needs no light.
+//
+// CODES, 8 or 10: a frame that nobody reads but an encoder ends in its samples of so many bits, and not in a picture first
+// (engine.out.surface's linear plane, shaders/loop). The tiles that one read at a time answers and no overlay touches are
+// written so by csStill, csAlong and csAlongGlass, all others by csCodes from the picture that their kernels stored. The
+// samples are the same either way.
 #ifdef MOTION
 #define GIVEN
+#endif
+#ifdef CODES
+#define BARE
 #endif
 #include "compose_step.slang"
 #include "../common/palladion/msaa.slang"
@@ -22,6 +30,16 @@
 #include "tile_class.slang"
 #include "../common/palladion/tile_list.slang"
 #include "../view3d/glass_samples.slang"
+#ifdef CODES
+#include "../loop/output_codes.slang"
+#include "../loop/row_cells.slang"
+struct Coding {  // after Params
+    VideoRows rows;
+    uint2 extent;
+    uint stride;  // words from a row to the next
+    uint pad;
+};
+#endif
 
 static const float kStill = 0.02;  // px
 
@@ -75,17 +93,29 @@ struct LookupPush {
     Params* p;
     ViewRef* views;
     uint* counts;   // the hidden pixels (list()); csCount's sums
+#ifdef CODES
+    uint2* cells;   // of 16 x 16 (row_cells.slang)
+#else
     uint* over;     // a tiled overlay's tiles (overlay_record.slang)
+#endif
     uint* given;    // the tiles where what lies under the nearest surfaces is drawn: a draw's four words, a dispatch's, the tiles (x | y << 16)
     List* lists;    // [layer][view][near, far][tile]
     uint* kinds;    // [tile]
+#ifdef CODES
+    uint* bytes;    // the output's
+#else
     uint4* overlay; // the shutter's one overlay, or null; with several, `overlays`
+#endif
     uint* queue;    // the tiles by what draws them: tile_list.slang's
     uint flags;
     uint which;     // the list (listOf)
     OverlayRef* overlays;
     uint* varied;   // the pixels where the steps' overlays differ, as the hidden ones are listed
+#ifdef CODES
+    DescriptorHandle<Texture2D<float4>> picture;  // csCodes'
+#else
     DescriptorHandle<RWTexture2D<float4>> picture;
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<LookupPush> g;
 
@@ -748,6 +778,44 @@ static const bool kFinishes = true;
 #endif
 struct Filter { DescriptorHandle<SamplerState> between; };  // after the overlays' records
 static const int kColumns = 128;
+// What a kernel leaves of a pixel.
+#ifdef CODES
+groupshared float3 groupPicture[kTile * kTile];
+void leave(uint2 out, float3 linear) {
+    const uint2 at = (out + g.p->margin) % kTile;
+    const float3 kept = roundHalf3(linear);  // what the picture would hold
+    groupPicture[at.y * kTile + at.x] = CODES == 10 ? encodedValue(kept) : finalValue(kept);
+}
+struct Kept : IPicture {
+    uint2 origin;
+    float3 kept(uint2 xy) { return groupPicture[(xy.y - origin.y) * kTile + xy.x - origin.x]; }
+    float3 linearAt(uint2 xy) { return float3(0); }  // no block asks for it
+    float3 valueAt(uint2 xy) { return kept(xy); }
+    float3 encodedAt(uint2 xy) { return kept(xy); }
+};
+// A tile's codes, once its threads have left their pixels: a group is one tile and one cell.
+void codes(uint2 tile, uint i) {
+    GroupMemoryBarrierWithGroupSync();
+    const Coding to = *(Coding*)(g.p + 1);
+    const Kept picture = { tile * kTile - g.p->margin };
+    const uint2 even = (to.extent + 1u) & ~1u;
+    uint2 part = uint2(0u);
+    if (i < kTile * kTile / 8u) {
+        const uint2 block = uint2(picture.origin.x / 4u + i % (kTile / 4u), picture.origin.y / 2u + i / (kTile / 4u));
+        if (4u * block.x < even.x && 2u * block.y < even.y) {
+            const uint chroma = even.y * to.stride;
+            if (CODES == 10) {
+                uint2 words[3];
+                p010Block(picture, to.extent, to.rows, g.bytes, to.stride, chroma, block.y, block.x, words);
+                part = cellPart10(block, words);
+            } else part = cellPart(block, nv12Block(picture, to.extent, to.rows, g.bytes, to.stride, chroma, block.y, block.x));
+        }
+    }
+    closeCell<kTile * kTile / 8u>(g.cells, part, i, picture.origin.y / kTile * ((even.x + kTile - 1u) / kTile) + picture.origin.x / kTile);
+}
+#else
+void leave(uint2 out, float3 linear) { g.picture[out] = roundHalf4(float4(linear, 1)); }
+#endif
 // `whole`: the finished picture, what is transparent with it, which is stored where such a tile reads (motion.slang's csFinish).
 void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, out float4 ow, out float3 s) {
     // Where what is seen here at the shutter's two ends is in the view: `time` as along() has it.
@@ -812,7 +880,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
 #endif
     const OverlayRec ov = unpackOverlay(raw);
     if (ov.a == 1.0) {  // nothing of the views is seen
-        g.picture[out] = roundHalf4(float4(srgbDecode(ov.o), 1));
+        leave(out, srgbDecode(ov.o));
         return;
     }
     const float2 at = float2(xy) + 0.5;
@@ -850,7 +918,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     // Over the shutter's mean, which has no samples: at an overlay's edge they are kept apart only where nothing moved.
     if (!moved) sharp<kind != PLAIN && kind != ALONG && kind != GENERAL>(xy, ov, ow, s);
     else if (kind != GLASS) apart(ow, s);
-    g.picture[out] = roundHalf4(float4(closeRun(ow, float4(s, 1), ov), 1));
+    leave(out, closeRun(ow, float4(s, 1), ov));
 }
 // The same where the overlay is another one at another step: the light of a step's part of the shutter under that step's
 // own, and steps in a row that have the same one as one run, as a frame of plain steps has them (compose_common.slang).
@@ -906,7 +974,7 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         run = 0u;
         raw = next;
     }
-    g.picture[out] = roundHalf4(float4(sum / float(steps), 1));
+    leave(out, sum / float(steps));
 }
 #ifdef GIVEN
 static const bool kAgain = true;  // the layer under the nearest surfaces is there already
@@ -914,29 +982,42 @@ static const bool kAgain = true;  // the layer under the nearest surfaces is the
 static const bool kAgain = false;
 #endif
 // `which`: the tiles' list (tile_class.slang's listOf).
-void shadeTile<let kind : uint>(uint3 gid, uint3 lid) {
+void shadeTile<let kind : uint>(uint3 gid, uint3 lid, uint i) {
     const uint2 tile = tileOf(g.queue, g.which, gid.x);
     shade<kind, kAgain>(tile.y * g.p->tiles.x + tile.x, tile * kTile + lid.xy);
+#ifdef CODES
+    codes(tile, i);
+#endif
 }
 #ifndef MOTION
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<STILL>(gid, lid); }
+void csStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<STILL>(gid, lid, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csPlain(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<PLAIN>(gid, lid); }
+void csAlong(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<ALONG>(gid, lid, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csAlong(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<ALONG>(gid, lid); }
+void csAlongGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<ALONG_GLASS>(gid, lid, i); }
+#ifdef CODES
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csGeneral(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<GENERAL>(gid, lid); }
+void csCodes(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) {
+    const uint2 tile = tileOf(g.queue, g.which, gid.x), out = tile * kTile - g.p->margin + lid.xy;
+    if (all(out < g.p->size - 2u * g.p->margin)) leave(out, g.picture.Load(int3(out, 0)).xyz);
+    codes(tile, i);
+}
+#else
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<GLASS>(gid, lid); }
+void csGeneral(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<GENERAL>(gid, lid, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csAlongGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<ALONG_GLASS>(gid, lid); }
+void csGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<GLASS>(gid, lid, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csPlain(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<PLAIN>(gid, lid, i); }
+#endif
 #ifndef BARE
 void shadeListed<let glass : bool, let again : bool>(uint* from, uint i) {
     if (i >= from[3]) return;

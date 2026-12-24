@@ -93,6 +93,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     loop::register_fused_outputs(r);
     view3d::register_raster_outputs(r);
   }
+  if (parts.two_views && parts.under) view3d::register_shutter_codes(r);
   loop::register_mix(r);  // for whom it mixes nothing too: a film's shot and its passages then share what is stored
   return r.freeze();
 }
@@ -113,7 +114,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
 
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
-  register_two_views(r);
+  register_two_views(r), view3d::register_shutter_codes(r);
   return r.freeze();
 }
 

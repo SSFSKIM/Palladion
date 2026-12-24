@@ -11,17 +11,6 @@ namespace palladion::render::view3d::raster_test {
 namespace {
 namespace tk = gpu::testkit;
 
-// The linear plane without what its rows hold past the even width, which is unspecified.
-std::vector<std::uint8_t> tight(const std::vector<std::uint8_t>& plane, U bits, U width, U height) {
-  const loop::Extent e = loop::even_extent(width, height);
-  const U pitch = loop::surface_pitch(width, bits), row = e.width * (bits > 8 ? 2 : 1);
-  std::vector<std::uint8_t> out;
-  for (std::size_t at = 0; at + pitch <= plane.size(); at += pitch)
-    out.insert(out.end(), plane.begin() + at, plane.begin() + at + row);
-  EXPECT_EQ(out.size(), std::size_t(row) * e.height * 3 / 2);
-  return out;
-}
-
 // One frame by the form and by the passes it replaces.
 struct Pair {
   std::vector<std::uint8_t> chain, fused;

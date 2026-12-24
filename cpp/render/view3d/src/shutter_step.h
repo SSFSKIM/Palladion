@@ -183,4 +183,6 @@ namespace palladion::render::view3d {
 void register_shutter_glass(graph::Registry&);
 // engine.shutter.need's and engine.shutter.motion's kinds and implementations (shutter_motion.cpp), register_shutter_lookup's first part.
 void register_shutter_motion(graph::Registry&, std::uint32_t fits);
+// engine.shutter.lookup's two members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
+graph::Executable lookup_executable(bool shapes, std::uint32_t fits, std::uint32_t bits = 0);
 }  // namespace palladion::render::view3d
