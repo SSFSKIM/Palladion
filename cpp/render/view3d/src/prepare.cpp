@@ -1,4 +1,6 @@
 #include "palladion/render/view3d/prepare.h"
+
+#include "palladion/render/view3d/abi.h"
 #include "palladion/scene/stop_colours.h"
 
 #include <flatbuffers/flatbuffers.h>
@@ -337,7 +339,25 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   }
   const uint32_t first_colour = p.record_count;
   p.record_count += uint32_t(lists.size()) * kColourRecords;
+  uint32_t entries = 0;
+  for (const auto& placed : s.runs)
+    for (uint32_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)
+      if (const auto& maps = placed.run->draws[i].maps; !maps.empty()) {
+        p.images.push_back({placed.first + i, p.record_count * kImagesARecord + entries});
+        entries += uint32_t(maps.size()) + 1;
+      }
+  p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
+  if (entries && p.record_count > (1u << 24) / kImagesARecord) throw std::invalid_argument("view3d: too many images on surfaces");
   p.records.resize(size_t(p.steps3d) * p.record_count);
+  for (uint32_t k = 0; k < p.steps3d; ++k)
+    for (const auto& on : p.images) {
+      auto* to = reinterpret_cast<std::byte*>(p.records.data() + size_t(k) * p.record_count) + size_t(on.first) * sizeof(abi::SurfaceImage);
+      for (const scene::SurfaceMap& m : s.draw(on.draw).maps) {
+        const auto& t = m.to_image;
+        const abi::SurfaceImage e{{t[0], t[2], t[4]}, m.strength, {t[1], t[3], t[5]}, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u), 0, 0};
+        std::memcpy(to += sizeof e, &e, sizeof e);
+      }
+    }
   for (std::size_t l = 0; l < lists.size(); ++l) {
     const auto table = scene::linear_table(*lists[l]->color_by->stops, lists[l]->color_by->share, lists[l]->material.base_color, kColours);
     for (uint32_t k = 0; k < p.steps3d; ++k)
@@ -376,6 +396,10 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       r.meta[0] = (d.translucent ? kFlagTranslucent : 0u) | (display ? kFlagDisplay : 0u);
       r.meta[2] = i;
     });
+    for (const auto& on : p.images) {
+      for (const scene::SurfaceMap& m : s.draw(on.draw).maps) records[on.draw].meta[0] |= 4u << uint32_t(m.kind);
+      records[on.draw].meta[0] |= on.first << 8;
+    }
 
     // All glyphs of a card share its depth at a sample, so its layers tie exactly. Compose
     // its double matrix once, also for the padding and all its glyphs' inverse maps.

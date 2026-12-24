@@ -718,11 +718,10 @@ bool Preparer::run() {
     for (std::uint32_t i = 0; i < count; ++i) {
       const NodePrep& p = e_.nodes[i];
       if (p.kind == S::NodeKind::Surface || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
-      for (const auto& use : {p.fill_paint, p.stroke_paint})
-        if (use) {
-          e_.snapshot_nodes.push_back(use->node);
-          e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use->stops.begin(), use->stops.end());
-        }
+      p.each_paint([&](const NodePrep::PaintPrep& use) {
+        e_.snapshot_nodes.push_back(use.node);
+        e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.stops.begin(), use.stops.end());
+      });
     }
     if (three_d) {
       e_.snapshot_nodes.push_back(std::uint32_t(e_.camera));
@@ -827,7 +826,8 @@ bool Preparer::paints(std::uint32_t i) {
   e_.nodes[i].sourced = comp_->nodes()->Get(i)->part() == S::Part::Source ||
                         (e_.nodes[i].parent >= 0 && e_.nodes[std::size_t(e_.nodes[i].parent)].sourced);
   const S::Path2D* path = comp_->nodes()->Get(i)->kind_as_Path2D();
-  if (!path) return true;
+  const S::Surface* surface = comp_->nodes()->Get(i)->kind_as_Surface();
+  if (!path && !(surface && surface->maps())) return true;
   bool ok = true;
   const auto of = [&](const S::PaintUse* use) -> std::shared_ptr<const NodePrep::PaintPrep> {
     if (!use) return nullptr;
@@ -864,11 +864,18 @@ bool Preparer::paints(std::uint32_t i) {
       out->size = {data->width(), data->height()};
       out->tinted = g->tinted();
       out->pixelated = g->pixelated();
+      out->wrap_u = g->wrap_u(), out->wrap_v = g->wrap_v();
     }
     e_.pictures = e_.pictures || out->soft || out->image;
     return out;
   };
   NodePrep& p = e_.nodes[i];
+  if (surface) {
+    p.cut = float(surface->cut());
+    for (const S::SurfaceMap* m : *surface->maps())
+      if (auto paint = of(m->paint())) p.maps.push_back({m->kind(), std::move(paint), m->uv_set(), m->alpha(), float(m->strength())});
+    return ok;
+  }
   p.fill_paint = of(path->fill_paint());
   p.stroke_paint = of(path->stroke_paint());
   p.whole = path->source_type() == S::PathSource::NONE;
@@ -900,6 +907,11 @@ void Preparer::groups() {
       p.picture = !one_draw;
     }
     if (p.picture || p.part != S::Part::Content) e_.grouped.push_back(i);
+    p.fades = p.isolate && p.kind == S::NodeKind::Group;
+  }
+  for (std::uint32_t i = count; i-- > 0;) {  // parents precede children
+    const NodePrep& p = e_.nodes[i];
+    if (p.parent >= 0 && ((p.blend != S::BlendMode::Normal && p.blend != S::BlendMode::Plus) || (p.mixes && !p.isolate))) e_.nodes[std::size_t(p.parent)].mixes = true;
   }
   if (e_.grouped.empty()) return;
   e_.group_of.assign(count, -1);
@@ -1051,6 +1063,16 @@ bool Preparer::geometry(std::uint32_t i) {
           return invalid(name + ": its mesh resource " + why, std::int32_t(i));
         if (mesh->colors() && mesh->colors()->size())
           return unsupported(name + ": a mesh's colours per vertex are not drawn yet", std::int32_t(i));
+        for (std::uint32_t k = 0; s.maps() && k < s.maps()->size(); ++k) {
+          const S::SurfaceMap& m = *s.maps()->Get(k);
+          const auto* uvs = m.uv_set() ? mesh->uvs2() : mesh->uvs();
+          const bool leans = m.kind() == S::SurfaceMapKind::Normal;
+          if (!uvs || !uvs->size() || (leans && (!mesh->tangents() || !mesh->tangents()->size()))) {
+            d_.add(ir::code("SURFACE_MAP_INVALID"), name + ": its mesh has no " + (uvs && uvs->size() ? "tangents" : "coordinates") +
+                                                        " for its " + S::EnumNameSurfaceMapKind(m.kind()) + " image");
+            return false;
+          }
+        }
         const std::size_t vertices = (mesh->positions() ? mesh->positions()->size() : 0) / 3;
         for (std::size_t k = 0; k < vertices; ++k)
           extend(p.local_bounds, mesh->positions()->Get(std::uint32_t(3 * k)),
@@ -2310,6 +2332,17 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
   EvaluatedPaint g;
   if (use.stops.empty() && !use.image) return g;
   g.place = use.place;
+  if (use.image) {  // T R S of its own, before the place
+    const EvaluatedNode& own = scene.node(use.node);
+    const auto &t = own[S::PropertyId::Translation], &s = own[S::PropertyId::Scale];
+    const double a = own[S::PropertyId::Angle][0];
+    if (t[0] != 0 || t[1] != 0 || s[0] != 1 || s[1] != 1 || a != 0) {
+      const double c = std::cos(a), n = std::sin(a);
+      const std::array<double, 6> m{c * s[0], n * s[0], -n * s[1], c * s[1], t[0], t[1]}, q = g.place;
+      for (std::size_t k = 0; k < 6; k += 2)
+        for (std::size_t r = 0; r < 2; ++r) g.place[k + r] = q[r] * m[k] + q[2 + r] * m[k + 1] + (k == 4 ? q[4 + r] : 0);
+    }
+  }
   if (use.box) {
     auto b = user.paint_box;
     double w = b[2] - b[0], h = b[3] - b[1];
@@ -2329,6 +2362,7 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
     g.size = use.size;
     g.tinted = use.tinted;
     g.pixelated = use.pixelated;
+    g.wrap_u = use.wrap_u, g.wrap_v = use.wrap_v;
     return g;
   }
   double last = 0;
@@ -2376,6 +2410,7 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
   };
   if (const auto& use = e.nodes[i].fill_paint) out->fill = of(*use);
   if (const auto& use = e.nodes[i].stroke_paint) out->stroke = of(*use);
+  for (const NodePrep::MapPrep& m : e.nodes[i].maps) out->maps.push_back(of(*m.paint));
   return out;
 }
 
@@ -2422,6 +2457,10 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
       n.opacity = p.part == S::Part::Clip                      ? 0.0
                   : parent && takes_room(p.part)         ? parent->opacity * n[S::PropertyId::Opacity][0]
                                                                : n[S::PropertyId::Opacity][0];
+      n.within = parent && takes_room(p.part) && !nodes[std::size_t(p.parent)].fades
+                     ? parent->within * n[S::PropertyId::Opacity][0]
+                 : p.part == S::Part::Clip ? 0.0
+                                           : n[S::PropertyId::Opacity][0];
       n.stroke_scale =
           parent ? parent->stroke_scale * n[S::PropertyId::StrokeScale][0] : n[S::PropertyId::StrokeScale][0];
       break;
@@ -2447,6 +2486,7 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
     n.local.fill(nan);
     n.world.fill(nan);
     n.opacity = nan;
+    n.within = nan;
     n.stroke_scale = nan;
     n.bounds.min.fill(nan);
     n.bounds.max.fill(nan);

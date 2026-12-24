@@ -301,10 +301,10 @@ Pre draw2_pre(const Draw2& d) {
     for (double v : g.place) p.f64(v);
     p.f64(g.from[0]).f64(g.from[1]).f64(g.to[0]).f64(g.to[1]).f64(g.from_radius).f64(g.to_radius);
   }
-  if (d.picture) {  // blurred 1, tinted 2, inverse 4, pixelated 8
+  if (d.picture) {  // blurred 1, tinted 2, inverse 4, pixelated 8, past its edges 16 across and 64 along
     const PictureUse& u = *d.picture;
     p.hash(u.soft ? ir::blake3(soft_picture_pre(*u.soft).bytes()) : u.image);
-    p.u8(std::uint8_t((u.soft ? 1 : 0) + 2 * u.tinted + 4 * u.inverse + 8 * u.pixelated));
+    p.u8(std::uint8_t((u.soft ? 1 : 0) + 2 * u.tinted + 4 * u.inverse + 8 * u.pixelated + 16 * int(u.wrap_u) + 64 * int(u.wrap_v)));
     for (double v : u.place) p.f64(v);
   }
   return p;
@@ -725,6 +725,32 @@ TEST(SceneHashes, NoHashTellsHowDrawsStandInRuns) {
   }
   std::swap(draws[3], draws[4]);
   EXPECT_NE(hash_in(32, 0), one);
+}
+
+/// Every field of an image on a surface makes another draw, and a draw without one is as it was.
+TEST(SceneHashes, AnImageOnASurfaceIsHashedWhole) {
+  World w;
+  Draw3 d = w.m;
+  SurfaceMap m;
+  m.image = filled(7), m.to_image = {1, 0, 0, -1, 0, 1};
+  d.maps = {m};
+  std::set<Hash> seen{draw3_hash(w.m), draw3_hash(d)};
+  const auto another = [&](auto change) {
+    Draw3 x = d;
+    change(x, x.maps[0]);
+    EXPECT_TRUE(seen.insert(draw3_hash(x)).second);
+  };
+  another([](Draw3&, SurfaceMap& s) { s.kind = S::SurfaceMapKind::Emission; });
+  another([](Draw3&, SurfaceMap& s) { s.image = filled(8); });
+  another([](Draw3&, SurfaceMap& s) { s.to_image[4] = .5f; });
+  another([](Draw3&, SurfaceMap& s) { s.wrap_u = S::Spread::Repeat; });
+  another([](Draw3&, SurfaceMap& s) { s.wrap_v = S::Spread::Repeat; });
+  another([](Draw3&, SurfaceMap& s) { s.pixelated = true; });
+  another([](Draw3&, SurfaceMap& s) { s.alpha = true; });
+  another([](Draw3&, SurfaceMap& s) { s.uv_set = 1; });
+  another([](Draw3&, SurfaceMap& s) { s.strength = .5f; });
+  another([](Draw3& x, SurfaceMap&) { x.cut = .5f; });
+  another([](Draw3& x, SurfaceMap& s) { x.maps.push_back(s); });
 }
 
 TEST(SceneHashes, GoldenBytesOfEveryKind) {

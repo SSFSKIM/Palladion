@@ -99,7 +99,9 @@ std::string mesh_data_problem(std::span<const std::uint8_t> bytes) {
   const std::size_t uvs = mesh->uvs() ? mesh->uvs()->size() : 0;
   bool ok = positions % 3 == 0 && (normals == 0 || normals == positions) && (uvs == 0 || uvs == 2 * vertices);
   const std::size_t values = mesh->values() ? mesh->values()->size() : 0, colors = mesh->colors() ? mesh->colors()->size() : 0;
-  ok = ok && (values == 0 || values == vertices) && (colors == 0 || colors == positions);
+  const std::size_t uvs2 = mesh->uvs2() ? mesh->uvs2()->size() : 0, tangents = mesh->tangents() ? mesh->tangents()->size() : 0;
+  ok = ok && (values == 0 || values == vertices) && (colors == 0 || colors == positions) && (uvs2 == 0 || uvs2 == 2 * vertices) &&
+       (tangents == 0 || tangents == 4 * vertices);
   if (const auto* idx = mesh->indices()) {
     ok = ok && idx->size() % 3 == 0;
     for (std::uint32_t k : *idx) ok = ok && k < vertices;

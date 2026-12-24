@@ -43,6 +43,13 @@ const Curve& curve() {
   return c;
 }
 
+/// A texel of a normal map as a unit vector, 0 to 1; one that points nowhere is upright.
+Texel unit(const std::uint8_t* p) {
+  const float x = p[0] / 127.5f - 1, y = p[1] / 127.5f - 1, z = p[2] / 127.5f - 1, length = std::sqrt(x * x + y * y + z * z);
+  const float s = length > 0.05f ? 0.5f / length : 0;
+  return {x * s + 0.5f, y * s + 0.5f, s > 0 ? z * s + 0.5f : 1, p[3] * (1.0f / 255.0f)};
+}
+
 /// Which texels one of a copy covers on one side, and how much of each: at most four, as a side at least halves.
 struct Cover {
   std::uint32_t from = 0, count = 0;
@@ -67,6 +74,10 @@ void copies(std::uint32_t width, std::uint32_t height, std::span<const std::uint
   const auto row = [&](std::uint32_t y, std::uint32_t w) -> const Texel* {
     if (!had.empty()) return had.data() + std::size_t(y) * w;
     const std::uint8_t* p = pixels.data() + std::size_t(y) * w * 4;
+    if constexpr (kind == Kind::Normals) {
+      for (std::uint32_t x = 0; x < w; ++x, p += 4) line[x] = unit(p);
+      return line.data();
+    }
     for (std::uint32_t x = 0; x < w; ++x, p += 4)
       for (std::size_t k = 0; k < 4; ++k) line[x][k] = kind == Kind::Color && k < 3 ? c.light[p[k]] : float(p[k]) * (1.0f / 255.0f);
     return line.data();
@@ -108,7 +119,7 @@ void copies(std::uint32_t width, std::uint32_t height, std::span<const std::uint
 }
 
 constexpr std::uint32_t kVersion = 1;
-const char* layout_name(Kind k) { return k == Kind::Color ? "picture.color" : "picture.numbers"; }
+const char* layout_name(Kind k) { return k == Kind::Color ? "picture.color" : k == Kind::Normals ? "picture.normals" : "picture.numbers"; }
 
 class Loader final : public loop::ResidentLoader {
  public:
@@ -153,7 +164,15 @@ gpu::TextureDesc texture(Kind kind, std::uint32_t width, std::uint32_t height) {
 void write(Kind kind, std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> pixels, std::span<std::byte> to) {
   std::memcpy(to.data(), pixels.data(), pixels.size());
   auto* rest = reinterpret_cast<std::uint8_t*>(to.data()) + pixels.size();
+  if (kind == Kind::Normals) {
+    auto* texel = reinterpret_cast<std::uint8_t*>(to.data());
+    for (std::size_t i = 0; i < pixels.size(); i += 4) {
+      const Texel t = unit(pixels.data() + i);
+      for (std::size_t k = 0; k < 3; ++k) texel[i + k] = std::uint8_t(t[k] * 255.0f + 0.5f);
+    }
+  }
   if (kind == Kind::Color) copies<Kind::Color>(width, height, pixels, rest);
+  else if (kind == Kind::Normals) copies<Kind::Normals>(width, height, pixels, rest);
   else copies<Kind::Numbers>(width, height, pixels, rest);
 }
 

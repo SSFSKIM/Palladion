@@ -407,6 +407,20 @@ class SurfaceSource(object):
     MeshResource = 2
 
 
+# What an image is on a surface. Color multiplies BaseColor, MetalRoughness Roughness by its green and Metalness by its
+# blue, Emission multiplies Emission; all three are at 1 where the image alone should count. Color and Emission are
+# colours; the others hold numbers. Normal leans the normal: 2 rgb - 1, along the tangent, across it (MeshData.tangents)
+# and along the normal. Occlusion holds, in its red, the share of the light from all sides that arrives. Cut is an
+# opacity, its alpha: the surface is there where that is at least Surface.cut.
+class SurfaceMapKind(object):
+    Color = 0
+    MetalRoughness = 1
+    Normal = 2
+    Occlusion = 3
+    Emission = 4
+    Cut = 5
+
+
 class Projection(object):
     Perspective = 0
     Orthographic = 1
@@ -2877,7 +2891,8 @@ def SoftPictureEnd(builder):
 
 
 # An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
-# unit act as on a gradient. Past its edge its outermost pixels go on.
+# unit act as on a gradient. Before them its own Translation, turn about z (Angle) and Scale act, x and y alone, so that
+# it slides, turns and grows as anything else does; the other transform properties are not read.
 class ImagePaint(object):
     __slots__ = ['_tab']
 
@@ -2924,8 +2939,23 @@ class ImagePaint(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # What lies past its edges across and along: its outermost pixels (Pad), itself again, or itself mirrored.
+    # ImagePaint
+    def WrapU(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ImagePaint
+    def WrapV(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def ImagePaintStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(5)
 
 def ImagePaintAddData(builder, data):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(data), 0)
@@ -2935,6 +2965,12 @@ def ImagePaintAddPixelated(builder, pixelated):
 
 def ImagePaintAddTinted(builder, tinted):
     builder.PrependBoolSlot(2, tinted, 0)
+
+def ImagePaintAddWrapU(builder, wrapU):
+    builder.PrependUint8Slot(3, wrapU, 0)
+
+def ImagePaintAddWrapV(builder, wrapV):
+    builder.PrependUint8Slot(4, wrapV, 0)
 
 def ImagePaintEnd(builder):
     return builder.EndObject()
@@ -4908,6 +4944,92 @@ def SurfaceLinesEnd(builder):
 
 
 
+# An image on a surface: a paint in the plane of the surface's own coordinates, (u, v) with v upwards, so an ImagePaint
+# whose place is not stated lies upright over (0, 0) to (1, 1). A ParametricSurface has u and v from 0 to 1 over its
+# domain; a mesh those it brings. Its unit is User, and it is not tinted.
+class SurfaceMap(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = SurfaceMap()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsSurfaceMap(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def SurfaceMapBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # SurfaceMap
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SurfaceMap
+    def Kind(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # SurfaceMap
+    def Paint(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = PaintUse()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SurfaceMap
+    def UvSet(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # SurfaceMap
+    def Strength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.0
+
+    # SurfaceMap
+    def Alpha(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def SurfaceMapStart(builder):
+    builder.StartObject(5)
+
+def SurfaceMapAddKind(builder, kind):
+    builder.PrependUint8Slot(0, kind, 0)
+
+def SurfaceMapAddPaint(builder, paint):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(paint), 0)
+
+def SurfaceMapAddUvSet(builder, uvSet):
+    builder.PrependUint8Slot(2, uvSet, 0)
+
+def SurfaceMapAddStrength(builder, strength):
+    builder.PrependFloat64Slot(3, strength, 1.0)
+
+def SurfaceMapAddAlpha(builder, alpha):
+    builder.PrependBoolSlot(4, alpha, 0)
+
+def SurfaceMapEnd(builder):
+    return builder.EndObject()
+
+
+
 # A lit 3D surface; its material is its properties (BaseColor, Metalness, ...).
 class Surface(object):
     __slots__ = ['_tab']
@@ -4983,8 +5105,39 @@ class Surface(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return True
 
+    # Surface
+    def Maps(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = SurfaceMap()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Surface
+    def MapsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Surface
+    def MapsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        return o == 0
+
+    # Surface
+    def Cut(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def SurfaceStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(8)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -5003,6 +5156,15 @@ def SurfaceAddLines(builder, lines):
 
 def SurfaceAddCastsShadows(builder, castsShadows):
     builder.PrependBoolSlot(5, castsShadows, 1)
+
+def SurfaceAddMaps(builder, maps):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(maps), 0)
+
+def SurfaceStartMapsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SurfaceAddCut(builder, cut):
+    builder.PrependFloat64Slot(7, cut, 0.0)
 
 def SurfaceEnd(builder):
     return builder.EndObject()
@@ -10622,8 +10784,64 @@ class MeshData(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
+    # MeshData
+    def Uvs2(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # MeshData
+    def Uvs2AsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # MeshData
+    def Uvs2Length(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MeshData
+    def Uvs2IsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        return o == 0
+
+    # Per vertex the direction on the surface in which a SurfaceMap.Normal's first number leans, x, y, z, and 1 or -1: the
+    # second leans along the normal crossed with it, times that. Or empty.
+    # MeshData
+    def Tangents(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # MeshData
+    def TangentsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # MeshData
+    def TangentsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MeshData
+    def TangentsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        return o == 0
+
 def MeshDataStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(8)
 
 def MeshDataAddPositions(builder, positions):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(positions), 0)
@@ -10661,13 +10879,25 @@ def MeshDataAddColors(builder, colors):
 def MeshDataStartColorsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
+def MeshDataAddUvs2(builder, uvs2):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(uvs2), 0)
+
+def MeshDataStartUvs2Vector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def MeshDataAddTangents(builder, tangents):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(tangents), 0)
+
+def MeshDataStartTangentsVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
 def MeshDataEnd(builder):
     return builder.EndObject()
 
 
 
 # An image, decoded where it was imported: 8 bits of sRGB-encoded red, green and blue and of straight alpha per pixel,
-# rows from the top, without padding.
+# rows from the top, without padding. Where a SurfaceMap that is no colour uses it, its bytes are numbers from 0 to 1.
 class ImageData(object):
     __slots__ = ['_tab']
 

@@ -106,6 +106,7 @@ bool check_drawn(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       ok = false;
     };
     if (const S::Surface* s = n.kind_as_Surface(); s && s->lines()) undrawn("has lines, which are not drawn yet");
+    if (const S::Surface* s = n.kind_as_Surface(); s && s->cut() != 0) undrawn("is cut out by an image, which is not drawn yet");
     if (const S::Light* l = n.kind_as_Light()) {
       if (l->kind() == K::Rectangle || l->kind() == K::Sky || l->kind() == K::Fill)
         undrawn(std::string("is a ") + S::EnumNameLightKind(l->kind()) + " light, which is not drawn yet; a Directional and an Environment are");
