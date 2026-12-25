@@ -98,8 +98,7 @@ def legs_of(F) -> tuple:
             ends.append((name, SIDES.index(chain.limb.side), at(chain.limb.bones[0]), np.asarray(chain.end, float), chain.long, None))
     if not ends:
         return ()
-    S = F.rig({}, 1)
-    skin = np.concatenate([F.file.skins.points(m, S, "cage")[0] for m in F.file.skins.meshes if m not in c.hidden])
+    skin = np.concatenate([m.points for n, m in F.file.skins.meshes.items() if n not in c.hidden])
     for name, i, top, end, long, toes in ends:
         apart = min((float(np.hypot(*(e[3] - end)[:2])) for e in ends if e[0] != name), default=2 * long)
         near = skin[(np.abs(skin[:, 0] - end[0]) < .5 * apart + 1e-9) & (np.abs(skin[:, 1] - end[1]) < .4 * long) & (skin[:, 2] < end[2] + .02 * long)]

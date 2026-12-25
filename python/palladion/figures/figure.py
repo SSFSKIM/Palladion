@@ -762,11 +762,14 @@ class Figure:
         if not {"head", "hand", "chest"} <= set(c.body):
             return None
         last = c.body["head"][-1][0]
-        x, _, low = numpy.asarray(B[last]["rest"], float)[:3, 3]
-        skin = numpy.concatenate([self.file.skins.points(m, self._at_rest, "cage")[0] for m in self.file.skins.meshes if m not in c.hidden])
+        x, y, low = numpy.asarray(B[last]["rest"], float)[:3, 3]
+        skin = numpy.concatenate([m.points for n, m in self.file.skins.meshes.items() if n not in c.hidden])
         skin = skin[skin[:, 2] > low]
-        if len(skin) < 8:
+        over = skin[numpy.hypot(skin[:, 0] - x, skin[:, 1] - y) < .3 * (low - float(numpy.asarray(B[c.body["chest"]]["rest"], float)[2, 3]))]
+        if len(over) < 8:
             return None
+        tall = float(over[:, 2].max()) - low
+        skin = skin[(abs(skin[:, 0] - x) < .6 * tall) & (abs(skin[:, 1] - y) < .8 * tall) & (skin[:, 2] < low + 1.02 * tall)]  # and not what it carries beside it
         wide = float(numpy.quantile(abs(skin[:, 0] - x), .97))
         near = skin[abs(skin[:, 0] - x) < wide]
         front, high = float(near[:, 1].min()), float(near[:, 2].max())
@@ -788,7 +791,7 @@ class Figure:
         at = [numpy.asarray(B[c.side(c.body[k], side)]["rest"], float)[:3, 3] for k in ("leg", "shin", "foot") if k in c.body]
         hip, knee, foot = at if len(at) == 3 else (at[0], (at[0] + at[1]) / 2, at[1])
         mid, long = (hip + knee) / 2, float(numpy.linalg.norm(knee - hip))
-        skin = numpy.concatenate([self.file.skins.points(m, self._at_rest, "cage")[0] for m in self.file.skins.meshes if m not in c.hidden])
+        skin = numpy.concatenate([m.points for n, m in self.file.skins.meshes.items() if n not in c.hidden])
         near = skin[(abs(skin[:, 2] - mid[2]) < .12 * long) & (abs(skin[:, 0] - mid[0]) < .10 * long) & (abs(skin[:, 1] - mid[1]) < .5 * long)]
         return long, float(numpy.linalg.norm(foot - knee)), float(mid[1] - near[:, 1].min()) if len(near) else .2 * long
 
