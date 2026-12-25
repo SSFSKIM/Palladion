@@ -33,6 +33,10 @@ What must be true:
 
 **Who answers for a place is a slot, not "a formula"** (`Palladion-advisor`). A posed cage with a rule of subdivision, a cloth made finer than its solver's points and a height from samples want the same patches. So the record says: place and normal at (u, v) of domain `k`, and a table of which edge of which domain meets which, with corners where three or five meet. A formula with a closed range is the first case of that table. Only the formula is built now.
 
+*What the next two ask of the record,* kept here so that the formula's form doesn't close the door:
+- **Figures** (`PC-characters-3d`): the domains are a cage's faces, 6,318 on a head, and most want 1 to 4 cells a side. So a patch is as wide as its domain needs, down to one cell, and 16 is only the formula's number. A place is a constant weighting of 16 to 30 posed points, its speed and its values the same weighting, its normal from the same table's derivatives. Points where 3 or 5 faces meet have closed forms. Edges may be sharp, fully or for a part. `L` comes from the posed cage, not from the rest pose. The exact surface to judge by: branch `pc/figures`, `tools/figures/divide.py`.
+- **Cloth** (`P3-simulation`): any triangle mesh. The rule goes through the solver's points or states from them alone how far it stays, since contact is worked out against it, and the surface that it leads to doesn't depend on the camera, only how finely it is cut. Point-normal triangles are local to one triangle and its three corners; they leave it by at most about an eighth of the edge times the angle between the normals.
+
 **A surface at rest under a moving camera** must cost no more than today, where it is worked out once for a film. The camera's path is in the package, so `L` is taken from the nearest that the camera comes to each place over a stretch of the shot, and one mesh serves the stretch. That is still a function of the package and the time.
 
 **Blur and lens** may lower `L` later, by a factor that changes as smoothly: the record leaves room for one.
