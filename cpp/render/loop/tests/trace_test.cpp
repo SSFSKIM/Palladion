@@ -1407,8 +1407,9 @@ struct LeaseLog {
   std::mutex m;
   std::condition_variable cv;
   std::vector<Seen> seen;
-  std::set<std::thread::id> threads;  // that prepared
-  std::size_t want = 1;               // a preparing call waits, at most 10 s in all, until this many threads prepared
+  std::set<std::thread::id> threads, sizing;  // that prepared; that sized
+  std::size_t want = 1;         // a preparing call waits, at most 10 s in all, until this many threads prepared
+  std::size_t want_sizing = 1;  // a sizing one, until this many threads sized
 
   void take(const std::string& id, Call call, const void* frame) {
     const regions::WorkerLease lease;
@@ -1427,8 +1428,10 @@ struct LeaseLog {
     seen.push_back({id, call, pos, std::this_thread::get_id(), lease.strips(), lease.shapes(), lease.coverage()});
     if (call == Call::Record) return;
     threads.insert(std::this_thread::get_id());
+    if (call == Call::Sizes) sizing.insert(std::this_thread::get_id());
     cv.notify_all();
-    if (!cv.wait_until(l, deadline, [&] { return threads.size() >= want; })) want = 0;  // the test reports the shortfall
+    const auto met = [&] { return threads.size() >= want && (call != Call::Sizes || sizing.size() >= want_sizing); };
+    if (!cv.wait_until(l, deadline, met)) want = want_sizing = 0;  // the test reports the shortfall
   }
   graph::test::ExecOptions options() {
     graph::test::ExecOptions o;
@@ -1555,6 +1558,37 @@ TEST(TraceLoop, EachThreadLeasesItsOwnBuilders) {
     EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Cpu, k), 1u) << "position " << k;
     EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Record, k), 1u) << "position " << k;
   }
+}
+
+// Two frames of an edit are sized at the same moment: one has the engine's wide builder of coverage, and the other does not
+// wait for it but has its thread's own, as every other call has.
+TEST(TraceLoop, OneFrameOfAnEditHasTheWideBuilder) {
+  using Call = LeaseLog::Call;
+  LeaseLog log;
+  log.want = log.want_sizing = 2;
+  Rig r(0, 0, /*threads=*/2, 0, {}, false, {}, log.options());
+  r.source = std::make_shared<LeasingSource>(log, std::make_shared<TodaySource>(r.g, r.canonical, r.plan));
+  r.reopen([](EngineOptions& o) { o.poolThreads = 2, o.narrowStart = false; });  // the two wait for each other
+  r.sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  r.engine->add(r.job(kJob, Class::Edit, StreamSpec{2, 0}, 2, r.sink));
+  ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  ASSERT_TRUE(r.engine->settle(10s));
+  checkCommitted(r, 2);
+  EXPECT_EQ(log.want_sizing, 2u) << "the two were never sized together";
+  std::map<std::thread::id, const void*> own;
+  for (const LeaseLog::Seen& s : log.seen)
+    if (s.call == Call::Describe || s.call == Call::Cpu) EXPECT_EQ(own.emplace(s.thread, s.coverage).first->second, s.coverage);
+  std::set<const void*> wide;
+  std::set<std::thread::id> narrow;
+  for (const LeaseLog::Seen& s : log.seen) {
+    if (s.call != Call::Sizes) continue;
+    ASSERT_NE(s.coverage, nullptr);
+    if (s.coverage == own.at(s.thread)) narrow.insert(s.thread);
+    else wide.insert(s.coverage);
+  }
+  EXPECT_EQ(wide.size(), 1u);
+  EXPECT_FALSE(narrow.empty());
 }
 
 // A node's code that throws, wherever the loop calls it on its threads, ends that job as a fault, with the name of
