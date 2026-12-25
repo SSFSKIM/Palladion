@@ -1165,7 +1165,7 @@ std::shared_ptr<const ReadsAhead::Run> SceneEvaluator::Impl::run_of(ReadsAhead& 
     Activation activation;
     activation.as_of = grid.frame_start(frame);
     for (int k = 0; k < 2; ++k) {
-      Lease lease(*this, ends[k]);
+      Lease lease(*this, ends[k], activation, 0);
       const StepScene view(lease.scene());
       for (std::uint32_t s : in.steps) {
         lease.touch(order[s].node);
