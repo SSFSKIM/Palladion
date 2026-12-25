@@ -88,6 +88,9 @@ void tileRecords(uint3 tid : SV_DispatchThreadID) {
 #if FOLDS
   const uint w = gWork[at(R_TCNT,1u,tid.x,0u)];
   if ((w&G2_HELD) != 0u) {
+    // Of a step that may have too little room (B_ROUGH), one that the levels' kernel then never comes to: it has to be a
+    // record all the same, for the frame's later passes read it before anyone knows.
+    if ((w&G2_VALUE) != 0u && g.report[K_PAIRS+2u*B_ROUGH] != 0u) g.tiles[tid.x] = uint4(0u);
     if ((w&G2_VALUE) == 0u) g.tiles[tid.x] = uint4((w&G2_OPAQUE) != 0u ? OVERLAY_OPAQUE : OVERLAY_STORED,placeOf(tid.x),0u,0u);
     return;
   }
