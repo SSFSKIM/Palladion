@@ -105,18 +105,21 @@ class Palette:
 
 
 class Stuff(NamedTuple):
-    """How light lies on something: how wide its borders are, how rough, how much they go along brush marks, and how much they end in
-    whole ones. `hairs`: they break up in fine hairs, and not in the marks of a brush."""
+    """How light lies on something: how wide its borders are, how rough, how much they go along brush marks, how much they end in
+    whole ones, and how wide the seam shows between shade and light. `hairs`: they break up in fine hairs, and not in the marks of a
+    brush."""
 
     edge: float = 1.0
     grain: float = .8
     brush: float = .7
     torn: float = .6
+    seam: float = .22
     hairs: bool = False
 
 
-#: What a painter does on each, for `set_light(stuff=)`: calm wide borders on skin, and on cloth narrow ones, all in marks.
-STUFFS = {"skin": Stuff(1.25, .5, .25, .4), "hair": Stuff(1.0, 1.0, .9, .8), "cloth": Stuff(.85, 1.0, 1.0, .8), "fur": Stuff(1.0, 1.0, .9, .8, True)}
+#: What a painter does on each, for `set_light(stuff=)`: calm wide borders on skin, red in between, and on cloth narrow ones, all in marks.
+STUFFS = {"skin": Stuff(1.25, .5, .25, .4, .37), "hair": Stuff(1.0, 1.0, .9, .8), "cloth": Stuff(.85, 1.0, 1.0, .8),
+          "fur": Stuff(1.0, 1.0, .9, .8, hairs=True)}
 
 
 # -- forms said by hand ----------------------------------------------------------------------------------------------------
@@ -698,6 +701,8 @@ def _swelled(swell: tuple, inner: tuple) -> FormNode:
 
 def _light(lamp, name: str, border: tuple, lit: Lit, grain: float, turned: tuple = (0.0, 0.0)) -> FormLight:
     at, soft, gain, cut, cover = border
+    if name == "light":
+        at = _BORDERS["seam"][0] + lit.stuff.seam
     color = getattr(lit.palette, "other" if name == "rim" else name, None)
     if color is not None and name == "rim":  # a little brighter than the lamp's other light
         color = tuple(X.minimum(1.12 * v + .05, 1.0) if is_expr(v) else min(1.12 * v + .05, 1.0) for v in color[:3])
