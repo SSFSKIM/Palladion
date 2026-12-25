@@ -3661,7 +3661,7 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
   const auto& color = n[P::LightColor];
   for (std::size_t c = 0; c < 3; ++c) a.color[c] = std::max(f32(color[c]), 0.f);
   // What a mist lets through is a power of its thickness: a ball that hides all of what lies behind it has no end of it.
-  const double opacity = clamp01(n.opacity), of = a.covers && a.kind != Density::Kind::Haze ? -std::log1p(-std::min(opacity, .9999)) : opacity;
+  const double opacity = clamp01(n.opacity), of = a.covers && a.kind != Density::Kind::Haze ? -std::log(1 - std::min(opacity, .9999)) : opacity;
   a.amount = f32(std::max(n[P::Strength][0], 0.) * of);
   a.shape[0] = a.kind == Density::Kind::Haze ? p.density.height : p.density.core;
   a.entity = p.entity;
