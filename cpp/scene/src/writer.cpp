@@ -474,7 +474,7 @@ void Writer::paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emi
                        [&](std::uint32_t i) {
                          if (!at(i).visible) return false;
                          if (!stands_apart(i)) return true;
-                         apart(i);  // nothing is ordered beside it, or beside what it holds from outside (check_layers)
+                         apart(i);  // nothing outside it is ordered beside what it holds (check_layers)
                          return false;
                        },
                        emit);
