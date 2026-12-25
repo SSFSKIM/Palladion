@@ -55,7 +55,7 @@ struct Image {
 
 /// An image's place on a surface and what it does there (package.fbs SurfaceMap).
 struct SurfaceImage {
-  enum class Kind : std::uint8_t { Color, MetalRoughness, Normal, Occlusion, Emission, Cut, CoatNormal, Anisotropy, Sheen } kind = Kind::Color;
+  enum class Kind : std::uint8_t { Color, MetalRoughness, Normal, Occlusion, Emission, Cut, Specular, CoatNormal, Anisotropy, Sheen } kind = Kind::Color;
   enum class Wrap : std::uint8_t { Pad, Reflect, Repeat } wrap_u = Wrap::Pad, wrap_v = Wrap::Pad;
   std::shared_ptr<const Image> image;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // from the image's unit square to (u, v)
@@ -129,7 +129,8 @@ struct Body {
   /// Says what it is made of where it is seen, by the eye and in mirrors: then `metalness`, `roughness` and `emission` count for
   /// nothing, and `color` where light is thrown on evenly.
   std::shared_ptr<const Written> written;
-  double specular = 1;               // times what a thread's outside mirrors
+  double specular = 1;               // times the white gloss of what is no metal, or what a thread's outside mirrors
+  double lights_others = 1;          // times its emission where that lights: whole in what is polished, not at all seen straight
   double anisotropy = 0, anisotropy_turn = 0;  // how far its gloss is drawn out, along its u turned by so many radians towards its v
   double coat = 0, coat_roughness = 0;         // a clear coat over all that
   Vec sheen;                                   // and fibres over the coat, over sRGB's primaries
@@ -163,11 +164,21 @@ struct Card {
   bool mirrored = true;           // a surface may mirror it; an annotation it does not
 };
 
+/// Some of World::bodies and World::cards, both sorted; or all.
+struct Things {
+  bool all = true;
+  std::vector<std::uint32_t> bodies, cards;
+  bool body(std::uint32_t b) const { return all || std::binary_search(bodies.begin(), bodies.end(), b); }
+  bool card(std::uint32_t c) const { return all || std::binary_search(cards.begin(), cards.end(), c); }
+};
+
 struct Lamp {
   enum class Kind : std::uint8_t { Sun, Panel, Ball } kind = Kind::Sun;
   std::string name;
   Vec color{1, 1, 1};
   bool casts_shadows = true;
+  double diffuse = 1, specular = 1;  // times the matte and the mirrored part of what surfaces make of its light
+  Things lights, casts;              // what it lights, and what stands in its light's way
   // Sun: unit, towards the light; lux on what faces it; radians across.
   Vec to{0, 0, 1};
   double lux = 0, across = 0;
@@ -231,6 +242,9 @@ struct World {
   std::vector<Density> air;  // seen by the eye and in mirrors; it takes nothing from what lights a surface, nor lights any
   Sky sky;
   Fill fill;
+  /// What surfaces mirror of the two, where that is other light than what their matte parts are given.
+  std::optional<Sky> sky_mirrored;
+  std::optional<Vec> fill_mirrored;
   /// How many mirrored steps (the definition's "What a surface mirrors"). Along a mirrored direction comes the light of
   /// what stands there, each thing's own with one step less; with none only the sky's and the fill's, and what stands
   /// there is black.
@@ -254,8 +268,9 @@ struct Surroundings {
 Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, double illuminance, double lean, Primaries primaries = Primaries::Srgb);
 
 /// What a sky sends on: `share` of its mean over all directions goes from it to the fill. Of the fill only an automatic one
-/// leans, and the whole of it as much less as that is of its light.
-void send_on(Sky& sky, Fill& fill, double share, Primaries primaries = Primaries::Srgb);
+/// leans, and the whole of it as much less as that is of its light. What is mirrored of the two, where that is other light, loses
+/// and gets the same: what a matte part was given is what is sent on.
+void send_on(Sky& sky, Fill& fill, double share, Primaries primaries = Primaries::Srgb, Sky* sky_mirrored = nullptr, Vec* fill_mirrored = nullptr);
 
 /// What several instants of a scene have in common: a tree for each shape that moves, and one of all that never does.
 class Trees {
@@ -351,9 +366,9 @@ class Stage {
   Vec gathered(const Spot& spot, const Vec& along, double density, const Vec& mirrored, const Point& point, std::uint32_t pair) const;
   /// What glows may be too small for the directions of a surface to meet it, so one more goes to a point of it: `along`, in
   /// the spot's frame, chosen with `density`, brings `light` over that density. Both ways of meeting it share what it sends
-  /// by how likely each is to (Veach's power heuristic). False where it does not see it. `lamps`: it is a lamp's, and
-  /// only mirrored. `air`: what the air lets through, which counts for what is mirrored.
-  bool aim(const Spot& spot, Pair pick, Pair place, Vec& along, Vec& light, double& density, bool& lamps, Vec& air) const;
+  /// by how likely each is to (Veach's power heuristic). False where it does not see it. `dull`: how much of it lights the
+  /// spot's matte part. `mirrored`: what of it the spot mirrors, f (n·l), through the air.
+  bool aim(const Spot& spot, Pair pick, Pair place, Vec& along, Vec& light, double& density, double& dull, Vec& mirrored) const;
   /// The share of what a direction met that is its own, and the density with which `aim` would have chosen it.
   double own_share(const Spot& spot, const Vec& along, const Met& met, const Vec& way, double density) const;
   Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;

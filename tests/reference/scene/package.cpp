@@ -263,6 +263,11 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
     case schema::SurfaceMapKind::Occlusion: out.kind = Kind::Occlusion; break;
     case schema::SurfaceMapKind::Emission: out.kind = Kind::Emission; break;
     case schema::SurfaceMapKind::Cut: out.kind = Kind::Cut; break;
+    case schema::SurfaceMapKind::Specular: out.kind = Kind::Specular; break;
+    case schema::SurfaceMapKind::Coat:
+    case schema::SurfaceMapKind::CoatNormal:
+    case schema::SurfaceMapKind::Anisotropy:
+    case schema::SurfaceMapKind::Sheen: throw Refused("an image of a surface's coat, drawn-out gloss or sheen");
     default: throw Refused("an image of a kind this renderer does not know");
   }
   const auto wrap = [](schema::Spread s) {
@@ -602,7 +607,12 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   if (scene.generated() && scene.generated()->size()) out.undrawn["generated-video"].push_back("the composition's generated clips");
 
   std::vector<std::pair<std::uint32_t, std::size_t>> formulas;  // the node, and which body
-  std::vector<std::pair<std::size_t, std::uint32_t>> housed;    // a lamp that is a ball, and the node that it stands in
+  std::vector<const schema::Light*> lamps;                      // by World::lamps
+  std::vector<std::uint32_t> of_node;                           // by World::bodies: the surface's
+  // What surfaces mirror of the light from all round, beside World's sky and fill, which are what their matte parts are given.
+  Sky sky_mirrored;
+  Vec fill_mirrored;
+  bool weighed = false;  // one of them is other light
   std::vector<std::string> over, carded;                        // 2D that shows
   if (scene.effects())
     for (const std::uint32_t i : *scene.effects())
@@ -713,38 +723,43 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const auto of = [&](PropertyId id) { return lit_in(choices.primaries, vec(e[id])); };
         const Vec color = of(PropertyId::LightColor);
         const double strength = e[PropertyId::Illuminance][0];
-        Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows()};
+        const double matte = std::max(e[PropertyId::LightDiffuse][0], 0.0), glint = std::max(e[PropertyId::LightSpecular][0], 0.0);
+        const auto lies_in = [&](const Vec& overhead, const Vec& horizon, const Vec& ground) {
+          for (const auto& [sky, much] : {std::pair{&world.sky, matte}, std::pair{&sky_mirrored, glint}})
+            sky->overhead += overhead * (strength * much), sky->horizon += horizon * (strength * much), sky->ground += ground * (strength * much);
+          weighed = weighed || matte != glint;
+        };
+        const auto shines = [&](const Lamp& lamp) { lamps.push_back(&light), world.lamps.push_back(lamp); };
+        Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows(), .diffuse = matte, .specular = glint};
         switch (light.kind()) {
           case schema::LightKind::Directional:
             lamp.to = unit(place.z), lamp.lux = strength, lamp.across = light.angular_size();
-            if (lamp.lux > 0) world.lamps.push_back(lamp);
+            if (lamp.lux > 0) shines(lamp);
             break;
           case schema::LightKind::Rectangle:
             lamp.kind = Lamp::Kind::Panel;
             lamp.middle = place.at, lamp.right = place.x * light.width(), lamp.up = place.y * light.height();
             lamp.way = -unit(place.z), lamp.lumens = e[PropertyId::Power][0], lamp.two_sided = light.two_sided();
-            if (lamp.lumens > 0) world.lamps.push_back(lamp);
+            if (lamp.lumens > 0) shines(lamp);
             break;
           case schema::LightKind::Ball: {
             lamp.kind = Lamp::Kind::Ball, lamp.middle = place.at, lamp.way = -unit(place.z), lamp.lumens = e[PropertyId::Power][0];
             lamp.radius = std::max(e[PropertyId::LampRadius][0], 0.0) * std::cbrt(std::fabs(place.determinant()));
             lamp.angle = std::clamp(e[PropertyId::ConeAngle][0], 0.0, 2 * kPi), lamp.softness = std::clamp(e[PropertyId::ConeSoftness][0], 0.0, 1.0);
-            if (lamp.lumens > 0) housed.push_back({world.lamps.size(), light.stands_in()}), world.lamps.push_back(lamp);
+            if (lamp.lumens > 0) shines(lamp);
             break;
           }
           case schema::LightKind::Environment:
-            world.sky.overhead += color * strength, world.sky.horizon += color * strength, world.sky.ground += color * strength;
+            lies_in(color, color, color);
             break;
           case schema::LightKind::Sky:
-            world.sky.overhead += color * strength;
-            world.sky.horizon += of(PropertyId::HorizonColor) * strength;
-            world.sky.ground += of(PropertyId::GroundColor) * strength;
+            lies_in(color, of(PropertyId::HorizonColor), of(PropertyId::GroundColor));
             break;
           case schema::LightKind::Fill:
             if (light.automatic()) automatic = &light, automatic_node = i;
             else if (choices.all_light) {
               if (largest(color * strength) > 0) out.stated_fills.push_back(name);
-            } else world.fill.radiance += color * strength;
+            } else world.fill.radiance += color * (strength * matte), fill_mirrored += color * (strength * glint), weighed = weighed || matte != glint;
             break;
           default: refuse("light of a kind this renderer does not know");
         }
@@ -765,6 +780,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
+        if (m[PropertyId::Coat][0] > 0) not_drawn("clear coat");
+        if (m[PropertyId::Anisotropy][0] > 0) not_drawn("gloss drawn out one way");
+        if (largest(vec(m[PropertyId::Sheen])) > 0) not_drawn("sheen of a cloth");
+        if (surface.strand()) not_drawn("hair");
         if (!drawn) break;
         Body body{.name = name,
                   .color = vec(m[PropertyId::BaseColor]),
@@ -772,7 +791,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
                   .roughness = m[PropertyId::Roughness][0],
                   .emission = vec(m[PropertyId::Emission]),
                   .double_sided = surface.double_sided(),
-                  .casts_shadows = surface.casts_shadows()};
+                  .casts_shadows = surface.casts_shadows(),
+                  .specular = m[PropertyId::Specular][0],
+                  .lights_others = surface.lights_others()};
         body.opacity = m.opacity, body.fade = fade, body.cut = surface.cut();
         for (std::uint32_t k = 0; surface.maps() && k < surface.maps()->size(); ++k)
           body.images.push_back(image_of(*surface.maps()->Get(k), m.paints->maps.at(k), [&](const ir::Hash& h) -> std::shared_ptr<const Image>& { return kept_->images[h]; }, evaluator));
@@ -817,7 +838,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           body.shape = kept;
         }
         if (below[i].copies == ~0u) {
-          world.bodies.push_back(std::move(body));
+          world.bodies.push_back(std::move(body)), of_node.push_back(i);
           break;
         }
         if (formula) {
@@ -859,7 +880,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           own(PropertyId::Emission, [&](const auto& v) { one.emission = vec(v); });
           own(PropertyId::Metalness, [&](const auto& v) { one.metalness = v[0]; });
           own(PropertyId::Roughness, [&](const auto& v) { one.roughness = v[0]; });
-          if (there) world.bodies.push_back(std::move(one));
+          if (there) world.bodies.push_back(std::move(one)), of_node.push_back(i);
         }
         break;
       }
@@ -996,21 +1017,47 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     world.bodies[at].shape = shape;
   }
   out.formulas = formulas.size();
-  for (const auto& [lamp, node] : housed)
-    for (std::uint32_t b = 0; b < world.bodies.size() && node != 0xFFFFFFFFu; ++b)
-      for (std::int64_t k = world.bodies[b].node; k >= 0; k = nodes.Get(std::uint32_t(k))->parent())
-        if (k == node) world.lamps[lamp].stands_in.push_back(b);
-  if (automatic && !housed.empty() && !choices.all_light) out.undrawn["automatic fill beside a lamp that is a ball: its measured form is to come"].push_back(name_of(*nodes.Get(std::uint32_t(automatic_node)), std::uint32_t(automatic_node)));
+  // Whether a node is `above`, or lies below it.
+  const auto below_of = [&](std::uint32_t node, std::uint32_t above) {
+    for (std::int64_t k = node; k >= 0; k = nodes.Get(std::uint32_t(k))->parent())
+      if (k == above) return true;
+    return false;
+  };
+  const auto things = [&](const schema::Things& t) {
+    if (!t.only() && !t.but()) return Things{};
+    const auto among = [&](std::uint32_t node) {
+      const auto one_of = [&](const auto* list) { return std::any_of(list->begin(), list->end(), [&](std::uint32_t above) { return below_of(node, above); }); };
+      return (!t.only() || one_of(t.only())) && !(t.but() && one_of(t.but()));
+    };
+    Things out{.all = false};
+    for (std::uint32_t b = 0; b < of_node.size(); ++b)
+      if (among(of_node[b])) out.bodies.push_back(b);
+    for (std::uint32_t c = 0; c < world.cards.size(); ++c)
+      if (among(world.cards[c].node)) out.cards.push_back(c);
+    return out;
+  };
+  for (std::size_t k = 0; k < lamps.size(); ++k) {
+    const schema::Light& light = *lamps[k];
+    Lamp& lamp = world.lamps[k];
+    if (light.lights()) lamp.lights = things(*light.lights());
+    lamp.casts = light.casts() ? things(*light.casts()) : lamp.lights;
+    for (std::uint32_t b = 0; b < of_node.size() && light.stands_in() != UINT32_MAX; ++b)
+      if (below_of(of_node[b], light.stands_in())) lamp.stands_in.push_back(b);
+  }
   if (automatic && !choices.all_light) {
     const Vec stated = world.fill.radiance;
-    world.fill = automatic_fill(world.lamps, {lit_in(choices.primaries, vec(automatic->mean_color())), automatic->area(), vec(automatic->middle()), automatic->reach()}, now.nodes[automatic_node][PropertyId::Illuminance][0],
+    const eval::EvaluatedNode& e = now.nodes[automatic_node];
+    const double matte = std::max(e[PropertyId::LightDiffuse][0], 0.0), glint = std::max(e[PropertyId::LightSpecular][0], 0.0);
+    world.fill = automatic_fill(world.lamps, {lit_in(choices.primaries, vec(automatic->mean_color())), automatic->area(), vec(automatic->middle()), automatic->reach()}, e[PropertyId::Illuminance][0],
                                 choices.fill_lean, choices.primaries);
+    fill_mirrored += world.fill.radiance * glint, world.fill.radiance = world.fill.radiance * matte, weighed = weighed || matte != glint;
     const double own = luminance(world.fill.radiance, choices.primaries), all = own + luminance(stated, choices.primaries);
     world.fill.radiance += stated;
     if (all > 0) world.fill.lean = world.fill.lean * (own / all);
   }
   world.all_light = choices.all_light, world.primaries = choices.primaries;
-  if (!choices.all_light) send_on(world.sky, world.fill, choices.sky_sent_on, choices.primaries);
+  if (!choices.all_light) send_on(world.sky, world.fill, choices.sky_sent_on, choices.primaries, &sky_mirrored, &fill_mirrored);
+  if (weighed) world.sky_mirrored = sky_mirrored, world.fill_mirrored = fill_mirrored;
   world.fill.reach = choices.fill_reach, world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
   return out;
 }

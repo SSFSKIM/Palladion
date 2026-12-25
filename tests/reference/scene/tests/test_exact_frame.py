@@ -300,9 +300,27 @@ def test_a_lamp_that_is_a_ball(tmp_path):
     lit = np.array([1.0, .5, .25]) * 20 / (4 * math.pi) * .5 / math.pi
     assert np.allclose(seen_from_below(lamp()), [encoded(min(v, 1)) for v in lit], atol=4e-3)
     assert np.allclose(seen_from_below(lamp(), sun()), [encoded(min(v, 1)) for v in lit], atol=4e-3)
-    fill = Light(kind="fill", key="fill")
-    run, _, _ = draw(tmp_path, sheet(), lamp(), fill, camera())
-    assert run.returncode and "a lamp that is a ball" in run.stderr
+
+
+def test_a_lamp_for_some_things(tmp_path):
+    # Seen from above: a small sheet over the middle of a large one, by a sun from straight over them that lights the one, the
+    # other or both, whose shadows are of what it lights unless it says otherwise.
+    def picture(**words):
+        low, high = sheet("low"), sheet("high", positions=[(-.5, -.5, .5), (.5, -.5, .5), (.5, .5, .5), (-.5, .5, .5)])
+        group = Group(high)
+        only = Light(kind="directional", key="only", angular_size=0.0, **{k: v if v == "all" else [low if n == "low" else group for n in v] for k, v in words.items()})
+        only.color, only.illuminance = (1.0, 1.0, 1.0), 2.0
+        c = camera()
+        c.translation = (0, 0, .25)  # between the two, over the shadow
+        c.vertical_fov = 2 * math.atan(4)
+        under = draw(tmp_path, low, Mobject(group), only, c, size=(9, 9), options=("--unchecked",))[1]
+        return under[4, 4, 0], under[0, 0, 0]
+
+    lit = encoded(1 / math.pi)
+    for words, shadow, open_ in ((dict(), 0, lit), (dict(only=["low"]), lit, lit), (dict(only=["low"], casts_shadows="all"), 0, lit), (dict(exclude=["low"]), 0, 0),
+                                 (dict(exclude=["high"]), lit, lit), (dict(casts_shadows=["low"]), lit, lit), (dict(casts_shadows=["high"]), 0, lit)):
+        got = picture(**words)
+        assert np.allclose(got, (shadow, open_), atol=1e-3), (words, got)
 
 
 def test_light_and_mist_in_the_air(tmp_path):
