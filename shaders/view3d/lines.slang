@@ -5,6 +5,8 @@
 // of 256 and on blocks of those, sums how far along its line each is and finds the line's ends; linesFinish puts the three
 // together. linesSlide: a line that runs along itself shows at one place of the picture one stretch of itself after another,
 // so each point looks where its line stands on the point's cross-section at the opening and at the close.
+//
+// linesCount, linesTotal and linesPlace, twice: the pieces in the order that they are drawn in, what is farther first.
 #include "../tier1/half16.slang"
 #include "lines.h.slang"
 struct Sum { uint arc[2], first, last; };  // `first`: one more than the last point so far that begins a line; `last`: the next that ends one
@@ -16,7 +18,17 @@ struct Push {
     uint base, end;   // of groups
     uint level, words;
 };
+struct SortPush {
+    LinesHead* head;
+    uint2* from;      // a key and a point of its step
+    uint2* to;
+    uint* counts;     // of each step, of each digit, of each block of keys; and the sums of blocks of those
+    uint base, end;
+    uint level;       // linesTotal's
+    uint round;
+};
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
+[[vk::push_constant]] ConstantBuffer<SortPush> gSort;
 static const uint kFold = 32768;  // workgroups along x
 static const uint kBlock = 256;
 bool finite(float x) { return (asuint(x) & 0x7F800000u) != 0x7F800000u; }
@@ -379,4 +391,97 @@ void linesSlide(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         o.whole = {some ? max(hi0 - lo0, 0.0) : -1.0, some ? max(hi1 - lo1, 0.0) : -1.0};
     }
     lineSlid(h)[i] = o;
+}
+
+// ---- what is nearer lies over what is farther
+// Each step's pieces by how far away their middles are, those as far by their place, and what isn't there last: digits of 8 bits
+// from the lowest on, of which each block of keys counts its own, all counts are added up, and each key goes to its place.
+static const uint kKeys = 512;  // of a block
+uint keyBlocks() { return (gSort.head->points + kKeys - 1u) / kKeys; }
+uint keyOf(uint i) {
+    LinesHead* h = gSort.head;
+    const LinePoint p = linePoints(h)[i];
+    const LineSlid s = lineSlid(h)[i];
+    const LineDraw d = lineDraws(h)[s.draw];
+    const bool closed = (d.flags & LINE_CLOSED) != 0u && p.last > p.first + 1u;
+    if (p.width < 0.0 || s.whole[0] < 0.0 || (i == p.last && !closed && p.last != p.first)) return 0xFFFFu;
+    const uint next = p.last == p.first ? i : i < p.last ? i + 1u : p.first;
+    const float near = lineCameras(h)[i / h->points].near, z = 0.5 * (p.pm[2] + linePoints(h)[next].pm[2]);
+    return 0xFFFEu - min(z > near ? (asuint(z) - asuint(near)) >> 11 : 0u, 0xFFFEu);  // 4096 of them each time it is twice as far
+}
+groupshared uint digits[256];
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void linesCount(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint group = gSort.base + gid.y * kFold + gid.x, blocks = keyBlocks(), step = group / blocks, block = group % blocks, points = gSort.head->points;
+    digits[lane] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint k = 0; k < kKeys; k += 256u) {
+        const uint i = kKeys * block + k + lane;
+        if (i >= points) continue;
+        uint key;
+        if (gSort.round == 0u) key = keyOf(step * points + i), gSort.from[step * points + i] = uint2(key, i);
+        else key = gSort.from[step * points + i].x;
+        InterlockedAdd(digits[key >> 8u * gSort.round & 0xFFu], 1u);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    gSort.counts[(256u * step + lane) * blocks + block] = digits[lane];
+}
+
+uint countsOf(uint level) {  // how many there are at a level
+    const uint all = 256u * gSort.head->steps * keyBlocks();
+    return level == 0u ? all : level == 1u ? all / 256u : (all / 256u + 255u) / 256u;
+}
+uint* countsAt(uint level) { return gSort.counts + (level > 0u ? countsOf(0u) : 0u) + (level > 1u ? countsOf(1u) : 0u); }
+groupshared uint total[2][256];
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void linesTotal(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint group = gSort.base + gid.y * kFold + gid.x, i = 256u * group + lane, level = gSort.level;
+    const bool is = i < countsOf(level);
+    uint* at = countsAt(level) + i;
+    total[0][lane] = is ? *at : 0u;
+    uint from = 0u;
+    for (uint reach = 1u; reach < 256u; reach *= 2u) {
+        GroupMemoryBarrierWithGroupSync();
+        total[1u - from][lane] = total[from][lane] + (lane >= reach ? total[from][lane - reach] : 0u);
+        from = 1u - from;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (is) *at = total[from][lane];
+    if (lane == 255u && level < 2u) countsAt(level + 1u)[group] = total[from][255];
+}
+
+groupshared uint same[256 * kKeys / 32];  // of each digit, which keys of the block have it
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void linesPlace(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    LinesHead* h = gSort.head;
+    const uint group = gSort.base + gid.y * kFold + gid.x, blocks = keyBlocks(), step = group / blocks, block = group % blocks, points = h->points;
+    for (uint k = 0; k < kKeys / 32u; ++k) same[256u * k + lane] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    uint2 key[2];
+    [ForceUnroll] for (uint k = 0; k < 2u; ++k) {
+        const uint own = 256u * k + lane, i = kKeys * block + own;
+        if (i >= points) continue;
+        key[k] = gSort.from[step * points + i];
+        InterlockedOr(same[(key[k].x >> 8u * gSort.round & 0xFFu) * (kKeys / 32u) + own / 32u], 1u << (own & 31u));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    [ForceUnroll] for (uint k = 0; k < 2u; ++k) {
+        const uint own = 256u * k + lane, i = kKeys * block + own;
+        if (i >= points) continue;
+        const uint digit = key[k].x >> 8u * gSort.round & 0xFFu;
+        uint to = countbits(same[digit * (kKeys / 32u) + own / 32u] & ((1u << (own & 31u)) - 1u));
+        for (uint w = 0; w < own / 32u; ++w) to += countbits(same[digit * (kKeys / 32u) + w]);
+        const uint t = (256u * step + digit) * blocks + block, b = t / 256u, s = b / 256u;
+        if (t % 256u != 0u) to += countsAt(0u)[t - 1u];
+        if (b % 256u != 0u) to += countsAt(1u)[b - 1u];
+        if (s != 0u) to += countsAt(2u)[s - 1u];
+        if (gSort.round == 0u) gSort.to[to] = key[k];
+        else ((uint*)h)[h->orderAt + to] = key[k].y;
+    }
 }
