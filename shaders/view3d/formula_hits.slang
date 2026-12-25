@@ -21,8 +21,6 @@ struct Hits {
     uint* moved;
     uint lists_count, room;
     uint asks, list;     // the kernel's number, and whose tiles it takes
-    uint* told;          // for who counts, or null: how many hits it was asked for, moved, left, and left as they were
-    uint steps, mode;  // TRIAL
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<RWTexture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -37,12 +35,25 @@ struct Formula : ISurfacePlace {
     }
 };
 
+// Two steps bring all but some thousandths of a coarse sea's hits onto it, and the second is only taken where the first was
+// not enough: on a grid as fine as the pixels one hit in four hundred asks for it.
+static const uint kSteps = 2u;
+
 // How far a triangle is off the surface that its corners' normals bend it to, at most and about: an eighth of the bend along
-// an edge. And how much further than any ray's its rays begin for that (surfaces.slang, kLifts), a further eighth.
+// an edge.
 float bendOf(Corners t, Placed place) {
     const float3 na = words3(t.vertices + 6u * t.at.x + 3), nb = words3(t.vertices + 6u * t.at.y + 3), nc = words3(t.vertices + 6u * t.at.z + 3);
     const float3 most = float3(abs(dot(t.pb - t.pa, nb - na)), abs(dot(t.pc - t.pb, nc - nb)), abs(dot(t.pa - t.pc, na - nc)));
     return max(most.x, max(most.y, most.z)) / 8.0 * max(length(place.x), max(length(place.y), length(place.z)));
+}
+
+// Whether the normals that a pixel's samples see on the triangles are some two degrees apart, or more: their mean, which was
+// drawn, is then off the one at the surface's point.
+bool parted(Surface f, Corners t, Placed stand, float3 shares) {
+    float3 w = max(shares, 0.0);
+    w /= max(w.x + w.y + w.z, 1e-30);
+    const float3 off = f.normal - normalize(stand.normal(t.normal(w))) * (t.front == stand.mirrored ? -1.0 : 1.0);
+    return dot(off, off) > 1e-3;
 }
 
 float2 gridPlace(FormulaRange* of, uint corner) { return float2(corner % of->across, corner / of->across); }
@@ -74,33 +85,27 @@ void moveOnto(int2 p, inout uint2 k, inout uint2 s, uint index, uint moved) {
     const float3 ab = stand.way(t.pb - t.pa), ac = stand.way(t.pc - t.pa);
     may.aside = abs(cell) * 2.0, may.along = max(.01 * f.depth, sqrt(max(dot(ab, ab), dot(ac, ac)))), may.pixel = pixel, may.side = side;
     Stood<Formula> surface = { { of }, stand };
-    const MovedHit hit = movedHit<Stood<Formula>>(surface, of->moment, sight, uv, f.depth, may, g.steps);
-    if (g.told != nullptr) {
-        InterlockedAdd(g.told[uint(hit.what)], 1u);
-        InterlockedAdd(g.told[3u + hit.asked], 1u);
-    }
+    const MovedHit hit = movedHit<Stood<Formula>>(surface, of->moment, sight, uv, f.depth, may, kSteps);
     if (hit.what == HitIs::Triangles) return;
 
     const float off = max(bendOf(t, stand), abs(dot(sight.way, f.flat) * (hit.t - f.depth)));
     float3 normal = normalize(hit.normal * (side / max(max(abs(hit.normal.x), abs(hit.normal.y)), max(abs(hit.normal.z), 1e-30))));
-    if ((g.mode & 16u) == 0u) {  // TRIAL
-        float3 w = max(shares, 0.0);
-        w /= max(w.x + w.y + w.z, 1e-30);
-        const float3 spread = f.normal - normalize(stand.normal(t.normal(w))) * (t.front == stand.mirrored ? -1.0 : 1.0);
-        if (dot(spread, spread) > (1e-3)) {
-            float3 sum = 0.0;
-            for (uint i = 0u; i < 4u; ++i) {
-                if ((f.samples >> i & 1u) == 0u) continue;
-                const float3 there = t.shares(float2(p) + kSurfaceSamples[i], pictureSize()) - shares;
-                const SurfacePlace at = surface.place(clamp(hit.uv + (b * there.y + c * there.z) * cell, may.low, may.high), of->moment);
-                const float3 n = cross(at.u, at.v) * side;
-                if (dot(n, n) > 0.0 && dot(n, n) < 1e30) sum += normalize(n);
-                if (g.told != nullptr) InterlockedAdd(g.told[3u], 1u);
-            }
-            if (dot(sum, sum) > .01) normal = normalize(sum);
+#ifndef FORMULA_TAPE  // which a preview draws by, for speed
+    if (parted(f, t, stand, shares)) {
+        float3 sum = normal;
+        // The surface turns by some degrees inside the pixel: the mean of its normals at the middle and at the highest and the
+        // lowest sample, as the drawn one is the mean of the samples' own, or what is smaller than a pixel would flicker.
+        for (uint i = 0u; i < 4u; i += 3u) {
+            if ((f.samples >> i & 1u) == 0u) continue;
+            const float3 to = t.shares(float2(p) + kSurfaceSamples[i], pictureSize()) - shares;
+            const SurfacePlace at = surface.place(clamp(hit.uv + (b * to.y + c * to.z) * cell, may.low, may.high), of->moment);
+            const float3 n = cross(at.u, at.v) * side;
+            if (dot(n, n) > 0.0 && dot(n, n) < 1e30) sum += normalize(n);
         }
+        if (dot(sum, sum) > .01) normal = normalize(sum);
     }
-    s.x = withNormal(s.x, normal, (g.mode & 1u) != 0u ? 0u : liftFor(off / pixel));
+#endif
+    s.x = withNormal(s.x, normal, liftFor(off / pixel));
     if (of->follows == 0u) return;
     const float2 to = (hit.uv - of->range.xy) / cell - a;
     const float turn = 1.0 / (b.x * c.y - b.y * c.x);
@@ -131,6 +136,6 @@ void csFormulaHits(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         uint4 r = g.rest[index];
         uint2 rk = r.xy, rs = r.zw;
         moveOnto(p, rk, rs, index, size.x * size.y + index);
-        g.rest[index].zw = rs;
+        if (any(rs != r.zw)) g.rest[index].zw = rs;  // or it is another kernel's, which writes it now
     }
 }

@@ -579,7 +579,7 @@ TEST(SurfacesGpu, AHitOnAFormulaIsMovedOntoIt) {
     EXPECT_GT(exact + off, 8000u);
     EXPECT_LT(past, seen / 8);
     if (sampled) today = double(exact) / (exact + off);
-    else EXPECT_GT(exact, (exact + off) * 97 / 100);
+    else EXPECT_GT(exact, (exact + off) * 95 / 100);  // but along the outline, where a line may find no place, or a pixel several normals
   }
   EXPECT_LT(today, .5);
   EXPECT_TRUE(tk::noErrors(*dev));

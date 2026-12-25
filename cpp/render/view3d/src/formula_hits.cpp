@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <cstdlib>
 
 #include "id_step.h"
 #include "palladion/graph/graph.h"
@@ -27,6 +26,9 @@ struct Range {
 };
 static_assert(sizeof(Range) == 64);
 constexpr U kKeepsCorners = UINT32_MAX, kLists = 32, kHead = 4;
+// The most that one formula may do at a place; one that does more keeps its corners' normals. On an L4 at 1200 MHz a sea of 24
+// waves takes its own kernel 2 ms at 1080p, and the interpreter 45, which would be most of a preview's frame.
+constexpr Bytes kMostOperations = 16'384, kMostInstructions = 64;
 struct Table {
   Bytes all;
   U first, count;
@@ -44,17 +46,12 @@ struct HitsPush {
   view3d::Table table;
   Bytes lists, rest, moved;
   U lists_count, room, asks, list;
-  Bytes told;
-  U steps, mode;  // TRIAL
   Bytes k, s, more;
 };
 static_assert(sizeof(HitsPush) == shaders::push::formula_hits::g::size && sizeof(HitsPush) <= gpu::kPushBytes);
 
 const FrameData& data_of(const void* frame) { return *regions::FrameContext::from(frame).producers.view; }
 bool follows(const scene::Draw3& d) { return d.lines || d.color_by || !d.maps.empty() || d.shader; }
-// TRIAL
-U trial(const char* name, U otherwise) { const char* v = std::getenv(name); return v ? U(std::atoi(v)) : otherwise; }
-U told_lists() { static const U n = trial("PLD_TOLD", 0) ? 2 : 0; return n; }
 U tiles_of(U width, U height) { return (width + 7) / 8 * ((height + 7) / 8); }
 }  // namespace
 
@@ -68,7 +65,7 @@ FormulaHits FormulaHits::kernels(const exprnodes::Package& package) {
   FormulaHits h;
   h.modules_ = {shaders::formula_tiles()};
   for (const exprnodes::Surface& s : package.surfaces())
-    if (s.lowered && s.slopes && h.kernel_of_.try_emplace(s.structure, U(h.kernel_of_.size())).second)
+    if (s.lowered && s.slopes && s.operations <= kMostOperations && h.kernel_of_.try_emplace(s.structure, U(h.kernel_of_.size())).second)
       h.modules_.push_back(exprnodes::place_module(*shaders::formula_hits(), *s.lowered));
   return h;
 }
@@ -78,11 +75,11 @@ std::vector<PipelineDesc> FormulaHits::pipelines() const {
   return out;
 }
 std::optional<U> FormulaHits::answers(const exprnodes::Surface& s) const {
-  static const bool off = !trial("PLD_MOVE", 1);  // TRIAL
-  if (!s.lowered || !s.slopes || off) return {};
-  if (tape_) return s.tape.empty() ? std::nullopt : std::optional(0u);
+  if (!s.lowered || !s.slopes) return {};
+  if (std::getenv("PLD_COUNT")) std::fprintf(stderr, "counts %llu %llu\n", (unsigned long long)s.operations, (unsigned long long)s.tape_operations);
+  if (tape_) return s.tape.empty() || s.tape_operations > kMostInstructions ? std::nullopt : std::optional(0u);
   const auto it = kernel_of_.find(s.structure);
-  return it == kernel_of_.end() ? std::nullopt : std::optional(it->second);
+  return it == kernel_of_.end() || s.operations > kMostOperations ? std::nullopt : std::optional(it->second);
 }
 
 struct FormulaHits::Work {
@@ -142,11 +139,6 @@ void FormulaHits::plan(Fragment& f, const NodeShape& n, U slot) {
   move.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"formula operations", Cost::Fs::fs(10'000)}}, kLists};
   f.passes.push_back({"clear formula tiles", gpu::PassKind::Fill, 0, Axis::None, {{own(Lists), Write, gpu::kStageCopy}}, {}, {}});
   f.passes.push_back(std::move(tiles)), f.passes.push_back(std::move(move));
-  if (told_lists()) {
-    f.slots.push_back({"told", gpu::SlotKind::Bytes, gpu::Memory::Readback});
-    f.passes.push_back({"told", gpu::PassKind::Copy, 0, Axis::None, {{own(Lists), Read, gpu::kStageCopy}, {own(kSlots), Write, gpu::kStageCopy}}, {}, {}});
-    f.judged[0].readbacks.push_back(slot + kSlots);
-  }
 }
 
 void FormulaHits::sizes(const SizeContext& c, Sizes& s, U slot) const {
@@ -154,10 +146,9 @@ void FormulaHits::sizes(const SizeContext& c, Sizes& s, U slot) const {
   const U lists = std::max<U>(1, U(std::min<std::size_t>(w.asked.size(), kLists)));
   Bytes most = 0;
   for (const auto* of : w.surfaces) most = std::max(most, tape_ ? of->tape_operations : of->operations);
-  s.slots.resize(slot + kSlots + (told_lists() ? 1 : 0));
-  if (told_lists()) s.slots[slot + kSlots] = 32;
+  s.slots.resize(slot + kSlots);
   s.slots[slot + Table] = 4 * w.aux(tape_).words;
-  s.slots[slot + Lists] = 4 * (Bytes(lists + told_lists()) * kHead + Bytes(lists) * tiles_of(c.width, c.height));
+  s.slots[slot + Lists] = 4 * (Bytes(lists) * kHead + Bytes(lists) * tiles_of(c.width, c.height));
   // Twice the pixels, each asked three times.
   s.counts.push_back({"formula operations", exprnodes::sat_mul(6 * Bytes(c.width) * c.height, std::min<Bytes>(most, 1u << 20)), std::nullopt});
 }
@@ -187,11 +178,7 @@ void FormulaHits::record(RecordContext& c, Pass pass, std::span<gpu::Pipeline* c
   const Work w = work(c.frame, c.nodes.front()->params[2].u);
   const U lists = std::max<U>(1, U(std::min<std::size_t>(w.asked.size(), kLists))), room = tiles_of(c.width, c.height);
   if (pass == Clear) {
-    c.list.fill(c.pass, 0, Bytes(lists + told_lists()) * kHead * sizeof(U), 0);
-    return;
-  }
-  if (pass == Told) {
-    c.list.copy(c.pass, Bytes(lists) * kHead * sizeof(U), 0, 32);
+    c.list.fill(c.pass, 0, Bytes(lists) * kHead * sizeof(U), 0);
     return;
   }
   auto* e = c.open();
@@ -203,12 +190,12 @@ void FormulaHits::record(RecordContext& c, Pass pass, std::span<gpu::Pipeline* c
   const Bytes shaded = address(7), moved = w.follows ? address(2) : 0;
   const view3d::Table table{address(1), U(f.set->meshes.size()), U(w.ranges.size())};
   if (pass == Tiles) {
-    const TilesPush push{shaded, table, address(0), address(3), moved, lists + told_lists(), room, c.width, c.height, handle(4), handle(5), handle(6)};
+    const TilesPush push{shaded, table, address(0), address(3), moved, lists, room, c.width, c.height, handle(4), handle(5), handle(6)};
     e->dispatch(pipelines[0], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
   } else {
     for (std::size_t k = 0; k < w.asked.size(); ++k) {
       const U list = U(k % kLists);
-      const HitsPush push{shaded, table, address(0), address(3), moved, lists + told_lists(), room, w.asked[k], list, told_lists() ? address(0) + Bytes(lists) * kHead * 4 : 0, trial("PLD_STEPS", 2), trial("PLD_MODE", 0), handle(4), handle(5), handle(6)};
+      const HitsPush push{shaded, table, address(0), address(3), moved, lists, room, w.asked[k], list, handle(4), handle(5), handle(6)};
       e->dispatchIndirect(pipelines[1 + w.asked[k]], &push, sizeof push, c.uses[0][0], Bytes(list) * kHead * sizeof(U));
     }
   }

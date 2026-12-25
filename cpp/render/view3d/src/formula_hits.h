@@ -25,7 +25,7 @@ class FormulaHits {
 
   /// Whether a node may have such surfaces, by its shape.
   static bool asked(const graph::NodeShape& n) { return !n.inputs.at(0).empty(); }
-  enum Pass : std::uint32_t { Clear, Tiles, Move, Told };
+  enum Pass : std::uint32_t { Clear, Tiles, Move };
   /// Its slots, from `slot` on, and its passes: over the node's product, with what id_step's uses read.
   enum Slot : std::uint32_t { Table, Lists, kSlots };
   static void plan(graph::Fragment&, const graph::NodeShape&, std::uint32_t slot);
