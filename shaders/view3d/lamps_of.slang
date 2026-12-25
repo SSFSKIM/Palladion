@@ -83,7 +83,6 @@ struct AllArrives : IArriving {
 #endif
 }
 
-static float3 litGloss = 0.0;  // study 16, a trial: what of the last surface's light is mirrored
 #ifdef VIEW_ALL_ROUND
 // The sky and the fill, of which what `round` says arrives: of the mirrored part of the sky as much as its lobe finds open. Where
 // the shaded normal is not the one that this is told about, the eye is put where that one would mirror it alike.
@@ -97,7 +96,6 @@ float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round) {
         const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
         open = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b);
     }
-    litGloss = mirrored * open + evenLight(s, lobe, fill).mirroredPart() * part.w;
     return lobe.matte * even + mirrored * open + evenLight(s, lobe, fill).total() * part.w;
 }
 #endif
@@ -119,18 +117,13 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 env, float open, A
         shapeLobe(lobe, s, table);
     }
     float3 light = s.emitted;
-    litGloss = 0.0;
 #ifdef VIEW_ALL_ROUND
     if (round) light += allRound(around, s, lobe, arriving.around(lit, s.normal.z)) * open;
 #endif
-    litGloss *= open;
-    if (!round) light += evenLight(s, lobe, env * open).total(), litGloss = evenLight(s, lobe, env * open).mirroredPart();
+    if (!round) light += evenLight(s, lobe, env * open).total();
     for (uint k = 0; k < lit->lamps; ++k) {
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k]);
-        if (one.cosine > 0.0) {
-            const float share = arriving.share(k);
-            light += one.total() * share, litGloss += one.mirroredPart() * share;
-        }
+        if (one.cosine > 0.0) light += one.total() * arriving.share(k);
     }
     return light;
 }

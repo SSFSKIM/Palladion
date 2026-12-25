@@ -10,12 +10,7 @@
 #endif
 uint4 sampleWords(float4 colour) {
     const bool lit = colour.a > 0.5;
-#ifdef VIEW_LIT
-    const float3 beside = litGloss;  // study 16, a trial: read by its tool alone, and a wrong picture
-#else
-    const float3 beside = 0.0;
-#endif
-    const float3 o = lit ? beside : colour.rgb, l = lit ? colour.rgb : float3(0);
+    const float3 o = lit ? float3(0) : colour.rgb, l = lit ? colour.rgb : float3(0);
     return uint4(packHalf2(o.r, o.g), packHalf2(o.b, colour.a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
 }
 // The words of a pixel's opaque samples, shaded: what every pixel stores before any list of it is folded.
