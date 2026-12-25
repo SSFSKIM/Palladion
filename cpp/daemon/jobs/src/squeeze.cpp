@@ -18,16 +18,17 @@ std::optional<std::string> Squeeze::look(std::uint64_t limit, std::uint64_t boun
   if (bound >= limit / 2 + (told_ ? limit / 8 : 0)) {
     since_.reset();
     if (!told_) return {};
-    told_ = false;
+    told_.reset();
     return "goes on: its frames have " + gb(bound) + " GB of the GPU's memory";
   }
   // Small frames may need no more than there is.
   if (used <= bound - bound / 4) since_.reset();
   else if (!since_) since_ = now;
-  if (told_ || !since_ || now - *since_ < kFor) return {};
-  told_ = true;
-  return "waits for memory: other programs hold so much of the GPU's that its frames share " + gb(bound) + " GB, not " +
-         gb(limit) + ", and fewer are drawn at once";
+  if (!since_ || now - *since_ < kFor || (told_ && now - *told_ < kAgain)) return {};
+  const bool again = told_.has_value();
+  told_ = now;
+  return std::string(again ? "still " : "") + "waits for memory: other programs hold so much of the GPU's that its frames share " +
+         gb(bound) + " GB, not " + gb(limit) + ", and fewer are drawn at once";
 }
 
 }  // namespace palladion::daemon::jobs::detail

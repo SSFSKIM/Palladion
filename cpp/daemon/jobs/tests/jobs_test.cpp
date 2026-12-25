@@ -50,7 +50,7 @@ TEST(Jobs, APackagesSceneKeepsItsNameThroughEdits) {
     EXPECT_EQ(scene_name(other), other);
 }
 
-TEST(Jobs, AMasterShortOfOthersMemorySaysSoOnceAndOnceWhenItIsOver) {
+TEST(Jobs, AMasterShortOfOthersMemorySaysSoNowAndThenAndOnceWhenItIsOver) {
   using palladion::daemon::jobs::detail::Squeeze;
   constexpr std::uint64_t kGb = 1000000000, kLimit = 12 * kGb;
   const Squeeze::Time t{};
@@ -66,11 +66,15 @@ TEST(Jobs, AMasterShortOfOthersMemorySaysSoOnceAndOnceWhenItIsOver) {
   ASSERT_TRUE(told);
   EXPECT_NE(told->find("share 2.0 GB, not 12.0"), std::string::npos) << *told;
   EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(20)));
-  EXPECT_FALSE(q.look(kLimit, 13 * kGb / 2, 2 * kGb, s(21)));  // it wavers about half
-  const auto over = q.look(kLimit, 9 * kGb, 2 * kGb, s(22));
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(609)));
+  const auto still = q.look(kLimit, 2 * kGb, 2 * kGb, s(610));
+  ASSERT_TRUE(still);
+  EXPECT_TRUE(still->starts_with("still waits for memory")) << *still;
+  EXPECT_FALSE(q.look(kLimit, 13 * kGb / 2, 2 * kGb, s(611)));  // it wavers about half
+  const auto over = q.look(kLimit, 9 * kGb, 2 * kGb, s(612));
   ASSERT_TRUE(over);
   EXPECT_NE(over->find("goes on: its frames have 9.0 GB"), std::string::npos) << *over;
-  EXPECT_FALSE(q.look(kLimit, 9 * kGb, 2 * kGb, s(23)));
+  EXPECT_FALSE(q.look(kLimit, 9 * kGb, 2 * kGb, s(613)));
 }
 
 TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
