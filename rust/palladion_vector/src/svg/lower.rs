@@ -625,7 +625,7 @@ impl Lower<'_> {
                     // Colours and alphas added up, each held to 1: so what counts more than once may be added again.
                     C::Lighter => sum(input(1), input(0)),
                     C::Arithmetic { k1: 0.0, k2, k3, k4: 0.0 } if (0.0..=MANY).contains(&k2) && (0.0..=MANY).contains(&k3) => {
-                        let times = |items: Vec<Item>, by: f32| {
+                        let mut times = |items: Vec<Item>, by: f32| {
                             let rest = faded(id, items.clone(), f64::from(by.fract()));
                             let whole = std::iter::repeat_n(items, by as usize);
                             whole.chain((!rest.is_empty()).then_some(rest)).reduce(&mut sum).unwrap_or_default()
