@@ -218,7 +218,9 @@ struct EarthRelief : IPaint {
         }
         const float raw = sum / float(l.n) - p.level, v = sign(raw) * max(abs(raw) - 0.01, 0.0);  // what is all but flat is flat
         const bool there = all(uv >= 0.0) && all(uv <= 1.0);
-        const float a = there ? saturate(v < 0.0 ? -v / p.level * p.strength.x : v / (1.0 - p.level) * p.strength.y) : 0.0;
+        // Nearer than the picture knows the ground a texel is a hill of its own, many pixels wide: there it goes out, by its size in the frame.
+        const float known = 1.0 - smoothstep(0.08, 0.2, (p.box.z - p.box.x) / p.texels.x * p.scale.x);
+        const float a = there ? known * saturate(v < 0.0 ? -v / p.level * p.strength.x : v / (1.0 - p.level) * p.strength.y) : 0.0;
         return float4((v < 0.0 ? p.shade : p.light) * a, a);
     }
 };

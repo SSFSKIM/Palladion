@@ -9,6 +9,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from palladion import expr as X
+
 from . import projection as pr
 from .atlas import Atlas, ball
 
@@ -52,6 +54,7 @@ class Aim:
     radius: float | None = None
     room: tuple | None = None
     frame: tuple = (128 / 9, 8.0)
+    size: float | None = None  # of a radian there, where it is to be this
 
     @property
     def flat(self) -> bool:
@@ -146,6 +149,8 @@ def numbers(aim: Aim) -> dict[str, float]:
             lon += float(np.clip(a / (size * max(math.cos(lat), .1)), -.5, .5))
         k = min(FILLS * w / max(np.ptp(x), 1e-9), FILLS * h / max(np.ptp(y), 1e-9))
         size = max(size * min(max(k, .25), 4.0), whole)
+        if aim.size is not None:
+            size = aim.size / zoom
     if aim.flat:
         out[share(aim.projection)] = flat
     return out | dict(lon=float(pr.turned(lon)), lat=float(lat), size=float(size * zoom))
@@ -184,10 +189,31 @@ def _asinh(v):
     return pr.where(v < 0, -1.0, 1.0) * np.log(abs(v) + np.sqrt(v * v + 1))
 
 
-def ways(start: dict, to: dict, before: str, after: str, frame: tuple) -> dict:
+def followed(way) -> tuple:
+    """The longitude and the latitude of a view that goes along `way` (`marks.Way`), each a function of the share of it: it takes the corners
+    at the places on it in a curve."""
+    count, wide = 257, .03
+    t = np.linspace(0, 1, count)
+    near = np.linspace(-3 * wide, 3 * wide, 41)
+    weight = np.exp(-(near / wide) ** 2 / 2)
+    ends = [np.array(way.at(e)[:2], float) for e in (0.0, 1.0)]
+
+    def beyond(s):  # what is before its beginning goes on from there as straight
+        inside = np.stack([np.asarray(v, float) for v in way.at(np.where(s < 0, -s, np.where(s > 1, 2 - s, s)))[:2]])
+        return np.where(s < 0, 2 * ends[0][:, None] - inside, np.where(s > 1, 2 * ends[1][:, None] - inside, inside))
+
+    rows = [(beyond(np.clip(s + near, -1, 2)) * weight).sum(1) / weight.sum() for s in t]
+    out = []
+    for row in np.transpose(rows):
+        table = X.SampledTable(0.0, 1.0, row.tolist())
+        out.append(lambda r, row=row, table=table: np.interp(r, t, row) if not isinstance(r, X.Expr) else X.sampled(table, r))
+    return tuple(out)
+
+
+def ways(start: dict, to: dict, before: str, after: str, frame: tuple, along=None) -> dict:
     """For each number a function of the share of the way: a long flight goes up and comes down as far as its length asks, on
     the path of van Wijk and Nuij, which a viewer sees move at one speed; the edge of a flat map opens behind the globe. `before` and
-    `after`: the projections."""
+    `after`: the projections. With `along`, a way over the Earth, it goes along that at an even height."""
     frame_high = frame[1]
     flat0, flat1 = before != "globe", after != "globe"
     l0, l1 = start["lon"] - start["turn"], to["lon"] - to["turn"]
@@ -227,6 +253,20 @@ def ways(start: dict, to: dict, before: str, after: str, frame: tuple) -> dict:
     def size(r):
         return start["size"] * hyp(r0 + (r1 - r0) * r)[0] / c0
 
+    if along is not None:
+        lon, lat = followed(along)
+        off = pr.turned(l0 - lon(0.0)), start["lat"] - lat(0.0), pr.turned(l1 - lon(1.0)), to["lat"] - lat(1.0)
+
+        def over(r):  # from what was looked at before to the way
+            s = pr.least(r / .4, 1.0)
+            return s * s * (3 - 2 * s)
+
+        def ahead(r):
+            return lon(r) + off[0] + (off[2] - off[0]) * over(r)
+
+        def size(r):
+            return start["size"] * np.exp(np.log(to["size"] / start["size"]) * r)
+
     def own(name):
         """The share of a flat map that stays the map: what its size asks at every moment."""
         whole = line("whole")
@@ -236,6 +276,8 @@ def ways(start: dict, to: dict, before: str, after: str, frame: tuple) -> dict:
     out = {n: line(n) for n in to}
     if before == after and after not in ("globe", "mercator"):
         out[share(after)] = own(share(after))
+    if along is not None:
+        return out | dict(lon=lambda r: ahead(r) + turn(r), lat=lambda r: lat(r) + off[1] + (off[3] - off[1]) * over(r), size=size)
     out |= dict(lon=lambda r: ahead(r) + turn(r), lat=lambda r: start["lat"] + up * gone(r), cut=cut, size=size)
     return out
 
@@ -277,11 +319,11 @@ def at_places(cells: np.ndarray, at: np.ndarray) -> np.ndarray:
     return cells[row, np.floor((np.degrees(at[:, 0]) + 180) / CELL).astype(int) % (2 * _BANDS)]
 
 
-def sampled(start: dict, to: dict, before: str, after: str, frame: tuple, count: int = 40) -> list[dict]:
+def sampled(start: dict, to: dict, before: str, after: str, frame: tuple, along=None, count: int = 40) -> list[dict]:
     """The views of a way from one to another."""
     if not all(isinstance(v, (int, float)) for d in (start, to) for v in d.values()):
         return [start, to]
-    along = ways({k: np.float64(v) for k, v in start.items()}, to, before, after, frame)
+    along = ways({k: np.float64(v) for k, v in start.items()}, to, before, after, frame, along)
     return [{k: float(f(r)) for k, f in along.items()} for r in np.linspace(0, 1, count)]
 
 

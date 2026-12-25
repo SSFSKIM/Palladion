@@ -513,6 +513,8 @@ class WorldMap(Layer):
     def _places(self, look):
         if look is None or isinstance(look, str) and look.lower() in ("world", "세계", "all"):
             return None
+        if isinstance(look, Route):
+            return np.stack(look.way.at(np.linspace(0, 1, 65))[:2], axis=1)
         if isinstance(look, Place):
             return looking.round_place(*look.radians)
         if isinstance(look, (list, tuple)):
@@ -536,14 +538,15 @@ class WorldMap(Layer):
             c = at.ball(here).sum(0)
             middle = math.degrees(math.atan2(c[1], c[0]))
         aim = Aim(said["projection"], self._places(said["look_at"]), said["zoom"], said["tilt"], said["roll"], said["turn"],
-                  math.radians(middle), said["radius"], said["room"], self._frame)
+                  math.radians(middle), said["radius"], said["room"], self._frame, said.get("_size"))
         out = looking.numbers(aim)
         if aim.flat:
             self._shared.flats.add(aim.projection)
         return out
 
     def set(self, **said):
-        """Gives the map another view, at once or in motion."""
+        """Gives the map another view, at once or in motion. `along=route`: in motion it goes along the route from its first place to its
+        last, as near as it is or going to `zoom`; in a play with `P.Create(route)` it stays on the end of the line."""
         if at_line.plays(self, lambda: self.animate(run_time=0).set(**said)):
             return self
         if self._data.take(said):
@@ -553,11 +556,26 @@ class WorldMap(Layer):
         if "within" in said:
             area = said.pop("within")
             said["room"] = None if area is None else (area.x0, area.y0, area.x1, area.y1)
-        unknown = [k for k in said if k not in self.said]
+        way = said.pop("along", None)
+        unknown = [k for k in said if k not in _SAID and k != "room"]
         if unknown:
-            raise TypeError(f"WorldMap.set({unknown[0]}=...): it takes {', '.join((*_SAID, 'within', 'color_by', 'palette', 'color_range'))}")
+            raise TypeError(f"WorldMap.set({unknown[0]}=...): it takes {', '.join((*_SAID, 'along', 'within', 'color_by', 'palette', 'color_range'))}")
+        if way is not None:
+            if not isinstance(way, Route):
+                raise TypeError(f"along={way!r}: the view goes along a route of the map, `way = earth.route(...)`")
+            if "look_at" in said or said.get("projection", self.said["projection"]) != self.said["projection"]:
+                raise ValueError("a view goes along a route in a play of its own: another `look_at=` or `projection=` comes before it or after")
+            lon, lat = map(float, way.way.at(1.0)[:2])
+            said["look_at"] = Place(lat=math.degrees(lat), lon=math.degrees(pr.turned(lon)))
+            if "zoom" not in said:
+                said["_size"] = self._shared.last["size"]
+        elif {"look_at", "zoom", "projection"} & said.keys():
+            said["_size"] = None
         if "projection" in said:
             said["projection"] = pr.known(said["projection"])
+            if (said["projection"] != "globe" == self.said["projection"] and self.said["zoom"] is None and said.get("look_at") is not None
+                    and not {"zoom", "middle"} & said.keys()):
+                said |= dict(middle=said["look_at"], look_at=None, zoom=None)  # a globe seen whole opens into the whole map, with that in its middle
             if "look_at" not in said and "zoom" not in said and said["projection"] != self.said["projection"]:
                 said |= dict(zoom=None) if said["projection"] == "globe" else dict(look_at=None, zoom=None)
             if "zoom" in said and said["zoom"] is None:  # the whole again, and upright
@@ -569,14 +587,14 @@ class WorldMap(Layer):
         real.said = self.said = {**real.said, **said}
         flats = set(self._shared.flats)
         to, known = self._numbers(self.said), self._shared
-        known.views += looking.sampled(known.last, to, before, self.said["projection"], self._frame) if is_view(self) else [to]
+        known.views += looking.sampled(known.last, to, before, self.said["projection"], self._frame, way and way.way) if is_view(self) else [to]
         known.last = to
         real._keep_in_room()
         if known.flats != flats:  # what stands on it is now also seen on this flat map
             real._set_marks(real._view(), real.state["x"].value, real.state["y"].value)
         if is_view(self):
             start = {n: t._real.node.read("value", 0, captured=True) for n, t in self.state.items()}
-            along = looking.ways(start, to, before, self.said["projection"], self._frame)
+            along = looking.ways(start, to, before, self.said["projection"], self._frame, way and way.way)
             for n, t in self.state.items():
                 t._set_tracked((fold(to[n]), 0.0))
                 t.__dict__["_way_there"] = {"value": lambda r, f=along[n]: (X.lift(f(r)), 0.0)}

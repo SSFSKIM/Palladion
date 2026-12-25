@@ -42,7 +42,7 @@ heat = world.lay(P.GroundField(t2m, palette="coolwarm", color_range=(-4, 4)))   
 east = P.WorldMap(region=("Korea", "Japan", "China"), language="ko", relief=True, within=page.area("map"))
 korea = east["대한민국"]                                       # or "Korea", "South Korea", "KR", "KOR"
 scene.play(korea.animate.set_fill(P.RED, .6), east.others(korea).animate.set_opacity(.4))
-piece = korea.copy()                                         # off the map: an ordinary drawing, still
+scene.add(piece := korea.copy())                                  # off the map: an ordinary drawing, still
 scene.play(piece.animate.scale(1.5).move_to(3 * P.RIGHT))
 scene.play(P.Transform(piece, bar))
 ```
@@ -50,7 +50,7 @@ scene.play(P.Transform(piece, bar))
 - `P.Globe(...)` is `P.WorldMap(projection="globe", ...)`: one class, and its projection is animated.
 - `earth["Korea"]` is a country, `earth["Asia"]` a group of them, `earth.coast`, `earth.borders`, `earth.sea`, `earth.graticule` are its other parts. An unknown name lists near ones.
 - `P.Place(name)` is a town by its name in any of 26 languages, or `lat=`, `lon=` by name, since half of all people write them the other way round. `earth.point_at(place)` is where that is in the frame, followed.
-- `look_at` takes a country, a group, a place or several; `zoom` 1 fits them, `tilt` leans and `roll` turns the view. The way goes up and comes down as far as the distance asks (van Wijk and Nuij's path), so a long flight doesn't race over the ground.
+- `look_at` takes a country, a group, a place or several; `zoom` 1 fits them, `tilt` leans and `roll` turns the view. The way goes up and comes down as far as the distance asks (van Wijk and Nuij's path), so a long flight doesn't race over the ground. `along=route` goes along a route at an even height instead, its corners taken in a curve, so that the end of a line that is being drawn stays in the middle. A globe that is seen whole and opens while another place is looked at opens into the whole map with that place in its middle.
 - `ground=` takes a picture (a file, an array, `P.GroundPicture(picture, box=)` for a part of the Earth) or numbers (`P.GroundField`), and `world.lay(...)` one more over it at any line. `relief=True` is the light and shade of mountains over all colours.
 - `borders_by="France"` is whose borders are drawn, `"control"` by who holds what. Left out, they are drawn as South Korea and most states recognise them (the owner's choice, 2026-12-25), and wherever who holds a land and whose it is differ, the line between is there, dashed.
 

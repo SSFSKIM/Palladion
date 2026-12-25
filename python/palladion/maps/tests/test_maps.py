@@ -247,6 +247,39 @@ def test_a_copy_has_the_shape_of_what_is_copied() -> None:
     scene.to_wire()
 
 
+def test_a_view_goes_along_a_route_as_near_as_it_was() -> None:
+    way = Way([P.Place(n).radians for n in ("Tokyo", "Honolulu", "Mexico City")], 0.0)  # over the 180th meridian
+    earth = P.Globe(look_at="Tokyo", zoom=1)
+    route = earth.route("Tokyo", "Honolulu", "Mexico City")
+    start = dict(earth._shared.last)
+    earth.animate.set(along=route)
+    to = earth._shared.last
+    assert to["size"] == pytest.approx(start["size"])
+    along = looking.ways(start, to, "globe", "globe", earth._frame, way)
+    for r in (0.0, .3, .5, .8, 1.0):
+        lon, lat = float(along["lon"](r)), float(along["lat"](r))
+        a, b, _ = way.at(r)
+        assert pr.turned(lon - float(a)) == pytest.approx(0, abs=.05) and lat == pytest.approx(float(b), abs=.05), r
+    lons = [float(along["lon"](r)) for r in np.linspace(0, 1, 60)]
+    assert (np.diff(lons) > 0).all()  # eastwards all the way
+    earth.set(look_at=route, zoom=1)  # all of it
+    assert (np.abs(drawn(earth, "Tokyo", "Mexico City"))[:, 0] < 64 / 9).all()
+    with pytest.raises(ValueError, match="a play of its own"):
+        earth.animate.set(along=route, projection="equal earth")
+    with pytest.raises(TypeError, match="along a route of the map"):
+        earth.animate.set(along="Tokyo")
+
+
+def test_a_whole_globe_opens_with_what_it_looks_at_in_the_middle() -> None:
+    earth = P.Globe(look_at="Korea")
+    earth.set(projection="natural earth", look_at=P.Place(lat=0, lon=160))
+    assert earth._shared.last["size"] == earth._shared.last["whole"]
+    assert drawn(earth, "Honolulu")[0][0] > 0 > drawn(earth, "Seoul")[0][0]
+    earth = P.Globe(look_at="Korea", zoom=1)  # one that is near stays near
+    earth.set(projection="equal earth", look_at="Japan")
+    assert earth._shared.last["size"] > 3 * earth._shared.last["whole"]
+
+
 def test_a_land_without_a_number_any_more_shows_the_ground_again() -> None:
     earth = P.Globe(ground=P.GroundField(np.arange(200.).reshape(10, 20)), color_by={"Korea": 1, "Japan": 2})
     earth.set(color_by={"Japan": 2})
