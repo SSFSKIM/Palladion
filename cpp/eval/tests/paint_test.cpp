@@ -242,7 +242,7 @@ TEST(Fields, WhatDoesNotFitTogetherIsRefusedByName) {
     return *field(s, f).grain;
   };
   const std::array<double, 2> ends{-100, 100};
-  const auto photo = [](Pkg& s) { return s.image_paint(image_data(1, 1, {1, 2, 3, 4})); };
+  const auto photo = [](Pkg& s) { return s.image_paint(image_data(1, 1, {1, 2, 3, 255})); };
   says("", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, line_data(8, 4, 2), ends), grain(s, f, photo(s), 1); });
   says("", [](Pkg&, std::uint32_t, std::uint32_t) {});
   says("lies under no FieldPaint", [&](Pkg& s, std::uint32_t n, std::uint32_t) { s.field_set(n, line_data(8, 4, 2), ends); });
@@ -255,6 +255,7 @@ TEST(Fields, WhatDoesNotFitTogetherIsRefusedByName) {
   says("a strength without a grain", [&](Pkg& s, std::uint32_t, std::uint32_t f) { field(s, f).grain_strength = 1; });
   says("which is no ImagePaint", [&](Pkg& s, std::uint32_t n, std::uint32_t f) { grain(s, f, n, 1); });
   says("its unit is User", [&](Pkg& s, std::uint32_t, std::uint32_t f) { grain(s, f, photo(s), 1).unit = S::PaintUnit::Box; });
+  says("its grain's image has alpha", [&](Pkg& s, std::uint32_t, std::uint32_t f) { grain(s, f, s.image_paint(image_data(1, 1, {1, 2, 3, 254})), 1); });
   says("holds colours, where numbers are read", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, image_data(1, 1, {1, 2, 3, 4}), ends); });
   says("holds numbers, which are no colours", [&](Pkg& s, std::uint32_t n, std::uint32_t) { s.paint_with(n, true, s.image_paint(line_data(8, 4, 2))); });
   says("8 numbers for 3 x 3 of 1", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, number_data(3, 3, 1, std::vector<std::uint16_t>(8)), ends); });
@@ -365,6 +366,85 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("holds its FormLights and StopLists alone", [&](Pkg& s, const Made& m) { square(s, m.paint); });
   says("is a FormLamp's or a FormLight's", [&](Pkg& s, const Made& m) { s.base(m.user, P::LightGain, constant({1})); });
   says("is a Form's", [&](Pkg& s, const Made& m) { s.base(m.lamp, P::FormMelt, constant({1})); });
+  const auto over = [&](Pkg& s, const Made& m, std::uint32_t node, S::PaintUnit unit = S::PaintUnit::User) {
+    paint(s, m).base = std::make_unique<S::PaintUseT>();
+    paint(s, m).base->node = node, paint(s, m).base->unit = unit;
+  };
+  const auto gradient = [](Pkg& s) { return s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0}); };
+  says("", [&](Pkg& s, const Made& m) { over(s, m, gradient(s), S::PaintUnit::Box), light(s, m).on_base = true; });
+  says("", [&](Pkg& s, const Made& m) { over(s, m, s.image_paint(image_data(1, 1, {1, 2, 3, 4}))); });
+  says("which is no gradient, ImagePaint or FieldPaint", [&](Pkg& s, const Made& m) { over(s, m, m.paint); });
+  says("which is no gradient, ImagePaint or FieldPaint", [&](Pkg& s, const Made& m) { over(s, m, 9999); });
+  says("lights a blurred picture", [&](Pkg& s, const Made& m) { over(s, m, s.soft_picture(square(s, 0), {0.5, 0})); });
+  says("its unit is Rest too", [&](Pkg& s, const Made& m) { over(s, m, gradient(s), S::PaintUnit::Rest); });
+  says("below 0 or not finite", [&](Pkg& s, const Made& m) { light(s, m).power = -1; });
+  says("a sheen that is below 0", [&](Pkg& s, const Made& m) { paint(s, m).shade_sheen = -1; });
+  says("is a FormPaint's", [&](Pkg& s, const Made& m) { s.base(m.light, P::Shade, constant({1, 1, 1})); });
+}
+
+// The colours of lights `on_base`: worked out here where the surface is one colour, and left to each place where it isn't.
+TEST(Forms, LightsTakeTheSurfacesColour) {
+  const auto light_of = [](double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); };
+  const auto code_of = [](double v) { return v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055; };
+  const std::array<double, 3> own{0.1, 0.3, 0.05}, lamp_colour{1, 0.8, 0.6}, shade{0.3, 0.25, 0.45};
+  for (const int kind : {0, 1, 2, 3}) {  // one colour, one that lets through, a gradient, the same with a mark that is no number
+    Package s;
+    const auto n = square(s, 0);
+    const E zero = s.b.constant(0), one = s.b.constant(1);
+    const auto lamp = s.form_lamp({1, 1, 1});
+    s.base(lamp, P::FillColor, constant({lamp_colour[0], lamp_colour[1], lamp_colour[2]}));
+    const auto paint = s.form_paint(s.form({(kind == 3 ? sqrt(s.b.time() - 1.0) : zero).id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), own);
+    s.base(paint, P::Shade, constant({shade[0], shade[1], shade[2]}));
+    if (kind == 1) s.base(paint, P::Opacity, constant({0.5}));
+    const auto light = s.form_light(paint, lamp, s.stop_list({{0, {1, 1, 1}, 0.75}, {1, {1, 1, 1}, 0}}));
+    auto& l = *s.pkg->composition->nodes[light]->kind.AsFormLight();
+    l.on_base = true, l.strength = 2, l.power = 1.5, l.sheen = 0.1;
+    auto& p = *s.pkg->composition->nodes[paint]->kind.AsFormPaint();
+    p.shade_sheen = 0.2;
+    if (kind >= 2) {
+      p.base = std::make_unique<S::PaintUseT>();
+      p.base->node = s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0});
+      p.base->unit = S::PaintUnit::Box;
+    }
+    s.paint_with(n, true, paint);
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    const auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const EvaluatedPaint g = *e->evaluate(0).nodes[n].paints->fill;
+    ASSERT_EQ(g.kind, EvaluatedPaint::Kind::Form);
+    if (kind == 3) {  // the surface as no light reaches it, and not FillColor
+      EXPECT_TRUE(g.form->lights.empty() && g.form->pieces->empty() && g.form->marks);
+      ASSERT_TRUE(g.form->base);
+      EXPECT_EQ(g.form->base->kind, EvaluatedPaint::Kind::Linear);
+      EXPECT_NEAR(g.form->shade[0], light_of(shade[0]), 1e-12);
+      continue;
+    }
+    const EvaluatedPaint::FormLight& got = g.form->lights.at(0);
+    std::array<double, 3> c, factor;
+    for (std::size_t k = 0; k < 3; ++k) c[k] = light_of(own[k]), factor[k] = 2 * std::pow(light_of(lamp_colour[k]), 1.5);
+    const double y = std::min(1.0, 20 * (.2126 * c[0] + .7152 * c[1] + .0722 * c[2]));
+    if (kind == 0) {
+      EXPECT_FALSE(g.form->base || got.on_base);
+      for (std::size_t k = 0; k < 3; ++k) {
+        EXPECT_NEAR(g.color[k], code_of(light_of(shade[k]) * (c[k] + 0.2 * y * y)), 1e-12);
+        for (const auto& stop : got.stops) EXPECT_NEAR(stop.color[k], code_of(std::min(1.0, factor[k] * (c[k] + 0.1 * y * y))), 1e-12);
+      }
+      EXPECT_EQ(got.stops[0].color[3], 0.75);
+      continue;
+    }
+    ASSERT_TRUE(g.form->base);
+    EXPECT_EQ(g.form->base->kind, kind == 1 ? EvaluatedPaint::Kind::Solid : EvaluatedPaint::Kind::Linear);
+    EXPECT_EQ(g.color[3], kind == 1 ? 0.5 : 1);
+    EXPECT_TRUE(got.on_base);
+    EXPECT_EQ(got.sheen, 0.1);
+    EXPECT_EQ(g.form->shade_sheen, 0.2);
+    for (std::size_t k = 0; k < 3; ++k) {
+      EXPECT_NEAR(got.factor[k], factor[k], 1e-12);
+      EXPECT_NEAR(g.form->shade[k], light_of(shade[k]), 1e-12);
+    }
+  }
 }
 
 // What the unit square's net has at rest, and its corners now: moved by `more` along x at the two upper ones.
@@ -759,6 +839,31 @@ E read(Package& s, std::uint32_t node, C channel, std::uint32_t component) {
   r->component = component;
   s.pkg->composition->reads.push_back(std::move(r));
   return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+TEST(Footage, WhatCannotBeShownIsRefusedByName) {
+  const auto says = [](const char* what, const std::function<void(Package&, std::uint32_t)>& make) {
+    const std::string said = said_of(make);
+    EXPECT_NE(said.find(what), std::string::npos) << what << "\nsaid: " << said;
+  };
+  const auto with = [&](const char* what, std::function<void(S::FootageT&)> change) {
+    says(what, [&](Package& s, std::uint32_t n) { s.paint_with(n, true, s.video_paint(s.footage(0, change))); });
+  };
+  EXPECT_EQ(said_of([](Package& s, std::uint32_t n) { s.paint_with(n, true, s.video_paint(s.footage())); }), "");
+  with("one of the two", [](S::FootageT& f) { f.clip = 0; });
+  with("there is no generated clip 0", [](S::FootageT& f) { f.file.reset(), f.clip = 0; });
+  with("its file has no frames", [](S::FootageT& f) { f.file->frames = 0; });
+  with("frame rate is not positive", [](S::FootageT& f) { f.file->rate = std::make_unique<S::Rational>(0, 1); });
+  with("colour is not specified", [](S::FootageT& f) { f.file->matrix = 2; });
+  with("1 to 16384 pixels a side", [](S::FootageT& f) { f.file->width = 20000; });
+  with("not in the package's blob table", [](S::FootageT& f) { f.file->blob = 7; });
+  says("which is no Footage", [](Package& s, std::uint32_t n) { s.paint_with(n, true, s.video_paint(n)); });
+  says("an image or a video, one of the two", [](Package& s, std::uint32_t n) {
+    const auto image = s.image_paint(image_data(1, 1, {1, 2, 3, 4}));
+    s.pkg->composition->nodes[image]->kind.AsImagePaint()->footage = s.footage();
+    s.paint_with(n, true, image);
+  });
+  says("is a SampledField's, a Footage's, or a Surface's whose points are given over time", [](Package& s, std::uint32_t n) { s.base(n, P::SampleTime, constant({1})); });
 }
 
 TEST(Paints, ADefinitionIsInTheBoxOfNothing) {

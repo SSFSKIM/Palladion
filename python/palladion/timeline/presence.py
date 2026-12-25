@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from functools import cmp_to_key, reduce
 from operator import mul
 
-from palladion.core import Morph, Node, Surface, object_of
+from palladion.core import Density, Morph, Node, Surface, object_of
 from palladion.core import tables as row_tables
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
@@ -1938,8 +1938,12 @@ class PresenceMixin:
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
         mine = [] if view is None else _stated_exprs(view)
         _bring_tables(self.core.root, self.extra_exprs + mine)
+        from palladion.theme.tokens import Writing
+
+        tokens = Writing(self.s._tokens)
         if self.only is not None:  # those of what the frame reaches (`oneframe.py`)
-            stack = [r.node for r in self.only.reads()] + _materials(self.only.reached.nodes.values())
+            changed = [n for ns in tokens.trackers().values() for n in ns]
+            stack = [r.node for r in self.only.reads(changed)] + changed + _materials(self.only.reached.nodes.values())
         else:
             reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
             stack = [r.node for r in reads] + [n for n, _ in self.touched.values()] + _materials(_subtree(self.core.root))
@@ -1947,6 +1951,8 @@ class PresenceMixin:
         pane = self.s.__dict__.get("_glass")  # the frame in a value (`mobject/world.py`): a node of no tree
         while stack:
             n = stack.pop()
+            if hasattr(n, "swatch") and (n := tokens.own(n)) is None:  # a number all along, written as that
+                continue
             if id(n) in seen:
                 continue
             seen.add(id(n))
@@ -2348,8 +2354,8 @@ def _changes(target, memo: dict) -> bool:
 
 
 def _materials(nodes) -> list:
-    """The shaders that surfaces among `nodes` are made of."""
-    return [n.shader for n in nodes if isinstance(n, Surface) and n.shader is not None]
+    """The shaders that surfaces among `nodes` are made of, and that draw things in space."""
+    return [n.shader for n in nodes if isinstance(n, (Surface, Density)) and n.shader is not None]
 
 
 def _reads_in_scene(root: Node, extra) -> list:
@@ -2380,6 +2386,7 @@ def _stated_exprs(n: Node) -> list:
         v = getattr(n, attr, None)
         if isinstance(v, tuple):
             exprs.extend(x for x in v if isinstance(x, Expr))
+    exprs.extend(e for e in (n.shown_frame, n.own_time) if e is not None)
     if isinstance(n, row_tables.Table):
         exprs.extend(n.expressions())
     return exprs

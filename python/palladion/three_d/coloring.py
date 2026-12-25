@@ -157,8 +157,10 @@ class SurfaceHandle(SpaceHandle):
         if self.node.color_by is None:
             surface_color(self.node, type(self).__name__, color=None, default="height", color_by=value, palette=None, color_range=None)
         else:
-            self.node.color_by = replace(self.node.color_by, value=_value(self.node, value, type(self).__name__))
-            if self.node.shape is not None:  # the colours run over the other numbers
+            was = self.node.color_by
+            derived = self.node.shape is not None and was.range == _sampled_range(self.node, was.value)  # which nobody stated
+            self.node.color_by = replace(was, value=_value(self.node, value, type(self).__name__))
+            if derived:  # the colours run over the other numbers
                 self.node.color_by = replace(self.node.color_by, range=_sampled_range(self.node, self.node.color_by.value))
 
     def set_fill_by_checkerboard(self, *colors, **kwargs):
@@ -314,7 +316,7 @@ def surface_look(node, what: str, *, material, color, default, color_by=None, pa
               "occlusion": occlusion is not None}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)
-    wear_material(node, what, material, (0.5, 0.5, 0.5))
+    wear_material(node, what, material, srgb_to_linear(_color(default)) if getattr(material, "_own", False) and default != "height" else (0.5, 0.5, 0.5))
     if color is not None:
         node.base_color = srgb_to_linear(_color(color))
 

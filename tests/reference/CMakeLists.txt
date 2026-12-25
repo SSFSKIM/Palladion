@@ -30,6 +30,7 @@ pld_library(pld_closedform
   SOURCES closedform/src/closedform.cpp closedform/src/cli.cpp closedform/src/kit.cpp
   DEPS OpenColorIO::OpenColorIO PUBLIC_DEPS pld_ir)
 target_include_directories(pld_closedform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/closedform/include")
+pld_source_paths(closedform/src/closedform.cpp PLD_SOURCE_ROOT=${CMAKE_SOURCE_DIR})  # the view configs' place
 add_library(pld_closedform_s3 OBJECT closedform/fixtures/s3.cpp)
 target_compile_options(pld_closedform_s3 PRIVATE -Wall -Wextra)
 target_link_libraries(pld_closedform_s3 PUBLIC pld_closedform)

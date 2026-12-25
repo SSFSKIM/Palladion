@@ -14,7 +14,8 @@ struct RayImage {
     uint* mesh;       // six words a vertex, a position first; 0 for a surface given as a formula
     uint uv;          // from there to the image's u and v, in words, two a vertex
     uint indices;     // and to the indices; of a formula 1 where its triangles wind the other way about (expr/abi.h, I)
-    uint across, down;  // of a formula, the samples of its grid; of a mesh, 0 and whether its places are not there but the frame's own
+    uint across, down;  // of a formula, the samples of its grid; of a mesh, 0 and 0; or where its places are not there but the frame's
+                        // own, how much of u and v a square unit of it has in the mean, as a float's bits
     uint more;        // whether another image of the same surface follows
     float opacity;
 };
@@ -52,6 +53,10 @@ uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3x4 pl
                 const float2 s = float2(dot(m.u.xy, b), dot(m.v.xy, b)), t = float2(dot(m.u.xy, c), dot(m.v.xy, c)), n = texelsOf(m);
                 const float area = length(cross(p, q));
                 if (area > 0.0) finer = sqrt(abs(s.x * t.y - s.y * t.x) * n.x * n.y / area);
+            } else {
+                const float2 n = texelsOf(m);
+                const float larger = abs(dot(placed[0].xyz, cross(placed[1].xyz, placed[2].xyz)));  // what it holds, by the way it is placed
+                if (larger > 0.0) finer = sqrt(abs(m.u.x * m.v.y - m.u.y * m.v.x) * n.x * n.y * asfloat(h->down)) / pow(larger, 1.0 / 3.0);
             }
         }
         const float level = log2(max(wide * finer, 1.0));
