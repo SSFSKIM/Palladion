@@ -352,9 +352,24 @@ def settle(scene, compiler) -> None:
     from palladion.mobject import effects
 
     if _ANY:
+        if scene.core.background_of is not None:
+            _hazes(scene)
         _settle_reads(scene, compiler)
     if effects.glows_made:
         _without_spare(scene.core.root)
+
+
+def _hazes(scene) -> None:
+    """A haze that has the scene's background as its colour goes over with it."""
+    from palladion.core import Density
+    from palladion.ir import schema_fb as fb
+    from palladion.timeline.presence import _subtree
+
+    for n in _subtree(scene.core.root):
+        if isinstance(n, Density) and n.of_background:
+            n.base_color = scene._tokens.swatches["background"].live
+            if n.domain == fb.RadiometricDomain.Inherit:
+                n.domain = fb.RadiometricDomain.DisplayReferred
 
 
 def _settle_reads(scene, compiler) -> None:

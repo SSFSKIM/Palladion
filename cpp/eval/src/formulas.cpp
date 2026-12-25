@@ -39,6 +39,20 @@ Formulas::Formulas(const SceneEvaluator::Impl& e, std::span<const EvaluatedNode>
   for (std::size_t r = 0; r < source_.size(); ++r)
     if (const auto& x = e.read_entries[r]; x.channel == S::ReadChannel::Property) source_[r] = gives[{x.node, x.property}];
 
+  // What takes something of a node with time of its own, itself or through what it waits for. The scene sees such a node
+  // at the times it shows of it, and a domain at others: so a step of the scene's that has the flag has one value for the
+  // scene and another for a node with time of its own, and that it varies, or not, says nothing there.
+  std::vector<char> by_own_time(steps, 0);
+  if (!e.domains.empty() && e.clip_graph && !e.clip_graph->steps().waits.empty()) {
+    const ReadGraph& graph = e.clip_graph->steps();
+    std::vector<char> at(graph.order.size(), 0);  // by position: a step waits for earlier ones alone
+    for (std::size_t q = 0; q < at.size(); ++q) {
+      at[q] = e.domain_of[graph.order[q].node] != 0 ||
+              std::ranges::any_of(graph.waits[q], [&](std::uint32_t w) { return at[w] != 0; });
+      if (e.order_of[q] >= 0) by_own_time[std::size_t(e.order_of[q])] = at[q];
+    }
+  }
+
   // A step whose values follow time and properties alone, through whatever it reads (`simple`): steps
   // are in the order of evaluation, so what one reads is settled before it. A formula's read of a
   // formula is a wire; of another simple step (a clip's), an input of the program, given by running
@@ -62,6 +76,7 @@ Formulas::Formulas(const SceneEvaluator::Impl& e, std::span<const EvaluatedNode>
       // `part` 0 of a node with time of its own: not at the times the scene shows of it, which are all that the scene
       // sees. A reader with another time may see it at one more.
       else if (const std::uint32_t c = domain(x.node); c != d && c != 0) all = all && d == 0 && !part_[source_[r]];
+      else if (c != d && by_own_time[source_[r]]) all = false;
       else if (part_[source_[r]] && !simple[source_[r]]) all = false;
     }
     if (!all) continue;

@@ -421,7 +421,7 @@ struct DomainState {
   std::int64_t before = std::numeric_limits<std::int64_t>::min();
   const ClipEval* self = nullptr;
   bool steps = false;
-  std::optional<std::int64_t> as_of;
+  std::optional<std::int64_t> as_of;  // Activation::as_of
   bool made = false;   // worked out (SceneEvaluator::Impl::domain), as it is when a step of a node in it runs
   bool known = true;   // false where its expressions give no time: `time` is then that around it
   /// The reads its nodes take, as EvaluatedScene's, where some of them are not what the scene's own hold; else empty.

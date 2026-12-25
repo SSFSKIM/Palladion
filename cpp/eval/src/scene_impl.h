@@ -343,7 +343,7 @@ struct ReadsAhead {
   struct InForce {
     std::int64_t from = 0, to = std::numeric_limits<std::int64_t>::max();
     std::int64_t since = 0, until = std::numeric_limits<std::int64_t>::max();  // the latest to start or to hold; the first to end
-    bool given = true;                 // the values come of properties and places alone
+    bool given = true;                 // the values come of properties and places alone, all at the curves' own time
     std::vector<std::uint32_t> steps;  // of `order`, that these wait for
     std::uint64_t used = 0;
   };
@@ -352,7 +352,7 @@ struct ReadsAhead {
     std::shared_ptr<const Run> run;
   };
   std::vector<std::uint32_t> reads;  // Composition.reads, sorted
-  std::uint32_t domain = 0;          // the curves' (TimeDomain), whose own time all this is in
+  std::uint32_t node = 0;            // one of the curves', in whose time (TimeDomain) frames and clips are meant
   std::mutex mutex;  // held while a run is made: the others with these reads wait for it
   std::uint64_t uses = 0;
   std::vector<InForce> in_force;

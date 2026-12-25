@@ -16,6 +16,7 @@ from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fi
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import RecordedBoxes, effects, using_measure_provider
 from palladion.theme import tokens
+from palladion.theme.colors import srgb_to_linear
 
 DAY = P.Theme(ink="#2b1d2f", coat="#d8573c", sky=("#8fd0ee", "#fdf3da"), line=3, corner=.12, big=60, edge=lambda t: t["coat"].darker(.3),
               soft=P.Shadow(color="#3b2a5e", opacity=.3), outline="ink", background="#fdf3da", color="ink", stroke_width="line")
@@ -64,6 +65,17 @@ def test_a_theme_that_stays_costs_nothing() -> None:
         named, plain = scene_of(True, False).to_wire(), scene_of(False, False).to_wire()
         assert len(scene_of(True, True).to_wire()) < 1.1 * len(scene_of(False, True).to_wire())
     assert len(named) == len(plain)
+
+
+def test_a_haze_goes_over_with_the_background(pld_ir, tmp_path) -> None:  # noqa: F811
+    s = P.Scene(fps=10, theme=DAY, camera=P.Camera())
+    s.add(P.Haze(20, key="mist"), P.Haze(30, color=P.RED, key="red"))
+    s.play(s.animate.set_theme(NIGHT), run_time=1, rate_func=P.linear)
+    s.wait(.1)
+    out = frames(s, tmp_path, pld_ir)
+    for f in out:
+        assert f["mist"]["light_color"] == pytest.approx(srgb_to_linear(P.ManimColor(f["Background"]["fill_color"])))
+    assert out[-1]["Background"]["fill_color"] == pytest.approx(rgb(NIGHT["background"])) and out[0]["red"] == out[-1]["red"]
 
 
 def test_the_scene_goes_over_into_another(pld_ir, tmp_path) -> None:  # noqa: F811

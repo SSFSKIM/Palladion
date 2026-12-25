@@ -60,10 +60,9 @@ namespace palladion::eval {
 
 /// A computation the evaluator makes once per clip (the header), or once per entry of a layer: then `track` is the
 /// layer's place in ClipGraph::layers and `clip` the entry's in its node's list. Before is the node's Distance in the left
-/// limit of the entry's moment. Frame is none of them: what
-/// reads in the state that a frame shows, `track` the domain (own_time.h) it is in, 0 the scene's own.
+/// limit of the entry's moment.
 struct Memo {
-  enum class Kind : std::uint8_t { Start, End, Capture, Frame, Layout, Before };
+  enum class Kind : std::uint8_t { Start, End, Capture, Layout, Before };
   Kind kind = Kind::End;
   std::uint32_t track = 0, clip = 0;
   bool of_layer() const { return kind >= Kind::Layout; }
@@ -196,6 +195,7 @@ class ClipGraph {
     bool steps = false;
     bool self = false;
     bool shows = false;
+    std::int64_t node = -1;  // as whose steps the reads are taken, at whose time `at` is; -1: the reader's
   };
   /// The part of one state a set of reads takes: the steps to run (positions in
   /// `steps().order`, ascending), found through what is in force in that state (a
@@ -276,29 +276,26 @@ class ClipGraph {
   void in_force(std::uint32_t t, const Leave& leave, const Memo* reader, std::vector<Memo>* needs,
                 std::vector<std::uint32_t>& reads, std::vector<std::array<std::uint32_t, 3>>* ties) const;
 
-  /// Whether a computation of a node of `reader`'s sees `node` at its own instant: in a package without time of its own
-  /// always, else where the reader's domain is the node's or below it (package.fbs Node.shown_frame). What another node
-  /// has in force depends on a time that only an evaluation gives: then the walk runs all that the node waits for, and
-  /// the evaluator computes what a clip of it takes when it is asked for (scene.cpp).
-  bool at_one_time(const Memo& reader, std::uint32_t node) const {
-    if (domain_of_.empty()) return true;
-    std::uint32_t d = domain_of(reader);
-    while (d > domain_of_[node]) d = domain_parent_[d];
-    return d == domain_of_[node];
-  }
-  /// The domain that a computation is in.
-  std::uint32_t domain_of(const Memo& m) const {
-    if (m.kind == Memo::Kind::Frame) return m.track;
-    if (domain_of_.empty()) return 0;
-    return domain_of_[m.of_layer() ? layers_[m.track].node : tracks_[m.track].node];
-  }
-
  private:
   void reach(const Walk* first, const Leave& leave, const Memo& reader, std::vector<Memo> memos, bool starting,
              std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const;
   /// `steps` are more steps to run (positions, sorted), with what they wait for.
   std::shared_ptr<const Walk> walk(std::vector<std::uint32_t> reads, std::int64_t geometry_of, const Leave& leave,
                                    const Memo& reader, std::vector<std::uint32_t> steps = {}) const;
+
+  /// Whether a computation of a node of `reader`'s sees `node` at its own instant: in a package without time of its own
+  /// always, else where the reader's domain is the node's or below it (package.fbs Node.shown_frame). What another node
+  /// has in force depends on a time that only an evaluation gives: then the walk runs all that the node waits for, and
+  /// the evaluator computes what a clip of it takes when it is asked for (scene.cpp).
+  std::uint32_t reading_node(const Leave& leave, const Memo& reader) const {
+    return leave.node >= 0 ? std::uint32_t(leave.node) : reader.of_layer() ? layers_[reader.track].node : tracks_[reader.track].node;
+  }
+  bool at_one_time(std::uint32_t reader, std::uint32_t node) const {
+    if (domain_of_.empty()) return true;
+    std::uint32_t d = domain_of_[reader];
+    while (d > domain_of_[node]) d = domain_parent_[d];
+    return d == domain_of_[node];
+  }
 
   ReadGraph steps_;
   /// The layouts that `reads` need in the state `leave` names: of each Seen read's node, those of the entries its choice

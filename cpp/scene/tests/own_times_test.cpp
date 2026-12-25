@@ -258,7 +258,20 @@ std::unique_ptr<Built> any_scene(std::uint64_t seed, std::int64_t frames, int& d
   const auto held = s.path(twos, unit_square()), on = s.path(0, unit_square());
   s.base(on, P::Translation, expr({(read(s, all.back(), C::Property, 0) + read(s, last, C::Property, 0, P::Value)).id, zero.id, zero.id}));
   s.base(held, P::Translation, expr({read(s, on, C::Property, 0).id, one.id, zero.id}));
-  domains = 1;
+  // Something in a layer that is ahead of the scene, a value of the scene's that follows it, and in a layer that is behind
+  // things that follow that: they see the first as the scene has it at their own time, which no frame may show.
+  const auto ahead = s.group(), behind = s.group(), moves = s.path(ahead, unit_square());
+  own_time(s, ahead, t + real(0.1, 0.9)), own_time(s, behind, t - real(0.1, 0.9));
+  s.tween(moves, P::Translation, span(0, 6 + below(8)), constant({0, 1, 0}), constant({1, 1, 0}));
+  const auto follows = tracker(s);
+  const E half = read(s, moves, below(2) ? C::Property : C::World, 0) * 2.0;
+  s.base(follows, P::Value, expr({(below(2) ? half + t : half).id, zero.id}));
+  for (int k = 0; k < 2; ++k) {
+    const auto n = s.path(behind, unit_square());
+    s.base(n, P::Translation, expr({(read(s, follows, C::Property, 0, P::Value) + t * double(k)).id, one.id, zero.id}));
+    s.base(n, P::FillOpacity, constant({1}));
+  }
+  domains = 3;
   for (const std::uint32_t n : all) {
     if (below(3)) continue;
     ++domains;
@@ -425,6 +438,67 @@ TEST(SceneOwnTimes, CopiesInALayerHaveTheirRowsAtItsTime) {
   const auto rows = [](const Made& m) { return std::array{m.draw().copied->places->hash, m.draw().copied->looks->hash}; };
   for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(rows(seen[1][f]), rows(seen[0][f - 15])) << f;
   EXPECT_NE(rows(seen[0][3]), rows(seen[0][9]));
+}
+
+TEST(SceneOwnTimes, AGlowInALayerIsAsAtTheLayersTime) {
+  // It grows by the time, and its strength follows a tracker outside.
+  std::vector<std::vector<Density>> seen;
+  for (const double late : {0.0, 0.25}) {
+    Package s;
+    s.camera();
+    const auto out = tracker(s);
+    s.base(out, P::Value, constant({1, 0}));
+    Spans span{s, {}};
+    s.tween(out, P::Value, span(5, 9), constant({1, 0}), constant({2, 0}));
+    const auto layer = s.group();
+    if (late != 0) own_time(s, layer, s.b.time() - late);
+    const auto glow = s.density(S::DensityKind::Halo, false, layer);
+    s.pkg->composition->nodes[glow]->kind.AsDensity()->core = 0.25;
+    s.base(glow, P::Scale, expr({(s.b.time() + 2.0).id, s.b.constant(2).id, s.b.constant(2).id}));
+    s.base(glow, P::LightColor, constant({4, 2, 1}));
+    s.base(glow, P::Strength, expr({read(s, out, C::Property, 0, P::Value).id}));
+    const auto o = opened(s, span, 40);
+    ASSERT_TRUE(o.scene);
+    expect_same("a glow in a layer", *o.built);
+    Worker w(o.scene);
+    auto& frames = seen.emplace_back();
+    for (std::int64_t f = 0; f < 40; ++f) {
+      ir::Diagnostics d;
+      const auto at = w.describe(f, {4}, d);
+      ASSERT_TRUE(at) << messages(d);
+      ASSERT_EQ(at->scene3->densities.size(), 1u) << f;
+      frames.push_back(at->scene3->densities[0]);
+    }
+  }
+  for (std::size_t f = 15; f < 40; ++f) {
+    EXPECT_EQ(seen[1][f].amount, seen[0][f - 15].amount) << f;
+    ASSERT_EQ(seen[1][f].pose.size(), 4u);
+    EXPECT_TRUE(seen[1][f].pose == seen[0][f - 15].pose) << f;
+  }
+  EXPECT_NE(seen[0][3].amount, seen[0][9].amount);
+}
+
+TEST(SceneOwnTimes, ALayerSeesAnotherThroughAValueOfTheScenesAtItsOwnTime) {
+  // X moves for half a second of its own time and is a second ahead: what the scene shows of it stands. A layer that is a
+  // second behind shows the scene as it was, with X on its way there.
+  for (const bool with_time : {false, true}) {
+    Package s(24);
+    Spans span{s, {}};
+    const E t = s.b.time(), zero = s.b.constant(0);
+    const auto ahead = s.group(), behind = s.group();
+    own_time(s, ahead, t + 1.0), own_time(s, behind, t - 1.0);
+    const auto x = s.path(ahead, unit_square());
+    s.tween(x, P::Translation, span(0, 12), constant({0, 0, 0}), constant({3, 0, 0}));
+    const auto of_the_scene = s.path(0, unit_square());
+    const E twice = read(s, x, C::Property, 0) * 2.0;
+    s.base(of_the_scene, P::Translation, expr({(with_time ? twice + t : twice).id, zero.id, zero.id}));
+    const auto follows = s.path(behind, unit_square());
+    s.base(follows, P::Translation, expr({(read(s, of_the_scene, C::Property, 0) + t).id, zero.id, zero.id}));
+    for (const auto n : {x, of_the_scene, follows}) s.base(n, P::FillOpacity, constant({1}));
+    const auto o = opened(s, span, 50);
+    ASSERT_TRUE(o.scene);
+    expect_same(with_time ? "through a value and the time" : "through a value", *o.built);
+  }
 }
 
 TEST(SceneOwnTimes, UnderAMovingCameraAHeldThingRunsNothing) {

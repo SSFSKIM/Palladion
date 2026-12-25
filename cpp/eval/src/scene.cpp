@@ -867,22 +867,21 @@ bool Preparer::pictures_seen() {
 /// has no later instant.
 void Preparer::timed_curves() {
   const bool known = e_.unbaked.empty() && !e_.step_stage;
-  std::map<std::pair<std::uint32_t, std::vector<std::uint32_t>>, std::shared_ptr<ReadsAhead>> same;
+  std::map<std::pair<std::uint32_t, std::vector<std::uint32_t>>, std::shared_ptr<ReadsAhead>> same;  // by whose time they are read at
   std::optional<TimeChanges> times;
   std::vector<TimeChange> moves;
-  const auto settle = [&](SourcePrep& p, const NodePrep& node) {
+  const auto settle = [&](SourcePrep& p, std::uint32_t i) {
     if (!p.timed_curve) return;
     const std::vector<std::uint32_t>& reads = p.timed_curve->ahead->reads;
-    if (!known || curve_form(e_, node) != CurveForm::Cubics || !(reads.empty() || e_.clip_graph)) {
+    if (!known || curve_form(e_, e_.nodes[i]) != CurveForm::Cubics || !(reads.empty() || e_.clip_graph)) {
       p.timed_curve = nullptr;
       return;
     }
     if (reads.empty()) {
       p.timed_curve->ahead = nullptr;
     } else {
-      const std::uint32_t d = e_.domains.empty() ? 0 : e_.domain_of[std::size_t(&node - e_.nodes.data())];
-      const auto [at, is_new] = same.try_emplace({d, reads}, p.timed_curve->ahead);
-      if (is_new) e_.reads_ahead.push_back(at->second), at->second->domain = d;
+      const auto [at, is_new] = same.try_emplace({e_.domains.empty() ? 0 : e_.domain_of[i], reads}, p.timed_curve->ahead);
+      if (is_new) at->second->node = i, e_.reads_ahead.push_back(at->second);
       p.timed_curve->ahead = at->second;
     }
     if (p.curve_time) {
@@ -897,9 +896,9 @@ void Preparer::timed_curves() {
     }
     e_.timed_curves.push_back(p.timed_curve);
   };
-  for (NodePrep& p : e_.nodes) {
-    settle(p, p);
-    for (SourcePrep& a : p.alternates) settle(a, p);
+  for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
+    settle(e_.nodes[i], i);
+    for (SourcePrep& a : e_.nodes[i].alternates) settle(a, i);
   }
 }
 
