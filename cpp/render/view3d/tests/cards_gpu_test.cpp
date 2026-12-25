@@ -385,6 +385,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
                                 {"under overlays, at rest", {.steps = 8, .way = .001f, .overlay = true}},
                                 {"a floor under a dolly", {.which = Shot::Kept, .cards = 2, .what = Shot::Floor, .steps = 16, .way = 3, .dolly = true, .spin = 25}},
                                 {"beside one that leans", {.cards = 5, .what = Shot::Plane, .way = 7, .lean = 60, .spin = 20}},
+                                {"fast behind what stands, beside one that leans", {.cards = 9, .what = Shot::Plane, .steps = 32, .way = 60, .lean = 60, .spin = 20}},
                                 {"that cross, under a dolly", {.which = Shot::Kept, .cards = 3, .what = Shot::Crossing, .steps = 16, .way = 3, .dolly = true, .lean = 50, .spin = 5}},
                                 {"glass just before one that leans", {.cards = 0, .surfaces = false, .what = Shot::Plane, .steps = 16, .way = 3, .dolly = true, .pane = true, .lean = 60, .spin = 20}},
                                 {"starting to turn", {.cards = 4, .what = Shot::Turning, .steps = 16, .way = 3}}}) {
