@@ -2458,7 +2458,7 @@ TEST(ExactScene, APictureAsTheSky) {
   EXPECT_EQ(seen.scene, (Vec{1, 1, 1}));
   EXPECT_EQ(seen.display, Vec{});
   behind.air = {{.kind = Density::Kind::Haze, .covers = true, .color = {0.5, 0, 0}, .amount = 0.1}};
-  behind.bodies = {quad("glass", {5, 9, 7}, {1, 0, 0}, {0, 0, 1})};
+  behind.bodies = {quad("glass", {5.2, 9, 7}, {1, 0, 0}, {0, 0, 1})};  // seen beside the edge between its two triangles
   behind.bodies[0].double_sided = true, behind.bodies[0].color = {}, behind.bodies[0].opacity = 0.25, behind.surfaces = Surfaces::Matte;
   const auto through = Stage(behind).see(0.5, 0.5, 1, Point(1, 0), {});
   EXPECT_LT(largest(through.radiance - Vec{0.5 * 0.25 * (1 - std::exp(-0.3)) + 0.75 * (0.5 * (1 - std::exp(-1.0)) + 0.01 * std::exp(-1.0)), 0.75 * 0.01 * std::exp(-1.0), 0.75 * 0.02 * std::exp(-1.0)}), 1e-6);
