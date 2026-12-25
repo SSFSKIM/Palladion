@@ -76,7 +76,6 @@ class SharedLayers {
   std::uint64_t clock_ = 0;
 };
 
-/// The rule, for one worker's frames.
 /// The frames about the one asked over which nothing changes, kept until a frame past them asks.
 struct Held {
   Stretch frames;
@@ -100,6 +99,7 @@ class StillCards {
   std::vector<Held> held_;
 };
 
+/// The rule, for one worker's frames.
 class LayerRule {
  public:
   static constexpr std::int64_t kReach = 12;     // frames that pay for the making

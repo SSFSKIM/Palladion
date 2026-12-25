@@ -161,7 +161,6 @@ class Jobs {
 };
 
 using Scene = std::shared_ptr<const scene::OpenedScene>;
-source::Blur blur_of(const Given& g, const schema::PresetSettingsT& settings) { return {eval::Shutter::of(settings), g.film}; }
 
 // What the frames hold, at one of them: a scene that draws nothing, or not as many as its row says, is seen here.
 void holds(const scene::FrameDescription& d, Row& row) {
@@ -188,7 +187,7 @@ void frames_made(const Given& g, const Scene& scene, Row& row) {
   loop::Engine engine(*device, {});
   const source::FrameMaker maker(made.job.registry, made.job.preset, engine.residents(), roots_of(g, graph::OutputKind::Surface),
                                  source::ViewBounds::Whole, {}, {}, made.flat);
-  const auto blur = blur_of(g, *made.job.preset->table.settings);
+  const auto blur = maker.blur();
   const regions::ResourceFn resources = [scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
   source::Describer worker(scene);
   view3d::ShapeCache shapes;
