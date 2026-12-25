@@ -51,10 +51,10 @@ import numpy as np
 from palladion import expr as X
 from palladion.core.nodes import CAPS, JOINS, _Path2D
 from palladion.ir import schema_fb as fb
-from palladion.theme.colors import BLACK, Color, ManimColor, _computed, _live, linear_to_srgb, srgb_to_linear
+from palladion.theme.colors import BLACK, Color, LiveColor, ManimColor, _computed, _live, is_color, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.paint import node as _gradients
-from palladion.paint.gradients import Gradient, Paint, faded, from_list
+from palladion.paint.gradients import Gradient, Paint, _mixing, faded, from_list, with_stops
 
 from . import manim_math as mm
 from . import at_line, plain_reads
@@ -127,6 +127,9 @@ def _paint_color(c, handle=None, along=None):
         return _drawn_gradient(c, handle)
     if type(c) is ManimColor:
         return c
+    if isinstance(c, str) and not is_color(c):  # a token of the theme, which may be more than a colour
+        c = _of_theme(c, handle)
+        return _drawn_gradient(c, handle) if isinstance(c, Paint) else c
     if _live(c):
         return _color(c)
     if isinstance(c, (list, tuple)) and c and not isinstance(c, Color) and not isinstance(c[0], (int, float)):
@@ -136,6 +139,19 @@ def _paint_color(c, handle=None, along=None):
             along = (-1.0, 1.0) if handle is None else handle.sheen_direction
         return _drawn_gradient(from_list(c, along), handle)
     return _color(c)
+
+
+def _of_theme(name: str, handle):
+    """What a token of the theme gives where a colour goes: a colour, a picture, or the gradient its several colours are."""
+    from palladion.paint.gradients import LinearGradient
+    from palladion.theme import tokens
+
+    got = tokens.token(name) if tokens.has(name) else _color(name)
+    if isinstance(got, tuple) and not isinstance(got, (Color, LiveColor)):
+        got = LinearGradient(*got)
+    if not isinstance(got, (Color, LiveColor, Paint)):
+        raise TypeError(f"the token {name!r} is no colour, and one is needed here" + ("" if handle is None else f" (for {handle!r})"))
+    return got
 
 
 def _drawn_gradient(gradient, handle):
@@ -159,7 +175,11 @@ def _drawn_gradient(gradient, handle):
 
 def _one_value(v, name: str):
     """A number or an expression, as a node's property takes it: Manim's arrays of one
-    (`get_fill_opacities()`, what `match_style` passes) give their one value."""
+    (`get_fill_opacities()`, what `match_style` passes) give their one value, a token of the theme its number."""
+    if isinstance(v, str):
+        from palladion.theme.tokens import named
+
+        return named(v, name, "number")
     if isinstance(v, (np.ndarray, list, tuple)):
         a = np.asarray(v, dtype=object).reshape(-1)
         if a.size != 1:
@@ -186,10 +206,10 @@ def _or_none(color: Color, opacity):
     if isinstance(color, Paint):
         return color
     opacity = plain_reads.for_decision(opacity)
+    if any(is_expr(c) for c in color):
+        return color  # a token of the theme, or an animation view's recorded blend: its channels stay expressions
     if isinstance(opacity, (int, float)) and opacity == 0 and not any(tuple(color)):
         return None
-    if any(is_expr(c) for c in color):
-        return color  # an animation view's recorded blend: its channels stay expressions
     return _computed(color)  # a getter's colour is opaque RGB: its paint's opacity is apart, as in Manim
 
 
@@ -253,8 +273,9 @@ def _holds_picture(h) -> bool:
 class StyleMixin:
     def _style_init(self) -> None:
         t = current_theme()
-        self._style = {"fill_color": t.color, "fill_opacity": t.fill_opacity, "stroke_color": t.color,
-                       "stroke_width": 0.0 if self._material() else t.stroke_width,
+        color, width = (t["color"], t["stroke_width"]) if self._VALUE else (t.color, t.stroke_width)
+        self._style = {"fill_color": color, "fill_opacity": t.fill_opacity, "stroke_color": color,
+                       "stroke_width": 0.0 if self._material() else width,
                        "stroke_opacity": t.stroke_opacity}
         self._z_index = 0
         self.sheen_direction = _SHEEN.copy()
@@ -336,9 +357,11 @@ class StyleMixin:
     def _set_material(self, name: str, value) -> None:
         node = self.node
         if name == "fill_color" and node.shader is not None:
-            from palladion.three_d.materials import refuse_beside
+            from palladion.three_d.materials import refuse_color
 
-            refuse_beside(type(self).__name__, "color", node.shader)
+            if isinstance(value, Paint):
+                raise TypeError(f"{type(self).__name__}: the colour that its material reads is one colour, not {type(value).__name__}")
+            refuse_color(type(self).__name__, node)
         if isinstance(value, Paint):
             if name == "fill_color":
                 from palladion.three_d.images import wear
@@ -780,10 +803,10 @@ class StyleMixin:
     def set_brightness(self, brightness):
         """How strong the light of what it draws is: 1 its colours as they are, .5 dimmed by half, and above 1 light that shines:
         a flame, a spark, a line that glows where it crosses another (`blend="plus"`). It multiplies light as lamps and cameras
-        do, so 2 is twice the light and not twice the number of a colour. Above 1 is for what stands in the world
-        (`at_distance`): what lies flat on the frame has no light over white. In a plain group each
-        member is given it, and an arrow's tip with its shaft; what is a drawing of its own (a layer, axes, an equation) has it
-        over what its parts have."""
+        do, so 2 is twice the light and not twice the number of a colour. Above 1 is for what stands in the world (`at_distance`),
+        and for what lies flat on the frame where the camera has a finish (`scene.camera.set(bloom=1)`); without one a flat
+        drawing has no light over white, and the build refuses the number. In a plain group each member is given it, and an
+        arrow's tip with its shaft; what is a drawing of its own (a layer, axes, an equation) has it over what its parts have."""
         from .effects import _number
 
         brightness = _number("a brightness", brightness)
@@ -942,6 +965,45 @@ class StyleMixin:
     @stroke_width.setter
     def stroke_width(self, value) -> None:
         self.set_stroke(width=value, family=False)
+
+    def recolor(self, colors, near: float = 0.0):
+        """Other colours for those its members have: `boy.recolor({"#d8573c": "coat", "#2b1d2f": "ink"})` lets a drawing that came with
+        plain ones follow the theme (`P.Theme`). Fills, lines and the colours of gradients change; what has none of these stays.
+
+        `near` takes the shades of each colour with it, those up to so far from it (.1 is a shade, in OKLab): each stays as much lighter,
+        darker or warmer than the new colour as it was than the old one, and goes with the nearest of `colors`."""
+        keys = [(_color(k), _paint_color(v)) for k, v in dict(colors).items()]
+        for _, to in keys:
+            if isinstance(to, Paint):
+                raise TypeError(f"recolor gives one colour for another, not {to!r}: `set_fill` paints a part with it")
+        places = np.array([_mixing(k, "oklab") for k, _ in keys])
+
+        def other(c):
+            if isinstance(c, LiveColor) or any(map(is_expr, c)):
+                return None
+            for k, to in keys:
+                if max(abs(a - b) for a, b in zip(c, k)) < .5 / 255:
+                    return to
+            away = np.linalg.norm(places - _mixing(c, "oklab"), axis=1)
+            if not len(away) or away[at := int(np.argmin(away))] > near:
+                return None
+            k, to = keys[at]
+            of = [(a + .1) / (b + .1) for a, b in zip(c, k)]  # a shade is so much more or less light
+            return _computed(X.minimum(X.maximum((t + .1) * r - .1, 0.0), 1.0) if is_expr(t) else min(max((t + .1) * r - .1, 0.0), 1.0) for t, r in zip(to, of))
+
+        for m in self.get_family():
+            if not m._paints():
+                continue
+            for part in ("fill_color", "stroke_color"):
+                now = m._get_paint(part)
+                if isinstance(now, Gradient):
+                    stops = [st if (to := other(st.color)) is None else st._replace(color=to) for st in now.stops]
+                    to = with_stops(now, stops) if any(a is not b for a, b in zip(stops, now.stops)) else None
+                else:
+                    to = None if isinstance(now, Paint) else other(now)
+                if to is not None:
+                    m._set_paint(part, to)
+        return self
 
     def match_color(self, mobject):
         return self.set_color(mobject.get_color())

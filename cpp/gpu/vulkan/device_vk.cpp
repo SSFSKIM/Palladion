@@ -2211,6 +2211,8 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     rs.cullMode = VK_CULL_MODE_NONE;
     rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     rs.lineWidth = 1.0f;
+    rs.depthBiasEnable = d.depthBias != 0 || d.depthSlope != 0;
+    rs.depthBiasConstantFactor = d.depthBias, rs.depthBiasSlopeFactor = d.depthSlope;
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = VkSampleCountFlagBits(std::max(1u, d.samples));
     VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
@@ -2427,7 +2429,7 @@ void VkList::open(const PassOpen& po) {
                 if (a.att.load) ai.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
                 else if (a.att.discard && !a.poisonClear) ai.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
                 else ai.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-                ai.storeOp = a.att.store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                ai.storeOp = a.kept ? VK_ATTACHMENT_STORE_OP_NONE : a.att.store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
                 if (a.poisonClear) {
                     ai.clearValue = poisonClear(t->desc.format, a.poisonPattern);
                 } else if (a.depth) {
