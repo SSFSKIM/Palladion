@@ -68,21 +68,10 @@ bool pieceLight(Piece piece, int2 p, out float4 colour) {
 
 // The triangle that each sample sees, and one more than its draw; 0 for nothing opaque.
 void ownSamples(int2 p, out uint id[4], out uint own[4]) {
-    [ForceUnroll] for (uint s = 0; s < 4; ++s) id[s] = 0u, own[s] = 0u;
-#ifdef VIEW_LIT
-    const Surfaces surfaces = litOf(gRes.shaded)->surfaces;
-    const uint count = surfaceCount(surfaces, p);
-    for (uint k = 0; k < count; ++k) {
-        const Surface f = surfaceAt(surfaces, p, k);
-        const uint draw = drawOf(gRes.shaded, f.triangle) + 1u;
-        [ForceUnroll] for (uint s = 0; s < 4; ++s) if ((f.samples >> s & 1u) != 0u) id[s] = f.triangle, own[s] = draw;
-    }
-#else
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         id[s] = loadMS(gRes.opaqueDraw, p, int(s));
-        if (id[s] != 0u) own[s] = drawOf(gRes.shaded, id[s]) + 1u;
+        own[s] = id[s] != 0u ? drawOf(gRes.shaded, id[s]) + 1u : 0u;
     }
-#endif
 }
 
 // The mean of several lights that shows about what the mean of their pictures is: weighted by this.
@@ -226,7 +215,8 @@ void clean(int2 p, uint first, uint count) {
     const uint2 size = gScene.step[0].size.xy;
     if (gRes.heads[cellCount(size) + cellOf(uint2(p), size.x)] == 0u) flatsOver(p, words);
 #endif
-    filmsOver(p, words);
+    if (gRes.entity.x != 0xffffffffu)
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) words[s] = filmOver(words[s], filmAt(p, int(s)));
     storePixel(words, p, kNoDraw, true);
 }
 

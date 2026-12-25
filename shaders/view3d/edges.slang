@@ -33,22 +33,9 @@ uint2* touches() { return (uint2*)g.triangles; }
 EdgePlane* planes() { return (EdgePlane*)(touches() + (g.frame->triangles + 1u) / 2u * 2u); }
 int2 cornerOf(uint tile) { const uint across = tilesOf().x; return int2(tile % across, tile / across) * 8; }
 
-// The triangles that a pixel's samples see; 0 for one that sees nothing opaque.
-#ifdef VIEW_LIT
-#include "lamps_of.slang"
-void seenAt(int2 p, out uint id[4]) {
-    const Surfaces surfaces = litOf(g.shaded)->surfaces;
-    [ForceUnroll] for (uint s = 0; s < 4; ++s) id[s] = 0u;
-    const uint count = surfaceCount(surfaces, p);
-    for (uint k = 0; k < count; ++k) {
-        const Surface f = surfaceAt(surfaces, p, k);
-        [ForceUnroll] for (uint s = 0; s < 4; ++s) if ((f.samples >> s & 1u) != 0u) id[s] = f.triangle;
-    }
-}
-#else
 #include "surfaces.slang"
+// The triangles that a pixel's samples see; 0 for one that sees nothing opaque.
 void seenAt(int2 p, out uint id[4]) { [ForceUnroll] for (uint s = 0; s < 4; ++s) id[s] = loadMS(g.ids, p, int(s)); }
-#endif
 
 // A corner about a pixel's upper left corner, in pixels times w, so that a small or thin triangle keeps its sides.
 float3 aboutPixel(float4 q, int2 p) {

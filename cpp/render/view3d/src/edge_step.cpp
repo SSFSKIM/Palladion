@@ -91,7 +91,7 @@ Bytes tiles(U width, U height) { return Bytes((width + 7) / 8) * ((height + 7) /
 
 U y10(const char* name) {
   // The view's form (graph/forms.h), by name, so that a new one says what it lacks.
-  constexpr std::array names{"ow", "s", "edge", "depth", "store"};
+  constexpr std::array names{"ow", "s", "edge", "store"};
   return U(std::ranges::find(names, std::string_view(name)) - names.begin());
 }
 }  // namespace
@@ -109,13 +109,12 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
     p.uses.insert(p.uses.end(), more.begin(), more.end());
     return p;
   };
-  // And one that reads triangles: the surfaces given as a formula and what says which triangles the samples see.
+  // And one that reads triangles: the surfaces given as a formula, and which triangles the samples see.
   const auto triangles = [&](PassTemplate& p, bool light = false) {
     for (U e = 0; e < view.inputs.at(0).size(); ++e)
       if (view.inputs[0][e].first_same == e) p.uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, cs});
+    p.uses.push_back({o.ids, Read, cs});
     if (o.lit && light) lit_step::uses(p, view);
-    else if (o.lit) lit_step::seen_uses(p, view);
-    else p.uses.push_back(node(o.ids, Read));
   };
   std::vector<PassTemplate> all;
   for (const Slot s : {Tiles, Open, Picked, Parts})
@@ -197,8 +196,9 @@ void put_frame(const CpuContext& c, const FrameData& f, const Own& o, float cont
   }
   if (!half) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
   static const U thin = std::getenv("PLD_EDGE_THIN") ? U(std::atoi(std::getenv("PLD_EDGE_THIN"))) : 1;
-  const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, 0)), U(room(c.sizes, 1)), U(room(c.sizes, 2)), {depth[0], depth[1]}, camera.pixel,
-                             camera.perspective, U(rings(f) * sizeof(abi::EdgeRing) / 4), thin, {}};
+  const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, 0)), U(room(c.sizes, 1)), U(room(c.sizes, 2)),
+                             U(rings(f) * sizeof(abi::EdgeRing) / 4), {depth[0], depth[1]}, camera.pixel,
+                             camera.perspective, thin, {}};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const abi::EdgeRing& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (const DrawSet::Mesh& m : f.set->meshes) put({sides.at(m.name), 0, 0});
@@ -229,7 +229,7 @@ namespace {
 using Module = std::shared_ptr<const gpu::ShaderModule>;
 }
 void add_pipelines(Executable& x, bool lit, bool materials) {
-  const Module pick = shaders::edges_pick(), name = lit ? shaders::edges_name_lit() : shaders::edges_name(), areas = lit ? shaders::edges_areas_lit() : shaders::edges_areas();
+  const Module pick = shaders::edges_pick(), name = shaders::edges_name(), areas = shaders::edges_areas();
   const Module shade = materials ? shaders::view_cleaned_lit_materials() : lit ? shaders::view_cleaned_lit() : shaders::view_cleaned();
   const Module other = materials ? shaders::view_cleaned_lit_materials_around() : lit ? shaders::view_cleaned_lit_around() : shaders::view_cleaned_cards();
   x.modules.insert(x.modules.end(), {pick, name, areas, shade, other});
@@ -266,14 +266,14 @@ void record(RecordContext& c, U pass, const Own& o, Bytes frame, std::span<gpu::
     const bool films = o.films != Own::kNot && (c.sizes.extents.size() <= o.films || c.sizes.extents[o.films] != std::array<U, 2>{1, 1});
     const abi::Cleaned push{node(o.step), node(o.records) + frame, node(o.heads), counters + o.report, address(out("store")), shaded, counts, own(Picked), own(Parts), U(room(c.sizes, 1)), 0,
                             films ? image(o.films) : ~Bytes{0},
-                            image(o.ids), image(o.depth), handle(out("ow")), handle(out("s")), handle(out("edge"))};
+                            handle(o.ids), image(o.depth), handle(out("ow")), handle(out("s")), handle(out("edge"))};
     e->dispatchIndirect(pipelines[o.lit ? around ? PShadeOther : PShade : o.cards ? PShadeOther : PShade], &push, sizeof push, c.uses[find(SlotRef::own(o.first + Picked))][0], 0);
     e->end();
     return;
   }
   const auto& need = c.needed;
   const abi::Edges push{shaded, node(o.records) + frame, counts, own(Tiles), own(Open), own(Picked), own(Triangles), own(Parts), own(Ranges), {need.x, need.y}, {need.x + need.width, need.y + need.height},
-                        pass <= Apart ? handle(out("ow")) : 0, pass <= Apart ? handle(out("s")) : 0, image(o.ids)};
+                        pass <= Apart ? handle(out("ow")) : 0, pass <= Apart ? handle(out("s")) : 0, handle(o.ids)};
   if (pass == Range) {
     const bool none = !need.width || !need.height;
     e->dispatch(pipelines[PRange], &push, sizeof push, none ? 1 : (c.width + 7) / 8, none ? 1 : (c.height + 7) / 8);

@@ -183,9 +183,9 @@ static_assert(sizeof(Resolve) == 120);
 struct EdgeFrame {
   std::uint64_t half;
   float apart;
-  std::uint32_t look, triangles, pixels, shares;
+  std::uint32_t look, triangles, pixels, shares, tables;
   float depth[2], pixel, perspective;
-  std::uint32_t tables, thin, pad[3];
+  std::uint32_t thin, pad[3];
 };
 static_assert(sizeof(EdgeFrame) == 64);
 struct EdgeRing {

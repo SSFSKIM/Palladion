@@ -9,10 +9,10 @@ struct EdgeFrame {
     float apart;        // from how much on the picture round a pixel differs visibly (OKLab times 100)
     uint look;
     uint triangles, pixels, shares;  // the pools' room
+    uint tables;        // words from the end of this
     float2 depth;       // Lit::depth's
     float pixel;        // SurfaceCamera::pixel, and
     float perspective;  // its
-    uint tables;        // words from the end of this
     uint thin;          // 1: a pixel is opened too by what is narrower than it (edges_name.slang)
     uint pad[3];
 };

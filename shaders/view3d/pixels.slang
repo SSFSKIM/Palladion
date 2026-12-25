@@ -6,6 +6,11 @@
 
 static const uint kTilesPerRow = 64u;  // abi.h's
 
+#if defined(VIEW_IDS) && !defined(VIEW_OPAQUE_ONLY)
+// Where a pixel has a list the films are in that.
+bool filmed() { return gRes.entities == nullptr && gRes.entity.x != 0xffffffffu; }
+#endif
+
 void resolvePixel(int2 p, bool alone = false) {
     uint4 words[4];
     uint front = kNoDraw;
@@ -15,7 +20,8 @@ void resolvePixel(int2 p, bool alone = false) {
     if (alone) flatsOver(p, words);
 #endif
 #ifndef VIEW_OPAQUE_ONLY
-    if (gRes.entities == nullptr) filmsOver(p, words);
+    if (filmed())
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) words[s] = filmOver(words[s], filmAt(p, int(s)));
 #endif
 #else
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
@@ -27,9 +33,50 @@ void resolvePixel(int2 p, bool alone = false) {
     storePixel(words, p, front);
 }
 
+#ifdef VIEW_LIT
+#include "left_over.slang"
+#endif
+#ifdef VIEW_LEFT
+// The pixels that the kernels below have left, in a module of its own, for a view with lists or without.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csLeftPixels(uint3 t : SV_DispatchThreadID) {
+    int2 p;
+    if (leftPixel(gRes.left, t.xy, p)) resolvePixel(p);
+}
+#else
+#ifdef VIEW_LIT
+// A pixel that is one surface whole, or none, under one film at most. False for another.
+bool resolveWhole(int2 p) {
+#ifndef VIEW_OPAQUE_ONLY
+    float4 film = 0.0;
+    if (filmed()) {
+        film = filmAt(p, 0);
+        [ForceUnroll] for (uint s = 1; s < 4; ++s)
+            if (any(filmAt(p, int(s)) != film)) return false;
+    }
+#endif
+    float4 colour;
+    uint draw;
+    if (!litWhole(gRes.shaded, p, gScene.step[0].background.rgb, colour, draw)) return false;
+    uint4 w = sampleWords(colour);
+#ifndef VIEW_OPAQUE_ONLY
+    w = filmOver(w, film);
+#endif
+    storeEnd(p, float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), unpackHalf2(w.w).x), 0u, draw != 0u ? (draw - 1u) << 16 : kNoDraw, false);
+    return true;
+}
+#endif
+
 #ifdef VIEW_OPAQUE_ONLY
 void visit(int2 p, bool ours, uint lane) {
+#ifdef VIEW_LIT
+    bool left = false;
+    if (ours) left = !resolveWhole(p);
+    fileLeft(gRes.left, p, left, lane);
+#else
     if (ours) resolvePixel(p);
+#endif
 }
 #else
 #include "tail_route.slang"
@@ -70,7 +117,11 @@ void visit(int2 p, bool ours, uint lane) {
     const uint links = ours ? gRes.heads[cells + cell] : 0u;
     const uint work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
-#ifdef VIEW_IDS
+#ifdef VIEW_LIT
+    bool left = false;
+    if (ours) left = !resolveWhole(p);
+    fileLeft(gRes.left, p, left, lane);
+#elif defined(VIEW_IDS)
     // Every pixel keeps its opaque samples; its list's own group reads them back and puts the list over them.
     if (ours) resolvePixel(p, links == 0u);
 #else
@@ -166,4 +217,5 @@ void csJoinCards(uint3 t : SV_DispatchThreadID) {
     const uint more = flatsJoin(int2(p), cell, links);
     if (more != 0u) gRes.heads[cells + cell] = links + more;
 }
+#endif
 #endif
