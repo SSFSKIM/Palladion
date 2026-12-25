@@ -16,3 +16,7 @@ if which == 'bits':
         R.step()
     a = [q.tobytes() for q in R.read()]; Q = Run(P, F, X, card=R.c, verbose=False, **r); Q.b['S0'].put(b[0]); Q.b['X'].put(b[1]); Q.t = b[2]; Q.setbodies(Q.t); [Q.step() for _ in range(n)]; c = [q.tobytes() for q in Q.read()]; print('hits', R.lastcount[7], 'frames done again', R.again, 'resumed: the same bits' if a == c else 'RESUMED: OTHER BITS')
     R2 = Run(P, F, X, card=R.c, verbose=False, **r); [R2.step() for _ in range(2 * n)]; print('again: the same bits' if [q.tobytes() for q in R2.read()] == a else 'AGAIN: OTHER BITS')
+if which == 'fold':
+    from through import crossings
+    r = scene('crushed', .01)[3]; V, B, f = r['bodies'][1]; ball, G = mesh.ball(.1, 8); print('a ball, 0 asked:', mesh.folded(ball, G, .004).sum()); two = np.concatenate([ball, ball + (.15, 0, 0)]); w = mesh.folded(two, np.concatenate([G, G + len(ball)]), .004); far = np.linalg.norm(two[:len(ball)] - (.15, 0, 0), axis=1) < .1; print('two balls in one another: inside', far.sum(), 'told', w[:len(ball)].sum(), 'missed', (far & ~w[:len(ball)]).sum())
+    for t in (0., 1.4, 1.7, 2.): print(f'crushed arm t {t}: points folded away', mesh.folded(f(t), B, .004).sum(), 'of', len(V), 'it crosses itself', len(crossings(f(t), mesh.edges(B)[0], f(t), B, True)))

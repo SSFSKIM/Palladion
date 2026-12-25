@@ -6,6 +6,7 @@ struct Face { float4 inv; float area; };                   // of the pattern: ro
 struct Box { float3 lo0, hi0, lo1, hi1; float3 axis; float cone; };
 struct Contact { uint a, b, c, d; };                       // bit 31 of a: edges; of b: the side, of c: that a side is known
 struct Scene {
+    uint* away;                                            // of a body's point, 1: its skin has folded into itself there, no obstacle (from G.base on)
     float3* X; State* S0; State* S1; int* F;               // F: contact's push and how many gave it, four whole numbers a point, so that no order shows
     float* w; float* m; float3* push;                      // 1 / mass; what a period keeps: gravity, air, a pull
     Tile* tiles; uint* rim; uint* tri; uint* hin; uint16_t* off; uint16_t* gat; uint* otri; uint16_t* oedge; uint* near;

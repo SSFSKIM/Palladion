@@ -94,3 +94,9 @@ def lathe(prof, s):
             else: F.append((a + i % n, b + j % m, b + (j + 1) % m)); j += 1
     F = np.array(F); F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 0] != F[:, 2])]; return np.concatenate(P), F
 def floor(w, s, z=0.): P, F = lattice(w, w, s, 'grid'); return np.concatenate([P - w / 2, np.full((len(P), 1), z)], 1), F
+def folded(V, F, away):
+    """Points of a closed body where the skin has folded into itself: `away` outside of them one is inside the body again (its winding number there, by solid angles)."""
+    n = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]); m = np.stack([sum(np.bincount(F[:, k], n[:, c], len(V)) for k in range(3)) for c in range(3)], 1); q = V + away * m / np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-20); out = np.zeros(len(V))
+    for i in range(0, len(V), 256):
+        a, b, c = (V[F[:, k]][None] - q[i:i + 256, None] for k in range(3)); la, lb, lc = (np.sqrt((x * x).sum(2)) for x in (a, b, c)); det = (a * np.cross(b, c)).sum(2); out[i:i + 256] = np.arctan2(det, la * lb * lc + (a * b).sum(2) * lc + (b * c).sum(2) * la + (c * a).sum(2) * lb).sum(1) / (2 * np.pi)
+    return out > .5

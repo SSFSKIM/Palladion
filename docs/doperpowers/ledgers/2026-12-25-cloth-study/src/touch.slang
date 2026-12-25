@@ -69,11 +69,13 @@ groupshared uint16_t la[3][256];                         // of tile A and B: poi
 groupshared uint16_t lb[3][256];
 groupshared uint na[3];
 groupshared uint nb[3];
+bool gone(uint v) { return v >= G.base && G.away[v - G.base] != 0; }
 bool reach(float3 lo, float3 hi, float3 lo1, float3 hi1, Box o, float m) { Box a; a.lo0 = lo; a.hi0 = hi; a.lo1 = lo1; a.hi1 = hi1; return meet(a, o, m); }
 void add(uint4 k) { uint at; InterlockedAdd(G.count[7], 1, at); if (at < G.maxHits) { Contact c; c.a = k.x; c.b = k.y; c.c = k.z; c.d = k.w; G.hits[at] = c; } }
 void pointFace(uint p, float3 x, float3 vx, uint a, uint b, uint c, float3 A, float3 B, float3 C, float3 va, float3 vb, float3 vc) {
     if (p == a || p == b || p == c) return;
     if (p >= G.cloth && a >= G.cloth) return;
+    if (gone(p) || gone(a) || gone(b) || gone(c)) return;
     const float T = G.dt * G.subs, r = G.gap + G.slack; const float3 q = onFace(x, A, B, C), d = x - (A * q.x + B * q.y + C * q.z); const float go = T * sqrt(max(dot(vx - va, vx - va), max(dot(vx - vb, vx - vb), dot(vx - vc, vx - vc))));
     if (dot(d, d) > (r + go) * (r + go)) return;
     add(uint4(p, a, b, c));
@@ -81,6 +83,7 @@ void pointFace(uint p, float3 x, float3 vx, uint a, uint b, uint c, float3 A, fl
 void edgeEdge(uint a, uint b, uint c, uint d, float3 A, float3 B, float3 C, float3 D, float3 va, float3 vb, float3 vc, float3 vd) {
     if (a == c || a == d || b == c || b == d) return;
     if (a >= G.cloth && c >= G.cloth) return;
+    if (gone(a) || gone(b) || gone(c) || gone(d)) return;
     const float2 s = onEdges(A, B, C, D); const float T = G.dt * G.subs, r = G.gap + G.slack; const float3 n = lerp(A, B, s.x) - lerp(C, D, s.y);
     const float go = T * sqrt(max(max(dot(va - vc, va - vc), dot(va - vd, va - vd)), max(dot(vb - vc, vb - vc), dot(vb - vd, vb - vd))));
     if (dot(n, n) > (r + go) * (r + go)) return;
