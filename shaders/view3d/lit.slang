@@ -72,6 +72,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     bool leans, alone;
     float open;
     const Scattering s = scatteringOf(lit, f, p, d, leans, open, alone);
+    litGloss = 0.0;
 #ifdef VIEW_MATERIALS
     if (alone) return float4(roundHalf3(d.emission.rgb), d.emission.w);
 #endif

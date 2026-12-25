@@ -23,10 +23,10 @@ namespace palladion::render::sky::test {
 namespace {
 std::vector<std::string> args;
 
-struct SeenAt { float at[3]; U triangle; float flat[3], depth, normal[3]; U word; float px[2], side, off; };
+struct SeenAt { float at[3]; U triangle; float flat[3], depth, normal[3]; U word; float px[2], side, off; U colour[2], gloss[2]; };
 struct Point { float at[3], off, flat[3], side, normal[3]; U used; float base[3], metal, rough; U faceless; float pad[2]; };
-struct Light { U lamps[2], round[2]; float px[2]; U seen, open; };
-static_assert(sizeof(SeenAt) == 64 && sizeof(Point) == 80 && sizeof(Light) == 32);
+struct Light { U lamps[2], round[2]; float px[2]; U seen, open, colour[2], gloss[2], sharp[2], pad[2]; };
+static_assert(sizeof(SeenAt) == 80 && sizeof(Point) == 80 && sizeof(Light) == 64);
 struct StudyFrame {
   view3d::SurfaceCamera camera;
   float x[4], y[4], ahead[4];
@@ -40,7 +40,7 @@ struct StudyFrame {
   shadows::CastPoint point[2][shadows::kPoints];
   float way[256][4];
 };
-struct StudyPush { A study, seen, points, light, lamp_scene, sky_scene, k, s, more, others; U from, scenes; };
+struct StudyPush { A study, seen, points, light, lamp_scene, sky_scene, k, s, more, others, ow, radiance; U from, scenes; };
 static_assert(sizeof(StudyPush) == check::push::study_light::g::size);
 
 struct Ask {
@@ -58,9 +58,10 @@ constexpr U kGroup = 1u << 13;  // points to a dispatch
 void register_study(Registry& r, std::shared_ptr<Ask> ask) {
   NodeKind k;
   k.id = kStudy, k.stage = Stage::Frame, k.conversion = Conversion::Ingest;
-  PortDecl surfaces, scene;
+  PortDecl surfaces, scene, picture;
   surfaces.name = "surfaces", surfaces.list = true, surfaces.optional = true, scene.name = "scene", scene.structure = Structure::Records, scene.list = true, scene.optional = true;
-  k.inputs = {surfaces, scene};
+  picture.name = "view", picture.structure = Structure::PerPixel;
+  k.inputs = {surfaces, scene, picture};
   ParamDecl nonce;
   nonce.name = "nonce", nonce.type = ParamType::U32;
   k.params = {nonce};
@@ -74,7 +75,7 @@ void register_study(Registry& r, std::shared_ptr<Ask> ask) {
   ASSERT_TRUE(r.add_form({kStudyForm, {c}, ""}, &why)) << why;
   Implementation i;
   i.kind = kStudy, i.id = "study", i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kStudyForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}}};
+  i.forms = {kStudyForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}, {graph::kStoredView}}};
   i.exec.modules = {check::study_light()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csPoints", "study"}, gpu::ComputePipelineDesc{i.exec.modules[0], "csLight", "study"}};
   i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
@@ -89,6 +90,7 @@ void register_study(Registry& r, std::shared_ptr<Ask> ask) {
     for (U e = 0; e < n[0].inputs[1].size(); ++e) p.uses.push_back({SlotRef::input(1, std::int32_t(e)), Read, cs});
     if (!n[0].inputs[0].empty())
       for (U k = 0; k < 4; ++k) p.uses.push_back({SlotRef::input(0, 0, k), Read, cs});
+    for (U k = 0; k < 2; ++k) p.uses.push_back({SlotRef::input(2, 0, k), Read, cs});
     q.name = "back", q.kind = gpu::PassKind::Copy;
     q.uses = {{SlotRef::own(2), Read, copy}, {SlotRef::output(), Write, copy}};
     f.passes = {p, q};
@@ -147,8 +149,9 @@ void register_study(Registry& r, std::shared_ptr<Ask> ask) {
     U at = 3;
     if (ask->lamp_scene) p.lamp_scene = e->handle(c.uses[at++][0]), p.scenes |= 1;
     if (ask->sky_scene) p.sky_scene = e->handle(c.uses[at++][0]), p.scenes |= 2;
+    p.k = e->handle(c.uses[at][0]), p.s = e->handle(c.uses[at + 1][0]), p.more = e->handle(c.uses[at + 2][0]), p.others = e->address(c.uses[at + 3][0]);
+    p.ow = e->handle(c.uses[at + 4][0]), p.radiance = e->handle(c.uses[at + 5][0]);
     if (!ask->light) {
-      p.k = e->handle(c.uses[at][0]), p.s = e->handle(c.uses[at + 1][0]), p.more = e->handle(c.uses[at + 2][0]), p.others = e->address(c.uses[at + 3][0]);
       e->dispatch(c.pipelines[0], &p, sizeof p, ask->blocks[0], ask->blocks[1]);
     } else {
       for (; p.from < ask->points.size(); p.from += kGroup) e->dispatch(c.pipelines[1], &p, sizeof p, kGroup / 64, 1);
@@ -192,14 +195,14 @@ std::map<Which, U> names(const scene::Scene3& s) {
   return out;
 }
 
-struct Kept {  // of a point, 32 bytes; then for each LATER a Light
+struct Kept {  // of a point, 48 bytes; then for each LATER a Light
   float px[2];
   std::uint16_t draw, word;  // draw: 65535 none, 65534 a copy's; word: SeenAt's, and 512 it wears a shader, 1024 a painted one, 2048 has images
   float depth, side;
   std::uint16_t metal, rough;  // of 65535
-  U normal, flat;
+  U normal, flat, colour[2], gloss[2];
 };
-static_assert(sizeof(Kept) == 32);
+static_assert(sizeof(Kept) == 48);
 
 TEST(Package, LightOverTime) {
   gpu::DeviceOptions options = gpu::testkit::options();
@@ -211,7 +214,9 @@ TEST(Package, LightOverTime) {
   std::ofstream says(args.at(1) + ".json"), out(args.at(1) + ".bin", std::ios::binary);
   const std::int64_t every = std::stoll(args.at(2));
   std::vector<std::int64_t> later;
-  std::stringstream list(args.size() > 3 ? args[3] : "0,-1,1,-2,2,-4,4,-8,8,-16,16,-32,32");
+  // Or the ends of the intervals of 2, 4, 8 .. frames, on a grid of the film's, that each frame lies in.
+  const bool grid = args.size() <= 3 || args[3] == "grid";
+  std::stringstream list(grid ? "0" : args[3]);
   for (std::string p; std::getline(list, p, ',');) later.push_back(std::stoll(p));
   std::int64_t first = every / 2, last = scene->duration() - 1;
   if (args.size() > 4) first = std::stoll(args[4]), last = std::stoll(args[4].substr(args[4].find('-') + 1));
@@ -238,6 +243,11 @@ TEST(Package, LightOverTime) {
   }
   const auto preset = source::make_preset("master-1080p", *registry, *dev, [&](schema::PresetT& p) {
     p.settings->output_width = ask->width, p.settings->output_height = ask->height, p.settings->shutter_steps = 1, p.settings->shutter_angle = 360;
+    // As many rays as the engine's own passes have a form for.
+    for (auto& line : p.class_preferences) {
+      if (line->node == shadows::kLampSharesKind) line->implementations = {"shared_rays.4.32"};
+      if (line->node == kSkyLight || line->node == kKeyLight) line->implementations = {"1080.32.256"};
+    }
   });
   const auto pipelines = source::begin_pipelines(*registry, *preset, *dev);
   source::Study study;
@@ -257,9 +267,8 @@ TEST(Package, LightOverTime) {
   study.add = [&](GraphBuilder& b, const graph::Seen& seen, const std::shared_ptr<const scene::FrameDescription>& d) {
     std::vector<Input> scenes;
     for (const auto& c : study.casters(d, [&](const ir::Hash& mesh) { return scene->evaluator().resource(mesh).value_or(std::span<const std::uint8_t>{}).size(); })) scenes.push_back(Input::of(rays::add_scene(b, *c)));
-    std::vector<Input> surfaces;
-    if (!ask->light) surfaces.push_back(Input::of(b.add(view3d::kSurfaces, seen.what, {seen.surfaces})));
-    return b.add(kStudy, {Value::u32(++ask->nonce)}, {surfaces, scenes});
+    const std::vector<Input> surfaces{Input::of(b.add(view3d::kSurfaces, seen.what, {seen.surfaces}))};
+    return b.add(kStudy, {Value::u32(++ask->nonce)}, {surfaces, scenes, {seen.view}});
   };
   source::study() = &study;
   const auto store = std::make_shared<view3d::TestStore>(*dev);
@@ -299,6 +308,11 @@ TEST(Package, LightOverTime) {
   };
   U nth = 0;
   for (std::int64_t f = first; f <= last; f += every, ++nth) {
+    if (grid) {
+      later = {0};
+      for (const std::int64_t of : {2, 4, 8, 16, 32})
+        for (const std::int64_t n : {f / of * of - f, f / of * of + of - f}) if (std::ranges::find(later, n) == later.end()) later.push_back(n);
+    }
     ask->light = false, ask->points.clear();
     // The blocks go about from frame to frame, a multiple of eight.
     ask->block[0] = 8 * (nth * 5 % (ask->across / 8)), ask->block[1] = 8 * (nth * 3 % (ask->across / 8));
@@ -319,7 +333,7 @@ TEST(Package, LightOverTime) {
     for (std::size_t k = 0; k < seen.size(); ++k) {
       const SeenAt& o = seen[k];
       Kept& to = kept[k];
-      to = {{o.px[0], o.px[1]}, 65535, std::uint16_t(o.word), o.depth, o.side, 0, 0, 0, 0};
+      to = {{o.px[0], o.px[1]}, 65535, std::uint16_t(o.word), o.depth, o.side, 0, 0, 0, 0, {o.colour[0], o.colour[1]}, {o.gloss[0], o.gloss[1]}};
       if (!o.triangle) continue;
       const U draw = chunks[1 + std::min((o.triangle - 1) >> (chunks[0] & 31), chunks[0] >> 5)];
       draws[k] = draw >= s.draw_count ? 65534 : draw;

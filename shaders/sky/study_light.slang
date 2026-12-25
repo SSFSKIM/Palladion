@@ -5,6 +5,7 @@
 #include "../light/lamps.slang"
 #include "parts.slang"
 
+uint two(float2 v) { return packHalf2x16(v); }
 struct AroundLight { float4 overhead, horizon, ground, fill, lean; };
 struct Seen {
     float3 at;      // relative to the frame's origin
@@ -15,6 +16,7 @@ struct Seen {
     uint word;      // the pixel's surfaces, the first one's samples << 4, lit << 8
     float2 px;
     float side, off;
+    uint2 colour, gloss;  // halves: the pixel's, and what of it is mirrored; alpha: all of one surface
 };
 struct Point {
     float3 at;
@@ -35,6 +37,10 @@ struct Light {
     float2 px;      // where the frame sees the point
     uint seen;      // 1: it does
     uint open;      // halves: luminance of the lamps with nothing in the way; of sky and fill
+    // What the frame's own picture has there, of the pixels about it that are one surface and that one: halves, alpha the weight they have.
+    uint2 colour, gloss;
+    uint2 sharp;    // the colour by Catmull and Rom's sixteen, where all are; else as `colour`
+    uint2 pad;
 };
 struct Study {
     SurfaceCamera camera;
@@ -62,6 +68,8 @@ struct Push {
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
     uint4* others;
+    DescriptorHandle<Texture2D<float4>> ow;
+    DescriptorHandle<Texture2D<float4>> radiance;
     uint from, scenes;    // of the points; 1: lamps' scene is there, 2: the sky's
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
@@ -77,6 +85,12 @@ void csPoints(uint3 id : SV_DispatchThreadID) {
     const Surfaces v = { g.others, g.k, g.s, g.more };
     const uint count = all(p < uint2(f->camera.width, f->camera.height)) ? surfaceCount(v, int2(p)) : 0u;
     o.px = float2(p) + .5;
+    const float4 gloss = g.ow.Load(int3(int2(p), 0)), sum = g.radiance.Load(int3(int2(p), 0));
+    const bool whole = count == 1u && (surfaceAt(v, int2(p), 0u).samples == 15u);
+    // Where the light is display-linear the first picture has it, and nothing is mirrored.
+    const bool own = all(sum.rgb == 0.0);
+    o.colour = uint2(two((own ? gloss : sum).rg), two(float2((own ? gloss : sum).b, whole ? 1.0 : 0.0)));
+    o.gloss = own ? 0u : uint2(two(gloss.rg), two(float2(gloss.b, 0.0)));
     if (count != 0u) {
         const Surface s = surfaceAt(v, int2(p), 0u);
         const SurfaceCamera c = f->camera;
@@ -94,8 +108,49 @@ void csPoints(uint3 id : SV_DispatchThreadID) {
     g.seen[(b.y * f->blocks.x + b.x) * 64u + (id.y % 8u) * 8u + id.x % 8u] = o;
 }
 
-uint two(float2 v) { return packHalf2x16(v); }
 static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
+
+// Whether pixel `q` is one surface, and that one: `at` and `flat` of its plane there, `side` a pixel's.
+bool sameThere(Surfaces v, SurfaceCamera c, int2 q, float3 at, float3 flat, float side) {
+    if (any(q < 0) || any(q >= int2(c.width, c.height)) || surfaceCount(v, q) != 1u) return false;
+    const Surface s = surfaceAt(v, q, 0u);
+    if (s.samples != 15u || dot(s.flat, flat) < .9) return false;
+    return abs(dot(surfacePoint(&g.study->camera, q, s) - at, flat)) < 1.5 * side;
+}
+void readThere(Study* f, float2 px, float3 at, float3 flat, inout Light o) {
+    const Surfaces v = { g.others, g.k, g.s, g.more };
+    const SurfaceCamera c = f->camera;
+    const float side = c.perspective != 0.0 ? c.pixel * dot(at - c.origin, f->ahead.xyz) : c.pixel;
+    const float2 t = px - .5, base = floor(t), w = t - base;
+    float3 sum = 0.0, gloss = 0.0;
+    float all4 = 0.0;
+    for (uint k = 0; k < 4; ++k) {
+        const int2 d = int2(k & 1u, k >> 1), q = int2(base) + d;
+        const float2 one = select(d == 1, w, 1.0 - w);
+        const float weight = one.x * one.y;
+        if (weight < 1e-3 || !sameThere(v, c, q, at, flat, side)) continue;
+        const float4 beside = g.ow.Load(int3(q, 0)), whole = g.radiance.Load(int3(q, 0));
+        const bool own = all(whole.rgb == 0.0);
+        sum += weight * (own ? beside : whole).rgb, gloss += own ? 0.0 : weight * beside.rgb, all4 += weight;
+    }
+    if (all4 > 0.0) sum /= all4, gloss /= all4;
+    o.colour = uint2(two(sum.rg), two(float2(sum.b, all4))), o.gloss = uint2(two(gloss.rg), two(float2(gloss.b, 0.0)));
+    o.sharp = o.colour;
+    if (all4 < .998) return;
+    float4 a[2];
+    const float4 cube[2] = { float4(1.0, w.x, w.x * w.x, w.x * w.x * w.x), float4(1.0, w.y, w.y * w.y, w.y * w.y * w.y) };
+    [ForceUnroll] for (uint i = 0; i < 2; ++i)
+        a[i] = float4(dot(cube[i], float4(0, -.5, 1, -.5)), dot(cube[i], float4(1, 0, -2.5, 1.5)), dot(cube[i], float4(0, .5, 2, -1.5)), dot(cube[i], float4(0, 0, -.5, .5)));
+    float3 more = 0.0;
+    for (uint y = 0; y < 4; ++y)
+        for (uint x = 0; x < 4; ++x) {
+            const int2 q = int2(base) + int2(x, y) - 1;
+            if (!sameThere(v, c, q, at, flat, side)) return;
+            const float4 beside = g.ow.Load(int3(q, 0)), whole = g.radiance.Load(int3(q, 0));
+            more += a[0][x] * a[1][y] * (all(whole.rgb == 0.0) ? beside : whole).rgb;
+        }
+    o.sharp = uint2(two(more.rg), two(float2(more.b, 1.0)));
+}
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -168,6 +223,7 @@ void csLight(uint3 id : SV_DispatchThreadID) {
         float hit;
         const float far = length(eye - p.at);
         const float3 start = p.at + (dot(toEye, p.flat) > 0.0 ? p.flat : -p.flat) * p.off * 2.0;
+        readThere(f, o.px, p.at, p.flat, o);
         o.seen = dot(toEye, p.flat) > 0.0 && ((g.scenes & 2u) == 0u || !stopped<false>(g.skyScene, start, toEye, far - 4.0 * p.off, f->mask, hit)) ? 1u : 0u;
     }
     g.light[at] = o;
