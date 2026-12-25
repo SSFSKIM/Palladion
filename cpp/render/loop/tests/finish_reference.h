@@ -43,6 +43,8 @@ std::vector<std::uint32_t> records_of(std::uint32_t width, std::uint32_t height,
 std::vector<Glowing> glowing(const Light& l, double level);
 
 Light glow_defined(std::uint32_t width, std::uint32_t height, const std::vector<Glowing>& px, double bloom, double halation);
+/// What a veil of `glare` adds at each pixel: finish.h's rule itself, light by light. `half_height` as FinishFrame's.
+Light veil_defined(const Light& l, double glare, double half_height);
 Light glow_gridded(std::uint32_t width, std::uint32_t height, const std::vector<std::uint32_t>& records, double bloom, double halation);
 
 double encode(double light);

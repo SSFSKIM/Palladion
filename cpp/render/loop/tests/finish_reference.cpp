@@ -175,6 +175,40 @@ Light glow_defined(U width, U height, const Field& px, double bloom, double hala
   return out;
 }
 
+Light veil_defined(const Light& l, double glare, double half_height) {
+  struct One {
+    std::array<double, 3> to;
+    Rgb3 light;
+  };
+  const double per = 2 * half_height / l.height;
+  const auto direction = [&](U x, U y) {
+    const std::array<double, 3> v{(x + 0.5 - l.width / 2.0) * per, (y + 0.5 - l.height / 2.0) * per, 1};
+    const double n = std::sqrt(v[0] * v[0] + v[1] * v[1] + 1);
+    return std::array{v[0] / n, v[1] / n, 1 / n};
+  };
+  std::vector<One> lights;
+  for (U y = 0; y < l.height; ++y)
+    for (U x = 0; x < l.width; ++x) {
+      Rgb3 v = l.at(x, y);
+      const double m = std::max({v[0], v[1], v[2]});
+      if (m <= 1) continue;
+      const auto to = direction(x, y);
+      for (double& c : v) c *= (m - 1) / m * per * per * std::pow(to[2], 3);
+      lights.push_back({to, v});
+    }
+  Light out(l.width, l.height);
+  rows(int(l.height), [&](int y) {
+    for (U x = 0; x < l.width; ++x) {
+      const auto at = direction(x, U(y));
+      for (const One& o : lights) {
+        const double chord = std::hypot(at[0] - o.to[0], at[1] - o.to[1], at[2] - o.to[2]), a = 2 * std::asin(chord / 2) * 57.29577951308232;
+        for (std::size_t c = 0; c < 3; ++c) out.at(x, U(y))[c] += glare * 10 * o.light[c] / (a * a + 0.0625);
+      }
+    }
+  });
+  return out;
+}
+
 Light glow_gridded(U width, U height, const std::vector<U>& records, double bloom, double halation) {
   constexpr int kPad = 2;
   const double tall = height / 1080.0;

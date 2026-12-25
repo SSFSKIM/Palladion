@@ -46,6 +46,7 @@ struct Veil {
     uint look;              // 0: none, or 1 more than look_light.slang's
     float perPixel;         // a pixel's size there, one unit ahead of the eye
     float rest;             // of all widths past the last of `wide`
+    uint pad;
     float2 wide[VEIL_WIDE];  // each width: what the squared angle in degrees is multiplied by in its power of e, and its height for light over one steradian
     Kernel narrow;          // its two narrow widths, one in x and one in y, each with its share
 };

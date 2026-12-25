@@ -184,6 +184,55 @@ TEST(FinishGpu, TheGlowIsThatOfItsDefinition) {
   EXPECT_LE(m.codes, 4.0);
 }
 
+// Lights from a thousandth of a frame to a fifth of it, one of them on the frame's edge, through the lens that is meant where
+// none is said, a wide one and a long one.
+TEST(FinishGpu, AVeilFallsByTheAngle) {
+  PLD_GPU_OPEN(dev, tk::options());
+  World w{*dev, {}};
+  struct Case {
+    U width, height;
+    float half_height;
+  };
+  for (const Case& c : {Case{960, 540, .2f}, Case{960, 540, 1}, Case{960, 540, .05f}, Case{640, 1080, .2f}})
+    for (int which = 0; which < 3; ++which) {
+      Light l(c.width, c.height, {0.01, 0.01, 0.01});
+      const auto lamp = [&](double x, double y, double r, Rgb3 v) {
+        for (U j = 0; j < c.height; ++j)
+          for (U i = 0; i < c.width; ++i)
+            if (std::hypot(i + 0.5 - x, j + 0.5 - y) < r) l.at(i, j) = v;
+      };
+      if (which == 0) lamp(301.5, 200.5, 1, {60'000, 50'000, 40'000});
+      if (which == 1) lamp(301, 300, 9, {420, 400, 470}), lamp(2, 100, 6, {900, 200, 100});
+      if (which == 2) lamp(310, 280, 0.1 * c.height, {5, 4, 3});
+      reference::round_to_halves(l);
+      FinishShot s;
+      s.light = &l;
+      s.finish.glare = 0.02f;  // so that nearly nothing of it ends at white
+      s.frame.bits = 24, s.frame.half_height = c.half_height;
+      s.prepare();
+      const Light veil = reference::veil_defined(l, 0.02, double(c.half_height)), got = w.light(s);
+      // Beside the light, whose glow is another's to draw.
+      double least = 9, most = 0, brightest = 0;
+      for (U y = 0; y < c.height; ++y)
+        for (U x = 0; x < c.width; ++x) {
+          bool beside = true;
+          for (int j = -12; j <= 12 && beside; j += 3)
+            for (int i = -12; i <= 12; i += 3) {
+              const int px = int(x) + i, py = int(y) + j;
+              if (px >= 0 && py >= 0 && px < int(c.width) && py < int(c.height) && l.at(U(px), U(py))[0] > 1) beside = false;
+            }
+          const double want = veil.at(x, y)[0];
+          if (!beside || want > .9 || want < 1e-5) continue;
+          const double by = (got.at(x, y)[0] - l.at(x, y)[0]) / want;
+          least = std::min(least, by), most = std::max(most, by), brightest = std::max(brightest, want);
+        }
+      std::printf("[finish] a veil at %ux%u, half height %.2f, lights %d: %.3f to %.3f of the rule's, which goes up to %.4f\n", c.width, c.height, double(c.half_height), which, least, most, brightest);
+      EXPECT_GT(least, .9);
+      EXPECT_LT(most, 1.1);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(FinishGpu, EveryOutputCodesThePictureThatIsStored) {
   PLD_GPU_OPEN(dev, tk::options());
   World w{*dev, {}};
@@ -207,7 +256,7 @@ TEST(FinishGpu, EveryOutputCodesThePictureThatIsStored) {
   }
   for (const Extent2 e : {Extent2{161, 97}, Extent2{66, 302}, Extent2{1366, 48}}) {
     const Light l = picture(e.width, e.height);
-    for (int variant = 0; variant < 5; ++variant) {
+    for (int variant = 0; variant < 7; ++variant) {
       FinishShot s;
       s.light = &l;
       s.finish = everything();
@@ -215,8 +264,10 @@ TEST(FinishGpu, EveryOutputCodesThePictureThatIsStored) {
       if (variant == 2) s.finish = {}, s.finish.bloom = 0.1f;               // no grain, no grade
       if (variant == 3) s.finish = {}, s.finish.grain = 0.02f;
       if (variant == 4) s.finish = {}, s.frame.above_white = true;             // the bend alone
+      if (variant == 5) s.finish = {}, s.finish.glare = 1;
+      if (variant == 6) s.finish.glare = 1;
       s.frame.grain_seed = finish_seed(variant);
-      if (variant % 2 == 0 && variant < 4) s.fixed = overlay(e.width, e.height);
+      if (variant % 2 == 0 && variant != 4) s.fixed = overlay(e.width, e.height);
       s.prepare();
       if (variant == 2) s.records = reference::records_of(e.width, e.height, reference::glowing(l, 0));
       const auto both = [&](const FinishOutputs& o, OutputKind k) {
@@ -297,6 +348,8 @@ TEST(FinishGpu, StartsFromNothingWithoutAJump) {
   near("bloom from a level", f);
   f = {}, f.halation = 1e-5f;
   near("halation", f);
+  f = {}, f.glare = 1e-5f;
+  near("glare", f);
   f = {}, f.contrast = 1.0001f;
   near("contrast", f);
   f = {}, f.saturation = 1.0001f;

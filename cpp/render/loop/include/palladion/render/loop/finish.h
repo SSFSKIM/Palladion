@@ -131,17 +131,18 @@ struct alignas(8) SpreadBlock {
 static_assert(sizeof(SpreadKernel) == 112 && sizeof(SpreadBlock) == 432);
 inline constexpr std::uint32_t kVeilWide = 8;
 /// finish_spread.slang's Veil.
-struct VeilBlock {
+struct alignas(8) VeilBlock {
   std::uint32_t extent[2], cells[2];
   std::int32_t grid[3][2];
   std::uint32_t cell;
   float amount;
   std::uint32_t look;
   float per_pixel, rest;
+  std::uint32_t pad;
   float wide[kVeilWide][2];
   SpreadKernel narrow;
 };
-static_assert(sizeof(VeilBlock) == 236);
+static_assert(sizeof(VeilBlock) == 240);
 /// finish_picture.slang's Finish.
 struct alignas(16) FinishRow {
   std::uint64_t picture, glow, smooth, grain, overlay, overlay_tiles;
