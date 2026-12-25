@@ -9,8 +9,9 @@
 
 namespace palladion::render::view3d::lit_step {
 
-enum Port : std::uint32_t { Formulas, Seen, Shares, AllRound, Front, FrontShares, FrontAround };
-/// What a pass that shades from the opaque surfaces reads of the ports from the second to the fourth.
+enum Port : std::uint32_t { Formulas, Seen, Shares, AllRound, Front, FrontShares, FrontAround, Materials };
+inline constexpr char kMaterialsPort[] = "materials";
+/// What a pass that shades from the opaque surfaces reads of the ports from the second to the fourth, and of the last.
 void uses(graph::PassTemplate&, const graph::NodeShape&);
 /// And what one that shades transparent fragments reads of the rest, at `stage`.
 void front_uses(graph::PassTemplate&, const graph::NodeShape&, std::uint32_t stage);
@@ -19,6 +20,13 @@ void front_uses(graph::PassTemplate&, const graph::NodeShape&, std::uint32_t sta
 std::string refusal(const graph::SizeContext&, const FrameData&);
 /// Why a view of the frame is engine.lit3d's to draw and not engine.view3d's, or "".
 std::string needed(const FrameData&);
+/// Whether engine.view3d draws the frame's lamps by whole_lamps.slang, on a Mac: it then has `bytes`, written by `put`, after
+/// its records, of which these are the places of the lamps and of the table, 0 where there is none.
+bool whole(const FrameData&);
+struct WholeAt {
+  std::uint32_t lamps = 0, lobes = 0;
+};
+WholeAt whole_at(const FrameData&, std::uint64_t records);
 
 /// The camera, the lamps and, where the frame has it, the light from all round of one step, with the table that a rectangle
 /// and that light need, `bytes` in all, in memory that the CPU fills.
@@ -27,7 +35,7 @@ std::uint64_t bytes(const FrameData&);
 void put(const FrameData&, std::uint32_t step, std::uint32_t light, std::uint32_t width, std::byte* to);
 /// lamps_of.slang's Lit, which a pass with `uses` and `front_uses` writes before the view's Shaded, and before it, where the
 /// node has any of the last three ports, its Front: so many words of 8 bytes.
-inline constexpr std::uint32_t kLitWords = 20, kFrontWords = 32;
+inline constexpr std::uint32_t kLitWords = 22, kFrontWords = 32;
 template <class Node>
 std::uint32_t head_words(const Node& n) { return kLitWords + (n.inputs.size() <= Front || n.inputs[Front].empty() ? 0 : kFrontWords); }
 std::vector<std::uint64_t> head(const graph::RecordContext&, const gpu::PassEncoder&, const FrameData&, std::uint64_t camera);

@@ -357,7 +357,7 @@ def main() -> int:
                 shutil.copy(log, out / log.name)
     (out / "encode-check.json").write_text(json.dumps(results, indent=2) + "\n")
     for r in results:
-        print(f"encode-check: {r['scene']}: {'pass' if not r['failures'] else 'FAIL'}")
+        print(f"encode-check: {r['scene']}: {'FAIL' if r['failures'] else 'pass'}")
         for f in r["failures"]:
             print(f"encode-check:   {f}")
     return 0 if ok else 1

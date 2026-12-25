@@ -115,7 +115,7 @@ run = '''ctest --preset release -R '^pld_coverage2d_bin_test$' --output-on-failu
 cpp/render/coverage2d/tests/bin_corpus.sh "$PALLADION_GATE_BLOBS"'''
 timeout = 60
 
-# On demand in a booked window: its GPU time beside today's node's.
+# On demand in a booked window: its GPU time, each member's.
 [[job]]
 name = "n5-compose-times"
 hosts = ["mac", "l4"]

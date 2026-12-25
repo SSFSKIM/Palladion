@@ -26,7 +26,7 @@ using namespace std::chrono_literals;
 class LoopPictures final : public PicturePath {
  public:
   explicit LoopPictures(const PictureAsk& a)
-      : mixed_(a.mixed), entity_(a.entity), by_(a.q, a.job, a.settings, a.opening ? LoopRequest::For::Openings : LoopRequest::For::Pictures, a.laps) {
+      : mixed_(a.mixed), entity_(a.entity), opening_(a.opening), by_(a.q, a.job, a.settings, a.opening ? LoopRequest::For::Openings : LoopRequest::For::Pictures, a.laps) {
     if (entity_ && !mixed_.empty()) throw JobError(std::string(a.job) + ": a picture made of two has no entity ids");
     if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
     for (const auto& p : a.packages) packages_.push_back({p.get(), {}, nullptr});
@@ -90,10 +90,10 @@ class LoopPictures final : public PicturePath {
     }
   }
 
-  // The daemon of the loop alone has no other renderer: it says who has.
+  // The daemon of the loop alone has no other renderer: it says who has. Which entity is where, no shadow changes.
   [[noreturn]] void refuse_elsewhere(const std::string& why) const {
     const bool alone = mixed_.empty() && ipc::frame_path_from_env() == ipc::FramePath::Loop;
-    if (!alone && mixed_.empty() && by_.g.device->facts().rays.enabled && !lamp_that_casts(*packages_[0].package->container().package()).empty())
+    if (!alone && !opening_ && mixed_.empty() && by_.g.device->facts().rays.enabled && !lamp_that_casts(*packages_[0].package->container().package()).empty())
       throw JobError(why + "; the present renderer would leave out the shadows of its lights, so it draws it only by name");
     LoopRefusal said(why + (alone ? "; without PALLADION_FRAME_PATH=loop the present renderer draws it" : ""));
     said.of_mixed = !mixed_.empty();
@@ -291,7 +291,7 @@ class LoopPictures final : public PicturePath {
   };
   std::vector<Of> packages_;
   const std::span<const W::MixedFrame> mixed_;  // PictureAsk's
-  const bool entity_;
+  const bool entity_, opening_;
   LoopRequest by_;
   std::unique_lock<std::mutex> threads_{by_.g.threads_use, std::defer_lock};
   PictureMaker m_;

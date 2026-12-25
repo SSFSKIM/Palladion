@@ -67,14 +67,15 @@ def test_each_kind_is_written_with_what_it_states():
 
 def test_a_lamp_casts_where_it_says_so_and_else_as_the_default_has_it(monkeypatch):
     casts = lambda **kw: written(surface(), Light(**kw))[0][0].CastsShadows()
-    for kind in dict(kind="directional"), dict(kind="rectangle", size=(1, 1)):
+    for kind in dict(kind="directional"), dict(kind="rectangle", size=(1, 1)), dict(kind="sky"), dict(kind="environment"):
+        own, other = ("DEFAULT_SHADOWS", "DEFAULT_SKY_SHADOWS")[::-1 if kind["kind"] in ("sky", "environment") else 1]
         for default in False, True:
-            monkeypatch.setattr(lighting, "DEFAULT_SHADOWS", default)
+            monkeypatch.setattr(lighting, own, default), monkeypatch.setattr(lighting, other, not default)
             assert [casts(**kind), casts(**kind, casts_shadows=True), casts(**kind, casts_shadows=False)] == [default, True, False]
 
 
 def test_what_is_not_stated_is_not_in_the_wire_and_reads_as_the_schemas_own(monkeypatch):
-    monkeypatch.setattr(lighting, "DEFAULT_SHADOWS", True)  # the schema's own
+    monkeypatch.setattr(lighting, "DEFAULT_SHADOWS", True), monkeypatch.setattr(lighting, "DEFAULT_SKY_SHADOWS", True)  # the schema's own
     for kind in ("directional", "environment"):
         (t, _), = written(surface(), Light(kind=kind))
         assert not any(t._tab.Offset(at) for at in range(6, 22, 2))  # no field after the kind
@@ -91,8 +92,7 @@ def test_what_is_not_stated_is_not_in_the_wire_and_reads_as_the_schemas_own(monk
     (dict(kind="sky", two_sided=True), "of a rectangle light"), (dict(angular_size=4), "pi radians"),
     (dict(kind="fill", angular_size=0.1), "of a directional light"), (dict(horizon=(1, 1, 1)), "of a sky light"),
     (dict(kind="environment", ground=(1, 1, 1)), "of a sky light"),
-    (dict(kind="sky", casts_shadows=False), "of a directional or rectangle light"),
-    (dict(kind="fill", casts_shadows=True), "of a directional or rectangle light")])
+    (dict(kind="fill", casts_shadows=True), "of a directional or rectangle or sky or environment light")])
 def test_a_light_of_no_such_kind_or_with_anothers_member_is_refused(kw, what):
     with pytest.raises((TypeError, ValueError), match=what):
         Light(**kw)
@@ -291,6 +291,42 @@ def test_a_fill_without_a_colour_reads_the_surfaces_by_their_area():
     assert (m.X(), m.Y(), m.Z(), t.Reach()) == pytest.approx((1, 1, 0, math.sqrt(2)))  # of the larger, which holds the other
     ((t, _),) = written(surface(), Light(kind="fill", color=(1, 1, 1)))
     assert not t.Automatic() and t.MeanColor() is None
+
+
+def test_copies_count_once_for_each_row_that_shows_them():
+    from palladion import expr as X
+    from palladion.core import Copies, Table
+
+    table = Table(1000, step=1)
+    table.constant("size", np.where(np.arange(1000) % 2, 2.0, 1.0))
+    table.constant("which", np.arange(1000) % 2)
+    table.sampled("shown")
+    table.sample({"shown": np.ones(1000)})
+    table.formula("green", X.where(table.row() < 500, 1.0, 0.0))
+    small, large = surface(), surface()
+    small.base_color, large.base_color = (1, 0, 0), (0, table.read("green"), 0)
+    field = Copies(table, small, Group(large), size="size", which="which", shown="shown")
+    ((t, _),) = written(table, field, Light(kind="fill"))
+    c = t.MeanColor()  # of 500 small ones, and of 500 four times as large, half of them green
+    assert t.Area() == pytest.approx(2500, rel=0.03)
+    lifted = 0.35 / (0.2126 * 0.2 + 0.7152 * 0.4)  # as light as a fill's mean is at least
+    assert (c.X(), c.Y(), c.Z()) == pytest.approx((0.2 * lifted, 0.4 * lifted, 0), abs=0.02)
+
+
+def test_the_light_that_nobody_states_is_placed_by_where_copies_stand():
+    from palladion.core import Copies, Table
+    from palladion.core.lighting import _seen, preorder, surfaces
+
+    table = Table(400, step=1)
+    x = np.linspace(-30, 30, 400)
+    table.constant("place", np.stack([x, 0 * x, 5 + 0 * x], axis=1))
+    group = Group(Copies(table, surface(), place="place"))
+    group.translation = (0, 100, 0)
+    order = preorder(group)
+    _, area, middle, reach = surfaces(order)
+    assert area == pytest.approx(400) and middle == pytest.approx((0, 100, 5), abs=1) and 30 < reach < 32
+    at, size = _seen(order)
+    assert tuple(at) == pytest.approx((0, 100, 5), abs=1) and 30 < size < 32
 
 
 def test_metal_sends_nothing_on_evenly_and_dark_things_as_much_as_a_grey():

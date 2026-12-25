@@ -501,6 +501,22 @@ TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
       EXPECT_EQ(without, "");
       EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
     }
+    if (kind == schema::LightKind::Fill) continue;
+    p.pkg->composition->nodes.back()->kind.AsLight()->casts_shadows = false;
+    const auto [open, plain] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+    EXPECT_EQ(open, "");
+    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.sky_now", "engine.lit3d"}) EXPECT_FALSE(plain.contains(one)) << one;
+    // Beside panels, of which one casts, it is a light of the lit way's.
+    for (const bool casts : {true, false}) {
+      const auto panel = p.light(0, schema::LightKind::Rectangle);
+      auto& of = *p.pkg->composition->nodes[panel]->kind.AsLight();
+      of.width = of.height = 1, of.casts_shadows = casts;
+      p.base(panel, schema::PropertyId::Power, eval::test::constant({500}));
+    }
+    const auto [beside, lit] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+    EXPECT_EQ(beside, "");
+    for (const char* one : {"engine.lamp_shares", "engine.lit3d"}) EXPECT_TRUE(lit.contains(one)) << one;
+    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.sky_now"}) EXPECT_FALSE(lit.contains(one)) << one;
   }
 }
 
@@ -734,13 +750,19 @@ TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
 }
 
 // A square that moves for five frames in front of one that stays, both filled and stroked.
-std::shared_ptr<const scene::OpenedScene> flat_scene(bool over_a_mesh = false) {
+std::shared_ptr<const scene::OpenedScene> flat_scene(bool over_a_mesh = false, bool by_a_panel = false) {
   using eval::test::constant;
   using schema::PropertyId;
   eval::test::Package p;
   const auto span = p.frames(10);
   p.t().root = span;
   if (over_a_mesh) p.camera(), p.mesh(0);
+  if (by_a_panel) {
+    const auto panel = p.light(0, schema::LightKind::Rectangle);
+    auto& of = *p.pkg->composition->nodes[panel]->kind.AsLight();
+    of.width = of.height = 1;
+    p.base(panel, PropertyId::Power, constant({900}));
+  }
   const auto still = p.path(0, eval::test::unit_square()), moving = p.path(0, eval::test::unit_square());
   p.base(still, PropertyId::StrokeWidth, constant({.1}));
   p.base(moving, PropertyId::StrokeWidth, constant({.2}));
@@ -878,14 +900,25 @@ TEST_F(PackageTest, IdsAloneAreTheFirstStepsOnly) {
   EXPECT_EQ(alone->graph->nodes().size(), 3u) << "the view, the overlay and their composite";
   ASSERT_EQ(alone->graph->roots().size(), 1u);
   EXPECT_EQ(alone->graph->roots()[0].kind, graph::RootKind::Ids);
+  // Nor does it need a pass for light, not even for that which no other than the lit view draws.
+  const auto by_a_panel = flat_scene(true, true);
+  ASSERT_TRUE(by_a_panel);
+  const auto lit = described(by_a_panel, {1}, {})[0], dark = described(by_a_panel, {1}, {.ids = true, .picture = false})[0];
+  EXPECT_EQ(lit->contexts[0]->description->scene3->lamps.size(), 1u);
+  EXPECT_EQ(nodes(*lit, "engine.lit3d").size(), 1u);
+  EXPECT_FALSE(scene::lit(*dark->contexts[0]->description->scene3));
+  EXPECT_EQ(dark->contexts[0]->description->scene3->draw_count, lit->contexts[0]->description->scene3->draw_count);
+  EXPECT_EQ(nodes(*dark, "engine.view3d").size(), 1u);
+  EXPECT_EQ(dark->graph->nodes().size(), 3u);
   // What stands in the world is drawn there with the overlay, and needs no pass of its own.
   const auto stands = moving_layer(true);
   ASSERT_TRUE(stands);
   const auto layer = described(stands, {7}, {.steps = 4, .ids = true, .picture = false})[0];
   EXPECT_TRUE(layer->contexts[0]->description->world.empty());
-  EXPECT_EQ(layer->contexts[0]->description->overlay[0]->draws.size(), 25u);
+  ir::Diagnostics diag;
+  EXPECT_EQ(layer->contexts[0]->description->overlay[0]->draws.size(), Describer(stands).describe(7, {}, diag)->world.at(0).content->draws.size());
   EXPECT_EQ(nodes(*layer, "engine.overlay2d").size(), 1u);
-  EXPECT_EQ(layer->graph->nodes().size(), 3u);
+  EXPECT_EQ(layer->graph->nodes().size(), 2u) << "the overlay and its composite";
 }
 
 // What an edit's first picture finds of the render before it: another package's, whose content is the same but for an

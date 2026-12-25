@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <span>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -10,6 +11,7 @@
 #include "palladion/render/exprnodes/layout.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/shaders/pld_rays_shaders.h"
 
 namespace palladion::render::rays {
@@ -27,6 +29,10 @@ struct PlacePush {
   std::uint64_t placed, structures, records;
   std::uint32_t count, pad = 0;
 };
+struct CopiesPush {
+  std::uint64_t of, rows, structures, records;
+  std::uint32_t absent, pad = 0;
+};
 struct CornersPush {
   std::uint64_t points, indices, to, flags;
   std::uint32_t cells, row;
@@ -38,6 +44,7 @@ struct FlatPush {
 namespace layout = shaders::push::scene;
 static_assert(layout::gFlat::size == sizeof(FlatPush) && layout::gFlat::offset::cells == offsetof(FlatPush, cells));
 static_assert(layout::gPlace::size == sizeof(PlacePush) && layout::gPlace::offset::count == offsetof(PlacePush, count));
+static_assert(layout::gCopies::size == sizeof(CopiesPush) && layout::gCopies::offset::records == offsetof(CopiesPush, records));
 static_assert(layout::gCorners::size == sizeof(CornersPush) && layout::gCorners::offset::flags == offsetof(CornersPush, flags) &&
               layout::gCorners::offset::cells == offsetof(CornersPush, cells) && layout::gCorners::offset::row == offsetof(CornersPush, row));
 constexpr std::uint32_t kGroup = 64;
@@ -504,20 +511,27 @@ Fragment plan(const NodeShape& n, const PlanContext& pc) {
               pass("scene_rays.place", gpu::PassKind::Compute,
                    {use(SlotRef::own(PlacedAt), Read, kernel), use(SlotRef::own(Named), Read, kernel), use(SlotRef::own(Records), Write, kernel)}),
               pass("scene_rays.build", kBuild, std::move(build))};
+  for (std::uint32_t k = 0; k < n.inputs[1].size(); ++k) f.passes[Place].uses.push_back(use(SlotRef::input(1, std::int32_t(k)), Read, kernel));  // no two alike
   f.passes[Place].cost = cost(pc.device_class, "instances");
   return f;
 }
+
+std::uint64_t copies_at(const Casters& k) { return up(k.placed.size() * sizeof(Placed), 16); }
 
 Sizes sizes(const SizeContext& c) {
   return sized([&](Sizes& s) {
     const Casters& k = data_of(c.frame).casters(c.nodes[0]->params[0].hash);
     const gpu::StructureSizes z = measured(c.device, description(*c.nodes[0]));
-    if (k.placed.size() != c.nodes[0]->params[1].u || k.nodes.size() != c.nodes[0]->inputs[0].size())
+    if (k.instances != c.nodes[0]->params[1].u || k.nodes.size() != c.nodes[0]->inputs[0].size() || k.works.size() != c.nodes[0]->inputs[1].size())
       throw std::invalid_argument("rays: the frame's casters are not the node's");
     if (c.dispatch_limit && (k.placed.size() + kGroup - 1) / kGroup > c.dispatch_limit)
       throw std::invalid_argument("rays: " + std::to_string(k.placed.size()) + " instances, past what one dispatch places");
-    s.slots = {k.placed.size() * sizeof(Placed), k.structures.size() * 8, k.placed.size() * c.device->facts().rays.instanceBytes, z.build};
-    s.counts = {{.name = "instances", .total = k.placed.size()}};
+    std::uint32_t most = 0;
+    for (const CopiesOf& o : k.copies) most = std::max(most, o.rows);
+    if (c.dispatch_limit && (std::uint64_t(most) + kGroup - 1) / kGroup > c.dispatch_limit)
+      throw std::invalid_argument("rays: a table of " + std::to_string(most) + " rows, past what one dispatch places");
+    s.slots = {copies_at(k) + k.copies.size() * sizeof(CopiesOf), k.structures.size() * 8, k.instances * c.device->facts().rays.instanceBytes, z.build};
+    s.counts = {{.name = "instances", .total = k.instances}};
   });
 }
 
@@ -528,6 +542,7 @@ std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
 void cpu(const CpuContext& c) {
   const Casters& k = data_of(c.frame).casters(c.nodes[0]->params[0].hash);
   std::memcpy(c.stream[PlacedAt].data(), k.placed.data(), k.placed.size() * sizeof(Placed));
+  std::ranges::copy(std::as_bytes(std::span(k.copies)), c.stream[PlacedAt].begin() + copies_at(k));
 }
 
 void record(RecordContext& c) {
@@ -556,7 +571,11 @@ void record(RecordContext& c) {
       p.structures = e->address(at(1));
       p.records = e->address(at(2));
       p.count = std::uint32_t(k.placed.size());
-      e->dispatch(c.pipelines[0], &p, sizeof p, (p.count + kGroup - 1) / kGroup);
+      if (p.count) e->dispatch(c.pipelines[0], &p, sizeof p, (p.count + kGroup - 1) / kGroup);
+      for (std::size_t j = 0; j < k.copies.size(); ++j) {
+        const CopiesPush q{p.placed + copies_at(k) + j * sizeof(CopiesOf), e->address(c.uses[3 + k.copies[j].work][0]), p.structures, p.records, c.device.facts().rays.absentInstances};
+        e->dispatch(c.pipelines[1], &q, sizeof q, (k.copies[j].rows + kGroup - 1) / kGroup);
+      }
       break;
     }
     case Build: {
@@ -567,7 +586,7 @@ void record(RecordContext& c) {
       b.into = at(2);
       b.scratch = at(1);
       b.records = at(0);
-      b.count = std::uint32_t(k.placed.size());
+      b.count = k.instances;
       b.named = named;
       e->buildTop(b);
       break;
@@ -601,6 +620,7 @@ void add(Registry& r, Implementation i) {
 void register_rays(Registry& r) {
   register_kinds(r);
   exprnodes::ensure_streams_form(r);
+  rows::ensure_form(r);
   add_form(r, kPartForm, false);
   add_form(r, kSceneForm, true);
   const auto module = shaders::scene();
@@ -638,9 +658,9 @@ void register_rays(Registry& r) {
   {
     Implementation i;
     i.kind = kSceneRays, i.id = "scene_rays";
-    i.forms = {kSceneForm, "", {{kPartForm}}};
+    i.forms = {kSceneForm, "", {{kPartForm}, {rows::kForm}}};
     i.exec.modules = {module};
-    i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csPlace", "rays.place"}};
+    i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csPlace", "rays.place"}, gpu::ComputePipelineDesc{module, "csCopies", "rays.copies"}};
     i.exec.plan = [](std::span<const NodeShape> s, const PlanContext& c) { return whole::plan(s[0], c); };
     i.exec.sizes = whole::sizes, i.exec.outputs = whole::outputs, i.exec.cpu = whole::cpu, i.exec.record = whole::record;
     add(r, std::move(i));

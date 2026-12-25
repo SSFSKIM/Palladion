@@ -61,7 +61,9 @@ EXTRAS = ("palladion.narration", "palladion.runner.measure", "palladion.runner.f
           "palladion.animation.callform", "palladion.timeline.script_state", "palladion.timeline.order",
           "palladion.timeline.settled", "palladion.timeline.asked", "palladion.timeline.regroup",
           "palladion.animation.follows", "palladion.animation.remove", "palladion.layout.moving_in", "ctypes.util",
+          "numpy.ma",  # `np.unique` and others of numpy's load it
           "palladion.mobject.copying", "palladion.graph", "palladion.chart",
+          "palladion.paint.edge", "palladion.paint.grain",
           "palladion_materializer.formats", "palladion_materializer.blobstore",
           "palladion.copies", "palladion.film.ahead", "palladion.film.run", "palladion.results.store")
 

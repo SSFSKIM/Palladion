@@ -67,15 +67,15 @@ requirements and never relaxes a plan.
     whatever starts it. So a command run outside `tools/env`, which never reads this file,
     gets the default.
   - `PALLADION_FRAME_PATH` says who draws a video (`palladion master`, `palladion chunks`,
-    `scene.py --encode`) and a picture (`palladion frame`, `sheet`, `storyboard` and `preview`,
-    a script's own frame and sheets). Unset: the frame loop (C12), and the present
+    `scene.py --encode`) and a picture (`palladion frame`, `sheet`, `storyboard`, `pick` and
+    `preview`, a script's own frame and sheets). Unset: the frame loop (C12), and the present
     renderer for what the loop refuses, which a line with `FRAME_LOOP_REFUSED` in the daemon's
     log says, and of a video standard error and `--json`'s `loop_refused` too. A package that
     only the loop can draw (a gradient, a group that shows as one, a blend mode) has its
     `render` and `keys` by the loop as well. `present`: the
     present renderer. `loop`: the loop alone, whose refusal is an error, and `render` and `keys`
-    are the loop's too, while `pick`, `encode` and `render --entity` are refused there so far:
-    these five are the present renderer's where the variable isn't `loop`. So the
+    are the loop's too, while `encode` is refused there: these three are the present renderer's
+    where the variable isn't `loop`. So the
     render key that `frame` prints isn't the one `keys` gives; its `renderer` says who drew.
     The loop keeps no frame cache. One daemon serves unset and
     `present`; `loop` has its own, by its socket's name, and `palladion daemon status` and
@@ -408,6 +408,9 @@ landing is admitted on.
 2. Before landing:
    - merge `main` into the branch and push;
    - get a clean milestone review;
+   - run `tools/gate run landing-frames` and read its two reports: which frames of its set changed since the landing on `main`,
+     and whether towards the exact picture. A change that no row declares is traced first
+     (`python3 tests/landing/frames.py --before REF|CHECKOUT --after REF|CHECKOUT SCENE` compares any two trees);
    - with a clean worktree at the pushed head, run `tools/gate run premerge --post`. It
      sets the commit statuses `premerge (mac)`, `premerge (l4)` and `premerge (cross)`
      on that exact commit;

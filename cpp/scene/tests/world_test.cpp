@@ -440,6 +440,7 @@ TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
     }
     ASSERT_FALSE(testing::Test::HasFailure()) << "seed " << seed;
   }
+  if (kSanitized) return;  // the reduced corpus has too few scenes for these shares
   EXPECT_GT(world, shown / 4) << "of " << shown;
   EXPECT_GT(kept, shown / 20) << "of " << shown;
 }
@@ -699,6 +700,28 @@ TEST(SceneWorld, LaidFlatItsDrawsLieWhereTheLayersAreSeen) {
   plain.square(plain.view);
   const auto d = described(opened(plain, 2), 0);
   EXPECT_EQ(laid_flat(d), d);
+}
+
+// Whose a pixel is, neither a lamp nor an author's shader decides: without them a frame is the plain one, by its hash too.
+TEST(SceneWorld, WithoutLightItsSurfacesAreThePlainOnes) {
+  World plain, lit_too;
+  for (World* w : {&plain, &lit_too}) w->s.mesh(0);
+  lit_too.s.light();
+  const auto want = described(opened(plain, 2), 0), lamp = described(opened(lit_too, 2), 0);
+  ASSERT_TRUE(want && lamp && want->scene3 && lamp->scene3);
+  ASSERT_EQ(lamp->scene3->lamps.size(), 1u);
+  EXPECT_EQ(without_light(want), want);
+  EXPECT_EQ(without_light(lamp)->scene3->hash, want->scene3->hash);
+  auto worn = std::make_shared<FrameDescription>(*want);
+  auto surfaces = std::make_shared<Scene3>(*want->scene3);
+  BlockArray<Draw3> draws = surfaces->runs.at(0).run->draws;
+  draws.at(0).shader = std::make_shared<const ShaderCall>();
+  surfaces->runs[0].run = make_run3(std::move(draws));
+  worn->scene3 = surfaces;
+  ASSERT_TRUE(worn->scene3->runs[0].run->shaded);
+  const auto got = without_light(worn);
+  EXPECT_FALSE(got->scene3->runs[0].run->shaded);
+  EXPECT_EQ(got->scene3->hash, want->scene3->hash);
 }
 
 }  // namespace

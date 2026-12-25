@@ -12,7 +12,8 @@ struct Find {
     BumpCounter* pool;    // of `rest`, in words
     uint4* rest;
     uint2 origin, end;    // px: a multiple of eight, and where the picture or the chunk ends
-    uint from, pad;       // the first triangle's number that it looks for: what a sample sees before that is none
+    uint from, copies;    // the first triangle's number that it looks for, of the scene's own and of the copies' after them: what a
+                          // sample sees before that is none
     DescriptorHandle<Texture2DMS<uint>> ids;
     DescriptorHandle<WTexture2D<uint2>> k;
     DescriptorHandle<WTexture2D<uint2>> s;
@@ -22,7 +23,7 @@ struct Find {
 
 struct Found {
     float3 at, normal, flat;  // sums over its samples, of unit normals
-    uint samples, first, draw;
+    uint samples, first, draw, place;  // the place: two copies of one draw are two surfaces
 };
 
 // Towards the camera from a point.
@@ -67,9 +68,10 @@ static const float kApart = 0.1;
 
 void find(int2 p) {
     uint id[4], covered = 0;
+    const uint scene = (g.shaded->count + g.shaded->pictures) << g.shaded->bits;  // its last number
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         id[s] = loadMS(g.ids, p, int(s));
-        if (id[s] < g.from) id[s] = 0u;
+        if (id[s] < g.copies && (id[s] < g.from || id[s] > scene)) id[s] = 0u;
         if (id[s] != 0u) covered |= 1u << s;
     }
     if (covered == 0u) {
@@ -98,7 +100,7 @@ void find(int2 p) {
         const Seen v = seenOf(which, chunk);
         Found t;
         t.at = 0.0, t.normal = 0.0, t.flat = 0.0, t.samples = 0u;
-        t.first = firstbitlow(todo), t.draw = chunk.draw;
+        t.first = firstbitlow(todo), t.draw = chunk.draw, t.place = chunk.place;
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
             if (id[s] == which) {
                 const float3 w = v.t.shares(float2(p) + kSurfaceSamples[s], pictureSize());
@@ -112,7 +114,7 @@ void find(int2 p) {
         const float near = kNear * camera->pixel * (camera->perspective != 0.0 ? depthAt(mean) : 1.0);
         uint k = 0;
         for (; k < count; ++k)
-            if (found[k].draw == t.draw && dot(normalize(found[k].normal), normal) > kAlike &&
+            if (found[k].draw == t.draw && found[k].place == t.place && dot(normalize(found[k].normal), normal) > kAlike &&
                 abs(dot(mean - found[k].at / float(countbits(found[k].samples)), normalize(found[k].flat))) < near) break;
         if (k == count) {
             found[count++] = t;
