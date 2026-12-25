@@ -61,7 +61,8 @@ def test_it_dims_turns_and_takes_a_colour_over_time():
 
 
 def test_a_sky_may_be_seen_and_mirrored_and_light_nothing_and_its_suns_with_it():
-    plain, kept = P.Scene(sky="#9db8d8"), P.Scene(sky=P.Sky("#9db8d8", diffuse=0))
+    plain, kept = P.Scene(sky="#9db8d8"), P.Scene(sky="#9db8d8")
+    kept.sky.diffuse = 0
     assert kept.sky.diffuse == 0 and (kept.sky.specular, plain.sky.diffuse) == (1, 1)
     words = {fb.PropertyId.LightDiffuse, fb.PropertyId.LightSpecular}
     assert not words & plain.sky.node._props.keys() and words & kept.sky.node._props.keys() == {fb.PropertyId.LightDiffuse}

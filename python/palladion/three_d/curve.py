@@ -186,9 +186,9 @@ class Curve3D(SurfaceHandle):
 
         def below(shape, key):
             part = Surface(mesh=shape.mesh, casts_shadows=node.casts_shadows, key=key, type_name="Stretch")
-            part.base_color, part.metalness, part.roughness = whole["base_color"], whole["metalness"][0], whole["roughness"][0]
-            if whole["specular"] != (1.0,):
-                part.specular = whole["specular"][0]
+            part.base_color = whole["base_color"]
+            for name in ("metalness", "roughness", "specular"):
+                setattr(part, name, whole[name][0])
             part.shader = node.shader
             node.add(part)
             return part
