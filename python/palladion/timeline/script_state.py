@@ -548,9 +548,11 @@ class ScriptState:
         self._schedule: list = []  # (the play, the item) of each updater item, in order
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
+        self.drawn: dict = {}  # id(handle) -> `mobject.pose.Drawn`, of what a play or a line drew as another object
         self.in_layers: dict[int, tuple] = {}  # id(a part of a layer) -> (it, the last item that changed it)
         self.unseen: set[int] = set()  # and of what those sources are made of, which is not what is drawn any more
         self.redrawn: set[int] = set()  # ids of what a morph draws from here on, by nodes of its own
+        self.outlines: dict = {}  # what the outline of each path that follows values depends on (`mapped._joined`)
         self.plays = 0  # the plays applied
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
         self.frame = None  # the camera's frame after them, `((x, y), height)`; None: as authored
@@ -692,13 +694,14 @@ class ScriptState:
                     stack.append(read.node)
         return False
 
-    def resolve_controls(self, roots, writing=None):
+    def resolve_controls(self, roots, writing=None, known=None):
         """Fold only tracker components proved constant at this cut. Like
         the compiler, follow the read, even for an implicit tracker with
         no explicit handle on stage. An updater can write a different
         handle through a closure: before admission there is no write set.
         A lowered play supplies the affected node IDs in writing (possibly
-        empty); a plain read supplies no such authority."""
+        empty); a plain read supplies no such authority. `known`, a dictionary the caller keeps, carries what was found from
+        one call to the next at the same cut."""
         from palladion import expr as X
         from palladion.core import Tracker
         from palladion.mobject.handle import Mobject, take
@@ -706,7 +709,7 @@ class ScriptState:
 
         if self._updater_seen or self.updated:
             return roots
-        held = {}
+        held = {} if known is None else known.setdefault("held", {})
         from_read = writing is None
         if from_read:
             writing = ()
@@ -747,7 +750,7 @@ class ScriptState:
             held[key] = v
             return v
 
-        return X.replace_leaves(roots, resolve)
+        return X.replace_leaves(roots, resolve, done=None if known is None else known.setdefault("done", {}))
 
     def mark_unknown(self, h, item, why: str, *, reads=None, remedy: str = "") -> None:
         """`h`'s family, and every owner above it, end the play in a state not known here
@@ -759,6 +762,15 @@ class ScriptState:
         for real in reachable([h]):
             self._mark(real, mark)
         self._mark_above(h, mark)
+        self._mark_worn(h, _Unknown(item, why, _PAINT, remedy) if _paints_only(item) else mark)
+
+    def _mark_worn(self, h, mark: _Unknown) -> None:
+        """A group that wears another answers for what it holds, which `h` no longer is as it was."""
+        from .regroup import above
+
+        for group in above(h)[1:] if self.worn else ():
+            if id(group) in self.worn:
+                self._mark(group, mark)
 
     def _mark(self, real, mark: _Unknown, marks=None) -> None:
         marks = self.unknown if marks is None else marks
@@ -790,6 +802,8 @@ class ScriptState:
             if h.node is None and (shadow := self.memo.pop(id(h), None)) is not None:
                 vars(h).update(_style=dict(shadow._style), _background=dict(shadow._background), _z_index=shadow._z_index,
                                _visible=vars(shadow).get("_visible", True))
+                self.worn.discard(id(h))  # it answers by its members again, each of which that play left unknown
+                self.drawn.pop(id(h), None)
         self._introductions = [old.get(id(h), h) for h in self._introductions]
         if self._occupants is not None:
             self._occupants = SequentialSlots(self._scene()._manim, self, [
@@ -1408,6 +1422,11 @@ class ScriptState:
                 if "_placements" not in vars(item):
                     raise
                 return _Leaf(item, _Decision.unknown("puts back a layout one of whose items a play replaced"), place, item, end)
+        if "_placements" in vars(item):
+            from palladion.mobject.pose import unsettled
+
+            if why := unsettled(item):
+                return _Leaf(now, _Decision.unknown(why), place, item, end)
         return _Leaf(now, self._decide(now, end), place, item, end)
 
     def _leaves(self, item, out: list, *, end, place=None) -> None:
@@ -1907,8 +1926,11 @@ class ScriptState:
             if not follows:
                 self.redrawn.add(id(h))
             lost = self._wears(h, new, item)
+            if item._result_source is not None:
+                self._drew(item, h, new)
             if h.node is not None:
                 self.memo[id(h.node)] = new.node
+            self._mark_worn(h, _Unknown(item, f"gives {h!r} another shape, in a group that an earlier play drew as another object"))
             mark = self.unknown.get(id(h))
             if follows and mark is not None and (mark.reads is _POINTS or item._unplaced):
                 if mark.fields:
@@ -1918,6 +1940,12 @@ class ScriptState:
             if lost is not None:
                 self._mark(h, lost)
             self.pinned.append(h)
+
+    def _drew(self, item, h, now) -> None:
+        from palladion.mobject.pose import Drawn, places
+
+        by, was = item._made_seq, self.drawn.get(id(h))
+        self.drawn[id(h)] = Drawn(by, places(now), by if "_read_at_line" not in vars(item) else was and was.of)
 
     def _wears(self, h, new, item) -> _Unknown | None:
         """`new` is `h`'s shadow from here on, in its groups too, and in the slot it has in a layout. What it was given
@@ -1967,12 +1995,14 @@ class ScriptState:
             self._mark(real, mark)
         self.redrawn.update(id(x) for x in reachable([source]))
         self._mark_above(source, mark)
+        self._mark_worn(source, mark)
         self.unknown.pop(id(source), None)  # what an earlier play left unknown of it is overwritten
         self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "
                                           "this build does not follow at the script's line", _POINTS))
         if (lost := self._wears(source, worn, item)) is not None:
             self._mark(source, lost)
         self.worn.add(id(source))
+        self._drew(item, source, worn)
         self.unseen.update(map(id, reachable([source])))
         self.pinned.append(source)
 

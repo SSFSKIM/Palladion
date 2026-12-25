@@ -42,6 +42,7 @@
 #include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
 #include "form_ground.h"
+#include "palladion/ir/footage.h"
 
 namespace palladion::eval {
 
@@ -277,7 +278,8 @@ struct PaintPrep {
   std::int32_t common = -1;          // the nearest node above both, or the user where it holds the source; -1 for none
   bool placed = false;               // it, its user, or a node above one of them, may be ordered by another
   bool tinted = false, inverse = false, pixelated = false;
-  ir::Hash data;                     // an ImagePaint's
+  ir::Hash data;                     // an ImagePaint's; zero for one that shows a Footage
+  std::uint32_t footage = 0xFFFFFFFFu;  // the node
   std::array<std::uint32_t, 2> size{};
   std::vector<std::uint32_t> stops;  // its GradientStop nodes
   EvaluatedPaint::Field light;       // a FieldPaint's, but for its weights, offset and softness
@@ -504,6 +506,14 @@ struct NodePrep : SourcePrep {
     bool time = false;               // the rows change by themselves as time goes on
   };
   std::shared_ptr<const CopiesPrep> copies;
+  /// A Footage (package.fbs): its file and the names of its pictures. `own_clock`: it states no SampleTime, and its slot's
+  /// counts. `from` and `until`: the instants between which that one moves.
+  struct FootagePrep {
+    ir::FootageClip clip;
+    bool own_clock = false;
+    std::int64_t from = 0, until = 0;
+  };
+  std::shared_ptr<const FootagePrep> footage;
   /// Below the composition's view group (package.fbs Composition.view_group): its overlay
   /// draws carry Draw2D.scene_map, the product of the locals below the group (relative).
   bool in_view = false;
@@ -753,6 +763,16 @@ struct NodePrep : SourcePrep {
   float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;
   FillSurfaces surfaces;  // a Fill's
+  struct SkyImage {
+    ir::Hash image;
+    bool seen = true;
+    std::vector<std::array<double, 5>> caps;  // a unit direction, half an angle and a level
+    struct Part {
+      std::array<double, 3> to, light;  // the mean of a part's directions, and its radiance times its share of all of them
+    };
+    std::vector<Part> parts;  // the whole picture, its caps down to their levels (sky_parts)
+  };
+  std::shared_ptr<const SkyImage> sky_image;  // an Environment's
   struct {
     S::DensityKind kind = S::DensityKind::Ball;
     bool covers = false;
@@ -775,7 +795,8 @@ bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
     if (use.seen_from != kHere) return;  // at the user's own time alone, whatever becomes of it in the scene (own_time.h)
     follows = follows ||
               any(use.node, use.image || use.soft ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps)) ||
-              (use.field && any(use.node, std::span<const S::PropertyId>(kFieldProps)));
+              (use.field && any(use.node, std::span<const S::PropertyId>(kFieldProps))) ||
+              (use.footage != 0xFFFFFFFFu && any(use.footage, std::span<const S::PropertyId>(kFootageProps)));
     for (std::uint32_t s : use.stops) follows = follows || any(s, std::span<const S::PropertyId>(kStopProps));
     for (std::uint32_t s : use.sets) follows = follows || any(s, std::span<const S::PropertyId>(kSetProps));
   });
@@ -1097,6 +1118,11 @@ class PlacedMemo {
 /// surfaces and in-world cards show, what a surface is made of, what lies on a card, a shader's values. Not where a
 /// surface or a card stands, nor what a surface's formula is given: those a frame has for each step.
 bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step);
+/// The name of what Footage node `node` shows at the instant that `at`, itself evaluated, is of.
+inline ir::Hash footage_picture(std::span<const NodePrep> nodes, std::uint32_t node, const EvaluatedNode& at) {
+  const ir::FootageClip& clip = nodes[node].footage->clip;
+  return clip.picture(clip.frame_at(at[schema::PropertyId::SampleTime][0]));
+}
 
 struct TimeSpan;  // own_time.h
 
@@ -1235,11 +1261,29 @@ struct SceneEvaluator::Impl {
   bool pictures = false;
   /// The scene has effects (Composition.effects), which none holds either.
   bool effects = false;
+  /// A light with a picture, or -1: no snapshot holds one.
+  std::int32_t sky_picture = -1;
+  /// Whether the camera sees it, wherever it is visible.
+  bool sees_sky() const { return sky_picture >= 0 && nodes[std::size_t(sky_picture)].sky_image->seen; }
   /// It has a Density, which none holds either.
   bool densities = false;
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities; }
+  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && sky_picture < 0; }
+  /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
+  /// over_finish), empty for none.
+  std::int32_t finish = -1;
+  std::vector<char> fixed_entity;
+  bool fixed(std::uint32_t entity) const { return entity < fixed_entity.size() && fixed_entity[entity]; }
+  /// By entity, the layer it is of, counted from 1, where one of the layer's entries fixes it to the frame (frame_layers.h
+  /// fixed); empty for none.
+  std::vector<std::uint32_t> fixes_entity;
+  /// The mark of every frame of the scene (finish.h may_pass_white), and whether one may have grain.
+  bool above_white = false, grain = false;
+  /// The mark of its overlays (finish.h may_shine); and the light of a draw in one: no more than white without it, and never
+  /// more of what is fixed over the finish.
+  bool shines = false;
+  double overlay_light(double v, bool is_fixed) const { return shines && !is_fixed ? std::max(v, 0.0) : std::clamp(v, 0.0, 1.0); }
   /// The nodes with entries (package.fbs Node.world), and per entry how it is laid out (LayoutMemo), at entry_at[layer] on.
   /// `in_world`: an entry stands in the world, so the camera is asked for its pose and its lens.
   std::vector<LayerPrep> layers;

@@ -270,7 +270,7 @@ bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step) {
   using P = S::PropertyId;
   const NodePrep& p = nodes[step.node];
   const bool property = step.kind == Kind::Property;
-  if (is_shader(p.kind)) return property;
+  if (is_shader(p.kind) || p.kind == S::NodeKind::FrameFinish || p.kind == S::NodeKind::Footage) return property;
   if (p.kind == S::NodeKind::Surface &&
       (step.kind == Kind::Paint || step.kind == Kind::Gradient ||
        (property && (step.property == P::BaseColor || step.property == P::Emission || step.property == P::Metalness ||

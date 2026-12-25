@@ -1195,6 +1195,7 @@ struct Maker {
       case S::NodeKind::RadialGradient:
       case S::NodeKind::SoftPicture:
       case S::NodeKind::ImagePaint:
+      case S::NodeKind::Footage:
       case S::NodeKind::FieldPaint:
       case S::NodeKind::FieldSet:
       case S::NodeKind::Form:

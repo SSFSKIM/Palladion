@@ -13,6 +13,7 @@ from .properties import LINEAR, PLACING, UNPLACED
 from .scene import Blob, Scene
 from .shaders import Shader, ShaderValue
 from .fields import SampledField
+from .footage import Footage
 from .tables import Copies, Table
 from .timing import SCENE_START, Flicks, to_flicks
 
@@ -23,4 +24,4 @@ __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "Sampled
            "StepTrail", "ColorBy", "PaintUse", "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture",
            "WholePicture", "object_of", "ImagePaint", "LINEAR", "PLACING", "UNPLACED",
            "Edge", "EdgePlace", "Form", "FormPiece", "FormCaster", "FormLamp", "FormPaint", "FormLight", "RestMesh",
-           "SampledField", "Shader", "ShaderValue", "Table", "Copies"]
+           "SampledField", "Footage", "Shader", "ShaderValue", "Table", "Copies"]

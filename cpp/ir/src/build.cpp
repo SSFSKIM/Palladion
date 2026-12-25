@@ -403,11 +403,12 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const bool narrations = eval::check_narrations(build.view(), diagnostics);
   const bool generated = eval::check_generated(build.view(), diagnostics);
   const bool sounds = eval::check_sounds(build.view(), diagnostics);
+  const bool footage = eval::check_footage(build.view(), diagnostics);
   // Before any bake: a spring's track that reads a morph (C3 AD8) or a stepped value (C3 AD13):
   // springs bake before both.
   const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);
   const bool steps = eval::check_springs_before_steps(build.view(), diagnostics);
-  return expressions && tracks && resources && narrations && generated && sounds && springs && steps;
+  return expressions && tracks && resources && narrations && generated && sounds && footage && springs && steps;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
@@ -550,7 +551,7 @@ bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
   return true;
 }
 
-/// Whether every Rectangle light keeps its sides at right angles and no more lamps shine at once than are drawn (lights.h), on
+/// Whether every Rectangle light keeps its sides at right angles, every sky's picture is only turned and no more lamps shine at once than are drawn (lights.h), on
 /// the package with every bake.
 bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
   if (!eval::may_misplace_lamps(build.view())) return true;

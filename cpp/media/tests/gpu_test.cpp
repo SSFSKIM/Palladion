@@ -1138,6 +1138,32 @@ TEST_F(Encode, TheLoopsSinkWritesTheSameWholePicturesBesideStrips) {
     small.strips = false;
     EXPECT_EQ(streamSettings(o), streamSettings(small)) << "there are no strips below 1080p";
 }
+// Of two sessions the driver takes a picture each in turn. So one of whole pictures must use both engines, or it holds up the
+// strips of the other and leaves an engine idle.
+TEST_F(Encode, AWholePictureIsSplitOverTwoEngines) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    if (!kStrips) GTEST_SKIP() << "VideoToolbox shares out its engines by itself";
+    gpu::DeviceOptions d;
+    d.validation = g.validation;
+    std::string why;
+    const auto device = gpu::Device::create(d, &why);
+    ASSERT_TRUE(device) << why;
+    const auto host = createLoopEncoderHost(*device, &why);
+    ASSERT_TRUE(host) << why;
+    const uint32_t engines = host->sessions(kHardware);
+    for (const uint32_t height : {1080u, 2160u}) {
+        StripsVideo pan{8, height * 16 / 9, height, {}, {}};
+        for (uint32_t i = 0; i < 4; ++i) pan.add(0, height);
+        const StripsRun r = stripsRun(pan, StripsVideo::options(false, 8, pan.width, height), g.out + "/loop-split-" + std::to_string(height) + ".mp4");
+        ASSERT_EQ(r.pictures.size(), 4u);
+        for (const auto& picture : r.pictures) {
+            uint32_t slices = 0;  // NAL units of the coded picture itself
+            for (size_t i = 3; i < picture.size(); ++i)
+                slices += picture[i - 1] == 1 && !picture[i - 2] && !picture[i - 3] && (picture[i] >> 1 & 63) < 32;
+            EXPECT_EQ(slices, std::min(engines, 2u)) << height << " lines";
+        }
+    }
+}
 
 // A run past what one picture can be repeated for is encoded again, as a key frame.
 TEST_F(Encode, TheLoopsSinkEncodesARunPastTheWritersReachAgain) {

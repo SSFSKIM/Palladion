@@ -237,7 +237,8 @@ def _no_reads_of(scene, root: Node, g: Node) -> None:
     the scene's nodes or the group hold. The SDK frames reads of camera content at the group
     itself (`_choose_frames`), after this."""
     reads = [("property", PropertyId.Scale, 0)]
-    if "_glass" in scene.__dict__:  # what a layer in the world is seen at (`mobject/world.py`)
+    # What a layer in the world is seen at (`mobject/world.py`), and a video that fills the frame (`mobject/picture.py`).
+    if "_glass" in scene.__dict__ or "filled" in vars(g):
         reads += [("property", PropertyId.Translation, 0), ("property", PropertyId.Translation, 1)]
 
     def named(o) -> bool:
@@ -288,7 +289,7 @@ def emit(scene, compiler=None) -> None:
     camera has not moved. Refuses, first, anything on the group the camera's calls did not
     write and any read of it but the zoom."""
     root = scene.core.root
-    fixed = _in_frame.sides(root)
+    fixed = scene.core.in_frame = _in_frame.sides(root)
     g = scene.__dict__.get("_view")
     if g is None:
         if not fixed:
@@ -315,6 +316,7 @@ def emit(scene, compiler=None) -> None:
     # What sees layers in the world is a camera beside the picture, not in it.
     cameras = [c for c in root.children if isinstance(c, Camera)] if any(n.world for n in _subtree(root)) else []
     _screen_only(root, changed, cameras=not cameras)
+    cameras += [c for c in root.children if c is scene.core.finish]  # nor is what is done to the whole of it
     g.stroke_scale = stroke_scale_of(g)
     effects = [c for c in root.children if isinstance(c, Shader)]  # done to the picture, not in it
     apart = {id(c) for c in (*fixed, *cameras, *effects)}
@@ -350,10 +352,11 @@ def _holds(root: Node, fixed: list[Node]) -> None:
 
 
 def _elide(root: Node, g: Node) -> None:
-    """A still camera's group is not put in, so its one read, the zoom, is its value."""
+    """A still camera's group is not put in, so what is read of it, its zoom or its place, is its value."""
     def leaf(e):
         if e.op == ExprOp.Read and e.owner.node is g:
-            return X.const(float(g.base("scale")[0]))
+            o = e.owner
+            return X.const(float(g.base("translation" if o.property == PropertyId.Translation else "scale")[o.component]))
         return None
 
     replace_reads(root, leaf)
@@ -659,7 +662,7 @@ def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = N
             if nv is not v:
                 setattr(n, attr, nv)
                 if numbers and attr == "points" and type(n) is ExprPath and not any(isinstance(fold(e), X.Expr) for e in nv):
-                    n.settled = np.array([fold(e) for e in nv])
+                    n.points_in_numbers = np.array([fold(e) for e in nv])
         for c in n.clips():
             was = _fields(c)
             nv = chosen(was)
