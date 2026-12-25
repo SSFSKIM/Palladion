@@ -70,6 +70,29 @@ const char* born(std::uint32_t op, std::uint32_t function, bool nan) {
   return nan ? "arithmetic with an infinite number" : "a result past the largest number";
 }
 
+/// Whether an operation decides something by the numbers it is given: which way the shader goes, where it reads or writes,
+/// what it returns.
+bool decides(std::uint32_t op) {
+  using namespace spv;
+  switch (Op(op)) {
+    case OpBranchConditional:
+    case OpSwitch:
+    case OpAccessChain:
+    case OpInBoundsAccessChain:
+    case OpLoad:
+    case OpStore:
+    case OpVectorExtractDynamic:
+    case OpVectorInsertDynamic:
+    case OpImageSampleExplicitLod:
+    case OpImageFetch:
+    case OpImageRead:
+    case OpImageGather:
+    case OpImageWrite:
+    case OpImageQuerySizeLod: return true;
+    default: return false;
+  }
+}
+
 }  // namespace
 
 /// One run's work: the operations over leaves.
@@ -89,18 +112,21 @@ struct RunnerOps {
   std::uint32_t leaves(std::uint32_t id) const { return type_of(id).leaves; }
   [[noreturn]] void stop(std::string what) { throw Runner::Stop{std::move(what), 0}; }
 
-  // A number read to compute with. An operation on each lane of a vector makes nothing of a lane that was never set, as the
-  // compiler leaves those nobody uses; anywhere else it is a fault.
-  bool by_lane = false, unset = false;
-  Leaf read(std::uint32_t id, std::uint32_t k) {
-    const Leaf l = reg(id)[k];
-    if (l.from != kUnset) return l;
-    if (!by_lane) stop("reads a value that was never set");
-    unset = true;
+  // A number read to compute with. What is made of one that was never set counts as never set too, and is no fault by itself:
+  // where a shader uses two parts of a colour, the compiler leaves the third unset, and what is done to all three is done to
+  // it. A fault is what decides() by one. It is told where the shader first computed with it.
+  bool strict = false;
+  std::uint32_t unset = 0;  // as Leaf's `from`, of what this operation read that was never set
+  Leaf known(Leaf l) {
+    if (!(l.from & kUnset)) return l;
+    if (strict) throw Runner::Stop{"reads a value that was never set", l.from & ~kUnset};
+    if (!unset) unset = l.from == kUnset ? kUnset | (index + 1) : l.from;
     return {};
   }
+  Leaf read(std::uint32_t id, std::uint32_t k) { return known(reg(id)[k]); }
   std::uint32_t word(std::uint32_t id, std::uint32_t k = 0) { return read(id, k).v; }
-  void put(std::uint32_t k, std::uint32_t bits) { reg(i->result)[k] = {bits, 0}; }
+  static Leaf made(Leaf l, std::uint32_t of_unset) { return of_unset ? Leaf{0, of_unset} : l; }
+  void put(std::uint32_t k, std::uint32_t bits) { reg(i->result)[k] = made({bits, 0}, std::exchange(unset, 0)); }
   Leaf number(float v, Leaf a = {}, Leaf b = {}, Leaf c = {}) const {
     if (std::isfinite(v)) return {as_bits(v), 0};
     // Whatever came in as none is its cause; else this operation is.
@@ -123,45 +149,49 @@ struct RunnerOps {
     return v;
   }
   std::string cause(Leaf l) const {
-    if (!l.from || l.from == kUnset) return "a value given to it";
+    if (!l.from || l.from & kUnset) return "a value given to it";
     const Instruction& b = m.instructions[l.from - 1];
     const Fault f = r.fault_at(l.from - 1, "");
     return std::string(born(b.op, b.op == spv::OpExtInst ? m.words[b.at + 1] : 0, std::isnan(as_float(l.v)))) + (f.at.line ? " in line " + std::to_string(f.at.line) : "");
   }
 
+  // Each part of the result, never set where `f` read what was not; and all of them, where that was read before.
   template <class F>
   void each(F f) {
-    const std::uint32_t n = m.types[i->type].leaves;
-    for (std::uint32_t k = 0; k < n; ++k) reg(i->result)[k] = f(k);
-  }
-  template <class F>
-  void lanes(F f) {
-    by_lane = true;
-    each([&](std::uint32_t k) {
+    const std::uint32_t n = m.types[i->type].leaves, all = std::exchange(unset, 0);
+    for (std::uint32_t k = 0; k < n; ++k) {
       const Leaf l = f(k);
-      return std::exchange(unset, false) ? Leaf{0, kUnset} : l;
-    });
-    by_lane = false;
+      const std::uint32_t own = std::exchange(unset, 0);
+      reg(i->result)[k] = made(l, all ? all : own);
+    }
+  }
+  // Whether one of `n` truths is `what`. One that is settles it, whether the others were set or not.
+  template <class F>
+  bool among(bool what, std::uint32_t n, F truth) {
+    for (std::uint32_t k = 0; k < n; ++k)
+      if (const Leaf l = truth(k); !(l.from & kUnset) && (l.v != 0) == what) return true;
+    for (std::uint32_t k = 0; k < n; ++k) known(truth(k));
+    return false;
   }
   template <class F>
   void floats1(F f) {
     const std::uint32_t a = m.words[i->at + first];
-    lanes([&](std::uint32_t k) { const Leaf x = read(a, k); return number(f(as_float(x.v)), x); });
+    each([&](std::uint32_t k) { const Leaf x = read(a, k); return number(f(as_float(x.v)), x); });
   }
   template <class F>
   void floats2(F f) {
     const std::uint32_t a = m.words[i->at + first], b = m.words[i->at + first + 1];
-    lanes([&](std::uint32_t k) { const Leaf x = read(a, k), y = read(b, k); return number(f(as_float(x.v), as_float(y.v)), x, y); });
+    each([&](std::uint32_t k) { const Leaf x = read(a, k), y = read(b, k); return number(f(as_float(x.v), as_float(y.v)), x, y); });
   }
   template <class F>
   void words1(F f) {
     const std::uint32_t a = m.words[i->at + first];
-    lanes([&](std::uint32_t k) { return Leaf{std::uint32_t(f(word(a, k))), 0}; });
+    each([&](std::uint32_t k) { return Leaf{std::uint32_t(f(word(a, k))), 0}; });
   }
   template <class F>
   void words2(F f) {
     const std::uint32_t a = m.words[i->at + first], b = m.words[i->at + first + 1];
-    lanes([&](std::uint32_t k) {
+    each([&](std::uint32_t k) {
       const std::uint32_t x = word(a, k), y = word(b, k);
       return unset ? Leaf{} : Leaf{std::uint32_t(f(x, y)), 0};
     });
@@ -169,7 +199,7 @@ struct RunnerOps {
   template <class F>
   void compare(F f) {
     const std::uint32_t a = m.words[i->at + first], b = m.words[i->at + first + 1];
-    lanes([&](std::uint32_t k) {
+    each([&](std::uint32_t k) {
       const float x = real(a, k), y = real(b, k);
       return Leaf{std::uint32_t(f(x, y)), 0};
     });
@@ -305,7 +335,7 @@ void RunnerOps::standard(std::uint32_t f) {
   first = 2;
   const std::uint32_t n = leaves(o[0]);
   constexpr float kDegree = 0.01745329251994329577f;
-  const auto reals2 = [&](auto g) { lanes([&](std::uint32_t k) { return number(g(real(o[0], k), real(o[1], k)), read(o[0], k), read(o[1], k)); }); };
+  const auto reals2 = [&](auto g) { each([&](std::uint32_t k) { return number(g(real(o[0], k), real(o[1], k)), read(o[0], k), read(o[1], k)); }); };
   const auto length = [&](std::uint32_t id) { Leaf s = dot(id, id, leaves(id)); return number(std::sqrt(as_float(s.v)), s); };
   const auto ints2 = [&](auto g) { words2([&](std::uint32_t a, std::uint32_t b) { return std::uint32_t(g(as_int(a), as_int(b))); }); };
   switch (f) {
@@ -357,9 +387,10 @@ void RunnerOps::standard(std::uint32_t f) {
       Leaf* whole = f == GLSLstd450Modf ? r.memory_.data() + word(o[1]) : reg(i->result) + n;
       for (std::uint32_t k = 0; k < n; ++k) {
         const Leaf x = read(o[0], k);
+        const std::uint32_t none = std::exchange(unset, 0);
         const float w = std::trunc(as_float(x.v));
-        reg(i->result)[k] = number(as_float(x.v) - w, x);
-        whole[k] = number(w, x);
+        reg(i->result)[k] = made(number(as_float(x.v) - w, x), none);
+        whole[k] = made(number(w, x), none);
       }
       return;
     }
@@ -368,41 +399,42 @@ void RunnerOps::standard(std::uint32_t f) {
       Leaf* power = f == GLSLstd450Frexp ? r.memory_.data() + word(o[1]) : reg(i->result) + n;
       for (std::uint32_t k = 0; k < n; ++k) {
         const Leaf x = read(o[0], k);
+        const std::uint32_t none = std::exchange(unset, 0);
         int e = 0;
-        reg(i->result)[k] = number(std::frexp(as_float(x.v), &e), x);
-        power[k] = {std::uint32_t(e), 0};
+        reg(i->result)[k] = made(number(std::frexp(as_float(x.v), &e), x), none);
+        power[k] = made({std::uint32_t(e), 0}, none);
       }
       return;
     }
-    case GLSLstd450Ldexp: return lanes([&](std::uint32_t k) { return number(std::ldexp(as_float(word(o[0], k)), as_int(word(o[1], k))), read(o[0], k)); });
+    case GLSLstd450Ldexp: return each([&](std::uint32_t k) { return number(std::ldexp(as_float(word(o[0], k)), as_int(word(o[1], k))), read(o[0], k)); });
     case GLSLstd450FMin:
     case GLSLstd450NMin: return reals2([](float a, float b) { return b < a ? b : a; });
     case GLSLstd450FMax:
     case GLSLstd450NMax: return reals2([](float a, float b) { return a < b ? b : a; });
     case GLSLstd450FClamp:
     case GLSLstd450NClamp:
-      return lanes([&](std::uint32_t k) { return number(std::min(std::max(real(o[0], k), real(o[1], k)), real(o[2], k)), read(o[0], k), read(o[1], k), read(o[2], k)); });
+      return each([&](std::uint32_t k) { return number(std::min(std::max(real(o[0], k), real(o[1], k)), real(o[2], k)), read(o[0], k), read(o[1], k), read(o[2], k)); });
     case GLSLstd450UMin: return words2([](std::uint32_t a, std::uint32_t b) { return std::min(a, b); });
     case GLSLstd450UMax: return words2([](std::uint32_t a, std::uint32_t b) { return std::max(a, b); });
     case GLSLstd450SMin: return ints2([](std::int32_t a, std::int32_t b) { return std::min(a, b); });
     case GLSLstd450SMax: return ints2([](std::int32_t a, std::int32_t b) { return std::max(a, b); });
-    case GLSLstd450UClamp: return lanes([&](std::uint32_t k) { return Leaf{std::min(std::max(word(o[0], k), word(o[1], k)), word(o[2], k)), 0}; });
+    case GLSLstd450UClamp: return each([&](std::uint32_t k) { return Leaf{std::min(std::max(word(o[0], k), word(o[1], k)), word(o[2], k)), 0}; });
     case GLSLstd450SClamp:
-      return lanes([&](std::uint32_t k) { return Leaf{std::uint32_t(std::min(std::max(as_int(word(o[0], k)), as_int(word(o[1], k))), as_int(word(o[2], k)))), 0}; });
+      return each([&](std::uint32_t k) { return Leaf{std::uint32_t(std::min(std::max(as_int(word(o[0], k)), as_int(word(o[1], k))), as_int(word(o[2], k)))), 0}; });
     case GLSLstd450FMix:
-      return lanes([&](std::uint32_t k) {
+      return each([&](std::uint32_t k) {
         const Leaf x = read(o[0], k), y = read(o[1], k), a = read(o[2], k);
         return add(mul(x, sub({as_bits(1.0f), 0}, a)), mul(y, a));
       });
     case GLSLstd450Step: return reals2([](float edge, float x) { return x < edge ? 0.0f : 1.0f; });
     case GLSLstd450SmoothStep:
-      return lanes([&](std::uint32_t k) {
+      return each([&](std::uint32_t k) {
         const float a = real(o[0], k), b = real(o[1], k), x = real(o[2], k);
         if (unset) return Leaf{};
         const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
         return number(a == b ? std::numeric_limits<float>::quiet_NaN() : t * t * (3 - 2 * t));
       });
-    case GLSLstd450Fma: return lanes([&](std::uint32_t k) { return add(mul(read(o[0], k), read(o[1], k)), read(o[2], k)); });
+    case GLSLstd450Fma: return each([&](std::uint32_t k) { return add(mul(read(o[0], k), read(o[1], k)), read(o[2], k)); });
     case GLSLstd450PackSnorm4x8:
     case GLSLstd450PackUnorm4x8:
     case GLSLstd450PackSnorm2x16:
@@ -443,14 +475,11 @@ void RunnerOps::standard(std::uint32_t f) {
       }
       return each([&](std::uint32_t) { return number(std::sqrt(as_float(s.v)), s); });
     }
-    case GLSLstd450Cross: {
-      std::array<Leaf, 3> c;
-      for (std::uint32_t k = 0; k < 3; ++k) {
+    case GLSLstd450Cross:
+      return each([&](std::uint32_t k) {
         const std::uint32_t a = (k + 1) % 3, b = (k + 2) % 3;
-        c[k] = sub(mul(read(o[0], a), read(o[1], b)), mul(read(o[1], a), read(o[0], b)));
-      }
-      return each([&](std::uint32_t k) { return c[k]; });
-    }
+        return sub(mul(read(o[0], a), read(o[1], b)), mul(read(o[1], a), read(o[0], b)));
+      });
     case GLSLstd450Normalize: {
       const Leaf l = length(o[0]);
       return each([&](std::uint32_t k) { const Leaf x = read(o[0], k); return number(as_float(x.v) / as_float(l.v), x, l); });
@@ -576,6 +605,8 @@ Outcome Runner::run(std::span<const std::uint32_t> push, std::array<std::uint32_
       x.i = &i;
       x.index = pc;
       x.first = 0;
+      x.strict = decides(i.op);
+      x.unset = 0;
       if (i.file && !engines_[i.file]) author = pc;
       if (++x.out.steps > most) x.stop("did not end within " + std::to_string(most) + " steps");
       const auto pointee = [&](std::uint32_t id) -> const Type& { return m_.types[m_.types[m_.type_of[id]].of]; };
@@ -741,7 +772,7 @@ Outcome Runner::run(std::span<const std::uint32_t> push, std::array<std::uint32_
         case OpConvertFToU:
         case OpConvertFToS: {
           const bool s = i.op == OpConvertFToS;
-          x.lanes([&](std::uint32_t k) {
+          x.each([&](std::uint32_t k) {
             const Leaf l = x.read(o[0], k);
             const double v = std::trunc(double(as_float(l.v)));
             if (!(v >= (s ? -2147483648.0 : 0.0) && v <= (s ? 2147483647.0 : 4294967295.0)))
@@ -751,15 +782,15 @@ Outcome Runner::run(std::span<const std::uint32_t> push, std::array<std::uint32_
           });
           break;
         }
-        case OpConvertSToF: x.lanes([&](std::uint32_t k) { return Leaf{as_bits(float(as_int(x.word(o[0], k)))), 0}; }); break;
-        case OpConvertUToF: x.lanes([&](std::uint32_t k) { return Leaf{as_bits(float(x.word(o[0], k))), 0}; }); break;
+        case OpConvertSToF: x.each([&](std::uint32_t k) { return Leaf{as_bits(float(as_int(x.word(o[0], k)))), 0}; }); break;
+        case OpConvertUToF: x.each([&](std::uint32_t k) { return Leaf{as_bits(float(x.word(o[0], k))), 0}; }); break;
         case OpBitcast:
           if (i.file && m_.strings[i.file] == "palladion/graph/rounding.slang")  // the engine rounds what the shader returned
             for (std::uint32_t k = 0; k < x.leaves(o[0]); ++k)
-              if (const Leaf l = x.read(o[0], k); odd_bits(l.v)) throw Runner::Stop{std::string(std::isnan(as_float(l.v)) ? "returns what is no number (NaN), from " : "returns an infinite number, from ") + x.cause(l), l.from};
+              if (const Leaf l = x.reg(o[0])[k]; odd_bits(l.v)) throw Runner::Stop{std::string(std::isnan(as_float(l.v)) ? "returns what is no number (NaN), from " : "returns an infinite number, from ") + x.cause(l), l.from};
           x.each([&](std::uint32_t k) {
             Leaf l = x.reg(o[0])[k];
-            if (l.from != kUnset && !l.from && odd_bits(l.v)) l.from = pc + 1;
+            if (!l.from && odd_bits(l.v)) l.from = pc + 1;
             return l;
           });
           break;
@@ -791,7 +822,7 @@ Outcome Runner::run(std::span<const std::uint32_t> push, std::array<std::uint32_
           });
           break;
         case OpVectorTimesScalar:
-        case OpMatrixTimesScalar: x.lanes([&](std::uint32_t k) { return x.mul(x.read(o[0], k), x.read(o[1], 0)); }); break;
+        case OpMatrixTimesScalar: x.each([&](std::uint32_t k) { return x.mul(x.read(o[0], k), x.read(o[1], 0)); }); break;
         case OpVectorTimesMatrix: {
           const std::uint32_t rows = x.leaves(o[0]);
           x.each([&](std::uint32_t k) { return x.dot(o[0], o[1], rows, 0, k * rows); });
@@ -822,16 +853,16 @@ Outcome Runner::run(std::span<const std::uint32_t> push, std::array<std::uint32_
             const std::uint32_t a = x.word(o[0], k), b = x.word(o[1], k);
             const std::uint64_t wide = i.op == OpSMulExtended ? std::uint64_t(std::int64_t(as_int(a)) * as_int(b)) : i.op == OpUMulExtended ? std::uint64_t(a) * b
                                        : i.op == OpIAddCarry ? std::uint64_t(a) + b : std::uint64_t(a < b) << 32 | (a - b);
-            x.put(k, std::uint32_t(wide));
-            x.put(n + k, std::uint32_t(wide >> 32));
+            const std::uint32_t none = std::exchange(x.unset, 0);
+            x.reg(i.result)[k] = RunnerOps::made({std::uint32_t(wide), 0}, none);
+            x.reg(i.result)[n + k] = RunnerOps::made({std::uint32_t(wide >> 32), 0}, none);
           }
           break;
         }
         case OpAny:
         case OpAll: {
-          bool any = false, all = true;
-          for (std::uint32_t k = 0; k < x.leaves(o[0]); ++k) any |= x.word(o[0], k) != 0, all &= x.word(o[0], k) != 0;
-          x.put(0, i.op == OpAny ? any : all);
+          const bool any = i.op == OpAny, one = x.among(any, x.leaves(o[0]), [&](std::uint32_t k) { return x.reg(o[0])[k]; });
+          x.put(0, one == any);
           break;
         }
         case OpIsNan: x.words1([](std::uint32_t a) { return std::isnan(as_float(a)); }); break;
@@ -840,13 +871,16 @@ Outcome Runner::run(std::span<const std::uint32_t> push, std::array<std::uint32_
         case OpIEqual: x.words2([](std::uint32_t a, std::uint32_t b) { return a == b; }); break;
         case OpLogicalNotEqual:
         case OpINotEqual: x.words2([](std::uint32_t a, std::uint32_t b) { return a != b; }); break;
-        case OpLogicalOr: x.words2([](std::uint32_t a, std::uint32_t b) { return a | b; }); break;
-        case OpLogicalAnd: x.words2([](std::uint32_t a, std::uint32_t b) { return a & b; }); break;
+        case OpLogicalOr:
+        case OpLogicalAnd: {
+          const bool any = i.op == OpLogicalOr;
+          x.each([&](std::uint32_t k) { return Leaf{x.among(any, 2, [&](std::uint32_t j) { return x.reg(o[j])[k]; }) == any, 0}; });
+          break;
+        }
         case OpLogicalNot: x.words1([](std::uint32_t a) { return !a; }); break;
         case OpSelect: {
-          const bool one = x.leaves(o[0]) == 1;
           const std::uint32_t n = x.leaves(o[0]);
-          x.each([&](std::uint32_t k) { return x.reg(x.word(o[0], one ? 0 : k % n) ? o[1] : o[2])[k]; });
+          x.each([&](std::uint32_t k) { return x.reg(x.word(o[0], n == 1 ? 0 : k % n) ? o[1] : o[2])[k]; });
           break;
         }
         case OpUGreaterThan: x.words2([](std::uint32_t a, std::uint32_t b) { return a > b; }); break;
@@ -912,8 +946,9 @@ Outcome Runner::run(std::span<const std::uint32_t> push, std::array<std::uint32_
     }
   } catch (Stop& s) {
     x.out.stored = false;
-    if (s.from && s.from != kUnset) {
+    if (s.from) {
       x.out.fault = fault_at(s.from - 1, std::move(s.what));
+      if (!x.out.fault->at.line && author) x.out.fault = fault_at(author, std::move(x.out.fault->what));
       return std::move(x.out);
     }
     x.out.fault = author && m_.instructions[pc].file && engines_[m_.instructions[pc].file] ? fault_at(author, std::move(s.what)) : fault_at(pc, std::move(s.what));
