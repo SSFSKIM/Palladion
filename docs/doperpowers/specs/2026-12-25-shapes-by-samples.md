@@ -22,9 +22,11 @@ This is the contract that others build on, before the record. Whatever gives a m
 |---|---|
 | place | in the mesh's own space, at the middle of the frame's shutter |
 | normal | of length 1 |
-| speed | how fast the place changes in that space, per second of the film, at that moment |
+| speed | how fast the place changes in that space, per second of the film, at that moment: the slope of `SampleTime` and the node's own time are in it, so what is held on twos or stopped has speed 0, whatever its samples say |
 
 Samples write them, and so may a skin with shape keys, a formula surface and one day an author's shader. Raster, rays, shadows and motion blur read only these and the mesh's constant part (faces, u and v, colours), and nothing after this point asks which of them it was. Their layout on the card is `gpu-driven-rendering`'s: form `posed.points.v1`, a stream of places and normals for each moment that the frame is described at, 24 bytes a point (six floats, as every mesh is read today, so raster, light and sky work unchanged; it may get smaller inside the form), from which the rays' structure is refitted as it lies, and a stream of speeds, 8 bytes (three halves), when somebody reads it; one node of the graph for a frame's shapes. Until one drawing a frame serves the blur, a step of the shutter at `dt` from its middle shows `place + speed * dt`, which costs no second reading and no second working out.
+
+They can be read as well as written: a point's place, normal and values at a moment, as a row's, by the author's own number of the point. That is how one thing goes from solid to points to lines without a second copy of its data. So the constant part keeps those numbers beside the build's order, as a Table's `numbers` does. The reader is a later step, refused by name until then.
 
 Within one shutter a point moves in a straight line. A blade that turns far within a shutter is a thing with a `Turn`, not a sampled shape.
 
@@ -67,7 +69,7 @@ At a sample's own moment both agree, so a film at the samples' own rate can't sh
 
 ## The block
 
-One sample, one blob under its own hash. The file is what the card reads: no copy, no decoding on the processor. Little-endian, streams one after another, each beginning at a multiple of 256 bytes, after a header of 256 (`palladion.shape/1`, the form of what follows, so that a packed one can come under the same header, the number of points, the box, which streams there are).
+One sample, one blob under its own hash. The file is what the card reads: no copy, no decoding on the processor. Little-endian, streams one after another, each beginning at a multiple of 256 bytes, after a header of 256 (`palladion.shape/1`, a number for the form of each stream, so that a finer or a packed one can come under the same header, the number of points, the box, which streams there are).
 
 | Stream | Bytes a point | |
 |---|---|---|
@@ -83,7 +85,7 @@ One sample, one blob under its own hash. The file is what the card reads: no cop
 - **Normals are made on the card** from the places, by a list of each point's faces that the build puts into the constant part (`normals="flat"` and a crease are said by which faces are in a point's list). They are given only where an author gives them.
 - **Values** are read by a material by name, and by `color_by`: foam, milky water, thinness and lace are half of the storm's sea, and where a pattern sticks to the water its own coordinates are two more. They are mixed between two samples; in a flip book they are the shown sample's. Four numbers in the first form; the header can hold more streams.
 - **The storm so is 20 MB a frame** in place of 134, and 28 with its four numbers of 8 bits.
-- **The error is stated.** The build writes the largest error of the places into its report, in metres, and in pixels at the closest that the camera comes where that is known. An author can ask for `exact=True`: 32-bit floats, 12 bytes.
+- **The error is stated.** The build holds a group's step against the spacing of its own points, and where it is coarser than a thousandth of that writes the sample as floats. It writes the largest error of the places into its report, in metres, and in pixels at the closest that the camera comes where that is known. An author can ask for `exact=True`: 32-bit floats, 12 bytes.
 
 A field's bricks (a gas with a coarser flow, 8 bits, no empty bricks) are blobs in a list by the same rules under a header of their own: `C12-densities` writes that when it reads one. A Table's sampled columns may later take the packed forms too: 100,000 filings are 30 bytes a thing and frame today, and could be 16.
 
