@@ -39,6 +39,7 @@ struct SentLight {
 
   std::vector<std::array<double, 3>> places;  // in the world
   double reach = 1;                           // how far one of them reaches, about
+  double near = 1.2;                          // within which what stands near a surface keeps some of it off, in the world's units
   std::vector<Light> lights;
   std::vector<std::int64_t> frames;  // the moments, ascending
   std::vector<Place> numbers;        // by moment, then light, then place
@@ -56,6 +57,8 @@ struct SentLightOptions {
   struct Times {
     double gathered = 0, traced = 0, fitted = 0;
     std::uint32_t triangles = 0, points = 0, moments = 0;
+    double middle = 0;            // of the ways from a surface to what is there, the middle one
+    std::vector<double> nears;    // what is missing with 16 places, by the shares of that which `near` was tried at
     std::vector<double> lacked;   // about how many codes of 255 are missing with 1, 4, 16, ... places, the rays' own chance with them
     std::vector<double> against;  // and with `check` of each moment by itself, with nearly none of that
   }* times = nullptr;

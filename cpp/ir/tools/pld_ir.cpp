@@ -461,6 +461,9 @@ int light(const char* path, unsigned threads) {
   }
   std::printf("%.0f ms: gathered %.0f, traced %.0f, fitted %.0f; %u triangles, %u points, %zu places, reach %.3g, %zu moments of %zu lights\n", all,
               t.gathered * 1e3, t.traced * 1e3, t.fitted * 1e3, t.triangles, t.points, sent->places.size(), sent->reach, sent->frames.size(), sent->lights.size());
+  std::printf(" near %.3g of %.3g:", sent->near, t.middle);
+  for (const double l : t.nears) std::printf(" %.1f", l);
+  std::printf("; places");
   for (const double l : t.lacked) std::printf(" %.1f", l);
   std::printf(" codes;");
   for (const double l : t.against) std::printf(" %.1f", l);

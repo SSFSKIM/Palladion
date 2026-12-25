@@ -30,12 +30,12 @@ constexpr std::uint32_t kGrid = 65;       // of a formula's corners along u and 
 constexpr std::uint32_t kTexels = 256;    // of an image along either side at most
 constexpr std::uint32_t kLooks = 9;       // instants that a scene is looked at to begin with
 constexpr unsigned kThreads = 16;
-constexpr float kNear = 1.2f;             // metres: the sky pass's reach, within which what stands near darkens (view3d)
 constexpr Mat4 kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 // Codes of 255, root mean square: what more places must bring, and what may lack at a moment by the numbers of others. The rays'
 // own chance is in all that is compared, so it is squares that are taken from each other, and at points that no number was found by.
-const double kHeld = [] { const char* v = std::getenv("HELD"); return v ? std::atof(v) : .003; }();  // how firmly numbers are held
-constexpr double kEnough = 4, kNoStep = 4;
+constexpr double kHeld = .01;             // how firmly numbers are held to those of fewer places
+constexpr double kSteep = 1.5;           // how much more or less light than evenly comes from the way that has the most or the least
+constexpr double kEnough = 4, kNoStep = 4, kNearer = 3;
 double beside(double more, double less) { return more > less ? std::sqrt(more * more - less * less) : 0; }
 
 double decoded(double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); }
@@ -85,6 +85,9 @@ struct Look {
   bool unlit = false, shades = true, palette = false, alpha = false;
   std::shared_ptr<const Pressed> pressed, glows, metals, holes;
   bool open() const { return opacity < 1 || alpha || holes; }
+  /// Whether it is in no light's way: rays go on through it, and take along what it shines with.
+  bool passed() const { return !shades || unlit; }
+  bool shines() const { return glow.x > 0 || glow.y > 0 || glow.z > 0; }
 };
 struct Body {
   const Shape* shape = nullptr;
@@ -375,7 +378,10 @@ class Gatherer {
     out.metal = std::clamp(float(n[P::Metalness][0]), 0.f, 1.f), out.opacity = float(std::clamp(n.opacity, 0., 1.));
     out.unlit = n.domain == S::RadiometricDomain::DisplayReferred, out.shades = p.casts_shadows;
     if (p.color_by) out.palette = true, out.share = std::clamp(float(n[P::ColorByShare][0]), 0.f, 1.f);
-    if (p.shader >= 0) out.glow = {}, out.metal = 0;  // its colour is the one that the light which it sends on has
+    if (p.shader >= 0) {  // what a shader draws isn't known here: as bright as its stand-in, and no colour
+      const float grey = luminance(out.color);
+      out.color = {grey, grey, grey}, out.glow = {}, out.metal = 0;
+    }
     auto& pressed = pressed_[i];
     if (pressed.size() != p.maps.size()) {
       pressed.clear();
@@ -492,8 +498,10 @@ class Tracer {
  public:
   explicit Tracer(const Instant& in) : in_(in) {}
 
-  /// The first thing met past `from`, or, of what `shades`, whether there is one before `far`. What is partly open is met by chance.
-  Hit meet(V3 from, V3 way, float far, bool shades, Random& r) const {
+  enum class Of { Seen, Back, Way };
+  /// The first thing met past `from`: of all that is `Seen`; of what sends light `Back`; or whether there is one in its `Way`
+  /// before `far`. What is partly open is met by chance.
+  Hit meet(V3 from, V3 way, float far, Of of, Random& r) const {
     Hit best;
     best.t = far;
     walk(in_.tree, from, way, far, [&](std::uint32_t first, std::uint32_t count, float until) {
@@ -501,7 +509,7 @@ class Tracer {
         const std::uint32_t id = in_.tree.order[i];
         const Body& b = in_.bodies[id];
         const Look& look = in_.looks[b.look];
-        if (shades && (!look.shades || look.unlit)) continue;
+        if (of != Of::Seen && look.passed() && (of == Of::Way || !look.shines())) continue;
         const V3 o = b.to_own.point(from), d = b.to_own.way(way);
         walk(b.shape->tree, o, d, until, [&](std::uint32_t at, std::uint32_t many, float left) {
           for (std::uint32_t k = at; k < at + many; ++k) {
@@ -517,7 +525,7 @@ class Tracer {
             const Hit hit{t, id, s.triangle, u, v};
             if (look.open() && r() >= opacity(hit)) continue;
             best = hit, left = until = t;
-            if (shades) return until = -1;
+            if (of == Of::Way) return until = -1;
           }
           return left;
         });
@@ -536,6 +544,7 @@ class Tracer {
     return dot(n, way) > 0 ? n * -1.f : n;
   }
   bool unlit(const Hit& h) const { return look(h).unlit; }
+  bool passed(const Hit& h) const { return look(h).passed(); }
   Matter matter(const Hit& h) const {
     const Look& l = look(h);
     const Body& b = in_.bodies[h.body];
@@ -579,21 +588,32 @@ class Tracer {
 
 /// Points that the camera sees, and what comes to them.
 struct Seen {
-  std::vector<V3> x, n, matte;
+  std::vector<V3> x, n, matte, mirror;
   std::vector<float> open, exposure;
-  std::vector<V3> sent;  // by point, then light
+  std::vector<V3> sent;     // by point, then light
+  std::vector<float> free;  // by point, then ray: how far it went before it met something
   std::size_t size() const { return x.size(); }
   void add(const Seen& s) {
     const auto put = [](auto& to, const auto& from) { to.insert(to.end(), from.begin(), from.end()); };
-    put(x, s.x), put(n, s.n), put(matte, s.matte), put(open, s.open), put(exposure, s.exposure), put(sent, s.sent);
+    put(x, s.x), put(n, s.n), put(matte, s.matte), put(mirror, s.mirror), put(open, s.open), put(exposure, s.exposure), put(sent, s.sent), put(free, s.free);
+  }
+  /// How open each is where what stands nearer than `near` darkens (shaders/sky/around.slang leaves).
+  void open_by(float near) {
+    const std::size_t rays = size() ? free.size() / size() : 0;
+    for (std::size_t i = 0; i < size(); ++i) {
+      float sum = 0;
+      for (std::size_t k = i * rays; k < (i + 1) * rays; ++k) sum += free[k] < near ? free[k] / (2 * near) : 1;
+      open[i] = sum / float(rays);
+    }
   }
   /// No more than `most` of them, evenly.
   void thin(std::size_t most) {
-    const std::size_t step = (size() + most - 1) / most, lights = size() ? sent.size() / size() : 0;
+    const std::size_t step = (size() + most - 1) / most, lights = size() ? sent.size() / size() : 0, rays = size() ? free.size() / size() : 0;
     if (step < 2) return;
     Seen out;
     for (std::size_t i = 0; i < size(); i += step) {
-      out.x.push_back(x[i]), out.n.push_back(n[i]), out.matte.push_back(matte[i]), out.open.push_back(open[i]), out.exposure.push_back(exposure[i]);
+      out.x.push_back(x[i]), out.n.push_back(n[i]), out.matte.push_back(matte[i]), out.mirror.push_back(mirror[i]), out.open.push_back(open[i]), out.exposure.push_back(exposure[i]);
+      out.free.insert(out.free.end(), free.begin() + std::ptrdiff_t(i * rays), free.begin() + std::ptrdiff_t((i + 1) * rays));
       out.sent.insert(out.sent.end(), sent.begin() + std::ptrdiff_t(i * lights), sent.begin() + std::ptrdiff_t((i + 1) * lights));
     }
     *this = std::move(out);
@@ -606,10 +626,11 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
   const std::size_t L = in.lamps.size(), lights = in.much.size();
   struct One {
     bool any = false;
-    V3 x, n, matte;
-    float open = 0;
+    V3 x, n;
+    Matter is;
   };
   std::vector<One> got(points);
+  std::vector<float> free(std::size_t(points) * rays);
   std::vector<V3> sent(std::size_t(points) * lights);
   constexpr std::uint32_t kBatch = 32;
   each((points + kBatch - 1) / kBatch, threads, [&](std::size_t batch) {
@@ -618,10 +639,10 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
       const double fx = (first + i) * .7548776662466927, fy = (first + i) * .5698402909980532;
       const V3 aside = eye.across * (float(fx - std::floor(fx)) - .5f) + eye.down * (float(fy - std::floor(fy)) - .5f);
       const V3 way = unit(eye.lens ? eye.ahead + aside : eye.ahead), from = eye.lens ? eye.from : eye.from + aside;
-      const Hit seen = tracer.meet(from, way, Extent::kFar, false, r);
+      const Hit seen = tracer.meet(from, way, Extent::kFar, Tracer::Of::Seen, r);
       if (!seen.any() || tracer.unlit(seen)) continue;
       One& p = got[i];
-      p = {true, from + way * seen.t, tracer.normal(seen, way), tracer.matter(seen).matte, 0};
+      p = {true, from + way * seen.t, tracer.normal(seen, way), tracer.matter(seen)};
       V3* e = &sent[std::size_t(i) * lights];
       const auto off = [](V3 at) { return 2e-5f + 5e-6f * std::max({std::fabs(at.x), std::fabs(at.y), std::fabs(at.z)}); };
       const auto turned = [&](V3 n) {
@@ -632,8 +653,15 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
         V3 n = p.n, o = p.x + n * off(p.x), left{1, 1, 1};
         for (int bounce = 0; bounce < 16; ++bounce) {
           const V3 v = turned(n);
-          const Hit h = tracer.meet(o, v, Extent::kFar, false, r);
-          if (bounce == 0) p.open += h.any() && h.t < kNear ? h.t / (2 * kNear) : 1;
+          float went = 0;
+          Hit h = tracer.meet(o, v, Extent::kFar, Tracer::Of::Back, r);
+          for (int through = 0; h.any() && tracer.passed(h) && through < 64; ++through) {
+            e[L + 3] = e[L + 3] + left * tracer.matter(h).glow;
+            const float on = h.t + off(o + v * h.t);
+            o = o + v * on, went += on;
+            h = tracer.meet(o, v, Extent::kFar, Tracer::Of::Back, r);
+          }
+          if (bounce == 0) free[std::size_t(i) * rays + k] = h.any() ? went + h.t : Extent::kFar;
           if (!h.any()) {
             e[L + 4] = e[L + 4] + left;
             if (bounce && v.z < 0) e[L + 2] = e[L + 2] + left;
@@ -642,7 +670,6 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
           }
           const Matter m = tracer.matter(h);
           e[L + 3] = e[L + 3] + left * m.glow;
-          if (tracer.unlit(h)) break;
           n = tracer.normal(h, v), o = o + v * h.t, o = o + n * off(o);
           left = left * (m.matte * .96f + m.mirror);
           for (std::size_t l = 0; l < L; ++l) {
@@ -658,7 +685,7 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
               if (lamp.two_sided) goes = std::fabs(goes) / 2;
               much = std::max(0.f, dot(n, to)) * std::max(0.f, goes) / (far * far) * std::numbers::inv_pi_v<float> * std::numbers::inv_pi_v<float>;
             }
-            if (much > 0 && !(lamp.shades && tracer.meet(o, to, far * .9999f, true, r).any())) e[l] = e[l] + left * much;
+            if (much > 0 && !(lamp.shades && tracer.meet(o, to, far * .9999f, Tracer::Of::Way, r).any())) e[l] = e[l] + left * much;
           }
           if (bounce > 1) {
             const float stay = std::min(.95f, std::max({left.x, left.y, left.z}));
@@ -667,14 +694,14 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
           }
         }
       }
-      p.open /= float(rays);
       for (std::size_t l = 0; l < lights; ++l) e[l] = e[l] * (1.f / float(rays));
     }
   });
   Seen out;
   for (std::uint32_t i = 0; i < points; ++i) {
     if (!got[i].any) continue;
-    out.x.push_back(got[i].x), out.n.push_back(got[i].n), out.matte.push_back(got[i].matte), out.open.push_back(got[i].open), out.exposure.push_back(eye.exposure);
+    out.x.push_back(got[i].x), out.n.push_back(got[i].n), out.matte.push_back(got[i].is.matte), out.mirror.push_back(got[i].is.mirror), out.open.push_back(1), out.exposure.push_back(eye.exposure);
+    out.free.insert(out.free.end(), free.begin() + std::ptrdiff_t(i * rays), free.begin() + std::ptrdiff_t((i + 1) * rays));
     out.sent.insert(out.sent.end(), sent.begin() + std::ptrdiff_t(i * lights), sent.begin() + std::ptrdiff_t((i + 1) * lights));
   }
   return out;
@@ -745,6 +772,7 @@ struct Places {
   }
 };
 
+void back(const std::vector<double>& a, std::vector<double>& b, std::size_t n, std::size_t columns);
 /// Solves a x = b for each of the columns of b (n rows of `columns`), of a positive definite a, of which the lower half is read.
 void solve(std::vector<double>& a, std::vector<double>& b, std::size_t n, std::size_t columns) {
   for (std::size_t j = 0; j < n; ++j) {
@@ -756,6 +784,9 @@ void solve(std::vector<double>& a, std::vector<double>& b, std::size_t n, std::s
       row[k] = k == j ? std::sqrt(std::max(sum, 1e-300)) : sum / above[k];
     }
   }
+  back(a, b, n, columns);
+}
+void back(const std::vector<double>& a, std::vector<double>& b, std::size_t n, std::size_t columns) {  // with what solve has left in `a`
   for (std::size_t j = 0; j < n; ++j) {
     for (std::size_t k = 0; k < j; ++k)
       for (std::size_t c = 0; c < columns; ++c) b[j * columns + c] -= a[j * n + k] * b[k * columns + c];
@@ -826,7 +857,7 @@ class Fit {
           is += said * much[l][int(c)];
         }
         if (known) {
-          const float shade = seen.matte[i][int(c)] * seen.exposure[i], count = eye * shade * rises(shade * std::max(is, 0.f));
+          const float shade = (seen.matte[i][int(c)] + seen.mirror[i][int(c)]) * seen.exposure[i], count = eye * shade * rises(shade * std::max(is, 0.f));
           for (float& v : row) v *= count;
           for (float& v : rest) v *= count;
         }
@@ -854,16 +885,47 @@ class Fit {
       double trace = 0;
       for (std::size_t x = 0; x < q_; ++x) trace += a[x * q_ + x];
       for (std::size_t x = 0; x < q_; ++x) a[x * q_ + x] += kHeld * trace / double(q_) + 1e-9;
-      solve(a, b, q_, lights_);
-      for (std::size_t l = 0; l < lights_; ++l)
-        for (std::size_t k = 0; k < K_; ++k)
-          for (std::size_t x = 0; x < 4; ++x) out[l * K_ + k][c][x] += float(b[(4 * k + x) * lights_ + l]);
+      even_out(a, b, trace / double(q_), c, out);
     });
     return out;
   }
 
  private:
   static constexpr std::size_t kParts = 16;
+
+  /// Solves a x = b for what is to be added to `out`, so that no place says of any way that less than nothing comes from there: a
+  /// surface that mirrors reads ways that no point faced. By turns the least squares and the nearest numbers that say so.
+  void even_out(std::vector<double>& a, const std::vector<double>& b, double scale, std::size_t c, Numbers& out) const {
+    const std::size_t N = q_ * lights_;
+    const double firm = .03 * scale;
+    for (std::size_t x = 0; x < q_; ++x) a[x * q_ + x] += firm;
+    std::vector<double> z(N, 0), u(N, 0), x(N);
+    const Numbers from = out;
+    bool factored = false;
+    for (int turn = 0; turn < 40; ++turn) {
+      for (std::size_t i = 0; i < N; ++i) x[i] = b[i] + firm * (z[i] - u[i]);
+      factored ? back(a, x, q_, lights_) : solve(a, x, q_, lights_), factored = true;
+      bool met = true;
+      for (std::size_t l = 0; l < lights_; ++l)
+        for (std::size_t k = 0; k < K_; ++k) {
+          std::array<double, 4> v, w;
+          const auto at = [&](std::size_t j) { return (4 * k + j) * lights_ + l; };
+          for (std::size_t j = 0; j < 4; ++j) v[j] = double(from[l * K_ + k][c][j]) + x[at(j)] + u[at(j)];
+          w = v;
+          const double steep = std::sqrt(v[1] * v[1] + v[2] * v[2] + v[3] * v[3]);
+          if (steep > kSteep * std::max(v[0], 0.)) {
+            met = false;
+            const double even = std::max(0., (v[0] + kSteep * steep) / (1 + kSteep * kSteep)), share = steep > 0 ? kSteep * even / steep : 0;
+            w = {even, v[1] * share, v[2] * share, v[3] * share};
+          }
+          for (std::size_t j = 0; j < 4; ++j) z[at(j)] = w[j] - double(from[l * K_ + k][c][j]), u[at(j)] = v[j] - w[j];
+        }
+      if (met && turn == 0) break;
+    }
+    for (std::size_t l = 0; l < lights_; ++l)
+      for (std::size_t k = 0; k < K_; ++k)
+        for (std::size_t j = 0; j < 4; ++j) out[l * K_ + k][c][j] += float(z[(4 * k + j) * lights_ + l]);
+  }
 
   static Numbers whole(const Seen& seen, std::size_t K, std::size_t lights) {
     Numbers out(lights * K);
@@ -915,7 +977,8 @@ double lacks(const Places& places, const Numbers& numbers, const Seen& seen, con
         }
       }
       const float part = c == 0 ? .2126f : c == 1 ? .7152f : .0722f;
-      light[0] += part * seen.matte[i][c] * is, light[1] += part * seen.matte[i][c] * std::max(said, 0.f) * lifted(seen.open[i], seen.matte[i][c]);
+      const float shade = part * (seen.matte[i][c] + seen.mirror[i][c]);
+      light[0] += shade * is, light[1] += shade * std::max(said, 0.f) * lifted(seen.open[i], seen.matte[i][c]);
     }
     const double off = double(shown(light[0] * seen.exposure[i]) - shown(light[1] * seen.exposure[i]));
     sum += off * off, ++many;
@@ -970,6 +1033,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     Seen seen;
     Numbers numbers, half;  // of all its points; of every other one
   };
+  float near = 1;  // how near things darken
   const auto trace = [&](Moment& m, std::span<const Eye> eyes, std::uint32_t points) {
     gather.grow(m.in);
     took(times.gathered);
@@ -982,6 +1046,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
       of = seen * 4 >= points * 3 ? 0 : std::min(points * 8, std::uint32_t(std::uint64_t(points - seen) * from / std::max(seen, 16u)));
     }
     times.points += std::uint32_t(m.seen.size());
+    m.seen.open_by(near);
     took(times.traced);
   };
   std::vector<Moment> looks;
@@ -1006,6 +1071,31 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   for (const Moment& m : looks) all.add(m.seen);
   if (!all.size()) return out;
   all.thin(options.still);
+  // How near things darken: what of some shares of the way that light goes freely leaves the least to say by a few places.
+  {
+    std::vector<float> met;
+    for (const float t : all.free)
+      if (t < Extent::kFar) met.push_back(t);
+    if (!met.empty()) {
+      std::ranges::nth_element(met, met.begin() + std::ptrdiff_t(met.size() / 2));
+      const float middle = met[met.size() / 2];
+      const Places few = Places::among(all.x, 16, threads);
+      times.middle = middle;
+      constexpr std::array kShares{.25f, .5f, .125f, 1.f, .0625f};  // the first of them that none is better than by much
+      std::array<double, kShares.size()> off{};
+      for (std::size_t k = 0; k < kShares.size(); ++k) {
+        all.open_by(kShares[k] * middle);
+        times.nears.push_back(off[k] = lacks(few, Fit(few, all, lights, threads, much).numbers(false), all, much, 1, 2));
+      }
+      const double least = std::ranges::min(off);
+      std::size_t k = 0;
+      while (beside(off[k], least) > kNearer) ++k;
+      near = kShares[k] * middle;
+    }
+    all.open_by(near);
+    for (Moment& m : looks) m.seen.open_by(near);
+    out.near = near;
+  }
   Places places;
   Numbers one;
   double lacked = 0;
@@ -1097,7 +1187,11 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   for (Moment& m : kept) out.frames.push_back(m.in.frame), out.numbers.insert(out.numbers.end(), m.numbers.begin(), m.numbers.end());
   took(times.fitted);
   for (Moment& m : kept)
-    if (options.check) times.against.push_back(lacks(places, m.numbers, look_about(m.in, m.in.eye, 1u << 20, 4096, options.check, threads), much, 0, 1));
+    if (options.check) {
+      Seen closer = look_about(m.in, m.in.eye, 1u << 20, 4096, options.check, threads);
+      closer.open_by(near);
+      times.against.push_back(lacks(places, m.numbers, closer, much, 0, 1));
+    }
   times.triangles = std::uint32_t(gather.triangles()), times.moments = std::uint32_t(kept.size());
   if (options.times) *options.times = times;
   return out;
