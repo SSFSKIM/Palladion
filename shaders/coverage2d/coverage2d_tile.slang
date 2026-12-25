@@ -50,6 +50,12 @@ groupshared uint sTouch[EDGED*8];   // per row, 16 bits: the pixels whose closed
 groupshared uint sVisible[256];     // per pixel: the entries whose edges show there
 groupshared uint sPixel[256];       // its first slot | complex << 16
 groupshared uint sSlotA[SLOTS], sSlotB[SLOTS];  // list head, description; then the result
+#ifdef LIGHT
+groupshared uint sSlotArea[SLOTS];  // of complex pixels
+static const bool kLight = true;
+#else
+static const bool kLight = false;
+#endif
 groupshared uint2 sMask[PAIRS];
 groupshared int sArea[PAIRS];
 groupshared uint sLink[PAIRS];      // what to compute; then next | negative << 10 | directions << 11 | segment << 15
@@ -201,6 +207,9 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   bool edges = false;
   uint4 colour = baseColor();
   Fragments fragments;
+#ifdef LIGHT
+  Uneven uneven = {0u};
+#endif
 #if BATCHED
   fragments.reset(colour);
   while (from < entries)
@@ -441,7 +450,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
         const Line l = line_of(segment(q,(w>>8)&255u,origin));
         const Pair r = pair(l,corner);
         sMask[k] = r.mask;
-        if (i >= sFront) sArea[k] = area(l,corner)-65536*r.corner;
+        if (kLight || i >= sFront) sArea[k] = area(l,corner)-65536*r.corner;
         const uint at = (sPixel[pixel]&0xffffu)+countbits(sVisible[pixel]&~(~0u<<(sEdge[q]&255u)));
         uint next;
         InterlockedExchange(sSlotA[at],k,next);
@@ -470,7 +479,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
             plane[b] ^= carry;
             carry = c;
           }
-          sum += sArea[k];
+          if (kLight || (what&(1u<<13)) == 0u) sum += sArea[k];
           directions |= (link>>11)&15u;
           ++count;
           k = link&1023u;
@@ -480,13 +489,16 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
         uint2 mask = plane[0];
         if (rule == 0u) [ForceUnroll] for (uint b=1u; b<8u; ++b) mask |= plane[b];
         if ((what&(1u<<13)) != 0u) {
+#ifdef LIGHT
+          sSlotArea[i] = coverOf(cov_of(sum,rule),bitsOf(mask));
+#endif
           sSlotA[i] = mask.x;
           sSlotB[i] = mask.y;
           continue;
         }
         const uint pixel = what&255u;
         const bool one = count == 1u || (count <= 8u && arc(head,q,count,directions,origin+int2(int(pixel&15u),int(pixel>>4))*kG));
-        sSlotA[i] = (one ? cov_of(sum,rule) : bitsOf(mask)*1024u)|(pointsOf(mask)<<17);
+        sSlotA[i] = (one ? cov_of(sum,rule) : placesOrArea(cov_of(sum,rule),bitsOf(mask)))|(pointsOf(mask)<<17);
       }
       GroupMemoryBarrierWithGroupSync();
       if (sHard != 0u) {
@@ -505,16 +517,23 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       const Drawn d = solidOf(sColor[s],sKeep[s],0u);
       uint points = 15u;
       if (((visible>>s)&1u) == 0u) {
-        if (complex) fragments.applyAll(d);
-        else colour = blend(d.mode,colour,d.color);
+        if (complex) fragments.applyAll<true>(d);
+        if (!complex || kLight) colour = blend<true>(d.mode,colour,d.color);
+#ifdef LIGHT
+        if (d.replaces()) uneven.sum = 0u;
+#endif
       } else if (complex) {
         const uint2 mask = uint2(sSlotA[at],sSlotB[at]);
+#ifdef LIGHT
+        uneven.add(sSlotArea[at]);
+        colour = partly(d,colour,sSlotArea[at]);
+#endif
         ++at;
-        fragments.apply(mask,d);
+        fragments.apply<true>(mask,d);
         points = pointsOf(mask);
       } else {
         const uint v = sSlotA[at++];
-        colour = blend(d.mode,colour,scaled(d.color,v&0x1ffffu));
+        colour = partly(d,colour,v&0x1ffffu);
         points = v>>17;
       }
       if ((points&1u) != 0u) entity = gDraws[sEnt[s].x+15u];
@@ -528,7 +547,12 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     if (from < entries) GroupMemoryBarrierWithGroupSync();
 #endif
   }
-  uint4 y5 = recordOf(touching >= 2u ? fragments.mean() : colour,keep);
+#ifdef LIGHT
+  if (touching >= 2u) colour = meanOf(fragments,colour,uneven);
+#else
+  if (touching >= 2u) colour = meanOf(fragments);
+#endif
+  uint4 y5 = recordOf(colour,keep);
   if (g.fault != 0u && edges && all(p == uint2(0u))) {
     if (g.fault == 1u) return;
     y5.x ^= 4u;  // more than the one unit that the comparison allows KosmicKrisp

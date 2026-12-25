@@ -10,7 +10,7 @@ namespace palladion::render::regions {
 
 // engine.composite, its other members and the one-pass outputs read the overlay in either of two forms.
 // The overlay's four packed half pairs: premultiplied sRGB RG, BA, sample alphas 01 and 23.
-// Backdrop is graph::kY10. Both input ID planes use graph::kIds.
+// Backdrop is graph::kStoredView. Both input ID planes use graph::kIds.
 inline constexpr char kOverlay[] = "motion.overlay.v1";
 // The same values with the empty and the flat tiles named, so that neither is written or read pixel by pixel. Two
 // components of 16-byte records:
@@ -62,6 +62,9 @@ class CompositeFrame {
   U height() const { return height_; }
   U steps() const { return steps_; }
   U view() const { return view_; }
+  // The view transform in a pushed block's flags, and that it sees its light by an exposure (compose_step.slang, EXPOSED).
+  U look() const { return view_ | (above_ ? 0x40 : 0) | (view_ && exposed_ ? 0x80 : 0); }
+  bool finished() const { return exposed_ || above_; }  // whether it is light that a finish has still to make a picture of
   ir::OutputTransform output() const { return output_; }  // the video's, which the output kinds alone read
   bool single_run() const { return single_run_; }
   bool local() const { return !tiles_.empty(); }
@@ -77,7 +80,7 @@ class CompositeFrame {
  private:
   U width_, height_, steps_, view_, active_ = 0;
   ir::OutputTransform output_ = ir::OutputTransform::Srgb;
-  bool single_run_ = false;
+  bool single_run_ = false, exposed_ = false, above_ = false;
   Rect middle_{};
   std::vector<U> tiles_;  // one-based run slots by tile, then compact tile indices
 };

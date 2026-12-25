@@ -132,7 +132,34 @@ TEST(Edge, ColoursLieByDepth) {
   const auto a = shoot(shape(half_plane, e));
   for (int x = int(kX) - 30; x < int(kX) + 30; ++x) {
     const double t = std::clamp((x + .5 - kX) / 40, -.5, .5);
-    EXPECT_NEAR(a[size_t(H / 2) * W + x][0], t + .5, .01) << x;
+    EXPECT_NEAR(a[size_t(H / 2) * W + x][0], t < .5 ? t + .5 : 0, .01) << x;  // it ends there, though its last colour is not clear
+  }
+}
+
+// Colours that change within few pixels of a wide edge go round a disc evenly, not along the sides of a polygon.
+TEST(Edge, ANarrowRimIsRound) {
+  constexpr double kFar = 200, kSoft = 120, kAt = .45;
+  std::vector<scene::Vec2> disc;
+  for (int k = 0; k < 720; ++k) disc.push_back({float(W / 2 + kFar * std::cos(k * M_PI / 360)), float(H / 2 + kFar * std::sin(k * M_PI / 360))});
+  scene::EdgeUse e;
+  e.softness = kSoft;
+  e.stops = scene::make_stop_list({{0, {0, 0, 0, 1}}, {kAt - .02f, {0, 0, 0, 1}}, {kAt + .02f, {1, 1, 1, 1}}, {1, {1, 1, 1, 1}}}, schema::Interpolation::Encoded, false);
+  std::vector<std::pair<double, double>> rim;
+  for (int part = 0; part < 36; ++part) {  // the disc turned past the frame: each time another piece of its rim
+    Outline turned{disc};
+    const double a = part * .021, c = std::cos(a), s = std::sin(a);
+    for (auto& p : turned[0]) {
+      const double x = p[0] - W / 2., y = p[1] - H / 2.;
+      p = {float(W / 2. + c * x - s * y - kFar), float(H / 2. + s * x + c * y)};
+    }
+    const auto out = shoot(shape(turned, e));
+    for (int x = 0; x < W; ++x) rim.push_back({W / 2. - (x + .5), out[size_t(H / 2) * W + x][0]});
+  }
+  for (const auto& [x, v] : rim) {
+    double lo = v, hi = v;
+    for (const auto& [y, u] : rim)
+      if (y == x) lo = std::min(lo, u), hi = std::max(hi, u);
+    EXPECT_LT(hi - lo, .03) << x;
   }
 }
 

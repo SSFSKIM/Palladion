@@ -10,6 +10,7 @@ pld_library(pld_eval
           src/loose_curves.cpp src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/equal_steps.cpp
           src/expr_path.cpp src/linear_path.cpp
           src/static_path.cpp
+          src/own_time.cpp
           src/curve_clip.cpp
           src/frame_of.cpp
           src/lattice_lines.cpp
@@ -21,8 +22,10 @@ pld_library(pld_eval
           src/lights.cpp
           src/paint_order.cpp
           src/shaders.cpp
+          src/finish.cpp
           src/world_layers.cpp
-          src/tables.cpp src/copies.cpp
+          src/tables.cpp src/copies.cpp src/fields.cpp
+          src/time_changes.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
@@ -39,8 +42,8 @@ pld_test(pld_eval_test
 # built through K1's stages.
 pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/opened_package_test.cpp tests/reads_test.cpp tests/captures_test.cpp
   tests/sampled_scene_test.cpp tests/static_path_test.cpp tests/equal_steps_test.cpp tests/curve_reuse_test.cpp
-  tests/curve_trim_test.cpp tests/loose_curves_test.cpp tests/paint_test.cpp tests/paint_order_test.cpp tests/color_by_test.cpp tests/surface_maps_test.cpp tests/lights_test.cpp tests/shaders_test.cpp tests/tables_test.cpp tests/copies_test.cpp tests/group_test.cpp
-  tests/curve_clip_test.cpp tests/frame_of_test.cpp tests/step_bake_test.cpp tests/external_step_test.cpp tests/subset_scene_test.cpp tests/world_layers_test.cpp tests/layer_scene_test.cpp DEPS pld_ir_build)
+  tests/curve_trim_test.cpp tests/loose_curves_test.cpp tests/paint_test.cpp tests/paint_order_test.cpp tests/color_by_test.cpp tests/surface_maps_test.cpp tests/lights_test.cpp tests/density_test.cpp tests/shaders_test.cpp tests/finish_test.cpp tests/tables_test.cpp tests/copies_test.cpp tests/fields_test.cpp tests/field_leaf_test.cpp tests/group_test.cpp
+  tests/curve_clip_test.cpp tests/frame_of_test.cpp tests/step_bake_test.cpp tests/external_step_test.cpp tests/subset_scene_test.cpp tests/world_layers_test.cpp tests/layer_scene_test.cpp tests/own_time_test.cpp DEPS pld_ir_build)
 
 # C3 V2's path operations, glyph nodes and morphs on built packages; V1's glyph trim and choice.
 pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_test.cpp tests/glyph_tiling.cpp
@@ -48,9 +51,10 @@ pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_t
           tests/glyph_choice_eval_test.cpp tests/view_group_digest_test.cpp tests/view_group_test.cpp
           tests/scene_map_test.cpp tests/redraw_slot_test.cpp tests/linear_path_test.cpp
   DEPS pld_ir_build pld_typeset pld_render_tier0_overlay)
-# C3 V2's goldens of the pinned Manim (tests/parity/goldens), read by warp_test.cpp; morph_test.cpp holds its own.
-target_compile_definitions(pld_eval_paths_test PRIVATE
-  PALLADION_PARITY_GOLDENS="${CMAKE_SOURCE_DIR}/tests/parity/goldens")
+# C3 V2's goldens of the pinned Manim.
+pld_source_paths(tests/path_ops_test.cpp PALLADION_PARITY_GOLDENS=${CMAKE_SOURCE_DIR}/tests/parity/goldens)
+pld_source_paths(tests/warp_test.cpp PALLADION_PARITY_GOLDENS=${CMAKE_SOURCE_DIR}/tests/parity/goldens)
+pld_source_paths(tests/morph_test.cpp PALLADION_PARITY_GOLDENS=${CMAKE_SOURCE_DIR}/tests/parity/goldens)
 
 # C3 V1's view group through the build job's layout stage (the avoidance pass, K9's and V8's).
 pld_test(pld_eval_view_group_build_test SOURCES tests/view_group_build_test.cpp DEPS pld_daemon_build pld_ir_build)
