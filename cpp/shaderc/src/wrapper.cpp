@@ -85,7 +85,8 @@ class Numbers {
     if (lie_ == Unlaid && t.entries > kFewEntries && !type.empty()) {
       close();
       const std::string name = "pldTable" + std::to_string(k);
-      members_ += (t.rows > 1 ? matrix_type(f, t.rows) : row_type(f)) + " " + name + "[" + std::to_string(t.entries) + "]; ";
+      // The engine's words lie by rows. So does a matrix of floats here; one of whole numbers does where it says so.
+      members_ += (t.rows > 1 ? (f.type == kFloat ? "" : "row_major ") + matrix_type(f, t.rows) : row_type(f)) + " " + name + "[" + std::to_string(t.entries) + "]; ";
       fill_ += "    p." + f.name + " = " + from_ + name + ";\n";
       before_ += std::uint32_t(f.size) * f.elements;
     } else if (lie_ == Far && !type.empty() && (t.in_place || t.entries > kFewEntries)) {
