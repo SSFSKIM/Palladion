@@ -218,16 +218,18 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::sh
     for (const Member& m : g.members)
       if (!m.again) add(p, *s.draw(m.draw).shape, value_of(s.draw(m.draw)), m.layout, m.offset);
     out->prepared_.push_back(std::move(p));
-    const scene::Shape& shape = *s.draw(g.members[0].draw).shape;
-    if (shape.triangles < kRestFrom || !rests(shape) || !residents->has(shape.rest)) continue;
-    const scene::Shape still = at_rest(shape);
-    Prepared rest;
-    rest.hash = shape_hash(still);
-    if (out->find(rest.hash)) continue;
-    const PosedLayout l = layout_of(still, kNoValue);
-    rest.bytes = l.bytes();
-    add(rest, still, kNoValue, l, 0);
-    out->prepared_.push_back(std::move(rest));
+    for (const Member& m : g.members) {
+      const scene::Shape& shape = *s.draw(m.draw).shape;
+      if (m.again || shape.triangles < kRestFrom || !rests(shape) || !residents->has(shape.rest)) continue;
+      const scene::Shape still = at_rest(shape);
+      Prepared rest;
+      rest.hash = shape_hash(still);
+      if (out->find(rest.hash)) continue;
+      const PosedLayout l = layout_of(still, kNoValue);
+      rest.bytes = l.bytes();
+      add(rest, still, kNoValue, l, 0);
+      out->prepared_.push_back(std::move(rest));
+    }
   }
   out->residents_ = std::move(residents);
   return out;
