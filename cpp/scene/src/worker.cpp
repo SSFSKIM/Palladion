@@ -939,6 +939,7 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
   auto out = std::make_shared<Around>();
   out->still = still_in(*d.scene3, drawn);
   out->reach = d.scene3->sent.places.empty() ? float(times.reach()) : d.scene3->sent.near;
+  out->sky = times.sky();
   d.scene3->each_draw([&](std::uint32_t i, const Draw3& draw) {
     const eval::Bounds& held = drawn[i].box;
     if (out->still[i] || draw.domain != schema::RadiometricDomain::SceneReferred || held.empty()) return;

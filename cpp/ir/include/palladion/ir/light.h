@@ -64,6 +64,9 @@ struct FillValue {
 
 /// The most places by which a scene says what its surfaces send on.
 inline constexpr std::uint32_t kMostSentPlaces = 64;
+inline constexpr float kSentFar = 4.5F;            // how many times its reach a place counts at most
+inline constexpr float kSentDeep = 0.1F;           // less open than this, a surface gets of all that they say the less, and shut in nothing
+inline constexpr std::uint32_t kSentSlabs = 64;    // across each axis, by which a point finds its places
 /// What they send on at one step, scene-linear radiance (package.fbs SentLight): by place, then colour, what a surface gets that
 /// faces nowhere, by the parts of its normal the slopes along x, y and z, and what a hollow lacks. Zero past the places that there are.
 struct SentValue {
