@@ -173,10 +173,11 @@ void add_passes(Fragment& f, const Shape& s, gpu::DeviceClass cls) {
       for (const auto& [slot, access] : uses)
         if (!(s.spreads && slot == source)) f.passes.back().uses.push_back({slot, access, gpu::kStageCompute});
     };
-    if (k == 0) add("veil splat", kVeilCells, 900, {{block, Read}, {source, Read}, {light, Write}});
-    if (k == 1) add("veil down", kVeilCells, 60, {{block, Read}, {light, Read}, {coarse, Write}});
-    if (k == 2) add("veil wide", kVeilPairs, 12, {{block, Read}, {coarse, Read}, {wide, Write}});
-    if (k == 3) add("veil", kVeilCells, 1'500, {{block, Read}, {light, Read}, {wide, Read}, {own(s.veil), Write}});
+    // (The wide widths' time is that of a picture which is all above white; of one lamp it takes a sixteenth.)
+    if (k == 0) add("veil splat", kVeilCells, 1'300, {{block, Read}, {source, Read}, {light, Write}});
+    if (k == 1) add("veil down", kVeilCells, 250, {{block, Read}, {light, Read}, {coarse, Write}});
+    if (k == 2) add("veil wide", kVeilPairs, 95, {{block, Read}, {coarse, Read}, {wide, Write}});
+    if (k == 3) add("veil", kVeilCells, 700, {{block, Read}, {light, Read}, {wide, Read}, {own(s.veil), Write}});
   };
   if (!s.spreads) {
     for (U k = 0; k < 4; ++k) veil(k);
