@@ -395,6 +395,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         for axis, at in (("X", xs), ("Y", ys))))
     for name in ("pick", "name", "areas", "store"):
         emit(f"edges_{name}", (here / f"edges_{name}.slang").read_text())
+    emit("edges_many", "#define EDGES_MANY\n" + (here / "edges_name.slang").read_text())
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)

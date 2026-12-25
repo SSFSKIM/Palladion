@@ -7,7 +7,7 @@
 //   1. "apart" takes the pixels whose samples show colours that a viewer tells apart, "open" the tiles of 8 x 8 pixels with
 //      such ones or beside them;
 //   2. "name" lists each tile's triangles, those that its samples see and their neighbours in the mesh, with their sides,
-//      and which of them touch each pixel;
+//      and which of them touch each pixel; "name many" does so for the few tiles with more of them than its memory holds;
 //   3. "areas" finds which of them is nearest at each place, and of whom each surface has its light: of the pixel's own
 //      samples that see it, or of the nearest that does;
 //   4. "store" stores the pixel as the resolve does: four parts, each first of the surface that its sample sees, which add
@@ -33,7 +33,7 @@ namespace palladion::render::view3d::edge_step {
 using U = std::uint32_t;
 
 /// Own slots after all of the node's, of which the first is `first`; and capacities after the node's.
-enum Slot : U { Tiles, Open, Picked, Triangles, Parts, kSlots };
+enum Slot : U { Tiles, Open, Many, Picked, Triangles, Parts, kSlots };
 std::vector<graph::SlotTemplate> slots();
 std::vector<std::string> capacities();
 inline constexpr U kCapacities = 3;
@@ -46,7 +46,7 @@ struct Own {
   bool lit = false;
 };
 /// How many follow the resolve in the fragment, one after another.
-inline constexpr U kPasses = 8;
+inline constexpr U kPasses = 10;
 /// `resolve`: the uses that read surfaces, light and pictures are the resolve's own.
 std::vector<graph::PassTemplate> passes(const graph::NodeShape&, const Own&);
 
@@ -63,7 +63,7 @@ void put_counts(const graph::Sizes&, std::byte* to);
 void judge(graph::Judgement&, std::span<const std::byte> counts, U first);
 
 /// The pipelines, one after another in the executable. The modules are of a library of their own.
-inline constexpr U kPipelines = 5;
+inline constexpr U kPipelines = 6;
 void add_pipelines(graph::Executable&);
 /// `frame`: the bytes of the records before abi::EdgeFrame. The pipelines are kPipelines of them.
 void record(graph::RecordContext&, U pass, const Own&, std::uint64_t frame, std::span<gpu::Pipeline* const>);

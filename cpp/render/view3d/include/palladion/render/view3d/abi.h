@@ -198,7 +198,7 @@ struct EdgeCounts {
 };
 static_assert(sizeof(EdgeCounts) == 32);
 struct Edges {
-  std::uint64_t shaded, frame, counts, tiles, open, picked, triangles, parts;
+  std::uint64_t shaded, frame, tiles, open, many, picked, triangles, parts;
   std::uint32_t from[2], to[2];
   std::uint64_t store, ow, s, edge, ids, depth;
 };

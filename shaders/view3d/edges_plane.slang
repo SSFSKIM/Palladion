@@ -39,20 +39,32 @@ float3 aboutPixel(float4 q, int2 p) {
     const float2 px = 2.0 / pictureSize();
     return float3((q.xy - (float2(p) * px * float2(1.0, -1.0) + float2(-1.0, 1.0)) * q.w) * float2(1.0, -1.0) / px, q.w);
 }
-SetUp setUp(uint id, int2 corner) {
+void positionsOf(Numbered n, out float3 p[3]) {
+    const Mesh mesh = ((Mesh*)(g.shaded + 1))[n.chunk.mesh];
+    uint* at = mesh.indices + 3u * n.own;
+    [ForceUnroll] for (uint k = 0; k < 3; ++k) p[k] = words3(mesh.vertices + 6u * at[k]);
+}
+// Whether a triangle's corners wind as a front face's do.
+bool frontOf(uint id, int2 corner) {
+    const Numbered n = numbered(id);
+    const Placed place = placeOf(n.chunk);
+    float3 p[3], v[3];
+    positionsOf(n, p);
+    [ForceUnroll] for (uint k = 0; k < 3; ++k) v[k] = aboutPixel(clipAt(g.shaded->step, place.point(p[k])), corner);
+    return dot(v[0], cross(v[1], v[2])) < 0.0;
+}
+SetUp setUp(uint id, Numbered n, int2 corner) {
     SetUp o = {};
     o.plane.id = 0u, o.touch = 0u;
-    const Numbered n = numbered(id);
     if (!hasSides(n.chunk)) {
         o.plane.id = id, o.plane.draw = n.chunk.draw, o.plane.flags = kPlaneLeaves;
         o.plane.a = o.plane.b = o.plane.c = float3(0.0, 0.0, 1.0), o.plane.z = 0.0;
         o.touch = ~0u;
         return o;
     }
-    const Mesh mesh = ((Mesh*)(g.shaded + 1))[n.chunk.mesh];
-    uint* at = mesh.indices + 3u * n.own;
     const Placed place = placeOf(n.chunk);
-    const float3 p[3] = {words3(mesh.vertices + 6u * at[0]), words3(mesh.vertices + 6u * at[1]), words3(mesh.vertices + 6u * at[2])};
+    float3 p[3];
+    positionsOf(n, p);
     float3 v[3];
     float3 z;
     [ForceUnroll] for (uint k = 0; k < 3; ++k) {

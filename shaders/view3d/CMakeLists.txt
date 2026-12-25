@@ -18,7 +18,7 @@ foreach(name opaque build_metal card_build_metal resolve
 endforeach()
 # What cleans the edges of a sharp picture: apart, for these read the looks (finished.slang), as the composite does.
 set(_edges "")
-foreach(name pick name areas store)
+foreach(name pick name many areas store)
   list(APPEND _edges "${_gen}/edges_${name}.slang")
 endforeach()
 # bind.py's SHADES, but for the two that are exact.

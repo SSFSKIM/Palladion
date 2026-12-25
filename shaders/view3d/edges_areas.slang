@@ -231,13 +231,15 @@ uint seen(Own own, Slot e[kSlots], uint2 behind) {
     return any(behind != 0u) ? by | seenBy(own, kNone, behind, 0u) << (4u * kSlots) : by;
 }
 
-// Where the shares of a group's pixels lie: one addition for all of them.
-groupshared uint groupShares[64];
+// How many shares a group's pixels have, and where they lie: one addition for all of them.
+groupshared uint groupShares;
 groupshared uint groupFirst;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    if (lane == 0u) groupShares = 0u;
+    GroupMemoryBarrierWithGroupSync();
     const uint n = 64u * (gid.y * kEdgeRow + gid.x) + lane;
     const bool some = n < min(g.pixels->count, g.frame->pixels);
     Slot e[kSlots];
@@ -270,20 +272,16 @@ void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             if (count == 1u && (by >> (4u * (any(behind != 0u) ? kSlots : big)) & 15u) == 15u) count = 0u;  // as it is already
         }
     }
-    groupShares[lane] = count + more;
+    uint before = 0u;
+    if (count != 0u) InterlockedAdd(groupShares, count + more, before);
     GroupMemoryBarrierWithGroupSync();
-    uint before = 0u, all64 = 0u;
-    [ForceUnroll] for (uint k = 0; k < 64; ++k) {
-        const uint c = groupShares[k];
-        before += k < lane ? c : 0u, all64 += c;
-    }
     if (lane == 0u) {
         uint first = 0u;
-        if (all64 != 0u) InterlockedAdd(g.parts->shares, all64, first);
+        if (groupShares != 0u) InterlockedAdd(g.parts->shares, groupShares, first);
         groupFirst = first;
     }
     GroupMemoryBarrierWithGroupSync();
-    const bool fits = groupFirst + all64 <= g.frame->shares;  // or the frame is drawn again
+    const bool fits = groupFirst + groupShares <= g.frame->shares;  // or the frame is drawn again
     const uint at = groupFirst + before;
     if (some) partsOf(g.parts)[n] = fits && count != 0u ? at | count << 28u : 0u;
     if (!fits || count == 0u) return;  // one that stays as it is has no room
