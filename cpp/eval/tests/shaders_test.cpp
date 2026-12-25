@@ -155,6 +155,7 @@ TEST(PackageShader, ASurfaceWearsAMaterialThatFitsIt) {
       {[](Package&, Surface&, Surface&, U) {}, "reads (u, v), and its mesh has none", kReadsUv},
       {[](Package&, Surface& m, Surface&, U) { m.shader = 0xFFFFFFFFu; }, "reads a second set of coordinates", kReadsUv2},
       {[](Package&, Surface&, Surface&, U) {}, "reads a colour or a value of each vertex", kReadsColor},
+      {[](Package&, Surface&, Surface&, U) {}, "can return an opacity below 1", kLetsThrough},
   };
   for (const Case& c : cases) {
     const std::string said = worn(c.change, c.reads);

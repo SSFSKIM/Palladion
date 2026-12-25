@@ -709,6 +709,20 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   EXPECT_EQ(why(painted("return shown(at.uv.xyx);")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
 }
 
+TEST(Shaderc, TheBuildFindsWhichMaterialsLetLightThrough) {
+  constexpr std::uint32_t kLets = 1u << 21;
+  const auto of = [](const std::string& text) {
+    const auto r = surface(text);
+    EXPECT_EQ(said(r->compiled->messages), "") << text;
+    return r->compiled->reads & kLets;
+  };
+  EXPECT_EQ(of(painted("return shown(p.x);", "0")), 0u);
+  EXPECT_EQ(of(painted("Answer a = shown(p.x); if (at.front) a = asLight(light.together.value); return a;", "0")), 0u);
+  EXPECT_EQ(of(painted("return shown(p.x).withOpacity(1.0);", "0")), 0u);
+  EXPECT_EQ(of(painted("return shown(p.x).withOpacity(p.x);", "0")), kLets);
+  EXPECT_EQ(of(painted("Answer a = shown(p.x); if (at.front) a = a.withOpacity(0.5); return a;", "0")), kLets);
+}
+
 TEST(Shaderc, APaintedSurfaceIsTriedInEveryLight) {
   EXPECT_EQ(surface_says(painted("return shown(light.lamps[0].lit.held(0.0, 1.0).power(p.x).value * at.base);")), "");
   // What only a dark place, or a place turned from the lamp, brings out.

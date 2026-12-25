@@ -451,13 +451,13 @@ public struct MaterialPoint {
     // The metres that a pixel covers here, along the way it covers most.
     public property float pixel { get { return sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); } }
 
-    // A texture over (u, v), filtered to what the pixel covers. (`nonuniform`: one dispatch shades surfaces whose textures
-    // differ.)
+    // A picture upright over (u, v) from 0 to 1, v upwards, filtered to what the pixel covers. (`nonuniform`: one dispatch shades
+    // surfaces whose textures differ.)
     public float4 sample(Tex2D texture, Sampler sampler) {
-        return nonuniform(texture).SampleGrad(nonuniform(sampler), uv, uvX, uvY);
+        return nonuniform(texture).SampleGrad(nonuniform(sampler), float2(uv.x, 1.0 - uv.y), float2(uvX.x, -uvX.y), float2(uvY.x, -uvY.y));
     }
     public float4 sample2(Tex2D texture, Sampler sampler) {
-        return nonuniform(texture).SampleGrad(nonuniform(sampler), uv2, uv2X, uv2Y);
+        return nonuniform(texture).SampleGrad(nonuniform(sampler), float2(uv2.x, 1.0 - uv2.y), float2(uv2X.x, -uv2X.y), float2(uv2Y.x, -uv2Y.y));
     }
 
     // The normal a normal map gives: `n` is its texel times 2 minus 1, x along u and y along falling v (glTF's), `scale`
@@ -496,6 +496,7 @@ public struct Material {
     internal bool bends;
     internal float open;
     internal bool alone;
+    internal float share;
 
     // Light of its own, in cd/m2.
     [mutating] internal void emit(float3 light) { radiance = max(light, 0.0); }
@@ -526,6 +527,14 @@ public struct Material {
         return m;
     }
 
+    // How much of what lies behind it covers: 1 all of it, unless this says otherwise, and 0 is not there at all. A leaf's
+    // outline, a stroke's dry end.
+    public Material withOpacity(float share) {
+        Material m = this;
+        m.share = saturate(share);
+        return m;
+    }
+
     // This light of its own, in cd/m2, and nothing that lamps, the sky or a fill would add: a screen, a sign, a filament.
     public static Material lightOnly(float3 light) {
         Material m = metalRough(0.0, 0.0, 1.0);
@@ -534,14 +543,16 @@ public struct Material {
         return m;
     }
 
-    // For the engine: the 16 bytes a surface's material is handed on in, `exposure` times its radiance.
-    public uint4 packed(float exposure) {
-        if (alone) return packedLight(radiance * exposure);
+    // For the engine: the 16 bytes a surface's material is handed on in, `exposure` times its radiance. `one` is 1, and the
+    // compiler can drop it where no opacity below 1 can come: so the build finds out which materials let light through.
+    public uint4 packed(float exposure, uint one = 1u) {
+        if (alone) return packedLight(radiance * exposure, share, one);
         const uint3 b = uint3(sqrt(base) * 1023.0 + 0.5);
         const uint4 u = uint4(float4(metal, roughness, bends ? sqrt(saturate(bent.spread)) : 0.0, open) * 255.0 + 0.5);
         const uint flags = bends ? kBends : 0u;
-        return uint4(b.x | b.y << 10 | b.z << 20 | (flags & 3u) << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24,
-                     sharedExponent(radiance * exposure), (bends ? octahedral(bent.direction) : 0u) | (flags >> 2) << 28);
+        uint last = bends ? octahedral(bent.direction, kHalfFine) : 0u;
+        if (share < 1.0) last = one << 31 | (bends ? octahedral(bent.direction, kHalfCoarse) | uint(share * 127.0 + 0.5) << 24 : uint(share * 65535.0 + 0.5));
+        return uint4(b.x | b.y << 10 | b.z << 20 | flags << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24, sharedExponent(radiance * exposure), last);
     }
 }
 
@@ -557,6 +568,7 @@ public Material metalRough(float3 base, float metal, float roughness) {
     m.bends = false;
     m.open = 1.0;
     m.alone = false;
+    m.share = 1.0;
     return m;
 }
 
@@ -650,9 +662,19 @@ public float3 tones(Amount a, float3 deepest, float3 shade, float3 middle, float
 public struct Answer {
     internal float3 colour;
     internal bool light;
+    internal float share;
 
-    // For the engine: the 16 bytes that it is handed on in.
-    public uint4 packed(float exposure) { return light ? packedLight(colour * exposure) : packedShown(colour); }
+    // How much of what lies behind it covers, as Material.withOpacity.
+    public Answer withOpacity(float share) {
+        Answer a = this;
+        a.share = saturate(share);
+        return a;
+    }
+
+    // For the engine: the 16 bytes that it is handed on in; `one` as for a Material.
+    public uint4 packed(float exposure, uint one = 1u) {
+        return light ? packedLight(colour * exposure, share, one) : packedShown(colour, share, one);
+    }
 }
 // A linear colour as the picture is to show it: no look and no exposure changes it, as they change none of a drawing. Brighter
 // than white it blooms.
@@ -660,6 +682,7 @@ public Answer shown(float3 colour) {
     Answer a;
     a.colour = colour;
     a.light = false;
+    a.share = 1.0;
     return a;
 }
 // Light of the scene's, in cd/m2, which the exposure and the look make a colour of, as of all light.
@@ -667,6 +690,7 @@ public Answer asLight(float3 amount) {
     Answer a;
     a.colour = amount;
     a.light = true;
+    a.share = 1.0;
     return a;
 }
 
@@ -683,16 +707,20 @@ public interface IPaintedSurface {
 
 // ---- For the engine: a packed material read again ------------------------------------------------------------------
 
-// Bits a later kind of material sets are 0 in every record of this one.
+// The first word's two top bits; the last word's top bit is set where an opacity below 1 follows, in place of a normal's last
+// bits, or of the normal where the point's own is kept. A record of light alone has it in the first word.
 static const uint kBends = 1u, kAlone = 2u, kShown = 3u;
+static const float kHalfFine = 16382.0, kHalfCoarse = 4094.0;  // even counts of steps, so that an axis is exact
 // A record of light alone, pre-exposed: the shared exponent of the others has too few steps for a dark part beside a bright one.
-uint4 packedAlone(uint kind, float3 v) {
+uint4 packedAlone(uint kind, float3 v, float share, uint one) {
     const float3 held = clamp(v, 0.0, 65504.0);
-    return uint4(kind << 30, asuint(held.r), asuint(held.g), asuint(held.b));
+    uint first = kind << 30;
+    if (share < 1.0) first |= one << 29 | uint(share * 65535.0 + 0.5);
+    return uint4(first, asuint(held.r), asuint(held.g), asuint(held.b));
 }
-uint4 packedLight(float3 light) { return packedAlone(kAlone, light); }
+uint4 packedLight(float3 light, float share, uint one) { return packedAlone(kAlone, light, share, one); }
 // And of a display-linear colour that no look touches.
-uint4 packedShown(float3 colour) { return packedAlone(kShown, colour); }
+uint4 packedShown(float3 colour, float share, uint one) { return packedAlone(kShown, colour, share, one); }
 public struct MaterialRecord {
     public float3 base;
     public float metal, roughness;
@@ -703,6 +731,7 @@ public struct MaterialRecord {
     public float open;
     public bool alone;      // `emitted` is all the light that the surface sends,
     public bool shown;      // or, display-linear, all that it shows
+    public float opacity;   // of all of it
 }
 public MaterialRecord unpackMaterial(uint4 w, float3 normal) {
     MaterialRecord o;
@@ -717,6 +746,7 @@ public MaterialRecord unpackMaterial(uint4 w, float3 normal) {
         o.bent = false;
         o.normal = normal;
         o.emitted = asfloat(w.yzw);
+        o.opacity = (w.x >> 29 & 1u) != 0u ? float(w.x & 0xffffu) / 65535.0 : 1.0;
         return o;
     }
     const float3 b = float3(uint3(w.x, w.x >> 10, w.x >> 20) & 1023u) / 1023.0;
@@ -728,7 +758,9 @@ public MaterialRecord unpackMaterial(uint4 w, float3 normal) {
     o.open = u.w;
     o.emitted = fromSharedExponent(w.z);
     o.bent = (w.x >> 30 & kBends) != 0u;
-    o.normal = o.bent ? fromOctahedral(w.w & 0xfffffffu) : normal;
+    const bool through = w.w >> 31 != 0u;
+    o.opacity = !through ? 1.0 : o.bent ? float(w.w >> 24 & 127u) / 127.0 : float(w.w & 0xffffu) / 65535.0;
+    o.normal = !o.bent ? normal : through ? fromOctahedral(w.w & 0xffffffu, 12u, kHalfCoarse) : fromOctahedral(w.w & 0xfffffffu, 14u, kHalfFine);
     return o;
 }
 
@@ -746,15 +778,15 @@ public uint sharedExponent(float3 c) {
 public float3 fromSharedExponent(uint w) {
     return float3(uint3(w, w >> 9, w >> 18) & 511u) * powerOfTwo(int(w >> 27) - 24);
 }
-uint octahedral(float3 n) {
+uint octahedral(float3 n, float steps) {
     n /= abs(n.x) + abs(n.y) + abs(n.z);
     const float2 side = select(n.xy >= 0.0, float2(1.0), float2(-1.0));
     const float2 p = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * side;
-    const uint2 q = uint2(saturate(p * 0.5 + 0.5) * 16382.0 + 0.5);  // an even count of steps, so that an axis is exact
-    return q.x | q.y << 14;
+    const uint2 q = uint2(saturate(p * 0.5 + 0.5) * steps + 0.5);
+    return q.x | q.y << (steps == kHalfFine ? 14 : 12);
 }
-float3 fromOctahedral(uint w) {
-    const float2 p = float2(uint2(w, w >> 14) & 16383u) / 8191.0 - 1.0;
+float3 fromOctahedral(uint w, uint bits, float steps) {
+    const float2 p = float2(uint2(w, w >> bits) & ((1u << bits) - 1u)) / (0.5 * steps) - 1.0;
     float3 n = float3(p, 1.0 - abs(p.x) - abs(p.y));
     if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * select(n.xy >= 0.0, float2(1.0), float2(-1.0));
     return normalize(n);

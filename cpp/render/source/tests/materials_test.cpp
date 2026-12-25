@@ -98,6 +98,22 @@ struct Stripes : ISurfaceMaterial {
         return metalRough(p.base * lerp(1.0, at.sample(p.paper, p.s).x, p.amount), 0.0, 0.5).occluded(0.7);
     }
 };
+// A picture, brighter upwards, that lies upright over (u, v).
+struct Ramp : IDataTexel {
+    struct Params { float none; };
+    typealias Texel = float;
+    static float eval(Params p, uint2 xy, uint2 extent, uint seed) { return 1.0 - (float(xy.y) + 0.5) / float(extent.y); }
+};
+struct Upright : IPaintedSurface {
+    struct Params { Tex2D ramp; Sampler s; };
+    static const uint reads = kReadsUv;
+    static const uint lamps = 0;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const float2 uv = at.uv;
+        const bool inside = all(uv > 0.1) && all(uv < 0.9);
+        return shown(!inside ? float3(0.0, 0.0, 1.0) : abs(at.sample(p.ramp, p.s).x - uv.y) < 0.05 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0));
+    }
+};
 struct Paper : IDataTexel {
     struct Params { float cells; };
     typealias Texel = float;
@@ -370,6 +386,27 @@ TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
     EXPECT_GT(ink, 1500u) << exposure;
     EXPECT_EQ(wrong, 0u) << exposure;
   }
+}
+
+TEST_F(Materials, APictureLiesUpright) {
+  Pictures out;
+  const Ask upright{.more = [](eval::test::Package& s, U hills, U card) {
+    for (const U n : {hills, card}) {
+      const U shader = s.shader(At::PaintedSurface, "Upright", kLook), ramp = s.shader(At::DataTexel, "Ramp", kLook);
+      s.shader_value(ramp, "none", {0});
+      s.shader_texture(shader, "ramp", {}, ramp);
+      s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+    }
+  }};
+  ASSERT_NO_FATAL_FAILURE(draw(upright, out));
+  std::size_t right = 0, wrong = 0;
+  for (std::size_t k = 0; k + 2 < out.at(0).size(); k += out[0].size() / (kWide * kHigh)) {
+    const std::uint8_t* c = out[0].data() + k;
+    right += c[1] > 250 && c[0] < 5 && c[2] < 5;
+    wrong += c[0] > 250 && c[1] < 5 && c[2] < 5;
+  }
+  EXPECT_GT(right, 1000u);
+  EXPECT_LT(wrong, 20u);
 }
 
 TEST_F(Materials, AnAnswerOfLightIsLight) {
