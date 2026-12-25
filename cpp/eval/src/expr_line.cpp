@@ -54,6 +54,7 @@ struct LineProgram::Writer {
   double seconds;
   std::span<const double> reads;
   Interval range;
+  std::span<const Interval> around;
   std::vector<Name> main;
   std::vector<std::vector<Name>> scratch, results;
   std::vector<Written> written;
@@ -115,7 +116,9 @@ struct LineProgram::Writer {
       case ExprOp::LoopState: out = f.states[n.index]; return;
       case ExprOp::Const: out = leaf(n.value); return;
       case ExprOp::Time: out = leaf(seconds); return;
-      case ExprOp::Read: out = leaf(reads[n.index]); return;
+      case ExprOp::Read:
+        out = around.empty() ? leaf(reads[n.index]) : constant_of(reads[n.index], {around[n.index], Interval::point(0.0)});
+        return;
       case ExprOp::LoopIndex: out = leaf(f.k); return;
       case ExprOp::Param:
         out = Name{};
@@ -170,11 +173,12 @@ struct LineProgram::Writer {
 };
 
 std::optional<LineProgram> LineProgram::make(const Program& program, double seconds, std::span<const double> reads,
-                                             double lo, double hi) {
-  Writer w{program, seconds, reads, Interval::of(std::min(lo, hi), std::max(lo, hi)), {}, {}, {}, {}};
+                                             double lo, double hi, std::span<const Interval> around) {
+  Writer w{program, seconds, reads, Interval::of(std::min(lo, hi), std::max(lo, hi)), around, {}, {}, {}, {}};
   w.run();
   if (w.too_long) return std::nullopt;
   LineProgram out;
+  out.around_ = !around.empty();
   // The last operation that reads each result: none for one no output reaches.
   constexpr std::int32_t kNever = -1;
   const std::int32_t end = static_cast<std::int32_t>(w.written.size());
@@ -316,6 +320,11 @@ void LineProgram::enclose_op(const Op& op, std::size_t n) {
   // A result that is not finite is the rules' to say: they have marks to set.
   bool done = false;
   if (op.count < 3 && tame(a) && (op.count < 2 || tame(b))) {
+    const auto corners = [](double p, double q, double r, double s, double& lo, double& hi) {
+      const double c0 = p * r, c1 = p * s, c2 = q * r, c3 = q * s;
+      lo = std::min(std::min(c0, c1), std::min(c2, c3));
+      hi = std::max(std::max(c0, c1), std::max(c2, c3));
+    };
     // A constant k with a register: a scale of both the value and the slope.
     auto scale = [&](const E& x, auto f) {
       for (std::size_t i = 0; i < n; ++i) {
@@ -363,17 +372,15 @@ void LineProgram::enclose_op(const Op& op, std::size_t n) {
       case ExprOp::Mul:
         if ((a < 0 || b < 0)) {
           const Interval& k = constants_[std::size_t(~(a < 0 ? a : b))].box.v;
-          if (k.is_point()) {
-            scale(lanes(a < 0 ? b : a), [k = k.lo](double v) { return v * k; });
-            done = true;
+          if (const E x = lanes(a < 0 ? b : a); k.is_point()) {
+            scale(x, [k = k.lo](double v) { return v * k; });
+          } else {
+            for (std::size_t i = 0; i < n; ++i)
+              corners(x.lo[i], x.hi[i], k.lo, k.hi, to.lo[i], to.hi[i]), corners(x.dlo[i], x.dhi[i], k.lo, k.hi, to.dlo[i], to.dhi[i]);
           }
+          done = true;
         } else {
           const E x = lanes(a), y = lanes(b);
-          auto corners = [](double p, double q, double r, double s, double& lo, double& hi) {
-            const double c0 = p * r, c1 = p * s, c2 = q * r, c3 = q * s;
-            lo = std::min(std::min(c0, c1), std::min(c2, c3));
-            hi = std::max(std::max(c0, c1), std::max(c2, c3));
-          };
           for (std::size_t i = 0; i < n; ++i) {
             double al, ah, bl, bh, lo, hi;
             corners(x.lo[i], x.hi[i], y.lo[i], y.hi[i], lo, hi);
@@ -452,7 +459,11 @@ std::vector<double> LineProgram::knots_between(double lo, double hi) const {
   std::vector<Affine> values(registers_);
   values[0] = {0, 1, true};
   for (const Op& op : ops_) {
-    const auto of = [&](int k) { return op.in[k] < 0 ? Affine{constants_[std::size_t(~op.in[k])].value, 0, true} : values[std::size_t(op.in[k])]; };
+    const auto of = [&](int k) {
+      if (op.in[k] >= 0) return values[std::size_t(op.in[k])];
+      const Constant& c = constants_[std::size_t(~op.in[k])];
+      return Affine{c.value, 0, !around_ || c.box.v.is_point()};
+    };
     Affine r, x = of(0), y = op.count > 1 ? of(1) : Affine{};
     const bool both = x.is && y.is;
     switch (op.op) {

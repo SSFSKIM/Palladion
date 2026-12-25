@@ -166,7 +166,7 @@ def one_of(cls: type) -> N.Node:
         SampledCurve: lambda: SampledCurve(lambda x: x, (0.0, 1.0), 4),
         Text: lambda: Text("a"), Equation: lambda: Equation("x"), Glyph: lambda: Glyph((0, 1)),
         Tracker: lambda: Tracker(), Flex: lambda: Flex(), Grid: lambda: Grid(columns=2),
-        Surface: lambda: Surface(lambda u, v: (u, v, u * v)), Camera: lambda: Camera(), Light: lambda: Light(),
+        Surface: lambda: Surface(lambda u, v: (u, v, u * v)), Camera: lambda: Camera(), Light: lambda: Light(), N.Density: lambda: N.Density(),
         LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
                                            follows_view=True, ratios=(2, 5)),
         N.StepTrail: lambda: N.StepTrail(Tracker(), keep=3, resolver=lambda fps: 2),

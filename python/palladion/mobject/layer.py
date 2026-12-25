@@ -52,8 +52,8 @@ class Layer(OwnTimeMixin, Owner):
     _VECTOR = True  # it goes wherever a drawing does, into a `VGroup` too
 
     def __init__(self, *mobjects, opacity=1, clip=None, mask=None, mask_by: str = "alpha", blur=0,
-                 blend: str = "normal", shadow=None, glow=None, delay=None, speed=None, loop=None, drawings=None, time=None,
-                 frames_held=None, z_index: float = 0, key: str | None = None):
+                 blend: str = "normal", brightness=1, shadow=None, glow=None, delay=None, speed=None, loop=None, drawings=None,
+                 time=None, frames_held=None, z_index: float = 0, key: str | None = None):
         if mask_by not in _MASK_BY:
             raise ValueError(f"mask_by is one of {', '.join(map(repr, _MASK_BY))}, not {mask_by!r}")
         self._clip = self._mask = None
@@ -70,7 +70,7 @@ class Layer(OwnTimeMixin, Owner):
             self.set_opacity(opacity)
         if is_expr(fold(blur)) or blur != 0:
             self.set_blur(blur)
-        self._first_effects(shadow, glow, blend)
+        self._first_effects(shadow, glow, blend, brightness)
         words = {"delay": delay, "speed": speed, "loop": loop, "drawings": drawings, "time": time, "frames_held": frames_held}
         if any(v is not None for v in words.values()):
             self.set(**{w: v for w, v in words.items() if v is not None})

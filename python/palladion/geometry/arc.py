@@ -237,7 +237,10 @@ class TipableVMobject(VMobject):
         style.update(self.tip_style)
         if self.expression_points:  # a tip turned and moved by expressions is one too
             style.setdefault("expression_points", True)
-        return tip_shape(length=tip_length, **style)
+        tip = tip_shape(length=tip_length, **style)
+        if isinstance(bright := self.get_brightness(), Expr) or bright != 1:
+            tip.set_brightness(bright)
+        return tip
 
     def position_tip(self, tip, at_start: bool = False):
         if at_start:

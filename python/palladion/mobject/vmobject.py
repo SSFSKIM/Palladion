@@ -331,7 +331,7 @@ class VMobject(VectorFamily, Mobject):
 
     def __init__(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
                  stroke_width=None, *, color=None, cap_style=None, joint_type=None, z_index=0, blend: str = "normal",
-                 shadow=None, glow=None, key: str | None = None, expression_points: bool | None = None):
+                 brightness=1, shadow=None, glow=None, key: str | None = None, expression_points: bool | None = None):
         """Paint not given is the current theme's (Manim's defaults in the default theme:
         white, no fill, strokes of width 4 at full opacity, mitred at a limit of 10 with
         butt caps, as Cairo leaves them; `cap_style="round"` and `joint_type="round"` round
@@ -357,7 +357,7 @@ class VMobject(VectorFamily, Mobject):
                           stroke_opacity)
         if z_index:
             self.z_index = z_index
-        self._first_effects(shadow, glow, blend)
+        self._first_effects(shadow, glow, blend, brightness)
         self._unlowered = True  # its node is given the points once, when they are made
         try:
             self.generate_points()

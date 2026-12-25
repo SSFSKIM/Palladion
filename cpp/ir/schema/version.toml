@@ -52,7 +52,8 @@
 # 59: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
-# 60: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
+# 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
+# 61: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
-version = 60
-fingerprint = "b5c185048e902c3b01ac9607dae37025ace8d1dd06617b4ced12ac821bde48fc"
+version = 61
+fingerprint = "0f9e0d38bc8f5239e6407b04634b3abe72cccb82d06c5c9815a14bd53a76a9e8"
