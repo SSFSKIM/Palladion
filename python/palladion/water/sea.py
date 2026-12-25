@@ -135,8 +135,8 @@ class Sea(SurfaceHandle):
     beside what such a wind makes. `color`: what comes back out of deep water. `spectrum`: your own sea, a function f(kx, ky) of
     wave numbers (1/m, arrays) giving how much of the height's variance (m2) each has. `shape_by`: a formula f(x, y) of your
     own that all waves ride on, a height or (dx, dy, dz). `current=(vx, vy)` carries the waves along and what drifts on them, a river's or a
-    tide's, in m/s. `rain`, 0 to 1, leaves its rings. `ground`: what lies under clear water that has a size, a function f(x, y) of arrays giving
-    how high it is, below 0 where it is under water; `ground_color` a colour or a picture of it from above, and `clear` how many
+    tide's, in m/s. `rain`, 0 to 1, leaves its rings. `ground`: what lies under clear water that has a size, a function f(x, y) giving
+    how high it is, below 0 where it is under water, the same formula that draws the land beside it; `ground_color` a colour or a picture of it from above, and `clear` how many
     metres down one sees. `material`: another look than water's; a `P.PaintedMaterial` of several colours paints the water by how
     it leans and what is before the light, its last colour being foam. `sun=(direction, light)`:
     what shines through the crests, unless it is the scene's own sun.
@@ -405,7 +405,7 @@ class Sea(SurfaceHandle):
             z = np.zeros((n, n))
             if self._ground is not None:
                 x, y = np.meshgrid(self._at[0] + np.linspace(-w / 2, w / 2, n), self._at[1] + np.linspace(-h / 2, h / 2, n))
-                z = np.broadcast_to(np.asarray(self._ground(x, y), float), x.shape)
+                z = _heights(self._ground, x, y)
             f.constant("height", z)
             return f
 
@@ -459,6 +459,20 @@ def _fold(s: State, waves: list, tiles: W.Tiles, chop: float) -> tuple[float, fl
         return -9.0, .02
     narrow = W.squeezed(waves, tiles.lengths, tiles.turns, chop)
     return float(np.quantile(narrow, cover)), max(.3 * float(narrow.std()), 1e-3)
+
+
+def _heights(ground: Callable, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """How high the ground is at places: by a function of arrays, or by a formula, as one gives a surface of the land."""
+    from palladion.layout.ink import _Over
+
+    try:
+        z = np.asarray(ground(x, y))
+        if z.dtype != object:
+            return np.broadcast_to(z.astype(float), x.shape)
+    except (TypeError, ValueError):
+        pass
+    of, = trace(lambda u, v: (ground(u, v),), 2)
+    return np.broadcast_to(np.asarray(_Over([x.ravel(), y.ravel()], {}).value(of, None), float), (x.size,)).reshape(x.shape)
 
 
 def _inks(given: PaintedMaterial | None) -> dict:

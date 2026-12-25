@@ -211,3 +211,13 @@ def test_a_stated_background_stays_behind_a_sea_that_brings_its_own_light():
         s.wait(.2)
         s.to_wire()
         assert s.sky.node.unseen != seen
+
+
+def test_the_ground_is_a_function_of_arrays_or_a_formula():
+    from palladion.water.sea import _heights
+
+    x, y = np.meshgrid(np.linspace(-3, 3, 5), np.linspace(-2, 2, 4))
+    want = .3 * np.sin(x) - .1 * y
+    assert _heights(lambda a, b: .3 * np.sin(a) - .1 * b, x, y) == pytest.approx(want)
+    assert _heights(lambda a, b: .3 * pl.expr.sin(a) - .1 * b, x, y) == pytest.approx(want)
+    assert _heights(lambda a, b: -2.0, x, y) == pytest.approx(np.full(x.shape, -2.0))

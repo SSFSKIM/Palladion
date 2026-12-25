@@ -18,6 +18,7 @@
 //  - A pattern finer than a pixel has to fade to its mean, or it shimmers when it moves:
 //        lerp(mean, pattern, resolved(period, max(length(at.positionX), length(at.positionY))))
 //  - Colours are linear light in the sRGB primaries, but for a paint's, which are sRGB-encoded.
+//  - A build says what it would advise of a shader. A file that has a line `// advice: off` is as its author wants it.
 module shader;
 
 [__AttributeUsage(_AttributeTargets.Var)]

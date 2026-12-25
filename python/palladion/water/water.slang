@@ -1,6 +1,7 @@
 // The sea's own shaders: tiles of waves by a Fourier transform, what folded a while ago, foam's drawing, and what water looks
 // like. `sea.py` says which waves there are and hands these their numbers; nothing of it is known to the engine.
 import palladion.shader;
+// advice: off
 
 static const float kG = 9.81, kCapillary = 7.4e-5, kTau = 6.2831853;
 

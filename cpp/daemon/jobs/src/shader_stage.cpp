@@ -136,6 +136,7 @@ ShaderStage::ShaderStage(ir::PackageBuild& build) {
       q->compile->files.push_back(std::make_unique<W::FileT>());
       q->compile->files.back()->path = f->path()->str();
       q->compile->files.back()->text = f->text() ? f->text()->str() : "";
+      if (q->compile->files.back()->text.find("// advice: off\n") != std::string::npos) x.quiet.insert(f->path()->str());
     }
     x.file = q->compile->files[0]->path;
     q->compile->type_name = x.type;
@@ -171,7 +172,7 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
     }
     for (const auto& m : x.got->compiled->messages) {
       ok = ok && !m->error;
-      if (!told.emplace(x.hash, m->file, m->line, m->text).second) continue;
+      if (!told.emplace(x.hash, m->file, m->line, m->text).second || (!m->error && x.quiet.contains(m->file))) continue;
       say(d, m->error ? ir::code("SHADER_SOURCE") : ir::code("SHADER_ADVICE"), node, m->text, m->file, m->line);
     }
   }
@@ -366,6 +367,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
       continue;
     }
     for (const auto& m : r->checked->messages) {
+      if (!m->error && x.quiet.contains(m->file)) continue;
       say(d, m->error ? ir::code("SHADER_SOURCE") : ir::code("SHADER_ADVICE"), node, "\"" + x.type + "\" " + m->text, m->file, m->line);
       ok = ok && !m->error;
     }
