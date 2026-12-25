@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <numbers>
@@ -89,6 +90,9 @@ CastLamp cast_lamp(const scene::Lamp& l, std::size_t step) {
   return out;
 }
 
+/// One and a half of a picture's 255 steps: what a lamp's whole light in a dim place has with all of its rays anyway.
+constexpr float kGrain = 1.5f / 255;
+
 void put_lamps(const scene::FrameDescription& d, const Asked& a, Frame& f) {
   const std::uint32_t steps = std::uint32_t(scene::scene3_steps(d));
   f.lamps = std::uint32_t(a.lamps.size());
@@ -101,6 +105,15 @@ void put_lamps(const scene::FrameDescription& d, const Asked& a, Frame& f) {
       if (!d.scene3->lamps[a.lamps[j]].stands_in.empty()) f.lamp[m][j].inside = 1u << j;
     }
   }
+  const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));
+  for (std::size_t j = 0; j < a.lamps.size(); ++j) {
+    const scene::Lamp& l = d.scene3->lamps[a.lamps[j]];
+    const auto& v = l.value.at(a.step);
+    const double over = l.kind == schema::LightKind::Rectangle ? std::numbers::pi * l.width * l.height * (l.two_sided ? 2 : 1) : l.kind == schema::LightKind::Ball ? 4 * std::numbers::pi : 1;
+    f.gives[j] = float(double(std::max({v.color[0], v.color[1], v.color[2]})) * double(v.strength) * exposure / over);
+  }
+  f.grain = kGrain;
+  if (const char* t = std::getenv("PLD_GRAIN")) f.grain = float(std::atof(t));
   // Those of the view's own middle first: what a surface faces is asked of them.
   f.turning = 0;
   for (std::uint32_t m = 1; m < kMoments; ++m) f.turning |= std::memcmp(f.lamp[m], f.lamp[0], sizeof(CastLamp) * a.lamps.size()) != 0;

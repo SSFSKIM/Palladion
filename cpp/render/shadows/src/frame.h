@@ -37,10 +37,12 @@ struct Frame {
   std::uint32_t sheer;  // whether anything translucent casts
   std::uint32_t reach, insides;  // bytes from here to put_reach's words, and to put_insides'; 0: none
   std::uint32_t answers;  // bytes from here to put_answers' words, or 0
+  float gives[3];         // each lamp's light on a surface that faces it, exposed, of one unit of a ray's weight
+  float grain;            // what a surface's own rays may leave of grain, of 1 the whole picture's range; 0: as many as `own`, always
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
-static_assert(sizeof(Frame) == 64 + 80 + 64 * 24 + 32 * 512);
+static_assert(sizeof(Frame) == 64 + 96 + 64 * 24 + 32 * 512);
 
 /// A lamp as it stands at a shutter step.
 CastLamp cast_lamp(const scene::Lamp&, std::size_t step);

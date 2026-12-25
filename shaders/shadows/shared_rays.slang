@@ -696,6 +696,18 @@ void widen(int2 p, Pixel x, uint k, Surface s, inout Within to) {
             to.corner[c] = float2(c & 1u, c >> 1) - s.place;
 }
 
+// How many rays of its own a surface needs for one lamp: as many as keep the grain that they leave under what shows
+// (ShadowFrame::grain). A lamp that adds little to what the surface has of the others needs few, and one that adds nothing
+// needs none. The grain of n rays is some 0.3 / n^.75 of the lamp's light, and what that does to the picture goes by how
+// bright the place is: at least what the other lamps make it. It is most for a pale surface, so all are taken as one.
+uint raysFor(ShadowFrame* f, float shown, float others, uint2 p) {
+    if (f->grain <= 0.0) return f->own;
+    const float at = .25 * (others + .5 * shown), slope = at < .0031 ? 12.92 : .44 * pow(at, -.5833);  // of sRGB's curve
+    const float needs = pow(.3 * .25 * shown * slope / f->grain, 1.3333);
+    // Between two counts some pixels take the one and some the other, so that no line shows where the count changes.
+    const float take = exp2(floor(log2(max(needs, 1e-6)) + (float(shareOf(p.yx) & 15u) + .5) / 16.0 + .5));
+    return take < 1.0 ? 0u : min(uint(take), f->own);
+}
 // Those that share on hold four sets of points between them, the others all the same one: others would leave a pattern.
 //
 // Some surfaces are done after four rays of one lamp and some after sixteen of three. A thread takes the next of the list as it
@@ -713,6 +725,7 @@ void ownRays<let behind : bool>() {
     uint next = 0u;
     int2 p = 0;
     uint index = 0u, what = 0u, set = 0u, asks = 0u;
+    uint3 most = 0u;     // of each lamp's
     uint left = 0u, j = 0u, asked = 0u;  // its lamps still to ask, the one asked now, and that one's rays so far
     Spot spot = {};
     float3 light = 0.0, lets = 1.0;
@@ -733,11 +746,20 @@ void ownRays<let behind : bool>() {
             if (behind) lets = letsPast(p, s.index, (what >> 7 & 1u) != 0u);
             widen(p, x, what & 3u, s, spot.within);
             const uint goes = what >> 5 & 3u;
-            asks = f->own, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
-            for (uint k = 0; k < f->lamps; ++k) if ((what >> (2u + k) & 1u) != 0u && everFaces(f, k, spot)) left |= 1u << k;
+            set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
+            float3 shown = 0.0;
+            const uint mine = lightsOf(f, s.triangle);
+            for (uint k = 0; k < f->lamps; ++k) if ((mine >> k & 1u) != 0u) shown[k] = lightAt(f, k, spot);
+            for (uint k = 0; k < f->lamps; ++k) {
+                if ((what >> (2u + k) & 1u) == 0u || !everFaces(f, k, spot)) continue;
+                most[k] = raysFor(f, shown[k], dot(shown, light) - shown[k] * light[k], px);
+                if (most[k] != 0u) left |= 1u << k;
+                else what &= ~(4u << k);  // it goes on sharing
+            }
             j = firstbitlow(left), asked = 0u, o = {}, by = {};
         }
         if (left != 0u) {
+            asks = most[j];
             const CastPoint a = pointAt(f, pointsFor(f->lamp[j]), (16u * set + (asked < asks ? asked : asked - asks)) & (kPoints - 1u), spot);
             uint all = asks;
 #ifdef GLASS

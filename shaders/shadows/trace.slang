@@ -67,6 +67,8 @@ struct ShadowFrame {
     uint insides;   // bytes from here to a word for each draw, whose bits are of the lamps that it isn't in the way of; 0: none
     uint answers;   // bytes from here to view3d::chunk_draws' words, but of each chunk whether its draw answers light by colours of
                     // its own (scene::answers_light); 0 where none does
+    float3 gives;     // of each lamp, exposed: the light on a surface is that times the weight of a ray to it (towards)
+    float grain;      // what a surface's own rays may leave of grain in the picture, of 1 its whole range; 0: all of `own`, always
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun or a ball, over a disc; for a rectangle
 };
@@ -466,6 +468,13 @@ CastPoint pointFor(ShadowFrame* f, uint lamp, Spot s, uint k) {
 // Which of the lamps are for the thing that a triangle is of. A surface that a lamp is not for is still asked about by one ray:
 // another may lie in its plane beside it, which filters over both and has to find there what is true.
 uint lightsOf(ShadowFrame* f, uint triangle) { return f->reach == 0u ? 7u : drawIn((uint*)(uint64_t(f) + uint64_t(f->reach)), triangle); }
+// How much light of it the surface has where nothing is in the way, near enough.
+float lightAt(ShadowFrame* f, uint lamp, Spot s) {
+    const CastLamp l = f->lamp[lamp];
+    float far, weight;
+    towards(l, s.at, 0.0, s.normal * sideTo(l, s), far, weight);
+    return f->gives[lamp] * weight;
+}
 // Whether any of the lamp can light the surface at any time that the view shows.
 bool everFaces(ShadowFrame* f, uint lamp, Spot s) {
 #ifdef MOVES
