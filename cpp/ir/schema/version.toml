@@ -56,4 +56,4 @@
 # 61: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
 # 62: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
 version = 62
-fingerprint = "97a54cd2372fe6a17389f20687730385bca595f890ba3d0fe140d09618e15bc9"
+fingerprint = "6399328383f017f7a4e90ada958ddd90f3fb3665adb95e4ee37b34ef3d481dac"
