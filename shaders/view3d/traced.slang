@@ -39,7 +39,7 @@ struct TracedFrame {
     uint lamps;            // how many
     uint lobes, takes, things;
     uint has;              // 1: `casters`, 2: `veils`, 4: something is shown as written, for which the sum has a place, 8: there is a sum before
-    float4 background;     // display-linear
+    float4 background;     // display-linear, as what is shown as written is: linear sRGB; all light is linear Rec. 2020 (light_colour.slang)
     TracedMoment moment[8];
 };
 // A sum over a pixel's samples, whose quarters take turns.
@@ -193,7 +193,7 @@ Found follow(uint2 p, uint n) {
         }
         if (m.shown) {
             if (step == 0u) o.shown = m.colour;
-            else o.light += part * m.colour;
+            else o.light += part * toLight(m.colour);
             break;
         }
         if (step == 0u) o.lit = true, o.shown = 0.0;
@@ -274,7 +274,7 @@ void csSum(uint3 id : SV_DispatchThreadID) {
         // An array that a number indexes would lie in the slowest memory an L4 has.
         [ForceUnroll] for (uint q = 0u; q < 4u; ++q)
             if (q == (n & 3u)) more.of[q] += float4(got, one.lit ? 1.0 : 0.0), moreShown.of[q] += float4(one.shown, 0.0);
-        bright += dot(got, float3(.2126, .7152, .0722));
+        bright += lightLuminance(got);
     }
     [ForceUnroll] for (uint q = 0u; q < 4u; ++q) light.of[q] += more.of[q], shown.of[q] += moreShown.of[q];
     if (to > from) told.squares += bright * bright / float(to - from), told.parts += 1.0, told.samples += to - from;
