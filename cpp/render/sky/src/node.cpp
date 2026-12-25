@@ -468,7 +468,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
     return every(by, of, (of.width + by - 1) / by, (of.height + by - 1) / by);
   };
   if (form == Form::Moving) f.camera = less(f.camera), f.by = now_by(n), f.flags |= kParts;
-  if (form == Form::Frame) f.flags |= kKnotted, f.fine = fine_of();
+  if (form == Form::Frame) f.flags |= kKnotted, f.fine = fine_of(), f.some = std::getenv("SKYSOME") ? float(std::atof(std::getenv("SKYSOME"))) : .2f;
   if (form == Form::Frame && !n.inputs[Now].empty()) f.now = place_of(less(camera(n.params[kFrom].u)));
   // A veil's light counts by its opacity, and so does what is wrong with it.
   const float opacity = form == Form::Key ? 1 : n.params[kOpacity].f[0];

@@ -73,7 +73,7 @@ struct SkyFrame {
     uint carry;       // as `draws`: three rows a draw, which take a point of its to where it was in the view that `now` is of;
                       // 0: nothing has moved since
     float fine;       // of four knots that differ by more, those between look for themselves
-    uint pad0;
+    float some;
     KeyPlace key[2];
     KeyPlace now;     // the view that holds what moves
     MoverBox box[kBoxes];
@@ -729,7 +729,7 @@ void csFill(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
             } else {
                 InterlockedOr(groupApart[lane.y >> 2], 1u << (lane.x | (lane.y & 3u) << 3));
                 if (!surfaceIn(x, p, 0u).lit) setProduct(p, kFirstSurface, kNoLight, (Opens)0), from = 1u;
-                else if (sum > kSome) {
+                else if (sum > g.frame->some) {
                     const Taken t = fromKnots(id.xy, which, sum);
                     setProduct(p, kFirstSurface, t.light, t.opens), from = 1u;
                 }
