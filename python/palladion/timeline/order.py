@@ -202,9 +202,9 @@ class Order:
             group = self.places.get(id(group), (None,))[0]
         return flicks >= 2 * frame
 
-    def since(self, item) -> int:
-        """How many flicks after the play `item` begins at the least."""
-        a, b = (id(self._play), "start"), (id(item), "start")
+    def since(self, item, edge: str = "start") -> int:
+        """How many flicks after the play `item` begins, or ends, at the least."""
+        a, b = (id(self._play), "start"), (id(item), edge)
         self._least_after(a, b, T.INT64_MAX)
         return max(self._reach[a][0].get(b, 0), 0)
 

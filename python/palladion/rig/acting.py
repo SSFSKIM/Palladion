@@ -114,7 +114,6 @@ class Act(Animation):
     _SETS_VALUES = True  # its changes say where they end: a line after it reads that (`ScriptState._decide`)
     _known = False  # whether the script has come to where it starts
     _off = {}  # what is elsewhere then than when it was made, by how much
-    _later = 0.0  # how many seconds after its play it begins at the least (`ScriptState`)
 
     def __init__(self, rig: Posable | ValueTracker, poses: Mapping[float, Pose | Mapping | str | float], *, overlap: float | Mapping[str, float] | None = None, push: float | None = None,
                  arc: float = 1.0, within: float | Mapping | None = None, times: int = 1, run_time=None, rate_func=linear, key: str | None = None, **more):
@@ -175,12 +174,25 @@ class Act(Animation):
         self.__dict__["_begins"] = begins
         return out
 
+    def _in_play(self, play: int, later: float, about) -> None:
+        """The script has come to the play in which the act is, `later` seconds after its begin at the least, before any act of it starts there. `about`: how
+        many seconds after the play begins a word or an item's edge is, as near as is known before the timeline is."""
+        when = self._how.get("when")
+        if when is None or not when.matters(self._start, [p for _, p, _ in self._moments]):
+            return
+        if self._cued:  # who takes a thing first goes by the words too
+            self.__dict__["_poses"] = self._timed(lambda point, last: max(about(point) - later, last + 1e-3 if last else 0.0))
+            when.comes(play, later)
+            self._work_out(self._start)
+        else:
+            when.comes(play, later, self.length[1] / self.seconds if self.seconds else 1.0)
+
     def _starts_here(self, state) -> None:
         """The script has come to where the act starts (`ScriptState`): what stands where every pose of it has it is no part of it,
         and another play may move that."""
         poses = [p for _, p, _ in self._moments]
         stand = self._rig._elsewhere(self._start, poses)
-        if (when := self._how.get("when")) is not None and when.comes(state.plays, self._later, self._start, poses) and stand is None:
+        if stand is None and (when := self._how.get("when")) is not None and when.matters(self._start, poses):
             stand = self._rig._starts(poses)
         if stand is not None:
             seconds = self.seconds

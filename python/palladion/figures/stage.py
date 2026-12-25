@@ -447,8 +447,6 @@ class Figure(Posable, SpaceHandle):
             raise NotImplementedError(f"{it!r} is stretched along one way, and a hand of such a figure can't hold a thing yet: scale it evenly")
         value = lambda of, hand, which: [steps[c][-1][1] if (c := ("holds", (of, of.number(it, hand), which, i))) in steps else start.get(c, r) for i, r in enumerate(holding.REST[which])]  # noqa: E731
         pose = lambda v: (tuple(v[:3]), tuple(v[3:]))  # noqa: E731
-        for of in dict.fromkeys([*has.values(), *(holding.holding(what.of) for _, _, what in takes if what is not None)]):
-            of.takings[when] = {}
 
         def step(t, of, hand, which, values):
             for i, v in enumerate(values):
@@ -460,7 +458,23 @@ class Figure(Posable, SpaceHandle):
             by this act's seconds)]`."""
             if when is None:
                 return []
-            return [(n, t + (w.later - when.later), lambda s, where=where, w=w: where(s + (when.later - w.later))) for w, plans in of.plans.items() if w is not when and w.play in (None, when.play) for n, t, where in plans if of.hands[n - 1][0]() is not it]
+            acts = [(w, plans) for w, plans in of.plans.items() if w is not when and w.play == when.play]
+            return [(n, when.own(w.seconds(t)), lambda s, where=where, w=w: where(w.own(when.seconds(s)))) for w, plans in acts for n, t, where in plans if of.hands[n - 1][0]() is not it]
+
+        told, takes, theirs, since = takes, [], dict(has), {}  # a hand that is said again to hold what it has goes on holding it as it did
+        for t, hand, what in told:
+            of = None if what is None else holding.holding(what.of)
+            comes = t + late.get(hand, late.get("hands", 0.0)) if t else 0.0
+            if of is not None and theirs.get(hand) is of and not any(since.get(hand, 0.0) < u <= comes for _, u, _ in of_others(of)):
+                on = {c[1][1] for c in plain[t] if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and isinstance(c[1][1].at, Follows) and holding.held(c[1][1].at.of) is of}
+                if any(plain[t][hand, ("on", g)] for g in on):  # it is on what it has in it already, wherever that is
+                    plain[t] = {c: v for c, v in plain[t].items() if not (c[0] == hand and isinstance(c[1], tuple) and (c[1][0] == "by" or len(c[1]) > 1 and c[1][1] in on))}
+                continue
+            theirs = {h: o for h, o in theirs.items() if h != hand and o is not of} | ({} if of is None else {hand: of})
+            since[hand] = comes
+            takes.append((t, hand, what))
+        for of in dict.fromkeys([*has.values(), *(holding.holding(what.of) for _, _, what in takes if what is not None)]):
+            of.takings[when] = {}
 
         def on_its_way(hand, of, after, until):
             grip = value(of, hand, holding.GRIP)
@@ -485,7 +499,7 @@ class Figure(Posable, SpaceHandle):
         def number_of(of, t) -> float:
             """A taking's number, which those after it are above: by the play and its seconds, and where nobody knows those yet one above all."""
             if when is not None and when.play is not None:
-                return holding.PLAY * when.play + min(when.later + t, .99 * holding.PLAY)
+                return holding.PLAY * when.play + min(max(when.seconds(t), 0.0), .99 * holding.PLAY)
             return 1.0 + t + max((self._counted(of, n, which, start) for n in range(1, len(of.hands) + 1) for which in (holding.TOOK, holding.LEFT)), default=0.0)
 
         def next_of(hand, of, after):
@@ -501,7 +515,8 @@ class Figure(Posable, SpaceHandle):
             told = {c: v for c, v in start.items() if c[0] not in ("gaze", "holds")} | {c: float(w(np.array([s]))[0]) for c, w in ways.items() if c[0] not in ("gaze", "holds")}
             values, _ = self._numbered(told, lies=lies)
             F.wants.clear()
-            return values, F.rig(F.said(values, 1, looks=False), 1)
+            S = F.rig(F.said(values, 1, looks=False), 1)
+            return values, S, dict(F.wants)  # where it wants its hands, before anything else is asked of this figure
 
         def at(hand, S):
             bone, M = self._goes_with(hand)
@@ -511,7 +526,7 @@ class Figure(Posable, SpaceHandle):
         had = [(-math.inf, of, hand) for hand, of in has.items()]  # and when each hand took what
         for t, hand, what in takes:
             comes = t + late.get(hand, late.get("hands", 0.0)) if t else 0.0
-            values, S = then(comes, lies)
+            values, S, wanted = then(comes, lies)
             if (old := has.pop(hand, None)) is not None:
                 if not any(u <= comes for _, u, _ in of_others(old)):
                     lies[old] = holding.on(at(hand, S)[1], pose(value(old, hand, holding.IN)))
@@ -525,17 +540,17 @@ class Figure(Posable, SpaceHandle):
             of.takings[when].setdefault(n, []).append(number)
             if (other := next((h for h, o in has.items() if o is of), None)) is not None:  # out of its other hand
                 there = holding.on(at(other, S)[1], pose(value(of, other, holding.IN)))
-                values, S = then(comes, {**lies, (of, hand): there})  # on it where the other hand has it
+                values, S, wanted = then(comes, {**lies, (of, hand): there})  # on it where the other hand has it
                 del has[other]
             else:
                 there = lies.get(of)
                 if there is None:  # another figure of this play has it by then
                     there = next((got for _, _, where in sorted(of_others(of), key=lambda e: -e[1]) if (got := where(comes)) is not None), None)
                     if there is not None:
-                        values, S = then(comes, {**lies, (of, hand): there})
+                        values, S, wanted = then(comes, {**lies, (of, hand): there})
                 there = there or of.now()
             M, hand_at = at(hand, S)
-            wants = np.asarray(F.wants.get(hand, M[None, :3, 3]), float)[0]  # what flies there will be where the hand then is, however far it is now
+            wants = np.asarray(wanted.get(hand, M[None, :3, 3]), float)[0]  # what flies there will be where the hand then is, however far it is now
             middle = np.linalg.solve(A, np.array(holding.moved(there, of.middle())) - b)
             shape = F.hand(hand.split(" ")[0]) if hand in F._controls.hands else None
             about = turned(*(values.get((hand, k), 0.0) for k in ("turn", "nod", "tilt")))[0]

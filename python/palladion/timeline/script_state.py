@@ -919,9 +919,9 @@ class ScriptState:
         for leaf in acting:
             if leaf.tangle is not None and isinstance(leaf.item, ReplacementTransform):
                 self._slots(leaf, False)  # the others may meet either shape, whichever is taken first
-        for leaf in acting if order is not None else ():
-            if hasattr(leaf.item, "_later"):
-                leaf.item.__dict__["_later"] = self._since(leaf, order)
+        for leaf in acting:
+            if (comes := getattr(leaf.item, "_in_play", None)) is not None:
+                comes(self.plays, 0.0 if order is None else self._since(leaf, order), lambda point: self._about(point, order))
         waiting = self._fits(acting, order)
         filled = self._filled()
         for unit in units:
@@ -941,6 +941,15 @@ class ScriptState:
                     if cut is not None:
                         cut.publish()
         self._answers.clear()
+
+    @staticmethod
+    def _about(point, order) -> float:
+        """How many seconds after its play a word or an item's edge is at the least."""
+        from palladion.core.timing import FLICKS_PER_SECOND
+
+        item = getattr(point, "narration", None) or point.item
+        since = 0 if order is None else order.since(item, getattr(point, "which", "start"))
+        return (since + (getattr(point, "offset", None) or 0)) / FLICKS_PER_SECOND + float(point.later)
 
     @staticmethod
     def _since(leaf, order) -> float:

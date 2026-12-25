@@ -452,3 +452,82 @@ feeler = {{ bones = {'["leftUpperLeg", "leftLowerLeg", "leftFoot"]' if stands el
     at = _cup(s, tmp_path, pld_ir)
     assert np.allclose(at[-1], to, atol=2e-3)
     assert np.linalg.norm(np.diff(at, axis=0), axis=1).max() < .06
+
+
+R, L = (lambda at, side=side, **more: {f"{side} hand": {"at": at} | HAS | more} for side in ("right", "left"))  # noqa: E731
+
+
+def _ends(s, cup, at, tmp_path, pld_ir):
+    """The script and the film have it at a place at the end."""
+    assert np.allclose(cup.get_center(), at, atol=1e-2)
+    s.wait(.2)
+    film = _cup(s, tmp_path, pld_ir)
+    assert np.allclose(film[-1], at, atol=1e-2), film[-1]
+    return film
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_one_figures_hands_may_be_two_acts_of_a_play(file, pld_ir, tmp_path, order):  # noqa: F811
+    s, girl, boy, cup = _two(file)
+    cup.move_to((-.05, -.35, 1.15))
+    s.play(*[P.Act(girl, {.6: R(cup, holds=cup), 1.2: R((0, -.4, 1.3))}), P.Act(girl, {2: L(cup, holds=cup), 2.8: L((.15, -.4, 1.2))})][::order])
+    film = _ends(s, cup, (.15, -.4, 1.2), tmp_path, pld_ir)
+    assert np.allclose(film[round(1.4 * FPS)], (0, -.4, 1.3), atol=1e-2)
+
+
+def test_an_act_that_is_not_played_takes_nothing(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl, boy, cup = _two(file)
+    act = P.Act(girl, {.6: R(cup, holds=cup), 1.4: R((-.2, -.5, 1.3)), 2.2: R((-.1, -.5, 1.2), holds=None)})
+    P.Act(boy, {1.0: R(cup, holds=cup), 1.8: R((-.3, -.6, 1.4))})
+    s.play(act)
+    _ends(s, cup, (-.1, -.5, 1.2), tmp_path, pld_ir)
+
+
+def test_a_hand_may_be_said_again_to_hold_what_it_holds(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl, boy, cup = _two(file)
+    s.play(P.Act(girl, {.6: R(cup, holds=cup), 1.2: R((-.2, -.5, 1.3), holds=cup), 2: R((0, -.4, 1.2), holds=cup)}))
+    before = cup.get_center()
+    s.play(P.Act(girl, {.6: R(cup, holds=cup)}))
+    _ends(s, cup, before, tmp_path, pld_ir)
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_who_takes_it_last_by_words_has_it(file, pld_ir, tmp_path, order):  # noqa: F811
+    """Acts whose moments are other items' edges."""
+    s, girl, boy, cup = _two(file)
+    dot = P.Sphere(radius=.02).move_to((1, 1, 1))
+    s.add(dot)
+    m = [dot.animate(run_time=.6).shift((.1, 0, 0)) for _ in range(4)]
+    acts = [P.Act(girl, {m[0].start + .1: {"head": {"turn": .2}}, m[0].end: R(cup, holds=cup), m[1].end: R((-.2, -.5, 1.2))}), P.Act(boy, {m[2].end: R(cup, holds=cup), m[3].end: R((-.3, -.6, 1.4))})]
+    s.play(P.Sequential(*m), *acts[::order])
+    s.play(P.Act(boy, {1.0: R((-.3, -.6, 1.3), holds=None), 2.0: {"right hand": {"at": "right side"}}}))
+    _ends(s, cup, (-.3, -.6, 1.3), tmp_path, pld_ir)
+
+
+@pytest.mark.parametrize("plays", [1, 4])
+def test_two_trade_two_things(file, pld_ir, tmp_path, plays):  # noqa: F811
+    s, girl, boy, cup = _two(file)
+    pen = P.Box(.02, .02, .1, key="pen").move_to((.02, -.55, 1.15))
+    s.add(pen)
+    acts = [P.Act(girl, {.6: R(cup, holds=cup), 1.2: R((-.2, -.5, 1.2), holds=None)}), P.Act(boy, {.8: L(pen, holds=pen), 1.4: L((-.05, -.5, 1.2), holds=None)}),
+            P.Act(boy, {.7: R(cup, holds=cup), 1.4: R((-.3, -.6, 1.3))}), P.Act(girl, {.9: L(pen, holds=pen), 1.6: L((.1, -.4, 1.25))})]
+    if plays == 1:
+        s.play(P.Sequential(P.Parallel(*acts[:2]), P.Parallel(*acts[2:])))
+    else:
+        for a in acts:
+            s.play(a)
+    assert np.allclose(pen.get_center(), (.1, -.4, 1.25), atol=1e-2)
+    film = _ends(s, cup, (-.3, -.6, 1.3), tmp_path, pld_ir)
+    assert np.linalg.norm(np.diff(film, axis=0), axis=1).max() < .12
+
+
+def test_one_changes_hands_with_two_things(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl, boy, cup = _two(file)
+    pen = P.Box(.02, .02, .1, key="pen").move_to((.2, -.35, 1.15))
+    s.add(pen)
+    s.play(P.Act(girl, {.6: R(cup, holds=cup) | L(pen, holds=pen), 1.2: R((-.05, -.4, 1.2), holds=None) | L((.05, -.4, 1.2), holds=None)}))
+    s.play(P.Act(girl, {.6: R("right side") | L("left side")}))
+    s.play(P.Act(girl, {.8: R(pen, holds=pen), 1.4: R((-.2, -.4, 1.3))}))
+    s.play(P.Act(girl, {.8: L(cup, holds=cup), 1.4: L((.2, -.4, 1.3))}))
+    assert np.allclose(pen.get_center(), (-.2, -.4, 1.3), atol=1e-2)
+    _ends(s, cup, (.2, -.4, 1.3), tmp_path, pld_ir)

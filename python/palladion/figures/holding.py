@@ -18,6 +18,7 @@ for looks."""
 
 from __future__ import annotations
 
+import itertools
 import weakref
 
 import numpy as np
@@ -33,6 +34,7 @@ from palladion.rig.reads import now
 from palladion.timeline.stepped import Stepped
 
 _FIGURES: weakref.WeakSet = weakref.WeakSet()
+_HELD: weakref.WeakSet = weakref.WeakSet()
 _ANY = [False]  # whether a hand of this process has ever held anything: who holds nothing pays nothing
 #: What an act moves of a hand that takes a thing: the number of its taking, 0 while it has it not; the number of the last taking that it ended; how the
 #: thing lies there; where it took it, and later where it put it down; and how it is on it.
@@ -48,14 +50,26 @@ PLAY = 1000.0  # the takings of a play are numbered from this times its place in
 
 
 class When:
-    """When an act is played: by which play of the script, and how many seconds after that begins. Until a line plays it nobody knows."""
+    """When an act is played: by which play of the script, how many seconds after that begins, and how long each of its own seconds then is. Until a
+    line plays it nobody knows."""
 
     def __init__(self):
-        self.play, self.later = None, 0.0
+        self.play, self.later, self.slow = None, 0.0, 1.0
 
-    def comes(self, play: int, later: float, start, poses) -> bool:
-        """The script has come to it: whether it has to do with what a hand holds, and is to be worked out by that."""
-        self.play, self.later = play, float(later)
+    def comes(self, play: int, later: float, slow: float = 1.0) -> None:
+        """The script has come to the play of it. Every act of a play knows that before any of them is worked out."""
+        self.play, self.later, self.slow = play, float(later), float(slow)
+
+    def seconds(self, t: float) -> float:
+        """The play's second at one of the act's."""
+        return self.later + self.slow * t
+
+    def own(self, t: float) -> float:
+        return (t - self.later) / self.slow
+
+    @staticmethod
+    def matters(start, poses) -> bool:
+        """Whether an act has to do with what a hand holds, and is to be worked out by when it is played."""
         return any(c[0] == "holds" for c in start) or any(isinstance(c[1], tuple) and c[1][0] == "holds" for p in poses for c in p)
 
 
@@ -87,11 +101,37 @@ def moved(a, v):
     return tuple(x + y for x, y in zip(a[0], turned(a[1], v)))
 
 
+_COUNT = itertools.count()
+
+
+def _goes_by() -> set:
+    """Which hands go by which others while these have a thing that the first are on: `(the thing, the one, the other that had it before)`. A hand that
+    first took a thing after another did goes by it. But two who trade two things would each go by the other, so of the pairs, by when the later hand took
+    its thing, each that closes a ring is left out: that hand goes by where the thing was a frame ago."""
+    pairs = []
+    for of in sorted(_HELD, key=lambda h: h.nth):
+        first = {n: t for n in range(1, len(of.hands) + 1) if (t := of.first(n)) < float("inf")}
+        pairs += [(first[a], of.nth, a, b, of) for a in first for b in first if first[b] < first[a]]
+    out, by = set(), {}
+    who = lambda of, n: (id(of.hands[n - 1][0]()), of.hands[n - 1][1])  # noqa: E731
+
+    def leads(a, b, seen) -> bool:
+        return a == b or any(leads(c, b, seen | {c}) for c in by.get(a, ()) if c not in seen)
+
+    for _, nth, a, b, of in sorted(pairs, key=lambda p: p[:4]):
+        if not leads(who(of, b), who(of, a), {who(of, b)}):
+            by.setdefault(who(of, a), set()).add(who(of, b))
+            out.add((nth, a, b))
+    return out
+
+
 class Held:
     """What is known of a thing that a hand holds at some time of the film."""
 
     def __init__(self, thing):
         self.thing = weakref.ref(thing)
+        self.nth = next(_COUNT)
+        _HELD.add(self)
         self.node = Group(type_name="Held")
         self.hands: list = []  # (the figure, its hand), by their numbers from 1
         self.takings: dict = {}  # the numbers that each act has for the takings of each hand
@@ -200,17 +240,23 @@ class Held:
     def aside(self, figure, hand: str) -> tuple:
         """The same for a hand of `figure` that is put on it: of the hands that had it before this one did; what this one has done with it is apart."""
         mine = next((n for n, (f, h) in enumerate(self.hands, 1) if f() is figure and h == hand), None)
-        when = lambda n: min((t for of in self.takings.values() for t in of.get(n, ())), default=float("inf"))  # noqa: E731
         others = [(n, of) for n, of in enumerate(self.hands, 1) if n != mine]
-        who, lies = self.kept[WHO, 0].node.read("value", 0), self._along([(n, of) for n, of in others if mine is None or when(n) < when(mine)], True)
+        goes = None if mine is None else _goes_by()
+        by = lambda n: goes is None or (self.nth, mine, n) in goes  # noqa: E731
+        who, lies = self.kept[WHO, 0].node.read("value", 0), self._along([(n, of) for n, of in others if by(n)], True)
         off = tuple(self.kept[OFF, i].node.read("value", 0) for i in range(3))  # but for what its body does, which the frame before knew
         for n in (n for n, (f, _) in enumerate(self.hands, 1) if f() is figure):  # its own other hand leans with this one, and would run after itself
             off = tuple(X.where(X.eq(who, float(n)), 0.0, o) for o in off)
         lies = tuple(p + o for p, o in zip(lies[0], off)), lies[1]
         for n, _ in others:
-            if mine is not None and when(n) >= when(mine):
+            if not by(n):
                 lies = tuple(tuple(X.where(X.eq(who, float(n)), a, b) for a, b in zip(x, y)) for x, y in zip(self._pose(SEEN), lies))
         return lies
+
+    def first(self, n: int) -> float:
+        """The number of a hand's first taking of it: of those that are played, or, while none of its is, of those that are written."""
+        got = [(when is not None and when.play is None, t) for when, of in self.takings.items() for t in of.get(n, ())]
+        return min(got)[1] if got else float("inf")
 
     def aside_now(self, figure, hand: str) -> tuple:
         """And at this line of the script."""
