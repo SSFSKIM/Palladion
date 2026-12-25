@@ -16,7 +16,7 @@ The camera has [its own page](../specs/2026-12-23-c4-one-camera-design.md), agre
 | Views within one code of OpenColorIO | **holds, on today's renderer** | `frame_gpu_test`, `EachOpenColorIOViewIsWithinOneCode…`, both backends. The test goes when `N7` removes that renderer |
 | An sRGB colour is the same bytes on sRGB output, under every look | **holds** | the output kinds equal the CPU reference exactly on both GPUs (`output_gpu_test`); looks: `package_test`. `PlanarInWorld`: only through today's renderer |
 | Rec.709, Display P3, PQ | **built** on `c4/video-outputs`, for the forty-ninth | `output-check` reads the finished file back; PQ of a frame with 3D light is refused by name until `M5` |
-| Looks on PQ | **missing** | – |
+| Looks on PQ | **chosen** by the owner, being built | – |
 | Default video transform and its tags from the standards | **holds, reason not written down** | the file says what its samples are: BT.709 primaries and matrix, sRGB transfer (H.273 code 13), limited range, chroma at the centre. `encode-check` reads them back. See "The default stays" |
 | Mastering data | **missing** | belongs to PQ alone |
 | `TM(mean L)`, the swapped pair in both readings, the label on a moving emitter, the edge along an outline, the overlay over 90% of a pixel | **hold on today's renderer** | `reference` and `frame-xbackend`. **Missing on the frame loop**, which draws every finished video on Linux: no runner feeds it a fixture |
@@ -52,7 +52,7 @@ The camera has [its own page](../specs/2026-12-23-c4-one-camera-design.md), agre
 
 **The default stays** sRGB samples tagged as such. The tag is a standard code point and states exactly what the samples are, so whoever follows it shows the authored colour. YouTube's upload page says that it converts this transfer to BT.709's (read 2026-12-23).
 
-**Looks on PQ.** The picture up to about mid-brightness is the sRGB film's, and what the ordinary screen squeezes under white opens up to 1,000 nits. `vivid`: its own formula with the higher peak. `film` and `soft`: the same chain with a longer curve. `ACES 2.1`, which no look names, is refused on PQ. The curves are taste: the owner chooses on pictures, and until then PQ of a frame with 3D light is refused by name.
+**Looks on PQ.** The picture up to about mid-brightness is the sRGB film's, and what the ordinary screen squeezes under white opens up to 1,000 nits. `vivid`: its own formula with the higher peak. `film` and `soft`: the same chain with a longer curve. `ACES 2.1`, which no look names, is refused on PQ. *The owner's choice* (2026-12-25, on the clips): **surfaces open too**, from middle grey up, so a white surface in the key light stands at 171 nits in `film`; and **coloured lamps keep their colour** however bright they get. Both are the proposed forms, `looks.py` on `c4/pq-looks` without its `alternatives.py`. Until they are in the engine, PQ of a frame with 3D light is refused by name.
 
 An overlay that adds light saturates at white today, which on PQ would darken a highlight under a glow; there it stops at the brighter of white and what lies below.
 
