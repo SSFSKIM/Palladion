@@ -2,6 +2,7 @@
 
     tools/env [tools/measure] python3 perf/c11/edit_preview.py --out DIR [--scenes a,b] [--runs 7] [--no-sheet]
                                                                [--paths present,loop] [--first]
+                                                               [--moved] [--folder DIR]
 
 Each run writes one fresh colour edit to a staged copy of a scene, then runs the author's command for
 the frame it shows on: `palladion preview scene.py --at T`, or `python3 scene.py --at T --sheet`, by
@@ -13,12 +14,17 @@ script's own, warm, with an empty frame cache.
 without it the daemon chooses. `--first` stops the daemon before every run: the picture then waits for its
 start, its devices and its pipelines too. Only `python3 scene.py` is asked, since a new daemon has no spare.
 
+`--moved` puts another number of lines above the script at every edit, as an edit that adds or takes out a line does:
+all that is kept by a source position misses then. `--folder` times every script DIR/*.py and DIR/*/scene.py in place of
+SCENES, at two fifths of its length, by another first colour at each edit: whole shots, as agents write them.
+
 DIR/rows.jsonl has a row a run, with the parts report.json gives; the table is medians in ms, its
 last column the runs whose first picture was not the frame's own (`first_same`) and why.
 """
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import statistics
@@ -90,6 +96,30 @@ def stage(name: str, tmp: Path) -> tuple[Path, str]:
     return dest / "scene.py", text
 
 
+COLOUR = re.compile(r'\bP\.(BLUE|YELLOW|GREEN|RED|TEAL|WHITE|GOLD|ORANGE|PURPLE|PINK|GR[AE]Y)(_[A-E])?\b|"#[0-9a-fA-F]{6}"')
+
+
+def of_folder(folder: Path) -> dict[str, Path]:
+    return {**{p.stem: p for p in sorted(folder.glob("*.py")) if p.name[0] not in "._"},
+            **{p.parent.name: p for p in sorted(folder.glob("*/scene.py"))}}
+
+
+def stage_script(name: str, source: Path, tmp: Path, env: dict) -> tuple[Path, str, float]:
+    """A staged copy of one script of a folder, and two fifths of its length."""
+    dest = tmp / name
+    if source.name == "scene.py":
+        shutil.copytree(source.parent, dest, ignore=shutil.ignore_patterns("*.out", "__pycache__"))
+    else:
+        dest.mkdir()
+        shutil.copyfile(source, dest / "scene.py")
+    (dest / ".git").mkdir(exist_ok=True)
+    text = (dest / "scene.py").read_text()
+    assert COLOUR.search(text), f"{source}: no colour to change"
+    subprocess.run([PALLADION, "preview", dest / "scene.py", "--no-sheet", "--out", dest / "o"], env=env, check=True, capture_output=True)
+    build = next(j for j in json.loads((dest / "o/report.json").read_text())["jobs"] if j["job"] == "build")
+    return dest / "scene.py", text, round(build["frames"] * build["rate"][1] / build["rate"][0] * .4, 1)
+
+
 def run(command: list, script: Path, text: str, env: dict) -> dict:
     t0 = time.perf_counter()
     script.write_text(text)
@@ -128,6 +158,8 @@ def main() -> None:
     a.add_argument("--no-sheet", action="store_true")
     a.add_argument("--paths", default="")
     a.add_argument("--first", action="store_true")
+    a.add_argument("--moved", action="store_true")
+    a.add_argument("--folder", type=Path)
     o = a.parse_args()
     o.out.mkdir(parents=True, exist_ok=True)
     tmp, envs = Path(tempfile.mkdtemp(prefix="pld-edit-")), {}
@@ -137,14 +169,25 @@ def main() -> None:
         if path:
             envs[path]["PALLADION_FRAME_PATH"] = path
     parts = ["picture", "whole", "script", "compile", "build", "frame", *([] if o.no_sheet else ["sheet"])]
-    print(f"{'scene':14s}{'path':9s}{'process':9s}" + "".join(f"{p:>9s}" for p in parts))
+    print(f"{'scene':20s}{'path':9s}{'process':9s}" + "".join(f"{p:>9s}" for p in parts))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # its daemons go with it however it ends
     warm = 0 if o.first else 2  # the first runs start the daemon, the spare and its keeper
     try:
         with (o.out / "rows.jsonl").open("a") as rows:
-            for name in o.scenes.split(","):
-                script, text = stage(name, tmp)
-                _, at, old, new = SCENES[name]
+            folder = of_folder(o.folder) if o.folder else {}
+            for name in folder or o.scenes.split(","):
+                if folder:
+                    try:
+                        script, text, at = stage_script(name, folder[name], tmp, next(iter(envs.values())))
+                    except (AssertionError, subprocess.CalledProcessError) as e:  # one that does not build is no row
+                        print(f"{name:20s}left out: {(getattr(e, 'stderr', '') or str(e))[-300:]!r}", flush=True)
+                        continue
+                    change = lambda k: COLOUR.sub(f'"#5c{k + 16:02x}ad"', text, count=1)
+                else:
+                    script, text = stage(name, tmp)
+                    _, at, old, new = SCENES[name]
+                    change = lambda k: text.replace(old, new.format(k + 16))
+                above = lambda k: "#\n" * (1 + k % 5) if o.moved else ""
                 flags = ["--at", at, "--out", script.parent / "o"]
                 arms = {"spare": [PALLADION, "preview", script, *flags, *["--no-sheet"] * o.no_sheet],
                         "fresh": ["python3", script, *flags, *["--sheet"] * (not o.no_sheet)]}
@@ -158,15 +201,15 @@ def main() -> None:
                         if o.first:
                             stop(envs[path])
                         time.sleep(1)  # an author looks before the next edit; the next spare loads
-                        row = {"scene": name, "path": path, "arm": arm, "run": i, "first": o.first,
-                               **run(arms[arm], script, text.replace(old, new.format(k + 16)), envs[path])}
+                        row = {"scene": name, "path": path, "arm": arm, "run": i, "first": o.first, "moved": o.moved, "at": at,
+                               **run(arms[arm], script, above(k) + change(k), envs[path])}
                         rows.write(json.dumps(row) + "\n")
                         rows.flush()
                         if i >= warm:
                             assert row["process"] == arm, row
                             got[path, arm].append(row)
                 for (path, arm), runs in got.items():
-                    print(f"{name:14s}{path or '-':9s}{arm:9s}" + "".join(f"{statistics.median(r[p] for r in runs)*1e3:9.0f}" for p in parts),
+                    print(f"{name:20s}{path or '-':9s}{arm:9s}" + "".join(f"{statistics.median(r[p] for r in runs)*1e3:9.0f}" for p in parts),
                           *{str(r["first_none"] or "replaced") for r in runs if r["first_none"] or r["first_same"] is False}, flush=True)
     finally:
         for env in envs.values():
