@@ -26,7 +26,8 @@ that is the default, and translated scenes set their text as the videos do. A sc
 film that wants another face states it once, `set_theme(font="fonts/Recoleta.otf")` (what
 `Text` takes: `fonts.py`), before its texts are built; a text given `font=` keeps its own. Equations
 (`MathTex`, `Tex`) are not Pango's text: they keep the LaTeX faces whatever this is, `\text{}` included.
-Numbers (`DecimalNumber`, `Integer`, an axis's) are an equation's too, unless `number_font` gives them a face.
+Numbers (`DecimalNumber`, `Integer`, an axis's) are an equation's too, unless `number_font` gives them a face; in a line of
+words (`Readout`) they have the words'.
 """
 
 from __future__ import annotations

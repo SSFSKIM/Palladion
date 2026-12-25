@@ -160,11 +160,15 @@ def is_tex(unit: str | None) -> bool:
     return unit is not None and re.search(r"\\|\^|\$.*\$", unit) is not None
 
 
+def unit_as_tex(unit: str) -> str:
+    """A unit as an equation is given it: `%` begins a comment in TeX, which no unit means."""
+    return re.sub(r"(?<!\\)[%#&]", r"\\\g<0>", unit)
+
+
 _AS_WORDS = {"%": "%", "$": "$", "&": "&", "#": "#", ",": " ", ":": " ", ">": " ", ";": " ", " ": " ", "circ": "°", "degree": "°",
-             "mu": "µ", "Omega": "Ω", "cdot": "·"}
-_RAISED = str.maketrans("0123456789-+", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺")
+             "mu": "µ", "Omega": "Ω", "cdot": "·"}  # each in a face that is always there
 _UNIT = re.compile(r"\\(?P<text>text|textrm|textup)\s*\{|\\(?P<upright>mathrm|operatorname)\s*\{"
-                   r"|\^\s*(?P<one>\\circ|\\degree|\d)|\^\s*\{\s*(?P<raised>\\circ|\\degree|[-+]?\d+)\s*\}"
+                   r"|\^\s*(?P<one>\\circ|\\degree|[23])|\^\s*\{\s*(?P<raised>\\circ|\\degree|[23])\s*\}"
                    r"|\\(?P<name>[a-zA-Z]+|.)|(?P<open>\{)|(?P<shut>\})|(?P<blank>~|\s+)|(?P<plain>[^\\{}^_$])")
 
 
@@ -184,7 +188,7 @@ def unit_in_words(unit: str) -> str | None:
             if not within:
                 return None
         elif raised := m["one"] or m["raised"]:
-            out += "°" if raised[0] == "\\" else raised.translate(_RAISED)
+            out += {"2": "²", "3": "³"}.get(raised, "°")
         elif m["name"]:
             if m["name"] not in _AS_WORDS:
                 return None
@@ -339,7 +343,8 @@ class DecimalNumber(SingleStringMathTex):
     `number` may be an expression, which it then shows at every frame. `value_range=(low, high)`
     says how far it goes, so that a layout, an area or a `Readout` keeps the room of its widest
     value. It grows away from `edge_to_fix`, its left edge by default. `unit` is TeX;
-    `unit_buff_per_font_unit=.005` sets it a little apart. In a line of words use `P.Readout`.
+    `unit_buff_per_font_unit=.005` sets it a little apart. In a line of words use `P.Readout`, where it has
+    their face and size, and so has its unit.
 
     Its digits are an equation's. `font=`, `weight=` and `slant=`, as `P.Text` takes them, or
     `mob_class=P.Text` set it in a text's face and size, each digit as wide as the next, and its
@@ -470,7 +475,11 @@ class DecimalNumber(SingleStringMathTex):
     def _format(self, int_slots: int, negatives: bool, unit: bool = True) -> NumberFormat:
         return NumberFormat(places=self.num_decimal_places, int_slots=int_slots, negatives=negatives,
                             include_sign=self.include_sign, group_with_commas=self.group_with_commas,
-                            show_ellipsis=self.show_ellipsis, unit=self.unit if unit else None)
+                            show_ellipsis=self.show_ellipsis, unit=self._written_unit() if unit else None)
+
+    def _written_unit(self) -> str | None:
+        """Its unit as its source has it."""
+        return self.unit if self._words or self.unit is None else unit_as_tex(self.unit)
 
     def _start_value(self, number) -> float | None:
         """The value an expression starts from (every read at its base value, time at the
@@ -905,7 +914,7 @@ class DecimalNumber(SingleStringMathTex):
         """Each glyph Manim makes for `value`, in order, as its role and its TeX: each
         shown character, the ellipsis, the unit."""
         layout = lay_out(NUMBERS, value, self._constant_format(value), dict.fromkeys(GLYPHS, (0.0, 0.0)), buff=0.0)
-        return [(p.role, self.unit if p.role == "unit" else _text(p)) for p in layout.placed if p.shown]
+        return [(p.role, self._written_unit() if p.role == "unit" else _text(p)) for p in layout.placed if p.shown]
 
     def _place(self, value: float, shown: list[tuple[str, str]], anchor, *, foreign: bool = True) -> None:
         """Declares the glyphs and moves each character's ink box to where Manim's

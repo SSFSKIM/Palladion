@@ -51,18 +51,15 @@ def test_no_lamp_where_light_falls_on_nothing_or_none_is_wanted():
 
 def test_what_stands_where_only_the_engine_knows_is_left_out_with_all_it_holds():
     """A label at a solid stands so, and the scene stopped with an error of NumPy's."""
-    def lit(*more):
-        s = Scene()
-        s.add(Camera(key="view"), ball := Surface(lambda u, v: (u, v, 0.0), key="ball", translation=(3, 1, 0)), *(m(ball) for m in more))
+    def lit(name=None):
+        s, ball, group = Scene(), surface(key="ball"), Group(Group(surface()))
+        s.add(Camera(), ball)
+        if name:
+            setattr(group, name, (ball.read_world(12), 0, 0) if name == "translation" else ball.read_world(12))
+            s.add(group)
         return [toward(n) for n in lamps(s)]
 
-    def beside(ball):
-        return Group(Group(surface()), translation=(ball.read_world(12), 0, 0))
-
-    def turned(ball):
-        return Group(Group(surface()), angle=ball.read_world(12))
-
-    assert lit(beside) == lit(turned) == lit()
+    assert lit("translation") == lit("angle") == lit()
 
 
 def toward(n) -> tuple:

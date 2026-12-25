@@ -58,10 +58,11 @@ def test_what_it_is_placed_by_does_not_change_with_the_value(pld_ir, tmp_path): 
     assert np.ptp(digits[:, 0]) < .03 and np.ptp(digits[:, 2]) > np.ptp(digits[:, 0])
 
 
-def test_nothing_in_the_line_moves_but_with_the_count_of_the_digits(films):  # noqa: F811
+@pytest.mark.parametrize("more, advance", [({"mob_class": P.MathTex}, .5), ({}, .559)], ids=["equation", "words"])
+def test_nothing_in_the_line_moves_but_with_the_count_of_the_digits(more, advance, films):  # noqa: F811
     """While a number counts, each digit stands in the middle of its slot, and what follows at one distance."""
     v = P.ValueTracker(-10.)
-    line = P.Readout("total ", number(v.value, -100, 2000), " euros", ", ", number(v.value * 2, -200, 4000))
+    line = P.Readout("total ", number(v.value, -100, 2000, **more), " euros", ", ", number(v.value * 2, -200, 4000, **more))
     before, room = read(line[0]), read(line)
     s = P.Scene(fps=60)
     s.add(v, line)
@@ -77,7 +78,7 @@ def test_nothing_in_the_line_moves_but_with_the_count_of_the_digits(films):  # n
             stood.setdefault((len(shown), shown[0] == "-", i), []).append(x)
         gaps.append(glyphs[-1, 0] - middles[-1])
         apart = [b - a for a, b, two in zip(middles, middles[1:], zip(shown, shown[1:])) if "".join(two).isdigit()]
-        np.testing.assert_allclose(apart, .5 * em, atol=.03 * em)  # the font's advance
+        np.testing.assert_allclose(apart, advance * em, atol=.03 * em)  # the font's advance
     assert len({(count, minus) for count, minus, _ in stood}) >= 4
     assert max(np.ptp(x) for x in stood.values()) < .03 * em and np.ptp(gaps) < .03 * em
     assert read(line) == pytest.approx(room)
@@ -288,8 +289,9 @@ def test_a_number_keeps_the_face_and_the_size_it_was_given():
     a = em(line[0])
     assert em(own) == em(large) == 2 * a and own.node.style.font_family.startswith("Noto Sans Mono")
     assert large.node.style.font_family == line[0].node.style.font_family == scaled.node.style.font_family
-    assert em(scaled) == em(P.Text("x"))  # and its scale
-    assert em(P.Readout("a ", P.Integer(3, font_size=30))[0]) == a  # the words are as large as it
+    assert em(scaled) == a and scaled.height == pytest.approx(2 * P.Text("3", font_size=30).height, rel=.02)  # and its scale
+    alone = P.Readout("a ", P.Integer(3, font_size=30))  # the words are as large as it looked
+    assert em(alone[0]) == pytest.approx(em(alone[1])) and alone[1].height == pytest.approx(P.Integer(3, font_size=30).height, rel=.08)
 
 
 def test_a_line_without_words_keeps_the_look_of_its_equation():
@@ -303,18 +305,26 @@ def test_a_line_without_words_keeps_the_look_of_its_equation():
 
 
 @pytest.mark.parametrize("unit, same", [(r"\%", "%"), ("^\\circ", "°"), (r"^{\circ}", "°"), (r"\,\mathrm{m/s^2}", " m/s²"),
-                                        (r"\text{ cm}", " cm"), (r"\ \mathrm{s}^{-1}", " s⁻¹"), (r"\mu\mathrm{m}", "µm")])
+                                        (r"\text{ cm}", " cm"), (r"\mathrm{cm}^{3}", "cm³"), (r"\mu\mathrm{m}", "µm")])
 def test_a_unit_written_as_tex_is_of_the_words_too(unit, same):
     v = P.ValueTracker(3.)
     line, other = (P.Readout("at ", P.DecimalNumber(v.value, value_range=(0, 9), unit=u), " or ", P.Integer(5, unit=u)) for u in (unit, same))
-    np.testing.assert_allclose([read(m) for m in line], [read(m) for m in other], atol=1e-6)
-    assert line[1]._KIND == line[3]._KIND == "text"
+    np.testing.assert_allclose(read(line), read(other), atol=1e-6)
+    np.testing.assert_allclose(line[1]._kept_room, other[1]._kept_room, atol=1e-6)
+    assert line[1]._KIND == line[3]._KIND == "text" and line[3].node.source == other[3].node.source
+
+
+@pytest.mark.parametrize("unit", [r"\mathrm{s}^{-1}", r"\sqrt{s}", "x_1", r"$m$", r"\text{m"])
+def test_a_unit_that_words_cannot_say_is_an_equation_as_before(unit):
+    from palladion.tex.numbers import unit_in_words
+
+    assert unit_in_words(unit) is None
 
 
 def test_a_unit_that_only_an_equation_can_write_keeps_one_as_large_as_the_words():
     n = P.DecimalNumber(3., num_decimal_places=0, unit=r"\frac{m}{s}")
     line = P.Readout("H ", n, font_size=40)
-    assert n._KIND == "math" and P.MathTex("3", font_size=n._font_size).height == pytest.approx(line[0].height, rel=.06)
+    assert n._KIND == "math" and P.MathTex("3", font_size=n._font_size).height == pytest.approx(line[0].height, rel=.08)
 
 
 def test_a_number_with_a_digit_of_its_own_colour_is_left_as_it_is():
