@@ -460,22 +460,11 @@ def _together(src, up, nodes: list) -> Group:
 
 
 def _above(node) -> tuple | None:
-    """The turn and size of what `node` is drawn in, as (a, b, c, d) in columns; None where that is the scene."""
+    """How what `node` is drawn in lies in the scene, as (a, b, c, d) in columns; None where that is the scene."""
     from .membership import _is_root
 
     up = node.parent
-    if up is None or _is_root(up):
-        return None
-    top = up
-    while top.parent is not None and not _is_root(top.parent):
-        top = top.parent
-    c, s = X.cos(top.read("angle")), X.sin(top.read("angle"))
-    w, h = top.read("scale", 0), top.read("scale", 1)
-    own = (c * w, s * w, -s * h, c * h)
-    if up is top:
-        return own
-    a, b, d, e = (up.read_world(k, frame=top) for k in (0, 1, 4, 5))
-    return (own[0] * a + own[2] * b, own[1] * a + own[3] * b, own[0] * d + own[2] * e, own[1] * d + own[3] * e)
+    return None if up is None or _is_root(up) else tuple(up.read_world(k) for k in (0, 1, 4, 5))
 
 
 def _into(m: tuple | None, x, y) -> tuple:
