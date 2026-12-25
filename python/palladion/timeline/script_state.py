@@ -2178,7 +2178,7 @@ class ScriptState:
                     mark.reads is _POINTS or x is h and self.unplaced(h) and len(mark.fields) == 1)):
                 _refuse_unknown(h, name, x, mark, edit)
             partly = True
-        contributors = _contributors(family)
+        contributors = [*_contributors(family)]
         self._went_by(contributors)
         for x in contributors:
             placed = placed or self.shadowed(x)

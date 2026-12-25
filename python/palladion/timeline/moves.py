@@ -1200,6 +1200,8 @@ class _Posed:
     def _pose_as(new, old) -> None:
         for prop in _PLACE:
             value = _components(old.base(prop))
-            if old.clips(prop) or any(isinstance(v, X.Expr) for v in value):
+            if prop == "translation" and isinstance(old.parent, _Container):  # from where that lays it out
+                value = tuple(old.read_world(12 + i, frame=old.parent) for i in range(3))
+            elif old.clips(prop) or any(isinstance(v, X.Expr) for v in value):
                 value = tuple(old.read(prop, i) for i in range(len(value)))
             setattr(new, prop, value if len(value) > 1 else value[0])

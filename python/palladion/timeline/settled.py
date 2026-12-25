@@ -67,25 +67,28 @@ def _own(h, t):
     if t.channel == "world":
         col, row = divmod(t.component, 4)
         return linear_of(node)[row, col]
-    held = {p: node.base(p) for p in TRANSFORM}
-    try:
-        node.translation, node.rotation, node.angle, node.scale = (0., 0., 0.), (0., 0., 0., 1.), 0., (1., 1., 1.)
+    with _edited((node, "translation", (0.,) * 3), (node, "rotation", (0., 0., 0., 1.)), (node, "angle", 0.),
+                 (node, "scale", (1.,) * 3)):
         return plain_reads._box_component(h, t.channel, t.component)
-    finally:
-        for p, v in held.items():
-            _put(node, p, v)
 
 
-def _edited(node, read, **held):
-    """What `read()` gives with other values of `node`'s own."""
-    before = {p: node.base(p) for p in held}
+@contextlib.contextmanager
+def _edited(*values):
+    """The shadows with other `values`, `(node, property, value)` each, as plays would leave them: what lays them out
+    measures what it did."""
+    from palladion.layout.measure import keep_laid_out, laid_out, lay_out_as
+
+    held = [(node, prop, node.base(prop), laid_out(node)) for node, prop, _ in values]
     try:
-        for p, v in held.items():
-            setattr(node, p, v)
-        return read()
+        for node, prop, value in values:
+            if prop in TRANSFORM:
+                keep_laid_out(node, prop)
+            _put(node, prop, value)
+        yield
     finally:
-        for p, v in before.items():
-            _put(node, p, v)
+        for node, prop, value, measured in reversed(held):
+            _put(node, prop, value)
+            lay_out_as(node, measured)
 
 
 class Together:
@@ -171,15 +174,8 @@ class Together:
     def _at(self, frame):
         """The shadows as the object is when `frame` begins."""
         values = self._values(frame) if frame > 0 else {}
-        held = [(node, prop, node.base(prop)) for (_, prop), (node, _) in self.base.items()]
-        try:
-            for key, (node, was) in self.base.items():
-                if (value := values.get(key, was)) is not None:
-                    _put(node, key[1], value)
+        with _edited(*((self.base[key][0], key[1], value) for key, value in values.items())):
             yield
-        finally:
-            for node, prop, value in held:
-                _put(node, prop, value)
 
     # -- what the moves ask (`moves.Together`)
     def _start(self, node, prop):
@@ -198,8 +194,8 @@ class Together:
     def _place(self, edit, node):
         with self._at(edit.first):
             pose = self.state.state(self.of[id(edit)].handles[id(node)])
-            at = _edited(pose.node, lambda: [plain_reads._box_component(pose, "anchor_box", i) for i in range(3)],
-                         scale=(0., 0., 0.))
+            with _edited((pose.node, "scale", (0.,) * 3)):
+                at = [plain_reads._box_component(pose, "anchor_box", i) for i in range(3)]
             if (above := scene_affine(pose)) is None:
                 return at
             return affine_vector(inverse(above[0]), [add(a, mul(-1., b)) for a, b in zip(at, above[1], strict=True)],
@@ -211,8 +207,8 @@ class Together:
             node = pose.node
             turned = node.copy()
             Frame(turned).edit(np.asarray(linear, dtype=float), node.base("translation"), None)
-            return _edited(node, lambda: plain_reads._box_component(pose, r.channel, r.component),
-                           **{p: turned.base(p) for p in TRANSFORM if p != "translation"})
+            with _edited(*((node, p, turned.base(p)) for p in TRANSFORM if p != "translation")):
+                return plain_reads._box_component(pose, r.channel, r.component)
 
     # -- what they leave
     def _made_one(self, cuts) -> None:
