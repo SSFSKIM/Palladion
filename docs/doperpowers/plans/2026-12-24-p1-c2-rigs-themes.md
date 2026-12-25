@@ -122,7 +122,7 @@ It is also the 2D animation row of the spec's set of works not seen before. The 
 
 ## Known and left (2026-12-25)
 
-Each says so as it is written, or stays as it was before; none draws a wrong picture without a word.
+What is in this first table says so as it is written, or stays as it was before; none of it draws a wrong picture without a word.
 
 | What | Now | Why left |
 |---|---|---|
@@ -131,6 +131,21 @@ Each says so as it is written, or stays as it was before; none draws a wrong pic
 | `match_style` in an `.animate` chain of a scene whose theme changes; an updater that paints a themed shape | Refused | Rare; `set_fill` with the name says it |
 | A figure whose hand is `{"at": cup.live...}`, copied together with the cup | The copy's hand is on the first cup | `reach(...)` copies right; a place told by an expression keeps what it reads |
 | A foot that reaches for a point on a leg as good as straight | It stops short by up to 6 per cent of the leg, as a hand does | What keeps an elbow from snapping |
+| A scene with only a haze or a halo in space | Refused: it has no camera | Light in the air came with the 51st; a small step |
+| A value outside a layer that follows a token and is read inside the layer | Refused | The layer's time and the theme's would differ |
+| A gradient of tokens that has grain in one theme and none in the other | Can't go over | Rare; give both a grain, one of them near 0 |
+
+Found while time of its own was tested (2026-12-25), and these do draw or say something wrong, each in a corner:
+
+| What | Now | Why left |
+|---|---|---|
+| A value that two sibling layers with times of their own both follow and both feed | It goes into one of them only | No scene has met it; to repair with the next work on own time |
+| A token in a table's formula that copies in a late layer read | Had at the layer's time, not the theme's | As above |
+| A soft edge's place told by a direction, on a part that bends | It doesn't follow the bend; a place told by an object does | Say it by a mark |
+| A layer's loop that starts again inside an open shutter | Smeared between its last and its first pose | One frame a round; needs the shutter cut in two |
+| `at_distance` in a second scene made after a first one was played | Counts from the first one's plays | One scene a script is usual |
+| The lint `JUMPS` on what moves fast in a layer on twos | Warns though all is right | A false warning |
+| `pld-scene describe --digests` on a package with a form | Aborts | A tool for us alone |
 
 ## Open
 
