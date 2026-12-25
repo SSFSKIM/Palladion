@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "build/release/bin"
 LIBRARY = ("tangent four_shapes worked linearity formula row_swap recap unit_circle area_scale mvt gears "
            "physics squeeze flask standing_wave tetrahedron experiment projectile thin_film impulse").split()
-UNSEEN = "vector_spaces rotation accumulation fourier orbits forces cats kirchhoff saddle".split()
+UNSEEN = "vector_spaces rotation accumulation fourier orbits forces cats kirchhoff saddle ivt hub_gear reading_room container_port".split()
 SIZE = ["--size", os.environ["SIZE"]] if "SIZE" in os.environ else []
 ARMS = {  # the trial build's switches
     "whole": {"PLD_STRIP_BELOW": "0"},  # two encoders, no strips
