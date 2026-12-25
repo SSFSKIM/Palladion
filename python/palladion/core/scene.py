@@ -990,7 +990,7 @@ class _Emitter:
         b = self.b
         # A timeline can settle a Path to ExprPath's tuple of coordinates
         # once clips are known. Keep the node (its key, reads and tracks).
-        settled = getattr(n, "settled", None)  # the points of an ExprPath that all came to numbers
+        settled = getattr(n, "settled", None) or None  # (THROWAWAY: a group's own `settled` is False) the points of an ExprPath that all came to numbers
         if settled is not None or isinstance(n, N.Path) and not isinstance(n.points, tuple):
             fields = [(fb.PathDataAddVerbs, n.verbs), (fb.PathDataAddPoints, n.points if settled is None else settled)]
             if getattr(n, "widths", None) is not None:
