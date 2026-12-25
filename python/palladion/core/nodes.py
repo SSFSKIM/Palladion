@@ -21,7 +21,7 @@ import math
 import operator
 import re
 import weakref
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from types import FunctionType, MappingProxyType
@@ -561,6 +561,8 @@ class Node:
                                            for m in named))
                 elif named is not None and (new := made.get(id(named))) is not None:
                     setattr(c, name, new)
+            if isinstance(c, FormPaint):
+                c.casters = tuple(replace(by, node=made.get(id(by.node), by.node), form=made.get(id(by.form), by.form)) for by in c.casters)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
         for c in readers:
@@ -1231,9 +1233,10 @@ class Form(_Paint):
 
 class FormLamp(_Paint):
     """Where light on forms comes from (package.fbs FormLamp): from the node's place, or where it is `far` from the direction
-    that its translation is."""
+    that its translation is. `fill_color` is its colour, for the lights that take theirs from what they lie on."""
 
     KIND = fb.NodeKind.FormLamp
+    fill_color = Prop(P.FillColor, 3)
     reach = Prop(P.LampReach, 1)
     gain = Prop(P.LightGain, 1)
 
@@ -1242,31 +1245,59 @@ class FormLamp(_Paint):
         self.far = bool(far)
 
 
+@dataclass(frozen=True)
+class FormCaster:
+    """What takes the lamps from a FormPaint (package.fbs FormCaster): the capsules of `form`, in `node`'s coordinates, or without
+    one those of the form that `node`'s fill is lit by; `up` is added to their heights. `filled`: it is there as far as its fill is."""
+
+    node: Node
+    form: Form | None = None
+    up: float = 0.0
+    filled: bool = False
+
+
 class FormPaint(_Paint):
     """`fill_color` under the lights of `form`, its FormLight children in order (package.fbs FormPaint). `strokes`: the use of
-    an ImagePaint whose colours are numbers, `reach` how far they lead, `share` how much of the light is a stroke's."""
+    an ImagePaint whose colours are numbers, `reach` how far they lead, `share` how much of the light is a stroke's, `torn`, 0 to 1, how
+    far its borders run along strokes, each on one side. `base`: the
+    use of a gradient, an ImagePaint or a FieldPaint that lies there in place of `fill_color`. Where no light is, `shade` and a
+    sheen of `shade_sheen` are what is left of its colour. `casters` take of its lights what each has `shadowed`; `shadow`: how
+    far that reaches (0: without an end), how soft its edge is, and how far above the form it is read, lengths of the form's, and
+    what its softness gains by each unit it has gone."""
 
     KIND = fb.NodeKind.FormPaint
-    NAMES = ("form", "strokes")
+    NAMES = ("form", "strokes", "base_paint")
     fill_color = Prop(P.FillColor, 3)
+    shade = Prop(P.Shade, 3)
 
-    def __init__(self, form: Form, *children: Node, strokes: PaintUse | None = None, reach: float = 0.0, share: float = 0.0, **kw):
+    def __init__(self, form: Form, *children: Node, strokes: PaintUse | None = None, reach: float = 0.0, share: float = 0.0,
+                 torn: float = 0.0, base: PaintUse | None = None, shade_sheen: float = 0.0, casters: Iterable[FormCaster] = (),
+                 shadow: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0), **kw):
         super().__init__(*children, **kw)
-        self.form, self.strokes, self.reach, self.share = form, strokes, float(reach), float(share)
+        self.casters, self.shadow = tuple(casters), shadow
+        self.form, self.strokes, self.reach, self.share, self.torn = form, strokes, float(reach), float(share), float(torn)
+        self.base_paint, self.shade_sheen = base, float(shade_sheen)
+
+    def named(self) -> list[Node]:
+        return super().named() + [n for c in self.casters for n in (c.node, c.form) if n is not None]
 
 
 class FormLight(Node):
-    """A light of the FormPaint it lies under (package.fbs FormLight), its colours those of its StopList child."""
+    """A light of the FormPaint it lies under (package.fbs FormLight), its colours those of its StopList child,
+    or with `on_base`, (strength, power, sheen), the lamp's on what it lies on, the stops saying how much it covers."""
 
     KIND = fb.NodeKind.FormLight
     NAMES = ("lamp",)
     gain = Prop(P.LightGain, 1)
     at = Prop(P.LightAt, 1)
     softness = Prop(P.LightSoftness, 1)
+    shadowed = Prop(P.LightShadowed, 1)
 
     def __init__(self, lamp: FormLamp, stops: StopList, *, ends: tuple[float, float] = (-.5, .5), cut: float = 0.0,
-                 rim: tuple[float, float] = (0.0, 0.0), grain: float = 0.0, add: bool = False, mix: str = "srgb", **kw):
+                 rim: tuple[float, float] = (0.0, 0.0), grain: float = 0.0, add: bool = False, mix: str = "srgb",
+                 on_base: tuple[float, float, float] | None = None, **kw):
         super().__init__(stops, **kw)
+        self.on_base = on_base
         self.lamp, self.ends, self.cut, self.rim, self.grain, self.add_, self.mix = lamp, ends, cut, rim, grain, add, MIXES[mix]
 
 

@@ -19,6 +19,10 @@ DEPTH = .8
 FALL = 2.2
 #: How much a part's own swell adds to the whole's: for one at least .3 as high, none under .06.
 OWN, FULL, NONE = .45, .30, .06
+#: The most capsules that stand for one outline where it throws a shadow.
+LIMBS = 8
+#: And how thick what they leave bare may be, of the outline's thickest: the corners of a bar have .17.
+BARE = .22
 
 
 # -- outlines ----------------------------------------------------------------------------------------------------------
@@ -92,28 +96,119 @@ class Grid:
         u, v = u - i, v - j
         return (f[j, i] * (1 - u) + f[j, i + 1] * u) * (1 - v) + (f[j + 1, i] * (1 - u) + f[j + 1, i + 1] * u) * v
 
+    def smooth(self, f: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """`seen` without a crease where cells meet: heights that go into finer cells are lit by how they lean."""
+        from scipy import ndimage
 
-def swelled(grid: Grid, inside: np.ndarray) -> np.ndarray:
+        v, u = np.meshgrid((self.y0 + self.size[1] - y) / self.cell - .5, (x - self.x0) / self.cell - .5, indexing="ij")
+        return ndimage.map_coordinates(f, [v, u], order=3, mode="nearest", prefilter=False)
+
+
+def _off(grid: Grid, outlines: list, near: np.ndarray) -> np.ndarray:
+    """How far the cells `near` an outline are inside of the shapes, each given by its lines and whether it fills by even and odd;
+    below 0 outside. In cells."""
+    out = np.where(near, -np.inf, 0.0)
+    x, y = grid.middles()
+    for lines, evenodd in outlines:
+        p = np.vstack(lines)
+        (x0, y0), (x1, y1), m = p.min(0), p.max(0), 4 * grid.cell
+        j, i = np.nonzero(near & (x > x0 - m) & (x < x1 + m) & (y > y0 - m)[:, None] & (y < y1 + m)[:, None])
+        if not len(i):
+            continue
+        a, d = p, np.vstack([np.roll(line, -1, 0) - line for line in lines])
+        least, per = np.full(len(i), np.inf), 1 / np.maximum((d * d).sum(1), 1e-300)
+        for k in range(0, len(a), 256):
+            u, v = x[i][:, None] - a[k:k + 256, 0], y[j][:, None] - a[k:k + 256, 1]
+            t = np.clip((u * d[k:k + 256, 0] + v * d[k:k + 256, 1]) * per[k:k + 256], 0, 1)
+            np.minimum(least, np.hypot(u - t * d[k:k + 256, 0], v - t * d[k:k + 256, 1]).min(1), out=least)
+        out[j, i] = np.maximum(out[j, i], np.where(grid.inside(lines, evenodd)[j, i], least, -least) / grid.cell)
+    return out
+
+
+def swelled(grid: Grid, inside: np.ndarray, outlines: list) -> np.ndarray:
     """The height of each cell: the root of the solution of `lap u = -4` with 0 on the outline, a ball for a disc; outside it
-    falls with the distance."""
+    falls with the distance. `inside` are the cells that the `outlines` hold (`_off`), whose lines run between the cells: as if
+    they ran along them, light that grazes the outline would show the cells."""
     from scipy import ndimage, sparse
     from scipy.sparse.linalg import spsolve
 
     row, col = np.nonzero(inside)
     if not len(row):
         return -FALL * grid.cell * np.ones(inside.shape)
+    away = ndimage.distance_transform_edt(~inside)
+    near = (away <= 3) & (ndimage.distance_transform_edt(np.pad(inside, 1))[1:-1, 1:-1] <= 2)
+    off = _off(grid, outlines, near)
     of = np.full(np.add(inside.shape, 2), -1)
     of[row + 1, col + 1] = np.arange(len(row))
-    i, j = [], []
+    beyond = np.pad(np.where(near & ~inside, np.minimum(off, 0), -1.0), 1, constant_values=-1.0)
+    i, j, own, here = [], [], np.zeros(len(row)), np.maximum(off[row, col], 0)
     for dy, dx in ((0, 1), (1, 0), (0, -1), (-1, 0)):
         by = of[row + 1 + dy, col + 1 + dx]
         i.append(np.nonzero(by >= 0)[0])
         j.append(by[by >= 0])
+        # Towards a cell outside, u is 0 on the outline between the two.
+        own += np.where(by >= 0, 1, 1 / np.clip(here / np.maximum(here - beyond[row + 1 + dy, col + 1 + dx], 1e-9), .05, 1))
     i, j = np.concatenate(i), np.concatenate(j)
-    lap = sparse.coo_matrix((np.full(len(i), -1.0), (i, j)), (len(row),) * 2).tocsc() + 4 * sparse.eye(len(row), format="csc")
-    out = -FALL * grid.cell * ndimage.distance_transform_edt(~inside)
+    lap = (sparse.coo_matrix((np.full(len(i), -1.0), (i, j)), (len(row),) * 2) + sparse.diags(own)).tocsc()
+    out = -FALL * grid.cell * np.where(near & np.isfinite(off), np.maximum(-off, 0), np.maximum(away - .5, 0))
     out[row, col] = np.sqrt(np.maximum(spsolve(lap, np.full(len(row), 4 * grid.cell ** 2)), 0))
     return ndimage.gaussian_filter(out, .8, mode="nearest")
+
+
+def limbs(grid: Grid, inside: np.ndarray) -> list[tuple]:
+    """Few capsules that fill an outline, the largest first, as (x, y, radius) at one end and at the other: what of a drawing
+    throws a shadow. They run between the largest balls the outline holds, and each is the one that fills the most of what is left."""
+    from scipy import ndimage
+
+    if not inside.any():
+        return []
+    x, y = np.meshgrid(*grid.middles())
+    room = np.maximum(ndimage.distance_transform_edt(inside) - .5, 0) * grid.cell
+    free, balls, least = room.copy(), [], max(.12 * room.max(), 1.5 * grid.cell)
+    while len(balls) < 40 and free.max() >= least:
+        k = free.argmax()
+        balls.append((x.flat[k], y.flat[k], room.flat[k]))
+        free[np.hypot(x - x.flat[k], y - y.flat[k]) < .6 * room.flat[k]] = 0
+    if not balls:  # thinner than the cells: its largest ball
+        k = room.argmax()
+        balls.append((x.flat[k], y.flat[k], max(room.flat[k], .5 * grid.cell)))
+    balls = np.array(balls)
+    i, j = np.tril_indices(len(balls))
+    a, b = balls[i], balls[j]
+    q = a[:, None] + np.linspace(0, 1, 17)[:, None] * (b - a)[:, None]
+    ways = (grid.seen(room, q[..., 0], q[..., 1]) >= .85 * q[..., 2]).all(1)  # else it leaves the outline
+    a, b = a[ways], b[ways]
+
+    def fills(a, b, px, py) -> np.ndarray:
+        a, d = a[:, None], (b - a)[:, None]
+        u, v = px - a[..., 0], py - a[..., 1]
+        s = np.clip((u * d[..., 0] + v * d[..., 1]) / np.maximum(d[..., 0] ** 2 + d[..., 1] ** 2, 1e-300), 0, 1)
+        return np.hypot(u - s * d[..., 0], v - s * d[..., 1]) < a[..., 2] + s * d[..., 2]
+
+    some = slice(None, None, max(inside.sum() // 1000, 1))  # places enough to choose by
+    held = fills(a, b, x[inside][some], y[inside][some])
+    left, bare, out = np.ones(held.shape[1], bool), inside.copy(), []
+    while len(out) < LIMBS:
+        # A corner that a round end leaves is no part of a limb: a capsule in it would throw a finger beside the limb's shadow.
+        if out and (ndimage.distance_transform_edt(np.pad(bare, 1)).max() - 1) * grid.cell < BARE * balls[:, 2].max():
+            break
+        more = (held & left).sum(1)
+        k = int(more.argmax())
+        if not more[k]:
+            break
+        out.append((tuple(map(float, a[k])), tuple(map(float, b[k]))))
+        left &= ~held[k]
+        bare[inside] &= ~fills(a[k:k + 1], b[k:k + 1], x[inside], y[inside])[0]
+    return out
+
+
+def held(grid: Grid, height: np.ndarray, thick: float) -> np.ndarray:
+    """How high something as thick lies on these heights at each place: on the highest within its reach."""
+    from scipy import ndimage
+
+    n = max(int(round(thick / grid.cell)), 1)
+    y, x = np.ogrid[-n:n + 1, -n:n + 1]
+    return ndimage.gaussian_filter(ndimage.grey_dilation(height, footprint=x * x + y * y <= n * n, mode="nearest"), n / 2, mode="nearest")
 
 
 def share(own: float, whole: float) -> float:
@@ -198,33 +293,25 @@ def strokes(grid: Grid, height: np.ndarray, pixels: int = 1024, seed: int = 1) -
 #: What a lamp's colour and the colour of the shade are unless said. The painter's own palettes give this shade, and a lamp a
 #: little redder, "#ffcebe".
 LAMP, SHADE = "#ffd0a0", "#463e73"
+#: How a lamp shines on a colour (package.fbs FormLight strength, power, sheen): in the seam where light turns, in light, in hot
+#: light, and a second lamp's. The sheen lies on what is not nearly black: an eye stays the darkest thing there is.
+ON_BASE = {"seam": (.42, 2.06, .08), "light": (.9, 1.0, .08), "hot": (2.112, 1.7, .13636), "other": (.7, 1.0, .5)}
+SHADE_SHEEN = .16
 
 
-def _linear(c):
-    if isinstance(c, Expr):
-        return X.where(c <= .04045, c / 12.92, ((X.maximum(c, 0.0) + .055) / 1.055) ** 2.4)
-    return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+def _light_of(c):
+    return X.where(c <= .04045, c / 12.92, ((X.maximum(c, 0.0) + .055) / 1.055) ** 2.4)
 
 
-def _encoded(v):
-    if isinstance(v, Expr):
-        v = X.minimum(X.maximum(v, 0.0), 1.0)
-        return X.where(v <= .0031308, 12.92 * v, 1.055 * X.maximum(v, 1e-9) ** (1 / 2.4) - .055)
-    v = min(max(v, 0.0), 1.0)
-    return 12.92 * v if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055
+def _code_of(v):
+    v = X.minimum(X.maximum(v, 0.0), 1.0)
+    return X.where(v <= .0031308, 12.92 * v, 1.055 * X.maximum(v, 1e-9) ** (1 / 2.4) - .055)
 
 
-def colours(base, lamp, shade) -> dict:
-    """What a lamp makes of a colour: its shade, the seam where light turns, light, hot light, and the light of a second lamp of
-    that colour. All are encoded sRGB, numbers or expressions."""
-    b, e, a = ([_linear(c) for c in tuple(v)[:3]] for v in (base, lamp, shade))
-    # A lamp on a colour with a little sheen, of which what is nearly black has none: an eye stays the darkest thing there is.
-    s = X.minimum((.2126 * b[0] + .7152 * b[1] + .0722 * b[2]) / .05, 1.0) if any(isinstance(v, Expr) for v in b) else \
-        min((.2126 * b[0] + .7152 * b[1] + .0722 * b[2]) / .05, 1.0)
-    s = s ** 1.8
-    out = {"shade": [q * (c + .16 * s) for q, c in zip(a, b)],
-           "seam": [.42 * q ** 2.06 * (c + .08 * s) for q, c in zip(e, b)],
-           "light": [.9 * q * (c + .08 * s) for q, c in zip(e, b)],
-           "hot": [2.4 * q ** 1.7 * (.88 * c + .12 * s) for q, c in zip(e, b)],
-           "other": [.7 * q * (c + .5 * s) for q, c in zip(e, b)]}
-    return {k: tuple(map(_encoded, v)) for k, v in out.items()}
+def shone_on(color, lamp, by: tuple) -> tuple:
+    """A lamp's light on a colour, as the renderer has it for a light that is `on_base` (package.fbs FormPaint): for one on a
+    colour that isn't what lies under it."""
+    b, e = ([_light_of(X.const(c) if not isinstance(c, Expr) else c) for c in tuple(v)[:3]] for v in (color, lamp))
+    strength, power, sheen = by
+    s = X.minimum(20 * (.2126 * b[0] + .7152 * b[1] + .0722 * b[2]), 1.0) ** 2
+    return tuple(_code_of(strength * q ** power * (c + sheen * s)) for q, c in zip(e, b))

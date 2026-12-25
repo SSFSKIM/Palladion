@@ -429,7 +429,23 @@ class Integrity {
     for (const float c : f.base)
       if (!(c >= 0 && c <= 1)) fail(at + ".base", "a colour outside [0, 1]");
     if (!(f.form->melt >= 0)) fail(at + ".form.melt", "is below 0");
+    if (f.surface) {
+      const Draw2 s = surface_draw(*f.surface, {});
+      const std::string in = at + ".surface";
+      if (f.base != Vec4{}) fail(at + ".base", "a colour beside a surface");
+      const bool gradients = s.paint == PaintKind::Linear || s.paint == PaintKind::Radial;
+      if (s.paint == PaintKind::Form || gradients != bool(s.gradient) || (s.paint == PaintKind::Picture) != bool(s.picture) || (s.paint == PaintKind::Field) != bool(s.field))
+        return fail(in + ".paint", "is not what it holds");
+      if (f.surface->at_rest && !d.rest) fail(in + ".at_rest", "without a net");
+      for (const float c : s.color)
+        if (!(c >= 0 && c <= 1)) fail(in + ".color", "a colour outside [0, 1]");
+      if (!finite(f.shade) || !std::isfinite(f.shade_sheen)) fail(at + ".shade", "holds a number that is not finite");
+      if (s.gradient) gradient(in, s);
+      if (s.picture) picture(in, s);
+      if (s.field) field(in, s);
+    }
     if (!(f.stroke_reach >= 0 && f.stroke_share >= 0 && f.stroke_share <= 1)) fail(at + ".stroke_reach", "is below 0, or a share outside [0, 1]");
+    if (!(f.torn >= 0 && f.torn <= 1)) fail(at + ".torn", "is outside [0, 1]");
     for (std::size_t k = 0; k < f.form->pieces.size(); ++k) {
       const FormPiece& p = f.form->pieces[k];
       const std::string in = at + ".form.pieces[" + std::to_string(k) + "]";
@@ -445,9 +461,23 @@ class Integrity {
       const std::string in = at + ".lights[" + std::to_string(k) + "]";
       if (!finite(l.lamp) || !finite(std::array{l.from, l.to, l.at, l.softness, l.gain, l.cut, l.reach, l.rim_from, l.rim_to, l.grain})) fail(in, "holds a number that is not finite");
       if (!(l.from < l.to)) fail(in + ".to", "is not past `from`");
+      if (l.on_base && (!f.surface || !finite(l.factor) || !std::isfinite(l.sheen))) fail(in + ".on_base", "without a surface, or by a number that is not finite");
       if (!(l.reach >= 0)) fail(in + ".reach", "is below 0");
       if (!(l.rim_from < l.rim_to) && !(l.rim_from == 0 && l.rim_to == 0)) fail(in + ".rim_to", "is not past `rim_from`");
       stop_list(in + ".stops", l.stops.get());
+    }
+    if (!finite(std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift, f.shadow_spread}) || f.shadow_reach < 0 || f.shadow_softness < 0 || f.shadow_spread < 0) fail(at + ".shadow_reach", "is below 0, or a number that is not finite");
+    for (const FormLight& l : f.lights)
+      if (!(l.shadowed >= 0 && l.shadowed <= 1) || (l.shadowed != 0 && f.casters.empty())) fail(at + ".lights", "shadowed by a share outside [0, 1], or by nothing");
+    for (std::size_t k = 0; k < f.casters.size(); ++k) {
+      const FormCaster& c = f.casters[k];
+      const std::string in = at + ".casters[" + std::to_string(k) + "]";
+      if (!c.form || c.form->pieces.empty()) return fail(in + ".form", "absent or empty");
+      if (!finite(c.place) || !std::isfinite(c.rise) || c.place[0] * c.place[3] == c.place[1] * c.place[2]) fail(in, "a place without an area, or a number that is not finite");
+      if (!(c.alpha > 0 && c.alpha <= 1)) fail(in + ".alpha", "outside (0, 1]");
+      for (const FormPiece& p : c.form->pieces)
+        if (p.shape != FormPiece::Shape::Capsule || !(p.flat > 0) || !finite(p.from) || !finite(p.to) || !(p.from[3] >= 0) || !(p.to[3] >= 0)) fail(in + ".form", "a piece that is no capsule, or whose numbers make none");
+      check(in + ".form", c.form->hash, form_hash(*c.form), "hash");
     }
     check(at + ".form", f.form->hash, form_hash(*f.form), "hash");
     check(at, f.hash, form_use_hash(f), "hash");

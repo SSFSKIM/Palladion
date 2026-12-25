@@ -204,9 +204,10 @@ class PaintScenes {
     f.offset = pick(2) ? 0 : signed_(f.width * .2);
     f.softness = hard ? 0 : pick(2) ? f.width * .3 * unit() : -f.width * .05 * unit();
     if (!pick(3)) {
-      f.grain = scene_image(pick(8)), f.grain_strength = signed_(1);
+      f.grain = scene_image(2 * pick(4)), f.grain_strength = signed_(1);
       const double g = std::exp2(signed_(2));
       f.grain_place = {g, 0, .2 * g, -g, signed_(half_width), signed_(half_width)};
+      if (pick(2)) f.grain_u = schema::Spread(pick(3)), f.grain_v = schema::Spread(pick(3));
     }
     d.color = {0, 0, 0, pick(2) ? 1.f : float(unit())};
     d.gradient = nullptr, d.picture = nullptr, d.paint = scene::PaintKind::Field, d.field = scene::make_field(std::move(f));
@@ -255,9 +256,50 @@ class PaintScenes {
       f.strokes = scene_image(2 * pick(4)), f.stroke_reach = half_width * .3 * unit(), f.stroke_share = unit();
       const double g = std::exp2(signed_(2));
       f.strokes_place = {g, 0, .2 * g, -g, signed_(half_width), signed_(half_width)};
+      if (pick(2)) f.strokes_u = schema::Spread(pick(3)), f.strokes_v = schema::Spread(pick(3));
+    }
+    if (!pick(3)) {  // over another paint
+      scene::Draw2 under = d;
+      const uint32_t of = pick(3);
+      if (of == 0) image(under, half_width);
+      else if (of == 1) field(under, half_width);
+      else {
+        under.paint = pick(2) ? scene::PaintKind::Linear : scene::PaintKind::Radial, under.picture = nullptr;
+        under.gradient = gradient(under.paint == scene::PaintKind::Radial, half_width), under.color = {0, 0, 0, pick(3) ? 1 : float(unit())};
+        if (pick(2)) {
+          auto grained = std::make_shared<scene::Gradient>(*under.gradient);
+          grained->grain = grain(.02 * half_width * std::exp2(signed_(3)), half_width);
+          under.gradient = std::move(grained);
+        }
+      }
+      f.base = {}, f.surface = std::make_shared<const scene::FormSurface>(scene::FormSurface{under.paint, under.color, under.gradient, under.picture, under.field});
+      const auto factor = [&] { return std::array{3 * unit(), 3 * unit(), 3 * unit()}; };
+      f.shade = factor(), f.shade_sheen = .3 * unit();
+      for (scene::FormLight& l : f.lights)
+        if (pick(4)) l.on_base = true, l.factor = factor(), l.sheen = unit();
     }
     d.color = {0, 0, 0, pick(2) ? 1.f : float(unit())};
-    d.gradient = nullptr, d.picture = nullptr, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
+    const auto kept = rng_;  // so that the scenes after it are the ones they were
+    if (!f.lights.empty() && pick(2)) {
+      for (int k = 0, n = 1 + int(pick(4)); k < n; ++k) {
+        std::vector<scene::FormPiece> bodies;
+        for (int i = 0, m = 1 + int(pick(pick(8) ? 6 : 40)); i < m; ++i) {
+          scene::FormPiece p;
+          p.from = mark(), p.to = pick(4) ? mark() : p.from, p.flat = pick(2) ? 1 : .3 + unit();
+          for (auto* at : {&p.from, &p.to}) (*at)[2] += .5 * unit_;
+          bodies.push_back(p);
+        }
+        const double a = unit() * 6, g = std::exp2(signed_(1)), h = pick(2) ? g : .1 + unit();
+        f.casters.push_back({scene::make_form(0, std::move(bodies)), {g * std::cos(a), g * std::sin(a), -h * std::sin(a), h * std::cos(a), signed_(.5 * unit_), signed_(.5 * unit_)}, signed_(.3 * unit_),
+                             pick(3) ? 1 : .1 + .9 * unit()});
+      }
+      f.shadow_reach = pick(3) ? 2 * unit_ * unit() : 0, f.shadow_softness = pick(3) ? .2 * unit_ * unit() : 0, f.shadow_lift = pick(2) ? .1 * unit_ * unit() : 0, f.shadow_spread = pick(2) ? .4 * unit() : 0;
+      for (scene::FormLight& l : f.lights) l.shadowed = pick(3) ? unit() : 0;
+      if (pick(2)) f.lights.back().shadowed = 1, f.lights.back().lamp = f.lights.front().lamp, f.lights.back().far = f.lights.front().far;
+    }
+    if (!f.strokes.is_zero() && pick(2)) f.torn = pick(3) ? unit() : 1;
+    rng_ = kept;
+    d.gradient = nullptr, d.picture = nullptr, d.field = nullptr, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
   }
   // Makes the edge of `d` soft: everywhere alike or by places, wider than the shape or hard, in colours by the depth, broken by
   // grain; and some shapes with a hole or crossing themselves.
@@ -318,6 +360,11 @@ class PaintScenes {
         for (const uint32_t t : {a, b, c, b, e, c}) triangles.push_back(t);
       }
     d.rest = scene::make_rest(scene::make_rest_net(std::move(rest), std::move(triangles)), std::move(now), pick(2) ? scene::Affine2d{1, 0, 0, 1, 0, 0} : scene::Affine2d{.7, .3, -.2, 1.1, 3, -2});
+    if (d.form && d.form->surface && pick(3)) {
+      auto f = *d.form;
+      auto s = *f.surface;
+      s.at_rest = true, f.surface = std::make_shared<const scene::FormSurface>(std::move(s)), d.form = scene::make_form_use(std::move(f));
+    }
   }
   // `three`: as over a 3D scene, plus alone and no base. `soft`: two draws of three are painted by blurred pictures;
   // `images`: by images, and some of those blurred; `fields`: by light between sets of distances; `nets`: two of three lie on

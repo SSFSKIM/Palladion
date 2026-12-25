@@ -78,8 +78,14 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
       const auto adds = [](const FormLight& l) { return l.add; };
       same = same && f.base[0] == 0 && f.base[1] == 0 && f.base[2] == 0 && std::none_of(f.lights.begin(), f.lights.end(), adds);
       f.base = {0, 0, 0, f.base[3]};
+      const auto black = [&](std::array<double, 3>& c, double& sheen) {
+        same = same && c == std::array<double, 3>{} && sheen == 0;
+        c = {}, sheen = 0;
+      };
+      if (f.surface) black(f.shade, f.shade_sheen);
       std::erase_if(f.lights, adds);
       for (FormLight& l : f.lights) {
+        if (l.on_base) black(l.factor, l.sheen);
         auto stops = without(*l.stops);
         same = same && stops->hash == l.stops->hash;
         l.stops = std::move(stops);
@@ -118,6 +124,13 @@ std::shared_ptr<const PictureContent> silhouette(const std::shared_ptr<const Pic
   for (std::size_t i = 0; i < draws.size(); ++i) {
     Draw2& d = draws[i];
     if (seen[i] != Seen::Shown || d.color[3] == 0) continue;
+    if (d.form && d.form->surface) {  // light leaves the alpha of what it lies on
+      const std::shared_ptr<const FormSurface> under = d.form->surface;
+      d.paint = under->paint, d.color = under->color, d.gradient = under->gradient, d.picture = under->picture, d.field = under->field, d.form = nullptr;
+      if (!under->at_rest) d.rest = nullptr;
+      same = false;
+      if (d.color[3] == 0) continue;
+    }
     if (d.form && d.form->base[3] == 0) continue;
     if (d.field || (d.picture && d.picture->soft)) continue;
     float least = 1, most = 1;

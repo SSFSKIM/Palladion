@@ -128,6 +128,8 @@ enum PropertyId : ushort {
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
   SampleTime = 61,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
+  Shade = 63,         // 3: of a FormPaint, sRGB-encoded: what the place that no light reaches keeps of its colour. Base 1, 1, 1
+  LightShadowed = 64, // 1: of a FormLight, how much of it its FormPaint's casters take, from 0 to 1. Base 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -617,9 +619,9 @@ table SoftPicture {
   tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours; its
                          // light is then the user's Brightness alone, where else the source's multiplies it
   /// Of a tinted one: one less that alpha (an inner shadow). In it a paint counts as opaque however faint it is, for the
-  /// shadow inside a pane of glass is a card's: a colour, a FormPaint with a base, and a gradient that is clear nowhere; one
+  /// shadow inside a pane of glass is a card's: a colour, a FormPaint by its surface, and a gradient that is clear nowhere; one
   /// that is clear somewhere, as a halo, counts by its strongest stop, and an image by its own alpha. What comes or goes
-  /// (Opacity, LayerOpacity), a SoftPicture, a FieldPaint and light without a base count as they show; an Edge is as soft, and
+  /// (Opacity, LayerOpacity), a SoftPicture, a FieldPaint and light on nothing count as they show; an Edge is as soft, and
   /// its colours don't count.
   inverse:bool (id: 2);
   /// The values whose weighted mean a blur takes: the sRGB-encoded ones, or the linear light they stand for.
@@ -658,8 +660,9 @@ table FieldPaint {
   premultiplied:bool (id: 4);
   width:double = 1 (id: 5);
   height:double = 1 (id: 6);
-  /// An ImagePaint, of which only the image counts: within the edge the mean g of its three colours moves t by
-  /// grain_strength (g - 1/2) (1 - 4 t^2). Its unit is User: it lies in the user's coordinates.
+  /// An ImagePaint, of which only the image and its sides count, read as numbers: within the edge the mean g of its three
+  /// colours moves t by grain_strength (g - 1/2) (1 - 4 t^2). Its unit is User: it lies in the user's coordinates. It has no
+  /// alpha.
   grain:PaintUse (id: 7);
   grain_strength:double (id: 8);
   /// False: r is 1, for numbers that are no distances, such as a form's slopes, whose mix is as steep as it is.
@@ -717,6 +720,10 @@ enum FormLampKind : ubyte {
 /// Where light comes from, for the forms of a drawing. A definition with a place: it is moved, animated, read and held by
 /// a group as any node, and one lamp lights every part that names it. A height counts the square root of the area that a
 /// map gives a unit square, and so do a reach and a direction on their way into a part.
+/// A lamp and a part in different layers (Node.world), or one of them outside the view group, stand to each other as a
+/// PlaceIn read has it, a far one's direction and a near one's reach too: by the planes that the layers were laid down on,
+/// whichever way each faces, and by no camera.
+/// FillColor is its colour, for the lights that are `on_base`.
 table FormLamp {
   kind:FormLampKind (id: 0);
 }
@@ -729,8 +736,40 @@ table FormLamp {
 /// pixel, times
 ///   clamp(gain / (1 + (|lamp - P| / reach)^2) - cut, 0, 1)     and, unless both are 0,
 ///   clamp((1 - n.z - rim_from) / (rim_to - rim_from), 0, 1).
+/// The surface under the lights is `base` where there is one, its alpha times Opacity, and else FillColor with Opacity. With b
+/// its colour at a place in linear light and s = min(1, 20 Y)^2, Y b's luminance, what no light reaches is
+///   Shade (b + shade_sheen s)
+/// and the colour of a light that is `on_base`, E its lamp's FillColor in linear light, each channel by itself,
+///   strength E^power (b + sheen s),
+/// both held to 1. Such a light takes its stops' alpha alone, lies on what is there as far as that covers, and leaves its
+/// alpha. After the last light, and not before, each channel is held to the alpha.
+///
+/// The casters' capsules take the lamp from it. P is then `shadow_lift` higher than the form is there; with strokes it lies
+/// `stroke_share` of the way to the stroke's middle, its height as far from the form's here to the form's there. Each capsule is met in its caster's space at the scale of the form's, heights over its `flat`, where it is round. A
+/// ball about C with the radius r there, A the point nearest to C on the way from P to the lamp, d = |A - C|, takes
+///   clamp((r - d) / w + 1/2, 0, 1) clamp(2 r / w, 0, 1) clamp(|A - P| / w, 0, 1) clamp((shadow_reach - way) / (0.6 shadow_reach), 0, 1)
+/// as the mean over the pixel, w = shadow_softness, 0 for a hard edge, and in the first two factors `shadow_spread` times
+/// |A - P| across the picture's plane more, so that an edge is the softer the farther it lies from what throws it. `way`, a length of the form's across the picture's
+/// plane, goes from P to where the way to the lamp meets the ball: to A, less sqrt(max(r^2 - d^2, 0)) back along it. A
+/// `shadow_reach` of 0 has no end, and the last factor is 1. A lamp L that isn't far is let by what it touches, as by the hand
+/// that holds it: times clamp((|L - C|^2 / r^2 - 1) / 8, 0, 1), whole from three radii on. A capsule takes the most that three balls take: those at its two
+/// marks, and the one about the point of its axis that is nearest to the lamp's whole line, before P and past the lamp too,
+/// its radius the marks' mix there. That times how much of the caster is there is what the capsule takes of what the others
+/// leave, so that no notch lies where two meet; a light keeps 1 - LightShadowed times what they take together.
+///
+/// `torn` above 0 lets the strokes say where every border runs: each lies on one side of it or, nearly so, on the other, and
+/// goes over once, at a light of its own. stroke_share + torn (1 - stroke_share) then stands for stroke_share, and with
+/// w = 1 - 0.9 torn and h the stroke's hairs less 1/2, a light's t is, in place of what `grain` makes of it,
+///   (t + grain h max(1 - 4 t^2, 0)) / w,
+/// and what the casters take together, T, counts as
+///   A clamp((v + torn grain h (1 - 4 v^2)) / w + 1/2, 0, 1),     v = min(T / A - 1/2, 1/2),
+/// A how much of them is there: with s what a capsule would take if its caster were all there and a how much of it is, the
+/// sum of a^2 s over that of a s, no less than T, and 1 where nothing is taken. The strokes are then read at
+/// every place by itself, their numbers those of the image's pixel that it lies in, and what is seen of the paint is the
+/// mean of its colours over the pixel's places. (A `torn` near 0 needn't come near what 0 gives to the last bit: strokes are
+/// read once a pixel there, smoothed.)
 /// PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
-/// paints the colour alone. It is a definition as a gradient is.
+/// paints the surface that no light reaches. It is a definition as a gradient is.
 table FormPaint {
   form:uint = 4294967295 (id: 0);  // a Form
   /// An ImagePaint, of which only the image and its sides count, read as numbers: red and green are the way from a place to
@@ -739,6 +778,28 @@ table FormPaint {
   strokes:PaintUse (id: 1);
   stroke_reach:double (id: 2);
   stroke_share:double (id: 3);
+  /// A gradient, an ImagePaint (a tinted one by FillColor) or a FieldPaint, as the user could have it in place of this one. At
+  /// rest only where this one is too.
+  base:PaintUse (id: 4);
+  shade_sheen:double (id: 5);
+  casters:[FormCaster] (id: 6);
+  shadow_reach:double (id: 7);
+  shadow_softness:double (id: 8);
+  shadow_lift:double (id: 9);
+  shadow_spread:double (id: 10);
+  torn:double (id: 11);  // 0 to 1
+}
+
+/// What takes the lamp from the FormPaint that names it: the capsules of a Form, as far as they are there. The node says
+/// where they lie, and how much there is of them: its own Opacity and LayerOpacity, and those above it that aren't above the
+/// user too. A mask or a clip takes nothing from it. One that isn't Visible, has no area, or has a number that is not finite
+/// casts nothing; so does the user itself, and what casts with the Form that the user is lit by. It may lie in another layer,
+/// as a lamp may.
+table FormCaster {
+  node:uint = 4294967295 (id: 0);  // a node of 2D
+  form:uint = 4294967295 (id: 1);  // a Form in that node's coordinates; none: that of the fill that the node now draws
+  raise:double (id: 2);            // added to its marks' heights, in the units of the form that it casts on
+  filled:bool (id: 3);             // it is there as far as its fill is: times its FillOpacity. Only of a Path
 }
 
 /// A light of the FormPaint it lies under.
@@ -754,6 +815,10 @@ table FormLight {
   rim_to:double (id: 8);
   grain:double (id: 9);             // how far the strokes' blue moves t within the edge
   add:bool (id: 10);                // added to what is there, not laid over it
+  on_base:bool (id: 11);            // its colour comes from the surface's (FormPaint)
+  strength:double = 1 (id: 12);     // these three of one that is, none below 0
+  power:double = 1 (id: 13);
+  sheen:double (id: 14);
 }
 
 /// Where the engine calls a shader of the package: each is an interface of the module authors import (palladion.shader,
