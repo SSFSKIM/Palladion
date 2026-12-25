@@ -192,8 +192,10 @@ class Course:
             _refuse(f"turn={turn!r}: \"along\" the line, \"upright\", or a turn as in P.Rows.", "0 leaves them as they are made.")
         if self.flat and (off := next((w for w in self.ways if not _on_the_plane(w)), None)) is not None:
             _refuse(f"{off.said} leaves the plane of the picture, and what flows is a drawing, which has no place in space.",
-                    "Let a solid flow there, P.Sphere(.1), or draw the line flat.")
+                    "Let a solid flow there, P.Sphere(radius=.1), or draw the line flat.")
         self.columns, self.own = columns, dict(size=size, shown=shown, offset=offset, turn=turn)
+        if how["count"] is None and how["gap"] is None and how["at"] is None:  # as many as there are rows of a column
+            how["count"] = next((len(v) for v in (*columns.values(), *self.own.values()) if isinstance(v, (list, np.ndarray)) and np.ndim(v)), None)
         self.width = width
         base, by_place, by_row = self._speed(speed)
         self.fixed = callable(speed) and not isinstance(speed, Expr)
@@ -297,7 +299,7 @@ class Course:
 
     def _paced(self, pace: np.ndarray) -> tuple:
         """A speed a row, as a speed for all and what each has of it."""
-        if self.how["count"] is None and self.how["at"] is None:
+        if all(self.how[k] is None for k in ("count", "gap", "at")):
             self.how["count"] = len(pace)
         if not np.isfinite(pace).all():
             _refuse("speed= of a row each: finite numbers.")
@@ -348,7 +350,7 @@ class Course:
         pace = None
         if columns:
             pace = at(here[0], here[1], here[2:], [c for c in columns], seed) / top
-            if self.how["count"] is None and self.how["at"] is None:
+            if all(self.how[k] is None for k in ("count", "gap", "at")):
                 self.how["count"] = len(pace)
         return base, slower if by_place else still, pace
 

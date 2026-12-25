@@ -487,3 +487,34 @@ def test_what_has_no_line_is_said_by_name() -> None:
         P.Flow(P.Dot(), along=P.Curve3D(lambda t: (t, 0, t), (0, 1)))
     with refused("do not flow together"):
         P.Flow([P.Dot(), ball()], along=line(), which=[0, 1])
+
+
+# -- drawings ---------------------------------------------------------------------------------------------------------------------
+def test_a_drawing_flows_as_a_solid_does(film) -> None:
+    ring = P.Circle(2)
+    dots, balls = (P.Flow(thing, along=ring, count=12, speed=1.2) for thing in (P.Dot(radius=.1), ball()))
+    got = film(scene(ring, dots, wait=.5), **each(dots, "in the scene", "turn"))
+    solid = film(scene(balls, wait=.5), **each(balls, "in the scene", "turn"))
+    assert got["scene"] == pytest.approx(solid["scene"], abs=1e-9)
+    assert np.abs((got["turn"] * solid["turn"]).sum(2)) == pytest.approx(1, abs=1e-6)
+
+
+def test_a_drawn_vessel_slows_them_by_its_width(film) -> None:
+    wide = lambda c: 1 + X.exp(-c.place[0]**2)  # noqa: E731
+    f = P.Flow(P.Dot(radius=.05), along=line(-4, 4), count=60, speed=1.2, width=wide)
+    got = film(scene(f), **each(f))
+    v, at = speeds(got), got["scene"]
+    along = np.where(np.isfinite(v), np.abs(np.diff(at[..., 0], axis=0)) * 60, np.nan)
+    w = 1 + np.exp(-((at[1:, :, 0] + at[:-1, :, 0]) / 2)**2)
+    assert np.nanmax(np.abs(along - 1.2 / w)) < 5e-3 and np.abs(at[..., 1]).max() < .95
+    assert np.ptp(at[..., 2]) == 0
+
+
+def test_drawings_and_their_columns_are_written(film) -> None:
+    ink = [P.RED, P.GREEN, P.BLUE, P.WHITE]
+    f = P.Flow(lambda c: P.VGroup(P.Dot(color=c.ink), P.Triangle(stroke_color=c.ink).scale(.1)), along=line(), count=4, ink=ink, turn=0)
+    several = P.Flow([P.Dot(), P.Square(.2)], along=line().shift(P.UP), which=[0, 1, 0, 1])
+    s = P.Scene()
+    s.play(P.FadeIn(f), P.FadeIn(several))
+    s.play(P.Group(f, several).animate.shift(P.UP).scale(1.2))
+    assert film(s, **each(f))["shown"].shape[1] == 4

@@ -53,6 +53,20 @@ class Copy:
     def _stands_for(self) -> np.ndarray:
         return self.get_center()
 
+    def __array__(self, dtype=None, copy=None) -> np.ndarray:
+        return np.array(list(self), dtype=object if dtype is None else dtype)
+
+    def __add__(self, other):
+        return self.get_center() + other
+
+    def __sub__(self, other):
+        return self.get_center() - other
+
+    __radd__ = __add__
+
+    def __rsub__(self, other):
+        return other - self.get_center()
+
     def __getattr__(self, name: str):
         if name.startswith("_") or not hasattr(Mobject, name) and not hasattr(Copies, name):
             raise AttributeError(name)
@@ -62,12 +76,15 @@ class Copy:
 
 
 class Copies(Owner):
-    """`Copies(P.Model("rock.glb"), rocks)`: a thing of the 3D scene, once for each row of `rows`. Tens of thousands cost a
-    script and a frame hardly more than one.
+    """`Copies(P.Model("rock.glb"), rocks)`: a thing of the 3D scene, or a drawing, once for each row of `rows`. Tens of thousands
+    cost a script hardly more than one, and of solids a frame too.
 
     Columns of these names say where each copy stands: `place`, `turn` (about the thing's own origin), `size`, `shown`, and,
     where a list of things is copied, `which` of them a row is, from 0. A function that makes the thing gives each copy a
     colour, a roughness, a metalness or a light of its own: `Copies(lambda r: P.Sphere(radius=.1, color=r.tint), rows)`.
+
+    A drawing is made the same way, `Copies(lambda r: P.Dot(color=r.tint, fill_opacity=r.dim), rows)`: any shape, text or group of
+    them, on the plane. Later rows lie over earlier ones, all of them where the whole does among the other objects.
 
     The whole moves, turns and fades as one object. `field[17]` is one copy, by its row's number, to read where it is."""
 
@@ -80,7 +97,7 @@ class Copies(Owner):
                 made = thing(Row(rows))
         things = list(made) if isinstance(made, (list, tuple)) else [made]
         if not things or not all(isinstance(m, Mobject) for m in things):
-            raise TypeError("Copies(thing, rows): an object of the 3D scene, a list of them, or a function of a row that makes one")
+            raise TypeError("Copies(thing, rows): an object, a list of them, or a function of a row that makes one")
         names = rows.columns()
         for name, (kinds, widths, what) in _WORDS.items():
             if name in names:
