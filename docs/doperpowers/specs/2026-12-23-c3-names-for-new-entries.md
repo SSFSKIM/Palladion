@@ -48,7 +48,7 @@ Each has cost us wrong pictures or stuck authors when it was not kept.
 | `from_samples(fps, samples, ...)` | what was worked out elsewhere, moment by moment: rows, a field, a mesh, strands. Moments come first in each array, and `velocity` says what happens between them |
 | `only=`, `exclude=` | which things something is for: a lamp, a view |
 | `Shader...` | made by an author's shader, and named by what comes out: `ShaderTexture`, `ShaderEffect`, `ShaderMaterial`, `ShaderVolume`, `ShaderField`, `ShaderRows` |
-| `...Paint` | goes wherever a colour goes: `ImagePaint`, `VideoPaint`, `FieldPaint`, `ViewPaint` |
+| `...Paint` | goes wherever a colour goes: `ImagePaint`, `VideoPaint`, `FieldPaint`, `ViewPaint`, `ShaderPaint` |
 | `specular` | how much of the light is mirrored, 1 as it comes: a surface's and a lamp's |
 | `reach` | what a limb does (rigs), and how far beyond an object an author's shader draws |
 | yes and no | what the thing does: `casts_shadows=False`, `numbers=True` |
@@ -149,7 +149,7 @@ A read of a thing on a plane is that of its picture in the frame, and `square.po
 
 **Light and mist that fill space** (words agreed with C12-densities and C5 on 2026-12-24; not built). `glow=True` or `P.Glow(...)` is the object's own word in 3D as in 2D, on a lamp too; `P.Halo(radius=, color=)` is light round a bare point; `P.Light(..., beam=True)` and `lamp.set_beam()` show its light in the air; `P.LightShaft(window, direction=, length=)`, `P.LightCone(at, to, radius)`; `P.Haze(half_at=40, color=)` covers half of what is 40 away; `P.Cloud(points, radius=)`. `unlit=True` gives a surface its colour as written.
 
-**Shaders an author writes** (agreed with C12-package-shaders on 2026-12-23, for the 49th). `P.ShaderTexture(...)` is a paint and goes wherever a colour goes; `P.ShaderEffect(..., reach=, reach_unit="frame" | "pixels", values={...})` changes a picture, on an object, a layer or the camera (`scene.camera.add_effects(...)`, `remove_effects`; one put back takes its old place). `effect.value("name")` is animated like a tracker. `P.ShaderSampler(smooth=, wrap=)` says how it reads an image.
+**Shaders an author writes** (agreed with C12-package-shaders on 2026-12-23, for the 49th). `P.ShaderPaint("look.slang", "Hatch", gap=.25)` is a paint and goes wherever a colour goes (C3-maps, on its way; not yet on letters and in 3D), `P.ShaderTexture(...)` is numbers over a picture, which other shaders read (as a fill: not yet); `P.ShaderEffect(..., reach=, reach_unit="frame" | "pixels", values={...})` changes a picture, on an object, a layer or the camera (`scene.camera.add_effects(...)`, `remove_effects`; one put back takes its old place). `effect.value("name")` is animated like a tracker. `P.ShaderSampler(smooth=, wrap=)` says how it reads an image.
 
 **A shader that draws in space** (agreed with palladion-architecture-design on 2026-12-25; not built; [the page](2026-12-25-shader-in-space.md)). `P.ShaderVolume` is an ordinary object that stands among solids; a solid by formula beside it, later, is `P.ShaderSolid`.
 
@@ -277,9 +277,9 @@ kind = P.ColorScale({"ill": P.RED, "well": P.BLUE})          # names in place of
 
 ```python
 scene.add(P.Wind((7, 0, 0), gusts=.5))                                   # blows on all that gives way: cloth, strands, smoke; only=, exclude=
-flag   = P.Cloth(width=3, height=2, fabric="nylon", pinned=P.LEFT)
-spread = P.Cloth(outline, fabric="linen", touches=[table, floor])
-flag.pin(corner, to=yard, slack=.02);  flag.release(corner)              # at a line, or P.Do(...).at(cue)
+flag   = P.Cloth(width=3, height=2, fabric="nylon", pinned={P.LEFT: pole})   # stands, as a box of that width and height
+spread = P.Cloth(width=1.8, depth=1.8, fabric="linen", touches=[table, floor])   # lies
+clew = sail.pin(corner, to=yard, slack=.02);  sail.release(clew)          # at a line, or P.Do(...).at(cue)
 scene.play(P.Push(flag, (0, -40, 0), near=corner, radius=.3, run_time=.2))
 scene.play(flag.animate(run_time=3).guide_to(folded, strength=.7))       # in this shape when the play ends
 sea = P.Sea(wind=14, fetch=200_000, swell=1.5, foam=1)                   # wind: a number, a vector or a P.Wind

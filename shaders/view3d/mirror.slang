@@ -51,7 +51,9 @@ struct MirrorFrame {
     float reach;       // metres: what stands further off takes nothing of a fill
     uint lit;          // SurfaceCamera and what follows it,
     uint lamps, kinds; // how many of them, and Lit's
-    uint casts;        // LampShares::where
+    uint2 casts;       // LampShares::where
+    uint stands;       // a word a draw, whose bits are the lamps that stand in it: it isn't in their way; 0: none does
+    uint lights;       // which lamps light what (light/reach.slang); 0: every one all
     uint takes;        // Takes; 0: nothing is translucent
     uint things;       // three words a draw: the number of its first triangle (shade.slang), or 0 and where, from here, the Chunk
                        // of a copied one is; and where the draws of a structure that begins with it are, the second first
@@ -77,10 +79,11 @@ struct MirrorTable {
     DescriptorHandle<Texture2D<float4>> part, a, b;
     DescriptorHandle<WTexture2D<float4>> light;
     CastScene scene;     // all that is in the light's way
-    CastScene casters;   // what throws a lamp's shadow, opaque,
-    CastScene veils;     // and what does and is not
+    CastScene casters[8];  // what throws a lamp's shadow, opaque, by the lamp's place in LampShares::part,
+    CastScene veils[8];    // and what does and is not
     uint roundRoom;      // records of roundRest
-    uint has;            // 1: `casters`, 2: `veils`; 4: what arrives in the view, the round's and the lamps'
+    uint has;            // 4: what arrives in the view, the round's and the lamps'; from the 8th bit on which of `casters` there are,
+                         // and from the 16th which of `veils`
     LampShares shares;   // how much of each lamp arrives in the view; where `where` is 0 there are none
     Record* record;      // what csTell writes
     DescriptorHandle<WTexture2D<float>> near;
@@ -179,11 +182,11 @@ Asking askingOf(uint2 p, Surface f) {
         if (as.emission.w * as.emission.w >= (as.params.x > 0.0 ? kWide : kWidePlain)) return o;
     }
     Look d;
-    bool leans;
+    bool leans, alone;
     float open;
     const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, 0u };
     Round round = roundIn(at, int2(p), f, false, 0.0);  // which can't say that nothing stands in a narrow lobe's way
-    Scattering s = scatteringOf(camera(), nullptr, f, int2(p), d, leans, open);
+    Scattering s = scatteringOf(camera(), nullptr, f, int2(p), d, leans, open, alone);
     if (wearsShader(d)) return o;  // what a package's shader makes of it is not known here
     if (!leans && s.width < .1) {  // the record's normal is told to a thousandth, which steps in what a polished bent thing mirrors
         const Placed place = placeOf(chunk);
@@ -323,10 +326,13 @@ float meetsAt(Lamp l, float3 from, float3 way) {
     const float3 on = way * at - to;
     return at > 0.0 && abs(dot(on, l.x)) <= dot(l.x, l.x) && abs(dot(on, l.y)) <= dot(l.y, l.y) ? at : -1.0;
 }
+// Whether a draw isn't in a lamp's way, as a bulb isn't in that of the light it holds.
+bool standsIn(uint lamp, uint draw) { return g.frame->stands != 0u && (words()[g.frame->stands + draw] >> lamp & 1u) != 0u; }
 // Of a lamp's light what arrives, by one of its points. Of a rectangle's the point is one of four, two spread evenly and two where
 // the thing's lobe finds it, drawn by how much each brings: its near end more than its far one, a mirror what it shows.
-// `s`: the thing, its lobe as wide as its light was worked out by; `matte`: its matte part over pi.
-float lampOpen(Lamp l, Met m, Scattering s, float matte, inout Numbers u, uint moment) {
+// `s`: the thing, its lobe as wide as its light was worked out by; `matte`: its matte part over pi. `lamp`: the lamp's number, and
+// `part`: its place's in LampShares.
+float lampOpen(Lamp l, uint lamp, uint part, Met m, Scattering s, float matte, inout Numbers u, uint moment) {
     float3 way = 0.0;
     float end = 1e6;
     if (l.kind == kLampRectangle) {
@@ -354,6 +360,16 @@ float lampOpen(Lamp l, Met m, Scattering s, float matte, inout Numbers u, uint m
             else pick = (pick - share) / (1.0 - share);
         }
         if (sum <= 0.0) return 0.0;
+    } else if (l.kind == kLampSphere) {
+        // The ways to the part of it that is seen, evenly by their angle, as far as to it.
+        const float2 of = u.next();
+        const float3 to = l.at - m.from;
+        const float square = max(dot(to, to), l.size * l.size * 1.0001), s2 = l.size * l.size / square, chord2 = 2.0 * s2 / (1.0 + sqrt(1.0 - s2));
+        const float less = .5 * of.x * chord2, aside2 = of.x * chord2 * (1.0 - .25 * of.x * chord2), a = 6.28318531 * of.y;
+        const float3 mid = normalize(to);
+        const float3x3 axes = openFrame(mid);
+        way = mid * (1.0 - less) + (axes[0] * cos(a) + axes[1] * sin(a)) * sqrt(max(aside2, 0.0));
+        end = max(sqrt(square) * (1.0 - less) - sqrt(max(l.size * l.size - square * aside2, 0.0)), 0.0);
     } else {
         const float2 of = u.next();
         const float3x3 axes = openFrame(l.at);
@@ -362,19 +378,25 @@ float lampOpen(Lamp l, Met m, Scattering s, float matte, inout Numbers u, uint m
     }
     if (dot(way, m.s.normal) <= 0.0) return 0.0;
     way = above(way, m.flat);
-    if ((table()->has & 1u) != 0u) {
-        RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-        q.TraceRayInline(table()->casters, RAY_FLAG_NONE, moment, rayOf(m.from, way, end));
-        q.Proceed();
-        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return 0.0;
+    if ((table()->has >> 8 + part & 1u) != 0u) {
+        RayDesc r = rayOf(m.from, way, end);
+        for (uint through = 0u; through < 64u; ++through) {  // of what the lamp stands in
+            RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+            q.TraceRayInline(nonuniform(table()->casters[part]), g.frame->stands != 0u ? RAY_FLAG_NONE : RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, moment, r);
+            q.Proceed();
+            if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
+            if (q.CommittedGeometryIndex() != 0u || !standsIn(lamp, q.CommittedInstanceID())) return 0.0;
+            r.TMin = asfloat(asuint(q.CommittedRayT()) + 2u);
+            if (!(r.TMin < r.TMax)) break;
+        }
     }
     uint took = 0u;
 #ifdef GLASS
-    if ((table()->has & 2u) != 0u) {
+    if ((table()->has >> 16 + part & 1u) != 0u) {
         RayQuery<RAY_FLAG_NONE> q;
-        q.TraceRayInline(table()->veils, RAY_FLAG_NONE, moment, rayOf(m.from, way, end));
+        q.TraceRayInline(nonuniform(table()->veils[part]), RAY_FLAG_NONE, moment, rayOf(m.from, way, end));
         while (q.Proceed())
-            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && !standsIn(lamp, q.CandidateInstanceID() + q.CandidateGeometryIndex()))
                 took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), .01), kTakesAll);
         if (took >= kTakesAll) return 0.0;
     }
@@ -436,20 +458,23 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         float3 kept = 0.0;
         float sum = 0.0;
         uint which = ~0u;
+        const uint2 mine = g.frame->lights != 0u ? lampsThatLight(words() + g.frame->lights, h.draw) : uint2(~0u);
         for (uint k = 0; k < g.frame->lamps; ++k) {
+            if (!hasLamp(mine, k)) continue;
             const LampLight one = lampLight<kLitLamps>(dull, wider, lamps()[k]);
             if (one.cosine <= 0.0) continue;
             const float3 all = one.total();
             const float weighs = dot(all, float3(1));
             if (weighs <= 0.0) continue;
-            if (seen) light += part * all * lampArrives(table()->shares, p, shown, k);
-            else if ((g.frame->casts >> 4u * k & 15u) == 0u) light += part * all;
+            const uint place = lampPlace(g.frame->casts[k >> 2], k);
+            if (place == 0u) light += part * all;
+            else if (seen) light += part * all * (shown.lit ? lampArrives(table()->shares.part[(place - 1u) / 3u], table()->shares.room, place, p, shown) : 1.0);
             else {
                 sum += weighs;
                 if (frac(of.x + float(k) * .618034) * sum < weighs) which = k, kept = all / weighs;
             }
         }
-        if (which != ~0u) light += part * kept * sum * lampOpen(lamps()[which], m, dull, dot(wider.matte, float3(1.0 / 3.14159265)), u, moment);
+        if (which != ~0u) light += part * kept * sum * lampOpen(lamps()[which], which, (lampPlace(g.frame->casts[which >> 2], which) - 1u) / 3u, m, dull, dot(wider.matte, float3(1.0 / 3.14159265)), u, moment);
         const float3 fill = fillOf(c, m.s.normal), round = part * (1.0 - m.shut);
         const float2 a = u.next();
         const float shines = polished(m.s, lobe);

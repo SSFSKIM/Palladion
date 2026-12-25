@@ -396,7 +396,7 @@ struct InstanceContext {
   /// granted rectangle (RecordContext::needed) or of what a form leaves undefined:
   ///   - a Scratch slot that scratch reuse made hold several lifetimes;
   ///   - with reuse on or off, a frame-local texture, but one carried in from an earlier unit (gpu::SlotDecl::carried)
-  ///     and a transient one (gpu::kTexTransient), which no second pass may use;
+  ///     and a transient one (gpu::kTexTransient), which every pass that uses it writes anew;
   ///   - with reuse on or off, a granted product's (Unit::needed), and a component another defines
   ///     (Component::defined_by): a frame-local product's, not carried in; and a published product's in the unit that
   ///     writes it, where it is bytes or a texture whose own usage lets a pass clear it (gpu::kTexColorTarget).

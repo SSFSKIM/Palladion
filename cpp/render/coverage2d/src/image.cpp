@@ -207,13 +207,28 @@ struct ImageStore::Impl {
       throw std::invalid_argument("coverage2d: an image of another size than its pixels, " + image.hex());
     return data;
   }
+  // The image's own pixels, four bytes each, for as long as this is held.
+  struct Pixels {
+    const uint8_t* data = nullptr;
+    std::shared_ptr<const std::vector<uint8_t>> made;  // of one that lies in no resource
+  };
+  static Pixels pixels(const ir::Hash& image, const CpuResources& resources) {
+    if (!resources.made(image)) return {open(image, resources)->pixels()->data(), nullptr};
+    auto made = resources.pixels(image);
+    return {made->data(), made};
+  }
+  static uint32_t copies_of(uint32_t width, uint32_t height) { return 1 + uint32_t(std::bit_width(std::max(width, height) - 1)); }
   static void read(Entry& e, const ir::Hash& image, const CpuResources& resources) {  // under its lock
     if (e.extent.width) return;
+    if (const auto made = resources.made(image)) {
+      e.extent = {made->width, made->height, copies_of(made->width, made->height), made->opaque};
+      return;
+    }
     const auto* data = open(image, resources);
     const uint8_t* p = data->pixels()->data();
     uint8_t all = 255;
     for (size_t i = 3; i < data->pixels()->size(); i += 4) all &= p[i];
-    e.extent = {data->width(), data->height(), 1 + uint32_t(std::bit_width(std::max(data->width(), data->height()) - 1)), all == 255};
+    e.extent = {data->width(), data->height(), copies_of(data->width(), data->height()), all == 255};
   }
 };
 
@@ -242,8 +257,10 @@ std::shared_ptr<const ImageCopy> ImageStore::copy(const ImageSides& image, uint3
     if (k >= e->extent.copies) throw std::out_of_range("coverage2d: an image's copy past its last");
     if (k < e->copies.size()) return e->copies[k];
     const std::array whole{e->extent.width, e->extent.height};
+    Impl::Pixels own;
+    if (e->copies.empty() || (e->copies.size() == 1 && k > 0)) own = Impl::pixels(image.image, resources);
     if (e->copies.empty()) {
-      const uint8_t* p = Impl::open(image.image, resources)->pixels()->data();
+      const uint8_t* p = own.data;
       const size_t width = e->extent.width;
       e->copies.push_back(pack(e->extent.width, e->extent.height, image.image, image, whole, 0, [&](uint32_t x, uint32_t y) {
         const uint8_t* v = p + (y * width + x) * 4;
@@ -255,7 +272,7 @@ std::shared_ptr<const ImageCopy> ImageStore::copy(const ImageSides& image, uint3
     }
     while (e->copies.size() <= k) {
       const size_t n = e->copies.size();
-      e->deep = halved(n == 1 ? deepened(Impl::open(image.image, resources)->pixels()->data(), whole[0], whole[1]) : e->deep, image, whole, n - 1);
+      e->deep = halved(n == 1 ? deepened(own.data, whole[0], whole[1]) : e->deep, image, whole, n - 1);
       e->copies.push_back(pack(e->deep, image, whole, n));
       ++s.made;
     }
