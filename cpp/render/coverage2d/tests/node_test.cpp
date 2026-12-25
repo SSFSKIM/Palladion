@@ -388,7 +388,7 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
     EXPECT_EQ(node_passes(in.instance->units.at(0), "coverage2d.lay").size(), opacity < 1 ? 1u : 0u);
   }
   // But not a path of more segments in a tile than its slowest kernel is let have.
-  for (const uint32_t points : {4000u, 40000u}) {
+  for (const uint32_t points : {4000u, 160000u}) {
     auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
     NodeFrame f(*dev, reg, knots(points), nothing(), {1920, 1080});
     ASSERT_TRUE(f.error.empty()) << f.error;
@@ -400,7 +400,7 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
   Options o;
   o.members = Options::Members::Front;
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
-  NodeFrame f(*dev, registry(o), knots(40000), nothing(), {1920, 1080});
+  NodeFrame f(*dev, registry(o), knots(160000), nothing(), {1920, 1080});
   ASSERT_TRUE(f.error.empty()) << f.error;
   const auto in = graph::instantiate(f.ic);
   EXPECT_FALSE(in.instance);

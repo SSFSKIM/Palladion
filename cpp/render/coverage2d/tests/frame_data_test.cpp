@@ -59,13 +59,22 @@ TEST(CoverageFrameData, CountsAFrameOnceThatTheFrontPassesRefuse) {
     }
     return tally->take();
   };
-  const auto deep = [](size_t n, float x) { return std::vector<Draw2>(n, triangle(x, 1)); };
+  const auto deep = [](size_t n, float x) { return std::vector<Draw2>(n, triangle(x, 1)); };  // of any depth, the card's
+  const auto crowded = [&](size_t n, float x) {  // one path with more segments in a tile than the front passes take
+    std::vector<uint8_t> verbs(40000, 1);
+    std::vector<Vec2> at(verbs.size());
+    verbs[0] = 0;
+    for (size_t i = 0; i < at.size(); ++i) at[i] = {2.f + float(i % 2) * 9 + float(i) * 1e-5f, 3.f + float(i % 3) * 4};
+    auto draws = deep(n, x);
+    draws[0].geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(at)));
+    return draws;
+  };
   EXPECT_EQ(drawn(frame({deep(3, 0)}), true).frames, 0u);
   EXPECT_EQ(drawn(frame({deep(3, 0)}), false).frames, 0u);  // left to the CPU, not refused
-  const OnProcessor one = drawn(frame({deep(3, 0), deep(G2_MAX_ENT + 1, 0), deep(G2_MAX_ENT + 2, 9)}), true);
+  const OnProcessor one = drawn(frame({deep(3, 0), crowded(4, 0), crowded(5, 9)}), true);
   EXPECT_EQ(one.frames, 1u);
-  EXPECT_EQ(one.draws, G2_MAX_ENT + 2u);
-  EXPECT_EQ(one.why, "P6 entries");
+  EXPECT_EQ(one.draws, 5u);
+  EXPECT_EQ(one.why, "P6 tile segments");
   EXPECT_EQ(tally->take().frames, 0u);
   ProcessorFrame a(tally), b(tally);  // a frame made of two pictures
   b.of_one_frame_with(a);
