@@ -52,7 +52,7 @@ AroundTimes::AroundTimes(const OpenedScene::Impl& o, const AroundRules& rules) :
 void AroundTimes::changes(const OpenedScene::Impl& o, std::int64_t frames) {
   const eval::FrameGrid& grid = o.evaluator->grid();
   goes_.assign(std::size_t(frames), 0), leaps_.assign(std::size_t(frames), 0);
-  std::vector<std::int32_t> more(std::size_t(frames) + 1), at_once(std::size_t(frames));
+  std::vector<std::int32_t> more(std::size_t(frames) + 1, 0), at_once(std::size_t(frames), 0);
   for (const Varies::Changes& c : o.varies->changes_of(surfaces_)) {
     if (c.always) ++more[0];
     for (const Varies::Change& x : c.at) {

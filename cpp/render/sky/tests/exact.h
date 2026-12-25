@@ -14,7 +14,7 @@
 namespace palladion::render::sky::test {
 
 struct ExactPush {
-  std::uint64_t frame, lists, own, work, turn, others, rest, k, s, more, light, a, b, scene, moving, still;
+  std::uint64_t frame, lists, own, work, turn, others, rest, k, s, more, light, a, b, scene;
 };
 static_assert(sizeof(ExactPush) == check::push::check::g::size);
 

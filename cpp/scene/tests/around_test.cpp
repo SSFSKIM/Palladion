@@ -141,7 +141,8 @@ TEST(SceneAround, AThingThatMovesIsInTheKeyViewsOfItsMove) {
     ASSERT_EQ(std::tuple(m.now.draw, m.then[0].draw, m.then[1].draw), std::tuple(1u, 1u, 1u)) << f;
     EXPECT_LT(at(*a.keys[0].seen, 1), at(*d[f], 1)) << f;
     EXPECT_GT(at(*a.keys[1].seen, 1), at(*d[f], 1)) << f;
-    EXPECT_LT(m.now.lo[0], -1), EXPECT_GT(m.now.hi[1], 1);
+    EXPECT_LT(m.now.lo[0], -1);
+    EXPECT_GT(m.now.hi[1], 1);
   }
   EXPECT_EQ(keys_of(*d[0]->around), keys_of(*d[60]->around)) << "a rest is lit once";
   EXPECT_EQ(keys_of(*d[120]->around), keys_of(*d[179]->around));
