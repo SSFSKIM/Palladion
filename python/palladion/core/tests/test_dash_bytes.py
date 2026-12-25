@@ -45,7 +45,9 @@ WIRE = {
 # have: (table, field) -> the default as `pld-ir dump` writes it.
 STORED_BY_DEFAULT = {("Dash", "dash_length"): "f64:0000000000000000", ("Composition", "view_group"): 4294967295,
                      ("Node", "blend"): 0, ("Node", "part"): 0, ("Node", "isolate"): 0, ("Node", "mask_kind"): 1,
-                     ("Composition", "look"): 0, ("Path2D", "rest"): 4294967295, ("Path2D", "edge"): 4294967295}
+                     ("Composition", "look"): 0, ("Composition", "finish"): 4294967295,
+                     ("Composition", "background_of"): 4294967295,
+                     ("Path2D", "rest"): 4294967295, ("Path2D", "edge"): 4294967295}
 
 
 def scene(dashed: bool) -> Scene:

@@ -13,7 +13,8 @@ struct EdgeFrame {
     float2 depth;       // Lit::depth's
     float pixel;        // SurfaceCamera::pixel, and
     float perspective;  // its
-    uint tune[4];
+    uint shades;        // whether a surface that no sample sees may be shaded as shade.slang does
+    uint pad[3];
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {
@@ -61,7 +62,6 @@ struct EdgePixel {
     uint pad;
 };
 static const uint kEdgeSky = 1u << 31u;  // a sample round it sees nothing opaque
-static const uint kEdgeCut = 1u << 30u;  // its tile has more triangles in reach than it may name
 uint countOf(EdgePixel t) { return t.count & 0xffffu; }
 // And of each its surfaces, after this: a word that says where they begin and in the upper four bits how many, 0 to leave the
 // pixel as it is. Then the surfaces.
@@ -85,6 +85,7 @@ struct EdgePlane {
 };
 uint* partsOf(EdgeParts* p) { return (uint*)(p + 1); }
 EdgeShare* sharesOf(EdgeParts* p, uint room) { return (EdgeShare*)(partsOf(p) + (room + 3u) / 4u * 4u); }
+static const uint kPlaneOpen = 2u;    // the one across its side c is not named; twice this: a; four times: b
 static const uint kPlaneLeaves = 1u;  // an image cuts holes into it, or it is a card's: a pixel with it stays as it is
 
 // The four words of each sample of a pixel that has no record of them: O.r O.g, O.b W, S.r S.g, S.b C (place_picture.slang).

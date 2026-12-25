@@ -114,7 +114,7 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_on
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view", "_own_paint", "_casts", "_said_casts", "_cast_ends", "_cast_nodes",
-                              "_casts_become", "_says", "_laid_under", "_laid_over"))
+                              "_casts_become", "_says", "_laid_under", "_laid_over", "_own_time", "_said_time"))
 # The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
 _ENDS = "ends", "pose"  # edits of a view that leave it at a place of their own, which nothing after them in the chain reads
 _HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))
@@ -245,7 +245,7 @@ class AnimationBuilder(Animation):
         if "_placements" in vars(self):
             from . import pose
 
-            pose.check(self)
+            pose.check(self, compiler)
         refuse_filled_since(compiler, self, self._left_unfilled(), "`.animate.set_opacity`", chain=True)
         for node in dict.fromkeys(self._ends_nodes):
             for w in compiler.writers(node, "geometry"):
@@ -738,6 +738,8 @@ class AnimationBuilder(Animation):
                 if n is not own:
                     out.extend(c for c in v._paint_changes(self, index, count, n)
                                if (id(n), c.prop) not in written and c.prop in v._drawn_whole)
+        if (own := getattr(self.mobjects[0], "_recorded", None)) is not None:  # one that knows better how its values go
+            out = own(self, out)
         self._moved = moved(out)
         return out
 
@@ -1970,9 +1972,9 @@ class _View:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
                     if self.node.shader is not None:
-                        from palladion.three_d.materials import refuse_beside
+                        from palladion.three_d.materials import refuse_color
 
-                        refuse_beside(type(self).__name__, "color", self.node.shader)
+                        refuse_color(type(self).__name__, self.node)
                     if any(m.kind == "color" for m in self.node.maps):
                         raise NotImplementedError("a surface's colour is an image, which does not change into one colour yet: "
                                                   "show another surface in its place (`P.FadeTransform`), or `.set_color(...)` at once")

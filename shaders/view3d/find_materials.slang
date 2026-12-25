@@ -1,6 +1,7 @@
 // The points of a view's surfaces that wear a package's material, for the kernels round the authors' code (engine.materials;
 // palladion/graph/material_points.slang has the layout): eight by eight pixels a group, whose points of one material lie one
-// after another, in runs of at most 64.
+// after another, in runs of at most 64. VIEW_PAINTED: for a frame where some of them are painted surfaces', whose points are
+// followed by what arrives there; the view's Lit lies before its Shaded then.
 import palladion.shader;
 import palladion.graph.material_points;
 import palladion.gpu.bump;
@@ -9,14 +10,22 @@ import palladion.gpu.bump;
 #include "half16.slang"
 #define SHADED g.shaded
 #include "shade.slang"
+#ifdef VIEW_PAINTED
+#include "lamps_of.slang"
+#include "painted_points.slang"
+#else
 #include "surfaces.slang"
+#endif
 
 // A material's runs lie in slabs of 1 << shift, each drawn by dispatches of its own, 64 groups to a row.
 struct Code {
-    uint reads, shift;
+    uint reads;  // the type's, and where it is an IPaintedSurface kPainted with its `lamps` from bit 8 on, and from bit 16
+                 // on what of the light its code looks at (palladion/eval/shaders.h, ArrivingUses)
+    uint shift;
     uint runs;   // its first, from the first of all
     uint slabs;  // likewise
 };
+static const uint kPainted = 1u << 31;
 struct Slab { uint x; Atomic<uint> y; uint z; Atomic<uint> runs; };  // an indirect dispatch's three words, and how many runs it has
 struct Find {
     Shaded* shaded;  // its step's record is followed by the draws' alone
@@ -30,7 +39,8 @@ struct Find {
     MaterialRun* runs;
     uint2 origin, end;  // px: a multiple of eight, and where the picture or the chunk ends
     uint4* rest;        // the view's Surfaces
-    uint room, pad;     // records that there will be for `rest`'s
+    uint room;          // records that there will be for `rest`'s
+    uint looks;         // how many: after their materials the lamps that each one's shader names lie, four places of 8 bits
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -41,7 +51,11 @@ Surfaces surfacesOf() { const Surfaces v = { g.rest, g.k, g.s, g.more }; return 
 Code codeOf(uint k) { return ((Code*)(g.tables + 4))[k]; }
 
 static const uint kNone = 0xffffffffu;
-static const uint kBlockWords = 32u;     // cpp/render/materials/src/materials.cpp's
+#ifdef VIEW_PAINTED
+static const uint kBlockWords = 64u;     // cpp/render/materials/src/materials.cpp's
+#else
+static const uint kBlockWords = 32u;
+#endif
 groupshared Atomic<uint> gLeast;         // the least material not done yet
 groupshared Atomic<uint> gMask[8];       // the surfaces of the one at hand
 groupshared uint gFirst;                 // the first word of its points, or kNone
@@ -112,7 +126,13 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint i : SV_GroupIndex) {
             if (code[k] == mine) gMask[2u * k + (i >> 5)].or(1u << (i & 31u));
         GroupMemoryBarrierWithGroupSync();
         const Code c = codeOf(mine);
-        const uint words = materialPointWords(c.reads);
+        const uint reads = c.reads & 255u;
+#ifdef VIEW_PAINTED
+        const bool painted = (c.reads & kPainted) != 0u;
+        const uint own = materialPointWords(reads), lamps = c.reads >> 8 & 15u, words = own + (painted ? arrivingWords(lamps) : 0u);
+#else
+        const uint words = materialPointWords(reads);
+#endif
         uint before[4], total = 0u;
         [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
             const uint low = gMask[2u * k].load(), high = gMask[2u * k + 1u].load();
@@ -141,7 +161,12 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint i : SV_GroupIndex) {
             code[k] = kNone;
             if (gFirst == kNone) continue;
             const Surface s = surfaceAt(surfaces, p, k);
-            writeMaterialPoint(g.points + gFirst + before[k] * words, c.reads, k == 0u ? materialTarget(p) : kOfRest | s.index, look[k] - 1u, pointOf(s, p, c.reads, look[k] - 1u));
+            uint* to = g.points + gFirst + before[k] * words;
+            const MaterialPoint at = pointOf(s, p, reads, look[k] - 1u);
+            writeMaterialPoint(to, reads, k == 0u ? materialTarget(p) : kOfRest | s.index, look[k] - 1u, at);
+#ifdef VIEW_PAINTED
+            if (painted) writeArriving(to + own, arrivingAt(litOf(g.shaded), p, s, at, c.reads, g.tables[g.tables[1] + g.looks + look[k] - 1u], to + own, lamps));
+#endif
         }
         GroupMemoryBarrierWithGroupSync();
     }

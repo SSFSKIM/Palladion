@@ -71,7 +71,7 @@ bool same_pipeline(const PipelineDecl& a, const PipelineDecl& b) {
   return x.module->id == y.module->id && x.vertex == y.vertex && x.fragment == y.fragment &&
          std::equal(x.colors.begin(), x.colors.end(), y.colors.begin(), y.colors.end(),
                     [&](const auto& c, const auto& e) { return target(c) == target(e); }) &&
-         x.depth == y.depth && x.depthCompare == y.depthCompare && x.depthWrite == y.depthWrite && x.samples == y.samples;
+         x.depth == y.depth && x.depthCompare == y.depthCompare && x.depthWrite == y.depthWrite && x.samples == y.samples && x.depthBias == y.depthBias && x.depthSlope == y.depthSlope;
 }
 }  // namespace
 

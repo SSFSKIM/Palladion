@@ -12,6 +12,7 @@
 // that Slang writes (everything beneath is [ForceInline]; PER_PIXEL in corners.slang), and the entry flattens it.
 // cpp/render/view3d/tests/tile_rate.py checks it.
 #define PER_PIXEL [ForceInline]
+#define VIEW_WHOLE_LAMPS
 #include "tier1_geometry.slang"
 #include "tier1_list.slang"
 #include "tier1_card.slang"

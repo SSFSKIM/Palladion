@@ -168,16 +168,12 @@ void accumulate(int2 p, uint pix, Places step, OverlayRec ov) {
     bool split = false;
     if (k > 0u) {
         const Places prev = openRun(pix);
-        const bool runs = (gC.u.overlay.w & kFlagRuns) != 0u;
-        float4 before = float4(0);
-        if (runs || COMPOSITE_STEP == COMPOSITE_LAST) before = gC.frameOut[pix];
-        from = uint(before.w);
-        acc = before.xyz;
-        if (runs) {
+        if ((gC.u.overlay.w & kFlagRuns) != 0u) {
             OverlayRec last = overlayAt(gC.u.overlay.z, pix);
             split = any(last.raw != ov.raw);
             if (split) {
-                acc += (float(k - from) / float(n)) * closeRun(prev, float(k - from), last);
+                const float4 before = gC.frameOut[pix];  // w: the step that the run began at
+                acc = before.xyz + (float(k - uint(before.w)) / float(n)) * closeRun(prev, float(k - uint(before.w)), last);
                 from = k;
             }
         }
@@ -187,6 +183,11 @@ void accumulate(int2 p, uint pix, Places step, OverlayRec ov) {
         }
     }
 #if COMPOSITE_STEP == COMPOSITE_LAST
+    if (k > 0u && !split) {
+        const float4 before = gC.frameOut[pix];
+        acc = before.xyz;
+        from = uint(before.w);
+    }
     const float m = float(k + 1u - from);
     writeFinal(p, acc + (m / float(n)) * closeRun(run, m, ov));
 #else
