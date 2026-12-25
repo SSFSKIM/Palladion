@@ -80,6 +80,7 @@ struct Mirror {
     uint64_t table;      // MirrorTable
     Kept* kept;          // by pixel, and again: csOver reads one of the two and writes the other
     Side* sides;         // by pixel
+    uint* tiles;         // a dispatch of those that ask, and from kTilesHead on which they are
     uint pass;           // csOver's
 };
 // What a pixel's first surface has heard, a mean and how sure it is; all but the shares of the sky as parts of what the lobe
@@ -146,6 +147,11 @@ struct Asking {
 Asking askingOf(uint2 p, Surface f) {
     Asking o = (Asking)0;
     if (!f.lit) return o;
+    const Chunk chunk = chunkOf(SHADED, f.triangle);
+    if (!hasImages(chunk.looks)) {
+        const float rough = lookOf(chunk).emission.w;
+        if (rough * rough >= kWide) return o;
+    }
     Look d;
     bool leans;
     float open;
@@ -595,14 +601,20 @@ float offBy(Asking v, Heard h, float evenly) {
 }
 
 groupshared uint groupRest, groupAsked;
+// The passes after the first go over the tiles of 8 x 8 where something asks.
+static const uint kTilesHead = 4u;
+uint2 tileAt(uint3 group, uint3 thread) {
+    const uint word = g.tiles[kTilesHead + group.x];
+    return uint2(word & 0xffffu, word >> 16) * 8u + thread.xy;
+}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
+void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
     t = *(MirrorTable*)g.table;
     if (at == 0u) groupRest = 0u, groupAsked = 0u;
     GroupMemoryBarrierWithGroupSync();
-    if (all(id.xy == 0u)) g.own[1] = g.own[2] = 1u, g.own[kGiven] = g.frame->list, g.own[kGiven + 1u] = g.frame->room;
+    if (all(id.xy == 0u)) g.own[1] = g.own[2] = 1u, g.own[kGiven] = g.frame->list, g.own[kGiven + 1u] = g.frame->room, g.tiles[1] = g.tiles[2] = 1u;
     if (all(id.xy < size())) {
         const uint2 p = id.xy;
         const Surfaces surfaces = { t.others, t.k, t.s, t.more };
@@ -635,7 +647,12 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     if (at != 0u) return;
     if (groupRest != 0u) InterlockedMax(g.own[kRest], groupRest);
-    if (groupAsked != 0u) InterlockedAdd(g.own[kAsked], groupAsked);
+    if (groupAsked != 0u) {
+        InterlockedAdd(g.own[kAsked], groupAsked);
+        uint place;
+        InterlockedAdd(g.tiles[0], 1u, place);
+        g.tiles[kTilesHead + place] = group.x | group.y << 16;
+    }
 }
 
 // A pixel's neighbours in 5 x 5, the outermost by half, hold every one of the 4 x 4 by the same weight, so that a flat surface
@@ -714,10 +731,10 @@ void list(uint2 p, uint k, uint at, float codes) {
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csShare(uint3 id : SV_DispatchThreadID) {
+void csShare(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     t = *(MirrorTable*)g.table;
-    if (any(id.xy >= size())) return;
-    const uint2 p = id.xy;
+    const uint2 p = tileAt(group, thread);
+    if (any(p >= size())) return;
     const Surfaces surfaces = { t.others, t.k, t.s, t.more };
     const uint count = surfaceCount(surfaces, int2(p));
     if (count == 0u) g.listed[p.y * size().x + p.x] = 0u;
@@ -759,16 +776,17 @@ float2 offAbout(Kept* from, int2 p, uint draw, int apart, out float grey, out fl
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csList(uint3 id : SV_DispatchThreadID) {
+void csList(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     t = *(MirrorTable*)g.table;
-    if (any(id.xy >= size()) || g.frame->over == 0u) return;
-    const uint here = id.y * size().x + id.x;
+    const uint2 p = tileAt(group, thread);
+    if (any(p >= size()) || g.frame->over == 0u) return;
+    const uint here = p.y * size().x + p.x;
     const Side side = g.sides[here];
     if (side.draw == 0u) return;
     float grey, near;
-    const float2 off = offAbout(g.kept, int2(id.xy), side.draw, 3, grey, near);
+    const float2 off = offAbout(g.kept, int2(p), side.draw, 3, grey, near);
     const float2 lit = fromHalves(uint2(side.lit, 0u)).xy;
-    list(id.xy, 0u, here, 107.0 * sqrt(off.x + off.y) * lit.x * f16tof32(side.weight & 0xffffu) * pow(max(grey * lit.x + lit.y, .002), -.5833));
+    list(p, 0u, here, 107.0 * sqrt(off.x + off.y) * lit.x * f16tof32(side.weight & 0xffffu) * pow(max(grey * lit.x + lit.y, .002), -.5833));
 }
 
 bool listedAt(uint n, out uint2 p, out Surface f, out uint time) {
@@ -838,11 +856,10 @@ float3 placeOf(int2 p, float depth) {
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csOver(uint3 id : SV_DispatchThreadID) {
+void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     t = *(MirrorTable*)g.table;
-    const uint2 all = size();
-    if (any(id.xy >= all) || g.frame->over == 0u) return;
-    const uint2 p = id.xy;
+    const uint2 all = size(), p = tileAt(group, thread);
+    if (any(p >= all) || g.frame->over == 0u) return;
     const uint here = p.y * all.x + p.x;
     const Side side = g.sides[here];
     if (side.draw == 0u) return;

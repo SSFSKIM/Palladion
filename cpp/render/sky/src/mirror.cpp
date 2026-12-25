@@ -28,7 +28,7 @@ namespace id_step = view3d::id_step;
 
 enum Param : U { kView, kScene, kStep, kLight, kWhole, kThrough, kReach };  // the first three are engine.view3d's, which id_step reads
 enum Port : U { Formulas, Seen, Shares, Round, Scene, Casters, Veils };
-enum Slot : U { StepRecord, Records, Addresses, Values, Own, Rays, Listed, More, Report, Table, Means, Sides, Meshes };
+enum Slot : U { StepRecord, Records, Addresses, Values, Own, Rays, Listed, More, Report, Table, Means, Sides, Meshes, Tiles };
 enum Pass : U { WriteAddresses, Clear, First, Share, List, OwnRays, Join, Over, Over2, Over4, Copy };
 
 // mirror.slang's.
@@ -53,7 +53,7 @@ struct MirrorTable {
 static_assert(sizeof(MirrorTable) == 184);
 constexpr A kRay = 16;
 struct Push {
-  A frame, shaded, own, rays, listed, more, table, kept, sides;
+  A frame, shaded, own, rays, listed, more, table, kept, sides, tiles;
   A pass;
 };
 static_assert(sizeof(Push) == shaders::push::mirror::g::size && sizeof(Push) <= gpu::kPushBytes);
@@ -79,7 +79,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
   Fragment f;
   f.cpu = true;
   const auto view = id_step::slots();
-  f.slots = {view[0], view[1], view[id_step::kAddresses], {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"own"}, {"rays"}, {"listed"}, {"more"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}, {"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"means"}, {"sides"}, {"meshes", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  f.slots = {view[0], view[1], view[id_step::kAddresses], {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"own"}, {"rays"}, {"listed"}, {"more"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}, {"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"means"}, {"sides"}, {"meshes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles"}};
   const auto shades = [&](PassTemplate& p) {
     auto uses = id_step::uses(n);
     uses.front().slot = SlotRef::own(Addresses);
@@ -99,17 +99,17 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     first.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs}), share.uses.push_back({SlotRef::output(graph::Port::Main, part), ReadWrite, cs});
     join.uses.push_back({SlotRef::output(graph::Port::Main, part), ReadWrite, cs});
   }
-  first.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), first.uses.push_back({SlotRef::own(Rays), Write, cs}), first.uses.push_back({SlotRef::own(Sides), Write, cs});
-  share.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), share.uses.push_back({SlotRef::own(Rays), Read, cs}), share.uses.push_back({SlotRef::own(Listed), Write, cs}), share.uses.push_back({SlotRef::own(Means), Write, cs});
+  first.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), first.uses.push_back({SlotRef::own(Rays), Write, cs}), first.uses.push_back({SlotRef::own(Sides), Write, cs}), first.uses.push_back({SlotRef::own(Tiles), ReadWrite, cs});
+  share.uses.push_back({SlotRef::own(Tiles), Read, cs | gpu::kStageIndirect}), share.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), share.uses.push_back({SlotRef::own(Rays), Read, cs}), share.uses.push_back({SlotRef::own(Listed), Write, cs}), share.uses.push_back({SlotRef::own(Means), Write, cs});
   many.uses.push_back({SlotRef::own(Own), Read, cs | gpu::kStageIndirect}), many.uses.push_back({SlotRef::own(Rays), Read, cs}), many.uses.push_back({SlotRef::own(More), Write, cs});
   join.uses.push_back({SlotRef::own(Own), Read, cs | gpu::kStageIndirect});
   join.uses.push_back({SlotRef::own(Means), ReadWrite, cs});
   for (const U s : {U(Rays), U(Listed), U(More)}) join.uses.push_back({SlotRef::own(s), Read, cs});
-  f.passes = {id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes}), {"mirror.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Own), Write, copy}}, {}, {}}, std::move(first), std::move(share)};
+  f.passes = {id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes}), {"mirror.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Own), Write, copy}, {SlotRef::own(Tiles), Write, copy}}, {}, {}}, std::move(first), std::move(share)};
   if (own) {
     PassTemplate list{"mirror.list", gpu::PassKind::Compute};
     shades(list);
-    list.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), list.uses.push_back({SlotRef::own(Listed), ReadWrite, cs});
+    list.uses.push_back({SlotRef::own(Tiles), Read, cs | gpu::kStageIndirect}), list.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), list.uses.push_back({SlotRef::own(Listed), ReadWrite, cs});
     list.uses.push_back({SlotRef::own(Means), Read, cs}), list.uses.push_back({SlotRef::own(Sides), Read, cs});
     f.passes.push_back(std::move(list));
   }
@@ -118,7 +118,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     PassTemplate over{name, gpu::PassKind::Compute};
     shades(over);
     for (const U part : {view3d::MirrorLight, view3d::MirrorSent, view3d::MirrorRest, view3d::MirrorRestSent}) over.uses.push_back({SlotRef::output(graph::Port::Main, part), ReadWrite, cs});
-    over.uses.push_back({SlotRef::own(Means), ReadWrite, cs}), over.uses.push_back({SlotRef::own(Sides), Read, cs});
+    over.uses.push_back({SlotRef::own(Tiles), Read, cs | gpu::kStageIndirect}), over.uses.push_back({SlotRef::own(Means), ReadWrite, cs}), over.uses.push_back({SlotRef::own(Sides), Read, cs});
     f.passes.push_back(std::move(over));
   }
   f.passes.push_back({"mirror.report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Own), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}});
@@ -163,7 +163,7 @@ Sizes sizes(const SizeContext& c, const MirrorQuality& q) {
   const auto& f = view_of(c.frame);
   const A pixels = A(c.width) * c.height, own = own_room(c), rest = rest_room(c);
   if (f.view3d.around.size() <= c.nodes[0]->params[kLight].u) s.error = "sky mirror: the frame has no light from all round";
-  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, kRay * q.first * (pixels + rest), 4 * (pixels + rest), std::max<A>(kRay * q.own * own, 16), kOwnHead, sizeof(MirrorTable), 48 * pixels, 32 * pixels, view.slots[view3d::raster_step::kMeshes]};
+  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, kRay * q.first * (pixels + rest), 4 * (pixels + rest), std::max<A>(kRay * q.own * own, 16), kOwnHead, sizeof(MirrorTable), 48 * pixels, 32 * pixels, view.slots[view3d::raster_step::kMeshes], 16 + 4 * ((A(c.width) + 7) / 8) * ((A(c.height) + 7) / 8)};
   if (c.dispatch_limit && (c.width + 7) / 8 > c.dispatch_limit) s.error = "sky mirror: more tiles in a row than one dispatch covers";
   else if (q.first * (pixels + rest) > UINT32_MAX) s.error = "sky mirror: more surfaces than 32 bits count";
   else if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "sky mirror: a slot exceeds the contiguous byte limit";
@@ -221,7 +221,7 @@ void record(RecordContext& c, bool own) {
   const auto pipelines = view3d::images_step::of_frame(c, !view_of(c.frame).view3d.images.empty());
   switch (pass) {
     case WriteAddresses: return id_step::record_addresses(c, pipelines[0]);
-    case Clear: c.list.fill(c.pass, 0, kOwnHead, 0); return;
+    case Clear: c.list.fill(c.pass, 0, kOwnHead, 0), c.list.fill(c.pass, 1, 16, 0); return;
     case Copy: c.list.copy(c.pass, 0, 0, kOwnHead); return;
     default: break;
   }
@@ -256,9 +256,10 @@ void record(RecordContext& c, bool own) {
   to.has = (n.inputs[Casters].empty() ? 0 : 1) | (n.inputs[Veils].empty() ? 0 : 2);
   const TableRow row = c.table(*e);
   if (!row.bytes.empty()) std::memcpy(row.bytes.data(), &to, sizeof to);
-  const Push p{address(SlotRef::own(Values)), address(SlotRef::own(Addresses)), address(SlotRef::own(Own)), address(SlotRef::own(Rays)), address(SlotRef::own(Listed)), address(SlotRef::own(More)), row.address, address(SlotRef::own(Means)), address(SlotRef::own(Sides)), pass >= Over ? pass - Over : 0};
+  const Push p{address(SlotRef::own(Values)), address(SlotRef::own(Addresses)), address(SlotRef::own(Own)), address(SlotRef::own(Rays)), address(SlotRef::own(Listed)), address(SlotRef::own(More)), row.address, address(SlotRef::own(Means)), address(SlotRef::own(Sides)), address(SlotRef::own(Tiles)), pass >= Over ? pass - Over : 0};
   gpu::Pipeline* pipeline = pipelines[1 + (glass ? 6 : 0) + (std::min(pass, U(Over)) - First)];
   if (pass == OwnRays || pass == Join) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Own))].at(0), 0);
+  else if (pass != First) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Tiles))].at(0), 0);
   else e->dispatch(pipeline, &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   e->end();
 }
