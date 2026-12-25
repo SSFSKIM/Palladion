@@ -290,7 +290,7 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     a.flags = (l.dots ? abi::kLineDots : 0) | (l.closed ? abi::kLineClosed : 0) | (l.covers ? abi::kLineCovers : 0) | (l.in_space ? abi::kLineSpace : 0) |
               (l.color_encoded ? abi::kLineEncoded : 0) | (l.color_width == 4 ? abi::kLineAlpha : 0) | U(l.cap) << abi::kLineCapFrom;
     (a.shown ? out->shown : out->light) = true;
-    for (std::size_t c = 0; c < 3; ++c) a.color[c] = float(l.color[c] * (a.shown ? 1. : exposure));
+    for (std::size_t c = 0; c < 3; ++c) a.color[c] = float(l.color[c] * (a.shown ? 1. : exposure));  // as it is stated: the row's comes to it first
     a.color[3] = l.opacity;
     a.width = l.in_space ? l.width : float(double(l.width) / d.view->frame_size[1] * own);
     a.most = l.most_smear, a.blur = l.blur;

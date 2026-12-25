@@ -356,6 +356,7 @@ Out fsLine(Piece i) {
     else if ((i.flags & LINE_ALPHA) != 0u) c.rgb = c.a > 0.0 ? lerp(i.ca.rgb * i.ca.a, i.cb.rgb * i.cb.a, share) / c.a : i.ca.rgb;
     c.rgb *= lerp(i.light.x, i.light.y, share);
     c *= i.tint;
+    if (g.shown == 0u) c.rgb = toLight(c.rgb);  // whole now: from here on it is light
     const float seen = sight(i, k, x, z), a = saturate(k.c) * c.a * seen;
     if (a <= 0.0) discard;
     const bool hides = (i.flags & LINE_COVERS) != 0u;

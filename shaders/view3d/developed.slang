@@ -3,9 +3,10 @@
 // cpp/render/frame/colour/agx.ocio, multiplied out (whose they are: colour/NOTICE.md there); the other is
 // shaders/frame/pbr_neutral.slang's.
 #pragma once
+#include "palladion/light_colour.slang"
 static const uint DEVELOP_NEUTRAL = 1u, DEVELOP_AGX = 2u, DEVELOP_FILM = 3u;  // air.cpp's air_look
 float3 developed(uint by, float3 c) {
-    c = max(c, 0.0);
+    c = max(fromLight(c), 0.0);
     if (by == DEVELOP_NEUTRAL) {
         const float x = min(c.r, min(c.g, c.b));
         c -= x < 0.08 ? x - 6.25 * x * x : 0.04;
