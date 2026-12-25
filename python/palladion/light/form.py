@@ -231,6 +231,8 @@ def share(own: float, whole: float) -> float:
 MARKS = (.105, .027, 2.2), (.072, .0185, 1.3), (.043, .013, .6)
 #: What is left of a mark between later ones is no narrower than twice this, of the same size.
 THIN = .0018
+#: And one of which less than this is left, in squares of that size, goes: an eighth of the smallest.
+SPECK = MARKS[-1][0] * MARKS[-1][1] / 8
 #: Where nothing drawn says how marks run, a hand draws them so.
 HAND = math.radians(62)
 # By how much an outline counts at what distance, a share of the drawing's size: so much more the nearer it is that round the end of
@@ -345,16 +347,19 @@ def strokes(grid: Grid, outlines: Sequence[list], inside: np.ndarray, brush: flo
             np.copyto(dx[y0:y1, x0:x1], -u, where=on)
             np.copyto(dy[y0:y1, x0:x1], v, where=on)  # upwards
             if fur is None:
-                np.copyto(blue[y0:y1, x0:x1], .5 + .3 * tone[q] + .12 * g, where=on)
-    # What later marks leave of one is a sliver here and there, whose middle lies far off: a line of another light. The marks beside
-    # it take its place; and again, for where three of them then meet.
+                # At its rim a mark is of one number: the bristles that reach the farthest there would all be of a low one, and go over by themselves.
+                within = np.clip(np.minimum((.76 - np.abs(over)) / .3, (.85 - np.abs(along)) / .15), 0, 1)
+                np.copyto(blue[y0:y1, x0:x1], .5 + .3 * tone[q] + .12 * g * within, where=on)
+    # What later marks leave of one is a sliver or a speck here and there, whose middle lies far off: a line or a dot of another light. The
+    # marks beside it take its place, and that of the few places that none has covered; and again, for where three of them then meet.
+    near = out <= 3 * grid.cell / fine.cell
     for thin in (2 * int(THIN * pixels) + 1, 3) if fur is None and THIN * pixels >= 1 else ():
         whole = ndimage.binary_dilation(ndimage.maximum_filter(mark, thin) == ndimage.minimum_filter(mark, thin), np.ones((thin, thin), bool))
+        whole &= (np.bincount(mark.ravel()) >= SPECK * pixels * pixels)[mark] & (mark > 0)
         if whole.any():
-            j, i = np.nonzero(~whole)
+            j, i = np.nonzero(~whole & (near | (mark > 0)))
             v, u = (k[j, i] for k in ndimage.distance_transform_edt(~whole, return_distances=False, return_indices=True))
-            on = mark[v, u] > 0  # else no mark lies there, which leads nowhere
-            dx[j, i], dy[j, i], blue[j, i], mark[j, i] = on * (dx[v, u] + (u - i)), on * (dy[v, u] - (v - j)), blue[v, u], mark[v, u]
+            dx[j, i], dy[j, i], blue[j, i], mark[j, i] = dx[v, u] + (u - i), dy[v, u] - (v - j), blue[v, u], mark[v, u]
     reach = float(max(np.abs(dx).max(), np.abs(dy).max(), 1))
     number = lambda a: np.clip(np.rint(128 + 127 * a / reach), 0, 255).astype(np.uint8)  # noqa: E731
     out = np.dstack([number(dx), number(dy), np.clip(np.rint(255 * blue), 0, 255).astype(np.uint8), np.full((h, w), 255, np.uint8)])

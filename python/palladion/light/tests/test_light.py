@@ -141,7 +141,7 @@ def test_no_mark_is_left_as_a_sliver(monkeypatch) -> None:
     """A mark that later ones leave a hair's width of would draw a line there of the light at its far middle."""
     line = np.array([(-1, -.4), (1, -.4), (1, .4), (-1, .4)])
     grid = F.Grid((*line.min(0), *line.max(0)), 64, 3)
-    lonely = []
+    lonely, bare = [], []
     for thin in (F.THIN, 0):
         monkeypatch.setattr(F, "THIN", thin)
         image, reach = F.strokes(grid, [[line]], grid.inside([line], False), 2, 900)
@@ -151,7 +151,9 @@ def test_no_mark_is_left_as_a_sliver(monkeypatch) -> None:
         across, down = (np.hypot(np.diff(x, axis=k), np.diff(y, axis=k)) > 3 for k in (1, 0))  # not the next pixel's
         lonely.append(((across[1:-1, 1:] & across[1:-1, :-1]) | (down[1:, 1:-1] & down[:-1, 1:-1])).mean())
         assert across.mean() > .02
+        bare.append((image[30:-30, 30:-30, :3] == 128).all(2).mean())
     assert lonely[0] < .25 * lonely[1], lonely
+    assert bare[0] < 1e-4 < bare[1]  # and every place is of a mark: its very middle leads nowhere too
 
 
 def pictures(*roots, made: bool = True) -> list:

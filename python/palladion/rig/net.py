@@ -164,9 +164,8 @@ def net(outlines: Sequence[tuple], way, *, moves: Sequence[np.ndarray], margin: 
         cell = np.clip(((middle - corner) / unit * 4).astype(int), 0, np.array(touched.shape)[::-1] - 1)
         inside = touched[cell[:, 1], cell[:, 0]]  # what lies past the outline is over what is behind, and under its own part
         step = np.asarray(over(middle), dtype=float)
-        step = np.floor((step - step.min()) / (np.ptp(step) or 1) * 12)
         if seen is None:
-            triangles = triangles[np.lexsort((inside, step))]
+            triangles = triangles[np.lexsort((step, inside, np.floor((step - step.min()) / (np.ptp(step) or 1) * 12)))]
         else:  # what is empty under all that is painted, a soft edge between them
             shows = seen(middle)
             triangles = triangles[np.lexsort((step, np.where(shows >= FULL, 2, shows >= EMPTY)))]
