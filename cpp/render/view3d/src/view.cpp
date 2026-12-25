@@ -623,9 +623,6 @@ Cost raster_cost(bool apple, const char* triangles) {
 constexpr U kGroupTickets = 64 * 2;  // the words of one group's tickets for short lists
 
 constexpr U kMostSorts = 4096;  // dispatches of the pass that sorts the tiles of cards: one for each part in view
-// The build's attachment on Vulkan: the depth of what is opaque, which its shader reads too, and which the hardware compares with
-// first (over_opaque). glass_step's is the same use.
-constexpr gpu::Attachment kOverOpaque{.use = 5, .load = true, .store = false};
 // The products of the surfaces given as a formula follow a drawing pass's own uses, each product once.
 constexpr U kSurfacePort = 0, kPicturePort = 1, kOpaqueUses = 6, kBuildUses = 12, kStepUses = 5;
 // Where a fragment stage draws them it reads the corners too, for the images on them.
@@ -703,7 +700,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     auto& draw = f.passes[Opaque].uses;
     draw.erase(draw.begin() + 2);  // its colour
     auto& see = f.passes[Build].uses;
-    see.erase(see.begin() + 10), see[kOverOpaque.use].stages |= gpu::kStageDepthTarget;
+    see.erase(see.begin() + 10), see[raster_step::kOverOpaque.use].stages |= gpu::kStageDepthTarget;
     if (lit) f.passes[Build].uses.push_back(own(Shaded, Read, fr));
   }
   for (const auto pass : {Opaque, Build}) use_surfaces(f.passes[pass], nodes.front(), vf);
@@ -757,7 +754,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
       f.slots.push_back({"films", Texture, Scratch, RGBA16Float, color, 4});
       PassTemplate films{"films", Render, 0, Axis::None, f.passes[Build].uses, {}, {}, Meshes};
       films.cost = raster_cost(apple, "transparent");
-      films.uses[kOverOpaque.use].stages = fr;
+      films.uses[raster_step::kOverOpaque.use].stages = fr;
       films.uses[9].access = ReadWrite;
       films.uses.push_back(own(FilmLight, Write, gpu::kStageColorTarget));
       f.passes.insert(f.passes.begin() + Resolve, std::move(films));
@@ -1385,7 +1382,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   targets[shaded ? 1 : 2].store = lists;  // the depth, for the build alone
   const gpu::Attachment film{.use = film_use};
   auto* e = films ? c.list.render(c.pass, {&film, 1}, blended ? area : gpu::RenderArea{})
-                  : build ? c.list.render(c.pass, {shaded ? &kOverOpaque : &extent, 1}, area)
+                  : build ? c.list.render(c.pass, {shaded ? &raster_step::kOverOpaque : &extent, 1}, area)
                   : opaque ? c.list.render(c.pass, std::span(targets).first(shaded ? 2 : 3), area) : c.open();
   if (!e) return;
   auto addr = [&](U i) { return e->address(c.uses[i][0]); };
@@ -2045,7 +2042,7 @@ void record_films(RecordContext& c, const raster_step::Pipelines& pipelines, U v
 
 void record_build(RecordContext& c, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target& t, bool blended, bool lit) {
   const auto& f = frame(c.frame);
-  auto* e = c.list.render(c.pass, {&kOverOpaque, 1}, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin});
+  auto* e = c.list.render(c.pass, {&raster_step::kOverOpaque, 1}, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin});
   if (!e) return;
   const auto addr = [&](U i) { return e->address(c.uses[i][0]); };
   abi::Raster push{};
