@@ -115,6 +115,23 @@ def test_what_was_lit_before_it_joined_a_figure_keeps_its_light() -> None:
     assert as_written(lambda: len(paints(head)), head) == 1
 
 
+def test_a_head_is_lit_as_skin_and_what_it_wears_as_hair() -> None:
+    dot = lambda x, c: P.Circle(.4, color=c, fill_opacity=1).shift(x * P.RIGHT)  # noqa: E731
+    skull, back, hair, hat = P.Circle(1, color="#c98a5a", fill_opacity=1), dot(-1, P.RED), dot(0, P.GREEN), dot(.3, P.BLUE)
+    head = P.Face(skull, **PLACES, round=((0, 0), 2, 2.6)).add(back, behind=True).add(hair, over=1.3, loose=P.Spring(2, .3)).add(hat, over=1.1)
+    worn, lamp = [m for h in (back, hair, hat) for m in h.get_family()], P.Lamp((2, 2))
+    stuffs = lambda: ({m.node.lit.stuff for m in head.get_family() if m.node is not None and "lit" in vars(m.node) and not any(m is w for w in worn)}, {m.node.lit.stuff for m in worn})  # noqa: E731
+    S = light.STUFFS
+    head.set_light(lamp)
+    assert stuffs() == ({S["skin"]}, {S["hair"]})
+    head.set_light(lamp, stuff={P.BLUE: "cloth"})
+    assert stuffs() == ({S["skin"]}, {S["hair"], S["cloth"]}) and hat.node.lit.stuff == S["cloth"]
+    head.set_light(lamp, stuff="fur")
+    assert stuffs() == ({S["fur"]}, {S["fur"]})
+    Rig(joints={"neck": (0, -1), "head": (0, 0)}, chains={"body": "neck head"}).add(head, on="head").set_light(lamp)
+    assert stuffs() == ({S["skin"]}, {S["hair"]})
+
+
 def _middle(node) -> tuple:
     """Where on the shape, as it was drawn, the middle of its form is."""
     (piece,) = next(c for c in node.children if isinstance(c, N.Form)).pieces

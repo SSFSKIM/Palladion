@@ -117,8 +117,9 @@ class Stuff(NamedTuple):
     hairs: bool = False
 
 
-#: What a painter does on each, for `set_light(stuff=)`: calm wide borders on skin, red in between, and on cloth narrow ones, all in marks.
-STUFFS = {"skin": Stuff(1.25, .5, .25, .4, .37), "hair": Stuff(1.0, 1.0, .9, .8), "cloth": Stuff(.85, 1.0, 1.0, .8),
+#: What a painter does on each, for `set_light(stuff=)`: calm wide borders on skin, so that an arm is round, red in between, and
+#: on cloth narrow ones, all in marks.
+STUFFS = {"skin": Stuff(2.0, .35, .15, .1, .25), "hair": Stuff(1.0, 1.0, .9, .8), "cloth": Stuff(.85, 1.0, 1.0, .8),
           "fur": Stuff(1.0, 1.0, .9, .8, hairs=True)}
 
 
@@ -281,10 +282,16 @@ def _palette(v) -> Palette | None:
     return v and Palette(*(None if c is None else tuple(_one_color("a palette", c)) for c in vars(v).values()))
 
 
-def _stuff(v) -> Stuff:
+def _stuff(v) -> Stuff | None:
     if v is not None and (not isinstance(v, str) or v not in STUFFS):
         raise ValueError(f"stuff= is one of {', '.join(map(repr, STUFFS))}, or one for each colour, `{{\"#c98a5a\": \"skin\"}}`, not {v!r}")
-    return Stuff() if v is None else STUFFS[v]
+    return None if v is None else STUFFS[v]
+
+
+def _as_known(m) -> Stuff:
+    """What a shape is by itself: a head knows its skin from its hair."""
+    by = getattr(m, "_bent", None) and m._bent.by()
+    return STUFFS.get(by and by._stuff(m), Stuff())
 
 
 def _shapes(h) -> list:
@@ -306,7 +313,7 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush, torn, s
             _refuse(h, "light")
         raise NotImplementedError(f"{h!r} has no shapes, and light is on shapes: a text or an image has none yet")
     said = [_each(v, what, made, shapes) for what, v, made in (("form", form, _form), ("palette", palette, _palette), ("stuff", stuff, _stuff))]
-    said = {id(m.node): each for m, *each in zip(shapes, *said)}
+    said = {id(m.node): (a, b, c or _as_known(m)) for m, a, b, c in zip(shapes, *said)}
     out = Light(lamps, ValueTracker(_number("more light", more, None)), ValueTracker(_number("a light's edge", edge)),
                 ValueTracker(_number("how much of the light a shadow takes", shadow)), tuple(_one_color("the shade", shade)))
     grain, brush, torn = (float(_number(what, v)) for what, v in (("a light's grain", grain), ("its brush", brush), ("how torn its borders are", torn)))

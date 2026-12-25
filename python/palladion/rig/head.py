@@ -374,6 +374,13 @@ class Face(Acting):
         self._unsettled = True
         return self
 
+    def _stuff(self, path) -> str:
+        """Skin on the head itself and its features; before it, behind it and what is loose: hair."""
+        (what, how), top = path._bent.how, path
+        while top is not None and top is not self._behind:
+            top = owner_of(top)
+        return "skin" if what != "art" or how == (1.0, None) and top is None else "hair"
+
     def _way(self, over: float, loose, tips) -> tuple:
         how = over, None if loose is None else len(self._ways)
         if how in self._ways:
