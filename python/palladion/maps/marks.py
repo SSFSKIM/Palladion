@@ -24,15 +24,16 @@ from .atlas import ball
 
 class MapPoint(Vector):
     """Where a place of a map is in the scene at each moment, a point like any other. `seen` is above 0 where the place can be seen,
-    from 1 in the middle of a globe to 0 at its horizon, and below 0 behind it or out of the map's room."""
+    from 1 in the middle of a globe to 0 at its horizon, and below 0 behind it or out of the map's room. `room`, of a land: how far it reaches
+    about the point, in the scene's units at each moment, for what is written in it only while it fits (`camera.labels`)."""
 
-    def __new__(cls, components, seen, angle=0.0):
+    def __new__(cls, components, seen, angle=0.0, room=None):
         here = super().__new__(cls, components)
-        here.seen, here.angle = fold(seen), angle
+        here.seen, here.angle, here.room = fold(seen), angle, room
         return here
 
     def __array_finalize__(self, of):
-        self.seen = self.angle = None
+        self.seen = self.angle = self.room = None
 
 
 def lifted(v: pr.View, n, height):

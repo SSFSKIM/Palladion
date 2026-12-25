@@ -96,6 +96,29 @@ class Lines:
         return Lines(self.at[keep], self.detail[keep], self.whence[keep], np.r_[0, np.cumsum(n[n > 0])], self.closed, turns)
 
 
+    def dashed(self, on: float, off: float) -> Lines:
+        """Open lines as dashes, `on` radians of the Earth long and `off` apart: cut on the ground, so that they stay where they are while
+        the view travels."""
+        ats, details, whences, counts = [], [], [], []
+        for a, b in zip(self.starts, self.starts[1:]):
+            at = self.at[a:b]
+            step = np.hypot(np.diff(at[:, 0]) * np.cos((at[1:, 1] + at[:-1, 1]) / 2), np.diff(at[:, 1]))
+            along = np.r_[0, np.cumsum(step)]
+            n = max(round((along[-1] + off) / (on + off)), 1)  # a dash at both ends
+            pitch = (along[-1] + off) / n
+            for i in range(n):
+                lo, hi = i * pitch, min(i * pitch + pitch - off, along[-1])
+                k = np.flatnonzero((along > lo) & (along < hi))
+                ends = np.array([[np.interp(t, along, at[:, c]) for c in (0, 1)] for t in (lo, hi)])
+                ats.append(np.r_[ends[:1], at[k], ends[1:]])
+                whences.append(np.r_[ends[:1], self.whence[a:b][k], ends[1:]])
+                details.append(np.r_[np.inf, self.detail[a:b][k], np.inf])
+                counts.append(len(k) + 2)
+        if not counts:
+            return self
+        return Lines(np.concatenate(ats), np.concatenate(details), np.concatenate(whences), np.r_[0, np.cumsum(counts)], False)
+
+
 def ball(at: np.ndarray) -> np.ndarray:
     """The direction of each (longitude, latitude): x towards 0 degrees, y towards 90 degrees east, z north."""
     c = np.cos(at[..., 1])
@@ -189,6 +212,18 @@ class Atlas:
             self.borders.append(Border(k, u, v, bool(f["land_kind"][k])))
         self._mine = mine
         self.codes = [c for c in names if c in mine]
+
+    @functools.cache
+    def reach(self, code: str) -> float:
+        """How far a country's largest piece of land reaches about its middle, in radians: the radius of a disc as large."""
+        r = self.rings(code)
+        if len(r.turns) and r.turns.any():
+            return .6  # Antarctica
+        x, y = r.at.T
+        after = np.arange(1, len(x) + 1)
+        after[r.starts[1:] - 1] = r.starts[:-1]
+        size = np.abs(np.add.reduceat((x[after] - x) * (np.sin(y) + np.sin(y[after])) / 2, r.starts[:-1]))
+        return float(np.sqrt(size.max() / np.pi))
 
     @functools.cache
     def rings(self, code: str) -> Lines:

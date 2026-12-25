@@ -597,9 +597,12 @@ class WorldMap(Layer):
 
     def point_at(self, place) -> MapPoint:
         """Where a place is in the scene, while the map turns, travels and unrolls: a town ("Seoul"), a `P.Place`, or the
-        middle of a land ("Brazil"). `.seen` of it is above 0 where it can be seen."""
+        middle of a land ("Brazil"). `.seen` of it is above 0 where it can be seen, and a land's has its `.room`."""
         spot = (*map(float, self._spot(place)), 0.0)
-        return self._mark(lambda: spot)
+        here = self._mark(lambda: spot)
+        if isinstance(place, Country) or isinstance(place, str) and (at.country(place) or at.group(place)):
+            here.room = self.state["size"].value * max(self.atlas.reach(c) for c in self._codes(place))
+        return here
 
     def route(self, *places, height: float = 0, **style) -> Route:
         """The shortest way between places, along a great circle, `height` radii of the Earth high in its middle."""
@@ -715,7 +718,11 @@ class WorldMap(Layer):
                       sorted({round(float(v["cut"]), 2) for v in self._shared.views if any(v[share(n)] for n in pr.FLAT_MAPS)}))
         for part in (*self._of.values(), *self._earth._submobjects):
             if isinstance(part, MapPath) and part._lines is not None:
-                make.lines(part, part._lines())
+                lines = part._lines()
+                if part is self.disputed:  # as long as they look good where the film comes nearest
+                    size = max(float(v["size"]) for v in self._shared.views)
+                    lines = lines.dashed(max(.085 / size, 4e-4), max(.06 / size, 3e-4))
+                make.lines(part, lines)
         make.sea(self.sea), make.sea(self._edge)
         for part in self._grounds:
             make.sea(part)

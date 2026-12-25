@@ -148,3 +148,18 @@ def test_a_film_of_all_of_it_builds() -> None:
         scene.add(east)
         scene.wait(.1)
         assert scene.to_wire()
+
+
+def test_a_land_says_how_much_room_a_name_has_in_it() -> None:
+    earth = P.Globe(radius=3)
+    big, small = (earth.point_at(n).room for n in ("Brazil", "Korea"))
+    assert earth.atlas.reach("BRA") == pytest.approx(math.sqrt(8.5e6 / math.pi) / 6371, rel=.03)
+    assert earth.point_at("Seoul").room is None and big is not None and small is not None
+
+
+def test_a_disputed_border_is_dashes_of_the_ground() -> None:
+    lines = atlas.atlas("").lines("disputed")
+    dashes = lines.dashed(.01, .005)
+    assert len(dashes) > 60 and not dashes.closed and np.isinf(dashes.detail[dashes.starts[:-1]]).all()
+    assert np.isin(lines.at[lines.starts[:-1]], dashes.at).all()  # a dash at both ends of each line
+    assert (dashes.count >= 2).all()

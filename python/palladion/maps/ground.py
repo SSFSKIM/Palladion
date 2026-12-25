@@ -137,7 +137,7 @@ class _Relief:
     def paint(self, world) -> ShaderPaint:
         grey = np.full((2, 6, 4), 206, np.uint8)
         self._paint = ShaderPaint(_FILE, "EarthRelief", picture=grey, s=ShaderSampler(), texels=(6, 2), box=tuple(map(math.radians, self.said.box)), pad=0.0,
-                                  level=206 / 255, shade=(.02, .03, .07), light=(1.0, .98, .94), strength=(1.15, .55), **view_of(world))
+                                  level=206 / 255, shade=(.02, .03, .07), light=(1.0, .98, .94), strength=(.9, .42), **view_of(world))
         return self._paint
 
     def ready(self, texel: float) -> None:
