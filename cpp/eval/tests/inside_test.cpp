@@ -91,6 +91,26 @@ TEST(Inside, WhatTheAuthorStatesWins) {
   EXPECT_TRUE(both_sides(states(true)));
 }
 
+TEST(Inside, ASideOfSomethingAsksOfTheWhole) {
+  const auto a_side = [](std::vector<double> whole) {
+    return [whole](Package& s, std::uint32_t camera, std::uint32_t room) {
+      s.base(camera, P::Translation, constant({0, 0, 5}));
+      s.pkg->composition->nodes[room]->kind.AsSurface()->closed_box = whole;
+    };
+  };
+  EXPECT_TRUE(both_sides(a_side({-1, -1, -1, 1, 1, 9})));
+  EXPECT_FALSE(both_sides(a_side({-1, -1, -1, 1, 1, 4})));
+  Package s;
+  s.camera();
+  a_side({1, 0, 0, -1, 0, 0})(s, 1, room(s));
+  s.t().root = s.frames(4);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  EXPECT_FALSE(SceneEvaluator::create(*b->container, d));
+  EXPECT_NE(messages(d).find("closed_box is no box"), std::string::npos) << messages(d);
+}
+
 TEST(Inside, AWallCrossedWhileTheShutterIsOpenIsSeenFromBothSides) {
   const auto comes_in = [](Package& s, std::uint32_t camera, std::uint32_t) {
     const E t = s.b.time() * 60;  // frames: from 3 through the room and out within the first half of one

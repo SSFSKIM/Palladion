@@ -38,7 +38,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                 "id", "embedding", "domain", "shown_frame", "own_time",  // as evaluated
                 "provenance", "layout_item", "avoid", "mask_kind",
                 "order_by", "world"}},
-      {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "closed"}},
+      {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "closed", "closed_box"}},
       {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high"}},
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
       {"MeshResource", {"data"}},

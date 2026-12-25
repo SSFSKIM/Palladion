@@ -2168,7 +2168,8 @@ class Surface(Node):
     function that reads time() or a tracker.
 
     `double_sided`: both its sides are drawn, else the front of its triangles alone. `closed`: they shut a space in, facing
-    out, so where that isn't set, a frame whose camera is in the box round it draws both sides.
+    out, so where that isn't set, a frame whose camera is in the box round it draws both sides. A surface that is a side of
+    something has `closed_box`, the box round the whole in its own space: the lowest corner's numbers, then the highest's.
 
     `casts_shadows` False: it throws no shadow.
 
@@ -2192,6 +2193,7 @@ class Surface(Node):
     maps: tuple[SurfaceMap, ...] = ()
     shader: Node | None = None
     cut = 0.0
+    closed_box: tuple = ()
     sides_stated = False  # the author said how many sides it has: no look of it changes that
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays

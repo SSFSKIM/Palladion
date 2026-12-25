@@ -182,10 +182,29 @@ def test_the_stated_sides_stay_and_what_is_open_shows_both():
     assert sides(P.Cone(show_base=False)) == [(True, False)] and sides(P.Cone(show_base=False, double_sided=False)) == [(False, False)]
     glass = P.ImagePaint(np.full((2, 2, 4), 100, np.uint8))
     assert sides(P.Sphere(color=glass)) == [(True, False)] and sides(P.Sphere(color=glass, double_sided=False)) == [(False, False)]
-    # The parts of a solid that sweeps open are open, and no box round one of them tells that the camera is in the solid.
     swept = lambda **kw: P.SolidOfRevolution([(1, 0), (2, 0), (1, 1), (1, 0)], angle=P.ValueTracker(1).value, **kw)  # noqa: E731
-    assert set(sides(swept())) == {(True, False)} and set(sides(swept(double_sided=False))) == {(False, False)}
+    assert set(sides(swept())) == {(False, True)} and set(sides(swept(double_sided=False))) == {(False, False)}
     assert set(sides(P.Tetrahedron())) == {(True, False), (False, True)}, "its faces, and the balls and rods"
+
+
+def test_a_side_of_a_solid_has_the_box_round_all_of_it():
+    swept = P.SolidOfRevolution([(1, 0), (2, 0), (1, 1), (1, 0)], angle=P.ValueTracker(1).value)
+    assert len(swept.submobjects) > 3 and {m.node.closed_box for m in swept.submobjects} == {(-2, -2, 0, 2, 2, 1)}
+    tube = P.Curve3D([(0, 0, 0), (2, 0, 0), (2, 3, 0), (2, 3, 1)], thickness=.2)
+    low, high = tube._points().min(0), tube._points().max(0)
+    assert sides(tube) == [(False, True)] and not tube.node.closed_box
+    scene = P.Scene()
+    scene.add(tube)
+    scene.play(P.Create(tube))
+    parts = [tube.node, *(n for n in tube.node.children if n.type_name == "Stretch")]
+    assert len(parts) > 3 and all(n.closed and not n.double_sided for n in parts)
+    for n in parts:  # in the tube's space it holds the tube, and is no larger than a turn makes it
+        box = np.array(n.closed_box).reshape(2, 3)
+        corners = np.array([[box[k >> a & 1][a] for a in range(3)] for k in range(8)])
+        own = np.eye(3) if n is tube.node else quaternion_matrix(now(n.rotation))
+        at = corners @ own.T + (0 if n is tube.node else now(n.translation))
+        assert (at.min(0) <= low + 1e-9).all() and (at.max(0) >= high - 1e-9).all()
+        assert np.linalg.norm(np.ptp(box, axis=0)) < 3 * np.linalg.norm(high - low)
 
 
 def test_what_is_no_solid_says_what_it_did():

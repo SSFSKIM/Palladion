@@ -1151,7 +1151,7 @@ class Realizer {
     const std::uint32_t cam = std::uint32_t(e_.camera);
     for (std::size_t k = 0; k < steps_.size(); ++k) {
       const EvaluatedNode &n = steps_.node(k, i), &c = steps_.node(k, cam);
-      if (holds_eye(n.local_bounds, n.world, eye_box(c, c.world, prep(cam).projection, e_.frame_size))) return true;
+      if (holds_eye(prep(i).closed_in(n), n.world, eye_box(c, c.world, prep(cam).projection, e_.frame_size))) return true;
     }
     return false;
   }

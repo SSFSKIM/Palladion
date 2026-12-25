@@ -62,6 +62,6 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-# 68: a surface that shuts a space in, which a camera inside sees from within: Surface.closed.
+# 68: a surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
 version = 68
 fingerprint = "0ad12d5ff780bf9b107155a6b775a0017c3469f83c3824106a4c4e442da13afe"

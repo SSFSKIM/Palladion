@@ -6774,8 +6774,37 @@ class Surface(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # Of a closed one that is a side of something and not all of it: the box round the whole, in this surface's own space, its
+    # lowest corner and then its highest. None: the box round the surface itself.
+    # Surface
+    def ClosedBox(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # Surface
+    def ClosedBoxAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # Surface
+    def ClosedBoxLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Surface
+    def ClosedBoxIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        return o == 0
+
 def SurfaceStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(11)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -6809,6 +6838,12 @@ def SurfaceAddShader(builder, shader):
 
 def SurfaceAddClosed(builder, closed):
     builder.PrependBoolSlot(9, closed, 0)
+
+def SurfaceAddClosedBox(builder, closedBox):
+    builder.PrependUOffsetTRelativeSlot(10, flatbuffers.number_types.UOffsetTFlags.py_type(closedBox), 0)
+
+def SurfaceStartClosedBoxVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
 
 def SurfaceEnd(builder):
     return builder.EndObject()

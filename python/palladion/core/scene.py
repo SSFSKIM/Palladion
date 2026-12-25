@@ -1228,12 +1228,20 @@ class _Emitter:
                 fb.SurfaceLinesAddOpacity(b, n.lines.opacity)
                 fb.SurfaceLinesAddWidth(b, n.lines.width)
                 lines = fb.SurfaceLinesEnd(b)
+            around = None
+            if n.closed and not n.double_sided and n.closed_box:
+                fb.SurfaceStartClosedBoxVector(b, 6)
+                for v in reversed(n.closed_box):
+                    b.PrependFloat64(float(v))
+                around = b.EndVector()
             fb.SurfaceStart(b)
             fb.SurfaceAddSourceType(b, st)
             fb.SurfaceAddSource(b, src)
             fb.SurfaceAddDoubleSided(b, n.double_sided)
             if n.closed and not n.double_sided:
                 fb.SurfaceAddClosed(b, True)
+                if around is not None:
+                    fb.SurfaceAddClosedBox(b, around)
             if by is not None:
                 fb.SurfaceAddColorBy(b, by)
             if lines is not None:

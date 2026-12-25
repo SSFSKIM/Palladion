@@ -195,6 +195,13 @@ class Curve3D(SurfaceHandle):
             part.translation, part.rotation = tuple(piece.place), matrix_quaternion(piece.turn)
             part.scale = (0.0, 0.0, 0.0)
             self._stretches.append((shares[int(piece.first)], shares[int(piece.last)], part))
+        # The camera is in the tube or not, and in no part of it alone: each has the box round all of it.
+        low, high = self._all_points.min(axis=0), self._all_points.max(axis=0)
+        corners = np.array([[(low, high)[k >> a & 1][a] for a in range(3)] for k in range(8)])
+        node.closed_box = self._rest.closed_box = (*low, *high)
+        for piece, (*_, part) in zip(pieces, self._stretches, strict=True):
+            own = (corners - np.asarray(piece.place)) @ np.asarray(piece.turn)
+            part.closed_box = (*own.min(axis=0), *own.max(axis=0))
         node.mesh = start.mesh
 
 

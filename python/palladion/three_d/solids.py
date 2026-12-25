@@ -457,7 +457,7 @@ class _Sweep(_Closed):
 
         node = Surface(lambda u, v: (mul(at(arc.x, v), X.cos(u * angle)), mul(at(arc.x, v), X.sin(u * angle)), at(arc.y, v)),
                        u_range=(0, 1), v_range=(-1, 1), samples=(n + 1, arc.sides + 1), casts_shadows=casts_shadows,
-                       key=key, type_name="Sweep")
+                       key=key, type_name="Sweep", closed=True)
         _state_sides(node, double_sided)
         surface_look(node, "SolidOfRevolution", material=material, color=color, default=BLUE, metalness=metalness, roughness=roughness)
         if opacity is not None:
@@ -549,8 +549,6 @@ class SolidOfRevolution(Solids):
 
         angle = X.maximum(angle, 0.0)  # below 0 it would be drawn inside out
         half = mul(0.5, angle)
-        if look["double_sided"] is None:  # the box round a side or an end isn't the one round the solid, which tells where its inside shows
-            look = {**look, "double_sided": True}
         parts = []
         for piece in pieces:
             for line in piece:
@@ -564,6 +562,10 @@ class SolidOfRevolution(Solids):
             for name, facing, spin in (("start", -1.0, (0., 0., 0., 1.)), ("end", 1.0, (0., 0., X.sin(half), X.cos(half)))):
                 face = Shape(*shapes.cut(piece[0], piece[1:], 0.0, facing))
                 parts.append(_Turned(face, turn=spin, key=f"{name}{len(parts)}", **look))
+        p = np.vstack([line.points for piece in pieces for line in piece])
+        far, low, high = float(p[:, 0].max()), float(p[:, 1].min()), float(p[:, 1].max())
+        for part in parts:  # whichever way a part is turned about the axis
+            part.node.closed_box = (-far, -far, low, far, far, high)
         return parts
 
 

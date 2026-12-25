@@ -1165,6 +1165,9 @@ table Surface {
   /// own space at some shutter step. From outside, an opaque one looks the same either way. Nothing where double_sided is
   /// set, nor for the copies of a surface below a Copies, which show their outsides alone.
   closed:bool (id: 9);
+  /// Of a closed one that is a side of something and not all of it: the box round the whole, in this surface's own space, its
+  /// lowest corner and then its highest. None: the box round the surface itself.
+  closed_box:[double] (id: 10);
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
