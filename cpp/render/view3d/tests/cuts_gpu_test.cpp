@@ -159,6 +159,7 @@ class Films {
   }
   struct How {
     bool fused = false, two_views = false;
+    bool tile = false;  // the member that keeps the layers in tile memory
     U steps = 1;
   };
   std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> draws, std::vector<scene::Cutter> cutters, const Look& look, U steps) const {
@@ -183,6 +184,7 @@ class Films {
     Ask ask;
     ask.width = width, ask.height = height, ask.steps = how.steps, ask.fused = how.fused, ask.two_views = how.two_views;
     ask.transform = "Khronos PBR Neutral";
+    if (how.tile) ask.view = view_implementation(dev_.deviceClass(), CountLinks::Granted) + std::string(".tile");
     ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"lists", A(width) * height}};
     auto frame = faced_.of(show(std::move(draws), std::move(cutters), look, how.steps), [&](const ir::Hash& id) { return std::span<const std::uint8_t>(meshes.bytes.at(id)); }, height);
     frame.description->scene3->each_draw([&](U, const scene::Draw3& d) {
@@ -212,7 +214,11 @@ struct Path {
   bool lists = false;
 };
 constexpr Path kEveryPath[] = {{"resolve", {}}, {"fused", {.fused = true}}, {"lists", {}, true}, {"shutter", {.two_views = true, .steps = 4}}};
-std::span<const Path> paths(const gpu::Device& d) { return std::span(kEveryPath).first(d.deviceClass() == gpu::DeviceClass::VulkanCore ? 4 : 3); }
+constexpr Path kApplePath[] = {{"resolve", {}}, {"fused", {.fused = true}}, {"lists", {}, true}, {"tile", {.tile = true}}, {"tile lists", {.tile = true}, true}};
+std::span<const Path> paths(const gpu::Device& d) {
+  if (d.deviceClass() == gpu::DeviceClass::AppleTile) return kApplePath;
+  return std::span(kEveryPath).first(d.deviceClass() == gpu::DeviceClass::VulkanCore ? 4 : 3);
+}
 
 scene::Draw3 body(ir::Hash mesh, scene::Vec3 colour, bool clear) {
   scene::Draw3 d;
