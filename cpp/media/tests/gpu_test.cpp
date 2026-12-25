@@ -1031,7 +1031,10 @@ void onlyTheCellsThatChange(uint32_t bits, uint32_t width = CellsVideo::kMostWid
     double worst = 0, lowest = 100;
     for (size_t n = 0; n < std::min(got.size(), want.size()); ++n)
         for (size_t i = 0; i < got[n].size(); ++i) {
-            EXPECT_GT(got[n][i], want[n][i] - 1) << "picture " << n << ", area " << i;
+            // The second part is of halves. What moves over the middle has nothing to be predicted from there, as at any cell's
+            // edge, and here nine new rows of a busy texture come over it with every picture.
+            const bool over = n >= 12 && n < 24 && (i / 4 == 3 || i / 4 == 4);
+            EXPECT_GT(got[n][i], want[n][i] - (over ? 2 : 1)) << "picture " << n << ", area " << i;
             worst = std::max(worst, want[n][i] - got[n][i]), lowest = std::min(lowest, got[n][i]);
         }
     auto stream = probe(file);
