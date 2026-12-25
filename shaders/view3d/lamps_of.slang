@@ -69,7 +69,7 @@ static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the nex
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
 // Before that, for the kernel that says what arrives at see-through painted surfaces alone: a Lit for each class, whose surfaces
 // and what arrives are the front's.
-Lit* litOfFront(Lit* lit, uint glass) { return (Lit*)frontOf(lit) - (2u - glass); }
+Lit* litOfFront(Lit* lit, uint glass) { return (Lit*)(uint64_t(frontOf(lit)) - uint64_t(2u - glass) * uint64_t(sizeof(Lit))); }
 static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle;
 
 interface IArriving {

@@ -754,6 +754,8 @@ TEST_F(Materials, AsMuchArrivesAtWhatLetsLightThrough) {
   // Under a card that throws a shadow: neither of the two throws one.
   const auto under = [](const std::string& type) {
     return [=](eval::test::Package& s, U hills, U card) {
+      for (const auto& n : s.pkg->composition->nodes)
+        if (auto* light = n->kind.AsLight()) light->casts_shadows = true;
       for (const U n : {hills, card}) {
         const U shader = s.shader(At::PaintedSurface, type, kLook);
         s.shader_value(shader, "none", {0});
@@ -777,7 +779,11 @@ TEST_F(Materials, AsMuchArrivesAtWhatLetsLightThrough) {
     ASSERT_NO_FATAL_FAILURE(draw(of, through));
     for (std::size_t k = 0; k < opaque.size(); ++k) {
       const auto [most, many] = apart(opaque[k], through[k]);
-      EXPECT_LT(many, opaque[k].size() / 50) << "frame " << k << ": by up to " << most;
+      // What moves lies over what is behind it by itself where it lets light through, so its edges are blurred another way.
+      EXPECT_LT(many, opaque[k].size() / (two_views ? 25 : 50)) << "frame " << k << ": by up to " << most;
+      std::size_t dark = 0;  // in the shadow: nothing of the lamp there
+      for (std::size_t c = 0, each = through[k].size() / (kWide * kHigh); c + 2 < through[k].size(); c += each) dark += through[k][c] < 20 && through[k][c + 1] > 150;
+      EXPECT_GT(dark, 100u);
     }
   }
 }
