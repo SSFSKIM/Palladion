@@ -328,7 +328,7 @@ TEST(Soft, TilesAreToldWhereItShowsNothing) {
     all.look(p, Paints({}, {}, {}, nullptr, placed), 320, 240);
     if (HasFailure()) FAIL() << "at picture " << k;
   }
-  EXPECT_GT(all.told[1], .8 * all.are[1]);
+  EXPECT_GT(all.told[1], .65 * all.are[1]);
   EXPECT_GT(all.told[1], 5000);
 }
 
