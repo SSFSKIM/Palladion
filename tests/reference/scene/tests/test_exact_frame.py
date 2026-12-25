@@ -46,7 +46,7 @@ def sheet(key="sheet", **kw):
 
 def draw(tmp_path, *content, options=(), size=(8, 4)):
     scene = Scene(fps=60, background=(0.0, 0.0, 0.0))
-    scene.add(*(c if not isinstance(c, (Surface, Light, Camera, Copies)) else Mobject(c) for c in content))
+    scene.add(*(c if not isinstance(c, (Surface, Light, Camera, Copies, Lines, Table)) else Mobject(c) for c in content))
     scene.timeline = Wait(1.0, key="length")
     wire, package, out = tmp_path / "a.wire", tmp_path / "a.pldn", tmp_path / "out"
     wire.write_bytes(scene.to_wire())
@@ -966,6 +966,13 @@ def test_lines_in_space(tmp_path):
     disc = np.hypot(inside[None, :] + 2, inside[:, None]) < 1.5
     light = np.where(disc, 1.0, 0).reshape(8, 200, 8, 200).mean((1, 3))
     assert np.allclose(seen, shown(.5 * light)[..., None], atol=8e-3)
+
+    # What a surface mirrors of a line no page defines yet.
+    node = Lines(table([(-4, 0, 0), (4, 0, 0)]), place="at")
+    node.stroke_width, node.emission = 1.0, (1.0, 1.0, 1.0)
+    run, _, _ = draw(tmp_path, node, camera(), options=("--mirror", "neighbours"))
+    assert run.returncode == 3 and "mirrored-line" in run.stderr
+    assert draw(tmp_path, node.copy(), camera(), options=("--mirror", "neighbours", "--leave-out", "mirrored-line"))[2]["left_out"]["mirrored-line"]
 
     # A line across its way by four pixels while the shutter is open: as filmed, for half of the shutter, and held to twice its width.
     def moving(blur, smear):

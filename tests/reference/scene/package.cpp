@@ -645,6 +645,7 @@ const std::map<std::string, std::string>& may_leave_out() {
       {"overlay", "2D over the 3D view"},
       {"card", "2D in the world"},
       {"mirrored-card", "with --mirror neighbours: 2D in the world as surfaces mirror it"},
+      {"mirrored-line", "with --mirror neighbours: lines and points in space as surfaces mirror them"},
       {"curve-in-space", "lines in the world that face the viewer"},
       {"fading-lines", "surfaces with lines whose own opacity is another than stated: the package does not say what of it fades the lines"},
       {"frame-effect", "shaders over the whole frame"},
@@ -1120,7 +1121,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (grouped[i]) refuse("lines in a group that shows as one picture");
         else if (lines.casts_shadows()) refuse("lines in space that cast shadows");
         else if (!drawn && largest(vec(shown[PropertyId::BaseColor])) > 0) refuse("lines in space that lamps light");
-        else lined.push_back(i);
+        else {
+          lined.push_back(i);
+          if (choices.mirror_steps || choices.all_light) out.undrawn["mirrored-line"].push_back(name);
+        }
         break;
       }
       default: refuse("node of a kind this renderer does not know");
@@ -1219,7 +1223,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const auto moment = [&](std::int64_t t) -> Moment {
       const eval::EvaluatedScene* s = &now;
       if (t != flicks) {
-        if (kept_->moments.size() > 64) kept_->moments.clear();
         const auto [it, fresh] = kept_->moments.try_emplace(t);
         if (fresh) it->second = evaluator.evaluate(t);
         s = &it->second;
@@ -1235,6 +1238,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const auto nearer = [&](double t) { return std::int64_t(std::llround(middle + share * (t - middle))); };
     const std::int64_t seen_at = shutter ? nearer(double(flicks)) : flicks;
     const bool held = shutter && of.most_smear() > 0;
+    if (kept_->moments.size() > 64) kept_->moments.clear();  // not later: what is gathered here points into them
     std::vector<Moment> moments{moment(seen_at)};
     if (held)
       for (const double t : {middle, double((*shutter)[0]), double((*shutter)[1])}) moments.push_back(moment(nearer(t)));
@@ -1282,13 +1286,13 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         says(of.line(), row, {&v, 1});
         return v;
       };
-      const auto point = [&](std::uint32_t row, std::uint32_t first, std::uint32_t last) {  // of the part from `first` to `last`
+      const auto point = [&](std::uint32_t row, std::uint32_t first, std::uint32_t last, bool closed) {  // of the part from `first` to `last`
         Line::Point p;
         double width = 1, light = 1;
         std::array<double, 4> color{1, 1, 1, 1};
         says(of.width(), row, {&width, 1}), says(of.light(), row, {&light, 1});
         if (of.color() != eval::kNone) says(of.color(), row, std::span(color).first(tables.width(of.table(), of.color())));
-        p.width = std::max(0.0, width * look[PropertyId::StrokeWidth][0] * look.stroke_scale) * (in_picture ? 1 / scene.frame_size()->y() : grown);
+        p.width = width * look[PropertyId::StrokeWidth][0] * look.stroke_scale * (in_picture ? 1 / scene.frame_size()->y() : grown);
         p.color = made.encoded ? decode(vec(color)) : vec(color), p.opacity = color[3] * opacity, p.much = light;
         const Pose& now_ = here[row];
         double x = now_.x, y = now_.y;
@@ -1296,7 +1300,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           const Pose &mid = poses[1][row], &from = poses[2][row], &to = poses[3][row];
           const bool perspective = world.camera.perspective;
           double dx = to.x - from.x, dy = to.y - from.y, across = std::hypot(dx, dy);
-          const std::uint32_t before = row > first && poses[1][row - 1].there ? row - 1 : row, next = row < last && poses[1][row + 1].there ? row + 1 : row;
+          const std::uint32_t left = row > first ? row - 1 : closed ? last : row, right = row < last ? row + 1 : closed ? first : row;
+          const std::uint32_t before = poses[1][left].there ? left : row, next = poses[1][right].there ? right : row;
           const double tx = poses[1][next].x - poses[1][before].x, ty = poses[1][next].y - poses[1][before].y, along = std::hypot(tx, ty);
           if (!of.dots() && along > 0) across = std::fabs(dx * ty - dy * tx) / along;
           const double wide = std::max(in_picture ? p.width : p.width / (moments[1].camera.height * (perspective ? mid.deep : 1)), world.camera.pixel);
@@ -1308,6 +1313,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           const double size = world.camera.height * (world.camera.perspective ? now_.deep : 1);
           p.at = world.camera.place.point({(x - world.camera.shift[0]) * size, (y - world.camera.shift[1]) * size, -now_.deep});
         }
+        if (!in_picture) p.width *= world.camera.height / moments[0].camera.height;  // as wide in the picture as at the moment it is seen at
         return p;
       };
       const eval::EvaluatedNode& moves = moments[0].scene->nodes[i];
@@ -1331,7 +1337,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         Line line = made;
         line.row = number++;
         if (many == 1) {
-          line.dot = true, line.points = {point(start_row, start_row, start_row)};
+          line.dot = true, line.points = {point(start_row, start_row, start_row, false)};
           world.lines.push_back(std::move(line));
           continue;
         }
@@ -1341,7 +1347,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         for (std::uint32_t k = 0; k < many; ++k) {
           double v = double(k) / (closed ? many : many - 1);
           if (of.along() != eval::kNone) says(of.along(), start_row + k, {&v, 1});
-          at.push_back(v), points.push_back(point(start_row + k, start_row, last));
+          at.push_back(v), points.push_back(point(start_row + k, start_row, last, closed));
         }
         if (closed && from <= 0 && to >= 1) line.closed = true, line.points = std::move(points);
         else {
