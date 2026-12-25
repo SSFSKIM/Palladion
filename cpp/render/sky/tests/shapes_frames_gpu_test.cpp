@@ -235,32 +235,19 @@ void same_film(int cut, bool dense = false) {
     }
     return;
   }
-  for (const std::uint32_t steps : {1u, 8u}) {
-    constexpr bool film = false;
+  // A film's blurred frames are looked up in two views, whose light asks for a shape that bends at every step.
+  struct How {
+    std::uint32_t steps;
+    bool film;
+  };
+  for (const auto [steps, film] : {How{1, false}, How{8, false}, How{8, true}}) {
+    if (film && !kLit) continue;
     std::vector<ir::Hash> want, other;
     Pictures posed, single;
     const gpu::DeviceOptions plain = tk::options();
     ASSERT_NO_FATAL_FAILURE(draw("in order", of_shapes, plain, all, 0, steps, film, want, &posed));
     if (::testing::Test::IsSkipped()) return;
     EXPECT_EQ(std::set<ir::Hash>(want.begin(), want.end()).size(), all.size());
-    // Rays ask for a shape that bends at every step while it is small, so nothing may be looked up in two views.
-    // A film's frames have their codes written by other kernels, which may round one the other way.
-    if (kLit && steps == 8) {
-      std::vector<ir::Hash> own;
-      Pictures filmed;
-      ASSERT_NO_FATAL_FAILURE(draw("in order", of_shapes, plain, all, 0, steps, true, own, &filmed));
-      for (std::size_t f = 0; f < all.size(); ++f) {
-        ASSERT_EQ(filmed[f].size(), posed[f].size());
-        int most = 0;
-        std::size_t apart = 0;
-        for (std::size_t i = 0; i < posed[f].size(); ++i) {
-          const int by = std::abs(int(filmed[f][i]) - int(posed[f][i]));
-          most = std::max(most, by), apart += by > 0;
-        }
-        std::fprintf(stderr, "[shapes] frame %zu of a film: %zu of %zu codes are apart, by %d at most\n", f, apart, posed[f].size(), most);
-        EXPECT_LE(most, 1) << "frame " << f;
-      }
-    }
     ASSERT_NO_FATAL_FAILURE(draw("one at a time", of_shapes, plain, all, 1, steps, film, want, nullptr));
     ASSERT_NO_FATAL_FAILURE(draw("backwards", of_shapes, plain, {all.rbegin(), all.rend()}, 0, steps, film, want, nullptr));
     ASSERT_NO_FATAL_FAILURE(draw("alone", of_shapes, plain, {5}, 0, steps, film, want, nullptr));
