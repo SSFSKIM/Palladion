@@ -260,7 +260,7 @@ TEST(StillLight, IsTheMeanOfTheTwoMoments) {
   DescriptionBuilder b;
   b.view(View{});
   Draw3 still;
-  still.mesh.bytes[0] = 1, still.model = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+  still.mesh.bytes[0] = 1, still.model = {Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
   b.draw3(still);
   Lamp sun{.value = {{{{1, 0, 0}, {}, {1, 0, 0}, 1}, {{0, 1, 0}, {}, {0, 1, 0}, 3}}, {0, 1}}};
   Lamp panel{.kind = schema::LightKind::Rectangle, .angular_size = 0, .width = 1, .height = 2};
