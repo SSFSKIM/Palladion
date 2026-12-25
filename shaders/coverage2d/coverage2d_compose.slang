@@ -118,7 +118,7 @@ uint4 baseColor() {
 }
 
 // What the draws so far leave at the four 3D positions, and the last draw
-// over the first of them.
+// over any of them: a line thinner than a pixel is not over each.
 struct Points {
     float4 keep;
     uint entity;
@@ -127,10 +127,8 @@ struct Points {
         entity = 0u;
     }
     [mutating] void cover(uint bits, float4 k, Row row) {
-        if ((bits & 1u) != 0u) {
-            keep.x *= k.x;
-            entity = row.entity();
-        }
+        if (bits != 0u) entity = row.entity();
+        if ((bits & 1u) != 0u) keep.x *= k.x;
         if ((bits & 2u) != 0u) keep.y *= k.y;
         if ((bits & 4u) != 0u) keep.z *= k.z;
         if ((bits & 8u) != 0u) keep.w *= k.w;

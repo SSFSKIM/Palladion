@@ -41,7 +41,7 @@
 //   entity   Only when requested (`entity` = true; FD5 renders it on request), one storage buffer
 //            of `width * height` uint32 (Y5's bytes the first `width * height * 4`) in the same pixel
 //            order, from step 0: the entity index of the frontmost draw whose alpha is non-zero at
-//            sample position 0 (i = 0 above), 0 for none. Null when not requested, and then no pass
+//            any sample position, 0 for none. Null when not requested, and then no pass
 //            declares it.
 //
 // Rounding. A float becomes a half by one rule, to_half below: IEEE binary16 rounded to nearest,

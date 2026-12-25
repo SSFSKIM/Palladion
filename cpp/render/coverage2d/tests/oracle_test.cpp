@@ -47,6 +47,19 @@ TEST(Coverage2d, ClosedLoopAloneNeedsSamplesEvenInSimplePixel) {
   EXPECT_EQ(a.masks[0].words[8] | a.masks[0].words[9], 0u);
 }
 
+// Of a line on a ground, along the rows or the columns: wherever it lies, and up to a quarter of a pixel thin, each has its
+// id. (Aslant it takes a little more: at 45 degrees and through the pixels' corners, 0.36 of a pixel.)
+TEST(Coverage2d, AThinLineIsNamedAllAlongIt) {
+  const auto ground = box(-1, 9, -1, 5);
+  for (const float thick : {1.f, .5f, .26f})
+    for (float top = 1; top < 2; top += .0625f) {
+      const auto across = box(-1, 9, top, top + thick), down = box(top, top + thick, -1, 5);
+      const auto a = render({8, 4, {draw(ground, 1, 3), draw(across, .5f, 7)}}), b = render({8, 4, {draw(ground, 1, 3), draw(down, .5f, 7)}});
+      for (size_t x = 0; x < 8; ++x) EXPECT_TRUE(a.entity[8 + x] == 7 || a.entity[16 + x] == 7) << thick << " at " << top;
+      for (size_t y = 0; y < 4; ++y) EXPECT_TRUE(b.entity[8 * y + 1] == 7 || b.entity[8 * y + 2] == 7) << thick << " at " << top;
+    }
+}
+
 TEST(Coverage2d, SameRecordDifferentPromotedMasksDifferentKeys) {
   auto left = box(.03125f, .09375f), right = box(.90625f, .96875f);
   auto a = render({1, 1, {draw(left)}}, true), b = render({1, 1, {draw(right)}}, true);

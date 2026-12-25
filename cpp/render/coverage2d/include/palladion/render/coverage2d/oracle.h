@@ -26,8 +26,9 @@
 //    paint (lowest slot on ties), or within the split slot for translucent
 //    paint. Take the population mean before the Y5 half round. Point
 //    alphas = 1 - ordered product of (1 - paint alpha) at each point.
-//    The last draw covering point zero supplies the current entity, even
-//    if zero. Never recover these point results from area colour.
+//    The last draw covering any of the four supplies the current entity,
+//    even if zero: a line thinner than a pixel does not cover each. Never
+//    recover these point results from area colour.
 //  * A gradient has one colour a pixel, and a blend its own sum (paint.h).
 //    A step that lies on a base starts from it, with point alphas of one.
 //  * Groups, clips and masks: groups.h.

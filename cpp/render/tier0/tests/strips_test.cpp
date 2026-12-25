@@ -72,7 +72,7 @@ TEST(Strips, SharedEdgesDoNotBleed) {
 
 TEST(Strips, PointCoverageAtThe3DPositionsIsExact) {
   // b_s is a point test at each 3D sample position, in mask and in analytic tiles alike; the
-  // entity is the frontmost draw covering position 0.
+  // entity is the frontmost draw covering any of them.
   Rng rng{17};
   const auto pos = standard_4x();
   for (int iter = 0; iter < 6; ++iter) {
@@ -97,6 +97,7 @@ TEST(Strips, PointCoverageAtThe3DPositionsIsExact) {
       for (int y = 0; y < 36; ++y)
         for (int x = 0; x < 40; ++x) {
           uint32_t want_entity = 0;
+          bool sure = true;
           for (int k = 0; k < 4; ++k) {
             double px = x + pos[size_t(k)].x, py = y + pos[size_t(k)].y;
             double b = 0;
@@ -106,14 +107,15 @@ TEST(Strips, PointCoverageAtThe3DPositionsIsExact) {
               if (winding(polys[d], px, py) != 0) {
                 float a = s.list.draws[d].color[3];
                 b = a + (1 - a) * b;
-                if (k == 0) want_entity = uint32_t(d + 1);
+                want_entity = std::max(want_entity, uint32_t(d + 1));
               }
             }
+            sure &= !ambiguous;
             if (ambiguous) continue;
             ASSERT_FLOAT_EQ(o.alpha_at[4 * (y * 40 + x) + size_t(k)], float(b))
                 << mode_name(m) << " pixel " << x << "," << y << " position " << k;
-            if (k == 0) ASSERT_EQ(o.entity[size_t(y * 40 + x)], want_entity) << mode_name(m);
           }
+          if (sure) ASSERT_EQ(o.entity[size_t(y * 40 + x)], want_entity) << mode_name(m);
         }
     }
   }
@@ -522,12 +524,14 @@ TEST(Strips, ANearlyHorizontalEdgeToAFarPointKeepsEveryPointTest) {
       for (int y = 0; y < 48; ++y)
         for (int x = 0; x < 64; ++x) {
           const size_t i = size_t(y) * 64 + size_t(x);
+          bool any = false;
           for (int k = 0; k < 4; ++k) {
             const SamplePosition sp = standard_4x()[size_t(k)];
             const bool in = covered(x + double(sp.x), y + double(sp.y));
             wrong += o.alpha_at[4 * i + size_t(k)] != (in ? 1.f : 0.f);
-            if (k == 0) wrong += o.entity[i] != (in ? 1u : 0u);
+            any |= in;
           }
+          wrong += o.entity[i] != (any ? 1u : 0u);
         }
       EXPECT_EQ(wrong, 0) << name << " " << mode_name(m);
     }

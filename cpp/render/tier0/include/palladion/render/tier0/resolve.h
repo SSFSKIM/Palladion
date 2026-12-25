@@ -28,7 +28,7 @@ struct Overlay {
   std::vector<float> rgba;      // premultiplied colour and alpha, sRGB-encoded, 4 per pixel
   std::vector<float> alpha_at;  // b_s: the alpha at each 3D sample position, 4 per pixel, as
                                 // 1 - prod(1 - a) over the paints covering it (exact on any IEEE device)
-  std::vector<uint32_t> entity;  // FD5: the frontmost draw covering 3D sample position 0 with non-zero alpha; 0 none
+  std::vector<uint32_t> entity;  // FD5: the frontmost draw covering any 3D sample position with non-zero alpha; 0 none
   uint64_t overflows = 0;        // fragment merges (pixels needing more than kFragments)
 };
 

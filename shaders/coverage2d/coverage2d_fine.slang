@@ -414,10 +414,8 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       if (mask) fr.apply(M,one);
       else if (cov!=0u) fr.applyAll(one);
     } else if (cov!=0u) sc=blend(one.mode,sc,scaled(one.color,cov));
-    if ((bits&1u)!=0u) {
-      entity=gDraws[db+15u];
-      tr.x*=om;
-    }
+    if (bits!=0u) entity=gDraws[db+15u];
+    if ((bits&1u)!=0u) tr.x*=om;
     if ((bits&2u)!=0u) tr.y*=om;
     if ((bits&4u)!=0u) tr.z*=om;
     if ((bits&8u)!=0u) tr.w*=om;

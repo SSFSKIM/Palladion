@@ -80,7 +80,8 @@ uint popc2(uint2 m) { return countbits(m.x) + countbits(m.y); }
 uint maskBit(uint2 m, uint k) { return ((k < 32u ? m.x : m.y) >> (k & 31u)) & 1u; }
 
 // What every pixel tracks whatever its arithmetic: transmittance at the 3D sample positions and
-// the frontmost entity covering position 0 with non-zero alpha.
+// the frontmost entity covering any of them with non-zero alpha: a line thinner than a pixel
+// does not cover each.
 struct Points {
     float4 t;
     uint entity;
@@ -88,7 +89,7 @@ struct Points {
         float a = p.color.w;
         [ForceUnroll] for (int k = 0; k < 4; k++)
             if (((bits >> uint(k)) & 1u) != 0u) t[k] = t[k] * (1.0 - a);
-        if ((bits & 1u) != 0u && a > 0.0) entity = p.entity;
+        if (bits != 0u && a > 0.0) entity = p.entity;
     }
 };
 

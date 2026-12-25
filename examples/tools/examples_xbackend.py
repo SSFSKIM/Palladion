@@ -143,8 +143,10 @@ def keep_report(text: str) -> bool:
 def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here: Path, work: Path, size: str,
             out: Path, colours: bool = True) -> dict:
     """One frame: the mini's buffers (`mine`) against this host's render of it (`g`, from render_every's manifest,
-    files under `here`), under the profile of its class. Without `colours`, its class and its ids alone."""
+    files under `here`), under the profile of its class. Without `colours`, which only shadows are left out for, a frame of
+    the 3D pass has its class and its ids compared alone."""
     n = f["frame"]
+    colours = colours or not f["tier1"]
     profile = "xbackend-3d" if f["tier1"] else "within-1"
     row = {"scene": scene, "frame": n, "profile": profile} | ({} if colours else {"colours": "left out"})
     if f["tier1"] != g["tier1"]:
@@ -159,7 +161,7 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
     if not colours:
         rgba = cand.read_bytes()
     if rgba == cand.read_bytes() and (ent is None or ent == cand_ent.read_bytes()):
-        return {**row, "pass": True, "identical": True, "isolated": [], "excepted": 0, "beyond_1": 0.0, "max_code": 0,
+        return {**row, "pass": True, "identical": colours, "isolated": [], "excepted": 0, "beyond_1": 0.0, "max_code": 0,
                 "entity_fraction": 0.0 if ent is not None else None}
     ref = work / f"{n:06d}.rgba"
     ref.write_bytes(rgba)
