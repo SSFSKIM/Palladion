@@ -107,9 +107,18 @@ FormLight   + property LightShadowed: 0 to 1, base 0
 - A caster may lie in another layer, by the lamp's rules.
 - A lamp at the place itself, or a far one without a direction, gives no shadow.
 
-Cells of 16 pixels list the capsules that can reach them: the line from the cell towards the lamp, as long as the reach, against the axis across the plane. Expected: some 60 operations a capsule, two or three in a cell that has any.
+Cells of 16 pixels list the capsules that can reach them: the line from the cell towards the lamp, as long as the reach, against the axis across the plane. Each lamp has cells of its own, and its lights share what was worked out for the first of them.
 
-Must be true at the end, beside what section 3's build had to show: the scholar's frames 20, 90 and 140 with `C2-rigs`' forms beside the target's; an elbow of two parts, a limb turning through the way to the lamp, a tapered one too, a piece growing from nothing and a caster fading out, each followed over frames without a step; a figure of 40 pixels without flicker; frames without casters cost what they do now.
+Built (2026-12-25), measured on the L4, clocks held, the whole 2D node's colouring in ms, 1080p / 4K; "shaded": before each lit part a limb of three capsules, a third of its size over it, that shades every light, far more than a shot has:
+
+| | before | no casters | shaded |
+|---|---|---|---|
+| a figure of one-coloured forms | .713 / .565 | .745 / .587 | .940 / .793 |
+| a head on a net under light | .656 / 1.770 | .673 / 1.825 | .904 / 2.427 |
+
+A form without casters pays 3 to 4 % for the code beside it; half of that is there with an empty function in its place. A kernel of its own for shaded forms would save it, and cost two pipelines more: not worth it at .02 to .06 ms. Asked to be a call and not laid into the light's loop, the function makes every form 70 % dearer.
+
+Must be true at the end, beside what section 3's build had to show: the scholar's frames 20, 90 and 140 with `C2-rigs`' forms beside the target's; an elbow of two parts, a limb turning through the way to the lamp, a tapered one too, a piece growing from nothing and a caster fading out, each followed over frames without a step; a figure of 40 pixels without flicker; frames without casters cost at most 5 % more.
 
 ## 5. The package
 

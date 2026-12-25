@@ -368,7 +368,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     const double per = 1 / (l.to - l.from);
     real(at + LIGHT_PER, per), real(at + LIGHT_START, -l.from * per);
     real(at + LIGHT_PLAIN, std::min(2. * double(stops->fine), std::ldexp(1, -int(stops->bits))));
-    w[at + LIGHT_WHAT] = (l.far ? LIGHT_FAR : 0) | (l.add ? LIGHT_ADD : 0) | (l.on_base ? LIGHT_ON_BASE : 0) | stops->bits << 8;
+    w[at + LIGHT_WHAT] = (l.far ? LIGHT_FAR : 0) | (l.add ? LIGHT_ADD : 0) | (l.on_base ? LIGHT_ON_BASE : 0) | (casts_at[out.lists.size()] ? LIGHT_SHADED : 0) | stops->bits << 8;
     if (l.on_base) {
       if (!f.surface) throw std::invalid_argument("coverage2d: a light on a surface that a form hasn't");
       for (size_t k = 0; k < 3; ++k) real(at + LIGHT_FACTOR + k, l.factor[k]);

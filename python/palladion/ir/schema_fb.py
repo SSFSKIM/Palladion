@@ -3970,15 +3970,17 @@ def FormLampEnd(builder):
 # both held to 1. Such a light takes its stops' alpha alone, lies on what is there as far as that covers, and leaves its
 # alpha. After the last light, and not before, each channel is held to the alpha.
 #
-# The casters' capsules take the lamp from it. Lengths, heights and P are the form's, P `shadow_lift` higher than the form
-# is there; w is `shadow_softness`, and a pixel at least. A ball about C with the radius r, A the point nearest to C on the
-# way from P to the lamp, d = |A - C|, takes
-#   clamp((r - d) / w + 1/2, 0, 1) clamp(2 r / w, 0, 1) clamp(|A - P| / w, 0, 1) clamp((shadow_reach - way) / (0.6 shadow_reach), 0, 1),
-# way the part of |A - P| across the picture's plane less that of sqrt(max(r^2 - d^2, 0)); a `shadow_reach` of 0 has no end,
-# and the last factor is 1. Lengths to C are taken in the caster's own space at the scale of the form's, heights over its
-# `flat`, where it is round. A capsule takes the most that the balls at its two marks and the one about the point of its
-# axis nearest to the lamp's line take, times how much of the caster is there, and all of them together the most of any. A
-# light keeps 1 - LightShadowed times that.
+# The casters' capsules take the lamp from it. P is then `shadow_lift` higher than the form is there; with strokes it lies
+# half the way to the stroke's middle, at the mean of the form's heights at both ends of that way, whatever `stroke_share`
+# is. Each capsule is met in its caster's space at the scale of the form's, heights over its `flat`, where it is round. A
+# ball about C with the radius r there, A the point nearest to C on the way from P to the lamp, d = |A - C|, takes
+#   clamp((r - d) / w + 1/2, 0, 1) clamp(2 r / w, 0, 1) clamp(|A - P| / w, 0, 1) clamp((shadow_reach - way) / (0.6 shadow_reach), 0, 1)
+# as the mean over the pixel, w = shadow_softness, 0 for a hard edge. `way`, a length of the form's across the picture's
+# plane, goes from P to where the way to the lamp meets the ball: to A, less sqrt(max(r^2 - d^2, 0)) back along it. A
+# `shadow_reach` of 0 has no end, and the last factor is 1. A capsule takes the most that three balls take: those at its two
+# marks, and the one about the point of its axis that is nearest to the lamp's whole line, before P and past the lamp too,
+# its radius the marks' mix there. That times how much of the caster is there, and the most of all of them; a light keeps
+# 1 - LightShadowed times it.
 # PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
 # paints the surface that no light reaches. It is a definition as a gradient is.
 class FormPaint(object):

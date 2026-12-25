@@ -272,13 +272,13 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
         float share = clamp(edge_[LIGHT_GAIN % 4] * fall - edge_[LIGHT_CUT % 4], 0.0f, 1.0f);
         const float rim = asfloat(third[LIGHT_RIM_PER % 4]);
         if (rim != 0.0f) share = share * clamp(((1.0f - n.z) - asfloat(third[LIGHT_RIM % 4])) * rim, 0.0f, 1.0f);
-        const uint shade_ = l[LIGHT_CAST / 4][LIGHT_CAST % 4];
-        if (shade_ != 0u && share > 0.0f) {
-            if (shade_ != cast) {
-                cast = shade_;
+        if ((what & LIGHT_SHADED) != 0u && share > 0.0f) {
+            const uint4 fifth = l[LIGHT_SHADOWED / 4];
+            if (fifth[LIGHT_CAST % 4] != cast) {
+                cast = fifth[LIGHT_CAST % 4];
                 taken = reader.shadow(*(uint2*)(w + (cast + in_cells)), seen, lamp.xyz, (what & LIGHT_FAR) != 0u);
             }
-            share = share * (1.0f - asfloat(l[LIGHT_SHADOWED / 4][LIGHT_SHADOWED % 4]) * taken);
+            share = share * (1.0f - asfloat(fifth[LIGHT_SHADOWED % 4]) * taken);
         }
         if (!(share > 0.0f)) continue;
         const float q = (n.x * v.x + n.y * v.y) + n.z * v.z, q0 = (n0.x * v.x + n0.y * v.y) + n0.z * v.z;
