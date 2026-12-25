@@ -13,6 +13,9 @@ LIBRARY = ("tangent four_shapes worked linearity formula row_swap recap unit_cir
 UNSEEN = "vector_spaces rotation accumulation fourier orbits forces cats kirchhoff saddle ivt hub_gear reading_room container_port".split()
 SIZE = ["--size", os.environ["SIZE"]] if "SIZE" in os.environ else []
 ARMS = {  # the trial build's switches
+    # how the encoder's inputs lie (docs/doperpowers/plans/2026-12-26-c12-n4-blocks.md): in rows as the 51st, cells in blocks and
+    # whole pictures from the surface, all in blocks
+    "rows": {"PLD_IN": "rows"}, "cells": {"PLD_IN": "cells"}, "blocks": {}, "tall": {"PLD_IN": "tall"},
     "whole": {"PLD_STRIP_BELOW": "0"},  # two encoders, no strips
     "now": {},                          # two encoders, a session of whole pictures on one engine each
     "one": {"PLD_ONE": "1", "PLD_SPLIT": "1"},  # one encoder, whole pictures split over both engines, as at 4K

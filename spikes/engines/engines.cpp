@@ -28,7 +28,13 @@
 using Clock = std::chrono::steady_clock;
 static double ms(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 
-constexpr uint32_t W = 1920, H = 1080, PITCH = 3840, SURFACES = 32;
+#ifndef HIGH_PICTURE
+#define HIGH_PICTURE 1080
+#endif
+#ifndef BYTES
+#define BYTES 2  // of a sample: 1 for 8 bits
+#endif
+constexpr uint32_t H = HIGH_PICTURE, W = H / 9 * 16, PITCH = BYTES * W, SURFACES = 32;
 constexpr uint32_t ROWS[8] = {160, 160, 128, 128, 128, 128, 128, 120};
 
 CudaFunctions* cu;
@@ -42,13 +48,20 @@ CUdeviceptr surfaces[SURFACES];
 //   ONE=1     of one plane, with the colour under the picture from a multiple of ALIGN rows on (128); else NVENC's own two
 //   VULKAN=1  as COPY=1 with ARRAY=1, the copy by a Vulkan device's transfer queue; WAIT=1: the submitting thread waits for it
 //   BATCH=1   as COPY=1 with ARRAY=1, by CUDA's batch copy, which may use a copy engine (2: told not to)
+//   SYNC=n    what orders the batch copy before the encoder's reading: 0 the streams that NVENC is told, 1 the default
+//             stream waits for an event of the copy's, 2 this thread waits, 3 nothing. WINDOW=1 leaves the encoder idle,
+//             so that it reads at once: only then does a hash say whether that held.
+//   HALVES=1  two strips are the picture's halves
+//   COLS=n    strips are n columns wide, from column 128 on; WIDE=1: their arrays as wide as the picture
 //   HIGH=n    arrays are n rows high at least
 //   HASH=1    a hash of each session's stream
 //   COPY=1    each session has inputs of its own, and the card copies its part of the surface there for each picture
 //   PLAIN=1   everything that the guide says runs in CUDA is switched off by name, whatever the preset says
 //   AQ=1      spatial adaptive quantisation                        MAPS=1   maps and unmaps, codes nothing
 static bool told(const char* name) { const char* v = std::getenv(name); return v && *v != '0'; }
-static const bool BATCH = told("BATCH"), ONE = told("ONE") || told("VULKAN"), KEEP = told("KEEP"), ARRAY = told("ARRAY") || told("VULKAN") || told("BATCH"), PLAIN = told("PLAIN"), AQ = told("AQ"), MAPS = told("MAPS"), COPY = told("COPY") || told("VULKAN") || told("BATCH"), VULKAN = told("VULKAN"), WAIT = told("WAIT"), HASH = told("HASH");
+static const bool BATCH = told("BATCH"), WIDE = told("WIDE"), ONE = told("ONE") || told("VULKAN"), KEEP = told("KEEP"), ARRAY = told("ARRAY") || told("VULKAN") || told("BATCH"), PLAIN = told("PLAIN"), AQ = told("AQ"), MAPS = told("MAPS"), COPY = told("COPY") || told("VULKAN") || told("BATCH"), VULKAN = told("VULKAN"), WAIT = told("WAIT"), HASH = told("HASH");
+
+static const int SYNC = std::getenv("SYNC") ? std::atoi(std::getenv("SYNC")) : 1;
 
 #define NV(x) do { if (const int nv_ = int(x); nv_) { std::fprintf(stderr, "%s: %d\n", #x, nv_); std::fflush(stdout); std::_Exit(1); } } while (0)
 
@@ -226,7 +239,7 @@ struct Copier {
         *fill = begin();
         VkBufferImageCopy c[2]{};
         for (uint32_t p = 0; p < 2; ++p) {
-            c[p].bufferOffset = uint64_t(p ? H + top / 2 : top) * PITCH + 2 * left;
+            c[p].bufferOffset = uint64_t(p ? H + top / 2 : top) * PITCH + BYTES * left;
             c[p].bufferRowLength = W;
             c[p].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             c[p].imageOffset = {0, p ? int32_t(under) : 0, 0};
@@ -250,6 +263,7 @@ struct Session {
     // The session's part of surface i to its own input, both planes.
     VkCommandBuffer fill[SURFACES]{};
     CUstream stream = nullptr;
+    CUevent event = nullptr;
     // How many bytes of its input i differ from its part of the surface.
     size_t wrong(uint32_t i) {
         size_t out = 0;
@@ -257,8 +271,8 @@ struct Session {
             const uint32_t h = plane ? rows / 2 : rows;
             std::vector<uint8_t> a(size_t(PITCH) * h), b(a.size());
             CUDA_MEMCPY2D c{};
-            c.dstMemoryType = CU_MEMORYTYPE_HOST, c.dstPitch = PITCH, c.dstHost = a.data(), c.WidthInBytes = 2 * columns, c.Height = h;
-            c.srcMemoryType = CU_MEMORYTYPE_DEVICE, c.srcPitch = PITCH, c.srcDevice = surfaces[i] + uint64_t(plane ? H + top / 2 : top) * PITCH + 2 * left;
+            c.dstMemoryType = CU_MEMORYTYPE_HOST, c.dstPitch = PITCH, c.dstHost = a.data(), c.WidthInBytes = BYTES * columns, c.Height = h;
+            c.srcMemoryType = CU_MEMORYTYPE_DEVICE, c.srcPitch = PITCH, c.srcDevice = surfaces[i] + uint64_t(plane ? H + top / 2 : top) * PITCH + BYTES * left;
             NV(cu->cuMemcpy2D(&c));
             c.srcMemoryType = CU_MEMORYTYPE_ARRAY, c.dstHost = b.data();
             uint32_t y;
@@ -278,6 +292,7 @@ struct Session {
         static const uint32_t high = Copier::number("HIGH", 0);
         return ONE ? (rows + align - 1) / align * align : std::max(rows, high);
     }
+    uint32_t across() const { return WIDE ? W : columns; }
     // A plane's array, and the row where the plane begins there.
     std::pair<CUarray, uint32_t> plane(uint32_t i, uint32_t p) const {
         if (ONE) return {arrays[i], p * under()};
@@ -300,18 +315,24 @@ struct Session {
             static const bool shaders = Copier::number("BATCH", 0) == 2;
             Beside::Op o[2];
             for (uint32_t p = 0; p < 2; ++p) {
-                o[p].from.type = 1, o[p].from.ptr.at = surfaces[i] + uint64_t(p ? H + top / 2 : top) * PITCH + 2 * left;
+                o[p].from.type = 1, o[p].from.ptr.at = surfaces[i] + uint64_t(p ? H + top / 2 : top) * PITCH + BYTES * left;
                 o[p].from.ptr.row = W >> p, o[p].from.ptr.layer = 0;
                 o[p].to.type = 2, o[p].to.array = {plane(to, p).first, 0, 0, 0};
                 o[p].width = columns >> p, o[p].height = rows >> p, o[p].flags = shaders ? 0 : 1;
             }
             NV(beside.copy(2, o, 0, stream));
+            if (SYNC == 1) {
+                if (!event) NV(cu->cuEventCreate(&event, 2));  // no timing
+                NV(cu->cuEventRecord(event, stream));
+                NV(cu->cuStreamWaitEvent(nullptr, event, 0));
+            }
+            if (SYNC == 2) NV(cu->cuStreamSynchronize(stream));
             return;
         }
         for (uint32_t plane = 0; plane < 2; ++plane) {
             CUDA_MEMCPY2D c{};
             c.srcMemoryType = CU_MEMORYTYPE_DEVICE, c.srcPitch = PITCH;
-            c.srcDevice = surfaces[i] + uint64_t(plane ? H + top / 2 : top) * PITCH + 2 * left;
+            c.srcDevice = surfaces[i] + uint64_t(plane ? H + top / 2 : top) * PITCH + BYTES * left;
             if (ARRAY) {
                 uint32_t y;
                 c.dstMemoryType = CU_MEMORYTYPE_ARRAY;
@@ -319,7 +340,7 @@ struct Session {
                 c.dstY = y;
             } else
                 c.dstMemoryType = CU_MEMORYTYPE_DEVICE, c.dstPitch = PITCH, c.dstDevice = own[to] + uint64_t(plane * rows) * PITCH;
-            c.WidthInBytes = 2 * columns, c.Height = plane ? rows / 2 : rows;
+            c.WidthInBytes = BYTES * columns, c.Height = plane ? rows / 2 : rows;
             NV(cu->cuMemcpy2DAsync(&c, nullptr));
         }
     }
@@ -336,7 +357,7 @@ struct Session {
         config.version = NV_ENC_PRESET_CONFIG_VER, config.presetCfg.version = NV_ENC_CONFIG_VER;
         NV(nv.nvEncGetEncodePresetConfigEx(enc, NV_ENC_CODEC_HEVC_GUID, NV_ENC_PRESET_P1_GUID, NV_ENC_TUNING_INFO_HIGH_QUALITY, &config));
         NV_ENC_CONFIG& c = config.presetCfg;
-        c.profileGUID = NV_ENC_HEVC_PROFILE_MAIN10_GUID;
+        c.profileGUID = BYTES == 2 ? NV_ENC_HEVC_PROFILE_MAIN10_GUID : NV_ENC_HEVC_PROFILE_MAIN_GUID;
         c.gopLength = 120, c.frameIntervalP = 1;
         c.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CONSTQP;
         c.rcParams.constQP = {21, 21, 21};
@@ -354,17 +375,17 @@ struct Session {
         if (AQ) c.rcParams.enableAQ = 1;
         auto& h = c.encodeCodecConfig.hevcConfig;
         h.idrPeriod = 120, h.repeatSPSPPS = 1, h.chromaFormatIDC = 1;
-        h.inputBitDepth = h.outputBitDepth = NV_ENC_BIT_DEPTH_10;
+        h.inputBitDepth = h.outputBitDepth = BYTES == 2 ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
         if (strip) h.enableConstrainedEncoding = h.disableDeblockAcrossSliceBoundary = 1;
         init.encodeGUID = NV_ENC_CODEC_HEVC_GUID, init.presetGUID = NV_ENC_PRESET_P1_GUID, init.tuningInfo = NV_ENC_TUNING_INFO_HIGH_QUALITY;
-        init.encodeWidth = init.maxEncodeWidth = init.darWidth = W;
+        init.encodeWidth = init.maxEncodeWidth = init.darWidth = columns;
         init.encodeHeight = init.maxEncodeHeight = init.darHeight = rows;
         init.frameRateNum = 60, init.frameRateDen = 1, init.enablePTD = 1, init.encodeConfig = &c;
         if (!strip && std::getenv("SPLIT")) init.splitEncodeMode = NV_ENC_SPLIT_TWO_FORCED_MODE;
         NV(nv.nvEncInitializeEncoder(enc, &init));
         if (BATCH) {  // no copy of this kind on the default stream; the encoder waits for the stream that it is told
             NV(cu->cuStreamCreate(&stream, 0));
-            NV(nv.nvEncSetIOCudaStreams(enc, &stream, &stream));
+            if (!SYNC) NV(nv.nvEncSetIOCudaStreams(enc, &stream, &stream));
         }
         place();
     }
@@ -386,12 +407,12 @@ struct Session {
         for (uint32_t i = 0; i < SURFACES; ++i) {
             NV_ENC_REGISTER_RESOURCE r{NV_ENC_REGISTER_RESOURCE_VER};
             r.resourceType = NV_ENC_INPUT_RESOURCE_TYPE_CUDADEVICEPTR;
-            r.resourceToRegister = reinterpret_cast<void*>(surfaces[i] + uint64_t(top) * PITCH + 2 * left);
+            r.resourceToRegister = reinterpret_cast<void*>(surfaces[i] + uint64_t(top) * PITCH + BYTES * left);
             r.width = columns, r.height = H - top / 2, r.pitch = PITCH;
-            r.bufferFormat = NV_ENC_BUFFER_FORMAT_YUV420_10BIT, r.bufferUsage = NV_ENC_INPUT_IMAGE;
+            r.bufferFormat = (BYTES == 2 ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT : NV_ENC_BUFFER_FORMAT_NV12), r.bufferUsage = NV_ENC_INPUT_IMAGE;
             if (ARRAY && !arrays[i]) {  // an array's place cannot begin inside it: each session has its own
                 CUDA_ARRAY3D_DESCRIPTOR a{};
-                a.Width = columns, a.Height = under(), a.Format = CU_AD_FORMAT_P016, a.NumChannels = 3;
+                a.Width = across(), a.Height = under(), a.Format = (BYTES == 2 ? CU_AD_FORMAT_P016 : CU_AD_FORMAT_NV12), a.NumChannels = 3;
                 if (ONE) a.Height = under() * 3 / 2, a.Format = CU_AD_FORMAT_UNSIGNED_INT16, a.NumChannels = 1;
                 a.Flags = CUDA_ARRAY3D_SURFACE_LDST | (ONE ? 0 : CUDA_ARRAY3D_VIDEO_ENCODE_DECODE);
                 if (VULKAN) copier.image(columns, rows, under(), i, left, top, &arrays[i], &fill[i]);
@@ -400,7 +421,7 @@ struct Session {
             } else if (COPY && !ARRAY && !own[i])
                 NV(cu->cuMemAlloc(&own[i], size_t(PITCH) * rows * 3 / 2));
             if (HASH && ARRAY && i < 2) std::printf("input %u of %u rows: %zu bytes wrong\n", i, rows, wrong(i));
-            if (ARRAY) r.resourceType = NV_ENC_INPUT_RESOURCE_TYPE_CUDAARRAY, r.resourceToRegister = arrays[i], r.height = under(), r.pitch = columns * 2;
+            if (ARRAY) r.resourceType = NV_ENC_INPUT_RESOURCE_TYPE_CUDAARRAY, r.resourceToRegister = arrays[i], r.width = across(), r.height = under(), r.pitch = across() * BYTES;
             else if (COPY) r.resourceToRegister = reinterpret_cast<void*>(own[i]), r.height = rows;
             NV(nv.nvEncRegisterResource(enc, &r));
             reg[i] = r.registeredResource;
@@ -430,8 +451,8 @@ struct Session {
             if (KEEP) kept[surface] = p.in;
         }
         NV_ENC_PIC_PARAMS q{NV_ENC_PIC_PARAMS_VER};
-        q.inputBuffer = p.in, q.bufferFmt = NV_ENC_BUFFER_FORMAT_YUV420_10BIT;
-        q.inputWidth = columns, q.inputHeight = rows, q.inputPitch = PITCH;
+        q.inputBuffer = p.in, q.bufferFmt = (BYTES == 2 ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT : NV_ENC_BUFFER_FORMAT_NV12);
+        q.inputWidth = columns, q.inputHeight = rows, q.inputPitch = ARRAY ? across() * BYTES : PITCH;
         q.outputBitstream = p.out, q.pictureStruct = NV_ENC_PIC_STRUCT_FRAME, q.inputTimeStamp = n++;
         if (key) q.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
         if (strip) q.codecPicParams.hevcPicParams.constrainedFrame = 1;
@@ -439,6 +460,12 @@ struct Session {
         else usleep(rows == H ? 1070 : 100);
         std::lock_guard l(m);
         with.push_back(p);
+    }
+    // OUT=path: the stream of the first session.
+    FILE* file() const {
+        static FILE* out = std::getenv("OUT") ? std::fopen(std::getenv("OUT"), "wb") : nullptr;
+        static const Session* first = this;
+        return this == first ? out : nullptr;
     }
     void collect() {
         Pic p;
@@ -450,6 +477,7 @@ struct Session {
         b.outputBitstream = p.out;
         if (!MAPS) {
             NV(nv.nvEncLockBitstream(enc, &b));
+            if (FILE* out = file()) std::fwrite(b.bitstreamBufferPtr, 1, b.bitstreamSizeInBytes, out);
             if (HASH)
                 for (uint32_t i = 0; i < b.bitstreamSizeInBytes; ++i) hash = (hash ^ static_cast<uint8_t*>(b.bitstreamBufferPtr)[i]) * 1099511628211ull;
             NV(nv.nvEncUnlockBitstream(enc, p.out));
@@ -550,7 +578,7 @@ static std::vector<uint32_t> runs(const char* text) {
             const uint32_t n = uint32_t(std::atoi(one.c_str() + one.find('x') + 1));
             for (uint32_t i = 0; i < n; ++i) {
                 uint32_t bits = 0;
-                for (uint32_t j = 0; j < k; ++j) bits |= 2u << ((i / 60 + j) % 8);
+                for (uint32_t j = 0; j < k; ++j) bits |= 2u << (told("HALVES") ? j : (i / 60 + j) % 8);
                 out.push_back(bits);
             }
         }
@@ -576,8 +604,11 @@ int main(int argc, char** argv) {
         for (uint32_t y = 0; y < H * 3 / 2; ++y)
             for (uint32_t x = 0; x < W; ++x)
                 pic[size_t(y) * W + x] = uint16_t((y < H ? 200 + ((x + i * 3) / 7 * 13 + y / 5 * 29) % 500 : 512) << 6);
-        if (!VULKAN) NV(cu->cuMemAlloc(&surfaces[i], pic.size() * 2));
-        NV(cu->cuMemcpyHtoD(surfaces[i], pic.data(), pic.size() * 2));
+        if (!VULKAN) NV(cu->cuMemAlloc(&surfaces[i], pic.size() * BYTES));
+        std::vector<uint8_t> high;
+        if (BYTES == 1)
+            for (const uint16_t v : pic) high.push_back(uint8_t(v >> 8));
+        NV(cu->cuMemcpyHtoD(surfaces[i], BYTES == 1 ? static_cast<const void*>(high.data()) : pic.data(), pic.size() * BYTES));
     }
     const std::string mode = argv[1], order = argv[2];
     std::deque<Session> all;
@@ -588,7 +619,9 @@ int main(int argc, char** argv) {
         Session& s = all.emplace_back();
         if (strip) {
             s.strip = true, s.top = tops[cap], s.rows = ROWS[strips[cap]++ % 8];
+            if (told("HALVES")) s.rows = s.top ? H - s.top : (H / 2 + 31) / 32 * 32;
             tops[cap] = (tops[cap] + s.rows) % H;
+            if (const uint32_t c = Copier::number("COLS", 0)) s.left = 128, s.columns = c;
         }
         s.open();
         if (c == 'x') continue;  // takes a place and nothing else

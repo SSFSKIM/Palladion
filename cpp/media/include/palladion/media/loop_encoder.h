@@ -125,6 +125,7 @@ struct LoopEncoderStats {
     uint64_t collectCpuNs = 0;    // the collecting thread on a CPU, over its life
     uint32_t mostQueued = 0;      // pictures the encoder held at once
     uint64_t inCells = 0;         // of `coded`, those made of cells
+    uint64_t inHalves = 0;        // and those made of the picture's two halves, where no cells were chosen
     uint64_t cells = 0;           // the cells encoded for them
     std::string cellsRefused;     // why the cells' sessions could not be had: from there on the pictures are whole
     uint64_t cellsOpenNs = 0;     // opening those sessions, behind the first one on the encoder's opening thread

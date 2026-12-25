@@ -1123,7 +1123,7 @@ TEST_F(Encode, AnOutputsStreamsAreItsOwn) {
     EXPECT_NE(why.find("PQ"), std::string::npos) << why;
 }
 
-TEST_F(Encode, TheLoopsSinkWritesTheSameWholePicturesBesideCells) {
+TEST_F(Encode, TheLoopsSinkWritesHalvesWhereNoCellsAreChosen) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
     CellsVideo pan;
     for (uint32_t i = 0; i < 20; ++i) pan.add({pan.all()});
@@ -1132,27 +1132,17 @@ TEST_F(Encode, TheLoopsSinkWritesTheSameWholePicturesBesideCells) {
     EXPECT_EQ(on.stats.inCells, 0u);
     ASSERT_EQ(on.pictures.size(), 20u);
     ASSERT_EQ(off.pictures.size(), 20u);
-    size_t more = 0;
-    for (size_t i = 0; i < 20; ++i) {
-        const auto &a = off.pictures[i], &b = on.pictures[i];
-        if (i % 12 || !kCells) {
-            EXPECT_TRUE(a == b) << "picture " << i;
-            continue;
-        }
-        // A key frame has one picture parameter set more, behind the encoder's own, and one for each cut.
-        ASSERT_GT(b.size(), a.size());
-        ASSERT_LT(b.size(), a.size() + 24 * 15);
-        if (i) EXPECT_EQ(b.size() - a.size(), more);
-        more = b.size() - a.size();
-        const size_t from = size_t(std::ranges::mismatch(a, b).in1 - a.begin());
-        EXPECT_LT(from, 200u);
-        EXPECT_TRUE(std::equal(a.begin() + long(from), a.end(), b.begin() + long(from + more))) << "picture " << i;
-    }
-    // Without hashes nothing waits and nothing more is opened, and a stream of the same settings states the same sets.
+    EXPECT_EQ(on.stats.inHalves, kCells ? 20u : 0u);
+    EXPECT_EQ(off.stats.inHalves, 0u);
+    std::vector<uint32_t> shows(20);
+    std::iota(shows.begin(), shows.end(), 0u);
+    const auto got = areasPsnr(g.out + "/loop-pan-cells.mp4", pan, shows), want = areasPsnr(g.out + "/loop-pan.mp4", pan, shows);
+    for (size_t n = 0; n < std::min(got.size(), want.size()); ++n)
+        for (size_t i = 0; i < got[n].size(); ++i) EXPECT_GT(got[n][i], want[n][i] - 1) << "picture " << n << ", area " << i;
+    // Without hashes nothing waits, and each half is coded in every picture, as here.
     pan.rows.clear();
     const CellsRun unknown = cellsRun(pan, CellsVideo::options(true), g.out + "/loop-pan-unknown.mp4");
     EXPECT_TRUE(unknown.pictures == on.pictures);
-    EXPECT_EQ(unknown.stats.cellsOpenNs, 0u);
 
     LoopEncoderOptions o = CellsVideo::options(true);
     if (!kCells) {

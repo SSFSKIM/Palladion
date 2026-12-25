@@ -278,3 +278,38 @@ TEST(CellRule, APartsEndClosesTheChoice) {
     one.add(kNothing, 1, true);
     EXPECT_EQ(one.text(), "k") << "nothing speaks for cells";
 }
+
+TEST(CellRule, APartWithoutCellsIsOfTheHalves) {
+    Stream s{.rule{3840, 2160, 12, 8, 7, true}};
+    s.add(kAll, 1);
+    EXPECT_EQ(s.rule.leans(), 2u);
+    s.add(kAll, 30);
+    EXPECT_FALSE(s.rule.restarts()) << "there is nothing better to change to";
+    EXPECT_EQ(s.text(), run('c', 'C', 31));
+    for (const auto& p : s.out) {
+        ASSERT_TRUE(p.halves);
+        ASSERT_EQ(p.cells->size(), 2u);
+        EXPECT_EQ((*p.cells)[0].height, 1088u);
+        EXPECT_EQ((*p.cells)[1].top, 1088u);
+        EXPECT_EQ((*p.cells)[1].height, 1072u);
+        EXPECT_EQ(p.changed, 3u);
+    }
+    // Cells where they are cheaper, and then the halves again; and a half that doesn't change isn't coded.
+    s.add(kRows, 89);  // to the third part's end
+    s.add(kAll, 20);
+    s.add({{0, 60}}, 5);
+    s.text();
+    EXPECT_FALSE(s.out[70].halves);
+    EXPECT_TRUE(s.out.back().halves);
+    EXPECT_EQ(s.out.back().changed, 1u);
+    // Pictures that nothing is known of are not held back.
+    Stream unknown{.rule{3840, 2160, 12, 8, 7, true}};
+    unknown.add(kNothing, 3, false, false);
+    EXPECT_EQ(unknown.rule.held(), 0u);
+    ASSERT_EQ(unknown.out.size(), 3u);
+    EXPECT_TRUE(unknown.out[2].halves);
+    EXPECT_EQ(unknown.out[2].changed, 3u);
+    unknown.rule.refuse();
+    unknown.add(kNothing, 60, false, false);
+    EXPECT_EQ(unknown.text().substr(58), "WWkWW");
+}
