@@ -605,6 +605,60 @@ TEST(QueueMemory, AFrameWithoutLoansThatCouldNeverHoldItsShareAsItsOwnWaitsToSha
     w.frame->release();
 }
 
+// A frame admitted without loans joins a larger chunk that a frame beside it holds: that one ends after it, so neither
+// waiting for the chunk to go nor the same bytes twice over would do.
+TEST(QueueMemory, AFrameWithoutLoansJoinsALargerChunkThatAFrameBesideItHolds) {
+    Fixture f;
+    auto a = f.admit(share(8 * MiB));
+    Reservation r = share(1 * MiB);
+    r.noLoan = true, r.beside = {nullptr, a};
+    auto b = f.admit(r);
+    EXPECT_EQ(b->reserved(), 0u);
+    EXPECT_EQ(b->queued()[kBytes].chunk, a->queued()[kBytes].chunk);
+    a->release(), b->release();
+}
+
+// The system leaves less than one frame needs, and a picture is made of two that share. The chunk that the first holds is no
+// other picture's memory, whether the second joins it or needs a larger one; the frames of another picture wait.
+TEST(QueueMemory, FramesOfOnePictureShareAChunkPastTheLoweredBound) {
+    for (const uint64_t second : {4 * MiB, 6 * MiB}) {
+        SCOPED_TRACE(second);
+        Fixture f;
+        auto a = f.admit(share(4 * MiB, 0, 2 * MiB));
+        f.t->memoryBudget(1 * MiB);
+        EXPECT_TRUE(f.d().reclaim());
+        ASSERT_LT(f.t->framePool().bound, 2 * MiB);
+        Reservation r = share(second, 0, 2 * MiB);
+        EXPECT_TRUE(f.ask(r).refused.waits()) << "another picture's frame did not wait";
+        r.beside = {a, a};
+        Admission b = f.ask(r);
+        ASSERT_TRUE(b.frame) << b.what;
+        EXPECT_EQ(b.frame->queued()[kBytes].chunk == a->queued()[kBytes].chunk, second == 4 * MiB);
+        // A third of the picture finds both chunks its own; one that names only the first waits for the second's.
+        r.beside = {a};
+        EXPECT_TRUE(f.ask(r).refused.waits());
+        r.beside = {a, b.frame};
+        Admission c = f.ask(r);
+        ASSERT_TRUE(c.frame) << c.what;
+        a->release(), b.frame->release(), c.frame->release();
+    }
+}
+
+// Another picture's frame holds the chunk too, and nothing else: it goes with its last holder, so waiting for that frame
+// would bring nothing back.
+TEST(QueueMemory, AChunkThatAFrameBesideHoldsIsNotWaitedForWhoeverElseHoldsIt) {
+    Fixture f;
+    auto mine = f.admit(share(4 * MiB)), other = f.admit(share(4 * MiB));
+    f.t->memoryBudget(1 * MiB);
+    EXPECT_TRUE(f.d().reclaim());
+    Reservation r = share(4 * MiB, 0, 2 * MiB);
+    EXPECT_TRUE(f.ask(r).refused.waits());
+    r.beside = {mine};
+    Admission b = f.ask(r);
+    ASSERT_TRUE(b.frame) << b.what;
+    mine->release(), other->release(), b.frame->release();
+}
+
 // The frame that alone holds a chunk larger than its share keeps the pool from serving its own next request: it is told to
 // end, and admitted again without loans it is served.
 TEST(QueueMemory, ALoneHolderOfALargerChunkMeetsLoansEnd) {

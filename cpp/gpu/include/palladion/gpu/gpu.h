@@ -642,7 +642,7 @@ public:
     // limit it changes only as the system's budget is read: as the device opens, at each reclaim step, and once a second
     // while it is lowered. A rise is a marked change, which calls the admissions that wait under the frame budget; a fall
     // calls nobody (Reclaimed::frameBound tells it to who reclaims). It is an estimate's, not a limit: it counts the
-    // memory of the GPU's own heap alone, and a frame larger than it is admitted once no other frame holds any.
+    // memory of the GPU's own heap alone, and a frame larger than it is admitted once none but its asker's hold any.
     virtual uint64_t bound() const { return limit(); }
     virtual uint64_t used() const = 0;
     // Changes the limit, under the device's lock, from any thread (an owner's call). Raising it is a real return: every
@@ -984,7 +984,8 @@ struct SurfaceAnswer {
 //    chunk, and a request of the frame's would fit the pool without what is beyond its charge, the answer is
 //    OwnEvent(LoansEnd). A frame admitted without loans (Reservation::noLoan) joins, or takes from the idle, a chunk of
 //    its own share's size class alone. Where a larger one stands it has no share, and what it asked for is reserved as
-//    its own memory, charged with the rest (so Frame::reserved is then more than Device::frameCharge of what it asked).
+//    its own memory, charged with the rest (so Frame::reserved is then more than Device::frameCharge of what it asked);
+//    but it joins one that a frame beside it holds (Reservation::beside), which stays for as long as it would wait.
 // Room. One rule decides a frame pool's room, for a whole request (an admission's parts, with the chunk it makes of the
 // queue's memory, if it makes one; or a placement's one chunk), under the device's lock. With `held` the pool's physical bytes (every chunk lent to a frame, idle, taken by a call,
 // reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit: each
@@ -1030,8 +1031,8 @@ struct SurfaceAnswer {
 // The bound, a share's or what is left (Budget::bound), counts that heap's memory alone, on a discrete GPU neither
 // staging nor readback memory. While it is lowered the device's reclaim thread reads the budget once a second; on a device
 // without one, each Device::reclaim its owner calls does. The bound is an
-// estimate's, so it refuses nothing for good: a frame larger than it waits until no other frame has memory of that
-// heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).
+// estimate's, so it refuses nothing for good: a frame larger than it, alone or with those its asker holds for the same
+// work (Reservation::beside), waits until no other frame has memory of that heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).
 // Refusals (the fourth form; Refusal, RoomTicket). Every refusing entry answers with a Refusal, returned with the
 // refusal: None, Wait with a ticket, OwnEvent naming the caller's own event, or Never. An attempt meets its obstacles
 // in its entry's order and the first one met names its ticket, which is called by that obstacle's events alone:
@@ -1178,6 +1179,8 @@ struct SurfaceAnswer {
 enum class FrameKind : uint8_t { Scratch, Stream, Readback, Textures };
 constexpr size_t kFrameKinds = 4;
 
+class Frame;
+
 struct Reservation {
     uint64_t scratch = 0, stream = 0, readback = 0, textures = 0;
     std::vector<std::shared_ptr<Surface>> surfaces;  // the surfaces the frame ends in
@@ -1198,6 +1201,11 @@ struct Reservation {
     // The frame's share of the queue's memory ("The queue's memory", above): what one graph of it places there, by kind.
     // Beside the parts above, never among them, nor in total().
     uint64_t queueScratch = 0, queueTextures = 0;
+    // The frames that its asker holds for the same work: a picture made of several. Where the system leaves new frames less than
+    // the limit, one that is larger waits until no other frame has memory (Room, "The system's budget"), and these are no
+    // others: they come back only once this one is admitted. Nor is a chunk of the queue's memory that one of them holds,
+    // whoever else holds it. Read during the call alone; empty: every frame is another's.
+    std::vector<std::shared_ptr<Frame>> beside = {};
     uint64_t total() const { return scratch + stream + readback + textures; }
     // Room for one more graph of the frame, whose need is `n`: the parts add up, and a share is the largest graph's, for
     // every graph begins at its start.

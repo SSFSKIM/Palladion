@@ -36,13 +36,14 @@ add_compile_options(
   "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-ffp-contract=off;-fno-fast-math>")
 
 # The build epoch. Raise it when objects or cache entries made earlier cannot be
-# trusted (2: depfiles that named other checkouts). It is part of every C/C++
+# trusted (2: depfiles that named other checkouts; 3: objects filed under another
+# text's key, PALLADION_SCCACHE_SHARED below). It is part of every C/C++
 # and Rust compile command, so every existing build directory recompiles all of
 # its objects in place on its next build and every compiler-cache entry made
 # before misses; and a build directory's Cargo target directory from another
 # epoch is removed here, at configure, which every build reaches first because
 # this file changed.
-set(PALLADION_BUILD_EPOCH 2)
+set(PALLADION_BUILD_EPOCH 3)
 add_compile_definitions("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:PALLADION_BUILD_EPOCH=${PALLADION_BUILD_EPOCH}>")
 set(_pld_epoch_stamp "${CMAKE_BINARY_DIR}/cargo/.pld-build-epoch")
 if(EXISTS "${CMAKE_BINARY_DIR}/cargo")
@@ -82,7 +83,7 @@ if(DEFINED CACHE{PALLADION_CONFIGURED_INSTALL} AND NOT PALLADION_CONFIGURED_INST
   # and this project's options stay.
   get_cmake_property(_pld_cache_vars CACHE_VARIABLES)
   foreach(v IN LISTS _pld_cache_vars)
-    if(NOT v MATCHES "^CMAKE_" AND NOT v MATCHES "^PALLADION_(SANITIZE|THREAD_SANITIZE|INSTALL|COMPILER|TEST_TIMEOUT)$")
+    if(NOT v MATCHES "^CMAKE_" AND NOT v MATCHES "^PALLADION_(SANITIZE|THREAD_SANITIZE|INSTALL|COMPILER|TEST_TIMEOUT|SCCACHE_SHARED)$")
       unset(${v} CACHE)
     endif()
   endforeach()
@@ -90,10 +91,15 @@ if(DEFINED CACHE{PALLADION_CONFIGURED_INSTALL} AND NOT PALLADION_CONFIGURED_INST
 endif()
 set(PALLADION_CONFIGURED_INSTALL "${PALLADION_INSTALL}" CACHE INTERNAL "")
 
-# Compiler cache (sccache): one server and cache per machine, shared by its checkouts. cmake/sccache-launch makes
-# the paths of a compile relative to the build directory, so a hit's dependency file leads to this checkout's own
-# headers. SCCACHE_BASEDIRS stays empty: it would share by the key alone and return the storing checkout's
-# dependency file, whose absolute paths leave a later change here unbuilt.
+# Compiler cache (sccache): one server and cache per machine. SCCACHE_BASEDIRS stays empty: it would share by the key
+# alone and return the storing checkout's dependency file, whose absolute paths leave a later change here unbuilt.
+#
+# PALLADION_SCCACHE_SHARED lets checkouts share what they compile: cmake/sccache-launch then makes the paths of a
+# compile relative to the build directory, so that a hit's dependency file leads to this checkout's own headers. Off
+# for now: sccache reads the headers for its key and the compiler reads them again later, so a header that changes in
+# between (a checkout, a sync) files the new text's object under the old text's key. By absolute paths only the
+# checkout it happened in can meet that object.
+option(PALLADION_SCCACHE_SHARED "Checkouts share compiled objects" OFF)
 # Compiles reach sccache through cmake/sccache-launch, which sends a niced gate
 # job's compiles to a niced server of their own.
 set(PALLADION_SCCACHE "${PALLADION_INSTALL_BIN}/sccache")
@@ -107,14 +113,19 @@ if(DEFINED ENV{PALLADION_SCCACHE_CACHE_SIZE})  # CI's smaller cache
 endif()
 file(RELATIVE_PATH _pld_source_from_binary "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}")
 string(REGEX REPLACE "/$" "" _pld_source_from_binary "${_pld_source_from_binary}")
+set(_pld_sccache_shared "")
+if(PALLADION_SCCACHE_SHARED)
+  set(_pld_sccache_shared
+    "PALLADION_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+    "PALLADION_BINARY_DIR=${CMAKE_BINARY_DIR}"
+    "PALLADION_SOURCE_FROM_BINARY=${_pld_source_from_binary}")
+endif()
 set(_pld_sccache_env
   "PALLADION_SCCACHE_BIN=${_pld_sccache_bin}"
   "SCCACHE_DIR=${PALLADION_ENV_SCCACHE_DIR}"
   "SCCACHE_SERVER_PORT=${PALLADION_ENV_SCCACHE_SERVER_PORT}"
   "SCCACHE_CACHE_SIZE=${_pld_cache_size}"
-  "PALLADION_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
-  "PALLADION_BINARY_DIR=${CMAKE_BINARY_DIR}"
-  "PALLADION_SOURCE_FROM_BINARY=${_pld_source_from_binary}"
+  ${_pld_sccache_shared}
   # Empty, not absent: a server already running falls back to the setting it was
   # started with.
   "SCCACHE_BASEDIRS="
