@@ -55,7 +55,7 @@ SEEN = {
     (140, 65): (0, 255, 0),
     (87, 50): (41, 148, 255),  # the hue above in the light of the grey below: held to a blue of 1
     (87, 57): (255, 255, 255),  # and over white it stays white
-    (94, 50): (173, 115, 81),
+    (94, 50): (193, 108, 57),
 }
 
 

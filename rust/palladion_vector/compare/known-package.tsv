@@ -7,6 +7,7 @@ commons/Hawaii_Island_topographic_map-fr.svg	Fine edges that many shapes share: 
 commons/Mercury__planet_.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
 commons/Saltwater_Limpet_Diagram-en.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
 fluentui-emoji/assets_Couch_and_lamp_Color_couch_and_lamp_color.svg	Edges of a clip and a filter in one place, which resvg draws jagged.
+suite/filters/feBlend/mode=hue.svg	A filter blends in linear light, and the renderer in encoded values.
 suite/filters/feBlend/mode=screen.svg	A filter blends in linear light, and the renderer in encoded values.
 suite/filters/feBlend/with-subregion-on-input-1.svg	A filter blends in linear light, and the renderer in encoded values.
 suite/filters/feBlend/with-subregion-on-input-2.svg	A filter blends in linear light, and the renderer in encoded values.
