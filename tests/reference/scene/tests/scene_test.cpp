@@ -1726,7 +1726,7 @@ struct Says : Written {
   explicit Says(std::function<Answered(const Told&)> say) : say(std::move(say)) {}
   Answered at(const Told& t) const override {
     const std::lock_guard<std::mutex> only(one);
-    told.push_back(t);
+    if (told.size() < 1u << 16) told.push_back(t);
     return say(t);
   }
 };
