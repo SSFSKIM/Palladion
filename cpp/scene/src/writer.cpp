@@ -3369,6 +3369,8 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     for (eval::FrameLight::Lamp& l : light.lamps) {
       const eval::NodePrep& p = prep(l.node);
       t.lamps.push_back({p.light, p.angular_size, p.width, p.height, p.two_sided, p.casts_shadows, std::move(l.value)});
+      if (o_.shaders)
+        if (const auto named = o_.shaders->lamps.find(l.node); named != o_.shaders->lamps.end()) t.lamps.back().named = named->second;
     }
     t.sky = std::move(light.sky);
     t.fill = std::move(light.fill);
@@ -3425,10 +3427,11 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in
   }
   if (p.shader >= 0) {
-    d.material.metalness = 0, d.material.roughness = 1, d.material.emission = {0, 0, 0};  // the shader's to say
+    d.material.emission = {0, 0, 0};
     d.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
       return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
     });
+    if (d.shader->point == S::ShaderPoint::SurfaceMaterial) d.material.metalness = 0, d.material.roughness = 1;  // the shader's to say
   }
   d.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
   if (d.domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing
@@ -3453,10 +3456,19 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
   const auto& color = n[P::LightColor];
   for (std::size_t c = 0; c < 3; ++c) a.color[c] = std::max(f32(color[c]), 0.f);
   // What a mist lets through is a power of its thickness: a ball that hides all of what lies behind it has no end of it.
-  const double opacity = clamp01(n.opacity), of = a.covers && a.kind != Density::Kind::Haze ? -std::log1p(-std::min(opacity, .9999)) : opacity;
+  const double opacity = clamp01(n.opacity), of = a.covers && a.kind != Density::Kind::Haze ? -std::log(1 - std::min(opacity, .9999)) : opacity;
   a.amount = f32(std::max(n[P::Strength][0], 0.) * of);
   a.shape[0] = a.kind == Density::Kind::Haze ? p.density.height : p.density.core;
   a.entity = p.entity;
+  if (a.kind == Density::Kind::Shader) {
+    a.color = {}, a.amount = f32(clamp01(n[P::Strength][0]) * opacity), a.shape[0] = float(p.density.divide);
+    a.boxed = p.density.boxed, a.low = p.density.low, a.high = p.density.high;
+    if (!(a.amount > 0)) return std::nullopt;
+    a.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
+      return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+    });
+    return a;
+  }
   if (!(a.amount > 0) || (!a.covers && a.color == Vec3{})) return std::nullopt;  // a NaN shows nothing
   return a;
 }

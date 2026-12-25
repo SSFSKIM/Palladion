@@ -432,8 +432,8 @@ struct Draw3 {
   std::optional<ValueColor> color_by;
   std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
   float cut = 0;                 // of a Cut's
-  /// The shader that gives its material at every point (ShaderPoint::SurfaceMaterial): then `material` is its base colour
-  /// alone. No FrameSnapshot holds one.
+  /// The shader that gives its look at every point (ShaderPoint::SurfaceMaterial or PaintedSurface): then `material` is its
+  /// base colour alone, and of a painted one the metal and the roughness of its highlight. No FrameSnapshot holds one.
   std::shared_ptr<const ShaderCall> shader;
   std::shared_ptr<const Copied> copied;  // null: drawn once. No FrameSnapshot holds one
   std::optional<SurfaceLines> lines;  // Kind::Kernel alone; no FrameSnapshot holds them
@@ -511,6 +511,18 @@ struct Card {
   Hash leaf;
 };
 
+/// What a cloud is made of, in a space of its own: balls, each (1 - r^2)^2 thick, that add up to no more than one where they
+/// lie in each other.
+struct Cloud {
+  struct Ball {
+    std::array<float, 3> at{};
+    float radius = 0;
+    bool operator==(const Ball&) const = default;
+  };
+  std::vector<Ball> balls;
+  Hash hash;  // cloud_hash's
+};
+
 /// Light or mist in the air, whose sum along any line of sight a formula gives (shaders/view3d/air.slang): a glow, a
 /// haze, a ball of a cloud. No FrameSnapshot holds one. Each is a simple shape in a space of its own, which `pose` places:
 /// Ball: (1 - r^2)^2 within the unit ball. Halo: 1 / (r^2 + a^2) there, less its value at the rim, a = shape[0]. Haze:
@@ -519,18 +531,25 @@ struct Card {
 /// Two go along the third axis from 0 to 1, times (1 - z^2)^2, and are light alone. Cone: round it, r = a at 0 and 1 at 1
 /// between them, a = shape[0], (1 - (d/r)^2)^2 / r^2 at the distance d from the axis; a beam where a is 1. Shaft: from -1 to 1 along
 /// the other two axes, with sides that rise smoothly within shape[0] of them.
+/// A Cloud has no such formula: `cloud` says what it is, and a kernel walks through it (shaders/view3d/bodies.slang).
 struct Density {
-  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4 };
+  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5, Shader = 6 };
   Kind kind = Kind::Ball;
   /// Mist covers what lies behind it, in its colour. Light only adds its own.
   bool covers = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::SceneReferred;
   Vec3 color{};      // linear: the radiance of something that emits it, or what is shown if display-referred
   /// Of light, how much of its colour a line of sight through the middle gets; of mist, its optical depth there. Of a
-  /// Haze, optical depth a metre.
+  /// Haze, optical depth a metre, and of a Cloud that where it is thickest.
   float amount = 0;
   std::array<float, 2> shape{};
   std::vector<Pose> pose;  // per shutter step
+  std::shared_ptr<const Cloud> cloud;
+  /// Of a Shader: what draws it (ShaderPoint::AlongRay), and the box in its own space outside which it is nothing. shape[0] is
+  /// how many pixels a line of sight stands for along a side, and `amount` how much of it there is, to 1.
+  std::shared_ptr<const ShaderCall> shader;
+  bool boxed = false;
+  std::array<float, 3> low{}, high{};
   std::uint32_t entity = 0;
 };
 
@@ -564,6 +583,7 @@ struct Lamp {
   float width = 0, height = 0;
   bool two_sided = false, casts_shadows = true;
   Within<LampValue> value;
+  std::uint32_t named = 0;  // 1 + its place among the scene's suns and panels where a painted surface names it (ShaderCall::lamps), else 0
 };
 
 /// A Directional lamp that holds still.
@@ -603,6 +623,13 @@ struct Scene3 {
 
   /// Whether a frame with it has a 3D picture.
   bool shows() const { return !runs.empty() || !cards.empty() || !densities.empty(); }
+  bool clouds() const {
+    return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.kind == Density::Kind::Cloud; });
+  }
+  /// Whether a kernel walks through something in it.
+  bool bodies() const {
+    return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.kind == Density::Kind::Cloud || a.kind == Density::Kind::Shader; });
+  }
   bool lights_air() const {
     return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.domain == schema::RadiometricDomain::SceneReferred; });
   }
@@ -771,6 +798,7 @@ struct ShaderCall {
   /// A FrameFilter's reach, not below 0.
   schema::ReachUnit reach_unit = schema::ReachUnit::Frame;
   float reach = 0;
+  std::vector<std::uint32_t> lamps;  // of a PaintedSurface: Lamp::named of those it names, in its order; one may give no light now
   std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
   bool finite = true;        // whether the scene gave it finite numbers alone; else no frame has it. In no hash
   Hash hash;
@@ -778,6 +806,10 @@ struct ShaderCall {
 
 /// The calls that give a frame's surfaces their material (Draw3::shader), each once, in the order of the first draw that wears it.
 std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
+/// And of what shaders draw in space.
+std::vector<std::shared_ptr<const ShaderCall>> space_calls(const Scene3&);
+/// Whether a draw's shader is told how much light arrives (IPaintedSurface).
+inline bool answers_light(const Draw3& d) { return d.shader && d.shader->point == schema::ShaderPoint::PaintedSurface; }
 /// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).
 ///
 /// `content` is what lies below the layer's node, in the node's own space: draws that are each Direct, in paint order,

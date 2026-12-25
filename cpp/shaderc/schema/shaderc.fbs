@@ -13,6 +13,7 @@ table Compile {
   frame_height:double; // in the frame's units
   metal:bool;          // beside the SPIR-V
   material:bool;       // a surface's
+  space:bool;          // something in space
 }
 
 table Field {
@@ -44,7 +45,8 @@ table Compiled {
   /// Of a type that runs in several passes, its `passes` and `size` as SPIR-V, with its lines (passes.h). Empty for one
   /// that runs once.
   passes:[ubyte];
-  reads:uint;       // what of the mesh a material reads (palladion.shader's kReads*)
+  reads:uint;       // what of the mesh a surface's shader reads (palladion.shader's kReads*)
+  lamps:ubyte;      // how many lamps a painted surface is told of apart
 }
 
 /// What a shader is tried on.
@@ -82,6 +84,8 @@ table Check {
   frame_height:double;      // Compile's
   operations:ulong;         // Compiled's
   reads:uint;               // Compiled's
+  lamps:ubyte;              // Compiled's
+  box:[float];              // of something in space, in its own space: its least three coordinates and its greatest; none: everywhere
 }
 table Checked { messages:[Message]; steps:ulong; runs:uint; }
 

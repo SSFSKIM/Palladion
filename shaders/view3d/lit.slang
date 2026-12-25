@@ -7,7 +7,7 @@ import palladion.shader;
 #endif
 #include "lamps_of.slang"
 
-struct Arriving : IArriving {
+struct ArrivesAt : IArriving {
     LampShares shares;
     Surface at;
     int2 p;
@@ -47,6 +47,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
         // Past the room for the others the frame is drawn again.
         const uint4 words = f.index == kFirstSurface ? lit->materialFirst.Load(int3(p, 0)) : f.index < lit->materialRoom ? lit->materialRest[f.index] : 0u;
         const MaterialRecord r = unpackMaterial(words, normal);
+        if (r.alone) return float4(roundHalf3(r.emitted), r.shown ? 0.0 : 1.0);
         d.base.rgb = r.base, d.params.x = r.metal, d.emission = float4(r.emitted, r.roughness);
         open = r.open, spread = r.spread;
         if (r.bent) normal = towardsViewer(r.normal, toEye), leans = true;
@@ -56,7 +57,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
 #ifdef VIEW_MATERIALS
     s.width = widthInPixel(s.width, 0.0, spread);
 #endif
-    const Arriving arriving = { lit->shares, f, p, leans };
+    const ArrivesAt arriving = { lit->shares, f, p, leans };
     return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, open, arriving)), 1.0);
 }
 
