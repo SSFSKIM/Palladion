@@ -12,6 +12,7 @@ import numpy as np
 from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 
+from .fields import FieldColumn
 from .nodes import Prop, Tracker
 
 P = fb.PropertyId
@@ -41,8 +42,8 @@ class ShaderValue(Tracker):
 
 class Shader(Tracker):
     """The type `type_of` of `source` (pairs of a path and its text, the type's own file first), called with its
-    ShaderValue children, `textures` (by field: another Shader that makes one, or pixels, height by width by 4 bytes of
-    encoded sRGB and straight alpha) and `samplers` (by field). With a `size` it makes a texture, and with `material` it is
+    ShaderValue children, `textures` (by field: another Shader that makes one, a column of a SampledField, or pixels, height
+    by width by 4 bytes of encoded sRGB and straight alpha) and `samplers` (by field). With a `size` it makes a texture, and with `material` it is
     what surfaces are made of; else it is done to a picture, and `value` is then its reach, where it states one, in
     `reach_unit`."""
 
@@ -57,9 +58,9 @@ class Shader(Tracker):
         self.textures, self.samplers = dict(textures or {}), dict(samplers or {})
         self.size, self.material, self.reach_unit = size, material, reach_unit
 
-    def makers(self) -> list[Shader]:
-        """The shaders whose textures it reads."""
-        return [t for t in self.textures.values() if isinstance(t, Shader)]
+    def makers(self) -> list[Tracker]:
+        """The nodes whose textures it reads: shaders, and numbers on a grid."""
+        return [t.field if isinstance(t, FieldColumn) else t for t in self.textures.values() if not isinstance(t, np.ndarray)]
 
 
 def source_bytes(files) -> bytes:
@@ -126,7 +127,10 @@ def write(emitter, n) -> tuple[int, int]:
                                     (fb.ImageDataAddPixels, t.reshape(-1))], fb.ImageDataEnd))
         fb.ShaderTextureStart(b)
         fb.ShaderTextureAddField(b, field)
-        if image is None:
+        if isinstance(t, FieldColumn):
+            fb.ShaderTextureAddNode(b, emitter.node_index[id(t.field)])
+            fb.ShaderTextureAddColumn(b, t.index)
+        elif image is None:
             fb.ShaderTextureAddNode(b, emitter.node_index[id(t)])
         else:
             fb.ShaderTextureAddImage(b, fb.CreateResourceRef(b, image))

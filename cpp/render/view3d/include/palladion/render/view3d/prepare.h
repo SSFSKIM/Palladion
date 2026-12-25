@@ -15,6 +15,7 @@
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/regions/regions.h"
 #include "palladion/render/view3d/abi.h"
+#include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/resources.h"
 #include "palladion/scene/description.h"
 
@@ -162,14 +163,17 @@ struct DrawList {
 
   // Throws std::invalid_argument on a surface whose leaves disagree with the shutter.
   static DrawList of(const scene::Scene3&, std::uint32_t steps3d);
-  // Whether of() gives this for a frame, as far as these of its draws tell, which are its draws from `first` on: but for
+  // Whether films are drawn by themselves in this scene, as `films_taken` says of the list's.
+  static bool takes_films(const scene::Scene3&);
+  bool films_taken = true;
+  // Whether of() gives this for a frame of a scene of which takes_films says the same, as far as these of its draws tell, which are its draws from `first` on: but for
   // `runs` and for `surfaces`, whose places in the products follow from the values of all of them.
   bool holds(std::uint32_t first, std::span<const scene::Draw3>) const;
   static std::vector<Surface> surfaces_of(const scene::Scene3&, std::uint32_t steps3d);  // as of()
 
  private:
   enum class Part : std::uint8_t { Opaque, Fading, FadingFilm, GlassFilm, Glass, Others, OtherFilm };
-  static Part part(const scene::Draw3&);
+  Part part(const scene::Draw3&) const;
   std::vector<Part> parts_;  // per draw
   std::vector<std::uint32_t> rows_;  // likewise: rows_of; empty where nothing is copied
 };
@@ -200,13 +204,17 @@ struct PreparedView {
     return step_places ? std::span(places).subspan(std::min<std::size_t>(step, places.size() / step_places - 1) * step_places, step_places) : std::span<const abi::Place>{};
   }
   abi::Look look(const scene::Scene3&, std::uint32_t draw) const;  // wherever it lies
-  std::vector<std::uint32_t> display;  // a bit for each draw, the cards' too
+  // Where the air holds light or mist: the number after those of all draws, which stands for its shown light among a pixel's
+  // see-through things (air.slang), else 0; and air_look (air.h).
+  std::uint32_t air_draw = 0, air_look = 0;
+  std::vector<std::uint32_t> display;  // a bit for each draw, the cards' too, and for the air's
 
-  // Per entry of `steps`: one that is nobody's, so that 0 names none; every card's, every card's depth plane, each visible
+  // Per entry of `steps`: one that is nobody's, so that 0 names none; every card's, and the air's; every card's depth plane, each visible
   // glyph's map, the colours of the surfaces coloured by value, each list once, and the images on surfaces (abi.h,
   // SurfaceImage), kImagesARecord to a record.
   std::uint32_t record_count = 0;
   std::vector<DrawRecord> records;
+  std::uint32_t planes() const { return 1 + draw_count - std::uint32_t(list->meshes.size()) + (air_draw ? 1 : 0); }  // the first card's
   const DrawRecord& card(std::uint32_t step, std::uint32_t draw) const { return records[std::size_t(step) * record_count + 1 + draw - list->meshes.size()]; }
 
   // The draws with images on them, and the first entry of each. What an entry holds of the image itself, and of where the
@@ -217,7 +225,7 @@ struct PreparedView {
   std::vector<Images> images;
 
   std::shared_ptr<const DrawList> list;
-  std::vector<std::uint32_t> entities;  // one slot per card Draw2, whose numbers follow those of the 3D draws, list->entities
+  std::vector<std::uint32_t> entities;  // one slot per card Draw2, whose numbers follow those of the 3D draws, list->entities; and one for the air
   bool double_sided(std::uint32_t draw) const { return draw >= list->flags.size() || (list->flags[draw] & kFlagDoubleSided); }
 
   struct Card {
