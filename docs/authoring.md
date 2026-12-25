@@ -903,12 +903,15 @@ meet  = who + .35               # Mia feels it: their eyes meet
 gives = meet + 1.2              # Lena holds it out
 takes = gives + .5              # Mia's fingers are on it
 goes  = takes + .8              # Lena's hand is back; it set out when Mia had it
+to_lena, to_mia = ({"at": who_["head"], "by": (0, -.5, 0), "head": .7} for who_ in (lena, mia))
+pinch = {"at": biscuit, "with": "pinch", "palm": "down", "fingers": {"in": 1, "forward": .4}, "holds": biscuit}
 
 scene.play(
-    P.Act(mia, {look: {"gaze": biscuit}, reach: {"right hand": {"at": plate, "by": (.06, 0, .02)}}, meet: {"gaze": lena["head"], "blink": False, "brows": "up"},
-                takes: {"gaze": biscuit, "right hand": {"at": biscuit, "with": "pinch", "holds": biscuit}}, takes + .9: {"right hand": {"at": "chest", "by": (0, -.08, 0)}}}),
-    P.Act(lena, {sees: {"gaze": {"at": plate, "head": "still"}}, who: {"gaze": mia["head"]}, meet + .6: {"left hand": {"at": biscuit, "with": "pinch", "holds": biscuit}},
-                 gives: {"left hand": {"at": (.1, -.42, .95)}, "gaze": mia["head"]}, goes: {"left hand": {"at": "left side"}}}))
+    P.Act(mia, {look: {"gaze": biscuit}, reach: {"right hand": {"at": plate, "by": (.07, 0, .04), "palm": "down", "fingers": "forward"}},
+                meet: {"gaze": to_lena, "blink": False, "brows": "up"}, meet + .5: {"right hand": {"at": "right side"}},
+                takes: {"gaze": biscuit, "right hand": pinch | {"by": (.035, 0, 0)}}, takes + .9: {"right hand": {"at": (.25, -.3, 1)}, "gaze": to_lena, "mouth": {"smile": .8}}}),
+    P.Act(lena, {sees: {"gaze": {"at": plate, "head": "still"}}, who: {"gaze": to_mia}, meet + .6: {"left hand": pinch | {"by": (-.035, 0, 0)}},
+                 gives: {"left hand": {"at": (.1, -.42, .95)}, "gaze": to_mia}, goes: {"left hand": {"at": "left side"}}}))
 ```
 
 - **Name the moments, each by what it answers.** Every time is a number that hangs on the one before it, and both acts use the same names. Then "she answers a quarter of a second later" is one number changed, and all that follows moves along.
