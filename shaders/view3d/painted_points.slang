@@ -1,7 +1,8 @@
-// What arrives at a point of a painted surface (palladion.shader's Arriving), for find_materials.slang, which writes it down for
+// What arrives at a point of a painted surface (palladion.shader's Arriving), for gather_painted.slang, which writes it down for
 // the kernels round the authors' code: no package's code knows how a frame keeps its lamps' shares or its light from all round.
 // How much arrives is arriving.slang's to say. The includer has SHADED.
 #pragma once
+#define PAINTED_POINTS
 #include "arriving.slang"
 
 static const uint kNoLamp = 255u;
@@ -30,7 +31,8 @@ Scattering seenFrom(Look d, float3 at, float3 normal, Footprint turns) {
 // All that arrives at surface `s` of pixel `p`, whose shader's point is `at`; `named`: the places of the lamps that its shader
 // names among the frame's, kNoLamp for one that gives no light now. What `uses` has no bit of is left 0.
 // Those lamps, of which the point has `lamps`, go to `to` at once.
-Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint uses, uint named, uint* to, uint lamps) {
+// Without `Fit` a share is what is kept for the surface, without a slope; `fits` is set where that isn't enough.
+Arriving arrivingAt<let Fit : bool>(Lit* lit, int2 p, Surface s, MaterialPoint at, uint uses, uint named, uint* to, uint lamps, inout bool fits) {
     Arriving o = nothingArrives();
     // Of all lamps: 1 is what the strongest alone gives a surface square to it.
     Near near = nearOf(lit);
@@ -48,7 +50,7 @@ Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint uses, ui
         if (!named_here) o.unshaded += light;
         if (!named_here && (falls <= 0.0 || (uses & kUsesTogether) == 0u)) continue;
         // None of a lamp that sends nothing this way, such as a panel seen from behind: its shares are 1, as of all that is not asked.
-        const Amount share = strong > 0.0 ? lampShare(lit, p, s, near, k) : Amount(0.0);
+        const Amount share = strong > 0.0 ? lampShare<Fit>(lit, p, s, near, k, fits) : Amount(0.0);
         if (falls > 0.0) {
             const float2 turns = float2(dot(at.normalX, way), dot(at.normalY, way)) * (facing > 0.0 ? strong : 0.0);
             sum += float3(falls * share.value, falls * share.slope + turns * share.value);
@@ -61,7 +63,7 @@ Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint uses, ui
         if (j < lamps && (named >> (8u * j) & 255u) == kNoLamp) writeArrivingLamp(to, j, Amount(0.0), 0.0, -at.normal);
     const float one = strongest > 0.0 ? 1.0 / strongest : 0.0;
     o.together = Amount(sum.x * one, sum.yz * one);
-    if ((uses & kUsesOpen) != 0u) o.open = openness(lit, p, s, near);
+    if ((uses & kUsesOpen) != 0u) o.open = openness<Fit>(lit, p, s, near, fits);
     if ((uses & kUsesAround) != 0u) o.around = aroundLight(lit, p, s, at.normal);
     if ((uses & (kUsesRest | kUsesHighlight | kUsesShine)) == 0u) return o;
     const Look d = lookOf(chunkOf(SHADED, s.triangle));
@@ -72,7 +74,7 @@ Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint uses, ui
     if ((uses & kUsesHighlight) != 0u) o.highlight = highlight(lit, p, s, own);
     if ((uses & kUsesShine) != 0u && one > 0.0) {
         const Scattering x = seenFrom(d, at.position + at.positionX, normalize(at.normal + at.normalX), turns), y = seenFrom(d, at.position + at.positionY, normalize(at.normal + at.normalY), turns);
-        o.shine = shine(lit, p, s, near, own, x, y) * one;
+        o.shine = shine<Fit>(lit, p, s, near, own, x, y, fits) * one;
     }
     return o;
 }

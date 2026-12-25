@@ -181,10 +181,12 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("shading", "#pragma once\n#include \"palladion/mirrored.slang\"\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "images", "surface_image", "find_materials", "painted_points"):
+    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "images", "surface_image", "find_materials", "painted_points", "painted_asks", "through_surface"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
     emit("find_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "find_materials.slang").read_text())
+    emit("gather_painted", "#define VIEW_PAINTED\n" + (here / "gather_painted.slang").read_text())
+    emit("gather_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "gather_painted.slang").read_text())
     emit("worn_through", (here / "worn_through.slang").read_text())
     emit("through", (here / "through.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")

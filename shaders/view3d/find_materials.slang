@@ -1,7 +1,7 @@
 // The points of a view's surfaces that wear a package's material, for the kernels round the authors' code (engine.materials;
 // palladion/graph/material_points.slang has the layout): eight by eight pixels a group, whose points of one material lie one
 // after another, in runs of at most 64. VIEW_PAINTED: for a frame where some of them are painted surfaces', whose points are
-// followed by what arrives there; the view's Lit lies before its Shaded then. VIEW_THROUGH: of a view's see-through fragments
+// followed by room for what arrives there (gather_painted.slang). VIEW_THROUGH: of a view's see-through fragments
 // (through.slang) in the place of its pixels, 256 of the list a group.
 import palladion.shader;
 import palladion.graph.material_points;
@@ -11,12 +11,8 @@ import palladion.gpu.bump;
 #include "half16.slang"
 #define SHADED g.shaded
 #include "shade.slang"
-#ifdef VIEW_PAINTED
-#include "lamps_of.slang"
-#include "painted_points.slang"
-#else
 #include "surfaces.slang"
-#endif
+#include "painted_asks.slang"
 
 // A material's runs lie in slabs of 1 << shift, each drawn by dispatches of its own, 64 groups to a row.
 struct Code {
@@ -48,7 +44,6 @@ struct Find {
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
 };
-static const uint kTables = 8u;
 [[vk::push_constant]] ConstantBuffer<Find> g;
 
 Surfaces surfacesOf() { const Surfaces v = { g.rest, g.k, g.s, g.more }; return v; }
@@ -108,41 +103,7 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
 }
 
 #ifdef VIEW_THROUGH
-struct TrianglesOf : IDrawOf {
-    uint draw(uint triangle) { return drawOf(SHADED, triangle); }
-}
-// A see-through fragment as a surface: its triangle's plane, and its point in the middle of its samples.
-Surface throughSurface(ThroughEntry e, uint index) {
-    Surface s;
-    s.triangle = e.triangle, s.index = index, s.samples = s.seen = e.samples, s.lit = true;
-    float2 sum = 0.0;
-    [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
-        if ((e.samples >> k & 1u) != 0u) sum += kSurfaceSamples[k];
-    s.place = sum / float(max(countbits(e.samples), 1u));
-    const Chunk chunk = chunkOf(SHADED, e.triangle);
-    const Placed place = placeOf(chunk);
-    const Corners t = cornersOf(e.triangle, chunk, place);
-    const float3 w = t.shares(float2(e.pixel & 0xffffu, e.pixel >> 16) + s.place, pictureSize()), at = place.point(t.point(w));
-    const float3 eye = SHADED->step[0].camPos.xyz - at, flat = place.normal(cross(t.pb - t.pa, t.pc - t.pa));
-    s.depth = dot(eye, SHADED->step[0].camBack.xyz);
-    s.flat = flat / max(length(flat), 1e-30);
-    if (dot(s.flat, SHADED->step[0].camPos.w > 0.5 ? eye : SHADED->step[0].camBack.xyz) < 0.0) s.flat = -s.flat;
-    const float3 n = place.normal(t.normal(w));
-    s.normal = n / max(length(n), 1e-30);
-    if (t.front == place.mirrored) s.normal = -s.normal;
-    return s;
-}
-// What arrives at it: as much as at its pixel's nearest of its class, where it is on that; and else all.
-Arriving throughArriving(int2 p, Surface s, MaterialPoint at, uint uses, uint named, uint* to, uint lamps) {
-    Lit* lit = litOf(g.shaded);
-    const Chunk chunk = chunkOf(SHADED, s.triangle);
-    const uint glass = (chunk.looks & kFlagGlass) != 0u ? 1u : 0u;
-    Surface found;
-    const TrianglesOf whose = {};
-    if ((lit->kinds & kFrontLit << glass) != 0u && frontSurface(frontOf(lit)->surfaces[glass], lit->camera, whose, p, chunk.draw, s.samples, at.position, found))
-        return arrivingAt(litOfFront(lit, glass), p, found, at, uses, named, to, lamps);
-    return arrivingAt(lit, p, s, at, uses, named, to, lamps);
-}
+#include "through_surface.slang"
 static const uint kAcross = 32768u;  // groups in a row
 #endif
 
@@ -235,10 +196,9 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             const MaterialPoint at = pointOf(s, p, reads, look[k] - 1u);
             const uint worn = isCopy(SHADED, s.triangle) ? g.tables[4] + chunkOf(SHADED, s.triangle).place : look[k] - 1u;
             writeMaterialPoint(to, reads, target, worn, at);
-#ifdef VIEW_THROUGH
-            if (painted) writeArriving(to + own, throughArriving(p, s, at, c.reads, g.tables[g.tables[1] + g.looks + look[k] - 1u], to + own, lamps));
-#elif defined(VIEW_PAINTED)
-            if (painted) writeArriving(to + own, arrivingAt(litOf(g.shaded), p, s, at, c.reads, g.tables[g.tables[1] + g.looks + look[k] - 1u], to + own, lamps));
+#ifdef VIEW_PAINTED
+            const PaintedAsk ask = { p, k, kNone };
+            if (painted) writePaintedAsk(to + own, ask);
 #endif
         }
         GroupMemoryBarrierWithGroupSync();

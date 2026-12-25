@@ -1,0 +1,84 @@
+// What arrives at the points of painted surfaces (palladion.shader's Arriving), over the runs that find_materials.slang lists, and
+// before the authors' code reads it there. The light is asked for here and not where the points are found, so that what a point
+// says of itself may go before the light: a place of its own that it is lit at (shadows/placed.slang).
+//
+//   csGather  every painted point. One whose lamps' shares are uneven round about goes on a list
+//   csFitted  those: their shares are fitted to what is round them (arriving.slang), 32 neighbours for a lamp. Apart, since in one
+//             kernel all the points of a group would wait for those that need it, and there is one along every edge of a shadow
+//
+// VIEW_THROUGH: of a view's see-through fragments.
+import palladion.shader;
+import palladion.graph.material_points;
+#include "palladion/msaa.slang"
+#include "scene_types.slang"
+#include "half16.slang"
+#define SHADED g.shaded
+#include "shade.slang"
+#include "lamps_of.slang"
+#include "painted_points.slang"
+#include "painted_asks.slang"
+#ifdef VIEW_THROUGH
+#include "through_surface.slang"
+#endif
+
+struct Slab { uint x; Atomic<uint> y; uint z; Atomic<uint> runs; };  // find_materials.slang's; of csFitted, how many points
+struct Gather {
+    Shaded* shaded;
+    uint* tables;          // find_materials.slang's
+    uint* points;
+    MaterialRun* runs;     // the slab's first
+    Slab* slab;            // its own dispatch; for csGather alone
+    MaterialView* view;
+    MaterialLook* looks;
+    Slab* fit;             // csFitted's
+    uint* fits;            // where in `points` each of its points is
+    ThroughEntry* entries; // VIEW_THROUGH
+};
+[[vk::push_constant]] ConstantBuffer<Gather> g;
+
+// Whether it needs a fit, where `Fit` is false.
+bool gathered<let Fit : bool>(uint* from) {
+    MaterialLook look = g.looks[from[1] & 0x7fffffffu];
+    const uint told = codeReads(g.tables, look.code), reads = told & 255u, lamps = told >> 8 & 15u;
+    uint* to = from + materialPointWords(reads);
+    const PaintedAsk ask = readPaintedAsk(to);
+    MaterialPoint at = readMaterialPoint(from, reads, g.view, look);
+    at.position -= g.view->scene;
+    Lit* lit = litOf(g.shaded);
+    bool fits = false;
+#ifdef VIEW_THROUGH
+    const uint index = from[0] & ~kOfRest;
+    const Surface s = throughSurface(g.entries[index], index);
+    const Arriving light = throughArriving<Fit>(ask.pixel, s, at, told, look.lamps, to, lamps, fits);
+#else
+    const Arriving light = arrivingAt<Fit>(lit, ask.pixel, surfaceAt(lit->surfaces, ask.pixel, ask.surface), at, told, look.lamps, to, lamps, fits);
+#endif
+    writeArriving(to, light);
+    return fits;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csGather(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
+    const uint n = group.x + 64u * group.y;
+    if (n >= g.slab->runs.load()) return;
+    const MaterialRun run = g.runs[n];
+    if (i >= run.count) return;
+    const uint told = codeReads(g.tables, g.looks[g.points[run.first + 1u] & 0x7fffffffu].code);
+    const uint at = run.first + i * (materialPointWords(told & 255u) + arrivingWords(told >> 8 & 15u));
+    // The ask lies where the answer goes: it is kept for the second time.
+    uint* to = g.points + at + materialPointWords(told & 255u);
+    const uint ask[kAskWords] = { to[0], to[1] };
+    if (!gathered<false>(g.points + at)) return;
+    for (uint k = 0u; k < kAskWords; ++k) to[k] = ask[k];
+    const uint place = g.fit->runs.add(1u);
+    g.fits[place] = at;
+    if ((place & 4095u) == 0u) g.fit->y.add(1u);  // 64 groups to a row
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csFitted(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
+    const uint n = 64u * (group.x + 64u * group.y) + i;
+    if (n < g.fit->runs.load()) gathered<true>(g.points + g.fits[n]);
+}
