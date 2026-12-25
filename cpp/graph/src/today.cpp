@@ -414,7 +414,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       for (auto& in : mirrors) {
         of.emplace_back();
         if (in.empty()) continue;
-        in.push_back({need});
+        in.push_back({need}), in.push_back(&in == &mirrors[0] ? std::vector<Input>{lights[0]} : std::vector<Input>{});
         of.back().push_back(Input::of(b.add("engine.lens.mirrors", {Value::of(view.hash), Value::of(s3.hash), Value::u32(first), Value::u32(steps / 2)}, std::move(in))));
       }
       const NodeRef seen = b.add("engine.lens", {Value::f32s(view.background), Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)}, std::move(of));

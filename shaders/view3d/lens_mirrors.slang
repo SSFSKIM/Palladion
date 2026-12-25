@@ -23,7 +23,7 @@ struct MirrorFrame {  // lens_mirrors.cpp's
     float radius;           // of the lens, in the world
     uint things;            // whether what is mirrored of things is looked up too: then the light, where it stands and whose it is are written
     uint asked;             // three of the points that lie round the lens's middle, 4 bits each: they are asked first
-    uint pad;
+    uint seen;              // whether the view's light is there to be compared with
     float4 points[4];       // two each: of the lens, right and down of a unit disc, about which every k-th place of lens.slang lies
 };
 struct Mirrors {
@@ -34,14 +34,16 @@ struct Mirrors {
     uint2 size;
     DescriptorHandle<WTexture2D<float4>> light;  // and how far M or the shutter takes it from its surface, px
     DescriptorHandle<WTexture2D<uint4>> place;   // halves: M by columns; its way from here to where it is when the shutter opens, and when it closes
-    DescriptorHandle<WTexture2D<float4>> tint, turn0, turn1;  // the light itself from the middle of the lens; and how much brighter, or less so, from each of the points
-    DescriptorHandle<WTexture2D<float2>> when;   // and from the middle, when the shutter opens and when it closes
+    DescriptorHandle<RWTexture2D<float4>> tint, turn0, turn1;  // the light itself from the middle of the lens; and how much brighter, or less so, from each of the points
+    DescriptorHandle<RWTexture2D<float2>> when;   // and from the middle, when the shutter opens and when it closes
     DescriptorHandle<WTexture2D<uint>> whose;    // the draw, one more, 16 bits up, and the normal; 0: nothing is apart
+    DescriptorHandle<Texture2D<float4>> seen;    // the view's light; nothing for a layer
+    uint* left;             // the pixels that are looked at one by one: groups of a dispatch, how many, and x | y << 16 of each
 };
 [[vk::push_constant]] ConstantBuffer<Mirrors> g;
 
 float brightness(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
-struct Mirrored { float3 light; float near; };
+struct Mirrored { float3 light; float near; uint gives; };  // `gives`: the lamps that give some of it
 struct Arrives { float share[9]; float3 about; Opens opens; bool some; };  // of each lamp, and of the sky: what the surface has of them wherever it is seen from
 Arrives arrivesAt(Lit* lit, Scattering s, Arriving arriving) {
     Arrives o = {};
@@ -53,7 +55,7 @@ Arrives arrivesAt(Lit* lit, Scattering s, Arriving arriving) {
     return o;
 }
 // Of the sky and of the lamps, and one over how far off that stands, a mean by light. What comes from all sides alike stays with the surface.
-Mirrored mirroredBy(Lit* lit, Scattering s, float open, Arrives arrives) {
+Mirrored mirroredBy(Lit* lit, Scattering s, float open, Arrives arrives, uint lamps_ = ~0u) {  // of these lamps
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     const bool round = (lit->kinds & 1u << kLampSky) != 0u;
     AroundLight* around = (AroundLight*)(lamps + lit->lamps);
@@ -73,10 +75,12 @@ Mirrored mirroredBy(Lit* lit, Scattering s, float open, Arrives arrives) {
     }
     float near = 0.0;
     for (uint k = 0; k < lit->lamps; ++k) {
+        if ((lamps_ >> min(k, 31u) & 1u) == 0u) continue;
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k]);
         if (one.cosine <= 0.0) continue;
         const float3 light = one.mirroredPart() * arrives.share[min(k, 8u)];
         o.light += light;
+        if (brightness(light) > 1e-4) o.gives |= 1u << min(k, 31u);
         if (lamps[k].kind == kLampRectangle) near += brightness(light) / max(length(lamps[k].at - s.position), 1e-6);
     }
     o.near = near / max(brightness(o.light), 1e-9);
@@ -141,78 +145,205 @@ Moved movedTo(uint e, uint set, SurfaceCamera camera, float3 position, float3 no
 static const float kNarrow = 0.15, kSlight = 0.03;
 float2 pointOf(uint k) { return k % 2u == 0u ? g.frame->points[k / 2u].xy : g.frame->points[k / 2u].zw; }
 
+// What a pixel's first surface mirrors of the lamps and of the sky, from the middle of the lens and of the shutter; how much brighter it does from
+// each of the points and at the shutter's ends. And what was found on the way there.
+struct Shines { float3 tint; float turns[8]; float2 when; };
+struct Seen_ {
+    Surface f;
+    Scattering s;
+    Mirrored shows;
+    Moved moved[2];
+    float2 px;
+    float distance, wide;
+    uint draw;
+    bool bending, moving;
+};
+bool shines(int2 p, out Shines o, out Seen_ v) {
+    o = {}; v = {};
+    Lit* lit = litOf(g.shaded);
+    MirrorFrame* at = g.frame;
+    if (surfaceCount(lit->surfaces, p) == 0u) return false;
+    const Surface f = surfaceAt(lit->surfaces, p, 0u);
+    if (!f.lit) return false;
+    Look d;
+    bool leans;
+    float open;
+    const Scattering s = scatteringOf(lit, f, p, d, leans, open);
+    if (wearsShader(d)) return false;
+    const SurfaceCamera camera = *lit->camera;
+    const float distance = length(s.position - camera.origin);
+    const uint draw = drawOf(g.shaded, f.triangle), set = setsOf(g.posed)[draw];
+    const bool bending = bends(set), moving = !bending && posesIn(set) > 1u;
+    // Where the lobe is wider than the lens looks from the surface, what is mirrored stays with it; and so with what the shutter turns.
+    const float wide = max(2.0 * s.width, 1e-5), sees = at->radius / distance / wide;
+    if (sees <= kNarrow && !moving) return false;
+    const Arriving arriving = { lit->shares, f, p, leans };
+    const Arrives arrives = arrivesAt(lit, s, arriving);
+    const Mirrored shows = mirroredBy(lit, s, open, arrives);
+    const float bright = brightness(shows.light), much = saturate(d.base.a);  // of glass, what its layer has
+    if (bright < 1e-5) return false;
+    const float2 px = float2(p) + f.place;
+    v.f = f; v.s = s; v.shows = shows; v.px = px; v.distance = distance; v.wide = wide; v.draw = draw; v.bending = bending; v.moving = moving;
+    if (moving) for (uint e = 0; e < 2u; ++e) {
+        v.moved[e] = movedTo(e, set, camera, s.position, s.normal, px, f.depth);
+        Scattering then = s;
+        then.position = v.moved[e].at; then.normal = v.moved[e].turned(s.normal);
+        then.toEye = normalize(v.moved[e].eye - then.position); then.nv = viewCosine(then.normal, then.toEye);
+        if (length(reflect(-then.toEye, then.normal) - reflect(-s.toEye, s.normal)) > kNarrow * wide) o.when[e] = brightness(mirroredBy(lit, then, open, arrives).light) - bright;
+    }
+    // Three points first: where they and the middle lie on one plane, the others do too. And a lamp that none of these see gives the others nothing.
+    if (sees > kNarrow) {
+        const float3 right = normalize(camera.across) * at->radius, down = normalize(camera.down) * at->radius;
+        uint left = 255u, gives = shows.gives;
+        for (uint n = 0; n < 8u && left != 0u; ++n) {
+            const uint k = n < 3u ? at->asked >> 4u * n & 15u : firstbitlow(left);
+            left &= ~(1u << k);
+            const float2 to = pointOf(k);
+            Scattering then = s;
+            then.toEye = normalize(camera.origin + right * to.x + down * to.y - s.position);
+            then.nv = viewCosine(then.normal, then.toEye);
+            const Mirrored there = mirroredBy(lit, then, open, arrives, n < 3u ? ~0u : gives);
+            gives |= there.gives;
+            o.turns[k] = brightness(there.light) - bright;
+            if (n == 2u) {
+                const uint3 of = uint3(at->asked & 15u, at->asked >> 4u & 15u, at->asked >> 8u & 15u);
+                const float2 a = pointOf(of.x), b = pointOf(of.y) - a, c = pointOf(of.z) - a;
+                const float over = 1.0 / (b.x * c.y - b.y * c.x), e = o.turns[of.y] - o.turns[of.x], h = o.turns[of.z] - o.turns[of.x];
+                const float2 rises = float2(e * c.y - h * b.y, h * b.x - e * c.x) * over;
+                if (abs(o.turns[of.x] - dot(rises, a)) > kSlight * bright) continue;
+                for (uint m = 0; m < 8u; ++m) if ((left >> m & 1u) != 0u) o.turns[m] = o.turns[of.x] + dot(rises, pointOf(m) - a);
+                break;
+            }
+        }
+    }
+    o.tint = shows.light;
+    for (uint k = 0; k < 8u; ++k) o.turns[k] *= much;
+    o.when *= much;
+    return true;
+}
+void store(int2 p, bool some, Shines o) {
+    g.tint.Store(p, some ? float4(roundHalf3(o.tint), 1.0) : float4(0));
+    if (!some) return;
+    g.turn0.Store(p, float4(o.turns[0], o.turns[1], o.turns[2], o.turns[3]));
+    g.turn1.Store(p, float4(o.turns[4], o.turns[5], o.turns[6], o.turns[7]));
+    g.when.Store(p, o.when);
+}
+
+// Of each 2 x 2 pixels the first. Of the others those between such that are of one draw and show nearly the same have a mean of it, where the view
+// shows them as bright as these; and the rest are looked at one by one.
+static const float kAlike = 0.15;
+static const uint kRow = 256u;  // the groups of the dispatch over the rest lie in rows of so many
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csLead(uint3 i : SV_DispatchThreadID) {
+    const int2 p = int2(2u * i.xy);
+    if (any(p >= int2(g.size))) return;
+    Shines o;
+    Seen_ v;
+    const bool some = shines(p, o, v);
+    store(p, some, o);
+}
+groupshared uint groupLeft[2];
+groupshared uint groupFirst;
+uint drawAt(int2 p) {
+    const Surfaces v = litOf(g.shaded)->surfaces;
+    return surfaceCount(v, p) == 0u ? ~0u : drawOf(g.shaded, surfaceAt(v, p, 0u).triangle);
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csSpread(uint3 i : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
+    if (lane < 2u) groupLeft[lane] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    const int2 p = int2(i.xy);
+    bool mine = all(i.xy < g.size) && any((i.xy & 1u) != 0u);
+    if (mine) {
+        const uint draw = drawAt(p);
+        const int2 first = p & ~1, more = p & 1;
+        const uint n = (1u + uint(more.x)) * (1u + uint(more.y));
+        bool same = true, some = false, none = false;
+        float4 tint = 0.0, lo0 = 1e9, hi0 = -1e9, lo1 = 1e9, hi1 = -1e9, sum0 = 0.0, sum1 = 0.0;
+        float2 lo2 = 1e9, hi2 = -1e9, sum2 = 0.0;
+        float bright = 0.0, seen = 0.0;
+        for (uint k = 0; k < n && same; ++k) {
+            const int2 q = first + 2 * (more.x == 0 ? int2(0, int(k)) : int2(int(k & 1u), int(k >> 1u)));
+            if (any(q >= int2(g.size)) || drawAt(q) != draw) { same = false; break; }
+            const float4 t = g.tint.Load(q);
+            if (t.a <= 0.0) { none = true; continue; }
+            some = true;
+            const float4 a = g.turn0.Load(q), b = g.turn1.Load(q);
+            const float2 c = g.when.Load(q);
+            lo0 = min(lo0, a); hi0 = max(hi0, a); lo1 = min(lo1, b); hi1 = max(hi1, b); lo2 = min(lo2, c); hi2 = max(hi2, c);
+            tint += t; sum0 += a; sum1 += b; sum2 += c;
+            bright = max(bright, brightness(t.rgb));
+            if (g.frame->seen != 0u) seen += brightness(g.seen.Load(int3(q, 0)).rgb);
+        }
+        if (draw == ~0u) { mine = false; g.tint.Store(p, float4(0)); }
+        else if (same && !(some && none)) {
+            const float4 a = hi0 - lo0, b = hi1 - lo1;
+            const float2 c = hi2 - lo2;
+            const float most = max(max(max(a.x, a.y), max(a.z, a.w)), max(max(max(b.x, b.y), max(b.z, b.w)), max(c.x, c.y)));
+            const float by = 1.0 / float(n);
+            if (!some) { mine = false; g.tint.Store(p, float4(0)); }
+            else if (most < kAlike * bright && (g.frame->seen == 0u || abs(brightness(g.seen.Load(int3(p, 0)).rgb) - seen * by) < kAlike * max(bright, seen * by))) {
+                mine = false;
+                g.tint.Store(p, tint * by); g.turn0.Store(p, sum0 * by); g.turn1.Store(p, sum1 * by); g.when.Store(p, sum2 * by);
+            }
+        }
+        if (mine) InterlockedOr(groupLeft[lane >> 5u], 1u << (lane & 31u));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const uint2 left = uint2(groupLeft[0], groupLeft[1]);
+    const uint all = countbits(left.x) + countbits(left.y);
+    if (all == 0u) return;
+    if (lane == 0u) {
+        uint n;
+        InterlockedAdd(g.left[3], all, n);
+        const uint groups = (n + all + 63u) / 64u;
+        InterlockedMax(g.left[0], min(groups, kRow));
+        InterlockedMax(g.left[1], (groups + kRow - 1u) / kRow);
+        InterlockedMax(g.left[2], 1u);
+        groupFirst = n;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (mine) g.left[4u + groupFirst + (lane < 32u ? countbits(left.x & ((1u << lane) - 1u)) : countbits(left.x) + countbits(left.y & ((1u << (lane - 32u)) - 1u)))] = i.x | i.y << 16u;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csRest(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint n = 64u * (group.y * kRow + group.x) + lane;
+    if (n >= g.left[3]) return;
+    const uint at = g.left[4u + n];
+    const int2 p = int2(at & 0xffffu, at >> 16u);
+    Shines o;
+    Seen_ v;
+    const bool some = shines(p, o, v);
+    store(p, some, o);
+}
+
+// Every pixel, with where what it mirrors of things stands.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csMirrors(uint3 i : SV_DispatchThreadID) {
     if (any(i.xy >= g.size)) return;
     const int2 p = int2(i.xy);
-    g.tint.Store(p, float4(0));
-    Lit* lit = litOf(g.shaded);
+    g.light.Store(p, float4(0)); g.whose.Store(p, 0u);
     MirrorFrame* at = g.frame;
-    if (at->things != 0u) { g.light.Store(p, float4(0)); g.whose.Store(p, 0u); }
-    if (surfaceCount(lit->surfaces, p) == 0u) return;
-    const Surface f = surfaceAt(lit->surfaces, p, 0u);
-    if (!f.lit) return;
-    Look d;
-    bool leans;
-    float open;
-    const Scattering s = scatteringOf(lit, f, p, d, leans, open);
-    if (wearsShader(d)) return;
-    const SurfaceCamera camera = *lit->camera;
+    Shines all;
+    Seen_ v_;
+    const bool some = shines(p, all, v_);
+    store(p, some, all);
+    if (!some) return;
+    const Surface f = v_.f;
+    const Scattering s = v_.s;
+    const Mirrored shows = v_.shows;
+    const Moved moved[2] = v_.moved;
+    const SurfaceCamera camera = *litOf(g.shaded)->camera;
     const float3 to = s.position - camera.origin;
-    const float distance = length(to);
-    const uint draw = drawOf(g.shaded, f.triangle), set = setsOf(g.posed)[draw];
-    const bool bending = bends(set), moving = !bending && posesIn(set) > 1u;
-    // Where the lobe is wider than the lens looks from the surface, what is mirrored stays with it; and so with what the shutter turns.
-    const float wide = max(2.0 * s.width, 1e-5);
+    const float2 px = v_.px;
+    const float distance = v_.distance, wide = v_.wide;
+    const uint draw = v_.draw;
+    const bool bending = v_.bending, moving = v_.moving;
     float apart = smoothstep(0.25, 1.0, at->radius / distance / wide);
-    const Arriving arriving = { lit->shares, f, p, leans };
-    const float sees = at->radius / distance / wide;
-    if (sees <= kNarrow && !moving) return;
-    const Arrives arrives = arrivesAt(lit, s, arriving);
-    const Mirrored shows = mirroredBy(lit, s, open, arrives);
-    const float bright = brightness(shows.light), much = saturate(d.base.a);  // of glass, what its layer has
-    if (bright < 1e-5) return;
-    const float2 px = float2(p) + f.place;
-    Moved moved[2];
-    float2 when = 0.0;
-    if (moving) for (uint e = 0; e < 2u; ++e) {
-        moved[e] = movedTo(e, set, camera, s.position, s.normal, px, f.depth);
-        Scattering then = s;
-        then.position = moved[e].at; then.normal = moved[e].turned(s.normal);
-        then.toEye = normalize(moved[e].eye - then.position); then.nv = viewCosine(then.normal, then.toEye);
-        if (length(reflect(-then.toEye, then.normal) - reflect(-s.toEye, s.normal)) > kNarrow * wide) when[e] = brightness(mirroredBy(lit, then, open, arrives).light) - bright;
-    }
-    // Three points first: where they show hardly a change, the others lie on the plane through them.
-    float turns[8] = {};
-    if (sees > kNarrow) {
-        const float3 right = normalize(camera.across) * at->radius, down = normalize(camera.down) * at->radius;
-        uint left = 255u;
-        float most = 0.0;
-        for (uint n = 0; n < 8u && left != 0u; ++n) {
-            const uint k = n < 3u ? at->asked >> 4u * n & 15u : firstbitlow(left);
-            left &= ~(1u << k);
-            const float2 o = pointOf(k);
-            Scattering then = s;
-            then.toEye = normalize(camera.origin + right * o.x + down * o.y - s.position);
-            then.nv = viewCosine(then.normal, then.toEye);
-            turns[k] = brightness(mirroredBy(lit, then, open, arrives).light) - bright;
-            most = max(most, abs(turns[k]));
-            if (n == 2u && most < kSlight * bright) {
-                const uint3 of = uint3(at->asked & 15u, at->asked >> 4u & 15u, at->asked >> 8u & 15u);
-                const float2 a = pointOf(of.x), b = pointOf(of.y) - a, c = pointOf(of.z) - a;
-                const float over = 1.0 / (b.x * c.y - b.y * c.x), e = turns[of.y] - turns[of.x], h = turns[of.z] - turns[of.x];
-                const float2 rises = float2(e * c.y - h * b.y, h * b.x - e * c.x) * over;
-                for (uint m = 0; m < 8u; ++m) if ((left >> m & 1u) != 0u) turns[m] = turns[of.x] + dot(rises, pointOf(m) - a);
-                break;
-            }
-        }
-    }
-    g.tint.Store(p, float4(roundHalf3(shows.light), 1.0));
-    g.turn0.Store(p, float4(turns[0], turns[1], turns[2], turns[3]) * much);
-    g.turn1.Store(p, float4(turns[4], turns[5], turns[6], turns[7]) * much);
-    g.when.Store(p, when * much);
-    if (at->things == 0u) return;
     if (apart <= 0.0 && !moving) return;
 
     const Chunk chunk = chunkOf(g.shaded, f.triangle);
