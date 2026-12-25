@@ -20,6 +20,8 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Form as FormNode
+from palladion.core import FormCaster
+from palladion.core import Group as _Group
 from palladion.core import FormLamp, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, StopList
 from palladion.core.nodes import Morph
 from palladion.core.scene import SceneInvalid
@@ -535,6 +537,7 @@ class Lit:
             return self
 
 
+TRIAL: list = []
 _ANY = False  # whether anything was ever lit here
 
 
@@ -724,6 +727,30 @@ def settle(core, nets: dict) -> None:
         _colour(node, paint, paint.by)
         node.rest = at_rest(core, node, nets)
         node.fill_paint = PaintUse(paint, unit="user" if node.rest is None else "rest")
+    for casts, users, amount, (reach, soft, lift) in TRIAL:
+        ids = {id(m.node) for u in users for m in u.get_family() if m.node is not None}
+        made = []
+        for of, alpha in casts:
+            core.root.add(at := _Group())
+            at.opacity = alpha
+            at.add(f := of._on(at, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)))
+            made.append(FormCaster(at, f))
+        count = 0
+        for node in nodes:
+            n = node
+            while n is not None and id(n) not in ids:
+                n = n.parent
+            if n is None or id(node) not in lit or node.fill_paint is None or not isinstance(node.fill_paint.node, FormPaint):
+                continue
+            inner = _paint._inverse(node.lit.now(node))
+            k = abs(inner[0] * inner[3] - inner[1] * inner[2]) ** .5
+            paint = node.fill_paint.node
+            paint.casters, paint.shadow = tuple(made), (reach * k, soft * k, lift * k)
+            for light in paint.children:
+                if isinstance(light, FormLight) and not light.lamp.far:
+                    light.shadowed = amount
+            count += 1
+        print("TRIAL", len(made), "casters on", count, "shapes")
     if bare := [_paint._named(n) for said, n in bare.items() if said not in shone]:
         warnings.warn(f"set_light: {', '.join(sorted(bare))} never has a fill, and light is on what is filled: give it `fill_opacity=1`",
                       stacklevel=2)
