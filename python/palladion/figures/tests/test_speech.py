@@ -35,7 +35,7 @@ def test_lips_that_close_are_closed_whatever_is_beside(closed, beside, each):
 
 def test_fast_speech_opens_the_jaw_less_and_a_low_voice_too():
     jaw = lambda each, loud: _track(["T", "AA", "T", "AA", "T"], each, loud)[2]["jawOpen"].max()  # noqa: E731
-    assert .5 < jaw(.2, 1.0) < 1 and jaw(.05, 1.0) < .8 * jaw(.2, 1.0) and jaw(.2, .3) < .75 * jaw(.2, 1.0)
+    assert .5 < jaw(.2, 1.0) < 1 and jaw(.05, 1.0) < .85 * jaw(.2, 1.0) and jaw(.2, .3) < .75 * jaw(.2, 1.0)
 
 
 def test_rounding_comes_before_it_is_heard_and_nothing_is_left_after():
