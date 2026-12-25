@@ -409,7 +409,7 @@ TEST(Mutant, WindowOpensAtRetry) { expectRed(firstAlone(false), Mutation::Window
 
 // enough (Event::enough): how many frames keep the GPU busy falls while more of them are under way, or rises again. A frame
 // begins only where fewer than that before it are unfinished; what is under way stays, and so does the winner's turn beside
-// an edit. A cut's frames are of another shape, which nothing has told of yet.
+// an edit. A cut's frames are of another shape, which nothing has told of yet. A job's streams share the count (streams).
 WorldConfig enough(const std::string& what) {
   const bool edit = what == "edit";
   WorldConfig w = world("enough/" + what, edit ? 2 : 3);
@@ -420,12 +420,17 @@ WorldConfig enough(const std::string& what) {
     j.positions[p].enough = what == "cut" || edit || (p == 0) == (what == "falls") ? 3 : 1;
     j.positions[p].shape = what == "cut" && p > 0;
   }
+  if (what == "streams") {
+    j = job(1, 2, 1, 0, 2);
+    j.spec.streams.push_back(StreamSpec{2, 0});
+    w.core.untold = w.begunAtMost = 2;
+  }
   w.jobs.push_back(j);
   if (edit) w.jobs.push_back(editJob(2, 1, 1, true));
   return w;
 }
 TEST(Model, NoMoreFramesBeginThanKeepTheGpuBusy) {
-  for (const std::string what : {"falls", "rises", "cut", "edit"}) {
+  for (const std::string what : {"falls", "rises", "cut", "edit", "streams"}) {
     SCOPED_TRACE(what);
     const Result r = run(enough(what));
     ASSERT_TRUE(r.ok) << r.violation;
@@ -434,6 +439,7 @@ TEST(Model, NoMoreFramesBeginThanKeepTheGpuBusy) {
     EXPECT_EQ(r.witness.ends, std::set<std::string>{what == "edit" ? "none;none;" : "none;"});
   }
 }
+TEST(Mutant, EnoughForEachStream) { expectRed(enough("streams"), Mutation::EnoughForEachStream, "of its job unfinished before it"); }
 TEST(Mutant, BeginsPastEnough) { expectRed(enough("rises"), Mutation::BeginsPastEnough, "window:"); }
 
 // frame-waits (Config::mastersAhead, the engine's setting): frames of 3 against a T_q of 4, so that T_q alone sends one

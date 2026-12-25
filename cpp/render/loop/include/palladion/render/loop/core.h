@@ -299,6 +299,7 @@ enum class Mutation : std::uint8_t {
   WindowOpensAtSubmit,       // ... once the first one's round is submitted                              -> window
   WindowOpensAtRetry,        // ... once its first retry is made, whatever that one has yet to learn      -> window
   BeginsPastEnough,          // a frame begins though those before it keep the GPU busy                   -> window
+  EnoughForEachStream,       // ... those of its own stream alone are counted                            -> window
   StartOpensAtOnce,          // what follows a start (StreamSpec::starts) is made beside it              -> start
   StartOpensAtSubmit,        // ... once the start's round is submitted                                  -> start
   StartWaitsItsTurn,         // a start is submitted after the frames before it                          -> start
@@ -502,7 +503,7 @@ struct JobSpec {
   Class cls = Class::Master;
   std::vector<StreamSpec> streams;  // each delivered in its own order, side by side
   // Of each stream: how many positions from its head on are described, and may have an attempt at once, where those before
-  // them do not keep the GPU busy already (Event::enough).
+  // them, of all the job's streams, do not keep the GPU busy already (Event::enough).
   std::uint32_t window = 4;
 };
 
