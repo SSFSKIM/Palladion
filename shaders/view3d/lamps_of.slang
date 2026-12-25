@@ -2,7 +2,11 @@
 // surfaces (lit.slang), a transparent one or a card where it is drawn (lit_through.slang), which gets all of their light.
 #pragma once
 #include "surfaces.slang"
+#ifdef VIEW_LAYERS
+#include "light/layers.slang"
+#else
 #include "light/lamps.slang"
+#endif
 #include "light/reach.slang"
 #include "shadows/arrives.slang"
 // VIEW_AROUND: a kernel of a frame with light from all round, which is apart so that another frame's pays nothing for it.
@@ -85,6 +89,7 @@ static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun | 1u << kL
 static const uint kConeLit = 1u << 7;   // of Lit::kinds: some ball is held to a cone
 static const uint kApart = 1u << 10;    // of Lit::kinds: what surfaces mirror of the light from all round is another AroundLight, after the table
 static const uint kLobeTableBytes = 16384u;  // lamps.h
+static const uint kDrawn = 1u << 11;    // of Lit::kinds: some surface's gloss is drawn out, and the table for that comes last of these
 // A pixel's two sides on a surface's plane, where a lamp asks for them; at grazing views 1 / .06 of the pixel at most.
 PixelOn pixelOn(Lit* lit, float3 at, float3 flat) {
     if ((lit->kinds & kConeLit) == 0u) return pointOn();
@@ -134,9 +139,31 @@ float3 allRound(AroundLight* c, bool apart, AroundLight* glints, Scattering s, L
 }
 #endif
 
+#ifdef VIEW_LAYERS
+// And what lies over the surface sends of the same. The fibres find as much of the sky open as a matte surface does.
+float3 allRoundLayers(AroundLight* c, bool apart, AroundLight* glints, Over over, Scattering s, Round round) {
+    float3 light = 0.0;
+    if (over.coated > 0.0) light = allRound(c, apart, glints, over.coat, over.coatLobe, round) * (over.coated * over.between);
+    if (any(over.fibres.reflected > 0.0)) {
+        AroundLight seen = *c;
+        if (apart) seen = *glints;
+        const float3 whole = openSky(s.normal.z), part = round.part.xyz;
+        const float open = saturate((part.x + part.y + part.z) / max(whole.x + whole.y + whole.z, 1e-4));
+        light += skyLight(s, over.fibres, seen.overhead.rgb, seen.horizon.rgb, seen.ground.rgb).mirrored * open +
+                 over.fibres.reflected * seen.fill.rgb * (max(1.0 + dot(c->lean.xyz, s.normal), 0.0) * round.part.w);
+    }
+    return light;
+}
+#endif
+
 // What a surface sends: its own light, that of all sides, of which its images let `open` in, and each lamp's as it arrives.
 // `flat`: the plane that the pixel lies on. `thing`: whose surface it is, a draw's number.
+#ifdef VIEW_LAYERS  // with what lies over it and how its gloss is drawn out
+float3 litLight<A : IArriving>(Lit* lit, Scattering bare, Layers layers, float3 flat, float3 env, float open, uint thing, A arriving) {
+    const Scattering s = drawnOut(bare, layers);
+#else
 float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, float open, uint thing, A arriving) {
+#endif
     Lamp* lamps = (Lamp*)(lit->camera + 1);
 #ifdef VIEW_AROUND
     const bool round = true;
@@ -155,6 +182,23 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     float3 light = s.emitted;
 #ifdef VIEW_ALL_ROUND
     AroundLight* glints = (AroundLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes));
+#endif
+#ifdef VIEW_LAYERS  // of a frame whose light from all round is always here
+    if (s.widthAlong > 0.0) lobe = drawnLobe(s, layers.anisotropy, (DrawnCell*)(glints + ((lit->kinds & kApart) != 0u ? 1 : 0)));
+    const bool lies = layers.any();
+    Over over = (Over)0;
+    over.under = 1.0;
+    const Round from = arriving.around(lit, s.normal.z);
+    light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, from) * open;
+    if (lies) {
+        over = layersOver(s, layers);
+        if (over.coated > 0.0) {
+            const LobeTableAt table = { shapes };
+            shapeLobe(over.coatLobe, over.coat, table);
+        }
+        light = light * over.under + allRoundLayers(around, (lit->kinds & kApart) != 0u, glints, over, s, from) * open;
+    }
+#elif defined(VIEW_ALL_ROUND)
     if (round) light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z)) * open;
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
@@ -163,7 +207,12 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     for (uint k = 0; k < lit->lamps; ++k) {
         if (!hasLamp(mine, k)) continue;
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
+#ifdef VIEW_LAYERS
+        const float3 above = lies ? layersLight<kLitLamps>(over, s, lamps[k], pixel) : 0.0;
+        if (one.cosine > 0.0 || any(above > 0.0)) light += (one.total() * over.under + above) * arriving.share(k);
+#else
         if (one.cosine > 0.0) light += one.total() * arriving.share(k);
+#endif
     }
     return light;
 }

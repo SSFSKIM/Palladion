@@ -38,6 +38,10 @@ struct Scattering {
     float f90;        // and at the edge
     float width;      // GGX's alpha, at least 0.002
     float3 emitted;   // radiance, pre-exposed
+#ifdef LAMPS_LAYERS
+    float widthAlong;  // over 0: the gloss is drawn out along `along`, unit and in the surface, so wide; `width` is that across it
+    float3 along;
+#endif
 };
 
 // The metal and roughness material of today's surfaces. `specular`: how much white gloss it has, 1 that of glass or of paint.
@@ -53,6 +57,9 @@ Scattering metalRough(float3 base, float metal, float roughness, float3 emitted,
     s.f90 = mirroredEdge(metal, specular);
     s.width = max(roughness * roughness, 0.002);
     s.emitted = emitted;
+#ifdef LAMPS_LAYERS
+    s.widthAlong = 0.0, s.along = 0.0;
+#endif
     return s;
 }
 
@@ -290,6 +297,58 @@ float ggxOverDisc(Scattering s, float3 l, float nl, float chord, out float vh) {
     return min(back, 1.0) / (kLampPi * chord * chord);
 }
 
+#ifdef LAMPS_LAYERS
+// The visibility of GGX drawn out, for ways v and l above the surface: ggxVisible with each way's own width.
+[ForceInline]
+float drawnVisible(Scattering s, float3 v, float nv, float3 l, float nl) {
+    const float3 across = cross(s.normal, s.along);
+    const float3 gv = float3(dot(v, s.along) * s.widthAlong, dot(v, across) * s.width, nv), gl = float3(dot(l, s.along) * s.widthAlong, dot(l, across) * s.width, nl);
+    return 0.5 / max(nl * length(gv) + nv * length(gl), 1e-7);
+}
+// ggxOverDisc of a gloss that is drawn out: the space is stretched along each of the two ways by its own width. Everything
+// else is as there.
+float drawnOverDisc(Scattering s, float3 l, float nl, float chord, out float vh) {
+    const float3 n = s.normal, across = cross(n, s.along);
+    const float3 v = s.toEye + n * (s.nv - dot(n, s.toEye));
+    float3 flat = l - n * nl;
+    const float level2 = dot(flat, flat);
+    const float3 g = level2 > 1e-10 ? flat * rsqrt(level2) : s.along;
+    float up = nl, c = chord, wider = 1.0;
+    if (nl - chord < -0.5 * s.nv) {
+        const float top = nl + chord;
+        up = 0.5 * top - 0.25 * s.nv, c = 0.5 * top + 0.25 * s.nv;
+        wider = chord / c;
+    }
+    const float level = sqrt(max(1.0 - up * up, 0.0));
+    const float c2 = c * c, sine = c * sqrt(1.0 - 0.25 * c2), cosine = 1.0 - 0.5 * c2;
+    const float3 less = float3(1.0 / s.widthAlong, 1.0 / s.width, 1.0);
+    const float3 q = v + (g * level + n * up) * cosine, b1 = g * (-up * sine) + n * (level * sine), b2 = cross(n, g) * sine;
+    const float3 p = float3(dot(q, s.along), dot(q, across), dot(q, n)) * less, a1 = float3(dot(b1, s.along), dot(b1, across), dot(b1, n)) * less,
+                 a2 = float3(dot(b2, s.along), dot(b2, across), dot(b2, n)) * less;
+    const EllipseLight e = ellipseLight(p, a1, a2);
+    const float3 w = e.w * (e.w.z < 0.0 ? -1.0 : 1.0);
+    const float share = e.size * abs(e.away * w.z) * sqrt(e.scale) / (e.mu * max(dot(w, w), 1e-30));
+    const float3 h = normalize(s.along * (w.x * s.widthAlong) + across * (w.y * s.width) + n * w.z);
+    const float nh = max(dot(n, h), 1e-6);
+    vh = saturate(dot(v, h));
+    float from = 2.0 * vh * nh - s.nv;
+    const float spread = c * sqrt(e.mu / (e.mu + e.radius2));
+    if (from < spread) {
+        const float above = max(from + spread, 0.0);
+        from = above * above / (4.0 * spread);
+    }
+    const float back = share * wider * 4.0 * vh * from * drawnVisible(s, v, s.nv, h * (2.0 * vh) - v, from) / nh;
+    return min(back, 1.0) / (kLampPi * chord * chord);
+}
+#endif
+[ForceInline]
+float glossOverDisc(Scattering s, float3 l, float nl, float chord, out float vh) {
+#ifdef LAMPS_LAYERS
+    if (s.widthAlong > 0.0) return drawnOverDisc(s, l, nl, chord, vh);
+#endif
+    return ggxOverDisc(s, l, nl, chord, vh);
+}
+
 // Light from a disc of directions round l: a sun. `chord` is the disc's radius, `illuminance` what a
 // surface facing it gets. It sets through the horizon over the disc's width.
 [ForceInline]
@@ -300,7 +359,7 @@ LampLight discLight(Scattering s, Lobe lobe, float3 l, float chord, float3 illum
     float above = up + chord;
     float nl = up < chord ? above * above / (4.0 * chord) : up;
     float vh;
-    float mirrored = ggxOverDisc(s, l, up, chord, vh);
+    float mirrored = glossOverDisc(s, l, up, chord, vh);
     float g = 1.0 - vh, g2 = g * g;
     float3 F = s.f0 + (s.f90 - s.f0) * (g2 * g2 * g);
     LampLight o;
@@ -523,23 +582,55 @@ float coneLets(Lamp lamp, float3 way, float one, PixelOn pixel) {
 // the sine of its half angle, 15 to 25 degrees: from there on, and at which the first alone counts.
 static const float kWideFrom = 0.067, kWideAt = 0.18;
 
-// An evenly bright ball. `intensity`: what a surface at one metre that faces it gets.
+// How a ball is seen from a surface.
+struct BallSeen {
+    float3 way;             // to its middle, unit
+    float nl, s2, sine, cosine;  // of the way to the normal; of the angle that its radius is seen under, `s2` the sine's square
+    float3 light;           // what a surface that faces it gets
+};
 [ForceInline]
-LampLight ballLight(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
+bool seesBall(Scattering s, Lamp lamp, PixelOn pixel, out BallSeen b) {
+    b = (BallSeen)0;
     const float3 to = lamp.at - s.position;
     const float real2 = max(dot(to, to), 1e-30), r2 = lamp.size * lamp.size;
     // A point inside it gets what the ball's own surface has there.
     const float one = rsqrt(real2), one2 = 1.0 / max(real2, r2 * 1.0001), s2 = clamp(r2 * one2, 1e-8, 0.9999);
     const float3 l = to * one;
     const float nl = dot(s.normal, l), sine = sqrt(s2), cosine = sqrt(1.0 - s2);
-    if (nl <= -sine) return noLight();
+    if (nl <= -sine) return false;
     float lets = 1.0;
     if ((lamp.flags & kLampCone) != 0u) {
         lets = coneLets(lamp, -l, one, pixel);
-        if (lets <= 0.0) return noLight();
+        if (lets <= 0.0) return false;
     }
+    b.way = l, b.nl = nl, b.s2 = s2, b.sine = sine, b.cosine = cosine;
+    b.light = lamp.light * (one2 * lets);
+    return true;
+}
+// How much of a ball's light a lobe that is a cosine's, moved by a matrix, holds, times `part`: exact for the lobe.
+[ForceInline]
+float lobeOverBall(Lobe lobe, BallSeen ball, float part) {
+    const float3 l = ball.way;
+    const float3 a = normalize(abs(l.x) < 0.7 ? float3(0.0, l.z, -l.y) : float3(-l.z, 0.0, l.x)), b = cross(l, a);
+    const float3 p = float3(dot(lobe.row0, l), dot(lobe.row1, l), dot(lobe.row2, l)) * ball.cosine;
+    const float3 pa = float3(dot(lobe.row0, a), dot(lobe.row1, a), dot(lobe.row2, a)) * ball.sine;
+    const float3 pb = float3(dot(lobe.row0, b), dot(lobe.row1, b), dot(lobe.row2, b)) * ball.sine;
+    const EllipseLight e = ellipseLight(p, pa, pb);
+    const float length1 = rsqrt(max(dot(e.w, e.w), 1e-30));
+    // As a vector it is that of a ball so large and so high over the lobe's floor, which cuts it alike.
+    const float flux = clamp(e.size * abs(e.away) * sqrt(e.scale) * length1 / e.mu, 1e-8, 0.9999);
+    return flux * ballCosine(e.w.z * length1, flux) * part / (kLampPi * ball.s2);
+}
+
+// An evenly bright ball. `intensity`: what a surface at one metre that faces it gets.
+[ForceInline]
+LampLight ballLight(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
+    BallSeen ball;
+    if (!seesBall(s, lamp, pixel, ball)) return noLight();
+    const float3 l = ball.way;
+    const float nl = ball.nl, s2 = ball.s2, sine = ball.sine, cosine = ball.cosine;
     LampLight o;
-    o.light = lamp.light * (one2 * lets);
+    o.light = ball.light;
     o.cosine = 1.0;
     o.diffuse = matteOfLamp(lobe.matte) * ballCosine(nl, s2);
     o.mirrored = 0.0;
@@ -548,21 +639,11 @@ LampLight ballLight(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
     if (wide < 1.0) {
         const float chord2 = 2.0 * s2 / (1.0 + cosine);
         float vh;
-        const float disc = ggxOverDisc(s, l, nl, sqrt(chord2), vh);  // of the disc's own area, which is less than its sine's square says
+        const float disc = glossOverDisc(s, l, nl, sqrt(chord2), vh);  // of the disc's own area, which is less than its sine's square says
         const float g = 1.0 - vh, g2 = g * g;
         o.mirrored = (s.f0 + (s.f90 - s.f0) * (g2 * g2 * g)) * lobe.bounces * (disc * (chord2 / s2) * (1.0 - wide));
     }
-    if (wide > 0.0) {
-        const float3 a = normalize(abs(l.x) < 0.7 ? float3(0.0, l.z, -l.y) : float3(-l.z, 0.0, l.x)), b = cross(l, a);
-        const float3 p = float3(dot(lobe.row0, l), dot(lobe.row1, l), dot(lobe.row2, l)) * cosine;
-        const float3 pa = float3(dot(lobe.row0, a), dot(lobe.row1, a), dot(lobe.row2, a)) * sine;
-        const float3 pb = float3(dot(lobe.row0, b), dot(lobe.row1, b), dot(lobe.row2, b)) * sine;
-        const EllipseLight e = ellipseLight(p, pa, pb);
-        const float length1 = rsqrt(max(dot(e.w, e.w), 1e-30));
-        // As a vector it is that of a ball so large and so high over the lobe's floor, which cuts it alike.
-        const float flux = clamp(e.size * abs(e.away) * sqrt(e.scale) * length1 / e.mu, 1e-8, 0.9999);
-        o.mirrored += lobe.reflected * lobe.bounces * (flux * ballCosine(e.w.z * length1, flux) * wide / (kLampPi * s2));
-    }
+    if (wide > 0.0) o.mirrored += lobe.reflected * lobe.bounces * lobeOverBall(lobe, ball, wide);
     return o;
 }
 
@@ -633,6 +714,9 @@ bool isLamp<let KINDS : uint>(Lamp lamp, uint kind) {
 // asked of lamp.kind. `pixel`: read for a ball's cone alone.
 [ForceInline]
 LampLight lampAlone<let KINDS : uint>(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
+#ifdef LAMPS_LAYERS
+    if (isLamp<KINDS>(lamp, kLampDirectional) && s.widthAlong > 0.0) return discLight(s, lobe, lamp.at, 0.0, lamp.light);
+#endif
     if (isLamp<KINDS>(lamp, kLampDirectional)) return directionLight(s, lobe, lamp.at, lamp.light);
     if (isLamp<KINDS>(lamp, kLampSun)) return discLight(s, lobe, lamp.at, lamp.size, lamp.light);
     if (isLamp<KINDS>(lamp, kLampRectangle))

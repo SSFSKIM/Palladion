@@ -25,6 +25,11 @@ foreach(name opaque coded under see glass_see tile_draw shade_cards shaded_lists
              shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128)
   list(APPEND _modules "${_gen}/view_${name}_images.slang")
 endforeach()
+set(_layered "")
+foreach(name lit_around opaque_lit_around lit_left_around lit_materials_around opaque_lit_materials_around lit_left_materials_around lit_see
+             lit_around_air opaque_lit_around_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air)  # bind.py's LAYERED
+  list(APPEND _layered "${_gen}/view_${name}_layers.slang")
+endforeach()
 list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sort_cards.slang" "${_gen}/card_moments.slang" "${_gen}/find_materials.slang" "${_gen}/find_painted.slang")
 foreach(name opaque build card_build resolve card card_map depth list scene geometry abuf)
   list(APPEND _sources "${_old}/tier1_${name}.slang")
@@ -41,7 +46,7 @@ set(_shared "")
 foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_types shade shading half16 surfaces lit lamps_of arriving lit_through corners images surface_image turning places painted_points)
   list(APPEND _shared "${_gen}/${name}.slang")
 endforeach()
-add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
+add_custom_command(OUTPUT ${_modules} ${_layered} ${_exact} "${_poison}" "${_poison_shade}"
   BYPRODUCTS ${_shared} "${_gen}/tile_draw.metal" "${_gen}/tile_fold.metal"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang left_over.slang lists.slang samples.slang resolve_pixel.slang
@@ -53,6 +58,9 @@ add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
 # NO_CONTRACT, as every module whose numbers reach a picture (tools/shaders/CMakeLists.txt says why).
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_modules} tail_args.slang copies.slang
   addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")
+pld_gpu_shader_library(pld_view3d_layers_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_layered}
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")
+add_dependencies(pld_view3d_layers_shaders pld_view3d_shaders)
 pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact})
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.
 get_directory_property(_views_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions" DEFINITION _gen)

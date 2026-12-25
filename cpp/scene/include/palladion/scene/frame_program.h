@@ -198,6 +198,8 @@ class OpenedScene {
   bool may_finish() const;
   /// Whether the scene states one, whatever it holds at a frame.
   bool has_finish() const;
+  /// Whether a surface states a coat, a sheen or an anisotropy (SurfaceLayers), or something moves one.
+  bool may_layer() const;
 
   /// Whether frames `a` and `b` under `shutter` have the same description because nothing
   /// the frame program evaluates can vary from the opening of the earlier's shutter to the last
