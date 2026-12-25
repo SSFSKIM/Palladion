@@ -48,6 +48,8 @@ table Inside {
   forward:double = 0 (id: 4);  // how far what is thrown on keeps its direction, the light page's g: 0 to all sides alike; a cloud or
                              // milk .84, tissue .8 where its way is given as measured. One for the body: it decides how far light
                              // gets in (`C12-densities`)
+  finest:double = 0 (id: 5);   // with a shader of the author's own: the shortest way, in metres of the body at rest, on which what it
+                             // says changes; 0: a 64th of the body's longest side. Of a formula never stated: its ranges say it
 }
 // ShaderPoint Matter       // static Matter at(Params p, InsidePoint at, uint seed): at.place in the body's own space at rest, at.width
                             // (what is asked for there, a pixel's or a step's; 0 for the exact line), at.seconds, at.depth below the
@@ -60,6 +62,8 @@ table Inside {
 *An author gets words and no arithmetic.* "This tint after this length" is colour 0 and way −t / ln T; a cloudy glass is said by what a metre swallows and what it turns aside; skin, wax, milk and jade are named materials that carry their colour, way and `forward`. The SDK works the numbers out. (A field for how cloudy a thing is stood here first. Beside the colour it broke what the colour promises for every value but 1: `3d-light`.)
 
 *`Matter` is a function that others are compiled with* and no kernel of its own, since four kernels ask it; whoever asks passes the width. `at.depth` costs nothing to a type that doesn't read it, so rust or wax states no hollow a second time in Slang (`C12-package-shaders`).
+
+*A march steps by half of `finest`,* or by what a pixel sees where that is larger, and finds nothing finer: a thin layer that nobody announced is met in one pixel and missed in the next (`C12-densities`, 2026-12-26). It stands beside the shader and not among its `Params`, which are the author's own. How much light a metre takes at the most is not asked for: the march has it from its own steps, and a shader that is empty in most places is given a smaller body. A cut face and the exact line, which ask at places and not along a way, don't read it.
 
 *Which place is at rest.* Of a body that moves as one, or is moved by a [bending](2026-12-25-bending.md), it is known everywhere. Of one whose skin alone is posed (a figure, samples), it is known for a cutter that goes along with it: the cut is made at rest, and the face is posed with the skin. For a cutter that stands in the scene and sweeps through such a body, `C5-cut-open` proposes (2026-12-25, tried in step 2, judged in motion): every point of the cut's outline lies on an edge of the skin, whose two ends say its place at rest, and the places inside the face are filled in smoothly from the outline. In a stiff pose that is exact, and where the body bends the natural guess. If it doesn't hold up, the face takes the place now, and the build says so.
 
