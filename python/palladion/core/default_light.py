@@ -282,10 +282,10 @@ def _turn(views: list) -> tuple[float, float]:
 
 # -- what may not shut a lamp out ---------------------------------------------------------------------------------------
 
-OPEN = .5, .8  # how much of what the camera sees a lamp must reach, and does where it would not by itself
+OPEN = .5  # how much of what the camera sees a lamp must reach
 LARGE = .5  # how large a thing is whose shadow may go for that, as a share of all that the camera sees
-SHUTS = .2  # and how much of it a thing keeps a lamp from, alone, before its shadow may go for that
 ACROSS, DOWN, MOST = 32, 18, 300  # parts of the picture that are asked, and places in all
+FEW = 600  # places that a mesh has at least
 
 
 class _Seen:
@@ -300,38 +300,43 @@ class _Seen:
 
     def shuts_out(self, way: np.ndarray) -> tuple[N.Node, ...]:
         """The surfaces that throw no shadow of the lamp from `way`: where it reaches less than half of what the camera sees,
-        the large ones that each keep it from a good part, the one that does so most first, until it reaches nearly all. So a
-        sky on a ball, a room's walls and its ceiling let it in, and a tree, a crowd or a parasol keeps its shadow."""
+        the large ones that it meets first, all of them, and what it meets next where that is not enough. So a sky on a ball,
+        a room's walls and its ceiling let it in, each of them, and a table in the room, a tree or a crowd keeps its shadow."""
         if not len(self.points):
             return ()
         x = np.cross(way, (0.0, 0.0, 1.0) if abs(way[2]) < .9 else (1.0, 0.0, 0.0))
         x /= np.sqrt(x @ x)
         frame = np.stack([x, np.cross(way, x), way])  # across the light, and towards the lamp
-        at, shut = self.points @ frame.T, {}
-        for k, ((node, corners, sides), (low, high)) in enumerate(zip(self.things, self.boxes)):
-            if not node.casts_shadows or not np.isfinite([low, high]).all() or np.linalg.norm(high - low) < LARGE * self.size:
-                continue
-            middle, half = frame @ (low + high) / 2, np.abs(frame) @ (high - low) / 2  # the box as the lamp sees it, or more
-            asked = (np.abs(at[:, :2] - middle[:2]) <= half[:2]).all(axis=1) & (at[:, 2] < middle[2] + half[2]) & (self.whose != k)
-            if asked.mean() < SHUTS:
-                continue
-            held = np.zeros(len(at), bool)
+        large = [k for k, ((node, *_), (low, high)) in enumerate(zip(self.things, self.boxes))
+                 if node.casts_shadows and np.isfinite([low, high]).all() and np.linalg.norm(high - low) >= LARGE * self.size]
+
+        def behind(at: np.ndarray, k: int) -> np.ndarray:
+            """Of points as the lamp sees them, whether the thing lies between each and it."""
+            (_, corners, sides), (low, high) = self.things[k], self.boxes[k]
+            middle, half = frame @ (low + high) / 2, np.abs(frame) @ (high - low) / 2  # its box as the lamp sees it, or more
+            asked = (np.abs(at[:, :2] - middle[:2]) <= half[:2]).all(axis=1) & (at[:, 2] < middle[2] + half[2])
+            out = np.zeros(len(at), bool)
+            if not asked.any():
+                return out
             if len(sides) > DENSE:
-                held[asked] = _behind_dense(at[asked], corners[::len(corners) // DENSE + 1] @ frame.T)
+                out[asked] = _behind_dense(at[asked], corners[::len(corners) // DENSE + 1] @ frame.T)
             else:
-                held[asked] = _behind(at[asked], corners @ frame.T, sides)
-            if held.mean() >= SHUTS:
-                shut[k] = held
+                out[asked] = _behind(at[asked], corners @ frame.T, sides)
+            return out
 
-        def reached() -> float:
-            return 1 - np.any(list(shut.values()), axis=0).mean() if shut else 1.0
-
+        at = self.points @ frame.T
+        shut = {k: behind(at, k) & (self.whose != k) for k in large}
         gone = []
-        while reached() < OPEN[bool(gone)]:
-            k = max(shut, key=lambda k: shut[k].mean())
-            del shut[k]
-            gone.append(self.things[k][0])
-        return tuple(gone)
+        while shut and np.any(list(shut.values()), axis=0).mean() > 1 - OPEN:
+            first = []
+            for k in shut:
+                own = _places_on(*self.things[k][1:], 60) @ frame.T
+                if not (under := [behind(own, j) for j in shut if j != k]) or np.any(under, axis=0).mean() < .5:
+                    first.append(k)
+            for k in first or [max(shut, key=lambda k: shut[k].mean())]:
+                del shut[k]
+                gone.append(k)
+        return tuple(self.things[k][0] for k in sorted(gone))
 
 
 def _things(order) -> list[tuple[N.Surface, np.ndarray, np.ndarray]]:
@@ -357,10 +362,20 @@ def _things(order) -> list[tuple[N.Surface, np.ndarray, np.ndarray]]:
     return out
 
 
+def _places_on(corners: np.ndarray, sides: np.ndarray, most: int) -> np.ndarray:
+    """Places spread over a mesh: a wall of two triangles has as many as a ball of many."""
+    three = corners[sides[::len(sides) // most + 1]]
+    n = math.ceil(math.sqrt(min(most, FEW) / len(three))) if len(three) else 1  # each triangle in n * n alike
+    i, j = (v.ravel() for v in np.mgrid[:n, :n])
+    up = i + j < n
+    a, b = (np.where(up, 3 * k + 1, 3 * (n - k) - 1) / (3 * n) for k in (i, j))
+    return np.einsum("ks,tsc->tkc", np.stack([1 - a - b, a, b], axis=1), three).reshape(-1, 3)
+
+
 def _seen_places(things: list, eyes: list) -> tuple[np.ndarray, np.ndarray]:
     """The nearest place in each part of the picture from each of `eyes`, and which of `things` it is on; where nothing is
     seen, or no eye is known, places on all of them."""
-    middles = [corners[sides[::len(sides) // 20000 + 1]].mean(axis=1) for _, corners, sides in things]
+    middles = [_places_on(corners, sides, 20000) for _, corners, sides in things]
     at = np.concatenate(middles)
     whose = np.repeat(np.arange(len(things)), [len(m) for m in middles])
     good = np.isfinite(at).all(axis=1)

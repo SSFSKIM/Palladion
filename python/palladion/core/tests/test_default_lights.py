@@ -298,7 +298,7 @@ def test_no_size_and_no_place_changes_the_lamps(each):
 def test_what_closes_a_scene_in_does_not_shut_its_lamps_out(each):
     casting = {far.name for far in each.lamps if far.casts}
     assert lets_in(scene_of(ball(1.0), ball(1500.0, key="sky"))) == {name: {"sky"} for name in casting}
-    s = scene_of(ball(1.0, key="thing"), *room(4.0))
+    s = scene_of(ball(1.0, key="thing"), *room(4.0), far=3.5)  # the camera is in the room
     got = lets_in(s)
     assert set(got) == casting and all("thing" not in v and v <= set("xXyYzZ") for v in got.values())
     wire = {n.Key().decode().removeprefix(KEY): light(n).Casts() for n in lamps(s)}
@@ -324,6 +324,19 @@ def test_what_stands_in_the_light_keeps_its_shadow(each):
     assert lets_in(scene_of(floor, parasol, *crowd, far=16.0)) == {}
     still = ball(1500.0, key="sky", casts_shadows=False)  # it says so itself
     assert lets_in(scene_of(ball(1.0), still)) == {}
+
+
+def test_a_room_lets_a_lamp_in_whole_and_its_furniture_keeps_its_shadow(each):
+    """No wall that the light comes through leaves an edge of shadow in the room, however little of it that is."""
+    table = card([(-3, -3, -1), (3, -3, -1), (3, 3, -1), (-3, 3, -1)], key="table")
+    walls = room(4.0)
+    got = lets_in(scene_of(ball(1.0, key="thing"), table, *walls, far=3.5))
+    for far in each.lamps:
+        if far.casts:
+            lamp = next(n for n in lamps(scene_of(ball(1.0))) if n.Key().decode() == KEY + far.name)
+            # a wall lies towards the lamp where the way to it leaves the room there
+            meets = {"xyz"[k].upper() if v > 0 else "xyz"[k] for k, v in enumerate(toward(lamp)) if abs(v) > .2}
+            assert meets <= got[far.name] and "table" not in got[far.name] and "thing" not in got[far.name]
 
 
 def test_a_mesh_of_very_many_triangles_counts_as_one_of_few(monkeypatch):
