@@ -314,6 +314,94 @@ TEST(ExactScene, APanelOverAFloor) {
     }
 }
 
+/// Calls f(l, solid angle) over all directions in which `lamp`, a ball, is seen from `at`, each with the ball's light.
+template <class F>
+void over_ball(const Lamp& lamp, const Vec& at, F&& f, int n = 1500) {
+  const Vec to = lamp.middle - at;
+  const double d = length(to), least = d > lamp.radius ? std::sqrt(1 - std::pow(lamp.radius / d, 2)) : 0;
+  const Frame about(to / d);
+  for (int i = 0; i < n; ++i) {
+    const double c = least + (1 - least) * (i + 0.5) / n, s = std::sqrt(1 - c * c);
+    for (int j = 0; j < n; ++j) {
+      const double turn = 2 * kPi * (j + 0.5) / n;
+      f(about.out({s * std::cos(turn), s * std::sin(turn), c}), (1 - least) * 2 * kPi / n / n);
+    }
+  }
+}
+double sent_by(const Lamp& ball) { return ball.lumens / std::pow(2 * kPi * ball.radius, 2); }
+
+TEST(ExactScene, ABallThatShines) {
+  // What falls on a matte floor of 1000 lumens: C5's numbers, and the same by a sum over the ball's directions.
+  struct Case {
+    double height, radius, x, lux, angle = 2 * kPi, softness = 0;
+  };
+  for (const Case& c : {Case{2, 0.1, 0, 1000 / (16 * kPi)}, Case{2, 0.1, 1.5, 1000 / (4 * kPi * 6.25) * 0.8}, Case{2, 0, 1.5, 1000 / (4 * kPi * 6.25) * 0.8},
+                        Case{0, 0.5, 1, 9.17830}, Case{0.1, 0.5, 0.8, 26.8393}, Case{0.2, 0.5, 0.1, 301.507}, Case{2, 0.1, 0.9, 8.44131, kPi / 3, 0.4},
+                        Case{2, 0.1, 1.1, 0.530588, kPi / 3, 0.4}, Case{2, 0.1, 1.1, 1000 / (4 * kPi * 5.21) * 2 / std::sqrt(5.21), kPi / 3, 0},
+                        Case{2, 0.1, 1.2, 0, kPi / 3, 0}, Case{2, 0.1, 0.3, 0, 0, 0.5}}) {
+    const std::string what = "a ball at " + std::to_string(c.height) + " seen from " + std::to_string(c.x) + ", radius " + std::to_string(c.radius);
+    Lamp l{.kind = Lamp::Kind::Ball, .color = {1, 0.8, 0.6}, .middle = {-c.x, 0, c.height}, .way = {0, 0, -1}, .lumens = 1000};
+    l.radius = c.radius, l.angle = c.angle, l.softness = c.softness;
+    if (c.radius > 0) {
+      double lux = 0;
+      over_ball(l, {}, [&](const Vec& d, double solid) { lux += std::max(d.z, 0.0) * solid; });
+      EXPECT_NEAR(lux * sent_by(l) * l.cone({}), c.lux, 2e-5 * c.lux + 1e-9) << what;
+    }
+    const double dimmer = 1 / std::max(c.lux, 1.0);
+    l.lumens *= dimmer;
+    World w;
+    w.surfaces = Surfaces::Matte;
+    w.bodies = {floor_of({{1, 1, 1}, 0, 1})};
+    w.lamps = {l}, w.camera = looking(slanted(40), 1e-6);
+    expect_everywhere(w, l.color * (c.lux * dimmer / kPi), what, 0.02);
+  }
+}
+
+TEST(ExactScene, ABallOnGlossAndMetal) {
+  for (const double height : {0.05, 0.7, 40.0})
+    for (const Paper& p : {kGloss, kMetal, Paper{{0.7, 0.7, 0.7}, 1, 0.15}}) {
+      const Vec v = slanted(40);
+      Lamp l{.kind = Lamp::Kind::Ball, .color = {1, 0.8, 0.6}, .middle = {-0.6 * height, -0.1, height}, .way = unit({0.3, 0, -1})};
+      l.radius = 0.4, l.angle = 3, l.softness = 0.7, l.lumens = 4 * kPi * dot(l.middle, l.middle) * (height > 1 ? 0.6 : 0.3);
+      World w;
+      w.bodies = {floor_of(p)}, w.lamps = {l}, w.camera = looking(v, 1e-6);
+      Paper fine = p;
+      if (p.roughness < 0.2) fine.rings = 6000;
+      const auto a = fine.answer(v);
+      Vec want;
+      over_ball(l, {}, [&](const Vec& d, double solid) { if (d.z > 0) want += p.sent(a, v, d) * solid; });
+      expect_everywhere(w, want * (sent_by(l) * l.cone({})) * l.color, "a ball at height " + std::to_string(height), 0.02);
+    }
+}
+
+TEST(ExactScene, WhatStandsBeforeABall) {
+  // An opaque half plane at height 1, x > 0, and a ball at height 2: its half shadow, in C5's numbers. The same plane where the
+  // lamp stands in it, or within the ball, hides nothing of it, and all of another lamp.
+  for (const auto& [x, lux] : {std::pair{-0.1, 15.9248}, {-0.05, 13.0688}, {0.0, 1000 / (32 * kPi)}, {0.05, 6.80690}, {0.1, 3.89515}}) {
+    Lamp l{.kind = Lamp::Kind::Ball, .middle = {-x, 0, 2}, .way = {0, 0, -1}, .lumens = 60};
+    l.radius = 0.2;
+    World w;
+    w.surfaces = Surfaces::Matte;
+    w.bodies = {floor_of({{1, 1, 1}, 0, 1}), quad("plane", {10 - x, 0, 1}, {10, 0, 0}, {0, 10, 0})};
+    w.lamps = {l}, w.camera = looking(slanted(40, 3), 1e-6);
+    const auto lit = [](double much) { return Vec{1, 1, 1} * (much * 0.06 / kPi); };
+    double sum = 0;
+    over_ball(l, {}, [&](const Vec& d, double solid) { if (d.x / d.z < -x) sum += d.z * solid; });
+    EXPECT_NEAR(sum * sent_by(l) / 0.06, lux, 2e-3 * lux) << x;
+    expect_everywhere(w, lit(lux), "a half shadow at " + std::to_string(x), 0.03);
+    double whole = 0;
+    over_ball(l, {}, [&](const Vec& d, double solid) { whole += d.z * solid; });
+    w.lamps[0].stands_in = {1}, w.bodies[1].opacity = 0.7;
+    expect_everywhere(w, lit(whole * sent_by(l) / 0.06), "in what it stands in", 0.03);
+    w.lamps.push_back({.to = {0, 0, 1}, .lux = 0.7});
+    const Vec sun = Vec{1, 1, 1} * (0.7 / kPi * (x < 0 ? 1 : x > 0 ? 0.3 : 0));
+    if (x != 0) expect_everywhere(w, lit(whole * sent_by(l) / 0.06) + sun, "beside a sun", 0.03);
+    w.lamps.pop_back(), w.lamps[0].stands_in.clear(), w.bodies[1].opacity = 1;
+    w.bodies[1].place.at = {0, 0, 1};
+    expect_everywhere(w, lit(whole * sent_by(l) / 0.06), "a plane within the ball", 0.05);
+  }
+}
+
 TEST(ExactScene, AHalfPlanesPenumbra) {
   // A sheet that ends over the spot at height 1 hides the part of the disc on its side; the edge moves across the disc.
   const double across = 0.2, lux = 2;
@@ -463,6 +551,58 @@ struct Halves : Sheet {
   Halves(Paint l, Paint r) : left(l), right(r) {}
   Paint at(double x, double) const override { return x < 0 ? left : right; }
 };
+
+TEST(ExactScene, TheGlowOfWhatALampStandsIn) {
+  // A square that glows about a ball in it: by eye it is as bright as it is, a matte floor has nothing of it, and a surface
+  // that mirrors sees the lamp where its way meets the ball, the more so the more of the lamp's light comes there, and
+  // elsewhere the square.
+  const Vec glow{0.9, 0.6, 0.3};
+  for (const bool all : {false, true})
+    for (const bool small : {false, true})
+      for (const auto& [angle, softness] : {std::pair{2 * kPi, 0.0}, {2.0, 0.8}, {0.5, 0.0}})
+        for (const Paper& p : {kGloss, kMetal}) {
+          if (p.metalness == 1 && angle != 2) continue;
+          const double size = small ? 0.02 : 0.5;
+          const Vec v = slanted(35), middle = Vec{-0.6, -0.15, 0.9};
+          Lamp l{.kind = Lamp::Kind::Ball, .middle = middle, .way = unit({0.1, 0.2, -1})};
+          l.radius = size / 2, l.angle = angle, l.softness = softness, l.lumens = small ? 1 : 3, l.stands_in = {1};
+          World w;
+          w.all_light = all, w.steps = all ? 0 : 1;
+          w.bodies = {floor_of(p), quad("square", middle, {size, 0, 0}, {0, size, 0})};
+          w.bodies[1].color = {}, w.bodies[1].metalness = 1, w.bodies[1].emission = glow * (small ? 100 : 1);
+          w.lamps = {l}, w.camera = looking(v, 1e-6);
+          const auto a = p.answer(v);
+          auto gloss = a;
+          gloss.matte = {};
+          Vec from_lamp, want;
+          over_ball(l, {}, [&](const Vec& d, double solid) { from_lamp += p.sent(a, v, d) * solid; });
+          const double cone = l.cone({});
+          from_lamp = from_lamp * (sent_by(l) * cone);
+          // The lamp's light, and what of it the square throws on, a little at its edge, are drawn without its glow.
+          World dark = w;
+          dark.bodies[1].emission = {};
+          const Picture base = draw(Stage(dark, kThreads), Look("none", ""), {.width = 24, .height = 24, .tolerance = 0.5, .threads = kThreads});
+          for (std::size_t k = 0; k < 576; ++k) want += Vec{double(base.radiance[k * 3]), double(base.radiance[k * 3 + 1]), double(base.radiance[k * 3 + 2])} / 576;
+          for (int k = 0; k < 3; ++k) EXPECT_NEAR(want[k], from_lamp[k], 0.03 * from_lamp[k] + 1e-3);
+          constexpr int n = 1200;
+          const double part = std::pow(2 * size / n, 2);
+          for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j) {
+              const Vec q = middle + Vec{((i + 0.5) / n * 2 - 1) * size, ((j + 0.5) / n * 2 - 1) * size, 0}, d = unit(q);
+              const bool meets = length(cross(middle, d)) <= l.radius;
+              want += p.sent(gloss, v, d) * w.bodies[1].emission * ((meets ? 1 - cone : 1) * d.z / dot(q, q) * part);
+            }
+          expect_everywhere(w, want, std::string(all ? "all the light" : "a step") + (small ? ", small" : "") + ", cone " + std::to_string(angle), 0.06);
+        }
+  // Seen by the eye.
+  World w;
+  w.bodies = {quad("square", {}, {1, 0, 0}, {0, 1, 0})};
+  w.bodies[0].color = {}, w.bodies[0].metalness = 1, w.bodies[0].emission = glow;
+  Lamp l{.kind = Lamp::Kind::Ball, .middle = {0, 0, -1}, .way = {0, 0, -1}, .lumens = 5};
+  l.radius = 0.2, l.stands_in = {0};
+  w.lamps = {l}, w.camera = looking({0, 0, 1}, 1e-6);
+  expect_code(one_code(w), glow, "by eye");
+}
 
 TEST(ExactScene, ACardIsPaper) {
   // Of two encoded colours, the right one half there. Seen at x = ±0.01 from either side, lit by a sun on each.

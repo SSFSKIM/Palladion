@@ -1,6 +1,7 @@
 // A scene at one instant, as the light definition (docs/doperpowers/specs/2026-12-24-3d-light-definition.md) speaks of
 // it: surfaces, what lights them, a camera. Made from a package (package.h) or by hand, for a closed form.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <map>
@@ -150,7 +151,7 @@ struct Card {
 };
 
 struct Lamp {
-  enum class Kind : std::uint8_t { Sun, Panel } kind = Kind::Sun;
+  enum class Kind : std::uint8_t { Sun, Panel, Ball } kind = Kind::Sun;
   std::string name;
   Vec color{1, 1, 1};
   bool casts_shadows = true;
@@ -161,6 +162,14 @@ struct Lamp {
   Vec middle, right, up, way;
   double lumens = 0;
   bool two_sided = false;
+  // Ball: its middle, its lumens as if it had no cone; metres (0: a point); the cone about `way`, radians from rim to rim, and
+  // the share of it over which the light falls off. And what of World::bodies it stands in, sorted: they are not in its
+  // light's way, and it stands for what they send of themselves.
+  double radius = 0, angle = 2 * kPi, softness = 0;
+  std::vector<std::uint32_t> stands_in;
+  /// What its cone leaves of its light at a place.
+  double cone(const Vec& at) const;
+  bool holds(std::uint32_t body) const { return std::binary_search(stands_in.begin(), stands_in.end(), body); }
 };
 
 struct Sky {
@@ -306,11 +315,13 @@ class Stage {
   /// All that the ray from a spot along `way` meets as far as the nearest opaque thing, in its order, and from where it is seen.
   Eye ahead(const Spot& spot, const Vec& way, std::vector<Met>& met) const;
   /// With World::all_light: what comes along `way`, in the spot's frame, by one path that goes on from thing to thing.
-  Vec gathered(const Spot& spot, const Vec& along, double density, const Point& point, std::uint32_t pair) const;
+  /// `mirrored`: the share of the spot's answer that is mirrored, by channel, which alone takes the glow of what a lamp stands in.
+  Vec gathered(const Spot& spot, const Vec& along, double density, const Vec& mirrored, const Point& point, std::uint32_t pair) const;
   /// What glows may be too small for the directions of a surface to meet it, so one more goes to a point of it: `along`, in
   /// the spot's frame, chosen with `density`, brings `light` over that density. Both ways of meeting it share what it sends
-  /// by how likely each is to (Veach's power heuristic). False where it does not see it.
-  bool aim(const Spot& spot, Pair pick, Pair place, Vec& along, Vec& light, double& density) const;
+  /// by how likely each is to (Veach's power heuristic). False where it does not see it. `lamps`: it is a lamp's, and
+  /// only mirrored.
+  bool aim(const Spot& spot, Pair pick, Pair place, Vec& along, Vec& light, double& density, bool& lamps) const;
   /// The share of what a direction met that is its own, and the density with which `aim` would have chosen it.
   double own_share(const Spot& spot, const Vec& along, const Met& met, const Vec& way, double density) const;
   Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;
@@ -324,8 +335,11 @@ class Stage {
   void made_of(Spot& spot, const Vec& shading_normal, const Vec& v, double metalness) const;
   /// How opaque a body is where it is met.
   double opacity(const Body& body, const Meeting& meeting) const;
-  /// What a lamp `reach` away still sends through all that stands before it.
-  double open(const Spot& spot, const Vec& way, double reach) const;
+  /// What `lamp`, `reach` away, still sends through all that stands before it.
+  double open(const Spot& spot, const Vec& way, double reach, const Lamp& lamp) const;
+  /// How much of what a body sends of itself counts for what the spot mirrors along `way`: less where it is a lamp's, which
+  /// is mirrored there by itself.
+  double own_glow(const Spot& spot, const Vec& way, std::uint32_t body) const;
   /// What of the sky and of the fill comes along `way`.
   struct Around {
     double sky = 1, fill = 1;
@@ -361,6 +375,7 @@ class Stage {
     double upto;  // the sum of their weights as far as this one: of area times emission
   };
   std::vector<Glowing> glowing_;
+  std::vector<char> lamps_;     // by body: a lamp stands in it
   std::vector<double> glow_;    // by body: its emission's luminance, or 0 where `aim` passes it over
   std::vector<double> grain_;                       // by body: how far off a formula's triangles may meet its own points
   bool skylit_ = false, filled_ = false;
