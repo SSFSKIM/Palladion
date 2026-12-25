@@ -66,7 +66,7 @@ struct MirrorFrame {
     float turns;       // csOver takes a neighbour whose normal differs by less than this much of the lobe's width
     float found;       // csFind a pixel of a record, whose way differs by less than so much of it
     float bent, dulls; // how much a lamp's highlight on a thing met is widened: by the thing's own bend, and by the lobes before
-    float pad;
+    float bends;       // csOver takes a pixel's own bend for so much of its lobe
     float4 trying;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
@@ -918,7 +918,6 @@ void csFind(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
 
 // Over the picture: a pixel's mean with those of its surface about it, as far as a lobe looks the same way from there. After
 // the study of light by paths for film (its csShineOver).
-static const float kOnePixel = 1.0;
 // The square of how much the normal turns to the next pixel of the same thing, on the side where it does less.
 float turnsTo(Side side, float3 normal, int2 p, int2 by) {
     const int2 all = int2(size());
@@ -967,7 +966,7 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                 const float3 way = placeOf(v, q, s.depth) - at, lean = fromOctahedral(s.normal, 16) - normal;
                 const float turned = dot(lean, lean), off = length(way) * nearest;
                 const Kept k = from[j];
-                float unlike = (4.0 * turned + off * off) / (lobe * lobe + kOnePixel * turns);
+                float unlike = (4.0 * turned + off * off) / (lobe * lobe + g.frame->bends * turns);
                 if (g.frame->trying.x > 0.0) {
                     const float d = unpackHalf2(k.other.y).y - grey;
                     unlike = min(unlike, max(d * d / unsure, unlike * g.frame->trying.y));
