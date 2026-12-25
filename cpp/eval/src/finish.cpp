@@ -68,8 +68,8 @@ bool check_finish(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     const S::Node& n = *nodes->Get(i);
     const std::int32_t up = parent(i);
     if (up >= 0 && nodes->Get(std::uint32_t(up))->kind_as_FrameFinish()) refuse(ir::code("FINISH_INVALID"), i, " lies under a finish, which holds nothing");
-    if (!n.kind_as_FrameFinish()) continue;
-    if (i != comp->finish() && !comp->laid_for())  // that of a view's scene is the frame's which shows it
+    if (!n.kind_as_FrameFinish() || comp->laid_for()) continue;  // that of a view's scene is the frame's which shows it, and was checked there
+    if (i != comp->finish())
       refuse(ir::code("FINISH_INVALID"), i, comp->finish() == kNone ? " is not named as the scene's finish, so it would do nothing"
                                                           : " is a second finish: the scene's is node " + std::to_string(comp->finish()) + ", and it has one");
     if (up >= 0 && (roots > 1 || parent(std::uint32_t(up)) >= 0 || nodes->Get(std::uint32_t(up))->kind_type() != S::NodeKind::Group))
