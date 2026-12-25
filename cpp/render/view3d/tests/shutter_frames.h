@@ -31,6 +31,7 @@ struct Shutter {
   bool edges = false;     // nothing but solid things that creep past panes: a dark pane over a bright ground, a bright one over a dark
   bool ground = false;    // nothing but a still wall that fills the picture, with small cubes on it
   bool wires = false;     // nothing but upright and level wires, .8 to 2.2 px thick at 1080 rows, that cross a still wall slantwise
+  bool together = false;  // and the wall goes with them, but for 2 px: so near that they count as one motion, and too far to be read as one
   bool beside = false;    // a bright wall that goes right, from behind a dark still pane to beside it, and bars before both that go up
   bool haze = false;      // mist in the air
 };
@@ -105,11 +106,11 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
       b.draw3(d);
     };
     if (s.wires) {
-      box({0, 0, -1}, {16, 10, .1f}, {.05f, .07f, .12f, 1});
+      box({0, 0, -.02f}, {16, 10, .01f}, {.05f, .07f, .12f, 1}, s.together ? .25f : 0, s.together ? .25f : 0);
       for (int k = 0; k < 8; ++k) {
         const float half = (.4f + .1f * float(k)) / 135;
-        box({-3, -3.1f + .7713f * float(k), .2f}, {2.5f, half, .001f}, {.95f, .85f, .5f, 1}, .13f, .37f);
-        box({1.1f + .7713f * float(k), 0, .1f}, {half, 3, .001f}, {.6f, .8f, .95f, 1}, .37f, .13f);
+        box({-3, -3.1f + .7713f * float(k), .2f}, {2.5f, half, .001f}, {.95f, .85f, .5f, 1}, s.together ? .262f : .13f, s.together ? .262f : .37f);
+        box({1.1f + .7713f * float(k), 0, .1f}, {half, 3, .001f}, {.6f, .8f, .95f, 1}, s.together ? .262f : .37f, s.together ? .262f : .13f);
       }
       overlays();
       return b.finish();
