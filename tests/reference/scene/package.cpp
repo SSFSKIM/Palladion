@@ -366,7 +366,8 @@ std::shared_ptr<const Written> written_by(const schema::ScenePackage& package, s
         for (std::uint32_t i = node + 1; i < all.size(); ++i) {
           const schema::ShaderValue* v = all.Get(i)->kind_as_ShaderValue();
           if (!v || all.Get(i)->parent() != std::int64_t(node) || v->field()->str() != name) continue;
-          if (v->size() != f->size() || v->element() >= f->elements()) throw std::runtime_error(type + "." + name + ": a value of another size than its field");
+          const bool clear = f->color() && f->size() == 3 && v->size() == 4;  // a colour of the scene's, whose alpha the field has no place for
+          if ((v->size() != f->size() && !clear) || v->element() >= f->elements()) throw std::runtime_error(type + "." + name + ": a value of another size than its field");
           ++met;
           for (std::size_t k = 0; k < f->size(); ++k) {
             double x = nodes[i][PropertyId::ShaderElement][k];
