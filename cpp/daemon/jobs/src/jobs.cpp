@@ -22,6 +22,7 @@
 
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/lint/lint.h"
+#include "palladion/daemon/lint/motion.h"
 #include "palladion/daemon/lint/storyboard.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
@@ -1529,6 +1530,28 @@ JobReply storyboard_job(const JobRequest& q) {
   return reply_of(fbb, b.Finish());
 }
 
+JobReply motion_job(const JobRequest& q) {
+  const auto job_start = std::chrono::steady_clock::now();
+  const W::MotionRequest& r = request<W::MotionRequest>(q);
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
+  lint::Motion motion;
+  if (pkg) {
+    require_frames(*pkg, "motion");
+    motion = lint::motion(*pkg->container().package()->composition(), pkg->evaluator());
+  }
+  std::vector<std::int64_t> frames;
+  std::vector<float> picture, part;
+  std::vector<std::int32_t> which;
+  for (const lint::Motion::Step& s : motion.steps)
+    frames.push_back(s.frame), picture.push_back(s.picture), part.push_back(s.part), which.push_back(s.which);
+  std::vector<flatbuffers::Offset<W::MotionPart>> parts;
+  for (const lint::Motion::Part& p : motion.parts) parts.push_back(W::CreateMotionPartDirect(fbb, p.name.c_str(), p.where.c_str()));
+  const auto oc = outcome(fbb, pkg != nullptr, d);
+  return reply_of(fbb, W::CreateMotionReplyDirect(fbb, oc, &frames, &picture, &part, &which, &parts, seconds_since(job_start)));
+}
+
 JobReply dump_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::DumpRequest& r = request<W::DumpRequest>(q);
@@ -1730,6 +1753,7 @@ void register_jobs(JobRegistry& registry) {
   // so the request's hash does not fix the bytes it writes (Y8's condition for Replay::Yes).
   registry.add_flatbuffer<W::DumpRequest>("dump", Replay::No, dump_job, Lane::Processor);
   registry.add_flatbuffer<W::StoryboardRequest>("storyboard", Replay::No, storyboard_job, Lane::Processor);  // as a dump
+  registry.add_flatbuffer<W::MotionRequest>("motion", Replay::Yes, motion_job, Lane::Processor);
   registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job, Lane::Processor);
   registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes,
                                              [](const JobRequest& q) { return beside_the_video(q, pick_job); }, Lane::Picture);

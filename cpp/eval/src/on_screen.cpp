@@ -1,0 +1,86 @@
+#include "palladion/eval/on_screen.h"
+
+#include <cmath>
+#include <vector>
+
+#include "scene_impl.h"
+#include "sight.h"
+
+namespace palladion::eval {
+
+namespace {
+constexpr double kFar = 1e5;  // units: how long a ray is
+constexpr double kNear = 1e-6;
+}  // namespace
+
+struct OnScreen::Frame {
+  Seeing::Now now;
+  Mat4 frame{};                             // from the eye's space to the world
+  std::vector<std::optional<Flat>> layers;  // of each of SceneEvaluator::Impl::layers
+};
+
+struct OnScreen::Impl {
+  Impl(const SceneEvaluator& evaluator, const Each& each) : e(impl_of(evaluator)), seeing(evaluator, each), layer(e.nodes.size(), -1) {
+    if (e.layers.empty()) return;
+    for (std::uint32_t i = 0; i < e.nodes.size(); ++i)
+      if (const std::int32_t holds = layer_holding(*e.pkg->composition(), i); holds >= 0) layer[i] = e.clip_graph->layer_of(std::uint32_t(holds));
+  }
+  const SceneEvaluator::Impl& e;
+  Seeing seeing;
+  std::vector<std::int32_t> layer;  // that a node is in, or -1
+};
+
+OnScreen::OnScreen(const SceneEvaluator& evaluator, const Each& each) : impl_(std::make_unique<const Impl>(evaluator, each)) {}
+OnScreen::~OnScreen() = default;
+
+const EvaluatedScene& OnScreen::scene(const Frame& f) { return f.now.scene; }
+
+std::shared_ptr<const OnScreen::Frame> OnScreen::frame(std::int64_t frame) const {
+  auto out = std::make_shared<Frame>(Frame{impl_->seeing.now(frame), {}, {}});
+  const SceneEvaluator::Impl& e = impl_->e;
+  EvaluatedScene& scene = out->now.scene;
+  if (e.camera >= 0) out->frame = scene.nodes[std::size_t(e.camera)].world;
+  for (const LayerPrep& l : e.layers) {
+    const std::array<double, 7> at = e.seen(l.node, StepScene(scene));
+    const std::optional<std::uint32_t> choice = e.choice_of(std::uint32_t(&l - e.layers.data()), scene.nodes[l.node]);
+    std::optional<Flat>& flat = out->layers.emplace_back();
+    if (!choice || !std::isfinite(at[0] + at[1] + at[2] + at[3] + at[4] + at[5])) continue;
+    flat.emplace();
+    if (*choice == 0) continue;
+    std::copy_n(at.begin(), 6, flat->map.begin());
+    if (e.view_group != kWorldFrame) flat->map = after(flat->map, affine2(inverse(scene.nodes[e.view_group].world)));  // from the layout's coordinates
+    if (l.entries[*choice - 1].stands != schema::Stands::World) continue;
+    if (!(at[6] > 0)) flat.reset();  // behind the eye
+    else flat->ahead = at[6];
+  }
+  return out;
+}
+
+std::optional<OnScreen::Flat> OnScreen::flat(const Frame& f, std::uint32_t node) const {
+  const std::int32_t l = impl_->layer[node];
+  return l < 0 ? Flat{} : f.layers[std::size_t(l)];
+}
+
+std::optional<OnScreen::Point> OnScreen::solid_at(const Frame& f, double x, double y) const {
+  if (impl_->e.camera < 0 || f.now.walls.empty()) return std::nullopt;
+  const Eye& eye = f.now.eye;
+  const double k = kFar / eye.lens;
+  const Vec3 to = through(f.frame, {eye.flat ? x / eye.lens : x * k, eye.flat ? y / eye.lens : y * k, -kFar});
+  const Vec3 from = eye.from(to);
+  const std::optional<Seeing::Hit> hit = impl_->seeing.first(f.now, from, to);
+  if (!hit) return std::nullopt;
+  return Point{hit->spot.node, hit->spot.at, hit->spot.copied, hit->spot.row, eye.sees(between(from, to, hit->share))[2]};
+}
+
+std::optional<OnScreen::Seen> OnScreen::seen(const Frame& f, const Point& p) const {
+  return seen(f, impl_->seeing.where(f.now, Spot{p.node, p.at, 0, p.surface, p.row}));
+}
+
+std::optional<OnScreen::Seen> OnScreen::seen(const Frame& f, const std::array<double, 3>& world) const {
+  if (impl_->e.camera < 0) return std::nullopt;
+  const Seen s = f.now.eye.sees(world);
+  if (!(s[2] > kNear) || !std::isfinite(s[0] + s[1])) return std::nullopt;
+  return s;
+}
+
+}  // namespace palladion::eval

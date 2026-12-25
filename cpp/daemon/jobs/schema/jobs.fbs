@@ -469,6 +469,26 @@ table StoryboardReply {
   job_seconds: double;
 }
 
+// motion: how fast the picture moves from a frame to the next, and its fastest part (lint/motion.h). Reply only.
+table MotionRequest {
+  jobs_schema: string;
+  package: string;
+  package_hash: string;
+}
+table MotionPart {
+  name: string;
+  where: string;           // "scene.py:88", or empty
+}
+table MotionReply {
+  outcome: Outcome;
+  frames: [long];          // each step's frame; the four lists are as long as each other
+  picture: [float];        // widths of the picture a second; NaN where nothing is seen at the places looked at
+  part: [float];           // the fastest part's
+  which: [int];            // of `parts`; -1: none moves
+  parts: [MotionPart];
+  job_seconds: double;
+}
+
 // A video in chunks (C7): what `palladion master` asks for in place of `encode`.
 //
 // chunk_plan: where the package's video is cut and what each chunk is called (media/chunks.h),
