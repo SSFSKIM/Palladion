@@ -19,10 +19,10 @@
 #define SURE 1e9                                                // px of disc that a place's line may go behind all that the view knows there before a ray asks what it met on the way
 #endif
 #ifndef LONG
-#define LONG 0.35
+#define LONG 0.15                                               // how wide (its deviation, in radii of its disc) a bright thing may be to be drawn as one figure of light; twice that: none
 #endif
 #ifndef TESTS
-#define TESTS 4                                                 // lines by which a bright thing's pixel finds whether it is hidden
+#define TESTS 1                                                 // lines by which a bright thing's pixel finds whether it is hidden
 #endif
 #ifndef LEFT
 #define LEFT 0.3                                                // and from which share on that things thinner than a cell leave open
@@ -219,6 +219,7 @@ void csReach(uint3 i : SV_DispatchThreadID) {
             if (m == o.n && o.n < kFew) o.group[o.n++] = uint(group); if (m < kFew) o.range[m] = float2(max(o.range[m].x, abs(top) >= away ? top : -away), min(o.range[m].y, low));
         }
     }
+    for (uint j = 1; j < min(o.n, kFew); ++j) { const uint g = o.group[j]; const float2 r = o.range[j]; uint k = j; for (; k > 0u && o.range[k - 1u].x < r.x; --k) o.group[k] = o.group[k - 1u], o.range[k] = o.range[k - 1u]; o.group[k] = g, o.range[k] = r; }          // the nearest first: what they show ends the search among the others
     { Go* its = goesFrom(i.xy); if (own.x > 2.0 && open < its[1].of - 1.0) least = min(least, its[0].of); }          // what is near ends within its disc: some of the lens sees past it what it hides here
     img[p.a.y][i.xy] = float4(first, last, widest < 0.5 && goes < 0.2 ? 0.0 : least < p.f.y ? 1.0 : least < p.f.z ? 2.0 : 3.0, least); *comesTo(i.xy) = o;
 }
@@ -354,7 +355,7 @@ void csAsk(uint3 i : SV_DispatchThreadID) {
         Shown hit[3]; uint found = 0u; gBehind = 0.0; float shut = last - 1.0;                                       // what is met, the nearest first; nothing beyond `shut` is seen
         for (uint g = 0; g < motions; ++g) {
 #if MOVES == 1
-            const uint group = come.group[g]; const float2 range = float2(tight(come.range[g].x), tight(come.range[g].y)); if (range.x < shut) continue; const float mid_ = clamp(0.5 * (range.x + range.y), -200.0, 200.0); const Line line = keptLine(lineOf(group, moment, px, o), o, mid_);
+            const uint group = come.group[g]; const float2 range = float2(tight(come.range[g].x), tight(come.range[g].y)); if (range.x < shut) break; const float mid_ = clamp(0.5 * (range.x + range.y), -200.0, 200.0); const Line line = keptLine(lineOf(group, moment, px, o), o, mid_);
 #else
             const uint group = 0u; const float mid_ = 0.0; const float2 range = float2(first, last); Line line; line.a = px, line.b = o;
 #endif
@@ -515,11 +516,12 @@ void csSown(uint3 i : SV_DispatchThreadID) {
     uint* its = sown(i.xy); if (p.a.x == 0u) { its[0] = 0u; return; }
     if (its[0] > 0u) put(4u, i.x | i.y << 16);
 }
-// 12: their light. a.x: out; c.w: tiles
+// 12: their light: a.x: what is seen of it, by one line a pixel, 16 that differ for each 4 x 4; a.y: all of it, were nothing before them; c.w: tiles
+static const uint kTurn[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 [shader("compute")] [numthreads(64, 1, 1)]
 void csLit(uint3 i : SV_DispatchThreadID) {
     uint2 tile_, at; if (!pixel(i.x, 4u, 16u, tile_, at) || any(at >= p.size)) return;
-    const float4 tile = tex[p.c.w].Load(int3(tile_, 0)); uint* mine = sown(tile_); const uint n = min(mine[0], kMost); const float2 px = float2(at) + 0.5; float3 sum = 0.0; float steps = 0.0;
+    const float4 tile = tex[p.c.w].Load(int3(tile_, 0)); uint* mine = sown(tile_); const uint n = min(mine[0], kMost); const float2 px = float2(at) + 0.5; float3 sum = 0.0, all_l = 0.0; const uint turn = (at.x & 3u) ^ (at.y & 3u) * 5u & 15u; float steps = 0.0;
     for (uint k = 0; k < n; ++k) {
         const Glint g = *glint(mine[1u + k]); float2 d = g.at - px; float when = 0.0, much = 0.0, span = 0.0;
         {   // how much of the shutter's time it is seen from within the lens: |M^-1 (d + way t)| < 1, t from -1/2 to 1/2; twice, for the rim is as soft as the pixel and the thing itself are wide across it
@@ -534,7 +536,7 @@ void csLit(uint3 i : SV_DispatchThreadID) {
         }
         float seen_ = 0.0; const float slack = 0.03 * abs(g.disc) + 1.0, disc = keptOf(g.disc); const uint tests = tile.x > disc + slack ? TESTS : 1u;
         for (uint t = 0; t < tests; ++t) {                                                          // is it hidden: at some moments of those in which the lens shows it, each a little elsewhere in the pixel
-            const float2 in_ = tests > 1u ? frac(float2(0.7548776662, 0.5698402910) * (float(t) + 0.5) + 0.25) - 0.5 : float2(0); const float at_ = when + span * (frac((float(t) + frac(0.61803399 * float((at.x & 3u) + 4u * (at.y & 3u)))) / float(tests)) - 0.5);
+            const float q_ = float(t * 16u + kTurn[turn]) + 0.5; const float2 in_ = frac(float2(0.7548776662, 0.5698402910) * q_ + 0.25) - 0.5; const float at_ = when + span * (frac(q_ * 0.61803399) - 0.5);
             const float2 e = d + g.way * (at_ - when) - in_; float2 o = g.back.xy * e.x + g.back.zw * e.y; o *= 0.999 / max(length(o), 1.0); float open = 1.0; const uint moment = min(uint(saturate(at_ + 0.5) * float(box()->many)), box()->many - 1u);
 #if MOVES == 1
             const Line rests = lineOf(uint(g.group), moment, px + in_, o); const float2 from = rests.a + rests.b * g.disc; const Come come = *comesTo(tile_); const uint motions = come.n;
@@ -544,7 +546,7 @@ void csLit(uint3 i : SV_DispatchThreadID) {
             if (g.whose > 0.0) { if (any(from < 0.0) || any(from >= float2(p.size))) continue; if (!same(tex[p.c.z].Load(int3(int2(from), 0)).x, g.whose, 0.8)) continue; }
             if (tile.x > disc + slack) for (uint q = 0; q < motions && open > 0.01; ++q) {
 #if MOVES == 1
-                const uint group = come.group[q]; if (tight(come.range[q].x) < disc + slack) continue; const Line line = keptLine(lineOf(group, moment, px + in_, o), o, clamp(0.5 * (come.range[q].x + come.range[q].y), -200.0, 200.0));
+                const uint group = come.group[q]; if (tight(come.range[q].x) < disc + slack) break; const Line line = keptLine(lineOf(group, moment, px + in_, o), o, clamp(0.5 * (come.range[q].x + come.range[q].y), -200.0, 200.0));
 #else
                 const uint group = 0u; Line line; line.a = px + in_, line.b = o;
 #endif
@@ -560,9 +562,9 @@ void csLit(uint3 i : SV_DispatchThreadID) {
             }
             seen_ += open / float(tests);
         }
-        sum += g.light * much * seen_;
+        sum += g.light * much * seen_, all_l += g.light * much;
     }
-    img[p.a.x][at] = float4(sum, float(mine[0]));
+    img[p.a.x][at] = float4(sum, 0.0), img[p.a.y][at] = float4(all_l, 0.0);
 }
 
 // 8: together. a, step: as in 6; b: near and far of every 2nd pixel, of every 4th; c.z whose surface, c.w tiles; seed: out
@@ -601,7 +603,10 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         }
         o = (known ? near.rgb + (1.0 - near.a) * rest : near.rgb / max(near.a, 1e-3)) + img[p.step >> 16 & 255u][i.xy].rgb;
     }
-    all_ *= 1.0 - coarser; o = lerp(o, rough, coarser); if (p.a.w != 0u && sown(i.xy / 16u)[0] > 0u) o += img[p.a.w][i.xy].rgb;
+    all_ *= 1.0 - coarser; o = lerp(o, rough, coarser); if (p.a.w != 0u && sown(i.xy / 16u)[0] > 0u) {                                                   // how much of a bright thing is hidden is the mean of 4 x 4 lines; its figure, whose rim is sharp, the pixel's own
+        float3 seen_ = 0.0, whole_ = 0.0; for (int y = -2; y < 2; ++y) for (int x = -2; x < 2; ++x) { const int2 q = clamp(int2(i.xy) + int2(x, y), int2(0), int2(p.size) - 1); if (sown(uint2(q) / 16u)[0] == 0u) continue; seen_ += img[p.a.w & 0xffffu][q].rgb, whole_ += img[p.a.w >> 16][q].rgb; }
+        o += img[p.a.w >> 16][i.xy].rgb * seen_ / max(whole_, 1e-9);
+    }
     two(i.xy, o, all_, edge * (1.0 - coarser));
 }
 // A pixel that an edge goes through is two pictures: what lies before the edge and what lies behind it, each a mean over the lens and the shutter; the look goes over each, and the pixel is the

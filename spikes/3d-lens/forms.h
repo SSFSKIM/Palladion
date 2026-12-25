@@ -161,7 +161,7 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
       pool[22] = g.image(tw, th, f32), pool[23] = g.image((W + 1) / 2, (H + 1) / 2, f16), pool[24] = g.image((W + 1) / 2, (H + 1) / 2, f16), pool[25] = g.image((W + 3) / 4, (H + 3) / 4, f16), pool[26] = g.image((W + 3) / 4, (H + 3) / 4, f16);
       lists = g.buffer(128 + 20 * tw * th), goes = g.buffer(tw * th * 8 * 32), comes = g.buffer(tw * th * (4 + 32 * 12)), glints = g.buffer(16 + 8192 * 80 + tw * th * 128 + ((W + 127) / 128) * ((H + 127) / 128) * 4096);
       pool[38] = g.image(W, H, f16), pool[39] = g.image(W, H, f32), pool[36] = g.image(pw, ph, f16), pool[37] = g.image(pw, ph, f32, 6);
-      pool[32] = g.image((W + 63) / 64 * 8, (H + 63) / 64 * 8, f32, 6), pool[33] = g.image(W, H, f16), pool[34] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16), pool[35] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16), pool[40] = g.image(pw, ph, f16);
+      pool[32] = g.image((W + 63) / 64 * 8, (H + 63) / 64 * 8, f32, 6), pool[33] = g.image(W, H, f16), pool[34] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16), pool[35] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16), pool[40] = g.image(pw, ph, f16), pool[41] = g.image(W, H, f16);
     }
     clear(sum);
     const U n = U(number("n", 8)); const bool shut = number("shutter", 0) > 0; const char* file = "tiles.slang"; const std::string base = std::string(shut ? "-DMOVES=1" : "-DMOVES=0") + (env("DEFS").empty() ? "" : " " + env("DEFS")), more = " " + base + (set.count("def") ? " -D" + set["def"] : "");
@@ -198,8 +198,8 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
       mark(c, "half");
       h.a[0] = pool[25].slot, h.a[1] = pool[26].slot, run(c, file, "csAsk", h, 3, 0, "-DSTEP=2" + more);
       mark(c, "quarter");
-      if (glint > 0) { Push z = s; z.a[0] = pool[33].slot, z.g[0] = number("gspread", .08f), run(c, file, "csLit", z, 4, 0, base); mark(c, "lit"); }
-      s.a[3] = glint > 0 ? pool[33].slot : 0;
+      if (glint > 0) { Push z = s; z.a[0] = pool[33].slot, z.a[1] = pool[41].slot, z.g[0] = number("gspread", .08f), run(c, file, "csLit", z, 4, 0, base); mark(c, "lit"); }
+      s.a[3] = glint > 0 ? pool[33].slot | pool[41].slot << 16 : 0;
       if (set.count("steps")) return;
       for (U k = 0; k < 4; ++k) s.b[k] = pool[23 + k].slot; s.b[3] |= edge, s.step |= pool[39].slot << 24;
       s.seed = sum.slot, run(c, file, "csTogether", s, gx(), gy());
