@@ -439,6 +439,15 @@ def _size(text: str | None) -> tuple[int, int]:
     return w, h
 
 
+def cell_source(size: tuple[int, int]) -> tuple[int, int]:
+    """The size a sheet's frames are drawn at, for cells 480 pixels wide: the smallest whole part of the output's size that
+    still has the pixels of 960 by 540. (0, 0), a preset's own, is 16 by 9 in each of them. Four times the pixels took a
+    sheet twice as long and its cells looked no better."""
+    w, h = size if all(size) else (1920, 1080)
+    part = max((k for k in range(1, max(w, h)) if k * k * 960 * 540 <= w * h and w % k == h % k == 0), default=1)
+    return w // part, h // part
+
+
 def _project_root(start: Path) -> Path:
     for d in (start, *start.parents):
         if (d / ".git").exists():
@@ -753,7 +762,7 @@ class Runner:
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
-        st = self._settings(b, preset, size)
+        st = self._settings(b, preset, cell_source(size))
         if frames:
             J.SheetRequestStartFramesVector(b, len(frames))
             for x in reversed(frames):
@@ -822,7 +831,7 @@ class Runner:
             J.SheetPartAddNewRow(b, rows)
             made.append(J.SheetPartEnd(b))
         pv = vector(J.SheetRequestStartPartsVector, made, b.PrependUOffsetTRelative)
-        sid, o, st = b.CreateString(_schema_id()), b.CreateString(str(out)), self._settings(b, preset, size)
+        sid, o, st = b.CreateString(_schema_id()), b.CreateString(str(out)), self._settings(b, preset, cell_source(size))
         by = b.CreateString(renderer_asked())
         J.SheetRequestStart(b)
         J.SheetRequestAddJobsSchema(b, sid)
