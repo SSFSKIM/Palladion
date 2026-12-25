@@ -507,11 +507,14 @@ class SampledTable:
     steps): each part between two samples is then lit by its own slope. It changes nothing but
     that light: every value read is the same.
 
+    `source=` says where the samples are from, a name or a `P.Source`, and `unit=` what they are in ("ppm"): the storyboard
+    lists both (`palladion/claims.py`), and nothing drawn depends on them.
+
     Read with `sampled(table, x, component)`."""
 
     __slots__ = ("domain_min", "domain_max", "dims", "corners", "_values", "_bytes", "_digest")
 
-    def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False) -> None:
+    def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False, source=None, unit=None) -> None:
         lo, hi = float(domain_min), float(domain_max)
         vals = np.array(values, dtype=np.float64)
         if vals.ndim == 1:
@@ -532,6 +535,10 @@ class SampledTable:
         for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("corners", bool(corners)), ("_values", vals),
                         ("_bytes", data), ("_digest", hashlib.sha256(data).digest())):
             object.__setattr__(self, name, v)
+        if source is not None or unit is not None:
+            from palladion import claims
+
+            claims.keep(self, claims.stated("SampledTable(...)", source, unit))
 
     def __setattr__(self, name, value):
         raise AttributeError("a SampledTable is immutable")

@@ -25,6 +25,7 @@ from pathlib import Path as FsPath
 import numpy as np
 
 from palladion import ir
+from palladion.claims import write as write_claims
 from palladion.expr import Expr, Graph, call_site, lift, sampled_function_bytes, trace
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -139,6 +140,7 @@ class Scene:
         self._narrations: list[tuple] = []  # digest, leaf, duration, key, text, words, cue_grade (`narration`)
         self._generated: list[tuple] = []  # key, leaf, duration, file, interpolated, first, last (`generated_clip`)
         self._sounds: list[tuple] = []  # digest, interval, at_end, offset, delay, gain_db, name (`sound`)
+        self._claims: list[tuple] = []  # what the script claims, each with (node, column, name) of what shows it (`palladion/claims.py`)
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
         self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
@@ -459,7 +461,7 @@ class Scene:
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_blobs", "_narrations", "_generated", "_sounds", "_layout_poses", "_view_group", "effects",
+                 "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_view_group", "effects",
                  "_default_lamps", "_fills")
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
 
@@ -1937,6 +1939,9 @@ class _Emitter:
             elif only is None:
                 raise SceneInvalid(self._absent("an effect of the picture", e), e.site)
         effects_vec = b.CreateNumpyVector(np.asarray(effects, np.uint32)) if effects else None
+        claims_vec = None
+        if only is None and (claims := write_claims(self, s)):
+            claims_vec = self.vector(fb.CompositionStartClaimsVector, claims)
         reads_vec = self.vector(fb.CompositionStartReadsVector, reads)
         nodes_vec = self.vector(fb.CompositionStartNodesVector, node_offsets)
         tracks_vec = self.vector(fb.CompositionStartTracksVector, track_offsets)
@@ -1966,6 +1971,8 @@ class _Emitter:
             fb.CompositionAddSounds(b, sounds_vec)
         if effects_vec is not None:
             fb.CompositionAddEffects(b, effects_vec)
+        if claims_vec is not None:
+            fb.CompositionAddClaims(b, claims_vec)
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
         if s.look not in (None, "film"):  # which a wire that states none reads as

@@ -32,7 +32,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
   const std::map<const char*, Names> known = {
       {"Composition", {"nodes", "background", "look", "generated", "effects",
                        // read by the evaluator, or of 2D, sound and time
-                       "expr", "tracks", "timing", "cues", "frame_size", "narrations", "reads", "layout_poses", "view_group", "sounds",
+                       "expr", "tracks", "timing", "cues", "frame_size", "narrations", "reads", "layout_poses", "view_group", "sounds", "claims",
                        "column_reads"}},
       {"Node", {"parent", "key", "type_name", "kind", "properties", "blend", "part", "isolate", "label",
                 "id", "embedding", "domain",  // as evaluated
