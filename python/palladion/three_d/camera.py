@@ -113,7 +113,7 @@ class Camera(FrameCamera, Mobject):
     drawings the camera looks level along +y, and up is +z.
 
     What its lens, its film and the developing do to the whole picture: `bloom` (bright light glows round itself), `halation`
-    (a red rim round what is brighter than white), `contrast`, `saturation`, `tint_darks` and `tint_lights` (a colour for the
+    (a red rim round what is brighter than white), `glare` (a veil over everything from a blinding light), `contrast`, `saturation`, `tint_darks` and `tint_lights` (a colour for the
     dark and for the light parts), `grain` and `exposure` (in stops: -1 is half the light). `scene.camera.set(bloom=1, grain=1)`
     are the natural amounts, 0 is none and 2 twice that. What `fix_in_frame()` holds is under none of them. A film takes
     them for all its scenes, `P.Film(..., grain=1)`.
@@ -215,6 +215,9 @@ class Camera(FrameCamera, Mobject):
         The light above which `bloom` acts: 1 is white, so that paper does not glow and a lamp does. 0 is all light, a haze.""")
     halation = finish.word("halation", """
         A red rim round what is brighter than white, as film has it: 1 is natural.""")
+    glare = finish.word("glare", """
+        The veil that a light far brighter than white lays over all of the picture, as in an eye: a flash, a star, a welding arc.
+        1 is what an eye sees. It goes by how bright the light is and how large, so a lamp's is hardly there.""")
     contrast = finish.word("contrast", """
         1 leaves it. More darkens what is darker than `contrast_around` and lightens what is lighter.""")
     contrast_around = finish.word("contrast_around", """
