@@ -54,7 +54,8 @@ class Interpolation(object):
 
 # How a 2D draw meets what lies below it, in sRGB-encoded values: over it (Normal); its light added, the alpha below
 # kept (Plus); on it alone, as far as it covers, its alpha kept (Atop: a shadow inside a shape, whose outline then counts
-# once); or the W3C compositing document's mode of that name. A step's sum saturates at white.
+# once); or the W3C compositing document's mode of that name, of which PlusLighter adds the alphas as well as the colours,
+# up to one: over nothing it is Normal, over what is opaque Plus. A step's sum saturates at white.
 class BlendMode(object):
     Normal = 0
     Plus = 1
