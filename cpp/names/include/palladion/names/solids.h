@@ -1,4 +1,5 @@
-// Triangles in a tree of boxes, asked whether a segment meets them, and points strewn over them.
+// Triangles in a tree of boxes, asked whether a segment meets them, and points strewn over them; and many balls, asked which
+// a segment comes by.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -51,6 +52,30 @@ class Solid {
   std::vector<double> sums_;  // of each triangle and those before it, twice its area
   Vec3 low_{}, high_{};
   double area_ = 0;
+};
+
+/// Balls in a tree: about each of many copies of a solid.
+class Crowd {
+ public:
+  struct Ball {
+    Vec3 at{};
+    double radius = -1;  // below 0: it isn't there
+  };
+  Crowd() = default;
+  explicit Crowd(std::vector<Ball> balls);
+  const std::vector<Ball>& balls() const { return balls_; }
+  /// Those whose balls the segment enters, in no order that means something, until `meets` has enough of them.
+  void along(const Vec3& from, const Vec3& to, const std::function<bool(std::uint32_t)>& meets) const;
+
+ private:
+  struct Node {
+    Ball about;
+    std::uint32_t first = 0, last = 0;  // of `order_`; of a leaf, else its halves are the next node and `second`
+    std::uint32_t second = 0;           // 0: a leaf
+  };
+  std::vector<Ball> balls_;
+  std::vector<std::uint32_t> order_;
+  std::vector<Node> nodes_;
 };
 
 }  // namespace palladion::names

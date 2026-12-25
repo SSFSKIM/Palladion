@@ -249,4 +249,71 @@ std::vector<Vec3> Solid::farthest() const {
   return out;
 }
 
+Crowd::Crowd(std::vector<Ball> balls) : balls_(std::move(balls)) {
+  for (std::uint32_t i = 0; i < balls_.size(); ++i)
+    if (balls_[i].radius >= 0 && std::isfinite(balls_[i].at[0] + balls_[i].at[1] + balls_[i].at[2] + balls_[i].radius)) order_.push_back(i);
+  if (order_.empty()) return;
+  constexpr std::uint32_t kFew = 4;
+  struct Work {
+    std::uint32_t first, last;
+    std::int64_t second_of;
+  };
+  std::vector<Work> work{{0, std::uint32_t(order_.size()), -1}};
+  while (!work.empty()) {
+    const Work w = work.back();
+    work.pop_back();
+    constexpr double kFar = std::numeric_limits<double>::infinity();
+    Vec3 low{kFar, kFar, kFar}, high{-kFar, -kFar, -kFar};
+    for (std::uint32_t i = w.first; i < w.last; ++i)
+      for (int c = 0; c < 3; ++c) low[c] = std::min(low[c], balls_[order_[i]].at[c]), high[c] = std::max(high[c], balls_[order_[i]].at[c]);
+    Node n;
+    n.first = w.first, n.last = w.last, n.about.radius = 0;
+    int axis = 0;
+    for (int c = 0; c < 3; ++c) {
+      n.about.at[c] = (low[c] + high[c]) / 2;
+      if (high[c] - low[c] > high[axis] - low[axis]) axis = c;
+    }
+    for (std::uint32_t i = w.first; i < w.last; ++i) {
+      const Ball& b = balls_[order_[i]];
+      n.about.radius = std::max(n.about.radius, std::hypot(b.at[0] - n.about.at[0], b.at[1] - n.about.at[1], b.at[2] - n.about.at[2]) + b.radius);
+    }
+    const std::uint32_t self = std::uint32_t(nodes_.size());
+    if (w.second_of >= 0) nodes_[std::size_t(w.second_of)].second = self;
+    nodes_.push_back(n);
+    if (w.last - w.first <= kFew) continue;
+    const std::uint32_t half = w.first + (w.last - w.first) / 2;
+    std::nth_element(order_.begin() + w.first, order_.begin() + half, order_.begin() + w.last, [&](std::uint32_t a, std::uint32_t b) {
+      return balls_[a].at[axis] != balls_[b].at[axis] ? balls_[a].at[axis] < balls_[b].at[axis] : a < b;
+    });
+    work.push_back({half, w.last, self});
+    work.push_back({w.first, half, -1});
+  }
+}
+
+void Crowd::along(const Vec3& from, const Vec3& to, const std::function<bool(std::uint32_t)>& meets) const {
+  if (nodes_.empty()) return;
+  const Vec3 way{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+  const double all = std::max(dot(way, way), 1e-300);
+  const auto enters = [&](const Ball& b) {
+    const Vec3 s{b.at[0] - from[0], b.at[1] - from[1], b.at[2] - from[2]};
+    const double k = std::clamp(dot(s, way) / all, 0., 1.);
+    const Vec3 off{s[0] - k * way[0], s[1] - k * way[1], s[2] - k * way[2]};
+    return dot(off, off) <= b.radius * b.radius * (1 + 1e-9);
+  };
+  std::array<std::uint32_t, 64> stack;  // halves are of one size: deep enough for any number of them
+  std::size_t held = 0;
+  stack[held++] = 0;
+  while (held) {
+    const std::uint32_t at = stack[--held];
+    const Node& n = nodes_[at];
+    if (!enters(n.about)) continue;
+    if (n.second) {
+      stack[held++] = n.second, stack[held++] = at + 1;
+      continue;
+    }
+    for (std::uint32_t i = n.first; i < n.last; ++i)
+      if (enters(balls_[order_[i]]) && meets(order_[i])) return;
+  }
+}
+
 }  // namespace palladion::names

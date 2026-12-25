@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <random>
 
@@ -90,6 +91,28 @@ TEST(Solid, StrewnPointsLieOnItEvenly) {
   double high = 0;
   for (const Vec3& p : s.farthest()) high = std::max(high, p[2]);
   EXPECT_FLOAT_EQ(float(high), 2.f);
+}
+
+TEST(Crowd, TheTreeAnswersAsAllItsBalls) {
+  std::mt19937 random(5);
+  const auto number = [&](double low, double high) { return low + (high - low) * double(random() % 100000) / 1e5; };
+  std::vector<Crowd::Ball> balls(500);
+  for (std::size_t k = 0; k < balls.size(); ++k)
+    if (k % 7) balls[k] = {{number(-3, 3), number(-3, 3), number(-1, 1)}, number(.02, .2)};
+  const Crowd all(balls);
+  int met = 0;
+  for (int n = 0; n < 500; ++n) {
+    const Vec3 a{number(-4, 4), number(-4, 4), number(-4, 4)}, b{number(-4, 4), number(-4, 4), number(-4, 4)};
+    std::vector<std::uint32_t> got, want;
+    all.along(a, b, [&](std::uint32_t i) { return got.push_back(i), false; });
+    for (std::uint32_t k = 0; k < balls.size(); ++k)
+      if (balls[k].radius >= 0) Crowd({balls[k]}).along(a, b, [&](std::uint32_t) { return want.push_back(k), false; });
+    std::sort(got.begin(), got.end());
+    EXPECT_EQ(got, want);
+    met += int(want.size());
+  }
+  EXPECT_GT(met, 1000);
+  EXPECT_TRUE(Crowd(std::vector<Crowd::Ball>(9)).balls().size() == 9);
 }
 
 }  // namespace
