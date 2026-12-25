@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "palladion/eval/scene.h"
+#include "palladion/scene/hashes.h"
 
 namespace palladion::scene {
 
