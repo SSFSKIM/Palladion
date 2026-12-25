@@ -8,6 +8,7 @@
 #include <set>
 #include <string_view>
 
+#include "lease.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/shaders.h"
@@ -214,14 +215,184 @@ namespace palladion::scene {
 
 namespace S = schema;
 
+namespace {
+
+using detail::ShaderPlan;
+using detail::ShaderPrep;
+
+/// The numbers that a scene's shaders are called with at an instant, and nothing else of the scene.
+class ShaderValues {
+ public:
+  ShaderValues(const eval::SceneEvaluator::Impl& e, const ShaderPlan& plan) : e_(e) {
+    std::set<std::uint32_t> read;
+    for (const ShaderPrep& p : plan.shaders) {
+      read.insert(p.node);
+      for (const ShaderPrep::Value& v : p.values) read.insert(v.node);
+      for (const ShaderPrep::Grid& g : p.grids) read.insert(g.field->node);
+      for (const auto& f : p.footage) read.insert(f.second);
+    }
+    const auto gives = [&](const eval::EvalStep& s) { return s.kind == eval::EvalStep::Kind::Property && read.contains(s.node); };
+    if (!e.clip_graph) {
+      for (std::uint32_t s = 0; s < e.order.size(); ++s)
+        if (gives(e.order[s])) steps_.push_back(s);
+      return;
+    }
+    const eval::ReadGraph& graph = e.clip_graph->steps();
+    std::vector<std::uint32_t> stack;
+    std::vector<bool> had(graph.order.size());
+    for (std::uint32_t s = 0; s < graph.order.size(); ++s)
+      if (gives(graph.order[s])) stack.push_back(s);
+    while (!stack.empty()) {
+      const std::uint32_t s = stack.back();
+      stack.pop_back();
+      if (had[s]) continue;
+      had[s] = true;
+      if (e.order_of[s] >= 0) steps_.push_back(std::uint32_t(e.order_of[s]));
+      stack.insert(stack.end(), graph.waits[s].begin(), graph.waits[s].end());
+    }
+    std::ranges::sort(steps_);
+  }
+
+  /// `take` with the numbers at `time`.
+  void at(std::int64_t time, const std::function<void(const detail::PropertyAt&)>& take) const {
+    eval::Lease lease(e_, time, {}, 0);
+    {
+      const eval::StepScene view(lease.scene());
+      for (const std::uint32_t s : steps_) lease.touch(e_.order[s].node), e_.run_step(view, s, time, {});
+    }
+    take([&](std::uint32_t node, S::PropertyId id, std::uint32_t x) { return lease.scene().nodes[node][id][x]; });
+  }
+
+  /// The frames of the first `last` + 1 worth asking about: the ends of the scene and some between, and each clip that a
+  /// number follows as it begins and ends, just before, and at seven places inside. No more than `most` of them.
+  std::vector<std::int64_t> frames(std::int64_t last, std::size_t most) const {
+    std::set<std::int64_t> all;
+    const auto add = [&](std::int64_t frame) { all.insert(std::clamp<std::int64_t>(frame, 0, last)); };
+    constexpr std::int64_t kEven = 32;
+    for (std::int64_t k = 0; k <= kEven; ++k) add(last * k / kEven);
+    std::set<std::int32_t> tracks;
+    for (const std::uint32_t s : steps_)
+      if (e_.order[s].kind == eval::EvalStep::Kind::Property) tracks.insert(e_.nodes[e_.order[s].node].track[std::size_t(e_.order[s].property)]);
+    for (const std::int32_t t : tracks) {
+      if (t < 0) continue;
+      const auto& [ends, moving, stepping] = e_.static_plan.tracks[std::size_t(t)];
+      for (const std::int64_t b : ends) add(e_.grid.frame_at(b)), add(e_.grid.frame_at(b) - 1);
+      for (const auto* spans : {&moving, &stepping})
+        for (const auto& [from, to] : *spans)
+          for (int k = 1; k < 8; ++k) add(e_.grid.frame_at(from + (to - from) / 8 * k));
+    }
+    std::vector<std::int64_t> out(all.begin(), all.end());
+    if (out.size() <= most) return out;
+    std::vector<std::int64_t> some;
+    for (std::size_t k = 0; k < most; ++k) some.push_back(out[k * (out.size() - 1) / (most - 1)]);
+    return some;
+  }
+
+ private:
+  const eval::SceneEvaluator::Impl& e_;
+  std::vector<std::uint32_t> steps_;
+};
+
+/// A shader that nothing else in the scene reads, and every different call of it that was met.
+struct Root {
+  struct Met {
+    std::int64_t frame;
+    std::shared_ptr<const ShaderCall> call;
+  };
+  std::vector<Met> met;
+  std::set<Hash> had;
+};
+
+void numbers_of(const ShaderPlan& plan, std::uint32_t k, const ShaderCall& c, std::vector<float>& out) {
+  std::size_t at = 0;
+  for (const ShaderPrep::Value& v : plan.shaders[k].values)
+    for (std::uint32_t x = 0; x < v.size; ++x, ++at) {
+      const std::uint32_t w = c.values[at];
+      out.push_back(v.type == schema::ShaderFieldType::Float ? std::bit_cast<float>(w) : v.type == schema::ShaderFieldType::Int ? float(std::int32_t(w)) : float(w));
+    }
+  out.push_back(c.reach);
+  for (std::size_t t = 0; t < plan.shaders[k].made.size(); ++t)
+    if (plan.shaders[k].made[t] >= 0) numbers_of(plan, std::uint32_t(plan.shaders[k].made[t]), *c.textures[t].made, out);
+}
+
+/// Up to `most` of a root's calls, each the one least like those before it: the first is the first met, and any number of
+/// them from there is spread over what the scene does with the shader. Two are as far apart as the number that differs most
+/// between them, as a part of all it goes through; and a little apart by their time, which tells those that differ in what
+/// is no number here.
+std::vector<std::shared_ptr<const ShaderCall>> spread(const ShaderPlan& plan, std::uint32_t k, const Root& root, std::size_t most) {
+  const std::size_t n = root.met.size();
+  std::vector<std::shared_ptr<const ShaderCall>> out;
+  if (n <= 1 || most <= 1) {
+    if (n) out.push_back(root.met[0].call);
+    return out;
+  }
+  std::vector<std::vector<float>> all(n);
+  for (std::size_t i = 0; i < n; ++i) numbers_of(plan, k, *root.met[i].call, all[i]);
+  constexpr std::size_t kMostNumbers = 256;  // of those that move: of a long table of them, some
+  std::vector<std::array<float, 2>> moves;   // the least of each and its whole way
+  std::vector<std::size_t> which;
+  for (std::size_t x = 0; x < all[0].size(); ++x) {
+    float low = all[0][x], high = low;
+    for (const auto& v : all) low = std::min(low, v[x]), high = std::max(high, v[x]);
+    if (high > low) which.push_back(x), moves.push_back({low, high - low});
+  }
+  const std::size_t step = which.size() / kMostNumbers + 1;
+  const double life = double(std::max<std::int64_t>(root.met[n - 1].frame - root.met[0].frame, 1));
+  const auto apart = [&](std::size_t a, std::size_t b) {
+    double d = 0.1 * std::fabs(double(root.met[a].frame - root.met[b].frame)) / life;
+    for (std::size_t w = 0; w < which.size(); w += step) d = std::max(d, std::fabs(double(all[a][which[w]] - all[b][which[w]])) / double(moves[w][1]));
+    return d;
+  };
+  std::vector<double> near(n, std::numeric_limits<double>::infinity());
+  for (std::size_t next = 0; out.size() < most;) {
+    out.push_back(root.met[next].call);
+    near[next] = -1;
+    for (std::size_t i = 0; i < n; ++i)
+      if (near[i] >= 0) near[i] = std::min(near[i], apart(next, i));
+    next = std::size_t(std::ranges::max_element(near) - near.begin());
+    if (near[next] < 0) break;
+  }
+  return out;
+}
+
+}  // namespace
+
 std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics) {
   std::vector<std::shared_ptr<const ShaderCall>> out;
-  const auto plan = detail::shader_plan(eval::impl_of(scene), diagnostics);
+  const eval::SceneEvaluator::Impl& e = eval::impl_of(scene);
+  const auto plan = detail::shader_plan(e, diagnostics);
   if (!plan) return std::nullopt;
   std::set<std::uint32_t> materials;  // the Shader nodes of surfaces
-  for (const eval::NodePrep& p : eval::impl_of(scene).nodes)
+  for (const eval::NodePrep& p : e.nodes)
     if (p.shader >= 0) materials.insert(std::uint32_t(p.shader));
   if (plan->effects.empty() && materials.empty()) return out;
+  std::map<std::uint32_t, Root> roots;  // by their place in the plan
+  const auto meet = [&](std::int64_t frame, std::uint32_t k, const std::shared_ptr<const ShaderCall>& c) {
+    if (Root& r = roots[k]; r.had.insert(c->hash).second) r.met.push_back({frame, c});
+  };
+  const ShaderValues values(e, *plan);
+  constexpr std::size_t kMostFrames = 512;
+  for (const std::int64_t frame : values.frames(std::max<std::int64_t>(scene.duration() - 1, 0), kMostFrames)) {
+    bool here = true;
+    values.at(scene.step_times(frame, {})[0], [&](const detail::PropertyAt& value) {
+      const auto call = [&](std::uint32_t k) {
+        const auto c = detail::material_at(*plan, plan->shaders[k].node, value);
+        here = here && c->finite;
+        meet(frame, k, c);
+      };
+      for (const std::uint32_t k : plan->effects)
+        if (value(plan->shaders[k].node, S::PropertyId::Visible, 0) != 0) call(k);
+      for (const std::uint32_t node : materials) call(std::uint32_t(plan->place(node)));  // shown then or not
+    });
+    if (!here) {
+      diagnostics.add(ir::code("SHADER_FIELD"), "frame " + std::to_string(frame) + " gives a shader's field or its reach a value that is no finite number");
+      return std::nullopt;
+    }
+  }
+  std::map<std::uint32_t, std::size_t> sharing;  // how many are calls of one code
+  for (const auto& [k, _] : roots) ++sharing[plan->shaders[k].fixed.shader];
+  std::vector<std::vector<std::shared_ptr<const ShaderCall>>> each;
+  for (const auto& [k, r] : roots) each.push_back(spread(*plan, k, r, std::max<std::size_t>(kMostMoments / sharing[plan->shaders[k].fixed.shader], 3)));
   std::set<Hash> had;
   const auto keep = [&](auto&& self, const std::shared_ptr<const ShaderCall>& c) -> void {
     if (!had.insert(c->hash).second) return;
@@ -229,29 +400,9 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
       if (t.made) self(self, t.made);
     out.push_back(c);
   };
-  const std::int64_t last = std::max<std::int64_t>(scene.duration() - 1, 0);
-  bool finite = true;
-  const auto at = [&](std::int64_t eighths) {  // whether it asked what no frame before it did
-    const std::int64_t frame = last * eighths / 8;
-    bool here = true;
-    const std::size_t n = out.size();
-    const eval::EvaluatedScene now = scene.evaluate(scene.step_times(frame, {})[0]);
-    const auto value = [&](std::uint32_t node, S::PropertyId id, std::uint32_t x) { return now.nodes[node][id][x]; };
-    for (const auto& c : detail::effects_at(*plan, value, here)) keep(keep, c);
-    for (const std::uint32_t node : materials) {  // shown then or not
-      const auto c = detail::material_at(*plan, node, value);
-      here = here && c->finite;
-      keep(keep, c);
-    }
-    if (!here && finite)
-      diagnostics.add(ir::code("SHADER_FIELD"), "frame " + std::to_string(frame) + " gives a shader's field or its reach a value that is no finite number");
-    finite = finite && here;
-    return out.size() > n;
-  };
-  at(0);
-  if (const bool half = at(4), end = at(8); half || end)
-    for (const std::int64_t k : {1, 2, 3, 5, 7}) at(k);
-  if (!finite) return std::nullopt;
+  for (std::size_t n = 0; n < kMostMoments; ++n)  // the first of each, then the second
+    for (const auto& calls : each)
+      if (n < calls.size()) keep(keep, calls[n]);
   return out;
 }
 

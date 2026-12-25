@@ -215,6 +215,44 @@ TEST(ShaderStage, AFaultIsToldWhereItIs) {
   holds(refused(std::move(a)), "the logarithm of");
 }
 
+TEST(ShaderStage, AFaultThatOnlyTheMiddleOfAnAnimationHasIsFound) {
+  // As a film had it: at both ends of `melt` the bar is not drawn or its light is a number, and between them a power is taken of a
+  // light that is below 0 outside the bar. The change takes one second of a hundred.
+  const std::string text = R"(import palladion.shader;
+struct Bar : IFrameEffect {
+    struct Params { float melt; float t; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        if (p.melt >= 1.0) return c;
+        const float2 r = at.position / float2(4.0, 1.2);
+        const float clean = smoothstep(0.05, 0.6, p.melt);
+        const float lit = lerp(0.5, 0.62 + 0.25 * (1.0 - r.y * r.y), clean);
+        return float4(c.rgb + pow(lit, 5.0) * (1.0 + 0.1 * sin(p.t)) * smoothstep(1.2, 1.0, abs(r.y)), c.a);
+    }
+};
+)";
+  const auto of = [](const std::string& source) {
+    Film f;
+    et::Package& s = f.s;
+    const std::uint32_t bar = s.shader(At::FrameEffect, "Bar", source);
+    const std::uint32_t melt = s.shader_value(bar, "melt", {0});
+    const std::uint32_t t = s.shader_value(bar, "t", {0});
+    s.pkg->composition->nodes[t]->properties.clear();
+    s.base(t, P::ShaderElement, et::expr({s.b.time().id, s.b.constant(0.0).id, s.b.constant(0.0).id, s.b.constant(0.0).id}));
+    const std::uint32_t second = s.frames(24);
+    s.t().root = s.par({s.seq({s.frames(1010), second}), s.frames(2400)});
+    s.tween(melt, P::ShaderElement, second, et::constant({0, 0, 0, 0}), et::constant({1, 0, 0, 0}));
+    s.pkg->composition->effects = {bar};
+    return f;
+  };
+  const std::string told = refused(of(text));
+  EXPECT_NE(told.find("SHADER_SOURCE look.slang:9 \"Bar\" returns what is no number (NaN), from pow of a negative number"), told.npos) << told;
+  std::string mended = text;
+  mended.replace(mended.find("pow(lit"), 7, "pow(max(lit, 0.0)");
+  Film f = of(mended);
+  ir::Diagnostics d;
+  EXPECT_TRUE(build(f, d)) << said(d);
+}
+
 TEST(ShaderStage, WhatTwoBuildsAskAtOnceIsAnsweredOnce) {
   const std::string text = with("float2(1.0, 0.5)", "float2(0.75, 0.5)");
   const std::uint64_t before = jobs::detail::ShaderStage::asked();
