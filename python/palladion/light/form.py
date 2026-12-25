@@ -106,7 +106,10 @@ class Grid:
 
 def _off(grid: Grid, outlines: list, near: np.ndarray) -> np.ndarray:
     """How far the cells `near` an outline are inside of the shapes, each given by its lines and whether it fills by even and odd;
-    below 0 outside. In cells."""
+    below 0 outside. In cells. Each cell is measured to the sixteen pieces of a shape's lines whose middles are the nearest to it:
+    with pieces no longer than half a cell, the nearest is one of them."""
+    from scipy.spatial import cKDTree
+
     out = np.where(near, -np.inf, 0.0)
     x, y = grid.middles()
     for lines, evenodd in outlines:
@@ -115,12 +118,17 @@ def _off(grid: Grid, outlines: list, near: np.ndarray) -> np.ndarray:
         j, i = np.nonzero(near & (x > x0 - m) & (x < x1 + m) & (y > y0 - m)[:, None] & (y < y1 + m)[:, None])
         if not len(i):
             continue
-        a, d = p, np.vstack([np.roll(line, -1, 0) - line for line in lines])
-        least, per = np.full(len(i), np.inf), 1 / np.maximum((d * d).sum(1), 1e-300)
-        for k in range(0, len(a), 256):
-            u, v = x[i][:, None] - a[k:k + 256, 0], y[j][:, None] - a[k:k + 256, 1]
-            t = np.clip((u * d[k:k + 256, 0] + v * d[k:k + 256, 1]) * per[k:k + 256], 0, 1)
-            np.minimum(least, np.hypot(u - t * d[k:k + 256, 0], v - t * d[k:k + 256, 1]).min(1), out=least)
+        d = np.vstack([np.roll(line, -1, 0) - line for line in lines])
+        n = np.maximum(np.ceil(np.hypot(*d.T) / (.5 * grid.cell)), 1).astype(int)
+        k = np.repeat(np.arange(len(p)), n)
+        d = d[k] / n[k, None]
+        a = p[k] + d * (np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n))[:, None]
+        cells = np.stack([x[i], y[j]], 1)
+        by = cKDTree(a + .5 * d).query(cells, min(16, len(a)))[1].reshape(len(cells), -1)
+        a, d = a[by], d[by]
+        off = cells[:, None] - a
+        off -= np.clip((off * d).sum(2) / np.maximum((d * d).sum(2), 1e-300), 0, 1)[..., None] * d
+        least = np.sqrt((off * off).sum(2).min(1))
         out[j, i] = np.maximum(out[j, i], np.where(grid.inside(lines, evenodd)[j, i], least, -least) / grid.cell)
     return out
 
