@@ -523,8 +523,9 @@ uint4 blend<let ABOVE : bool>(uint named, uint4 d, uint4 s) {
     const uint as_ = s.w, ab = d.w, both = mulFixed(as_, ab);
     uint3 more = uint3(0u);
     if (ABOVE && BLEND_FURTHER(mode) && mode != BLEND_DIFFERENCE && mode != BLEND_EXCLUSION) {
-        const uint up = above ? ABOVE_BITS : 0u, even = ~((1u << up) - 1u);
-        more = further(mode, min(d.xyz << up, uint3(ab & even)), ab, min(s.xyz << up, uint3(as_ & even)), as_);
+        const uint up = above ? ABOVE_BITS : 0u, step_ = above ? 1u << ABOVE_BITS : 0u;  // within a step of its alpha: white
+        const uint3 in3 = d.xyz << up, own3 = s.xyz << up;
+        more = further(mode, select(in3 + step_ >= ab, uint3(ab), in3), ab, select(own3 + step_ >= as_, uint3(as_), own3), as_);
     }
     uint4 r = uint4(0u);
     // Neither loop nor switch is unrolled, here and where fragments are blended: each copy costs the driver a second.

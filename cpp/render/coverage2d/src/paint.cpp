@@ -905,9 +905,12 @@ C4 blend(uint32_t named, const C4& d, const C4& s) {
   const uint32_t as = s[3], ab = d[3], both = mul_fixed(as, ab);
   C4 more{};
   if (BLEND_FURTHER(mode) && mode != BLEND_DIFFERENCE && mode != BLEND_EXCLUSION) {
-    const uint32_t up = above ? ABOVE_BITS : 0, even = ~((1u << up) - 1);
+    // A colour held lower has fewer steps than its alpha, and a group's opacity rounds the two apart. So one that comes
+    // within a step of its alpha is white: burnt by none it stays so, and a little less than white would turn black.
+    const uint32_t up = above ? ABOVE_BITS : 0, step = above ? 1u << ABOVE_BITS : 0;
+    const auto held = [&](uint32_t c, uint32_t a) { return (c << up) + step >= a ? a : c << up; };
     C4 in{0, 0, 0, ab}, own{0, 0, 0, as};
-    for (size_t k = 0; k < 3; ++k) in[k] = std::min(d[k] << up, ab & even), own[k] = std::min(s[k] << up, as & even);
+    for (size_t k = 0; k < 3; ++k) in[k] = held(d[k], ab), own[k] = held(s[k], as);
     more = further(mode, in, own);
   }
   for (size_t k = 0; k < 3; ++k) {
