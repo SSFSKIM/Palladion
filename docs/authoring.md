@@ -849,6 +849,48 @@ boy.add(arm, on="arm")                                             # the paintin
 - **`hair.set_shadow(P.Shadow(atop=True, color="#4a1420", opacity=.55, blur=.09, offset=(-.12, -.2)))`** before it is added: its shadow falls on what of the figure lies below, the brow and the ear, and on nothing beyond. So does an arm's on the coat, a belt's, a hat's. It works in any `P.Layer`.
 - Cloth and hair bend by places on them: `boy.mark({"hem": (.2, .5)}, on="hips", loose=P.Spring(4, .5))`, then `boy.add(tunic, on=("collar", "waist", "hem"))`.
 
+## A solid figure that acts
+
+A solid figure is an artist's model with its rig, seen in 3D. It is moved by the same poses, and no bone of it need be known.
+
+```python
+import palladion as P
+
+girl = P.Figure("rain")                                    # stands at the origin, faces -y, 1.65 m tall
+table = P.Box(1, .5, .03, bevel=.006, color="#8a5a3c", roughness=.6).move_to((0, -.5, .85))
+cup = P.Cylinder(radius=.035, height=.09, color="#f4efe6").next_to(table, P.OUT, buff=0).shift((-.2, .08, 0))
+bird = P.Sphere(radius=.05, color="#e0483e").move_to((1.1, -1.2, 1.7))
+aside = cup.get_center() + (.3, 0, 0)
+
+scene = P.Scene(fps=24, background="#5b6470")
+view = scene.camera
+view.set(look_at=(0, 0, 1.25), distance=2.6, azimuth=-80*P.DEGREES, elevation=5*P.DEGREES, fov=26*P.DEGREES)
+scene.add(girl, table, cup, bird)
+scene.play(P.Act(girl, {
+    0: {"gaze": cup, "head": {"nod": -.08}, "mouth": {"press": .3}},
+    1.0: {"right hand": {"at": cup, "with": "palm", "by": (-.04, .01, 0), "palm": "in", "fingers": {"forward": 1, "in": .3}, "hold": 1, "holds": cup}},
+    2.0: {"right hand": {"at": "mouth", "by": (0, -.05, -.04)}},
+    2.9: {"gaze": {"at": bird, "head": .6}, "brows": "up", "eyes": {"wide": .5}, "mouth": {"oh": .2}},     # she hears it, over the cup
+    3.7: {"right hand": {"at": aside, "holds": None}},
+    (3.6, 5.0): {"mouth": {"smile": .8}, "eyes": {"smile": .5}, "brows": {"up": .3}, "head": {"tilt": .12}},
+    4.6: {"right hand": {"at": "right side", "relaxed": 1}},
+}), view.animate(run_time=5).set(look_at=girl["head"], distance=1.5))
+P.run(scene)
+```
+
+- **Which there are:** a figure is a folder of files, in `~/.local/share/palladion/figures` or where `PALLADION_FIGURES` says; a name that isn't there is answered with those that are. `print(girl.words())` says all that poses may say of this one: its expressions, the shapes of eyes, brows and mouth, the places its hands go to. `girl.sheet(path="words.png")` draws each of them as a small picture of its face.
+- **Look at the acting before you draw the film.** `girl.act(POSES).strip(3, 5, .125, path="strip.png")` draws moment after moment with what moves under each, in seconds and without the scene; `of="body"`, `of="right hand"` or `of="mouth"` says what of it. An act is good or bad by its timing, and only a run of moments shows that. Then draw a few frames of the scene for light and composition, `python3 scene.py --frames 48,72,96`.
+- **A pose's moment is when it is there.** Until it has to set out a thing stands still: eyes take .16 s, brows .3, a mouth .4, head and hands .6 at most, one after the other. That is what makes it look alive, so say a slow change as a pair, `(3.6, 5.0): {...}`, when it begins and when it is there. `within={"head": 1}` and `overlap={"mouth": .3}` change it for a whole act. A pose names only what it changes: what it doesn't name stays.
+- **`"gaze": cup`** has it look at a thing, wherever that goes, at a point, or at a part of another figure, `boy["head"]`; `None` is straight ahead. The eyes go first and the head follows by its share: `{"at": bird, "head": .6}`, 0 for the eyes alone. It blinks as it turns far; `"blink": False` leaves that out. When and at what somebody looks tells more than any expression, so begin there.
+- **The face:** an expression by its name, `"face": "worried"` or `{"happy": .6}`; a feature's shape, `"brows": {"sad": .6}`, `"eyes": {"wide": .5, "smile": .2}`, `"mouth": {"smile": .7}`, one side alone, `"left brow": {"up": 1}`; or a single control, `"mouthSmileLeft": .4`, `"jawOpen": .2`. Little is much in a close-up: begin at half. A feature that a pose names has what the pose says and nothing of before, so a smile goes by `"mouth": "rest"`.
+- **The body** is `"hips"`, `"chest"`, `"neck"`, `"head"`, each `{"turn": left, "nod": up, "tilt": to its right shoulder}` in radians, and the hips `"shift": (left, forward, up)` besides: `{"hips": {"shift": (0, 0, -.2)}}` bends the knees, since the feet stay. `"right shoulder": {"up": .3}` shrugs. `"breath": 1` is a chest that is full.
+- **Hands are put on things,** never bent joint by joint: `{"right hand": {"at": cup}}`, a thing, a point `(x, y, z)`, or a place of its own, `"chin"`, `"mouth"`, `"left hip"`; `"right side"` lets it hang. `"with"` is what of the hand is there: `"palm"` unless you say `"fingers"`, `"pinch"` or `"wrist"`. `"by": (x, y, z)` is how far beside it, x to the figure's left and -y forward. `"fingers"` and `"palm"` are where they point: `"forward"`, `"back"`, `"up"`, `"down"`, `"in"` to its middle, `"out"`, or several, `{"up": 1, "in": .3}`. How it is held: `"relaxed"`, `"flat"`, `"open"`, `"fist"`, `"point"`, `"pinch"`, `"hold"`, `{"at": cup, "hold": 1}`. `"right elbow": "out"` where the arm goes the wrong way. An arm is as long as it is: what is too far is not reached, so step or lean first. `"left foot"` is put the same way.
+- **`"holds": cup`** in a hand's pose: from that moment the thing goes with the hand, as it lies there then. While it does, `"at"` says where the thing goes, upright as it was taken: `{"right hand": {"at": aside, "holds": None}}` puts it down there and lets go. Another hand, or another figure's, takes it by saying the same. What it has from the first frame on is added to the hand, `girl["right hand"].add(pen)`, and so is a hat to `girl["head"]`; there x is to its left, -y forward and z up.
+- **Where it stands:** `girl.shift((1, 0, 0))`, `girl.rotate(40*P.DEGREES, axis=P.OUT)` turns it to its left. Places in poses are the scene's, wherever it stands. One unit is a metre, so a face fills the frame from 1.2 m with `fov=20*P.DEGREES`, and a head and shoulders from 1.8. `look_at=girl["head"]` keeps the camera on it.
+- **`alive`** is breath, blinks and small unrest, 1 unless you say `P.Figure("rain", alive=.5)`; `girl.alive.animate.set_value(0)` freezes it. `P.Act(girl, POSES, blinks=(2.5, 6.4))` places blinks: one before a change of mind reads as a thought.
+- **Light:** without a word of yours it has a portrait's three lamps. For your own, a large lamp near the face is soft and a small one hard: `lamp = Light(kind="rectangle", size=(.8, .8), casts_shadows=True)` (`from palladion.core import Light`), `lamp.translation, lamp.color = (-1, -1.6, 2.2), "#ffd9ae"`, `scene.add(P.Mobject(lamp.aim((0, 0, 1.45), illuminance=5)))`, and `Light(kind="fill")` for what a room sends back. A lamp behind it, on the other side, parts hair and shoulders from the ground.
+- `P.mix`, `|`, `.mirrored()`, spoken words as moments, `girl.animate.set_pose(...)` and two acts at once are as [above](#a-figure-that-acts). It doesn't walk yet, and it is drawn on Linux so far.
+
 ## One scene by day and by night
 
 A theme names what a picture is made of: colours, line widths, corners, sizes of type, typefaces, the film's own shadow. A shape says the name.
@@ -987,6 +1029,7 @@ scene.play(marble.animate.set(grain=.3))
 | let a fill end softly, in one place more than in another, or in grain | `shade.set_edge([(P.LEFT, 0), (P.DOWN, .3)], grain=.6)`: [above](#soft-edges-washes-grain) |
 | throw a shadow on the wall or the ground | `P.CastShadow(man, lamp)`, `P.CastShadow(man, ground=y)`: [above](#shadows-glows-focus) |
 | let a figure walk, wave, take things, look | `P.Rig`, `P.Walk`, `P.Act`, `P.Face`: [above](#a-figure-that-acts) |
+| let a solid figure act: look, feel, take things and put them down | `girl = P.Figure("rain")`, `P.Act(girl, {1: {"gaze": cup, "face": "happy"}})`: [above](#a-solid-figure-that-acts) |
 | draw a leaf, a cloud, a face: any curved shape | `P.SVGPath("M 0 -1 C -.9 -.3 -.6 .7 0 1.2 C .6 .7 .9 -.3 0 -1 Z", fill_color="#5a9e4b")`: SVG's path data, in units of the scene, y upwards; it bends, morphs and is lit as any shape |
 | bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
 | take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |

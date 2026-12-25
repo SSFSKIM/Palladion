@@ -507,6 +507,7 @@ class Figure(Posable, SpaceHandle):
 
     def _bone_now(self, name: str, still: bool = False) -> np.ndarray:
         values = {c: v for c, v in self._starts([]).items() if c[0] != "holds" and not (still and c[0] == "gaze")}
+        _looks_ahead(values)
         values, _ = self._numbered(values)
         bone, M = self._goes_with(name)
         return self.plain.rig(self.plain.said(values, 1, looks=not still), 1).matrix(bone) @ M
@@ -549,11 +550,8 @@ class Figure(Posable, SpaceHandle):
             others = [told[n, ("drawing", d)] for d in shapes[1:] if (n, ("drawing", d)) in told]
             if others:
                 told[n, ("drawing", shapes[0])] = 1.0 - sum(others)
-        for which, ahead in (("eyes", ("eyes", None)), ("head", ("head", None, 0.0))):
-            shares = [v for (n, w), v in told.items() if n == "gaze" and isinstance(w, tuple) and w[0] == which]
-            if shares:
-                told["gaze", ahead] = 1.0 - sum(shares)
-                told.setdefault(_LIDS, 0.0)
+        if _looks_ahead(told):
+            told.setdefault(_LIDS, 0.0)
         goals = {g: self._place(g, t) for g in dict.fromkeys(_goals(told)) if not isinstance(g.at, str)}
         alive = self.alive.node.read("value", 0)
         if _moves(self.alive) or fold(self.alive.node.base("value")[0]) != 0:
@@ -607,6 +605,16 @@ class Part(Owner):
     def _stays(self) -> tuple:
         """And at every moment, for who goes on being on it (`words.Follows`)."""
         return tuple(self.node.read_world(i) for i in (12, 13, 14))
+
+
+def _looks_ahead(told: dict) -> bool:
+    """What of its look is on none of the things that it looks at some time is straight ahead. Whether it looks at any."""
+    any_ = False
+    for which, ahead in (("eyes", ("eyes", None)), ("head", ("head", None, 0.0))):
+        shares = [v for (n, w), v in told.items() if n == "gaze" and isinstance(w, tuple) and w[0] == which and w != ahead]
+        if shares:
+            told["gaze", ahead], any_ = 1.0 - sum(shares), True
+    return any_
 
 
 def goal_now(goal: Goal):

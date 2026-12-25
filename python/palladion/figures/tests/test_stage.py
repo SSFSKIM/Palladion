@@ -57,6 +57,7 @@ def test_it_goes_on_from_where_it_is_wherever_it_stands(file, pld_ir, tmp_path):
     s.play(P.Act(girl, {.5: {"right hand": {"at": dot, "with": "wrist"}, "gaze": dot}}))
     s.play(later, dot.animate.shift((-.05, .05, -.1)))
     assert girl.get_pose()["face", ("number", "jawOpen")] == pytest.approx(.5)
+    assert np.isfinite(girl["head"].get_center()).all()
     s.play(girl.animate.set_pose({"jawOpen": 0, "head": {"nod": .2}}), run_time=.5)
     girl.set_pose({"gaze": None})
     assert not any(v for (n, w), v in girl.get_pose().items() if n == "gaze" and w[0] == "eyes")
