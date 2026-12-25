@@ -352,13 +352,17 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     Fronts taken_fronts;
     bool shaded = false;
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
+      std::optional<NodeRef> kept;
+      if (roots.trial.kept) kept = roots.trial.kept(b, seen, step);
+      if (kept && roots.trial.mask) seen = roots.trial.mask(b, seen, *kept);
       auto [shares, around] = arriving(seen, step, true, taken);
       shaded = shaded || !shares.empty() || !around.empty();
       std::vector<Input> made;
       if (!worn.empty()) made = materials(true, what(step), seen, shares, around, steps / 2);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around)};
       if (!worn.empty()) of.resize(7), of.push_back(std::move(made));
-      return Input::of(b.add(worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of)));
+      const NodeRef own = b.add(worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of));
+      return Input::of(kept ? roots.trial.merge(b, *kept, own) : own);
     };
     // What is transparent in a view, by itself; `opened`: the tiles it is drawn in, or none for all.
     const bool layered = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });

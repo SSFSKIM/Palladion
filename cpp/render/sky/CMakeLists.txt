@@ -42,6 +42,12 @@ target_include_directories(pld-light-over-time PRIVATE "${CMAKE_SOURCE_DIR}/cpp/
 target_link_libraries(pld-light-over-time PRIVATE ${_frames} pld_render_shadows pld_light pld_loop_output_reference pld_loop_check_shaders pld_motion_composite pld_exprnodes pld_gpu_trace
   pld_gpu_testkit GTest::gtest pld_gpu_test_guard)
 set_target_properties(pld-light-over-time PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# A film whose colours are read from pictures at stated frames, a trial. Run by hand (tests/kept_main.cpp).
+add_executable(pld-lit-kept tests/kept_main.cpp)
+target_include_directories(pld-lit-kept PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests" "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
+target_link_libraries(pld-lit-kept PRIVATE ${_frames} pld_render_shadows pld_light pld_loop_output_reference pld_loop_check_shaders pld_motion_composite pld_exprnodes pld_gpu_trace
+  pld_gpu_testkit GTest::gtest pld_gpu_test_guard ${CMAKE_DL_LIBS})
+set_target_properties(pld-lit-kept PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # What a package's frames build for their light, counted without a device. Run by hand (tests/count_main.cpp).
 add_executable(pld-lit-count tests/count_main.cpp)
 target_link_libraries(pld-lit-count PRIVATE pld_render_sky pld_render_shadows pld_package_source pld_exprnodes_layout)

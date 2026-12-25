@@ -106,6 +106,13 @@ struct TodayRoots {
   /// A frame that is measured, not shown: engine.meter's numbers are in the place of its picture (render/view3d/meter.h),
   /// before its effects and its finish. Asked for without two views.
   bool measured = false;
+  // Trial only (study 16), of the wide views: `kept` adds the node that says which of the view's pixels have their colour from
+  // elsewhere, `mask` the view's surfaces without them, which light and shading are then asked for, and `merge` the picture of both.
+  struct Trial {
+    std::function<NodeRef(GraphBuilder&, NodeRef seen, std::uint32_t step)> kept;
+    std::function<NodeRef(GraphBuilder&, NodeRef seen, NodeRef kept)> mask;
+    std::function<NodeRef(GraphBuilder&, NodeRef kept, NodeRef lit)> merge;
+  } trial{};
 };
 
 /// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids, of `ids` where that
