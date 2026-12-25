@@ -63,7 +63,7 @@ std::vector<NodePrep::SkyImage::Part> sky_parts(const S::ImageData& image, std::
       const std::array<double, 3> to{flat * round[x][0], flat * round[x][1], z};
       for (const auto& cap : caps)
         if (to[0] * cap[0] + to[1] * cap[1] + to[2] * cap[2] > std::cos(cap[3]))
-          if (const double bright = luminance(c); bright > cap[4])
+          if (const double bright = ir::light_luminance(ir::to_light(c)); bright > cap[4])
             for (double& k : c) k *= cap[4] / bright;
       const std::size_t at = std::size_t(row) * across + std::uint32_t(std::uint64_t(x) * across / w);
       all[at] += share;

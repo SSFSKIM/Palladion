@@ -7,7 +7,6 @@
 static const uint kNoLamp = 255u;
 static const uint kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20, kUsesUnshaded = 1u << 21, kUsesShine = 1u << 22;
 
-float luminanceOf(float3 v) { return dot(v, kBright); }
 Lamp* lampsOf(Lit* lit) { return (Lamp*)(lit->camera + 1); }
 float3 toLampFrom(Lamp lamp, float3 at) { return lamp.kind == kLampRectangle || lamp.kind == kLampSphere ? normalize(lamp.at - at) : lamp.at; }
 
@@ -48,7 +47,7 @@ Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint uses, ui
         }
         const Lamp lamp = lampsOf(lit)[k];
         const float3 way = toLampFrom(lamp, at.position), light = matteLight(lamp, at.position, way, pixel);
-        const float strong = luminanceOf(light), facing = dot(at.normal, way), falls = luminanceOf(matteLight(lamp, at.position, at.normal, pixel));
+        const float strong = lightLuminance(light), facing = dot(at.normal, way), falls = lightLuminance(matteLight(lamp, at.position, at.normal, pixel));
         strongest = max(strongest, strong);
         const bool named_here = any(which == k);
         mine |= named_here ? 1u << k : 0u;

@@ -28,6 +28,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/range.h"
 #include "palladion/ir/hash.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
 
@@ -1771,8 +1772,9 @@ TEST(FrameSnapshot, AFrameWithNoTier1ContentHoldsTheEmptySection) {
   const S::SkyValue& sky = *snap2.tier1()->sky()->values()->Get(0);
   const S::Vec3f& sent = *snap2.tier1()->fill()->values()->Get(0);  // what things send on of it
   for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) {
-    EXPECT_FLOAT_EQ(side.x() + sent.x(), 1);
-    EXPECT_FLOAT_EQ(side.y() + sent.y(), 2);
+    const auto stated = palladion::ir::to_light(std::array<float, 3>{1, 2, 2});
+    EXPECT_FLOAT_EQ(side.x() + sent.x(), stated[0]);
+    EXPECT_FLOAT_EQ(side.y() + sent.y(), stated[1]);
   }
 }
 
