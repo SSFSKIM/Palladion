@@ -63,7 +63,10 @@ std::optional<Sloped> over(const Sloped& a, const Sloped& b) {
 
 GridField::GridField(const S::SampledField& f, const PackageResources& resources) : rows_(f, resources), flow_(f.flow()) {
   for (const S::FieldAxis* a : *f.axes()) axes_.push_back({a->count(), a->past(), a->first(), a->step()});
-  for (const S::Column* c : *f.columns()) columns_.push_back({c->kind(), c->width(), c->rate()});
+  for (const S::Column* c : *f.columns()) {
+    Column& to = columns_.emplace_back(Column{c->kind(), c->width(), c->rate(), {}, {}});
+    if (c->source() == S::ColumnSource::Made) to.least.assign(c->least()->begin(), c->least()->end()), to.greatest.assign(c->greatest()->begin(), c->greatest()->end());
+  }
 }
 
 std::shared_ptr<const GridField> grid_field(const S::SampledField& field, const PackageResources& resources) {
@@ -83,6 +86,7 @@ std::uint32_t GridField::Axis::within(double i) const {
 
 void GridField::corners(std::uint32_t column, std::uint32_t k, const std::array<double, 3>& low, std::span<Four, 8> out) const {
   const Column& c = columns_[column];
+  if (made(column)) return std::ranges::fill(out, Four{NAN, NAN, NAN, NAN});
   const RowTable::Numbers from = rows_.sample(column, k);
   std::array<std::array<std::uint32_t, 2>, 3> at{};
   for (std::size_t a = 0; a < axes_.size(); ++a) at[a] = {axes_[a].within(low[a]), axes_[a].within(low[a] + 1)};
@@ -415,6 +419,13 @@ Interval GridField::over(std::uint32_t column, std::uint32_t j, std::span<const 
                          std::span<Interval> slopes) const {
   const Column& c = columns_[column];
   const std::uint32_t axes = this->axes();
+  if (made(column)) {  // two places beside one another may have the two ends, and those before and after them, whose slopes a surface takes, too
+    for (std::uint32_t a = 0; a < slopes.size(); ++a) {
+      const double most = a < axes && c.kind != S::ColumnKind::Whole ? (c.greatest[j] - c.least[j]) / std::fabs(axes_[a].step) : 0;
+      slopes[a] = {-most, most};
+    }
+    return {c.least[j], c.greatest[j]};
+  }
   std::array<Span, 3> q{};
   for (std::uint32_t a = 0; a < axes; ++a) {
     const auto at = [&](double x) { return std::clamp((x - axes_[a].first) / axes_[a].step, -kFar, kFar); };
@@ -595,6 +606,7 @@ ir::Hash FieldReading::key() const {
     put(std::uint32_t(field->kind(c))), put(field->width(c));
     for (std::uint32_t k = 0; k < (field->rows().sampled(c) ? field->rows().samples() : 1); ++k) put(field->rows().part(c, k).hash);
   };
+  if (field->made(column)) return {};  // no one's: nothing is worked out from it
   add(column), add(field->rate(column)), add(field->moves(column) ? field->flow() : kNone);
   return ir::blake3(bytes);
 }

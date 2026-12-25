@@ -153,7 +153,7 @@ TEST(LineProgram, RandomGraphsOfEveryOperation) {
     put({ExprOp::Const, ExprType::Bool, kNone, kNone, kNone, double(below(2))});
     for (int k = 0; k < 14; ++k) {
       const OpRow& row = op_table()[below(op_table().size())];
-      if (row.flags & (kLeaf | kLoop | kOfGrid)) continue;  // Field: field_leaf_test's own
+      if (row.flags & (kLeaf | kLoop | kOfGrid | kOfKernel)) continue;  // Field: field_leaf_test's own
       ExprNode n{row.op};
       std::uint32_t* const in[3] = {&n.a, &n.b, &n.c};
       for (int j = 0; j < row.arity; ++j) {
@@ -174,7 +174,7 @@ TEST(LineProgram, RandomGraphsOfEveryOperation) {
     ASSERT_TRUE(agrees(p, seconds, {read}, at, at + width, nullptr, std::ldexp(1.0, int(below(8)) - 6))) << "round " << round << ", over reads";
   }
   for (const OpRow& row : op_table())
-    if (!(row.flags & (kLeaf | kLoop | kOfGrid))) EXPECT_GT(used[static_cast<std::size_t>(row.op)], 100) << row.name;
+    if (!(row.flags & (kLeaf | kLoop | kOfGrid | kOfKernel))) EXPECT_GT(used[static_cast<std::size_t>(row.op)], 100) << row.name;
 }
 
 }  // namespace

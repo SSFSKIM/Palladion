@@ -60,7 +60,7 @@ void csHeld(uint3 t : SV_DispatchThreadID) {
     }
     const bool wide = gHeld.count.x >= gHeld.count.y;  // the copies lie below, one after another to the right
     const uint along = wide ? t.x : t.y, aside = wide ? t.y - gHeld.count.y : t.x - gHeld.count.x;
-    const uint whole = 2u << firstbithigh(max(gHeld.count.x, gHeld.count.y) - 1u);
+    const uint whole = 2u << firstbithigh(max(max(gHeld.count.x, gHeld.count.y), 2u) - 1u);
     float4 v = 0.0;
     for (uint l = 1; l <= 14u; ++l) {
         const uint2 n = places(l);

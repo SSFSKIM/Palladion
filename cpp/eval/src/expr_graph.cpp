@@ -368,6 +368,12 @@ Builder::E Builder::add(ExprNode n) {
   return {this, id};
 }
 
+Builder::E Builder::append(ExprNode n) {
+  graph.nodes.push_back(std::move(n));
+  return {this, std::uint32_t(graph.nodes.size() - 1)};
+}
+Builder::E Builder::texel(std::uint32_t index, E x, E y) { return add({.op = kFetch, .a = x.id, .b = y.id, .index = index}); }
+
 Builder::E Builder::constant(double v) { return add({.op = ExprOp::Const, .value = v}); }
 Builder::E Builder::boolean(bool v) {
   return add({.op = ExprOp::Const, .type = ExprType::Bool, .value = v ? 1.0 : 0.0});

@@ -176,8 +176,15 @@ enum OpFlag : std::uint32_t {
   kVariadic = 1u << 4,    // operands in ExprNode.args (Loop)
   kResource = 1u << 5,    // reads a resource the graph binds (Sampled)
   kOfRow = 1u << 6,       // Column, a leaf that may have an operand all the same, the row that it asks for
+  kOfKernel = 1u << 8,    // kFetch and kHeld
   kOfGrid = 1u << 7,      // Field, whose operands are in ExprNode.args, one more than its grid has axes
 };
+
+/// Two operations past the schema's, which no package states and a surface's kernel alone has, where its formula reads a field
+/// (field_kernel.h). No processor works out the first. Fetch: component `index` % 4 of texture `index` / 4 of those the
+/// surface reads, at the texel of whole numbers a, b; not a number for a place, the first one's. It has no slope. Held: a,
+/// without its slope.
+inline constexpr ExprOp kFetch = ExprOp(int(ExprOp::MAX) + 1), kHeld = ExprOp(int(ExprOp::MAX) + 2);
 
 struct OpRow {
   ExprOp op;

@@ -245,6 +245,7 @@ Err unary(const Dual& A, const Err& EA, const Dual& O, double fp, double ef, dou
 // parameter with its seed tangent, the loop's index or state) and passed as x[0].
 double v_leaf(const double* x, const OpContext&) { return x[0]; }
 Dual d_leaf(const Dual* x, const OpContext&) { return x[0]; }
+Dual d_held(const Dual* x, const OpContext&) { return {x[0].v, {}}; }
 Interval i_leaf(const Interval* x, const OpContext&) { return x[0]; }
 /// Const, Time, Param, LoopIndex: rounded once into f32.
 Err b_input(const Dual* x, const Err*, const Dual&, const OpContext&) { return Err{representation(x[0].v), {}}; }
@@ -1630,6 +1631,8 @@ constexpr std::array kTable = {
     OpRow{ExprOp::Column, "Column", 0, kNone3, O::F64, kLeaf | kOfRow, v_leaf, d_leaf, i_leaf, b_sampled, nullptr, di_pass},
     // A field at a place and a moment (Program::Node::field). No kernel reads one yet: no bound of its own in f32.
     OpRow{ExprOp::Field, "Field", 0, kNone3, O::F64, kResource | kOfGrid, v_field, d_field, i_field, b_field, nullptr, di_field},
+    OpRow{kFetch, "Fetch", 2, kF1, O::F64, kOfKernel, v_leaf, d_floor, i_floor, b_step, nullptr, di_zero},
+    OpRow{kHeld, "Held", 1, kF1, O::F64, kOfKernel, v_leaf, d_held, i_leaf, b_step, nullptr, di_zero},
 };
 
 #undef LEAF

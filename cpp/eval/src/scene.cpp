@@ -1,3 +1,4 @@
+#include "field_kernel.h"
 #include "palladion/eval/scene.h"
 
 #include <algorithm>
@@ -1731,6 +1732,21 @@ Graph extract(const Graph& graph, std::span<const NodeFacts> facts, std::span<co
   return out;
 }
 
+/// The Field nodes that `outputs` need and that differ over a surface.
+std::vector<std::uint32_t> readings_of(const Graph& graph, std::span<const NodeFacts> facts, std::span<const std::uint32_t> outputs) {
+  std::vector<std::uint32_t> out, stack(outputs.begin(), outputs.end());
+  if (graph.fields.empty()) return out;
+  NodeMarks seen(graph.nodes.size());
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (!seen.mark(x)) continue;
+    if (graph.nodes[x].op == ExprOp::Field && (facts[x].free || facts[x].params != 0)) out.push_back(x);
+    for (const std::uint32_t o : graph.nodes[x].operands()) stack.push_back(o);
+  }
+  return out;
+}
+
 /// check_colors (validate.cpp) holds what a ColorBy may be; here is what this version draws of it.
 bool Preparer::color_by(std::uint32_t i, const S::ColorBy& c) {
   auto out = std::make_shared<NodePrep::ColorByPrep>();
@@ -1770,10 +1786,33 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
 
   std::vector<std::uint32_t> renumbered, values;
   KernelInfo& k = p.kernel;
-  const Graph kernel = extract(e_.graph, facts_, all, e_.container->resources, renumbered, k.leaves, values);
-  if (std::ranges::any_of(kernel.nodes, [](const ExprNode& e) { return e.op == ExprOp::Field; }))
-    return unsupported(name + ": its formula reads a field at a place that differs over the surface, which is not drawn yet; "
-                              "read it at one place, or give the heights as a mesh", std::int32_t(i));
+  const std::vector<std::uint32_t> readings = readings_of(e_.graph, facts_, all);
+  std::vector<std::uint32_t> wanted = all;
+  wanted.insert(wanted.end(), readings.begin(), readings.end());
+  Graph kernel = extract(e_.graph, facts_, wanted, e_.container->resources, renumbered, k.leaves, values);
+  std::copy_n(renumbered.begin(), all.size(), all.begin());
+  if (!readings.empty()) {
+    std::map<std::uint32_t, std::uint32_t> of;  // by their nodes in the kernel
+    for (std::size_t r = 0; r < readings.size(); ++r) of.emplace(renumbered[all.size() + r], readings[r]);
+    std::string why;
+    kernel = with_fields(
+        kernel, all,
+        [&](std::uint32_t at) {
+          const std::uint32_t index = e_.graph.nodes[of.at(at)].index;
+          const S::ColumnRead& r = *comp_->column_reads()->Get(index);
+          return KernelReading{r.table(), r.column(), r.component(), e_.graph.fields.at(index)->field};
+        },
+        [&](std::uint32_t at) {
+          const ExprNode& x = e_.graph.nodes[of.at(at)];
+          const std::uint32_t seconds = x.args[e_.graph.fields.at(x.index)->operands() - 1];
+          if (facts_[seconds].free || facts_[seconds].params != 0) return kNone;
+          const std::uint32_t place = std::uint32_t(std::ranges::find(values, seconds) - values.begin());
+          if (place == values.size()) values.push_back(seconds);
+          return place;
+        },
+        k.leaves, k.fields, why);
+    if (!why.empty()) return unsupported(name + ": its formula " + why, std::int32_t(i));
+  }
   std::vector<std::uint8_t> bytes = serialize(kernel);
   if (!values.empty()) {
     k.values = compile(values, 0, [&] { return name + "'s surface, the tables it reads"; }, std::int32_t(i));
@@ -1781,8 +1820,8 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   }
   k.hash = ir::blake3(bytes);
   e_.derived.emplace(k.hash, std::move(bytes));
-  std::copy_n(renumbered.begin(), 3, k.outputs.begin());
-  if (all.size() > 3) k.value = renumbered[3];
+  std::copy_n(all.begin(), 3, k.outputs.begin());
+  if (all.size() > 3) k.value = all[3];
   k.u_samples = s.u_samples();
   k.v_samples = s.v_samples();
   k.domain = {s.u_min(), s.u_max(), s.v_min(), s.v_max()};
@@ -3619,8 +3658,14 @@ std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::spa
   std::vector<double> values(k.values ? k.values->output_count() : 0), out;
   if (k.values) k.values->evaluate(Point{seconds, {}, reads}, std::span<double>(values));
   out.reserve(k.leaves.size());
-  for (std::uint32_t leaf : k.leaves)
+  for (std::uint32_t leaf : k.leaves) {
+    if (leaf != kTimeLeaf && !(leaf & kReadLeaf) && leaf & kShareLeaf) {
+      const KernelInfo::Field& f = k.fields[leaf & ~kShareLeaf];
+      out.push_back(f.field->rows().after(values[f.moment]).share);
+      continue;
+    }
     out.push_back(leaf == kTimeLeaf ? seconds : leaf & kReadLeaf ? reads[leaf & ~kReadLeaf] : values[leaf]);
+  }
   return out;
 }
 

@@ -159,6 +159,10 @@ class Builder {
   /// What `reading` gives at `place`, a number for each axis of its grid and then the moment, bound as entry `index` of
   /// Composition.column_reads (the first bound to it stays; none: unbound).
   E field(std::shared_ptr<const FieldReading> reading, std::uint32_t index, std::span<const E> place);
+  /// Of a kernel (kFetch): the number of the frame's textures that `index` names, at a texel.
+  E texel(std::uint32_t index, E x, E y);
+  /// `n` as it is, whatever is equal to it already: a loop's states belong to their own.
+  E append(ExprNode n);
   E op(ExprOp op, E a);
   E op(ExprOp op, E a, E b);
   E op(ExprOp op, E a, E b, E c);

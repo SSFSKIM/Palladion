@@ -213,15 +213,25 @@ struct KernelInfo {
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
   std::uint32_t value = kNone;             // there too, the number its colour follows (SurfaceValue::Formula)
   /// The kernel's Time and Read leaves in node order: kTimeLeaf, kReadLeaf | the
-  /// read's index in the scene (C3 AD6), or the output of `values` it is; in the kernel a
+  /// read's index in the scene (C3 AD6), kShareLeaf | a field's, or the output of `values` it is; in the kernel a
   /// Read's index is its place here.
   std::vector<std::uint32_t> leaves;
   /// What the surface reads of tables at one place for all of it, which its kernel has as Reads.
   std::shared_ptr<const Program> values;  // null where there is none
+  /// A column of a SampledField that the kernel reads at a place that differs over the surface, and one moment.
+  struct Field {
+    std::uint32_t node = kNone, column = kNone;
+    std::uint32_t moment = kNone;               // the output of `values` that is the moment, of a Sampled column
+    std::uint32_t first = 0, textures = 1;      // of the kernel's: the first, as many or all of scene::kFieldTextures
+    std::uint32_t share = kNone;                // which leaf is the share of the way between its two samples
+    std::shared_ptr<const GridField> field;
+  };
+  std::vector<Field> fields;
   std::uint32_t u_samples = 0, v_samples = 0;
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
+inline constexpr std::uint32_t kShareLeaf = 0x40000000u;  // | the place in KernelInfo::fields
 inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 /// The values of the kernel's leaves at the instant `time` with the scene's `reads` there.
 std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads);
