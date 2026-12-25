@@ -533,7 +533,7 @@ class Placement:
             refuse_bent_glyph_edit(m)  # each before any moves
         for _, group in moved:
             group.offset(total)
-        along = Followers(carriers, [c for item, _ in moved for c in item._carriers()]) \
+        along = Followers(carriers, [c for item, _ in moved for c in item._carriers()], v=total) \
             if call is None and not is_view(self) else None
         for m in carriers:
             if call is not None:  # journalled in the scene's coordinates, once per carrier
@@ -547,11 +547,15 @@ class Placement:
         """A shift to a place worked out from where things stand (`next_to`, `move_to`, `arrange`,
         `to_corner`, ...). A layout it is given to later says where it stands instead, where a
         `shift` its author writes from then on stays, as an offset from the slot (`slots.to_slot`)."""
-        in_call = _IN_CALL and CALL.get() is not None
-        self.shift(v if in_call or _handle.is_view(self) else standing(self, v))
-        if not in_call:
+        self.shift(self._worked_out(v))
+        if not (_IN_CALL and CALL.get() is not None):
             put(self)
         return self
+
+    def _worked_out(self, v):
+        """`v`, worked out from where this object stands, for an edit of it: what it reads of a part that follows another
+        is that part where its author put it. A view and a baked call read it as it is then."""
+        return v if _IN_CALL and CALL.get() is not None or _handle.is_view(self) else standing(self, v)
 
     def _shift_in(self, v):
         """A vector in scene coordinates, in this handle's own (through the inverse of the
@@ -786,7 +790,7 @@ class Placement:
         return self
 
     def rescale_to_fit(self, length, dim: int, stretch: bool = False, **kwargs) -> Placement:
-        old_length = fold(self.length_over_dim(dim))
+        old_length = fold(self._worked_out([self.length_over_dim(dim)])[0])
         if not is_expr(old_length):
             if old_length == 0:  # Manim leaves a shape of no extent as it is
                 return self
@@ -876,7 +880,7 @@ class Placement:
             self.stretch_to_fit_height(mobject.height)
         else:
             self.rescale_to_fit(mobject.length_over_dim(dim_to_match), dim_to_match, stretch=False)
-        self.shift(mobject.get_center() - self.get_center())
+        self.shift(self._worked_out(mobject.get_center() - self.get_center()))
         self._at_plot_point(mobject)
         return self
 
@@ -884,6 +888,9 @@ class Placement:
         self.replace(mobject, dim_to_match, stretch)
         length = mobject.length_over_dim(dim_to_match)
         self.scale((length + buff) / length)
+        off = self._worked_out(mobject.get_center() - self.get_center())
+        if not any(map(is_expr, off)) and max(map(abs, off)) > 1e-9:  # a part that follows another keeps its distance
+            self.shift(off)
         return self
 
     def put_start_and_end_on(self, start, end) -> Placement:

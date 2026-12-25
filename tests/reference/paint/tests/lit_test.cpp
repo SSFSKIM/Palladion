@@ -101,6 +101,24 @@ TEST(AtRest, AnImageOfSquares) {
   EXPECT_NEAR(at(f, -0.5, 0.5).v, 0.2, 1e-5);
 }
 
+TEST(AtRest, AnEdgesGrain) {
+  // Black to the left of the drawing at rest and white to the right; it stands a quarter turned, so that is below and above now.
+  Box b;
+  const auto e = b.s.edge(0.4);
+  auto& edge = b.s.edge_with(b.node, e);
+  edge.grain = std::make_unique<S::PaintUseT>();
+  edge.grain->node = b.s.image_paint(image_data(2, 1, {0, 0, 0, 255, 255, 255, 255, 255}));
+  edge.grain->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(Six{0.02, 0, 0, 2, -0.01, -1}));
+  b.s.base(e, P::Grain, constant({1}));
+  b.s.lies_on(b.node, b.net({-1, -1, 1, -1, 1, 1, -1, 1}, {1, -1, 1, 1, -1, 1, -1, -1}, {0, 1, 2, 0, 2, 3}));
+  const FlatFrame f = b.draw();
+  // All of the edge's 0.4 shows where the grain is black, none of it where it is white.
+  EXPECT_NEAR(at(f, 1.15, -0.5).v, 1, 1e-6);
+  EXPECT_NEAR(at(f, 1.25, -0.5).v, 0, 1e-6);
+  EXPECT_NEAR(at(f, 0.85, 0.5).v, 0, 1e-6);
+  EXPECT_NEAR(at(f, 0.75, 0.5).v, 1, 1e-6);
+}
+
 /// Numbers whose spline is a x + b y + c over the middle of (0, 0) to (2, 2), -10 to 10 for 0 to 1.
 std::vector<std::uint8_t> slope(double a, double b, double c) {
   std::vector<std::uint16_t> v;

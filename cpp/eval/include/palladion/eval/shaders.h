@@ -26,6 +26,9 @@ std::vector<std::uint32_t> shaders_in_use(const schema::Composition& composition
 /// Those that Shader node `node` leads to, itself among them, likewise.
 std::vector<std::uint32_t> shaders_of(const schema::Composition& composition, std::uint32_t node);
 
+/// The SampledField nodes that those read, ascending, each once.
+std::vector<std::uint32_t> fields_of(const schema::Composition& composition, std::uint32_t node);
+
 /// What an ISurfaceMaterial's `reads` asks for (shaders/package/palladion/shader.slang, kReads*).
 enum MaterialReads : std::uint32_t { kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8 };
 
@@ -37,6 +40,11 @@ inline bool holds_numbers(schema::ShaderFieldType t) {
 
 /// Whether `size` numbers of one ShaderValue are the whole of an array of single numbers (package.fbs ShaderValue).
 inline bool is_whole_array(const schema::ShaderField& f, std::uint32_t size) { return f.size() == 1 && f.elements() > 1 && f.elements() == size; }
+
+/// The axes of the grid that a field reads (Field1 to Field3); 0 for any other.
+inline std::uint32_t grid_axes(schema::ShaderFieldType t) {
+  return t >= schema::ShaderFieldType::Field1 ? std::uint32_t(t) - std::uint32_t(schema::ShaderFieldType::Field1) + 1 : 0;
+}
 
 /// A number of the scene as the 32 bits a field of this type holds: a float's; the nearest integer, ties to even, as far
 /// as the type reaches; 1 for a bool that is not 0. `given` is finite.
