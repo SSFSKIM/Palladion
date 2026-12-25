@@ -79,7 +79,7 @@ class SurfaceFields : public testing::Test {
     const auto frame = scene::Worker(scene).describe(3, {steps, 180}, d);
     ASSERT_TRUE(frame) << said(d);
     const ir::Container& c = scene->container();
-    const auto resources = [&](const ir::Hash& h) { return scene->resource(h).value_or(std::span<const std::uint8_t>()); };
+    const auto resources = [&](const ir::Hash& h) { return scene->evaluator().resource(h).value_or(std::span<const std::uint8_t>()); };
     std::vector<SurfaceKey> keys;
     for (auto& f : scene->formulas()) keys.push_back({f.kernel, f.outputs});
     const auto formulas = Package::open(resources, keys);
@@ -252,13 +252,13 @@ TEST_F(SurfaceFields, AStoredFieldIsReadAsItsDefinitionHasIt) {
   const auto moving = [&](const char* name, std::uint8_t width, U beside, bool flow) {
     const U g = s.grid({et::axis(8, 0, 1), et::axis(8, 0, 1)}, kStep);
     s.grid_column(g, "one", 1).rate = beside == 1 && !flow ? 1 : 0xFFFFFFFFu;
-    std::vector<std::vector<std::uint8_t>> each;
     if (beside) s.grid_column(g, name, width);
     if (flow) s.grid_of(g).flow = 1;
-    for (int k = 0; k < 4; ++k) {
-      each.push_back(data(64, 1, k));
-      if (beside) each.push_back(data(64, width, 2 + k));
-    }
+    const auto four = [&](U wide, double phase) {
+      return et::column_data(numbers(4 * 64, wide, [=](U i, U k) { return std::sin(i % 64 * 0.7 + phase + i / 64 + k) + 0.01 * (i % 7); }));
+    };
+    std::vector<std::vector<std::uint8_t>> each{four(1, 0)};
+    if (beside) each.push_back(four(width, 2));
     s.grid_samples(g, 4, std::move(each));
     return g;
   };
@@ -281,8 +281,8 @@ TEST_F(SurfaceFields, AFieldThatAShaderMakesIsReadWithItsMeans) {
   const U maker = s.shader(At::DataTexel, "Waves", kMaker);
   s.shader_of(maker).width = 37, s.shader_of(maker).height = 21, s.shader_of(maker).format = S::TexelFormat::Float4;
   s.shader_value(maker, "up", {0.5});
-  S::ColumnT& c = s.grid_column(made, "moved", 3);
-  c.source = S::ColumnSource::Made, c.maker = maker, c.least = {-0.25, 0, 0}, c.greatest = {3, 1.5, 21};
+  S::ColumnT& c = s.grid_column(made, "moved", 4);
+  c.source = S::ColumnSource::Made, c.maker = maker, c.least = {-0.25, 0, 0, 0}, c.greatest = {3, 1.5, 21, 1};
   s.grid_column(made, "twin", 3, et::column_data(numbers(37 * 21, 3, [](U i, U k) {
     const double v = waves(i % 37, i / 37)[k];
     return k == 0 ? std::clamp(v, -0.25, 3.) : k == 1 ? std::min(v, 1.5) : v;

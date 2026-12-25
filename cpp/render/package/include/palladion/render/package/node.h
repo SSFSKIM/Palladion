@@ -35,6 +35,7 @@ void add_shaders(graph::Registry& r, std::shared_ptr<const Package> package);
 
 /// The forms of what its kinds make for others to read.
 std::vector<std::string> texel_forms();
+void ensure_texel_forms(graph::Registry& r);  // who reads them may be registered before who makes them
 
 /// What an operation and a texel's read are held to take of a device of this class: what a pass that runs a package's shader is
 /// planned by.

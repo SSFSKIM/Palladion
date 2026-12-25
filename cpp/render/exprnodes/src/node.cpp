@@ -300,6 +300,7 @@ Implementation make(const Impl& im, const char* id, const char* group, const std
 
 void register_tape(Registry& r, const Options& o) {
   ensure_streams_form(r);
+  package::ensure_texel_forms(r);
   Impl im;
   im.evaluator = Evaluator::Tape;
   im.options = o;
@@ -310,6 +311,7 @@ void register_tape(Registry& r, const Options& o) {
 std::size_t add_kernel_evaluator(Registry& r, std::shared_ptr<const Package> package, const Options& o) {
   if (!package) throw std::logic_error("exprnodes: the kernel evaluator needs its package");
   ensure_streams_form(r);
+  package::ensure_texel_forms(r);
   Impl im;
   im.evaluator = Evaluator::Kernel;
   im.options = o;

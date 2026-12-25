@@ -133,6 +133,7 @@ struct Compiler {
 }  // namespace
 
 std::optional<Tape> compile_tape(const Lowered& L, std::string& error) {
+  if (L.textures) return error = "the formula reads a field from point to point, and the interpreter reads no texture", std::nullopt;
   if (L.max_depth > kTapeCounters) {
     error = "the expression nests " + std::to_string(L.max_depth) + " loops; the interpreter has " +
             std::to_string(kTapeCounters) + " loop counters";

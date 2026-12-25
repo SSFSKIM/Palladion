@@ -313,16 +313,22 @@ void record(RecordContext& c, const Impl& im) {
 
 }  // namespace
 
-void register_kinds(Registry& r) {
+void ensure_texel_forms(Registry& r) {
   std::string error;
-  regions::add_package_picture(r);
   for (std::size_t f = 0; f < kTexels; ++f) {
+    if (r.form(texel_form(f))) continue;
     Component c;
     c.name = "texels";
     c.format = kFormats[f];
     c.usage = gpu::kTexStorage | gpu::kTexSampled | gpu::kTexCopySrc;
     require(r.add_form({texel_form(f), {c}, f < 3 ? "roundHalf" : "exact"}, &error), error);
   }
+}
+
+void register_kinds(Registry& r) {
+  std::string error;
+  regions::add_package_picture(r);
+  ensure_texel_forms(r);
   for (const char* id : {kPackageEffect, kPackageFilter}) {
     NodeKind k;
     k.id = id;
