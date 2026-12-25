@@ -476,6 +476,7 @@ def test_the_pointers_that_a_metal_entrys_functions_read_are_recorded(tmp_path):
                                 "tkWhole": {"d": 0, "pair.near": 8, "pair.far": 24, "deep": 32, "own": 40}}
     _, cpp = tiled(tmp_path, READING.replace("uint* d;", '[MayBeNullIn("tkOwn")] uint* d;'), READING_METAL)
     assert pointers_of(cpp)["tkOwn"] == {"own": 40}
+    assert "d" in pointers_of(cpp)["tkWhole"]
 
 
 def test_header_declares_every_module(tmp_path):
