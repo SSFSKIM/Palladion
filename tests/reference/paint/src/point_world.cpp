@@ -229,7 +229,7 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
         const Three a = near(root), b = near(first[n]);
         double off = 0, size = 0;
         for (int q = 0; q < 3; ++q) off = std::fmax(off, std::fabs(a[std::size_t(q)] - b[std::size_t(q)])), size = std::fmax(size, std::fabs(a[std::size_t(q)]));
-        if (off <= 1e-9 * size) break;
+        if (off <= 1e-6 * size) break;
       }
       if (n == on.size()) on.emplace_back(), first.push_back(root);
       plane[k] = n;
@@ -358,7 +358,7 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
           z[k] = ray.nearness(ray.source(q, {r * std::cos(turn), r * std::sin(turn)})), grounds.push_back(k);
         }
         const auto behind = [&](std::size_t a, std::size_t b) {  // at one distance, what is painted first
-          return std::fabs(z[a] - z[b]) <= 1e-9 * std::fmax(std::fabs(z[a]), std::fabs(z[b])) ? painted(a) < painted(b) : z[a] < z[b];
+          return std::fabs(z[a] - z[b]) <= 1e-6 * std::fmax(std::fabs(z[a]), std::fabs(z[b])) ? painted(a) < painted(b) : z[a] < z[b];
         };
         std::stable_sort(grounds.begin(), grounds.end(), behind);
         for (std::size_t g : grounds) {

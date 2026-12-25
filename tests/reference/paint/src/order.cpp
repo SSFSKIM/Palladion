@@ -10,7 +10,7 @@
 namespace palladion::reference {
 namespace {
 
-constexpr double kSame = 1e-9;  // of a distance: nearer to one another than this, two stand at one
+constexpr double kSame = 1e-6;  // of a distance: nearer to one another than this, two stand at one
 
 // The integral from 0 of the density of a point of a square's shadow along (cx, cy), both not below 0 and cx + cy > 0, about
 // the shadow's middle: how much of the square lies below `t`.
@@ -289,7 +289,7 @@ std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, c
     const double reach = slope * (0.71 + disc);
     Seen one{g, here - reach, here + reach, {}};
     const std::size_t a = slot(ground, one.low), b = slot(ground, one.high);
-    if (a == b || reach <= kSame * ground.scale) {
+    if (a == b || reach <= 1e-9 * ground.scale) {
       one.places.push_back({slot(ground, here), 1.0});
     } else {
       // It has come so far, or less, where its nearness is under that of any upright one up to there.
