@@ -29,7 +29,7 @@ enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 
 // lens.slang's.
 inline constexpr U kPlaces = 8, kLevels = 7, kOwnPoses = 8, kFew = 32;
-inline constexpr U kEach = 1, kHalf = 2, kQuarter = 3, kClasses = 4;  // and 0, what is copied
+inline constexpr U kClasses = 4;  // of tiles: copied, asked at each pixel, at every second one and at every fourth
 struct Numbers {  // Lens
   U size[2], picture[2];
   U margin, places, records, pad = 0;

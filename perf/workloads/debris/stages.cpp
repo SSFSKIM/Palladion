@@ -25,7 +25,7 @@
 // STEPS is the shutter's: 1, 8, 8v for eight steps from two views (view3d/shutter.h), 8m from one in the middle, or `film`, what a finished video has
 // of itself (cpp/daemon/jobs/src/loop_request.cpp, blur_of): 8v for a frame with 3D in it, and 1 for one without. One JSON
 // object on standard output. With CARDS in the environment the cards are read as pictures (view3d/card_pictures.h), and
-// their layers kept; DUMP names a file that gets the frames' RGBA.
+// their layers kept; DUMP names a file that gets the frames' RGBA; with SAME all of them are the first.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -405,7 +405,8 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
   // Returns the milliseconds of a frame, past the job's beginning.
   const auto run = [&](U id, U n, bool measured) -> double {
     std::vector<std::int64_t> frames(n);
-    std::iota(frames.begin(), frames.end(), std::int64_t(g.first));
+    if (std::getenv("SAME")) std::ranges::fill(frames, std::int64_t(g.first));  // the one frame, for a source that sees it otherwise each time
+    else std::iota(frames.begin(), frames.end(), std::int64_t(g.first));
     loop::EngineJob job = base;
     job.renderEpoch = ir::blake3(std::span(base.renderEpoch.bytes).subspan(0, 31 - id));  // no product of another job's
     job.spec.id = id, job.spec.window = window;

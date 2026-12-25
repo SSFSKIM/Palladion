@@ -2,8 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -34,6 +38,7 @@
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/scene/hashes.h"
 #include "palladion/render/world2d/node.h"
 #include "palladion/scene/moments.h"
 #include "planned.h"
@@ -126,6 +131,39 @@ static bool light_of_two(const scene::FrameDescription& d) {
   });
 }
 
+// Trial: PLD_LENS=radius,focus opens the lens of a camera that has none. Of a frame of many steps, each seen from a pinhole at a
+// point of the lens of its own, so that their mean is the exact picture; the next frame described takes other points.
+static std::shared_ptr<const scene::FrameDescription> trial_lens(std::shared_ptr<const scene::FrameDescription> d, bool each) {
+  static const char* const lens = std::getenv("PLD_LENS");
+  float radius = 0, focus = 0;
+  if (!lens || !d || !d->view || d->view->steps.empty() || d->view->steps.front().projection != schema::Projection::Perspective || std::sscanf(lens, "%f,%f", &radius, &focus) != 2) return d;
+  auto seen = std::make_shared<scene::View>(*d->view);
+  if (each) {
+    static std::atomic<std::uint32_t> turn{0};
+    const std::size_t n = scene::scene3_steps(*d);
+    const std::uint32_t mine = turn++;
+    if (seen->steps.size() == 1) seen->steps.resize(n, seen->steps.front());
+    for (std::size_t k = 0; k < n; ++k) {
+      scene::CameraStep& c = seen->steps[k];
+      // The points of all turns together are an even set, and those of one lie all over the lens in no order of time.
+      const double i = double((k * 37 % n) * 64 + mine), r = std::sqrt(std::fmod(.5 + i * .7548776662466927, 1.)), a = 2 * std::numbers::pi * std::fmod(.5 + i * .5698402909980532, 1.);
+      const double x = radius * r * std::cos(a), y = radius * r * std::sin(a), half = std::tan(double(c.vertical_fov) / 2);  // right and up
+      // The matrix's rows are the camera's axes, by columns; the eye goes by (x, y) in the scene's units, so the view by as much of its own the other way.
+      const double unit = std::sqrt(double(c.view_from_world[0]) * c.view_from_world[0] + double(c.view_from_world[4]) * c.view_from_world[4] + double(c.view_from_world[8]) * c.view_from_world[8]);
+      c.view_from_world[12] -= float(x * unit), c.view_from_world[13] -= float(y * unit);
+      c.shift[0] += float(x / (2 * half * focus)), c.shift[1] += float(y / (2 * half * focus));
+      c.aperture = c.focus = 0;
+    }
+  } else if (seen->steps.front().aperture == 0) {
+    for (scene::CameraStep& c : seen->steps) c.aperture = 2 * radius, c.focus = focus;
+  }
+  seen->hash = scene::view_hash(*seen);
+  auto placed = std::make_shared<scene::FrameDescription>(*d);
+  placed->view = std::move(seen);
+  scene::seal(*placed);
+  return placed;
+}
+
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
   ir::Diagnostics later;  // what is wrong is said by the description at every step
@@ -155,26 +193,15 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     scene::seal(*placed);
     two = std::move(placed);
   }
-  // Trial: PLD_LENS=radius,focus opens the lens of a camera that has none.
-  static const char* const lens = std::getenv("PLD_LENS");
-  if (lens && !still && two->view->steps.front().aperture == 0) {
-    auto seen = std::make_shared<scene::View>(*two->view);
-    float radius = 0, focus = 0;
-    if (std::sscanf(lens, "%f,%f", &radius, &focus) == 2)
-      for (scene::CameraStep& c : seen->steps) c.aperture = 2 * radius, c.focus = focus;
-    seen->hash = scene::view_hash(*seen);
-    auto placed = std::make_shared<scene::FrameDescription>(*two);
-    placed->view = std::move(seen);
-    scene::seal(*placed);
-    two = std::move(placed);
-  }
+  if (!still) two = trial_lens(two, false);
   const bool pictures = keeps(blur) && !two->scene3->cards.empty();  // among which the views are still two
   return blur.middle && !still && !pictures ? scene::with_middle(*two) : two;
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   if (auto two = at_two(frame, blur)) return two;
-  return solids_alone(worker_.describe(frame, blur.shutter, diagnostics, keeps(blur)));
+  auto all = solids_alone(worker_.describe(frame, blur.shutter, diagnostics, keeps(blur)));
+  return blur.shutter.steps >= 16 && !diagnostics.has_errors() ? trial_lens(std::move(all), true) : all;
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
