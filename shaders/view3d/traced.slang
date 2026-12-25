@@ -55,9 +55,12 @@ struct Told {              // of the pixel
 struct Traced {
     TracedFrame* frame;
     Shaded* shaded;
-    Quarters* light, beforeLight;
-    Quarters* shown, beforeShown;
-    Told* told, beforeTold;
+    Quarters* light;
+    Quarters* beforeLight;
+    Quarters* shown;
+    Quarters* beforeShown;
+    Told* told;
+    Told* beforeTold;
     Things seen;           // all that a view shows of surfaces, in either way
     Things casters, veils; // what throws a lamp's shadow, opaque and not
 };
@@ -148,7 +151,7 @@ struct Found {
     bool lit;
 };
 Found follow(uint2 p, uint n) {
-    const TracedFrame* f = g.frame;
+    TracedFrame* f = g.frame;
     const uint quarter = n & 3u;
     Path path;
     path.numbers = { n >> 2, seedOf(f->seed, seedOf(p.x | p.y << 16, quarter)) };
