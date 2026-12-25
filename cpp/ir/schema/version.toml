@@ -57,4 +57,4 @@
 # 62: a video file as a phone writes it: ClipFile.turned, ClipFile.uneven. A stretch of a sound, and a video's own:
 #     SoundClip.from, duration, levels (SoundLevel) and with_picture.
 version = 62
-fingerprint = "a539cfe1649d06521028e6b29a16b59322873a836d0e877ec1cffe4c98136708"
+fingerprint = "01e1e95892c616ce2a079bbef262de2fe4f3c34c3df37f84dce7c337cfe28fab"

@@ -122,7 +122,7 @@ class _Clock:
         self.footage.value = second if isinstance(self.footage, Footage) else (second, 0.0)
 
     # What its speed is made of.
-    def _clips(self, node) -> list:
+    def _changes(self, node) -> list:
         if node is None:
             return []
         out = []
@@ -135,7 +135,7 @@ class _Clock:
         raise DiagnosticError("MANIM_FORM_UNSUPPORTED", f"{self.playing.file.name!r}: {why}", *clip.site[:2])
 
     def _no_clips(self, what: str, node, since: int = -1) -> None:
-        for start, _, c in self._clips(node):
+        for start, _, c in self._changes(node):
             if start >= since:
                 self._refuse(c, f"it shows the second that a value says, so it has no {what} of its own: change the value")
 
@@ -149,7 +149,7 @@ class _Clock:
             return got * pace
         if self._is_number(got):
             return float(got) * pace
-        self._refuse(self._clips(self.speed)[0][2], "its speed follows a value; what follows a value is time=, the second it shows")
+        self._refuse(self._changes(self.speed)[0][2], "its speed follows a value; what follows a value is time=, the second it shows")
 
     def _held(self, place):
         """A place as one that is shown: round and round, or inside the stretch."""
@@ -164,7 +164,7 @@ class _Clock:
     def _place(self, at: float | None):
         """The seconds into the stretch as an expression of the scene's time, from `at` on, or from the end that its speed leaves."""
         p, now = self.playing, X.time()
-        fast, goes = self._clips(self.speed), self._clips(self.second)
+        fast, goes = self._changes(self.speed), self._changes(self.second)
         if self.handle is not None and "_end_asked" in vars(self.handle) and (fast or goes):
             c = (fast or goes)[0][2]
             file, line = self.handle._end_asked[:2]
