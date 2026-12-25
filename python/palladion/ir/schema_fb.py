@@ -12155,7 +12155,7 @@ class Composition(object):
         return 4294967295
 
     # Of a view's scene, as the engine makes it from the scene's (View), and in no package: the eye that layers were laid out
-    # for and that a Seen read asks for, where that isn't the one the frame is seen by.
+    # for and that a Seen read asks for. Such a scene names no finish.
     # Composition
     def LaidFor(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(44))

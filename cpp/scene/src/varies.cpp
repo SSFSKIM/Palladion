@@ -59,6 +59,8 @@ struct OwnTime {
   }
 };
 
+constexpr std::int64_t kBeforeAll = -(std::int64_t(1) << 50);  // some 18 days before a scene begins, in flicks
+
 }  // namespace
 
 Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int64_t unknown_read, std::span<const OpenedScene::View> views)
@@ -99,9 +101,8 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     for (std::size_t k = 0; k < eval::kPropertyCount; ++k) {
       if (!p.base[k].time) continue;
       bool time = true;
-      // A view at a stated second stands among what may change all the same: its picture is another under another shutter.
-      const bool stated = p.footage && p.footage->view && !p.footage->own_clock && k == std::size_t(P::SampleTime);
-      if (stated) time = false;
+      const bool view = p.footage && p.footage->view && k == std::size_t(P::SampleTime);
+      if (view && !p.footage->own_clock) time = false;
       if (node && node->properties())
         for (const S::Property* prop : *node->properties())
           if (std::size_t(prop->id()) == k)
@@ -115,7 +116,13 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
           for (const Change& c : view->scene->impl().varies->changes()) moves.push_back({c.first, c.last});
         if (!p.footage->view || view == views.end() || !view->scene->impl().varies->always()) keep(i * eval::kPropertyCount + k, moves);
       }
-      if (stated && !std::exchange(time, true)) keep(i * eval::kPropertyCount + k, {});
+      // A view's picture is another under another shutter, at whichever instant. What shows one at rest is so given a change
+      // that lies before every scene: it stands among what may change, in slots of a worker's own, and no frame waits on it.
+      if (view && !std::exchange(time, true)) keep(i * eval::kPropertyCount + k, {});
+      if (view && known.contains(i * eval::kPropertyCount + k) && own_at_.back() == *(own_at_.end() - 2)) {
+        own_times_.push_back({kBeforeAll, kBeforeAll});
+        own_at_.back() = std::uint32_t(own_times_.size());
+      }
       base_time_[i * eval::kPropertyCount + k] = time;
     }
     if (p.source_timed() || (p.surface && p.surface_time)) {
