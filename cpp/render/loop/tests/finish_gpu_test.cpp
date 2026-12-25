@@ -193,7 +193,7 @@ TEST(FinishGpu, AVeilFallsByTheAngle) {
     U width, height;
     float half_height;
   };
-  for (const Case& c : {Case{960, 540, .2f}, Case{960, 540, 1}, Case{960, 540, .05f}, Case{640, 1080, .2f}})
+  for (const Case& c : {Case{960, 540, .2f}, Case{960, 540, .7f}, Case{960, 540, .05f}, Case{640, 1080, .2f}})
     for (int which = 0; which < 3; ++which) {
       Light l(c.width, c.height);
       const auto lamp = [&](double x, double y, double r, Rgb3 v) {
@@ -211,17 +211,16 @@ TEST(FinishGpu, AVeilFallsByTheAngle) {
       s.frame.bits = 24, s.frame.half_height = c.half_height;
       s.prepare();
       const Light veil = reference::veil_defined(l, 0.02, double(c.half_height), 5), got = w.light(s);
-      // Beside the light, whose glow is another's to draw.
+      // Not within a width of the veil's grid of a light, nor, in the wide lens, where the narrow widths still count: they are
+      // round in the picture, and by the angle they would be drawn out towards its corners.
+      const int near = c.half_height > .5f ? 60 : 12;
       double least = 9, most = 0, brightest = 0;
       U at[2]{}, low[2]{};
       for (U y = 0; y < c.height; y += 5)
         for (U x = 0; x < c.width; x += 5) {
           bool beside = true;
-          for (int j = -12; j <= 12 && beside; j += 3)
-            for (int i = -12; i <= 12; i += 3) {
-              const int px = int(x) + i, py = int(y) + j;
-              if (px >= 0 && py >= 0 && px < int(c.width) && py < int(c.height) && l.at(U(px), U(py))[0] > 1) beside = false;
-            }
+          for (int py = std::max(int(y) - near, 0); py <= std::min(int(y) + near, int(c.height) - 1) && beside; ++py)
+            for (int px = std::max(int(x) - near, 0); px <= std::min(int(x) + near, int(c.width) - 1); ++px) beside = beside && !(l.at(U(px), U(py))[0] > 1);
           const double want = veil.at(x, y)[0];
           if (!beside || want > .9 || want < 1e-5) continue;
           const double by = (got.at(x, y)[0] - l.at(x, y)[0]) / want;
@@ -231,8 +230,8 @@ TEST(FinishGpu, AVeilFallsByTheAngle) {
         }
       std::printf("[finish] a veil at %ux%u, half height %.2f, lights %d: %.3f (%u, %u) to %.3f (%u, %u) of the rule's, which goes up to %.4f\n", c.width, c.height, double(c.half_height), which, least, low[0], low[1], most,
                   at[0], at[1], brightest);
-      EXPECT_GT(least, .9);
-      EXPECT_LT(most, 1.1);
+      EXPECT_GT(least, .94);
+      EXPECT_LT(most, 1.06);
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
