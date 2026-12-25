@@ -3,13 +3,13 @@ says that is bent by one."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Mapping, Sequence
 
 from palladion.expr import Expr, lift, read
 from palladion.ir import schema_fb as fb
 
-from .nodes import P, Node, ReadTarget
+from .nodes import P, Node, ReadTarget, Surface
 
 
 class Rig(Node):
@@ -38,9 +38,9 @@ class Rig(Node):
         """Its values are of what they were of."""
 
 
-@dataclass(eq=False)
+@dataclass(frozen=True)
 class Bent:
-    """What bends a surface: `Surface.bent`. `skin` a SkinData's bytes, `mesh` a ShapeMesh's or None where the skin divides faces, of which `slot`
+    """What bends a surface. `skin` a SkinData's bytes, `mesh` a ShapeMesh's or None where the skin divides faces, of which `slot`
     are the surface's; `part` the program's."""
 
     rig: Rig
@@ -48,6 +48,20 @@ class Bent:
     skin: bytes
     mesh: bytes | None = None
     slot: int = 0
+
+
+class BentSurface(Surface):
+    """A surface that a rig bends, `bent` by what. `mesh` is how it is at rest."""
+
+    READS = True
+
+    def __init__(self, bent: Bent, *children, **kw):
+        super().__init__(*children, **kw)
+        self.bent = bent
+
+    def copied(self, made: Mapping[int, Node]) -> None:
+        """Of a copy: a rig that was copied with it bends it."""
+        self.bent = replace(self.bent, rig=made.get(id(self.bent.rig), self.bent.rig))
 
 
 def _kept(emitter, data: bytes) -> int:

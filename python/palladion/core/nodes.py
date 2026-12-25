@@ -2185,7 +2185,7 @@ class Surface(Node):
     # Of a mesh whose points are data over time (`core/shapes.py`): its record, and which of its values `color_by` "vertex" is.
     # `mesh` and the rest then are its first moment's.
     shape = shape_value = None
-    bent = None  # of a mesh that a rig bends (`core/rigs.py` Bent); `mesh` is then how it is at rest
+    bent = None  # of one that a rig bends (`core/rigs.py`)
     sample_time = Prop(P.SampleTime, 1)  # and the seconds along its samples
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)

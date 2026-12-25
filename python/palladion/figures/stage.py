@@ -70,8 +70,7 @@ class OnStage(SpaceHandle):
         for part, name in enumerate(meshes):
             skin, own, rest, slots = _skins(F.file, name, levels)
             for i, slot in enumerate(slots):
-                s = Surface(mesh=rest, uvs=np.zeros(2 * len(rest[0]) // 3), key=f"{name}/{slot}" if len(slots) > 1 else name, type_name="Mesh")
-                s.bent = rigs.Bent(rig, part, skin, own[i] if own else None, 0 if own else i)
+                s = rigs.BentSurface(rigs.Bent(rig, part, skin, own[i] if own else None, 0 if own else i), mesh=rest, uvs=np.zeros(2 * len(rest[0]) // 3), key=f"{name}/{slot}" if len(slots) > 1 else name, type_name="Mesh")
                 self._look(s, name, slot)
                 self.surfaces[s.key] = s
                 node.add(s)
