@@ -4002,6 +4002,18 @@ def FormLampEnd(builder):
 # marks, and the one about the point of its axis that is nearest to the lamp's whole line, before P and past the lamp too,
 # its radius the marks' mix there. That times how much of the caster is there is what the capsule takes of what the others
 # leave, so that no notch lies where two meet; a light keeps 1 - LightShadowed times what they take together.
+#
+# `torn` above 0 lets the strokes say where every border runs: each lies on one side of it or, nearly so, on the other, and
+# goes over once, at a light of its own. stroke_share + torn (1 - stroke_share) then stands for stroke_share, and with
+# w = 1 - 0.9 torn and h the stroke's hairs less 1/2, a light's t is, in place of what `grain` makes of it,
+#   (t + grain h max(1 - 4 t^2, 0)) / w,
+# and what the casters take together, T, counts as
+#   A clamp((v + torn grain h (1 - 4 v^2)) / w + 1/2, 0, 1),     v = min(T / A - 1/2, 1/2),
+# A how much of them is there: with s what a capsule would take if its caster were all there and a how much of it is, the
+# sum of a^2 s over that of a s, no less than T, and 1 where nothing is taken. The strokes are then read at
+# every place by itself, their numbers those of the image's pixel that it lies in, and what is seen of the paint is the
+# mean of its colours over the pixel's places. (A `torn` near 0 needn't come near what 0 gives to the last bit: strokes are
+# read once a pixel there, smoothed.)
 # PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
 # paints the surface that no light reaches. It is a definition as a gradient is.
 class FormPaint(object):
@@ -4132,14 +4144,21 @@ class FormPaint(object):
         return 0.0
 
     # FormPaint
-    def Ground(self):
+    def Torn(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FormPaint
+    def Ground(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
 def FormPaintStart(builder):
-    builder.StartObject(12)
+    builder.StartObject(13)
 
 def FormPaintAddForm(builder, form):
     builder.PrependUint32Slot(0, form, 4294967295)
@@ -4177,8 +4196,11 @@ def FormPaintAddShadowLift(builder, shadowLift):
 def FormPaintAddShadowSpread(builder, shadowSpread):
     builder.PrependFloat64Slot(10, shadowSpread, 0.0)
 
+def FormPaintAddTorn(builder, torn):
+    builder.PrependFloat64Slot(11, torn, 0.0)
+
 def FormPaintAddGround(builder, ground):
-    builder.PrependUint32Slot(11, ground, 4294967295)
+    builder.PrependUint32Slot(12, ground, 4294967295)
 
 def FormPaintEnd(builder):
     return builder.EndObject()

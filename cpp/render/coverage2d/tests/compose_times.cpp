@@ -4,7 +4,7 @@
 // run it alone on the machine, with the clocks held (tools/measure
 // --hold-clocks), without validation (PALLADION_GPU_NO_VALIDATION=1).
 //
-//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME|FILE.draws|FILE.blurs|FILE.wire...]
+//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME|FILE.draws|FILE.blurs|FILE.wire|FILE.pldn@FRAME...]
 //
 // A knot is a line of POINTS turning about inside 40 pixels, so all of it is in
 // a few tiles: the front passes' slowest kernel. COPIES of it are apart.
@@ -13,7 +13,8 @@
 // the same frame in solid colours.
 //
 // FILE.wire may end in :1080 or :2160 for that height alone, and in :gradients or :pictures for a frame that has plain
-// colours in their place, or in :shaded for one whose forms are shaded by a limb before each.
+// colours in their place, or in :shaded for one whose forms are shaded by a limb before each,
+// and :torn for one whose borders of light run along its strokes.
 //
 // A line per file, scale and arm: least, median and p90 of LAPS, over the
 // whole node and over each of its passes, in microseconds; before them the frame's
@@ -233,13 +234,20 @@ int main(int argc, char** argv) try {
                 [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
       continue;
     }
+    if (const auto end = file.find(".pldn@"); end != std::string::npos) {
+      const auto from = file.rfind('/') + 1;
+      palladion::render::coverage2d::testing::Video video(from ? file.substr(0, from - 1) : ".", file.substr(from, end - from));
+      for (const auto size : kSizes) measure(file.substr(from), video.frame(std::stoi(file.substr(end + 6))), size, video.resources());
+      continue;
+    }
     if (const auto end = file.find(".wire"); end != std::string::npos) {
       const std::string how = file.substr(end + 5);
       const auto has = [&](const char* word) { return how.find(word) != std::string::npos; };
       const auto wire = palladion::render::coverage2d::testing::read_wire(file.substr(0, end + 5));
-      const auto frame = has(":gradients") || has(":pictures")
+      auto frame = has(":gradients") || has(":pictures")
                              ? palladion::render::coverage2d::testing::plainer(*wire.frame, has(":gradients"), has(":pictures"))
                          : has(":shaded")                       ? palladion::render::coverage2d::testing::shaded(*wire.frame) : wire.frame;
+      if (has(":torn")) frame = palladion::render::coverage2d::testing::torn(*frame);
       for (const auto size : kSizes)
         if ((!has(":1080") && !has(":2160")) || has((":" + std::to_string(size.height)).c_str()))
           measure(file.substr(file.rfind('/') + 1), frame, {uint32_t(wire.width(int(size.height))), size.height}, wire.resources());

@@ -304,7 +304,7 @@ struct EvaluatedPaint {
     std::array<double, 6> strokes_place{1, 0, 0, 1, 0, 0};
     std::array<std::uint32_t, 2> strokes_size{};
     schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;
-    double stroke_reach = 0, stroke_share = 0;
+    double stroke_reach = 0, stroke_share = 0, torn = 0;
     /// What the lights lie on, where it is no single colour that covers, with its alpha times `color`'s; null: `color`.
     std::shared_ptr<const EvaluatedPaint> base;
     bool base_at_rest = false;  // on the net that the paint has
