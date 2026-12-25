@@ -31,6 +31,11 @@ struct MoverBox {
   std::uint32_t there = 0;
 };
 static_assert(sizeof(MoverBox) == 64);
+struct MoverWay {
+  float middle0[3], size, middle1[3], turns, middle2[3];
+  std::uint32_t known = 0;
+};
+static_assert(sizeof(MoverWay) == 48);
 struct Carried {  // a draw in a key view
   float row[3][4];
   std::uint32_t there = 0, copied = 0, pad[2]{};  // 2: its copies have other places there, by `copied`
@@ -57,7 +62,9 @@ std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole);
 /// What moves between a frame's key views, as boxes in the frame's space: all of them as they stand at a step of the frame, and
 /// then in the first and in the second of the key views. Past kMostBoxes those near one another are in one.
 std::vector<MoverBox> boxes_of(const scene::FrameDescription&, std::uint32_t step);
-/// The most there can be, for the three times.
+/// By box, how it goes.
+std::vector<MoverWay> ways_of(std::span<const MoverBox> boxes);
+/// The most bytes of the two.
 std::size_t most_boxes(const scene::FrameDescription&);
 /// By draw, for each key view one after another, where the draws' places at a step of the frame are in it.
 std::vector<Carried> carried(const scene::FrameDescription&, std::uint32_t step);

@@ -107,7 +107,44 @@ std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole) {
   return mask;
 }
 
-std::size_t most_boxes(const scene::FrameDescription& d) { return 3 * std::min<std::size_t>(d.around->moving.size(), kMostBoxes); }
+std::size_t most_boxes(const scene::FrameDescription& d) { return (3 * sizeof(MoverBox) + sizeof(MoverWay)) * std::min<std::size_t>(d.around->moving.size(), kMostBoxes); }
+
+std::vector<MoverWay> ways_of(std::span<const MoverBox> boxes) {
+  const std::size_t n = boxes.size() / 3;
+  std::vector<MoverWay> out(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    MoverWay& w = out[i];
+    std::array<std::array<D3, 8>, 3> corner;  // from the middle
+    std::array<float*, 3> middle{w.middle0, w.middle1, w.middle2};
+    w.known = 1;
+    for (std::size_t k = 0; k < 3; ++k) {
+      const MoverBox& b = boxes[k * n + i];
+      if (b.there != 1) w.known = 0;
+      double size = 0;
+      for (int a = 0; a < 3; ++a) {
+        size += double(b.half[a]) * b.half[a];
+        middle[k][a] = -(b.row[0][a] * b.row[0][3] + b.row[1][a] * b.row[1][3] + b.row[2][a] * b.row[2][3]);
+      }
+      w.size = std::max(w.size, float(std::sqrt(size)));
+      for (int c = 0; c < 8; ++c)
+        for (int a = 0; a < 3; ++a) {
+          corner[k][c][a] = 0;
+          for (int r = 0; r < 3; ++r) corner[k][c][a] += (c >> r & 1 ? 1 : -1) * double(b.half[r]) * b.row[r][a];
+        }
+    }
+    // A thing's axes keep their order from one time to another, so that corner answers corner; where one came upright and
+    // another not, they do not, and the way is longer than it is.
+    double turns = 0;
+    for (std::size_t k = 0; k < 3; ++k)
+      for (int c = 0; c < 8; ++c) {
+        double d = 0;
+        for (int a = 0; a < 3; ++a) d += std::pow(corner[k][c][a] - corner[(k + 1) % 3][c][a], 2);
+        turns = std::max(turns, d);
+      }
+    w.turns = float(std::sqrt(turns));
+  }
+  return out;
+}
 
 std::vector<MoverBox> boxes_of(const scene::FrameDescription& d, std::uint32_t step) {
   using At = scene::Around::Moving::At;
@@ -121,6 +158,7 @@ std::vector<MoverBox> boxes_of(const scene::FrameDescription& d, std::uint32_t s
     };
     put(0, m.now, *d.scene3, step);
     for (std::size_t k = 0; k < d.around->keys.size() && k < 2; ++k) put(k + 1, m.then[k], *d.around->keys[k].seen->scene3, 0);
+    if (d.around->keys.size() == 1) t[2] = t[1];
     if (std::ranges::none_of(t, &Thing::there)) continue;
     for (const Thing& x : t)
       if (x.there && !x.endless) all.take(x.world.lo), all.take(x.world.hi);

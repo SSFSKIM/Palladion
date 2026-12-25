@@ -270,7 +270,7 @@ bool carries(const Node& n, const scene::Scene3& s) {
 std::size_t frame_bytes(const Node& n, const view3d::FrameData& view) {
   const auto& s = *view.source->scene3;
   const std::size_t chunks = form_of(n) == Form::Key ? 0 : even(view3d::chunk_draws(view).size());
-  return sizeof(Frame) + 4 * chunks + (carries(n, s) ? 48 * s.draw_count : 0) + (thens(n) ? sizeof(Carried) * n.inputs[Keys].size() * s.draw_count + sizeof(MoverBox) * most_boxes(*view.source) : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
+  return sizeof(Frame) + 4 * chunks + (carries(n, s) ? 48 * s.draw_count : 0) + (thens(n) ? sizeof(Carried) * n.inputs[Keys].size() * s.draw_count + most_boxes(*view.source) : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
 }
 
 namespace {
@@ -496,8 +496,12 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   if (thens(n)) {
     const auto boxes = boxes_of(d, step);
     f.boxes = U(boxes.size() / 3), f.box = U(after.size());
-    after.resize(after.size() + boxes.size() * sizeof(MoverBox) / 4);
-    if (!boxes.empty()) std::memcpy(after.data() + f.box, boxes.data(), boxes.size() * sizeof(MoverBox));
+    const auto ways = ways_of(boxes);
+    after.resize(after.size() + ways.size() * sizeof(MoverWay) / 4 + boxes.size() * sizeof(MoverBox) / 4);
+    if (!boxes.empty()) {
+      std::memcpy(after.data() + f.box, ways.data(), ways.size() * sizeof(MoverWay));
+      std::memcpy(after.data() + f.box + ways.size() * sizeof(MoverWay) / 4, boxes.data(), boxes.size() * sizeof(MoverBox));
+    }
     const auto there = carried(d, step);
     f.then = U(after.size());
     after.resize(after.size() + there.size() * sizeof(Carried) / 4);

@@ -46,6 +46,14 @@ struct MoverBox {
     uint there;       // 0: it isn't, at that time; 2: nobody can say how much it hides, and each place asks for itself; 3: it
                       // is of several that go each its own way, and places that they hide much from ask
 };
+struct MoverWay {     // of the same thing: its box's middles in the frame and in the key views, and
+    float3 middle0;
+    float size;       // half of its diagonal, the most of the three
+    float3 middle1;
+    float turns;      // the furthest that a corner goes from one of the three to another, seen from the middle
+    float3 middle2;
+    uint known;       // 0: some box says it isn't there or cannot be told
+};
 struct Carried {      // a draw in a key view
     float4 row[3];    // take a point of it to where it is there, in the frame's space
     uint there;       // 0: its light is not in that view; 2: its copies have other places there, by the CopiedThere of number
@@ -87,7 +95,8 @@ struct SkyFrame {
                       // 0: nothing has moved since
     uint apart;       // csKnots looks light up at every so many pixels each way: 2 or 4
     uint then;        // as `draws`: a Carried a draw, for each key view one after another
-    uint box;         // as `draws`: a MoverBox for each of `boxes` as they stand in the frame, then in its key views
+    uint box;         // as `draws`: a MoverWay for each of `boxes`; then a MoverBox for each as it stands in the frame, then
+                      // so in its key views
     uint pad0, pad1, pad2;
     KeyPlace key[2];
     KeyPlace now;     // the view that holds what arrives at see-through surfaces
@@ -344,13 +353,21 @@ float3 sideOf(float3 u, float3 v) {
 // the sides that look this way, and what of it is under the horizon as of a round thing of that size. And what it takes of a
 // fill, which hangs on how far off it is: each side as far as in the middle of its sum's ways.
 static const float kSmall = .004;  // of its distance's square its half axes' are less: it hides less than a four hundredth
-MoverBox* boxesAt(uint time) { return (MoverBox*)(after(g.frame) + g.frame->box) + time * g.frame->boxes; }
+MoverWay* waysOf() { return (MoverWay*)(after(g.frame) + g.frame->box); }
+MoverBox* boxesAt(uint time) { return (MoverBox*)(waysOf() + g.frame->boxes) + time * g.frame->boxes; }
 float2 hides(MoverBox b, float3 at, float3 normal) {
     const float3 q = float3(dot(b.row[0], float4(at, 1)), dot(b.row[1], float4(at, 1)), dot(b.row[2], float4(at, 1)));
     if (b.there == 0u || dot(b.half, b.half) < kSmall * dot(q, q)) return 0.0;
     const float3 n = float3(dot(b.row[0].xyz, normal), dot(b.row[1].xyz, normal), dot(b.row[2].xyz, normal));
     if (dot(abs(n), b.half) <= dot(n, q)) return 0.0;
-    const float reach = g.frame->reach;
+    const float reach = g.frame->reach, d2 = dot(q, q);
+    if (dot(b.half, b.half) < .06 * d2) {  // far enough for one way to stand for all
+        const float3 e = abs(q);
+        const float off = sqrt(d2), much = 4.0 * (b.half.y * b.half.z * e.x + b.half.x * b.half.z * e.y + b.half.x * b.half.y * e.z) / (3.14159265 * d2 * off);
+        const float up = -dot(q, n) / off, rise = dot(abs(n), b.half) / off;
+        const float over = up >= rise ? up : (up + rise) * (up + rise) / (4.0 * max(rise, 1e-6));
+        return much * over * float2(1.0, (1.0 - .5 * off / reach) * saturate((1.2 * reach - off) / (.4 * reach)));
+    }
     float3 sum = 0.0;
     float all = 1e-20, near = 0.0;
     [ForceUnroll] for (uint a = 0; a < 3; ++a) {
@@ -375,7 +392,7 @@ float2 hides(MoverBox b, float3 at, float3 normal) {
 static const float kUneven = .012;  // off the line between the two key views by so much of the half sphere, a place asks for itself
 static const float kFar = .05;      // and among copies that move, whose places nobody has here, where the two views differ by so much
 
-groupshared uint groupSome, groupRest;
+groupshared uint groupSome, groupRest, groupFirst;
 void clearEdges(uint2 group, uint at) {
     if (at >= 4u) return;
     const uint2 b = group * 2u + uint2(at & 1u, at >> 1);
@@ -683,18 +700,30 @@ Taken takenAt(uint2 id, Surface s, out Stood stood) {
 // Between its key views a place's light goes evenly from the one to the other, unless what moves passes it in between, or
 // comes and goes there. That is told by how much the movers' boxes hide from it at the three times. Of all the movers a group
 // of 64 places first finds those that are near any of them.
-groupshared float3 groupAt[3][64], groupFrom[3], groupTo[3];
-groupshared bool groupHas[64], groupAny;
+static const float kLittle = .002;
+// Whether what a thing hides can leave that line by more than kLittle, for places so near it, by how far it goes from the one
+// view to the other as they see it, and how far it is off its own even way: what is hidden goes by the square of size over
+// distance.
+bool leavesLine(float size, float near, float goes, float off, float second) {
+    const float d = max(near - .7 * size, .2 * size), part = min(size * size / (d * d), 1.0);
+    const float bend = goes / d, aside = off / d;
+    return part * (3.0 * second * (1.0 - second) * bend * bend + 2.0 * aside) > kLittle;
+}
+groupshared float3 groupAt[5][64], groupFrom[5], groupTo[5];  // where the places are at the three times; how far they go from the one key view to the
+                                                              // other; and how far off that way they are in the frame
+groupshared bool groupHas[64], groupAny, groupAlone;  // the last: one key view alone shows some of them
 groupshared uint groupNear[kMostBoxes / 32u];
 void findNear(uint lane, Stood s) {
     const uint n = g.frame->boxes;
     groupHas[lane] = n != 0u && s.second >= 0.0;
     [ForceUnroll] for (uint k = 0; k < 3; ++k) groupAt[k][lane] = s.at[k];
+    groupAt[3][lane] = s.at[2] - s.at[1], groupAt[4][lane] = s.at[0] - lerp(s.at[1], s.at[2], s.second);
     if (lane < kMostBoxes / 32u) groupNear[lane] = 0u;
-    if (lane == 0u) groupAny = false;
+    if (lane == 0u) groupAny = groupAlone = false;
     GroupMemoryBarrierWithGroupSync();
     if (groupHas[lane]) groupAny = true;
-    if (lane < 3u) {
+    if (groupHas[lane] && s.second != g.frame->weight) groupAlone = true;
+    if (lane < 5u) {
         float3 low = 1e30, high = -1e30;
         for (uint i = 0; i < 64; ++i)
             if (groupHas[i]) low = min(low, groupAt[lane][i]), high = max(high, groupAt[lane][i]);
@@ -702,27 +731,38 @@ void findNear(uint lane, Stood s) {
     }
     GroupMemoryBarrierWithGroupSync();
     if (groupAny)
-        for (uint b = lane; b < n; b += 64u)
-            for (uint k = 0; k < 3; ++k) {
-                const MoverBox x = boxesAt(k)[b];
-                if (x.there == 0u) continue;
-                // Its middle, for its axes are of length 1.
-                const float3 middle = -(x.row[0].xyz * x.row[0].w + x.row[1].xyz * x.row[1].w + x.row[2].xyz * x.row[2].w);
-                const float3 off = max(max(groupFrom[k] - middle, middle - groupTo[k]), 0.0);
-                if (x.there != 1u || dot(x.half, x.half) >= kSmall * dot(off, off)) {
-                    InterlockedOr(groupNear[b >> 5], 1u << (b & 31u));
-                    break;
+        for (uint b = lane; b < n; b += 64u) {
+            const MoverWay w = waysOf()[b];
+            bool near = w.known == 0u;
+            if (!near) {
+                const float3 middle[3] = { w.middle0, w.middle1, w.middle2 };
+                float d2 = 1e30;
+                [ForceUnroll] for (uint k = 0; k < 3; ++k) {
+                    const float3 off = max(max(groupFrom[k] - middle[k], middle[k] - groupTo[k]), 0.0);
+                    d2 = min(d2, dot(off, off));
                 }
+                // The most over the places.
+                const float3 way = w.middle2 - w.middle1, goes = max(abs(way - groupFrom[3]), abs(way - groupTo[3]));
+                const float3 aside = w.middle0 - lerp(w.middle1, w.middle2, g.frame->weight), off = max(abs(aside - groupFrom[4]), abs(aside - groupTo[4]));
+                near = leavesLine(w.size, sqrt(d2), length(goes) + w.turns, length(off) + (groupAlone ? length(goes) : 0.0) + w.turns, .5);
             }
+            if (near) InterlockedOr(groupNear[b >> 5], 1u << (b & 31u));
+        }
     GroupMemoryBarrierWithGroupSync();
 }
 bool uneven(Stood s) {
     if (s.second < 0.0 || !groupAny) return false;
     const uint n = g.frame->boxes;
     float2 left[3] = { float2(1.0), float2(1.0), float2(1.0) };
-    for (uint w = 0; w * 32u < n; ++w)
-        for (uint bits = groupNear[w]; bits != 0u; bits &= bits - 1u) {
-            const uint b = w * 32u + firstbitlow(bits);
+    for (uint i = 0; i * 32u < n; ++i)
+        for (uint bits = groupNear[i]; bits != 0u; bits &= bits - 1u) {
+            const uint b = i * 32u + firstbitlow(bits);
+            const MoverWay w = waysOf()[b];
+            if (w.known != 0u) {
+                const float3 a = w.middle0 - s.at[0], c = w.middle1 - s.at[1], e = w.middle2 - s.at[2];
+                const float near = sqrt(min(dot(a, a), min(dot(c, c), dot(e, e))));
+                if (!leavesLine(w.size, near, length(e - c) + w.turns, length(a - lerp(c, e, s.second)) + w.turns * (s.second > 0.0 && s.second < 1.0 ? .25 : 1.0), s.second)) continue;
+            }
             for (uint k = 0; k < 3; ++k) {
                 if (k != 0u && (k == 1u ? s.second == 1.0 : s.second == 0.0)) continue;
                 const MoverBox x = boxesAt(k)[b];
@@ -790,17 +830,18 @@ bool filled(uint2 id, Pixel x, Surface s, out Taken o) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFill(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
-    if (at == 0u) groupRest = 0u;
+    if (at == 0u) groupRest = 0u, groupSome = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) {
         openLists();
         g.own[kMissing + 1u] = g.own[kMissing + 2u] = 1u;
     }
+    uint from = 0u, count = 0u, its = 0u;  // the first of the pixel's surfaces that look for themselves, and where the group lists them
     if (all(id.xy < size())) {
         const int2 p = int2(id.xy);
         const Pixel x = pixelAt(p);
+        count = x.count;
         if (x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
-        uint from = 0u;  // the first of the pixel's surfaces that look for themselves
         if (x.count == 0u) {
             setLight(p, 0.0);
         } else {
@@ -808,15 +849,18 @@ void csFill(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
             Taken t = { kNoLight, (Opens)0 };
             if (!s.lit || filled(id.xy, x, s, t)) setProduct(p, kFirstSurface, t.light, t.opens), from = 1u;
         }
-        if (from < x.count) {
-            uint o;
-            InterlockedAdd(g.own[kMissing + 3u], x.count - from, o);
-            const uint groups = (o + x.count - from + 63u) / 64u;
-            InterlockedMax(g.own[kMissing], groups);
-            for (uint k = from; k < x.count; ++k) missing()[o + k - from] = uint2(id.x | id.y << 16, k);
-        }
+        if (from < count) InterlockedAdd(groupSome, count - from, its);
     }
     GroupMemoryBarrierWithGroupSync();
+    // A tile's together: what looks for itself in one group is then near one another.
+    if (at == 0u && groupSome != 0u) {
+        uint o;
+        InterlockedAdd(g.own[kMissing + 3u], groupSome, o);
+        InterlockedMax(g.own[kMissing], (o + groupSome + 63u) / 64u);
+        groupFirst = o;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint k = from; k < count; ++k) missing()[groupFirst + its + k - from] = uint2(id.x | id.y << 16, k);
     clearEdges(group.xy, at);
     if (at == 0u && groupRest != 0u) InterlockedMax(g.own[kOwnRest], groupRest);
 }
