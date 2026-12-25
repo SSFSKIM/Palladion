@@ -447,9 +447,11 @@ public struct MaterialPoint {
     // For the engine: the mesh's tangent in the scene, and its (u, v)'s hand, 1 or -1, turned over by a transform that
     // mirrors; a hand of 0 where the mesh has none.
     public float4 tangent;
+    public float steps;                            // for the engine: how many of ...X and ...Y go to a pixel: 1, and 1024 where a
+                                                   // place is asked for without its pixel (docs/doperpowers/specs/2026-12-25-materials-exactly.md)
 
     // The metres that a pixel covers here, along the way it covers most.
-    public property float pixel { get { return sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); } }
+    public property float pixel { get { return steps * sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); } }
 
     // A picture upright over (u, v) from 0 to 1, v upwards, filtered to what the pixel covers. (`nonuniform`: one dispatch shades
     // surfaces whose textures differ.)
