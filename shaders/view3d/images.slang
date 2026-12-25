@@ -70,15 +70,21 @@ PER_PIXEL float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
 }
 
 // The corners' shares w = n / s of a place in a picture of `size`, and what they change by from this pixel to the next: n and
-// s are linear in the place.
-PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
-    const float3 to = float3(place / size * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0);
-    const float3 n = float3(dot(t.bc, to), dot(t.ca, to), dot(t.ab, to));
+// s are linear in the place, by nx and ny.
+PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy, out float3 n, out float3 nx, out float3 ny) {
+    n = t.products(place, size);
     const float s = 1.0 / (n.x + n.y + n.z);
-    const float3 nx = float3(t.bc.x, t.ca.x, t.ab.x) * (2.0 / size.x), ny = float3(t.bc.y, t.ca.y, t.ab.y) * (-2.0 / size.y);
+    // Of the corners as they are: these are as small as the triangle is wide, and not as its area, and lose little.
+    const float3 a = t.ca, b = t.cb, c = t.cc;
+    nx = float3(b.y * c.z - b.z * c.y, c.y * a.z - c.z * a.y, a.y * b.z - a.z * b.y) * (2.0 / size.x);
+    ny = float3(b.z * c.x - b.x * c.z, c.z * a.x - c.x * a.z, a.z * b.x - a.x * b.z) * (-2.0 / size.y);
     const float3 w = n * s;
     wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
     return w;
+}
+PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
+    float3 n, nx, ny;
+    return sharesAt(t, place, size, wx, wy, n, nx, ny);
 }
 // Past a few images a pixel the smallest copy is read whatever the number.
 PER_PIXEL float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
@@ -96,8 +102,8 @@ PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 s
     const uint set = m.bits & 1u;
     const float2 a = cornerUv(head, t.vertices, t.at.x, set), b = cornerUv(head, t.vertices, t.at.y, set) - a,
                  c = cornerUv(head, t.vertices, t.at.z, set) - a;
-    float3 wx, wy;
-    sharesAt(t, float2(pixel) + 0.5, size, wx, wy);
+    float3 wx, wy, n, nx, ny;
+    sharesAt(t, float2(pixel) + 0.5, size, wx, wy, n, nx, ny);
     // A sample stands for a square of half a pixel's side.
     const float2 dx = imageBy(m, b * wx.y + c * wx.z) * 0.5, dy = imageBy(m, b * wy.y + c * wy.z) * 0.5;
     const float2 texels = texelsOf(m);
@@ -109,7 +115,7 @@ PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 s
     const uint block = ((pixel.x ^ pixel.y) & 1u) * 2u + (pixel.y & 1u);
     uint cover = 0u;
     for (uint s = 0u; s < 4u; ++s) {
-        const float3 w = t.shares(float2(pixel) + kSamples[s], size);
+        const float3 at = n + nx * (kSamples[s].x - 0.5) + ny * (kSamples[s].y - 0.5), w = at / (at.x + at.y + at.z);
         const float2 over = nonuniform(m.image).SampleGrad(nonuniform(m.sampler), imageAt(m, a + b * w.y + c * w.z), dx, dy).rg;
         const float some = (float((s ^ turn & 3u) * 4u + (block ^ turn >> 2)) + 0.5) / 16.0;
         if (lerp(over.r, over.g, far) >= lerp(m.strength, some, far)) cover |= 1u << s;
