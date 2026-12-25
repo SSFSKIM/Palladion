@@ -159,7 +159,7 @@ class Text(GlyphTypeset):
                  line_spacing: float = -1, align: str | None = None, t2c=None, t2w=None, t2s=None, t2f=None, t2g=None,
                  gradient=None, disable_ligatures: bool = False, tab_width: int = 4, z_index: float = 0,
                  key: str | None = None, glyph_trim_mode: str = "proportion", shadow=None, glow=None, blend: str = "normal",
-                 **manim):
+                 brightness=1, **manim):
         for name in _LONG.keys() & manim.keys():
             asked = {"t2c": t2c, "t2w": t2w, "t2s": t2s, "t2f": t2f, "t2g": t2g}[_LONG[name]]
             if asked is not None:
@@ -184,7 +184,7 @@ class Text(GlyphTypeset):
             paints += [Paint(a, b, color=one) for a, b in spans(words, text)]
         self._make(text, styles, paints, font_size=font_size, color=color, font=font, weight=weight, slant=slant,
                    line_spacing=line_spacing, align=align, disable_ligatures=disable_ligatures, z_index=z_index,
-                   key=key, glyph_trim_mode=glyph_trim_mode, effects=(shadow, glow, blend), manim=manim)
+                   key=key, glyph_trim_mode=glyph_trim_mode, effects=(shadow, glow, blend, brightness), manim=manim)
 
     def _make(self, text: str, styles=(), paints=(), marks=(), *, font_size, color, font, weight, slant, line_spacing,
               align, disable_ligatures, z_index, key, glyph_trim_mode, effects, manim) -> None:

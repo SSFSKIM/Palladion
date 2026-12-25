@@ -427,6 +427,44 @@ TEST(SceneOwnTimes, CopiesInALayerHaveTheirRowsAtItsTime) {
   EXPECT_NE(rows(seen[0][3]), rows(seen[0][9]));
 }
 
+TEST(SceneOwnTimes, AGlowInALayerIsAsAtTheLayersTime) {
+  // It grows by the time, and its strength follows a tracker outside.
+  std::vector<std::vector<Density>> seen;
+  for (const double late : {0.0, 0.25}) {
+    Package s;
+    s.camera();
+    const auto out = tracker(s);
+    s.base(out, P::Value, constant({1, 0}));
+    Spans span{s, {}};
+    s.tween(out, P::Value, span(5, 9), constant({1, 0}), constant({2, 0}));
+    const auto layer = s.group();
+    if (late != 0) own_time(s, layer, s.b.time() - late);
+    const auto glow = s.density(S::DensityKind::Halo, false, layer);
+    s.pkg->composition->nodes[glow]->kind.AsDensity()->core = 0.25;
+    s.base(glow, P::Scale, expr({(s.b.time() + 2.0).id, s.b.constant(2).id, s.b.constant(2).id}));
+    s.base(glow, P::LightColor, constant({4, 2, 1}));
+    s.base(glow, P::Strength, expr({read(s, out, C::Property, 0, P::Value).id}));
+    const auto o = opened(s, span, 40);
+    ASSERT_TRUE(o.scene);
+    expect_same("a glow in a layer", *o.built);
+    Worker w(o.scene);
+    auto& frames = seen.emplace_back();
+    for (std::int64_t f = 0; f < 40; ++f) {
+      ir::Diagnostics d;
+      const auto at = w.describe(f, {4}, d);
+      ASSERT_TRUE(at) << messages(d);
+      ASSERT_EQ(at->scene3->densities.size(), 1u) << f;
+      frames.push_back(at->scene3->densities[0]);
+    }
+  }
+  for (std::size_t f = 15; f < 40; ++f) {
+    EXPECT_EQ(seen[1][f].amount, seen[0][f - 15].amount) << f;
+    ASSERT_EQ(seen[1][f].pose.size(), 4u);
+    EXPECT_TRUE(seen[1][f].pose == seen[0][f - 15].pose) << f;
+  }
+  EXPECT_NE(seen[0][3].amount, seen[0][9].amount);
+}
+
 TEST(SceneOwnTimes, UnderAMovingCameraAHeldThingRunsNothing) {
   // Beside a square on ones: the walker's steps run on every other frame, and what a frame runs besides is the square's
   // and the camera's.

@@ -195,6 +195,7 @@ class ClipGraph {
     bool steps = false;
     bool self = false;
     bool shows = false;
+    std::int64_t node = -1;  // as whose steps the reads are taken, at whose time `at` is; -1: the reader's
   };
   /// The part of one state a set of reads takes: the steps to run (positions in
   /// `steps().order`, ascending), found through what is in force in that state (a
@@ -286,6 +287,9 @@ class ClipGraph {
   /// always, else where the reader's domain is the node's or below it (package.fbs Node.shown_frame). What another node
   /// has in force depends on a time that only an evaluation gives: then the walk runs all that the node waits for, and
   /// the evaluator computes what a clip of it takes when it is asked for (scene.cpp).
+  std::uint32_t reading_node(const Leave& leave, const Memo& reader) const {
+    return leave.node >= 0 ? std::uint32_t(leave.node) : reader.of_layer() ? layers_[reader.track].node : tracks_[reader.track].node;
+  }
   bool at_one_time(std::uint32_t reader, std::uint32_t node) const {
     if (domain_of_.empty()) return true;
     std::uint32_t d = domain_of_[reader];

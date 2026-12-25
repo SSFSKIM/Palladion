@@ -13,6 +13,7 @@
 #include "time_changes.h"
 
 namespace palladion::scene::detail {
+using eval::TimeChange;
 
 /// Changes by whose time they are in: the scene's, and that of each domain (scene_impl.h TimeDomain).
 struct ChangesByTime {

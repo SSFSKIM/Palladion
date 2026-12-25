@@ -1265,6 +1265,15 @@ class _Emitter:
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
+        if isinstance(n, N.Density):
+            fb.DensityStart(b)
+            fb.DensityAddKind(b, n.density_kind)
+            fb.DensityAddCovers(b, n.covers)
+            if n.core is not None:
+                fb.DensityAddCore(b, n.core)
+            if n.height is not None:
+                fb.DensityAddHeight(b, n.height)
+            return fb.NodeKind.Density, fb.DensityEnd(b)
         if isinstance(n, N.Light):
             surfaces = self.s._fill_reads(n)
             fb.LightStart(b)
@@ -1540,6 +1549,10 @@ class _Emitter:
             stated = {p.pid: p.followed(n) for p in (N.Light.horizon, N.Light.ground)} | stated
         elif isinstance(n, N.Light) and isinstance(aimed := stated.get(N.Light.power.pid), lighting.AimedPower):
             stated = stated | {N.Light.power.pid: lighting.power_under(n, aimed)}
+        domain = n.domain
+        if isinstance(n, N.Density) and n.of_background:
+            stated = n.over(self.s.background)
+            domain = fb.RadiometricDomain.DisplayReferred if domain == fb.RadiometricDomain.Inherit else domain
         props = tuple(self.property(pid, stated[pid]) for pid in sorted(stated))
         props_vec = self._shared.get(("props", props))
         if props_vec is None:
@@ -1563,7 +1576,7 @@ class _Emitter:
         fb.NodeAddKindType(b, kt)
         fb.NodeAddKind(b, ko)
         fb.NodeAddEmbedding(b, n.embedding)
-        fb.NodeAddDomain(b, n.domain)
+        fb.NodeAddDomain(b, domain)
         fb.NodeAddProperties(b, props_vec)
         fb.NodeAddProvenance(b, prov)
         if label is not None:

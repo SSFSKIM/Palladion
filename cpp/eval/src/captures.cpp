@@ -211,7 +211,7 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
 
 void ClipGraph::layouts_needed(std::span<const std::uint32_t> reads, const Leave& leave, const Memo& reader,
                                std::vector<Memo>& needs) const {
-  const std::uint32_t reading = reader.of_layer() ? layers_[reader.track].node : tracks_[reader.track].node;
+  const std::uint32_t reading = reading_node(leave, reader);
   std::set<std::int32_t> asked;
   for (std::uint32_t r : reads) asked.insert(read_layers_[r].begin(), read_layers_[r].end());
   for (std::int32_t k : asked) {
@@ -371,7 +371,7 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
   key.insert(key.end(), steps.begin(), steps.end());
   key.push_back(-2);
   const std::size_t closure_size = key.size();  // what the reads take with every clip in force
-  const std::uint32_t reading = reader.of_layer() ? layers_[reader.track].node : tracks_[reader.track].node;
+  const std::uint32_t reading = reading_node(leave, reader);
   key.insert(key.end(), {leave.at, leave.shows ? 2 : leave.steps ? 1 : 0, by_reader ? std::int64_t(reader.track) : -1,
                          by_reader ? std::int64_t(reader.clip) : -1,
                          domain_of_.empty() ? 0 : std::int64_t(domain_of_[reading])});
@@ -1063,6 +1063,122 @@ std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::steps_at(std::int64_
   return {lease, &lease->scene()};
 }
 
+ReadsAhead::InForce SceneEvaluator::Impl::in_force_at(const ReadsAhead& ahead, std::int64_t frame) const {
+  ReadsAhead::InForce out;
+  ClipGraph::Leave shown;
+  shown.at = frame, shown.shows = true, shown.node = ahead.node;
+  const auto walk = clip_graph->walk_of(ahead.reads, shown, Memo{});
+  // A layout may be asked for while one is made, which may need a curve that has cuts of its own to ask for.
+  out.given = std::ranges::none_of(walk->needs, [](const Memo& m) { return m.of_layer(); });
+  const ReadGraph& graph = clip_graph->steps();
+  for (std::uint32_t at : *walk->steps) {
+    const EvalStep& step = graph.order[at];
+    out.given = out.given && (step.kind == EvalStep::Kind::Property || step.kind == EvalStep::Kind::Transform) &&
+                (domains.empty() || TimeDomains::holds(*this, domain_of[step.node], domain_of[ahead.node]));
+    if (order_of[at] >= 0) out.steps.push_back(std::uint32_t(order_of[at]));
+    const auto running = [&](std::int64_t start, std::int64_t end) {
+      out.since = std::max(out.since, start), out.until = std::min(out.until, end);
+      out.from = std::max(out.from, start), out.to = std::min(out.to, end);
+    };
+    if (step.kind == EvalStep::Kind::Transform) {
+      // Where a layout places it (local_of): a pose is held as a clip's end is, the first from the start on, and a travel
+      // runs as a clip does.
+      const NodePrep& p = nodes[step.node];
+      const auto trip = std::ranges::upper_bound(p.travels, frame, {}, &NodePrep::Travel::start);
+      if (trip != p.travels.end()) out.to = std::min(out.to, trip->start);
+      const bool travels = trip != p.travels.begin() && frame < std::prev(trip)->until;
+      if (travels) running(std::prev(trip)->start, std::prev(trip)->until);
+      else if (trip != p.travels.begin()) out.from = std::max(out.from, std::prev(trip)->until);
+      for (std::size_t k = 1; k < p.layout.size(); ++k) {
+        const std::int64_t pose = p.layout[k].first;
+        if (frame < pose) {
+          out.to = std::min(out.to, pose);
+          break;
+        }
+        out.from = std::max(out.from, pose);
+        if (!travels) out.since = std::max(out.since, pose);
+      }
+      continue;
+    }
+    const std::int32_t t = step.kind == EvalStep::Kind::Property ? clip_graph->track_of(step.node, step.property) : -1;
+    if (t < 0) continue;
+    const ClipGraph::Track& tr = clip_graph->tracks()[std::size_t(t)];
+    const auto& clips = tr.clips;
+    const ClipIndex::Selection on = tr.index.select(clips, frame, [](std::uint32_t) { return false; }, false);
+    if (on.active >= 0) running(clips[std::size_t(on.active)].start, clips[std::size_t(on.active)].end);
+    else if (on.held >= 0) out.since = std::max(out.since, clips[std::size_t(on.held)].end);
+    // Where the track has another selection.
+    const auto s = std::ranges::upper_bound(tr.index.by_start, frame, {}, [&](std::uint32_t k) { return clips[k].start; });
+    if (s != tr.index.by_start.end()) out.to = std::min(out.to, clips[*s].start);
+    if (s != tr.index.by_start.begin()) {
+      const ClipGraph::Clip& last = clips[*std::prev(s)];
+      out.from = std::max(out.from, last.end <= frame ? last.end : last.start);
+    }
+    const auto e = std::ranges::upper_bound(tr.index.by_end, frame, {}, [&](std::uint32_t k) { return clips[k].end; });
+    if (e != tr.index.by_end.end()) out.to = std::min(out.to, clips[*e].end);
+    if (e != tr.index.by_end.begin()) out.from = std::max(out.from, clips[*std::prev(e)].end);
+    for (std::uint32_t k : tr.index.additive) {
+      const ClipGraph::Clip& c = clips[k];
+      if (frame < c.start) {
+        out.to = std::min(out.to, c.start);
+      } else if (frame < c.end) {
+        running(c.start, c.end);
+      } else {
+        out.from = std::max(out.from, c.end);
+        if (!c.released) out.since = std::max(out.since, c.end);  // a released one is gone, and says nothing
+      }
+    }
+  }
+  return out;
+}
+
+const ReadsAhead::InForce& SceneEvaluator::Impl::in_force(ReadsAhead& ahead, std::int64_t frame) const {
+  auto in = std::ranges::find_if(ahead.in_force, [&](const auto& x) { return x.from <= frame && frame < x.to; });
+  if (in == ahead.in_force.end()) in = keep_latest(ahead.in_force, runs_kept(), in_force_at(ahead, frame));
+  in->used = ++ahead.uses;
+  return *in;
+}
+
+std::optional<std::array<std::int64_t, 2>> SceneEvaluator::Impl::run_about(const SourcePrep::TimedCurve& curve, std::int64_t frame) const {
+  std::int64_t since = 0, until = std::numeric_limits<std::int64_t>::max();
+  if (curve.ahead) {
+    const std::lock_guard one(curve.ahead->mutex);
+    const ReadsAhead::InForce& in = in_force(*curve.ahead, frame);
+    if (!in.given) return {};
+    since = in.since, until = in.until;
+  }
+  const auto next = std::ranges::upper_bound(curve.turns, frame);
+  if (next != curve.turns.begin()) since = std::max(since, *std::prev(next));
+  if (next != curve.turns.end()) until = std::min(until, *next);
+  return run_ends(frame, since, until);
+}
+
+std::shared_ptr<const ReadsAhead::Run> SceneEvaluator::Impl::run_of(ReadsAhead& ahead, std::int64_t frame,
+                                                                    const std::array<std::int64_t, 2>& ends) const {
+  const std::lock_guard one(ahead.mutex);
+  auto kept = std::ranges::find_if(ahead.runs, [&](const auto& x) { return x.run->ends == ends; });
+  if (kept == ahead.runs.end()) {
+    const ReadsAhead::InForce& in = in_force(ahead, frame);
+    auto run = std::make_shared<ReadsAhead::Run>();
+    run->ends = ends;
+    Activation activation;
+    activation.as_of = grid.frame_start(frame);
+    for (int k = 0; k < 2; ++k) {
+      Lease lease(*this, ends[k], activation, domains.empty() ? 0 : domain_of[ahead.node]);
+      const StepScene view(lease.scene());
+      for (std::uint32_t s : in.steps) {
+        lease.touch(order[s].node);
+        run_step(view, s, ends[k], activation);
+      }
+      take_reads(ahead.reads, view, activation);
+      for (std::uint32_t r : ahead.reads) run->values[k].push_back(view.reads[r]);
+    }
+    kept = keep_latest(ahead.runs, runs_kept(), {0, std::move(run)});
+  }
+  kept->used = ++ahead.uses;
+  return kept->run;
+}
+
 void SceneEvaluator::Impl::recycle(std::shared_ptr<SharedState> st) const {
   // A state no longer kept, once no computation holds it: its scene back to the
   // free list.
@@ -1091,6 +1207,8 @@ void SceneEvaluator::Impl::forget_instants() {
   for (const auto& walk : taken.walks) walk->ensured.store(false, std::memory_order_release);
   taken.memos.clear();
   taken.walks.clear();
+  for (const auto& curve : timed_curves) curve->kept.clear();
+  for (const auto& ahead : reads_ahead) ahead->in_force.clear(), ahead->runs.clear();
   for (auto& kept = states.kept; !kept.empty();) {
     std::shared_ptr<SharedState> st = std::move(kept.back().second);
     kept.pop_back();
