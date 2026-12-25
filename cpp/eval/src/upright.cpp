@@ -392,7 +392,7 @@ std::vector<std::uint8_t> table_of(Goes& goes, const FrameGrid& grid, std::int64
     if (bound[std::size_t(f) + 1]) {
       const UprightLook left = goes.at(grid.frame_start(f + 1), true);
       const double jumps = angle(back_of(left), back_of(next));
-      if (jumps > 1e-6 || (next.said && std::abs(wrapped(next.azimuth - left.azimuth)) > 1e-6)) cut[std::size_t(f) + 1] = 1;
+      if (jumps > 1e-6 || (next.said && std::max(std::abs(wrapped(next.azimuth - left.azimuth)), std::abs(wrapped(next.roll - left.roll))) > 1e-6)) cut[std::size_t(f) + 1] = 1;
       if (cut[std::size_t(f) + 1]) next = left;
     }
     if (!close(at[std::size_t(f)], next)) continue;
