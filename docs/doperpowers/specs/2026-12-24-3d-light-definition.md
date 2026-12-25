@@ -186,7 +186,7 @@ At a place of the air, by channel: `σ`, the depth that its mists have there for
 For a body, by colour channel:
 
 - `C`, its colour: what a thick, flat piece of it sends back of even light. It is the surface's base colour, from an image too, after all that is multiplied in. `m` and `r` stay what they are, and a metal has no inside: the matte part alone is replaced.
-- `ℓ`, its mean free path: how far light goes on average before it meets something. `σ = 1/ℓ`. It is a length in the body's own space at rest and grows with the body: scaled by a matrix `M`, a body has `ℓ · |det M|^(1/3)` in the scene *(choice, 2026-12-25: so a candle drawn twice as large, or one that grows in from nothing, looks like the same candle; as a mist keeps its depth when it is scaled, and unlike a haze, whose metres are the world's)*.
+- `ℓ`, its mean free path: how far light goes on average before it meets something. `σ = 1/ℓ`. It is a length in metres in the space in which the body lay as it was made (the record's `at_rest`, `C5-cut-open`; where that is absent, the surface's own) and grows with the body: with `M` the matrix from that space to the scene, a body has `ℓ · |det M|^(1/3)` there *(choice, 2026-12-25: so a candle drawn twice as large, or one that grows in from nothing, looks like the same candle; as a mist keeps its depth when it is scaled, and unlike a haze, whose metres are the world's)*.
 - `g`, from −1 to 1, 0 unless stated: whether light goes on forwards after a meeting (0.8 for tissue as measured) or evenly.
 - `w`, from 0 to 1, 1 unless stated: how much of the matte part is this; the rest stays matte.
 
