@@ -37,7 +37,7 @@ IdOut vsId(uint vid : SV_VertexID) {
 // Whether a fragment is of the pixel's nearest surface, or before what comes after it. That one goes on through the pixel, as
 // steeply as the fragment: what lies no farther behind it than its own depth changes there is taken for it.
 bool leftOut(IdOut i) {
-    const float slope = abs(ddx(i.pos.z)) + abs(ddy(i.pos.z)), nearest = asfloat(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).x);
+    const float slope = abs(ddx(i.pos.z)) + abs(ddy(i.pos.z)), nearest = asfloat(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).x & ~15u);  // poses.slang's shownDepth
     return i.pos.z + slope + max(gScene.apart.x, 4e-7 * nearest) >= nearest;
 }
 #elif defined(VIEW_UNDER)

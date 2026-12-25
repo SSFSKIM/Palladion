@@ -21,37 +21,49 @@ struct PosedRef {
     Ways* ways;  // what is solid and then the transparent layer, row after row
     uint2 pad2[5];
     uint2 pad3;
-    DescriptorHandle<Texture2D<uint2>> shown;  // each pixel's nearest surface: the raster's depth as a float's bits, and its set
+    DescriptorHandle<Texture2D<uint2>> shown;  // each pixel's nearest surface (poses.slang's keepShown)
     uint2 pad4[3];
 };
 PosedRef posedOf(uint k) { return ((PosedRef*)(g.views + 2u))[k]; }
 
 // A pixel of a view: the solid surface it shows, or what it shows of the transparent layer. `set` ~0: nothing of the layer.
-struct Shown { float z; uint set; };
+// `samples`: a bit for each of the pixel's four that is of it.
+struct Shown { float z; uint set, samples; };
 static const uint kNoLayer = ~0u;
 Shown shownAt<let layer : uint>(ViewRef r, PosedRef q, int2 on) {
     const int3 p = int3(clamp(on, int2(0), int2(g.p->size) - 1), 0);
     if (layer == 0u) {
         const uint2 v = q.shown.Load(p);
-        return { asfloat(v.x), v.y };
+        return { shownDepth(v), v.y, v.x & 15u };
     }
     const float2 v = r.near1.Load(p);
-    if (v.x <= 0.0) return { asfloat(q.shown.Load(p).x), kNoLayer };  // the solid surface that is there, for that may hide it
+    if (v.x <= 0.0) return { shownDepth(q.shown.Load(p)), kNoLayer, 15u };  // the solid surface that is there, for that may hide it
     const float range = g.p->range[0];
-    return { range > 0.0 ? 1.0 - (1.0 / v.x - 1.0) / range : v.x, setsOf(q.posed)[f2h(abs(v.y)) - 0x400u] };
+    return { range > 0.0 ? 1.0 - (1.0 / v.x - 1.0) / range : v.x, setsOf(q.posed)[f2h(abs(v.y)) - 0x400u], 15u };
 }
 
-// The pixel that shows a thing at a place: the one that the place lies in, or one of the three others about it, for just past
-// its edge a thing is there still: the light between the pixels has some of it (lightOfThing's cubic).
-bool stands<let layer : uint>(ViewRef r, PosedRef q, uint set, float2 at, out int2 on, out Shown s) {
-    on = int2(floor(at));
-    s = shownAt<layer>(r, q, on);
-    if (s.set == set) return true;
-    const int2 side = select(at < float2(on) + 0.5, int2(-1), int2(1));
+// Where the view shows a thing at a place. For the pixel's middle that is the pixel that the place lies in, or one of the three
+// others about it, for just past its edge a thing is there still: from there the pixel's own places have some of it. A place
+// itself (`own`) has what the view's sample there has. A sample that the pixel's nearest thing leaves free is of something
+// farther, and nobody has kept what: the first farther one that asks has it, in the depth that it came with (`tells`: false).
+struct Stand { int2 on; Shown s; bool tells; };
+bool stands<let layer : uint>(ViewRef r, PosedRef q, uint set, float z, float2 at, bool own, out Stand to) {
+    to.on = int2(floor(at));
+    to.s = shownAt<layer>(r, q, to.on);
+    to.tells = true;
+    if (own) {
+        if ((to.s.samples >> placeNear(at) & 1u) != 0u) return to.s.set == set;
+        to.tells = false;
+        const bool farther = to.s.set != set && to.s.z > z;
+        to.s.z = 0.0;  // it hides nothing there
+        return farther;
+    }
+    if (to.s.set == set) return true;
+    const int2 side = select(at < float2(to.on) + 0.5, int2(-1), int2(1));
     for (uint j = 1u; j < 4u; ++j) {
-        const int2 by = on + side * int2(j & 1u, j >> 1u);
+        const int2 by = to.on + side * int2(j & 1u, j >> 1u);
         const Shown n = shownAt<layer>(r, q, by);
-        if (n.set == set) { on = by; s = n; return true; }
+        if (n.set == set) { to.on = by; to.s = n; return true; }
     }
     return false;
 }
@@ -71,16 +83,17 @@ Last none() { return { ~0u, 0.0, float2(0.0), 0u }; }
 float beforeOrAfter(ViewRef r, float t) { return t < r.time.x ? (t - r.time.x) / r.time.x : (t - r.time.x) / (1.0 - r.time.x); }
 // A thing that bends: each point has a way of its own. The place whose way leads here, by the last two that were read (Broyden's
 // step).
-Found bent<let layer : uint>(ViewRef r, PosedRef q, uint set, float2 x, float t, float2 start) {
+Found bent<let layer : uint>(ViewRef r, PosedRef q, uint set, float2 x, float t, float2 start, bool own) {
     Found f = { x, 0.0, 0.0, set, false };
     const float by = beforeOrAfter(r, t);
     float2 d = start, lastR = float2(0.0), lastStep = float2(0.0);
     for (uint i = 0; i < 6u; ++i) {
         const float2 at = x - d;
         if (!inside(at)) return f;
-        Shown s;
-        int2 xy;
-        if (!stands<layer>(r, q, set, at, xy, s)) return f;
+        Stand stand;
+        if (!stands<layer>(r, q, set, 0.0, at, own, stand)) return f;
+        const Shown s = stand.s;
+        const int2 xy = stand.on;
         const uint3 p = q.ways[(layer * g.p->size.y + uint(xy.y)) * g.p->size.x + uint(xy.x)].packed;
         const float4 ways = float4(unpackHalf2(p.x), unpackHalf2(p.y));
         const float2 deep = unpackHalf2(p.z);
@@ -105,7 +118,8 @@ Found bent<let layer : uint>(ViewRef r, PosedRef q, uint set, float2 x, float t,
 }
 // The nearest thing of the layer that is at x at the moment t. `hider`: not 0 where something of the list may be there and the view
 // can't tell: the nearest that stands in the way there, or 1 where that isn't known.
-Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last last, out float hider) {
+// `own`: x is one of the pixel's places and not its middle.
+Found search<let layer : uint>(uint k, uint slot, float2 x, float t, bool own, inout Last last, out float hider) {
     const ViewRef r = g.views[k];
     const PosedRef q = posedOf(k);
     Things* list = (Things*)g.lists + slot;
@@ -126,16 +140,15 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
         }
         Found f = { x, -1.0, 0.0, set, false };
         if (posesIn(set) == 1u) {
-            const Shown s = shownAt<layer>(r, q, int2(floor(x)));
-            f.any = s.set == set;
-            f.z = s.z;
-            f.depth = s.z;
+            Stand stand;
+            f.any = stands<layer>(r, q, set, list->z[m], x, own, stand);
+            f.z = f.depth = stand.tells ? stand.s.z : list->z[m];
             // Another thing in front of it here hides it, if it goes on behind that; the list knows only that it is about.
-            if (!f.any && s.z > list->z[m]) hider = max(hider, s.z);
+            if (!f.any && stand.s.z > list->z[m]) hider = max(hider, stand.s.z);
         } else if (bends(set)) {
             const float2 from = unpacked(asuint(list->z[m]));
             const float by = beforeOrAfter(r, t);
-            f = bent<layer>(r, q, set, x, t, m == last.m ? by * last.way : onWay(from, from + unpacked(list->v[m]), by));
+            f = bent<layer>(r, q, set, x, t, m == last.m ? by * last.way : onWay(from, from + unpacked(list->v[m]), by), own);
             if (!f.any) hider = max(hider, shownAt<layer>(r, q, int2(floor(x))).z);
         } else {
             PoseRows pose = poseAt(rows, set, t);
@@ -146,11 +159,12 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
             for (uint i = 0; i < 6u; ++i) {
                 f.any = false;
                 if (!inside(at)) { hider = 1.0; break; }
-                Shown s;
-                int2 on;
-                if (!stands<layer>(r, q, its, at, on, s)) {
+                Stand stand;
+                const bool there = stands<layer>(r, q, its, z, at, own, stand);
+                const Shown s = stand.s;
+                if (!there) {
                     // What isn't listed goes about as something listed does: from here on it is asked what stands there.
-                    if (more && posesIn(s.set) > 1u && !bends(s.set) && s.set != set) {
+                    if (more && stand.tells && posesIn(s.set) > 1u && !bends(s.set) && s.set != set) {
                         its = s.set;
                         pose = poseAt(rows, its, t);
                         z = s.z;
@@ -159,6 +173,13 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
                         continue;
                     }
                     if (s.z > z) hider = max(hider, s.z);
+                    break;
+                }
+                if (!stand.tells) {
+                    f.at = at;
+                    f.z = z;
+                    f.set = its;
+                    f.any = true;
                     break;
                 }
                 const float2 to = comes(pose, x, s.z), miss = abs(to - at);
@@ -236,76 +257,40 @@ Found beside(uint k, uint slot, float2 x, float t) {
     f.depth = s.z;
     return f;
 }
-// The light of what was found: the cubic read, without the pixels of what stands before it in the view, whose colour has
-// nothing to do with it; its own nearest pixel where all are. With GLASS_TOO as lightUnder() has it, the two lights apart.
-void lightOfThing<let glass : bool>(uint k, Found f, Over over, Layer layer, float near, out float4 c, out float3 d) {
-    const ViewRef r = g.views[k];
-    const PosedRef p = posedOf(k);
-    const Cubic q = cubicAt(f.at);
-    Read sum = reading();
-    float4 own = float4(0), most = float4(0);
-    float3 ownS = float3(0), mostS = float3(0);
-    float weights = 0.0, best = -1.0;
-    bool others = false;
-    for (uint j = 0; j < 16u; ++j) {
-        const int3 on = texel(q, j);
-        const Shown s = shownAt<0>(r, p, on.xy);
-        // Nor, in the layer behind, those that have nothing.
-        if (s.set != f.set && (s.z > f.z * 1.01 || (k == kBehind && s.set == kNothing))) { others = true; continue; }
-        float4 a;
-        float3 b;
-        bool whole = false;
-#ifdef GIVEN
-        whole = glass && r.layered != 0u && r.near1.Load(on).x == kNone;  // lightUnder's
-#endif
-        pixelOf(r, on, whole, a, b);
-        if (glass) {
-            apart(a, b);
-            bool covered = over == Over.Found && solidNear(r, on) <= near;
-            if (over == Over.Own) {
-                const float its = r.near1.Load(on).x;
-                covered = its > 0.0 && its < near;
-                if (covered) {
-                    float4 display = float4(0);
-                    if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(on);
-                    layer = layerOf(r.glass.Load(on), display);
-                }
-            }
-            if (covered) {
-                a = layer.through * a + layer.ow;
-                b = layer.through * b + layer.s;
-            }
-        }
-        add<glass || kTwoLights>(sum, q, j, a, b);
-        const float w = weight(q, j), v = max(w, 0.0);
-        own += v * a;
-        ownS += v * b;
-        weights += v;
-        if (w > best) { best = w; most = a; mostS = b; }
+// Whether all of the pixel's places have what its middle has, and a read about it no other thing's light.
+bool isAlone(ViewRef r, PosedRef q, Found f) {
+    const int2 on = int2(floor(f.at)), side = select(f.at < float2(on) + 0.5, int2(-1), int2(1));
+    for (uint j = 0u; j < 4u; ++j) {
+        const Shown s = shownAt<0>(r, q, on + side * int2(j & 1u, j >> 1u));
+        if (s.set != f.set || s.samples != 15u) return false;
     }
-    if (!others) close<glass || kTwoLights>(sum, c, d);
-    else if (weights > 1e-3) { c = own / weights; d = ownS / weights; }
-    else { c = most; d = mostS; }
+    return true;
 }
-struct Starts { float2 here; Last solid, glassy; };
+// `apart`: how far the tile's things part over the shutter, px.
+struct Starts { float2 here; float apart; Last solid, glassy; };
 Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
-    Starts from = { float2(0.0), none(), none() };
+    Starts from = { float2(0.0), 0.0, none(), none() };
     const float2 at = float2(xy) + 0.5;
     if ((g.kinds[tile] & kOne) != 0u) from.here = kind == ALONG_GLASS || kind == GLASS ? oneMotion<1>(tile, at) : oneMotion<0>(tile, at);
+    else {
+        Things* list = (Things*)g.lists + slotOf(k, 0, 0, tile);
+        for (uint m = 0u; m < min(list->n & 0xffu, kMost); ++m)
+            from.apart = max(from.apart, (list->n & kCurved << m) != 0u ? list->way[m] : length(unpacked(list->v[m]) - unpacked(list->v[0])));
+    }
     return from;
 }
 // The same in the view k, whose part of the shutter t is in, and where that can't tell what is there in the others, the nearest
 // in time first. `k` is then the view that it was found in.
-Found searchAll<let layer : uint>(inout uint k, uint tile, float2 x, float t, inout Last last, out float hider) {
+Found searchAll<let layer : uint>(inout uint k, uint tile, float2 x, float t, bool place, inout Last last, out float hider) {
     const uint own = k;
-    Found f = search<layer>(own, slotOf(own, layer, 0, tile), x, t, last, hider);
+    Found f = search<layer>(own, slotOf(own, layer, 0, tile), x, t, place, last, hider);
     [ForceUnroll] for (uint v = 1u; v < 2u * VIEWS; ++v) {
         if (f.any || hider == 0.0) break;
         const int other = int(own) + ((v & 1u) != 0u ? int(v + 1u) / 2 : -int(v / 2u));
         if (other < 0 || other >= int(VIEWS)) continue;
         Last from = none();
         float hides;
-        const Found there = search<layer>(uint(other), slotOf(uint(other), layer, 0, tile), x, t, from, hides);
+        const Found there = search<layer>(uint(other), slotOf(uint(other), layer, 0, tile), x, t, place, from, hides);
         if (!there.any && hides > 0.0) continue;
         f = there;
         k = uint(other);
@@ -355,31 +340,44 @@ bool searchBehind(uint slot, float2 x, float t, inout Found f, inout uint seen) 
     }
     return told;
 }
+// What is seen at x at the moment t, in whichever view tells, and beside what hides it where none does. Not `any`: the empty
+// background. `place`: x is one of the pixel's places and not its middle. `hider` as search() has it.
+Found seenAt(inout uint k, uint tile, float2 x, float t, bool place, inout Last last, out float hider) {
+    const uint own = k, slot = slotOf(own, 0, 0, tile);
+    Found hit = searchAll<0>(k, tile, x, t, place, last, hider);
+    if (!hit.any && hider > 0.0 && !searchBehind(slot, x, t, hit, k)) hit = beside(own, slot, x, t);
+    return hit;
+}
+// How often each of the pixel's places looks within a moment that lasts `lasts` of the shutter, where things part by `apart` px over
+// all of it: close enough for what is thin, and where they hardly part, for an edge that goes by a part of a pixel.
+uint looks(float apart, float lasts) { return clamp(uint(ceil(max(1.5 * apart, min(8.0 * apart, 8.0)) * lasts)), 1u, 8u); }
 // Adds a pixel's light at the moment t, as shutter.slang's lightAt. Always true: what no view shows comes from beside it.
+//
+// Most pixels are of one thing at a moment, whose light is read once. Where an edge is about, each of the pixel's places looks
+// for itself: for what is there at its own instants, by that thing's own pose, and takes the light of the sample that it falls
+// on, which is of one surface.
 bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, float lasts, float share, float through, inout Starts starts, inout bool moved, inout Exposure sum) {
     const ViewRef r = g.views[k];
+    const float interval = lasts / (r.time.z - r.time.y);
+    Moment moment = { share, through, interval * starts.here, starts.here, past(r, t), interval, 0u, {} };
     if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
         moved = moved || any(abs(starts.here) > kStill);
-        const float interval = lasts / (r.time.z - r.time.y);
-        const Moment moment = { share, through, interval * starts.here, starts.here, past(r, t), interval, 0u, {} };
         const float2 place = at - past(r, t) * starts.here;
         const Source from = { r, kind == GLASS || kind == ALONG_GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0, true };
         expose<kind == GLASS>(from, at, place, moment, sum);
         return true;
     }
-    float4 c = float4(0);
-    float3 d = float3(0);
+    const PosedRef q = posedOf(k);
     float hider;
     uint seen = k;
-    Found hit = searchAll<0>(seen, tile, at, t, starts.solid, hider);
-    if (!hit.any && hider > 0.0 && !searchBehind(slotOf(k, 0, 0, tile), at, t, hit, seen)) hit = beside(k, slotOf(k, 0, 0, tile), at, t);
+    Found hit = seenAt(seen, tile, at, t, false, starts.solid, hider);
     if (hit.any) moved = moved || any(abs(hit.at - at) > kStill);
-    else moved = moved || shownAt<0>(r, posedOf(k), int2(floor(at))).set != kNothing;
+    else moved = moved || shownAt<0>(r, q, int2(floor(at))).set != kNothing;
     Over over = Over.Nothing;
     Layer layer = noLayer();
     float near = kNone;
     if (kind == GLASS && (g.kinds[tile] & kSees) != 0u) {
-        const Found on = search<1>(k, slotOf(k, 1, 0, tile), at, t, starts.glassy, hider);  // the slab of the view that is nearest
+        const Found on = search<1>(k, slotOf(k, 1, 0, tile), at, t, false, starts.glassy, hider);  // the slab of the view that is nearest
         if (on.any) {
             moved = moved || any(abs(on.at - at) > kStill);
             near = keptOf(on.z);
@@ -402,15 +400,65 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
             near = keptOf(max(hider, hit.z));
         }
     }
-    if (hit.any) lightOfThing<kind == GLASS>(seen, hit, over, layer, near, c, d);
-    else {
+    bool one = seen == k && (!hit.any || isAlone(r, q, hit));
+    const uint n = looks(starts.apart, lasts);
+    // What is thin may go by between two moments.
+    [loop] for (uint i = 0u; one && i < n && n > 1u; ++i) {
+        Last from = starts.solid;
+        float hides;
+        const Found f = search<0>(k, slotOf(k, 0, 0, tile), at, t + ((float(i) + 0.5) / float(n) - 0.5) * lasts, false, from, hides);
+        one = f.any == hit.any && f.set == hit.set && (!f.any || isAlone(r, q, f));
+    }
+    if (one && hit.any) {
+        moment.motion = r.motion0.Load(clamped(hit.at));
+        moment.way = interval * moment.motion;
+        expose<kind == GLASS>(sourceOf(r, hit.at, over, layer, near, true), at, hit.at, moment, sum);
+        return true;
+    }
+    if (one) {
         // The empty background, one colour everywhere.
+        float4 c = float4(0);
+        float3 d = float3(0);
         if (kTwoLights || kind == GLASS) c.xyz = float3(g.tables[0], g.tables[1], g.tables[2]);
         if (over == Over.Found) {
             c = layer.through * c + layer.ow;
             d = layer.through * d + layer.s;
         }
+        gather(sum.every, placeFrom(c, d, through, kind == GLASS), share);
+        return true;
     }
-    gather(sum.every, placeFrom(c, d, through, kind == GLASS), share);
+    sum.apart = true;
+    [loop] for (uint j = 0u; j < 4u; ++j) {
+        const float2 x = at + kPlaces[j] - 0.5;
+        Last from = starts.solid;
+        [loop] for (uint i = 0u; i < n; ++i) {
+            // Each place at instants of its own, so that together they look four times as often.
+            const float then = t + ((float(i) + (float(j) + 0.5) * 0.25) / float(n) - 0.5) * lasts;
+            uint view = k;
+            float hides;
+            const Found f = seenAt(view, tile, x, then, true, from, hides);
+            float4 c = float4(0);
+            float3 d = float3(0);
+            if (f.any) {
+                const PosedRef p = posedOf(view);
+                const int2 on = int2(floor(f.at));
+                uint sample = placeNear(f.at);
+                const Shown s = shownAt<0>(r, p, on);
+                // Beside what hides it a thing's own sample.
+                if (hides > 0.0 && s.set == f.set && (s.samples >> sample & 1u) == 0u && s.samples != 0u) sample = firstbitlow(s.samples);
+                sourceOf(g.views[view], f.at, over, layer, near, true).read<kind == GLASS, true>(int3(clamp(on, int2(0), int2(g.p->size) - 1), 0), sample, c, d);
+                moved = moved || any(abs(f.at - x) > kStill);
+            } else {
+                if (kTwoLights || kind == GLASS) c.xyz = float3(g.tables[0], g.tables[1], g.tables[2]);
+                if (over == Over.Found) {
+                    c = layer.through * c + layer.ow;
+                    d = layer.through * d + layer.s;
+                }
+                const Shown s = shownAt<0>(r, q, int2(floor(x)));
+                moved = moved || (s.set != kNothing && (s.samples >> j & 1u) != 0u);
+            }
+            gather(sum.at[j], placeFrom(c, d, through, kind == GLASS), share / float(n));
+        }
+    }
     return true;
 }

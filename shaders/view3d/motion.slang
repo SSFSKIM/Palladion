@@ -50,7 +50,7 @@ struct MotionPush {
     DescriptorHandle<WTexture2D<float2>> near;  // the depth and the draw's code, 0 where there is none
     DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, where some draw changes its shape
 #ifdef POSED
-    DescriptorHandle<WTexture2D<uint2>> shown;  // the raster's depth as a float's bits, and the set (poses.slang)
+    DescriptorHandle<WTexture2D<uint2>> shown;  // poses.slang's keepShown
     DescriptorHandle<Texture2DMS<float4>> deep;  // fsShapeWays' second
 #endif
 };
@@ -97,7 +97,11 @@ float2 resolve<let one : bool>(int2 xy, uint i = 0u) {
         if (curved) InterlockedOr(sharedBent[i / 32u], 1u << (i % 32u));
         sharedSet[i] = set;
         sharedDepth[i] = bends(set) ? asfloat(packed(from)) : near;
-        g.shown.Store(xy, uint2(asuint(near), set));
+        uint samples = 15u;
+        if (any(float3(c[1].w, c[2].w, c[3].w) != c[0].w))
+            for (int k = 0; k < 4; ++k)
+                if (c[k].w == 0.0 || (c[k].w != code && setsOf(g.posed)[drawOf(c[k].w)] != set)) samples &= ~(1u << k);
+        g.shown.Store(xy, keepShown(near, samples, set));
 #else
         const DrawMotion d = g.draws[drawOf(code)];
         if (changes(d)) motion = shapeMotion(g.shapes, xy, code);

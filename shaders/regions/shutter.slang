@@ -347,10 +347,10 @@ static const uint KEPT = 64u;
 float solidNear(ViewRef r, int3 p) {
     const uint2 v = r.near0.Load(p);
     if (v.y == 0u) return -1.0;
-    const float near = asfloat(v.x);
 #ifdef POSED
-    return keptOf(near);
+    return keptOf(shownDepth(v));
 #endif
+    const float near = asfloat(v.x);
     if ((g.flags & KEPT) == 0u) return near;
     const float2 depth = r.index == 0u ? g.p->depth.xy : g.p->depth.zw;
     const float range = g.p->range[r.index];
@@ -1344,7 +1344,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             float hider;
             Last last = none();
             const uint slot = slotOf(0, 0, 0, tile);
-            const Found f = search<0>(0, slot, float2(xy) + 0.5, 0.03, last, hider);
+            const Found f = search<0>(0, slot, float2(xy) + 0.5, 0.03, false, last, hider);
             Things* list = (Things*)g.lists + slot;
             leave(out, srgbDecode(float3(f.any ? 20.0 + float(last.m) * 20.0 : hider > 0.0 ? 0.0 : 10.0, float(posesIn(f.set)), 10.0 * float(list->n & 0xffu) + ((list->n & kMore) != 0u ? 5.0 : 0.0)) / 255.0));
         }
