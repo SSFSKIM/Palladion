@@ -35,7 +35,7 @@ struct Push {
 uint* copies() { return gPlaced.copies; }
 #endif
 static const uint kListHead = 8u, kAcross = 256u;  // groups of csMany in a row
-static const uint kFew = 64u, kMany = 512u;
+static const uint kFew = 128u, kMany = 512u;  // the widest thing that the first may all miss hides a twentieth of a sun, of half as many a twelfth
 
 float3 normalOf(uint w) { return fromOctahedral(w, 16); }
 Spot spotAt(ShadowFrame* f, LightPlace p) {
