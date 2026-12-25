@@ -600,7 +600,7 @@ struct Summary {
     for (int y=0; y<frame.b; ++y) for (int x=0; x<frame.r; ++x) {
       const size_t own = size_t(y)*size_t(frame.r)+size_t(x);
       const U steps = plus(borders.at(x,y),entries_at(x,y));
-      if (steps > G2_MOST_STEPS && !seen) throw Refused{"P5 steps"};
+      if (steps > (seen ? 0xffffu : G2_MOST_STEPS)) throw Refused{"P5 steps"};  // coverage2d_lay.slang counts them in 16 bits
       bool some = levels.at(x,y) || (seen ? seen->clip_edges[own] || shown[own] : clips.at(x,y) != 0);
       if (seen && (deep_tiles[own] || steps > G2_MOST_STEPS)) {
         // foldAny's room: six words an entry, two a step (coverage2d_fold.slang).
@@ -966,6 +966,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   };
   Placed drawn;
   std::optional<SoftStore> own;
+  SoftStore* pictures = soft;  // not `soft` itself, which the build after a refusal is given
   // With groups or paints, `members`: by shown draw its place in the step, its paint, and as a clip its group's end.
   size_t group = 0;
   U hidden = 0;  // draws before this one lie in a group that lets nothing through
@@ -1001,9 +1002,9 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     const bool nothing = (d->color[3]*d->opacity == 0 && !clips) || at < hidden;
     if (nothing && scene::needs_pictures(*d)) continue;  // so that none is made for it
     const bool solid = d->paint == scene::PaintKind::Solid && !d->edge;
-    if (!solid && !soft) soft = &own.emplace();
+    if (!solid && !pictures) pictures = &own.emplace();
     Paint paint = solid ? paint_of(*d,{},width,height,drawn.gradients)
-                              : paint_draw(*d,to_pixels(*d,s.header,px,width,height),width,height,resources,*soft,drawn,s.over_scene,layers ? layers->of(*d) : nullptr);
+                              : paint_draw(*d,to_pixels(*d,s.header,px,width,height),width,height,resources,*pictures,drawn,s.over_scene,layers ? layers->of(*d) : nullptr);
     if (nothing) continue;
     light_paint(paint,drawn.gradients,d->brightness,above);
     plain = plain && paint.plain(), solids_only = solids_only && paint.plain();
