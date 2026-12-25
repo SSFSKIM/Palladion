@@ -43,7 +43,7 @@ def wear_material(node, what: str, material, color=None) -> None:
         raise TypeError(f"{what}: a material is a P.ShaderMaterial, not {type(material).__name__}")
     from .images import tidy
 
-    node.color_by, node.maps, node.cut, node.lines = None, (), 0.0, None
+    node.color_by, node.color_scale, node.maps, node.cut, node.lines = None, None, (), 0.0, None
     tidy(node)
     node.shader = material.node
     if not material._own and (given := material._bounces):

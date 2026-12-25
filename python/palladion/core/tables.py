@@ -46,7 +46,7 @@ class Samples:
 
 @dataclass(frozen=True)
 class ColumnTarget:
-    """What a Column leaf reads (package.fbs ColumnRead), the table by identity."""
+    """What a Column leaf reads (package.fbs ColumnRead), the table by identity; or a Field or ScaleColor leaf of its node."""
 
     table: Table
     column: int
@@ -222,13 +222,13 @@ class Copies(Node):
 
 
 def tables_in(exprs) -> list[Table]:
-    """The tables of the distinct Column leaves under `exprs`."""
+    """The tables of the distinct Column leaves under `exprs`, and the scales whose colours are read there."""
     seen, stack, out = set(), list(exprs), []
     while stack:
         e = stack.pop()
         if id(e) not in seen and e.has_time:
             seen.add(id(e))
-            if e.op == Op.Column:
+            if e.op in (Op.Column, Op.ScaleColor):
                 out.append(e.owner.table)
             stack.extend(e.args)
     return out

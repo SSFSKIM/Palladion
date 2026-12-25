@@ -85,6 +85,7 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.Grain: (0.0,),
     P.SampleTime: (0.0,),
     P.Strength: (1.0,),
+    P.ScaleRange: (0.0, 1.0),
     P.Shade: (1.0, 1.0, 1.0),
     P.Bloom: (0.0,),
     P.BloomFrom: (1.0,),
