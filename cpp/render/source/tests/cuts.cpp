@@ -141,8 +141,9 @@ int run(const std::shared_ptr<const scene::OpenedScene>& scene, const std::strin
   source::Parts parts;
   parts.overlay = c.of("overlay", coverage2d::kGroup);
   parts.tile_layers = c.num("tiles", 0);
-  auto registry = source::add_kernels(*source::make_registry(kClass, parts), std::make_shared<const exprnodes::Package>());
-  if (preset_name != "preview" && !brought.formulas->surfaces().empty()) registry = source::add_kernels(*registry, brought.formulas);
+  auto registry = source::add_kernels(*source::make_registry(kClass, parts), preset_name != "preview" && !brought.formulas->surfaces().empty()
+                                                                                 ? brought.formulas
+                                                                                 : std::make_shared<const exprnodes::Package>());
   const bool measured = c.num("measured", 0);
   if (brought.finish) registry = source::add_finish(*registry);
   if (measured) registry = source::add_meter(*registry);
