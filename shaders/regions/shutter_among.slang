@@ -102,7 +102,7 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
     if (sheet == low && low == high) {  // nearly everywhere
         float4 c;
         float3 d;
-        lightUnder(r, found.at, float2(0), false, float2(0), found.over, found.layer, found.near, c, d);
+        lightUnder(r, found.at, float2(0), {Take.All, float2(0), 0.0}, found.over, found.layer, found.near, c, d);
         to.of[2] = Part(c, d, 0.0).packed();
         return;
     }

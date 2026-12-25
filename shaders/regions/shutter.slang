@@ -537,9 +537,31 @@ void lightWithin(ViewRef r, float2 at, float2 way, out float4 c, out float3 d) {
 }
 // Whether a texel shows what goes by `motion`.
 bool goesBy(ViewRef r, int3 on, float2 motion) { return between(r.motion0.Load(on), motion) <= g.p->tolerance; }
-// Such a read at a thing's edge, of the texels alone that go by its `motion`. What is beside it gives nothing back at the
-// moments when that is found, so the thing would lose light to it.
-void lightOnly(ViewRef r, float2 at, float2 goes, float2 motion, out float4 c, out float3 d) {
+// Of the texels along such a way at a thing's edge, those that count for what goes by `motion` and is as near as `near`.
+//   All: each of them.
+//   Unhidden: not those of something nearer, which goes another way and is seen at other moments. The rest stand for them.
+//   Itself: its own alone, and no more light than their share: what else is there is another read's.
+enum Take { All, Unhidden, Itself };
+struct Taken {
+    Take take;
+    float2 motion;
+    float near;
+    bool has(ViewRef r, int3 on) {
+        if (take == Take.All || goesBy(r, on, motion)) return true;
+        return take == Take.Unhidden && !behind(near, solidNear(r, on));
+    }
+};
+// The sum over them, whose weights come to `all_`, as light, and the share of the way that it is of.
+float close<let both : bool>(Read sum, Taken taken, float all_, out float4 c, out float3 d) {
+    if (taken.take == Take.All || all_ < 0.125) {
+        close<both>(sum, c, d);
+        return 1.0;
+    }
+    sum.c /= all_, sum.d /= all_;
+    close<both>(sum, c, d);
+    return min(all_, 1.0);
+}
+float lightOnly(ViewRef r, float2 at, float2 goes, Taken taken, out float4 c, out float3 d) {
     const Way way = Way(at - 0.5 * goes, at + 0.5 * goes);
     Read sum = reading();
     float all_ = 0.0;
@@ -547,16 +569,18 @@ void lightOnly(ViewRef r, float2 at, float2 goes, float2 motion, out float4 c, o
     for (uint j = 0; j < reads; ++j) {
         float w;
         const int3 on = way.texel(j, w);
-        if (w == 0.0 || !goesBy(r, on, motion)) continue;
+        if (w == 0.0 || !taken.has(r, on)) continue;
         float4 a;
         float3 b;
         pixelOf(r, on, false, a, b);
         add<kTwoLights>(sum, w, true, a, b);
         all_ += w;
     }
-    if (all_ < 0.125) return lightOf<false>(r, at, c, d);
-    sum.c /= all_, sum.d /= all_;
-    close<kTwoLights>(sum, c, d);
+    if (all_ >= 0.125) return close<kTwoLights>(sum, taken, all_, c, d);
+    c = float4(0), d = float3(0);
+    if (taken.take == Take.Itself) return 0.0;
+    lightOf<false>(r, at, c, d);
+    return 1.0;
 }
 // The transparent layer about a place that has the surface as near as `near`. Where something solid is before it the layer
 // has nothing, though the surface goes on behind: such pixels are left out. `none`: all of them are.
@@ -929,8 +953,8 @@ void texelUnder(ViewRef r, int3 on, Over over, Layer layer, float near, out floa
     b = layer.through * b + layer.s;
 }
 // `goes`: the way that what is seen there goes within the moment, as lightWithin() has it. The texels are asked one by one
-// along it, two a column: what lies over each is its own. `only`: those alone that go by `motion`, as lightOnly().
-void lightUnder(ViewRef r, float2 at, float2 goes, bool only, float2 motion, Over over, Layer layer, float near, out float4 c, out float3 d) {
+// along it, two a column: what lies over each is its own. The share of the way that it is of, as lightOnly().
+float lightUnder(ViewRef r, float2 at, float2 goes, Taken taken, Over over, Layer layer, float near, out float4 c, out float3 d) {
     const Cubic q = cubicAt(at);
     if (over == Over.Own)
         for (uint j = 0; j < 4u; ++j) near = max(near, solidNear(r, texel(q, 5u + (j & 1u) + 4u * (j >> 1u))));
@@ -944,16 +968,17 @@ void lightUnder(ViewRef r, float2 at, float2 goes, bool only, float2 motion, Ove
         float w;
         if (along) on = way.texel(j, w);
         else on = texel(q, j), w = weight(q, j);
-        // The one in the middle is asked in any case, so that something is.
-        if (w == 0.0 || (only && any(on.xy != int2(floor(at))) && !goesBy(r, on, motion))) continue;
+        // The one in the middle is what was found.
+        if (w == 0.0 || (!(taken.take == Take.Unhidden && all(on.xy == int2(floor(at)))) && !taken.has(r, on))) continue;
         all_ += w;
         float4 a;
         float3 b;
         texelUnder(r, on, over, layer, near, a, b);
         add<true>(sum, w, along || innermost(j), a, b);
     }
-    if (only) sum.c /= max(all_, 0.125), sum.d /= max(all_, 0.125);
-    close<true>(sum, c, d);
+    if (all_ >= 0.125) return close<true>(sum, taken, all_, c, d);
+    c = float4(0), d = float3(0);
+    return 0.0;
 }
 #if defined(GIVEN) || defined(BARE)  // such a frame's cards are all in its views; and no tile that has some is bare
 static const bool kCards = false;
@@ -1125,6 +1150,27 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
     }
     return true;
 }
+// Whether one of the motions that the pixel's reads start from brings something here at an end of the moment that is nearer than
+// what was found in its middle, `passing.near`: a thing's edge, or a thing that is narrower than its way. `f` and `part`: the
+// moment's middle and length, over the view's part of the shutter.
+bool passes(ViewRef r, Starts starts, float2 at, float f, float part, float2 found, inout Taken passing, out float2 place, out float2 goes) {
+    place = goes = float2(0);
+    if (starts.own < 2u) return false;
+    for (uint m = 0; m < min(starts.own, 4u); ++m) {
+        const float2 v = starts.solid.v[m];
+        if (!longWay(part * v) || between(v, found) <= g.p->tolerance) continue;
+        for (int side = -1; side <= 1; side += 2) {
+            const int3 on = clamped(at - (f + 0.5 * float(side) * part) * v);
+            const float2 its = r.motion0.Load(on);
+            if (between(its, v) > g.p->tolerance || !behind(passing.near, solidNear(r, on))) continue;
+            passing.motion = its;
+            place = at - f * its;
+            goes = part * its;
+            return true;
+        }
+    }
+    return false;
+}
 // A pixel's light then, in a moment that is `lasts` of the shutter.
 bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, float lasts, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
     const ViewRef r = g.views[k];
@@ -1133,22 +1179,35 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
         moved = moved || any(abs(starts.here) > kStill);
         const float2 place = at - past(r, t) * starts.here, goes = past(r, r.time.x + lasts) * starts.here;
-        if (kind == GLASS) lightUnder(r, place, goes, false, float2(0), Over.Whole, {float4(0), float3(0), 1.0}, 0.0, c, d);
+        if (kind == GLASS) lightUnder(r, place, goes, {Take.All, float2(0), 0.0}, Over.Whole, {float4(0), float3(0), 1.0}, 0.0, c, d);
         else if (kind == ALONG_GLASS) lightOf<true>(r, place, c, d);
         else lightWithin(r, place, goes, c, d);
         return true;
     }
     Found found;
     if (!findAt<kind, again>(k, tile, at, t, starts, moved, found)) return false;
+    float near = 0.0;
     [loop] for (uint v = 0; v < (again ? 3u : 2u); ++v) {
         if (v != found.v) continue;
         // What lies under the nearest surfaces is stored about the places alone that were asked for (openAround).
         const float2 goes = v == 2u ? float2(0) : past(g.views[v], g.views[v].time.x + lasts) * found.motion;
         const bool edge = longWay(goes) && !(goesBy(g.views[v], clamped(found.at - 0.5 * goes), found.motion) && goesBy(g.views[v], clamped(found.at + 0.5 * goes), found.motion));
-        if (kind == GLASS) lightUnder(g.views[v], found.at, goes, edge, found.motion, found.over, found.layer, found.near, c, d);
-        else if (edge) lightOnly(g.views[v], found.at, goes, found.motion, c, d);
+        near = solidNear(g.views[v], clamped(found.at));
+        const Taken taken = {edge ? Take.Unhidden : Take.All, found.motion, near};
+        if (kind == GLASS) lightUnder(g.views[v], found.at, goes, taken, found.over, found.layer, found.near, c, d);
+        else if (edge) lightOnly(g.views[v], found.at, goes, taken, c, d);
         else lightWithin(g.views[v], found.at, goes, c, d);
     }
+    // Something nearer that is here for a part of the moment alone, and not in its middle.
+    float2 place, goes;
+    Taken passing = {Take.Itself, float2(0), near};
+    if (!passes(r, starts, at, past(r, t), past(r, r.time.x + lasts), found.motion, passing, place, goes)) return true;
+    float4 light;
+    float3 display;
+    float share;
+    if (kind == GLASS) share = lightUnder(r, place, goes, passing, found.over, found.layer, found.near, light, display);
+    else share = lightOnly(r, place, goes, passing, light, display);
+    c = lerp(c, light, share), d = lerp(d, display, share);
     return true;
 }
 uint instants(uint k, uint tile) { return g.kinds[tile] >> (8u * k) & 0xffu; }
