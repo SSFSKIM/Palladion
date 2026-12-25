@@ -49,7 +49,7 @@ float lumaOf(float3 v) { return (v.x * 0.2126 + v.y * 0.7152) + v.z * 0.0722; }
 
 // The glow's grid between its cells (finish.h, glow_read), in four of the sampler's reads: straight lines between them would show
 // as bands.
-float3 glowAt(Finish f, uint2 xy) {
+float3 glowAt(Finish* f, uint2 xy) {
     const uint2 cell = xy >> f.glowShift, in_ = xy - (cell << f.glowShift);
     const float4 x = f.glowRead[in_.x], y = f.glowRead[in_.y];
     const float2 low = (float2(cell) + float2(x.x, y.x)) * f.glowTexel, high = (float2(cell) + float2(x.y, y.y)) * f.glowTexel;
@@ -58,7 +58,7 @@ float3 glowAt(Finish f, uint2 xy) {
     return top * (1.0 - y.z) + bottom * y.z;
 }
 
-float3 graded(Finish f, float3 x) {
+float3 graded(Finish* f, float3 x) {
     if (f.contrast != 1.0) x *= exp2((f.contrast - 1.0) * log2(max(lumaOf(x), 1e-6) * (1.0 / f.pivot)));
     if (f.saturation != 1.0) {
         const float l = lumaOf(x);
@@ -83,7 +83,7 @@ uint3 pcg3(uint3 v) {
 float3 unpackGrain(uint w) { return float3(int3(int(w << 22) >> 22, int(w << 12) >> 22, int(w << 2) >> 22)) * (4.0 / 511.0); }
 // The film's grain at a pixel: each block of the picture shows another place of the frame's one tile, turned another way. Grain
 // is alike over a pixel or two, so the blocks' borders don't show.
-float3 grainAt(Finish f, uint2 xy) {
+float3 grainAt(Finish* f, uint2 xy) {
     const uint3 h = pcg3(uint3(xy / GRAIN_BLOCK, f.seed));
     uint2 p = xy % GRAIN_BLOCK;
     if ((h.z & 1u) != 0u) p.x = GRAIN_BLOCK - 1u - p.x;
@@ -129,13 +129,13 @@ float3 shownLight(float3 light, float peak) {
 }
 
 // What is seen of an encoded colour: what the screen cannot show, of either side, is not there for what lies over it.
-float3 seen(Finish f, float3 e) {
+float3 seen(Finish* f, float3 e) {
     if ((f.flags & FINISH_WIDE) == 0u) return clamp(e, 0.0, 1.0);
     return encodeLight(turned(f.fromOutput, clamp(turned(f.toOutput, decodeLight(e)), 0.0, f.peak)));
 }
 
 // The light a pixel is finished to, display-linear in sRGB's primaries.
-float3 finishedLight(Finish f, uint2 xy) {
+float3 finishedLight(Finish* f, uint2 xy) {
     float3 x = f.picture.Load(int3(int2(xy), 0)).rgb;
     if ((f.flags & FINISH_LIGHT) != 0u) x *= f.shadows.w;
     x = glowNumbers(x);  // as the outputs take it
@@ -174,7 +174,7 @@ float3 finishedLight(Finish f, uint2 xy) {
     return decodeLight(e);
 }
 // As its form keeps it, so that the pass which codes it as it makes it codes the same.
-float3 finished(Finish f, uint2 xy) {
+float3 finished(Finish* f, uint2 xy) {
     const float3 x = finishedLight(f, xy);
     return float3(formHalf(x.x), formHalf(x.y), formHalf(x.z));
 }
