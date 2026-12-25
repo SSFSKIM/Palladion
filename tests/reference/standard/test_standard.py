@@ -104,6 +104,20 @@ def test_a_second_draw_of_another_picture_is_refused_and_what_is_left_out_is_sai
         compare.compare(e, a, exact(tmp_path / "again", ramp, seed=2, left_out={"image": 3, "text": 0}, fill_whole=False))
 
 
+def test_a_picture_by_the_other_order_of_look_and_mean_is_refused(tmp_path, ramp):
+    a = png(tmp_path / "a.png", ramp)
+    old, new = exact(tmp_path / "old", ramp, look="film"), exact(tmp_path / "new", ramp, look="film", look_at="place")
+    for e, rule, other in ((old, "pixel", "place"), (new, "place", "pixel")):
+        assert compare.compare(e, a, look=rule)[0]["verdict"]
+        with pytest.raises(SystemExit, match=f"the look at each {rule}"):
+            compare.compare(e, a, look=other)
+    for name, codes in (("picture", ramp + 9), ("error", ramp * 0)):
+        (codes / 255).astype("<f4").tofile(new / f"{name}_pixel.f32")
+    assert compare.compare(new, a, look="pixel")[0]["all"]["mean"][0] == pytest.approx(-9, abs=.1)
+    assert compare.compare(new, a)[0]["all"]["mean"][0] == pytest.approx(0, abs=.1)
+    assert "averaged over the pixel first" in compare.table([("s", compare.compare(old, a, look="pixel")[0])])
+
+
 def test_sizes_must_agree(tmp_path, ramp):
     with pytest.raises(SystemExit, match="the exact picture 80x48"):
         compare.compare(exact(tmp_path / "e", ramp), png(tmp_path / "a.png", ramp[:, :-1]))

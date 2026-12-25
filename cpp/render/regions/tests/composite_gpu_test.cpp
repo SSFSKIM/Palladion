@@ -26,7 +26,7 @@ struct ViewPush {
   A store;
   U w, h, x, id;
   Rect drawn;
-  A ow, s, edge, depth, entity;
+  A ow, s, edge, entity;
 };
 struct OverlayPush {
   A records;
@@ -38,11 +38,11 @@ struct CapturePush {
   U w, h, x, y, pitch, pad;
   A picture;
 };
-static_assert(sizeof(ViewPush) == 80 && sizeof(OverlayPush) == 40 && sizeof(CapturePush) == 40);
+static_assert(sizeof(ViewPush) == 72 && sizeof(OverlayPush) == 40 && sizeof(CapturePush) == 40);
 
 struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
-  bool stale = false;
+  bool stale = false, sent = false;
   std::function<Rect(U)> drawn;  // of each step's view; none, all of it
   Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink,
          OverlaySource source, bool bounded = true)
@@ -108,9 +108,9 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
       const U step = c.nodes[0]->params[2].u;
       const auto& camera = d.view->steps;
       const float column = draw.model.size() == 1 && camera.size() > 1 ? camera[step].view_from_world[12] : float(draw.model[step].at[0]);
-      const U x = U(column) | U(data.stale) << 31;
-      emit(ViewPush{e->address(u[4]), width, height, x, ids ? draw.entity : 0,
-                    data.drawn ? data.drawn(step) : Rect{0, 0, width, height}, e->handle(u[0]), e->handle(u[1]), e->handle(u[2]), e->handle(u[3]), ids ? e->handle(c.uses[1][0]) : 0});
+      const U x = U(column) | U(data.stale) << 31 | U(data.sent) << 30;
+      emit(ViewPush{e->address(u[3]), width, height, x, ids ? draw.entity : 0,
+                    data.drawn ? data.drawn(step) : Rect{0, 0, width, height}, e->handle(u[0]), e->handle(u[1]), e->handle(u[2]), ids ? e->handle(c.uses[1][0]) : 0});
     } else {
       for (auto& step : d.overlay) {
         if (step->hash != c.nodes[0]->params[0].hash) continue;
@@ -175,7 +175,7 @@ struct Runner {
   bool tiled = false;
   std::vector<U> absent;  // the steps without a view
   U granted = 0;  // of the last fold's views, those it did not want whole
-  bool stale = false;
+  bool stale = false, sent = false;
   bool bounded = true;      // false: nothing says where the view changes, as from a source that gives no bounds
   bool single_run = false;  // of the last run
   Drawn drawn = Drawn::Whole;
@@ -225,7 +225,7 @@ struct Runner {
     // Without bounds only a backdrop that holds still is known not to change.
     const bool held = d.view->steps.size() == 1 && (!d.scene3 || std::ranges::all_of(d.scene3->runs, [](const auto& r) { return r.run->steps == 1; }));
     single_run = data.single_run();
-    data.stale = stale;
+    data.stale = stale, data.sent = sent;
     EXPECT_EQ(data.local(), local && (bounded || held) && steps >= 3 && (d.overlay.size() <= 1 || expect_sparse_ink));
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
@@ -398,7 +398,7 @@ void setup(Runner& runner, bool full_table = false, bool tiled = false) {
   sink.memory = gpu::Memory::Readback;
   sink.record_bytes = 16;
   ASSERT_TRUE(r.add_form({"check.out", {sink}, "exact"}));
-  fixture(r, View, "engine.view3d", {kY10, kIds, {}}, "csView");
+  fixture(r, View, "engine.view3d", {kStoredView, kIds, {}}, "csView");
   if (tiled) fixture(r, Tiled, "engine.overlay2d", {kOverlayTiled, kIds, {}}, "csOverlayTiled");
   else fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
   fixture(r, Capture, "engine.out.rgba8", {"check.out", "", {{kPicture}}}, "csCapture");
@@ -555,7 +555,7 @@ TEST(RegionsGpu, EveryMemberReadsOnlyWhatItSays) {
 }
 
 // Red light of 2, sent at half of a pixel that something dark covers whole, before nothing that shows: half of the look of 4.
-// The view says so beside S, and only where the frame says that it does. A pixel with records has it in them.
+// The view says so beside S. A pixel with records has it in them.
 TEST(RegionsGpu, LightIsSeenAtTheCoverItWasSentAt) {
   PLD_GPU_OPEN(d, tk::options());
   Runner runner{*d};
@@ -563,13 +563,11 @@ TEST(RegionsGpu, LightIsSeenAtTheCoverItWasSentAt) {
   for (const U steps : {1u, 8u}) {
     SCOPED_TRACE(steps);
     const auto scene = scene_for(steps, false, false, 42);
-    auto three = std::make_shared<scene::Scene3>(*scene->scene3);
-    three->sent_kept = true;
-    auto told = *scene;
-    told.scene3 = three;
     Output plain, kept;
     ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "test:reinhard-w4", false, false, false, plain));
-    ASSERT_NO_FATAL_FAILURE(runner.run(told, steps, "test:reinhard-w4", false, false, false, kept));
+    runner.sent = true;
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "test:reinhard-w4", false, false, false, kept));
+    runner.sent = false;
     const auto red = [](const Output& o, U x, U y) { return o.picture[y * width + x][0]; };
     EXPECT_FLOAT_EQ(red(plain, 5, 12), .75f);  // 2 (1 + 2 / 16) / (1 + 2)
     EXPECT_NEAR(red(kept, 5, 12), .5f, 1e-3f);  // half of 4 (1 + 4 / 16) / (1 + 4), by a C in halves

@@ -11,7 +11,7 @@
 // One shutter step's resolved backdrop.
 struct View {
     uint4* samples;
-    uint records;  // in its store: a larger edge names none. SENT_KEPT beside it
+    uint records;  // in its store: a larger edge names none.
     uint present;  // zero: the step has no view, and nothing here is read
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
@@ -19,9 +19,6 @@ struct View {
 };
 
 static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u;
-// With this bit in View::records the fourth channel of the texture S is C (place_picture.slang), 0 where the view keeps none.
-// Without it that channel is not C: a view of light alone has the cover there, for engine.shutter.
-static const uint SENT_KEPT = 1u << 31;
 float ocioTableAt(uint i) { return g.tables[4u + i]; }
 float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
 float3 toneMap(float3 x) {
@@ -73,9 +70,10 @@ Places contribution(View view, uint2 xy) {
     uint edge = view.edge.Load(int3(xy, 0));
     // Zero is an even pixel. So is an index past the store, which only a pixel its view left unwritten can
     // hold (outside what this fold said it reads): it must not become an address. One compare for both.
-    if (edge - 1u >= (view.records & ~SENT_KEPT)) {
+    if (edge - 1u >= view.records) {
         const float4 s = view.s.Load(int3(xy, 0));
-        return everywhere(placeWith(view.ow.Load(int3(xy, 0)), s.xyz, (view.records & SENT_KEPT) != 0u ? s.w : 0.0));
+        // Below 0 its fourth channel is C (place_picture.slang), less. A view of light alone has the cover there otherwise.
+        return everywhere(placeWith(view.ow.Load(int3(xy, 0)), s.xyz, -s.w));
     }
     Places p;
     p.apart = true;

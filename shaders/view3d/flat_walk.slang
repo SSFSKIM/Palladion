@@ -39,6 +39,9 @@ struct Flat {
     uint samples;
     uint draw;
     LayerSpot spot;
+#ifdef VIEW_AIR
+    int2 pixel;
+#endif
     float depth(uint s) { return s < 4u ? sampleDepthAt(z.x, z.yz, s) : z.x; }
 };
 // Its own opaque tiles hold their samples themselves.
@@ -47,6 +50,9 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
     const CardPicture c = cards[k];
     Flat f;
     f.z = float3(0), f.samples = 0u, f.draw = c.draw, f.spot = cardSpot(gRes.shaded, cards, c, uint2(p));
+#ifdef VIEW_AIR
+    f.pixel = p;
+#endif
     if ((f.spot.word & 7u) == LAYER_EMPTY) return f;
     f.z = float3(c.depth, 0.0, 0.0);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
@@ -56,7 +62,14 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
     return f;
 }
 // Its light times alpha, display-linear, and its alpha.
-float4 flatLight(Flat f) { return cardLight(f.spot); }
+float4 flatLight(Flat f) {
+    float4 v = cardLight(f.spot);
+#ifdef VIEW_AIR
+    AirHead* air = viewAir();
+    v.rgb = airOnShown(air, airSum(air, float2(f.pixel) + 0.5, airDistance(air, f.z.x))).over(v.rgb, v.a);
+#endif
+    return v;
+}
 
 struct FlatFold {
     float3 light[4];
@@ -141,10 +154,11 @@ void flatsOver(int2 p, inout uint4 words[4]) {
         if ((fold.changed >> s & 1u) == 0u) continue;
         const uint4 w = words[s];
         const float4 ow = float4(unpackHalf2(w.x), unpackHalf2(w.y));
-        const float3 l = float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
+        const float2 last = unpackHalf2(w.w);
+        const float3 l = float3(unpackHalf2(w.z), last.x);
         const float left = fold.left[s];
         const float3 o = fold.light[s] + left * ow.rgb, r = left * l;
-        words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, left * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
+        words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, left * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, left * left * last.y));
     }
 }
 // Where the pixel has a list they join it, in any order: how many links they add. They take the places that are left

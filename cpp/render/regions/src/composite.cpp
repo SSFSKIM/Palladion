@@ -146,7 +146,7 @@ constexpr Cost::Fs texel_price(gpu::DeviceClass c, U closes) {
 }
 
 // The view's components that a step reads: its two pictures, its edges and its samples.
-constexpr U kStepComponents[] = {0, 1, 2, 4};
+constexpr U kStepComponents[] = {0, 1, 2, 3};
 
 // A step's overlay, by component: a use of all of them would bind a tiled overlay's two slots as one split product.
 void overlay_uses(std::vector<UseTemplate>& to, const NodeShape& node, U element, U link = 0) {
@@ -306,13 +306,11 @@ void upload(const CpuContext& c) {
   if (auto* counts = CounterScope::current()) counts->composite_stream_bytes += table_bytes + tile_bytes;
 }
 
-// How many edge pixels' samples the store bound to this use of the pass holds, and compose_step.slang's SENT_KEPT.
-constexpr U kSentKept = 1u << 31;
+// How many edge pixels' samples the store bound to this use of the pass holds.
 U store_records(const RecordContext& c, U use) {
   if (use == RecordContext::kNoUse) return 0;  // refused
   const auto& store = c.graph.uses[c.graph.passes[c.pass].firstUse + use];
-  const U count = U(std::min<Address>(kSentKept - 1, c.graph.slots[store.slot].bytes / 64));
-  return count | (static_cast<const CompositeFrame*>(c.frame)->sent_kept() ? kSentKept : 0);
+  return U(std::min<Address>(UINT32_MAX, c.graph.slots[store.slot].bytes / 64));
 }
 
 void record(RecordContext& c) {
@@ -350,8 +348,8 @@ void record(RecordContext& c) {
     p.ow = c.handle(*e, view(0));
     p.s = c.handle(*e, view(1));
     p.edge = c.handle(*e, view(2));
-    p.samples = c.address(*e, view(4));
-    p.records = store_records(c, c.use(view(4)));
+    p.samples = c.address(*e, view(3));
+    p.records = store_records(c, c.use(view(3)));
   }
   if (const U o = element(inputs[1].size(), k); there(c, SlotRef::input(1, std::int32_t(o), OverlayPixels))) {
     p.flags |= HasOverlay;
@@ -471,7 +469,7 @@ void views_record(U views, RecordContext& c) {
     for (U step = k; step < end; ++step) {
       StepPush p{own(ViewsSteps) + (step - k) * sizeof(StepRef), 0, {}};
       if (there(c, view(step, 0)))
-        p.step = {c.address(*e, view(step, 4)), 0, 0, 0, store_records(c, c.use(view(step, 4))), 1,
+        p.step = {c.address(*e, view(step, 3)), 0, 0, 0, store_records(c, c.use(view(step, 3))), 1,
                   c.handle(*e, view(step, 0)), c.handle(*e, view(step, 1)), c.handle(*e, view(step, 2))};
       const OverlayAddress ink = overlay_of(c, *e, element(node.inputs[1].size(), step));
       p.step.overlay = ink.pixels;
@@ -609,10 +607,9 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
     const auto scene_card = [](const scene::Card& card) {
       return card.domain == schema::RadiometricDomain::SceneReferred && card.content && !card.content->draws.empty();
     };
-    if (std::ranges::any_of(d.scene3->runs, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
+    if (d.scene3->lights_air() || std::ranges::any_of(d.scene3->runs, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
       throw std::invalid_argument("unknown view transform: " + std::string(shown));
   }
-  sent_kept_ = d.scene3 && d.scene3->sent_kept;
   // With a held screen overlay every pixel has exactly one run, even with
   // camera motion. This changes storage, not the number or order of adds.
   single_run_ = restrict && steps_ > 1 && d.overlay.size() <= 1;
@@ -728,7 +725,7 @@ void register_composite(graph::Registry& r, ViewReads views) {
   i.kind = "engine.composite";
   i.id = "motion.composite";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {kPicture, kPicking, {{kY10}, {kOverlay, kOverlayTiled}}};
+  i.forms = {kPicture, kPicking, {{kStoredView}, {kOverlay, kOverlayTiled}}};
   auto module = shaders::motion();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csComposite", i.id},

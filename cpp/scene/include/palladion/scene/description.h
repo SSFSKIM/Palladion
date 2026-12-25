@@ -511,6 +511,29 @@ struct Card {
   Hash leaf;
 };
 
+/// Light or mist in the air, whose sum along any line of sight a formula gives (shaders/view3d/air.slang): a glow, a
+/// haze, a ball of a cloud. No FrameSnapshot holds one. Each is a simple shape in a space of its own, which `pose` places:
+/// Ball: (1 - r^2)^2 within the unit ball. Halo: 1 / (r^2 + a^2) there, less its value at the rim, a = shape[0]. Haze:
+/// everywhere, even; or where shape[0], its height in metres, is over 0, as thick at the pose's place and below, and
+/// above it thinning along the pose's third axis, to 1/e at that height.
+/// Two go along the third axis from 0 to 1, times (1 - z^2)^2, and are light alone. Cone: round it, r = a at 0 and 1 at 1
+/// between them, a = shape[0], (1 - (d/r)^2)^2 / r^2 at the distance d from the axis; a beam where a is 1. Shaft: from -1 to 1 along
+/// the other two axes, with sides that rise smoothly within shape[0] of them.
+struct Density {
+  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4 };
+  Kind kind = Kind::Ball;
+  /// Mist covers what lies behind it, in its colour. Light only adds its own.
+  bool covers = false;
+  schema::RadiometricDomain domain = schema::RadiometricDomain::SceneReferred;
+  Vec3 color{};      // linear: the radiance of something that emits it, or what is shown if display-referred
+  /// Of light, how much of its colour a line of sight through the middle gets; of mist, its optical depth there. Of a
+  /// Haze, optical depth a metre.
+  float amount = 0;
+  std::array<float, 2> shape{};
+  std::vector<Pose> pose;  // per shutter step
+  std::uint32_t entity = 0;
+};
+
 struct CameraStep {
   Mat4 view_from_world{};
   schema::Projection projection = schema::Projection::Perspective;
@@ -570,15 +593,24 @@ struct Scene3 {
   std::vector<Placed> runs;
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
+  std::vector<Density> densities;
+  /// The frame's look, where the view develops light because of them (develops), else Film.
+  schema::Look air_look = schema::Look::Film;
   /// Of three steps the second lies in the middle of the shutter, between the two moments that the frame is described at
   /// (moments.h, with_middle).
   bool middle = false;
-  /// The frame's view keeps, beside each pixel's light, at how much of the pixel it was sent (root I4's C) in the fourth
-  /// channel of S: for a frame whose light isn't all sent by what covers. No frame with it goes through engine.shutter,
-  /// which has the cover there.
-  bool sent_kept = false;
   Hash hash;
 
+  /// Whether a frame with it has a 3D picture.
+  bool shows() const { return !runs.empty() || !cards.empty() || !densities.empty(); }
+  bool lights_air() const {
+    return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.domain == schema::RadiometricDomain::SceneReferred; });
+  }
+  /// Whether the view has to develop light by itself: theirs, over a bare background, or a lit thing's behind light that is
+  /// shown as it is.
+  bool develops() const {
+    return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.domain == schema::RadiometricDomain::SceneReferred || !a.covers; });
+  }
   void add(std::shared_ptr<const Run3> run) {
     const std::uint32_t first = draw_count;
     draw_count += std::uint32_t(run->draws.size());
@@ -689,6 +721,26 @@ struct Around {
   Hash hash;
 };
 
+/// One sample of a column of a SampledField (package.fbs), as a shader reads it: a texture of its grid (eval::GridTexture).
+struct FieldSample {
+  Hash hash;                  // of its values, their width and its grid's shape; what a frame's hash holds of it
+  Hash resource;              // where the values lie, in no hash: a ColumnData of the package
+  std::uint64_t first = 0;    // and there, its first number
+  std::uint8_t bits = 32;     // to a number there: 16, 32 or 64
+  std::uint8_t width = 1;     // numbers to a place, 1 to 4
+  std::array<std::uint32_t, 3> count{1, 1, 1};  // places along each axis
+  std::uint32_t across = 1;   // GridTexture's
+};
+/// The textures that a field of a shader which is a Field1, Field2 or Field3 has, in their order: the sample at or before
+/// the frame's moment, the one after it, then of the flow or the rate at each. One that nothing reads is the first again.
+inline constexpr std::uint32_t kFieldTextures = 4;
+/// How a field is read (its word after its axes, shader.slang Grid): what lies between the two samples, in the two lowest
+/// bits, then what its numbers are, then for each axis two bits of what lies past its ends (Spread).
+enum FieldForm : std::uint32_t { kFieldStill = 0, kFieldMixed = 1, kFieldCubic = 2, kFieldFollowed = 3, kFieldNearest = 4, kFieldLight = 8, kFieldEncoded = 16, kFieldPast = 5 /* the shift */ };
+/// The words of one with `axes` axes: each axis' count, each one's first place, each one's step, then the form, the share of
+/// the way from the first sample to the second, the seconds between them, and FieldSample::across.
+constexpr std::uint32_t field_words(std::uint32_t axes) { return 3 * axes + 4; }
+
 /// A shader of the package as a frame calls it (package.fbs Shader): its code by name, and what its Params holds.
 struct ShaderCall {
   schema::ShaderPoint point = schema::ShaderPoint::FrameEffect;
@@ -697,13 +749,15 @@ struct ShaderCall {
   /// Its random numbers' only source, whatever its values are (hashes.h shader_seed).
   std::uint32_t seed = 0;
   /// The fields that hold numbers, in the order of Params, one 32-bit word a number (eval::field_bits), held to the range
-  /// the field states. A colour as the scene gives it, sRGB-encoded.
+  /// the field states. A colour as the scene gives it, sRGB-encoded. After all of them the words of the fields that are
+  /// numbers on a grid (field_words), in that order too.
   std::vector<std::uint32_t> values;
   /// The textures and the samplers, likewise. A texture is an image of the package by its resource's hash, or what another
   /// shader makes.
   struct Texture {
-    Hash image;  // zero where `made` is there
+    Hash image;  // zero where one of the others is there
     std::shared_ptr<const ShaderCall> made;
+    std::shared_ptr<const FieldSample> sample;  // kFieldTextures of them for a field that is numbers on a grid
   };
   struct Sampler {
     bool smooth = true;
@@ -828,6 +882,7 @@ class DescriptionBuilder {
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
             std::uint32_t entity = 0, bool still = false);
+  void density(Density d);
   /// The next layer in the world, from the back, with a content made before (one may stand in many frames).
   void world_layer(SeenLayer l);
   /// The same with its content given: draws that are Direct, in paint order, and their groups.
