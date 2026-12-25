@@ -58,7 +58,10 @@ endfunction()
 # <target> is a static library linking pld_gpu (not pld_rhi), whose header <target>.h (include as
 # "palladion/shaders/<target>.h") declares `std::shared_ptr<const palladion::gpu::ShaderModule> <namespace>::<module>()`
 # for each module: SPIR-V and Metal text, the entry points, no bind-group layout. NO_CONTRACT pins floating-point
-# contraction off in both and sets the modules' noContract mark; `//! mutation-safe` in a module sets its mutationSafe
+# contraction off in both and sets the modules' noContract mark. Every module whose numbers reach a picture has it: NVIDIA's
+# driver compiles a pipeline that runs often again in the background, and the second version of a kernel without it fuses
+# other products with their sums, so the same frame came out with other bytes some seconds after a process began
+# (EveryKernelOfAFrameRoundsEachOperationByItself holds the registry to it). `//! mutation-safe` in a module sets its mutationSafe
 # mark. shaders/gpu is on the include path (`import palladion.gpu.table;`), then each directory INCLUDES names.
 set(PLD_SHADERS_GPU "${CMAKE_SOURCE_DIR}/shaders/gpu" CACHE INTERNAL "")
 

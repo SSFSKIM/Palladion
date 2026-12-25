@@ -297,6 +297,9 @@ float3 positionAt(uint a, uint j) {
     return float3(asfloat(gExpr.outw[o]), asfloat(gExpr.outw[o + 1u]), asfloat(gExpr.outw[o + 2u]));
 }
 
+// The cross product, written out: a driver may fuse inside an intrinsic, which no mark forbids (gpu.h noContract).
+float3 crossOf(float3 a, float3 b) { return float3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+
 // The orientation of the domain: -1 where exactly one of u and v runs backwards (a surface), or where u
 // does (a curve). Winding and fallback normals follow the parameters' directions, not the grid's.
 float orientation(bool surface) {
@@ -340,7 +343,7 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
                     if (!okp || !okq) continue;
                     uint jp = uint(p.y) * gu + uint(p.x), jq = uint(q.y) * gu + uint(q.x);
                     if (((gExpr.outw[f + jp] | gExpr.outw[f + jq]) & kFlagPosition) != 0u) continue;
-                    sum += cross(positionAt(a, jp) - P, positionAt(a, jq) - P);
+                    sum += crossOf(positionAt(a, jp) - P, positionAt(a, jq) - P);
                 }
             } else if (grid && !surface && gu > 1u) {
                 // A curve: from the previous sample to the next, either end standing in at the ends.

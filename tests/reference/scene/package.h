@@ -29,6 +29,8 @@ struct Reading {
   /// pixels. No error holds it: at a sharp edge it is as many times 255 codes, times the contrast.
   std::size_t traced = 0;
   double traced_departure = 0;
+  /// With Choices::all_light, the fills that the author stated, which are left out.
+  std::vector<std::string> stated_fills;
 };
 
 struct Choices {
@@ -37,6 +39,7 @@ struct Choices {
   bool fill_whole = false;  // Fill::whole
   double sky_sent_on = 0.5; // send_on's share; engines before c5/light-50 have 0
   int mirror_steps = 0;     // World::steps
+  bool all_light = false;   // World::all_light: no fill, and a sky sends nothing on
   bool grid = false;        // a formula as the triangles its u_samples by v_samples make, not as itself
   int finer = 1;            // a formula's triangles this many times closer together than they need be
   // What the frame is drawn at: how fine a formula's triangles must be.
