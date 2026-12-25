@@ -283,7 +283,7 @@ def _silences(sounds: list[Sound], until: float | None) -> list[Sound]:
     """With what lies between: a gap too short to be heard belongs to the sound before it."""
     out, at = [], 0.0
     for s in sounds:
-        if s.start - at > .06:
+        if s.start - at > .04:
             out.append(Sound("-", at, s.start, loud=0.0))
         elif out and s.start > at:
             out[-1] = replace(out[-1], end=s.start)
@@ -314,35 +314,41 @@ def loudness(pcm: bytes, rate: int, channels: int = 1):
 
 
 def heard(sounds: list[Sound], level) -> list[Sound]:
-    """The sounds with how loud each is in the voice, and those that shut the lips at the moment in which it is quietest near where they are said to be:
-    letters' times are right to some hundredths of a second, and a mouth that is shut a frame too late is seen."""
+    """The sounds as the voice has them: how loud each is; no silence between two words where the voice goes on; and "p" and "b" while the voice is shut
+    off, for letters' times are right to some hundredths of a second, and lips that close a frame too late are seen."""
     if level is None:
         return [replace(s, loud=0.0 if s.name == "-" else 1.0 if s.stress == 1 else .8) for s in sounds]
-    out = list(sounds)
+    out: list[Sound] = []
+    over = lambda a, b: level[max(int(a * RATE), 0):max(int(b * RATE), int(a * RATE) + 1)]  # noqa: E731
+    for s in sounds:
+        if s.name == "-" and out and s.end - s.start < .16 and len(part := over(s.start, s.end)) and np.median(part) > .3:
+            out[-1] = replace(out[-1], end=s.end)
+        else:
+            out.append(s)
     for i, s in enumerate(out):
-        if s.name in ("P", "B", "M") and 0 < i:
-            a, b = int((s.start - .05) * RATE), int(s.end * RATE) + 1
-            a = max(a, int((out[i - 1].start + .02) * RATE), 0)
-            part = level[a:b]
-            if s.name != "M" and len(part) > 2:  # its closure: the quietest three in a row
-                k = a + int(np.argmin(np.convolve(part, np.ones(3), "valid")))
-                start, end = k / RATE - .005, max(k / RATE + .03, min(s.end, k / RATE + .06))
-                if start > out[i - 1].start + .015 and (i + 1 == len(out) or end < out[i + 1].end - .015):
-                    out[i - 1] = replace(out[i - 1], end=start)
-                    out[i] = replace(s, start=start, end=end)
-                    if i + 1 < len(out):
-                        out[i + 1] = replace(out[i + 1], start=end)
-
-    def at(s):
-        part = level[int(s.start * RATE):max(int(s.end * RATE), int(s.start * RATE) + 1)]
-        return float(part.max()) if len(part) else 0.0
-
-    return [replace(s, loud=0.0 if s.name == "-" else at(s)) for s in out]
+        if s.name in ("P", "B") and 0 < i < len(out) - 1:
+            before, after = out[i - 1], out[i + 1]
+            a = max(int((s.start - .07) * RATE), int((before.start + .5 * (before.end - before.start)) * RATE) if before.name != "-" else 0)
+            part = level[a:int(min(s.end + .01, after.end - .02) * RATE) + 1]
+            if len(part) < 3:
+                continue
+            k = int(np.argmin(part))
+            shut = part < part[k] + .15
+            first = last = k
+            while first and shut[first - 1]:
+                first -= 1
+            while last + 1 < len(part) and shut[last + 1]:
+                last += 1
+            start, end = max((a + first) / RATE, (a + last) / RATE - .12), (a + last + 1) / RATE  # it opens as the voice comes back
+            start = min(start, end - .045)
+            if start > before.start + .01 and end < after.end - .01:
+                out[i - 1], out[i], out[i + 1] = replace(before, end=start), replace(s, start=start, end=end), replace(after, start=end)
+    return [replace(s, loud=0.0 if s.name == "-" else float(part.max()) if len(part := over(s.start, s.end)) else 0.0) for s in out]
 
 
 # -- of a narration ---------------------------------------------------------------------------------------------------------------------------------
-def of(narration, *, english: bool | None = None) -> list[Sound]:
-    """The sounds of a narration, by its letters' times where the store has them, and by its audio."""
+def of(narration, *, english: bool | None = None) -> tuple[list[Sound], np.ndarray]:
+    """The sounds of a narration, by its letters' times where the store has them, and by its audio; and how loud it is, `RATE` times a second."""
     from palladion.narration.narration import SPEECH_DURATION
 
     entry = narration.entry
@@ -359,7 +365,11 @@ def of(narration, *, english: bool | None = None) -> list[Sound]:
     if wav is not None and len(wav) > 44:
         channels, rate = struct.unpack("<HI", wav[22:28])
         level = loudness(wav[44:], rate, channels)
-    return heard(spoken(speech["words"], letters, english=english, until=until), level)
+    out = heard(spoken(speech["words"], letters, english=english, until=until), level)
+    if level is None:  # a rehearsal is silent: as loud as its sounds are said to be
+        t = np.arange(int(until * RATE) + 1) / RATE
+        level = np.array([s.loud for s in out] or [0.0])[np.clip(np.searchsorted([s.start for s in out], t, "right") - 1, 0, None)]
+    return out, level
 
 
 def _read(store, blob: str) -> bytes | None:

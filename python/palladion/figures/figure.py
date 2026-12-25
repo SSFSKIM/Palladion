@@ -1049,7 +1049,7 @@ def spoken(figure: "Figure", line, *, push: float = 1.0, beats: float = 1.0, eng
     from palladion.narration import sounds
     from palladion.rig.speech import Spoken
 
-    return Spoken(sounds.of(line, english=english), line.text.split(), figure._controls.shapes["mouth"], figure.seed, push=push, beats=beats, hears=hears)
+    return Spoken(*sounds.of(line, english=english), line.text.split(), figure._controls.shapes["mouth"], figure.seed, push=push, beats=beats, hears=hears)
 
 
 def darts(seed, seconds):

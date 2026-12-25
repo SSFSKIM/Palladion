@@ -29,15 +29,15 @@ PARTS = {"jaw": ("jawOpen", "jawForward"), "width": ("mouthStretch", "mouthNarro
          "seal": ("mouthPress", "mouthClose", "mouthRollUpper", "mouthRollLower")}
 _PART = {n: k for k, part in PARTS.items() for n in part}
 #: How long before and after a sound each part is still drawn by it, in seconds.
-REACH = {"jaw": (.060, .070), "width": (.095, .070), "seal": (.024, .026), "lips": (.045, .050)}
+REACH = {"jaw": (.050, .060), "width": (.095, .070), "seal": (.024, .026), "lips": (.045, .050)}
 #: How much before it is heard a sound is seen.
 LEAD = .030
 
 #: Each sound's shape, and its hold on jaw, width, lips and seal.
 SHAPES: dict[str, tuple[dict, tuple]] = {
     "-": ({}, (.45, .35, .5, .5)),
-    "AA": ({"ah": 1.0}, (1.6, .7, 1.0, 1.0)), "AE": ({"eh": .75, "ah": .45}, (1.5, .9, 1.0, 1.0)), "AH": ({"uh": 1.0}, (1.0, .3, .8, 1.0)), "AO": ({"aw": 1.0}, (1.4, 1.6, 1.0, 1.0)),
-    "EH": ({"eh": 1.0}, (1.2, .8, 1.0, 1.0)), "ER": ({"er": 1.0}, (1.0, 1.1, .8, 1.0)), "IH": ({"ee": .5, "eh": .4}, (1.0, .7, .9, 1.0)), "IY": ({"ee": 1.0}, (1.2, 1.3, 1.0, 1.0)),
+    "AA": ({"ah": 1.0}, (2.6, .7, 1.0, 1.0)), "AE": ({"eh": .75, "ah": .45}, (2.4, .9, 1.0, 1.0)), "AH": ({"uh": 1.0}, (1.6, .3, .8, 1.0)), "AO": ({"aw": 1.0}, (2.2, 1.6, 1.0, 1.0)),
+    "EH": ({"eh": 1.0}, (2.2, .8, 1.0, 1.0)), "ER": ({"er": 1.0}, (1.4, 1.1, .8, 1.0)), "IH": ({"ee": .5, "eh": .4}, (1.0, .7, .9, 1.0)), "IY": ({"ee": 1.0}, (1.2, 1.3, 1.0, 1.0)),
     "UH": ({"oo": .5, "uh": .5}, (1.0, 1.1, .8, 1.0)), "UW": ({"oo": 1.0}, (1.3, 2.0, 1.0, 1.0)), "UE": ({"oo": .9}, (1.3, 2.0, 1.0, 1.0)),
     **dict.fromkeys(("M", "B", "P"), ({"mm": 1.0}, (2.5, .15, 3.0, 14.0))), **dict.fromkeys(("F", "V"), ({"ff": 1.0}, (1.8, .25, 3.0, 8.0))),
     **dict.fromkeys(("S", "Z"), ({"ss": 1.0}, (2.2, .45, 1.0, 1.0))), **dict.fromkeys(("T", "D", "N"), ({"ss": .5, "ll": .4}, (1.0, .15, .5, .8))),
@@ -95,8 +95,13 @@ def _near(t, a, b, before, after):
     return np.exp(-d * d)
 
 
-def lips(sounds: Sequence, shapes: Mapping[str, Mapping[str, float]], t, push: float = 1.0) -> dict[str, np.ndarray]:
-    """The mouth's controls at each moment of `t`, seconds of the voice, by the figure's own `shapes`; and "talk", how much of it is the line's."""
+def lips(sounds: Sequence, level, shapes: Mapping[str, Mapping[str, float]], t, push: float = 1.0) -> dict[str, np.ndarray]:
+    """The mouth's controls at each moment of `t`, seconds of the voice, by the figure's own `shapes`; and "talk", how much of it is the line's.
+    The jaw goes down as far as the voice is loud (`level`, `narration.sounds.RATE` times a second)."""
+    from palladion.narration.sounds import RATE
+
+    wide = np.exp(-.5 * (np.arange(-12, 13) / 4.0) ** 2)
+    loud = np.interp(t + LEAD, np.arange(len(level)) / RATE, np.convolve(level, wide / wide.sum(), "same"), left=0.0, right=0.0)
     names = list(dict.fromkeys(n for s in sounds for shape in SHAPES[s.name][0] for n in shapes.get(shape, {})))
     over = {n: np.zeros(len(t)) for n in names}
     under = {k: np.full(len(t), 1e-3) for k in REACH}
@@ -117,7 +122,7 @@ def lips(sounds: Sequence, shapes: Mapping[str, Mapping[str, float]], t, push: f
         for word, share in shape.items():
             for n, v in shapes.get(word, {}).items():
                 part = _PART.get(n, "lips")
-                over[n] += near[part] * share * v * (far if part != "width" else 1 + .4 * (far - 1)) * (push if part != "seal" else 1.0)
+                over[n] += near[part] * share * v * (.5 + .55 * loud if part == "jaw" else 1 + .4 * (far - 1) if part == "width" else far) * (push if part != "seal" else 1.0)
         if s.name != "-":
             talk = np.maximum(talk, _near(t, s.start - LEAD, s.end - LEAD, .12, .16))
     return {n: v / under[_PART.get(n, "lips")] for n, v in over.items()} | {"talk": talk}
@@ -196,12 +201,12 @@ class Spoken:
     RATE = 120
     BEFORE, AFTER = .6, 1.6
 
-    def __init__(self, sounds, words, shapes, seed: int, *, push: float = 1.0, beats: float = 1.0, hears: bool = False):
+    def __init__(self, sounds, level, words, shapes, seed: int, *, push: float = 1.0, beats: float = 1.0, hears: bool = False):
         self.sounds, self.long = sounds, max((s.end for s in sounds), default=0.0)
         n = math.ceil((self.long + self.BEFORE + self.AFTER) * self.RATE) + 1
         t = np.arange(n) / self.RATE - self.BEFORE
         self.phrases = phrases(sounds, words)
-        got = hearer(self.phrases, t, seed, beats) if hears else lips(sounds, shapes, t, push) | speaker(self.phrases, t, seed, beats)
+        got = hearer(self.phrases, t, seed, beats) if hears else lips(sounds, level, shapes, t, push) | speaker(self.phrases, t, seed, beats)
         self.names = [k for k, v in got.items() if np.any(np.abs(v) > 1e-6)]
         self.rows = np.stack([got[k] for k in self.names], 1) if self.names else np.zeros((n, 0))
         self.rows[-1] = 0.0
