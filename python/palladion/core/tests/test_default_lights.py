@@ -62,6 +62,41 @@ def test_no_lamp_where_light_falls_on_nothing_or_none_is_wanted():
     assert keys(surface(), fill_light=0) == [KEY + far.name for far in SETS[DEFAULT].lamps]
 
 
+@pytest.mark.parametrize("name", sorted(SETS))
+def test_a_light_by_its_name_stands_beside_lamps_of_one_s_own(name):
+    lamp_keys = [KEY + far.name for far in SETS[name].lamps]
+    alone = keys(surface(), light=name)
+    assert alone[:len(lamp_keys)] == lamp_keys and len(alone) > len(lamp_keys)
+    assert keys(surface(), Light(key="mine"), light=name) == ["mine", *alone]
+    for kind in ("sky", "environment", "fill"):  # which says what comes from all round
+        assert keys(surface(), Light(kind=kind, key="mine"), light=name) == ["mine", *lamp_keys]
+    assert keys(Camera(), light=name) == [] == keys(surface(), light=name, default_lights=False)
+
+
+def test_a_scene_says_its_light():
+    import palladion as P
+
+    def of(**kw):
+        s = P.Scene(**kw)
+        s.add(P.Mobject(surface()))
+        return [n.Key().decode() for n in wired(s.to_wire())]
+
+    assert of() == of(light=DEFAULT) != of(light="night")
+    assert of(light=None) == of(default_lights=False) == []
+    with pytest.raises(ValueError, match='"?day"?.*evening.*pink horizon.*None'):
+        P.Scene(light="noon")
+
+
+def test_clean_mathematics_is_lit_evenly_unless_the_author_says_otherwise():
+    def of(**kw):
+        s = Scene(**kw)
+        s.clean = True
+        s.add(surface())
+        return [toward(n) for n in lamps(s)]
+
+    assert of() == of(light="clean") != of(light="day")
+
+
 def toward(n) -> tuple:
     held = [p for p in (n.Properties(i) for i in range(n.PropertiesLength())) if p.Id() == fb.PropertyId.Rotation]
     if not held:  # as it is unset: straight down

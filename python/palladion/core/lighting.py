@@ -20,6 +20,16 @@ KEY = "palladion.default_light."
 LOOKS = {"film": fb.Look.Film, "vivid": fb.Look.Vivid, "soft": fb.Look.Soft}
 
 
+def light(name) -> str | None:
+    """`name` where it names a scene's light, or None."""
+    from palladion.core.default_light import SAID
+
+    if name is not None and name not in SAID:
+        raise ValueError(f"light={name!r}: a scene's light is one of " + "; ".join(f"{k!r}, {v}" for k, v in SAID.items())
+                         + "; or None, for none but the lamps you add")
+    return name
+
+
 def look(name) -> str | None:
     """`name` where it names a look, or None, which leaves the look to the film and then to "film"."""
     if name is not None and name not in LOOKS:
@@ -69,20 +79,22 @@ def lit_node(order: list[tuple[N.Node, int]]) -> N.Node | None:
     return None
 
 
-def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, frames=None) -> list[N.Node]:
-    """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root: those of
-    `default_light.DEFAULT`, and none where the scene states a lamp of any kind, shown or not (but an automatic fill:
-    DEFAULT_FILL), or holds nothing that light falls on. `frames()`: where the intervals of the timeline lie and how long it
-    is, in seconds."""
+def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, frames=None, named: str | None = None,
+                  clean: bool = False) -> list[N.Node]:
+    """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root; none where
+    it holds nothing that light falls on. Those of the set `named` (`default_light.SETS`), whatever lamps are stated beside
+    them, but nothing from all round where that is stated. With none named, and no lamp of any kind stated, shown or not,
+    `default_light.DEFAULT`'s, or where the scene is `clean`, the "clean" ones; beside a stated one an automatic fill at the
+    most (DEFAULT_FILL). `frames()`: where the intervals of the timeline lie and how long it is, in seconds."""
     from palladion.core import default_light
 
     stated = {n.light_kind for n, _ in order if isinstance(n, N.Light)}
-    if not stated:
-        out = default_light.lamps(order, default_light.SETS[default_light.DEFAULT], frames)
+    lamps = {fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball}
+    if named is not None or not stated:
+        name = named or ("clean" if clean else default_light.DEFAULT)
+        out = default_light.lamps(order, default_light.SETS[name], frames, around=not stated - lamps)
         return out if fill != 0 else [n for n in out if n.light_kind != fb.LightKind.Fill]
-    if not DEFAULT_FILL or fill == 0 or stated - {fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball}:
-        return []
-    if (lit := lit_node(order)) is None:
+    if not DEFAULT_FILL or fill == 0 or stated - lamps or (lit := lit_node(order)) is None:
         return []
     automatic = N.Light(kind="fill", key=KEY + "fill")
     automatic.site = lit.site

@@ -72,6 +72,12 @@ SETS = {
     "night": Set((Far("key", -150, 30, 2.2, (.50, .68, 1.0), .03), Far("lamp", 70, 14, .8, (1.0, .62, .30), .2)),
                  least=(.06, (.50, .65, 1.0))),
 }
+# What each looks like, for who asks for another.
+SAID = {"day": "one warm lamp from the side and a cool edge, which a lit scene has without a word",
+        "clean": "even and nearly white, as a mathematical surface on a bare page has it",
+        "evening": "a low sun, and a sky with a pink horizon",
+        "backlit": "the main lamp behind things, for leaves, fur, glass and mist",
+        "night": "blue and dim, with one warm lamp, for things that glow"}
 # The set of a scene that states no lamp.
 DEFAULT = "day"
 
@@ -80,9 +86,9 @@ FIRST = .1  # how much more the first view counts than its share of the shot: it
 LOOKS = 32  # instants that a shot is looked at
 
 
-def lamps(order: list[tuple[N.Node, int]], what: Set, frames=None, sky: bool = False) -> list[N.Light]:
+def lamps(order: list[tuple[N.Node, int]], what: Set, frames=None, around: bool = True) -> list[N.Light]:
     """The lights of `what` for the scene whose nodes `order` holds. `frames()` gives where the intervals of its timeline
-    lie, and its length, in seconds. `sky`: the scene states what comes from all round it, and the set adds none."""
+    lie, and its length, in seconds. `around`: whether the set gives what comes from all round, too."""
     lit = lit_node(order)
     if lit is None:
         return []
@@ -90,25 +96,25 @@ def lamps(order: list[tuple[N.Node, int]], what: Set, frames=None, sky: bool = F
     turn, height = _turn(views)
     out, seen = [], None
     for far in what.lamps:
-        around = turn + math.radians(far.round)
+        azimuth = turn + math.radians(far.round)
         above = min(math.radians(far.up) + (height if far.of_camera else 0.0), math.pi / 2)
-        way = np.array([math.cos(above) * math.cos(around), math.cos(above) * math.sin(around), math.sin(above)])
+        way = np.array([math.cos(above) * math.cos(azimuth), math.cos(above) * math.sin(azimuth), math.sin(above)])
         lamp = N.Light(kind="directional", angular_size=far.wide, casts_shadows=far.casts, key=KEY + far.name)
         lamp.rotation, lamp.color, lamp.illuminance = _facing(way), far.color, far.lux
         if far.casts:
             seen = _Seen(order, views) if seen is None else seen
             lamp.casts_not = seen.shuts_out(way)
         out.append(lamp)
-    if what.sky is not None and not sky:
+    if what.sky is not None and around:
         lux, over, horizon, ground = what.sky
         lamp = N.Light(kind="sky", color=over, horizon=horizon, ground=ground, casts_shadows=True, key=KEY + "sky")
         lamp.illuminance = lux
         out.append(lamp)
-    if what.least is not None and not sky:
+    if what.least is not None and around:
         lamp = N.Light(kind="fill", key=KEY + "round")
         lamp.illuminance, lamp.color = what.least
         out.append(lamp)
-    if what.sent and what.sky is None and not sky:
+    if what.sent and what.sky is None and around:
         out.append(N.Light(kind="fill", key=KEY + "sent"))
     for lamp in out:
         lamp.site = lit.site  # a report on one names the surface it is there for
@@ -375,10 +381,10 @@ def _seen_places(things: list, eyes: list) -> tuple[np.ndarray, np.ndarray]:
 DENSE = 100_000  # triangles from which a mesh is as good as its corners
 
 
-def _behind_dense(at: np.ndarray, corners: np.ndarray, cells: int = 96) -> np.ndarray:
+def _behind_dense(at: np.ndarray, corners: np.ndarray) -> np.ndarray:
     """`_behind` of a mesh of so many small triangles that each cell of a grid over it has corners, where it has anything."""
     low, high = corners[:, :2].min(axis=0), corners[:, :2].max(axis=0)
-    size = np.maximum(high - low, 1e-300)
+    size, cells = np.maximum(high - low, 1e-300), int(math.sqrt(len(corners) / 12)) + 1
     cell = np.clip((corners[:, :2] - low) / size * cells, 0, cells - 1).astype(int)
     nearest = np.full(cells * cells, -math.inf)
     by = np.argsort(corners[:, 2])
