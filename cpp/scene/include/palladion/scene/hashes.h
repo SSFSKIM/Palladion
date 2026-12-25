@@ -53,7 +53,7 @@ inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
 inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v3";
 inline constexpr std::string_view kDraw2ListDomain = "palladion.scene.draw2-list.v1";
-inline constexpr std::string_view kAroundDomain = "palladion.scene.around.v2";
+inline constexpr std::string_view kAroundDomain = "palladion.scene.around.v3";
 inline constexpr std::string_view kLitAroundDomain = "palladion.scene.sections-around.v1";
 inline constexpr std::string_view kSeenLayerDomain = "palladion.scene.seen-layer.v1";
 inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1";
@@ -234,8 +234,8 @@ Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash>
                      std::span<const std::shared_ptr<const ShaderCall>> effects = {},
                      std::span<const SeenLayer> world = {});
 
-/// H("palladion.scene.around.v2", vec(key view's digest, f32x3 origin, vec(u32 draw)), f32 weight, f32 reach,
-/// vec(three times u32 draw, f32x3 lo, f32x3 hi)).
+/// H("palladion.scene.around.v3", vec(key view's digest, f32x3 origin, vec(u32 draw)), f32 weight, f32 reach,
+/// vec(three times u32 draw, f32x3 lo, f32x3 hi), vec(u32 draw, f32x3 lo, f32x3 hi)).
 Hash around_hash(const Around& a, Bytes* preimage = nullptr);
 /// Of a frame with an Around: H("palladion.scene.sections-around.v1", sections_digest, around_hash).
 Hash digest_with(const Hash& sections, const Around& a, Bytes* preimage = nullptr);

@@ -143,6 +143,8 @@ TEST(SceneAround, AThingThatMovesIsInTheKeyViewsOfItsMove) {
     EXPECT_GT(at(*a.keys[1].seen, 1), at(*d[f], 1)) << f;
     EXPECT_LT(m.now.lo[0], -1);
     EXPECT_GT(m.now.hi[1], 1);
+    ASSERT_EQ(a.beside.size(), 1u) << "the floor it goes over";
+    EXPECT_EQ(a.beside[0].draw, 0u);
   }
   EXPECT_EQ(keys_of(*d[0]->around), keys_of(*d[59]->around)) << "a rest is lit once";
   EXPECT_EQ(keys_of(*d[120]->around), keys_of(*d[179]->around));

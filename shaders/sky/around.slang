@@ -70,7 +70,7 @@ struct CopiedThere {  // where a draw's copies stand in a key view
 static const uint kPoints = 256u;
 static const uint kMostBoxes = 1024u;
 static const uint kParts = 4u;  // the product is what an open surface's light is to be multiplied by, not that light
-static const uint kLoose = 16u;  // copies move, and nobody knows how far they reach
+static const uint kLoose = 16u;  // things move among copies, and nobody knows how far these reach
 static const uint kFront = 8u;  // the nearest see-through surfaces, which are in no key view; `now` holds what arrives at them
 static const float4 kWaits = float4(-1, 0, 0, 0), kNoLight = float4(0, 0, 0, -1);
 
@@ -355,9 +355,14 @@ float3 sideOf(float3 u, float3 v) {
 static const float kSmall = .004;  // of its distance's square its half axes' are less: it hides less than a four hundredth
 MoverWay* waysOf() { return (MoverWay*)(after(g.frame) + g.frame->box); }
 MoverBox* boxesAt(uint time) { return (MoverBox*)(waysOf() + g.frame->boxes) + time * g.frame->boxes; }
-float2 hides(MoverBox b, float3 at, float3 normal) {
+// `within`: it is in the box, which says nothing then.
+float2 hides(MoverBox b, float3 at, float3 normal, inout bool within) {
     const float3 q = float3(dot(b.row[0], float4(at, 1)), dot(b.row[1], float4(at, 1)), dot(b.row[2], float4(at, 1)));
     if (b.there == 0u || dot(b.half, b.half) < kSmall * dot(q, q)) return 0.0;
+    if (all(abs(q) <= b.half)) {
+        within = true;
+        return 0.0;
+    }
     const float3 n = float3(dot(b.row[0].xyz, normal), dot(b.row[1].xyz, normal), dot(b.row[2].xyz, normal));
     if (dot(abs(n), b.half) <= dot(n, q)) return 0.0;
     const float reach = g.frame->reach, d2 = dot(q, q);
@@ -390,7 +395,7 @@ float2 hides(MoverBox b, float3 at, float3 normal) {
     return saturate((l * l + dot(sum, n)) / (l + 1.0)) * float2(1.0, near / all);
 }
 static const float kUneven = .012;  // off the line between the two key views by so much of the half sphere, a place asks for itself
-static const float kFar = .05;      // and among copies that move, whose places nobody has here, where the two views differ by so much
+static const float kFar = .05;      // and where the boxes say nothing, where the two views differ by so much
 
 groupshared uint groupSome, groupRest, groupFirst;
 void clearEdges(uint2 group, uint at) {
@@ -647,6 +652,7 @@ struct Taken {
 struct Stood {
     float3 at[3], flat[3];
     float second;  // below 0: it has none from there
+    float apart;   // how much the light differs from the one to the other
 };
 // What of the sky a surface got while it faced elsewhere, as it faces now: by the parts of the sky's three that got through.
 float3 refaced(float3 light, float then, float now) {
@@ -688,8 +694,10 @@ Taken takenAt(uint2 id, Surface s, out Stood stood) {
     if (!first && !second) return o;
     const float ca = first ? saturate((a.found - .2) * 4.0 + .001) * (1.0 - f->weight) : 0.0, cb = second ? saturate((b.found - .2) * 4.0 + .001) * f->weight : 0.0;
     const float t = !second ? 0.0 : !first ? 1.0 : cb / (ca + cb);
-    // Among copies that move a place says itself that something came near it or went: by what it got before and after.
-    if ((f->flags & kLoose) != 0u && t > 0.0 && t < 1.0 && any(abs(a.light / a.found - b.light / b.found) > kFar)) return o;
+    // Among copies, and inside a thing's box, a place says itself that something came near it or went: by what it got before and after.
+    const float4 other = t > 0.0 && t < 1.0 ? abs(a.light / a.found - b.light / b.found) : 0.0;
+    stood.apart = max(max(other.x, other.y), max(other.z, other.w));
+    if ((f->flags & kLoose) != 0u && stood.apart > kFar) return o;
     const float u = (1.0 - t) / max(a.found, 1e-6), v = t / max(b.found, 1e-6);
     o.light = a.light * u + b.light * v, o.opens = plus(times(a.opens, u), b.opens, v);
     stood.at[0] = spot.at, stood.flat[0] = spot.flat, stood.second = t;
@@ -781,6 +789,7 @@ bool uneven(Stood s) {
         }
     if (most <= .5 * kUneven) return false;
     float2 left[3] = { float2(1.0), float2(1.0), float2(1.0) };
+    bool within = false;
     for (uint i = 0; i < words; ++i)
         for (uint bits = groupNear[i]; bits != 0u; bits &= bits - 1u) {
             const uint b = i * 32u + firstbitlow(bits);
@@ -789,12 +798,12 @@ bool uneven(Stood s) {
                 if (k != 0u && (k == 1u ? s.second == 1.0 : s.second == 0.0)) continue;
                 const MoverBox x = boxesAt(k)[b];
                 if (x.there == 2u) return true;
-                const float2 it = hides(x, s.at[k], s.flat[k]);
+                const float2 it = hides(x, s.at[k], s.flat[k], within);
                 if (x.there == 3u && it.x > 2.0 * kUneven) return true;
                 left[k] *= 1.0 - it;
             }
         }
-    return any(abs(left[0] - lerp(left[1], left[2], s.second)) > kUneven);
+    return (within && s.apart > kFar) || any(abs(left[0] - lerp(left[1], left[2], s.second)) > kUneven);
 }
 
 // The light of a surface changes little from a pixel to the next, and a key view has fewer of them than a large picture. So

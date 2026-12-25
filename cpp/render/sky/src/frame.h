@@ -60,7 +60,8 @@ static_assert(sizeof(Frame) == 144 + 384 + 8192);
 /// The shutter's moments that a view of `step`, of `steps`, shows; or all.
 std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole);
 /// What moves between a frame's key views, as boxes in the frame's space: all of them as they stand at a step of the frame, and
-/// then in the first and in the second of the key views. Past kMostBoxes those near one another are in one.
+/// then in the first and in the second of the key views; and what holds still beside them, which stands otherwise to a place on
+/// one of them. Past kMostBoxes those near one another are in one.
 std::vector<MoverBox> boxes_of(const scene::FrameDescription&, std::uint32_t step);
 /// By box, how it goes.
 std::vector<MoverWay> ways_of(std::span<const MoverBox> boxes);

@@ -396,6 +396,8 @@ Hash around_hash(const Around& a, Bytes* preimage) {
   e.f32(a.weight).f32(a.reach).count(a.moving);
   for (const Around::Moving& m : a.moving)
     for (const Around::Moving::At* x : {&m.now, &m.then[0], &m.then[1]}) e.u32(x->draw).f32s(x->lo).f32s(x->hi);
+  e.count(a.beside);
+  for (const Around::Moving::At& x : a.beside) e.u32(x.draw).f32s(x.lo).f32s(x.hi);
   return e.done();
 }
 

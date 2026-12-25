@@ -724,6 +724,9 @@ struct Around {
     bool operator==(const Moving&) const = default;
   };
   std::vector<Moving> moving;  // by the scene's order; none beside a single key view
+  /// What holds still, and one of those comes so near to that it takes light from it: what arrives at a moving thing changes by
+  /// where it is among them. In the draw's own space, by the frame's draws.
+  std::vector<Moving::At> beside;
   float reach = 0;  // metres: what stands further off takes nothing of a fill
   Hash hash;
 };

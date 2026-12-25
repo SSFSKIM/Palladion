@@ -107,7 +107,7 @@ std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole) {
   return mask;
 }
 
-std::size_t most_boxes(const scene::FrameDescription& d) { return (3 * sizeof(MoverBox) + sizeof(MoverWay)) * std::min<std::size_t>(d.around->moving.size(), kMostBoxes); }
+std::size_t most_boxes(const scene::FrameDescription& d) { return (3 * sizeof(MoverBox) + sizeof(MoverWay)) * std::min<std::size_t>(d.around->moving.size() + d.around->beside.size(), kMostBoxes); }
 
 std::vector<MoverWay> ways_of(std::span<const MoverBox> boxes) {
   const std::size_t n = boxes.size() / 3;
@@ -164,6 +164,9 @@ std::vector<MoverBox> boxes_of(const scene::FrameDescription& d, std::uint32_t s
       if (x.there && !x.endless) all.take(x.world.lo), all.take(x.world.hi);
     things.push_back(t);
   }
+  for (const At& b : d.around->beside)
+    if (const auto& w = d.scene3->draw(b.draw); !w.copied)
+      if (const Thing t = thing_at(w, step, b, d.scene3->origin); t.there && !t.endless) things.push_back({t, t, t});
   const std::size_t n = std::min<std::size_t>(things.size(), kMostBoxes);
   std::vector<MoverBox> box(3 * n);
   if (things.size() == n) {

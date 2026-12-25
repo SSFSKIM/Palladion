@@ -317,7 +317,8 @@ void put_values(const scene::FrameDescription& d, U step, bool whole, bool front
   f.reach = a.reach;
   f.flags = front ? kFront : 0;
   if (!keys) return;
-  if (std::ranges::any_of(a.moving, [&](const auto& m) { return m.now.draw != scene::KeyView::kNotThere && d.scene3->draw(m.now.draw).copied; })) f.flags |= kLoose;
+  const auto copied = [&](U draw) { return draw != scene::KeyView::kNotThere && d.scene3->draw(draw).copied; };
+  if (std::ranges::any_of(a.moving, [&](const auto& m) { return copied(m.now.draw); }) || std::ranges::any_of(a.beside, [&](const auto& b) { return copied(b.draw); })) f.flags |= kLoose;
 }
 
 void record(RecordContext& c) {

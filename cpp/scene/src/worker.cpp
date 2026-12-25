@@ -896,6 +896,48 @@ bool stands_as(const Draw3& a, const Draw3& b) {
          (!a.translucent || a.material.base_color[3] == b.material.base_color[3]);
 }
 
+struct WorldBox {
+  std::array<double, 3> lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
+  double size() const { return std::sqrt(std::pow(hi[0] - lo[0], 2) + std::pow(hi[1] - lo[1], 2) + std::pow(hi[2] - lo[2], 2)) / 2; }
+  void take(const Draw3& of, const Around::Moving::At& at) {
+    for (std::size_t step = 0; step < of.model.size(); ++step) {
+      const Pose& m = of.model.at(step);
+      for (int k = 0; k < 3; ++k) {
+        double middle = m.at[k], aside = 0;
+        for (int a = 0; a < 3; ++a) {
+          const double by = m.turn[4 * a + k];
+          middle += by * (double(at.lo[a]) + at.hi[a]) / 2, aside += std::abs(by) * (double(at.hi[a]) - at.lo[a]) / 2;
+        }
+        lo[k] = std::min(lo[k], middle - aside), hi[k] = std::max(hi[k], middle + aside);
+      }
+    }
+  }
+  bool known() const { return std::isfinite(lo[0] + lo[1] + lo[2] + hi[0] + hi[1] + hi[2]); }
+};
+/// Which of `still` one of `moving` comes near to: so near that the smaller of the two would fit a few times between them.
+std::vector<bool> near_any(std::span<const WorldBox> still, std::vector<WorldBox> moving) {
+  std::erase_if(moving, [](const WorldBox& b) { return !b.known(); });
+  const auto around = [](double size) { return 2 * size + .3; };
+  std::ranges::sort(moving, {}, [&](const WorldBox& b) { return b.lo[0] - around(b.size()); });
+  std::vector<double> size(moving.size()), first(moving.size()), last(moving.size());  // of each; where it begins to be near; and how far any up to it is
+  for (std::size_t i = 0; i < moving.size(); ++i) {
+    size[i] = moving[i].size(), first[i] = moving[i].lo[0] - around(size[i]);
+    last[i] = std::max(moving[i].hi[0] + around(size[i]), i ? last[i - 1] : -INFINITY);
+  }
+  std::vector<bool> out(still.size());
+  for (std::size_t s = 0; s < still.size(); ++s) {
+    const WorldBox& b = still[s];
+    if (!b.known()) continue;
+    const double own = b.size();
+    for (std::size_t i = std::size_t(std::ranges::upper_bound(first, b.hi[0]) - first.begin()); !out[s] && i-- > 0 && last[i] >= b.lo[0];) {
+      double gap = 0;
+      for (int k = 0; k < 3; ++k) gap += std::pow(std::max({moving[i].lo[k] - b.hi[k], b.lo[k] - moving[i].hi[k], 0.0}), 2);
+      out[s] = gap <= std::pow(around(std::min(own, size[i])), 2);
+    }
+  }
+  return out;
+}
+
 }  // namespace
 
 std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t frame,
@@ -1004,6 +1046,20 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
   };
   std::vector<Seen> seen{listed(*d.scene3, drawn)};
   for (const auto& key : scenes) seen.push_back(listed(*key->seen->scene3, key->drawn));
+  const auto box_at = [&](std::size_t k, std::uint32_t draw) {
+    Around::Moving::At to;
+    const eval::Bounds& held = seen[k].drawn[draw].box;
+    if (held.empty()) return to;
+    to.draw = draw;
+    for (int x = 0; x < 3; ++x) {
+      // Never smaller than it is.
+      to.lo[x] = std::nextafter(float(held.min[x]), -INFINITY), to.hi[x] = std::nextafter(float(held.max[x]), INFINITY);
+      if (seen[k].draw[draw]->copied) to.lo[x] = -INFINITY, to.hi[x] = INFINITY;  // how far its copies reach is known on the GPU alone
+    }
+    return to;
+  };
+  std::vector<Around::Moving::At> still;  // of the frame's draws
+  std::vector<WorldBox> stands, goes;
   std::array<std::size_t, 3> next{};
   for (;;) {
     // The next thing that any of them shows, and its draw in each that does.
@@ -1019,22 +1075,23 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
       if (is[k] != KeyView::kNotThere && same_shape(*here, *seen[k].draw[is[k]])) out->keys[k - 1].draw[is[0]] = is[k];
     if (seen.size() < 3) continue;
     const Draw3 *a = is[1] == KeyView::kNotThere ? nullptr : seen[1].draw[is[1]], *b = is[2] == KeyView::kNotThere ? nullptr : seen[2].draw[is[2]];
-    if (here && a && b && stands_as(*here, *a) && stands_as(*a, *b)) continue;
+    if (here && a && b && stands_as(*here, *a) && stands_as(*a, *b)) {
+      if (const auto at = box_at(0, is[0]); at.draw != KeyView::kNotThere) still.push_back(at), stands.emplace_back().take(*here, at);
+      continue;
+    }
     Around::Moving m;
+    WorldBox goes_through;
     for (std::size_t k = 0; k < 3; ++k) {
       if (is[k] == KeyView::kNotThere) continue;
-      const eval::Bounds& held = seen[k].drawn[is[k]].box;
-      if (held.empty()) continue;
       Around::Moving::At& to = k ? m.then[k - 1] : m.now;
-      to.draw = is[k];
-      for (int x = 0; x < 3; ++x) {
-        // Never smaller than it is.
-        to.lo[x] = std::nextafter(float(held.min[x]), -INFINITY), to.hi[x] = std::nextafter(float(held.max[x]), INFINITY);
-        if (seen[k].draw[is[k]]->copied) to.lo[x] = -INFINITY, to.hi[x] = INFINITY;  // how far its copies reach is known on the GPU alone
-      }
+      to = box_at(k, is[k]);
+      if (to.draw != KeyView::kNotThere) goes_through.take(*seen[k].draw[is[k]], to);
     }
-    out->moving.push_back(m);
+    out->moving.push_back(m), goes.push_back(goes_through);
   }
+  const auto near = near_any(stands, std::move(goes));
+  for (std::size_t i = 0; i < still.size(); ++i)
+    if (near[i]) out->beside.push_back(still[i]);
   out->hash = around_hash(*out);
   return out;
 }
