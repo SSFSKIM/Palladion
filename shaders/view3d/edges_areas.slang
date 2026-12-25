@@ -11,6 +11,7 @@ uint shownLook() { return 1u; }
 float ocioTableAt(uint i) { return 0.0; }
 #include "finished.slang"
 #include "edges.slang"
+#include "edges_plane.slang"
 
 static const float kTie = 0.02;   // and what is nearer to each other than this share of one is in front as the raster has it
 static const float kSame = 1e-5;  // nearer than this share of its depth it is in one plane, where the later drawn is in front
@@ -158,36 +159,58 @@ bool lacks(int2 p, Own own, Slot e[kSlots], uint2 behind, uint2 beside, bool end
 }
 
 // Of a surface that no sample of the pixel sees, the light of the nearest sample round it that does: one of the same draw, on
-// the surface's plane. The pixels round it are looked through from the one that the surface's places lie next to on.
-static const int2 kRound[8] = {int2(1, 0), int2(1, 1), int2(0, 1), int2(1, -1), int2(0, -1), int2(-1, 1), int2(-1, 0), int2(-1, -1)};
+// the surface's plane, that faces the same way. A narrow bevel lies as near to the face beside it as to itself, but to the
+// light it is another surface: where it is seen a few pixels on it has its light from there, and only where it is seen nowhere
+// near from the face beside it.
 static const float kLeans = 0.2;  // off that plane by at most this share of the way there: a side of the thing that leans away is another surface
-bool lent(int2 p, uint2 places, uint id, uint draw, float3 z, out uint4 words) {
+static const float kFaces = 0.95;
+static const int kFar = 2;        // pixels: hub_gear's bevels gain 1.5% more with twice this, and nothing else does
+// The normal of a triangle's own plane, as EdgePlane::flat.
+float3 flatOf(uint id) {
+    const Numbered n = numbered(id);
+    if (!hasSides(n.chunk)) return 0.0;
+    float3 p[3];
+    positionsOf(n, p);
+    const float3 flat = placeOf(n.chunk).normal(cross(p[1] - p[0], p[2] - p[0]));
+    return flat / max(length(flat), 1e-30);
+}
+bool lent(int2 p, uint2 places, uint id, uint draw, float3 z, float3 way, out uint4 words) {
     words = 0u;
     const float2 middle = middleOf(places) - 0.5;
-    const int2 way = int2(middle.x < 0.0 ? -1 : 1, middle.y < 0.0 ? -1 : 1);
-    const bool turned = abs(middle.y) > abs(middle.x);
     const int2 corner = p & ~7;
-    for (uint k = 0; k < 8; ++k) {
-        const int2 q = p + (turned ? kRound[k].yx : kRound[k]) * way;
-        if (!has(q)) continue;
-        uint its[4], whom = 4u;
-        seenAt(q, its);
-        float best = 1e9;
-        [ForceUnroll] for (uint s = 0; s < 4; ++s) {
-            const float2 at = float2(q - p) + kEdgeSamples[s] - 0.5;
-            const float far = distance(at, middle);
-            if (far >= best || (its[s] == 0u) != (draw == kNone)) continue;
-            if (its[s] != 0u && its[s] != id) {
-                const float there = loadMS(g.depth, q, int(s));
-                if (abs(dot(z, float3(float2(p - corner) + 0.5 + at, 1.0)) - there) > kLeans * far * sideOf(there) || drawOf(g.shaded, its[s]) != draw) continue;
+    float best = 1e9, other = 1e9;
+    int2 from = 0, others = 0;
+    uint whom = 4u, whose = 4u, last = 0u;
+    bool faces = false;
+    for (int ring = 1; ring <= kFar && whom == 4u; ++ring) {
+        if (ring > 1 && draw == kNone) break;
+        for (int k = 0; k < 8 * ring; ++k) {
+            const int side = k / (2 * ring), along = k % (2 * ring) - ring;
+            const int2 q = p + (side == 0 ? int2(along, -ring) : side == 1 ? int2(ring, along) : side == 2 ? int2(-along, ring) : int2(-ring, -along));
+            if (!has(q)) continue;
+            uint its[4];
+            seenAt(q, its);
+            [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+                const float2 at = float2(q - p) + kEdgeSamples[s] - 0.5;
+                const float far = distance(at, middle);
+                if (far >= best || (its[s] == 0u) != (draw == kNone)) continue;
+                bool same = true;
+                if (its[s] != 0u && its[s] != id) {
+                    if (its[s] == last && !faces && (ring > 1 || far >= other)) continue;
+                    const float there = loadMS(g.depth, q, int(s));
+                    if (abs(dot(z, float3(float2(p - corner) + 0.5 + at, 1.0)) - there) > kLeans * far * sideOf(there) || drawOf(g.shaded, its[s]) != draw) continue;
+                    if (its[s] != last) last = its[s], faces = dot(flatOf(last), way) > kFaces;
+                    same = faces;
+                }
+                if (same) best = far, whom = s, from = q;
+                else if (ring == 1 && far < other) other = far, whose = s, others = q;
             }
-            best = far, whom = s;
         }
-        if (whom == 4u) continue;
-        words = storedWords(q, whom);
-        return true;
     }
-    return false;
+    if (whom == 4u) whom = whose, from = others;
+    if (whom == 4u) return false;
+    words = storedWords(from, whom);
+    return true;
 }
 
 // Of one that no sample near sees either, what triangleColour (shade.slang) makes of it in the middle of its places: for a
@@ -304,7 +327,7 @@ void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         Slot its = {behind, 0u, kNone, 0u, 0.0};
         [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == of) its = e[j];
         uint4 words;
-        if (lent(p, its.places, its.id, its.draw, its.z, words) || shadedThere(p, its.places, its.id, words)) ((uint4*)shares)[count + n] = words;
+        if (lent(p, its.places, its.id, its.draw, its.z, fromOctahedral(its.way & 0xffffffu, 12), words) || shadedThere(p, its.places, its.id, words)) ((uint4*)shares)[count + n] = words;
         else shares[where >> (3u * of) & 7u].places = 0u;  // nobody knows its light: the others have its places
     }
 }
