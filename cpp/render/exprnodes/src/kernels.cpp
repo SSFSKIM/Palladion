@@ -53,7 +53,7 @@ expr::EmitOptions production_emit_options() {
 
 std::string kernel_module_id(const ir::Hash& structure, const expr::EmitOptions& o) {
   std::string id = "exprnodes.kernel." + structure.hex() + ".fast" + (o.metal_fast_math ? "1" : "0") + ".deriv" +
-                   (o.derivative_stream ? "1" : "0");
+                   (o.derivative_stream ? "1" : "0") + ".nocontract";
   if (o.nonce) id += ".nonce" + std::to_string(*o.nonce);
   return id;
 }
@@ -63,7 +63,7 @@ std::string kernel_msl(const expr::Lowered& lowered, const expr::EmitOptions& op
   s = replace_once(std::move(s), "    device uint* out;\n};\n", "    device uint* out;\n" + std::string(kMslChunkWords) + "};\n");
   s = replace_once(std::move(s), "(uint3 gid [[thread_position_in_grid]], PldExprGroup constant* g [[buffer(0)]]) {\n",
                    std::string(kMslChunkEntry));
-  return s;
+  return "#pragma METAL fp contract(off)\n" + s;
 }
 
 std::shared_ptr<const gpu::ShaderModule> kernel_module(const expr::Lowered& lowered, const expr::EmitOptions& options) {
@@ -81,7 +81,7 @@ std::shared_ptr<const gpu::ShaderModule> kernel_module(const expr::Lowered& lowe
   e.pushMask = 0;
   e.pushBytes = sizeof(ExprPush);
   m->entries = {e};
-  m->noContract = false;
+  m->noContract = true;
   return m;
 }
 

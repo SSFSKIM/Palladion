@@ -4,7 +4,8 @@
 // push-constant block, followed by the chunk (kernels.h ExprPush), and moved on to the record of the surface that the
 // workgroup's unit belongs to, which it finds as bind.py's chunkUnit does (unit = base + y kFold + x, returning past the
 // end); the invocation id the walker reads is that unit's (step = unit / n; id.x = (unit % n) 64 + the thread's index in
-// its workgroup). Every arithmetic instruction, constant and control structure of the body is written exactly as there.
+// its workgroup). Every arithmetic instruction, constant and control structure of the body is written exactly as there,
+// and each result of floating-point arithmetic is decorated NoContraction (kernels.h).
 #include <bit>
 #include <cstddef>
 #include <cstring>
@@ -28,13 +29,13 @@ enum : std::uint32_t {
   OpTypeStruct = 30, OpTypePointer = 32, OpTypeFunction = 33, OpConstantTrue = 41,
   OpConstantFalse = 42, OpConstant = 43, OpFunction = 54, OpFunctionEnd = 56, OpVariable = 59, OpLoad = 61,
   OpStore = 62, OpAccessChain = 65, OpPtrAccessChain = 67, OpDecorate = 71, OpMemberDecorate = 72,
-  OpCompositeExtract = 81, OpConvertFToU = 109, OpConvertUToF = 112, OpBitcast = 124, OpFNegate = 127, OpIAdd = 128, OpISub = 130, OpIMul = 132,
-  OpUDiv = 134, OpUMod = 137, OpIsNan = 156, OpIsInf = 157, OpLogicalOr = 166, OpLogicalAnd = 167, OpLogicalNot = 168,
+  OpCompositeExtract = 81, OpConvertFToU = 109, OpConvertUToF = 112, OpBitcast = 124, OpFNegate = 127, OpIAdd = 128, OpFAdd = 129, OpISub = 130, OpFSub = 131, OpIMul = 132,
+  OpFMul = 133, OpUDiv = 134, OpFDiv = 136, OpUMod = 137, OpIsNan = 156, OpIsInf = 157, OpLogicalOr = 166, OpLogicalAnd = 167, OpLogicalNot = 168,
   OpSelect = 169, OpIEqual = 170, OpULessThan = 176, OpShiftRightLogical = 194, OpBitwiseAnd = 199,
   OpINotEqual = 171, OpLoopMerge = 246, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249,
   OpBranchConditional = 250, OpReturn = 253,
 };
-enum : std::uint32_t { DecBlock = 2, DecArrayStride = 6, DecBuiltIn = 11, DecOffset = 35 };
+enum : std::uint32_t { DecBlock = 2, DecArrayStride = 6, DecBuiltIn = 11, DecOffset = 35, DecNoContraction = 42 };
 enum : std::uint32_t { ScInput = 1, ScPushConstant = 9, ScFunction = 7, ScPhysicalStorageBuffer = 5349 };
 enum : std::uint32_t { GlslFAbs = 4, GlslFMax = 40 };
 enum : std::uint32_t { CapShader = 1, CapPhysicalStorageBufferAddresses = 5347, AddrPhysicalStorageBuffer64 = 5348 };
@@ -371,6 +372,7 @@ class Pushed final : public Target {
     code_.w.push_back(type(t));
     code_.w.push_back(r);
     code_.w.insert(code_.w.end(), args);
+    if (opc == OpFNegate || opc == OpFAdd || opc == OpFSub || opc == OpFMul || opc == OpFDiv) deco_.op(OpDecorate, {r, DecNoContraction});
     return {r, t};
   }
   V core(ExprOp op, Ty t, V a, V b) { return inst(find_lowering(static_cast<std::uint32_t>(op))->spirv, t, {a.id, b.id}); }

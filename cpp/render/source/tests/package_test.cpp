@@ -22,6 +22,7 @@
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
@@ -1086,16 +1087,25 @@ TEST(InSteps, CountsEachShotsFramesOnceAndNamesTheEarliest) {
 // stay out of the rule where the rule costs more than some 3 % of a frame, with that figure here, and then what it
 // draws is compared within a bound.
 TEST(Registry, EveryKernelOfAFrameRoundsEachOperationByItself) {
-  const std::set<std::string> known{
-      // incremental-animation: each is held to the bytes of the evaluator that it was made from, which fuses.
-      "exprnodes_fused", "overlay2d_resolve", "overlay2d_resolve_ids"};
+  const std::set<std::string> known{};
+  // What a scene brings: a surface's formula, whose kernel is made for it, and tables, which have kernels of their own.
+  eval::test::Package p;
+  p.t().root = p.frames(2);
+  p.camera();
+  p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0) * p.b.param(1));
+  auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const SceneWorkers curved(scene::OpenedScene::open(std::move(package->file), diag));
+  ASSERT_EQ(curved.brought.formulas->structures().size(), 1u);
   Parts parts;
   parts.two_views = parts.rays = true;
+  parts.rows = rows::Package::open({});
   std::set<std::string> fused;
   for (const char* overlay : {"tier0", coverage2d::kGroup}) {
     parts.overlay = overlay;
     parts.cards = parts.layers = parts.overlay != "tier0";
-    const auto registry = add_world(*make_registry(gpu::DeviceClass::VulkanCore, parts));
+    const auto registry = add_kernels(*add_world(*make_registry(gpu::DeviceClass::VulkanCore, parts)), curved.brought.formulas);
     ASSERT_TRUE(registry);
     for (const auto& i : registry->implementations())
       for (const auto& m : i->exec.modules)
