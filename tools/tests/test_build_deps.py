@@ -93,6 +93,10 @@ def test_a_change_in_one_checkout_is_rebuilt_there(tmp_path, shared):
         assert check_build_deps.foreign(d, d / "build") == [], d
 
 
+CLANG = next((c for c in ("clang++", "clang++-20") if shutil.which(c)), None)  # Ubuntu's has its version in the name
+needs_clang = pytest.mark.skipif(CLANG is None, reason="needs clang++")
+
+
 def script(p: Path, text: str) -> Path:
     p.write_text("#!/bin/sh\n" + text)
     p.chmod(0o755)
@@ -126,7 +130,7 @@ def test_a_compile_names_its_checkout_only_by_relative_paths(tmp_path):
             "-fmacro-prefix-map=../../=", f"-I{s}-other/cpp", "-I/usr/include"]
     deps, one = ["-MD", "-MT", "x.o", "-MF", "x.o.d"], ["-o", "x.o", "-c", f"{s}/cpp/x.cpp"]
     assert launched(cxx, *given, *deps, *one) == [
-        *want, *deps, "-w", "-E", "-frewrite-includes", "-o", "x.o.text.cpp", "../../cpp/x.cpp",  # the first step's
+        *want, *deps, "-Wno-everything", "-Wnonportable-include-path", "-E", "-frewrite-includes", "-o", "x.o.text.cpp", "../../cpp/x.cpp",  # the first step's
         cxx, *want, "-o", "x.o", "-c", "x.o.text.cpp"]  # what the cache is asked for
     assert not (b / "x.o.text.cpp").exists()
     for args, cwd in [((cxx, *given, *one), s),  # relative to another directory they would mean other files
@@ -134,7 +138,7 @@ def test_a_compile_names_its_checkout_only_by_relative_paths(tmp_path):
         assert launched(*args, cwd=cwd) == list(args)
 
 
-@pytest.mark.skipif(shutil.which("clang++") is None, reason="needs clang++")
+@needs_clang
 def test_a_header_that_changes_under_a_compile_stays_out_of_the_object(tmp_path):
     """Else the cache keeps the new text's object under the old text's key, and every checkout is given it."""
     s = tmp_path / "wt"
@@ -143,10 +147,10 @@ def test_a_header_that_changes_under_a_compile_stays_out_of_the_object(tmp_path)
     (s / "x.cpp").write_text('#include "h.h"\nint main() { return kValue; }\n')
     (s / "h.h").write_text("#pragma once\nconstexpr int kValue = 1;\n")
     late = script(tmp_path / "late", f"echo 'constexpr int kValue = 2;' > '{s}/h.h'\nexec \"$@\"\n")
-    args = ["clang++", "-Wall", "-Wextra", "-MD", "-MT", "x.o", "-MF", "x.o.d", "-o", "x.o", "-c", f"{s}/x.cpp"]
+    args = [CLANG, "-Wall", "-Wextra", "-MD", "-MT", "x.o", "-MF", "x.o.d", "-o", "x.o", "-c", f"{s}/x.cpp"]
     r = launch(s, late, *args, cwd=b)
     assert (r.returncode, r.stdout + r.stderr) == (0, "")
-    subprocess.run(["clang++", "x.o", "-o", "x"], cwd=b, check=True)
+    subprocess.run([CLANG, "x.o", "-o", "x"], cwd=b, check=True)
     assert subprocess.run(["./x"], cwd=b).returncode == 1
     deps = (b / "x.o.d").read_text()
     assert {"x.o:", "../../x.cpp", "../../h.h"} <= set(deps.split()) and str(s) not in deps
@@ -155,7 +159,7 @@ def test_a_header_that_changes_under_a_compile_stays_out_of_the_object(tmp_path)
     assert sorted(p.name for p in b.iterdir() if ".text" in p.name) == []
 
 
-@pytest.mark.skipif(shutil.which("clang++") is None, reason="needs clang++")
+@needs_clang
 def test_the_object_store_gives_another_checkout_the_object_and_what_was_said(tmp_path):
     """And nothing else: another text, other options or a damaged entry are compiled (here `sccache` counts them)."""
     count = script(tmp_path / "count", f"echo >> '{tmp_path}/compiled'\nexec \"$@\"\n")
@@ -163,7 +167,7 @@ def test_the_object_store_gives_another_checkout_the_object_and_what_was_said(tm
     def compiled(s: Path, *options: str) -> tuple[int, bytes, str]:
         b = s / "build/release"
         (tmp_path / "compiled").write_text("")
-        r = launch(s, count, "clang++", "-Wall", *options, "-MD", "-MT", "x.o", "-MF", "x.o.d", "-o", "x.o", "-c",
+        r = launch(s, count, CLANG, "-Wall", *options, "-MD", "-MT", "x.o", "-MF", "x.o.d", "-o", "x.o", "-c",
                    f"{s}/x.cpp", cwd=b)
         assert r.returncode == 0, r.stderr
         assert sorted(p.name for p in b.iterdir()) == ["x.o", "x.o.d"]
