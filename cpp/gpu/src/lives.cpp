@@ -1,6 +1,8 @@
 // The placement (lives.h).
 #include "lives.h"
 
+#include "core.h"
+
 #include <algorithm>
 #include <numeric>
 
@@ -18,14 +20,14 @@ uint64_t place(std::span<const Life> lives, std::span<const uint32_t> order, boo
         uint64_t at = 0, best = ~uint64_t(0), slack = ~uint64_t(0);
         for (uint32_t j : byPlace) {
             if (!meet(l, lives[j])) continue;
-            const uint64_t start = fitAt(at, l.bytes, l.align, border);
+            const uint64_t start = clearOfBorder((at + l.align - 1) / l.align * l.align, l.bytes, border);
             if (start + l.bytes <= offset[j] && offset[j] - at < slack) {
                 best = start, slack = offset[j] - at;
                 if (!closest) break;
             }
             at = std::max(at, offset[j] + lives[j].bytes);
         }
-        offset[i] = best != ~uint64_t(0) ? best : fitAt(at, l.bytes, l.align, border);
+        offset[i] = best != ~uint64_t(0) ? best : clearOfBorder((at + l.align - 1) / l.align * l.align, l.bytes, border);
         end = std::max(end, offset[i] + l.bytes);
         byPlace.insert(std::upper_bound(byPlace.begin(), byPlace.end(), offset[i], [&](uint64_t o, uint32_t j) { return o < offset[j]; }), i);
     }

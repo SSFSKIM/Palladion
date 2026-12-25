@@ -111,9 +111,9 @@ TEST(Lives, NothingLiesAcrossABorder) {
 
 struct Fixture {
     std::unique_ptr<TraceDevice> t;
-    explicit Fixture(bool queue = false, bool share = true, DeviceClass c = DeviceClass::VulkanCore) {
+    explicit Fixture(bool queue = false, bool share = true, DeviceClass c = DeviceClass::VulkanCore, uint64_t border = 0) {
         DeviceOptions o;
-        o.queueMemory = queue, o.shareMemory = share;
+        o.queueMemory = queue, o.shareMemory = share, o.textureBorder = border;
         o.budgets.frame = o.budgets.resident = o.budgets.derived = o.budgets.surface = 64 * MiB;
         o.reclaimThread = false;
         t = TraceDevice::create(c, o);
@@ -273,12 +273,13 @@ TEST(SharedMemory, ATextureThatTakesOverBeginsBehindThoseWhoHadItsBytes) {
     a.frame->release();
 }
 
-// What need says is what record takes, no two slots that live at once meet; what sharing saves of them side by side.
-uint64_t judgeLayer(const PassGraph& g, bool queue, DeviceClass c) {
-    Fixture f(queue, true, c);
+// What need says is what record takes, no two slots that live at once meet, and no texture lies across the border; what
+// sharing saves of them side by side.
+uint64_t judgeLayer(const PassGraph& g, bool queue, DeviceClass c, uint64_t border = 0) {
+    Fixture f(queue, true, c, border);
     const Reservation need = f.d().need(g), apart = needOf(g, c), least = leastOf(g, c);
     EXPECT_LE(need.scratch + need.queueScratch, apart.scratch);
-    EXPECT_LE(need.textures + need.queueTextures, apart.textures);
+    if (!border) EXPECT_LE(need.textures + need.queueTextures, apart.textures);
     EXPECT_GE(need.scratch + need.queueScratch, least.scratch);
     EXPECT_GE(need.textures + need.queueTextures, least.textures);
     Admission a = f.d().admit(f.d().frameBudget(), need);
@@ -297,6 +298,9 @@ uint64_t judgeLayer(const PassGraph& g, bool queue, DeviceClass c) {
             last[s] = int(p);
         }
     const auto size = [&](uint32_t s) { return g.slots[s].kind == SlotKind::Texture ? textureBytes(g.slots[s].texture) : g.slots[s].bytes; };
+    for (uint32_t s = 0; border && s < g.slots.size(); ++s)
+        if (g.slots[s].kind == SlotKind::Texture && last[s] >= 0)
+            EXPECT_EQ(at[s].offset / border, (at[s].offset + size(s) - 1) / border) << "texture slot " << s << " lies across a border";
     for (uint32_t s = 0; s < g.slots.size(); ++s)
         for (uint32_t u = s + 1; u < g.slots.size(); ++u) {
             if (!at[s].buffer || at[s].buffer != at[u].buffer) continue;
@@ -305,7 +309,8 @@ uint64_t judgeLayer(const PassGraph& g, bool queue, DeviceClass c) {
             EXPECT_TRUE(last[s] < first[u] || last[u] < first[s]) << "slots " << s << " and " << u << " live at once";
         }
     a.frame->release();
-    return apart.scratch + apart.textures - need.scratch - need.queueScratch - need.textures - need.queueTextures;
+    const uint64_t took = need.scratch + need.queueScratch + need.textures + need.queueTextures;
+    return apart.scratch + apart.textures - std::min(took, apart.scratch + apart.textures);
 }
 
 TEST(SharedMemory, RandomGraphsTakeWhatNeedSays) {
@@ -320,7 +325,7 @@ TEST(SharedMemory, RandomGraphsTakeWhatNeedSays) {
                 for (SlotDecl& s : g.slots)
                     if (s.kind == SlotKind::Bytes && s.memory == Memory::Scratch) s.bytes = 1 + rng() % (64 * KiB);
                 g.pieces = rng() % 2;
-                judgeLayer(g, queue, c);
+                judgeLayer(g, queue, c, seed % 2 ? 64 * KiB : 0);
             }
 }
 
@@ -342,7 +347,7 @@ TEST(SharedMemory, GraphsOfShortLivesTakeLessThanHalf) {
             }
             const PassGraph g = b.build();
             const Reservation all = needOf(g, DeviceClass::VulkanCore);
-            apart += all.scratch + all.textures, saved += judgeLayer(g, queue, DeviceClass::VulkanCore);
+            apart += all.scratch + all.textures, saved += judgeLayer(g, queue, DeviceClass::VulkanCore, seed % 2 ? 512 * KiB : 0);
         }
     EXPECT_GT(saved, apart / 2) << saved << " of " << apart;
 }
