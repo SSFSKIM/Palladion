@@ -868,12 +868,12 @@ import palladion.space;
 struct Nebula : IAlongRay {
     struct Params { [Color] float3 glow, edge; float density, drift; };
     static Along eval(Params p, Ray ray, uint seed) {
-        March m = march(ray.inBall(0.0, 1.0), 64);
-        for (int i = 0; i < 64 && m.goes; ++i) {
-            const float3 at = 2.5 * m.place + float3(0.0, 0.0, p.drift);
-            const float cloud = noise(seed, at, 2.5 * m.width, 5) - 0.3 - 0.7 * dot(m.place, m.place);
-            const float thick = 8.0 * p.density * max(cloud, 0.0);
-            m.add(thick * lerp(p.edge, p.glow, saturate(3.0 * cloud)), thick);
+        March m = march(ray.inBall(0.0, 1.0), 96);
+        for (int i = 0; i < 96 && m.goes; ++i) {
+            const float3 at = 3.0 * m.place + float3(0.0, 0.0, p.drift);
+            const float cloud = max(noise(seed, at, 3.0 * m.width, 6) - 0.25 - 0.7 * dot(m.place, m.place), 0.0);
+            const float heart = exp(-12.0 * dot(m.place, m.place));  // it glows from its middle
+            m.add(p.density * cloud * (p.edge + 6.0 * heart * p.glow), p.density * cloud);
         }
         return m.along;
     }
@@ -881,13 +881,13 @@ struct Nebula : IAlongRay {
 ```
 
 ```python
-nebula = P.ShaderVolume("space.slang", "Nebula", size=2, density=1, drift=0, glow="#ffd0a0", edge="#5a4bd6").scale(2)
+nebula = P.ShaderVolume("space.slang", "Nebula", size=2, density=7, drift=0, glow="#ff8a4a", edge="#4a5bd6").scale(2)
 scene.play(FadeIn(nebula))
 scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_time=4)
 ```
 
-- **It is an object as any other**: moved, turned, scaled, faded, copied. Its fields are numbers of its own, `nebula.density`, `nebula.animate.set(density=3)`. A field `color` is its colour; one named like something else that every object has goes into `values={"width": .1}`.
-- **`march(ray, 64)`** walks through it in 64 steps. `m.place` is where it is, in the thing's own space, and `m.add(light, takes)` says what a unit of the way there sends and how much it takes of what lies behind: `takes=0` only shines, light 0 only darkens, and by colour, `float3(.2, .5, 1)`, what comes through turns red. Too few steps look grainy; walk less far first (`ray.inBall`, `ray.inBox`, `ray.within`), then take more.
+- **It is an object as any other**: moved, turned, scaled, faded, copied. Its fields are numbers of its own, `nebula.density`, `nebula.animate.set(density=9)`. A field `color` is its colour; one named like something else that every object has goes into `values={"width": .1}`.
+- **`march(ray, 96)`** walks through it in 96 steps. `m.place` is where it is, in the thing's own space, and `m.add(light, takes)` says what a unit of the way there sends and how much it takes of what lies behind: `takes=0` only shines, light 0 only darkens, and by colour, `float3(.2, .5, 1)`, what comes through turns red. Too few steps look grainy; walk less far first (`ray.inBall`, `ray.inBox`, `ray.within`), then take more.
 - **What has a formula needs no steps**: return `Along(light, through)`, the light of the whole way and the share of what lies behind that comes through. Mist of one thickness is `exp(-thick * (ray.far - ray.near))`.
 - **`noise(seed, place, width, octaves)`** makes clouds, 0 to 1. Give it how wide a step or a pixel is there (`m.width`), in the same units, and what is too fine to see fades out in place of shimmering. It serves surfaces as well.
 - **`size=` is the box it lies in**, before it is scaled; make it as small as the thing. Without one it is everywhere, for a formula that says how far mist reaches. `detail=.5` draws what is soft at half the size, at a third of the cost.
