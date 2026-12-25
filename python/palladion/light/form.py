@@ -337,7 +337,9 @@ def strokes(grid: Grid, outlines: Sequence[list], inside: np.ndarray, brush: flo
             np.copyto(dx[y0:y1, x0:x1], -u, where=on)
             np.copyto(dy[y0:y1, x0:x1], v, where=on)  # upwards
             if fur is None:
-                np.copyto(blue[y0:y1, x0:x1], .5 + .3 * tone[q] + .12 * g, where=on)
+                # At its rim a mark is of one number: the bristles that reach the farthest there would all be of a low one, and go over by themselves.
+                within = np.clip(np.minimum((.76 - np.abs(over)) / .3, (.85 - np.abs(along)) / .15), 0, 1)
+                np.copyto(blue[y0:y1, x0:x1], .5 + .3 * tone[q] + .12 * g * within, where=on)
     # What later marks leave of one is a sliver here and there, whose middle lies far off: a line of another light. The marks beside
     # it take its place; and again, for where three of them then meet.
     for thin in (2 * int(THIN * pixels) + 1, 3) if fur is None and THIN * pixels >= 1 else ():
