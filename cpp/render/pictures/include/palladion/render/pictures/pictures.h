@@ -9,6 +9,7 @@
 
 #include "palladion/gpu/gpu.h"
 #include "palladion/ir/hash.h"
+#include "palladion/ir/resource_fn.h"
 #include "palladion/render/loop/residency.h"
 
 namespace palladion::render::pictures {
@@ -18,6 +19,7 @@ enum class Kind : std::uint8_t {
   Color,    // sRGB-encoded, with straight alpha: read as linear light. A mean is of the light, each texel counted by its alpha
   Numbers,  // as stored, 0 to 1: a mean number by number
   Cut,      // of a surface with holes where the alpha is under a threshold, two channels: the alpha, and the share of a texel's area that is no hole
+  Light,    // ImageData.halves, 3 channels: linear light, read as it is. A mean is of the light
   Normals,  // 2 rgb - 1 are unit vectors, which the texture's own texels are made to be; its copies are the means, as short as the vectors differ
 };
 
@@ -25,14 +27,14 @@ enum class Kind : std::uint8_t {
 /// `cut`, of a Cut: the least alpha that is not a hole, 1 to 255.
 gpu::TextureDesc texture(Kind kind, std::uint32_t width, std::uint32_t height);
 
-/// The bytes of that texture, as gpu::Device::stage has them: `pixels` as they are, then each copy, floor(half) of the last
+/// The bytes of that texture, as gpu::Device::stage has them: `pixels` as they are (of a Light its halves, to which an alpha of 1 is put), then each copy, floor(half) of the last
 /// on each side and never under 1. A texel of a copy is the mean of the area it covers, a texel that lies across its edge
 /// counted by its share. Where a colour's weights are all 0 it is the plain mean of the colours, so that what is wholly
 /// transparent keeps the colour beside it.
 void write(Kind kind, std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> pixels, std::span<std::byte> to, std::uint8_t cut = 0);
 
 /// By a resource's hash its bytes, which stay as long as the function does; empty for none.
-using ResourceFn = std::function<std::span<const std::uint8_t>(const ir::Hash&)>;
+using ResourceFn = ir::ResourceFn;
 
 /// The store's request for these pictures. Measuring one that is no ImageData, or larger than a device's textures, throws
 /// with its name.

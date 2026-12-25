@@ -322,7 +322,7 @@ struct Shaded {
     d.transform = {1, 0, 0, 1, 0, 0}, d.color = {0, 0, 0, 1}, d.opacity = 1, d.paint = scene::PaintKind::Shader;
     d.shader = scene::make_shader_use({std::make_shared<scene::ShaderCall>(), place, box, {}});
   }
-  std::optional<ShaderPicture> at(const scene::Affine2d& px) const { return shader_picture(d, px, 640, 360, {}); }
+  std::optional<ShaderPicture> at(const scene::Affine2d& px) const { return shader_picture(d, *d.shader, px, 640, 360, {}); }
 };
 const std::vector<scene::Vec2> kBar{{0, 0}, {40, 0}, {40, 20}, {0, 20}};
 

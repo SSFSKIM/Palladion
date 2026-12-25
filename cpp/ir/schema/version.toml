@@ -53,7 +53,15 @@
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
-# 61: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-# 62: a fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader.
-version = 62
-fingerprint = "611d2685de652a305da7d8ff35b538dc91183d9303d8cf14bde2cbd83dda81e1"
+# 61: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
+#     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
+# 62: what a film claims, and on what grounds: Composition.claims (Claim, ClaimSource, ClaimSubject, Grounds).
+# 63: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
+# 64: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
+# 65: footage: Footage, ImagePaint.footage, a shader's texture that is one, SampleTime of it.
+# 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
+#     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
+# 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
+# 68: a fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader.
+version = 68
+fingerprint = "3d96a06ce584057493c88a2998d6d300e35d9825ef5242d6e62451d7dd8b0ab7"

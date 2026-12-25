@@ -296,10 +296,10 @@ inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffs
 inline constexpr schema::PropertyId kFieldProps[] = {schema::PropertyId::FieldOffset, schema::PropertyId::FieldSoftness};
 inline constexpr schema::PropertyId kSetProps[] = {schema::PropertyId::FieldWeight};
 /// The same of a FormPaint, of its Form (whose marks are its geometry step's), of each FormLight under it, and of a FormLamp.
-inline constexpr schema::PropertyId kFormPaintProps[] = {schema::PropertyId::FillColor, schema::PropertyId::Opacity};
+inline constexpr schema::PropertyId kFormPaintProps[] = {schema::PropertyId::FillColor, schema::PropertyId::Opacity, schema::PropertyId::Shade};
 inline constexpr schema::PropertyId kFormProps[] = {schema::PropertyId::FormMelt};
 inline constexpr schema::PropertyId kLightProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LightAt, schema::PropertyId::LightSoftness};
-inline constexpr schema::PropertyId kLampProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LampReach};
+inline constexpr schema::PropertyId kLampProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LampReach, schema::PropertyId::FillColor};
 /// The same of an Edge and of each EdgePlace under it.
 inline constexpr schema::PropertyId kEdgeProps[] = {schema::PropertyId::EdgeSoftness, schema::PropertyId::Grain};
 inline constexpr schema::PropertyId kEdgePlaceProps[] = {schema::PropertyId::Translation, schema::PropertyId::EdgeSoftness};
@@ -307,8 +307,10 @@ inline constexpr schema::PropertyId kEdgePlaceProps[] = {schema::PropertyId::Tra
 inline bool is_form(schema::NodeKind k) {
   return k == schema::NodeKind::Form || k == schema::NodeKind::FormLamp || k == schema::NodeKind::FormPaint || k == schema::NodeKind::FormLight;
 }
-/// What gives a shader its fields: a ShaderValue its numbers, a SampledField the moment along its samples.
-inline schema::PropertyId given_by(schema::NodeKind k) { return k == schema::NodeKind::SampledField ? schema::PropertyId::SampleTime : schema::PropertyId::ShaderElement; }
+/// Of a Footage, for whoever shows it.
+inline constexpr schema::PropertyId kFootageProps[] = {schema::PropertyId::SampleTime};
+/// What gives a shader its fields: a ShaderValue its numbers, a SampledField the moment along its samples, a Footage that along it.
+inline schema::PropertyId given_by(schema::NodeKind k) { return k == schema::NodeKind::SampledField || k == schema::NodeKind::Footage ? schema::PropertyId::SampleTime : schema::PropertyId::ShaderElement; }
 inline constexpr schema::PropertyId kShaderProps[] = {schema::PropertyId::ShaderElement, schema::PropertyId::SampleTime};
 /// A shader of the package, or what gives one a field (package.fbs Shader).
 inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue || k == schema::NodeKind::SampledField; }
@@ -317,7 +319,7 @@ inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
          k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
           k == schema::NodeKind::FieldPaint || k == schema::NodeKind::FieldSet || k == schema::NodeKind::Table || k == schema::NodeKind::RestMesh || k == schema::NodeKind::Edge || k == schema::NodeKind::EdgePlace ||
-         is_shader(k) || is_form(k);
+         k == schema::NodeKind::Footage || is_shader(k) || is_form(k);
 }
 /// Whether a node stands before the camera in ways of its own (package.fbs Node.world): a layer.
 inline bool has_layers(const schema::Node& n) { return n.world() && n.world()->size() > 0; }
@@ -332,6 +334,11 @@ inline std::uint32_t layout_space(const schema::Composition& comp, std::uint32_t
   for (std::int32_t m = comp.nodes()->Get(n)->parent(); m >= 0; m = comp.nodes()->Get(std::uint32_t(m))->parent())
     if (std::uint32_t(m) == comp.view_group()) return std::uint32_t(m);
   return 0xFFFFFFFFu;
+}
+/// Whether two 2D nodes lie on planes that may differ: in different layers, or one in the view group and one not. Where
+/// one stands for the other is then a PlaceIn read's answer (package.fbs), and else what is between them alone.
+inline bool lie_apart(const schema::Composition& comp, std::uint32_t a, std::uint32_t b) {
+  return layer_holding(comp, a) != layer_holding(comp, b) || layout_space(comp, a) != layout_space(comp, b);
 }
 /// The Camera node a frame is seen by, the first, or -1.
 inline std::int32_t first_camera(const schema::Composition& comp) {
@@ -389,13 +396,21 @@ inline std::uint32_t material_of(const schema::Node& n) {
   const schema::Surface* s = n.kind_as_Surface();
   return s ? s->shader() : 0xFFFFFFFFu;
 }
-/// The Shader nodes that give a node its look: a surface's material, and what a path's fill and stroke use, each once.
+/// `paint_uses`, and what lies under the lights of each that is a FormPaint.
+inline std::vector<const schema::PaintUse*> paint_uses_under(const schema::Composition& comp, std::uint32_t i) {
+  std::vector<const schema::PaintUse*> out = paint_uses(*comp.nodes()->Get(i));
+  for (std::size_t k = 0, own = out.size(); k < own; ++k)
+    if (const schema::FormPaint* lit = out[k]->node() < comp.nodes()->size() ? comp.nodes()->Get(out[k]->node())->kind_as_FormPaint() : nullptr; lit && lit->base()) out.push_back(lit->base());
+  return out;
+}
+/// The Shader nodes that give a node its look: a surface's material, and what a path's fill and stroke use, by itself or under a
+/// form's lights, each once.
 inline std::vector<std::uint32_t> shaders_worn(const schema::Composition& comp, std::uint32_t i) {
   const schema::Node& n = *comp.nodes()->Get(i);
   if (const std::uint32_t material = material_of(n); material != 0xFFFFFFFFu) return {material};
   std::vector<std::uint32_t> out;
   if (n.kind_as_Path2D())
-    for (const schema::PaintUse* use : paint_uses(n))
+    for (const schema::PaintUse* use : paint_uses_under(comp, i))
       if (use->node() < comp.nodes()->size() && comp.nodes()->Get(use->node())->kind_as_Shader() && std::find(out.begin(), out.end(), use->node()) == out.end()) out.push_back(use->node());
   return out;
 }

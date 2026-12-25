@@ -161,6 +161,27 @@ void flat(Scene& x) {
   x.paint(clears, true, kWarm, kCold, 0.1);
 }
 
+/// The same shapes' paints under a lamp that goes past them, the lights taking their colours from what the paint gives.
+void lit(Scene& x) {
+  flat(x);
+  auto& nodes = x.s.pkg->composition->nodes;
+  const U lamp = x.s.form_lamp({-3, 3, 2});
+  x.s.tween(lamp, P::Translation, x.span, constant({-3, 3, 2}), constant({3, -1, 2}));
+  const U zero = x.s.b.constant(0).id, one = x.s.b.constant(1).id;
+  const U ball = x.s.form({zero, zero, zero, one}, {schema::FormPieceT{}});
+  const U stops = x.s.stop_list({{0, {1, 1, 1}}, {1, {1, 1, 1}, 0}});
+  for (U n = 0, count = U(nodes.size()); n < count; ++n) {
+    auto* path = nodes[n]->kind.AsPath2D();
+    if (!path || !path->fill_paint) continue;
+    const U paint = x.s.form_paint(ball, {0, 0, 0});
+    x.s.base(paint, P::Shade, constant({0.35, 0.3, 0.5}));
+    const U light = x.s.form_light(paint, lamp, stops, 0.4, 0.3);
+    nodes[light]->kind.AsFormLight()->on_base = true, nodes[light]->kind.AsFormLight()->strength = 1.2;
+    nodes[paint]->kind.AsFormPaint()->base = std::move(nodes[n]->kind.AsPath2D()->fill_paint);
+    x.s.paint_with(n, true, paint);
+  }
+}
+
 /// Shapes whose own coordinates are far from 0, which are drawn from a corner of theirs, a fill and a stroke.
 void distant(Scene& x) {
   using V = schema::PathVerb;
@@ -226,6 +247,10 @@ constexpr U kWide = 320, kHigh = 180;
 TEST_F(Paints, OneThatIsAGradientIsTheEnginesWhereverItStands) { expect_the_gradient(By::Slide, flat, {kWide, kHigh, 1, 3}); }
 TEST_F(Paints, AShapeFarFromItsOwnOriginKeepsItsBox) { expect_the_gradient(By::Slide, distant, {kWide, kHigh, 1, 3}); }
 TEST_F(Paints, AMovingFrameIsBlurredAsAGradients) { expect_the_gradient(By::Slide, flat, {kWide, kHigh, 4, 2}); }
+TEST_F(Paints, LampsShineOnItAsOnAGradient) {
+  expect_the_gradient(By::Slide, lit, {kWide, kHigh, 1, 3});
+  expect_the_gradient(By::Slide, lit, {kWide, kHigh, 4, 2});
+}
 TEST_F(Paints, LayersAtADistanceArePaintedToo) {
   if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   expect_the_gradient(By::Slide, deep, {kWide, kHigh, 1, 3});

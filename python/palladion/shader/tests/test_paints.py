@@ -62,6 +62,16 @@ def test_a_shape_that_enters_later_brings_its_paint_and_one_that_turns_into_anot
     assert {f for f, _ in w.uses} == {of}
 
 
+def test_lamps_shine_on_what_it_paints():
+    s, ink, lamp = pl.Scene(), hatch(), pl.Lamp((2, 2))
+    s.add(lamp, pl.Circle(fill_color=ink, fill_opacity=1).set_light(lamp))
+    s.wait(1)
+    w = Painted(s)
+    (of,) = w.shaders
+    (paint,) = {f for f, _ in w.uses if f is not None}
+    assert w.table(paint, fb.FormPaint).Base().Node() == of
+
+
 def test_a_colour_set_before_the_scene_plays_takes_its_place():
     dot = pl.Circle(fill_color=hatch(), fill_opacity=1)
     dot.set_fill(pl.RED)
