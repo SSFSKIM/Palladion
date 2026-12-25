@@ -111,6 +111,59 @@ TEST(Lights, APanelIsHeldInMetresAndLumensFromTheCamera) {
   EXPECT_EQ(m.Get(0), 3);  // its scale is of its size
 }
 
+TEST(Lights, ABallIsHeldInMetresFromTheCameraWithItsConeAndWhatItStandsIn) {
+  Package s;
+  stage(s);  // node 1 the camera, 2 the floor
+  s.base(1, P::Translation, constant({0, 0, 5}));
+  const auto lantern = s.group();
+  const auto glass = s.mesh(lantern);
+  s.mesh(0);  // not in it
+  s.base(lantern, P::Translation, constant({1, 2, 8}));
+  s.base(lantern, P::Scale, constant({2, 2, 2}));
+  const auto n = s.light(lantern, K::Ball), bare = s.light(0, K::Ball);
+  light_of(s, n).stands_in = glass;
+  s.base(n, P::Power, constant({400})), s.base(n, P::LampRadius, constant({0.25}));
+  s.base(n, P::ConeAngle, constant({1.5})), s.base(n, P::ConeSoftness, constant({0.5}));
+  s.base(bare, P::Power, constant({100}));
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto bytes = frame(*b);
+  const auto& lamps = *root(bytes).tier1()->lamps();
+  ASSERT_EQ(lamps.size(), 2u);
+  const S::Lamp& l = *lamps.Get(0);
+  EXPECT_EQ(l.kind(), K::Ball);
+  EXPECT_EQ(std::vector<std::uint32_t>(l.stands_in()->begin(), l.stands_in()->end()), (std::vector<std::uint32_t>{1}));
+  const S::LampValue& v = *l.values()->Get(0);
+  EXPECT_EQ(of(*v.at()), (Floats{1, 2, 3}));
+  EXPECT_FLOAT_EQ(v.radius(), .5f);  // as its parents make a ball
+  EXPECT_EQ(v.angle(), 1.5f);
+  EXPECT_EQ(v.softness(), .5f);
+  EXPECT_EQ(of(*v.direction()), (Floats{0, 0, 1}));
+  EXPECT_EQ(v.strength(), 400);
+  // Without a cone it has no way, and nothing shuts it in.
+  const S::LampValue& w = *lamps.Get(1)->values()->Get(0);
+  EXPECT_FALSE(lamps.Get(1)->stands_in() && lamps.Get(1)->stands_in()->size());
+  EXPECT_EQ(of(*w.direction()), (Floats{0, 0, 0}));
+  EXPECT_EQ(w.angle(), float(2 * std::numbers::pi));
+}
+
+// The cone lets out what its share says: the mean of its factor over all directions.
+TEST(Lights, AConesShareIsItsMeanOverAllDirections) {
+  for (const double angle : {.3, 1.5, 4., 6.2831})
+    for (const double soft : {0., .3, 1.}) {
+      const auto c = ir::Cone::of(angle, soft);
+      double sum = 0;
+      for (int k = 0; k < 100000; ++k) sum += c.at(-1 + (k + .5) / 50000);
+      EXPECT_NEAR(sum / 100000, c.share(), 2e-5) << angle << " " << soft;
+    }
+  const FillSurfaces on{true, {.5, .5, .5}, 12, {1, 2, 3}, 2};
+  const auto half = ir::Cone::of(std::numbers::pi, 0);
+  const auto from = [&](double away, double down) { return lands(on, {1, 2, 3 + away}, {0, 0, down}, false, &half); };
+  EXPECT_NEAR(from(1, -1), .5 / 12, 1e-15);
+  EXPECT_NEAR(from(10, -1), 1 / (16 * std::numbers::pi * 100), 1e-15);
+  EXPECT_EQ(from(10, 1), 0);
+}
+
 TEST(Lights, ALampThatMovesHoldsEachValueOnceInTheOrderOfTheSteps) {
   // Out and back within one frame: four steps over the whole of it, where the light is bright at the middle two.
   Package s;
@@ -321,6 +374,79 @@ TEST(Lights, ALookIsInTheFrameWhereLightIsAndNowhereElse) {
   }
 }
 
+/// What a frame says of its lamps and its draws: the rows, and each draw's place among them.
+struct Reach {
+  std::vector<std::array<std::uint64_t, 2>> rows;
+  std::vector<int> of;
+  friend bool operator==(const Reach&, const Reach&) = default;
+  friend void PrintTo(const Reach& r, std::ostream* o) {
+    for (const auto& row : r.rows) *o << '{' << row[0] << ',' << row[1] << '}';
+    for (const int k : r.of) *o << ' ' << k;
+  }
+};
+Reach reach_of(const Built& b) {
+  const auto bytes = frame(b);
+  const S::Tier1Section& t = *root(bytes).tier1();
+  Reach out;
+  if (t.draw_lamps())
+    for (const S::DrawLamps* r : *t.draw_lamps()) out.rows.push_back({r->lights(), r->casts()});
+  for (const S::Tier1Draw* d : *t.draws()) out.of.push_back(d->lamps());
+  return out;
+}
+
+/// A lamp's things are nodes with all that is below them. By which draws it lights and which stand in its way, a bit a lamp.
+TEST(Lights, ALampIsForSomeThingsAlone) {
+  using Ids = std::vector<std::uint32_t>;
+  const auto things = [](Ids only, Ids but = {}) {
+    auto out = std::make_unique<S::ThingsT>();
+    out->only = std::move(only), out->but = std::move(but);
+    return out;
+  };
+  // Draws: 0 the floor, 1 her head, 2 her hair in a group of its own, 3 the wall. Two lamps, of which the second is for all.
+  struct Scene {
+    Package s;
+    std::uint32_t her, floor, wall, hair, lamp, other;
+  };
+  const auto made = [&](const std::function<void(Scene&, S::LightT&)>& edit) {
+    Scene c;
+    stage(c.s);
+    c.floor = 2;  // the stage's
+    c.her = c.s.group();
+    c.s.mesh(c.her);
+    const auto strands = c.s.group(c.her);
+    c.hair = c.s.mesh(strands);
+    c.wall = c.s.mesh(0);
+    c.lamp = c.s.light(), c.other = c.s.light();
+    edit(c, light_of(c.s, c.lamp));
+    const auto b = build(c.s);
+    EXPECT_TRUE(b);
+    return b ? reach_of(*b) : Reach{};
+  };
+  const Reach none{{}, {0, 0, 0, 0}};
+  EXPECT_EQ(made([](Scene&, S::LightT&) {}), none);
+  // What it doesn't light throws no shadow of it either.
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({c.her}); }), (Reach{{{2, 2}}, {1, 0, 0, 1}}));
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({}, {c.her}); }), (Reach{{{2, 2}}, {0, 1, 1, 0}}));
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({c.her}, {c.hair}); }), (Reach{{{2, 2}}, {1, 0, 1, 1}}));
+  // Unless that is said apart: everything, or some.
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({c.her}), l.casts = things({}); }), (Reach{{{2, 3}}, {1, 0, 0, 1}}));
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({c.her}), l.casts = things({c.wall}); }), (Reach{{{2, 2}, {3, 2}, {2, 3}}, {1, 2, 2, 3}}));
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.casts = things({}, {c.wall}); }), (Reach{{{3, 2}}, {0, 0, 0, 1}}));
+  // A lamp without shadows is blocked by nothing, and nothing is told of that.
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({c.her}), l.casts_shadows = false; }), (Reach{{{2, 3}}, {1, 0, 0, 1}}));
+  // Sets that come to everything are none: a frame of them holds the bytes of one without.
+  EXPECT_EQ(made([&](Scene&, S::LightT& l) { l.lights = things({0}), l.casts = things({}); }), none);
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({c.floor, c.her, c.wall}); }), none);
+  // Ink takes no light and what casts no shadow is in no way, so neither tells of it.
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) {
+              l.lights = things({c.her});
+              c.s.pkg->composition->nodes[c.wall]->domain = S::RadiometricDomain::DisplayReferred;
+              c.s.pkg->composition->nodes[c.floor]->kind.AsSurface()->casts_shadows = false;
+            }), (Reach{{{2, 3}}, {1, 0, 0, 0}}));
+  // Of the lamps that shine in the frame alone.
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({c.her}), c.s.base(c.lamp, P::Illuminance, constant({0})); }), none);
+}
+
 TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
   struct Case {
     K kind;
@@ -347,10 +473,18 @@ TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
       {K::Sky, set(&S::LightT::automatic, true), "only a Fill can be"},
       {K::Fill, set(&S::LightT::automatic, true), "without the surfaces' mean colour"},
       {K::Fill, set(&S::LightT::area, 3.0), "and is none"},
-      {K::Directional, property(P::Power, {100}), "power is a Rectangle light's"},
+      {K::Directional, property(P::Power, {100}), "power is a Rectangle or a Ball light's"},
       {K::Rectangle, property(P::Illuminance, {3}), "its Power is, in lumens"},
+      {K::Ball, set(&S::LightT::width, 1.0), "states a size"},
+      {K::Ball, set(&S::LightT::stands_in, 99u), "stands in node 99, which there is not"},
+      {K::Rectangle, set(&S::LightT::stands_in, 0u), "which a Ball can"},
+      {K::Directional, property(P::LampRadius, {1}), "lamp_radius"},
+      {K::Rectangle, property(P::ConeAngle, {1}), "cone_angle"},
       {K::Environment, property(P::HorizonColor, {1, 1, 1}), "horizon_color is a Sky's"},
       {K::Fill, property(P::GroundColor, {1, 1, 1}), "ground_color is a Sky's"},
+      {K::Sky, [](Package& s, std::uint32_t n) { light_of(s, n).lights = std::make_unique<S::ThingsT>(); }, "it comes from all round"},
+      {K::Directional, [](Package& s, std::uint32_t n) { light_of(s, n).lights = std::make_unique<S::ThingsT>(), light_of(s, n).lights->only = {99}; }, "which there is not"},
+      {K::Directional, [](Package& s, std::uint32_t n) { light_of(s, n).casts = std::make_unique<S::ThingsT>(), light_of(s, n).casts_shadows = false; }, "what casts its shadows, and has none"},
       {K::Sky, [](Package& s, std::uint32_t) { s.light(0, K::Sky); }, "a second Sky"},
       {K::Fill, [](Package& s, std::uint32_t) { s.light(0, K::Fill); }, "a second Fill"},
       {K::Sky, [](Package& s, std::uint32_t) { s.light(0, K::Environment); }, "state one of them"},
@@ -364,6 +498,23 @@ TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
     const std::string said = refusal(s);
     EXPECT_NE(said.find(c.says), std::string::npos) << c.says << "\n  said: " << said;
   }
+}
+
+// What the schema has for later says so, whether as a value, a clip, an image or a field: nothing takes it for drawn.
+TEST(Lights, WhatNothingDrawsYetIsRefusedByName) {
+  const auto with = [](const char* says, auto&& edit) {
+    Package s;
+    stage(s);
+    const auto surface = std::uint32_t(std::find_if(s.pkg->composition->nodes.begin(), s.pkg->composition->nodes.end(), [](const auto& n) { return n->kind.type == S::NodeKind::Surface; }) - s.pkg->composition->nodes.begin());
+    edit(s, surface, *s.pkg->composition->nodes[surface]->kind.AsSurface());
+    const std::string said = refusal(s);
+    EXPECT_NE(said.find(says), std::string::npos) << says << "\n  said: " << said;
+  };
+  with("states coat, which nothing draws yet", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.base(n, P::Coat, constant({1})); });
+  with("states sheen, which nothing draws yet", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.tween(n, P::Sheen, s.frames(30), constant({0, 0, 0}), constant({1, 1, 1})); });
+  with("states light_specular, which nothing draws yet", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::LightSpecular, constant({0})); });
+  with("is a strand of hair", [](Package&, std::uint32_t, S::SurfaceT& x) { x.strand = true; });
+  with("lights_others", [](Package&, std::uint32_t, S::SurfaceT& x) { x.lights_others = 0; });
 }
 
 TEST(Lights, APanelThatItsParentsShearIsRefusedAndOneThatTheyTurnIsNot) {
@@ -503,7 +654,7 @@ TEST(Lights, MoreLampsThanAFrameHasRoomForAreRefusedByNameWhereTheyShineAtOnce) 
       continue;
     }
     const std::string said = refusal(s);
-    for (const char* what : {"is one of 9 suns and rectangles that shine at frame 0", "\"lamp0\", \"lamp1\"", "room for 8"})
+    for (const char* what : {"is one of 9 lamps that shine at frame 0", "\"lamp0\", \"lamp1\"", "room for 8"})
       EXPECT_NE(said.find(what), std::string::npos) << said;
   }
 }

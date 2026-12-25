@@ -24,6 +24,48 @@ float pld_nearest(raytracing::acceleration_structure<raytracing::instancing> sce
     default: return -1.0;
     }
 }
+// The nearest thing taken for solid from `near` on, and what it is: how far off, or less than 0; its geometry in its instance
+// and that instance's own number.
+struct Thing {
+    float at;
+    uint geometry, instance;
+};
+[ForceInline] float3 metalNearestThing(RaytracingAccelerationStructure scene, float3 from, float3 way, float near, float far, uint mask) {
+    __target_switch {
+    case metal:
+        __requirePrelude(R"(
+float3 pld_nearest_thing(raytracing::acceleration_structure<raytracing::instancing> scene, float3 from, float3 way, float near, float far, uint mask) {
+    raytracing::intersector<raytracing::instancing> i;
+    i.assume_geometry_type(raytracing::geometry_type::triangle);
+    i.force_opacity(raytracing::forced_opacity::opaque);
+    const auto hit = i.intersect(raytracing::ray(from, way, near, far), scene, mask);
+    if (hit.type == raytracing::intersection_type::none) return float3(-1.0, 0.0, 0.0);
+    return float3(hit.distance, as_type<float>(hit.geometry_id), as_type<float>(hit.user_instance_id));
+}
+)");
+        __intrinsic_asm "pld_nearest_thing($0, $1, $2, $3, $4, $5)";
+    default: return -1.0;
+    }
+}
+[ForceInline] Thing nearestThing(CastScene scene, float3 from, float3 way, float near, float far, uint mask) {
+    Thing o = { -1.0, 0u, 0u };
+    __target_switch {
+    case metal: {
+        const float3 of = metalNearestThing(scene, from, way, near, far, mask);
+        o = { of.x, asuint(of.y), asuint(of.z) };
+        return o;
+    }
+    default: {
+        RayDesc r;
+        r.Origin = from, r.Direction = way, r.TMin = near, r.TMax = far;
+        RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+        q.TraceRayInline(scene, RAY_FLAG_NONE, mask, r);
+        q.Proceed();
+        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) o = { q.CommittedRayT(), q.CommittedGeometryIndex(), q.CommittedInstanceID() };
+        return o;
+    }
+    }
+}
 [ForceInline] float nearest<let first : bool, let solid : bool = false>(CastScene scene, RayDesc r, uint mask) {
     __target_switch {
     case metal: return metalNearest(scene, r.Origin, r.Direction, r.TMax, mask, first, solid);
