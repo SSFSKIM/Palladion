@@ -867,7 +867,7 @@ Worker::StateParts Worker::state_parts() const {
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
                (s_->rerun.capacity() + s_->fresh.capacity()) * sizeof(std::uint32_t) +
                s_->hops.capacity() * sizeof(State::Hop) + (s_->opening_run.capacity() + s_->joined.capacity()) * sizeof(std::uint32_t);
-  if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(h->held3[0]) + h->held_cards.capacity() * sizeof(h->held_cards[0]);
+  if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(h->held3[0]) + h->inside3.capacity() * sizeof(h->inside3[0]) + h->held_cards.capacity() * sizeof(h->held_cards[0]);
   for (const State::Hop& h : s_->hops) out.fixed += h.run.capacity() * sizeof(std::uint32_t);  // every hop kept, planned or not
   if (s_->layers) out.fixed += s_->layers->bytes();
   if (s_->cards) out.fixed += s_->cards->bytes();
@@ -1066,6 +1066,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     ctx.steps = shutter.steps;
     ctx.resident = hold->generation.get();
     ctx.held3 = hold->held3;
+    ctx.inside3 = hold->inside3;
     ctx.held_cards = hold->held_cards;
     ctx.resident_view = &resident;
     ctx.kept = kept;

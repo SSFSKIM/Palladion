@@ -755,7 +755,10 @@ struct NodePrep : SourcePrep {
   S::LineJoin join = S::LineJoin::Miter;
   S::LineCap cap = S::LineCap::Butt;
   double miter_limit = 4.0;
-  bool double_sided = false;
+  bool double_sided = false, closed = false;  // a Surface's; closed only where it is not double_sided (inside.h)
+  Bounds closed_box;                          // of a closed one that is a side of something: round the whole; else empty
+  /// The box that the camera is in or not, of a closed one, `n`.
+  const Bounds& closed_in(const EvaluatedNode& n) const { return closed_box.empty() ? n.local_bounds : closed_box; }
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
   bool casts_shadows = false;  // a Surface or a Light: package.fbs

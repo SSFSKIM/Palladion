@@ -72,5 +72,6 @@
 #     ColorBy.of, and a Surface's SampleTime.
 # 71 (likewise): a shader's surface below Copies with values of the row, a copy's own Opacity, and a shader's surface that lets
 #     light through (no new fields).
-version = 71
+# 72 (likewise): a surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
+version = 72
 fingerprint = "fabd99af976a82efabf0e7d36055427580fac922be0a3253df35eeccd6f4673f"

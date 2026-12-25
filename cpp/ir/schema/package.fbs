@@ -1220,6 +1220,14 @@ table Surface {
   /// mirrored way towards the root by `scale_tilt`, in radians, as the scales of a hair tilt.
   strand:bool (id: 10);
   scale_tilt:double = 0.035 (id: 11);
+  /// Its triangles shut a space in, facing out. A frame whose camera is in the box round it draws both its sides, as if
+  /// double_sided were set: some of what the camera sees from, its place and its near plane, is in the box in the surface's
+  /// own space at some shutter step. From outside, an opaque one looks the same either way. Nothing where double_sided is
+  /// set, nor for the copies of a surface below a Copies, which show their outsides alone.
+  closed:bool (id: 12);
+  /// Of a closed one that is a side of something and not all of it: the box round the whole, in this surface's own space, its
+  /// lowest corner and then its highest. None: the box round the surface itself.
+  closed_box:[double] (id: 13);
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }

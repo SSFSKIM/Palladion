@@ -7059,8 +7059,48 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.035
 
+    # Its triangles shut a space in, facing out. A frame whose camera is in the box round it draws both its sides, as if
+    # double_sided were set: some of what the camera sees from, its place and its near plane, is in the box in the surface's
+    # own space at some shutter step. From outside, an opaque one looks the same either way. Nothing where double_sided is
+    # set, nor for the copies of a surface below a Copies, which show their outsides alone.
+    # Surface
+    def Closed(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # Of a closed one that is a side of something and not all of it: the box round the whole, in this surface's own space, its
+    # lowest corner and then its highest. None: the box round the surface itself.
+    # Surface
+    def ClosedBox(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # Surface
+    def ClosedBoxAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # Surface
+    def ClosedBoxLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Surface
+    def ClosedBoxIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        return o == 0
+
 def SurfaceStart(builder):
-    builder.StartObject(12)
+    builder.StartObject(14)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -7100,6 +7140,15 @@ def SurfaceAddStrand(builder, strand):
 
 def SurfaceAddScaleTilt(builder, scaleTilt):
     builder.PrependFloat64Slot(11, scaleTilt, 0.035)
+
+def SurfaceAddClosed(builder, closed):
+    builder.PrependBoolSlot(12, closed, 0)
+
+def SurfaceAddClosedBox(builder, closedBox):
+    builder.PrependUOffsetTRelativeSlot(13, flatbuffers.number_types.UOffsetTFlags.py_type(closedBox), 0)
+
+def SurfaceStartClosedBoxVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
 
 def SurfaceEnd(builder):
     return builder.EndObject()
@@ -17823,7 +17872,7 @@ class Tier1Draw(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
-    # Draw back faces too (Surface.double_sided); otherwise back faces are culled.
+    # Draw back faces too (Surface.double_sided, or closed and with the camera in it); otherwise back faces are culled.
     # Tier1Draw
     def DoubleSided(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))

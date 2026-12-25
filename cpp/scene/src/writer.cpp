@@ -22,6 +22,7 @@
 #include <utility>
 
 #include "palladion/eval/curve_clip.h"
+#include "palladion/eval/inside.h"
 #include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/trail.h"
 #include "palladion/scene/compose.h"
@@ -499,6 +500,10 @@ void Writer::sections_at(const Scene& sc) {
     camera_steps_.push_back(step);
     light_->add(origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
                 [&](std::uint32_t i) -> const eval::Mat4& { return world(at(sc, i), Reader::W9); });
+    eyes3_.push_back(eval::eye_box(n, world(at(sc, cam), Reader::W9), p.projection, e_.frame_size));
+    hold(eye3_, eyes3_.back());
+    for (Around3& c : closed3_)
+      if (const std::uint32_t i = own3_[c.own]; !c.in) c.in = eval::holds_eye(prep(i).closed_in(node(sc, i)), world(at(sc, i), Reader::W9), eyes3_.back());
   }
 }
 
@@ -3265,12 +3270,18 @@ const Standing<T>* Writer::shared(Standing<T>& held, SharedStanding<T>& all, Wor
   return &held;
 }
 
+/// Run3::serial of a run that frames share.
+static std::uint64_t next_serial() {
+  static std::atomic<std::uint64_t> serials{0};
+  return ++serials;
+}
+
 const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
   if (ctx_.held3.empty()) return nullptr;
   const auto holds = [&](std::int64_t t0, std::int64_t t1, std::int64_t& from, std::int64_t& to) { return o_.parts3.holds(x, t0, t1, from, to); };
   return shared(ctx_.held3[x], ctx_.resident->shared3[x], ctx_.counts->runs3, times_.back(), holds, [&]() -> std::optional<std::shared_ptr<const Shown3>> {
     BlockArray<Draw3> draws;
-    std::vector<Drawn3> drawn;
+    Shown3 shown;
     const Parts3::Part& p = o_.parts3.parts[x];
     draws.reserve(p.end - p.begin);
     const Scene& sc = *scenes_[0];
@@ -3296,13 +3307,48 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
         c->below = {mat4f(below(sc, i, std::uint32_t(over)))};
         d->copied = std::move(c);
       }
-      if (boxes_) drawn.push_back({i, node(sc, i).local_bounds});
+      if (boxes_) shown.drawn.push_back({i, node(sc, i).local_bounds});
+      if (prep(i).closed && !d->copied) {
+        shown.closed.push_back({std::uint32_t(draws.size()), prep(i).closed_in(node(sc, i)), world(at(sc, i), Reader::W9)});
+        if (shown.closed.size() % Shown3::kTogether == 1) shown.around.emplace_back();
+        hold(shown.around.back(), eval::world_bounds(shown.closed.back().local, shown.closed.back().world));
+      }
       draws.push_back(std::move(*d));
     }
-    static std::atomic<std::uint64_t> serials{0};
     if (draws.empty()) return nullptr;
-    return std::make_shared<const Shown3>(Shown3{make_run3(std::move(draws), {}, nullptr, ++serials), std::move(drawn)});
+    shown.run = make_run3(std::move(draws), {}, nullptr, next_serial());
+    return std::make_shared<const Shown3>(std::move(shown));
   });
+}
+
+std::shared_ptr<const Run3> Writer::seen_run3(std::uint32_t x, const Shown3& shown, std::shared_ptr<const Run3> run) {
+  std::vector<std::uint32_t> in;
+  for (std::size_t b = 0; b < shown.around.size(); ++b)
+    if (eval::meet(shown.around[b], eye3_))
+      for (std::size_t k = b * Shown3::kTogether, end = std::min(k + Shown3::kTogether, shown.closed.size()); k < end; ++k) {
+        const Closed3& c = shown.closed[k];
+        if (std::ranges::any_of(eyes3_, [&](const eval::Bounds& eye) { return eval::holds_eye(c.local, c.world, eye); })) in.push_back(c.draw);
+      }
+  if (in.empty()) return run;
+  Inside3& held = ctx_.inside3[x];
+  if (held.is(run->serial, in)) return held.run;
+  std::shared_ptr<const Run3> made;
+  {
+    SharedInside3& all = ctx_.resident->inside3[x];
+    std::lock_guard lock(all.mutex);
+    if (!all.last.is(run->serial, in)) {
+      BlockArray<Draw3> draws(run->draws.begin(), run->draws.end());
+      BlockArray<Hash> leaves(run->leaves.leaves.begin(), run->leaves.leaves.end());
+      PathHasher hasher;
+      for (const std::uint32_t k : in) draws[k].double_sided = true, hasher.add(draws[k], &leaves[k]);
+      hasher.finish();
+      all.last = {run->serial, in, make_run3(std::move(draws), std::move(leaves), nullptr, next_serial())};
+    }
+    made = all.last.run;
+  }
+  const Run3* const at = made.get();
+  held = {run->serial, std::move(in), {std::make_shared<std::shared_ptr<const Run3>>(std::move(made)), at}};  // its own hold, as shared()'s
+  return held.run;
 }
 
 const Standing<CardContent>* Writer::shared_card(const Scene& s0, std::size_t k) {
@@ -3352,6 +3398,7 @@ void Writer::tier1_opening(const Scene& s0) {
         if (at == rows3_.end()) at = rows3_.insert(at, rows3(s0, std::uint32_t(over)));
         copied3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), std::uint32_t(at - rows3_.begin()), {}});
       }
+      if (prep(i).closed && prep(i).copied < 0) closed3_.push_back({std::uint32_t(own3_.size())});
       own3_.push_back(i);
       draws.push_back(std::move(*d));
     }
@@ -3378,6 +3425,8 @@ void Writer::tier1_first() {
   poses3_.clear();
   boxes3_.clear();
   drawn_.clear();
+  for (Around3& c : closed3_) c.in = false;
+  eyes3_.clear(), eye3_ = {};
   for (Kernel3& kd : kernels3_) kd.params.clear();
   for (Shape3& s : shapes3_) s.along.clear();
   for (Rows3& r : rows3_) r.places = {e_.rows, prep(r.node).copies->places};
@@ -3388,7 +3437,7 @@ void Writer::tier1_first() {
   sky3_.clear();
   for (Run& r : runs3_)
     if (r.part >= 0 && !r.shared)
-      if (const auto& shown = shared_run3(std::uint32_t(r.part))->made) r.shared = {shown, shown->run.get()}, r.drawn = &shown->drawn;
+      if (const auto& shown = shared_run3(std::uint32_t(r.part))->made) r.shared = {shown, shown->run.get()}, r.shown = shown.get();
   shows3_ = !scene3_->cards.empty() || !scene3_->densities.empty() || sees_sky(*scenes_[0]) || std::ranges::any_of(runs3_, &Run::shows);
   if (!shows3_) return;
   if (light_) light_->clear();
@@ -3444,15 +3493,20 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   if (boxes_) {
     std::size_t j = 0;
     for (const Run& r : runs3_)
-      if (r.shared) drawn_.insert(drawn_.end(), r.drawn->begin(), r.drawn->end());
+      if (r.shared) drawn_.insert(drawn_.end(), r.shown->drawn.begin(), r.shown->drawn.end());
       else for (std::size_t k = 0; k < r.draws.size(); ++k, ++j) drawn_.push_back({own3_[j], boxes3_[j]});
   }
+  auto closed = closed3_.begin();
   for (Run& r : runs3_) {
-    if (r.shared) continue;
+    if (r.shared) {
+      r.shared = seen_run3(std::uint32_t(r.part), *r.shown, std::move(r.shared));
+      continue;
+    }
     r.leaves = BlockArray<Hash>(r.draws.size(), BlockAllocator<Hash>(memory));
     for (std::size_t j = 0; j < r.draws.size(); ++j) {
       Draw3& d = r.draws[j];
       // The steps are one where the view-relative matrices are, as the snapshot stores them (collapse).
+      if (closed != closed3_.end() && closed->own == at) d.double_sided = (closed++)->in;
       const Pose* own = poses3_.data() + at++;
       bool held = true;
       if (m > 1) {
