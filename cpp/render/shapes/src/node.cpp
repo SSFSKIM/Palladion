@@ -81,7 +81,8 @@ Fragment plan() {
   using Fs = Cost::Fs;
   Fragment f;
   f.slots = {{"records", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
-  // Provisional: a pass's fixed term is engine.rows'; a unit is 64 vertices.
+  // A pass's fixed term is engine.rows'; a unit is 64 vertices: on an L4 20 and 27 ns, and room for a slower device, of which
+  // none is measured yet.
   const auto pass = [&](const char* name, gpu::Access to, Bytes unit) {
     PassTemplate p;
     p.name = name;
