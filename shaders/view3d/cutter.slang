@@ -16,7 +16,7 @@ struct CutterPlace {
 PER_PIXEL bool inCutter(uint shape, float3 q, float3 least) {
     if (shape == 0u) return q.z > -least.z;
     if (any(abs(q) > 0.5 + least)) return false;
-    const float r = 0.5 + max(max(least.x, least.y), least.z);
+    const float r = 0.5 + max(max(least.x, least.y), shape == 2u ? least.z : 0.0);
     return shape == 1u || dot(q.xy, q.xy) + (shape == 2u ? q.z * q.z : 0.0) < r * r;
 }
 
@@ -27,15 +27,15 @@ PER_PIXEL bool inCutter(uint shape, float3 q, float3 least) {
 static const float kCutRim = 1.0 / 128.0;
 struct CutterTakes {
     float3 lo, hi;
-    float deep;   // what it must lie within its round side by, beside the rim
+    float3 deep;  // what it must lie within its round side by along each axis, beside the rim
     uint around;  // of it: 0 where the triangle doesn't go through it, else how many of the axes count
     float3 x, y;  // what a place in the cutter changes by from a pixel to the next
     PER_PIXEL bool at(float3 q) {
         if (any(q <= lo) || any(q >= hi)) return false;
         if (around == 0u) return true;
         const float3 way = around == 3u ? q : float3(q.xy, 0.0);
-        const float off = length(way);
-        return 0.5 - off - deep > kCutRim / max(off, 1e-30) * length(float2(dot(way, x), dot(way, y)));
+        const float off = length(way), by = 1.0 / max(off, 1e-30);
+        return 0.5 - off > by * (dot(abs(way), deep) + kCutRim * length(float2(dot(way, x), dot(way, y))));
     }
 };
 // `x`, `y`: likewise, of a place in the draw's own space.
@@ -49,10 +49,10 @@ PER_PIXEL CutterTakes cutterTakes(uint shape, CutterPlace to, float3 pa, float3 
     const float3 from = shape == 0u ? float3(-kFar, -kFar, 0.0) : float3(-0.5), till = shape == 0u ? float3(kFar) : float3(0.5);
     t.lo = select(bottom < from - least, from + rim, select(or(top > from + least, out_ < 0.0), float3(-kFar), float3(kFar)));
     t.hi = select(top > till + least, till - rim, select(or(bottom < till - least, out_ > 0.0), float3(kFar), float3(-kFar)));
-    t.around = 0u, t.deep = max(max(least.x, least.y), least.z);
+    t.around = 0u, t.deep = least;
     if (shape >= 2u) {
         const float3 all = float3(1.0, 1.0, shape == 2u ? 1.0 : 0.0);
-        const float r = 0.5 + t.deep;
+        const float r = 0.5 + max(max(least.x, least.y), least.z * all.z);
         if (max(max(dot(a * a, all), dot(b * b, all)), dot(c * c, all)) > r * r) t.around = shape == 2u ? 3u : 2u;
     }
     return t;

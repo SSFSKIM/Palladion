@@ -3365,7 +3365,10 @@ std::shared_ptr<const Scene3> Writer::tier1() {
       model.reserve(steps);
       for (std::size_t k = 0; k < steps; ++k) model.push_back(own[k * n]);
       d.model = std::move(model);
-      for (std::size_t k = 0; exact && k < steps; ++k) d.exact.push_back(exact[k * n]);
+      if (exact) {  // which may tell steps apart where the poses don't
+        for (std::size_t k = 0; k < m; ++k) d.exact.push_back(exact[k * n]);
+        if (std::ranges::all_of(d.exact, [&](const CutterPlace& p) { return p == d.exact[0]; })) d.exact.resize(1);
+      }
       hasher.add(d, &r.leaves[j]);
     }
     ++ctx_.counts->runs3.written;
@@ -3376,7 +3379,9 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   if (!t.runs.empty() || !t.densities.empty()) t.origin = origin_;
   if (!t.runs.empty()) {
     for (Cutter& c : cutters3_)
-      if (std::ranges::all_of(c.place, [&](const Pose& p) { return same_bits(p, c.place[0]); })) c.place.resize(1), c.exact.resize(1);
+      if (std::ranges::all_of(c.place, [&](const Pose& p) { return same_bits(p, c.place[0]); })) c.place.resize(1);
+    for (Cutter& c : cutters3_)
+      if (std::ranges::all_of(c.exact, [&](const CutterPlace& p) { return p == c.exact[0]; })) c.exact.resize(1);
     t.cutters = std::move(cutters3_);
   }
   for (Density& a : t.densities)

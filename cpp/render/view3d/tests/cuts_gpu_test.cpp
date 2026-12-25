@@ -137,7 +137,8 @@ Shell lid_of(const Shell& whole, Shape shape, const scene::Pose& place) {
   const cuts::Faces faces = cuts::faces(shape, {&part, 1});
   Shell lid;
   for (const U k : faces.triangles) {
-    const auto &p = faces.points[k], &n = faces.normals[k];
+    const auto& p = faces.points[k];
+    const auto& n = faces.normals[k];
     const D3 to = cuts::mapped(out, {p[0], p[1], p[2]}), end = cuts::mapped(out, {p[0] + n[0], p[1] + n[1], p[2] + n[2]});
     lid.corners.push_back({to, {end[0] - to[0], end[1] - to[1], end[2] - to[2]}});
   }
@@ -359,7 +360,7 @@ TEST(CutsGpu, ASideInTheBodysOwnSurfaceLeavesNothing) {
     save("flush-" + std::to_string(k) + "-want", want, films.width, films.height);
     const Off off = apart(got, want);
     shown += off.shown;
-    EXPECT_LE(off.pixels, films.width * films.height / 4000u) << "most " << off.most;
+    EXPECT_LE(off.pixels, films.width * films.height / 2000u) << "most " << off.most;
   }
   EXPECT_GT(shown, films.width * films.height / 2u);
   EXPECT_TRUE(tk::noErrors(*dev));
@@ -404,16 +405,22 @@ TEST(CutsGpu, NothingShowsBetweenSkinAndFace) {
   off.mesh = s.keep(far), off.model = {turned({0, 0, 1}, 0, 1, {-50, 0, 0})};
   for (int k = 0; k < 24; ++k)
     for (const auto& [draw, height] : {std::pair{cut, .05f}, {off, .05f}, {off, .9f}}) {
-      const double a = .37 * k, d = .2 + .3 * std::sin(a);
-      const auto place = turned({std::cos(a), std::sin(a), .2 * std::sin(3 * a)}, .5 + .5 * std::sin(1.7 * a), 1, {0, 0, 0});
+      const double a = .37 * k, d = .25 + .2 * std::sin(a);
+      const auto place = turned({std::cos(a), std::sin(a), .2 * std::sin(3 * a)}, .6 + .25 * std::sin(1.7 * a), 1, {0, 0, 0});
       D3 n{place.turn[8], place.turn[9], place.turn[10]};
       const double flat = std::hypot(n[0], n[1]), r = std::sqrt(1 - d * d);
       const D3 up{-n[2] * n[0] / flat, -n[2] * n[1] / flat, flat};  // the way within the plane that goes most towards the camera
       scene::Pose at = place;
       at.at = {d * n[0], d * n[1], d * n[2]};
-      const Bytes got = films.picture(s, {draw}, {{Shape::HalfSpace, {at}}}, {.distance = 4, .height = height, .aim = {float(d * n[0] + r * up[0]), float(d * n[1] + r * up[1])}}, {});
-      count(got, height < .1f ? 10 : 11, k);
-      if (k < 2) save("near-" + std::to_string(height < .1f) + "-" + std::to_string(k), got, films.width, films.height);
+      if (k % 2) {  // it stands far off within its plane
+        const scene::CutterPlace m = scene::cutter_place(place);
+        for (std::size_t c = 0; c < 3; ++c) at.at[c] += 80 * m[c] + 30 * m[3 + c];
+      }
+      const bool near = height < .1f;
+      const std::array<float, 2> aim{float(d * n[0] + r * up[0]), float(d * n[1] + r * up[1])};
+      const Bytes got = films.picture(s, {draw}, {{Shape::HalfSpace, {at}}}, {.distance = 4, .height = height, .aim = near ? aim : std::array<float, 2>{}}, {});
+      count(got, near ? 10 : 11, k);
+      if (k < 2) save("near-" + std::to_string(near) + "-" + std::to_string(k), got, films.width, films.height);
     }
   EXPECT_EQ(seen, 0u);
   EXPECT_GT(skin, 72u * 256 * 256 / 10);

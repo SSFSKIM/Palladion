@@ -878,7 +878,7 @@ Faces faces(Shape shape, std::span<const Part> parts, const Fineness& fineness) 
           numbers[v] = U(out.points.size());
           const Point p = m.point(v);
           const auto [at, normal] = sheet.chart().point(double(p.x) / double(kGrid), double(p.y) / double(kGrid));
-          out.points.push_back({float(at[0]), float(at[1]), float(at[2])});
+          out.points.push_back(at);
           out.normals.push_back({float(normal[0]), float(normal[1]), float(normal[2])});
         }
         put.v[k] = numbers[v], put.line[k] = Seams::kNone;
@@ -995,7 +995,7 @@ Faces faces(Shape shape, std::span<const Part> parts, const Fineness& fineness) 
   const auto settled = [&](int line, U v) {
     const Seams::Place at = seams->settled(line, places[v]);
     const Vec3 p = seams->point(at);
-    out.points[v] = {float(p[0]), float(p[1]), float(p[2])};
+    out.points[v] = p;
     return at;
   };
   std::vector<Seams::Place> between;
@@ -1025,7 +1025,7 @@ Faces faces(Shape shape, std::span<const Part> parts, const Fineness& fineness) 
           if (j < between.size()) {
             v = U(out.points.size());
             const Vec3 p = seams->point(between[j]);
-            out.points.push_back({float(p[0]), float(p[1]), float(p[2])});
+            out.points.push_back(p);
             out.normals.push_back(shape == Shape::Box || (shape == Shape::Cylinder && line < 2 && out.normals[from][2] != 0) ? out.normals[from]
                                   : std::array{float(-2 * p[0]), float(-2 * p[1]), shape == Shape::Ball ? float(-2 * p[2]) : 0.f});
           }
