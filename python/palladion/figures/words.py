@@ -6,6 +6,7 @@ own controls, which its card names. A figure's card may give its own shapes and 
 
 from __future__ import annotations
 
+import warnings
 from typing import Callable, Mapping
 
 import numpy as np
@@ -110,9 +111,11 @@ def _way(name: str, v, side: str | None):
 
 
 class SolidControls(Controls):
-    """What the poses of a solid figure may speak of. `own`: the names of the rig's own controls, for the last correction."""
+    """What the poses of a solid figure may speak of. `own`: the names of the rig's own controls, for the last correction. `words`: numbers of
+    the face that this figure alone has. `has`: the face controls that its card gives a meaning, if not all: a pose that says another of them, or
+    a shape made of others alone, shows nothing, and a warning says so."""
 
-    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=()):
+    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, key_sides=("L", "R")):
         shapes = shapes or {}
         self.shapes = {"eyes": {**EYES, **shapes.get("eyes", {})}, "brows": {**BROWS, **shapes.get("brows", {})}, "mouth": {**MOUTHS, **shapes.get("mouth", {})}}
         eyes, brows = ({f"{s} {p}": tuple(self.shapes[p + "s"]) for s in SIDES} for p in ("eye", "brow"))
@@ -120,7 +123,8 @@ class SolidControls(Controls):
         held = {h: tuple(HANDS) for h in self.hands}
         face = {**eyes, **brows, "mouth": tuple(self.shapes["mouth"])}
         super().__init__(None, face, pairs={"eyes": tuple(eyes), "brows": tuple(brows)}, whole={"face": {**EXPRESSIONS, **(expressions or {})}}, alone="face",
-                         numbers={"face": {**DOWN_FOR, **dict.fromkeys(FACE, 0.0)}})
+                         numbers={"face": {**DOWN_FOR, **dict.fromkeys((*FACE, *words), 0.0)}})
+        self.words, self.has, self.key_sides = set(words), None if has is None else set(has), dict(zip(("left", "right"), key_sides))
         self.drawings |= held
         if held:
             self.pairs["hands"] = self.hands
@@ -129,27 +133,49 @@ class SolidControls(Controls):
 
     def names(self):
         n = self.numbers["face"]
-        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, "gaze", *(k for k in n if " " not in k), *SIDED, "look"]
+        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, "gaze", *(k for k in n if " " not in k), *SIDED, "look"]
 
     def named(self, name):
         if name in ("face", "gaze"):
             return (*self.parts["face"], "face") if name == "face" else (name,)
         if name in self.pairs or name in self.drawings:
             return self.pairs.get(name, (name,))
-        return (name,) if name in BODY or name in self.limbs or name.split(" ")[-1] in ("shoulder", "elbow") or name in self.own else self._none(name)
+        return (name,) if name in BODY or name in self.limbs or name.split(" ")[-1] in ("shoulder", "elbow", "knee") or name in self.own else self._none(name)
 
     def _none(self, name):
         raise KeyError(f"a pose of this figure can't speak of {name!r}: {_near(name, (*self.names(), *self.own))}")
 
+    def lacks(self, name: str, shape: str | None = None) -> bool:
+        """Whether nothing of a word shows on this figure: of a face control, or of a feature's shape."""
+        if self.has is None:
+            return False
+        if shape is None:
+            return not {name, name + "Left", name + "Right"} & self.has
+        says = self.shapes[name][shape]
+        return bool(says) and all(not n.startswith("key:") and self.lacks(n) for n in says)
+
+    def _shows(self, name, v):
+        """Warns of what this figure can't show: one script may be played by several."""
+        if name in _FACE or name in SIDED:
+            if self.lacks(name):
+                warnings.warn(f"this figure's face has no {name!r}, and nothing shows of it. It has {', '.join(sorted({n.removesuffix('Left').removesuffix('Right') for n in self.has if ':' not in n}))}", stacklevel=5)
+        elif name.split(" ")[-1].rstrip("s") in ("eye", "brow") or name == "mouth":
+            part = "mouth" if name == "mouth" else name.split(" ")[-1].rstrip("s") + "s"
+            for shape in [v] if isinstance(v, str) else v if isinstance(v, Mapping) else ():
+                if shape in self.shapes[part] and self.lacks(part, shape):
+                    warnings.warn(f"this figure can't show {name}: {shape!r}, for its card has none of {', '.join(self.shapes[part][shape])}", stacklevel=5)
+
     def told(self, says: Mapping[str, object], number: Callable = _number, figure=None) -> dict:
         face, out = {}, {}
-        known = {*self.whole["face"], *self.parts["face"], "eyes", "brows", *(n for n in self.numbers["face"] if " " not in n), "look"}
+        known = {*self.whole["face"], *self.parts["face"], "eyes", "brows", *(n for n in self.numbers["face"] if " " not in n), *self.words, "look"}
         for name, v in says.items():
             if name == "face":
                 face |= _told(v)
             elif name in known:
+                self._shows(name, v)
                 face[name] = v
             elif name in SIDED:
+                self._shows(name, v)
                 face |= {name + "Left": v, name + "Right": v}
             elif name in ("turn", "nod", "tilt"):
                 out["head", name] = number(name, v)
@@ -163,7 +189,7 @@ class SolidControls(Controls):
             elif name.endswith(" shoulder"):
                 self._parts(name, v, ("up", "forward"))
                 out |= {(name, k): number(name, x) for k, x in v.items()}
-            elif name.endswith(" elbow"):
+            elif name.endswith((" elbow", " knee")):
                 out |= {(name, k): x for k, x in zip(("x", "y", "z"), _way(name, v, name.split(" ")[0]))}
             elif name in self.own:
                 out |= self._control(name, v, number)
@@ -227,22 +253,28 @@ class SolidControls(Controls):
 def face_of(values: Mapping, controls: SolidControls) -> dict:
     """The face controls that the features' shapes and a pose's own come to: numbers or arrays, by the names of `FACE`."""
     out = {}
+    blink = values.get(("face", ("number", "blink")), 0.0)
 
     def add(name, v):
         out[name] = out[name] + v if name in out else v
 
     for (part, what), v in values.items():
-        if part == "face" and what[0] == "number" and what[1] in _FACE:
+        if part == "face" and what[0] == "number" and (what[1] in _FACE or what[1] in controls.words):
             add(what[1], v)
         elif part in ("mouth",) or part.split(" ")[-1] in ("eye", "brow"):
             side = part.split(" ")[0].title() if part != "mouth" else None
             for name, w in controls.shapes["mouth" if side is None else part.split(" ")[-1] + "s"][what[1]].items():
-                if name in SIDED:
+                if name.startswith("key:"):  # a shape key of the figure's own; what one says of lids a blink takes the place of
+                    w = w * v * (1.0 if side is None else 1 - .92 * np.clip(blink, 0, 1) if part.endswith("eye") else 1.0)
+                    if side and "*" in name:
+                        add(name.replace("*", controls.key_sides[side.lower()]), w)
+                    else:
+                        add(name, w * (.5 if side else 1.0))
+                elif name in SIDED:
                     for s in (side,) if side else ("Left", "Right"):
                         add(name + s, w * v)
                 else:
                     add(name, w * v * (.5 if side and name in WHOLE else 1.0))
-    blink = values.get(("face", ("number", "blink")), 0.0)
     for s in ("Left", "Right"):
         b = 1 - (1 - np.clip(out.get("eyeBlink" + s, 0.0), 0, 1.2)) * (1 - blink)
         out["eyeBlink" + s] = b

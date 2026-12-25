@@ -52,7 +52,8 @@ class Figure:
         self.seed = zlib.crc32(self.name.encode())
         self.own_places = {**{n: self._place(v) for n, v in c.places.items()}, **self._sides()}
         self._controls = SolidControls(expressions=c.data.get("expressions"), shapes=c.data.get("shapes"), hands=("right", "left") if "hand" in c.body else (), feet=("right foot", "left foot") if "foot" in c.body else (),
-            places=self.own_places, own=self.rig.bones)
+            places=self.own_places, own=self.rig.bones,
+            words=c.own, has=c.face, key_sides=tuple(c.key_sides.values()))
         self.stands = self._controls.pose(c.data.get("stands", {}))
         self.at, self.facing = np.asarray(place, float), facing
 
@@ -68,7 +69,9 @@ class Figure:
         return R @ T.unit(inward * (1, 1, .25))
 
     def _goes(self, S, bone, p):
-        """Where a point of the figure at rest goes with a bone."""
+        """Where a point of the figure at rest goes with a bone, or stays with none."""
+        if not bone:
+            return np.repeat(p[None], S.n, 0)
         M = S.matrix(bone) @ self.rig.bones[bone]["back"]
         return M[:, :3, :3] @ p + M[:, :3, 3]
 
@@ -204,8 +207,61 @@ class Figure:
                 e = np.stack([np.broadcast_to(np.asarray(values.get((f"{side} elbow", k), 0.0), float), (n,)) for k in "xyz"], 1) * (1, -1, 1)
                 e = np.where(np.abs(e).sum(1, keepdims=True) > 1e-9, e, np.array([.55 * x, .50, -.75]))
                 self._put(out, self.card.side(self.card.body["elbow"], side), (shoulder + to) / 2 + T.unit(np.einsum("nij,nj->ni", body, e)) * .6, None, n)
-            M = self.rig.bones[bone]["rest"]
-            self._put(out, bone, to, R @ M[:3, :3], n)
+            low = self.card.body.get("forearm" if kind == "hand" else "shin")
+            if low is None:
+                M = self.rig.bones[bone]["rest"]
+                self._put(out, bone, to, R @ M[:3, :3], n)
+                continue
+            joint = "elbow" if kind == "hand" else "knee"
+            way = np.stack([np.broadcast_to(np.asarray(values.get((f"{side} {joint}", k), 0.0), float), (n,)) for k in "xyz"], 1) * (1, -1, 1)
+            x = 1 if side == "left" else -1
+            usual = np.array([.55 * x, .50, -.75]) if kind == "hand" else np.array([.10 * x, -1., 0])
+            told = np.abs(way).sum(1, keepdims=True) > 1e-9
+            about = S.matrix(p_ := self.card.body["chest" if kind == "hand" else "hips"])[:, :3, :3] @ self.rig.bones[p_]["rest"][:3, :3].T
+            way = np.einsum("nij,nj->ni", about, np.where(told, way, usual))
+            if kind == "foot":  # a knee goes over its foot as much as with the hips
+                way = np.where(told, way, T.unit(way) + T.unit(R @ np.array([.10 * x, -1., 0])))
+            self._bends(out, S, [top, self.card.side(low, side), bone], to, R, way, np.array([0, 1. if kind == "hand" else -1., 0]), n)
+
+    def _bends(self, out, S, bones, to, R, way, usual, n):
+        """Bends a limb of plain bones so that its end is somewhere, turned by R from how it is at rest; its joint goes out to `way`, and at rest would to
+        `usual`. The turn of the end about the lower half is shared along it, for a wrist doesn't twist by itself."""
+        B = self.rig.bones
+        a, b, c = (B[x]["rest"][:3, 3] for x in bones)
+        L1, L2, first = np.linalg.norm(b - a), np.linalg.norm(c - b), S.matrix(bones[0])[:, :3, 3]
+        d = to - first
+        far = np.clip(np.linalg.norm(d, axis=1), abs(L1 - L2) * 1.0001 + 1e-6, (L1 + L2) * .9998)
+        d = T.unit(d)
+        hinge = T.unit(np.cross(way, d))
+        up = np.cross(d, hinge)
+        lean = np.arccos(np.clip((L1 ** 2 + far ** 2 - L2 ** 2) / (2 * L1 * far), -1, 1))[:, None]
+        u = d * np.cos(lean) + up * np.sin(lean)
+        v = T.unit(d * far[:, None] - u * L1)
+        frame = lambda x, h: np.stack([x, h, np.cross(x, h)], -1)  # noqa: E731
+        u0, v0 = T.unit(b - a), T.unit(c - b)
+        h0 = lambda x: T.unit(np.cross(usual, x))  # noqa: E731
+        upper, lower = frame(u, hinge) @ frame(u0, h0(u0)).T, frame(v, hinge) @ frame(v0, h0(v0)).T
+        q = T.to_quat(np.swapaxes(lower, 1, 2) @ R)
+        roll = 2 * np.arctan2(q[:, 1:] @ v0, q[:, 0])
+        roll = (roll + np.pi) % (2 * np.pi) - np.pi
+        chain = [bones[2]]
+        while chain[-1] != bones[0]:
+            chain.append(B[chain[-1]]["parent"])
+        above = B[bones[0]]["parent"]
+        was = S.matrix(above)[:, :3, :3] @ B[above]["rest"][:3, :3].T
+        shares = dict(self.card.body.get("twist", {}))
+        side = "left" if bones[0] == self.card.side(self.card.body["arm"], "left") else "right"
+        shares = {self.card.side(k, side): v for k, v in shares.items()} if usual[1] > 0 else {}
+        done, low = shares.get(bones[1], .5 if usual[1] > 0 and not shares else 0.0), False
+        for x in chain[::-1]:
+            low |= x == bones[1]
+            if low and x != bones[1]:
+                done += shares.get(x, 0.0)
+            now = R if x == bones[2] else lower @ _spun(v0, roll * done) if low else upper
+            M = B[x]["rest"][:3, :3]
+            out.pop(f"{x}|rotation_euler", None)
+            out[f"{x}|rotation_quaternion"] = T.to_quat(M.T @ np.swapaxes(was, 1, 2) @ now @ M)
+            was = now
 
     def _put(self, out, bone, at, R, n):
         """Has a control of the rig's own space stand somewhere."""
@@ -219,11 +275,20 @@ class Figure:
     def _aim(self, out, side, eye, at, H, n):
         """Has an eye look at a place: by a control that it looks at, or by its own turn in the head."""
         e = self.card.eyes
+        if "bone" not in e and "aim" not in e:
+            return None  # it looks by its shape keys
         if "aim" in e:
             return self._put(out, self.card.side(e["aim"], side), at, None, n)
         yaw, pitch = toward(np.einsum("nji,nj->ni", H, at - eye))
         m = e.get("moves", 1.0)  # drawn-like faces with flat eyes turn them by less
         self._turn(out, self.card.side(e["bone"], side), turned(yaw * m, pitch * m, 0.0))
+
+    def eye(self, S, side):
+        """The middle of an eye: its bone's place, or the one that the card gives."""
+        e = self.card.eyes
+        if "bone" in e:
+            return S.matrix(self.card.side(e["bone"], side))[:, :3, 3]
+        return self._goes(S, e[side][0], np.array(e[side][1:], float))
 
     def where(self, goal: Goal, S, t=None):
         """A goal's place in the figure's own space, for each moment."""
@@ -279,7 +344,7 @@ class Figure:
         """A page of the face in each of the words it knows, or in those of `says`, `{"her words": pose}`."""
         c = self._controls
         if says is None:
-            says = {n: {n: 1} for n in c.whole["face"]} | {f"{p}: {s}": {p: s} for p in ("eyes", "brows", "mouth") for s in list(c.shapes[p])[1:]}
+            says = {n: {n: 1} for n in c.whole["face"]} | {f"{p}: {s}": {p: s} for p in ("eyes", "brows", "mouth") for s in list(c.shapes[p])[1:] if not c.lacks(p, s)} | {w: {w: 1} for w in c.words}
         poses = [self.pose(v) for v in says.values()]
         keys = dict.fromkeys(k for p in poses for k in p)
         values = {k: np.array([p.get(k, c.value_at_rest(k)) for p in poses]) for k in keys if k[0] != "gaze"}
@@ -407,8 +472,7 @@ class Gaze:
 
     def _head(self, figure, out, S):
         """Where the eyes' middle is and how the head stands before it turns of itself."""
-        eyes = [figure.card.side(figure.card.eyes["bone"], s) for s in ("left", "right")]
-        mid = sum(S.matrix(b)[:, :3, 3] for b in eyes) / 2
+        mid = sum(figure.eye(S, s) for s in ("left", "right")) / 2
         first = figure.card.body["head"][0][0]
         return mid, S.matrix(first)[:, :3, :3] @ figure.rig.bones[first]["rest"][:3, :3].T
 
@@ -470,10 +534,11 @@ class Gaze:
         d = np.stack([np.sin(yaw) * np.cos(pitch), -np.cos(yaw) * np.cos(pitch), np.sin(pitch)], 1)
         d, r = np.einsum("nij,nj->ni", H, d), 1 / far
         for s in ("left", "right"):
-            eye = S.matrix(c.side(c.eyes["bone"], s))[:, :3, 3]
+            eye = figure.eye(S, s)
             figure._aim(out, s, eye, mid + d * r + (1 - c.eyes.get("converge", 1.0)) * (eye - mid), H, n)
         up, down = np.clip(pitch / high, 0, 1.2), np.clip(-pitch / low, 0, 1.2)
-        return {"eyeLookUpLeft": up, "eyeLookUpRight": up, "eyeLookDownLeft": down, "eyeLookDownRight": down}
+        aside, other = np.clip(yaw / side, 0, 1.2), np.clip(-yaw / side, 0, 1.2)
+        return {"eyeLookOutLeft": aside, "eyeLookInRight": aside, "eyeLookOutRight": other, "eyeLookInLeft": other, "eyeLookUpLeft": up, "eyeLookUpRight": up, "eyeLookDownLeft": down, "eyeLookDownRight": down}
 
 
 def _over(v, low, high):

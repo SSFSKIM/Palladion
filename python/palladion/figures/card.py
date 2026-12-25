@@ -3,7 +3,8 @@ for a figure and that no author after that needs to know.
 
 A control's line is `"<bone> <channel>.<axis> <amount>"`: `"MSTR-Jaw turn.x .35"` turns that bone by .35 where the word is 1. `*` in a bone's
 name stands for the side, and `~` before the channel turns the sign over on the right one. Channels: move, turn (radians), scale (what is added to
-1), prop:<name>, and `key:<shape> <amount>` for a shape key."""
+1), prop:<name>, and `key:<shape> <amount>` for a shape key; there `*` is the side as the keys' names say it (`key_sides`). What names no side
+moves both, and each side asks half of it. A word may be said for each side by itself (`eyeBlinkLeft`), and `[own]` has words that this figure alone knows (`blush = ["key:cheek 1"]`)."""
 
 from __future__ import annotations
 
@@ -25,15 +26,23 @@ class Card:
     def __init__(self, data: dict, bones):
         self.data, self.bones = data, bones
         self.sides = dict(zip(("left", "right"), data.get("sides", ("L", "R"))))
-        self.face = {}
+        self.key_sides = dict(zip(("left", "right"), data.get("key_sides", data.get("sides", ("L", "R")))))
+        self.face, self.own = {}, data.get("own", {})
         for name, lines in data.get("face", {}).items():
             if name in SIDED:
                 for s in SIDES:
-                    self.face[name + s] = [self._line(x, s.lower()) for x in lines]
+                    rows = [(self._line(x, s.lower()), "*" in x) for x in lines]
+                    self.face[name + s] = [(at, axis, much if own else much / 2) for (at, axis, much), own in rows]  # what moves both sides each asks half of
             elif name in FACE:
-                self.face[name] = [r for x in lines for r in self._both(x)]
+                self.face[name] = [self._line(x, "right" if name.endswith("Right") else "left") for x in lines] if name[:-4] in SIDED or name[:-5] in SIDED else [r for x in lines for r in self._both(x)]
             else:
                 raise KeyError(f"the card says {name!r} of the face, which is no face control")
+        for name, lines in self.own.items():
+            self.face[name] = [r for x in lines for r in self._both(x)]
+        for shapes in data.get("shapes", {}).values():  # a shape of a feature may be a key of the figure's
+            for name in {n for s in shapes.values() for n in s if n.startswith("key:")}:
+                for s in ("left", "right"):
+                    self.face[name.replace("*", self.key_sides[s])] = [self._line(name + " 1", s)]
         self.breath = [r for x in data.get("breath", ()) for r in self._both(x)]
         self.always = {self._line(x, "left")[0]: self._line(x, "left")[2] for x in data.get("always", ())}
         self.body, self.eyes = data.get("body", {}), data.get("eyes", {})
@@ -49,10 +58,16 @@ class Card:
         return bone.replace("*", self.sides[side])
 
     def _both(self, line):
-        return [self._line(line, s) for s in ("left", "right")] if "*" in line.split()[0] else [self._line(line, "left")]
+        return [self._line(line, s) for s in ("left", "right")] if "*" in line.rsplit(" ", 1)[0] else [self._line(line, "left")]
 
     def _line(self, line, side):
         """(bone|channel, axis or None, amount)"""
+        if line.startswith("key:"):
+            key, much = line[4:].rsplit(" ", 1)
+            key = key.strip().replace("*", self.key_sides[side])
+            if key not in self.bones.get("keys", {"props": ()})["props"]:
+                raise KeyError(f"the card's line {line!r}: the figure has no shape key {key!r}")
+            return f"keys|prop:{key}", None, float(much)
         m = _LINE.match(line.strip())
         if m is None:
             raise ValueError(f"the card's line {line!r} isn't one: \"<bone> turn.x .35\"")

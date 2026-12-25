@@ -29,11 +29,12 @@ class Eye:
 
 class Part:
     """A mesh as it is drawn: triangles over points, a colour for each of their corners or a picture over `uv`, how `rough` it is and how much
-    it `shines`. `clear`: it lays its glints alone over what is behind it, as a cornea does."""
+    it `shines`. `clear`: it lays its glints alone over what is behind it, as a cornea does. A picture's fourth number is how solid it is: with
+    `alpha` "cut" it is there or not, with "mix" what is behind shows through. `tint` is over the picture's colour."""
 
-    def __init__(self, tris, uv=None, picture=None, color=(.6, .6, .6), rough=.5, shines=.3, clear=False):
+    def __init__(self, tris, uv=None, picture=None, color=(.6, .6, .6), rough=.5, shines=.3, clear=False, alpha=None, tint=(1, 1, 1, 1)):
         self.tris, self.uv, self.picture, self.rough, self.shines, self.clear = np.asarray(tris), uv, picture, rough, shines, clear
-        self.color = np.asarray(color, float)
+        self.color, self.alpha, self.tint = np.asarray(color, float), alpha, np.asarray(tint, float)
 
 
 def normals(P, tris):
@@ -87,10 +88,10 @@ def _pieces(S, tris, w, h):
 
 def _looked_up(picture, uv):
     h, w = picture.shape[:2]
-    x, y = np.clip(uv[:, 0], 0, 1) * w - .5, np.clip(uv[:, 1], 0, 1) * h - .5
+    x, y = (uv[:, 0] - np.floor(uv[:, 0])) * w - .5, (uv[:, 1] - np.floor(uv[:, 1])) * h - .5
     i, j = np.floor(x).astype(int), np.floor(y).astype(int)
     f, g = (x - i)[:, None], (y - j)[:, None]
-    at = lambda j, i: picture[np.clip(j, 0, h - 1), np.clip(i, 0, w - 1)].reshape(len(uv), -1)  # noqa: E731
+    at = lambda j, i: picture[j % h, i % w].reshape(len(uv), picture.shape[2] if picture.ndim > 2 else 1)  # noqa: E731
     return (at(j, i) * (1 - f) + at(j, i + 1) * f) * (1 - g) + (at(j + 1, i) * (1 - f) + at(j + 1, i + 1) * f) * g
 
 
@@ -110,7 +111,7 @@ def draw(parts, eye, w, h, ground=(.32, .33, .35), times=2):
     depth, color = np.full(W * H, np.inf), np.empty((W * H, 3))
     color[:] = linear(np.asarray(ground, float))
     toward = [(unit(eye.turn @ np.array(d, float)), np.array(c)) for d, c in LIGHTS]
-    for part, P in sorted(parts, key=lambda p: p[0].clear):
+    for part, P in sorted(parts, key=lambda p: (p[0].clear, p[0].alpha == "mix")):
         P = np.asarray(P, float)
         S, N = eye.seen(P, W, H), normals(P, part.tris)
         t, at, share = _pieces(S, part.tris, W, H)
@@ -118,22 +119,27 @@ def draw(parts, eye, w, h, ground=(.32, .33, .35), times=2):
         z = 1 / (share / S[part.tris[t], 2]).sum(1)
         share = share / S[part.tris[t], 2] * z[:, None]
         near = z < depth[at]
+        if part.alpha and part.picture is not None and part.picture.shape[-1] == 4:
+            solid = _looked_up(part.picture, (part.uv[t] * share[..., None]).sum(1))[:, 3] / 255. * part.tint[3]
+            near &= solid > (.5 if part.alpha == "cut" else .02)
+        else:
+            solid = np.full(len(t), part.tint[3])
         if not near.any():
             continue
-        t, at, share, z = t[near], at[near], share[near], z[near]
+        t, at, share, z, solid = t[near], at[near], share[near], z[near], solid[near]
         order = np.argsort(-z, kind="stable")  # the nearest is written last
         last = np.full(W * H, -1)
         last[at[order]] = order
         at = np.nonzero(last >= 0)[0]
         k = last[at]
-        t, share, z = t[k], share[k], z[k]
+        t, share, z, solid = t[k], share[k], z[k], solid[k, None]
         mixed = lambda a: (a[part.tris[t]] * share[..., None]).sum(1)  # noqa: E731
         n, p = unit(mixed(N)), mixed(P)
         out = unit(eye.at - p)
         n = np.where((n * out).sum(1, keepdims=True) < 0, -n, n)
         base = part.color if part.color.ndim == 1 else part.color[t]
         if part.picture is not None:
-            base = linear(_looked_up(part.picture, (part.uv[t] * share[..., None]).sum(1)) / 255.)
+            base = linear(_looked_up(part.picture, (part.uv[t] * share[..., None]).sum(1))[:, :3] / 255.) * part.tint[:3]
         light, glint = np.repeat(AMBIENT[None] * 1.0, len(t), 0) * (.75 + .25 * n[:, 2:]), np.zeros(len(t))
         shine = 2 / max(part.rough, .05) ** 4 - 2
         for i, (d, c) in enumerate(toward):
@@ -144,6 +150,8 @@ def draw(parts, eye, w, h, ground=(.32, .33, .35), times=2):
         glint = glint * (.04 + .96 * (1 - np.clip((n * out).sum(1), 0, 1)) ** 5) * part.shines
         if part.clear:
             color[at] += np.minimum(glint, 3)[:, None]
+        elif part.alpha == "mix":
+            color[at] = color[at] * (1 - solid) + solid * (base * light) + glint[:, None]
         else:
             color[at], depth[at] = base * light + glint[:, None], z
     # What lies lower than what is about it is darker: lids over eyes, lips, the neck under the chin.

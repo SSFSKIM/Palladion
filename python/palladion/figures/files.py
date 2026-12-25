@@ -35,6 +35,10 @@ class FigureFile:
         self.looks = json.loads(str(self.pictures.pop("meta"))) if self.pictures else {}
 
     @functools.lru_cache(None)
+    def _floats(self, picture):
+        return self.pictures[picture].astype(np.float32)
+
+    @functools.lru_cache(None)
     def drawn(self, mesh, levels=1):
         """A mesh for `draft`: its division so often, and the part."""
         m = self.skins.meshes[mesh]
@@ -58,8 +62,9 @@ class FigureFile:
         kw = dict(rough=min(max(rough, .3), .8))
         if "cornea" in mesh:
             kw |= dict(rough=.14, shines=6., clear=True)
-        if f"{mesh}/color" in self.pictures:
-            kw |= dict(uv=((uv - look["low"]) / look["tiles"])[fan], picture=self.pictures[f"{mesh}/color"].astype(np.float32))
+        kw |= dict(alpha=look.get("alpha"), tint=look.get("tint", (1, 1, 1, 1)))
+        if (own := look.get("picture", f"{mesh}/color")) in self.pictures:
+            kw |= dict(uv=((uv - look["low"]) / look["tiles"])[fan], picture=self._floats(own))
         else:
             kw |= dict(color=np.array([k.get("color", (.5,) * 3) for k in kinds])[slots[fan[:, 0]]])
         return way, draft.Part(corners[fan], **kw)

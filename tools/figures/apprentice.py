@@ -1,6 +1,6 @@
 """The apprentice hears her clock tick: the study's shot of 24 December in the words of a figure. The bench's top is z = 0.
 
-    PALLADION_FIGURES=<folder of figure files> python3 tools/figures/apprentice.py out.png [start stop every]
+    PALLADION_FIGURES=<folder of figure files> python3 tools/figures/apprentice.py out.png [start stop every [figure]]
 
 A strip by the shot's own camera, under plain light."""
 import sys
@@ -10,7 +10,7 @@ import numpy as np
 from palladion.figures import draft
 from palladion.figures.figure import Figure
 
-F = Figure("rain", place=(0, 0, -.86))
+F = Figure(sys.argv[5] if len(sys.argv) > 5 else "rain", place=(0, 0, -.86))
 RF, RP = (.82, .33, .47), (.48, .05, -.87)      # how the hand lies that has the tool
 CLOCK = (-.085, -.515, .115)
 WHEELS, ASIDE = (-.12, -.535, .10), (.115, -.595, .07)
