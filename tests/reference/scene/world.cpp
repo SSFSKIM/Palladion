@@ -214,12 +214,6 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
       for (const std::uint32_t c : body.cut_by)
         if (c >= world_.cutters.size()) throw std::runtime_error(body.name + ": cut by what is not there");
       if (body.solid && rough_by_image(body)) mapped = true;  // its faces have the roughness that is stated
-      double volume = body.volume;
-      if (!(volume > 0)) {
-        const Shape& s = *body.shape;
-        for (const auto& t : s.triangles) volume += dot(s.points[t[0]] - s.points[s.triangles[0][0]], cross(s.points[t[1]] - s.points[s.triangles[0][0]], s.points[t[2]] - s.points[s.triangles[0][0]])) / 6;
-      }
-      volumes_[b] = volume * std::fabs(body.place.determinant());
     }
 
     if (trees.still(body) || body.shape->triangles.empty()) continue;
@@ -249,9 +243,24 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
       if (const auto of = firsts.find(std::uint32_t(b.with)); of == firsts.end()) carved_.push_back({k});
       else {
         if (world_.bodies[std::size_t(b.with)].cut_by != b.cut_by) throw std::runtime_error(b.name + ": bounds a body with what is cut by others");
-        carved_[of->second].push_back(k), volumes_[std::size_t(b.with)] += volumes_[movers_[k].body];
+        carved_[of->second].push_back(k);
       }
     }
+  for (const auto& parts : carved_) {
+    // Each part's share is taken about one point: a surface that is open has no volume by itself.
+    std::optional<Vec> about;
+    double volume = 0;
+    for (const std::uint32_t k : parts) {
+      const Body& b = world_.bodies[movers_[k].body];
+      const double side = b.place.determinant() < 0 ? -1 : 1;
+      const auto at = [&](std::uint32_t corner) { return b.place.point(b.shape->points[corner]); };
+      for (const auto& t : b.shape->triangles) {
+        if (!about) about = at(t[0]);
+        volume += side * dot(at(t[0]) - *about, cross(at(t[1]) - *about, at(t[2]) - *about)) / 6;
+      }
+    }
+    volumes_[movers_[parts[0]].body] = volume;
+  }
   if (!world_.cards.empty()) by_roughness.insert(1);
   // A lobe's table costs a second or two, and is the same for every scene.
   static std::mutex mutex;
@@ -458,7 +467,8 @@ void Stage::walk(const Ray& ray, double reach, F&& met) const {
     // Where several bodies have the face, that of the smallest shows, and of equal ones the later one's.
     const bool hidden = m.cutter >= 0 && std::any_of(left.begin(), left.end(), [&](const Meeting& o) {
       const double a = volumes_[m.body], b = volumes_[o.body];
-      return o.cutter == m.cutter && o.at == m.at && o.body != m.body && (b < a || (b == a && world_.bodies[o.body].node > world_.bodies[m.body].node));
+      const bool equal = std::fabs(a - b) <= 1e-9 * std::max(std::fabs(a), std::fabs(b));  // but for rounding, as where one is turned
+      return o.cutter == m.cutter && o.at == m.at && o.body != m.body && (equal ? world_.bodies[o.body].node > world_.bodies[m.body].node : b < a);
     });
     if (!hidden) met(m, reach);
   }

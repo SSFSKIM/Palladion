@@ -122,7 +122,6 @@ struct Body {
   bool solid = false;                 // it bounds what lies where it winds around more than zero times: where it is cut a face is left
   Vec cut_color, cut_emission;        // of these faces, linear
   int with = -1;                      // of World::bodies: the first of several that bound one body only together, a solid; their faces look as it says
-  double volume = 0;                  // in its own space, by which one shows where several have a face; 0: its triangles'
   double cut = 0;                    // where a Cut's alpha is under it there is no surface
 };
 

@@ -631,7 +631,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const eval::EvaluatedNode& m = then[i];  // its material
         // Lines cover by themselves on a surface that is stated to be see-through, and fade with one that fades.
         const double fade = surface.lines() && node.parent() >= 0 ? then[std::size_t(node.parent())].opacity : 1;
-        if (!eval::opacity_shows(surface.lines() ? fade : m.opacity)) break;
+        // One that has faded away still bounds the body that it is a side of, where that is cut.
+        const bool gone = !eval::opacity_shows(surface.lines() ? fade : m.opacity);
+        if (gone && (cut_by[i].empty() || !body_of.contains(surface.body_with()))) break;
         if (const double own = m[PropertyId::Opacity][0]; surface.lines() && own < 1 && own != stated_opacity(node)) {
           out.undrawn["fading-lines"].push_back(name);
           break;
@@ -676,6 +678,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           body.lines = SurfaceLines{.count = {l->u(), l->v()}, .from = e[PropertyId::TrimStart][0], .to = e[PropertyId::TrimEnd][0], .color = decode(vec(l->color())),
                                     .opacity = l->opacity(), .width = l->width() / height, .pixel = 1.0 / choices.height};
         }
+        if (gone) body.opacity = 0, body.lines.reset();
         if (formula) formulas.push_back({i, world.bodies.size()});  // once the camera is known
         else {
           const bool numbers = by && by->value() != schema::SurfaceValue::Vertex;
