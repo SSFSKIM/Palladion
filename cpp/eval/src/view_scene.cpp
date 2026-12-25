@@ -383,6 +383,8 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
   if (to.laid_for) to.laid_for->height = comp.frame_size() ? comp.frame_size()->y() : 0;
   to.frame_size = std::make_unique<S::Vec2>(w, h);
   to.effects.clear();
+  if (to.finish < to.nodes.size()) to.nodes[to.finish]->kind.Set(S::GroupT{});  // with its values, which something may read
+  to.finish = kNone;
 
   flatbuffers::FlatBufferBuilder fbb;
   fbb.ForceDefaults(true);

@@ -70,6 +70,19 @@ TEST(SceneView, ItsFrameHoldsWhatTheCamerasGroupHoldsSeenThroughItsOwn) {
   EXPECT_EQ(v->frame->overlay[0]->header->stroke_scale, 2);
 }
 
+TEST(SceneView, ItHasNothingOfTheScenesFinish) {
+  Scene2 plain, s;
+  s.s.picture_finish();
+  s.s.tween(s.s.pkg->composition->finish, P::Bloom, s.span(2, 6), constant({0}), constant({1}));
+  const auto o = s.open(), without = plain.open();
+  ASSERT_TRUE(o && without);
+  expect_same("view-finish", *s.built);
+  const Frame at = described(o, 6);
+  EXPECT_TRUE(at->finish);
+  EXPECT_FALSE(view_in(at)->frame->finish);
+  EXPECT_EQ(view_in(at)->frame->digest, view_in(described(without, 6))->frame->digest);
+}
+
 TEST(SceneView, ItStandsStillWhereNothingThatItShowsMoves) {
   Scene2 s;
   const auto o = s.open();
