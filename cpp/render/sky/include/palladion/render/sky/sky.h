@@ -46,7 +46,7 @@ namespace palladion::render::sky {
 ///   k      RG32Uint     a pixel's first surface, as engine.surfaces' k
 ///   light, open, open 2  what arrives there, as view3d::kAroundForm's
 ///   rest   words        by pixel, where its other surfaces begin; then those, k and all of that, six words each
-///   cells  words        by 4 x 4 pixels, what a frame needs of those that are of one even thing (around.slang, KeyCell)
+///   cells  words        by 4 x 4 pixels, what a frame needs of them where the light changes evenly (around.slang, KeyPatch)
 inline constexpr char kKeyLight[] = "engine.key_light";
 inline constexpr char kKeyForm[] = "key_light.v4";
 enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyA, KeyB, KeyRest, KeyCells };

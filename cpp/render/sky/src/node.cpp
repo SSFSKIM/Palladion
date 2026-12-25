@@ -39,18 +39,18 @@ struct PushTake {
   A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, from, knots;
 };
 struct From {  // a row of its pass's table
-  A key_k[2], key_light[2], key_a[2], key_b[2], key_rest[2], key_cells[2], key_corners[2], now_k, now_more, now_light, now_a, now_b, now_others, now_rest;
+  A key_k[2], key_light[2], key_a[2], key_b[2], key_rest[2], key_cells[2], now_k, now_more, now_light, now_a, now_b, now_others, now_rest;
   U now_room, now_by, key_room[2];
   A linear, copies;
   view3d::abi::CopiedPlaces places;
   U draws, pad;
 };
-static_assert(sizeof(From) == 288);
+static_assert(sizeof(From) == 272);
 static_assert(sizeof(Push) == shaders::push::around::g::size && sizeof(PushKeep) == shaders::push::around_keep::g::size &&
               sizeof(PushTake) == shaders::push::around_take::g::size);
-constexpr A kTilesHead = 64, kOwnHead = 64;  // bytes
+constexpr A kTilesHead = 64, kOwnHead = 64, kWorkHead = 16;  // bytes
 constexpr U kOwnCount = 4, kOwnRest = 5;     // words of the latter
-constexpr U kCellSide = 4, kCellBytes = 8, kCornerBytes = 24;
+constexpr U kCellSide = 4, kCellBytes = 2 * 32;
 constexpr U kKeptWords = 6;                  // of one of a key view's other surfaces
 
 // The nodes' own slots, in this order, and what else a pass uses.
@@ -69,7 +69,7 @@ struct Step {
   gpu::PassKind kind = gpu::PassKind::Compute;
 };
 constexpr U kList = 1000;
-constexpr U kAsk = kList, kEdge = kList + 16, kNear = kList + 32, kMissing = kList + 32;  // the last of `own`
+constexpr U kAsk = kList, kEdge = kList + 16, kNear = kList + 32, kMissing = kList + 32, kKnotsLeft = kList + 48, kLeft = kList;  // of `own` twice, and of `work`
 constexpr U kKnots = 8 * view3d::kKnotsApart, kCells = 8 * kCellSide;  // `over`, of the knots
 // Past so much from a knot to the next of what there is of a light, the pixels between look for themselves: what is left out is
 // then a code at most in classroom and diorama, but for one pixel in 500.
@@ -127,10 +127,13 @@ std::vector<Step> make(Form form) {
     out.push_back({"near", "csNear", Module::Rays, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Rest, Write}})});
     ask("ask", "csAskMoved", "csAlone", "csOwnMoved", "csAcross", "csDown", {{Scene, Read}, {Of::Moving, Read}, {Still, Read}});
   } else {
+    out.push_back({"clear", "", {}, 0, {{Work, Write}}, gpu::PassKind::Fill});
     const Uses from{{Table, Read}, {KeyViews, Read}, {Of::Now, Read}, {Of::Copies, Read}}, written{{Light, ReadWrite}, {OpenA, ReadWrite}, {OpenB, ReadWrite}};
-    out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, Write}, {Knots, Write}})});
+    out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, ReadWrite}, {Own, ReadWrite}, {Knots, Write}})});
+    out.push_back({"knots left", "csKnotsLeft", Module::Take, kKnotsLeft, with(with(seen, from), {{Own, Read, true}, {Work, ReadWrite}, {Knots, Write}})});
     out.push_back({"apart", "csApart", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Knots, ReadWrite}, {Table, Read}})});
-    out.push_back({"missing", "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, Read}, {Knots, Read}})});
+    out.push_back({"missing", "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, ReadWrite}, {Knots, Read}})});
+    out.push_back({"left", "csLeft", Module::Take, kLeft, with(with(with(seen, from), written), {{Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, Read, true}, {Knots, Read}})});
     ask("ask", "csAskFresh", "csAlone", "csOwnFresh", "csAcross", "csDown", {{Scene, Read}});
   }
   settle();
@@ -245,7 +248,7 @@ A key_pixels(const void* frame, const Node& n) { return A(key_size(frame, n)[0])
 A places(const SizeContext& c) { return (A(c.width) * c.height + 3) / 4 * 4; }
 A cells_of(A width, A height) { return ((width + kCellSide - 1) / kCellSide) * ((height + kCellSide - 1) / kCellSide); }
 std::vector<std::vector<A>> outputs(const SizeContext& c) {
-  if (form_of(*c.nodes[0]) == Form::Key) return {{0, 0, 0, 0, (places(c) + kKeptWords * rest_room(c)) * 4, cells_of(c.width, c.height) * (kCellBytes + kCornerBytes)}};
+  if (form_of(*c.nodes[0]) == Form::Key) return {{0, 0, 0, 0, (places(c) + kKeptWords * rest_room(c)) * 4, cells_of(c.width, c.height) * kCellBytes}};
   std::vector<A> out{0, 0, 0, rest_room(c) * view3d::kAroundBytes};
   if (form_of(*c.nodes[0]) == Form::Frame) out.push_back(view3d::knots_bytes(c.width, c.height));
   return {out};
@@ -332,7 +335,7 @@ void record(RecordContext& c) {
   const bool key = form == Form::Key;
   const Step& s = steps(form)[c.template_index];
   if (s.kind == gpu::PassKind::Fill) {
-    c.list.fill(c.pass, 0, s.uses[0].what == Of::Own ? kOwnHead : kTilesHead, 0);
+    c.list.fill(c.pass, 0, s.uses[0].what == Of::Own ? kOwnHead : s.uses[0].what == Of::Work ? kWorkHead : kTilesHead, 0);
     return;
   }
   if (s.kind == gpu::PassKind::Copy) {
@@ -379,7 +382,6 @@ void record(RecordContext& c) {
       from.key_a[k] = handle(SlotRef::input(Keys, at, KeyA)), from.key_b[k] = handle(SlotRef::input(Keys, at, KeyB));
       const SlotRef rest = SlotRef::input(Keys, at, KeyRest);
       from.key_cells[k] = address(SlotRef::input(Keys, at, KeyCells));
-      from.key_corners[k] = from.key_cells[k] + kCellBytes * cells_of(key_size(c.frame, n)[0], key_size(c.frame, n)[1]);
       from.key_rest[k] = address(rest), from.key_room[k] = U((bytes_of(rest) / 4 - (key_pixels(c.frame, n) + 3) / 4 * 4) / kKeptWords);
     }
     if (!n.inputs[Now].empty()) {
