@@ -779,21 +779,28 @@ float3 placeOf(SurfaceCamera v, int2 p, float depth) {
     const float2 at = float2(p) + .5;
     return v.origin + v.ahead * depth + (v.across * at.x + v.down * at.y) * (v.perspective != 0.0 ? depth : 1.0);
 }
-// How far what a record's pixel mirrors lies aside of what a place does, about, over how far off it stands: of a place that is
-// `position` and mirrors what lies `way` from there. It tells whether the pixel has heard anything.
-bool asideAt(SurfaceCamera v, Told* of, int2 q, float3 position, float3 way, out float3 aside) {
-    aside = 0.0;
+struct Sought {
+    float3 position, way;  // the place, and where from there what it mirrors lies
+    float near;            // one over how far off that stands; less than 0 where the record is to say it
+};
+// How far what a record's pixel mirrors lies aside of what a place does, about, over how far off it stands. It tells whether the
+// pixel has heard anything. `apart`: the same for how unlike the two are told that that stands off, which nothing aligns.
+bool asideAt(SurfaceCamera v, Told* of, int2 q, Sought s, out float3 aside, out float apart) {
+    aside = 0.0, apart = 0.0;
     if (any(q < 0) || any(q >= int2(v.width, v.height))) return false;
     const Told o = of[uint(q.y) * v.width + uint(q.x)];
     if (o.width <= 0.0) return false;
     const float3 at = placeOf(v, q, o.depth), eye = normalize(v.perspective != 0.0 ? v.origin - at : -v.ahead), normal = fromOctahedral(o.normal, 16);
-    aside = (at - position) * unpackHalf2(o.heard.near).x + (2.0 * dot(eye, normal) * normal - eye) - way;
+    const float its = unpackHalf2(o.heard.near).x, near = s.near < 0.0 ? its : s.near;
+    aside = (at - s.position) * near + (2.0 * dot(eye, normal) * normal - eye) - s.way;
+    apart = length(at - s.position) * (its - near);
     return true;
 }
 // What it changes by to the next pixel that way, as the side has it where it changes less: on the other an edge may lie.
-float3 turnsBy(SurfaceCamera v, Told* of, int2 q, int2 by, float3 position, float3 way, float3 here) {
+float3 turnsBy(SurfaceCamera v, Told* of, int2 q, int2 by, Sought s, float3 here) {
     float3 after, before;
-    const bool a = asideAt(v, of, q + by, position, way, after), b = asideAt(v, of, q - by, position, way, before);
+    float apart;
+    const bool a = asideAt(v, of, q + by, s, after, apart), b = asideAt(v, of, q - by, s, before, apart);
     after -= here, before = here - before;
     return a && (!b || dot(after, after) < dot(before, before)) ? after : b ? before : 0.0;
 }
@@ -805,22 +812,23 @@ struct Found {
 static const float kAbout = 32.0;  // pixels
 // What a record has for a surface. The pixel there that mirrors the same is looked for from where the surface itself stands, by how
 // what is mirrored moves from one pixel to the next: that is also how much of it a pixel shows at once, which none tells apart.
-void findIn(inout Found o, Record* r, Asking a, float3 way) {
+void findIn(inout Found o, Record* r, Sought s, float width) {
     const SurfaceCamera v = r->camera;
     Told* told = toldBy(r);
-    const float3 n = cross(v.across, v.down), to = a.s.position - v.origin;
+    const float3 n = cross(v.across, v.down), to = s.position - v.origin;
     const float depth = v.perspective != 0.0 ? dot(to, n) / dot(v.ahead, n) : 0.0;
     if (v.perspective != 0.0 && depth <= 0.0) return;
     const float3 off = v.perspective != 0.0 ? to / depth - v.ahead : to - v.ahead * (dot(to, n) / dot(v.ahead, n));
     float2 at = float2(dot(off, v.across) / dot(v.across, v.across), dot(off, v.down) / dot(v.down, v.down)) - .5;
     if (any(at < -kAbout) || any(at > float2(v.width, v.height) + kAbout)) return;
-    const float lobe = g.frame->found * a.s.width;
+    const float lobe = g.frame->found * width;
+    float apart;
     float within = lobe * lobe;
     for (uint again = 0u; again < 2u; ++again) {
         const int2 q = int2(floor(at + .5));
         float3 here;
-        if (!asideAt(v, told, q, a.s.position, way, here)) break;
-        const float3 x = turnsBy(v, told, q, int2(1, 0), a.s.position, way, here), y = turnsBy(v, told, q, int2(0, 1), a.s.position, way, here);
+        if (!asideAt(v, told, q, s, here, apart)) break;
+        const float3 x = turnsBy(v, told, q, int2(1, 0), s, here), y = turnsBy(v, told, q, int2(0, 1), s, here);
         within = lobe * lobe + .5 * min(dot(x, x) + dot(y, y), 1.0);
         const float least = .25 * lobe * lobe / (kAbout * kAbout) + 1e-14, xx = dot(x, x) + least, yy = dot(y, y) + least, xy = dot(x, y);
         const float2 by = float2(dot(x, here), dot(y, here));
@@ -834,10 +842,10 @@ void findIn(inout Found o, Record* r, Asking a, float3 way) {
         const int2 by = int2(k & 1, k >> 1);
         const float2 share = select(by == 0, 1.0 - part, part);
         float3 aside;
-        if (share.x * share.y < 1e-3 || !asideAt(v, told, q + by, a.s.position, way, aside)) continue;
+        if (share.x * share.y < 1e-3 || !asideAt(v, told, q + by, s, aside, apart)) continue;
         const Kept its = told[uint(q.y + by.y) * v.width + uint(q.x + by.x)].heard;
         const float2 e = unpackHalf2(its.off);
-        const float w = share.x * share.y * exp(-dot(aside, aside) / within) * e.y;
+        const float w = share.x * share.y * exp(-(dot(aside, aside) + apart * apart) / within) * e.y;
         if (!(w > 1e-4)) continue;
         o.other += w * fromHalves(its.other), o.near += w * unpackHalf2(its.near), o.weight += w, o.errors += w * w * e.x * e.x, o.counts += w * w / e.y;
     }
@@ -867,9 +875,11 @@ void csFind(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
                 continue;
             }
             InterlockedAdd(groupAsked, 1u);
-            const float3 way = 2.0 * dot(v.s.toEye, v.s.normal) * v.s.normal - v.s.toEye;
+            Sought s = { v.s.position, 2.0 * dot(v.s.toEye, v.s.normal) * v.s.normal - v.s.toEye, -1.0 };
             Found o = (Found)0;
-            for (uint i = 0; i < g.frame->records; ++i) findIn(o, t.of[i], v, way);
+            findIn(o, t.of[0], s, v.s.width);  // this frame's own, or one of the same things and camera
+            if (o.weight > 0.0) s.near = o.near.x / o.weight;
+            for (uint i = 1; i < g.frame->records; ++i) findIn(o, t.of[i], s, v.s.width);
             const float all = 1.0 / max(o.weight, 1e-9);
             const bool few = o.weight < 2.0;  // half a ray
             if (few) list(p, k, 1u);
