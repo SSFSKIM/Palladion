@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "palladion/graph/exec.h"
+#include "palladion/graph/graph.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::view3d::lit_step {
