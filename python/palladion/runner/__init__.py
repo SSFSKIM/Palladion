@@ -1629,6 +1629,22 @@ def _constructed(runner: Runner, scene, script: Path, out: Path, flags: argparse
         raise
 
 
+def _exposures_held(runner: Runner, scene, script: Path, package: Path, places: dict, to_wire, flags: argparse.Namespace) -> bool:
+    """Measures the exposures that the scene asks to be measured (`P.measured_exposure`), and builds it with them."""
+    from .exposure import hold, wanted
+
+    if not wanted(places):
+        return True
+    from palladion.core.invocation import building
+
+    def again() -> bool:
+        with building(scene, script, flags.blob_root), _builder_diagnostics(runner):
+            wire = to_wire()
+        return runner.build(wire, package)
+
+    return bool(hold(runner, scene, script, package, places, again))
+
+
 _run: tuple | None = None  # what is run, or will be: the scene, its flags, script and output, and its runner
 
 
@@ -1759,7 +1775,9 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         if flags.measure_exposure is not None:
             from .exposure import Things
             things = Things(scene)
-        with things.watching() if things else contextlib.nullcontext(), building(scene, script_path, flags.blob_root), _builder_diagnostics(runner):
+        from .exposure import placing
+        with things.watching() if things else contextlib.nullcontext(), placing(scene) as places, building(scene, script_path, flags.blob_root), \
+                _builder_diagnostics(runner):
             # what Manim's body declares is what the requests and the store read
             if _constructed(runner, scene, script_path, out, flags):
                 runner_of(scene, flags, script_path, out)
@@ -1786,7 +1804,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         runner.report["expression_nodes"] = expression_nodes()
         runner.report["wire_writer"] = wire_writer()  # which one wrote it, and why when not the compiled one
         package = out / f"{stem}.pldn"
-        if not runner.build(wire, package):
+        if not runner.build(wire, package) or not _exposures_held(runner, scene, script_path, package, places, to_wire, flags):
             status = EXIT_ERROR
         else:
             if flags.at is not None:

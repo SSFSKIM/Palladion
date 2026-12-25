@@ -9,7 +9,12 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import hashlib
+import json
+import os
+import statistics
 import sys
+from pathlib import Path
 
 import flatbuffers
 
@@ -138,6 +143,12 @@ def _why(none: int, what: str, when: str) -> str:
             no.Drawn: f"nothing is lit at {when}: what is drawn flat has the colours it was given, and its exposure is 0"}[none]
 
 
+def _share_of(size: tuple[float, float]) -> tuple[int, int]:
+    """A picture of the shape of one of `size`, small enough to be measured at a small part of its price."""
+    high = min(_LINES, round(size[1])) if size[1] > 16 else _LINES
+    return max(1, round(size[0] * high / size[1])), high
+
+
 def _asked(runner, package, preset: str, size: tuple[int, int], at, thing: str | None, nodes: list[int]):
     """The daemon's answer for the frame at `at` seconds, a `J.MeterReply`; None where it has none."""
     from palladion.runner import Fraction, _frame_at, _schema_id
@@ -221,9 +232,7 @@ def suggest(runner, package, preset: str, at) -> None:
     drawn = next(j for j in reversed(runner.report["jobs"]) if j["job"] == "frame")
     if drawn["source"] == "cached":  # it was said when it was drawn
         return
-    size = drawn["size"]
-    high = min(_LINES, size[1])
-    r = _asked(runner, package, preset, (max(1, round(size[0] * high / size[1])), high), at, None, [])
+    r = _asked(runner, package, preset, _share_of(drawn["size"]), at, None, [])
     if r is None or r.None_() != J.Unmetered.No or r.BackendErrors() or abs(r.Exposure()) <= _FAR:
         return
     print(f"palladion: what is lit in this frame measures {abs(r.Exposure()):.1f} stops {'darker' if r.Exposure() > 0 else 'lighter'} than a "
@@ -231,4 +240,142 @@ def suggest(runner, package, preset: str, at) -> None:
           "states it isn't told", file=sys.stderr, flush=True)
 
 
-__all__ = ["Things", "measure", "suggest", "unstated"]
+# -- `P.measured_exposure(thing)`: measured while the scene is built, and held ------------------------------
+_MOMENTS = (5, 16)  # of a scene, spread over it: so many are looked at, and if the thing is seen at none of them, so many
+
+
+class Kept:
+    """What the last run of a script measured, one file for each: its next run begins with it, so that a scene whose light is as
+    it was is built once, and one that is the same to the byte isn't measured again."""
+
+    def __init__(self, path: Path | None):
+        self.path, self.numbers, self.package, self.said = path, [], "", []
+        try:
+            of = json.loads(path.read_text()) if path is not None else {}
+            self.numbers, self.package, self.said = [float(v) for v in of["numbers"]], str(of["package"]), [str(v) for v in of["said"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    def keep(self, numbers: list[float], package: str, said: list[str]) -> None:
+        if self.path is None or (numbers, package, said) == (self.numbers, self.package, self.said):
+            return
+        self.numbers, self.package, self.said = numbers, package, said
+        with contextlib.suppress(OSError):
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            new = self.path.with_name(f"{self.path.name}.{os.getpid()}")
+            new.write_text(json.dumps({"numbers": numbers, "package": package, "said": said}))
+            os.replace(new, self.path)
+
+
+_kept: tuple[Path | None, Kept] | None = None
+
+
+def kept(script: Path | None = None) -> Kept:
+    """`script`'s, or that of the script this process was started on."""
+    global _kept
+    from palladion.client import Roots
+    from palladion.core import invocation
+    from palladion.runner import _project_root
+
+    if script is None and (script := invocation.scene_script()) is not None:
+        script = invocation.named(script)
+    if _kept is None or _kept[0] != script:
+        path = None if script is None else Roots.for_project(_project_root(script.parent)).cache / "measured" / (
+            hashlib.blake2b(os.fsencode(script), digest_size=16).hexdigest() + ".exposure")
+        _kept = script, Kept(path)
+    return _kept[1]
+
+
+@contextlib.contextmanager
+def placing(scene):
+    """The places of the nodes in the wire of `scene` that is written within, where it asks for a measured exposure: a dict, by
+    the node's id, filled when the wire is written."""
+    from palladion.core import scene as core
+
+    of, found = getattr(scene, "core", scene), {}
+
+    def written(scene, _wire, places) -> None:
+        if scene is of and _asks():
+            found.clear()
+            found.update(places)
+
+    core.WRITTEN_CHECKS.append(written)
+    try:
+        yield found
+    finally:
+        core.WRITTEN_CHECKS.remove(written)
+
+
+def wanted(places: dict) -> list:
+    """The exposures to measure that the scene whose nodes are in `places` reads."""
+    return [a for a in _asks() if id(a.tracker.node) in places]
+
+
+def _asks() -> list:
+    metered = sys.modules.get("palladion.three_d.metered")
+    return [] if metered is None else metered.ASKED
+
+
+def hold(runner, scene, script: Path, package: Path, places: dict, again) -> bool | None:
+    """Measures what the scene in `package` asks to be measured, and says what it found. Where that is what the package has, it is
+    done. Else the numbers are set and `again()` builds the scene once more, with them. None where a thing can't be measured."""
+    asked, mine = wanted(places), kept(script)
+    numbers = [a.number for a in asked]
+    of = f"{getattr(runner.client, 'build_id', '')} {{}}".format  # what the daemon of that build measures of a package
+    if mine.package == of(runner.package_hash) and mine.numbers == numbers and len(mine.said) == len(asked):
+        said = mine.said
+    else:
+        frame = getattr(getattr(scene, "core", scene), "frame_size", (16.0, 9.0))
+        shape = _share_of((float(frame[0]), float(frame[1])))
+        found = [_held(runner, package, a, places, shape) for a in asked]
+        if None in found:
+            return None
+        said = [text for _, text in found]
+        if (new := [v for v, _ in found]) != numbers:
+            for a, v in zip(asked, new, strict=True):
+                a.number = v
+            if not again():
+                return False
+            numbers = new
+        mine.keep(numbers, of(runner.package_hash), said)
+    for a, v, text in zip(asked, numbers, said, strict=True):
+        print(f"palladion: {a.called()} is {v:.1f}, {text}", file=sys.stderr, flush=True)
+    runner.report["measured_exposures"] = numbers
+    return True
+
+
+def _held(runner, package: Path, asked, places: dict, shape: tuple[int, int]) -> tuple[float, str] | None:
+    """The exposure `asked` for, and how it was measured."""
+    from palladion.runner import Fraction
+
+    built = next(j for j in reversed(runner.report["jobs"]) if j["job"] == "build")
+    lasts = Fraction(built["frames"]) / Fraction(*built["rate"])
+    nodes = [] if asked.thing is None else sorted({places[id(n)] for n in _drawn(asked.thing) if id(n) in places})
+    if asked.thing is not None and not nodes:
+        print(f"palladion: {asked.called()}: it is not in the scene", file=sys.stderr)
+        return None
+    none = when = None
+    for many in (0,) if asked.at is not None else _MOMENTS:
+        moments = [Fraction(asked.at)] if asked.at is not None else [lasts * (2 * i + 1) / (2 * many) for i in range(many)]
+        got = []
+        for at in moments:
+            if (r := _asked(runner, package, "preview", shape, at, asked.called(), nodes)) is None:
+                return None
+            if r.None_() == J.Unmetered.No:
+                got.append((round(r.Exposure(), 1), at, r.Of()))
+            else:
+                none, when = r.None_(), at
+        if got:
+            numbers = [v for v, _, _ in got]
+            what = "" if asked.thing is not None else "of what is in focus, " if got[0][2] == J.Metered.Focus else "of the middle of the frame, "
+            if asked.at is not None:
+                return numbers[0], f"measured {what}at {asked.at:g} s"
+            low, high = min(numbers), max(numbers)
+            spread = f"which measure {low:.1f}" if low == high else f"which measure {low:.1f} to {high:.1f}"
+            return statistics.median_low(numbers), f"measured {what}as the median of {len(got)} moment{'s' if len(got) > 1 else ''}, {spread}"
+    what = "it" if asked.thing is not None else "the frame"
+    print(f"palladion: {asked.called()}: {_why(none, what, f'{float(when):g} s' if asked.at is not None else 'any moment looked at')}", file=sys.stderr)
+    return None
+
+
+__all__ = ["Things", "hold", "kept", "measure", "placing", "suggest", "unstated", "wanted"]
