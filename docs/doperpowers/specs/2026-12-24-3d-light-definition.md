@@ -82,6 +82,17 @@ The rules above say what the engine is to draw. Where they stand in for light th
 
 Along a ray from the camera the surfaces are met in their true order. Each gives `opacity · L` and lets `1 − opacity` of what is behind it through, its highlight included in what its opacity scales *(choice; glass and water with a coat of their own come later, under "Water and glass" in the 3D light design)*. A display-referred surface gives its own colour in place of `L`, into `O` and not into `S`. Surfaces at the same depth lie in the order of `I4`'s `(depth, draw, sub-element)`. Behind all of them is the background, in `O`.
 
+## From lit to shown
+
+Root `I4`'s rule of 2026-12-25 (`science-animation`), in this page's words. What stands in the world has a share `h` from 0, lit, to 1, shown as written, instead of being one or the other; the two are what the other sections call scene-referred and display-referred. No picture is judged by it until the engine draws one; a share between is refused by name.
+
+- **At the point that the eye meets,** with the opacity `a` (an image's alpha, ink and fades included, all the same at every `h`), it gives `(1 − h) · a · L` as light with the cover `(1 − h) · a`, and `h · a · c` as shown colour, `c` what the display-referred thing would show there. It is one layer: what is behind it comes through by `1 − a` whatever `h` is.
+- **What takes light and what takes picture away.** For a density's light behind it, which `I4` counts in `o` by what the shown things before it let through, it lets `1 − h · a` of the count through and `1 − a` of the light.
+- **A density** (a glow, a haze) has no cover for its light to count by, so its light, `1 − h` of it, counts in `o` by `1 − h` in place of in full *(reading)*. Else a glow far above white would stay at its lit brightness until `h` is nearly 1 and then drop.
+- **In light's way** it takes `(1 − h) · a`. Whether it counts as opaque there is asked of `a`, so that nothing jumps at the first step from 0.
+- **In a mirror, and with all the light,** it is met with its whole `a`, and sends `(1 − h) · L + h · c`, the `c` as light with white at 1 after the exposure *(reading: a mirror shows a display-referred thing by this page, so what fades there is its light and not the thing)*.
+- A card's drawings are first made one picture, and that has the share; it is paper with `1 − h` and shown with `h`.
+
 ## Cards
 
 As `C12-cards` states them (2026-12-24). A card's content is evaluated where the ray meets its plane, at that very point, so each path covers it or does not, and pixels are averaged as light.
