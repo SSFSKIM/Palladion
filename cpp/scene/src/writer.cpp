@@ -3466,6 +3466,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   }
   d.double_sided = p.double_sided;
   if (!p.cut_by.empty()) {
+    d.double_sided |= !p.body && p.body_with == eval::kNone;  // opened without a face, it is seen from inside
     for (const std::uint32_t c : p.cut_by) d.cut_by.push_back(std::uint32_t(std::ranges::lower_bound(o_.cutters, c) - o_.cutters.begin()));
     const std::uint32_t first = p.body_with != eval::kNone ? p.body_with : i;
     const auto joint = std::ranges::lower_bound(o_.joints, first);

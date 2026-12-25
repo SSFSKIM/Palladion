@@ -452,7 +452,7 @@ struct Draw3 {
   bool vertex_colors = false;    // its mesh has a colour at each vertex, which multiplies base_color; no FrameSnapshot holds one
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
-  bool double_sided = false;
+  bool double_sided = false;   // also where something cuts it and it bounds no body: its inside shows then
   bool casts_shadows = false;  // it throws a shadow; never a display-referred draw
   bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
   /// Which of the scene's cutters take part of it away, ascending, four at most; no FrameSnapshot holds any. Where there
