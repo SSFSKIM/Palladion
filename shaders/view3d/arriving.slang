@@ -128,8 +128,10 @@ struct Fit {
 }
 
 // What is kept for a surface, and how it changes to the next pixel, from it and its neighbours on the same surface, ring after
-// ring: each counts by how near it comes to the plane through those before it. So an edge of light keeps its width, however
-// narrow, and where the light goes over slowly many tell of it. `grain`: how far apart two of the same light may be.
+// ring: each counts by how near it comes to the plane through those before it, so where the light goes over slowly many tell of it.
+// Where it turns from a pixel to the next it lies in no plane, which would take a fifth from the lit side of a sharp edge and draw a
+// line of another colour along it: there the pixel's own counts most, with a little of the nearest so that few rays do not fray the
+// edge, and what is on either side of it says how it changes. `grain`: how far apart two of the same light may be.
 Amount fitted<K : IKept>(Lit* lit, int2 p, Surface s, inout Near near, K kept, uint rings, float grain) {
     const float here = kept.at(p, s);
     bool same = true;  // all or nothing, as nearly everywhere: one load each, whatever surface it is
@@ -139,19 +141,33 @@ Amount fitted<K : IKept>(Lit* lit, int2 p, Surface s, inout Near near, K kept, u
     Fit fit = (Fit)0;
     fit.add(0.0, here, 1.0);
     Amount so = Amount(here);
+    float2 across = 0.0, there = 0.0, close = float2(4.0 * here, 4.0);  // the change to both sides and how many tell of it; the nearest's sum
+    float turns = 0.0, before = here;
+    bool had = false;
     for (uint r = 0u; r < rings; ++r) {
         const uint2 ring = ringOf(r);
         const float held = 1.0 / (grain + 0.5 * so.change);
         for (uint k = 0u; k < 8u; ++k) {
             const int2 d = ringAt(ring, k);
             Surface other = s;
-            if (!near.find(lit->surfaces, p, d, r, k, other.index)) continue;
+            const bool found = near.find(lit->surfaces, p, d, r, k, other.index), second = (k & 1u) != 0u;
+            const bool pair = second && had;
+            had = found && !second;
+            if (!found) continue;
             const float v = kept.at(p + d, other), off = (v - so.value - dot(so.slope, float2(d))) * held;
+            if (r == 0u) {
+                if (pair) turns = max(turns, abs(v + before - 2.0 * here));
+                across += (v - here) * float2(d), there += abs(float2(d));
+                close += (k < 4u ? 2.0 : 1.0) * float2(v, 1.0);
+                before = v;
+            }
             fit.add(float2(d), v, r == 0u ? 1.0 : exp(-off * off));  // nothing before the first: they say what the next are held against
         }
         so = fit.found(0.05);
     }
-    return so;
+    turns /= 2.4 * grain;
+    const float plane = exp(-turns * turns);
+    return Amount(lerp(0.5 * (here + close.x / close.y), so.value, plane), lerp(across / max(there, 1.0), so.slope, plane));
 }
 
 struct KeptShare : IKept {
