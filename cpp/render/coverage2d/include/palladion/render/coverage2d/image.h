@@ -49,6 +49,7 @@ class ImageStore {
   struct Extent {
     uint32_t width, height, copies;  // the last copy is one pixel
     bool opaque;
+    std::shared_ptr<const AlphaMap> alphas;  // null of an opaque one
   };
   Extent extent(const ImageSides& image, const CpuResources& resources);
   // Copy `k`, 0 being the image itself, and those before it.

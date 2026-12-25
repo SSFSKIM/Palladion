@@ -1,6 +1,7 @@
 // The paint function against closed forms in binary64: the coordinate solved from its equation, the colours by their
 // definition, and at hard stops the mean over the pixel's extent, integrated finely.
 #include "palladion/render/coverage2d/paint.h"
+#include "tiles_told.h"
 #include "palladion/render/coverage2d/transfer.h"
 
 #include <gtest/gtest.h>
@@ -246,6 +247,30 @@ TEST(CoveragePaint, CirclesNearlyAlike) {
     for (const auto& [x, y] : {std::pair{60, 100}, {90, 85}, {120, 118}, {90, 130}})
       for (size_t k = 0; k < 4; ++k) EXPECT_NEAR(at(c, x, y)[k] * 0x1p-24, at(same, x, y)[k] * 0x1p-24, 1e-4) << more << " at " << x << " " << y;
   }
+}
+
+// Pools of light, and shades that begin somewhere: the tiles where they show nothing are told.
+TEST(CoveragePaint, TilesAreToldWhereAGradientShowsNothing) {
+  std::mt19937 rng(3);
+  const auto within = [&](double a, double b) { return a + (b - a) * double(rng()) / 4294967296.; };
+  const std::vector<std::vector<GradientStop>> lists{
+      {{0, {1, 1, 1, 1}}, {.6f, {1, .8f, .2f, .3f}}, {1, {1, .8f, .2f, 0}}},
+      {{0, {0, 0, 0, 0}}, {.5f, {0, 0, 0, 0}}, {1, {0, 0, .1f, .4f}}},
+      {{0, {1, 0, 0, 0}}, {.3f, {1, 0, 0, 0}}, {.3f, {0, 1, 0, 1}}, {.6f, {0, 1, 0, 1}}, {.6f, {0, 0, 1, 0}}},
+      {{0, {1, 1, 1, 1}}, {.7f, {1, 1, 1, 1e-6f}}, {1, {1, 1, 1, 0}}}};
+  Told all;
+  for (int k = 0; k < 160; ++k) {
+    const auto list = stops(lists[size_t(k) % lists.size()]);
+    const double r = std::exp2(within(-2, 8)), x = within(-50, 370), y = within(-50, 290), turn = within(0, 7);
+    Case c{k % 3 ? radial(list, k % 2 ? 0 : .3 * r, 0, k % 5 ? 0 : .2 * r, 0, 0, r, k % 13 ? schema::Spread::Pad : schema::Spread::Repeat) : linear(list, 0, 0, r, .3 * r), k % 3 != 0,
+           {std::cos(turn), std::sin(turn), -.4 * std::sin(turn), .4 * std::cos(turn), x, y}};
+    std::vector<PlacedGradient> placed;
+    const Paint p = paint_of(draw_of(c), c.px, 320, 240, placed);
+    all.look(p, Paints({}, placed), 320, 240);
+    if (HasFailure()) FAIL() << "at gradient " << k;
+  }
+  EXPECT_GT(all.told[1], .7 * all.are[1]);
+  EXPECT_GT(all.told[1], 5000);
 }
 
 TEST(CoveragePaint, AListIsMadeOnceHoweverManyThereAre) {

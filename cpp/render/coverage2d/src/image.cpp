@@ -11,6 +11,7 @@
 #include <unordered_map>
 
 #include "palladion/render/coverage2d/maps.h"
+#include "palladion/render/coverage2d/paint_tiles.h"
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/scene/encoder.h"
 #include "path_input.h"
@@ -220,7 +221,9 @@ struct ImageStore::Impl {
     const uint8_t* p = data->pixels()->data();
     uint8_t all = 255;
     for (size_t i = 3; i < data->pixels()->size(); i += 4) all &= p[i];
-    e.extent = {data->width(), data->height(), 1 + uint32_t(std::bit_width(std::max(data->width(), data->height()) - 1)), all == 255};
+    e.extent = {data->width(), data->height(), 1 + uint32_t(std::bit_width(std::max(data->width(), data->height()) - 1)), all == 255, {}};
+    const size_t width = e.extent.width;
+    if (all != 255) e.extent.alphas = std::make_shared<const AlphaMap>(e.extent.width, e.extent.height, [&](uint32_t x, uint32_t y) { return p[4 * (y * width + x) + 3]; }, 255);
   }
 };
 
@@ -338,8 +341,9 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
 std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated, const Affine2d& to_px, const CpuResources& resources, ImageStore& store) {
   const auto back = inverse(to_px);  // pixels to the image's space
   if (!back) return std::nullopt;
-  const auto [W, H, copies, opaque] = store.extent(image, resources);
+  const auto [W, H, copies, opaque, alphas] = store.extent(image, resources);
   PlacedPicture at;
+  at.alphas = alphas;
   auto& w = at.place;
   const auto real = [](double v) { return std::bit_cast<uint32_t>(float(v)); };
   const auto fine = [](double v) { return std::round(v * 0x1p20) * 0x1p-20; };  // a map's rounding asks for no copy and no read
@@ -460,7 +464,7 @@ Seen mean_at(const PlacedPicture& p, float px, float py, Weigh how) {
     for (float& c : sum) c = c * real(IMAGE_PER);
   return sum;
 }
-constexpr float kCode = 1.f / 255;
+constexpr float kCode = 1.f / 255, kAlpha = kCode * (1 + 0x1p-20f);  // so that alphas of one, weighed, are one
 }  // namespace
 
 std::array<float, 5> image_spread(const PlacedPicture& p, float px, float py) {
@@ -473,7 +477,7 @@ std::array<float, 5> image_spread(const PlacedPicture& p, float px, float py) {
 C4 image_at(const PlacedPicture& p, const std::array<float, 4>& tint, float px, float py) {
   const uint32_t flags = p.place[IMAGE_FLAGS];
   Seen sum = mean_at(p, px, py, flags & IMAGE_SQUARE ? Weigh::Square : Weigh::Cubic);
-  for (float& c : sum) c = c * kCode;
+  for (size_t i = 0; i < 4; ++i) sum[i] = sum[i] * (i == 3 ? kAlpha : kCode);
   float alpha = flags & IMAGE_OPAQUE ? 1.f : std::clamp(sum[3], 0.f, 1.f);
   C4 out;
   for (size_t i = 0; i < 4; ++i) {
