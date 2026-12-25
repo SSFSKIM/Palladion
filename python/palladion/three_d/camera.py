@@ -44,8 +44,7 @@ from .solids import _refuse
 _NEAREST = 1e-3  # of what lies beside or behind the camera, so that it is drawn far outside the frame
 _LINES = 1080  # of the picture in which `sharp_between` leaves its ends one pixel soft
 _WIDEST = 0.32  # of the frame's height: no blur is wider (cpp/eval/src/world_layers.cpp, lens_disc)
-_NEAR_BY, _FAR_OFF = 5.0, 40.0  # from what is looked at: within these what a camera draws as it is made is enough
-_AWAY = 0.25e12  # how far one from farther off draws: a sky is drawn at four times that, and at 1e12 at the most
+_NEAR_BY = 5.0  # from what is looked at: so near, or farther, what a camera draws as it is made is near enough
 _PASSING = 40  # px, how wide a far light may grow while two things that are to be sharp pass each other
 
 
@@ -205,7 +204,7 @@ class Camera(FrameCamera, Mobject):
 
     def __init__(self, look_at=C.ORIGIN, distance=20, azimuth=_LEVEL["azimuth"][0], elevation=_LEVEL["elevation"][0],
                  fov=2 * math.atan(4 / 20), *, at=None, roll=None, up=None, turn=None, seen_at=None, focus=None, aperture=None, lens_shift=None,
-                 near: float = 0.1, far: float = 1000.0, key: str | None = None, **of_the_picture):
+                 near: float = 0.1, far: float | None = None, key: str | None = None, **of_the_picture):
         Mobject.__init__(self, CameraNode(key=key, type_name="Camera"))
         self._lens = {}  # what is said of the lens: its trackers, by name
         self._finish = finish.Said()
@@ -229,7 +228,8 @@ class Camera(FrameCamera, Mobject):
             (tracker, value), = self._stated({name: value})
             tracker.set_value(value)
         node = self.node
-        node.near, node.far = near, far
+        node.near, node.far = near, CameraNode.UNENDING if far is None else far
+        self._ends = far is not None
         node.vertical_fov = self.fov
         back = self._back()
         node.translation = tuple(add(t.value, mul(self.distance, b)) for t, b in zip(self._target, back))
@@ -834,11 +834,10 @@ class Camera(FrameCamera, Mobject):
         self._finish.write(self._scene.core, self._own_moves())
 
     def _reach_out(self) -> None:
-        """What is drawn is no nearer than `near` and no farther than `far`. Where none of them is said, they leave room for how
-        near and how far the camera comes, as far as the script tells: a picture's depths are kept as ratios, so that the
-        room costs nothing."""
+        """What is drawn is no nearer than `near` and no farther than `far`. Where none of them is said, nothing is too far, and
+        the near end leaves room for how near the camera comes, as far as the script tells."""
         node, far = self.node, self._values["distance"]
-        if node.near != 0.1 or node.far != 1000.0:
+        if node.near != 0.1 or self._ends:
             return
         moves = self._own_moves()
         known = [self._stated_base(far), *(m._ends[far][0] for m in moves if far in m._ends)]
@@ -852,8 +851,8 @@ class Camera(FrameCamera, Mobject):
         known = [v for v in map(fold, known) if not is_expr(v) and v > 0]
         if min(known, default=20) < _NEAR_BY:
             node.near = 0.1 * min(known) / _NEAR_BY
-        if max(known, default=20) > _FAR_OFF:
-            node.far = max(_AWAY, 4.0 * max(known))
+        if 4.0 * max(known, default=20) > CameraNode.UNENDING:
+            node.far = 4.0 * max(known)
 
     def _starts(self, angles) -> list:
         """Where the point it looks at is on the first frame, what it travels before that included, the way it looks then."""

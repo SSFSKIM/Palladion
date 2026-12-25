@@ -34,7 +34,7 @@ def build():
     s.add(P.Mobject(sun.aim((0, 0, 0), illuminance=10)), P.Mobject(sky))
 
     view = s.camera
-    view.set(look_at=(-1, 1.5, 2.4), distance=13, azimuth=-62*P.DEGREES, elevation=9*P.DEGREES)
+    view.set(look_at=(-1, 1.5, 2.4), distance=13, azimuth=-62*P.DEGREES, elevation=9*P.DEGREES, exposure=0)  # a church is dark
     s.play(view.animate.orbit(-14*P.DEGREES), run_time=4)
     return s
 

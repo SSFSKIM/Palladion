@@ -54,11 +54,12 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # words in its clip; the other scenes' did not move.
 # foundation_seams' was retaken when its sun got casts_shadows=False, and when an environment that states
 # none came to say so in its wire.
+# And again when a camera in perspective came to see to any distance: its far end is stated, and nothing else moved.
 # ranked_dice's and birthday's were retaken when a text took the arrow its face lacks from Noto Sans Math,
 # whose strokes are as heavy as its letters, and no longer from the equations' face.
 DIGESTS = {
     "linux": {
-        "foundation_seams": "37efc15a09229c18e949a25478fa7575ad53fb354ac6db5ea06872064ab7f29e",
+        "foundation_seams": "941553e0f78aca840077cfb34a0af0e9182a58ff91b1e49b821b323f3f90f8a5",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above)
         # Native expressions stay live through the fades. Compared with the previous wire, the
         # only tracks removed were the released translation holds for vertex and rider and the

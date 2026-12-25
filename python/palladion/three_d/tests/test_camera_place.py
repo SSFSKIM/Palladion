@@ -291,14 +291,14 @@ def test_the_near_and_the_far_go_with_the_distance_unless_they_are_said():
         s.play(s.camera.animate.set(distance=camera.pop("to", 20)))
         s.to_wire()
         return tuple(float(v) for v in now([s.camera.node.near, s.camera.node.far]))
-    assert clips() == (.1, 1000)
+    assert clips() == (.1, P.core.Camera.UNENDING)  # nothing is too far to be seen
     assert clips(near=.5, far=50, distance=1e7) == (.5, 50)
-    near, far = clips(distance=1e7)
-    assert near == .1 and 1e7 < far <= .25e12
+    assert clips(far=50) == (.1, 50)
+    assert clips(distance=1e13) == (.1, 4e13)
     s = scene()
     s.play(s.camera.animate.set(distance=1e-4))
     s.to_wire()
-    assert float(now([s.camera.node.near])[0]) < 1e-5 and float(s.camera.node.far) == 1000
+    assert float(now([s.camera.node.near])[0]) < 1e-5
 
 
 # -- straight above -------------------------------------------------------------------------------------------

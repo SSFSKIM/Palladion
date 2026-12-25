@@ -197,21 +197,22 @@ _LINES = 360  # a picture so high is measured then: within a tenth of a stop of 
 
 def unstated(scene) -> bool:
     """Whether the 3D scene is lit, and nothing in the script says with what exposure it is shown."""
-    from palladion.core import Surface
+    from palladion.core import Camera, Surface
 
     core = getattr(scene, "core", scene)
-    if core.finish is not None and "exposure" in core.finish.stated_properties():
+    if "exposure" in core.own_finish or "exposure" in core.film_finish:
         return False
     camera = scene.__dict__.get("_camera_handle")
     if camera is not None and "exposure" in camera._finish._said:
         return False
-    stack = [core.root]
+    stack, solid = [core.root], False
     while stack:
         n = stack.pop()
-        if isinstance(n, Surface):
-            return True
+        if isinstance(n, Camera) and "exposure" in n.stated_properties():
+            return False
+        solid = solid or isinstance(n, Surface)
         stack.extend(n.children)
-    return False
+    return solid
 
 
 def suggest(runner, package, preset: str, at) -> None:

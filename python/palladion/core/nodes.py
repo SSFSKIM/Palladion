@@ -2353,8 +2353,14 @@ class Camera(Node):
     frame_distance = 20.0
     upright: Upright | None = None
 
+    # How far a camera in perspective sees that is not told: to its depths, which are kept as ratios, no more than any end is
+    # (n / far is lost beside 1), and a sky's picture stands beyond it, at four times that. An orthographic one keeps them evenly.
+    UNENDING = 0.25e12
+
     def __init__(self, *children: Node, orthographic: bool = False, **kw):
         super().__init__(*children, **kw)
+        if not orthographic and "far" not in self.stated_properties():
+            self.far = self.UNENDING
         self.projection = fb.Projection.Orthographic if orthographic else fb.Projection.Perspective
 
 

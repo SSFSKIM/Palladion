@@ -381,8 +381,8 @@ class Scene:
                 a.length = _length(run_time, "s.play(run_time=)")
             if rate_func is not None:
                 a.rate_func = rate_func
-            if isinstance(a, Animation):
-                a.length  # noqa: B018 -- one that follows from what is played so far is found out at its line
+            if hasattr(a, "_takes"):
+                a.length  # noqa: B018 -- of a camera's move by its pace: what is wrong with that is said at this line
         item = animations[0] if len(animations) == 1 else Parallel(*animations)
         self._append(item, site)
 

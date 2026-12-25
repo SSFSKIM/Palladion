@@ -38,7 +38,7 @@ def build():
     s.add(P.Haze(half_at=22), P.Haze(half_at=14, color="#7d8ba3", floor=0, height=.6))
 
     view = s.camera
-    view.set(look_at=(0, 9, 1.8), distance=15, azimuth=-90*P.DEGREES, elevation=6*P.DEGREES)
+    view.set(look_at=(0, 9, 1.8), distance=15, azimuth=-90*P.DEGREES, elevation=6*P.DEGREES, exposure=0)  # an evening is dark
     s.play(view.animate.set(look_at=(0, 14, 1.8)).orbit(6*P.DEGREES), run_time=4, rate_func=P.linear)
     return s
 

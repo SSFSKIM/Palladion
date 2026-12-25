@@ -11,6 +11,7 @@ import pytest
 
 import palladion as P
 from palladion import runner
+from palladion.core import Camera
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.runner import exposure
@@ -177,8 +178,16 @@ def test_only_a_scene_with_solids_and_no_exposure_of_its_own_is_told(capsys) -> 
 
     assert exposure.unstated(scene(P.Sphere()))
     assert exposure.unstated(scene(P.Group(P.Circle(), P.Group(P.Sphere())), bloom=1))
+    glowing = scene(P.Sphere(), bloom=1)
+    glowing.to_wire()
+    assert exposure.unstated(glowing)
     assert not exposure.unstated(scene(P.Circle()))
-    assert not exposure.unstated(scene(P.Sphere(), exposure=0))
+    plain, dark = scene(P.Sphere(key="ball")), scene(P.Sphere(key="ball"), exposure=0)
+    assert not exposure.unstated(dark)
+    assert b"palladion.finish" not in dark.to_wire() and b"palladion.finish" not in plain.to_wire()  # and costs nothing
+    core = Camera()
+    core.exposure = -.6
+    assert not exposure.unstated(scene(P.Sphere(), P.Mobject(core)))
     faded = scene(P.Sphere())
     faded.play(faded.camera.animate.set(exposure=-12))
     assert not exposure.unstated(faded)
