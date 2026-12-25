@@ -324,6 +324,9 @@ class Camera(FrameCamera, Mobject):
         How much light the whole picture gets, in stops: 1 is twice the light, -1 half of it, and
         `scene.camera.animate.set(exposure=-12)` is a fade to black. What is fixed to the frame, as a caption, stays as it is.
         A run with `--at 4 --measure-exposure=clock` prints the exposure that brings `clock` to a middle grey.""")
+    finish = property(lambda self: self._finish.name, lambda self, v: self.set(finish=v), doc="""
+        All of these words at once, by a name: "film" is a soft glow, a little more contrast
+        and colour, darker corners and grain, for a lit 3D scene. A word said with it or after it goes by what it says. None: no finish.""")
 
     def _quantity(self, name: str):
         self._posed = True
@@ -638,6 +641,7 @@ class Camera(FrameCamera, Mobject):
     def set(self, **values) -> Camera:
         if self._played("set", **values):
             return self
+        values = self._finish.opened(values)
         values = {n: _with(v, {id(t.node): t for t in self._makes(n)}, lambda t: fold(t.base)) for n, v in values.items()}
         rest, at, turn, home = self._placing(values)
         around = [n for n in ("distance", "azimuth", "elevation") if n in rest]
@@ -1110,6 +1114,7 @@ class CameraMove(Animation):
         if self._by and ("look_at" in values or "at" in values):
             self._refuse_two()
         view = self._view
+        values = view._finish.opened(values, played=True)
         values = {n: self._as_it_is(v, view._makes(n)) for n, v in values.items()}
         if values.get("focus") is not None:
             self._note_focus("camera.focus = {:g}", values["focus"])

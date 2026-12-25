@@ -114,6 +114,16 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
     return out
 
 
+def falls_on_a_solid(order: list[tuple[N.Node, int]]) -> bool:
+    """Whether a surface of `order` is lit: neither flat drawings nor surfaces that keep their own colours are."""
+    domains = []
+    for n, parent in order:
+        domains.append(n.domain or (domains[parent] if parent >= 0 else 0))
+        if isinstance(n, N.Surface) and domains[-1] != fb.RadiometricDomain.DisplayReferred:
+            return True
+    return False
+
+
 def _camera_stands(order: list[tuple[N.Node, int]]) -> tuple[float, float]:
     """Where the first camera stands, seen from what it looks at: the angle round the vertical, from +X towards +Y, and
     the one above the ground, as its groups turn, stretch and mirror it. A camera that looks straight down, as one with

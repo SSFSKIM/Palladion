@@ -10,6 +10,7 @@ from fractions import Fraction
 import pytest
 
 import palladion as P
+import palladion.core.finish as core_finish
 from palladion.core.finish import WORDS
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
@@ -161,9 +162,41 @@ def test_two_scenes_and_a_wire_asked_for_twice_go_by_their_own_words(finishes):
     assert s.to_wire() == first and finishes(s, 7)[0][0]["bloom"] == pytest.approx(.28)
 
 
+def test_a_finish_by_its_name_gives_way_to_a_word_and_a_lit_scene_may_have_one_of_itself(finishes, monkeypatch):
+    s = scene(dot())
+    s.camera.set(halation=1)
+    s.camera.set(finish="film", bloom=2)
+    s.camera.grain = 0
+    s.play(s.camera.animate(rate_func=P.linear).set(vignette=0))
+    s.wait(.5)
+    half, end = (x for x, _ in finishes(s, 5, 12))
+    assert half["bloom"] == pytest.approx(.56) and half["contrast"] == pytest.approx(1.15) and not half.get("grain") and not half.get("halation")
+    assert half["vignette"] == pytest.approx(.362) and not end.get("vignette")
+    s = scene(dot())
+    s.play(s.camera.animate(rate_func=P.linear).set(finish="film"))
+    s.camera.finish = None  # a line after a play
+    s.wait(1)
+    half, end = (x for x, _ in finishes(s, 5, 12))
+    assert half["bloom"] == pytest.approx(.14) and end is None
+    s = scene(dot())
+    s.camera.finish = "film"
+    s.camera.finish = None
+    s.wait(1)
+    assert "FrameFinish" not in Model(s.to_wire()).types
+    monkeypatch.setattr(core_finish, "OF_A_LIT_SCENE", "film")
+    flat, lit, off = scene(dot()), scene(P.Sphere()), scene(P.Sphere())
+    off.camera.finish = None
+    lit.play(lit.camera.animate(rate_func=P.linear).set(bloom=0))
+    flat.wait(1), off.wait(1)
+    assert finishes(flat, 5)[0][0] is None and finishes(off, 5)[0][0] is None
+    (got, _), = finishes(lit, 5)
+    assert got["bloom"] == pytest.approx(.14) and got["vignette"] == pytest.approx(.724)
+
+
 @pytest.mark.parametrize("words, says", [
     ({"bloom": -1}, "camera.bloom=-1: 0 or more"), ({"contrast_around": 0}, "above 0"), ({"grain": "much"}, "a number, or a value that changes"),
-    ({"blooom": 1}, "Camera has no 'blooom'.*bloom"), ({"tint_darks": "greeen"}, "greeen")])
+    ({"blooom": 1}, "Camera has no 'blooom'.*bloom"), ({"tint_darks": "greeen"}, "greeen"),
+    ({"finish": "filmm"}, "camera.finish='filmm': 'film', or None")])
 def test_what_cannot_be_says_what_to_write(words, says):
     with pytest.raises((TypeError, ValueError), match=says):
         scene(dot()).camera.set(**words)
