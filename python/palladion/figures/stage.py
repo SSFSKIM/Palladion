@@ -101,7 +101,7 @@ class OnStage(SpaceHandle):
         if f"{name}/rough" in file.pictures:
             rough = float(file.pictures[f"{name}/rough"].mean()) / 255
         encoded = lambda c: tuple(float(v) for v in np.where(np.asarray(c, float) <= .0031308, 12.92 * np.asarray(c, float), 1.055 * np.maximum(np.asarray(c, float), 0) ** (1 / 2.4) - .055))  # noqa: E731
-        color = _picture(file, own) if own in file.pictures else encoded(k.get("color", tint[:3]))
+        color = _picture(file, own, look.get("alpha") is not None) if own in file.pictures else encoded(k.get("color", tint[:3]))
         surface_look(node, "Figure", material=None, color=color, default=(.6, .6, .6), metalness=float(k.get("metal", 0.0)), roughness=rough)
         if "cornea" in name:
             node.opacity = .12
@@ -110,6 +110,7 @@ class OnStage(SpaceHandle):
 
 
 @functools.lru_cache(None)
-def _picture(file, name):
-    a = file.pictures[name]
-    return ImagePaint(a if a.shape[2] == 4 else np.concatenate([a, np.full((*a.shape[:2], 1), 255, np.uint8)], 2))
+def _picture(file, name, through):
+    """A picture of the file, whose first row is its lowest, as an image paint has it; its alpha where that is said to let light `through`."""
+    a = file.pictures[name][::-1]
+    return ImagePaint(np.ascontiguousarray(a) if through and a.shape[2] == 4 else np.concatenate([a[..., :3], np.full((*a.shape[:2], 1), 255, np.uint8)], 2))
