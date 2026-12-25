@@ -111,7 +111,7 @@ class Curve:
 class Rig:
     def __init__(self, data):
         self.bones = {b["name"]: b for b in data["bones"]}
-        self.names = list(self.bones)
+        self.names, self.shapes = list(self.bones), data["shapes"]
         for b in self.bones.values():
             b["rest"] = np.array(b["rest"], float)
             b["back"] = np.linalg.inv(b["rest"])
@@ -183,7 +183,7 @@ class State:
     def _variable(self, d, x):
         t = x["targets"][0]
         if x["type"] == "SINGLE_PROP":
-            return self._property(d, t["path"])
+            return self._property(d, t["path"], t["id"])
         if x["type"] == "LOC_DIFF":
             a, b = (self.matrix(t["bone"])[:, :3, 3] for t in x["targets"])
             return np.linalg.norm(a - b, axis=1)
@@ -198,7 +198,7 @@ class State:
             return np.linalg.norm(M[:, :3, axis], axis=1)
         if c.startswith("LOC"):
             return M[:, axis, 3]
-        return self.angles(M, t["mode"], self.order(b), False)[:, 1 + (axis if axis is not None else -1)]
+        return self.angles(M, t["mode"], self.order(b), t["mode"].startswith("SWING"))[:, 1 + (axis if axis is not None else -1)]
 
     def angles(self, M, mode, order, angles):
         """Four numbers for a turn in one of the ways of saying it: w and x, y, z."""
@@ -227,7 +227,7 @@ class State:
             out[:, but + 1] = q[:, but + 1]
         return out
 
-    def _property(self, d, path):
+    def _property(self, d, path, of=None):
         if m := re.fullmatch(r'pose\.bones\["(.+?)"\]\["(.+?)"\]', path):
             b, p = m.groups()
             got = self.driven(path)
@@ -241,8 +241,9 @@ class State:
             return np.zeros(self.n) if m[3] == "hide" else np.full(self.n, b["length"]) if m[2] else b["length"] * np.linalg.norm(self.matrix(m[1])[:, :3, 1], axis=1)
         if path == "name":
             return np.zeros(self.n)
-        if (got := self.driven(path, 0, d["owner"])) is not None:
-            return got
+        if (shape := self.rig.shapes.get(of)) and (m := re.fullmatch(r'key_blocks\["(.+?)"\]\.value', path)):
+            got = self.driven(path, 0, "keys:" + shape[0])
+            return np.full(self.n, float(shape[1][m[1]])) if got is None else got
         raise ValueError(f"{d['owner']} {d['path']} reads {path!r}")
 
     # -- a bone's own channels -----------------------------------------------------------
@@ -622,9 +623,10 @@ class State:
         axis = T.unit(np.cross(y, before), T.unit(np.cross(y, lean)))
         t1 = np.arccos(np.clip((L1 ** 2 + d ** 2 - L2 ** 2) / (2 * L1 * d), -1, 1))
         t2 = np.arccos(np.clip((L1 ** 2 + L2 ** 2 - d ** 2) / (2 * L1 * L2), -1, 1))
-        way = (T.from_axis(axis, t1) @ y[:, :, None])[:, :, 0]  # to the goal, in the first bone's frame
         square = lambda x, z: np.stack([z, p := T.unit(x - z * dot(x, z)), np.cross(z, p)], 2)  # noqa: E731
-        F = square(pole - root, u) @ np.swapaxes(square(lean, way), 1, 2)
+        # The lean is measured about the line to where the end was before, and the bend comes after.
+        was = np.arctan2(dot(np.cross(y, before), axis), dot(y, before))[:, 0]
+        F = square(pole - root, u) @ np.swapaxes(square(lean, T.unit(before)), 1, 2) @ T.from_axis(axis, was - t1)
         A2 = T.join(root, F, T.size(A))
         # The second keeps its twist to the first and turns about the same axis.
         second = (T.from_axis(axis, np.pi - t2) @ y[:, :, None])[:, :, 0]

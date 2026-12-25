@@ -85,14 +85,15 @@ def main(path, collection, out):
                             curves.setdefault(m[1], []).append((m[2], f.array_index, keys(f)))
         actions[n] = curves
     D = drivers(rig.animation_data, "rig") + drivers(rig.data.animation_data, "armature")
-    done = set()
+    done, shapes = set(), {}
     for o in c.all_objects:
         if o.type == "MESH" and o.data.shape_keys and o.data.shape_keys.name not in done:
             done.add(o.data.shape_keys.name)
             D += drivers(o.data.shape_keys.animation_data, "keys:" + o.name)
+            shapes[o.data.shape_keys.name] = [o.name, {k.name: k.value for k in o.data.shape_keys.key_blocks}]
         if o is not rig:
             D += drivers(o.animation_data, "object:" + o.name)
-    json.dump(dict(name=rig.name, world=[list(x) for x in rig.matrix_world], bones=bones, actions=actions, drivers=D), open(out, "w"), default=str)
+    json.dump(dict(name=rig.name, world=[list(x) for x in rig.matrix_world], bones=bones, actions=actions, drivers=D, shapes=shapes), open(out, "w"), default=str)
     print("WROTE", out, len(bones), "bones", len(D), "drivers", len(actions), "actions")
 
 

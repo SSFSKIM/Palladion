@@ -34,7 +34,8 @@ def main(path, collection, poses, out):
         v = rig.pose.bones[b][what[5:]] if what.startswith("prop:") else getattr(rig.pose.bones[b], what)
         return list(v) if hasattr(v, "__len__") else v
 
-    for i, pose in enumerate(json.load(open(poses))):
+    poses = json.load(open(poses))
+    for i, pose in enumerate([poses[0], *poses]):  # the first twice: a hidden driver of a bone's way of turning shows one pose later
         for at, v in first.items():
             write(at, v)
         for at, v in pose.items():
@@ -51,6 +52,7 @@ def main(path, collection, poses, out):
         X.append([[*P[b.name].bbone_scalein, *P[b.name].bbone_scaleout, P[b.name].bbone_easein, P[b.name].bbone_easeout, P[b.name].bbone_rollin, P[b.name].bbone_rollout] for b in curved])
         K.append([k.value for o in keyed for k in o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.shape_keys.key_blocks])
         print("POSE", i, flush=True)
+    M, S, I, X, K = (x[1:] for x in (M, S, I, X, K))
     np.savez_compressed(out, names=names, matrices=np.array(M, np.float32), curved=[b.name for b in curved], pieces=np.array(S, np.float32), influence=np.array(I, np.float32), ends=np.array(X, np.float32),
                         keys=np.array(K, np.float32), key_names=[f"{o.name}|{k.name}" for o in keyed for k in o.data.shape_keys.key_blocks], modes=[b.rotation_mode for b in rig.pose.bones])
 
