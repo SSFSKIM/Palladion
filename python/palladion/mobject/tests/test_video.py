@@ -223,6 +223,17 @@ def test_what_cannot_be_with_a_value_or_an_end_is_refused(files):
         s.to_wire()
 
 
+def test_the_daemon_is_handed_the_file_that_a_scene_shows(files):
+    from palladion import files as kept
+
+    s = P.Scene(fps=60)
+    lake = P.VideoMobject("lake.mp4")
+    P.VideoMobject("phone.mov")
+    s.add(lake)
+    s.wait(1)
+    assert kept.named_in(s.to_wire()) == [lake.playing.file.digest]
+
+
 def test_a_phones_file_is_read_as_it_is(files, seconds):
     phone = P.VideoMobject("phone.mov", height=4)
     m = phone.playing.file.media
