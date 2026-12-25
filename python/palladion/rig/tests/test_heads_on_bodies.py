@@ -131,6 +131,18 @@ def test_the_cut_end_of_a_neck_stays_in_the_coat(stands, mood) -> None:
         assert max(out_of(coat, where(neck_)[end]) for _ in walked(g, mood)) == 0, faces
 
 
+@pytest.mark.parametrize("stands", STANDS)
+def test_what_turns_away_of_a_head_lies_behind_what_is_nearer(stands) -> None:
+    _, f = figure(None, "drawn", stands)
+    a = np.linspace(.1 * np.pi, .9 * np.pi, 9)
+    rim, near = (f.form.centre + k * f.form.radii[:2] * np.c_[np.cos(a), np.sin(a)] for k in (.95, .5))
+    neck = f.form.centre * (1, 0) + np.array([(0, FOOT[1]), (0, CUT)])
+    orders = [f._sheet(how).over for how in f._ways if how != "body"]
+    assert orders and all((over(near) > over(rim)).all() for over in orders)
+    held = [over for (way, *_), over in zip((f._ways[how] for how in f._ways if how != "body"), orders) if hasattr(way, "over")]
+    assert held and all(over(rim).min() > over(neck).max() for over in held)
+
+
 def test_a_neck_that_is_carried_whole_with_its_head_comes_out_of_the_coat() -> None:
     """So the test above would see one that did."""
     g, _ = figure()

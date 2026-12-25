@@ -588,7 +588,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
       scene::Draw2& to = draws->emplace_back(*from);
       order.push_back(&to);
       if (rng() % 3 == 0) to.brightness = std::array{.3f, 1.5f, 4.f, 40.f}[rng() % 4];
-      if (rng() % 3 == 0) to.blend = schema::BlendMode(rng() % 18);
+      if (rng() % 3 == 0) to.blend = schema::BlendMode(rng() % 19);
     }
     auto step = scene::make_overlay_step(std::move(order), {draws, in.frame}, s.header);
     if (s.base) step = scene::with_base(std::move(step), *s.base);
@@ -640,7 +640,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
     EXPECT_EQ(wrong, 0u) << first;
     EXPECT_GT(pictures, 60u);
     EXPECT_GT(parts, 0u);
-    if (!front) EXPECT_GT(by["coverage2d.layers.records"], 0u);  // the front passes refuse none of these
+    if (!front) EXPECT_GT(by["coverage2d.layers.records"], 0u);
     if (front && d->deviceClass() == gpu::DeviceClass::VulkanCore) EXPECT_GT(by["coverage2d.layers.groups"], 10u);
   }
   EXPECT_TRUE(tk::noErrors(*d));
