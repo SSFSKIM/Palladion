@@ -122,19 +122,20 @@ class LineHandle(SurfaceHandle):
     """A curve or a line in space, whichever it is drawn as."""
 
     def _draw(self, table: Table, *, color, default, closed: bool = False, stroke_width=None, opacity=None, emission=None,
-              emission_strength=1, unlit=None, blend=None, motion_blur=None, cap_style=None, casts_shadows=None,
+              emission_strength=1, unlit=None, blend=None, motion_blur=None, smears: bool | None = None, cap_style=None, casts_shadows=None,
               key: str | None = None, **of_a_tube) -> None:
         """Makes this a line through the rows of `table`."""
-        from .emission import SMEAR, give
+        from .emission import give, smear
 
         what = type(self).__name__
         if casts_shadows:
             of_a_tube = {"casts_shadows": True, **of_a_tube}
         if stated := [name for name, value in of_a_tube.items() if value is not None]:
             refuse_of_a_tube(what, stated[0])
-        along = "along" if any(c.name == "along" for c in table.columns) else None
-        Mobject.__init__(self, Lines(table, place="place", along=along, closed=closed, domain="display", most_smear=SMEAR, key=key,
-                                     type_name=what))
+        named = {n: n for n in ("along", "line") if any(c.name == n for c in table.columns)}
+        Mobject.__init__(self, Lines(table, place="place", **named, closed=closed, domain="display", key=key, type_name=what))
+        self.node.smears = None if smears is None else bool(smears)
+        self.node.most_smear = smear(self.node, False)
         width = fold(STROKE_WIDTH if stroke_width is None else stroke_width)
         if not is_expr(width) and (isinstance(width, bool) or not isinstance(width, (int, float)) or not 0 <= width < math.inf):
             _refuse(f"{what}(stroke_width={stroke_width!r}): how wide it is on the screen, from 0", "4 is what every stroke has, .04 of "

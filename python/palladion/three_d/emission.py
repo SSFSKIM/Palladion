@@ -204,6 +204,13 @@ def give(node, what: str, closes=(False, False), **said) -> None:
         put(node, color, strength)
 
 
+def smear(node, shines_itself: bool) -> float:
+    """How far motion smears a line at most, in its own widths (`Lines.most_smear`): as its author said (`smears=`), or else a light
+    as far as it goes."""
+    said = vars(node).get("smears")
+    return 0.0 if (shines_itself if said is None else said) else SMEAR
+
+
 def _give_a_line(node, what: str, **said) -> None:
     """A line is light where it has an `emission`, and else a drawing."""
     (color, strength), shines_itself = light(node), node.domain != _SHOWN
@@ -221,7 +228,7 @@ def _give_a_line(node, what: str, **said) -> None:
     if not shines_itself and not said.get("unlit", True):
         _refuse(f"{what}(unlit=False): it is drawn as a line, and no lamp shines on one", "Give it thickness=, the radius of a round "
                 "tube, in place of stroke_width=, or a light of its own, emission=.")
-    node.domain, node.most_smear = (Tracker.DOMAINS["inherit"], 0.0) if shines_itself else (_SHOWN, SMEAR)
+    node.domain, node.most_smear = Tracker.DOMAINS["inherit"] if shines_itself else _SHOWN, smear(node, shines_itself)
     put(node, color, strength if shines_itself else 1.0)
 
 

@@ -287,12 +287,12 @@ class Line3D(LineHandle, _Rod):
 
     With `stroke_width=4` in its place it is drawn as a line, as `Curve3D` draws one: in its `color` as that is written, or as light
     of its own by `emission=`, as wide on the screen wherever it stands, with no lamp on it and no shadow of it; and `blend=`,
-    `motion_blur=` and `cap_style=` are as there.
+    `motion_blur=`, `smears=` and `cap_style=` are as there.
 
     Its ends may follow what moves: `Line3D(a.live.get_center(), b.live.get_center())`. `Create` draws it on."""
 
     def __init__(self, start=C.LEFT, end=C.RIGHT, thickness=None, color=None, *, stroke_width=None, resolution=None, blend=None,
-                 motion_blur=None, cap_style=None, **kwargs):
+                 motion_blur=None, smears: bool | None = None, cap_style=None, **kwargs):
         what = type(self).__name__
         if stroke_width is not None:
             if thickness is not None:
@@ -300,11 +300,11 @@ class Line3D(LineHandle, _Rod):
             a, _, turn, length, _ = _between(start, end, what)
             points = np.linspace((0., 0., 0.), (0., 0., 1.), PIECES)
             self._draw(table_of(points), color=color, default=WHITE, stroke_width=stroke_width, blend=blend, motion_blur=motion_blur,
-                       cap_style=cap_style, resolution=resolution, **kwargs)
+                       smears=smears, cap_style=cap_style, resolution=resolution, **kwargs)
             self.node.translation, self.node.rotation, self.node.scale = tuple(a), tuple(turn), (1., 1., length)
             self._HULL = Hull(((0., 0., 0.), (1., 0., 0.)))
             return
-        refuse_of_a_line(what, blend=blend, motion_blur=motion_blur, cap_style=cap_style)
+        refuse_of_a_line(what, blend=blend, motion_blur=motion_blur, smears=smears, cap_style=cap_style)
         r = _size(0.02 if thickness is None else thickness, what, "thickness")
         a, _, turn, length, _ = _between(start, end, what)
         super().__init__(shapes.standing(shapes.cylinder, _sides(resolution, r, what)), place=a, turn=turn, size=(r, r, length),

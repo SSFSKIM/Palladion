@@ -152,7 +152,8 @@ class Curve3D(LineHandle):
 
     Solids hide each of them. Of a line, `blend="plus"` or `"screen"` has it add to what is behind it, `motion_blur=` is the share
     of the shutter it is seen for (1 as filmed, 0 sharp; it sends as much light either way), and `cap_style=` how it ends:
-    "round", "butt" or "square".
+    "round", "butt" or "square". Motion smears a drawing over three times its width at most, so that it can be followed, and a light
+    as far as it goes; `smears=False` holds a light to that too, a field line, an axis of light, and `smears=True` frees a drawing.
 
     A function may follow a value: `Curve3D(lambda t: (t, k.value * t, 0))`. One that needs numbers (`math.sin`, an
     `if`) is drawn as it stands when it is made. `samples` is how many pieces it is drawn in, along its range, and by
@@ -163,7 +164,8 @@ class Curve3D(LineHandle):
 
     def __init__(self, curve, t_range=(0, 1), thickness=None, color=None, *, stroke_width=None, closed: bool = False, smooth: bool = True,
                  samples: int | None = None, metalness=None, roughness=None, emission=None, emission_strength=1, unlit: bool | None = None,
-                 blend: str | None = None, motion_blur=None, cap_style=None, casts_shadows: bool | None = None, key: str | None = None):
+                 blend: str | None = None, motion_blur=None, smears: bool | None = None, cap_style=None, casts_shadows: bool | None = None,
+                 key: str | None = None):
         what = type(self).__name__
         if samples is not None and (isinstance(samples, bool) or not isinstance(samples, (int, np.integer)) or samples < 1):
             _refuse(f"{what}(samples={samples!r}): how many pieces it is drawn in, a whole number of at least 1")
@@ -173,12 +175,12 @@ class Curve3D(LineHandle):
         if thickness is None:
             rows, closed = self._rows_of(curve, t_range, samples, what) if callable(curve) else self._rows_through(curve, closed, smooth, what)
             self._draw(rows, closed=closed, color=color, default=PURE_YELLOW, stroke_width=stroke_width, emission=emission,
-                       emission_strength=emission_strength, unlit=unlit, blend=blend, motion_blur=motion_blur, cap_style=cap_style,
+                       emission_strength=emission_strength, unlit=unlit, blend=blend, motion_blur=motion_blur, smears=smears, cap_style=cap_style,
                        casts_shadows=casts_shadows, key=key, roughness=roughness, metalness=metalness)
             return
         if stroke_width is not None:
             refuse_two_widths(what)
-        refuse_of_a_line(what, blend=blend, motion_blur=motion_blur, cap_style=cap_style)
+        refuse_of_a_line(what, blend=blend, motion_blur=motion_blur, smears=smears, cap_style=cap_style)
         r = _size(thickness, what, "thickness")
         look = dict(casts_shadows=casts_shadows is None or casts_shadows, key=key, type_name=what)
         node = self._of_function(curve, t_range, r, samples, look, what) if callable(curve) else self._of_points(curve, r, closed, smooth, look, what)
