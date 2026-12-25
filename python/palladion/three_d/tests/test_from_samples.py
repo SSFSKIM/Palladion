@@ -304,17 +304,19 @@ def test_a_build_finds_them_in_the_store_it_was_told(own_store, tmp_path, how):
     if not default_daemon().is_file():
         pytest.skip("no palladiond is built")
     points, faces = waves()
-    other = tmp_path / "other"
+    other, made = tmp_path / "other", []
 
     class Sea(P.Scene):
         def construct(self):
             self.blob_store = BlobStore(other)
-            self.add(P.Mesh.from_samples(24, points, faces))
+            made.append(P.Mesh.from_samples(24, points, faces))
+            self.add(*made)
             self.wait(.2)
 
     scene = Sea() if how == "scene within" else P.Scene()
     if how != "scene within":
-        scene.add(P.Mesh.from_samples(24, points, faces))
+        made.append(P.Mesh.from_samples(24, points, faces))
+        scene.add(*made)
         scene.wait(.2)
     if how == "scene":
         scene.blob_store = BlobStore(other)
@@ -322,4 +324,4 @@ def test_a_build_finds_them_in_the_store_it_was_told(own_store, tmp_path, how):
     more = ["--blob-root", str(other)] if how == "flag" else []
     assert runner.run(scene, ["--build", "--out", str(tmp_path / "out"), *more], script=script) == runner.EXIT_OK, (tmp_path / "out/report.json").read_text()
     there = {f.name for f in (other / "sha256").rglob("*") if f.is_file()}
-    assert {s.digest for n in scene.core.nodes if getattr(n, "shape", None) for s in n.shape.samples} <= there
+    assert {s.digest for s in made[0].node.shape.samples} <= there
