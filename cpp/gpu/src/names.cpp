@@ -55,6 +55,8 @@ const char* mutationName(Mutation m) {
         case Mutation::Carried: return "carried";
         case Mutation::Upload: return "upload";
         case Mutation::TransferWait: return "transfer-wait";
+        case Mutation::QueueMemory: return "queue-memory";
+        case Mutation::SharedMemory: return "shared-memory";
         case Mutation::CompletionAsVisibility: return "completion-as-visibility";
     }
     return "unknown";
@@ -270,6 +272,7 @@ Reservation needOf(const PassGraph& g, DeviceClass c) {
 std::unique_ptr<Device> Device::create(const DeviceOptions& given, std::string* error) {
     DeviceOptions options = given;
     if (const char* v = std::getenv("PALLADION_GPU_FILL_LIVES"); v && *v) options.fillLives = uint32_t(std::strtoul(v, nullptr, 0));
+    if (const char* v = std::getenv("PALLADION_GPU_SHARE_MEMORY"); v && *v) options.shareMemory = *v != '0';
     if (std::string why = detail::mutationRefusal(options); !why.empty()) {
         if (error) *error = why;
         return nullptr;

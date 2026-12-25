@@ -72,43 +72,48 @@ bool shares(const SlotDecl& d) {
     return d.own == Ownership::FrameLocal && d.kind != SlotKind::Structure && d.memory == Memory::Scratch && !d.kept && !d.carried;
 }
 
-std::shared_ptr<const Layout> layoutOf(const PassGraph& g, std::shared_ptr<const Derivation> base, const Footprint& footprint, bool on) {
+std::shared_ptr<const Layout> layoutOf(const PassGraph& g, std::shared_ptr<const Derivation> base, const Footprint& footprint, std::vector<LifeClass> of,
+                                       bool share) {
     auto out = std::make_shared<Layout>();
     out->offset.assign(g.slots.size(), kApart);
+    out->of.assign(g.slots.size(), LifeClass::Apart);
     out->derived = base;
     const Derivation& d = *base;
-    for (uint32_t p = 0; p < d.step.size(); ++p) out->waitsApart += d.step[p] != (p ? d.step[p - 1] : 0);
-    out->waits = out->waitsApart;
-    if (!on) return out;
+    const auto waits = [](const std::vector<uint32_t>& step) {
+        uint32_t n = 0;
+        for (size_t p = 0; p < step.size(); ++p) n += step[p] != (p ? step[p - 1] : 0);
+        return n;
+    };
+    out->waits = out->waitsApart = waits(d.step);
+    if (of.empty()) return out;
     std::vector<std::vector<uint32_t>> earlier(g.slots.size());
     bool any = false;
-    for (size_t k = 0; k < kLifeKinds; ++k) {
-        std::vector<Life> lives;
-        std::vector<uint32_t> slot;
-        for (uint32_t s = 0; s < g.slots.size(); ++s) {
-            const SlotDecl& sd = g.slots[s];
-            if (!shares(sd) || (sd.kind == SlotKind::Texture) != (LifeKind(k) == LifeKind::Textures) || d.slots[s].firstPass < 0) continue;
-            Life l = footprint(sd);
-            if (!l.bytes) continue;
-            l.first = d.step[size_t(d.slots[s].firstPass)], l.last = d.step[size_t(d.slots[s].lastPass)];
-            lives.push_back(l), slot.push_back(s);
+    for (const LifeClass c : {LifeClass::Frame, LifeClass::Queue})
+        for (size_t k = 0; k < kLifeKinds; ++k) {
+            std::vector<Life> lives;
+            std::vector<uint32_t> slot;
+            for (uint32_t s = 0; s < g.slots.size(); ++s) {
+                const SlotDecl& sd = g.slots[s];
+                if (of[s] != c || lifeKindOf(sd) != LifeKind(k) || d.slots[s].firstPass < 0) continue;
+                Life l = footprint(sd);
+                if (!l.bytes) continue;
+                if (share) l.first = d.step[size_t(d.slots[s].firstPass)], l.last = d.step[size_t(d.slots[s].lastPass)];
+                lives.push_back(l), slot.push_back(s);
+            }
+            if (lives.empty()) continue;
+            const Packed p = pack(lives);
+            Layout::Block& b = out->block[size_t(c) - 1][k];
+            b.bytes = p.bytes, b.align = p.align, b.live = p.live, b.apart = p.apart, b.slots = uint32_t(lives.size());
+            for (size_t i = 0; i < lives.size(); ++i) {
+                out->offset[slot[i]] = p.offset[i], out->of[slot[i]] = c;
+                for (size_t j = 0; j < lives.size(); ++j)
+                    if (lives[j].last < lives[i].first && p.offset[j] < p.offset[i] + lives[i].bytes && p.offset[i] < p.offset[j] + lives[j].bytes)
+                        earlier[slot[i]].push_back(slot[j]), any = true;
+            }
         }
-        if (lives.size() < 2) continue;
-        const Packed p = pack(lives);
-        Layout::Block& b = out->block[k];
-        b.bytes = p.bytes, b.align = p.align, b.live = p.live, b.apart = p.apart, b.slots = uint32_t(lives.size());
-        for (size_t i = 0; i < lives.size(); ++i) {
-            out->offset[slot[i]] = p.offset[i];
-            for (size_t j = 0; j < lives.size(); ++j)
-                if (lives[j].last < lives[i].first && p.offset[j] < p.offset[i] + lives[i].bytes && p.offset[i] < p.offset[j] + lives[j].bytes)
-                    earlier[slot[i]].push_back(slot[j]), any = true;
-        }
-    }
     if (!any) return out;
     out->derived = derive(g, d.api, earlier);
-    out->waits = 0;
-    const std::vector<uint32_t>& step = out->derived->step;
-    for (uint32_t p = 0; p < step.size(); ++p) out->waits += step[p] != (p ? step[p - 1] : 0);
+    out->waits = waits(out->derived->step);
     return out;
 }
 

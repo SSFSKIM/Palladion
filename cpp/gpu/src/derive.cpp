@@ -238,7 +238,9 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api, std::span<
                         // since, where one does, else this pass's own.
                         Dep all;
                         for (const Dep& x : whole) all.merge(x);
-                        const int32_t at = inside.since(all, used);
+                        // Not one of an earlier segment: other work may go between the two, and have the memory.
+                        const int32_t head = int32_t(g.lists[g.segments[seg].firstList].firstPass);
+                        const int32_t at = inside.since(all, std::max(used, head - 1));
                         if (at >= 0) begin = at;
                         else waits = true, std::copy(whole, whole + kOrigins, open);
                     }
@@ -401,6 +403,7 @@ void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncM
     if (mode == SyncMode::Oracle) {
         if (d.api == Api::Vulkan) {
             out.push_back(barrierCommand(Barrier::Pipeline, kFullDep, true));
+            out.back().barrier.begins = ps.beginCount != 0;
         } else if (ps.encoder != Encoder::None) {
             out.push_back(barrierCommand(Barrier::Consumer, kFullDep, true));
             if (!ps.beginsEncoder) out.push_back(barrierCommand(Barrier::Encoder, kFullDep, true));
@@ -415,7 +418,10 @@ void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncM
             Dep all = same;
             all.merge(earlierEncoder);
             all.merge(outside);
-            if (all.any()) out.push_back(computeSrc(all));
+            if (all.any() || ps.beginCount) {
+                out.push_back(computeSrc(all));
+                out.back().barrier.begins = ps.beginCount != 0;
+            }
         } else {
             // Metal: what earlier encoders and lists did, before this encoder; what this encoder did, inside it.
             Dep prior = earlierEncoder;
@@ -428,6 +434,22 @@ void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncM
     c.kind = Command::Pass;
     c.pass = p;
     out.push_back(c);
+}
+
+void lowerQueueHead(std::vector<Command>& out, size_t from, Api api, Mutation mutation) {
+    const Barrier::Kind kind = api == Api::Vulkan ? Barrier::Pipeline : Barrier::Consumer;
+    const bool dropped = mutation == Mutation::QueueMemory;
+    const auto own = [&](const Command& c) { return c.kind == Command::Barrier && c.barrier.kind == kind && !c.barrier.full; };
+    bool begins = false;  // the pass's own textures begin in the one that takes its place
+    if (!dropped) {
+        for (size_t i = from; i < out.size(); ++i) begins |= own(out[i]) && out[i].barrier.begins;
+        out.erase(std::remove_if(out.begin() + std::ptrdiff_t(from), out.end(), own), out.end());
+    }
+    size_t at = from;
+    while (at < out.size() && out[at].kind == Command::BeginEncoder) ++at;
+    Command c = barrierCommand(kind, dropped ? Dep{} : kFullDep);
+    c.barrier.queue = true, c.barrier.begins = begins;
+    out.insert(out.begin() + std::ptrdiff_t(at), c);
 }
 
 void lowerList(std::vector<Command>& out, const PassGraph& g, const Derivation& d, uint32_t list, SyncMode mode,

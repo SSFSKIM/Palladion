@@ -100,7 +100,7 @@
 //                       (Unit::continues) runs no CPU work whose every Stream slot is a region the unit it continues
 //                       left written on the frame at the same bytes, by a work handed the same (StreamWrite), and a
 //                       Stream slot of a key the frame holds at other bytes is refused by name in prepare, never written
-//       L5.reservation  each unit's reservation is at least the sum of its slots
+//       L5.reservation  each unit's reservation is at least the sum of its stream and readback slots
 //       L5.validate     the layer's validate
 //     memoised by the graph's shape and its part and judged annotations (the reservation is checked every time). And
 //     before a unit is recorded (prepare): L5.read, every product it reads from the store is complete or being

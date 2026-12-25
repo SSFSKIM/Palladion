@@ -4683,18 +4683,17 @@ std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* re
     // L5.validate
     if (std::string v = gpu::validate(g, u.labels); !v.empty()) return "L5.validate: " + v;
   }
-  // L5.reservation: against needOf, the device-free lower bound every device's need meets (a reservation sized by
-  // Device::need passes it by construction; this catches an implementation's reserve below its stream bytes).
+  // L5.reservation: of what the CPU writes and reads, against needOf (a reservation sized by Device::need passes it by
+  // construction; this catches an implementation's reserve below its stream bytes). Of the rest the device alone knows what
+  // it takes: its slots share memory (gpu.h, "Slots that share memory").
   const gpu::Reservation need = gpu::needOf(g, cls);
   const gpu::Reservation& r = u.reservation;
   const auto below = [&](const char* what, std::uint64_t have, std::uint64_t want) {
     return "L5.reservation: the unit reserves " + std::to_string(have) + " bytes of " + what + " for slots of " +
            std::to_string(want);
   };
-  if (r.scratch < need.scratch) return below("scratch", r.scratch, need.scratch);
   if (r.stream < need.stream) return below("stream", r.stream, need.stream);
   if (r.readback < need.readback) return below("readback", r.readback, need.readback);
-  if (r.textures < need.textures) return below("textures", r.textures, need.textures);
   if (!known) {
     std::lock_guard<std::mutex> l(memo_m);
     passed.insert(key);

@@ -32,22 +32,32 @@ Packed pack(std::span<const Life>);
 
 constexpr uint64_t kApart = ~uint64_t(0);
 
+// Which memory a slot shares in: none (one of its own), the frame's, or the queue's (gpu.h, "The queue's memory"). Slots of
+// two of them never share.
+enum class LifeClass : uint8_t { Apart, Frame, Queue };
+constexpr size_t kLifeClasses = 2;  // those that share
+
 struct Layout {
     std::shared_ptr<const Derivation> derived;  // with the dependencies that sharing adds
-    std::vector<uint64_t> offset;               // per slot: its place in its kind's block, or kApart: memory of its own
+    std::vector<LifeClass> of;                  // per slot
+    std::vector<uint64_t> offset;               // per slot: its place in its block; none, apart: kApart
     struct Block {
-        uint64_t bytes = 0, align = 1, live = 0, apart = 0;
+        uint64_t bytes = 0, align = 1, live = 0, apart = 0;  // Packed's
         uint32_t slots = 0;
     };
-    std::array<Block, kLifeKinds> block;
+    Block block[kLifeClasses][kLifeKinds];
+    const Block& blockOf(LifeClass c, LifeKind k) const { return block[size_t(c) - 1][size_t(k)]; }
     uint32_t waits = 0, waitsApart = 0;  // the passes that wait, and those that would without sharing
 };
+inline LifeKind lifeKindOf(const SlotDecl& d) { return d.kind == SlotKind::Texture ? LifeKind::Textures : LifeKind::Bytes; }
 // Whether a slot of a graph may share: GPU-only memory of the frame's own that holds nothing before the graph or after it.
 // Not a Structure's: the device keeps objects by where one lies.
 bool shares(const SlotDecl&);
 // Its size and alignment for a slot that shares; of 0 bytes, it takes none.
 using Footprint = std::function<Life(const SlotDecl&)>;
-// `base`: the graph's own derivation (Memo), valid. No slot shares where `on` is false.
-std::shared_ptr<const Layout> layoutOf(const PassGraph&, std::shared_ptr<const Derivation> base, const Footprint&, bool on);
+// `base`: the graph's own derivation (Memo), valid. `of`: per slot its class; empty: every slot lies apart. Without
+// `share`, a class's slots lie in its block side by side.
+std::shared_ptr<const Layout> layoutOf(const PassGraph&, std::shared_ptr<const Derivation> base, const Footprint&, std::vector<LifeClass> of,
+                                       bool share);
 
 }  // namespace palladion::gpu::detail
