@@ -795,12 +795,10 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           !alone[std::size_t(up)] && nodes->Get(std::uint32_t(up))->blend() == schema::BlendMode::Normal)
         inside[i] = 0, again = true;
   }
-  std::set<std::uint32_t> soft_sources;
-  for (const schema::Node* n : *nodes)
-    if (const schema::SoftPicture* soft = n->kind_as_SoftPicture()) soft_sources.insert(soft->source());
-  // What the picture of a source shows: per source in use, the sources its nodes paint with, and its first lattice.
+  // What the picture of a source shows: per source in use, the sources its nodes paint with, its first lattice, and the first
+  // that a shader paints, by itself or under a form's lights.
   std::map<std::uint32_t, std::vector<std::uint32_t>> leads;
-  std::map<std::uint32_t, std::int64_t> lattice;
+  std::map<std::uint32_t, std::int64_t> lattice, shaded;
   const auto source_of = [&](const schema::PaintUse* use) -> std::int64_t {  // of a SoftPicture with a source; else -1
     if (!use || use->node() >= count) return -1;
     const schema::SoftPicture* soft = nodes->Get(use->node())->kind_as_SoftPicture();
@@ -817,11 +815,13 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     auto& out = leads[source];
     std::int64_t& lines = lattice[source] = -1;
+    std::int64_t& shader = shaded[source] = -1;
     for (const std::uint32_t m : may_hold(source, below, ordered))
       if (const schema::Path2D* path = nodes->Get(m)->kind_as_Path2D()) {
         for (const schema::PaintUse* use : paint_uses(*nodes->Get(m)))
           if (const std::int64_t s = source_of(use); s >= 0) out.push_back(std::uint32_t(s));
         if (lines < 0 && path->source_type() == schema::PathSource::LatticeLines) lines = m;
+        if (shader < 0 && !shaders_worn(*comp, m).empty()) shader = m;
       }
     for (std::size_t k = 0; k < out.size(); ++k) look_into(out[k]);  // by index: `out` stays, a map moves nothing
   };
@@ -930,6 +930,9 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           refuse(ir::code("PAINT_UNSUPPORTED"), i,
                  name(i) + " is the picture of " + name(source) + ", which holds LatticeLines, " +
                      name(std::uint32_t(lattice[source])) + ", whose lines are drawn for the frame's view");
+        else if (shaded[source] >= 0)
+          refuse(ir::code("PAINT_UNSUPPORTED"), std::uint32_t(shaded[source]), name(std::uint32_t(shaded[source])) + " is painted by a shader, and " + name(source) +
+                                                       " is shown as a picture by a SoftPicture, which a shader's paint is not drawn in yet");
         else if (circular(source))
           refuse(ir::code("PAINT_INVALID"), i, name(i) + " is the picture of " + name(source) +
                                                    ", which holds a path painted with it, directly or through other pictures");
@@ -1057,13 +1060,6 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       }
       if (shader && use->unit() != schema::PaintUnit::User)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", which is told where a point lies in the shape and in its box; its unit is User");
-      const schema::PaintUse* under = form ? nodes->Get(of)->kind_as_FormPaint()->base() : nullptr;
-      if (shader || (under && under->node() < count && kind(under->node()) == K::Shader))
-        for (std::int32_t m = std::int32_t(i); m >= 0; m = nodes->Get(std::uint32_t(m))->parent())
-          if (soft_sources.count(std::uint32_t(m))) {
-            refuse(ir::code("PAINT_UNSUPPORTED"), i, what + (shader ? a : " is a form's light on a shader's") + ", and " + name(std::uint32_t(m)) + " is shown as a picture by a SoftPicture, which a shader's paint is not drawn in yet");
-            break;
-          }
       if (soft && use->unit() != schema::PaintUnit::User)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies where its source lies, in no box; its unit is User");
       if (form && use->unit() == schema::PaintUnit::Box)
