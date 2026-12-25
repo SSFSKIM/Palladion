@@ -206,8 +206,13 @@ TEST(SkyGpu, AnOpenFloorGetsAllOfItAsFarAsItIsSeen) {
         ASSERT_NO_FATAL_FAILURE(w(frame({floor}, along(high), {along(high)}), resources(), got));
         U seen = 0, dark = 0;
         float most = 0;
-        for (const Arrives& a : got) {
-          if (a[0] + a[1] + a[2] + a[3] == 0) continue;  // over the floor's end
+        const auto over = [&](U y) {  // whether the line of sight there passes over the floor's end
+          const double up = (1 - 2. * y / w.height) * std::tan(.3), falls = std::sin(.035) - up * std::cos(.035);
+          return falls <= 0 || high * (std::cos(.035) + up * std::sin(.035)) / falls >= side;
+        };
+        for (std::size_t i = 0; i < got.size(); ++i) {
+          if (over(U(i / w.width))) continue;
+          const Arrives& a = got[i];
           const float off = std::max({std::abs(a[0] - 2.f / 3), std::abs(a[1] - 1.f / 3), std::abs(a[2]), std::abs(a[3] - 1)});
           ++seen, dark += off > 1e-3f, most = std::max(most, off);
         }
