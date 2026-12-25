@@ -108,4 +108,5 @@ Shots that nothing was tuned for, 2026-12-25, and what each changed:
 - **An eye cut open by a sweeping plane** (eight nested solids): leaders ended in the middle of the outermost ball, inside the vitreous body. Hence faces by the smallest body, and points on faces. Now a plate of an atlas: retina, choroid and sclera each on its ring.
 - **A ball bearing that runs and comes apart** (balls are copies): four leaders ended side by side on the near right. Hence ends that keep apart.
 - **A wood of 90 trees round a tower:** one tree's name was led to the point where its row stands, in the ground. Hence `NamePlace.copy`.
+- **A globe that turns** (`C3-maps`' `point_at`, 16 towns beside their dots and 6 lands on their middles, two sets): right the first time; towns go over the edge with their names. The only change was that a live point can be a key.
 

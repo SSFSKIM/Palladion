@@ -22,7 +22,7 @@ from palladion.core import nodes as N
 from palladion.expr import call_site
 from palladion.geometry import Dot
 from palladion.layout.areas import Area
-from palladion.mobject import VGroup, VMobject, in_frame
+from palladion.mobject import VGroup, VMobject, in_frame, world
 from palladion.mobject.baseline import MIDDLE
 from palladion.mobject.effects import Shadow
 from palladion.mobject.frame import add, mul
@@ -56,7 +56,6 @@ class Spot(Vector):
     """A point of a thing, `skull.point_at((x, y, z))`: where it is at each moment, usable as any point that follows
     something, and a key of `scene.camera.labels({...})`."""
 
-    __hash__ = object.__hash__
     _on = None  # the thing, and the point in its node's own space
 
 
@@ -95,7 +94,7 @@ class _Place:
             (thing, own) = on
             self.node, self.point, self.whole = thing.node, own, _outermost(thing)
         elif getattr(of, "seen", None) is not None and not isinstance(of, Mobject):  # a town: what it is says when it is seen
-            self._by_formula(of, of.seen, getattr(of, "room", 0.0))
+            self._by_formula(_in_frame(camera, camera._glass(), of), of.seen, getattr(of, "room", 0.0))
         elif isinstance(of, Copy):
             copies = vars(of._copies).get("_real", of._copies)
             self.node, self.copy, self.whole = copies.node, copies.rows._row(of._number), _outermost(copies)
@@ -116,7 +115,7 @@ class _Place:
             if solid:
                 self.node, self.whole = solid[0], _outermost(of)
             elif nodes:
-                self._by_formula(camera.project(of), 1.0, 0.0)
+                self._by_formula(_in_frame(camera, world.seen_node(of), of.live.get_center()), 1.0, 0.0)
             else:
                 _refuse(f"{who} leads to {of!r}, which draws nothing")
         else:
@@ -130,6 +129,13 @@ class _Place:
 
     def record(self) -> N.NamePlace:
         return N.NamePlace(end=self.end, seen=self.seen, node=self.node, point=self.point, at=self.at, there=self.there, copy=self.copy)
+
+
+def _in_frame(camera, node, p) -> tuple:
+    """Where the camera sees the point `p` of the layout, `node` being drawn there: names stay out of what `camera.frame` moves."""
+    camera._glass()
+    a, b, c, d, e, f = (node.read_seen(i) for i in range(6))
+    return a * p[0] + c * p[1] + e, b * p[0] + d * p[1] + f
 
 
 def _has_surface(node) -> bool:
