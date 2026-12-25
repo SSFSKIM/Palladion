@@ -563,10 +563,10 @@ class Figure(Posable, SpaceHandle):
         of = holding.held(goal.at.of) if isinstance(goal.at, Follows) and hasattr(goal.at.of, "get_center") else None
         if of is None or not of.hands:
             if isinstance(goal.at, Follows) and isinstance(p := goal.at.of, Part) and self._looks_back(goal.at):
-                return p.figure._itself._part_now(p.name, True)  # as `_place` has it
+                return goal.at.beside(p.figure._itself._part_now(p.name, True))  # as `_place` has it
             return goal_now(goal)
         if not goal.on:
-            return holding.moved(of.now("looks"), of.middle())
+            return goal.at.beside(holding.moved(of.now("looks"), of.middle()))
         how = lies.get((of, goal.on)) or (lies.get(of) if any(f() is self._itself and h == goal.on for f, h in of.hands) else None)
         if how is None:
             how = of.aside_now(self._itself, goal.on)
@@ -625,7 +625,12 @@ class Figure(Posable, SpaceHandle):
         """A goal in the figure's own coordinates at every moment."""
         at = goal.at
         of = holding.held(at.of) if isinstance(at, Follows) and hasattr(at.of, "get_center") else None
-        p = of.seen(of.aside(self._itself, goal.on) if goal.on else of.lies(still="looks")) if of is not None and of.hands else at.of.figure._part(at.of.name, True)._stays() if isinstance(at, Follows) and isinstance(at.of, Part) and self._looks_back(at) else at(t) if callable(at) else at
+        if of is not None and of.hands:
+            p = at.beside(of.seen(of.aside(self._itself, goal.on) if goal.on else of.lies(still="looks")))
+        elif isinstance(at, Follows) and isinstance(at.of, Part) and self._looks_back(at):
+            p = at.beside(at.of.figure._part(at.of.name, True)._stays())
+        else:
+            p = at(t) if callable(at) else at
         m = [self._itself.node.read_world(i) for i in (0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14)]
         x, y, z, at = m[:3], m[3:6], m[6:9], m[9:]
         cross = lambda a, b: (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])  # noqa: E731

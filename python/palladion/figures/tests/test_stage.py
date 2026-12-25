@@ -332,3 +332,21 @@ def test_two_hand_a_thing_over_in_one_play_and_back(file, pld_ir, tmp_path, orde
     assert gone.max() < .12, np.flatnonzero(gone > .12)
     assert np.allclose(at[round(1.6 * FPS)], held, atol=5e-3) and np.allclose(at[round(2.65 * FPS)], (-.25, -.5, 1.25), atol=1e-2)
     assert np.allclose(at[-1], (-.1, -.4, 1.3), atol=1e-2)
+
+
+def test_a_look_may_go_beside_a_thing_and_two_sit_on_one_bench(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    boy.shift((.6, 0, 0))
+    bench = P.Box(2, .4, .04).move_to((.1, 0, .43))
+    s.add(girl, boy, bench)
+    s.play(P.Act(girl, {.5: {"gaze": {"at": boy["head"], "by": (0, -.5, 0), "head": 1}, "blink": False, "hips": {"at": bench}}}), P.Act(boy, {.5: {"gaze": {"at": girl["head"], "by": (0, -.5, 0), "head": 1}, "hips": {"at": bench}}}))
+    a, b = girl["hips"].get_center(), boy["hips"].get_center()
+    assert np.allclose(b - a, (.6, 0, 0), atol=1e-6) and a[2] < .7  # each where it stood before the bench
+    turn = girl._bone_now("head")[0, :3, :3] @ girl.plain.rig.bones["head"]["back"][:3, :3]
+    assert 35 < np.degrees(np.arctan2(turn[1, 0], turn[0, 0])) < 60  # and not in profile
+    s.wait(.1)
+    s.to_wire()
+    with pytest.raises(ValueError, match="no \"gaze\""):
+        girl.pose({"blink": False})
+    with pytest.raises(ValueError, match="so say what it looks `at`"):
+        girl.pose({"gaze": {"by": (0, 0, 1)}})

@@ -78,8 +78,8 @@ DOWN_FOR = {"blink": 0.0, "look x": 0.0, "look y": 0.0, "breath": 0.0}
 class Follows:
     """The place of a thing of the scene, or a point said by values that change: numbers for a plain question, expressions for a scene."""
 
-    def __init__(self, of):
-        self.of = getattr(of, "_real", of) if hasattr(of, "get_center") else tuple(of)
+    def __init__(self, of, by=(0.0, 0.0, 0.0)):
+        self.of, self.by = getattr(of, "_real", of) if hasattr(of, "get_center") else tuple(of), by
         if hasattr(self.of, "_stays"):
             self.of.figure._part(self.of.name, True)  # at hand should the two look at each other
 
@@ -89,17 +89,21 @@ class Follows:
         if not isinstance(t, X.Expr):
             return self.now()
         if hasattr(self.of, "_stays"):
-            return self.of._stays()
-        return tuple(self.of.live.get_center())[:3] if hasattr(self.of, "get_center") else self.of
+            return self.beside(self.of._stays())
+        return self.beside(tuple(self.of.live.get_center())[:3] if hasattr(self.of, "get_center") else self.of)
+
+    def beside(self, p):
+        """A look may go beside a thing."""
+        return tuple(a + b if b else a for a, b in zip(p, self.by))
 
     def now(self):
         """Where it is at this line of the script."""
         from palladion.rig.reads import now
 
-        return now(tuple(self.of.get_center())[:3] if hasattr(self.of, "get_center") else self.of, "a place")
+        return now(self.beside(tuple(self.of.get_center())[:3] if hasattr(self.of, "get_center") else self.of), "a place")
 
     def __eq__(self, other):
-        return isinstance(other, Follows) and (self.of is other.of or isinstance(self.of, tuple) and isinstance(other.of, tuple) and len(self.of) == len(other.of) and all(a is b for a, b in zip(self.of, other.of)))
+        return isinstance(other, Follows) and self.by == other.by and (self.of is other.of or isinstance(self.of, tuple) and isinstance(other.of, tuple) and len(self.of) == len(other.of) and all(a is b for a, b in zip(self.of, other.of)))
 
     def __hash__(self):
         return hash(tuple(map(id, self.of)) if isinstance(self.of, tuple) else id(self.of))
@@ -231,7 +235,10 @@ class SolidControls(Controls):
         face, out = {}, {}
         known = {*self.whole["face"], *self.parts["face"], "eyes", "brows", *(n for n in self.numbers["face"] if " " not in n), *self.words, "look"}
         for name, v in says.items():
-            if name == "face":
+            if name == "blink" and isinstance(v, bool):
+                if "gaze" not in says:
+                    raise ValueError(f"blink: {v} says whether it blinks as it looks elsewhere, and this pose has no \"gaze\"; an act's `blinks=(...)` places blinks")
+            elif name == "face":
                 face |= _told(v)
             elif name in known:
                 self._shows(name, v)
@@ -242,7 +249,7 @@ class SolidControls(Controls):
             elif name in ("turn", "nod", "tilt"):
                 out["head", name] = number(name, v)
             elif name == "gaze":
-                out["gaze", "at"] = self._gaze(v)
+                out["gaze", "at"] = self._gaze(v if says.get("blink") is not False else {**(v if isinstance(v, Mapping) else {"at": v}), "blink": False})
             elif name in self.limbs or name == "hands":
                 for h in self.pairs.get(name, (name,)):
                     out |= self._limb(h, v, number)
@@ -282,11 +289,16 @@ class SolidControls(Controls):
             raise ValueError("gaze: this figure has no eyes that its card names ([eyes]: a `bone`, or `left` and `right`), so it looks at nothing; turn its head")
         if v is None or not isinstance(v, Mapping):
             v = {"at": v}
-        self._parts("gaze", v, ("at", "head", "blink"))
+        self._parts("gaze", v, ("at", "by", "head", "blink"))
         head = v.get("head", .45)
         if isinstance(head, str) and head != "still":
             raise ValueError(f"gaze: how much of the way the head goes is a number, 0 to 1, or 'still', where it stays as it is, not {head!r}")
-        return (None if v.get("at") is None else Goal(v["at"]), None if head == "still" else float(head), bool(v.get("blink", True)))
+        at = v.get("at")
+        if v.get("by") is not None:
+            if at is None or isinstance(at, str):
+                raise ValueError("gaze: `by` is how far beside a thing or a point of the scene it looks, so say what it looks `at`")
+            at = Follows(at, tuple(float(x) for x in v["by"])) if hasattr(at, "get_center") else tuple(a + b for a, b in zip(at, v["by"], strict=True))
+        return (None if at is None else Goal(at), None if head == "still" else float(head), bool(v.get("blink", True)))
 
     def _put(self, name, at, by, number) -> dict:
         """Something of the figure on a place. On a thing, and with nothing said of where, it is on that side of it that it comes from, and not in its
@@ -297,6 +309,8 @@ class SolidControls(Controls):
         out = {(name, ("on", goal)): 1.0} | {(name, ("by", goal, i)): number(name, x) for i, x in enumerate(by or ())}
         if (half := goal.across()) is not None and any(half):
             out |= {(name, ("half", goal, i)): x if by is None or name == "hips" else 0.0 for i, x in enumerate(half)}
+            if name == "hips":
+                out[name, ("near", goal)] = float(by is None)
         return out
 
     def _limb(self, name, v, number):

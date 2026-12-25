@@ -263,3 +263,10 @@ def test_a_file_without_names_for_its_bones_gets_a_card_that_lists_them(tmp_path
     it.sheet({"as it is": {}}, of="body", size=40)
     with pytest.raises(ValueError, match="no head"):
         it.sheet({"as it is": {}})
+
+
+def test_a_palm_that_is_told_lies_flat_whatever_way_the_arm_comes(figure):
+    """Down on a table, with nothing said of its fingers."""
+    S = figure.state({"left hand": {"at": (.25, -.3, .8), "palm": "down", "flat": 1}})
+    R = S.matrix("leftHand")[0, :3, :3] @ figure.hand("left").frame if figure.hand("left") else None
+    assert R is not None and R[2, 2] < -.99

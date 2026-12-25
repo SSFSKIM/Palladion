@@ -258,7 +258,11 @@ class Figure:
         for g, v in goals:
             v = np.asarray(v, float) * np.ones(n)
             told = [np.broadcast_to(np.asarray(values.get(("hips", (k, g, i)), 0.0), float), (n,)) for k in ("by", "half") for i in range(3)]
-            by = by + v[:, None] * (self.where(g, None, values, n) + np.stack([told[0], told[1], told[2] + told[5]], 1) - seat)
+            to = self.where(g, None, values, n)
+            near = np.broadcast_to(np.asarray(values.get(("hips", ("near", g)), 0.0), float), (n,))[:, None]  # of a bench, where it stands before it
+            room = np.stack([np.maximum(h - .2, 0.0) for h in told[3:5]] + [np.zeros(n)], 1)
+            to = to + near * np.minimum(np.maximum(seat - to, -room), room)
+            by = by + v[:, None] * (to + np.stack([told[0], told[1], told[2] + told[5]], 1) - seat)
             total = total + v
         return by, total
 
@@ -356,7 +360,10 @@ class Figure:
                 along = T.unit(T.unit(to - shoulder) + .35 * (body @ np.array([-.3 * x, -1., 0])))
                 f = _else(f, along)
                 usual = sum((np.asarray(v, float) * np.ones(n))[:, None] * (self._faces(g.at, S) if g.at in self.card.places else body @ np.array([-1. * x, .35, -.2])) for g, v in goals)
+                # Where the palm looks is said and not where the fingers go, they lie as flat as the palm does.
+                flat = np.clip(np.linalg.norm(p, axis=1), 0.0, 1.0) * (1 - np.clip(np.linalg.norm(get("fingers"), axis=1), 0.0, 1.0))
                 p = _else(p, T.unit(usual))
+                f = f - p * (flat * (f * p).sum(-1))[:, None] * .999
                 F = _frame(f, p)
                 if about is not None:
                     F = about @ F
@@ -1031,7 +1038,9 @@ class Acting:
         return page
 
     def moves(self, t, every):
-        """What changes between a moment and the next, in words."""
+        """What has changed since the moment before, in words, and what it is by now."""
+        t, first = max(t - every, 0.0), t - every < 0
+        every = 0.0 if first else every
         a, b, out = self.values(t), self.values(t + every), {}
         for c in self.ways:
             x, y = float(a[c][0]), float(b[c][0])
@@ -1048,7 +1057,7 @@ class Acting:
                 del out["right " + k[5:]]
         out = [k if v is None else f"{k} {v:.2f}" for k, v in out.items()]
         for (at, _), L in zip(self.gaze.looks, self.gaze.timed):
-            if L is not None and L.begins < t + every and L.ends > t:
+            if L is not None and L.begins <= t + every and L.ends > t:
                 out.append("looks")
         if any(at - .075 < t + every and at + .2 > t for at in self.blinks):
             out.append("blinks")
