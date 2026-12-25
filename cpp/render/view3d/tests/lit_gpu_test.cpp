@@ -317,7 +317,6 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
 // long ones, under films, and where nothing transparent is.
 TEST(LitGpu, WhatItsSurfacesHaveDrawnIsNotDrawnAgain) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader read(*dev);
   for (const auto& [name, scene] : {std::pair<const char*, Scene>{"glass", {.translucent = true, .hills = true}}, {"through one another", {.hills = true, .glass = true}},
