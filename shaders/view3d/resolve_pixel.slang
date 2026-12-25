@@ -43,7 +43,7 @@ struct WordsInAir : AirSamples {
         // light that is itself shown lies over it, as a screen does over a picture, is it developed here.
         if (all(sum.hides == 1.0)) {
             const float3 sent = sum.light + sum.adds;
-            const float sentC = sum.open * airLuminance(sent);
+            const float sentC = sum.open * lightLuminance(sent);
             [ForceUnroll] for (uint i = 0; i < 4; ++i) {
                 if ((those >> i & 1u) == 0u) continue;
                 const uint4 w = words[i];
@@ -52,7 +52,7 @@ struct WordsInAir : AirSamples {
                 if ((lit >> i & 1u) == 0u) o += sum.left * float3(unpackHalf2(w.x), unpackHalf2(w.y).x);
                 else {
                     const float3 own = sum.left * float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
-                    l += own, cover += sum.left, c += cover * airLuminance(own);
+                    l += own, cover += sum.left, c += cover * lightLuminance(own);
                 }
                 words[i] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, cover), packHalf2(l.r, l.g), packHalf2(l.b, c));
             }
