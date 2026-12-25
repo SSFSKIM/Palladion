@@ -46,6 +46,9 @@ Each has cost us wrong pictures or stuck authors when it was not kept.
 | `place`, `turn`, `size`, `shown`, `which` | a copy's own, one row each, in `P.Rows` |
 | `turn` | how a thing stands turned in space: an angle about z, `P.turn(...)`, or a 3 × 3 matrix. On a head it is the angle to its side |
 | `from_samples(fps, samples, ...)` | what was worked out elsewhere, moment by moment: rows, a field, a mesh, strands. Moments come first in each array, and `velocity` says what happens between them |
+| `only=`, `exclude=` | which things something is for: a lamp, a view |
+| `Shader...` | made by an author's shader, and named by what comes out: `ShaderTexture`, `ShaderEffect`, `ShaderMaterial`, `ShaderVolume`, `ShaderField`, `ShaderRows` |
+| `...Paint` | goes wherever a colour goes: `ImagePaint`, `VideoPaint`, `FieldPaint`, `ViewPaint` |
 | `specular` | how much of the light is mirrored, 1 as it comes: a surface's and a lamp's |
 | `reach` | what a limb does (rigs), and how far beyond an object an author's shader draws |
 | yes and no | what the thing does: `casts_shadows=False`, `numbers=True` |
@@ -199,13 +202,62 @@ hair  = P.Strands(points, thickness=.0002, color="#2a1a12", specular=0)   # take
 
 ```python
 sea  = P.Mesh.from_samples(24, points, faces)                                        # samples x points x 3
-sea  = P.Mesh.from_samples(24, dict(place=points, velocity=v, foam=foam), faces, color_by="foam", palette=P.OCEAN)
+sea  = P.Mesh.from_samples(24, dict(place=points, velocity=v, foam=foam), faces, color_by="foam", palette="viridis")
 face = P.Mesh.from_samples(24, [(points0, faces0), (points1, faces1), ...])          # a flip book
 hair = P.Strands.from_samples(24, points, thickness=.0002)
 sea.animate.set(speed=0)                                                             # held; its own time has the words above
 ```
 
 `P.Strands(points, thickness=, color=)` is many round threads as one object: hair, ropes, grass, streamlines. `points` is strands x points x 3, or a list where they differ in length; `thickness` one number, `(root, tip)`, or a number a strand or a point; `strands[17]` is one of them, followed.
+
+**A view: what a camera sees, as a picture** (2026-12-25; not built; [the page](2026-12-25-views.md)).
+
+```python
+inset = P.View(P.Camera(look_at=well, distance=2), width=4, height=4)   # this scene, through another camera
+scene.add(inset.to_corner(P.UR), P.Line(inset, inset.project(well)))
+plan  = P.View(P.Camera(elevation=P.PI/2), exclude=roof)                # without the roof
+cell  = P.Stage(membrane, pores, lamp, sky=None)                        # a set beside the scene, with a camera of its own
+scene.add(P.View(cell).next_to(leaf))                                   # cell.camera, or P.View(cell, camera=...)
+day, night = P.View(only=[engine, sun]), P.View(only=[engine, moon])    # the scene's own camera, other lamps
+memory = P.View("shots/02_area.py", trim=(12.5, 20), speed=.5)          # another shot
+again  = P.View(time=8, speed=0)                                        # this scene as it stood at 8 s
+wall.set_color(P.ViewPaint(cell))                                       # on a surface; as emission= it lights the room
+```
+
+- What comes first says what is looked at or through: a camera (this scene), a stage, or another shot. `trim`, `speed`, `loop` and `time` are footage's words and mean the same. `P.View` is the object, `P.ViewPaint` the paint, as with images and footage.
+- `P.Stage` and not `Space`, which in a kit with layouts reads as room between things. What stands on a stage is an ordinary object: played, moved and lit on the same timeline, `cell.add(x)`, `cell.camera`.
+
+**Data made from data** (2026-12-25; not built; [the page](2026-12-25-data-from-data.md)).
+
+```python
+bins  = balls.histogram(lambda r: r.place[0], bins=40, range=(-4, 4))    # rows with low, high and counts, as numpy's
+total = P.DecimalNumber(sales["value"].sum())                           # a column by its name: sum, mean, max, cumsum, rank
+crowd = P.Field.density(balls, reach=.3, y=(-3, 3), x=(-4, 4), cells=(192, 256))
+E     = P.ShaderField("charges.slang", charges=charges, z=(-2, 2), y=(-2, 2), x=(-2, 2), cells=(64, 64, 64))
+lines = P.FieldLines(E, start=points, length=6)                         # without Slang; they follow a charge that is dragged
+paths = P.ShaderRows("follow.slang", count=400, points=200, field=E)
+```
+
+The words are numpy's and pandas', since every author knows them. A field's axes are said as in `P.Field`, in the array's order. An author who doesn't write Slang has `FieldLines`, `density`, `histogram` and the sums; whoever does has `ShaderField` and `ShaderRows`.
+
+**One scale from value to colour** (2026-12-25; not built). One colour, one meaning, across a film: the scale is a thing of its own, called like a function, and handed on where a palette goes.
+
+```python
+heat = P.ColorScale("inferno", (0, 40))                      # a palette's name, colours, or colours with their values
+ground = P.ParametricSurface(f, color_by="height", palette=heat)
+dot = P.Dot(color=heat(probe.value)); bird = P.Copies(lambda r: P.Dot(color=heat(r.heat)), rows)
+bar = P.ColorBar(heat, unit="°C")                            # its key, with ticks as an axis has
+scene.play(heat.animate.set(range=(0, 60)))                  # everything that wears it goes along
+kind = P.ColorScale({"ill": P.RED, "well": P.BLUE})          # names in place of numbers; its key is P.ColorBar too
+```
+
+`missing=` is the colour of what has no value; `log=True` spaces it by ratio. `palette=` with `color_range=` stays for one thing alone.
+
+**Light into colour** (2026-12-25; not built). `P.color_of(wavelength=532)` in nanometres, `P.color_of(temperature=3200)` in kelvin, `P.color_of(spectrum=values, wavelengths=(380, 780))`, by the eye's own curves; any number may be a value that changes. It gives light: it can be brighter than white and lie outside sRGB, and goes wherever a colour goes, `P.Lamp(color=...)` and `emission=` above all.
+
+**Chance in a formula** (2026-12-25; not built). `X.random(seed, r.number)` is a number from 0 to 1 that holds still, the same function under the same name as in an author's shader. Where the numbers don't depend on a formula, a column by `np.random.default_rng(4)` does as well today.
+
+`unlit=` takes a share from 0 to 1 and is animated, once it is drawn: from lit to its own colour.
 
 **One vocabulary of acting** for a drawn figure and a solid one (2026-12-25; C2-rigs builds it for drawings). A word that says something of the figure holds for both: `P.Act`, `P.Walk`, expressions by name with amounts, `blink`, `look_at(thing, head=.8)`, `turn`/`nod`/`tilt` counted from the body's own front, `hand.reach(thing)`, `.release()`, `alive`, `P.Spring`. A word that says something of the drawing keeps a name of its own: `P.Drawings`, `along`, `marks`, `over`, `behind`, `ink`, `view`, a joint's angle in the picture's plane, an arm's `stretch`. A solid figure gets a direction or a place where a drawing has such an angle, and nothing is renamed for it.
 
