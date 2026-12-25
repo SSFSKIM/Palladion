@@ -228,6 +228,117 @@ TEST(ScenePlanes, WhatLiesOnAGroundGoesWithIt) {
   }
 }
 
+/// The camera rests, and a ground that is not shown moves, or its place in the paint order does: so does what lies on it.
+TEST(ScenePlanes, AFrameHoldsNoLongerThanTheHiddenGroundOfWhatItShows) {
+  for (const int what : {0, 1, 2, 3}) {
+    SCOPED_TRACE(what);
+    Planes w;
+    const auto within = w.s.group(w.view);
+    const auto ground = w.layer(10, within);
+    w.on_plane(ground, S::LayerPlane::InPlan, 0, {0, -3}), w.s.base(ground, P::PlaneTurn, turn(0, -kRight));
+    const auto cover = w.s.group(w.view), patch = w.s.group(w.view), other = w.floor(10);
+    for (const auto& [l, on] : {std::pair{cover, ground}, {patch, cover}}) {
+      w.entry(l), w.s.base(l, P::WorldChoice, constant({1}));
+      w.on_plane(l, S::LayerPlane::InPlan), w.on(l, on, true);
+    }
+    for (const auto l : {ground, cover, patch, other}) w.square(l);
+    w.s.base(within, P::Visible, constant({0})), w.s.base(cover, P::Visible, constant({0}));
+    if (what == 0) w.s.tween(ground, P::PlaneTurn, w.span(5, 5), turn(0, -kRight), turn(0, -1));
+    if (what == 1) w.s.tween(ground, P::Distance, w.span(5, 5), constant({10}), constant({13}));
+    if (what == 2) w.s.tween(within, P::ZIndex, w.span(7, 0), constant({0}), constant({5}));
+    if (what == 3) w.s.tween(cover, P::Opacity, w.span(5, 5), constant({1}), constant({0.5}));  // which nothing reads
+    const Opened o = opened(w, 20);
+    if (!o.scene) return;
+    int changed = 0;
+    for (std::int64_t f = 0; f + 1 < 20; ++f) {
+      const auto a = described(o, f), b = described(o, f + 1);
+      if (!a || !b) return;
+      ASSERT_EQ(a->scene3->cards.size(), 2u);
+      const bool holds = o.scene->holds_between(f, f + 1, {1});
+      if (f == 4) EXPECT_TRUE(!holds || a->digest == b->digest);  // it may take where something starts as a change
+      else EXPECT_EQ(holds, a->digest == b->digest) << f;
+      changed += a->digest != b->digest;
+    }
+    EXPECT_EQ(changed, what < 2 ? 5 : what == 2 ? 1 : 0);
+  }
+}
+
+/// What lies on a ground that has left its plane is nowhere, and the frame says so.
+TEST(ScenePlanes, AGroundThatLeavesItsPlaneIsMissed) {
+  for (const double choice : {0., 2., 7.}) {
+    Planes w;
+    const auto ground = w.floor(10), patch = w.s.group(w.view);
+    w.entry(ground), w.entry(patch), w.s.base(patch, P::WorldChoice, constant({1}));
+    w.on_plane(patch, S::LayerPlane::InPlan), w.on(patch, ground, true);
+    w.square(ground), w.square(patch);
+    w.s.base(ground, P::Visible, constant({0}));
+    w.s.tween(ground, P::WorldChoice, w.span(5, 0), constant({1}), constant({choice}));
+    const Opened o = opened(w, 10);
+    EXPECT_TRUE(described(o, 4));
+    EXPECT_NE(refusal(o, 5).find("node " + std::to_string(patch) + ": its ground, node " + std::to_string(ground) + ", is on no plane then"), std::string::npos)
+        << refusal(o, 5);
+  }
+}
+
+/// Grounds in one plane are one, by the numbers of the scene and not by the description's: in it at each step of the shutter.
+TEST(ScenePlanes, WhatIsInOnePlaneSharesItsNumber) {
+  Planes w;
+  const double far = 1.5 * 20 / 1.7;
+  const auto road = w.floor(10), wall = w.layer(12), pavement = w.layer(far), boy = w.layer(11), door = w.layer(12), sharp = w.floor(10);
+  w.on_plane(pavement, S::LayerPlane::InPlan), w.on_plane(wall, S::LayerPlane::InPlan), w.on_plane(door, S::LayerPlane::InPlan);
+  // Laid out by a place that is seen elsewhere on the floor 1.5 under the eye, and turned about its normal.
+  w.node(pavement).world[0]->anchor = std::make_unique<S::Vec2>(3, -1.7);
+  const double a = -kRight / 2, b = 0.35;  // about the normal of the plane after it was laid flat
+  w.s.base(pavement, P::PlaneTurn, constant({std::sin(a) * std::cos(b), -std::sin(a) * std::sin(b), std::cos(a) * std::sin(b), std::cos(a) * std::cos(b)}));
+  w.on(boy, pavement, false);
+  w.node(sharp).world[0]->shutter = S::LayerShutter::Sharp;
+  for (const auto l : {road, wall, pavement, boy, door, sharp}) w.square(l);
+  // The door swings through the wall's plane, in which it is at the middle of frame 5's shutter.
+  w.s.tween(door, P::PlaneTurn, w.span(0, 10), turn(1, 0.525), turn(1, -0.475));
+  w.s.tween(w.camera, P::Translation, w.span(0, 10), constant({0, 0, 20}), constant({4, 1, 18}));
+  const Opened o = opened(w, 12);
+  const auto numbers = [&](const FrameDescription& d) {
+    std::vector<std::uint32_t> out;
+    for (const Card& c : d.scene3->cards) out.push_back(c.layer->ground);
+    out.push_back(d.world.at(0).ground);
+    return out;
+  };
+  using Numbers = std::vector<std::uint32_t>;
+  const auto still = described(o, 11, 8), moves = described(o, 5, 8), once = described(o, 5, 1);
+  if (!still || !moves || !once) return;
+  // Road, wall, pavement, door, sharp, and the boy.
+  EXPECT_EQ(numbers(*still), (Numbers{1, 2, 1, 5, 1, 1}));
+  EXPECT_EQ(numbers(*moves), (Numbers{1, 2, 1, 5, 6, 1})) << "the sharp one goes with the eye";
+  EXPECT_EQ(moves->world[0].rank, 4u);
+}
+
+/// Where a ground did not go from one plane right to the next, nothing is taken along, and the frame says why.
+TEST(ScenePlanes, OnlyAGroundThatGoesFromOnePlaneToTheNextTakesAnythingAlong) {
+  struct Case {
+    std::vector<std::pair<int, double>> choices;  // of the ground, whose second entry is laid out at frame 8
+    int laid;                                     // of the patch
+    const char* why;
+  };
+  for (const Case& c : {Case{{{8, 2}}, 0, ""},
+                        Case{{{8, 2}, {10, 1}, {12, 2}}, 0, ""},
+                        Case{{{12, 2}}, 0, "went to its entry 2 by choice 1.000000 and then 1.000000 about frame 8"},
+                        Case{{{6, 0}, {8, 2}}, 0, "went to its entry 2 by choice 0.000000"},
+                        Case{{{8, 2}, {10, 1}, {14, 2}}, 12, "had its entry 2 at frame 8, before"}}) {
+    Planes w;
+    const auto ground = w.floor(10), patch = w.s.group(w.view);
+    w.entry(ground, S::Stands::World, w.span(8, 0)), w.on_plane(ground, S::LayerPlane::InPlan, 1, {0, -2});
+    w.entry(patch, S::Stands::World, w.span(c.laid, 0)), w.s.base(patch, P::WorldChoice, constant({1}));
+    w.on_plane(patch, S::LayerPlane::InPlan), w.on(patch, ground, true);
+    w.square(ground), w.square(patch);
+    double now = 1;
+    for (const auto& [at, to] : c.choices) w.s.tween(ground, P::WorldChoice, w.span(at, 0), constant({now}), constant({to})), now = to;
+    if (c.choices[0].second == 0) w.s.tween(patch, P::Visible, w.span(6, 2), constant({0}), constant({0})), w.s.tween(patch, P::Visible, w.span(8, 0), constant({0}), constant({1}));
+    const Opened o = opened(w, 20);
+    if (!*c.why) EXPECT_TRUE(described(o, 16));
+    else EXPECT_NE(refusal(o, 16).find(c.why), std::string::npos) << refusal(o, 16);
+  }
+}
+
 /// A ground, or a card that turns, gets another entry: nothing on it moves then, and all goes on with the new plane.
 TEST(ScenePlanes, WhatLiesInPlanComesToTheGroundsPlaces) {
   // Laid there while the frame is zoomed, moved and turned, which its ground was not laid out with.
@@ -549,6 +660,23 @@ TEST(PlanesSeen, APlaneGoesBehindTheFirstThatIsNearer) {
   // At one distance each has its ground's place in paint order, though that one is hidden.
   l = {share(1, 1, 0.1, 5, 2), share(1, 1, 0.1, 4, 3), share(1, 1, 0.1, 3, 3)};
   EXPECT_EQ(order_along(l), (Order{0, 2, 1}));
+}
+
+/// Of all in one plane whose ground is there already, or that have none, the one painted first comes next: over all of it, and
+/// not one ground with what is on it after the other.
+TEST(ScenePlanes, OnePlaneIsPaintedAsOne) {
+  Planes w;
+  const auto road = w.floor(10), pavement = w.floor(10), rug = w.s.group(w.view);
+  w.entry(rug), w.s.base(rug, P::WorldChoice, constant({1}));
+  w.on_plane(rug, S::LayerPlane::InPlan), w.on(rug, road, true);
+  for (const auto l : {road, pavement, rug}) w.square(l);
+  const Opened o = opened(w, 2);
+  const auto d = described(o, 0);
+  if (!d) return;
+  std::vector<LayerShare> shares;
+  for (const Card& c : d->scene3->cards) shares.push_back({.nearness = 0.1, .rank = c.layer->rank, .plane = c.layer->ground});
+  std::ranges::reverse(shares);  // rug, pavement, road
+  EXPECT_EQ(order_along(shares), (std::vector<std::uint32_t>{2, 1, 0}));
 }
 
 TEST(PlanesSeen, NoGroundCutsWhatStandsOnIt) {

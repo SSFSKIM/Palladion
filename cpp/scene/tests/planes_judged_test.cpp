@@ -53,13 +53,18 @@ struct Random : World {
       entry(l, S::Stands::World, at[k], !stands && dice.one_in(2));
       s.tween(l, P::WorldChoice, at[k], constant({double(k)}), constant({double(k + 1)}));
     }
-    const double from = dice.in(8, 14);
-    s.base(l, P::Distance, constant({from}));
-    s.tween(l, P::Distance, span(1, 12), constant({from}), constant({dice.in(8, 14)}));
-    const bool wall = dice.one_in(2);
+    const double from = dice.in(8, 14), to = dice.in(8, 14);
+    const bool wall = dice.one_in(2), turns = wall || dice.one_in(3);
     const double a = wall ? 0 : -std::numbers::pi / 2 + dice.in(0, 0.3);
-    s.base(l, P::PlaneTurn, constant({std::sin(a / 2), 0, 0, std::cos(a / 2)}));
-    if (wall || dice.one_in(3)) s.tween(l, P::PlaneTurn, span(3, 12), dice.turn(0.6), dice.turn(0.6));
+    const std::uint32_t goes = span(1, 12), during = span(3, 12);
+    const std::array<S::ValueUnion, 2> turn{dice.turn(0.6), dice.turn(0.6)};
+    const auto stand = [&](std::uint32_t n) {
+      s.base(n, P::Distance, constant({from}));
+      s.tween(n, P::Distance, goes, constant({from}), constant({to}));
+      s.base(n, P::PlaneTurn, constant({std::sin(a / 2), 0, 0, std::cos(a / 2)}));
+      if (turns) s.tween(n, P::PlaneTurn, during, turn[0], turn[1]);
+    };
+    stand(l);
     // In plan it lies on what is in plan itself, all the time.
     const bool plan = !stands && dice.one_in(2);
     std::vector<std::uint32_t> under;
@@ -73,11 +78,26 @@ struct Random : World {
       e.plane = plan ? S::LayerPlane::InPlan : S::LayerPlane::AsSeen;
       e.anchor = std::make_unique<S::Vec2>(dice.in(-2, 2), dice.in(-3.5, -1));
     }
+    finish(l, !stands);
+    if (stands || !dice.one_in(3)) return;
+    // And another ground that goes as this one does by itself: wherever that lies on nothing, the two are in one plane.
+    const std::uint32_t twin = s.group(view);
+    s.base(twin, P::WorldChoice, constant({1}));
+    for (std::size_t k = 0; k < 3; ++k) {
+      const S::WorldLayerT& of = *node(l).world[k];
+      S::WorldLayerT& e = k ? entry(twin, S::Stands::World, at[k], of.as_seen && dice.one_in(3)) : entry(twin);
+      e.plane = of.plane, e.anchor = std::make_unique<S::Vec2>(*node(l).world[k]->anchor);
+      if (k) s.tween(twin, P::WorldChoice, at[k], constant({double(k)}), constant({double(k + 1)}));
+    }
+    stand(twin);
+    finish(twin, true);
+  }
+  void finish(std::uint32_t l, bool ground) {
     if (dice.one_in(5)) s.base(l, P::Visible, constant({0}));
     if (dice.one_in(2)) s.base(l, P::ZIndex, constant({std::floor(dice.in(-3, 4))}));
     square(l);
     all.push_back(l);
-    if (!stands) layers.push_back(l);
+    if (ground) layers.push_back(l);
   }
 };
 
@@ -104,8 +124,21 @@ std::vector<std::uint32_t> in_turn(const Random& w, const eval::EvaluatedScene& 
   return out;
 }
 
+/// Whether two planes that are seen so, a place of each to the picture with its distance, are one.
+bool one_plane(const reference::Nine& a, const reference::Nine& b) {
+  // Three places of the one, as the picture has them, on the other: as far off there.
+  const std::optional<reference::Nine> back = reference::inverse(b);
+  if (!back) return false;
+  for (const Point p : {Point{0, 0}, {1, 0}, {0, 1}}) {
+    const reference::P2 q{p[0], p[1]};
+    const double z = reference::at(reference::row_of(a, 2), q);
+    if (!(std::fabs(reference::at(reference::row_of(*back, 2), reference::on(a, q)) * z - 1) < 1e-7)) return false;
+  }
+  return true;
+}
+
 TEST(PlanesJudged, EachPlaceIsSeenWhereTheExactRendererSeesIt) {
-  int cards = 0, places = 0, refused = 0;
+  int cards = 0, places = 0, refused = 0, shared = 0;
   std::map<std::string, int> why;
   for (unsigned seed = 1; seed <= 400; ++seed) {
     Random w(seed);
@@ -139,15 +172,24 @@ TEST(PlanesJudged, EachPlaceIsSeenWhereTheExactRendererSeesIt) {
       const auto& shown = frame->scene3 ? frame->scene3->cards : none;
       const std::vector<std::uint32_t> order = in_turn(w, now);
       const auto rank = [&](std::uint32_t node) { return std::uint32_t(std::ranges::find(order, node) - order.begin()) + 1; };
+      // The first in its plane of all that lie on nothing.
+      const auto plane = [&](std::uint32_t ground) {
+        for (const std::uint32_t n : order)
+          if (judge.on_plane(n) && judge.ground(n).value_or(n) == n && (n == ground || one_plane(judge.plane_seen(n, now), judge.plane_seen(ground, now)))) {
+            shared += n != ground;
+            return rank(n);
+          }
+        return 0u;
+      };
       for (const SeenLayer& l : frame->world) {
         const auto on = judge.ground(node_of(l.entity));
         EXPECT_EQ(l.rank, shown.empty() ? 0 : rank(node_of(l.entity)));
-        EXPECT_EQ(l.ground, on && !shown.empty() ? rank(*on) : 0);
+        EXPECT_EQ(l.ground, on && !shown.empty() ? plane(*on) : 0);
       }
       for (const Card& c : shown) {
         const std::uint32_t node = node_of(c.entity);
         EXPECT_EQ(c.layer->rank, rank(node));
-        EXPECT_EQ(c.layer->ground, rank(judge.ground(node).value_or(node)));
+        EXPECT_EQ(c.layer->ground, plane(judge.ground(node).value_or(node)));
         ++cards;
         const auto onto = judge.onto_plane(node);
         ASSERT_TRUE(onto);
@@ -181,6 +223,7 @@ TEST(PlanesJudged, EachPlaceIsSeenWhereTheExactRendererSeesIt) {
   }
   EXPECT_GT(cards, 2000);
   EXPECT_GT(places, 3000);
+  EXPECT_GT(shared, 100);
   std::string said;
   for (const auto& [text, n] : why) said += std::to_string(n) + " x " + text + "\n";
   EXPECT_LT(refused, 200) << said;

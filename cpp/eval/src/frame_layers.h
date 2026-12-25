@@ -54,7 +54,8 @@ class FrameLayers {
     LayerMap laid;  // its layout's, or that of the first of the layouts that each began as the one before was seen
     float z = 0, blur = 0, opacity = 1, brightness = 1;
     /// In a frame with a layer on a plane: its place among all the layers in paint order, from 1, but nothing before
-    /// what it lies on, whether that shows or not; and that of the ground it stands on (Plane::ground); 0 where it stands by itself.
+    /// what it lies on, whether that shows or not; and the plane that it stands on, as Plane::ground names it; 0 where it
+    /// stands by itself.
     std::uint32_t rank = 0, ground = 0;
     std::array<float, 2> ends{};  // there also `z` as the shutter opens and as it closes
   };
@@ -74,7 +75,10 @@ class FrameLayers {
     std::optional<std::array<double, 6>> stretch;
     double width = 1;
     float opacity = 1, brightness = 1;
-    std::uint32_t rank = 0, ground = 0;
+    std::uint32_t rank = 0;
+    /// Its plane, by the rank of the first ground in it, shown or not: its own ground, or another in the same plane at each of
+    /// moments(), to one part in 10^9 of how far off they are.
+    std::uint32_t ground = 0;
   };
   std::vector<Plane> planes();
   struct Seer {
@@ -113,6 +117,10 @@ class FrameLayers {
   /// is on no plane now.
   std::optional<std::uint32_t> ground_under(std::uint32_t l) const;
   bool smeared(std::uint32_t l) const;
+  /// Plane::ground of what lies or stands on ground g, once ranks_ are known; 0 where the ground is not there.
+  std::uint32_t plane_of(std::uint32_t g);
+  /// Where the eye at `t` sees a point (x, y, z, w) as that of the middle of the shutter does; nothing without a camera.
+  std::optional<std::array<double, 4>> as_in_the_middle(const std::array<double, 4>& at, std::int64_t t);
   bool lens_is_finite();
 
   bool any_ = false, world_ = false, planes_ = false;
@@ -120,6 +128,7 @@ class FrameLayers {
   std::vector<std::uint32_t> choice_;  // by layer: 0, or its entry, counted from 1
   std::vector<std::int64_t> times_, moments_;
   std::vector<std::uint32_t> ranks_;  // by layer: its place in paint order (Picture::rank), once pictures() or planes() was asked
+  std::vector<std::uint32_t> planes_of_;  // by layer, a ground: plane_of, once asked for
   std::int64_t opens_ = 0, middle_ = 0, closes_ = 0;
   struct Instant {
     std::int64_t t = 0;

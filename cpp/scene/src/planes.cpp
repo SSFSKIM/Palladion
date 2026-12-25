@@ -81,7 +81,7 @@ std::vector<std::uint32_t> order_along(std::span<const LayerShare> layers) {
   // Below 0: a is farther than b.
   const auto nearer = [&](std::uint32_t a, std::uint32_t b) {
     const double x = layers[a].nearness, y = layers[b].nearness;
-    if (std::fabs(x - y) > 1e-9 * std::max(std::fabs(x), std::fabs(y))) return x < y ? -1 : 1;
+    if (std::fabs(x - y) > 1e-6 * std::max(std::fabs(x), std::fabs(y))) return x < y ? -1 : 1;
     return place(a) < place(b) ? -1 : 1;
   };
   std::vector<std::uint32_t> upright;

@@ -241,7 +241,7 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
                              e_.frame_size[1]));
     if (planes_) {
       p.rank = ranks_[l], p.ends = {p.z, p.z};
-      if (const std::optional<std::uint32_t> g = ground_under(l)) p.ground = ranks_[*g];
+      if (const std::optional<std::uint32_t> g = ground_under(l)) p.ground = plane_of(*g);
     }
     p.seen = {now->map};
     std::uint32_t first = choice_[l] - 1;
@@ -279,7 +279,7 @@ std::vector<FrameLayers::Plane> FrameLayers::planes() {
     }
     const EvaluatedNode& n = mid.nodes[node];
     Plane p;
-    p.node = node, p.rank = ranks_[l], p.ground = ranks_[*ground_of(l)];
+    p.node = node, p.rank = ranks_[l];
     p.opacity = float(held(n.opacity) * held(n[P::LayerOpacity][0]));
     p.brightness = float(n.brightness);
     if (!std::isfinite(p.brightness)) {
@@ -337,27 +337,96 @@ std::vector<FrameLayers::Plane> FrameLayers::planes() {
         p.map.push_back(*m);
         continue;
       }
-      // Where the eye of this moment sees it as the middle's does.
-      if (!camera(middle_) || !camera(t)) break;
-      const Eye from = eye_of(*camera(middle_)), to = eye_of(*camera(t));
       Mat4 moved = *m;
       for (std::size_t c = 0; c < 16; c += 4) {
-        const double w = (*m)[c + 3];
-        const auto along = [&](const Vec3d& axis) {
-          double s = 0;
-          for (std::size_t k = 0; k < 3; ++k) s += axis[k] * ((*m)[c + k] - from.at[k] * w);
-          return s;
-        };
-        const double z = along(from.ahead);
-        const double x = (from.lens * along(from.right) + (from.shift[0] - to.shift[0]) * z) / to.lens;
-        const double y = (from.lens * along(from.up) + (from.shift[1] - to.shift[1]) * z) / to.lens;
-        for (std::size_t k = 0; k < 3; ++k) moved[c + k] = to.at[k] * w + to.right[k] * x + to.up[k] * y + to.ahead[k] * z;
+        const auto x = as_in_the_middle({(*m)[c], (*m)[c + 1], (*m)[c + 2], (*m)[c + 3]}, t);
+        if (!(whole = whole && x)) break;
+        std::copy(x->begin(), x->end(), moved.begin() + std::ptrdiff_t(c));
       }
+      if (!whole) break;
       p.map.push_back(moved);
     }
-    if (whole && p.map.size() == moments_.size()) out.push_back(std::move(p));
+    if (!whole || p.map.size() != moments_.size()) continue;
+    p.ground = plane_of(*ground_of(l));  // it has one, being there
+    out.push_back(std::move(p));
   }
   return out;
+}
+
+std::optional<std::array<double, 4>> FrameLayers::as_in_the_middle(const std::array<double, 4>& at, std::int64_t t) {
+  if (!camera(middle_) || !camera(t)) return std::nullopt;
+  const Eye from = eye_of(*camera(middle_)), to = eye_of(*camera(t));
+  const auto along = [&](const Vec3d& axis) {
+    double s = 0;
+    for (std::size_t k = 0; k < 3; ++k) s += axis[k] * (at[k] - from.at[k] * at[3]);
+    return s;
+  };
+  const double z = along(from.ahead);
+  const double x = (from.lens * along(from.right) + (from.shift[0] - to.shift[0]) * z) / to.lens;
+  const double y = (from.lens * along(from.up) + (from.shift[1] - to.shift[1]) * z) / to.lens;
+  std::array<double, 4> out{0, 0, 0, at[3]};
+  for (std::size_t k = 0; k < 3; ++k) out[k] = to.at[k] * at[3] + to.right[k] * x + to.up[k] * y + to.ahead[k] * z;
+  return out;
+}
+
+std::uint32_t FrameLayers::plane_of(std::uint32_t g) {
+  if (planes_of_.empty()) {
+    // Each by the normal n of length 1 and by n . x from the eye, at every moment.
+    struct At {
+      Vec3d normal;
+      double off = 0, far = 0;
+    };
+    struct Found {
+      std::uint32_t rank = 0;
+      std::vector<At> at;
+    };
+    planes_of_.assign(e_.layers.size(), 0);
+    std::vector<std::uint32_t> grounds;
+    for (std::uint32_t l = 0; l < e_.layers.size(); ++l)
+      if (ranks_[l] && ground_of(l) == l) grounds.push_back(l);
+    std::ranges::sort(grounds, {}, [&](std::uint32_t l) { return ranks_[l]; });
+    const auto dot = [](const Vec3d& a, const Vec3d& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    std::vector<Found> found;
+    for (const std::uint32_t l : grounds) {
+      Found f{ranks_[l], {}};
+      const bool sharp = moments_.size() > 1 && !smeared(l);
+      for (const std::int64_t t : moments_) {
+        std::string why;  // those that lie on it say it
+        const std::optional<OnPlane> on = e_.on_plane(l, choice_[l] - 1, StepScene(const_cast<EvaluatedScene&>(at(sharp ? middle_ : t))), why);
+        if (!on || !camera(t) || !camera(middle_)) break;
+        const Vec3d eye = eye_of(*camera(t)).at;
+        std::array<Vec3d, 3> p;  // three places of the plane from the eye, as far apart as they are off
+        const Vec3d& o = on->plane.origin;
+        const double size = std::hypot(o[0] - eye[0], o[1] - eye[1], o[2] - eye[2]);
+        for (std::size_t c = 0; c < 3; ++c) {
+          std::array<double, 4> x{0, 0, 0, 1};
+          for (std::size_t k = 0; k < 3; ++k) x[k] = o[k] + (c == 0 ? 0 : size * (c == 1 ? on->plane.u : on->plane.v)[k]);
+          if (sharp) x = *as_in_the_middle(x, t);
+          for (std::size_t k = 0; k < 3; ++k) p[c][k] = x[k] - eye[k];
+        }
+        Vec3d a, b;
+        for (std::size_t k = 0; k < 3; ++k) a[k] = p[1][k] - p[0][k], b[k] = p[2][k] - p[0][k];
+        Vec3d n = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+        const double length = std::sqrt(dot(n, n));
+        if (!(length > 0) || !std::isfinite(length)) break;
+        for (double& v : n) v /= length;
+        f.at.push_back({n, dot(n, p[0]), size});
+      }
+      if (f.at.size() != moments_.size()) continue;
+      const auto same = [&](const Found& x) {
+        return std::ranges::equal(x.at, f.at, [&](const At& a, const At& b) {
+          const double by = dot(a.normal, b.normal) < 0 ? -1 : 1;
+          double apart = 0;
+          for (std::size_t k = 0; k < 3; ++k) apart = std::max(apart, std::fabs(a.normal[k] - by * b.normal[k]));
+          return apart <= 1e-9 && std::fabs(a.off - by * b.off) <= 1e-9 * std::max(a.far, b.far);
+        });
+      };
+      const auto had = std::ranges::find_if(found, same);
+      planes_of_[l] = had == found.end() ? f.rank : had->rank;
+      if (had == found.end()) found.push_back(std::move(f));
+    }
+  }
+  return planes_of_[g];
 }
 
 std::vector<FrameLayers::Seer> FrameLayers::eyes() {

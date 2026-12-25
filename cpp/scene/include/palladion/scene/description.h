@@ -532,7 +532,9 @@ struct CardLayer {
   /// Its place among the layers in the world, from 1: of all whose ground has one already, or that lie on none, the one
   /// painted first comes next. What something shown lies or stands on has one, shown or not.
   std::uint32_t rank = 0;
-  std::uint32_t ground = 0;  // the rank of the one whose plane it is on, its own or another's, shown or not
+  /// Names its plane, which all in one plane at every step of the shutter share: the rank of the first ground there, its own
+  /// or another's, shown or not.
+  std::uint32_t ground = 0;
   bool operator==(const CardLayer&) const = default;
 };
 
@@ -829,7 +831,7 @@ struct SeenLayer {
   float opacity = 1, brightness = 1;  // over 0 and at most 1; at least 0
   schema::BlendMode blend = schema::BlendMode::Normal;
   /// In a frame with a layer on a plane alone: its place among all of them, from 1 (CardLayer::rank); and
-  /// that of the ground it stands on, 0 for none.
+  /// the plane it stands on (CardLayer::ground), 0 for none.
   /// There also how far off it is as the shutter opens and as it closes, with `z` in the middle on a parabola, as its maps go;
   /// of one that is sharp both are `z`.
   std::uint32_t rank = 0, ground = 0;
