@@ -776,6 +776,9 @@ struct NodePrep : SourcePrep {
     S::DensityKind kind = S::DensityKind::Ball;
     bool covers = false;
     float core = 0, height = 0;
+    std::uint32_t divide = 1;  // of what a shader draws, the pixels to a line of sight along a side; and its box, if it has one
+    bool boxed = false;
+    std::array<float, 3> low{}, high{};
   } density;  // a Density's
 
   bool draws_2d() const {

@@ -66,7 +66,9 @@
 #     Light.stands_in. What a lamp is for: Things, Light.lights and Light.casts. LightSpecular and LightDiffuse. A surface's Specular,
 #     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
-# 69 (likewise): a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh,
+# 69 (the number is given at the merge): what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
+#     high and detail.
+# 70 (likewise): a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh,
 #     ColorBy.of, and a Surface's SampleTime.
-version = 69
-fingerprint = "934379c2a49796e1b0402f5f30e27175e26dff21543c1c5e5587898c8d48d519"
+version = 70
+fingerprint = "e628331f972460c64dd60ccb8afa1aac212a707c914d6604f9d203e4e95b3774"

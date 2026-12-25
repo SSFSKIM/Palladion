@@ -39,14 +39,37 @@ public float resolved(float period, float step) { return saturate(0.5 * period /
 // A random number in [0, 1) for each cell of a grid, the same bits on every machine. `number` tells apart what draws from
 // one seed: let it be a value of Params, or two shapes with one paint have the same grain. A grain that looks alike at
 // every size has cells of the frame's units: int3(int2(floor(at.position / size)), 0).
-public float random(uint seed, uint number, int3 cell) {
+public float random(uint seed, uint number, int3 cell) { return random3(seed, number, cell).x; }
+public float3 random3(uint seed, uint number, int3 cell) {  // three of them at once
     uint3 v = uint3(cell) ^ uint3(seed, number * 0x9e3779b9u, seed * 0x85ebca6bu + number);
     // PCG's three-dimensional hash (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020).
     v = v * 1664525u + 1013904223u;
     v += v.yzx * v.zxy;
     v ^= v >> 16u;
     v += v.yzx * v.zxy;
-    return float(v.x >> 8) * 0x1p-24;
+    return float3(v >> 8) * 0x1p-24;
+}
+
+// Clouds, smoke, marble, worn paint: a field that goes smoothly up and down about once a unit, 0 to 1 and 0.5 in the mean, with
+// no direction or grid to be seen (Perlin's, 1985). Of several `octaves`, up to 8, each is twice as fine as the one before it and half
+// as strong; those finer than `width`, how wide a pixel or a step is there, fade out and are not worked out. What scales the
+// place scales the width: noise(seed, 3.0 * at.own, 3.0 * width, 5).
+public float noise(uint seed, float3 at, float width = 0.0, int octaves = 1) {
+    float sum = 0.0, share = 1.0;
+    for (int k = 0; k < 8 && k < octaves; ++k) {
+        const float seen = resolved(1.0, width);
+        if (seen <= 0.0) break;
+        const float3 cell = floor(at), t = at - cell, w = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+        float here = 0.0;
+        [ForceUnroll] for (uint c = 0u; c < 8u; ++c) {
+            const int3 corner = int3(int(c & 1u), int(c >> 1 & 1u), int(c >> 2));
+            const float3 side = select(corner == int3(1), w, 1.0 - w);
+            here += side.x * side.y * side.z * dot(random3(seed, uint(k), int3(cell) + corner) * 2.0 - 1.0, t - float3(corner));
+        }
+        sum += share * seen * here;
+        at *= 2.0, width *= 2.0, share *= 0.5;
+    }
+    return saturate(0.5 + 0.85 * sum);
 }
 
 // sRGB's curve and its inverse, for each part of a colour: carried on above 1, and below 0 the same curve turned over. What
@@ -448,9 +471,11 @@ public struct MaterialPoint {
     // For the engine: the mesh's tangent in the scene, and its (u, v)'s hand, 1 or -1, turned over by a transform that
     // mirrors; a hand of 0 where the mesh has none.
     public float4 tangent;
+    public float steps;                            // for the engine: how many of ...X and ...Y go to a pixel: 1, and 1024 where a
+                                                   // place is asked for without its pixel (docs/doperpowers/specs/2026-12-25-materials-exactly.md)
 
     // The metres that a pixel covers here, along the way it covers most.
-    public property float pixel { get { return sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); } }
+    public property float pixel { get { return steps * sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); } }
 
     // A picture upright over (u, v) from 0 to 1, v upwards, filtered to what the pixel covers. (`nonuniform`: one dispatch shades
     // surfaces whose textures differ.)

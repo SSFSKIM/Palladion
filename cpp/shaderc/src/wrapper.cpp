@@ -76,7 +76,7 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
                   "        pldPush.output[t.xy] = uint4(" + k.type_name + "::reads, " + (painted ? k.type_name + "::lamps" : "0u") + ", 0u, 0u);\n"
                   "        return;\n"
                   "    }\n"
-                  "    " + k.type_name + ".Params p;\n" + fill + "    MaterialPoint at;\n";
+                  "    " + k.type_name + ".Params p;\n" + fill + "    MaterialPoint at;\n    at.steps = 1.0;\n";
   std::uint32_t at = 0;
   for (const auto& part : kPointParts) {
     wire::FieldT f;
@@ -127,26 +127,66 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "}\n";
 }
 
+/// Something in space along one ray. An alpha below 0 is of light or of a share that cannot be.
+std::string examined_ray(const Kernel& k, const std::string& values, const std::string& fill) {
+  std::string s = "struct PldPush { uint pldPoint[" + std::to_string(std::uint32_t(kRayWords)) + "]; " + values +
+                  "DescriptorHandle<RWTexture2D<float4>> output; Tex2D input; };\n"
+                  "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
+                  "[shader(\"compute\")] [numthreads(1, 1, 1)]\n"
+                  "void " + kEntry + "(uint3 t : SV_DispatchThreadID) {\n"
+                  "    " + k.type_name + ".Params p;\n" + fill + "    const Ray ray = rayOf(";
+  for (const auto& [at, size] : {std::pair{kRayFrom, 3}, {kRayTowards, 3}, {kRayNear, 1}, {kRayFar, 1}, {kRayWidth, 1}, {kRaySpread, 1}, {kRayOpening, 1}, {kRaySharp, 1}, {kRayFirst, 1}}) {
+    wire::FieldT f;
+    f.type = kFloat, f.size = std::uint8_t(size);
+    s += value(f, "pldPush.pldPoint", at) + ", ";
+  }
+  return s + "1.0);\n    if (pldPush.pldPoint[" + std::to_string(std::uint32_t(kRayAsks)) + "] != 0u) {\n"
+             "        pldPush.output[t.xy] = float4(askedOnce<" + k.type_name + ">(p, ray, 0u) ? 1.0 : 0.0, 0.0, 0.0, 1.0);\n        return;\n    }\n"
+             "    const Along a = " + k.type_name + "::eval(p, ray, pldPush.pldPoint[" + std::to_string(std::uint32_t(kRaySeed)) + "]);\n"
+             "    const float3 t3 = a.through;\n"
+             "    const float share = any(t3 < -0.001) || any(t3 > 1.001) ? -1.0 : any(a.light < 0.0) ? -2.0 : dot(t3, float3(0.2126, 0.7152, 0.0722));\n"
+             "    pldPush.output[t.xy] = float4(a.light, share);\n}\n";
+}
+/// And along the lines of sight of a tile.
+std::string shipped_ray(const Kernel& k, const std::string& values, const std::string& pushed, const std::string& fill) {
+  return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n"
+         "struct PldPush { SpaceHead* head; uint* places; PldValues* pldValues; uint first; uint pad; " + pushed + "DescriptorHandle<WTexture2D<float4>> whole; };\n"
+         "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
+         "[shader(\"compute\")] [numthreads(8, 8, 1)]\n"
+         "void " + kEntry + "(uint3 g : SV_GroupID, uint3 i : SV_GroupThreadID) {\n"
+         "    SpaceHead* h = pldPush.head;\n"
+         "    const SpaceTexel texel = spaceTexel(h, pldPush.places, pldPush.first, g, i);\n"
+         "    if (!texel.stores) return;\n"
+         "    float4 all = float4(0.0);\n"
+         "    if (texel.walks) {\n"
+         "    " + k.type_name + ".Params p;\n" + fill +
+         "    drawAlong<" + k.type_name + ">(p, spaceRay(h, texel.at), h->seed, h->light, h->turns != 0u, h->cover, h->least, h->per, texel.record, all);\n"
+         "    }\n"
+         "    pldPush.whole.Store(texel.at, all);\n"
+         "}\n";
+}
+
 std::string head(const Kernel& k) { return "import palladion.shader;\nimport palladion.graph.rounding;\nimport \"" + k.module_path + "\";\n" + kSetters; }
 
 }  // namespace
 
 Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool repeats, std::uint8_t point) {
   Block b;
-  b.repeats = repeats, b.surface = on_surface(point), b.painted = point == kPainted;
+  b.repeats = repeats, b.surface = on_surface(point), b.painted = point == kPainted, b.space = point == kAlongRay;
   for (const auto& f : fields) {
     if (numbers(f->type)) b.words += std::uint32_t(f->size) * f->elements;
     else if (grid_axes(f->type)) b.words += grid_words(f->type), b.handles += kGridTextures;
     else ++b.handles, b.textures += f->type != kSampler;
   }
   b.words += b.words & 1;  // a handle lies on 8 bytes
-  b.far = b.surface || 4 * b.words + 8 * b.handles > b.most_bytes();
+  b.far = b.surface || b.space || 4 * b.words + 8 * b.handles > b.most_bytes();
   return b;
 }
 
 const char* kernel_name(Point p, Format f, bool repeats) {
   if (p == kMaterial) return "surface_material.v1";  // material_points.slang's layout
   if (p == kPainted) return "painted_surface.v1";
+  if (p == kAlongRay) return "along_ray.v1";
   if (repeats) return p != kDataTexel ? "frame_passes" : f <= kHalf4 ? "data_passes.half" : "data_passes";
   return p == kFrameEffect ? "frame_effect" : p == kFrameFilter ? "frame_filter" : f <= kHalf4 ? "data_texel.half" : "data_texel";
 }
@@ -180,6 +220,7 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
     fill += filled(*f, from + "pldWords", at);
   }
   if (surface) return head(k) + "import palladion.graph.material_points;\n" + (far ? shipped_surface(k, values, fill) : examined_surface(k, values, fill));
+  if (b.space) return head(k) + "import palladion.graph.space_rays;\n" + (far ? shipped_ray(k, values, pushed, fill) : examined_ray(k, values, fill));
   const std::string texel = k.point == kDataTexel ? texels[k.format] : "float4";
   std::string s = head(k);
   if (k.repeats) s += "int2 pldExtent(uint v) { return int2(int(v & 0xffffu), int(v >> 16)); }\n";
