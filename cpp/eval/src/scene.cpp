@@ -30,6 +30,7 @@
 #include "formulas.h"
 #include "frame_light.h"
 #include "scene_impl.h"
+#include "time_changes.h"
 
 namespace palladion::eval {
 
@@ -112,17 +113,23 @@ Bounds world_bounds(const Bounds& local, const Mat4& m) {
 namespace {
 std::atomic<bool> g_curve_reuse{true};
 std::atomic<std::uint64_t> g_curve_samplings{0};  // curve_samplings
+std::atomic<std::uint64_t> g_curves_cut{0};       // curves_cut
 }  // namespace
 
 void set_curve_reuse(bool on) { g_curve_reuse.store(on, std::memory_order_relaxed); }
 std::uint64_t curve_samplings() { return g_curve_samplings.load(std::memory_order_relaxed); }
+std::uint64_t curves_cut() { return g_curves_cut.load(std::memory_order_relaxed); }
 
 namespace {
-/// sample_curve, counted (curve_samplings).
+/// sample_curve, counted (curve_samplings); cut as `at` says, where it is given.
 EvaluatedPath counted_sample(const Program& program, double t0, double t1, std::span<const double> reads,
                              double tolerance, std::span<const double> cuts, CurveForm form,
-                             std::vector<double>* params = nullptr) {
+                             std::vector<double>* params = nullptr, const CurveCuts* at = nullptr) {
   g_curve_samplings.fetch_add(1, std::memory_order_relaxed);
+  if (at) {
+    if (auto drawn = draw_cuts(program, t0, t1, *at, reads, params)) return std::move(*drawn);
+    if (params) params->clear();
+  }
   return sample_curve(program, t0, t1, 0, reads, tolerance, params, cuts, form);
 }
 /// Cubics, but where what is made of the curve counts or moves its vertices: a warp carries a path's
@@ -405,6 +412,7 @@ class Preparer {
   void groups();
   void copies();
   void layers();
+  void timed_curves();
   bool source(std::uint32_t i, const S::Path2D& path);
   template <class P>
   bool own_points(std::uint32_t i, const std::string& name, const P& path, SourcePrep& p);
@@ -748,17 +756,17 @@ bool Preparer::run() {
   bool three_d = e_.sees_sky();
   for (std::uint32_t i = 0; i < count; ++i) {
     const NodePrep& n = e_.nodes[i];
-    if (n.kind == S::NodeKind::Surface || (n.draws_2d() && n.card >= 0)) three_d = true;
+    if (n.kind == S::NodeKind::Surface || n.kind == S::NodeKind::Density || (n.draws_2d() && n.card >= 0)) three_d = true;
   }
   if (three_d && e_.camera < 0)
-    return unsupported("the scene has 3D content (a Surface, an in-world card or a sky's picture) and no Camera; add a Camera node", -1);
+    return unsupported("the scene has 3D content (a Surface, a Density, an in-world card or a sky's picture) and no Camera; add a Camera node", -1);
   if (!e_.unbaked.empty()) {
     // What the realizer reads (frame_snapshot.cpp): the 2D draws, the surfaces and the
     // in-world cards; and only where Tier 1 can hold a draw or a card, the camera it
     // uses (the first) and the lights.
     for (std::uint32_t i = 0; i < count; ++i) {
       const NodePrep& p = e_.nodes[i];
-      if (p.kind == S::NodeKind::Surface || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
+      if (p.kind == S::NodeKind::Surface || p.kind == S::NodeKind::Density || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
       p.each_paint([&](const NodePrep::PaintPrep& use) {
         e_.snapshot_nodes.push_back(use.node);
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.stops.begin(), use.stops.end());
@@ -782,6 +790,7 @@ bool Preparer::run() {
     }
   }
   e_.plan_static_path();
+  timed_curves();
   // In the step stage no sample is written yet that a layout may follow: the baked package's evaluator makes the check.
   return !e_.unbaked.empty() || e_.step_stage || e_.check_layouts(d_);
 }
@@ -821,6 +830,45 @@ void Preparer::layers() {
   }
   std::sort(e_.layer_steps.begin(), e_.layer_steps.end());
   e_.layer_steps.erase(std::unique(e_.layer_steps.begin(), e_.layer_steps.end()), e_.layer_steps.end());
+}
+
+/// Which curves are cut for runs of frames (SourcePrep::TimedCuts): those drawn in cubics. A value that is not baked yet
+/// has no later instant.
+void Preparer::timed_curves() {
+  const bool known = e_.unbaked.empty() && !e_.step_stage;
+  std::map<std::vector<std::uint32_t>, std::shared_ptr<ReadsAhead>> same;
+  std::optional<TimeChanges> times;
+  std::vector<TimeChange> moves;
+  const auto settle = [&](SourcePrep& p, const NodePrep& node) {
+    if (!p.timed_curve) return;
+    const std::vector<std::uint32_t>& reads = p.timed_curve->ahead->reads;
+    if (!known || curve_form(e_, node) != CurveForm::Cubics || !(reads.empty() || e_.clip_graph)) {
+      p.timed_curve = nullptr;
+      return;
+    }
+    if (reads.empty()) {
+      p.timed_curve->ahead = nullptr;
+    } else {
+      const auto [at, is_new] = same.try_emplace(reads, p.timed_curve->ahead);
+      if (is_new) e_.reads_ahead.push_back(at->second);
+      p.timed_curve->ahead = at->second;
+    }
+    if (p.curve_time) {
+      if (!times) times.emplace(e_.graph, facts_, e_.grid.frame_start(1));
+      const std::uint32_t outputs[] = {p.curve_source->x(), p.curve_source->y()};
+      if (times->of(outputs, moves))
+        for (const TimeChange& m : moves) {
+          // In seconds, a clock comes to a number a Flick beside the frame at which it was written to.
+          if (m.first != std::numeric_limits<std::int64_t>::min()) p.timed_curve->turns.push_back(e_.grid.frame_at(m.first + 1));
+          if (m.last != std::numeric_limits<std::int64_t>::max()) p.timed_curve->turns.push_back(e_.grid.frame_at(m.last - 2) + 1);
+        }
+    }
+    e_.timed_curves.push_back(p.timed_curve);
+  };
+  for (NodePrep& p : e_.nodes) {
+    settle(p, p);
+    for (SourcePrep& a : p.alternates) settle(a, p);
+  }
 }
 
 bool Preparer::node(std::uint32_t i) {
@@ -952,6 +1000,12 @@ bool Preparer::node(std::uint32_t i) {
         p.sky_image = std::move(made);
         e_.sky_picture = std::int32_t(i);
       }
+      return true;
+    }
+    case S::NodeKind::Density: {
+      const S::Density& a = *n.kind_as_Density();
+      p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Ball || a.kind() == S::DensityKind::Haze ? 0 : float(a.core()), float(a.height())};
+      e_.densities = true;
       return true;
     }
     case S::NodeKind::Path2D:
@@ -1466,6 +1520,12 @@ bool Preparer::own_points(std::uint32_t i, const std::string& name, const P& pat
       } else {
         p.curve_split = std::make_shared<const Program::Split>(p.curve->split());
         p.last = std::make_shared<SourcePrep::LastSampling>();
+        if (p.curve_split->instant.output_count() > 0) {
+          p.timed_curve = std::make_shared<SourcePrep::TimedCurve>();
+          p.timed_curve->ahead = std::make_shared<ReadsAhead>();
+          p.timed_curve->ahead->reads = reads_of(e_.graph, outputs);
+          p.timed_curve->chooses = p.curve_split->line.chooses();
+        }
       }
       p.geometry.kind = NodeGeometry::Kind::Path;
       return true;
@@ -2255,8 +2315,9 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, std::int64_
                  const Activation& activation, Vec4& out) {
   const std::span<double> reads = scene.reads;
   const std::uint32_t dims = tr.components;
+  const std::int64_t as_of = activation.as_of.value_or(t);
   const ClipIndex::Selection sel =
-      tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); }, false);
+      tr.index.select(tr.clips, as_of, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); }, false);
   const std::int32_t active = sel.active, held = sel.held;
   if (active >= 0) {
     e.take_in_force(tr, &tr.clips[std::size_t(active)], scene, activation);
@@ -2269,9 +2330,9 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, std::int64_
   }
   for (std::uint32_t k : tr.index.additive) {
     const ClipEval& c = tr.clips[k];
-    if (t < c.start || (c.released && t >= c.end) || activation.leaves_out(c)) continue;
+    if (as_of < c.start || (c.released && as_of >= c.end) || activation.leaves_out(c)) continue;
     Vec4 add{};
-    if (t < c.end) {
+    if (as_of < c.end) {
       e.take_in_force(tr, &c, scene, activation);
       clip_value(e, tr, c, t, reads, add);
     } else {
@@ -2349,7 +2410,7 @@ Mat4 SceneEvaluator::Impl::local_of(const EvaluatedNode& n, std::uint32_t i, std
     // frame's start is the left limit there: the previous frame's travel (its own
     // limit at t) or pose; at a travel's start with none before it, the travel's
     // `from`, as in S2 and S3.
-    const std::int64_t frame = grid.frame_at(t);
+    const std::int64_t frame = grid.frame_at(activation.as_of.value_or(t));
     const bool left = activation.steps && t == activation.before && grid.frame_start(frame) == t;
     const std::int64_t in_force = left ? frame - 1 : frame;
     const NodePrep::Travel* travel = p.travel_at(in_force);
@@ -3068,6 +3129,69 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
   }
 }
 
+std::shared_ptr<const SourcePrep::TimedCuts> SceneEvaluator::Impl::timed_cuts(const SourcePrep& from, std::int64_t t,
+                                                                              std::span<const double> values, int exponent) const {
+  if (!from.timed_curve) return nullptr;
+  SourcePrep::TimedCurve& all = *from.timed_curve;
+  const std::int64_t frame = grid.frame_at(t);
+  if (frame < 0) return nullptr;
+  const std::optional<std::array<std::int64_t, 2>> about = run_about(all, frame);
+  if (!about) return nullptr;
+  const std::array<std::int64_t, 2>& ends = *about;
+  std::shared_ptr<SourcePrep::TimedCuts> s;
+  {
+    const std::lock_guard lock(all.mutex);
+    auto it = std::ranges::find_if(all.kept, [&](const auto& k) { return k.ends == ends && k.exponent == exponent; });
+    if (it == all.kept.end()) it = keep_latest(all.kept, runs_kept(), {ends, exponent, 0, std::make_shared<SourcePrep::TimedCuts>()});
+    it->used = ++all.uses;
+    s = it->cuts;
+  }
+  // What a choice leaves out may change while the curve stands, and says nothing of it.
+  const auto taken_of = [&](std::vector<double>& v) {
+    std::vector<char> taken = from.curve_split->line.reads_taken(v);
+    for (std::size_t j = 0; j < v.size(); ++j)
+      if (!taken[j]) v[j] = 0;
+    return taken;
+  };
+  std::vector<double> own_values;
+  std::vector<char> taken;
+  if (all.chooses) own_values.assign(values.begin(), values.end()), taken = taken_of(own_values), values = own_values;
+  const auto same = [](std::span<const double> a, std::span<const double> b) {
+    return std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0;
+  };
+  std::call_once(s->made, [&] {
+    g_curves_cut.fetch_add(1, std::memory_order_relaxed);
+    const Program& instant = from.curve_split->instant;
+    // By Composition.reads, and only the curve's own set.
+    thread_local std::vector<double> reads;
+    thread_local std::vector<Interval> between;
+    const std::shared_ptr<const ReadsAhead::Run> run = all.ahead ? run_of(*all.ahead, frame, ends) : nullptr;
+    const std::span<const std::uint32_t> own = run ? std::span<const std::uint32_t>(all.ahead->reads) : std::span<const std::uint32_t>{};
+    if (!own.empty() && reads.size() <= own.back()) reads.resize(own.back() + 1), between.resize(own.back() + 1);
+    std::array<std::vector<char>, 2> takes;
+    for (int k = 0; k < 2; ++k) {
+      for (std::size_t r = 0; r < own.size(); ++r) reads[own[r]] = run->values[k][r];
+      s->ends[k].resize(instant.output_count());
+      instant.evaluate(Point{FrameGrid::seconds(ends[k]), {}, reads}, std::span<double>(s->ends[k]));
+      if (all.chooses) takes[k] = taken_of(s->ends[k]);
+    }
+    if (same(s->ends[0], s->ends[1])) return;  // it stands, or comes back to where it was
+    for (std::size_t r = 0; r < own.size(); ++r)
+      between[own[r]] = Interval::of(std::min(run->values[0][r], run->values[1][r]), std::max(run->values[0][r], run->values[1][r]));
+    s->around.resize(instant.output_count());
+    instant.evaluate(Box{Interval::of(FrameGrid::seconds(ends[0]), FrameGrid::seconds(ends[1])), {}, between}, std::span<Interval>(s->around));
+    if (all.chooses)
+      for (std::size_t j = 0; j < s->around.size(); ++j)
+        if (!takes[0][j] && !takes[1][j]) s->around[j] = Interval::of(0, 0);
+    const S::ParametricCurve& curve = *from.curve_source;
+    s->cuts = cut_curve(from.curve_split->line, curve.t_min(), curve.t_max(), s->around, std::ldexp(1.0, exponent - 1), curve_cuts(curve));
+  });
+  if (!s->cuts || same(values, s->ends[0]) || same(values, s->ends[1])) return nullptr;
+  for (std::size_t j = 0; j < values.size(); ++j)
+    if ((taken.empty() || taken[j]) && !(s->around[j].lo <= values[j] && values[j] <= s->around[j].hi)) return nullptr;
+  return s;
+}
+
 void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i, std::int64_t t,
                                         const Activation& activation, bool ops,
                                         const std::shared_ptr<EvaluatedPath>* points, const Bounds* box) const {
@@ -3165,10 +3289,14 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       curve_values.resize(from.curve_split->instant.output_count());
       from.curve_split->instant.evaluate(Point{seconds, {}, scene.reads}, std::span<double>(curve_values));
     }
+    // In a frame alone: what a clip takes at its start is computed while no other instant may be asked for.
+    const bool in_frame = activation.before == Activation{}.before;
+    const auto held = in_frame ? timed_cuts(from, t, curve_values, exponent) : nullptr;
     auto sample = [&](SourcePrep::Sampling& out) {
       std::vector<double> params;
       auto path = std::make_shared<EvaluatedPath>(counted_sample(*line, curve.t_min(), curve.t_max(), curve_values, tolerance,
-                                                                 cuts, curve_form(*this, p), by_param ? &params : nullptr));
+                                                                 cuts, curve_form(*this, p), by_param ? &params : nullptr,
+                                                                 held ? &*held->cuts : nullptr));
       in_frames(*path, tolerance);
       if (path->verbs.empty() && curve.t_min() != curve.t_max()) {
         path->complete = false;
@@ -3182,7 +3310,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       // Reused when what it read and the exponent are the same bits as the slot's; else
       // sampled outside the lock and put in the slot.
       auto same = [&](const SourcePrep::LastSampling& last) {
-        return last.sampling.path && last.exponent == exponent &&
+        return last.sampling.path && last.exponent == exponent && last.cuts == held &&
                std::memcmp(last.values.data(), curve_values.data(), curve_values.size() * sizeof(double)) == 0;
       };
       SourcePrep::Sampling sampling;
@@ -3195,6 +3323,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
         std::lock_guard lock(from.last->mutex);
         from.last->exponent = exponent;
         from.last->values = curve_values;
+        from.last->cuts = held;
         from.last->sampling = sampling;
       }
       local_bounds = sampling.bounds;
@@ -3405,7 +3534,7 @@ std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 bool SceneEvaluator::draws_3d() const {
   if (impl_->sees_sky()) return true;
   for (std::size_t i = 0; i < impl_->nodes.size(); ++i)
-    if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || p.card == std::int32_t(i)) return true;
+    if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || p.kind == schema::NodeKind::Density || p.card == std::int32_t(i)) return true;
   return false;
 }
 std::int32_t SceneEvaluator::colored_by_vertices() const {

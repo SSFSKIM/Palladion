@@ -32,6 +32,7 @@ void draw_ranges(gpu::PassEncoder&, const raster_step::Pipelines&, const abi::Ra
 void count_draw(std::uint32_t vertices);
 bool addressable(std::uint64_t count, std::uint32_t words);
 std::uint32_t light_of(const graph::Node& view);
+bool has_air(const graph::FitContext&);  // the list member says of such a frame that it can't be drawn
 }  // namespace parts
 
 }  // namespace palladion::render::view3d
