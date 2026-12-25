@@ -389,16 +389,54 @@ float3 above(float3 way, float3 flat) {
     const float over = dot(way, flat);
     return over < 0.0 ? normalize(way - flat * over) : way;
 }
-// Of a lamp's light what arrives from the point `u` of it.
-float lampOpen(Lamp l, Met m, float2 u, uint moment) {
-    float3 way;
+// How much of what a lamp gives comes along a way, but for a factor: of a thing's lobe, about whose way there `density` lie, and its
+// matte part.
+float bringsAlong(Scattering s, Mirrors lobe, float matte, float3 way, out float density) {
+    const float3 share = shareOf(lobe, s, way, density);
+    return matte * max(dot(way, s.normal), 0.0) + dot(share, float3(1)) * density;
+}
+// The rectangle that a way from `from` meets: how far off, or less than 0.
+float meetsAt(Lamp l, float3 from, float3 way) {
+    const float3 n = cross(l.x, l.y), to = l.at - from;
+    const float along = dot(way, n), at = dot(to, n) / (abs(along) > 1e-12 ? along : 1e-12);
+    const float3 on = way * at - to;
+    return at > 0.0 && abs(dot(on, l.x)) <= dot(l.x, l.x) && abs(dot(on, l.y)) <= dot(l.y, l.y) ? at : -1.0;
+}
+// Of a lamp's light what arrives, by one of its points. Of a rectangle's the point is one of four, two spread evenly and two where
+// the thing's lobe finds it, drawn by how much each brings: its near end more than its far one, a mirror what it shows.
+// `s`: the thing, its lobe as wide as its light was worked out by; `matte`: its matte part over pi.
+float lampOpen(Lamp l, Met m, Scattering s, float matte, inout Numbers u, uint moment) {
+    float3 way = 0.0;
     float end = 1e6;
     if (l.kind == kLampRectangle) {
-        way = l.at + l.x * (2.0 * u.x - 1.0) + l.y * (2.0 * u.y - 1.0) - m.from;
-        end = length(way), way /= max(end, 1e-6);
+        const Mirrors lobe = mirrorsOf(s, m.flat);
+        const float area = 4.0 * length(cross(l.x, l.y));
+        float sum = 0.0, pick = u.next().x;
+        for (uint i = 0; i < 4u; ++i) {
+            const float2 of = u.next();
+            float3 to, unused;
+            float far, density;
+            if (i < 2u) {
+                to = l.at + l.x * (2.0 * of.x - 1.0) + l.y * (2.0 * of.y - 1.0) - m.from;
+                far = length(to), to /= max(far, 1e-6);
+            } else {
+                if (!wayOf(lobe, s, of, to, unused, density)) continue;
+                far = meetsAt(l, m.from, to);
+                if (far < 0.0) continue;
+            }
+            const float brings = bringsAlong(s, lobe, matte, to, density);
+            const float evenly = far * far / max(abs(dot(to, normalize(cross(l.x, l.y)))) * area, 1e-9), weight = brings / (evenly + density);
+            if (weight <= 0.0) continue;
+            sum += weight;
+            const float share = weight / sum;
+            if (pick < share) way = to, end = far, pick /= share;
+            else pick = (pick - share) / (1.0 - share);
+        }
+        if (sum <= 0.0) return 0.0;
     } else {
+        const float2 of = u.next();
         const float3x3 axes = openFrame(l.at);
-        const float r = l.size * sqrt(u.x), a = 6.28318531 * u.y;
+        const float r = l.size * sqrt(of.x), a = 6.28318531 * of.y;
         way = normalize(l.at + (axes[0] * cos(a) + axes[1] * sin(a)) * r);
     }
     if (dot(way, m.s.normal) <= 0.0) return 0.0;
@@ -473,7 +511,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         Lobe wider = lobeOf(dull);
         shapeLobe(wider, dull, lobes());
         // Its lamps: as they arrive in the view; else one of them, drawn by how much it gives, is asked by a ray.
-        const float2 of = u.next(), on_lamp = u.next();
+        const float2 of = u.next();
         float3 kept = 0.0;
         float sum = 0.0;
         uint which = ~0u;
@@ -490,7 +528,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
                 if (frac(of.x + float(k) * .618034) * sum < weighs) which = k, kept = all / weighs;
             }
         }
-        if (which != ~0u) light += part * kept * sum * lampOpen(lamps()[which], m, on_lamp, moment);
+        if (which != ~0u) light += part * kept * sum * lampOpen(lamps()[which], m, dull, dot(wider.matte, float3(1.0 / 3.14159265)), u, moment);
         const float3 fill = fillOf(c, m.s.normal), round = part * (1.0 - m.shut);
         const float2 a = u.next();
         const float shines = polished(m.s, lobe);
