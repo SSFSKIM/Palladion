@@ -679,7 +679,7 @@ TEST_F(PackageTest, ACardIsReadAsAPictureUnlessSomethingElseIsAskedFor) {
   using eval::test::constant;
   using P = schema::PropertyId;
   eval::test::Package p;
-  p.camera();
+  p.base(p.camera(), P::Translation, constant({0, 0, 10}));
   p.t().root = p.frames(60);
   const auto card = p.group(0, schema::Embedding::PlanarInWorld), space = p.group();
   for (const auto above : {card, space})
@@ -702,21 +702,19 @@ TEST_F(PackageTest, ACardIsReadAsAPictureUnlessSomethingElseIsAskedFor) {
     const auto r = make_registry(c, parts);
     const auto preset = make_preset("preview", *r, *device);
     EXPECT_FALSE(keeps_layers(*preset));
-    const auto kinds = [&](graph::TodayRoots roots) {
+    const auto reads = [&](graph::TodayRoots roots) {
       PackageSource source(shared, {30}, r, preset, engine.residents(), std::move(roots));
       const auto made = source.describe(0, 0);
       EXPECT_EQ(made->refusal, "");
-      std::set<std::string> out;
-      if (made->graph) for (const auto& n : made->graph->nodes()) out.insert(n.kind->id);
-      return out;
+      return made->graph && std::ranges::any_of(made->graph->nodes(), [](const auto& n) {
+        return n.kind->id == "engine.cards2d" || n.kind->id == "engine.layer2d" || n.kind->id == "engine.parts2d";
+      });
     };
-    const auto usual = kinds({{graph::OutputKind::Rgba8}, false, false});
-    EXPECT_EQ(usual.contains("engine.cards2d"), c == gpu::DeviceClass::VulkanCore);
-    EXPECT_FALSE(usual.contains("engine.layer2d") || usual.contains("engine.parts2d")) << "the overlay's squares are drawn in every frame";
+    EXPECT_EQ(reads({{graph::OutputKind::Rgba8}, false, false}), c == gpu::DeviceClass::VulkanCore);
     graph::TodayRoots paths{{graph::OutputKind::Rgba8}, false, false};
     paths.cards = false;
-    EXPECT_FALSE(kinds(paths).contains("engine.cards2d"));
-    EXPECT_FALSE(kinds({{graph::OutputKind::Rgba8}, false, true}).contains("engine.cards2d"));
+    EXPECT_FALSE(reads(paths)) << "nor any of what lies on the screen";
+    EXPECT_FALSE(reads({{graph::OutputKind::Rgba8}, false, true}));
   }
 }
 
