@@ -13,3 +13,10 @@ struct SurfaceImage {
 };
 PER_PIXEL float2 imageAt(SurfaceImage m, float2 uv) { return float2(dot(m.u.xy, uv) + m.u.z, dot(m.v.xy, uv) + m.v.z); }
 PER_PIXEL float2 texelsOf(SurfaceImage m) { return float2((m.bits >> 2 & 16383u) + 1u, (m.bits >> 16 & 16383u) + 1u); }
+
+// Where the colours of a look that is lit become light (palladion/light_colour.slang): in C++ (prepare.h has the same two
+// questions), but for what is multiplied by an image or a corner's value, which is stated until that is done and turned there
+// (wearImages; a copy's own: copies.slang). `flags`: its meta.x. Of what is shown as it is neither ever turns.
+static const uint kShownAsIs = 2u, kColourImage = 1u << 2, kEmissionImage = 1u << 6, kSaysMore = 2048u;
+PER_PIXEL bool lookTurnsAtPixel(uint flags) { return (flags & kShownAsIs) == 0u && (flags & (kColourImage | kSaysMore)) != 0u; }
+PER_PIXEL bool emissionTurnsAtPixel(uint flags) { return (flags & kShownAsIs) == 0u && (flags & kEmissionImage) != 0u; }
