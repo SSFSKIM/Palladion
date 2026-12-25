@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "air.h"
+#include "lines.h"
 #include "lobe.h"
 #include "tree.h"
 #include "vec.h"
@@ -296,6 +297,7 @@ struct World {
   /// Seen by the eye and in mirrors. With `all_light` it lies on every way, as the definition's "The air, with all the light" has it: it
   /// lights surfaces too, and takes from what lights them; else it does neither.
   std::vector<Density> air;
+  std::vector<Line> lines;  // seen by the eye alone
   Sky sky;
   Fill fill;
   /// What surfaces mirror of the two, where that is other light than what their matte parts are given.
@@ -411,6 +413,11 @@ class Stage {
   Vec shade(const Spot& spot, const Point& point, std::uint32_t pair, const Search& search, int steps) const;
   /// Puts the cards that `ray` meets, or those of them that surfaces mirror, as far as `end` to what it met, and all in the order in which it is seen.
   void put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met) const;
+  /// All that a ray from the camera's near clip meets as far as the nearest opaque thing, in the order in which it is seen, and how far that is.
+  double before_eye(const Ray& seen, const Eye& eye, std::vector<Met>& met) const;
+  bool hides(const Met& met, const Strip& strip) const;
+  /// What the surfaces before a line let through of it, along the ray from the near clip to its own place.
+  double lets(const Ray& seen, const Eye& eye, const Strip& strip) const;
   /// What shows of `met` towards `v`: `opacity` is a card's too, and with `display` only the spot's colour counts. False
   /// where a card has nothing there.
   bool shown(const Met& met, const Ray& ray, const Vec& v, const Eye& eye, Spot& spot, double& opacity, bool& display) const;
@@ -527,6 +534,7 @@ class Stage {
   std::vector<Density> lighting_, lighting_far_;
   std::vector<std::uint32_t> far_of_;  // by lighting_far_: which of World::air
   std::vector<std::vector<Density>> mists_;
+  Lines lines_;
   bool skylit_ = false, filled_ = false, layered_ = false, spreads_ = false;
 };
 

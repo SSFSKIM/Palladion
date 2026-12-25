@@ -388,7 +388,9 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
   layered_ = std::any_of(world_.bodies.begin(), world_.bodies.end(), [](const Body& b) { return b.display_referred; }) ||
              std::any_of(world_.cards.begin(), world_.cards.end(), [](const Card& c) { return c.display_referred; }) ||
              std::any_of(world_.air.begin(), world_.air.end(), [](const Density& d) { return d.display_referred; }) ||
+             std::any_of(world_.lines.begin(), world_.lines.end(), [](const Line& l) { return l.display_referred; }) ||
              std::any_of(world_.bodies.begin(), world_.bodies.end(), [](const Body& b) { return b.written && b.written->painted(); });
+  lines_ = Lines(world_.lines, world_.camera);
   if (!world_.all_light && std::ranges::any_of(world_.air, &Density::spreads)) throw std::runtime_error("a mist that spreads light is drawn by all the light alone");
   // A written light's part goes by all that it is seen through, which a mist that is met by chance doesn't say.
   if (std::ranges::any_of(world_.air, &Density::spreads) && std::ranges::any_of(world_.air, [](const Density& d) { return d.display_referred && !d.covers; }))
@@ -2155,6 +2157,47 @@ Shown Stage::painted(const Meeting& m, const Vec& v, const Eye& eye) const {
   return out;
 }
 
+double Stage::before_eye(const Ray& seen, const Eye& eye, std::vector<Met>& met) const {
+  met.clear();
+  double end = world_.camera.far - world_.camera.near;
+  walk(seen, end, [&](const Meeting& m, double& reach) {
+    const Body& body = world_.bodies[m.body];
+    if (!body.double_sided && m.cutter < 0) {
+      const auto& t = body.shape->triangles[m.triangle->index];
+      const auto& p = body.shape->points;
+      if (!(dot(body.place.normal(cross(p[t[1]] - p[t[0]], p[t[2]] - p[t[0]])), seen.along) < 0)) return;
+    }
+    const double o = seen_opacity(body, m, -unit(seen.along), eye);
+    if (!(o > 0)) return;
+    met.push_back({m.at, body.order(), m.body, false, m, 0, 0, o});
+    if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
+  });
+  put_cards(seen, end, false, met);
+  return end;
+}
+
+/// Whether a surface, met by a ray from the near clip, lies before a line.
+bool Stage::hides(const Met& m, const Strip& strip) const {
+  const double at = world_.camera.near + m.at;
+  return std::fabs(at - strip.at) > kSame * strip.at ? at < strip.at : m.order > world_.lines[strip.line].order();
+}
+
+double Stage::lets(const Ray& seen, const Eye& eye, const Strip& strip) const {
+  thread_local std::vector<Met> met;
+  ++rays();
+  before_eye(seen, eye, met);
+  double open = 1;
+  for (const Met& m : met) {
+    if (!hides(m, strip)) continue;
+    double opacity = m.opacity;
+    bool display;
+    Spot s;
+    if (m.card && !shown(m, seen, -unit(seen.along), eye, s, opacity, display)) continue;
+    open *= 1 - opacity;
+  }
+  return open;
+}
+
 Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, const Search& search, std::vector<Layer>* layers) const {
   const Camera& cam = world_.camera;
   const double across = ((2 * x - 1) * aspect / 2 - cam.shift[0]) * cam.height, up = ((1 - 2 * y) / 2 - cam.shift[1]) * cam.height;
@@ -2162,32 +2205,23 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   Ray ray = cam.perspective ? Ray{cam.place.at, cam.place.direction({across, up, -1})}
                                   : Ray{cam.place.point({across, up, 0}), cam.place.direction({0, 0, -1})};
   std::uint32_t pair = 2;
+  Vec lens;
   if (cam.perspective && cam.aperture > 0) {
     const Pair p = point.pair(pair++);
     const double r = std::sqrt(p.a) * cam.aperture / 2, turn = 2 * kPi * p.b, focus = std::max(cam.focus, cam.near);
-    const Vec off = cam.place.direction({r * std::cos(turn), r * std::sin(turn), 0});
+    lens = {r * std::cos(turn), r * std::sin(turn), 0};
+    const Vec off = cam.place.direction(lens);
     ray = {ray.from + off, ray.along - off / focus};
   }
   ++rays();
-  // All that the ray meets as far as the nearest opaque thing.
   thread_local std::vector<Met> met;
-  met.clear();
   const Ray seen{ray.from + ray.along * cam.near, ray.along};
   const Eye eye{cam.place.at, cam.place.x, cam.place.y, cam.place.z};
-  double end = cam.far - cam.near;
-  walk(seen, end, [&](const Meeting& m, double& reach) {
-    const Body& body = world_.bodies[m.body];
-    if (!body.double_sided && m.cutter < 0) {
-      const auto& t = body.shape->triangles[m.triangle->index];
-      const auto& p = body.shape->points;
-      if (!(dot(body.place.normal(cross(p[t[1]] - p[t[0]], p[t[2]] - p[t[0]])), ray.along) < 0)) return;
-    }
-    const double o = seen_opacity(body, m, -unit(ray.along), eye);
-    if (!(o > 0)) return;
-    met.push_back({m.at, body.order(), m.body, false, m, 0, 0, o});
-    if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
-  });
-  put_cards(seen, end, false, met);
+  before_eye(seen, eye, met);
+  // And what the place has of the lines, the farthest first.
+  thread_local std::vector<Strip> strips;
+  strips.clear();
+  if (!lines_.empty()) lines_.at(across / cam.height, up / cam.height, lens.x, lens.y, strips);
 
   Seen out;
   double left = 1;
@@ -2205,24 +2239,25 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   thread_local std::vector<Share> shares;
   thread_local std::vector<Layer> own;
   thread_local std::vector<Vec> lit;  // of `own`: the light itself
-  shares.clear(), own.clear(), lit.clear();
+  thread_local std::vector<Vec> wider;  // of `own`: by how much more of the place it was sent than it covers
+  shares.clear(), own.clear(), lit.clear(), wider.clear();
   Vec glare;  // of the picture, by written lights
-  /// What the air leaves of a surface at `at` that has the share `of` of the picture.
-  const auto leaves = [&](double at, double of) {
-    if (!air) return one * of;
-    air->to(at);
-    const Vec by = air->glare(), rest = (one - by) * of;
+  /// What the air and the shown lines before it that add to it (`dims`: what these leave) leave of a surface at `at` that has the
+  /// share `of` of the picture.
+  const auto leaves = [&](double at, double of, const Vec& dims, bool in_air = true) {
+    if ((!air || !in_air) && dims == one) return one * of;
+    Vec by;
+    if (air && in_air) air->to(at), by = air->glare();
+    if (dims != one) by = one - (one - by) * dims;
+    const Vec rest = (one - by) * of;
     out.display += by * of, glare += by * of;
+    if (!air || !in_air) return rest;
     shares.push_back({air->stretches().size(), rest, of});
     return rest * air->through();
   };
   const auto put = [&](double at, const Vec& shown, const Vec& veil, const Vec& light) { own.push_back({at, at, shown, veil, 0}), lit.push_back(light); };
-  for (const Met& m : met) {
-    double opacity;
-    bool display;
-    Spot s;
-    if (!shown(m, seen, v, eye, s, opacity, display)) continue;
-    const Vec share = leaves(cam.near + m.at, left * opacity);
+  const auto surface = [&](const Met& m, Spot& s, bool display, double of, const Vec& dims) {
+    const Vec share = leaves(cam.near + m.at, of, dims);
     if (display) out.display += s.color * share, put(cam.near + m.at, s.color * share, share, {});
     else {
       out.scene += share;
@@ -2230,11 +2265,9 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       out.radiance += light, out.light += light * cam.exposure(), put(cam.near + m.at, {}, {}, light * cam.exposure());
       pair += 4 + std::uint32_t(world_.lamps.size());
     }
-    left *= 1 - opacity;
-    if (left <= 0) break;
-  }
-  if (left > 0) {
-    const Vec share = leaves(cam.far, left);
+  };
+  const auto beyond_all = [&](double of, const Vec& dims) {
+    const Vec share = leaves(cam.far, of, dims);
     if (world_.behind.empty()) out.display += world_.background * share;
     else {
       Vec light;
@@ -2242,7 +2275,110 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       light = light * share;
       out.scene += share, out.radiance += light, out.light += light * cam.exposure(), put(cam.far, {}, {}, light * cam.exposure());
     }
+  };
+  struct Added {
+    double at;
+    Vec light;
+  };
+  thread_local std::vector<Added> added;  // light of lines that cover nothing
+  added.clear();
+  if (strips.empty()) {
+    for (const Met& m : met) {
+      double opacity;
+      bool display;
+      Spot s;
+      if (!shown(m, seen, v, eye, s, opacity, display)) continue;
+      surface(m, s, display, left * opacity, one);
+      left *= 1 - opacity;
+      if (left <= 0) break;
+    }
+    if (left > 0) beyond_all(left, one);
+  } else {
+    // What the place shows, the nearest first, each with its share of the picture: first without the lines.
+    struct Part {
+      const Met* met = nullptr;  // or a strip, or what is beyond all
+      const Strip* strip = nullptr;
+      std::size_t spot = 0;
+      double of = 0;
+      bool display = false;
+      Vec dims{1, 1, 1};
+      double wider = 0;
+    };
+    thread_local std::vector<Part> parts;
+    thread_local std::vector<Spot> spots;
+    parts.clear(), spots.clear();
+    for (const Met& m : met) {
+      double opacity;
+      bool display;
+      Spot s;
+      if (!shown(m, seen, v, eye, s, opacity, display)) continue;
+      parts.push_back({.met = &m, .spot = spots.size(), .of = left * opacity, .display = display}), spots.push_back(std::move(s));
+      left *= 1 - opacity;
+      if (left <= 0) break;
+    }
+    if (left > 0) parts.push_back({.of = left, .display = world_.behind.empty()});
+    // Then each line is laid between them, the farthest first.
+    for (const Strip& strip : strips) {
+      const Line& line = world_.lines[strip.line];
+      std::size_t place = 0;
+      double before = 0, behind = 0, behind_shown = 0;
+      double open = 1;  // what the surfaces before it let through, as this place sees them
+      while (place < parts.size() && parts[place].met && hides(*parts[place].met, strip)) open -= parts[place].of, before += parts[place++].of;
+      // Asked at the line's own place, where that isn't here: there other things may stand before it.
+      if (strip.thin < 1) {
+        const double to_x = strip.x * cam.height, to_y = strip.y * cam.height;
+        Ray there = cam.perspective ? Ray{ray.from, cam.place.direction({to_x, to_y, -1}) - cam.place.direction(lens) / std::max(cam.focus, cam.near)}
+                                    : Ray{cam.place.point({to_x, to_y, 0}), ray.along};
+        there.from = there.from + there.along * cam.near;
+        open = lets(there, eye, strip);
+      }
+      if (!(open > 1e-15)) continue;
+      for (std::size_t k = place; k < parts.size(); ++k) behind += parts[k].of, behind_shown += parts[k].display ? parts[k].of : 0;
+      const double much = strip.opacity * strip.thin * open;
+      if (line.covers) {
+        // It takes its share from what lies behind it, and where that is less than its share the rest from what lies before.
+        const double from_behind = std::min(much, behind), kept = behind > 0 ? 1 - from_behind / behind : 0, kept_before = much > behind && before > 0 ? (1 - much) / before : 1;
+        for (std::size_t k = 0; k < parts.size(); ++k) parts[k].of *= k < place ? std::min(1.0, kept_before) : kept;
+        const double wider = behind > 0 ? strip.opacity * (1 - strip.thin) * open * (behind_shown / behind) : 0;
+        parts.insert(parts.begin() + std::ptrdiff_t(place), {.strip = &strip, .of = much, .display = line.display_referred, .wider = wider});
+      } else if (line.display_referred) {
+        // As `Screen` adds: what it gives, and of what is behind it one less that.
+        const Vec gives = held(strip.color) * (strip.opacity * strip.thin), past = behind > 0 ? gives * std::min(1.0, open / behind) : Vec{}, over = open > behind && before > 0 ? gives * ((open - behind) / before) : Vec{};
+        for (std::size_t k = 0; k < parts.size(); ++k) parts[k].dims = parts[k].dims * (one - (k < place ? over : past));
+        const Vec all = past * behind + over * before;
+        if (layers) layers->push_back({strip.at, strip.at, all, all, 0, true, true});
+      } else parts.insert(parts.begin() + std::ptrdiff_t(place), {.strip = &strip, .of = 0, .wider = much});
+    }
+    for (const Part& p : parts) {
+      if (p.met) {
+        surface(*p.met, spots[p.spot], p.display, p.of, p.dims);
+        continue;
+      }
+      if (!p.strip) {
+        if (p.of > 0) beyond_all(p.of, p.dims);
+        continue;
+      }
+      const Strip& strip = *p.strip;
+      const Line& line = world_.lines[strip.line];
+      if (line.display_referred) {
+        const Vec share = leaves(strip.at, p.of, p.dims, false), color = held(strip.color);
+        out.display += color * share, put(strip.at, color * share, share, {});
+        continue;
+      }
+      const Vec gives = lit_in(world_.primaries, strip.color);
+      if (line.covers) {
+        const Vec share = leaves(strip.at, p.of, p.dims), light = gives * share;
+        out.scene += share, out.radiance += light, out.light += light * cam.exposure(), put(strip.at, {}, {}, light * cam.exposure());
+        // Its light was sent by as much of the place as it would have were it as wide as it is drawn.
+        if (p.wider > 0) wider.resize(own.size()), wider.back() = share * (p.wider / p.of), out.air = true;
+        continue;
+      }
+      Vec open = p.dims * p.wider;
+      if (air) air->to(strip.at), open = open * (one - air->glare()) * air->through();
+      added.push_back({strip.at, gives * open});
+    }
   }
+  wider.resize(own.size());
   const std::size_t of_surfaces = own.size();
   if (air) {
     out.air = true;
@@ -2290,8 +2426,12 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       }
     }
   }
+  for (const Added& a : added) {
+    out.air = true, out.radiance += a.light, out.light += a.light * cam.exposure();
+    own.push_back({a.at, a.at, {}, {}, 0, true}), lit.push_back(a.light * cam.exposure());
+  }
   // A surface's light counts with the ray's whole cover, and that of the air in full, but for what shown things before it take.
-  for (std::size_t k = 0; k < of_surfaces; ++k) out.sent += out.scene * luminance(lit[k], world_.primaries);
+  for (std::size_t k = 0; k < of_surfaces; ++k) out.sent += (out.scene + wider[k]) * luminance(lit[k], world_.primaries);
   for (std::size_t k = of_surfaces; k < own.size(); ++k) {
     const double much = luminance(lit[k], world_.primaries);
     if (!(much > 0)) continue;
