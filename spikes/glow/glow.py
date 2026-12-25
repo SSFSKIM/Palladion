@@ -129,7 +129,7 @@ class World:
         return m
 
     def picture(self, matte, lobe=None):
-        c = self.s["albedo"] * (1 - self.s["metal"][..., None]) * matte
+        c = self.s["albedo"] * (1 - self.s["metal"][..., None]) * (matte + getattr(self.scene, "sky", 0) * (self.s["id"] >= 0)[..., None])
         return (c if lobe is None else c + lobe) * self.s["through"][..., None] + self.glow
 
 

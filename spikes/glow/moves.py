@@ -5,11 +5,14 @@ from glow import *
 from compare import WAYS, way
 
 a = argparse.ArgumentParser()
-a.add_argument("scene"), a.add_argument("time", type=float), a.add_argument("--ways", default="form,tree"), a.add_argument("--big"), a.add_argument("--frames", type=int, default=24), a.add_argument("--exact", type=int, default=8192), a.add_argument("--out", default=""), a.add_argument("--world", action="store_true", help="the grid of cells rests in the world whatever moves")
+a.add_argument("scene"), a.add_argument("time", type=float), a.add_argument("--ways", default="form,tree"), a.add_argument("--big"), a.add_argument("--frames", type=int, default=24), a.add_argument("--exact", type=int, default=8192), a.add_argument("--out", default=""), a.add_argument("--hold", action="store_true", help="the camera stands still"), a.add_argument("--world", action="store_true", help="the grid of cells rests in the world whatever moves")
 o = a.parse_args()
 s = scenes.SCENES[o.scene]()
 x, y, k = (*map(float, o.big.split(",")), .25) if o.big else (0, 0, 1)
 w = World(s, crop=(x, y, x + k, y + k), framed=not o.world)
+if o.hold:
+    look = s.look
+    s.look = lambda t, W, H: look(o.time, W, H)
 names = ["again"] + o.ways.split(",")
 kept, films = {n: None for n in names}, {n: [] for n in names + ["exact"]}
 rows_ = {n: [] for n in names}

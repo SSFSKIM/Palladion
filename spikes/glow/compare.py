@@ -4,7 +4,7 @@ import argparse
 from glow import *
 
 BASE = dict(open=.25, corners=.35, reach=.2)
-PLACES = dict(finest=0, maps=2, maprays=16, open=.15, corners=.35, reach=.2, widest=24)
+PLACES = dict(finest=0, maps=2, maprays=16, open=.15, corners=.35, reach=.2, widest=24, sharp=.6)
 WAYS = dict(
     form=BASE, soft=BASE | dict(open=.3, soft=.4), coarse=dict(open=.35, corners=.5), fine=dict(open=.15, corners=.25),
     r8=BASE | dict(rays=8), rest=BASE | dict(settle=0),

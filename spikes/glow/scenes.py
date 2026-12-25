@@ -312,6 +312,19 @@ class Stream:
 
 
 # ---- (c) a screen that moves past a face
+def head(p):
+    q = p.copy()
+    q[..., 1] = np.abs(q[..., 1])
+    d = blend(ellipsoid(p, (-.012, 0, .12), (.098, .076, .1)), ellipsoid(p, (.012, 0, .05), (.075, .058, .085)), k=.05)
+    d = blend(d, ellipsoid(p, (.045, 0, -.012), (.045, .04, .035)), k=.035)
+    d = blend(d, ellipsoid(q, (.062, .04, .052), (.026, .022, .02)), k=.025)
+    d = blend(d, capsule(q, (.082, .012, .108), (.068, .045, .106), .010, .009), blend(capsule(p, (.085, 0, .095), (.108, 0, .055), .009, .013), ellipsoid(q, (.09, .012, .046), (.014, .009, .009)), k=.012), k=.012)
+    d = -blend(-d, ellipsoid(q, (.082, .032, .082), (.016, .02, .013)), k=.012)
+    d = np.minimum(d, ellipsoid(q, (.066, .032, .082), (.0145, .0145, .0125)))
+    d = blend(d, capsule(q, (.093, 0, .017), (.076, .024, .014), .0075, .004), capsule(q, (.09, 0, .004), (.075, .021, .008), .0085, .004), k=.005)
+    return blend(d, np.maximum(ellipsoid(q, (-.01, .081, .075), (.022, .011, .034)), -ellipsoid(q, (-.004, .092, .077), (.012, .009, .02))), k=.006)
+
+
 def bust():
     if "bust" not in _kept:
         def f(p):
@@ -529,4 +542,255 @@ def stone():
     return _kept["stone"]
 
 
-SCENES = {c.name: c for c in (Hollow, Stream, Screen, Neon, Fire)}
+# ---- U1: the cracked ground (given by 3d-light after the form stood)
+def ease(x): return np.clip(x, 0, 1) ** 2 * (3 - 2 * np.clip(x, 0, 1))
+
+
+def walker(phase):
+    """A man in stride."""
+    a = .5 * np.sin(phase)
+    hip, up, low = .93, .45, .43
+    def leg(y, s, lift):
+        t = s * a
+        knee = np.array([up * np.sin(t), y, hip - up * np.cos(t)])
+        k = t - lift
+        foot = knee + [low * np.sin(k), 0, -low * np.cos(k)]
+        return knee, foot
+    l, m = leg(-.1, 1, .5 * max(np.cos(phase), 0)), leg(.1, -1, .5 * max(-np.cos(phase), 0))
+    down = min(l[1][2], m[1][2]) - .05
+    def f(p):
+        p = p + [0, 0, down]
+        d = [ellipsoid(p, (.02, 0, 1.68), (.085, .1, .125)), capsule(p, (0, 0, 1.45), (0.01, 0, 1.58), .055), capsule(p, (0, -.13, 1.36), (0, .13, 1.36), .085), capsule(p, (0, 0, 1.0), (0, 0, 1.32), .14, .15)]
+        for y, s in ((-.21, -1), (.21, 1)):
+            e = np.array([.28 * np.sin(s * a * .9), y * 1.15, 1.38 - .3 * np.cos(a * .9)])
+            h = e + [.26 * np.sin(s * a * .9 + .35), 0, -.26 * np.cos(s * a * .9 + .35)]
+            d += [capsule(p, (0, y, 1.38), e, .05, .04), capsule(p, e, h, .04, .032)]
+        for y, (k, o) in ((-.09, l), (.09, m)):
+            d += [capsule(p, (0, y, .95), k, .085, .06), capsule(p, k, o, .058, .042), capsule(p, o, o + [.15, 0, -.01], .045, .035)]
+        return blend(*d, k=.05)
+    return field(f, (-.6, -.42, -.05), (.7, .42, 1.95), .014)
+
+
+class Cracks:
+    name, times, dt, exposure, wide = "cracks", [1.4, 2.9], 1 / 24, 1.0, 58
+
+    def __init__(self):
+        r = np.random.default_rng(3)
+        g = np.stack(np.meshgrid(np.arange(8), np.arange(8), indexing="ij"), -1).reshape(-1, 2)
+        self.seeds = (g + .5 + r.uniform(-.38, .38, g.shape)) * 1.75 - 7
+        n = len(self.seeds)
+        w = r.uniform(.02, .12, (n, n))
+        self.w = np.minimum(w, w.T)
+        self.tone = r.uniform(.8, 1.15, n)
+        near = np.argsort(np.linalg.norm(self.seeds - [.2, .6], axis=1))
+        self.tips = {near[0]: (np.array([.8, .6, 0]), 12), near[5]: (np.array([-.5, .85, 0]), 12)}
+
+    def gone(self, p, t):
+        """How far the gaps have opened at a place: from the corner x, y = -7 across."""
+        return .01 / .07 + (1 - .01 / .07) * ease((t * 9.5 - (p[..., 0] + p[..., 1] + 14) / np.sqrt(2) / 1.6) / 6)
+
+    def plate(self, i, t):
+        """Its outline: the half planes to its neighbours, each drawn in by half a gap."""
+        p = np.array([[-7, -7], [7, -7], [7, 7], [-7, 7.]])
+        for j in range(len(self.seeds)):
+            if j == i:
+                continue
+            m, d = (self.seeds[i] + self.seeds[j]) / 2, self.seeds[j] - self.seeds[i]
+            if np.linalg.norm(d) > 5:
+                continue
+            d = d / np.linalg.norm(d)
+            m = m - d * self.w[i, j] / 2 * self.gone(m, t)
+            h = (p - m) @ d
+            o = []
+            for k in range(len(p)):
+                a, b = p[k], p[(k + 1) % len(p)]
+                if h[k] <= 0:
+                    o.append(a)
+                if h[k] * h[(k + 1) % len(p)] < 0:
+                    o.append(a + (b - a) * h[k] / (h[k] - h[(k + 1) % len(p)]))
+            p = np.array(o)
+            if len(p) < 3:
+                return None
+        return p
+
+    def rest(self, t=0):
+        b = Build()
+        for i in range(len(self.seeds)):
+            p = self.plate(i, t)
+            if p is None:
+                continue
+            q = np.concatenate([p, np.zeros((len(p), 1))], 1)
+            deep = q - [0, 0, .5]
+            if i in self.tips:
+                axis, ang = self.tips[i]
+                g = ease((t - .8) / 1.8)
+                k, c = axis / np.linalg.norm(axis), np.append(self.seeds[i], 0)
+                th = np.radians(ang) * g
+                rot = lambda v: (v - c) * np.cos(th) + np.cross(k, v - c) * np.sin(th) + np.outer((v - c) @ k, k) * (1 - np.cos(th)) + c - [0, 0, .1 * g]
+                q, deep = rot(q), rot(deep)
+            col = np.array([.17, .16, .155]) * self.tone[i]
+            for k in range(1, len(p) - 1):
+                b.add(q[[0, k, k + 1]], [np.cross(q[k] - q[0], q[k + 1] - q[0]) / np.linalg.norm(np.cross(q[k] - q[0], q[k + 1] - q[0]))] * 3, [[0, 1, 2]], col)
+            for k in range(len(p)):
+                j = (k + 1) % len(p)
+                if np.linalg.norm(q[k] - q[j]) > 1e-6:
+                    b.quad(deep[k], deep[j], q[j], q[k], col)
+        a = np.linspace(0, 2 * np.pi, 41)[:-1]
+        for x, y, h, k in ((-2.3, 1.0, 1.7, 1), (.9, 2.6, 2.9, 2), (2.6, .6, 1.05, 3), (3.4, 3.6, 2.3, 4)):
+            z = np.linspace(0, 1, 40)
+            top = h + .12 * np.cos(a - k) + .06 * noise(np.stack([np.cos(a) * 3, np.sin(a) * 3, np.full_like(a, k * 3.3)], -1), k)
+            rr = .2 * (1 - .035 * np.maximum(np.cos(a * 10), 0) ** 2)
+            b.grid(np.stack([x + rr * np.cos(a) + 0 * z[:, None], y + rr * np.sin(a) + 0 * z[:, None], z[:, None] * top], -1), (.5, .47, .42), (False, True))
+            c = np.array([x, y, h])
+            ring = np.stack([x + rr * np.cos(a), y + rr * np.sin(a), top], -1)
+            b.grid(np.stack([ring, .5 * ring + .5 * c, np.repeat(c[None], 40, 0) + 1e-4 * (ring - c)]), (.5, .47, .42), (False, True))
+        b.box((-6.8, 5.6, 0), (6.8, 6.0, .85), (.4, .38, .35))
+        x = -1.35 + .75 * t
+        stand(b, walker(np.pi * x / .72), (x, -1.7 + .25 * t, 0), .32, (.5, .46, .42))
+        return b.arrays()
+
+    def body(self, t):
+        h = .02
+        x = np.arange(-7, 7, h) + h / 2
+        g = np.stack(np.meshgrid(x, x, indexing="ij"), -1)
+        # how far inside its plate a place is: over the nearest neighbours' lines
+        from scipy.spatial import cKDTree
+        d, k = cKDTree(self.seeds).query(g.reshape(-1, 2), k=5)
+        i = k[:, 0]
+        q = g.reshape(-1, 2)
+        inside, wide = np.full(len(q), 1e9), np.zeros(len(q))
+        for n in range(1, 5):
+            j = k[:, n]
+            m, v = (self.seeds[i] + self.seeds[j]) / 2, self.seeds[j] - self.seeds[i]
+            v = v / np.linalg.norm(v, axis=1, keepdims=True)
+            w = self.w[i, j] * self.gone(m, t)
+            f = np.sum((m - q) * v, 1) - w / 2
+            wide = np.where(f < inside, w, wide)
+            inside = np.minimum(inside, f)
+        tip = np.isin(i, list(self.tips))
+        keep = (inside < .018) | (tip & (inside < .2))
+        q, wide = q[keep], wide[keep]
+        c = np.array([[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) * h / 2
+        v = np.zeros((len(q), 6, 3))
+        v[..., :2] = q[:, None] + c
+        v[..., 2] = -.06 + .008 * noise(np.stack([v[..., 0] * 9, v[..., 1] * 9, np.full(v.shape[:2], t * .8)], -1), 4)
+        hot = np.clip(.65 + .5 * noise(np.stack([q[:, 0] * 2.2, q[:, 1] * 2.2, np.full(len(q), t * .5)], -1), 6), .3, 1)
+        s = ease((wide - .015) / .06)[:, None]
+        e = 26 * hot[:, None] * (s * [1, .36, .07] + (1 - s) * np.array([.75, .075, .008]))
+        return v.reshape(-1, 9).astype(np.float32), np.repeat(e, 2, 0).astype(np.float32)
+
+    sky = .004
+
+    def look(self, t, W, H): return camera((-2.6, -6.2, 1.1), (.15, 1.2, .55), self.wide, W, H)
+
+
+# ---- U2: the swarm (given by 3d-light after the form stood)
+def ball():
+    g = (1 + 5 ** .5) / 2
+    v = np.array([[-1, g, 0], [1, g, 0], [-1, -g, 0], [1, -g, 0], [0, -1, g], [0, 1, g], [0, -1, -g], [0, 1, -g], [g, 0, -1], [g, 0, 1], [-g, 0, -1], [-g, 0, 1]])
+    t = np.array([[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]])
+    p = v[t] / np.linalg.norm(v[0])
+    m = [(p[:, a] + p[:, b]) for a, b in ((0, 1), (1, 2), (2, 0))]
+    m = [x / np.linalg.norm(x, axis=1, keepdims=True) for x in m]
+    return np.concatenate([np.stack(x, 1) for x in ((p[:, 0], m[0], m[2]), (m[0], p[:, 1], m[1]), (m[2], m[1], p[:, 2]), (m[0], m[1], m[2]))])
+
+
+def child():
+    if "child" not in _kept:
+        def f(p):
+            q = p.copy()
+            q[..., 1] = np.abs(q[..., 1])
+            body = blend(capsule(p, (0, 0, .3), (.06, 0, .56), .1, .095), capsule(q, (0, .02, .29), (.27, .1, .075), .075, .055), capsule(q, (.27, .1, .06), (-.08, .1, .05), .048, .035), capsule(p, (.055, -.1, .585), (.055, .1, .585), .05), capsule(p, (.06, 0, .6), (.075, 0, .7), .036),
+                         capsule(q, (.055, .125, .585), (.17, .165, .43), .036, .03), capsule(q, (.17, .165, .43), (.345, .075, .485), .03, .02), k=.04)
+            c = p - [.42, 0, .535]
+            rr = np.linalg.norm(c * [1, 1, 1.25], axis=-1)
+            bowl = np.maximum(np.abs(rr - .085) - .008, c[..., 2] + .012)
+            slit = np.maximum(bowl, .003 - q[..., 1])  # between the two hands
+            return np.minimum(blend(body, slit, k=.012), head((p - [.085, 0, .72]) / .86) * .86)
+        _kept["child"] = field(f, (-.16, -.26, 0), (.56, .26, .96), .0055)
+    return _kept["child"]
+
+
+class Swarm:
+    name, times, dt, exposure, wide = "swarm", [1.0, 3.3], 1 / 24, 1.0, 42
+    sky = .002
+
+    def __init__(self):
+        r = np.random.default_rng(11)
+        n = self.n = 500
+        self.p0 = r.uniform((-3, -1.5, .15), (3, 1.5, 3), (n, 3))
+        self.v = r.uniform(.2, 1.5, n)
+        self.size = r.uniform(.005, .015, n)
+        self.per, self.ph = r.uniform(.5, 2, n), r.uniform(0, 2 * np.pi, n)
+        self.turn = r.uniform(0, 100, n)
+        self.green = r.uniform(0, 1, n)
+        t = []
+        while len(t) < 40:
+            c = np.array([r.uniform(-3.6, 3.6), r.uniform(-1.9, 3.4)])
+            if np.linalg.norm(c - [.25, -.25]) > .75 and all(np.linalg.norm(c - x[:2]) > .35 for x in t) and not (c[1] < -.4 and abs(c[0] - .2) < .9):
+                t.append(np.append(c, r.uniform(.03, .125)))
+        self.trunks = np.array(t)
+        self.hands = np.concatenate([r.uniform((-.05, -.045, -.035), (.05, .045, .03), (15, 3)), r.uniform((-.17, -.05, .06), (-.1, .05, .2), (4, 3)), [[-.42 + .085 + .078, .044, -.535 + .72 + .05]]])
+        self.flying = self.p0.copy()
+
+    at = np.array([0, -.25, 0])  # the child's place
+
+    def where(self, t):
+        d = np.stack([self.v * t, .0 * self.v, .06 * self.v * t], 1)
+        p = self.p0 + d
+        w = lambda s: np.stack([noise(np.stack([self.turn + s, p[:, 1] * .8, t * .5 * np.ones(self.n)], -1), k) for k in (31, 32, 33)], 1)
+        p = p + .35 * w(0) * [1, 1, .7]
+        p[:, 0] = (p[:, 0] + 3) % 6 - 3
+        p[:, 2] = .12 + (p[:, 2] - .12) % 2.95
+        for x, y, r in self.trunks:  # round the trunks
+            v = p[:, :2] - [x, y]
+            l = np.linalg.norm(v, axis=1)
+            near = l < r + .03
+            p[near, :2] = [x, y] + v[near] / np.maximum(l[near, None], 1e-6) * (r + .03)
+        # the last twenty come down into the hands
+        k = len(self.hands)
+        go = ease((t + .2) / 1.0 - np.linspace(0, .5, k))[:, None]
+        h = self.at + [.42, 0, .535] + self.hands + .004 * np.sin(t * 3 + self.ph[-k:, None])
+        p[-k:] = h * go + (h + (p[-k:] - h) * .4 + [0, 0, .5]) * (1 - go)
+        fade = np.clip((3 - np.abs(p[:, 0])) / .3, .02, 1)
+        return p, fade
+
+    def rest(self):
+        b = Build()
+        x, y = np.linspace(-6, 6, 260), np.linspace(-5, 6, 240)
+        g = np.stack(np.meshgrid(x, y, indexing="ij"), -1)
+        q = np.concatenate([g, np.zeros(g.shape[:2] + (1,))], -1)
+        z = .035 * noise(q * 1.7, 41) + .014 * noise(q * 7, 42) + .006 * noise(q * 17, 43)
+        flat = np.exp(-((g[..., 0] - .1) ** 2 + (g[..., 1] + .25) ** 2) / .2)
+        q[..., 2] = z * (1 - flat)
+        b.grid(q, (.12, .2, .07), rough=.8)
+        a = np.linspace(0, 2 * np.pi, 25)[:-1]
+        for k, (cx, cy, r) in enumerate(self.trunks):
+            zz = np.linspace(-.1, 4.5, 60)
+            c = np.stack([cx + .05 * noise(np.stack([zz * .6, np.full(60, k + .5), np.full(60, .5)], -1), 51), cy + .05 * noise(np.stack([zz * .6, np.full(60, k + .5), np.full(60, 7.5)], -1), 52)], 1)
+            rr = r * (1 - .06 * zz[:, None]) * (1 + .35 * np.exp(-np.maximum(zz[:, None], 0) * 6)) * (1 + .1 * noise(np.stack([np.repeat(np.cos(a)[None] * 3, 60, 0), np.repeat(np.sin(a)[None] * 3, 60, 0), np.repeat(zz[:, None] * 2, 24, 1) + k * 9], -1), 53))
+            b.grid(np.stack([c[:, :1] + rr * np.cos(a), c[:, 1:] + rr * np.sin(a), np.repeat(zz[:, None], 24, 1)], -1), (.3, .25, .2), (False, True))
+        v, n, t = child()
+        b.add(v + self.at, n, t, (.62, .47, .38), rough=.55)
+        return b.arrays()
+
+    def body(self, t):
+        p, fade = self.where(t)
+        q = ball()
+        k = self.turn[:, None] + t * 2
+        ax = np.stack([np.cos(k[:, 0]), np.sin(k[:, 0]), np.zeros(self.n)], 1)
+        s = self.size * fade
+        v = q[None] * s[:, None, None, None]
+        v = v + ax[:, None, None] * (v @ ax.T[:, :, None].transpose(1, 0, 2).reshape(self.n, 1, 3, 1)) * .5  # longer one way, which turns
+        v = v + p[:, None, None]
+        f = .6 + .4 * np.sin(2 * np.pi * t / self.per + self.ph)
+        c = np.stack([.75 - .25 * self.green, .8 + 0 * self.green, .12 + .06 * self.green], 1) * (110 * f)[:, None]
+        return v.reshape(-1, 9).astype(np.float32), np.repeat(c, len(q), 0).astype(np.float32)
+
+    def look(self, t, W, H):
+        a = np.radians(-68 - 25 * (t - .5) / 4)
+        c = np.array([.25, -.1, .8])
+        return camera(c + [4 * np.cos(a), 4 * np.sin(a), .35], c, self.wide, W, H)
+
+
+SCENES = {c.name: c for c in (Hollow, Stream, Screen, Neon, Fire, Cracks, Swarm)}
