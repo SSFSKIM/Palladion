@@ -889,11 +889,11 @@ TEST_F(Materials, AShadowThatGoesPastIsSmearedInItsOwnTones) {
   std::size_t smeared = 0, between = 0;
   for (std::size_t k = 0, each = out.at(0).size() / (kWide * kHigh); k + 2 < out[0].size(); k += each) {
     const std::uint8_t* c = out[0].data() + k;
-    smeared += c[0] > 80 && c[1] > 80, between += c[2] > 110;  // what stands about has edges of its own, and a mesh's look some blue
+    smeared += c[0] > 80 && c[1] > 80, between += c[2] > c[0] + 40 && c[2] > c[1] + 40;
   }
   std::printf("[materials] %zu pixels go from red to green, %zu show what lies between\n", smeared, between);
   EXPECT_GT(smeared, 150u);
-  EXPECT_LT(between, smeared / 10);
+  EXPECT_LT(between, smeared / 50);
 }
 
 TEST_F(Materials, AMarkHasOneLightFromEdgeToEdge) {
