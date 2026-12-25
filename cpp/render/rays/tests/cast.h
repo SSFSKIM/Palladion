@@ -228,6 +228,7 @@ struct World {
   std::string asker = kCast;                     // the kind that asks the scene
   std::shared_ptr<const rows::Package> tables;   // of the frames' copies
   bool ids = false;                              // with an ids root on it
+  bool clusters = true;                          // where the device has them
   /// Of the last frame: its instances, first attempt first, and each pass's name and nanoseconds where it was timed.
   std::vector<Instance> attempts;
   std::vector<std::pair<std::string, A>> times;
@@ -241,7 +242,7 @@ struct World {
     register_graph_tuning(r);
     exprnodes::register_kind(r);
     exprnodes::register_tape(r);
-    register_rays(r);
+    register_rays(r, clusters && d.facts().rays.clusters.enabled);
     ASSERT_NO_FATAL_FAILURE(register_cast(r, ask));
     if (also) also(r);
     std::string why;

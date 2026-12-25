@@ -296,6 +296,37 @@ TEST_F(Traced, ASurfaceIsRefittedOrRebuiltFromStepToStep) {
   EXPECT_EQ(ran(true).count(kRefitted), 1u);
 }
 
+// Of a dense one: the templates once, from its row's length alone, and then its structures of every frame from them.
+TEST_F(Traced, ADenseSurfaceIsOverClusters) {
+  open(8);
+  ASSERT_NO_FATAL_FAILURE(w->open());
+  const auto count = [&](const char* id) { return ran(true).count(id); };
+  ASSERT_NO_FATAL_FAILURE(ask(frame({dense_ring(8)})));
+  EXPECT_EQ(count("cluster_templates"), 5u);
+  EXPECT_EQ(count("cluster_rays"), 6u);
+  EXPECT_EQ(count(kRefitted) + count(kRebuilt) + count("sheet_rays"), 0u);
+  ASSERT_NO_FATAL_FAILURE(ask(frame({dense_ring(8, .2f, true), dense_ring(1, .1f, false, false, 323, 401)})));
+  EXPECT_EQ(count("cluster_templates"), 0u);
+  EXPECT_EQ(count("cluster_rays"), 12u);
+  ASSERT_NO_FATAL_FAILURE(ask(frame({dense_ring(8, .2f, false, true)})));
+  EXPECT_EQ(count("cluster_templates"), 5u) << "those of what is not opaque";
+  // Under kDenseFrom, and what kernels find a place on by its triangle's number.
+  auto mapped = dense_ring(8, .3f, false, true);
+  mapped.maps.emplace_back();
+  ASSERT_NO_FATAL_FAILURE(ask(frame({ring(8, .1f, 201, 101), mapped})));
+  EXPECT_EQ(count("cluster_rays") + count("cluster_templates"), 0u);
+  EXPECT_EQ(count(kRefitted), 4u);
+  // A device without them, and a registry.
+  for (const bool apple : {true, false}) {
+    w.reset();
+    open(8, true, apple ? gpu::DeviceClass::AppleTile : gpu::DeviceClass::VulkanCore);
+    w->clusters = apple;
+    ASSERT_NO_FATAL_FAILURE(w->open());
+    ASSERT_NO_FATAL_FAILURE(ask(frame({dense_ring(8)})));
+    EXPECT_EQ(count(kRefitted), 2u);
+  }
+}
+
 ir::Hash key(const World& w, const std::shared_ptr<const scene::FrameDescription>& d, U camera = 0) {
   GraphBuilder b(*w.registry);
   const auto c = Casters::of(d, w.steps);

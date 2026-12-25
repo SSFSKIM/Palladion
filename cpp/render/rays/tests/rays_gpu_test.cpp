@@ -112,6 +112,62 @@ TEST(SceneRaysGpu, RaysMeetALargeSurfaceHoweverItIsBuilt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A dense surface is over clusters where the device has them, and rays meet the same to the bit as in a structure of its
+// triangles: whole tiles and those at its far edges, however its domain runs, with holes, and glass.
+TEST(SceneRaysGpu, RaysMeetADenseSurfaceAsTheyMeetItsTriangles) {
+  PLD_RAYS_OPEN(dev);
+  if (!dev->facts().rays.clusters.enabled) GTEST_SKIP() << gpu::clusterRefusal(dev->facts());
+  for (const U steps : {1u, 8u}) {
+    World w(*dev, nullptr, steps), other(*dev, nullptr, steps);
+    other.clusters = false;
+    ASSERT_NO_FATAL_FAILURE(w.open());
+    ASSERT_NO_FATAL_FAILURE(other.open());
+    const auto count = [&](const World& of) {
+      std::set<const Work*> out;
+      for (const Unit& u : of.attempts.back().units)
+        for (const auto k : u.works)
+          if (const Work& work = of.attempts.back().works[k]; work.implementation == "cluster_rays") out.insert(&work);
+      return out.size();
+    };
+    auto backwards = dense_ring(steps, .1f);
+    std::swap(backwards.kernel.domain[0], backwards.kernel.domain[1]);
+    struct Case {
+      const char* name;
+      scene::Draw3 of;
+      bool holes = false;
+    };
+    const Case cases[] = {{"whole", dense_ring(steps)}, {"backwards", backwards}, {"torn", dense_ring(steps, .1f, true), true}, {"glass", dense_ring(steps, .1f, true, true), true}};
+    for (const Case& c : cases) {
+      SCOPED_TRACE(std::string(c.name) + ", " + std::to_string(steps) + " steps");
+      const auto d = frame({draw(meshes().hills, {turned(.15f, .2f, -.3f, 1, 4.4f)}), c.of});
+      Rays rays(11);
+      w.ask->rays = other.ask->rays = rays.from_camera(*d->view, 200000);
+      for (const auto answer : {Answer::Publish, Answer::Keep}) {
+        w.resolver.forget();
+        w.resolver.policy = [=](const ProductRequest&) { return answer; };
+        ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+        EXPECT_EQ(count(w), 1u);
+        EXPECT_EQ(w.attempts.size(), c.holes && answer == Answer::Publish ? 2u : 1u) << "how much a cluster takes is known, and how many tiles have holes is found out once";
+      }
+      ASSERT_NO_FATAL_FAILURE(other.frame(d, resources(), formulas(d)));
+      EXPECT_EQ(count(other), 0u);
+      U met = 0, layers = 0, differ = 0;
+      for (std::size_t k = 0; k < w.ask->hits.size(); ++k) {
+        const Hit &a = w.ask->hits[k], &b = other.ask->hits[k];
+        met += b.draw == 2, layers += b.layers;
+        differ += std::memcmp(&a, &b, sizeof a) != 0;
+      }
+      std::printf("[rays] %s: of %zu rays %u meet the surface and go through %u of its triangles; %u find something else in clusters\n", c.name, w.ask->rays.size(), met, layers, differ);
+      EXPECT_GT(met + layers, 20000u);
+      EXPECT_EQ(differ, 0u);
+      w.resolver.policy = {};
+      w.capacities = {};
+    }
+    ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, frame({draw(meshes().hills, {turned(.15f, .2f, -.3f, 1, 4.4f)}), dense_ring(steps, .1f, true), dense_ring(steps, .1f, true, true), dense_ring(1, .5f)}), "dense"));
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Together under one matrix, meshes are met to the bit where each is met alone: so a thing that leaves such a group, or
 // joins it, changes nothing that rays find of the others or of it.
 TEST(SceneRaysGpu, AGroupIsMetWhereItsPartsAre) {

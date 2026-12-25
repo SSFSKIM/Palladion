@@ -387,11 +387,17 @@ void register_kinds(Registry& r) {
   data.list = true;
   scene.inputs = {data, data};
   scene.inputs[1].name = "rows";
-  scene.params = {param("placed", ParamType::Hash), param("instances", ParamType::U32)};
+  scene.params = {param("placed", ParamType::Hash), param("instances", ParamType::U32), param("clusters", ParamType::Bool)};
   add(std::move(scene));
 }
 
+bool dense(const Casters& c, const Casters::Part& p) {
+  return !p.mesh && p.sheets.size() == 1 && std::uint64_t(p.sheets[0].u - 1) * (p.sheets[0].v - 1) >= kDenseFrom &&
+         (p.opaque || c.description->scene3->draw(p.draw).maps.empty());
+}
+
 NodeRef add_scene(GraphBuilder& b, const Casters& c) {
+  const bool clusters = b.registry().kind(kClusterRays) != nullptr;
   std::vector<Input> evaluated;
   if (std::ranges::any_of(c.parts, [](const Casters::Part& p) { return !p.mesh; })) evaluated = formula_surfaces(b, *c.description->scene3);
   std::vector<Input> parts;
@@ -403,17 +409,24 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
     } else {
       std::uint32_t count = 0;
       for (const std::uint32_t k : n.parts) count += std::uint32_t(c.parts[k].sheets.size());
+      const std::uint32_t steps = std::max(1u, leaf_steps(c.description->scene3->draw(p.draw).kernel));
+      if (clusters && dense(c, p)) {
+        const Input templates = Input::of(b.add(kClusterTemplates, {Value::u32(p.sheets[0].u), Value::boolean(p.opaque)}));
+        parts.push_back(Input::of(b.add(kClusterRays, {Value::of(n.hash), Value::u32(steps), Value::u32(c.moments), Value::boolean(p.opaque)},
+                                        {{evaluated.at(p.evaluated)}, {templates}})));
+        continue;
+      }
       std::vector<Input> sheet;
       if (large(p.sheets)) sheet.push_back(Input::of(b.add(kSheetRays, {Value::u32(p.sheets[0].u), Value::u32(p.sheets[0].v), Value::boolean(p.opaque)})));
       parts.push_back(Input::of(b.add(kSurfaceRays,
-                                      {Value::of(n.hash), Value::u32(std::max(1u, leaf_steps(c.description->scene3->draw(p.draw).kernel))), Value::u32(c.moments), Value::boolean(p.opaque),
+                                      {Value::of(n.hash), Value::u32(steps), Value::u32(c.moments), Value::boolean(p.opaque),
                                        Value::u32(count)},
                                       {{evaluated.at(p.evaluated)}, std::move(sheet)})));
     }
   }
   std::vector<Input> rows;
   for (const auto& w : c.works) rows.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
-  return b.add(kSceneRays, {Value::of(c.key), Value::u32(c.instances)}, {std::move(parts), std::move(rows)});
+  return b.add(kSceneRays, {Value::of(c.key), Value::u32(c.instances), Value::boolean(clusters)}, {std::move(parts), std::move(rows)});
 }
 
 Scenes Scenes::of(const std::shared_ptr<const scene::FrameDescription>& d, std::uint32_t steps, Casters::Choice choice) {

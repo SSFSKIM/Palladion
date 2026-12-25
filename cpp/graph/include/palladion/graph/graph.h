@@ -177,6 +177,7 @@ class GraphBuilder {
   /// Graph building is on a frame's path (N4 builds each frame's graph), so it reads a snapshot, never the builder. The
   /// snapshot outlives the builder; the graph's kinds are the snapshot's items, shared with every later snapshot.
   explicit GraphBuilder(const RegistrySnapshot& registry) : registry_(&registry) {}
+  const RegistrySnapshot& registry() const { return *registry_; }
   /// A node of `kind`; nodes may read only nodes added before them, a node of their own frame through a port of this
   /// frame and another frame's node through a port that reads other frames. `place` names where in the scene the node
   /// comes from, so another frame's graph can read it (T10); unique per frame and context in a graph when given. `frame` is

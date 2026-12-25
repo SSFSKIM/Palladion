@@ -35,6 +35,13 @@ inline scene::Draw3 ring(U steps, float fast = .1f, U around = 33, U along = 17)
   for (U k = 0; k < steps; ++k) d.kernel.params.push_back(fast * float(k));
   return d;
 }
+/// One that is over clusters where the device has them, its grid no whole number of them; or with holes.
+inline scene::Draw3 dense_ring(U steps, float fast = .1f, bool torn = false, bool translucent = false, U around = 323, U along = 211) {
+  scene::Draw3 d = ring(steps, fast, around, along);
+  if (torn) d.kernel.kernel = meshes().torn, d.kernel.outputs = meshes().torn_outputs;
+  d.translucent = translucent, d.material.base_color[3] = translucent ? .25f : 1.f;
+  return d;
+}
 struct Look {
   float camera = 0, fill = .1f;
 };

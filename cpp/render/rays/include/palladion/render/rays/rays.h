@@ -45,7 +45,11 @@
 //                 are still one node: the device builds many at once in the time of one.
 //   kSheetRays    a flat grid's structure of so many points, from which a large formula surface's are refitted in every
 //                 frame: about a tenth of what a build takes, and the same whatever frame was drawn before.
-//   kSceneRays    the structure over both, by where each caster is, so a camera, a lamp or a colour builds nothing.
+//   kClusterRays  a dense formula surface's in place of those, on a device that has clusters (gpu.h, "Clusters"): one for each
+//                 step too, over clusters of 8 x 4 cells, each filled with the points of now from
+//   kClusterTemplates  the few that grids of one row length need, made once. A third of a refit's time and a quarter of its
+//                 memory, and the same whatever frame was drawn before.
+//   kSceneRays    the structure over all, by where each caster is, so a camera, a lamp or a colour builds nothing.
 // Every implementation needs the device's rays (gpu::RayFacts): a preset without them is refused by that name.
 #pragma once
 #include <array>
@@ -71,7 +75,12 @@ inline constexpr char kMeshRays[] = "engine.mesh_rays";
 inline constexpr char kSurfaceRays[] = "engine.surface_rays";
 inline constexpr char kSheetRays[] = "engine.sheet_rays";
 inline constexpr char kSceneRays[] = "engine.scene_rays";
+inline constexpr char kClusterRays[] = "engine.cluster_rays";
+inline constexpr char kClusterTemplates[] = "engine.cluster_templates";
 inline constexpr char kPartForm[] = "rays.parts.v1";    // bottom-level structures, one after another
+// Templates at one stride, and in bytes how much a filled cluster of each takes; then the most of those that share points
+// between triangles, and of the others.
+inline constexpr char kTemplateForm[] = "rays.templates.v1";
 inline constexpr char kSceneForm[] = "rays.scene.v1";   // a top-level structure
 
 inline constexpr std::uint32_t kMoments = 8;
@@ -185,6 +194,12 @@ inline constexpr std::size_t kTogether = 32u << 20;
 /// From how many cells on a formula surface is refitted from a flat grid of its own. A smaller one builds as fast.
 inline constexpr std::uint32_t kSheetFrom = 4096;
 
+/// From how many cells on one is over clusters, where the graph's registry has them.
+inline constexpr std::uint32_t kDenseFrom = 1u << 16;
+/// Whether a part is such a one. Not with an image that light goes through by: the kernels that look there find the place on
+/// the surface by the triangle's number among all of its, and a cluster numbers its own.
+bool dense(const Casters&, const Casters::Part&);
+
 /// Adds the scene's node, and those it reads, to a graph over `casters`' frame.
 graph::NodeRef add_scene(graph::GraphBuilder&, const Casters& casters);
 
@@ -225,7 +240,8 @@ struct FrameData final {
 /// (kRebuilt); rays meet the same in all of them.
 inline constexpr char kRefitted[] = "surface_rays.refitted";
 inline constexpr char kRebuilt[] = "surface_rays.rebuilt";
-void register_rays(graph::Registry&);
+/// `clusters`: the device has them (gpu::ClusterFacts::enabled); without them their kinds are left out.
+void register_rays(graph::Registry&, bool clusters = false);
 
 /// The smallest structure worth compacting, before it is.
 inline constexpr std::uint64_t kCompactFrom = 64 * 1024;

@@ -8,21 +8,13 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/exprnodes/layout.h"
-#include "palladion/render/rays/rays.h"
-#include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/shaders/pld_rays_shaders.h"
+#include "parts.h"
 
 namespace palladion::render::rays {
 
-using namespace graph;
-void register_kinds(Registry&);  // casters.cpp
-
 namespace {
-
-using enum gpu::Access;
-constexpr auto kBuild = gpu::PassKind::BuildStructures;
-constexpr std::uint32_t kOn = gpu::kStageStructure;
 
 struct PlacePush {
   std::uint64_t placed, structures, records;
@@ -46,67 +38,6 @@ static_assert(layout::gPlace::size == sizeof(PlacePush) && layout::gPlace::offse
 static_assert(layout::gCopies::size == sizeof(CopiesPush) && layout::gCopies::offset::records == offsetof(CopiesPush, records));
 static_assert(layout::gCorners::size == sizeof(CornersPush) && layout::gCorners::offset::flags == offsetof(CornersPush, flags) &&
               layout::gCorners::offset::cells == offsetof(CornersPush, cells) && layout::gCorners::offset::row == offsetof(CornersPush, row));
-constexpr std::uint32_t kGroup = 64;
-
-std::uint64_t up(std::uint64_t v, std::uint64_t to) { return (v + to - 1) / to * to; }
-
-const FrameData& data_of(const void* frame) {
-  const auto& data = regions::FrameContext::from(frame).producers.rays;
-  if (!data) throw std::invalid_argument("rays: the frame context holds no casters (rays::FrameData)");
-  return *data;
-}
-
-// What the device says a structure takes; throws where it cannot be built, by the device's reason.
-gpu::StructureSizes measured(const gpu::Device* device, const gpu::StructureDesc& d) {
-  if (!device) throw std::invalid_argument("rays: a structure's size is the device's to say, and the instance has none");
-  const gpu::StructureSizes z = device->structureSizes(d);
-  if (!z.refusal.empty()) throw std::invalid_argument("rays: " + z.refusal);
-  return z;
-}
-
-// `f` as sizes: what it throws refuses the frame, by name.
-template <class F>
-Sizes sized(F&& f) {
-  Sizes s;
-  try {
-    f(s);
-  } catch (const std::exception& e) {
-    s.error = e.what();
-  }
-  return s;
-}
-// As output sizes. A node that cannot be sized is laid out at the least a slot holds: its refusal is `sizes`' to give.
-template <class F>
-std::vector<std::vector<std::uint64_t>> laid_out(F&& f) {
-  try {
-    return {{f()}};
-  } catch (const std::exception&) {
-    return {{256}};
-  }
-}
-
-SlotTemplate scratch() { return {"scratch"}; }
-UseTemplate use(SlotRef s, gpu::Access a, std::uint32_t stage = kOn) { return {s, a, stage}; }
-PassTemplate pass(const char* name, gpu::PassKind kind, std::vector<UseTemplate> uses, std::uint32_t flags = 0) {
-  PassTemplate p;
-  p.name = name;
-  p.kind = kind;
-  p.flags = flags;
-  p.uses = std::move(uses);
-  return p;
-}
-
-// A Mac holds each dispatch to a time of its own (Cost): per counted unit, before any was measured there, more than ten
-// times what an L4 takes (0.7 ns an instance placed).
-std::optional<Cost> cost(gpu::DeviceClass c, const char* count, std::uint32_t dispatches = 1) {
-  if (c != gpu::DeviceClass::AppleTile) return std::nullopt;
-  return Cost{Cost::Fs::fs(20'000'000'000), {}, {{count, Cost::Fs::fs(10'000'000)}}, dispatches};
-}
-
-Need rays() {
-  return {"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }};
-}
-
 // ---- A mesh ---------------------------------------------------------------------------------------------------------
 //
 // Kept to the frame, it is built into its product and that is all. Published, its compacted size is worth having, and
@@ -558,7 +489,7 @@ void record(RecordContext& c) {
       const std::uint32_t slot = c.uses[first + p.node].at(0);
       const gpu::PassDecl& pd = c.graph.passes[c.pass];
       const std::uint64_t each = c.graph.slots[c.graph.uses[pd.firstUse + slot].slot].bytes / k.nodes[p.node].structures;
-      out.push_back({slot, (p.before + s.ordinal) * each, each});
+      out.push_back({slot, (p.before + s.ordinal) * each, each, c.nodes[0]->params[2].u != 0 && dense(k, p)});
     }
     return out;
   };
@@ -607,16 +538,9 @@ void add_form(Registry& r, const char* id, bool names) {
   if (!r.add_form(std::move(f), &error)) throw std::logic_error("rays: " + error);
 }
 
-void add(Registry& r, Implementation i) {
-  i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
-  i.needs = {rays()};
-  std::string error;
-  if (!r.add_implementation(std::move(i), &error)) throw std::logic_error("rays: " + error);
-}
-
 }  // namespace
 
-void register_rays(Registry& r) {
+void register_rays(Registry& r, bool clusters) {
   register_kinds(r);
   exprnodes::ensure_streams_form(r);
   rows::ensure_form(r);
@@ -667,6 +591,7 @@ void register_rays(Registry& r) {
   for (const auto& [kind, group] : {std::pair{kMeshRays, "mesh_rays"}, {kSurfaceRays, "surface_rays"}, {kSheetRays, "sheet_rays"}, {kSceneRays, "scene_rays"}})
     for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile})
       if (std::string error; !r.prefer(kind, cls, {group}, &error)) throw std::logic_error("rays: " + error);
+  if (clusters) register_clusters(r);
 }
 
 }  // namespace palladion::render::rays

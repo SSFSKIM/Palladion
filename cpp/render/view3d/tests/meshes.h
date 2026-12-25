@@ -24,6 +24,9 @@ struct Meshes {
   // Beside them, a ring given as a formula of u, v and one leaf: its graph, its x, y and z.
   ir::Hash ring;
   std::vector<U> ring_outputs;
+  // The same with holes in it, small ones and some that swallow whole stretches: where the formula has no value.
+  ir::Hash torn;
+  std::vector<U> torn_outputs;
   ir::Hash pattern;  // an image without two texels alike
   Meshes() {
     std::vector<double> p, n;
@@ -66,6 +69,11 @@ struct Meshes {
     const auto graph = eval::serialize(b.graph);
     ring = ir::blake3(graph);
     bytes[ring] = graph;
+    const auto none = 1e-3 * eval::sqrt(eval::sin(3.0 * u + b.time()) * eval::cos(2.0 * v) + 0.8 * eval::sin(31.0 * u) * eval::sin(17.0 * v) + 0.9);
+    torn_outputs = {(wide * eval::cos(u) + none).id, (wide * eval::sin(u)).id, (0.35 * eval::sin(v)).id};
+    const auto holed = eval::serialize(b.graph);
+    torn = ir::blake3(holed);
+    bytes[torn] = holed;
     std::vector<std::uint8_t> px;
     for (U i = 0; i < 16 * 16; ++i)
       for (U c : {60 + i * 47 % 180, 60 + i * 101 % 180, 128 + i % 128, 255u}) px.push_back(std::uint8_t(c));
