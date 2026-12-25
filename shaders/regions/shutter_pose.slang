@@ -360,74 +360,75 @@ void backgroundLight<let glass : bool>(Over over, Layer layer, out float4 c, out
 // How often each of the pixel's places looks within a moment that lasts `lasts` of the shutter, where things part by `apart` px over
 // all of it: close enough for what is thin, and where they hardly part, for an edge that goes by a part of a pixel.
 uint looks(float apart, float lasts) { return clamp(uint(ceil(max(1.5 * apart, min(8.0 * apart, 8.0)) * lasts)), 1u, 8u); }
-// Adds a pixel's light at the moment t, as shutter.slang's lightAt. Always true: what no view shows comes from beside it.
-//
-// Most pixels are of one thing at a moment, whose light is read once. Where an edge is about, each of the pixel's places looks
-// for itself: for what is there at its own instants, by that thing's own pose, and takes the light of the sample that it falls
-// on, which is of one surface.
-bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, float lasts, float share, float through, inout Starts starts, inout bool moved, inout Exposure sum) {
+// What the pixel's middle sees at a moment: a thing or the empty background, and what lies over it (Source has the three).
+struct Middle { Found hit; Over over; Layer layer; float near; };
+// Adds `share` of what one of the pixel's places sees.
+#ifdef NO_LIGHT
+typealias Taken_ = float3;
+void take<let parted : bool>(inout float3 sum, uint j, float4 c, float3 d, float through, float share) { sum += share * through * c.xyz; }
+#else
+typealias Taken_ = Exposure;
+void take<let parted : bool>(inout Exposure sum, uint j, float4 c, float3 d, float through, float share) {
+    sum.apart = true;
+    gather(sum.at[j], placeFrom(c, d, through, parted), share);
+}
+#endif
+// The pixel at the moment t. Most pixels are of one thing then, whose light is read once: true, and `m` says of what and where.
+// Where an edge is about, each of the pixel's places looks for itself: for what is there at its own instants, by that thing's
+// own pose, and takes the light of the sample that it falls on, which is of one surface. That is then in `sum`: false. What no
+// view shows comes from beside it.
+bool middleAt<let kind : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float through, inout Starts starts, inout bool moved, out Middle m, inout Taken_ sum) {
     const ViewRef r = g.views[k];
-    const float interval = lasts / (r.time.z - r.time.y);
-    Moment moment = { share, through, interval * starts.here, starts.here, past(r, t), interval, 0u, {} };
-    const bool along = kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u;  // the whole tile as one
-    if (kind == PLAIN || kind == ALONG_GLASS) {
-        moved = moved || any(abs(starts.here) > kStill);
-        const Source from = { r, kind == ALONG_GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0, true };
-        expose<false>(from, at, at - past(r, t) * starts.here, moment, sum);
-        return true;
-    }
     const PosedRef q = posedOf(k);
-    float hider = 0.0;
+    float hider;
     uint seen = k;
-    Found hit = { at - past(r, t) * starts.here, 0.0, 0.0, kNothing, true };
-    if (!along) hit = seenAt(seen, tile, at, t, false, starts.solid, hider);
-    if (hit.any) moved = moved || any(abs(hit.at - at) > kStill);
+    m.hit = seenAt(seen, tile, at, t, false, starts.solid, hider);
+    if (m.hit.any) moved = moved || any(abs(m.hit.at - at) > kStill);
     else moved = moved || shownAt<0>(r, q, int2(floor(at))).set != kNothing;
-    Over over = Over.Nothing;
-    Layer layer = noLayer();
-    float near = kNone;
-    if (kind == GLASS && along) over = Over.Whole;
-    else if (kind == GLASS && (g.kinds[tile] & kSees) != 0u) {
+    m.over = Over.Nothing;
+    m.layer = noLayer();
+    m.near = kNone;
+    if (kind == GLASS && (g.kinds[tile] & kSees) != 0u) {
         const Found on = search<1>(k, slotOf(k, 1, 0, tile), at, t, false, starts.glassy, hider);  // the slab of the view that is nearest
         if (on.any) {
             moved = moved || any(abs(on.at - at) > kStill);
-            near = keptOf(on.z);
-            const Shares q = sharesOf(r, bilinear(on.at), near);
+            m.near = keptOf(on.z);
+            const Shares about = sharesOf(r, bilinear(on.at), m.near);
             float4 display = float4(0);
-            if ((g.flags & DISPLAY_GLASS) != 0u) display = read(r.display, q);
-            layer = layerOf(read(r.glass, q), display);
-            over = q.none ? Over.Own : Over.Found;
-            if (q.none) near = 1e30;
-        } else if (hit.any && seen == kBehind && hider > 0.0) {
+            if ((g.flags & DISPLAY_GLASS) != 0u) display = read(r.display, about);
+            m.layer = layerOf(read(r.glass, about), display);
+            m.over = about.none ? Over.Own : Over.Found;
+            if (about.none) m.near = 1e30;
+        } else if (m.hit.any && seen == kBehind && hider > 0.0) {
             // The layer hides with the surface behind it, and nothing has it there: both from beside.
             seen = k;
-            hit = beside(k, slotOf(k, 0, 0, tile), at, t);
-            over = Over.Own;
-            near = keptOf(hit.z);
-        } else if (hit.any) {
+            m.hit = beside(k, slotOf(k, 0, 0, tile), at, t);
+            m.over = Over.Own;
+            m.near = keptOf(m.hit.z);
+        } else if (m.hit.any) {
             // Something solid may hide the layer, or nothing of it is here: about the place each pixel has its own, where it lies
             // behind what hides it or what was found.
-            over = Over.Own;
-            near = keptOf(max(hider, hit.z));
+            m.over = Over.Own;
+            m.near = keptOf(max(hider, m.hit.z));
         }
     }
-    bool one = along || (seen == k && (!hit.any || isAlone(r, q, hit)));
-    const uint n = along ? 1u : looks(starts.apart, lasts);
+    bool one = seen == k && (!m.hit.any || isAlone(r, q, m.hit));
+    const uint n = looks(starts.apart, lasts);
     // First, what is thin may go by between two moments: then the middle looks n times more, and if it sees another thing or an
     // edge, or where an edge is about anyway, the places do. One loop for both, for the search is large.
     Last from = none();
     [loop] for (uint i = one && n > 1u ? 0u : n; i < (one ? n : 5u * n); ++i) {
         const bool middle = i < n;
-        const uint j = middle ? 0u : i / n - 1u, m = i % n;
+        const uint j = middle ? 0u : i / n - 1u, of = i % n;
         const float2 x = middle ? at : at + kPlaces[j] - 0.5;
-        if (middle || m == 0u) from = starts.solid;
+        if (middle || of == 0u) from = starts.solid;
         // Each place at instants of its own, so that together they look four times as often.
-        const float then = t + ((float(m) + (middle ? 0.5 : (float(j) + 0.5) * 0.25)) / float(n) - 0.5) * lasts;
+        const float then = t + ((float(of) + (middle ? 0.5 : (float(j) + 0.5) * 0.25)) / float(n) - 0.5) * lasts;
         uint view = k;
         float hides;
         const Found f = seenAt(view, tile, x, then, !middle, from, hides);
         if (middle) {
-            one = view == k && f.any == hit.any && f.set == hit.set && (!f.any || isAlone(r, q, f));
+            one = view == k && f.any == m.hit.any && f.set == m.hit.set && (!f.any || isAlone(r, q, f));
             if (!one) i = n - 1u;
             continue;
         }
@@ -440,26 +441,43 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
             const Shown s = shownAt<0>(r, p, on);
             // Beside what hides it a thing's own sample.
             if (hides > 0.0 && s.set == f.set && (s.samples >> sample & 1u) == 0u && s.samples != 0u) sample = firstbitlow(s.samples);
-            sourceOf(g.views[view], f.at, over, layer, near, true).read<kind == GLASS, true>(int3(on, 0), sample, c, d);
+            sourceOf(g.views[view], f.at, m.over, m.layer, m.near, true).read<kind == GLASS, true>(int3(on, 0), sample, c, d);
             moved = moved || any(abs(f.at - x) > kStill);
         } else {
-            backgroundLight<kind == GLASS>(over, layer, c, d);
+            backgroundLight<kind == GLASS>(m.over, m.layer, c, d);
             const Shown s = shownAt<0>(r, q, int2(floor(x)));
             moved = moved || (s.set != kNothing && (s.samples >> j & 1u) != 0u);
         }
-        sum.apart = true;
-        gather(sum.at[j], placeFrom(c, d, through, kind == GLASS), share / float(n));
+        take<kind == GLASS>(sum, j, c, d, through, share / float(kPlaceCount * n));
     }
-    if (!one) return true;
-    if (hit.any) {
-        if (!along) moment.motion = r.motion0.Load(clamped(hit.at));
+    return one;
+}
+#ifndef NO_LIGHT
+static const uint kPlaceCount = 1u;  // each has a sum of its own
+// Adds a pixel's light at the moment t, as shutter.slang's lightAt. Always true.
+bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, float lasts, float share, float through, inout Starts starts, inout bool moved, inout Exposure sum) {
+    const ViewRef r = g.views[k];
+    const float interval = lasts / (r.time.z - r.time.y);
+    Moment moment = { share, through, interval * starts.here, starts.here, past(r, t), interval, 0u, {} };
+    Middle m;
+    if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {  // the whole tile as one
+        moved = moved || any(abs(starts.here) > kStill);
+        m = { { at - past(r, t) * starts.here, 0.0, 0.0, kNothing, true }, kind == GLASS || kind == ALONG_GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0 };
+    } else {
+        if (!middleAt<kind>(k, tile, at, t, lasts, share, through, starts, moved, m, sum)) return true;
+        if (!m.hit.any) {
+            float4 c;
+            float3 d;
+            backgroundLight<kind == GLASS>(m.over, m.layer, c, d);
+            gather(sum.every, placeFrom(c, d, through, kind == GLASS), share);
+            return true;
+        }
+        moment.motion = r.motion0.Load(clamped(m.hit.at));
         moment.way = interval * moment.motion;
-        expose<kind == GLASS>(sourceOf(r, hit.at, over, layer, near, true), at, hit.at, moment, sum);
-        return true;
     }
-    float4 c;
-    float3 d;
-    backgroundLight<kind == GLASS>(over, layer, c, d);
-    gather(sum.every, placeFrom(c, d, through, kind == GLASS), share);
+    expose<kind == GLASS>(sourceOf(r, m.hit.at, m.over, m.layer, m.near, true), at, m.hit.at, moment, sum);
     return true;
 }
+#else
+static const uint kPlaceCount = 4u;
+#endif
