@@ -88,23 +88,77 @@ class Stretch {
 
   /// The azimuths by which the picture stands at each of [first, last]. `starts`, `ends`: the film or a shot does so there.
   std::vector<double> solve(std::size_t first, std::size_t last, bool starts, bool ends) const {
+    // Between upright and `home` there are two ways round wherever one goes over into the other, and the nearer one there may
+    // be the longer in all: the picture lags behind, and the way may come back at once. So another is taken where it is less.
+    std::vector<int> ways;
+    Found best = solve(first, last, starts, ends, ways);
+    for (int round = 0; round < 4; ++round) {
+      bool better = false;
+      for (std::size_t j = 0; j < ways.size(); ++j)
+        for (const int by : {-1, 1}) {
+          std::vector<int> other = ways;
+          other[j] += by;
+          if (Found found = solve(first, last, starts, ends, other); found.effort < best.effort * (1 - 1e-6)) {
+            best = std::move(found), ways = std::move(other);
+            better = true;
+          }
+        }
+      if (!better) break;
+    }
+    return std::move(best.up);
+  }
+
+  /// Whether it stands at `i`, as it would had it always stood there: not where the two ways to be up are at odds.
+  bool settles(std::size_t i) const {
+    const UprightLook& l = looks_[i];
+    const double k = near_by(l);
+    return l.stop && (k < .02 || k > .98 || std::cos(l.azimuth - l.home) > 0);
+  }
+  bool near(std::size_t first, std::size_t last) const {
+    for (std::size_t i = first; i <= last; ++i)
+      if (near_by(looks_[i]) > 0) return true;
+    return false;
+  }
+
+ private:
+  struct Found {
+    std::vector<double> up;
+    double effort = 0;  // what the solution is the least of
+  };
+  struct Pull {
+    std::size_t at;
+    double weight, to;
+  };
+
+  /// `ways`: at each going over between the two, how many turns more than the nearer way; made longer where there are more.
+  Found solve(std::size_t first, std::size_t last, bool starts, bool ends, std::vector<int>& ways) const {
     const std::size_t n = last - first + 1;
+    std::vector<Pull> pulls;
+    std::size_t over = 0;
+    const auto way = [&] {
+      if (over == ways.size()) ways.push_back(0);
+      return kTurn * ways[over++];
+    };
     std::vector<double> azimuth(n), main(n, 0), beside(n, 0), right(n, 0), out(n), stands(n, NAN);
     double upright = 0, home = 0, off = 0;
     bool inside = false;
-    const auto pull = [&](std::size_t i, double weight, double to) { main[i] += weight, right[i] += weight * to; };
+    const auto pull = [&](std::size_t i, double weight, double to) {
+      main[i] += weight, right[i] += weight * to;
+      pulls.push_back({i, weight, to});
+    };
     for (std::size_t i = 0; i < n; ++i) {
       const UprightLook& l = looks_[first + i];
       azimuth[i] = i == 0 ? wrapped(l.azimuth) : azimuth[i - 1] + wrapped(l.azimuth - looks_[first + i - 1].azimuth);
       const double k = near_by(l), own = side(l) * (azimuth[i] - l.home);
       if (k > 0) {
         // The turn of `home` that is nearest to where the way comes in; the upright one nearest to where it goes out.
-        if (!inside) off = nearest(own, upright) - own;
+        if (!inside) off = nearest(own, upright) + (i > 0 ? way() : 0) - own;
         else if (const UprightLook& was = looks_[first + i - 1]; was.home != l.home || side(was) != side(l)) off = nearest(own, home) - own;
         inside = true;
         home = own + off;
         if (std::abs(home - upright) > kPi + 1e-6) upright = nearest(0, home);
       } else {
+        if (inside) upright += way();
         inside = false;
         home = upright;
       }
@@ -131,25 +185,18 @@ class Stretch {
       main[i] -= w * beside[i - 1], right[i] -= w * right[i - 1];
     }
     for (std::size_t i = n; i-- > 0;) {
-      right[i] = (right[i] - (i + 1 < n ? beside[i] * right[i + 1] : 0)) / main[i];
-      out[i] = azimuth[i] - side(looks_[first + i]) * (std::isnan(stands[i]) ? right[i] : stands[i]);
+      right[i] = std::isnan(stands[i]) ? (right[i] - (i + 1 < n ? beside[i] * right[i + 1] : 0)) / main[i] : stands[i];
+      out[i] = azimuth[i] - side(looks_[first + i]) * right[i];
     }
-    return out;
+    double effort = 0;
+    for (const Pull& p : pulls) effort += p.weight * (right[p.at] - p.to) * (right[p.at] - p.to);
+    for (std::size_t i = 0; i + 1 < n; ++i) {
+      const double rolls = right[i + 1] - right[i] - links_[first + i].keeps;
+      effort -= beside[i] * rolls * rolls;
+    }
+    return {std::move(out), effort};
   }
 
-  /// Whether it stands at `i`, as it would had it always stood there: not where the two ways to be up are at odds.
-  bool settles(std::size_t i) const {
-    const UprightLook& l = looks_[i];
-    const double k = near_by(l);
-    return l.stop && (k < .02 || k > .98 || std::cos(l.azimuth - l.home) > 0);
-  }
-  bool near(std::size_t first, std::size_t last) const {
-    for (std::size_t i = first; i <= last; ++i)
-      if (near_by(looks_[i]) > 0) return true;
-    return false;
-  }
-
- private:
   std::span<const UprightLook> looks_;
   std::span<const Link> links_;
 };
