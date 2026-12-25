@@ -23,22 +23,20 @@ struct FrontArrives : IArriving {
     Surface at;
     bool found;
     bool leans;  // an image leans the surface from its normal
-    // Of a far side: `at` is then the near one.
+    // Of a far side, `at` is the near one. A surface is lit from the side that it is seen from, and what stands about it on that
+    // side is the thing itself: light that comes to a far side has gone through the thing's near wall once, wherever its
+    // lamp stands, unless that is in the thing.
     bool far;
-    float takes;     // what the near one takes of light that goes through it
-    float alike;     // how far the two face the same way, and so have the same in their way
-    float3 near;     // where that is, and
-    float apart;     // how far from the other
+    float takes;  // what the near one takes of it
+    float alike;  // how far the two face the same way, and so have the same in their way beside each other
+    float apart;  // metres between them
     Lamp* lamps;
     float share(uint lamp) {
         const uint place = found || far ? lampPlace(front->shares[side].where[lamp >> 2], lamp) : 0u;
         if (place == 0u || !at.lit) return 1.0;
         const float there = lampArrives(front->shares[side].part[(place - 1u) / 3u], front->shares[side].room, place, sPixel, at);
         if (!far) return there;
-        // A sun stands outside. A lamp nearby may stand in the thing, or beside it: it shines through the near side where it is before that.
-        float through = 1.0;
-        if (lamps[lamp].kind == kLampRectangle || lamps[lamp].kind == kLampSphere) through = saturate(4.0 * dot(normalize(lamps[lamp].at - near), at.normal));
-        return lerp(1.0, there, alike) * (1.0 - takes * through);
+        return lamps[lamp].within == sThing + 1u ? 1.0 : lerp(1.0, there, alike) * (1.0 - takes);
     }
     Round around(Lit* lit, float up) {
         if (found) return roundIn(front->around[side], sPixel, at, leans, up);
@@ -71,8 +69,7 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
         if (back && d.params.w != 0.0 && nearSideOf(arriving.front->surfaces[arriving.side], whose, sPixel, sDraw, before)) {
             arriving.at = before, arriving.found = false, arriving.far = true;
             arriving.takes = d.base.a, arriving.lamps = (Lamp*)(lit->camera + 1);
-            arriving.near = surfacePoint(lit->camera, sPixel, arriving.at);
-            arriving.apart = abs(dot(arriving.near - world, arriving.at.flat));
+            arriving.apart = abs(dot(surfacePoint(lit->camera, sPixel, arriving.at) - world, arriving.at.flat));
             arriving.alike = saturate(5.0 * dot(arriving.at.normal, n) - 4.0);
         }
     }

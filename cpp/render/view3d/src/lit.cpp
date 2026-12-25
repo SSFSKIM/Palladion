@@ -190,6 +190,53 @@ std::string needed(const FrameData& f) {
 }
 
 namespace {
+// The see-through draws that stand in light's way, as boxes: which one a lamp stands in. The smallest, where it is in several.
+struct SeenThrough {
+  struct Box {
+    std::array<double, 12> to{};  // the scene's space to that where the box is 0 to 1, by rows
+    double size = 0;
+    U draw = 0;
+  };
+  std::vector<Box> boxes;
+  SeenThrough(const FrameData& f, U step) {
+    const scene::Scene3& s = *f.source->scene3;
+    if (std::ranges::none_of(s.lamps, [](const scene::Lamp& l) { return l.kind == schema::LightKind::Ball || l.kind == schema::LightKind::Rectangle; })) return;
+    s.each_draw([&](U k, const scene::Draw3& d) {
+      if (!d.translucent || !d.casts_shadows || d.kind != scene::Draw3::Kind::Mesh) return;
+      const regions::Box& has = f.mesh(k).bounds;
+      const scene::Mat4 m = seen_from(d.model.at(std::min<std::size_t>(step, d.model.size() - 1)), s.origin);
+      std::array<std::array<double, 3>, 3> side{};
+      std::array<double, 3> from{m[12], m[13], m[14]};
+      for (int c = 0; c < 3; ++c)
+        for (int r = 0; r < 3; ++r) side[c][r] = m[4 * c + r] * (double(has.hi[c]) - has.lo[c]), from[r] += m[4 * c + r] * double(has.lo[c]);
+      const auto cross = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
+        return std::array<double, 3>{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+      };
+      const auto dot = [](const std::array<double, 3>& a, const std::array<double, 3>& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+      const double size = dot(side[0], cross(side[1], side[2]));
+      if (!(std::abs(size) > 0)) return;  // flat, or of no size: nothing stands in it
+      Box b{{}, std::abs(size), k};
+      for (int c = 0; c < 3; ++c) {
+        const auto up = cross(side[(c + 1) % 3], side[(c + 2) % 3]);
+        for (int r = 0; r < 3; ++r) b.to[4 * c + r] = up[r] / size;
+        b.to[4 * c + 3] = -dot(up, from) / size;
+      }
+      boxes.push_back(b);
+    });
+  }
+  U of(const light::Vec3& at) const {
+    const Box* in = nullptr;
+    for (const Box& b : boxes) {
+      bool here = true;
+      for (int c = 0; here && c < 3; ++c) {
+        const double x = b.to[4 * c] * at[0] + b.to[4 * c + 1] * at[1] + b.to[4 * c + 2] * at[2] + b.to[4 * c + 3];
+        here = x > 0 && x < 1;
+      }
+      if (here && (!in || b.size < in->size)) in = &b;
+    }
+    return in ? in->draw + 1 : 0;
+  }
+};
 bool lobes(const FrameData& f) { return has_panel(*f.source->scene3) || !f.view3d.around.empty(); }
 }  // namespace
 
@@ -218,6 +265,7 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   to += sizeof camera;
   // The step's own light, exposed as the step has it, with the size that the scene gives the lamp.
   const StepUniforms& step = f.view3d.steps.at(light);
+  const SeenThrough through(f, std::min(light, f.view3d.steps3d - 1));
   for (U l = 0; l < f.view3d.lights; ++l) {
     const auto& d = step.lightDir[l];
     const auto& e = step.lightE[l];
@@ -226,11 +274,12 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
     const scene::LampValue* v = &of.value.at(std::min(light, f.view3d.steps3d - 1));
     if (ir::same_light(*v, scene::LampValue{})) v = &*std::ranges::find_if_not(of.value.values, [](const auto& x) { return ir::same_light(x, scene::LampValue{}); });
     const light::Vec3 much{e[0], e[1], e[2]};
-    const light::LampRecord lamp =
+    light::LampRecord lamp =
         of.kind == schema::LightKind::Rectangle ? light::rectangle(v->place, of.width, of.height, of.two_sided, much, 1, 1)
         : of.kind == schema::LightKind::Ball
             ? light::ball(v->at, v->radius, {-v->direction[0], -v->direction[1], -v->direction[2]}, v->angle, v->softness, much, 1, 1)
             : light::directional({d[0], d[1], d[2]}, much, 1, of.angular_size, 1);
+    if (lamp.kind == light::kRectangle || lamp.kind == light::kSphere) lamp.within = through.of(lamp.at);
     std::memcpy(to, &lamp, sizeof lamp);
     to += sizeof lamp;
   }
