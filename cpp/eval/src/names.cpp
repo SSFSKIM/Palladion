@@ -4,6 +4,8 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <memory>
@@ -13,6 +15,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/names/plan.h"
 #include "palladion/names/solids.h"
+#include "palladion/ir/self_check.h"
 #include "scene_impl.h"
 #include "shown.h"
 #include "sight.h"
@@ -60,14 +63,23 @@ struct Shoot {
 
 class NamesBake {
  public:
-  NamesBake(const SceneEvaluator& evaluator, unsigned threads, ir::Diagnostics& d)
-      : evaluator_(evaluator), e_(impl_of(evaluator)), comp_(*e_.pkg->composition()), d_(d),
+  /// `whole`: as Takes has it.
+  NamesBake(const SceneEvaluator& evaluator, unsigned threads, ir::Diagnostics& d, bool whole = false)
+      : evaluator_(evaluator), e_(impl_of(evaluator)), comp_(*e_.pkg->composition()), d_(d), whole_(whole),
         threads_(std::max(1u, threads ? threads : std::thread::hardware_concurrency())),
         frames_(std::max<std::int64_t>(evaluator.duration(), 1)), rate_(1 / FrameGrid::seconds(e_.grid.frame_start(1))) {}
 
   std::optional<std::vector<Bake>> run() {
     if (!follow_nothing()) return std::nullopt;
-    sight_.emplace(evaluator_, [this](std::size_t count, const std::function<void(std::size_t)>& f) { each(count, f); });
+    Takes takes(e_, whole_);
+    for (const S::Names* g : *comp_.names())
+      for (const S::Name* n : *g->names())
+        for (const S::NamePlace* p : *n->places()) {
+          if (p->node() != kNode) takes.place(p->node());
+          for (const std::uint32_t x : {p->at(), p->there()})
+            if (x != kNode) takes.value(x, P::Value);
+        }
+    sight_.emplace(evaluator_, std::move(takes), [this](std::size_t count, const std::function<void(std::size_t)>& f) { each(count, f); });
     for (std::uint32_t n = 0; n < comp_.names()->size(); ++n) shots_of(n);
     for (Shoot& s : shoots_) prepare(s);
     for (Shoot& s : shoots_) choose(s);
@@ -120,10 +132,13 @@ class NamesBake {
       for (std::size_t s = 0; s < of[k].size(); ++s) probes[of[k][s].first + (of[k][s].second - of[k][s].first) / 2].push_back({k, s});
     }
     std::vector<Frames> shown(of.size());
+    Takes takes(e_, whole_);
+    for (const S::Name* name : *g.names()) takes.place(name->words());
+    takes.ready();
     for (const auto& [frame, asks] : probes) {
-      const EvaluatedScene scene = evaluator_.evaluate(e_.grid.frame_start(frame));
+      const auto scene = takes.at(frame);
       for (const auto& [k, s] : asks)
-        if (shows(scene.nodes[g.names()->Get(std::uint32_t(k))->words()])) shown[k].push_back(of[k][s]);
+        if (shows(scene->nodes[g.names()->Get(std::uint32_t(k))->words()])) shown[k].push_back(of[k][s]);
     }
     Frames all;
     for (Frames& f : shown) {
@@ -155,7 +170,7 @@ class NamesBake {
   void prepare(Shoot& s) {
     const S::Names& g = entry(s);
     const Seeing::Now now = sight_->now((s.first + s.last) / 2), end = sight_->now(s.last - 1);
-    const EvaluatedScene& scene = now.scene;
+    const EvaluatedScene& scene = *now.scene;
     for (const S::Name* n : *g.names()) {
       s.places.emplace_back();
       for (const S::NamePlace* p : *n->places()) {
@@ -205,11 +220,11 @@ class NamesBake {
     const auto& a = *g.area();
     shot.area = {a[0], a[1], a[2], a[3]};
     shot.gap = g.gap(), shot.buff = g.buff(), shot.fade = g.fade();
+    EvaluatedScene complete = evaluator_.evaluate(e_.grid.frame_start((s.first + s.last) / 2));
     for (std::uint32_t k = 0; k < g.names()->size(); ++k) {
       names::Word w;
       const SceneEvaluator::Impl::ReadEntry whole{.node = g.names()->Get(k)->words(), .channel = S::ReadChannel::PointsBox};
-      EvaluatedScene then = scene;
-      const std::array<double, 6> box = e_.read_box(whole, StepScene(then), {});
+      const std::array<double, 6> box = e_.read_box(whole, StepScene(complete), {});
       w.width = std::max(0., box[3] - box[0]), w.height = std::max(0., box[4] - box[1]);
       for (const PlaceAsk& p : s.places[k]) {
         w.places.emplace_back();
@@ -349,7 +364,7 @@ class NamesBake {
   std::size_t weighed() const { return std::max<std::size_t>(1, std::size_t(std::lround(rate_ / 10))); }
 
   void look_at(Shoot& s, std::size_t t, const Seeing::Now& now) const {
-    const EvaluatedScene& scene = now.scene;
+    const EvaluatedScene& scene = *now.scene;
     names::Shot& shot = s.shot;
     const std::int64_t frame = s.first + std::int64_t(t);
     const Area whole{-e_.frame_size[0] / 2, -e_.frame_size[1] / 2, e_.frame_size[0] / 2, e_.frame_size[1] / 2};
@@ -383,7 +398,7 @@ class NamesBake {
 
   /// How far the thing reaches in the frame, and what of it it covers.
   void reach_at(Shoot& s, std::size_t t, const Seeing::Now& now) const {
-    const EvaluatedScene& scene = now.scene;
+    const EvaluatedScene& scene = *now.scene;
     names::Shot& shot = s.shot;
     const Area whole{-e_.frame_size[0] / 2, -e_.frame_size[1] / 2, e_.frame_size[0] / 2, e_.frame_size[1] / 2};
     constexpr double kFar = std::numeric_limits<double>::infinity();
@@ -569,6 +584,7 @@ class NamesBake {
   const SceneEvaluator::Impl& e_;
   const S::Composition& comp_;
   ir::Diagnostics& d_;
+  bool whole_;
   std::size_t threads_;
   std::int64_t frames_;
   double rate_;
@@ -662,7 +678,17 @@ std::optional<std::vector<Bake>> bake_names(const ir::Container& package, unsign
   options.defer_missing_bakes = true;
   const auto evaluator = SceneEvaluator::create(package, d, options);
   if (!evaluator) return std::nullopt;
-  return NamesBake(*evaluator, threads, d).run();
+  auto out = NamesBake(*evaluator, threads, d).run();
+  if (out && ir::self_check()) {
+    // What is looked at of a frame's scene is all that decides: whole scenes give the same plan.
+    ir::Diagnostics unsaid;
+    const auto whole = NamesBake(*evaluator, threads, unsaid, true).run();
+    if (!whole || !std::ranges::equal(*out, *whole, [](const Bake& a, const Bake& b) { return a.track == b.track && a.clip == b.clip && a.data == b.data; })) {
+      std::fputs("palladion: names are placed otherwise where every frame's scene is evaluated whole\n", stderr);
+      std::abort();
+    }
+  }
+  return out;
 }
 
 }  // namespace palladion::eval

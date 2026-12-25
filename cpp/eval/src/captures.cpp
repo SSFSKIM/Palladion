@@ -1039,7 +1039,11 @@ std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::nodes_at(std::int64_
 }
 
 std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::steps_at(std::int64_t t, const Activation& activation,
-                                                                     std::vector<std::uint32_t> stack, std::uint32_t domain) const {
+                                                                     std::vector<std::uint32_t> from, std::uint32_t domain) const {
+  return run_at(t, activation, steps_of(std::move(from)), domain);
+}
+
+std::vector<std::uint32_t> SceneEvaluator::Impl::steps_of(std::vector<std::uint32_t> stack) const {
   const ReadGraph& graph = clip_graph->steps();
   std::vector<std::uint32_t> steps;
   {
@@ -1053,6 +1057,11 @@ std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::steps_at(std::int64_
     }
   }
   std::sort(steps.begin(), steps.end());
+  return steps;
+}
+
+std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::run_at(std::int64_t t, const Activation& activation,
+                                                                   std::span<const std::uint32_t> steps, std::uint32_t domain) const {
   t_node_steps += steps.size();
   const auto lease = std::make_shared<Lease>(*this, t, activation, domain);
   const StepScene view(lease->scene());

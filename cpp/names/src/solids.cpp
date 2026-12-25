@@ -140,6 +140,7 @@ Solid::Solid(std::span<const float> positions, std::span<const std::uint32_t> tr
     volume_ += dot({p[0] - triangles_[0].corner[0], p[1] - triangles_[0].corner[1], p[2] - triangles_[0].corner[2]}, n) / 6;
   }
   low_ = wide(boxes_[0].low), high_ = wide(boxes_[0].high);
+  farthest_ = found_farthest();
 }
 
 template <class Takes>
@@ -230,7 +231,7 @@ std::vector<Vec3> Solid::strewn(std::size_t count) const {
   return out;
 }
 
-std::vector<Vec3> Solid::farthest() const {
+std::vector<Vec3> Solid::found_farthest() const {
   std::vector<Vec3> out;
   if (triangles_.empty()) return out;
   for (int x = -1; x <= 1; ++x)

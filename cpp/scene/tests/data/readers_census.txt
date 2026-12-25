@@ -6,7 +6,7 @@
 # lights.cpp reads the place of a panel and of a picture as the sky, for the checks of a whole package alone.
 # C2 (light from a form): a Form's own bounds, which are none, are written; the rest are FormPaint's field stroke_reach.
 # C3 names: names.cpp and sight.cpp read the world transforms of the camera, of surfaces and of what a name leads to, at the build alone, from
-# whole evaluations; shown.h's one is color_range.cpp's, moved there.
+# evaluations of those and of what they wait for; shown.h's one is color_range.cpp's, moved there.
 cpp/eval/src/bake.cpp 0
 cpp/eval/src/captures.cpp 4
 cpp/eval/src/color_range.cpp 0
