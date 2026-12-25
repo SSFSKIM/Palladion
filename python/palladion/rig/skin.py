@@ -167,6 +167,22 @@ class Later:
         return np.concatenate([k, k * s[:, None, None] + d[:, :, None] * w[:, None]], axis=2)
 
 
+class Together:
+    """Several ways of bending at once as one, by all of their values."""
+
+    def __init__(self, ways: Sequence):
+        self.ways = tuple(ways)
+
+    def __len__(self) -> int:
+        return sum(map(len, self.ways))
+
+    def weights(self, points) -> np.ndarray:
+        return np.concatenate([w.weights(points) for w in self.ways], axis=1)
+
+    def slopes(self, points) -> np.ndarray:
+        return np.concatenate([w.slopes(points) for w in self.ways], axis=2)
+
+
 def _moves(way, pose, m):
     if isinstance(way, Marks):  # their pose is how far each has moved
         return list(pose)

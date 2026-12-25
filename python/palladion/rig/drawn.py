@@ -19,20 +19,19 @@ from palladion import expr as X
 from palladion.core import Group as GroupNode
 from palladion.ir import schema_fb as fb
 from palladion.mobject.copying import SHADOW
-from palladion.mobject.handle import Mobject, is_view, settling
+from palladion.mobject.handle import Mobject, settling
 from palladion.mobject.owner import Owner
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold
-from palladion.timeline.stepped import Stepped
 
 from .bend import TOLERANCE, Bendable, Marks, _piece, bendables, cubics, widths_cut
 from .chain import Chain
-from .drawings import DrawnKeys, along, largest
+from .drawings import DrawnKeys, along, largest, switched
 from .parts import Bent, bend, bent_by, dots, due, map_of, outline_of, outlines, part_called
 from .points import Mark
 from .pose import Controls, Pose
 from .posed import Posed
-from .reads import Pair, now, write
+from .reads import Pair, held, hold, now, write
 from .sheet import Seen, Sheet, Ways, spread
 from .skeleton import _list
 from .skin import Added
@@ -116,7 +115,7 @@ class Drawings(Posed):
         for n in self.names:
             said = None if n == FIST else self._said.get((ALONE, ("drawing", n)))
             self._weights[n] = self._own(ValueTracker(float(n == self.names[0]))) if said is None else said
-        self._shown = None
+        self._shown = self._comes = None
         self._closes: ValueTracker | None = None  # of a figure's hand: by how much a walk has it closed
         for d in given.values():
             _out_of_its_picture(d)
@@ -124,11 +123,15 @@ class Drawings(Posed):
         self.apart = "they have marks" if self._keys is not None else self._pair(given)
         self._ones: dict = {}
         if self.apart is not None:
-            self._shown = self._own(ValueTracker(0.0))
+            self._shown, self._comes = self._own(Pair()), self._own(ValueTracker(0.0))
+            if self._keys is None:
+                if self._row is not None:  # its value says which is seen, and nothing else asks for weights
+                    self.trackers = tuple(t for t in self.trackers if not any(t is w for w in self._weights.values()))
+                    self._weights = {}
             for i, (n, d) in enumerate(given.items()):
                 self._ones[n] = One(d)
                 self.add(self._ones[n])
-                self._ones[n].visible = X.eq(self._shown.node.read("value", 0), float(i))
+                self._ones[n].visible = X.eq(held(self._shown, self._comes), float(i))
         if self._keys is not None:
             self._late = self._loose_sets(loose or {})
             for n, d in given.items():
@@ -219,8 +222,14 @@ class Drawings(Posed):
             says[ALONE, ("drawing", self.names[0])] = 1.0 - sum(says[ALONE, ("drawing", n)] for n in self.names[1:])
         return says
 
-    def pose(self, says: Mapping | str | None = None, **more) -> Pose:
-        """A way of standing, a value to name, mix and go to: `"fist"`, `{"oh": .6}`, `{"turn": .8, "nose": (.1, 0)}`."""
+    @property
+    def _ACTS(self) -> dict:
+        """Of drawings that change places each is held until its moment, but in a row, which an act may run through."""
+        held = {"within": 0.0} if self.apart is not None and self._keys is None and self._row is None else {}
+        return {**Posed._ACTS, **held}
+
+    def pose(self, says: Mapping | str | float | None = None, **more) -> Pose:
+        """A way of standing, a value to name, mix and go to: `"fist"`, `{"oh": .6}`, `{"turn": .8, "nose": (.1, 0)}`, or a place in a row, `3`."""
         return super().pose(says, **more)
 
     # -- what follows from that ------------------------------------------------------------
@@ -234,7 +243,10 @@ class Drawings(Posed):
     def _write_out(self) -> None:
         read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
         w, first = self._weights, self.names[0]
-        if self._row is not None:
+        if self._row is not None and not w:
+            at = list(self._row[1].values())
+            now_on = switched(read(self._said[ALONE, ("along", self._row[0])]), [(a + b) / 2 + 2e-6 for a, b in zip(at, at[1:])], range(len(at)))
+        elif self._row is not None:
             name, places = self._row
             for t, v in zip(w.values(), along(read(self._said[ALONE, ("along", name)]), list(places.values()))):
                 write(t.node, "value", (v, 0.0))
@@ -244,9 +256,9 @@ class Drawings(Posed):
                 write(w[FIST].node, "value", (said[FIST] if self._closes is None else said[FIST] + read(self._closes) * X.maximum(1.0 - sum(said.values()), 0.0), 0.0))
             write(w[first].node, "value", (1.0 - sum(read(w[n]) for n in self.names[1:]), 0.0))
         if self._shown is not None:
-            now_on = largest([read(t) for t in w.values()])
-            write(self._shown.node, "value", (now_on, 0.0))
-            self._shown.node._stepped = Stepped(lambda dt, n=self._shown.node: [(n, lambda _: (now_on, 0.0))], hold=True)
+            if w:
+                now_on = largest([read(t) for t in w.values()])
+            hold(self._shown, self._comes, now_on)
         if self._keys is None:
             return
         for names, how, late in self._late:

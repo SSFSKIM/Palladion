@@ -46,7 +46,9 @@ def test_a_form_lays_a_drawing_on_and_turns_it() -> None:
     way = lambda q, turn: q + FORM.weights(q) @ FORM.moved(turn)  # noqa: E731
     right = way(np.array([FORM.centre, FORM.centre + (.95, 0)]), Turn(.2)) - [FORM.centre, FORM.centre + (.95, 0)]
     assert right[0, 0] > .1 > abs(right[1, 0])
-    assert np.allclose(way(FORM.neck[None] + (0, -10), Turn(.2, .1))[0], FORM.neck + (0, -10 * math.cos(.15) / math.cos(.05)), atol=.4)
+    # It nods about its own ears: turned aside, its upright line leans as it does.
+    leans = 10 * (math.sin(.6) * math.sin(.15) - math.sin(.4) * math.sin(.05))
+    assert np.allclose(way(FORM.neck[None] + (0, -10), Turn(.2, .1))[0], FORM.neck + (leans, -10 * math.cos(.15) / math.cos(.05)), atol=.1)
     tilted = way(p, Turn(0, 0, .3, .5, -.2))
     c, s = math.cos(.3), math.sin(.3)
     assert np.allclose(tilted, (p - FORM.neck) @ np.array([[c, s], [-s, c]]) + FORM.neck + (.5, -.2))
