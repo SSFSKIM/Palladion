@@ -30,6 +30,12 @@ An agent that writes a film needs figures that act: that stand, turn, walk, reac
 
 **D7. Light takes a figure for bodies, and lies on a net under what bends** (2026-12-24). What goes together is one body: all on one joint, all along one chain, a whole face with its hair. Each is swelled from its outline as it was drawn, a face with a nose, eyes' hollows and cheeks besides. A part a joint carries has its form in its own coordinates. A part that bends names a `RestMesh`, a net of some 100 to 600 triangles moved by the same weights and values as its outline (D2), and its brush marks, grain and heights are read where the drawing lay at rest. Several paths on one chain share a net. A form an author says by hand (`P.Form`) may name joints instead. Gradients, patterns and pictures on a part that bends lie on the same nets, which are made as the package is written, one for each way of bending.
 
+**D8. The drawing of a body goes with the limbs it carries** (2026-12-25; the owner on the painted boy: "rigging is still awkward"). A turn of the body about its back is one number of the joint that carries a pair of limbs, `twist`, in poses and in a walk alike, and the skeleton makes of it how far each shoulder and hip is out of its place. It is kept a pair (`Skeleton.carries`, under the left limb's first joint), so a round body with one joint for arms and legs still turns its shoulders against its hips in a walk. The body's own way of bending, a chain or marks, has a second one added (`trunk.Trunk`, `skin.Added`) whose values are those ways and whose weights say how much of them each point takes: all of it at the joint, none past the edges, the waist between chest and hips, nothing at the next joint of the back over the collar. So whatever moves a shoulder, a twist, a shrug or a raised arm, moves the cloth round it by as much, and no arm slides in its armhole. Marks laid on the body, a belt's knot, go where its drawing goes. A body seen from the side shows its near side alone; one that faces us has both its shoulders at its edges, and its middle goes round to the side that goes back. The weights are made of the joints alone, never of what is drawn, so parts may come in any order and to a figure that is posed already. They are such that a quarter turn doesn't fold the drawing. It costs three columns a figure from the side and six from the front. A body that lies along the ground, on four legs, has none. `tests/test_bodies.py` holds these properties for thirteen ways of building a figure: a new way to build one is a row there.
+
+**D9. All that lies on one chain bends in one way, and an elbow is a hinge** (2026-12-25). A chain has one way of bending for each `round=` asked of it, made for the widest that lies on it; when a part comes that needs more, those before it are bent again by the new way, so a nail stays on its toe. Joints called elbow or knee are hinges for a drawing or a picture, by default: the bend is as long as the limb is thick, its outside comes out from the round towards the corner of the bones' edges, and on the inside each half is pressed against the line on which the two meet, so an outline has one crease there and never a loop. A hose stays one: a `P.Limb` as wide as what is on it, any other chain, a part with `round=`. A picture's empty rim must not lie over its own painting where it folds on itself: its net ends at the painting's edge there (`net(seen=)`), and the painting's soft edge lies over what is empty. A line without a fill is as thick as its stroke, so a figure of strokes bends alike in every limb. A curve is cut first where a hinge begins and ends, so a long straight edge is as exact there as a short one. The engine turns a light with each triangle of a net; at a hinge of what is lit the net is therefore strips across the limb, up to 40 along the bend and 4 to either side.
+
+**D10. A walk closes the hands of those who have a fist** (2026-12-25). `Gait.fist` is 1 in a run, a jog, a hurry, a march and a stomp. A `P.Drawings` on the arm's last joint with a drawing called `"fist"` gives it what the first drawing has, so any other that a pose says stays.
+
 ## What is there
 
 On `c2/face` (above `c3/core-49`); and light on a figure, places in poses, paints that bend and themes on `c2/lit-rigs`, which has `c2/face` and `light-transport`'s and `C2-shapes-svg`'s branches in it.
@@ -39,12 +45,14 @@ On `c2/face` (above `c3/core-49`); and light on a figure, places in poses, paint
 | `figure`, `drawn`, `head`, `acting` | What an author writes: `P.Rig`, `P.Limb`, `P.Drawings`, `P.Face`, `P.Act`, `P.Walk`, `P.Gait`, `P.Spring` |
 | `posed`, `points`, `pose`, `parts`, `reads` | What these share: points and controls as values, poses, parts that follow, reads at a line of the script |
 | `bend`, `drawings` | Outlines bent by named marks; several drawings of one thing, one shown, bent towards the next |
-| `chain`, `skin` | What bends along joints; what lies on one joint, and one drawing that goes over from one way of bending to another |
+| `chain`, `skin` | What bends along joints, round as a hose or short as an elbow (D9); what lies on one joint, and one drawing that goes over from one way of bending to another |
+| `trunk` | A body whose drawing goes with the limbs it carries (D8) |
 | `skeleton` | Joints that carry one another, two sides from one, figures from the side, hands and feet that reach |
-| `walk`, `stance` | Fourteen ways to walk and run, over hills and up stairs, a gait a step, from one way of standing into another; breathing, and a body that answers its arms |
+| `walk`, `stance` | Fourteen ways to walk and run, over hills and up stairs, toes that stay on the ground, arms that aren't each other's mirror and hands that a run closes, a gait a step, from one way of standing into another; breathing, and a body that answers its arms |
 | `form`, `face` | A head as a rounded form that turns some 15 to 25 degrees either way; eyes, brows and mouths fitted to a character's marks |
 | `expressions`, `sees`, `gaze` | Twenty-five expressions as poses; how long what changes in a face takes; what a face looks at, in an act and in a chain, by the timing of `looks`, which solid figures share |
 | `sheet`, `net` | Which shapes of a figure are one body, how each lay as drawn, and the net under those that bend |
+| `joined` | One outline for all that throws a shadow, bent by the same joints, in place of a figure's many shapes |
 | `light` | Light painted on a part for several places of a lamp, made into numbers that mix (`2026-12-24-c2-light-between.md`) |
 | `spring`, `loose` | A value that comes after another; a sash, a braid, a tail |
 | `places` | Where a pose has a hand, a foot or a mark: a place of the scene, a point of the figure, something that moves. An act takes a hand from one to the next in arcs round the shoulder |
@@ -60,6 +68,8 @@ Measured on palladion-cpu, whose load was 60 to 110 of 64 cores:
 | Describing a frame | 0.61 ms (0.34 ms the values and outlines, 0.25 ms the list of draws) |
 | Drawn whole, in three parts and one frame alone (software Vulkan, 960x540, no cache) | 216 of 216 frames the same bytes |
 | Bending one elbow otherwise | changes that arm's 11 outlines and no other |
+| The painted boy, 2026-12-25 (palladion-eng5, not under load) | Describing a frame 0.61 ms, his arms' nets of 900 to 1,500 triangles included; his package is 9.6 MB, 5.4 of it pictures (18.9 before empty margins were left out, his far side shared the near side's pixels, and his arms had 1.3 pixels to one of a 4K frame) |
+| The lit boy's nets, 2026-12-26 | 9,100 triangles, 3,300 before the strips; describing a frame is the same within the noise of a loaded host; what the GPU takes for them is not measured |
 
 What drawing them lit costs an L4, by `light-transport`, clocks held (tree 0c62f6ae64; the whole 2D node, a first frame, the least of 12):
 
@@ -69,6 +79,16 @@ What drawing them lit costs an L4, by `light-transport`, clocks held (tree 0c62f
 | His face over half the frame, 202 draws | 0.59 ms | 1.55 ms |
 
 Describing such a frame takes the CPU 2.4 to 3.8 ms (the boy) and 1.5 to 2.5 ms (the face), of which the nets are .02 to .03 ms and the outlines .1 to .4 ms: the rest is the light's own records, which `light-transport` is looking at.
+
+A shadow that a whole figure throws on a wall is one outline for each limb (`joined`, 2026-12-25), so that the picture that is blurred for it has 5 shapes and not the scholar's 189. The frame is the same to 1/255. On a busy build machine, software Vulkan, 960x540, processor time a frame of the daemon, all its threads:
+
+| | His own shapes | Joined |
+|---|---|---|
+| The scholar in his library, seven such shadows | 55 ms, 32 of them on the shadows' pictures | 33 ms, 6 of them |
+| Describing his frame, one thread | 7.2 ms | 4.9 ms |
+| Describing a frame of `dusk.py` | 5.6 ms | 3.0 ms |
+
+It takes the script .2 to .5 s, once. What isn't opaque all over keeps its own picture.
 
 ## Milestones
 
@@ -119,15 +139,17 @@ It is also the 2D animation row of the spec's set of works not seen before. The 
 
 | What | Expected | Why later |
 |---|---|---|
-| Weights stored without their zeros: a point on a chain uses about 9 values of 26 to 83 | Not measured; the outlines are part of the 0.34 ms | Inside `LinearPath`'s evaluation; no author sees it |
+| Weights stored without their zeros: a point on a chain uses about 9 values of 26 to 83 | Not measured; the outlines are part of the 0.34 ms. In a package some 3 of the painted boy's 9.6 MB | Inside `LinearPath`'s evaluation; no author sees it |
+| A light's turn blended between the corners of a net's triangle, in place of one turn a triangle (`coverage2d_rest.slang`, `rest.cpp`: the turn of three corners in a triangle's record, 24 words for 12) | The lit boy's nets at 3,300 triangles again for 9,100, and no step in the light at all, deep in a crease too | The strips show none at 4K; it is a change of the engine's records. Taken by light-transport for the 53rd assembly; when it is in, the strips go |
 | Shapes of one part described as one draw | At most the 0.25 ms the list of draws takes | `C12`'s, with its kept layers |
+| A figure's nets placed by a kernel, not by the processor (`Nets::add`) | 10 to 12 of the some 33 ms of processor time a scholar's frame takes: 34,568 triangles | The GPU has to weigh joints and values as the outlines do; coarser nets save only a quarter of it, and show |
 | Going from a walk into a run within a step | A figure that breaks into a run mid-stride | A gait a step is there; within one step the falls of the feet would have to change |
 | Arms that reach round what is in the way; a back that helps a reach | Reaches beyond the arm's length | Two bones cover what the authoring page asks |
 | `perf/tools/rigs/rigmath.py`'s light on a round limb, a drawing on a turning globe, exposures | Light on form, eyes on a turning head | They come with M2; the file goes when nothing of it is left |
 
 ## Known and left (2026-12-25)
 
-Each says so as it is written, or stays as it was before; none draws a wrong picture without a word.
+What is in this first table says so as it is written, or stays as it was before; none of it draws a wrong picture without a word.
 
 | What | Now | Why left |
 |---|---|---|
@@ -135,12 +157,34 @@ Each says so as it is written, or stays as it was before; none draws a wrong pic
 | `P.Transform(a, card)` whose corners are a token's, in a theme that changes later | Refused, and `ReplacementTransform` named | A morph's outline is made of two fixed ones |
 | `match_style` in an `.animate` chain of a scene whose theme changes; an updater that paints a themed shape | Refused | Rare; `set_fill` with the name says it |
 | A figure whose hand is `{"at": cup.live...}`, copied together with the cup | The copy's hand is on the first cup | `reach(...)` copies right; a place told by an expression keeps what it reads |
+| A body put whole on a joint, `on="chest"` | It goes with the joint and doesn't bend for its limbs | What a joint carries can be anything, a text or a picture that is edited later; on the back's chain it bends |
+| The shoulder blade of a figure on four legs under its coat, a tail that rides with the rump | Its body doesn't go with its legs (D8) | A later gain: the blade slides along the ribs, up as the paw takes the weight, which is another way of going than an upright body's turn |
+| A forearm folded past some 140 degrees on its upper arm | It lies over it, and an outline crosses itself there | No act on the authoring page folds an elbow so far; the hinge's reach is one number (`chain.MEETS`) |
+| A `Create` along a curve that goes over a hinge | It is drawn a little unevenly within that one curve | Its pieces are shorter at the hinge, and the engine takes a curve's pieces for equal parts of it (`PathVerbs.pieces`) |
+| A picture finer than the film ever shows it | It is kept as it was given | How near the camera comes is known when all is built, not when a picture is made; `docs/authoring.md` says how many pixels are seen |
+| Toes over hills and on stairs | They can dip into the ground by a hair where it rises under them | On the level they are held; over a hill the foot is |
 | The locks of two views of one head | The mass meets where they change, each lock is another | A lock that goes on from one view to the next needs the same locks drawn in both |
 | A head seen from behind | Turns on from the profile with no drawing of its own | Wants a picture of the back of his head; `P.Head` takes it (`view=3.14`) |
 | `look` said in a pose together with a gaze, on a drawn face and on a solid one | A drawn face forgets it with the next gaze, a solid one keeps it | One of the two should be chosen when both are on one branch |
 | An exposure sheet at a film's frame rate that its counts don't fall on: twos of 24 at 25 frames a second | Each hold is a whole number of the film's frames, the whole a little quicker or slower | An act is a whole number of frames long |
 | Python's collection of garbage while a scene is built and written | Some 40 ms of a second of script, 80 of `to_wire` (`turnaround.py`) | `gc.freeze()` after the import and a higher threshold in the runner save it for every scene; the runner's, not a figure's |
 | A foot that reaches for a point on a leg as good as straight | It stops short by up to 6 per cent of the leg, as a hand does | What keeps an elbow from snapping |
+| A scene with only a haze or a halo in space | Refused: it has no camera | Light in the air came with the 51st; a small step |
+| A value outside a layer that follows a token and is read inside the layer | Refused | The layer's time and the theme's would differ |
+| A gradient of tokens that has grain in one theme and none in the other | Can't go over | Rare; give both a grain, one of them near 0 |
+
+Found while time of its own was tested (2026-12-25) and while heads were put on bodies that turn (2026-12-26), and these do draw or say something wrong, each in a corner:
+
+| What | Now | Why left |
+|---|---|---|
+| A value that two sibling layers with times of their own both follow and both feed | It goes into one of them only | No scene has met it; to repair with the next work on own time |
+| A token in a table's formula that copies in a late layer read | Had at the layer's time, not the theme's | As above |
+| A soft edge's place told by a direction, on a part that bends | It doesn't follow the bend; a place told by an object does | Say it by a mark |
+| A layer's loop that starts again inside an open shutter | Smeared between its last and its first pose | One frame a round; needs the shutter cut in two |
+| `at_distance` in a second scene made after a first one was played | Counts from the first one's plays | One scene a script is usual |
+| A head drawn in one with its short neck, turned some 50 degrees against it (`old`, `sneaky`) | A hole of about 10 by 6 pixels at 4K under the chin | At the deepest turn only; with a neck and shoulders painted by themselves (`body=`) there is none |
+| The lint `JUMPS` on what moves fast in a layer on twos | Warns though all is right | A false warning |
+| `pld-scene describe --digests` on a package with a form | Aborts | A tool for us alone |
 
 ## Open
 

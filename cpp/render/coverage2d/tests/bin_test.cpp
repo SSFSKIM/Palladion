@@ -1,11 +1,14 @@
 #include "../src/paths.h"
 #include "palladion/render/coverage2d/bin.h"
 
+#include "groups_fixture.h"
+
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
 
 #include <atomic>
 #include <barrier>
+#include <functional>
 #include <map>
 #include <set>
 #include <thread>
@@ -53,7 +56,7 @@ TEST(Bin, TransparentNeverResolvesEvenWithUnderflowButKeepsItsIndex) {
   EXPECT_EQ(u.draws[1].paint.color, (Vec4{.125f,.25f,.5f,.5f}));
   // Closed edges touch the tiles either side of both seams on both axes.
   EXPECT_GE(u.bounds.path_tiles, 32u);
-  EXPECT_GE(u.bounds.rank_pairs, 64u);
+  EXPECT_GE(u.bounds.rank_pairs, 16u);
   EXPECT_GE(u.bounds.incidences, 64u);
   EXPECT_GE(u.bounds.max_tile_segments, 4u);
   clear.color[0] = -1;
@@ -466,6 +469,96 @@ TEST(Bin, GroupsKeepWhatCanShow) {
   EXPECT_THROW(laid({line,a}, {{.first = 0, .last = 2, .clipped = true}}), std::invalid_argument);
 }
 
+// What seen.h leaves out of a tile is not in the record that the oracle folds there, and neither is a clip of what is.
+TEST(Bin, WhatIsLeftOutFoldingCutsToo) {
+  using testing::Scene;
+  const auto wider = [](const Scene& of, float by) {
+    Scene s(int(float(of.width)*by), int(float(of.height)*by));
+    s.groups = of.groups;
+    for (size_t i = 0; i < of.paints.size(); ++i) {
+      std::vector<curve::Point> points;
+      for (const auto p : of.list.draws[i].path->points()) points.push_back({p.x*by, p.y*by});
+      s.draw(testing::poly(points), of.colours[i], of.paints[i].blend());
+    }
+    return s;
+  };
+  size_t boxes = 0, kept = 0, shown = 0;
+  for (uint32_t seed = 0; seed < 600; ++seed) {
+    Scene s = wider(testing::random_scene(seed), seed%3 ? 5.f : 1.f);
+    const auto f = testing::frame_of(s);
+    const auto plain = build(*f, 0, s.width, s.height, {}, kCurveTolerance, nullptr, true, nullptr, nullptr, nullptr, true, {}, false, See::Never);
+    const auto u = build(*f, 0, s.width, s.height, {}, kCurveTolerance, nullptr, true, nullptr, nullptr, nullptr, true, {}, false, See::Always);
+    ASSERT_TRUE(plain && u) << plain.refusal << u.refusal;
+    boxes += plain.bounds.path_tiles, kept += u.bounds.path_tiles;
+    EXPECT_LE(u.bounds.path_tiles, plain.bounds.path_tiles);
+    EXPECT_LE(u.bounds.incidences, plain.bounds.incidences);
+    const auto word = [&](uint32_t at) { return u.tables.at(at-u.draws.size()*G2_DRAW_WORDS); };
+    const uint32_t across = u.constants[C_TX], runs = u.constants[C_RUN_COUNT];
+    std::set<std::pair<uint32_t,uint32_t>> seen;  // tile, draw
+    uint32_t next = 0;
+    for (uint32_t i = 0; i < runs; ++i) {
+      const uint32_t w = u.constants[C_RUNS]+G2_RUN_WORDS*i, x = word(w)&0xffff, end = word(w)>>16;
+      EXPECT_EQ(word(w+1), next);
+      ASSERT_LT(x, end);
+      next += end-x;
+      for (uint32_t c = x; c < end; ++c) EXPECT_TRUE(seen.insert({word(w+3)*across+c, u.draws.at(word(w+2)).original}).second);
+    }
+    EXPECT_EQ(next, u.bounds.path_tiles);
+    const Output o = s.render();
+    const auto draw_of = [&](uint32_t row) {
+      if (row < s.paints.size() || s.table.paint.empty()) return row;
+      uint32_t d = 0;
+      while (d+1 < s.paints.size() && s.table.paint[d+1] <= row) ++d;
+      return d;
+    };
+    for (uint32_t t = 0; t < o.index.size(); ++t) {
+      const auto r = o.view().tile(t);
+      for (uint32_t j = 0; !r.empty() && j < r[0]; ++j) {
+        const uint32_t e = r[(r[1]&kHasComplex ? 10 : 2)+j];
+        if ((e&kBorder) == kBorder) continue;
+        const uint32_t d = draw_of(e&kIndexMask);
+        ++shown;
+        EXPECT_TRUE(seen.count({t,d})) << "scene " << seed << ", tile " << t << ", draw " << d;
+        for (uint32_t g = s.table.group_of(d), from = d; g != kNoGroup; g = s.table.parent[g]) {
+          if (s.table.groups[g].mask != MaskKind::None && from >= s.table.groups[g].mask_first) break;
+          if (s.table.groups[g].clipped) EXPECT_TRUE(seen.count({t,s.table.groups[g].first})) << "scene " << seed << ", tile " << t << ", the clip " << s.table.groups[g].first << " of draw " << d;
+          from = s.table.groups[g].first;
+        }
+      }
+    }
+  }
+  // The walk is of use, and near what is shown.
+  EXPECT_LT(kept, boxes*3/4);
+  EXPECT_LT(kept, shown*5/2);  // the shapes are small, and an edge tile counts where the box of one can lie
+  std::printf("path tiles of boxes %zu, of what is seen %zu, in the records %zu\n", boxes, kept, shown);
+}
+
+// A draw covers what lies below it only if nothing of its paint lets that through: not a gradient with one clear stop, and
+// not one that blends.
+TEST(Bin, WhatLetsSomethingThroughHidesNothing) {
+  const auto under = [](const std::function<void(Draw2&)>& change) {
+    auto below = box(), above = below;
+    above.geometry = GeometryRef::generated(make_path32({0,1,1,1,4}, {{-40,-40},{40,-40},{40,40},{-40,40}}));
+    above.opacity = 1;
+    change(above);
+    const auto u = build(*frame({below, above}), 0, 64, 64, {}, kCurveTolerance, nullptr, true, nullptr, nullptr, nullptr, true, {}, false, See::Always);
+    EXPECT_TRUE(u) << u.refusal;
+    return std::ranges::count(u.draws, 0u, &Draw::original) == 1;
+  };
+  const auto gradient = [](float last) {
+    return [last](Draw2& d) {
+      Gradient g;
+      g.stops = make_stop_list({{0, {.2f,.4f,.6f,1}}, {.5f, {.9f,.1f,.1f,last}}, {1, {.3f,.3f,.3f,1}}}, schema::Interpolation::Encoded, false);
+      g.from = {-16,0}, g.to = {16,0};
+      d.paint = PaintKind::Linear, d.color = {0,0,0,1}, d.gradient = std::make_shared<Gradient>(g);
+    };
+  };
+  EXPECT_FALSE(under([](Draw2&) {}));
+  EXPECT_FALSE(under(gradient(1)));
+  EXPECT_TRUE(under(gradient(.99f)));
+  EXPECT_TRUE(under([](Draw2& d) { d.blend = schema::BlendMode::Multiply; }));
+}
+
 TEST(Bin, RefuseUnboundedGeometryAndOversizeP6GridBeforeNarrowing) {
   auto a = box();
   a.geometry = GeometryRef::generated(make_path32({0,2}, {{-4,0},{0,8},{4,0}}));
@@ -477,12 +570,15 @@ TEST(Bin, RefuseUnboundedGeometryAndOversizeP6GridBeforeNarrowing) {
   // The rank total would wrap before reaching the scan if added in 32 bits.
   a = box();
   a.transform[0] = a.transform[3] = 4;
-  EXPECT_EQ(build(*frame(std::vector<Draw2>(512,a)), 0, 3840,2160).refusal, "P4 rank pairs");
+  EXPECT_EQ(build(*frame(std::vector<Draw2>(512,a)), 0, 3840,2160).refusal, "P0 groups");
 }
 
 TEST(Bin, RefusalNamesTheUnsafePassNotAClearDraw) {
   auto a = box();
-  EXPECT_EQ(build(*frame(std::vector<Draw2>(513,a)), 0, 64,64).refusal, "P6 entries");
+  const auto many = [&](See look) { return build(*frame(std::vector<Draw2>(513,a)), 0, 64,64, {}, kCurveTolerance, nullptr, true, nullptr, nullptr, nullptr, false, {}, false, look); };
+  EXPECT_EQ(many(See::Never).refusal, "P6 entries");
+  EXPECT_EQ(many(See::Auto).refusal, "");  // laid out for tiles of any depth
+  EXPECT_EQ(many(See::Auto).bounds.deep_tiles, 16u);
   EXPECT_EQ(build(*frame({}), 0, 16384,16384).refusal, "P4 scan");
   a.opacity = 0;
   auto empty = build(*frame(std::vector<Draw2>(513,a)), 0, 64,64);

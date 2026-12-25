@@ -357,9 +357,21 @@ class Acting(Sees):
     def _lies(self, how) -> tuple:
         return "body", "body"
 
+    def _stuff(self, path) -> str | None:
+        """Of what it stands on, what has a colour of the head itself is skin: the neck, and not the coat."""
+        own = lambda h: None if h.node.fill_paint is not None else h.node.base("fill_color")  # noqa: E731
+        heads = [own(h) for f in self._faces() for h in outlines(f._skin) if h._bent is not None and h._bent.how[1][2] != "body"]
+        colour = own(path)
+        if colour is not None and any(c is not None and all(a is b or not isinstance(a, X.Expr) and not isinstance(b, X.Expr) and a == b for a, b in zip(c, colour)) for c in heads):
+            return "skin"
+
+    def _faces(self) -> Sequence["Face"]:
+        """The drawings of its head."""
+        return self,
+
     def _sheet(self, name) -> Sheet:
         way, pairs, _ = self._body
-        return Sheet(way, [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs], [way.moved(*p) for p in self._body_poses()])
+        return Sheet(way, [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs], [way.moved(*p) for p in self._body_poses()], way.over)
 
     def _posed(self, how, points: np.ndarray, path) -> np.ndarray:
         self._settle()
@@ -786,9 +798,23 @@ class Face(Acting):
                  put=setattr if h._bent is None else write)
 
     def _lies(self, how) -> tuple:
-        """A face is one body, hair and all, and its features lie on the head's own way of bending."""
+        """A face is one body, hair and all, and its features lie on the head's own way of bending. What it stands on is another, on which it throws
+        its shadow, but where the two are one drawing."""
         whose, k = how
-        return super()._lies(how) if whose == "body" else ("face", k if whose == "art" else self._on_skin)
+        if whose == "body":
+            return super()._lies(how)
+        return "body" if whose == "art" and k[2] == "body" else "face", k if whose == "art" else self._on_skin
+
+    def _throws(self, path) -> bool:
+        """The inside of its hair lies under that and throws nothing."""
+        return not any(path is s for inside, _ in self._linings for s in inside.shapes)
+
+    def _stuff(self, path) -> str | None:
+        """Skin on the head itself and its features; before it, behind it and what is loose: hair."""
+        (what, how), inside = path._bent.how, any(path is s for lining, _ in self._linings for s in lining.shapes)
+        if what == "body" or what == "art" and how[2] == "body":
+            return super()._stuff(path)
+        return "skin" if what != "art" or how == (1.0, False, None) and not inside else "hair"
 
     def _swells(self, path) -> bool:
         """Eyes, brows and a mouth are painted on the head."""
@@ -818,7 +844,7 @@ class Face(Acting):
             for k in range(len(them)):
                 poses.append(poses[k % 2].copy())
                 poses[-1][-2 * (len(them) - k):][:2] = np.eye(2)
-        return Sheet(way, [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs], poses)
+        return Sheet(way, [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs], poses, getattr(self._ways[how][0], "over", None))
 
     def _posed(self, how, points: np.ndarray, path) -> np.ndarray:
         """Points of a drawing of it, at this line of the script."""

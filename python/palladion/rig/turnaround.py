@@ -119,6 +119,9 @@ class Head(Acting):
     def __repr__(self) -> str:
         return f"<Head, seen from {_list(f'{s.at:.2f}' for s in sorted(self._sides, key=lambda s: s.at))}>"
 
+    def _faces(self) -> tuple:
+        return self.views
+
     def _copied(self) -> None:
         super()._copied()
         if not SHADOW[0]:

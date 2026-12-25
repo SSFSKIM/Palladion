@@ -269,6 +269,14 @@ class Posed(Posable, Layer):
         """Whether a path of it is rounded by itself, in light, on the body it belongs to."""
         return True
 
+    def _throws(self, path) -> bool:
+        """Whether a path of it throws a shadow, in light. What throws none is a body by itself."""
+        return True
+
+    def _stuff(self, path) -> str | None:
+        """What a path of it is, for light on it that isn't told: one of `light.STUFFS`."""
+        return None
+
     # What bends the paths of it, for light and for paints on them (`sheet`).
     def _lies(self, how) -> tuple:
         """Of what is bent by `how` (`parts.Bent`): the body it belongs to, and the name of the way it is bent."""
@@ -276,6 +284,11 @@ class Posed(Posable, Layer):
 
     def _sheet(self, name) -> Sheet:
         raise NotImplementedError
+
+    @property
+    def bends_by_sheet(self) -> bool:
+        """Whether its outlines go as its sheets do to the last bit, and not about so."""
+        return True
 
     def _bind(self) -> None:
         for j in self._places.values():

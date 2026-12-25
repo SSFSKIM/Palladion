@@ -12,7 +12,7 @@ from typing import Callable, Hashable, NamedTuple, Sequence
 import numpy as np
 
 from palladion.core import ImagePaint, LinearGradient, PaintUse, RadialGradient, RestMesh, Tracker
-from palladion.core.linear import AT_REST, outline_columns
+from palladion.core.linear import AT_REST, moving, outline_columns
 from palladion.paint.node import _through, outline_box
 
 from .bend import Marks
@@ -72,9 +72,9 @@ class Nets:
     def __init__(self):
         self._of: dict = {}
 
-    def under(self, name, outlines: Sequence[np.ndarray], make: Callable[[], Net]) -> Net:
-        """The net under these outlines, bent in the way `name`; `make` gives the first."""
-        key = name, *map(id, outlines)
+    def under(self, name, outlines: Sequence[np.ndarray], make: Callable[[], Net], lit: bool = False) -> Net:
+        """The net under these outlines, bent in the way `name`; `make` gives the first. `lit`: light lies on it."""
+        key = name, lit, *map(id, outlines)
         if key not in self._of:
             self._of[key] = make(), tuple(outlines)  # kept, or another could come to have the id of one of them
         return self._of[key][0]
@@ -84,7 +84,8 @@ class Nets:
 class Lying:
     """A path of a figure as that was drawn: `M`, `t` take its coordinates to the figure's, and `verbs`, `points` are its outline in
     the latter, None where it has no plain one. What has the same `body` is one body; `one` names the drawing it belongs to, of
-    several that are seen in turn; `sheet` the way it is bent (`Posed._sheet`), None for what a joint carries whole."""
+    several that are seen in turn; `sheet` the way it is bent (`Posed._sheet`), None for what a joint carries whole; `throws`: a shadow; `turns`: all drawings seen in
+    turn that it is on, those of the figure's own holders too, each after what it is one of."""
 
     path: object
     by: object
@@ -95,6 +96,9 @@ class Lying:
     t: np.ndarray
     verbs: np.ndarray | None
     points: np.ndarray | None
+    throws: bool = True
+    turns: tuple = ()
+
 
 def lying(path, number: Callable | None = None) -> Lying | None:
     """How a path lies on the figure that moves it; None for one that is on none. `number`: how the values are read that it has of its
@@ -105,29 +109,31 @@ def lying(path, number: Callable | None = None) -> Lying | None:
     from .parts import Carried, map_of
     from .posed import Posed
 
-    ones, held, by, bent, top = [], None, None, path._bent, path
+    ones, turns, held, by, bent, top, found = [], [], None, None, getattr(path, "_bent", None), path, False
     while (top := owner_of(top)) is not None:
+        if isinstance(top, One):
+            turns.append((id(owner_of(top)), id(top)))
+        if found:  # what is above it says only when it is seen
+            continue
         if isinstance(top, One):
             ones.append(id(top))
         elif bent is None and isinstance(top, Carried):
             held = top
         elif isinstance(top, Posed):
-            by = top
-            if held is not None or bent is not None and bent.by() is top:
-                break
+            by, found = top, held is not None or bent is not None and bent.by() is top
     if by is None:
         return None
     node, plain = path.node, not isinstance(path.node.points, tuple)
     if bent is not None:
-        body, sheet = by._lies(bent.how)
+        (body, sheet), throws = by._lies(bent.how), by._throws(path)
         points, M, t = np.asarray(node.terms[0][0], float), bent.M, bent.t
-        return Lying(path, by, (id(by), body), tuple(ones), sheet, M, t, node.verbs, points @ M.T + t)
+        return Lying(path, by, (id(by), body if throws else ("behind", body)), tuple(ones), sheet, M, t, node.verbs, points @ M.T + t, throws, tuple(turns))
     M, t = map_of(path, held or by, number=number)
     if held is not None:  # where the joint stood as the figure was drawn
         turn = np.linalg.inv(held._Mi)
         M, t = turn @ M, turn @ t + np.array(by._rest(held._joint.name))
     points = np.asarray(node.points, float).reshape(-1, 2) @ M.T + t if plain else None
-    return Lying(path, by, (id(by), held and held._joint.name), tuple(ones), None, M, t, node.verbs if plain else None, points)
+    return Lying(path, by, (id(by), held and held._joint.name), tuple(ones), None, M, t, node.verbs if plain else None, points, turns=tuple(turns))
 
 
 def at_rest(core, node, made: dict) -> RestMesh | None:
@@ -137,30 +143,78 @@ def at_rest(core, node, made: dict) -> RestMesh | None:
     bent = node.__dict__.get("bent")
     if bent is None or (by := bent.by()) is None:
         return None
-    name, top = by._lies(bent.how)[1], node
-    while top.parent is not None and not top.keeps_time():
-        top = top.parent
+    name, top = by._lies(bent.how)[1], _keeper(node)
     key = id(by), name, bent.M.tobytes(), bent.t.tobytes(), id(top)
     if key not in made:
         if id(by) not in made:
             made[id(by)] = _nets(by)
         n, sheet = made[id(by)][name]
         top.add(rest := on_node(n, sheet.values, bent.M, bent.t))  # its place counts nowhere
-        _bring(core.root, top, rest)
+        bring(core.root, top, rest)
         made[key] = rest
     return made[key]
 
 
-def _bring(root, top, rest: RestMesh) -> None:
-    """Puts beside a net, in `top`, the values that it goes by and nothing drawn there does: how a head is turned of which only the
-    features are drawn, or show at the one frame that is written."""
+def _keeper(node):
+    """What holds a node and keeps its time, or all of the scene that it is on."""
+    while node.parent is not None and not node.keeps_time():
+        node = node.parent
+    return node
+
+
+def _top(node):
+    while node.parent is not None:
+        node = node.parent
+    return node
+
+
+def ride(node, points: np.ndarray) -> list[tuple]:
+    """Where places of a figure as it was drawn now are, in the coordinates of a path that it bends: an (x, y) each."""
+    bent = node.__dict__["bent"]
+    by = bent.by()
+    by._settle()
+    sheet, Mi = by._sheet(by._lies(bent.how)[1]), np.linalg.inv(bent.M)
+    out = []
+    for p, w in zip((points - bent.t) @ Mi.T, np.asarray(sheet.way.weights(points), float)):
+        x, y = (sum((float(w[k]) * sheet.values[k][a] for k in np.nonzero(np.abs(w) > 5e-4)[0]), 0.0) for a in (0, 1))
+        out.append((p[0] + Mi[0, 0] * x + Mi[0, 1] * y, p[1] + Mi[1, 0] * x + Mi[1, 1] * y))
+    return out
+
+
+def cuts(node, a, b, off: float) -> list[float]:
+    """Where a straight way from `a` to `b`, on a figure as it was drawn, is cut into straight pieces that are no farther `off` where it
+    runs on a path that the figure bends, as shares of it with 0 and 1: an arm at the elbow."""
+    bent = node.__dict__["bent"]
+    sheet, t = bent.by()._sheet(bent.by()._lies(bent.how)[1]), np.linspace(0, 1, 25)
+    points = np.asarray(a, float) + t[:, None] * np.subtract(b, a)
+    weights = np.asarray(sheet.way.weights(points), float)
+    every, out, todo = np.array([points, *(points + weights @ np.asarray(m, float) for m in sheet.poses)]), {0, len(t) - 1}, [(0, len(t) - 1)]
+    while todo:
+        i, j = todo.pop()
+        if j - i < 2:
+            continue
+        way, q = every[:, j] - every[:, i], every[:, i + 1:j] - every[:, i][:, None]
+        s = np.clip((q * way[:, None]).sum(2) / np.maximum((way ** 2).sum(1), 1e-300)[:, None], 0, 1)
+        far = np.linalg.norm(q - s[..., None] * way[:, None], axis=2).max(0)
+        k = int(far.argmax())
+        if far[k] > off:
+            out.add(i + 1 + k)
+            todo += [(i, i + 1 + k), (i + 1 + k, j)]
+    return [float(t[k]) for k in sorted(out)]
+
+
+def bring(root, node, what) -> None:
+    """Puts on the scene, where a node that a figure bends has its time, the values that `what` goes by and nothing drawn there does: how a
+    head is turned of which only the features are drawn, or show at the one frame that is written."""
     from palladion.timeline.presence import _reads_in_scene
 
-    there, todo = {id(n) for n in (*root.children, *top.children)}, [rest]
+    top = _keeper(node)
+    there, todo = {id(n) for n in (*root.children, *top.children)}, [what]
     while todo:
         for t in {id(r.node): r.node for r in _reads_in_scene(todo.pop(), ())}.values():
-            if isinstance(t, Tracker) and id(t) not in there and t.parent in (None, root, top):
-                if t.parent is None:
+            if isinstance(t, Tracker) and id(t) not in there and (t.parent in (None, root, top) or _top(t) is not root):
+                if t.parent not in (root, top):  # none, or what kept it as the package was written before
+                    t.parent = None
                     top.add(t)
                 else:  # the frame alone had left it out
                     t.parent.children.append(t)
@@ -178,8 +232,51 @@ def _nets(by) -> dict:
     for name, them in paths.items():
         sheet, outlines = by._sheet(name), [h.node.terms[0][0] for h in them]
         lines = ((h.node.verbs, p @ h._bent.M.T + h._bent.t) for h, p in zip(them, outlines))  # for a new net alone
-        out[name] = by._nets.under(name, outlines, lambda: net(list(lines), sheet.way, moves=sheet.poses, over=sheet.over)), sheet
+        lit, rim = any(h.node.__dict__.get("lit") is not None for h in them), any(_picture(h) is not None for h in them)
+        out[name] = by._nets.under(name, outlines, lambda: net(list(lines), sheet.way, moves=sheet.poses, over=sheet.over, seen=sheet.over and _seen(them),
+                                                               rim=rim, lit=lit), lit), sheet
     return out
+
+
+def _picture(path):
+    """The use of the picture that a path is, None of another."""
+    use = path.node.fill_paint
+    return use if use is not None and use.unit == "user" and isinstance(use.node, ImagePaint) and isinstance(use.place, tuple) else None
+
+
+def _seen(paths: list) -> Callable:
+    """How much is painted at places at rest of what these paths are, 0 to 1."""
+    from .light import covered
+
+    pictures, plain = [], []
+    for h in paths:
+        use, b = _picture(h), h._bent
+        if use is not None:
+            m, x, y = np.reshape(use.place[:4], (2, 2)) @ b.M.T, *(b.M @ use.place[4:] + b.t)
+            pictures.append((np.linalg.inv(m), np.array([x, y]), use.node.pixels[:, :, 3]))
+        else:
+            plain.append((h.node.verbs, np.asarray(h.node.terms[0][0]) @ b.M.T + b.t))
+    if plain:
+        p = np.concatenate([q for _, q in plain])
+        low, size = p.min(0), float(np.ptp(p, axis=0).max()) or 1.0
+        cell = size / 1000  # with a rim about it that is empty
+        whole = covered(plain, (*(low - 12 * cell), *(low + size + 12 * cell)), (1024, 1024))
+        pictures.append((np.eye(2) / (1024 * cell), low - 12 * cell, np.rint(whole * 255)))
+
+    def seen(points: np.ndarray) -> np.ndarray:
+        out = np.zeros(len(points))
+        for m, at, alpha in pictures:
+            h, w = alpha.shape
+            q = (points - at) @ m
+            on = np.flatnonzero((q > 0).all(1) & (q < 1).all(1))
+            x, y = q[on, 0] * w - .5, (1 - q[on, 1]) * h - .5  # smooth between the middles of pixels
+            i, j = np.floor(y).astype(int), np.floor(x).astype(int)
+            u, v = x - j, y - i
+            a = [alpha[(i + k).clip(0, h - 1), (j + l).clip(0, w - 1)] for k in (0, 1) for l in (0, 1)]
+            out[on] = np.maximum(out[on], ((a[0] * (1 - u) + a[1] * u) * (1 - v) + (a[2] * (1 - u) + a[3] * u) * v) / 255)
+        return out
+
+    return seen
 
 
 def settle(core, made: dict) -> None:
@@ -216,8 +313,7 @@ def on_node(n: Net, values, M: np.ndarray, t: np.ndarray) -> RestMesh:
     places = (n.places - t) @ Mi.T
     if not np.array_equal(Mi, np.identity(2)):
         values = [(Mi[0, 0] * x + Mi[0, 1] * y, Mi[1, 0] * x + Mi[1, 1] * y) for x, y in values]
-    bent = [(n.weights.astype(np.float32), list(values))] if len(values) else []
-    return RestMesh(places, n.triangles, [(outline_columns(places), AT_REST), *bent])
+    return RestMesh(places, n.triangles, [(outline_columns(places), AT_REST), *moving(n.weights, values)])
 
 
 def spread(points: np.ndarray, most: int = 48) -> np.ndarray:
@@ -236,4 +332,4 @@ def in_reach(marks: Marks) -> list[np.ndarray]:
     return [np.eye(len(marks))[k][:, None] * (np.array(way) * marks.spread / 4) for k in range(len(marks)) for way in ((1, 0), (0, 1))]
 
 
-__all__ = ["Lying", "Nets", "Sheet", "Ways", "at_rest", "in_reach", "lying", "settle", "spread"]
+__all__ = ["Lying", "Nets", "Sheet", "Ways", "at_rest", "bring", "cuts", "in_reach", "lying", "ride", "settle", "spread"]

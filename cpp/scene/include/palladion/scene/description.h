@@ -266,6 +266,15 @@ struct FormLight {
   bool on_base = false;
   std::array<double, 3> factor{1, 1, 1};  // of linear light
   double sheen = 0;
+  double shadowed = 0;  // how much of it FormUse::casters take
+};
+/// What takes the lamps from a form (package.fbs FormCaster): the capsules of `form`, whose other pieces it hasn't. `place`
+/// takes its space to that of the form it shades, where a height is the square root of that map's area times as much and `rise`
+/// more. `alpha`: how much of it is there.
+struct FormCaster {
+  std::shared_ptr<const Form> form;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  double rise = 0, alpha = 1;
 };
 /// What a form's lights lie on, where they take their colours from it at each place: a gradient, an image, a field or one
 /// colour, as a Draw2 has them, with a draw's colour and alpha for it. `at_rest`: it lies on the draw's net.
@@ -294,7 +303,10 @@ struct FormUse {
   Hash strokes;
   Affine2d strokes_place{1, 0, 0, 1, 0, 0};
   schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;  // past their edges
-  double stroke_reach = 0, stroke_share = 0;
+  double stroke_reach = 0, stroke_share = 0, torn = 0;
+  /// Their shadow by each lamp (package.fbs FormPaint), as lengths of the form's; reach 0: without an end.
+  std::vector<FormCaster> casters;
+  double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0, shadow_spread = 0;
   Hash hash;
 };
 
