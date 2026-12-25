@@ -361,12 +361,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     // All of the first view; by what it shows the second one, in the tiles where it is wanted.
     Params all = what(steps);
     all.push_back(Value::u32(ov.size() > 1 ? std::uint32_t(ov.size()) : 0));
-    const char* const seen = layered ? "engine.surfaces.wide.drawn" : "engine.surfaces.wide";
-    const NodeRef one = b.add(seen, what(first), {surfaces, {}});
+    const char* const shows = layered ? "engine.surfaces.wide.drawn" : "engine.surfaces.wide";
+    const NodeRef one = b.add(shows, what(first), {surfaces, {}});
     const Input light = lit(one, first, &taken);
     layer(one, light, first, {});
     const Input need = Input::of(b.add("engine.shutter.need", all, {surfaces, {Input::of(one)}, glass}));
-    const NodeRef two = b.add(seen, what(second), {surfaces, {need}});
+    const NodeRef two = b.add(shows, what(second), {surfaces, {need}});
     const Input later = lit(two, second, &taken);
     layer(two, later, second, {need});
     const Input motion = Input::of(b.add("engine.shutter.motion", std::move(all), {surfaces, {Input::of(two)}, layered ? std::vector<Input>{glass[1]} : std::vector<Input>{}, {need}}));
