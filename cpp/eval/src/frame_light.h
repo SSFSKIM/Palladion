@@ -24,8 +24,8 @@ inline bool square_sides(const Mat4& m) {
   return along * along <= 1e-12 * x * y;
 }
 
-/// Where a scene states suns and nothing that comes from all round, an automatic fill has a little daylight from far off, all
-/// round alike, which things darken and send on as they do a sky's: this much of what its suns give what faces them. What
+/// Where a scene states suns and nothing that comes from all round, not even a fill of its own, an automatic fill has a little
+/// daylight from far off, all round alike, which things darken and send on as they do a sky's: this much of what its suns give what faces them. What
 /// they alone light would be black in every shadow that nothing stands near.
 inline constexpr double kDaylight = .125;
 /// Its colour, of a luminance of 1: a clear sky's.
@@ -118,7 +118,7 @@ class LightSteps {
       if (const auto kind = e.nodes[i].light; ir::is_lamp(kind))
         lamps_.push_back({i, {}});
       else
-        around_.push_back(i), alone_ = alone_ && kind == Kind::Fill, automatic_ = automatic_ || (kind == Kind::Fill && e.nodes[i].automatic),
+        around_.push_back(i), alone_ = alone_ && kind == Kind::Fill && e.nodes[i].automatic, automatic_ = automatic_ || (kind == Kind::Fill && e.nodes[i].automatic),
         sky_sends_ = sky_sends_ || (kind != Kind::Fill && e.nodes[i].casts_shadows);
     if (!e.sent) return;
     for (const SentLight::Light& l : e.sent->lights)
@@ -285,7 +285,7 @@ class LightSteps {
   const SceneEvaluator::Impl& e_;
   std::vector<Lamp> lamps_;
   std::vector<std::uint32_t> around_;  // skies, environments and fills
-  bool alone_ = true;       // they are all fills
+  bool alone_ = true;       // they are all automatic fills
   bool automatic_ = false;  // one of them is
   bool sky_sends_ = false;  // a sky or an environment, whose light things keep off and send on
   std::vector<std::uint32_t> shines_;             // the surfaces that change how they shine

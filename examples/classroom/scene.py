@@ -26,7 +26,7 @@ from solid import facing, join, solid  # noqa: E402
 
 LENGTH = 10.0
 
-scene = Scene(fps=60, background=(0.64, 0.78, 1.0))
+scene = Scene(fps=60, background=(0.91, 0.945, 0.965))  # a bright pale sky outside the windows
 
 # ---------------------------------------------------------------- lamps: all of them, in one place
 sun = Light(kind="directional", key="sun", casts_shadows=True)  # low, through the windows on the left

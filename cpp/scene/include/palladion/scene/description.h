@@ -730,6 +730,7 @@ struct Around {
   };
   std::vector<Box> moving;  // the scene-referred draws that are not still and have triangles, ascending
   float reach = 0;  // metres: what stands further off takes nothing of a fill
+  bool sky = true;  // there is a sky, of which things take however far off they stand
   Hash hash;
 };
 
