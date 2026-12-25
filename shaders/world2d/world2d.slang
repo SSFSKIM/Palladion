@@ -237,71 +237,65 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
         }
         if (mask == 0u) continue;
         if (PLANES) planes.ready<TURNS, BLURS, SMEARS>(s, int(top), corner, lane);
-        bool there = !PLANES;  // the planes before this layer are laid, which only one that shows here asks for: they meet one another whole else
-        #define LAY_PLANES(V) if (PLANES && !there && any(V > 0.0f)) there = true, planes.upTo(s, int(top)), s.veil = planes.veil(standsOn(top))
         const bool open = any(s.left > 0.0f) && s.mean > 0.0f, multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
+        uint4* L = layerOf(top);
+        float4 mean = float4(0.0f);  // the layer's over the shutter,
+        bool apart = false;          // or it is laid part by part
+        uint reads = 0u;
+        float2 back = float2(0.0f), on = float2(0.0f);
+        Path p = {};
+        Half h[2] = {{}, {}};
         if (PLANES && (flags & WORLD_IS_LEANING) != 0u) {
-            uint4* L = layerOf(top);
             const uint4 head = L[WORLD_FLAGS / 4];
             float4 v[2];
             meanOfPlane<SMEARS>(head.y, pixel, corner, lane, v);
-            LAY_PLANES(v[0]);
-            if (open) s.lay(float4(asfloat(head.w) * v[0].xyz, (flags & WORLD_IS_PLUS) != 0u ? 0.0f : asfloat(head.z) * v[0].w), multiplies);
+            mean = float4(asfloat(head.w) * v[0].xyz, (flags & WORLD_IS_PLUS) != 0u ? 0.0f : asfloat(head.z) * v[0].w);
         } else if (!SMEARS || (flags & WORLD_IS_SMEARED) == 0u) {
-            if (open) {
-                const float4 v = together<TURNS, BLURS, false>(top, mask, q);
-                LAY_PLANES(v);
-                s.lay(v, multiplies);
-            }
+            if (open) mean = together<TURNS, BLURS, false>(top, mask, q);
         } else {
-            uint4* L = layerOf(top);
-            const float2 back = gain(L, 0u, q), on = gain(L, 1u, q);
+            back = gain(L, 0u, q), on = gain(L, 1u, q);
             const bool fine = (is & SEEN_FINE) != 0u;
             Layers<TURNS, BLURS> moves;
             moves.top = top, moves.mask = mask;
-            const Path p = pathOf(moves, float2(corner), asfloat(L[WORLD_SHARE / 4].y));
-            const bool shares = fine && p.shared, apart = fine && several;  // the same in the tile
-            if (shares) readShared(moves, p, lane);
+            p = pathOf(moves, float2(corner), asfloat(L[WORLD_SHARE / 4].y));
+            p.shared = fine && p.shared, reads = fine ? p.steps : 4u;  // the same in the tile
+            if (p.shared) readShared(moves, p, lane);
             if (open) {
-                Half h[2];
-                float4 mean = float4(0.0f);
-                const uint reads = fine ? p.steps : 4u;
-                if (shares) {
+                if (p.shared) {
                     h[0] = halfOf(p, q - p.centre, back, float2(0.0f)), h[1] = halfOf(p, q - p.centre, float2(0.0f), on);
                     mean = 0.5f * (meanOf(p, h[0], 0.0f, 1.0f) + meanOf(p, h[1], 0.0f, 1.0f));
                 }
-                if (shares && (!apart || all(mean < 1.0f / 16384.0f) || (s.even && mean.w >= 1.0f - 1.0f / 1024.0f))) {
-                    // Alone, or not there, or all there with nothing before it: the parts would tell nothing more.
-                    LAY_PLANES(mean);
-                    s.lay(mean, multiplies);
-                } else {
-                    if (apart) {
-                        LAY_PLANES(float4(1.0f));
-                        s.open();
-                    }
-                    float3 factors = float3(0.0f);
-                    float4 before = float4(0.0f);  // the sum up to where the part begins
-                    for (uint i = 0u; i < reads; ++i) {
-                        const uint half_ = 2u * i / reads, in = i - half_ * (reads / 2u);
-                        const float step = 2.0f / float(reads), a = float(in) * step;
-                        float4 v;
-                        if (!shares) v = together<TURNS, BLURS, true>(top, mask, along(q, back, on, (float(i) + 0.5f) / float(reads)));
-                        else if (abs(h[half_].to - h[half_].from) * step < 1.0f) v = meanOf(p, h[half_], a, a + step);
-                        else {
-                            const float from = h[half_].from, across = h[half_].to - from;
-                            if (in == 0u) before = upTo(p, h[half_], from);
-                            const float4 after = upTo(p, h[half_], from + across * (a + step));
-                            v = max((after - before) * (1.0f / (across * step)), float4(0.0f));
-                            before = after;
-                        }
-                        LAY_PLANES(v);
-                        if (apart) s.layPart(v, multiplies, i * kParts / reads, kParts / reads, factors);
-                        else mean += v * (1.0f / float(reads));
-                    }
-                    if (apart) s.close(multiplies, factors);
-                    else s.lay(mean, multiplies);
-                }
+                // Alone, or not there, or all there with nothing before it, the parts would tell nothing more.
+                apart = fine && several && !(p.shared && (all(mean < 1.0f / 16384.0f) || (s.even && mean.w >= 1.0f - 1.0f / 1024.0f)));
+                if (!apart && !p.shared)
+                    for (uint i = 0u; i < reads; ++i) mean += together<TURNS, BLURS, true>(top, mask, along(q, back, on, (float(i) + 0.5f) / float(reads))) * (1.0f / float(reads));
+                if (PLANES && apart && !p.shared) mean = together<TURNS, BLURS, false>(top, mask, q);  // what it covers, about, where a plane meets it
             }
+        }
+        // The planes before this layer, which only one that shows here asks for: they meet one another whole else. The cover of
+        // one that adds or multiplies doesn't tell where it is.
+        if (PLANES && (apart || any(mean > 0.0f))) s.veil = planes.upTo<TURNS, BLURS, true>(s, int(top), mask, (flags & (WORLD_IS_PLUS | WORLD_IS_MULTIPLY)) != 0u ? 0.0f : mean.w);
+        if (open && !apart) s.lay(mean, multiplies);
+        if (open && apart) {
+            s.open();
+            float3 factors = float3(0.0f);
+            float4 before = float4(0.0f);  // the sum up to where the part begins
+            for (uint i = 0u; i < reads; ++i) {
+                const uint half_ = 2u * i / reads, in = i - half_ * (reads / 2u);
+                const float step = 2.0f / float(reads), a = float(in) * step;
+                float4 v;
+                if (!p.shared) v = together<TURNS, BLURS, true>(top, mask, along(q, back, on, (float(i) + 0.5f) / float(reads)));
+                else if (abs(h[half_].to - h[half_].from) * step < 1.0f) v = meanOf(p, h[half_], a, a + step);
+                else {
+                    const float from = h[half_].from, across = h[half_].to - from;
+                    if (in == 0u) before = upTo(p, h[half_], from);
+                    const float4 after = upTo(p, h[half_], from + across * (a + step));
+                    v = max((after - before) * (1.0f / (across * step)), float4(0.0f));
+                    before = after;
+                }
+                s.layPart(v, multiplies, i * kParts / reads, kParts / reads, factors);
+            }
+            s.close(multiplies, factors);
         }
         if (PLANES) planes.passed<TURNS, BLURS, SMEARS>(s, k);
         if ((is & SEEN_HIDES) != 0u) {
@@ -309,7 +303,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
             break;
         }
     }
-    if (PLANES) planes.ready<TURNS, BLURS, SMEARS>(s, -1, corner, lane), planes.upTo(s, -1);
+    if (PLANES) planes.ready<TURNS, BLURS, SMEARS>(s, -1, corner, lane), planes.upTo<TURNS, BLURS, false>(s, -1, 0u, 0.0f);
     if (inside) g.picture[pixel] = roundHalf4(float4(s.light + s.mean * s.left * g.background.xyz, 1.0f));
 }
 

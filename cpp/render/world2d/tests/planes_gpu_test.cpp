@@ -217,6 +217,12 @@ TEST_F(PlanesGpu, WherePlanesMeet) {
       t.box(l, through ? -3 : -4, 0, through ? 10 : 8, 6, a, opacity), t.box(r, through ? 3 : 4, 0, through ? 10 : 8, 6, b, opacity);
     };
   };
+  const auto ends = [&](Town& t, double at, bool boy) {  // the floor, at a wall 14 ahead
+    const auto floor = t.floor();
+    t.box(floor, 0, (at - 6) / 2, 40, at + 6, kStone);
+    t.box(t.layer(14), 0, (kFloor + 3) / 2, 16, 3 - kFloor, a);  // by whose units the floor is at kFloor, too
+    if (boy) t.box(t.stands(13.6, floor), .5, -1.2, 1, 2.2, kGreen);
+  };
   const std::vector<Case> cases{
       {"an inner corner", corner(.9, -.7, false, 1)},
       {"an outer corner", corner(-.7, .9, false, 1)},
@@ -228,6 +234,17 @@ TEST_F(PlanesGpu, WherePlanesMeet) {
          t.box(t.floor(), 0, 14, 40, 40, kStone);
          t.box(t.plane(14, {0, 0}, turned(1, .5)), 0, (kFloor + 2) / 2, 8, 2 - kFloor, a);
        }},
+      // The same with walls that face the camera: a plane is met by an upright layer as by another plane. In a travel their own
+      // sharp edges are off by up to 16 codes, as an upright layer's are.
+      {"a floor that ends at an upright wall", [&](Town& t) { ends(t, 5, false); }, .3, 16},
+      {"a floor that ends at an upright wall, with a boy", [&](Town& t) { ends(t, 5, true); }, .3, 16},
+      {"a floor that runs on under an upright wall", [&](Town& t) { ends(t, 30, false); }, .3, 16},
+      {"a floor that runs on under an upright wall, with a boy", [&](Town& t) { ends(t, 30, true); }, .3, 16},
+      {"a room with an upright back wall",
+       [&](Town& t) {
+         ends(t, 5, false);
+         t.box(t.plane(14, {-4, 0}, turned(1, 1.3)), -4 - 5, (kFloor + 3) / 2, 10, 3 - kFloor, kBlue);
+       }, .4, 21},
       {"a door ajar in its frame",
        [&](Town& t) {
          const auto wall = t.plane(14, {0, 0}, turned(1, .3));

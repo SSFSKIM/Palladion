@@ -208,7 +208,8 @@ std::vector<std::array<double, 3>> planes_by_rays(const FrameDescription& frame,
                 Affine2d m = l.seen[0].transform;
                 if (l.seen.size() == 3)
                   for (std::size_t c = 0; c < 6; ++c) m[c] = through(l.seen[0].transform[c], l.seen[1].transform[c], l.seen[2].transform[c], t);
-                const double x = at[0] - ray.lens[0] * l.blur / 2 - m[4], y = at[1] - ray.lens[1] * l.blur / 2 - m[5], area = m[0] * m[3] - m[1] * m[2];
+                const double radius = lens.radius(1 / l.z) < 0 ? -l.blur / 2 : l.blur / 2;  // which way round, as a plane's there
+                const double x = at[0] - ray.lens[0] * radius - m[4], y = at[1] - ray.lens[1] * radius - m[5], area = m[0] * m[3] - m[1] * m[2];
                 take(l.entity, (m[3] * x - m[2] * y) / area, (m[0] * y - m[1] * x) / area, l.opacity, l.brightness);
                 continue;
               }
