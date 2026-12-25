@@ -505,6 +505,9 @@ class Field(AlongSamples):
     **Of one axis,** a spectrum or a record of the sea's level, `spectrum.mean(500, 510)` is the mean of all that lies between, and
     `lambda x: spectrum.mean(x - 5, x + 5)` a curve of running means.
 
+    **Where the numbers are from** says `source="ETOPO 2022, NOAA"`, or a `P.Source`, and `unit="m"` what they are counted in, of
+    several columns `unit=dict(heat="K")`: the storyboard lists them, and nothing drawn depends on them.
+
     **As land in 3D** its heights go into a mesh, since the formula of a surface can't yet read a field from point to point, nor
     can the rows that place copies:
 
@@ -513,9 +516,6 @@ class Field(AlongSamples):
         a, b, c, d = at[:-1, :-1], at[:-1, 1:], at[1:, 1:], at[1:, :-1]     # the corners of each cell, counter-clockwise
         land = P.Mesh(np.stack([x, y, .01 * relief(x, y)], -1).reshape(-1, 3), np.stack([a, b, c, a, c, d], -1).reshape(-1, 3),
                       normals="smooth", color_by=relief(x, y).ravel())
-
-    **Where the numbers are from** says `source="ETOPO 2022, NOAA"`, or a `P.Source`, and `unit="m"` what they are counted in, of
-    several columns `unit=dict(heat="K")`: the storyboard lists them, and nothing drawn depends on them.
 
     What changes with time is `P.Field.from_samples`."""
 
