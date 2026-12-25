@@ -183,8 +183,7 @@ TEST(ShaderStage, APaintIsCompiledForTheShapesThatWearIt) {
   const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
   ASSERT_TRUE(c && c->package()->baked()->shaders());
   EXPECT_EQ(c->package()->baked()->shaders()->Get(0)->point(), At::Paint);
-  EXPECT_NE(refused(worn("return float4(at.box / p.x, 0.0, 1.0);", 0)).find("SHADER_SOURCE look.slang:6 \"Hatch\" returns what is no number"), std::string::npos)
-      << refused(worn("return float4(at.box / p.x, 0.0, 1.0);", 0));
+  EXPECT_NE(refused(worn("return float4(at.box / p.x, 0.0, 1.0);", 0)).find("SHADER_SOURCE look.slang:6 \"Hatch\" returns what is no finite number, from a division"), std::string::npos);
 }
 
 TEST(ShaderStage, EachUseIsTriedWithItsOwnTextures) {

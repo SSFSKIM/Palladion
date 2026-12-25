@@ -61,7 +61,8 @@ class ImageStore {
   std::shared_ptr<Impl> impl_;
 };
 
-// The pixels that a draw's geometry can show in, x0, y0, x1, y1; nullopt: none. `px` takes it to pixels.
+// The pixels that a draw's geometry can show in, x0, y0, x1, y1; nullopt: none. `px` takes it to pixels, and its paint reaches
+// `more` of them past it; of a stroke whose reach is not said, the whole frame.
 std::optional<std::array<double, 4>> shown_box(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources, double more = 0);
 // A draw painted by an image, as paint_picture's. One that no pixel of the frame sees reads none of its copies.
 // What the shader that paints `draw` makes for it. Nullopt: nothing of the draw shows.

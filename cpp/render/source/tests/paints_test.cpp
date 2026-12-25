@@ -161,6 +161,19 @@ void flat(Scene& x) {
   x.paint(clears, true, kWarm, kCold, 0.1);
 }
 
+/// Shapes whose own coordinates are far from 0, which are drawn from a corner of theirs, a fill and a stroke.
+void distant(Scene& x) {
+  using V = schema::PathVerb;
+  for (const bool fill : {true, false}) {
+    const double at = fill ? 3000 : 5000;
+    const U n = x.s.path(x.view, eval::test::path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, {at, at, at + 3, at, at + 3, at + 2, at, at + 2}));
+    x.s.base(n, P::FillOpacity, constant({fill ? 1. : 0.}));
+    if (!fill) x.s.base(n, P::StrokeWidth, constant({0.4})), x.s.base(n, P::StrokeOpacity, constant({1}));
+    x.paint(n, fill, kWarm, kCold);
+    x.moves(n, {(fill ? -4 : 1) - at, -at - 1}, {(fill ? -3.5 : 1.5) - at, -at - 1});
+  }
+}
+
 /// Layers at distances of their own, that the camera goes past.
 void deep(Scene& x) {
   const auto layer = [&](double distance) {
@@ -211,6 +224,7 @@ class Paints : public ::testing::Test {
 constexpr U kWide = 320, kHigh = 180;
 
 TEST_F(Paints, OneThatIsAGradientIsTheEnginesWhereverItStands) { expect_the_gradient(By::Slide, flat, {kWide, kHigh, 1, 3}); }
+TEST_F(Paints, AShapeFarFromItsOwnOriginKeepsItsBox) { expect_the_gradient(By::Slide, distant, {kWide, kHigh, 1, 3}); }
 TEST_F(Paints, AMovingFrameIsBlurredAsAGradients) { expect_the_gradient(By::Slide, flat, {kWide, kHigh, 4, 2}); }
 TEST_F(Paints, LayersAtADistanceArePaintedToo) {
   if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";

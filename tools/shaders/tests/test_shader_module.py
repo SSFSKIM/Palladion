@@ -164,7 +164,7 @@ struct Hatch : IPaint {
     static float4 eval(HatchParams p, PaintPoint at, uint seed) {
         const float wave = 0.5 + 0.5 * sin(6.2831853 * (at.position.x + at.along) / p.period);
         const float4 room = lerp(at.sample(p.day, p.smp), at.sample(p.night, p.smp), saturate(length(at.position)));
-        return room * p.ink * lerp(0.5, wave, resolved(p.period, length(float2(at.positionX.x, at.positionY.x))));
+        return room * p.ink * lerp(0.5, wave, resolved(p.period, at.step));
     }
 }
 struct PaintPush { float4 ink; float4 at; float period; uint seed; Tex2D day, night; Sampler smp; DescriptorHandle<RWTexture2D<float4>> picture; };
@@ -172,14 +172,9 @@ struct PaintPush { float4 ink; float4 at; float period; uint seed; Tex2D day, ni
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csPaint(uint3 t : SV_DispatchThreadID) {
-    PaintPoint at = {};
-    at.position = g.at.xy + float2(t.xy) * float2(g.at.z, -g.at.z);
-    at.positionX = float2(g.at.z, 0.0);
-    at.positionY = float2(0.0, -g.at.z);
+    const float2 x = float2(g.at.z, 0.0), y = float2(0.0, -g.at.z), p = g.at.xy + float2(t.xy) * float2(g.at.z, -g.at.z);
+    PaintPoint at = PaintPoint(p, x, y, p, x, y);
     if (Hatch::reads == kReadsStroke) at.along = g.at.w;
-    at.box = at.position;
-    at.boxX = at.positionX;
-    at.boxY = at.positionY;
     g.picture[t.xy] = Hatch::eval({ g.ink, g.period, g.day, g.night, g.smp }, at, g.seed);
 }
 """

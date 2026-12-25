@@ -2003,10 +2003,11 @@ std::span<const Draw2> Writer::into_block() {
   for (std::size_t x = 0; x < made_.size(); ++x) {
     Draw2* d = new (at + x) Draw2(std::move(made_[x]));
     // What it shares from outside the block is let go with the block: a path (a memo's, a constant one's), the drawing at
-    // rest it lies on, and by its paint, which is its own and goes in the block too, a list of stops or a blurred picture.
+    // rest it lies on, what a shader paints it with, and by its paint, which is its own and goes in the block too, a list of stops
+    // or a blurred picture.
     const bool in_block = holds_nothing(d->geometry.path);
     if (in_block) unhashed_.push_back(d);
-    if ((d->geometry.path && !in_block) || d->rest) b.owns(d);
+    if ((d->geometry.path && !in_block) || d->rest || d->shader) b.owns(d);
     if (d->gradient) d->gradient = b.make(Gradient(*d->gradient));
     if (d->picture) d->picture = b.make(PictureUse(*d->picture));
     if (d->field) d->field = b.make(FieldUse(*d->field));
