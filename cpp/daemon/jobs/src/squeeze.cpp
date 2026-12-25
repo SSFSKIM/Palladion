@@ -1,0 +1,33 @@
+#include "squeeze.h"
+
+#include <cstdio>
+
+namespace palladion::daemon::jobs::detail {
+
+namespace {
+std::string gb(std::uint64_t bytes) {
+  char s[24];
+  std::snprintf(s, sizeof s, "%.1f", double(bytes) / 1e9);
+  return s;
+}
+}  // namespace
+
+std::optional<std::string> Squeeze::look(std::uint64_t limit, std::uint64_t bound, std::uint64_t used, Time now) {
+  // A device that others use a little leaves less than the limit too. Under half of it something large is there; and it is
+  // over only with some more than half, so that a figure that wavers is told once.
+  if (bound >= limit / 2 + (told_ ? limit / 8 : 0)) {
+    since_.reset();
+    if (!told_) return {};
+    told_ = false;
+    return "goes on: its frames have " + gb(bound) + " GB of the GPU's memory";
+  }
+  // Small frames may need no more than there is.
+  if (used <= bound - bound / 4) since_.reset();
+  else if (!since_) since_ = now;
+  if (told_ || !since_ || now - *since_ < kFor) return {};
+  told_ = true;
+  return "waits for memory: other programs hold so much of the GPU's that its frames share " + gb(bound) + " GB, not " +
+         gb(limit) + ", and fewer are drawn at once";
+}
+
+}  // namespace palladion::daemon::jobs::detail

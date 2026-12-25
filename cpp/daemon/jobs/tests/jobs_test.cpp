@@ -28,6 +28,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/keys.h"
 #include "palladion/scene/frame_program.h"
+#include "squeeze.h"
 
 namespace {
 
@@ -47,6 +48,29 @@ TEST(Jobs, APackagesSceneKeepsItsNameThroughEdits) {
   EXPECT_EQ(scene_name("/a/film.out/.film.intro.12.frame.pldn"), "/a/film.out/film.intro.pldn");
   for (const char* other : {"/a/.frame.pldn", "/a/.12.frame.pldn", "/a/..12.frame.pldn", "/a/.scene.x1.frame.pldn", "/a/scene.12.frame.pldn"})
     EXPECT_EQ(scene_name(other), other);
+}
+
+TEST(Jobs, AMasterShortOfOthersMemorySaysSoOnceAndOnceWhenItIsOver) {
+  using palladion::daemon::jobs::detail::Squeeze;
+  constexpr std::uint64_t kGb = 1000000000, kLimit = 12 * kGb;
+  const Squeeze::Time t{};
+  const auto s = [&](int k) { return t + std::chrono::seconds(k); };
+  Squeeze q;
+  EXPECT_FALSE(q.look(kLimit, 11 * kGb, 11 * kGb, s(0)));  // full, and by its own frames
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, kGb, s(5)));        // little, and enough for it
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(6)));
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, kGb, s(7)));        // for a moment
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(8)));
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(9)));
+  const auto told = q.look(kLimit, 2 * kGb, 2 * kGb, s(10));
+  ASSERT_TRUE(told);
+  EXPECT_NE(told->find("share 2.0 GB, not 12.0"), std::string::npos) << *told;
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(20)));
+  EXPECT_FALSE(q.look(kLimit, 13 * kGb / 2, 2 * kGb, s(21)));  // it wavers about half
+  const auto over = q.look(kLimit, 9 * kGb, 2 * kGb, s(22));
+  ASSERT_TRUE(over);
+  EXPECT_NE(over->find("goes on: its frames have 9.0 GB"), std::string::npos) << *over;
+  EXPECT_FALSE(q.look(kLimit, 9 * kGb, 2 * kGb, s(23)));
 }
 
 TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {

@@ -37,7 +37,7 @@ BUILD = build_id_of(DAEMON)
 
 def argv(rt, *command, sock=None, daemon=DAEMON, project="native", raw_project=None, hello=None, stall=None,
          start=None, replay=True, resources=(), zeros=(), payload_zeros=None, progress=None, progress_throw=None,
-         hold_after_throw=None, go=None, between=None, at_stop_expiry=None, out=None, daemon_args=()):
+         hold_after_throw=None, go=None, between=None, at_stop_expiry=None, out=None, notes=False, daemon_args=()):
     (rt.dir / project).mkdir(exist_ok=True)
     a = [PROBE, "--socket", str(sock or rt.socket), "--daemon", str(daemon), "--project", str(rt.dir / project)]
     for x in ("--test-jobs", "--idle-exit", "900", *daemon_args):
@@ -51,6 +51,8 @@ def argv(rt, *command, sock=None, daemon=DAEMON, project="native", raw_project=N
             a += [flag, str(v)]
     if not replay:
         a.append("--no-replay")
+    if notes:
+        a.append("--notes")
     for r in resources:
         a += ["--resource", r]
     for n in zeros:
@@ -475,6 +477,16 @@ def test_a_shutdown_that_loses_its_daemon_has_what_it_asked_for(rt):
 
 
 # ------------------------------------------------------------------ blocked and broken sends
+
+
+def test_what_the_daemon_says_of_a_running_job_reaches_a_client_that_asks(rt):
+    release = rt.dir / "release"
+    release.touch()
+    told = probe(rt, "call", "test.note", release, notes=True)
+    assert told["ok"] and [e for e in told["events"] if e.startswith("note")] == ["note: waits: for its release"], told
+    # One that doesn't ask gets none: after Started the first byte is its answer's.
+    assert probe(rt, "call", "test.note", release)["ok"]
+    assert rt.client(rt.roots("python")).call("test.note", str(release).encode(), deadline=WAIT).payload == b""
 
 
 def test_a_send_that_stops_making_progress_is_given_up_without_a_kill(rt):

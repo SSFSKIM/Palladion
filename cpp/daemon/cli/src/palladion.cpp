@@ -764,6 +764,7 @@ int main(int argc, char** argv) {
   }
   try {
     cli::ClientOptions o;
+    o.note = [&](const std::string& what) { std::fprintf(stderr, "palladion: %s: %s\n", a.command.c_str(), what.c_str()); };
     if (!a.package.empty())
       o.roots = cli::Roots::for_project(a.project.empty() ? project_of(a.package) : a.project,
                                         a.package.parent_path(), a.blob_root);

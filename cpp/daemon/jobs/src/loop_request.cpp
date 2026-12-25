@@ -349,8 +349,8 @@ Running::~Running() {
   // would be the next request's.
   if (!well) settle();
   engine.requestEnded();
-  const char* mine = by_.job;
-  by_.g.held.compare_exchange_strong(mine, nullptr);
+  const std::lock_guard l(by_.g.held.m);
+  if (by_.g.held.request == &by_) by_.g.held.request = nullptr;
 }
 
 loop::JobId Running::add(loop::EngineJob job) {
@@ -360,11 +360,13 @@ loop::JobId Running::add(loop::EngineJob job) {
     jobs_.push_back(job.spec.id = ++by_.g.last_job);
     for (const auto& s : job.spec.streams) by_.g.positions += s.positions;
   }
-  if (guarded) by_.g.held = by_.job;
+  if (guarded) {
+    const std::lock_guard l(by_.g.held.m);
+    by_.g.held.request = &by_;
+  }
   bool paused = false;
   engine.read([&](const loop::Core& c) { paused = c.loadPaused(); });
-  if (guarded && paused) std::fprintf(stderr, "palladiond: %s waits: the host's load is above PALLADION_LOAD_CEILING=%s\n",
-                                      by_.job, setting("PALLADION_LOAD_CEILING").c_str());
+  if (guarded && paused) by_.note("waits: the host's load is above PALLADION_LOAD_CEILING=" + setting("PALLADION_LOAD_CEILING"));
   engine.add(std::move(job));
   return jobs_.back();
 }
@@ -378,7 +380,12 @@ void Running::extend(loop::JobId id, std::uint32_t had, loop::StreamMore more) {
 }
 
 void Running::wait() {
-  while (!engine.wait(jobs_.back(), 1h)) {}
+  while (!engine.wait(jobs_.back(), 1s)) look();
+}
+
+void Running::look() {
+  const gpu::Budget& frames = by_.g.device->frameBudget();
+  if (const auto what = squeeze_.look(frames.limit(), frames.bound(), frames.used(), std::chrono::steady_clock::now())) by_.note(*what);
 }
 
 void Running::settle() {
@@ -554,10 +561,13 @@ loop::Engine& LoopRequest::engine() {
   loop::EngineOptions o;
   o.poolThreads = loop::defaultPoolThreads(loop::usableCpus());
   o.onLoadGuard = [&g = g](bool held, double load) {
-    if (const char* name = g.held)
-      std::fprintf(stderr, held ? "palladiond: %s waits: the host's load is %.1f, above PALLADION_LOAD_CEILING=%s\n"
-                                : "palladiond: %s goes on: the host's load is %.1f (PALLADION_LOAD_CEILING=%s)\n",
-                   name, load, setting("PALLADION_LOAD_CEILING").c_str());
+    const std::lock_guard l(g.held.m);
+    if (!g.held.request) return;
+    char now[32];
+    std::snprintf(now, sizeof now, "%.1f", load);
+    const std::string ceiling = "PALLADION_LOAD_CEILING=" + setting("PALLADION_LOAD_CEILING");
+    g.held.request->note(held ? "waits: the host's load is " + std::string(now) + ", above " + ceiling
+                              : "goes on: the host's load is " + std::string(now) + " (" + ceiling + ")");
   };
   g.positions = 0;
   g.engine = std::make_unique<loop::Engine>(*g.device, std::move(o));
@@ -571,6 +581,11 @@ bool LoopRequest::let_go() {
     left = std::exchange(g.last_request, {}) != std::chrono::steady_clock::time_point{};
   });
   return left;
+}
+
+void LoopRequest::note(const std::string& what) const {
+  std::fprintf(stderr, "palladiond: %s %s\n", job, what.c_str());
+  if (q.note) (*q.note)(what);
 }
 
 LoopRequest::~LoopRequest() {

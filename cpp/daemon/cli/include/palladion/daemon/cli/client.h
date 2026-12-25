@@ -69,6 +69,9 @@ struct ClientOptions {
   /// call: the connection is closed (a queued job is withdrawn; a started one runs on
   /// unanswered), nothing is sent again, and the exception propagates.
   std::function<void(const std::string&, std::uint64_t)> progress;
+  /// What the daemon says of the call that runs, for the person who waits (wire's Note): a clause whose subject is the job.
+  /// None are asked for where this is empty. One that throws abandons the call, as progress does.
+  std::function<void(const std::string&)> note;
   double start_timeout = 60, hello_timeout = 30, stall_timeout = 30;
   bool replay = true;
 };
