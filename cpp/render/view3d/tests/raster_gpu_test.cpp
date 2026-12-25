@@ -182,6 +182,7 @@ TEST(WholeLampsGpu, APanelFarOffIsASunAndADarkOneIsNothing) {
     Scene scene;
     bool fused;
     TailSort sort = TailSort::Serial;
+    bool tile = false;  // the layers in tile memory (tile.cpp)
   };
   const Case cases[] = {{"a sheet's back", {.back = true, .matte = true}, true},
                         {"a sheet's back", {.back = true, .matte = true}, false},
@@ -218,11 +219,15 @@ TEST(WholeLampsGpu, APanelFarOffIsASunAndADarkOneIsNothing) {
       for (const auto& [k, desc] : {std::pair<int, std::shared_ptr<const scene::FrameDescription>>{0, suns}, {1, panels_for(*suns)}, {2, dark}}) {
         Ask ask{.form = form, .width = width, .height = height, .steps = x.scene.steps, .fused = x.fused, .output = outputs_of(form)[0]};
         if (x.sort != TailSort::Serial) ask.view = tail_implementation(dev->deviceClass(), CountLinks::Granted, x.sort);
+        // The pools are learned by the member's name, and the frame's own choice would be the one with tile memory.
+        else if (x.scene.translucent || x.scene.glass || x.scene.pile) ask.view = std::string(view_implementation(dev->deviceClass(), CountLinks::Granted)) + (x.tile ? ".tile" : "");
         if (x.scene.pile) ask.pools = {{"nodes", A(width) * height * x.scene.pile}, {"tail32", 1}, {"tail128", 1}};
         for (std::size_t known = ~std::size_t(0); known != ask.pools.size();) {  // drawn again where a list's room was too small
+          ASSERT_LT(ask.pools.size(), 12u) << "its room is never enough";
           known = ask.pools.size();
           Frame f;
           ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, desc, meshes, store, ask, f));
+          if (x.tile) ASSERT_TRUE(f.ran().contains(ask.view));
           ASSERT_EQ(f.ran().contains(raster_output_id(form, dev->deviceClass())), x.fused);
           ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, seen[k], nullptr, &ask.pools));
         }
