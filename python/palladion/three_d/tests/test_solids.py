@@ -192,7 +192,7 @@ def test_a_side_of_a_solid_has_the_box_round_all_of_it():
     assert len(swept.submobjects) > 3 and {m.node.closed_box for m in swept.submobjects} == {(-2, -2, 0, 2, 2, 1)}
     tube = P.Curve3D([(0, 0, 0), (2, 0, 0), (2, 3, 0), (2, 3, 1)], thickness=.2)
     low, high = tube._points().min(0), tube._points().max(0)
-    assert sides(tube) == [(False, True)] and not tube.node.closed_box
+    assert tube.node.closed and not tube.node.closed_box
     scene = P.Scene()
     scene.add(tube)
     scene.play(P.Create(tube))

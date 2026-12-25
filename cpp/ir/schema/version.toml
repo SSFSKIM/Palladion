@@ -64,4 +64,4 @@
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
 # 68: a surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
 version = 68
-fingerprint = "0ad12d5ff780bf9b107155a6b775a0017c3469f83c3824106a4c4e442da13afe"
+fingerprint = "4145ae75016b6611162a609ba1dd05db13c5189fb9275e2c5e0c9e25c308d07a"

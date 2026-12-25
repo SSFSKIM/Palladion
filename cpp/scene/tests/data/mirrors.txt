@@ -58,7 +58,7 @@
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
 # C5 read (schema 68): a draw that shuts a space in is double-sided while the camera is in it at a step (eval/inside.h, which
 # both ask): writer.cpp decides it once the steps are taken, for its own draws and for a run that frames share (seen_run3).
-frame_snapshot.cpp	6ed7b2783ac4d2194c9d0cb55474cc74
+frame_snapshot.cpp	92bc733df704100527a855fe67a67e2c
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 static_path.cpp	37e057fe09b147004a6b972eba05d861
