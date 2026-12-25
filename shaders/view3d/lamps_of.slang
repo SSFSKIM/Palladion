@@ -7,7 +7,7 @@
 #include "shadows/arrives.slang"
 #include "shadows/many_arrives.slang"
 // VIEW_AROUND: a kernel of a frame with light from all round, which is apart so that another frame's pays nothing for it.
-#if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH)
+#if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH) || defined(VIEW_PAINTED)
 #define VIEW_ALL_ROUND
 #include "sky/parts.slang"
 #endif
@@ -69,7 +69,28 @@ struct FrontLit {
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
 static const uint kManyLit = 1u << 10;  // of Lit::kinds: the opaque surfaces', and the next bit the FrontLit's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
+// Of what an opaque surface `at` of pixel `p` scatters (x) and mirrors (y) of a lamp's light how much arrives; 1 of one that
+// does not cast.
+bool castsShares(Lit* lit, uint lamp) { return (lit->kinds & kManyLit) != 0u || lampPlace(lit->shares.where[lamp >> 2], lamp) != 0u; }
+float2 shareAt(Lit* lit, uint lamp, int2 p, Surface at) {
+    if ((lit->kinds & kManyLit) != 0u) {
+        const ManyKnown known = manyAt(lit->many, *lit->camera, p, at, surfacePoint(lit->camera, p, at));
+        return !at.lit ? 1.0 : hasLamp(known.lamps, lamp) ? known.share(lamp) : 0.0;
+    }
+    const uint place = lampPlace(lit->shares.where[lamp >> 2], lamp);
+    if (place == 0u || !at.lit) return 1.0;
+    return lampArrives(lit->shares.part[(place - 1u) / 3u], lit->shares.room, place, p, at);
+}
+// Which lamps are for a thing, a draw's number (light/reach.slang): asked by hasLamp.
+uint2 lampsFor(Lit* lit, uint thing) {
+    return lit->reach != 0u ? lampsThatLight((uint*)(uint64_t(lit->camera) + uint64_t(lit->reach)), thing) : uint2(~0u);
+}
+// VIEW_SUNS: a kernel of a frame of suns alone, which then reads no table and keeps few enough registers for more pixels at once.
+#ifdef VIEW_SUNS
+static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun;
+#else
 static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle | 1u << kLampSphere;
+#endif
 static const uint kConeLit = 1u << 7;   // of Lit::kinds: some ball is held to a cone
 // A pixel's two sides on a surface's plane, where a lamp asks for them; at grazing views 1 / .06 of the pixel at most.
 PixelOn pixelOn(Lit* lit, float3 at, float3 flat) {
@@ -130,7 +151,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
 #endif
     AroundLight* around = (AroundLight*)(lamps + lit->lamps);
     Lobe lobe = lobeOf(s);
-    if (round || lampsNeedShape(lit->kinds)) {
+    if (round || lampsNeedShape(lit->kinds & kLitLamps)) {
         const LobeTableAt table = { (uint4*)(around + (round ? 1 : 0)) };
         shapeLobe(lobe, s, table);
     }
@@ -140,8 +161,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
     const PixelOn pixel = pixelOn(lit, s.position, flat);
-    uint2 mine = arriving.lamps();
-    if (lit->reach != 0u) mine &= lampsThatLight((uint*)(uint64_t(lit->camera) + uint64_t(lit->reach)), thing);
+    uint2 mine = arriving.lamps() & lampsFor(lit, thing);
     mine &= uint2(lit->lamps >= 32u ? ~0u : (1u << lit->lamps) - 1u, lit->lamps >= 64u ? ~0u : lit->lamps > 32u ? (1u << (lit->lamps - 32u)) - 1u : 0u);
     while (any(mine != 0u)) {
         const uint k = nextLamp(mine);

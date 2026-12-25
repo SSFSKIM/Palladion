@@ -5,7 +5,7 @@
 static const uint kManySets = 8u;  // of things in lamps' way
 // The things in each set's way, by a pass's table: they have handles only as it is recorded.
 struct ManyScenes { DescriptorHandle<RaytracingAccelerationStructure> solid[kManySets], glass[kManySets]; uint* copied; };
-// ShadowFrame::many leads here; frame.h's Many. The lamps follow, as CastLamps, at every moment where they turn.
+// ShadowFrame::reach leads here; frame.h's Many. The lamps follow, as CastLamps, at every moment where they turn.
 struct ManyLamps {
     uint solids;        // of which of them there is one, a bit each
     uint gives;         // bytes from the frame to a ManyGives a lamp,
@@ -24,10 +24,16 @@ struct ManyGives {
 struct ManyThing {
     uint2 lights;    // the lamps that light it
     uint looks;      // its matte part's brightness, how much it mirrors straight on, and its roughness: eight bits each
-    uint tint;       // how coloured the light is that it scatters, beside what it mirrors: 0 to 255
+    uint tint;       // how coloured the light is that it scatters, beside what it mirrors: 0 to 255; and 256 for one that
+                     // answers light by colours of its own, which is asked from a lamp's side (ShadowFrame::answers)
 };
-ManyLamps* manyOf(ShadowFrame* f) { return (ManyLamps*)(uint64_t(f) + uint64_t(f->many)); }
+ManyLamps* manyOf(ShadowFrame* f) { return (ManyLamps*)(uint64_t(f) + uint64_t(f->reach)); }
 ManyGives givesOf(ShadowFrame* f, uint lamp) { return ((ManyGives*)(uint64_t(f) + uint64_t(manyOf(f)->gives)))[lamp]; }
+
+ManyThing thingOf(ShadowFrame* f, uint triangle) {
+    ManyLamps* m = manyOf(f);
+    return ((ManyThing*)(uint64_t(f) + uint64_t(m->things)))[drawIn((uint*)(uint64_t(f) + uint64_t(m->chunks)), triangle)];
+}
 
 // A surface as lamps' light meets it.
 struct Skin {
@@ -35,18 +41,17 @@ struct Skin {
     float nv, matte, mirrors, width;  // `width`: the lobe's, the square of the roughness
     float tint;
     uint2 lights;
+    bool both;
 };
 Skin skinOf(ShadowFrame* f, Surface s, float3 at) {
-    ManyLamps* m = manyOf(f);
-    uint* chunks = (uint*)(uint64_t(f) + uint64_t(m->chunks));
-    const ManyThing t = ((ManyThing*)(uint64_t(f) + uint64_t(m->things)))[drawIn(chunks, s.triangle)];
+    const ManyThing t = thingOf(f, s.triangle);
     Skin o;
     o.at = at, o.normal = s.normal;
     o.toEye = f->camera.perspective != 0.0 ? normalize(f->camera.origin - at) : -normalize(f->camera.ahead);
     o.nv = max(dot(o.normal, o.toEye), 1e-3);
     o.matte = float(t.looks & 255u) * (1.0 / 255.0), o.mirrors = float(t.looks >> 8 & 255u) * (1.0 / 255.0);
     const float rough = float(t.looks >> 16 & 255u) * (1.0 / 255.0);
-    o.width = max(rough * rough, .002), o.tint = float(t.tint) * (1.0 / 255.0);
+    o.width = max(rough * rough, .002), o.tint = float(t.tint & 255u) * (1.0 / 255.0), o.both = (t.tint >> 8 & 1u) != 0u;
     o.lights = s.lit ? t.lights : 0u;
     return o;
 }
@@ -70,6 +75,7 @@ float lets(ManyGives g, float3 way, float3 axis) {
 float2 partsOf(ShadowFrame* f, uint lamp, CastLamp l, Skin s) {
     if (!hasLamp(s.lights, lamp)) return 0.0;
     const ManyGives g = givesOf(f, lamp);
+    if (s.both && dot(l.kind == kCastSun ? -l.away : l.at - s.at, s.normal) < 0.0) s.normal = -s.normal;
     if (l.kind == kCastSun) {
         const float up = dot(s.normal, -l.away) + max(l.halfU, l.halfV);
         return up <= 0.0 ? 0.0 : g.light * min(up, 1.0) * sends(s, -l.away, max(l.halfU, l.halfV));

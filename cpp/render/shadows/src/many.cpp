@@ -6,6 +6,7 @@
 #include <string>
 
 #include "frame.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/render/light/lamps.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
@@ -199,19 +200,20 @@ Sizes sizes(const SizeContext& c) {
   return s;
 }
 
-float luminance(const std::array<float, 3>& c) { return .2126f * c[0] + .7152f * c[1] + .0722f * c[2]; }
-// What counts for the rays: not its luminance, by which a red or a blue lamp that colours a place would count for little.
+// What counts for the rays: not its brightness, by which a red or a blue lamp that colours a place would count for little.
 float counts(const std::array<float, 3>& c) { return .34f * c[0] + .46f * c[1] + .2f * c[2]; }
 
 Thing thing_of(const scene::Draw3& w, const scene::Scene3& s, U draw) {
   const std::uint64_t lights = s.lamps_of.empty() ? ~std::uint64_t(0) : s.lamps_at(draw).lights;
   const auto& m = w.material;
-  // One whose colour comes from images, a list, numbers or a shader is taken for light grey.
+  // One whose colour comes from images, a list, numbers or a shader is taken for light grey, and as coloured.
   const bool told = w.maps.empty() && !w.shader && !w.color_by && !w.vertex_colors;
-  const float grey = told ? luminance({m.base_color[0], m.base_color[1], m.base_color[2]}) : .5f, metal = m.metalness;
+  std::array<double, 3> base = {m.base_color[0], m.base_color[1], m.base_color[2]};
+  ir::turn_to_light(base);
   const auto byte = [](float v) { return U(std::clamp(v, 0.f, 1.f) * 255 + .5f); };
-  const float most = std::max({m.base_color[0], m.base_color[1], m.base_color[2]}), tint = told ? most > 0 ? 1 - std::min({m.base_color[0], m.base_color[1], m.base_color[2]}) / most : 0.f : .7f;
-  return {{U(lights), U(lights >> 32)}, byte(grey * (1 - metal)) | byte(.04f + (grey - .04f) * metal) << 8 | byte(m.roughness) << 16, byte(tint)};
+  const auto [least, most] = std::ranges::minmax(base);
+  const float grey = told ? float(ir::light_luminance(base)) : .5f, metal = m.metalness, tint = !told ? .7f : most > 0 ? float(1 - std::max(least, 0.) / most) : 0.f;
+  return {{U(lights), U(lights >> 32)}, byte(grey * (1 - metal)) | byte(.04f + (grey - .04f) * metal) << 8 | byte(m.roughness) << 16, byte(tint) | (scene::answers_light(w) ? 256 : 0)};
 }
 
 void upload(const CpuContext& c, const Rays& rays) {
@@ -275,6 +277,7 @@ void upload(const CpuContext& c, const Rays& rays) {
   std::memcpy(base + at.gives, gives.data(), sizeof(Gives) * lamps);
   std::vector<Thing> things(std::size_t(scene.draw_count) + 1);
   scene.each_draw([&](U i, const scene::Draw3& w) { things[i] = thing_of(w, scene, i); });
+  f.answers = std::ranges::any_of(things, [](const Thing& t) { return t.tint > 255; });
   things.back() = {{~0u, ~0u}, 128 | 10 << 8 | 128 << 16, 0};
   std::memcpy(base + at.things, things.data(), sizeof(Thing) * things.size());
   std::memcpy(base + at.chunks, chunks.data(), 4 * chunks.size());
@@ -282,7 +285,7 @@ void upload(const CpuContext& c, const Rays& rays) {
   for (U l = 0; l < lamps; ++l)
     for (const U draw : scene.lamps[l].stands_in) in[draw] |= std::uint64_t(1) << l;
   std::memcpy(base + at.insides, in.data(), 8 * in.size());
-  f.insides = U(at.insides), f.many = U(at.many);
+  f.insides = U(at.insides), f.reach = U(at.many);
 
   // The capacities as this instance has them, by what its slots came to.
   const ManyPlaces t = ManyPlaces::of(c.width, c.height);

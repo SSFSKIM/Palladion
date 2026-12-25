@@ -37,7 +37,7 @@ struct ManyAlone {
 static const uint kAlone = 3u << 30;  // in the second word of a surface's shares: the rest of it is the record's number
 
 struct ManyShares {
-    ManyTile* tiles;    // then of each block of 4 x 4 kBlockWords words, and the ManyAlones
+    ManyTile* tiles;    // then of each block of 4 x 4 kLampBlockWords words, and the ManyAlones
     uint2* rest;        // of pixels' other surfaces, by Surface::index
     DescriptorHandle<Texture2D<uint2>> first;  // of their first
     uint room;          // records of `rest`
@@ -47,7 +47,7 @@ struct ManyShares {
 };
 // Of a block: the surface that it remembers, its depth and its normal in 28 bits with its place, two bits each way, in the
 // upper four (15: none), and then of each lamp 0 where nothing is known, or 1 to 15 for none to all.
-static const uint kBlockWords = 10u;
+static const uint kLampBlockWords = 10u;
 
 // What a surface knows of its lamps. `lamps`: all that give it any light.
 struct ManyKnown {
@@ -97,7 +97,7 @@ void blocksAbout(uint* blocks, SurfaceCamera camera, uint2 count, int2 p, float3
     much = float4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
     [ForceUnroll] for (uint c = 0; c < 4; ++c) {
         const int2 b = clamp(corner + int2(c & 1u, c >> 1), 0, int2(count) - 1);
-        near[c] = blocks + kBlockWords * (uint(b.y) * count.x + uint(b.x));
+        near[c] = blocks + kLampBlockWords * (uint(b.y) * count.x + uint(b.x));
         const uint2 seen = uint2(near[c][0], near[c][1]);
         much[c] = seen.y >> 28 == 15u ? 0.0 : much[c] * liesAlike(at, flat, pixel, blockPoint(camera, b, seen), dot(fromOctahedral(seen.y & 0xfffffffu, 14), normal));
     }

@@ -129,7 +129,38 @@ struct FormReader {
     }
 };
 
-uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p) {
+// Linear light of an encoded sRGB value and back, both in [0, 1] (reads.h light_of, code_of).
+float lightOf(float v) {
+    const float high = ((((asfloat(0x3D74DF40u) * v - asfloat(0x3E76F7C9u)) * v + asfloat(0x3F1C8473u)) * v + asfloat(0x3F09F27Du)) * v + asfloat(0x3CF70692u)) * v +
+                       asfloat(0x3A84746Eu);
+    return v <= asfloat(0x3D25AEE6u) ? v * asfloat(0x3D9E8391u) : high;
+}
+float codeOf(float v) {
+    if (v <= asfloat(0x3B4D2E1Cu)) return v * asfloat(0x414EB852u);
+    const float r = inverseRoot(inverseRoot(v));
+    return min((((asfloat(0x3DA69051u) * r - asfloat(0x3EABC6DAu)) * r + asfloat(0x3F8FB408u)) * r + asfloat(0x3E48D7D9u)) * r - asfloat(0x3D84530Eu), 1.0f);
+}
+// The colour under a form's lights, of which each makes its own (reads.h Surface).
+struct Surface {
+    float3 b;
+    float s;
+    float alpha;
+    float3 times(float4 by) {
+        const float3 v = clamp(by.xyz * (b + by.w * s), float3(0.0f), float3(1.0f));
+        return float3(codeOf(v.x), codeOf(v.y), codeOf(v.z));
+    }
+};
+Surface surfaceOf(uint4 c) {
+    const float unit = asfloat(0x33800000u), alpha = float(c.w) * unit;  // 2^-24
+    const float per = c.w != 0u ? inverse(alpha) * unit : 0.0f;
+    const float3 b = float3(lightOf(min(float(c.x) * per, 1.0f)), lightOf(min(float(c.y) * per, 1.0f)), lightOf(min(float(c.z) * per, 1.0f)));
+    const float y = min((asfloat(0x40881062u) * b.x + asfloat(0x4164DD2Fu) * b.y) + asfloat(0x3FB8D4FEu) * b.z, 1.0f);
+    const Surface s = { b, y * y, alpha };
+    return s;
+}
+
+// `under`: the colour that the paint under the lights has there, with FORM_UNDER.
+uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint4 under) {
     uint* w = table + row.at();
     const float4 turn = asfloat(((uint4*)w)[FORM_TURN / 4]), back = asfloat(((uint4*)w)[FORM_BACK / 4]);
     const float2 start = asfloat(((uint4*)w)[FORM_FROM / 4].xy), out_ = float2(pixel);
@@ -169,6 +200,11 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p) {
     // What the own normal gains along the form's axes, less its part along itself.
     const float2 self = ((own.g.x * own.c.xy + own.g.y * own.c.yz) * per) * per;
     float4 sum = asfloat(((uint4*)w)[FORM_BASE / 4]);
+    Surface surface = { float3(0.0f), 0.0f, 0.0f };
+    if (w[FORM_UNDER] != 0u) {
+        surface = surfaceOf(under);
+        sum = float4(surface.times(asfloat(((uint4*)w)[FORM_SHADE / 4])) * surface.alpha, surface.alpha);
+    }
     uint4* lights = (uint4*)(w + w[FORM_LIGHTS]);
     const uint count = w[FORM_COUNT];
     [loop] for (uint k = 0u; k < count; ++k) {
@@ -194,11 +230,13 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p) {
         const float slope = lengthOf(float2(turn.x * g.x + turn.y * g.y, turn.z * g.x + turn.w * g.y));
         const float by = inverse(max(max(edge_[LIGHT_SOFTNESS % 4], 0.0f), max(slope * asfloat(0x3A800000u), asfloat(0x35800000u))));
         const EdgeEnds ends = { asfloat(fourth[LIGHT_PER % 4]), asfloat(fourth[LIGHT_START % 4]), asfloat(fourth[LIGHT_PLAIN % 4]) };
-        const float4 one = edgeColour(List(table + third[LIGHT_LIST % 4], what >> 8), ends, clamp((lamp[LIGHT_AT % 4] - q) * by, -1048576.0f, 1048576.0f),
+        float4 one = edgeColour(List(table + third[LIGHT_LIST % 4], what >> 8), ends, clamp((lamp[LIGHT_AT % 4] - q) * by, -1048576.0f, 1048576.0f),
                                       slope * by, edge_[LIGHT_GRAIN % 4] * grain);
+        // On the paint under it: as far as what it lies on covers, whose alpha stays.
+        if ((what & LIGHT_ON_BASE) != 0u) one.xyz = surface.times(asfloat(l[LIGHT_FACTOR / 4])) * (one.w * sum.w);
         const float much = share * kWhole, less = (what & LIGHT_ADD) != 0u ? 1.0f : 1.0f - much * one.w;
         sum.xyz = much * one.xyz + less * sum.xyz;
-        if ((what & LIGHT_ADD) == 0u) sum.w = much * one.w + less * sum.w;
+        if ((what & (LIGHT_ADD | LIGHT_ON_BASE)) == 0u) sum.w = much * one.w + less * sum.w;
     }
     const float alpha = (row.what() & PAINT_OPAQUE) != 0u ? 1.0f : clamp(sum.w, 0.0f, 1.0f);
     return fixed4Of(float4(clamp(sum.xyz, float3(0.0f), float3(alpha)), alpha) * asfloat(row.color));
