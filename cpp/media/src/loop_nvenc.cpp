@@ -779,7 +779,8 @@ public:
                 hold(q);
                 continue;
             }
-            if (static FILE* const dump = std::getenv("PLD_CELL_DUMP") ? std::fopen(std::getenv("PLD_CELL_DUMP"), "a") : nullptr) {
+            static FILE* const dump = std::getenv("PLD_CELL_DUMP") ? std::fopen(std::getenv("PLD_CELL_DUMP"), "a") : nullptr;
+            if (dump) {
                 const size_t bands = (encoder_->format().height + 15) / 16, places = (encoder_->format().width + 127) / 128;
                 std::string line = std::to_string(uintptr_t(this) & 0xffffff) + " " + std::to_string(first) + " " + std::to_string(o.count) + " " + std::to_string(cut || !any_) + " ";
                 char hex[8];
