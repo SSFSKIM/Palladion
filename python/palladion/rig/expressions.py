@@ -29,6 +29,14 @@ EXPRESSIONS: dict[str, dict] = {
     "in pain": {"brows": {"angry": .45, "sad": .45}, "eyes": "shut", "mouth": "snarl"},
     "crying": {"brows": {"sad": 1.1}, "eyes": "shut", "mouth": {"wail": .85}},
     "amazed": {"brows": {"up": .9}, "eyes": {"wide": .7}, "mouth": {"oh": .5, "grin": .35}},
+    # Of somebody who thinks, and feels two things at once.
+    "curious": {"right brow": {"up": .6}, "left brow": {"up": .25}, "eyes": {"wide": .25}, "mouth": {"smile": .2}},
+    "thinking": {"brows": {"low": .45}, "eyes": {"narrow": .35}, "mouth": {"press": .5, "frown": .15}},
+    "doubtful": {"right brow": {"low": .5}, "left brow": {"up": .6}, "eyes": {"narrow": .4}, "mouth": {"press": .35, "frown": .35}},
+    "hopeful": {"brows": {"afraid": .45}, "eyes": {"wide": .35}, "mouth": {"smile": .3}},
+    "awed": {"brows": {"up": .5, "afraid": .35}, "eyes": {"wide": .6}, "mouth": {"oh": .3}},
+    "moved": {"brows": {"sad": .75}, "eyes": {"wide": .1, "smile": .3}, "mouth": {"smile": .45, "press": .3}},
+    "relieved": {"brows": {"sad": .35}, "eyes": {"low": .35, "smile": .2}, "mouth": {"smile": .6}},
 }
 
 __all__ = ["EXPRESSIONS"]

@@ -83,6 +83,10 @@ WAYS = ("forward", "back", "up", "down", "in", "out")
 DOWN_FOR = {"blink": 0.0, "look x": 0.0, "look y": 0.0, "breath": 0.0}
 
 
+#: How far from the middle of a face what is looked at in it lies: its eyes and the corners of its mouth.
+_FACE_WIDE = .045
+
+
 class Follows:
     """The place of a thing of the scene, or a point said by values that change: numbers for a plain question, expressions for a scene."""
 
@@ -122,6 +126,7 @@ class Goal:
     being on wherever that goes, or what gives a point for seconds. `on`: the limb that is put there, if it isn't looked at."""
 
     passes = False  # whether a hand only comes by it, on its way round a thing
+    wide = 0.0  # of something looked at, how far from its middle the eyes wander on it, in the scene's units
 
     def __init__(self, at, on: str | None = None):
         from palladion.expr import Expr
@@ -310,7 +315,17 @@ class SolidControls(Controls):
             if at is None or isinstance(at, str):
                 raise ValueError("gaze: `by` is how far beside a thing or a point of the scene it looks, so say what it looks `at`")
             at = Follows(at, tuple(float(x) for x in v["by"])) if hasattr(at, "get_center") else tuple(a + b for a, b in zip(at, v["by"], strict=True))
-        return (None if at is None else Goal(at), None if head == "still" else float(head), bool(v.get("blink", True)))
+        return (None if at is None else self._seen(at), None if head == "still" else float(head), bool(v.get("blink", True)))
+
+    @staticmethod
+    def _seen(at):
+        """Something looked at. Eyes that stay on a face go from one eye of it to the other and to the mouth, and on a thing from place to place."""
+        goal = Goal(at)
+        if isinstance(goal.at, Follows) and hasattr(goal.at.of, "_stays"):
+            goal.wide = _FACE_WIDE
+        elif (half := goal.across()) is not None:
+            goal.wide = min(max(half), 1.5 * _FACE_WIDE)
+        return goal
 
     def _put(self, name, at, by, number) -> dict:
         """Something of the figure on a place. On a thing, and with nothing said of where, it is on that side of it that it comes from, and not in its

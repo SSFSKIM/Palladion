@@ -816,6 +816,8 @@ class Figure(Posable, SpaceHandle):
             told[w] = told.get(w, 0.0) + alive * breathes(t, F.seed)
             for c, v in shifts(t, F).items():
                 told[c] = told.get(c, 0.0) + alive * v
+            size = float(np.linalg.norm(self._stands_at()[0][:, 0]))
+            told |= {("gaze", ("wide", w[1])): w[1].wide / size for n, w in [*told] if n == "gaze" and isinstance(w, tuple) and w[0] == "eyes" and isinstance(w[1], Goal) and w[1].wide}
             told |= {("gaze", ("sway", k)): alive * v for k, v in enumerate(sways(t, F.seed))} | {("gaze", ("dart", k)): alive * v for k, v in enumerate(own[1:])}
             own = [("gaze", ("sway", 0)), ("gaze", ("sway", 1)), ("gaze", ("sway", 2)), *shifts(t, F)]
         else:

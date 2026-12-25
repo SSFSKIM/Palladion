@@ -27,10 +27,12 @@ _D = math.pi / 180
 REACH = 32, 22, 34
 #: How long a change takes at most unless an act says otherwise, and how much later than the eyes each part comes.
 WITHIN = {"eyes": .16, "brows": .30, "mouth": .42, "face": .30, "head": .60, "neck": .60, "chest": .75, "hips": .85, "hands": .60, ...: .60}
-OVERLAP = {"eyes": 0.0, "brows": .10, "mouth": .17, "head": .06, "neck": .06, "hands": .10}
+OVERLAP = {"eyes": 0.0, "brows": .08, "mouth": .15, "head": .14, "neck": .14, "hands": .10}
 #: What gives a hand weight: by how many seconds the body is ahead of it, how much of its way shoulder and chest go along, how far it bows upward (seconds squared
 #: a metre, for the square of its pace) and how far it hangs back at the wrist (radians for each length of the arm a second).
 LEADS, GOES, LIFTS, TRAILS, WEIGHT = .17, .08, .02, .13, .16
+#: How much further the small jumps of resting eyes go for each radian that half of what is looked at is wide.
+ROAMS = 50.0
 
 
 def turned(turn, nod, tilt, share=1.0):
@@ -706,7 +708,8 @@ class Figure:
         look = lambda k: values.get(("face", ("number", f"look {k}")), 0.0)  # noqa: E731
         yaw, pitch = toward(np.einsum("nji,nj->ni", H, T.unit(to)))
         side, high, low = self.reach
-        yaw, pitch = (v + m * look(k) + values.get(("gaze", ("dart", i)), 0.0) for i, (v, m, k) in enumerate(((yaw, side, "x"), (pitch, high, "y"))))
+        wander = 1.0 + ROAMS * far[:, 0] * sum((w * values.get(("gaze", ("wide", g)), 0.0) for g, w in goals.items() if g is not None), 0.0 * np.ones(n))  # over a face or a thing as large as it is seen
+        yaw, pitch = (v + m * look(k) + values.get(("gaze", ("dart", i)), 0.0) * wander for i, (v, m, k) in enumerate(((yaw, side, "x"), (pitch, high, "y"))))
         shut = np.clip(values.get(("face", ("number", "blink")), 0.0), 0.0, 1.0)  # under a lid that goes down an eye sinks too, so that half a blink shows no white alone
         pitch = pitch * (1 - .75 * shut) - .10 * shut
         yaw, pitch = _within(yaw, 1.08 * side, 1.08 * side), _within(pitch, 1.1 * low, 1.1 * high)
@@ -1213,7 +1216,7 @@ _FOUR = ("index", "middle", "ring", "pinky")
 
 
 def shifts(t, figure):
-    """How the rest of it is never quite still: the chest turns, nods and tilts by it, a hand held up drifts by hundredths of an arm, and the brows go up and down, by the names of what does."""
+    """How the rest of it is never quite still: the chest turns, nods and tilts by it, a hand held up drifts by hundredths of an arm, and brows, lower lids and lips give a little, by the names of what does."""
     seed = figure.seed
     hands = {("gaze", ("hand sway", h.split(" ")[0], k)): a * looks.sway(t, seed + 23 + 3 * i + k, f) for i, h in enumerate(figure._controls.hands) for k, (a, f) in enumerate(((.016, .7), (.012, .6), (.020, .8)))}
     for i, h in enumerate(figure._controls.hands):  # now and then the fingers lift, one after the other, and lie down again
@@ -1221,7 +1224,7 @@ def shifts(t, figure):
             lifts = np.minimum(np.maximum(looks.sway(t - .07 * (k if i else 3 - k), seed + 43 + i, 1.1) - .42, 0.0) / .3, 1.0)
             hands["gaze", ("finger unrest", h.split(" ")[0], k)] = .035 * looks.sway(t, seed + 47 + 5 * i + k, .6) - .13 * lifts * lifts
     return hands | {("gaze", ("chest sway", k)): a * looks.sway(t, seed + 11 + k, f) for k, (a, f) in enumerate(((.010, .5), (.007, .6), (.009, .4)))} | {
-        ("face", ("number", n)): a * looks.sway(t, seed + 17 + k, .7) for k, (n, a) in enumerate((("browInnerLiftLeft", .07), ("browInnerLiftRight", .06), ("browOuterUpLeft", .04), ("mouthPressLeft", .05))) if not figure._controls.lacks(n)}
+        ("face", ("number", n)): a * looks.sway(t, seed + 17 + k, .7) for k, (n, a) in enumerate((("browInnerLiftLeft", .10), ("browInnerLiftRight", .08), ("browOuterUpLeft", .06), ("mouthPressLeft", .07), ("eyeSquintLeft", .06), ("eyeSquintRight", .05))) if not figure._controls.lacks(n)}
 
 
 #: What of a mouth's shape is how open it is, which is the sounds' while it speaks.
@@ -1281,11 +1284,11 @@ def spoken(figure: "Figure", line, *, push: float = 1.0, beats: float = 1.0, eng
 
 
 def darts(seed, seconds):
-    """When eyes that rest on something jump by half a degree, every second or so, and to where."""
+    """When eyes that rest on something jump, every second or so, and to where: by half a degree on a point, and further on what is wide (`ROAMS`)."""
     rng, at, out = numpy.random.default_rng(seed + 7), 0.0, []
     while at < seconds:
         at += float(rng.gamma(3.0, .28)) + .25
-        out.append((at, *(rng.normal(0, 1, 2) * (.55 * _D, .30 * _D))))
+        out.append((at, *(np.clip(rng.normal(0, 1, 2), -2, 2) * (.55 * _D, .36 * _D))))
     return out
 
 
@@ -1486,6 +1489,7 @@ class Acting:
             for c, v in shifts(t, self.figure).items():
                 values[c] = values.get(c, 0.0) + self.alive * v
             values |= {("gaze", ("dart", i)): self.alive * v for i, v in enumerate(darting(self._darts, t))}
+            values |= {("gaze", ("wide", g)): g.wide for _, (g, _, _) in self.gaze.looks if g is not None and g.wide}
         for at, line in self.lines:
             speaks(values, line.at(t - at), [("gaze", ("sway", k)) for k in range(3)] + list(shifts(t, self.figure)) if self.alive else (), self.figure._controls.shapes["mouth"])
         return values
