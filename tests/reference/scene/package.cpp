@@ -404,6 +404,7 @@ const std::map<std::string, std::string>& may_leave_out() {
       {"curve-in-space", "lines in the world that face the viewer"},
       {"fading-lines", "surfaces with lines whose own opacity is another than stated: the package does not say what of it fades the lines"},
       {"frame-effect", "shaders over the whole frame"},
+      {"air", "light and mist in the air"},
   };
   return kinds;
 }
@@ -648,6 +649,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       }
       case schema::NodeKind::Density: {
         const schema::Density& d = *node.kind_as_Density();
+        if (choices.leave_out.contains("air")) {
+          refuse("air");
+          break;
+        }
         if (grouped[i]) {
           refuse("light or mist in a group that shows as one picture");
           break;

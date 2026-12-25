@@ -282,19 +282,26 @@ def test_light_and_mist_in_the_air(tmp_path):
         d.base_color, d.strength, d.opacity, d.translation, d.scale = color, strength, opacity, place, size
         return Mobject(d)
 
-    haze = density(kind="haze", color=(0.2, 0.4, 0.1), strength=0.2, opacity=0.5, size=7)
-    ball = density(kind="ball", color=(0.3, 0.1, 0.2), strength=2, opacity=0.5, place=(0, 0, 1.5), size=(.2, .2, .01))
+    def air():
+        return (density(kind="haze", color=(0.2, 0.4, 0.1), strength=0.2, opacity=0.5, size=7),
+                density(kind="ball", color=(0.3, 0.1, 0.2), strength=2, opacity=0.5, place=(0, 0, 1.5), size=(.2, .2, .01)))
+
     def seen(metres):
         through = math.exp(-0.1 * metres)
         return np.array([0.2, 0.4, 0.1]) * (1 - through) + 0.5 * 2 / math.pi * through
 
-    c = camera()
-    c.vertical_fov = 0.75
+    def wide():
+        c = camera()
+        c.vertical_fov = 0.75
+        return c
+
     corner = math.hypot(1, 2 ** .5 * 32 / 32.5 * math.tan(0.375))
-    _, picture, record = draw(tmp_path, sheet(), sun(), haze, ball, c, size=(65, 65), options=("--unchecked",))
+    _, picture, record = draw(tmp_path, sheet(), sun(), *air(), wide(), size=(65, 65), options=("--unchecked",))
     assert np.allclose(picture[0, 0], encoded(seen(3 * corner)), atol=1e-3), picture[0, 0]
     assert np.allclose(picture[32, 32], encoded(seen(3) + np.array([0.3, 0.1, 0.2]) * math.exp(-0.15)), atol=3e-3), picture[32, 32]
     assert record["air"] == {"light": 1, "mist": 1, "dims": "what is seen"} and record["left_out"] == {"gloss": 0}
+    _, picture, record = draw(tmp_path, sheet(), sun(), *air(), wide(), size=(65, 65), options=("--unchecked", "--leave-out", "air"))
+    assert np.allclose(picture[32, 32], encoded(np.full(3, 1 / math.pi)), atol=1e-3) and record["left_out"] == {"air": 2, "gloss": 0} and "air" not in record
     # A written puff that hides three quarters, and a glow over it, on nothing else.
     puff = density(kind="ball", covers=True, color=(0.8, 0.8, 0.8), opacity=0.75, domain="display", place=(0, 0, 1))
     glow = density(kind="halo", core=0.1, color=(0.5, 0.5, 0.5), domain="display", place=(0, 0, 2.2), size=.3)
