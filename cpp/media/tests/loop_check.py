@@ -642,14 +642,17 @@ def main() -> int:
         its, p3, log = daemon("barely")
         run("lint", packages["both"], env=its)
         run("daemon", "stop", env=its)
-        # A daemon that ends before a set is made leaves what its requests used.
-        its, p6, log = daemon("early", PALLADION_CACHE_DIR=str(scratch / "early"))
+        # A daemon that ends before a set is made leaves what its requests used, and NVIDIA's driver what it compiled in a
+        # folder that no other program's files push it out of (daemon/core/driver_cache.h).
+        its, p6, log = daemon("early", PALLADION_CACHE_DIR=str(scratch / "early"), XDG_CACHE_HOME=str(scratch / "user"))
         meanwhile &= first_picture("early", its).returncode == 0
         for _ in range(500):
             if sys.platform == "darwin" or any((scratch / "early/pipelines").glob("*.bin")):
                 break
             time.sleep(0.02)
         meanwhile &= sys.platform == "darwin" or any((scratch / "early/pipelines").glob("*.bin"))
+        if "driver=NVIDIA" in log.read_text() and not {"__GL_SHADER_DISK_CACHE", "__GL_SHADER_DISK_CACHE_PATH"} & {*os.environ}:
+            meanwhile &= any((scratch / "user/palladion/driver").rglob("*.bin"))
         run("daemon", "stop", env=its)
         daemons, without = [p, p2, p3, p5, p6], "not asked"
         if sys.platform != "darwin":  # where the system names the device, and no variable can take it away
