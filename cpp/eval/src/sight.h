@@ -142,7 +142,7 @@ class Seeing {
   Eye eye(const EvaluatedScene& scene) const;
   std::shared_ptr<const names::Solid> solid(std::uint32_t k, const EvaluatedScene& scene) const;
   std::vector<Cut> cuts(std::uint32_t node, const EvaluatedScene& scene) const;
-  std::vector<ir::Hash> rows_key(const NodePrep& copies, const EvaluatedScene& scene) const;
+  std::vector<ir::Hash> rows_key(std::uint32_t copies, const EvaluatedScene& scene) const;
   std::shared_ptr<const Placed> place(std::uint32_t k, const EvaluatedScene& scene, std::vector<ir::Hash> key) const;
   std::shared_ptr<const Placed> placed(std::uint32_t k, const EvaluatedScene& scene) const;
   Mat4 below_copies(std::uint32_t k, const EvaluatedScene& scene) const;

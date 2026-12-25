@@ -80,7 +80,7 @@ Words are text, or any flat object. `within=` is an area, the frame less a margi
 
 ## The record
 
-Schema 62 (`package.fbs` `Names`, `Name`, `NamePlace`, `NameStand`; the number is given at the merge; agreed with the package's writer on 2026-12-25). **No new node kind and no new read:** a name's values are the `Value` of plain Trackers, each with one `Planned` StepClip over the scene, whose samples the build's plan writes, one a frame. So every reader, key and still-frame test that knows Trackers and step samples serves names as it is.
+Schema 69 (`package.fbs` `Names`, `Name`, `NamePlace`, `NameStand`; the number is given at the merge; agreed with the package's writer on 2026-12-25). **No new node kind and no new read:** a name's values are the `Value` of plain Trackers, each with one `Planned` StepClip over the scene, whose samples the build's plan writes, one a frame. So every reader, key and still-frame test that knows Trackers and step samples serves names as it is.
 
 - `Composition.names` holds the sets in the order in which they are planned: a later one keeps clear of the earlier, never the other way round. A set says what it keeps clear of (`around`), where it stands (`Margins`, `Beside`, or `On` its place with no leader), its area and its distances.
 - A `Name` is the node that draws its words (their box is their size, and while they show they are needed), its Trackers (`at`: the middle of the words; `show`: the side and how much it shows) and its places.

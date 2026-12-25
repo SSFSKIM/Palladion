@@ -160,6 +160,39 @@ TEST(Names, AFrameAloneIsTheFilms) {
         EXPECT_EQ(value(one->evaluate(one->grid().frame_start(f)), t), value(two->evaluate(two->grid().frame_start(f)), t));
 }
 
+TEST(Names, WhatHasTimeOfItsOwnIsWhereItIsDrawn) {
+  const auto of = [](E e) {
+    auto r = std::make_unique<S::ExprRefT>();
+    r->outputs = {e.id};
+    return r;
+  };
+  Turning s(300, {{0, 0, 2}});
+  s.pkg->composition->nodes[s.cube]->shown_frame = of(floor(s.b.param(0) / 6.) * 6.);
+  const auto b = build(s);
+  ASSERT_TRUE(b && b->container);
+  const auto e = evaluator(*b);
+  int shown = 0;
+  for (std::int64_t f = 0; f < 300; ++f) {
+    const EvaluatedScene now = e->evaluate(e->grid().frame_start(f));
+    if (value(now, s.names[0].show)[1] <= .02) continue;
+    const double a = 2 * std::numbers::pi * double(f / 6 * 6) / 300;
+    EXPECT_NEAR(value(now, s.names[0].end)[0], 2 * std::sin(a) * 4 / std::tan(std::numbers::pi / 8) / (20 - 2 * std::cos(a)), 1e-6) << f;
+    ++shown;
+  }
+  EXPECT_GT(shown, 100);
+
+  // A wall by a formula, which leaves by the time and whose own time stands still.
+  for (const bool stands : {false, true}) {
+    Turning t(60, {{0, 0, 2}}, 0);
+    const std::uint32_t wall = t.surface(0, t.b.param(0) * 2. - 1. + t.b.time() * 20., t.b.param(1) - 1., t.b.constant(6));
+    if (stands) t.pkg->composition->nodes[wall]->own_time = of(t.b.constant(0));
+    const auto built = build(t);
+    ASSERT_TRUE(built && built->container);
+    const auto ev = evaluator(*built);
+    EXPECT_EQ(value(ev->evaluate(ev->grid().frame_start(45)), t.names[0].seen)[0], stands ? 0 : 1);
+  }
+}
+
 TEST(Names, WhatIsSeenThroughHidesNothing) {
   for (const double opacity : {1., .7, .3}) {
     Turning s(60, {{0, 0, 2}}, 0);

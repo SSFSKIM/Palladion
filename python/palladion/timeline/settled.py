@@ -198,7 +198,11 @@ class Cut:
             return record[key]
         if not t.captured:
             return None  # resolve live controls together, including those in captured boxes
+        if t.channel == "property" and "_follows" in t.node.__dict__:  # a figure's (`rig.reads.write`): nothing but its expressions
+            return X.lift(_components(t.node.base(t.node.property_names()[t.property]))[t.component])
         h = self.handles.get(id(t.node))
+        if h is None and getattr(type(owner := getattr(t.node, "_palladion_owner", None)), "_SETS_VALUES", False):
+            h = owner  # a figure, which its joints read for its place alone
         if h is None:
             raise _UNKNOWN
         start = self.state.state(h)
@@ -384,6 +388,6 @@ class Cut:
             for h, prop, result, style in self.writes:
                 self.state.settle_field(self.item, h, prop, result, style, self.reason)
             for h, kind, given, changes in self.casts:
-                restate(self.state.touch(h), kind, given, changes)
+                restate(self.state.touch(h), kind, given, changes, h)
             for placed in vars(self.item).get("_placed_in", ())[-1:]:  # what `place_in` leaves an object knowing
                 placed.settle(self.state, self.item.mobjects[0])

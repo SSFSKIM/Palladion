@@ -21,6 +21,9 @@ inline Frames stretches(const SceneEvaluator::Impl& e, const FrameGrid& grid, st
     for (std::int64_t n = 1; n < kShownCuts; ++n)
       if (const std::int64_t at = n * frames / kShownCuts; at > from && at < until) cuts.push_back(at);
   };
+  // The clips of a node with time of its own are not at the scene's instants.
+  if (!e.domains.empty() && e.domain_of[std::size_t(i)] != 0) finer(0, frames);
+  while (!e.domains.empty() && e.domain_of[std::size_t(i)] != 0) i = e.nodes[std::size_t(e.domains[e.domain_of[std::size_t(i)]].node)].parent;
   for (; i >= 0; i = e.nodes[std::size_t(i)].parent)
     for (const auto property : {schema::PropertyId::Visible, schema::PropertyId::Opacity}) {
       const NodePrep& p = e.nodes[std::size_t(i)];
