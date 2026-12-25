@@ -845,7 +845,7 @@ scene.play(marble.animate.set(grain=.3))
 
 - **It goes on any surface**: a solid, a `Mesh`, a `ParametricSurface`, `robot["head"].material = marble`. Many share one, and move with its values; `marble.copy()` goes its own way.
 - **Return `metalRough(colour, metal, roughness)`**, and where you like `.emitting(light)`, `.withNormal(direction)` and `.occluded(share)`.
-- **`at.own` is the place on the thing itself**, so a pattern moves and turns with it. A solid is made in one size and stretched: `own` runs over a ball from -1 to 1 whatever its radius. `at.position` is in the scene, `at.normal` faces the viewer, and `...X` and `...Y` are the change to the next pixel.
+- **`at.own` is the place on the thing itself**, so a pattern moves and turns with it. A solid is made in one size and stretched: `own` runs over a ball from -1 to 1 whatever its radius. `at.position` is in the scene, `at.normal` faces the viewer already, so never turn it round (`if (dot(n, e) < 0) n = -n` draws a dark line along outlines, where a round thing's normal leans a little past the viewer), and `...X` and `...Y` are the change to the next pixel.
 - **`reads = kReadsUv`** gives `at.uv`, and `at.sample(p.picture, p.smooth)` a picture by it; `at.tangentNormal(texel * 2 - 1)` turns a normal map's texel for `withNormal`.
 - **`at.base` is the surface's own `color=`**, so one material goes on many things, each in its colour: `P.Sphere(color=P.RED, material=clay)`, and `ball.animate.set_color(...)` moves it.
 - It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. Where it does not read `at.base`, a `color=` beside it is the one colour of the light it throws on its neighbours. It cannot cut holes, move the surface or let light through, so it comes on by `GrowFromCenter`, not `FadeIn`. It is drawn on Linux so far.
@@ -878,8 +878,8 @@ struct Hatched : IPaintedSurface {
         const float3 along = float3(2.0 / p.gap);
         const float across = abs(frac(0.5 * dot(at.own, along)) * 2.0 - 1.0);
         const Amount from = Amount(across, float2(dot(at.ownX, along), dot(at.ownY, along)));  // how it changes to the next pixel
-        const float line = step(shade - from, 0.0, 0.05);
-        return shown(lerp(p.paper, p.ink, line));
+        const float line = step(shade - from, 0.0, 0.05), seen = resolved(2.0, from.change);  // finer than pixels, lines are a tone
+        return shown(lerp(p.paper, p.ink, lerp(shade.value, line, seen)));
     }
 };
 ```
