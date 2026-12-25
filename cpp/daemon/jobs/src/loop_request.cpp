@@ -596,9 +596,9 @@ LoopRequest::~LoopRequest() {
 }
 
 std::uint32_t LoopRequest::widest_window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
-std::uint32_t LoopRequest::window() const {
-  constexpr std::uint32_t kBlurred = 4;  // of 4, 8 and 16 the best on an L4, and at a film's cuts as good
-  return how.two_views && (!how.only_3d || draws_3d_) ? std::min(kBlurred, widest_window()) : widest_window();
+std::uint32_t LoopRequest::begun() const {
+  constexpr std::uint32_t kBlurred = 4;  // on an L4, with a film's encoding, faster than more
+  return how.two_views && (!how.only_3d || draws_3d_) ? kBlurred : 0;
 }
 
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobSource> from, std::uint32_t positions,
@@ -609,7 +609,8 @@ loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobS
   out.pipelines = by.pipelines;
   out.renderEpoch = by.epoch;
   out.spec.cls = cls;
-  out.spec.window = std::min(window(), positions);
+  out.spec.window = std::min(widest_window(), positions);
+  out.begun = begun();
   out.spec.streams.push_back({positions, 0});
   out.source = std::move(from);
   out.sinks.push_back(std::move(sink));

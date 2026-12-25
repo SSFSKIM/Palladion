@@ -3899,7 +3899,7 @@ TEST(TraceLoop, AShotsFirstFrameGoesAheadOfItsWindow) {
     return out;
   };
   for (const bool light : {false, true}) {
-    const Ran without = run(Told::Never, light, 0);
+    const Ran without = run(Told::Never, light, 0, Mutation::BeginsPastEnough);
     EXPECT_GT(without.redrawn.size(), 2u) << "nothing here to spare a film";
     for (const auto& [told, frames] : {std::pair{Told::First, 0u}, {Told::Later, 0u}, {Told::First, 3u}}) {
       SCOPED_TRACE((light ? "light frames before, " : "") + std::to_string(int(told)) + ", room for " + std::to_string(frames));
@@ -4157,6 +4157,7 @@ struct FoldRig {
   std::vector<Made> made;
   Rig r;
   std::uint32_t steps;
+  std::uint32_t begun = 0;  // EngineJob::begun
 
   FoldRig(const std::map<std::uint32_t, std::uint64_t>& members, gpu::DeviceOptions device = {},
           const std::function<void(EngineOptions&)>& f = {}, std::uint32_t steps = 4)
@@ -4212,6 +4213,7 @@ struct FoldRig {
     EngineJob j = jobAt(r, id, cls, 64, positions, window, sink);
     j.preset = std::make_shared<const graph::ResolvedPreset>(r.w.preset({}, steps));
     j.estimateNs = estimateNs;
+    j.begun = begun;
     if (!stepsAt) stepsAt = [this](std::uint32_t) { return steps; };
     j.source = std::make_shared<ShotSource>(r, *j.preset, stepsAt, positions, kMoving, kMoving);
     r.engine->add(std::move(j));
@@ -4311,7 +4313,7 @@ TEST(TraceLoop, AJobTakesTheMostViewsThatFit) {
 TEST(TraceLoop, AFastFrameNeedsMoreOfThemAtOnce) {
   const std::map<std::uint32_t, std::uint64_t> members{{8, 4 * kMiB}};
   const std::uint64_t need = needWith(8, 4 * kMiB);
-  for (const auto& [ns, member] : {std::pair{10'000'000u, ".views8"}, std::pair{4'000'000u, ""}, std::pair{5'000'000u, ".views8"}}) {
+  for (const auto& [ns, member] : {std::pair{10'000'000u, ".views8"}, std::pair{500'000u, ""}, std::pair{5'000'000u, ".views8"}}) {
     FoldRig w(members, frameBudget(3 * need));
     EXPECT_EQ(w.run(6, 6, Class::Master, ns), Failure::None);
     EXPECT_EQ(w.members(), Members{member}) << ns;
@@ -4323,6 +4325,34 @@ TEST(TraceLoop, AFastFrameNeedsMoreOfThemAtOnce) {
   const auto down = std::ranges::find(w.made, "", &FoldRig::Made::member);
   EXPECT_LE(std::count_if(down, w.made.end(), [](const auto& x) { return x.member == ".views8"; }), 2)
       << "more than the other pool threads had under way";
+}
+
+// The GPU stands still at a frame in the middle of a wide window. Where each takes it 20 ms, one more is made meanwhile, and
+// where each takes a tenth of one, many are, unless the job bounds them.
+TEST(TraceLoop, NoMoreFramesAreMadeThanKeepTheGpuBusy) {
+  constexpr std::uint32_t kStands = 12, kWindow = 16;
+  const auto made = [=](std::uint64_t frameNs, std::uint32_t enough, std::uint32_t begun = 0) {
+    FoldRig w({});
+    w.begun = begun;
+    std::uint32_t frames = 0, most = 0;
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+      if (frames++ == kStands) {
+        const auto behind = [&] {
+          std::lock_guard l(w.m);
+          for (const FoldRig::Made& x : w.made) most = std::max(most, x.pos - std::min(x.pos, kStands));
+          return most;
+        };
+        if (enough) within(10s, [&] { return behind() >= enough; });
+        else std::this_thread::sleep_for(300ms), behind();
+      }
+      return Decision{};
+    };
+    EXPECT_EQ(w.run(40, kWindow, Class::Master, frameNs), Failure::None);
+    return most;
+  };
+  EXPECT_EQ(made(20'000'000, 0), 1u);
+  EXPECT_GE(made(100'000, kWindow / 2), kWindow / 2);
+  EXPECT_EQ(made(100'000, 0, 4), 3u);
 }
 
 // A master counts on the budget less the reserve that stands for edits, an edit on that reserve. Its frames need the same:

@@ -407,6 +407,45 @@ TEST(Mutant, WindowOpensAtOnce) { expectRed(firstAlone(false), Mutation::WindowO
 TEST(Mutant, WindowOpensAtSubmit) { expectRed(firstAlone(false), Mutation::WindowOpensAtSubmit, "window:"); }
 TEST(Mutant, WindowOpensAtRetry) { expectRed(firstAlone(false), Mutation::WindowOpensAtRetry, "window:"); }
 
+// enough (Event::enough): how many frames keep the GPU busy falls while more of them are under way, or rises again. A frame
+// begins only where fewer than that before it are unfinished; what is under way stays, and so does the winner's turn beside
+// an edit. A cut's frames are of another shape, which nothing has told of yet. The streams of a class share the count, of one job
+// (streams) or of two (jobs).
+WorldConfig enough(const std::string& what) {
+  const bool edit = what == "edit";
+  WorldConfig w = world("enough/" + what, edit ? 2 : 3);
+  w.core.firstAlone = !edit;  // the engine's: the first frame tells before others begin
+  w.core.untold = 1;
+  JobPlan j = job(1, edit ? 2 : 3, 1, 0, what == "falls" ? 2 : 3);
+  for (std::uint32_t p = 0; p < j.positions.size(); ++p) {
+    j.positions[p].enough = what == "cut" || edit || (p == 0) == (what == "falls") ? 3 : 1;
+    j.positions[p].shape = what == "cut" && p > 0;
+  }
+  if (what == "streams" || what == "jobs") {
+    j = job(1, 2, 1, 0, 2);
+    if (what == "streams") j.spec.streams.push_back(StreamSpec{1, 0});
+    else w.jobs.push_back(job(2, 1, 1, 0, 2));
+    w.core.untold = w.begunAtMost = 2;
+    w.core.firstAlone = false;
+  }
+  w.jobs.push_back(j);
+  if (edit) w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+TEST(Model, NoMoreFramesBeginThanKeepTheGpuBusy) {
+  for (const std::string what : {"falls", "rises", "cut", "edit", "streams", "jobs"}) {
+    SCOPED_TRACE(what);
+    const Result r = run(enough(what));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_GT(r.witness.heldByEnough, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{what == "edit" || what == "jobs" ? "none;none;" : "none;"});
+  }
+}
+TEST(Mutant, EnoughForEachStream) { expectRed(enough("streams"), Mutation::EnoughForEachStream, "window:"); }
+TEST(Mutant, EnoughForEachJob) { expectRed(enough("jobs"), Mutation::EnoughForEachStream, "window:"); }
+TEST(Mutant, BeginsPastEnough) { expectRed(enough("rises"), Mutation::BeginsPastEnough, "window:"); }
+
 // frame-waits (Config::mastersAhead, the engine's setting): frames of 3 against a T_q of 4, so that T_q alone sends one
 // at a time. One waits behind the one that runs, and never two (three); a copy goes ahead likewise, one of 5 alone (copy);
 // and beside an edit (edit), or before the quiet after it is over (quiet), T_q alone decides. Each explored from the

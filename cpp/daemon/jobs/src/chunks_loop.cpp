@@ -501,7 +501,8 @@ class LoopChunks final : public ChunkPath {
         return run.extend(s.id, had, {.positions = s.positions, .starts = std::move(starts)});
       }
       loop::EngineJob job = job_of(by, s.film, s.positions, s.sink);
-      job.spec.window = by_.window();
+      job.spec.window = LoopRequest::widest_window();
+      job.begun = by_.begun();
       job.spec.streams[0].open = true;
       s.id = run.add(std::move(job));
     };
