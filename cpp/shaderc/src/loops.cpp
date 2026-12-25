@@ -888,7 +888,7 @@ class Loops {
       std::snprintf(s, sizeof s, "takes up to %.2g operations at one pixel, with each loop at its limit, and may take %.0g; lower the limits of the loops round this line", all, Work::kMost);
       out_.faults.push_back({place, s});
     } else {
-      std::snprintf(s, sizeof s, "takes %.2g operations at one pixel if each loop runs to its limit, most of them here. What a frame takes is not known from that: it goes by how far the loops do run, often a small part. A Mac goes by the limits, and refuses a frame too wide for them: no higher than the loops need is best", all);
+      std::snprintf(s, sizeof s, "takes up to %.2g operations at one pixel, with each loop at its limit, most of them here. What a frame takes is not known from that: it goes by how far the loops do run, often a small part. A Mac goes by the limits, and refuses a frame too wide for them: limits no higher than the loops need keep it from that", all);
       out_.advice.push_back({place, s});
     }
   }

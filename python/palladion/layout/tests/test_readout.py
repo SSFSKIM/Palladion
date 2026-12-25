@@ -89,7 +89,7 @@ def test_nothing_in_the_line_moves_but_with_the_count_of_the_digits(films):  # n
 def test_a_number_in_a_line_is_set_as_one_equation_would_set_it(value, more):
     """Its glyphs stand to one another as the build sets the same string, with no arrangement of Manim's."""
     v = P.ValueTracker(value)
-    n = number(v.value, -5000, 5000, **more)
+    n = number(v.value, -5000, 5000, mob_class=P.MathTex, **more)
     P.Readout("is ", n, " so")
     whole = P.DecimalNumber(value, font_size=36, **{"num_decimal_places": 1, **more})
     em, src = whole.node.style.font_size, whole.node.source.encode()

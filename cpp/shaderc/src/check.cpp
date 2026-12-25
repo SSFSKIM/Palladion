@@ -547,8 +547,8 @@ class Check {
       if (each > Work::kAdvised) {
         char took[16];
         std::snprintf(took, sizeof took, "%.2g", each);
-        say({{}, "takes " + std::string(took) + " operations for each pixel of a 1920 x 1080 frame in its " + std::to_string(all->each.size()) + " passes, if each loop runs to its limit" +
-                     (each > Work::kMost ? ", which no GPU draws in a time worth waiting for" : ". What a frame takes is not known from that: it goes by how far the loops do run, often a small part") + "; fewer passes, or smaller ones, take less"},
+        say({{}, "takes up to " + std::string(took) + " operations for each pixel of a 1920 x 1080 frame in its " + std::to_string(all->each.size()) + " passes, " +
+                     (each > Work::kMost ? "which no GPU draws in a time worth waiting for" : "with each loop at its limit. What a frame takes is not known from that: it goes by how far the loops do run, often a small part") + "; fewer passes, or smaller ones, take less"},
             with.empty() ? "" : "with " + with, each > Work::kMost);
         if (each > Work::kMost) return false;
       }

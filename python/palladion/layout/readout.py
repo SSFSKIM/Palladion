@@ -29,6 +29,7 @@ from palladion.mobject.owner import Owner
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import fold, is_expr
 from palladion.tex.following import FEATURES
+from palladion.tex.mathtex import EM_PER_FONT_SIZE as EQUATION_EM
 from palladion.tex.numbers import DecimalNumber
 from palladion.text import Text
 from palladion.text.text import EM_PER_FONT_SIZE, _typeface
@@ -61,9 +62,9 @@ class Readout(Owner):
     are the parts, each animated by itself; to change a value animate the tracker it reads.
 
     Words, numbers and units are of one piece: a number has the face and the size of the words, but for what it was
-    given of its own, `font=` or `font_size=`. The words take `font`, `weight` and `slant` as `P.Text` does. They are of
-    `font_size`, or as large as the first part that has a size of its own. A number whose unit only an equation can write
-    keeps the look of an equation, and so do all where the line has no words. `color` is the line's: the
+    given of its own, `font=` or `font_size=`. The words take `font`, `weight` and `slant` as `P.Text` does, and are of
+    `font_size` or, without it, as large as the first number, equation or text that has a size of its own. A number whose
+    unit only an equation can write keeps the look of an equation, and so do all where the line has no words. `color` is the line's: the
     words', and that of each number and equation that is given none (is white)."""
 
     _VECTOR = True
@@ -74,13 +75,12 @@ class Readout(Owner):
             raise ValueError('P.Readout needs its parts: P.Readout("speed ", P.DecimalNumber(v.value, value_range=(0, 9)))')
         for p in parts:
             _check(p)
-        numbers = [p for p in parts if isinstance(p, DecimalNumber)]
+        size = font_size or next((_size_beside(p) * (_scene_scale(p) or 1.) for p in sorted(
+            (p for p in parts if isinstance(p, Typeset)), key=lambda p: not _says_size(p))), 48)
         words = _words_of(parts, text)
-        faces = {id(n): n._face_among_words(words) for n in numbers}
-        size = font_size or next((_size_beside(p, faces.get(id(p))) for p in (*filter(_says_size, parts), *numbers)), 48)
-        for n in numbers:
-            as_text = faces[id(n)] is not None or n._KIND == "text" or font_size is not None and words is None
-            n._set_among_words(None if _says_size(n) else size if as_text else size / EQUATION, faces[id(n)])
+        for n in parts:
+            if isinstance(n, DecimalNumber):
+                n._set_among_words(*_as_words(n, words, font_size, size))
         written = [p if isinstance(p, Mobject) or not p.strip() else
                    Text(p.strip(), font_size=size, color=color, **text) for p in parts]
         if color is not None:
@@ -250,14 +250,27 @@ def _words_of(parts, text: dict) -> dict | None:
 
 def _says_size(p) -> bool:
     """Whether a part has a size of its own: a number has one that was given or changed."""
-    return isinstance(p, Typeset) and (not isinstance(p, DecimalNumber) or p._sized or (_scene_scale(p) or 1.) != 1.)
+    return not isinstance(p, DecimalNumber) or p._sized or (_scene_scale(p) or 1.) != 1.
 
 
-def _size_beside(p, face=None) -> float:
-    """The font size of words as large as `p`, which gets the words' `face` where that is given: digits of a text's font
-    stand higher than an equation's of the same em."""
-    em = p.node.style.font_size * (_scene_scale(p) or 1.)
-    return (em if face is not None or p._KIND == "text" else EQUATION * em) / EM_PER_FONT_SIZE
+def _size_beside(p) -> float:
+    """The font size of words as large as `p`, but for its scale: digits of a text's font stand higher than an equation's
+    of the same em."""
+    em = p.node.style.font_size
+    return (em if p._KIND == "text" else EQUATION * em) / EM_PER_FONT_SIZE
+
+
+def _as_words(n, words: dict | None, given: float | None, size: float) -> tuple[float | None, dict | None]:
+    """The size and the face that a number of the line gets, None for what it keeps: the words' `size`, and its own where it
+    has one. That is counted as theirs is where the line's was `given`; else it stays as large as it looks."""
+    face = n._face_among_words(words)
+    if face is None and n._KIND != "text":  # an equation
+        if n._sized or not given and _says_size(n):
+            return None, None
+        return (given if given and words is None else size * EM_PER_FONT_SIZE / EQUATION / EQUATION_EM), None
+    if given:
+        return (n._font_size if n._sized else given), face
+    return (_size_beside(n) if _says_size(n) else size), face
 
 
 def _space(parts) -> float:

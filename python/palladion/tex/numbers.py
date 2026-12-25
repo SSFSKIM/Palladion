@@ -102,7 +102,7 @@ from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import _guard_edit, is_taken, is_view, settling, take_with
 from palladion.mobject.tracker import ValueTracker
-from palladion.text.text import EM_PER_FONT_SIZE, Text, text_style
+from palladion.text.text import Text, text_style
 from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
 from palladion.theme.default import current_theme
 from palladion.theme.fonts import font_of
@@ -112,7 +112,7 @@ from .arrangement import GLYPHS, digit_cell, lay_even, lay_out
 from .digits import (EXPRESSIONS, MAX_DIGITS, NUMBERS, NumberFormat, check_range, digits_needed, rounded,
                      slots_for_range)
 from .following import CHOICE, FEATURES, TEXT, TrackerRegisters, compose, group, words
-from .mathtex import MathTex, SingleStringMathTex, _part_finder
+from .mathtex import EM_PER_FONT_SIZE, MathTex, SingleStringMathTex, _part_finder
 from .parts import TexGlyph, TexSelection
 from .resolution import resolve
 from .source import Source
