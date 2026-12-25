@@ -273,10 +273,42 @@ TEST(SharedMemory, ATextureThatTakesOverBeginsBehindThoseWhoHadItsBytes) {
     a.frame->release();
 }
 
-// Random graphs with slots of many sizes: what need says is what record takes, no two slots that live at once meet, and a
-// frame that holds two graphs one after another places both.
+// What need says is what record takes, no two slots that live at once meet; what sharing saves of them side by side.
+uint64_t judgeLayer(const PassGraph& g, bool queue, DeviceClass c) {
+    Fixture f(queue, true, c);
+    const Reservation need = f.d().need(g), apart = needOf(g, c), least = leastOf(g, c);
+    EXPECT_LE(need.scratch + need.queueScratch, apart.scratch);
+    EXPECT_LE(need.textures + need.queueTextures, apart.textures);
+    EXPECT_GE(need.scratch + need.queueScratch, least.scratch);
+    EXPECT_GE(need.textures + need.queueTextures, least.textures);
+    Admission a = f.d().admit(f.d().frameBudget(), need);
+    EXPECT_TRUE(a.frame) << a.what;
+    if (!a.frame) return 0;
+    const uint64_t used = f.d().frameBudget().used();
+    auto r = f.record(a.frame, g);
+    EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(f.d().frameBudget().used(), used) << "record took more than need says";
+    const auto at = f.places(r);
+    std::vector<int> first(g.slots.size(), -1), last(g.slots.size(), -1);
+    for (uint32_t p = 0; p < g.passes.size(); ++p)
+        for (uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) {
+            const uint32_t s = g.uses[i].slot;
+            if (first[s] < 0) first[s] = int(p);
+            last[s] = int(p);
+        }
+    const auto size = [&](uint32_t s) { return g.slots[s].kind == SlotKind::Texture ? textureBytes(g.slots[s].texture) : g.slots[s].bytes; };
+    for (uint32_t s = 0; s < g.slots.size(); ++s)
+        for (uint32_t u = s + 1; u < g.slots.size(); ++u) {
+            if (!at[s].buffer || at[s].buffer != at[u].buffer) continue;
+            if (at[s].offset >= at[u].offset + size(u) || at[u].offset >= at[s].offset + size(s)) continue;
+            EXPECT_TRUE(shares(g.slots[s]) && shares(g.slots[u])) << "slots " << s << " and " << u;
+            EXPECT_TRUE(last[s] < first[u] || last[u] < first[s]) << "slots " << s << " and " << u << " live at once";
+        }
+    a.frame->release();
+    return apart.scratch + apart.textures - need.scratch - need.queueScratch - need.textures - need.queueTextures;
+}
+
 TEST(SharedMemory, RandomGraphsTakeWhatNeedSays) {
-    uint64_t shared = 0;
     for (const bool queue : {false, true})
         for (const DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
             for (uint32_t seed = 1; seed <= 300; ++seed) {
@@ -288,36 +320,31 @@ TEST(SharedMemory, RandomGraphsTakeWhatNeedSays) {
                 for (SlotDecl& s : g.slots)
                     if (s.kind == SlotKind::Bytes && s.memory == Memory::Scratch) s.bytes = 1 + rng() % (64 * KiB);
                 g.pieces = rng() % 2;
-                Fixture f(queue, true, c);
-                const Reservation need = f.d().need(g), apart = needOf(g, c);
-                EXPECT_LE(need.scratch + need.queueScratch, apart.scratch);
-                EXPECT_LE(need.textures + need.queueTextures, apart.textures);
-                shared += apart.scratch + apart.textures - need.scratch - need.queueScratch - need.textures - need.queueTextures;
-                Admission a = f.d().admit(f.d().frameBudget(), need);
-                ASSERT_TRUE(a.frame) << a.what;
-                const uint64_t used = f.d().frameBudget().used();
-                auto r = f.record(a.frame, g);
-                ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
-                EXPECT_EQ(f.d().frameBudget().used(), used) << "record took more than need says";
-                const auto at = f.places(r);
-                std::vector<int> first(g.slots.size(), -1), last(g.slots.size(), -1);
-                for (uint32_t p = 0; p < g.passes.size(); ++p)
-                    for (uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) {
-                        const uint32_t s = g.uses[i].slot;
-                        if (first[s] < 0) first[s] = int(p);
-                        last[s] = int(p);
-                    }
-                const auto size = [&](uint32_t s) { return g.slots[s].kind == SlotKind::Texture ? textureBytes(g.slots[s].texture) : g.slots[s].bytes; };
-                for (uint32_t s = 0; s < g.slots.size(); ++s)
-                    for (uint32_t u = s + 1; u < g.slots.size(); ++u) {
-                        if (!at[s].buffer || at[s].buffer != at[u].buffer) continue;
-                        if (at[s].offset >= at[u].offset + size(u) || at[u].offset >= at[s].offset + size(s)) continue;
-                        EXPECT_TRUE(shares(g.slots[s]) && shares(g.slots[u])) << "slots " << s << " and " << u;
-                        EXPECT_TRUE(last[s] < first[u] || last[u] < first[s]) << "slots " << s << " and " << u << " live at once";
-                    }
-                a.frame->release();
+                judgeLayer(g, queue, c);
             }
-    EXPECT_GT(shared, 100 * MiB) << "hardly anything shares";
+}
+
+// Graphs as a frame's are: each pass makes something of what the last few made.
+TEST(SharedMemory, GraphsOfShortLivesTakeLessThanHalf) {
+    uint64_t saved = 0, apart = 0;
+    for (const bool queue : {false, true})
+        for (uint32_t seed = 1; seed <= 300; ++seed) {
+            SCOPED_TRACE("seed " + std::to_string(seed) + (queue ? " queue" : ""));
+            std::mt19937 rng(seed);
+            Builder b;
+            std::vector<uint32_t> made;
+            for (uint32_t p = 0, n = 6 + rng() % 40; p < n; ++p) {
+                made.push_back(rng() % 2 ? b.scratch(1 + rng() % (256 * KiB))
+                                         : b.texture(kTexStorage | kTexSampled, rng() % 2 ? Format::RGBA8Unorm : Format::RGBA16Float, 1 + rng() % 200, 1 + rng() % 200));
+                const uint32_t pass = b.compute({{made.back(), W, kStageCompute}});
+                for (size_t back = 2; back <= 4 && back <= made.size(); ++back)
+                    if (back == 2 || rng() % 2) b.g.uses.push_back({made[made.size() - back], R, kStageCompute}), ++b.g.passes[pass].useCount;
+            }
+            const PassGraph g = b.build();
+            const Reservation all = needOf(g, DeviceClass::VulkanCore);
+            apart += all.scratch + all.textures, saved += judgeLayer(g, queue, DeviceClass::VulkanCore);
+        }
+    EXPECT_GT(saved, apart / 2) << saved << " of " << apart;
 }
 
 // A frame's later graph places in what the earlier one gave back, and leaves what it kept alone.
