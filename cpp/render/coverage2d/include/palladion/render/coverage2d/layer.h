@@ -55,7 +55,7 @@ struct LayerInput {
 };
 
 // Whether the front passes draw kept layers on a class.
-constexpr bool layers_by_front(gpu::DeviceClass c) { return c == gpu::DeviceClass::VulkanCore; }
+constexpr bool layers_by_front(gpu::DeviceClass) { return true; }
 
 // Of the contents and parts that a render's frames named, by their names, so that a frame that only reads a layer lays
 // nothing out; and the threads that lay out the many parts of a frame that makes them. Shared by its workers. Bounded: once

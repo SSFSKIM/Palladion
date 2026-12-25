@@ -409,7 +409,7 @@ Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, b
     bench.frame(in, [&](const NodeFrame& f, const graph::Instance& in_, const Pixels& got) {
       compare(in.name, got, finished(f), d);
       d.fronted += f.fronted(in_), d.parts += f.parts, d.makers += f.makers;
-      if (arm.options.members != Options::Members::Both || device.deviceClass() != gpu::DeviceClass::VulkanCore) return;
+      if (arm.options.members != Options::Members::Both) return;
       for (const auto& step : in.frame->overlay)
         if (const FrontData* front = step ? f.data->find_front(step->hash) : nullptr)  // none for a step that draws nothing
           EXPECT_EQ(front->upload.refusal.empty(), f.fronted(in_)) << in.name;
@@ -436,7 +436,7 @@ TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
   arm.options = fronted();
   const Differences diff = against_cpu(*d, "front", arm, true);
   EXPECT_EQ(diff.all(), 0u);
-  EXPECT_EQ(diff.fronted != 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
+  EXPECT_NE(diff.fronted, 0u);
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
@@ -444,7 +444,6 @@ TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
 TEST(CoverageCompose, AFrameAloneIsTheSamePicture) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
-  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no kept layers here";
   for (const Options& options : {fronted(), records()}) {
     Arm arm;
     arm.options = options, arm.alone = true;
@@ -485,7 +484,6 @@ TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
 TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
-  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no kept layers here";
   std::vector<Input> all = made();
   std::erase_if(all, [](const Input& in) { return in.steps != 1 || in.frame->overlay.size() != 1 || !in.frame->overlay[0] || in.size.width > 1920; });
   // Lit ones have draws of every brightness up to 40 times white, and of every blend.
@@ -552,7 +550,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
     EXPECT_GT(pictures, 60u);
     EXPECT_GT(parts, 0u);
     EXPECT_GT(by["coverage2d.layers.records"], 0u);
-    if (front && d->deviceClass() == gpu::DeviceClass::VulkanCore) EXPECT_GT(by["coverage2d.layers.groups"], 10u);
+    if (front) EXPECT_GT(by["coverage2d.layers.groups"], 10u);
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }

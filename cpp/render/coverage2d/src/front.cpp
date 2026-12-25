@@ -902,8 +902,8 @@ void add_folds(Implementation& i, const Options& o) {
 namespace {
 Implementation front(Implementation i, const Options& o, bool folds, What what) {
   const bool layer = what == What::Layer || what == What::Cards || what == What::Parts;
-  // Not on apple_tile yet: P6 cannot be cut, and its time there is unknown.
-  i.classes = {gpu::DeviceClass::VulkanCore};
+
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   const auto front = bin::shaders::coverage2d_bin(), record_of = folds ? bin::shaders::coverage2d_record_folds() : bin::shaders::coverage2d_record(),
              one = folds ? bin::shaders::coverage2d_tile_folds() : bin::shaders::coverage2d_tile(),
              batch = folds ? bin::shaders::coverage2d_batch_folds() : bin::shaders::coverage2d_batch(),
