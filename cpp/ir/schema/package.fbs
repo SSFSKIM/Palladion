@@ -1186,7 +1186,7 @@ table Surface {
   /// and by rough mirrors (docs/doperpowers/specs/2026-12-24-3d-light-definition.md, "What a thing shows and what it throws").
   /// 0: it is only seen to shine. Finite and not below 0.
   lights_others:double = 1 (id: 9);
-  /// It is hair or a fibre: its v runs along it from the root, and light goes round and through it. Its glints lean from the
+  /// It is hair or a fibre: its u, the way of its tangents, runs along it from the root, and light goes round and through it. Its glints lean from the
   /// mirrored way towards the root by `scale_tilt`, in radians, as the scales of a hair tilt.
   strand:bool (id: 10);
   scale_tilt:double = 0.035 (id: 11);

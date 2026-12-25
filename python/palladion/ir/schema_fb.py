@@ -6806,7 +6806,7 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 1.0
 
-    # It is hair or a fibre: its v runs along it from the root, and light goes round and through it. Its glints lean from the
+    # It is hair or a fibre: its u, the way of its tangents, runs along it from the root, and light goes round and through it. Its glints lean from the
     # mirrored way towards the root by `scale_tilt`, in radians, as the scales of a hair tilt.
     # Surface
     def Strand(self):
