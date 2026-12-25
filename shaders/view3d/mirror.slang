@@ -557,7 +557,7 @@ Ray rayFor(Asking v, Mirrors m, AroundLight c, uint2 p, uint i) {
     const float3 from = v.at + v.across * place.x + v.down * place.y;
     const Hit hit = hitOf(from, way, moment, v.s.width);
     if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, v.s.width, share, moment, u);
-    o.way = octahedral(way, 16), o.far = f32tof16(min(hit.far, 6e4)) | f32tof16(hit.through) << 16;
+    o.way = octahedral(way, 16), o.far = packHalf2(min(hit.far, 6e4), hit.through);
     o.sent = sharedExponent(sent);
     return o;
 }
@@ -569,15 +569,15 @@ void keep(uint2 p, uint index, float4 v, float3 sent) {
     if (index == kFirstSurface) t.light.Store(int2(p), v), t.sent.Store(int2(p), float4(sent, 0.0));
     else t.rest[index] = packAround(v), t.restSent[index] = packAround(float4(sent, 0.0));
 }
-uint2 halves(float4 v) { return f32tof16(min(v.xz, 6.4e4)) | f32tof16(min(v.yw, 6.4e4)) << 16; }
-float4 fromHalves(uint2 v) { return float4(f16tof32(v.x & 0xffffu), f16tof32(v.x >> 16), f16tof32(v.y & 0xffffu), f16tof32(v.y >> 16)); }
+uint2 halves(float4 v) { return uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w)); }
+float4 fromHalves(uint2 v) { return float4(unpackHalf2(v.x), unpackHalf2(v.y)); }
 void keep(uint2 p, uint index, Asking v, Heard h) {
     if (index == kFirstSurface) {
         const float whole = max(h.fill / 3.0, 1e-9), mean = h.light / max(h.weight, 1e-9), differs = max(h.lights / max(h.weight, 1e-9) - mean * mean, 0.0);
         const float count = 4.0 * h.weight * h.weight / max(h.squares, 1e-9), by = h.weight / whole;
         Kept o;
         o.open = halves(sharesOf(h, v.told)), o.sent = halves(float4(h.sent / max(h.whole, 1e-9), mean * by));
-        o.off = halves(float4(sqrt(differs / max(count, 1.0)) * by, count, 0.0, 0.0)).x, o.near = asuint(h.close);
+        o.off = packHalf2(sqrt(differs / max(count, 1.0)) * by, count), o.near = asuint(h.close);
         g.kept[p.y * size().x + p.x] = o;
         return;
     }
@@ -627,8 +627,8 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
             InterlockedAdd(groupAsked, 1u);
             if (k == 0u) {
                 Side s;
-                s.told = halves(v.told), s.depth = f.depth, s.normal = octahedral(v.s.normal, 16), s.draw = drawOf(SHADED, f.triangle) + 1u, s.weight = halves(float4(v.weight, v.s.width, 0.0, 0.0)).x;
-                s.lit = halves(float4(dot(lobeOf(v.s).reflected, float3(1.0 / 3.0)), v.matte, 0.0, 0.0)).x, s.pad = 0u;
+                s.told = halves(v.told), s.depth = f.depth, s.normal = octahedral(v.s.normal, 16), s.draw = drawOf(SHADED, f.triangle) + 1u, s.weight = packHalf2(v.weight, v.s.width);
+                s.lit = packHalf2(dot(lobeOf(v.s).reflected, float3(1.0 / 3.0)), v.matte), s.pad = 0u;
                 g.sides[p.y * size().x + p.x] = s;
             }
             const Mirrors m = mirrorsOf(v.s, v.flat);
@@ -651,7 +651,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
 void take(inout Heard h, Asking v, Mirrors m, AroundLight c, float3 fill, Ray r, float3 at, float beside) {
     if (r.density <= 0.0) return;
     float3 way = fromOctahedral(r.way, 16);
-    const float far = f16tof32(r.far & 0xffffu), through = f16tof32(r.far >> 16);
+    const float far = unpackHalf2(r.far).x, through = unpackHalf2(r.far).y;
     // From here to what the other surface's ray has met.
     if (far < 5.9e4) way = normalize(at + way * far - v.s.position);
     float density;
@@ -678,7 +678,7 @@ Heard gather(uint2 p, Surface f, Asking v, Mirrors m, bool all) {
             const int2 q = int2(p) + int2(x, y);
             if (any(q < 0) || any(q >= int2(size()))) continue;
             const Ray r = g.rays[rayAt(uint2(q), kFirstSurface)];
-            if (r.density > 0.0) close += 1.0 / max(f16tof32(r.far & 0xffffu), 1e-4), some += 1.0;
+            if (r.density > 0.0) close += 1.0 / max(unpackHalf2(r.far).x, 1e-4), some += 1.0;
         }
     h.close = close / max(some, 1.0), close = kAside * h.close;
     for (int y = -2; y <= 2; ++y)
@@ -758,8 +758,8 @@ float2 offAbout(Kept* from, int2 p, uint draw, int apart, out float grey, out fl
             const uint j = uint(q.y * all.x + q.x);
             if (g.sides[j].draw != draw) continue;
             const Kept k = from[j];
-            const float e = f16tof32(k.off & 0xffffu);
-            errors += e * e, count += f16tof32(k.off >> 16), light += f16tof32(k.sent.y >> 16), near += asfloat(k.near), seen += 1.0;
+            const float e = unpackHalf2(k.off).x;
+            errors += e * e, count += unpackHalf2(k.off).y, light += unpackHalf2(k.sent.y).y, near += asfloat(k.near), seen += 1.0;
         }
     grey = light / seen, near /= seen;
     // As if one more ray had brought what all bring.
@@ -777,8 +777,8 @@ void csList(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     if (side.draw == 0u) return;
     float grey, near;
     const float2 off = offAbout(g.kept, int2(p), side.draw, 3, grey, near);
-    const float2 lit = fromHalves(uint2(side.lit, 0u)).xy;
-    list(p, 0u, here, 107.0 * sqrt(off.x + off.y) * lit.x * f16tof32(side.weight & 0xffffu) * pow(max(grey * lit.x + lit.y, .002), -.5833));
+    const float2 lit = unpackHalf2(side.lit);
+    list(p, 0u, here, 107.0 * sqrt(off.x + off.y) * lit.x * unpackHalf2(side.weight).x * pow(max(grey * lit.x + lit.y, .002), -.5833));
 }
 
 bool listedAt(uint n, out uint2 p, out Surface f, out uint time) {
@@ -826,11 +826,11 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
         const Kept had = g.kept[here];
         const float4 sent = fromHalves(had.sent), open = fromHalves(had.open);
         const float whole = max(h.fill / 3.0, 1e-9), mean = h.light / h.weight, by = h.weight / whole, n = float(g.frame->first), all = 1.0 / (n + h.weight);
-        const float differs = max(h.lights / h.weight - mean * mean, 0.0) * by * by, e = f16tof32(had.off & 0xffffu), was = e * e * f16tof32(had.off >> 16);
+        const float differs = max(h.lights / h.weight - mean * mean, 0.0) * by * by, e = unpackHalf2(had.off).x, was = e * e * unpackHalf2(had.off).y;
         Kept o;
         o.open = halves((open * n + sharesOf(h, v.told) * h.weight) * all);
         o.sent = halves((sent * n + float4(h.sent / max(h.whole, 1e-9), mean * by) * h.weight) * all);
-        o.off = halves(float4(sqrt((was * n + differs * h.weight) * all * all), n + h.weight, 0.0, 0.0)).x, o.near = had.near;
+        o.off = packHalf2(sqrt((was * n + differs * h.weight) * all * all), n + h.weight), o.near = had.near;
         g.kept[here] = o;
         return;
     }
@@ -857,13 +857,13 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     if (side.draw == 0u) return;
     Kept* from = g.kept + (g.pass & 1u) * all.x * all.y;
     Kept o = from[here];
-    const float2 own = fromHalves(uint2(side.weight, 0u)).xy;
+    const float2 own = unpackHalf2(side.weight);
     const int apart = 1 << g.pass;
     if (own.y >= .02) {
         const SurfaceCamera v = *camera();
         const float pixel = v.perspective != 0.0 ? v.pixel * side.depth : v.pixel, lobe = kTurns * own.y;
         const float3 at = placeOf(int2(p), side.depth), normal = fromOctahedral(side.normal, 16);
-        const float grey = f16tof32(o.sent.y >> 16);
+        const float grey = unpackHalf2(o.sent.y).y;
         float about, nearest;
         const float2 off2 = offAbout(from, int2(p), side.draw, apart, about, nearest);
         const float differs = kApart * (sqrt(off2.x + off2.y) + .002 * grey + 1e-6);
@@ -883,13 +883,13 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                 const float base = spread[abs(x)] * spread[abs(y)] * exp(-abs(dot(way, normal)) / (pixel * (.5 + .5 * float(apart)) + 1e-6) - (8.0 * turned + off * off) / (lobe * lobe));
                 if (base < 1e-4) continue;
                 const Kept k = from[j];
-                const float count = f16tof32(k.off >> 16), e = f16tof32(k.off & 0xffffu);
+                const float count = unpackHalf2(k.off).y, e = unpackHalf2(k.off).x;
                 const float4 its = fromHalves(k.sent);
                 const float w = base * count * exp(-abs(its.w - grey) / differs);
                 open += fromHalves(k.open) * w, sent += its * w, near += asfloat(k.near) * w;
                 errors += e * e * w * w, sum += w, squares += w * w / max(count, 1e-3);
             }
-        if (sum > 0.0) o.open = halves(open / sum), o.sent = halves(sent / sum), o.near = asuint(near / sum), o.off = halves(float4(sqrt(errors) / sum, sum * sum / squares, 0.0, 0.0)).x;
+        if (sum > 0.0) o.open = halves(open / sum), o.sent = halves(sent / sum), o.near = asuint(near / sum), o.off = packHalf2(sqrt(errors) / sum, sum * sum / squares);
     }
     if (g.pass != 2u) (g.kept + (g.pass + 1u & 1u) * all.x * all.y)[here] = o;
     else keep(p, kFirstSurface, lerp(fromHalves(side.told), fromHalves(o.open), own.x), own.x * fromHalves(o.sent).xyz);
