@@ -3,6 +3,7 @@
 
 #include <functional>
 
+#include "palladion/eval/tables.h"
 #include "palladion/render/shapes/shapes.h"
 
 namespace palladion::render::shapes {
