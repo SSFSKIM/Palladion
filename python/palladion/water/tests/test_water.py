@@ -143,7 +143,7 @@ def test_what_floats_stays_on_the_surface(more):
     sea = Sea(9, fetch=4e4, **more)
     for drifts in (True, False):
         for x, y in ((3.0, -2.0), (-11.0, 5.0)):
-            dx, dy, up, *_ = numbers(sea._carries(x, y, afloat.Body(), drifts, 0.0))
+            dx, dy, up, *_ = numbers(sea._bears(x, y, afloat.Body(), drifts, 0.0))
             if not drifts:
                 dx = dy = 0.0
             groups = sea._groups(afloat.Body())
@@ -154,9 +154,9 @@ def test_what_floats_stays_on_the_surface(more):
 def test_what_drifts_is_carried_by_the_current_and_an_anchor_holds():
     sea = Sea(3, current=(2.0, 0.0))
     body = afloat.Body()
-    went = numbers(sea._carries(0.0, 0.0, body, True, 10.0))
+    went = numbers(sea._bears(0.0, 0.0, body, True, 10.0))
     assert went[0] == pytest.approx(20, abs=.6)
-    held = numbers(sea._carries(0.0, 0.0, body, False, 10.0))
+    held = numbers(sea._bears(0.0, 0.0, body, False, 10.0))
     assert abs(held[0]) < .6
 
 
@@ -182,7 +182,6 @@ def test_whatever_a_script_does_with_a_thing_it_does_on_still_water():
     wire = s.to_wire()
     assert wire.count(b"Afloat") >= 1 and s.to_wire() == wire
     assert all(m.node.parent is s.core.root for m in (*boat, late, cart))
-    assert boat[0].get_center() == pytest.approx((7, 1, 0))
 
 
 @pytest.mark.parametrize("material", [

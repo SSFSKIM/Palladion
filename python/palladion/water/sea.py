@@ -245,7 +245,7 @@ class Sea(SurfaceHandle):
 
         return move
 
-    def _carries(self, x, y, body: afloat.Body, drifts: bool, seconds) -> tuple:
+    def _bears(self, x, y, body: afloat.Body, drifts: bool, seconds) -> tuple:
         """How a body placed at (x, y) is carried after so many seconds, along x, y and up, and how it leans along x and y.
         What drifts is where the water is that was at rest about it; what is held has other water come to it."""
         groups, (vx, vy) = self._groups(body), self._current

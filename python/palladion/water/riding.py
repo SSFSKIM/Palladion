@@ -67,7 +67,7 @@ def ride(thing, water, draught, drifts: bool) -> None:
 
     if is_view(thing):
         raise TypeError("x.always.float_on(water): it floats from that line on, no animation of it")
-    if not hasattr(type(water), "_carries") and (isinstance(water, Mobject) or not callable(water)):
+    if not hasattr(type(water), "_bears") and (isinstance(water, Mobject) or not callable(water)):
         raise TypeError(f"float_on({water!r}): what it floats on is a P.Sea, or a function f(x, y) that gives how high it is there")
     since = None
     if (state := at_line.script()) is not None and state.holds(thing) is not None:
@@ -103,7 +103,7 @@ class _Formula:
     def __init__(self, formula: Callable):
         self.formula = formula
 
-    def _carries(self, x, y, body: Body, drifts: bool, seconds) -> tuple:
+    def _bears(self, x, y, body: Body, drifts: bool, seconds) -> tuple:
         return (*shaped(self.formula, x, y), *slopes_of(self.formula, x, y, body.half))
 
 
@@ -150,8 +150,8 @@ def _carry(thing, how: Ride) -> None:
     box = [X.read(N.ReadTarget(hull, "points_box", 0, k, False, waves)) for k in (0, 1, 3, 4)]
     x, y = .5 * (box[0] + box[2]), .5 * (box[1] + box[3])
     seconds = X.time() if how.since is None else X.maximum(X.time(since=how.since), 0.0)
-    water = how.water if hasattr(type(how.water), "_carries") else _Formula(how.water)
-    along, across, up, lean_x, lean_y = water._carries(x, y, how.body, how.drifts, seconds)
+    water = how.water if hasattr(type(how.water), "_bears") else _Formula(how.water)
+    along, across, up, lean_x, lean_y = water._bears(x, y, how.body, how.drifts, seconds)
     if not how.drifts:
         along = across = 0.0
     if how.since is not None:
