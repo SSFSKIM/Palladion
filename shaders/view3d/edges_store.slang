@@ -19,6 +19,7 @@ struct EdgesStore {
 };
 [[vk::push_constant]] ConstantBuffer<EdgesStore> g;
 uint shownLook() { return g.frame->look; }
+float exposureOfLook() { return g.frame->exposure; }
 float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i]; }
 #include "finished.slang"
 
@@ -78,25 +79,27 @@ void clean(int2 p, uint first, uint count) {
         const uint4 w = share.by == 0u ? ((uint4*)shares)[count + share.lent] : ownWords(p, edge, firstbitlow(share.by));
         rest.add(partsOfWords(w), left / open);
     }
-    float4 ow = 0.0;
-    float3 l = 0.0;
-    float sent = 0.0;
-    [loop] for (uint s = 0; s < 4; ++s) {
-        uint4 words = ownWords(p, edge, s);
-        const float its = s == 0u ? mine.x : s == 1u ? mine.y : s == 2u ? mine.z : mine.w, of = (0.25 - its) / 0.25;
-        if (of > 4e-5) {
-            Mix part = rest;
-            part.mean.ow *= of, part.mean.s *= of, part.shown *= of;
-            if (its > 0.0) part.add(partsOfWords(words), its / 0.25);
-            words = part.words();
-        }
-        *(uint4*)(g.store + base + 4u * s) = words;
-        const float2 last = unpackHalf2(words.w);
-        ow += 0.25 * float4(unpackHalf2(words.x), unpackHalf2(words.y)), l += 0.25 * float3(unpackHalf2(words.z), last.x), sent += 0.25 * last.y;
+    float4 ow = 0.0, s = 0.0;
+    float3 shown = 0.0;
+    [loop] for (uint j = 0; j < 4; ++j) {
+        uint4 words = ownWords(p, edge, j);
+        words.w &= int(words.w) < 0 ? 0xffffu : ~0u;  // without edges_pick.slang's gap
+        const float its = j == 0u ? mine.x : j == 1u ? mine.y : j == 2u ? mine.z : mine.w, of = (0.25 - its) / 0.25;
+        Mix part = rest;
+        part.mean.ow *= of, part.mean.s *= of, part.shown *= of;
+        if (its > 0.0) part.add(partsOfWords(words), its / 0.25);
+        ow += 0.25 * part.mean.ow, shown += 0.25 * part.shown;
+        if (of > 4e-5) words = part.words();
+        *(uint4*)(g.store + base + 4u * j) = words;
+        s += 0.25 * float4(unpackHalf2(words.z), unpackHalf2(words.w));
     }
-    // As resolve_pixel.slang's storeEnd has it.
-    ow = roundHalf4(ow), l = roundHalf3(l);
-    g.ow.Store(p, ow), g.s.Store(p, float4(l, sent > 0.0 ? -sent : ow.w)), g.edge.Store(p, base / 16u + 1u);
+    // As resolve_pixel.slang's storeEnd has it, and the pixel's gap as edges_pick.slang has it: the light is the light, for whoever takes it
+    // further, and the parts' own differences are for what lies over some of them.
+    ow = roundHalf4(ow), s.rgb = roundHalf3(s.rgb), s.a = s.a > 0.0 ? -s.a : ow.w;
+    g.ow.Store(p, ow), g.s.Store(p, s), g.edge.Store(p, base / 16u + 1u);
+    if (s.a < 0.0) return;
+    const uint4 gap = gapWords(shown - placePicture(partsOfPixel(ow, s), 1.0));
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) g.store[base + 4u * j + 3u] |= gap[j];
 }
 
 [shader("compute")]
