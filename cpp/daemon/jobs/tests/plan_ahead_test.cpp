@@ -12,6 +12,7 @@
 #include "jobs_fixture.h"
 #include "mixed.h"
 #include "palladion/media/chunks.h"
+#include "palladion/render/loop/engine.h"
 #include "plan_ahead.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -50,6 +51,7 @@ struct Film : ::testing::Test {
   std::map<std::string, int> looked;
   std::set<std::string> kept;  // the store
   std::atomic<bool> somebody_draws{false};
+  std::function<void()> before_a_frame;  // is described, on its thread
 
   std::uint32_t add(const std::vector<std::uint8_t>& package) {
     const fs::path at = files.dir / (std::to_string(packages.size()) + ".pldn");
@@ -68,7 +70,10 @@ struct Film : ::testing::Test {
               ++looked[c.key];
               return kept.contains(c.key);
             },
-            .give_way = [this] { return somebody_draws.load(); }};
+            .give_way = [this] {
+              if (before_a_frame) before_a_frame();
+              return somebody_draws.load();
+            }};
   }
   PlanAhead::Part shot(std::uint32_t package, std::int64_t first = 0, std::int64_t end = 0) const {
     return {package, first, (end ? end : packages[package].facts.frames) - first, {}};
@@ -167,8 +172,63 @@ TEST_F(Film, TheChunksAreThoseOfTheWholePlan) {
     }
 }
 
+// However unevenly the threads get on, and whatever they take over from one another, every frame is one thread's.
+TEST_F(Film, EveryFrameIsDescribedOnce) {
+  std::atomic<int> described{0};
+  std::atomic<unsigned> seed{0};
+  before_a_frame = [&] {
+    thread_local std::mt19937 random(++seed);
+    ++described;
+    std::this_thread::sleep_for(std::chrono::microseconds(random() % 8 ? random() % 100 : random() % 4000));
+  };
+  for (const std::int64_t frames : {3, 40, 41, 230, 900}) {
+    SCOPED_TRACE(frames);
+    const std::uint32_t a = add(moves_and_rests(1, frames, 2));
+    described = 0;
+    PlanAhead plan(with({shot(a)}));
+    all_of(plan);
+    EXPECT_EQ(described, frames);
+    EXPECT_TRUE(plan.whole(0));
+    EXPECT_TRUE(std::ranges::equal(plan.keys(0), keys_of(a)));
+  }
+}
+
+// A film of 40 frames is more than two threads' work, and what one thread is slow at is not left to it.
+TEST_F(Film, NoThreadIsLeftWithTheRest) {
+  const std::size_t processors = render::loop::usableCpus();
+  if (processors < 4) GTEST_SKIP() << "too few processors";
+  std::map<std::thread::id, int> of;
+  std::mutex mine;
+  std::thread::id slow;
+  before_a_frame = [&] {
+    bool is_slow;
+    {
+      std::lock_guard l(mine);
+      if (of.empty()) slow = std::this_thread::get_id();
+      is_slow = slow == std::this_thread::get_id();
+      ++of[std::this_thread::get_id()];
+    }
+    std::this_thread::sleep_for(is_slow ? 40ms : 2ms);
+  };
+  {
+    PlanAhead plan(with({shot(add(moves_and_rests(1, 40, 2)))}));
+    all_of(plan);
+  }
+  EXPECT_GT(of.size(), 2u);
+  of.clear();
+  {
+    PlanAhead plan(with({shot(add(moves_and_rests(1, std::int64_t(48 * processors), 2)))}));
+    all_of(plan);
+  }
+  EXPECT_LT(of[slow], 24);  // a whole block, as it had at the start
+}
+
 // A frame that cannot be described ends the plan there: what stands before it is still to be made, in every part.
 TEST_F(Film, WhatComesBeforeAFrameWithoutADescriptionIsPlanned) {
+  before_a_frame = [] {
+    thread_local std::mt19937 random(std::random_device{}());
+    std::this_thread::sleep_for(std::chrono::microseconds(random() % 3000));
+  };
   const std::uint32_t good = add(moves_and_rests(7, 25, 2)), bad = add(moves_and_rests(9, 26, 1e39));
   const std::vector<PlanAhead::Part> parts{shot(good), shot(bad), shot(good, 10)};
   PlanAhead plan(with(parts));
@@ -178,6 +238,7 @@ TEST_F(Film, WhatComesBeforeAFrameWithoutADescriptionIsPlanned) {
   EXPECT_TRUE(d.has_errors());
   EXPECT_TRUE(plan.whole(0));
   EXPECT_FALSE(plan.whole(1));
+  EXPECT_GE(plan.keys(1).size(), 208u);  // all before the last move, whoever had them
   EXPECT_EQ(plan.chunks(0).size(), cut(parts[0]).size());
   EXPECT_GE(plan.chunks(1).size(), 2u);  // of the 208 frames before the last move
   std::size_t of_the_second = 0;
