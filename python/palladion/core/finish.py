@@ -46,7 +46,7 @@ def say(core, words: dict, *, film: bool = False) -> None:
         core.own_finish = dict(words)
     said = {**core.film_finish, **core.own_finish}
     if core.finish is None:
-        if all(not isinstance(v, Expr) and v == WORDS[word] for word, v in said.items()):  # it is what it was
+        if not any(_changes(v, WORDS[word]) for word, v in said.items()):  # it is what it was
             return
         core.finish = FrameFinish(key="palladion.finish")
         core.root.add(core.finish)
@@ -57,6 +57,10 @@ def say(core, words: dict, *, film: bool = False) -> None:
             setattr(core.finish, word, tuple(_times(amount, v) for v in value))
         elif word != "tint":
             setattr(core.finish, word, _times(_NATURAL.get(word, 1.0), value))
+
+
+def _changes(v, from_) -> bool:
+    return any(isinstance(a, Expr) or a != b for a, b in zip(*(x if isinstance(x, (tuple, list)) else (x,) for x in (v, from_)), strict=True))
 
 
 def _times(a, b):
