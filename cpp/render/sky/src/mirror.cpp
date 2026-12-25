@@ -57,8 +57,8 @@ static_assert(sizeof(Push) == shaders::push::mirror::g::size && sizeof(Push) <= 
 constexpr A kOwnHead = 64;                                   // bytes
 constexpr U kCount = 4, kRest = 5, kGiven = 6;               // words of it
 
-// From this width of a lobe on nothing asks (mirror.slang's kWide).
-constexpr float kWide = .3f;
+// From these widths of a lobe on a metal and what is none ask nothing (mirror.slang's).
+constexpr float kWide = .3f, kWidePlain = .25f;
 
 Fragment plan(std::span<const NodeShape> nodes, bool own) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
@@ -271,9 +271,11 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
   if (!all_at_) return std::nullopt;  // with nothing in the way the closed form is all
   bool some = false;
   d_->scene3->each_draw([&](U, const scene::Draw3& d) {
-    const bool rough = d.material.roughness * d.material.roughness >= kWide &&
-                       std::ranges::none_of(d.maps, [](const scene::SurfaceMap& m) { return m.kind == schema::SurfaceMapKind::MetalRoughness; });
-    some = some || (d.domain == schema::RadiometricDomain::SceneReferred && !d.translucent && !rough);
+    if (some || d.domain != schema::RadiometricDomain::SceneReferred || d.translucent || d.shader) return;
+    const auto& m = d.material;
+    // A map's own words, or a row's, are known on the GPU alone.
+    some = m.roughness * m.roughness < (m.metalness > 0 ? kWide : kWidePlain) || std::ranges::any_of(d.maps, [](const scene::SurfaceMap& map) { return map.kind == schema::SurfaceMapKind::MetalRoughness; }) ||
+           (d.copied && d.copied->looks && (d.copied->own[1] != eval::kNone || d.copied->own[2] != eval::kNone));
   });
   if (!some) return std::nullopt;
   const NodeRef node = b.add(kSkyMirror,

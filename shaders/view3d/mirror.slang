@@ -125,11 +125,13 @@ uint rayAt(uint2 p, uint index) { return (index == kFirstSurface ? p.y * size().
 // ---- who asks -----------------------------------------------------------------------------------------------------
 
 // From the first width of a lobe (GGX's alpha) on what the eight numbers say comes in, and at the second it is all there is;
-// and the share of an even light that is mirrored: under the first it is not seen, from the second on it counts in full.
-static const float kNarrow = .15, kWide = .3, kLittle = .08, kMuch = .2;
+// a metal's; what is none, whose matte light is most of it, ends before, so that a solid as it comes (roughness .5) asks nothing.
+// And the share of an even light that is mirrored: under the first it is not seen, from the second on it counts in full.
+static const float kNarrow = .15, kWide = .3, kWidePlain = .25, kLittle = .08, kMuch = .2;
+float widest(float3 f0) { return lerp(kWidePlain, kWide, saturate(5.0 * max(f0.r, max(f0.g, f0.b)) - .2)); }
 float polished(Scattering s, Lobe lobe) {
     const float mirrors = dot(lobe.reflected * lobe.bounces, float3(1)), share = mirrors / max(mirrors + dot(lobe.matte, float3(1)), 1e-6);
-    return (1.0 - smoothstep(kNarrow, kWide, s.width)) * smoothstep(kLittle, kMuch, share);
+    return (1.0 - smoothstep(kNarrow, widest(s.f0), s.width)) * smoothstep(kLittle, kMuch, share);
 }
 
 struct Asking {
@@ -145,8 +147,8 @@ Asking askingOf(uint2 p, Surface f) {
     if (!f.lit) return o;
     const Chunk chunk = chunkOf(SHADED, f.triangle);
     if (!hasImages(chunk.looks)) {
-        const float rough = lookOf(chunk).emission.w;
-        if (rough * rough >= kWide) return o;
+        const Look as = lookOf(chunk);
+        if (as.emission.w * as.emission.w >= (as.params.x > 0.0 ? kWide : kWidePlain)) return o;
     }
     Look d;
     bool leans;
