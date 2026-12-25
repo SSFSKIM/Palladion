@@ -5,6 +5,7 @@
 #include <thread>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/scene_picture.h"
 
@@ -417,6 +418,62 @@ bool shows_ink(const eval::EvaluatedNode& e) {
   return e.visible && e.geometry.kind != eval::NodeGeometry::Kind::None && eval::opacity_shows(e.opacity) &&
          (e.paints || eval::fill_shows(e[PropertyId::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(e), e[PropertyId::StrokeOpacity][0]));
 }
+/// What the scene's surfaces send on at an instant of the light that `world` has: the package's numbers (package.fbs SentLight),
+/// each light's times that light. `scale`: of the lamps' and the skies', the automatic fill's. `daylight`: with suns alone an
+/// eighth of what they give comes from far off as well, evenly and in a sky's colour.
+void sent_on(World& world, const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& now,
+             const std::vector<eval::EvaluatedNode>& then, double scale, bool daylight) {
+  Vec even;
+  if (daylight)
+    for (const Lamp& l : world.lamps)
+      if (l.kind == Lamp::Kind::Sun) even += Vec{0.82, 1.003, 1.28} * (luminance(l.color) * l.lux * scale / (8 * kPi));
+  std::string error;
+  const auto sent = eval::held_sent_light(package, error);
+  if (!error.empty()) throw std::runtime_error(error);
+  if (!sent) {
+    world.fill.radiance += even;
+    return;
+  }
+  world.fill.reach = sent->near;
+  for (std::size_t k = 0; k < sent->places.size(); ++k) world.fill.places.push_back({{sent->places[k][0], sent->places[k][1], sent->places[k][2]}, sent->reaches[k], {}});
+  // Where between two moments it is.
+  const std::int64_t frame = evaluator.grid().frame_at(now.time);
+  std::size_t from = 0;
+  while (from + 1 < sent->frames.size() && sent->frames[from + 1] <= frame) ++from;
+  std::size_t to = from;
+  double on = 0;
+  if (from + 1 < sent->frames.size() && frame >= sent->frames[from] && sent->frames[from + 1] - sent->frames[from] > 1) {
+    const double a = double(evaluator.grid().frame_start(sent->frames[from])), b = double(evaluator.grid().frame_start(sent->frames[from + 1]));
+    to = from + 1, on = (double(now.time) - a) / (b - a);
+  }
+  using Of = eval::SentLight::Of;
+  for (std::size_t l = 0; l < sent->lights.size(); ++l) {
+    const auto& light = sent->lights[l];
+    Vec much;
+    switch (light.of) {
+      case Of::Lamp: {
+        const eval::EvaluatedNode& n = now.nodes[light.node];
+        const bool sun = package.package()->composition()->nodes()->Get(light.node)->kind_as_Light()->kind() == schema::LightKind::Directional;
+        if (n.visible) much = vec(n[PropertyId::LightColor]) * (n[sun ? PropertyId::Illuminance : PropertyId::Power][0] * scale);
+        break;
+      }
+      case Of::Overhead: much = world.sky.overhead * scale; break;
+      case Of::Horizon: much = world.sky.horizon * scale; break;
+      case Of::Ground: much = world.sky.ground * scale; break;
+      case Of::Even: much = even; break;
+      case Of::Glow: much = {1, 1, 1}; break;
+      case Of::Shine:
+        if (then[light.node].visible) much = vec(then[light.node][PropertyId::Emission]);
+        break;
+    }
+    const double by[3] = {much.x, much.y, much.z};
+    for (std::size_t k = 0; k < sent->places.size(); ++k)
+      for (std::size_t c = 0; c < 3; ++c)
+        for (std::size_t x = 0; x < 4; ++x)
+          world.fill.places[k].light[c][x] += by[c] * (double(sent->at(from, l, k)[c][x]) * (1 - on) + double(sent->at(to, l, k)[c][x]) * on);
+  }
+}
+
 }  // namespace
 
 bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times) {
@@ -483,6 +540,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       if (now.nodes[i][PropertyId::Visible][0] != 0) out.undrawn["frame-effect"].push_back(name_of(*nodes.Get(i), i));
   const schema::Light* automatic = nullptr;
   std::size_t automatic_node = 0;
+  bool skies = false, skies_send = false;  // a sky or an environment; one whose light things keep off
   bool has_camera = false;
   std::vector<char> grouped(nodes.size(), 0);  // under a picture of its own: a blend mode, a mask, a clip, a LayerOpacity
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
@@ -559,9 +617,11 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
             if (lamp.lumens > 0) world.lamps.push_back(lamp);
             break;
           case schema::LightKind::Environment:
+            skies = true, skies_send = skies_send || light.casts_shadows();
             world.sky.overhead += color * strength, world.sky.horizon += color * strength, world.sky.ground += color * strength;
             break;
           case schema::LightKind::Sky:
+            skies = true, skies_send = skies_send || light.casts_shadows();
             world.sky.overhead += color * strength;
             world.sky.horizon += vec(e[PropertyId::HorizonColor]) * strength;
             world.sky.ground += vec(e[PropertyId::GroundColor]) * strength;
@@ -732,16 +792,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     world.bodies[at].shape = shape;
   }
   out.formulas = formulas.size();
-  if (automatic) {
-    const Vec stated = world.fill.radiance;
-    world.fill = automatic_fill(world.lamps, {vec(automatic->mean_color()), automatic->area(), vec(automatic->middle()), automatic->reach()}, now.nodes[automatic_node][PropertyId::Illuminance][0],
-                                choices.fill_lean);
-    const double own = luminance(world.fill.radiance), all = own + luminance(stated);
-    world.fill.radiance += stated;
-    if (all > 0) world.fill.lean = world.fill.lean * (own / all);
-  }
-  send_on(world.sky, world.fill, choices.sky_sent_on);
-  world.fill.reach = choices.fill_reach, world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
+  sent_on(world, package, evaluator, now, then, automatic ? now.nodes[automatic_node][PropertyId::Illuminance][0] : skies_send ? 1 : 0, automatic && !skies);
+  world.fill.reach = choices.fill_reach ? *choices.fill_reach : world.fill.reach, world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
   return out;
 }
 

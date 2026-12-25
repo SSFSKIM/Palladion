@@ -220,7 +220,11 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       ++node;
     }
   }
-  const Alike same = alike(draws, streams, choice.bytes, takes);
+  // What a lamp stands in is a structure by itself, so that a ray of that lamp's can tell that it met it.
+  std::vector<std::uint8_t> apart(draws.size());
+  for (const scene::Lamp& l : d->scene3->lamps)
+    for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
+  const Alike same = alike(draws, streams, choice.bytes, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
   std::size_t moving = 0;
   for (const scene::Draw3* draw : draws) moving += blocks(*draw) && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));

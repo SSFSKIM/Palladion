@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -39,6 +40,14 @@ inline double daylight_spike(std::size_t k) {
 
 inline double luminance(const std::array<double, 3>& v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; }
 
+/// Whether node `i` is `of` or below it.
+template <class Nodes>
+bool is_under(const Nodes& nodes, std::uint32_t i, std::int32_t of) {
+  std::int32_t at = std::int32_t(i);
+  while (at >= 0 && at != of) at = nodes[std::size_t(at)].parent;
+  return at == of;
+}
+
 struct FrameLight {
   struct Lamp {
     std::uint32_t node = 0;
@@ -50,12 +59,63 @@ struct FrameLight {
   ir::SentAround sent;
 };
 
+/// Which of a frame's lamps have to do with each of its draws and cards, as the frame holds it (snapshot.fbs DrawLamps).
+struct FrameReach {
+  std::vector<ir::DrawLamps> rows;
+  std::vector<std::uint16_t> of;  // one for each thing told of: 0, all the lamps, or 1 + its row; empty where all are 0
+
+  /// `lamps`: the frame's, by their nodes. Then every draw and after them every card, in order: whose it is, whether lamps
+  /// show on it, and whether it throws a shadow.
+  FrameReach() = default;
+  FrameReach(const SceneEvaluator::Impl& e, std::span<const FrameLight::Lamp> lamps) : reach_(e.lamp_reach), all_(ir::all_lamps(lamps.size())) {
+    if (reach_.sort.empty()) return;
+    for (std::size_t k = 0; k < lamps.size(); ++k)
+      shadowless_ |= std::uint64_t(!e.nodes[lamps[k].node].casts_shadows) << k;
+    sorts_.reserve(reach_.first.size());
+    for (std::uint32_t s = 0; s < reach_.first.size(); ++s) {
+      ir::DrawLamps r;
+      for (std::size_t k = 0; k < lamps.size(); ++k)
+        r.lights |= std::uint64_t(reach_.lights(lamps[k].node, s)) << k, r.casts |= std::uint64_t(reach_.casts(lamps[k].node, s)) << k;
+      r.casts |= shadowless_;
+      apart_ = apart_ || r != ir::DrawLamps{all_, all_};
+      sorts_.push_back(r);
+    }
+  }
+  /// Whether it has to be told anything.
+  bool asks() const { return apart_; }
+  void add(std::uint32_t node, bool lit, bool casts) {
+    ir::DrawLamps r = sorts_[reach_.sort[node]];
+    if (!lit) r.lights = all_;
+    if (!casts) r.casts = all_;
+    std::size_t row = 0;
+    if (r != ir::DrawLamps{all_, all_}) {
+      while (row < rows.size() && rows[row] != r) ++row;
+      if (row == rows.size()) rows.push_back(r);
+      ++row;
+    }
+    of.push_back(std::uint16_t(row));
+  }
+  void done() {
+    if (rows.empty()) of.clear();
+  }
+
+ private:
+  static const LampReach& none() {
+    static const LampReach r;
+    return r;
+  }
+  const LampReach& reach_ = none();
+  std::uint64_t all_ = 0, shadowless_ = 0;
+  std::vector<ir::DrawLamps> sorts_;
+  bool apart_ = false;
+};
+
 class LightSteps {
  public:
   /// `lights`: the scene's Light nodes in node order.
   LightSteps(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> lights) : e_(e) {
     for (const std::uint32_t i : lights)
-      if (const auto kind = e.nodes[i].light; kind == Kind::Directional || kind == Kind::Rectangle)
+      if (const auto kind = e.nodes[i].light; ir::is_lamp(kind))
         lamps_.push_back({i, {}});
       else
         around_.push_back(i), alone_ = alone_ && kind == Kind::Fill, automatic_ = automatic_ || (kind == Kind::Fill && e.nodes[i].automatic),
@@ -104,6 +164,11 @@ class LightSteps {
       if (sun) {  // it shines along its local -Z
         const double length = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
         for (std::size_t k = 0; k < 3; ++k) v.direction[k] = float(length > 0 ? m[8 + k] / length : m[8 + k]);
+      } else if (p.light == Kind::Ball) {
+        if (!ball(n, m, origin, v)) {
+          steps.push_back({});
+          continue;
+        }
       } else {
         for (std::size_t k = 0; k < 16; ++k) v.place[k] = float(k >= 12 && k < 15 ? m[k] - origin[k - 12] : m[k]);
       }
@@ -158,6 +223,24 @@ class LightSteps {
     return out;
   }
 
+  /// A Ball's place, size and cone; false where that lets no light out.
+  static bool ball(const EvaluatedNode& n, const Mat4& m, const std::array<double, 3>& origin, ir::LampValue& v) {
+    for (std::size_t k = 0; k < 3; ++k) v.at[k] = float(m[12 + k] - origin[k]);
+    // As large as its transform makes a ball on average.
+    const double volume = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+    v.radius = float(std::max(n[P::LampRadius][0], 0.0) * std::pow(std::fabs(volume), 1 / 3.0));
+    const double angle = std::clamp(n[P::ConeAngle][0], 0.0, 2 * std::numbers::pi);
+    v.softness = float(std::clamp(n[P::ConeSoftness][0], 0.0, 1.0));
+    v.angle = float(angle);
+    if (v.angle <= 0) return false;
+    if (angle < 2 * std::numbers::pi || v.softness > 0) {
+      const double length = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
+      if (!(length > 0)) return false;  // a cone about no way
+      for (std::size_t k = 0; k < 3; ++k) v.direction[k] = float(m[8 + k] / length);
+    }
+    return true;
+  }
+
   void clear() {
     for (auto& [i, steps] : lamps_) steps.clear();
     sky_.clear(), fill_.clear(), sent_.clear();
@@ -166,7 +249,6 @@ class LightSteps {
  private:
   using Kind = schema::LightKind;
   using P = schema::PropertyId;
-
   /// The measured numbers (package.fbs SentLight) at `time`, of all lights together.
   void send(std::int64_t time, const std::vector<std::array<double, 3>>& given, double scale) {
     const SentLight& s = *e_.sent;

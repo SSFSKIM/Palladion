@@ -1,5 +1,6 @@
 // What a node's kernels read of the frame: trace.slang's records.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <cstddef>
 #include <span>
@@ -17,8 +18,9 @@ inline constexpr std::uint32_t kPoints = 256, kMoments = 8;
 
 struct CastLamp {
   float at[3];
-  std::uint32_t kind;  // 0 a sun, 1 a rectangle, 2 one that shines both ways
-  float u[3], half_u, v[3], half_v, away[3], pad;
+  std::uint32_t kind;  // 0 a sun, 1 a rectangle, 2 one that shines both ways, 3 a ball
+  float u[3], half_u, v[3], half_v, away[3];
+  std::uint32_t inside;  // its bit among put_insides' words, where it stands in something
 };
 static_assert(sizeof(CastLamp) == 64);
 struct CastPoint {
@@ -33,7 +35,7 @@ struct Frame {
   float glass_hi[3];
   std::uint32_t moves;  // bytes from here to put_after's second part
   std::uint32_t sheer;  // whether anything translucent casts
-  std::uint32_t pad[3];
+  std::uint32_t reach, insides, pad2;  // bytes from here to put_reach's words, and to put_insides'; 0: none
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
@@ -69,6 +71,18 @@ Movers movers(const scene::FrameDescription&, std::uint32_t step);
 std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t chunks);
 std::size_t put_after(const scene::FrameDescription&, const view3d::FrameData*, std::uint32_t step, const view3d::Takes& taken, const Movers& m,
                       std::span<const std::uint32_t> chunks, const view3d::Copies* copies, Frame&, std::byte* base);
+
+/// The numbers of the draws that some of a node's lamps stand in, each with the lamps' bits (CastLamp::inside): empty where none
+/// of them stands in anything. And their words, one for each draw of the frame: how many bytes, a multiple of 16; written.
+std::vector<std::array<std::uint32_t, 2>> insides(const scene::Scene3&, const std::vector<std::uint32_t>& lamps);
+std::size_t insides_bytes(std::uint32_t draws);
+void put_insides(std::span<const std::array<std::uint32_t, 2>>, std::byte* to);
+
+/// Which of a node's lamps are for what: `chunks`, view3d::chunk_draws', with their bits in the place of a draw's number
+/// (trace.slang, lightsOf), and all of them of a copy's; empty where each is for everything.
+std::vector<std::uint32_t> lights_of(const scene::Scene3&, std::span<const std::uint32_t> lamps, std::span<const std::uint32_t> chunks);
+/// Whether some of the lamps are not for everything.
+bool lights_some(const scene::Scene3&, std::span<const std::uint32_t> lamps);
 
 /// from_first.slang's: where the first view of a shutter had what the second shows. Then, where some draw moves between
 /// their steps, twelve floats a draw, and view3d::chunk_draws.

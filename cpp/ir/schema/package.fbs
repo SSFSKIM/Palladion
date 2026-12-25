@@ -86,7 +86,8 @@ enum PropertyId : ushort {
                       // LinearGradient's first end (its radius is not read), a RadialGradient's focal circle
   GradientTo = 34,    // 3: the same of coordinate 1: the second end, or the end circle
   ColorByShare = 35,  // 1: of a Surface with a ColorBy, how much of its colour is that and not BaseColor. Base 1
-  Power = 36,         // 1: lumens of a Rectangle light, all of it whatever its size, both sides' together if it has two
+  Power = 36,         // 1: lumens of a Rectangle light, all of it whatever its size, both sides' together if it has two; and
+                      // of a Ball, all that it would give without a cone
   HorizonColor = 37,  // 3: linear, a Sky's at the horizon
   GroundColor = 38,   // 3: linear, a Sky's from below it
   LayerOpacity = 39,  // 1: fades the picture of what the node and its subtree draw, as one, where Opacity fades every
@@ -128,6 +129,10 @@ enum PropertyId : ushort {
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
   SampleTime = 61,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
+  LampRadius = 63,    // 1: of a Ball, in metres. 0 is a point. Below 0 counts as 0
+  ConeAngle = 64,     // 1: of a Ball, the whole opening, rim to rim, of the cone that its light is held to, in radians, from 0,
+                      // no light, to 2 pi, every way, and held to these. Base 2 pi
+  ConeSoftness = 65,  // 1: of a Ball, the share of that opening over which the light falls off to the rim, held to [0, 1]
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1173,6 +1178,13 @@ table Camera {
   frame_distance:double = 20 (id: 1);
 }
 
+/// Some of a composition's things: nodes by their index, each with all that is below it. Those of `only`, or where that is
+/// absent all there are, but for those of `but`. Neither is empty where it is present.
+table Things {
+  only:[uint] (id: 0);
+  but:[uint] (id: 1);
+}
+
 /// A field of another kind than the light's holds its default.
 table Light {
   kind:LightKind (id: 0);
@@ -1181,7 +1193,7 @@ table Light {
   width:double (id: 2);                 // Rectangle: metres
   height:double (id: 3);
   two_sided:bool (id: 4);               // Rectangle: it shines along its local +Z too, with half of Power each way
-  /// Directional, Rectangle: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
+  /// Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
   /// in any case beside a Fill, which holds true.
   casts_shadows:bool = true (id: 5);
   /// Fill: its light is what the composition's surfaces send on of what its suns and rectangles give at that instant,
@@ -1196,6 +1208,14 @@ table Light {
   /// gives, all lands on them where it stands within that, and from twice as far only what their size there would have.
   middle:Vec3 (id: 9);
   reach:double (id: 10);
+  /// Ball: a node, by its index, that the lamp stands in, as in its bulb or its shade. The surfaces of it and of all that is
+  /// below it are not in the way of this lamp's light. Nobody's: 0xFFFFFFFF.
+  stands_in:uint = 4294967295 (id: 11);
+  /// Directional, Rectangle, Ball: what its light reaches, the matte part and the mirrored. Absent: everything.
+  lights:Things (id: 12);
+  /// The same: what stands in the way of its light, of what casts shadows at all. Absent: what `lights` says, so what the
+  /// lamp doesn't light throws no shadow of it either. Without members: everything. What it `stands_in` never does.
+  casts:Things (id: 13);
 }
 
 /// What lies in the air of a 3D scene and has no surface: light, which adds its LightColor to whatever is seen through it, or
