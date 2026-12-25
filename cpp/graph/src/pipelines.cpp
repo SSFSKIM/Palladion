@@ -14,7 +14,6 @@
 #include <string>
 #include <system_error>
 #include <thread>
-#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -25,17 +24,6 @@
 
 namespace palladion::graph {
 namespace {
-
-using Desc = std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>;
-
-std::shared_ptr<gpu::Pipeline> create(gpu::Device& device, const Desc& desc) {
-  return std::visit(
-      [&](const auto& d) -> std::shared_ptr<gpu::Pipeline> {
-        if constexpr (std::is_same_v<std::decay_t<decltype(d)>, gpu::ComputePipelineDesc>) return device.computePipeline(d);
-        else return device.renderPipeline(d);
-      },
-      desc);
-}
 
 // Who waits for several slots. Under the maker's lock.
 struct Asker {
@@ -51,14 +39,14 @@ struct Pipelines::Slot final : gpu::Pipeline, std::enable_shared_from_this<Slot>
   enum class State : std::uint8_t { Waiting, Making, Made, Refused };
 
   const std::shared_ptr<const void> item;  // holds `desc`
-  const Desc& desc;
+  const PipelineDesc& desc;
   const std::string owner;  // what a refusal says of it
   std::atomic<State> state{State::Waiting};  // changed under the maker's lock
   std::shared_ptr<gpu::Pipeline> made;       // written before `state`
   std::string refused;                       // the same
   std::vector<std::pair<std::shared_ptr<Asker>, std::size_t>> askers;  // and the place each gave it. Under the maker's lock
 
-  Slot(std::shared_ptr<const void> i, const Desc& d, std::string o) : item(std::move(i)), desc(d), owner(std::move(o)) {}
+  Slot(std::shared_ptr<const void> i, const PipelineDesc& d, std::string o) : item(std::move(i)), desc(d), owner(std::move(o)) {}
   const std::string& label() const override {
     return std::visit([](const auto& d) -> const std::string& { return d.label; }, desc);
   }
@@ -128,7 +116,7 @@ struct Pipelines::Maker {
       std::string why;
       std::shared_ptr<gpu::Pipeline> made;
       try {
-        made = create(s.device, slot->desc);
+        made = make_pipeline(s.device, slot->desc);
       } catch (const std::exception& e) {
         why = std::string(": ") + e.what();
       } catch (...) {
@@ -300,7 +288,7 @@ std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registr
       if (at >= todo.size()) return;
       Slot& slot = *todo[at];
       try {
-        slot.made = create(device, slot.desc);
+        slot.made = make_pipeline(device, slot.desc);
       } catch (...) {
         threw[at] = std::current_exception();
       }

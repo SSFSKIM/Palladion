@@ -24,7 +24,6 @@ struct Lit {
                             // table if that or a rectangle needs it; a light the same from all sides is the step's `env`
     uint lamps;
     uint kinds;             // 1 << a lamp's kind, of those there are; kLampSky's is the light from all round; and kFrontLit
-    float2 depth;           // the raster's depth of a surface: x + y / its depth, or x + y * its depth where nothing is in perspective
     Surfaces surfaces;
     LampShares shares;
     LitRound around;        // how much of the light from all round arrives

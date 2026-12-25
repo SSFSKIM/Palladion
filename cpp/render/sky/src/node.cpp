@@ -510,9 +510,9 @@ U divide_of(const ResolvedPreset& p) {
 Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes) {
   const scene::Around& a = *d->around;
   Casting out;
-  out.all = rays::Casters::of(d, steps, kMoments, {.blockers = true, .bytes = bytes});
+  out.all = rays::Casters::of(d, steps, kMoments, {.bytes = bytes});
   if (!out.all) return out;
-  for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.blockers = true, .bytes = bytes}));
+  for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.bytes = bytes}));
   // Of one in which nothing is in the way there is no scene to ask, and a frame does without them.
   if (std::ranges::any_of(out.keys, [](const auto& c) { return !c; })) out.keys.clear();
   return out;

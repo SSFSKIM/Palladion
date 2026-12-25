@@ -113,7 +113,7 @@ std::uint32_t put_boxes(const scene::FrameDescription& d, std::uint32_t step, st
   for (const scene::Around::Moving& m : d.around->moving) {
     std::array<Thing, 3> t;
     const auto put = [&](std::size_t k, const At& at, const scene::Scene3& s, std::uint32_t of) {
-      if (at.draw != scene::KeyView::kNotThere) t[k] = thing_at(s.draw(at.draw), of, at, d.scene3->origin);
+      if (at.draw != scene::KeyView::kNotThere && rays::Casters::blocks(s.draw(at.draw))) t[k] = thing_at(s.draw(at.draw), of, at, d.scene3->origin);
     };
     put(0, m.now, *d.scene3, step);
     for (std::size_t k = 0; k < d.around->keys.size() && k < 2; ++k) put(k + 1, m.then[k], *d.around->keys[k].seen->scene3, 0);
@@ -254,7 +254,7 @@ void put_points(Frame& f) {
 }
 
 view3d::Takes taken_by(const scene::Scene3& s) {
-  return view3d::takes_of(s, [](const scene::Draw3& d) { return rays::Casters::blocks(d, true); });
+  return view3d::takes_of(s, rays::Casters::blocks);
 }
 
 }  // namespace palladion::render::sky

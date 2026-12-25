@@ -330,17 +330,20 @@ float3 sideOf(float3 u, float3 v) {
 }
 // How much of what falls evenly on a place is behind the things that move, as their boxes stand at one of three times: of each
 // box the sum over its sides that look this way, and what of it is under the horizon as of a round thing of that size.
-float hidden(uint time, float3 at, float3 normal) {
-    float left = 1.0;
+// And what they take of a fill, which hangs on how far off they are: each side as far as in the middle of its sum's ways.
+float2 hidden(uint time, float3 at, float3 normal) {
+    const float reach = g.frame->reach;
+    float2 left = 1.0;
     for (uint k = 0; k < g.frame->boxes; ++k) {
         const MoverBox b = g.frame->box[time * kBoxes + k];
-        if (b.there == 2u) return time == 0u ? 1.0 : 0.0;
+        if (b.there == 2u) return time == 0u ? float2(1.0) : float2(0.0);
         const float3 q = float3(dot(b.row[0], float4(at, 1)), dot(b.row[1], float4(at, 1)), dot(b.row[2], float4(at, 1)));
         const float d2 = dot(q, q);
         if (b.there == 0u || dot(b.half, b.half) < .004 * d2) continue;
         const float3 n = float3(dot(b.row[0].xyz, normal), dot(b.row[1].xyz, normal), dot(b.row[2].xyz, normal));
         if (dot(abs(n), b.half) <= dot(n, q)) continue;
         float3 sum = 0.0;
+        float all = 1e-20, near = 0.0;
         [ForceUnroll] for (uint a = 0; a < 3; ++a) {
             if (abs(q[a]) <= b.half[a]) continue;
             const uint i = (a + 1u) % 3u, j = (a + 2u) % 3u;
@@ -353,10 +356,12 @@ float hidden(uint time, float3 at, float3 normal) {
                 v[c] = to * rsqrt(max(dot(to, to), 1e-20));
             }
             const float3 one = sideOf(v[0], v[1]) + sideOf(v[1], v[2]) + sideOf(v[2], v[3]) + sideOf(v[3], v[0]);
+            const float much = length(one), off = (abs(q[a]) - b.half[a]) * much / max(abs(one[a]), 1e-20);
             sum += q[a] > 0.0 ? -one : one;
+            all += much, near += much * (1.0 - .5 * off / reach) * saturate((1.2 * reach - off) / (.4 * reach));
         }
         const float l = length(sum);
-        left *= 1.0 - saturate((l * l + dot(sum, n)) / (l + 1.0));
+        left *= 1.0 - saturate((l * l + dot(sum, n)) / (l + 1.0)) * float2(1.0, near / all);
     }
     return 1.0 - left;
 }
@@ -620,8 +625,8 @@ Taken takenAt(uint2 id, Surface s) {
     const float ca = first ? saturate((a.found - .2) * 4.0 + .001) * (1.0 - f->weight) : 0.0, cb = second ? saturate((b.found - .2) * 4.0 + .001) * f->weight : 0.0;
     const float t = !second ? 0.0 : !first ? 1.0 : cb / (ca + cb);
     if (f->boxes != 0u) {
-        const float then = (t < 1.0 ? (1.0 - t) * hidden(1u, there[0].at, there[0].flat) : 0.0) + (t > 0.0 ? t * hidden(2u, there[1].at, there[1].flat) : 0.0);
-        if (abs(hidden(0u, spot.at, spot.flat) - then) > kUneven) return o;
+        const float2 then = (t < 1.0 ? (1.0 - t) * hidden(1u, there[0].at, there[0].flat) : float2(0.0)) + (t > 0.0 ? t * hidden(2u, there[1].at, there[1].flat) : float2(0.0));
+        if (any(abs(hidden(0u, spot.at, spot.flat) - then) > kUneven)) return o;
     }
     const float u = (1.0 - t) / max(a.found, 1e-6), v = t / max(b.found, 1e-6);
     o.light = a.light * u + b.light * v, o.opens = plus(times(a.opens, u), b.opens, v);
