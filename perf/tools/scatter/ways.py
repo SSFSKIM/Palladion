@@ -8,7 +8,7 @@ env = lambda k, d: type(d)(os.environ.get(k, d))
 
 class Ways(Study):
     READ = 1.5; LEVELS = 7
-    def build(s, most=env('MOST', 32768), S=env('SPOTS', 8), walks=env('WALKS', 4096), M=env('ROW', 96), spacing=env('SPACING', .5)):
+    def build(s, most=env('MOST', 32768), S=env('SPOTS', 8), walks=env('WALKS', 96), M=env('ROW', 96), spacing=env('SPACING', .5)):
         """Places and rows of every thing with a medium."""
         os.makedirs(f'{ROOT}/kept', exist_ok=True); s.K = K = [kept.Kept(s, i, spacing * max(s.S.things[i].mfp), most, S, walks, M) for i in s.media]; s.np_ = np.cumsum([0] + [k.n for k in K]); s.S_ = S; s.M = M; s.walks = walks; cells, inc, cb = [], [], 0; pl = np.zeros(s.np_[-1], dtype=[('rest', '<f4', 3), ('obj', '<u4'), ('n', '<f4', 3), ('area', '<f4'), ('c', '<f4', 3), ('pad', '<f4')]); sp = np.zeros((s.np_[-1] * S, 4), np.uint32)
         for k, a in zip(K, s.np_):
@@ -31,12 +31,12 @@ class Ways(Study):
         I, W = [], []; s.t_rows = 0.
         for k, a in zip(s.K, s.np_):
             if not os.path.exists(k.path):
-                T0 = time.time(); keep = s.g['V'], s.g['N']; B = min(256, max(8, int(1.2e8 / k.n / 12))); acc = s.d.create_buffer(usage=s.rw | U.copy_source, struct_size=4, size=B * k.n * 12); lost = s.d.create_buffer(usage=s.rw | U.copy_source, struct_size=4, size=4); e = s.d.create_command_encoder(); e.clear_buffer(lost); s.submit(e); ii, ww, tot = [], [], []; per = 64
+                T0 = time.time(); keep = s.g['V'], s.g['N']; B = min(256, max(8, int(1.2e8 / k.n / 12))); acc = s.d.create_buffer(usage=s.rw | U.copy_source, struct_size=4, size=B * k.n * 12); lost = s.d.create_buffer(usage=s.rw | U.copy_source, struct_size=4, size=4); e = s.d.create_command_encoder(); e.clear_buffer(lost); s.submit(e); ii, ww, tot = [], [], []; W = max(2048, s.walks * 1000000 // k.n // 256 * 256); per = max(64, 64 * int(16384 / max(k.n, 2048))); G1, G2 = np.zeros((k.nlev[1], k.nlev[1], 3), np.float32), np.zeros((k.nlev[2], k.nlev[2], 3), np.float32)
                 for b in range(0, k.n, B):
                     e = s.d.create_command_encoder(); e.clear_buffer(acc); s.submit(e)
-                    for z in range(0, s.walks, per): e = s.d.create_command_encoder(); s.go(e, s.kernel('kept', 'csRows', BUILD=1), (min(B, k.n - b),), {'a': [0., float(a + b), float(k.n), float(min(B, k.n - b))], 'b': [k.side, float(k.m), float(s.S_), float(k.i)], 'n': per, 'pass': z, 'seed': z + 5}, acc=acc, lost=lost); s.submit(e)
-                    s.d.wait_for_idle(); r = acc.to_numpy().view(np.uint32)[:min(B, k.n - b) * k.n * 3].reshape(-1, k.n, 3).astype(np.float32) / 65536 / s.walks; tot.append(r.sum(1)); x, w = kept.thin(r, k.up[0], k.up[1], k.nlev[1], k.nlev[2], s.M); ii.append(x); ww.append(w)
-                x, w = np.concatenate(ii), np.concatenate(ww); print(f'  {s.S.name}/{s.S.things[k.i].name}: {k.n} places {k.d * 1e3:.2f} mm apart, groups {k.nlev[1:]}, walks {time.time() - T0:.1f}s, lost {int(lost.to_numpy().view(np.uint32)[0]) / k.n / s.walks:.2%}, light out / colour {(np.concatenate(tot) / k.colour).mean(0).round(3)}, entries kept {(x >= 0).sum(1).mean():.0f}, told {w.sum((0, 1)) / np.concatenate(tot).sum(0)}', flush=True); np.savez(k.path, x=x, w=w)
+                    for z in range(0, W, per): e = s.d.create_command_encoder(); s.go(e, s.kernel('kept', 'csRows', BUILD=1), (min(B, k.n - b),), {'a': [min(65536., 1.5e9 / W), float(a + b), float(k.n), float(min(B, k.n - b))], 'b': [k.side, float(k.m), float(s.S_), float(k.i)], 'n': per, 'pass': z, 'seed': z + 5}, acc=acc, lost=lost); s.submit(e)
+                    s.d.wait_for_idle(); r = acc.to_numpy().view(np.uint32)[:min(B, k.n - b) * k.n * 3].reshape(-1, k.n, 3).astype(np.float32) / min(65536., 1.5e9 / W) / W; tot.append(r.sum(1)); kept.gather_groups(r, b, k, G1, G2, None); x, w = kept.thin(r, k.up[0], k.up[1], k.nlev[1], k.nlev[2], s.M); ii.append(x); ww.append(w)
+                x, w = np.concatenate(ii), np.concatenate(ww); w0 = w; w = kept.smooth_far(k, x, w0, G1, G2); print(f'  {s.S.name}/{s.S.things[k.i].name}: {k.n} places {k.d * 1e3:.2f} mm apart, groups {k.nlev[1:]}, {W} walks each {time.time() - T0:.1f}s, lost {int(lost.to_numpy().view(np.uint32)[0]) / k.n / W:.2%}, light out / colour {(np.concatenate(tot) / k.colour).mean(0).round(3)}, entries kept {(x >= 0).sum(1).mean():.0f}, told {w0.sum((0, 1)) / np.concatenate(tot).sum(0)}, smoothed {w.sum((0, 1)) / np.concatenate(tot).sum(0)}', flush=True); np.savez(k.path, x=x, w=w)
             z = np.load(k.path); x, w = z['x'], z['w']; g = np.where(x < k.n, x + a, np.where(x < k.n + k.nlev[1], x - k.n + k.base[1], x - k.n - k.nlev[1] + k.base[2])); I.append(np.where(x < 0, 0xffffffff, g).astype(np.uint32)); W.append(np.concatenate([w, np.zeros((*w.shape[:2], 1), np.float32)], 2))
         s.g['rowI'] = s.buf(np.concatenate(I), 4); s.g['rowW'] = s.buf(np.concatenate(W), 16); s.I, s.W = I, W
     def mark(s, e, n):

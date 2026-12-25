@@ -13,7 +13,7 @@ uint nearestPlace(float3 rest, float3 n, uint first, float side, uint m, uint ce
     return at;
 }
 #ifdef BUILD
-RWStructuredBuffer<uint> acc;        // places of this batch x places x 3, in 1 / 65536
+RWStructuredBuffer<uint> acc;        // places of this batch x places x 3, in 1 / a.x
 RWStructuredBuffer<uint> lost;
 [shader("compute")][numthreads(64, 1, 1)]
 void csRows(uint3 id : SV_DispatchThreadID) {  // P.n walks from the place's spots; b.w: the thing; a.y first place, a.z how many places the thing has, a.w places in the batch
@@ -21,10 +21,13 @@ void csRows(uint3 id : SV_DispatchThreadID) {  // P.n walks from the place's spo
     for (uint k = 0; k < P.n; ++k) {
         uint4 sp = spotsAt[i * S + (k + P.pass) % S]; Spot y = spot(sp.x, asfloat(sp.yz)); Exit e = walk(pl.obj, o, y.p, y.g, y.n, al, q); if (!e.ok) { InterlockedAdd(lost[0], 1); continue; }
         Spot x = spot(e.tri, e.bary); float3 a = R[F[e.tri].x], g = normalize(cross(R[F[e.tri].y] - a, R[F[e.tri].z] - a)); uint j = nearestPlace(x.rest, g, first, P.b.x, uint(P.b.y), uint(o.pts.w)); if (j == 0xffffffff) { InterlockedAdd(lost[0], 1); continue; }
-        uint3 w = uint3(min(e.w, 16) * 65536 + .5); uint at = (r * N + j - first) * 3; InterlockedAdd(acc[at], w.x); InterlockedAdd(acc[at + 1], w.y); InterlockedAdd(acc[at + 2], w.z);
+        uint3 w = uint3(min(e.w, 16) * P.a.x + next(q)); uint at = (r * N + j - first) * 3; InterlockedAdd(acc[at], w.x); InterlockedAdd(acc[at + 1], w.y); InterlockedAdd(acc[at + 2], w.z);
     }
 }
 #else
+#ifndef SKY
+#define SKY 2
+#endif
 RWStructuredBuffer<float4> plE, plB;  // light on places, and on groups after them; light that leaves places
 StructuredBuffer<uint2> kids;         // a group's members: first, count
 StructuredBuffer<uint> kid;
@@ -34,9 +37,9 @@ StructuredBuffer<float4> rowW;
 void csSpots(uint3 id : SV_DispatchThreadID) {
     uint i = id.x, S = uint(P.b.z); if (i >= uint(P.a.y)) return; float3 E = 0;
     for (uint k = 0; k < S; ++k) {
-        uint4 sp = spotsAt[i * S + k]; Spot y = spot(sp.x, asfloat(sp.yz)); float3 o = y.p + y.g * lift(y.p); uint h = hash(i * 4 + 1); float2 r = float2(h & 0xffff, h >> 16) / 65536.;
+        uint4 sp = spotsAt[i * S + k]; Spot y = spot(sp.x, asfloat(sp.yz)); float3 o = y.p + y.g * lift(y.p); float2 r = frac(i * float2(.7548776662, .5698402910));
         for (uint j = 0; j < P.lamps; ++j) { float2 u = frac(r + float2((k + .5) / S, k * .6180339887 + .25 * j)); float3 d; float dist; float3 e = towards(lamps[j], y.p, y.n, u, d, dist); if (any(e > 0) && dot(d, y.g) > 0 && reaches(o, d, dist * .9999)) E += e; }
-        if (any(P.skyUp.rgb > 0)) { float3 d = cosine(y.n, frac(r + float2((k + .5) / S, k * .6180339887 + .77))); if (dot(d, y.g) > 0 && reaches(o, d, 1e3)) E += sky(d) * kPi; }
+        if (any(P.skyUp.rgb > 0)) for (uint m = 0; m < SKY; ++m) { float3 d = cosine(y.n, frac(.5 + ((i * S + k) * SKY + m) * float2(.7548776662, .5698402910))); if (dot(d, y.g) > 0 && reaches(o, d, 1e3)) E += sky(d) * (kPi / SKY); }
     }
     plE[i] = float4(E / S, 1);
 }

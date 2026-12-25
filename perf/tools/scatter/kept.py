@@ -37,9 +37,9 @@ def nearest(P, N, Q, M, lead=.6):
 
 class Kept:
     """places: triangle, barycentrics, rest place and normal, spots (S a place), parents; rows: entries of light exchanged."""
-    def __init__(k, study, i, spacing=None, most=32768, S=8, walks=4096, M=96):
+    def __init__(k, study, i, spacing=None, most=16384, S=8, walks=4096, M=96):
         T = study.S.things[i]; k.i, k.S = i, S; V, F = T.V, T.F; t0 = time.time(); area = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1).sum() / 2; mfp = max(T.mfp)
-        k.d = d = max(spacing or .5 * mfp, math.sqrt(area / (.70 * most) / .866) * .93); n = int(min(area / (d * d) * 30, 4e6)); t, b, _ = spread(V, F, n, 1); P = on(V, F, t, b); g = np.cross(V[F[t, 1]] - V[F[t, 0]], V[F[t, 2]] - V[F[t, 0]]); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-30)
+        k.d = d = max(spacing or .5 * mfp, math.sqrt(area / most * .68)); n = int(min(area / (d * d) * 30, 4e6)); t, b, _ = spread(V, F, n, 1); P = on(V, F, t, b); g = np.cross(V[F[t, 1]] - V[F[t, 0]], V[F[t, 2]] - V[F[t, 0]]); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-30)
         q = darts(P, g, d, np.random.default_rng(2).permutation(n)); k.n = len(q); o = morton(P[q]); q = q[o]; k.P, k.N, k.tri, k.bary = P[q], g[q], t[q], b[q]; own = nearest(P, g, k.P, k.N); k.area = np.bincount(own, minlength=k.n) * area / n; k.area = np.maximum(k.area, area / n)
         # spots: S of a place's points, the first the place itself, each as far from the others as it can be
         o = np.argsort(own, kind='stable'); st = np.searchsorted(own[o], np.arange(k.n)); cnt = np.bincount(own, minlength=k.n); k.spots = pick(P, o, st, cnt, q, S); k.st, k.sb = t[k.spots], b[k.spots]; mean_colour(study, k, T)
@@ -47,7 +47,7 @@ class Kept:
         k.level = [np.arange(k.n)]; k.nlev = [k.n]; k.up = []; Q, M_ = k.P, k.N
         for l in range(1, LEVELS): s = darts(Q, M_, d * 2.4**l, np.random.default_rng(l).permutation(len(Q))); s = s[np.argsort(s)]; k.up.append(nearest(Q, M_, Q[s], M_[s])); Q, M_ = Q[s], M_[s]; k.nlev.append(len(s))
         k.t_places = time.time() - t0
-        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
+        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-v2-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
         k.walks, k.M = walks, M
 
 
@@ -118,6 +118,29 @@ def thin(rows, up0, up1, n1, n2, M):
         for j in range(n0):
             if rows[r, j, 0] + rows[r, j, 1] + rows[r, j, 2] > 0 and o1[up0[j]] and k < M: idx[r, k] = j; w[r, k] = rows[r, j]; k += 1
     return idx, w
+def gather_groups(r, b, k, G1, G2, C):
+    """Adds the rows of places b.. to those of their groups, told by groups: what is far away is taken from there, where many more walks stand behind it."""
+    from scipy.sparse import csr_matrix
+    n = len(r); c1 = np.stack([csr_matrix((np.ones(k.n), (np.arange(k.n), k.up[0])), shape=(k.n, k.nlev[1])).T.dot(r[..., c].T).T for c in range(3)], 2); c2 = np.stack([csr_matrix((np.ones(k.nlev[1]), (np.arange(k.nlev[1]), k.up[1])), shape=(k.nlev[1], k.nlev[2])).T.dot(c1[..., c].T).T for c in range(3)], 2); g = k.up[0][b:b + n]; np.add.at(G1, g, c1); np.add.at(G2, k.up[1][g], c2)
+def centres(k):
+    c = [k.P]; q = [k.N]; a = [k.area]
+    for l in range(1, LEVELS): up = k.up[l - 1]; n = k.nlev[l]; w = np.bincount(up, weights=a[-1], minlength=n); c.append(np.stack([np.bincount(up, weights=a[-1] * c[-1][:, i], minlength=n) for i in range(3)], 1) / w[:, None]); m = np.stack([np.bincount(up, weights=a[-1] * q[-1][:, i], minlength=n) for i in range(3)], 1); q.append(m / np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)); a.append(w)
+    return c, q, a
+def smooth_far(k, x, w, G1, G2, tau=4.):
+    """What a place takes from far away changes slowly from place to place: it comes from the rows of the groups about it, between them by distance."""
+    from scipy.spatial import cKDTree
+    c, q, a = centres(k); n1 = k.nlev[1]; G1 = G1 / np.bincount(k.up[0], minlength=n1)[:, None, None]; G2 = G2 / np.bincount(k.up[1][k.up[0]], minlength=k.nlev[2])[:, None, None]; D1, D2 = k.d * 2.4, k.d * 2.4**2; out = w.copy(); moved = 0.
+    def about(l, D): d, i = cKDTree(np.concatenate([c[l], q[l] * D], 1)).query(np.concatenate([k.P, k.N * D], 1), min(6, k.nlev[l])); s = np.maximum(1 - (d / (d[:, -1:] * 1.001 + 1e-12))**2, 0)**2 + 1e-9; return i, s / s.sum(1, keepdims=True)
+    i1, s1 = about(1, D1); i2, s2 = about(2, D2); ok = x >= 0; lev = np.where(x >= k.n + n1, 2, np.where(x >= k.n, 1, 0)); g = np.where(lev == 2, x - k.n - n1, np.where(lev == 1, x - k.n, x)); r = np.arange(k.n)[:, None]
+    for l in (0, 1, 2):
+        m = ok & (lev == l); i, j = np.nonzero(m); e = g[i, j]; d = np.linalg.norm(c[l][e] - k.P[i], axis=1); f2 = d > tau * D2; f1 = ~f2 & (d > tau * D1) if l < 2 else np.zeros(len(d), bool)
+        for f, G, near, sh in ((f1, G1, i1, s1), (f2, G2, i2, s2)):
+            if not f.any(): continue
+            ii, jj, ee = i[f], j[f], e[f]
+            if G is G1: p, part = (ee, 1.) if l == 1 else (k.up[0][ee], a[0][ee] / a[1][k.up[0][ee]])
+            else: p1 = ee if l == 1 else k.up[0][ee] if l == 0 else None; p, part = (ee, 1.) if l == 2 else (k.up[1][p1], a[l][ee] / a[2][k.up[1][p1]])
+            v = sum(G[near[ii, h], p] * sh[ii, h][:, None] for h in range(near.shape[1])); out[ii, jj] = v * (np.asarray(part).reshape(-1, 1) if np.ndim(part) else part)
+    return out
 def grid(P, r):
     """Places by cells of side r, hashed: heads (first, count) and the order."""
     m = 1 << max(10, int(math.ceil(math.log2(len(P) * 2)))); q = np.floor(P / r).astype(np.int64).astype(np.uint32); h = ((q[:, 0] * np.uint32(73856093)) ^ (q[:, 1] * np.uint32(19349663)) ^ (q[:, 2] * np.uint32(83492791))) & np.uint32(m - 1); o = np.argsort(h, kind='stable'); c = np.bincount(h, minlength=m); return np.stack([np.r_[0, np.cumsum(c)[:-1]], c], 1).astype(np.uint32), o, m
