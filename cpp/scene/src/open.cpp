@@ -162,6 +162,29 @@ class Skeleton {
   std::uint32_t segment_ = 0, gaps_ = 0;
 };
 
+/// Whether every edge of `mesh` has a triangle on either side: points in one place are one, as along the seam of an image.
+bool closed(const schema::MeshData& mesh) {
+  std::map<std::array<float, 3>, std::uint32_t> places;
+  std::vector<std::uint32_t> of(mesh.positions()->size() / 3);
+  for (std::uint32_t k = 0; k < of.size(); ++k) {
+    const auto x = [&](std::uint32_t c) { return mesh.positions()->Get(3 * k + c) + 0.f; };  // -0 is 0
+    of[k] = places.try_emplace({x(0), x(1), x(2)}, k).first->second;
+  }
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> edges;
+  for (std::uint32_t k = 0; k + 2 < mesh.indices()->size(); k += 3) {
+    const std::uint32_t v[3] = {of[mesh.indices()->Get(k)], of[mesh.indices()->Get(k + 1)], of[mesh.indices()->Get(k + 2)]};
+    if (v[0] == v[1] || v[1] == v[2] || v[2] == v[0]) continue;
+    for (int c = 0; c < 3; ++c) edges.push_back(std::minmax({v[c], v[(c + 1) % 3]}));
+  }
+  std::ranges::sort(edges);
+  for (std::size_t k = 0; k < edges.size();) {
+    const std::size_t first = k;
+    while (k < edges.size() && edges[k] == edges[first]) ++k;
+    if ((k - first) % 2) return false;
+  }
+  return !edges.empty();
+}
+
 /// OpenedScene::Impl::shining: of a solid whose light is one colour, brighter than white at some time.
 float shining(const eval::SceneEvaluator& scene, const eval::SceneEvaluator::Impl& e, const eval::EvaluatedScene& resident, std::uint32_t i, bool varies) {
   const eval::NodePrep& p = e.nodes[i];
@@ -186,7 +209,7 @@ float shining(const eval::SceneEvaluator& scene, const eval::SceneEvaluator::Imp
   }
   const auto of = [&](std::size_t x) { return std::pow(.5 * (high[x] - low[x]), 1.6075); };
   const double round = 4 * std::numbers::pi * std::pow((of(0) * of(1) + of(1) * of(2) + of(2) * of(0)) / 3, 1 / 1.6075);
-  return round > 0 && std::isfinite(surface) ? float(std::clamp((p.double_sided ? 2 : 1) * surface / round, .05, 2.)) : 0;
+  return round > 0 && std::isfinite(surface) ? float(std::clamp((p.double_sided && !closed(mesh) ? 2 : 1) * surface / round, .05, 2.)) : 0;
 }
 
 }  // namespace
@@ -359,7 +382,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
   o.shining.assign(count, 0);
-  for (const std::uint32_t i : o.parts3.nodes)  // one that shines is each frame's own: from far away a small one is drawn otherwise
+  for (const std::uint32_t i : e.finish >= 0 ? o.parts3.nodes : decltype(o.parts3.nodes){})  // one that shines is each frame's own: from far away a small one is drawn otherwise
     if ((o.shining[i] = shining(*o.evaluator, e, o.resident, i, varying[i] != 0)) > 0) drawn_varying[i] = 1;
   for (const std::uint32_t i : o.parts3.nodes)
     if (e.nodes[i].copied >= 0) drawn_varying[i] |= varying[std::size_t(e.nodes[i].copied)];

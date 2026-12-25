@@ -3318,7 +3318,9 @@ bool shows_light(const Scene3& s) {
 // as much as its outline sends, right before it. The solid stays where it is, dark, and hides what it hid.
 void Writer::small_lamps() {
   constexpr double kNone = 6, kAll = 4;
-  if (!shows3_ || own3_.empty() || std::ranges::none_of(own3_, [&](std::uint32_t i) { return o_.shining[i] > 0; })) return;
+  // A lamp's light is only seen beside it where the finish spreads it; without one the solid is steadier, and smaller.
+  const double spread = finish_ ? 20 * std::max({double(finish_->bloom), double(finish_->halation), .3 * double(finish_->glare)}) : 0;
+  if (!(spread > 0) || !shows3_ || own3_.empty() || std::ranges::none_of(own3_, [&](std::uint32_t i) { return o_.shining[i] > 0; })) return;
   using V = std::array<double, 3>;
   const auto dot = [](const V& a, const V& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
   const auto smooth = [](double x) { x = std::clamp(x, 0., 1.); return x * x * (3 - 2 * x); };
@@ -3371,7 +3373,7 @@ void Writer::small_lamps() {
         }
       }
       if (poses.empty() || !(across > 0)) continue;
-      const double share = smooth((kNone - across) / (kNone - kAll)) * smooth((most - 1) / 2);
+      const double share = smooth((kNone - across) / (kNone - kAll)) * smooth((most - 1) / 2) * smooth(spread);
       if (!(share > 0)) continue;
       Density a;
       a.kind = Density::Kind::Ball, a.domain = d.domain, a.entity = d.entity;

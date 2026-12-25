@@ -103,6 +103,8 @@ TEST(SceneDensity, ItMovesFadesAndIsNamedByItsFrame) {
 // A lamp that is seen smaller than six 1080ths of the picture's height hands its light to a soft ball as it shrinks to four, so
 // that it holds still as it moves; what comes to the eye is the same.
 TEST(SceneDensity, ASmallSolidThatShinesHandsItsLightToABall) {
+  for (const bool spreads : {true, false}) {
+  SCOPED_TRACE(spreads);
   Package s;
   Spans span{s, {}};
   const auto eye = s.camera();
@@ -114,6 +116,7 @@ TEST(SceneDensity, ASmallSolidThatShinesHandsItsLightToABall) {
   s.base(page, P::Emission, constant({.5, .5, .5}));
   s.base(page, P::Translation, constant({5, 0, 0}));
   s.tween(eye, P::Translation, span(0, 40), constant({0, 0, 100}), constant({0, 0, 1000}));
+  s.base(s.picture_finish(), spreads ? P::Halation : P::Contrast, constant({.15}));
   const Air a = air(s, span, 40);
   ASSERT_TRUE(a.scene);
   Worker w(a.scene);
@@ -135,9 +138,14 @@ TEST(SceneDensity, ASmallSolidThatShinesHandsItsLightToABall) {
     EXPECT_GE(share, before - 1e-6) << f;
     before = share;
   }
+  if (!spreads) {
+    EXPECT_EQ(seen, 0);
+    continue;
+  }
   EXPECT_GT(before, .99);
   EXPECT_GT(seen, 5);
   EXPECT_LT(seen, 38);
+  }
 }
 
 }  // namespace
