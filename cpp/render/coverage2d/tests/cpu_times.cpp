@@ -1,5 +1,5 @@
 // pld-n5-cpu-times HEIGHT[@FRAME] LAPS FILE...: what the CPU executor takes for a frame of each package (.pldn, or not built
-// yet), one thread, the middle of LAPS, by its phases; and a digest of all that it wrote (records, ids, keys, counts), which a
+// yet), one thread, the least of LAPS, by its phases; and a digest of all that it wrote (records, ids, keys, counts), which a
 // change that is only faster keeps. For direction, not as a result.
 #include <algorithm>
 #include <array>
@@ -75,15 +75,14 @@ void run(const std::filesystem::path& file, int height, long at, int laps) {
       else whole.push_back(took);
       if (!lap) made = digest(s);
     }
-    const auto middle = [&](auto&& of) {
-      std::vector<uint64_t> v;
-      for (size_t i = 0; i < size_t(laps); ++i) v.push_back(of(i));
-      std::ranges::nth_element(v, v.begin() + laps / 2);
-      return double(v[size_t(laps / 2)]) / 1e6;
+    const auto least = [&](auto&& of) {  // of a busy host's laps the one that others disturbed least
+      uint64_t v = UINT64_MAX;
+      for (size_t i = 0; i < size_t(laps); ++i) v = std::min(v, uint64_t(of(i)));
+      return double(v) / 1e6;
     };
     std::printf("%s frame=%ld step=%zu %dx%d draws=%zu ms=%.2f geometry=%.2f lists=%.2f tiles=%.2f pack=%.2f digest=%016llx\n", file.stem().c_str(), at, step, width, height,
-                frame->overlay[step]->draws.size(), middle([&](size_t i) { return whole[i]; }), middle([&](size_t i) { return phases[i][0]; }), middle([&](size_t i) { return phases[i][1]; }),
-                middle([&](size_t i) { return phases[i][2]; }), middle([&](size_t i) { return phases[i][3]; }), static_cast<unsigned long long>(made));
+                frame->overlay[step]->draws.size(), least([&](size_t i) { return whole[i]; }), least([&](size_t i) { return phases[i][0]; }), least([&](size_t i) { return phases[i][1]; }),
+                least([&](size_t i) { return phases[i][2]; }), least([&](size_t i) { return phases[i][3]; }), static_cast<unsigned long long>(made));
     std::fflush(stdout);
   }
 }

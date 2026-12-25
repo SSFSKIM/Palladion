@@ -51,7 +51,27 @@ uint64_t mask_plain(const int32_t* acc, const LaneEdge* e, int n, int rule) {
   return M;
 }
 
+void sides_plain(int32_t dy, int32_t dx, const int32_t* nF, int n, int ka, int kb, uint64_t* out) {
+  const auto& samples = pattern();
+  for (int j = 0; j < n; ++j) {
+    out[j] = 0;
+    for (int k = ka; k <= kb; ++k) out[j] |= uint64_t(samples.x[k] * dy - samples.y[k] * dx > nF[j]) << k;
+  }
+}
+
 #if defined(__x86_64__)
+__attribute__((target("avx2"))) void sides_avx2(int32_t dy, int32_t dx, const int32_t* nF, int n, int ka, int kb, uint64_t* out) {
+  const auto& samples = pattern();
+  const __m256i vy = _mm256_set1_epi32(dy), vx = _mm256_set1_epi32(dx);
+  for (int j = 0; j < n; ++j) out[j] = 0;
+  for (int i = ka >> 3; i <= (kb >> 3); ++i) {
+    const __m256i G = _mm256_sub_epi32(
+        _mm256_mullo_epi32(_mm256_load_si256(reinterpret_cast<const __m256i*>(samples.x + 8 * i)), vy),
+        _mm256_mullo_epi32(_mm256_load_si256(reinterpret_cast<const __m256i*>(samples.y + 8 * i)), vx));
+    for (int j = 0; j < n; ++j)
+      out[j] |= uint64_t(uint32_t(_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(G, _mm256_set1_epi32(nF[j])))))) << (8 * i);
+  }
+}
 __attribute__((target("avx2"))) inline __m256i lane_idx(int i) {
   return _mm256_setr_epi32(8 * i, 8 * i + 1, 8 * i + 2, 8 * i + 3, 8 * i + 4, 8 * i + 5, 8 * i + 6, 8 * i + 7);
 }
@@ -166,16 +186,36 @@ uint64_t mask_neon(const int32_t* acc, const LaneEdge* e, int n, int rule) {
   s = vpaddq_u8(s, s);                                                        // byte j: lanes 8j .. 8j + 7
   return vgetq_lane_u64(vreinterpretq_u64_u8(s), 0);
 }
+void sides_neon(int32_t dy, int32_t dx, const int32_t* nF, int n, int ka, int kb, uint64_t* out) {
+  const auto& samples = pattern();
+  const int32x4_t vy = vdupq_n_s32(dy), vx = vdupq_n_s32(dx);
+  const int q0 = ka >> 4, q1 = kb >> 4;  // sixteen lanes at once
+  int32x4_t G[kLanes / 4];
+  for (int i = 4 * q0; i < 4 * q1 + 4; ++i) G[i] = vmlsq_s32(vmulq_s32(vld1q_s32(samples.x + 4 * i), vy), vld1q_s32(samples.y + 4 * i), vx);
+  const uint8x16_t bitw = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
+  uint8x16_t b[kLanes / 16] = {vdupq_n_u8(0), vdupq_n_u8(0), vdupq_n_u8(0), vdupq_n_u8(0)};
+  for (int j = 0; j < n; ++j) {
+    const int32x4_t nf = vdupq_n_s32(nF[j]);
+    for (int q = q0; q <= q1; ++q) {
+      const uint16x8_t h0 = vuzp1q_u16(vreinterpretq_u16_u32(vcgtq_s32(G[4 * q], nf)), vreinterpretq_u16_u32(vcgtq_s32(G[4 * q + 1], nf)));
+      const uint16x8_t h1 = vuzp1q_u16(vreinterpretq_u16_u32(vcgtq_s32(G[4 * q + 2], nf)), vreinterpretq_u16_u32(vcgtq_s32(G[4 * q + 3], nf)));
+      b[q] = vandq_u8(vuzp1q_u8(vreinterpretq_u8_u16(h0), vreinterpretq_u8_u16(h1)), bitw);
+    }
+    uint8x16_t s = vpaddq_u8(vpaddq_u8(b[0], b[1]), vpaddq_u8(b[2], b[3]));
+    s = vpaddq_u8(s, s);
+    out[j] = vgetq_lane_u64(vreinterpretq_u64_u8(s), 0);
+  }
+}
 #endif
 }  // namespace
 
 const Lanes& lanes() {
-  static const Lanes plain{add_range_plain, mask_plain};
+  static const Lanes plain{add_range_plain, mask_plain, sides_plain};
 #if defined(__x86_64__)
-  static const Lanes avx2{add_range_avx2, mask_avx2};
+  static const Lanes avx2{add_range_avx2, mask_avx2, sides_avx2};
   if (__builtin_cpu_supports("avx2")) return avx2;
 #elif defined(__aarch64__)
-  static const Lanes neon{add_range_neon, mask_neon};
+  static const Lanes neon{add_range_neon, mask_neon, sides_neon};
   return neon;
 #endif
   return plain;
