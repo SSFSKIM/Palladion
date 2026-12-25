@@ -315,6 +315,16 @@ class Figure:
             for bone, R in self.hand(side).turns({k: np.broadcast_to(v, (n, v.shape[-1])) for k, v in total.items()}):
                 self._turn(out, bone, R)
 
+    def on_goals(self, keys):
+        """A hand is on one thing at a time: a pose that names one has it on none of the others that the act names, and until it is said where a hand
+        is, it is where the figure stands with it."""
+        for h in self._controls.limbs:
+            goals = dict.fromkeys(c for p in [self.stands, *keys.values()] for c in p if c[0] == h and isinstance(c[1], tuple) and c[1][0] == "on")
+            for t, p in keys.items():
+                mine = [c for c in p if c in goals]
+                if mine:
+                    keys[t] = Pose({**{g: 0.0 for g in goals if g not in mine}, **p._says}, p.of)
+
     # -- acting ----------------------------------------------------------------------------
     def act(self, poses, **how) -> "Acting":
         return Acting(self, poses, **how)
@@ -324,32 +334,55 @@ class Figure:
         return Acting(self, {0: pose or {}}, alive=0).state(np.atleast_1d(t))
 
     # -- pictures --------------------------------------------------------------------------
-    def face_eye(self, S, wide=.36, aside=.22, up=.02, turns=False):
-        """An eye before the face for each moment, which goes where the head goes and doesn't turn with it unless told."""
+    @functools.cached_property
+    def size(self):
+        """The corners of the space it fills as it stands, of what is drawn."""
+        S = self.state()
+        P = np.concatenate([self.file.skins.points(n, S, "skin")[0] for n in self.file.skins.meshes if n not in self.card.hidden])
+        return P.min(0), P.max(0)
+
+    def view(self, S, of="face", wide=None, aside=.22, up=.02, turns=False):
+        """Eyes for a picture of each moment. `of`: the "face"; the "body", from one place that sees all of it; or a hand, a foot or a place of the figure's
+        own ("mouth"), which it then goes with. `wide`: metres across the picture there; `aside`: how far round to the figure's left it stands, in
+        radians. Before a face it goes where the head goes, and turns with it only where that is asked (`turns`)."""
+        way = np.array([math.sin(aside), -math.cos(aside), up])
+        if of == "body":
+            low, high = self.size
+            wide = 1.12 * max(high[2] - low[2], .7 * (high[0] - low[0])) if wide is None else wide
+            mid = np.array([*S.matrix(self.card.body["hips"])[:, :2, 3].mean(0), (low[2] + high[2]) / 2])
+            return [draft.Eye(mid + 4 * wide * way, mid, wide)] * S.n
+        if of != "face":
+            limb = of.split(" ")[-1] in ("hand", "foot") and of.split(" ")[-1] in self.card.body
+            at = S.matrix(self.card.side(self.card.body[of.split(" ")[-1]], of.split(" ")[0]))[:, :3, 3] if limb else self.own_places[of](S)
+            wide = .28 if wide is None else wide
+            return [draft.Eye(p + 4.6 * wide * way, p, wide) for p in at]
+        wide = .36 if wide is None else wide
         b = self.card.body["head"][-1][0]
         M = S.matrix(b) @ self.rig.bones[b]["back"]
         mid = np.array(self.card.data["face_middle"], float)
         far = 4.6 * wide
-        at = mid + far * np.array([math.sin(aside), -math.cos(aside), up])
+        at = mid + far * way
         go = lambda p: M[:, :3, :3] @ p + M[:, :3, 3]  # noqa: E731
         if turns:
             return [draft.Eye(a, b_, wide, up=M[i, :3, :3] @ np.array([0, 0, 1.])) for i, (a, b_) in enumerate(zip(go(at), go(mid)))]
         # The way it looks is that of the head at its middle turn, held; so what turns is seen to turn.
-        way = T.unit(np.median(np.einsum("nij,j->ni", M[:, :3, :3], np.array([0, -1., 0])), 0))
-        yaw, pitch = toward(way)
-        from_ = turned(yaw * .6 - aside + .22, pitch * .8, 0)[0] @ np.array([math.sin(aside), -math.cos(aside), up])
+        ahead = T.unit(np.median(np.einsum("nij,j->ni", M[:, :3, :3], np.array([0, -1., 0])), 0))
+        yaw, pitch = toward(ahead)
+        from_ = turned(yaw * .6 - aside + .22, pitch * .8, 0)[0] @ way
         return [draft.Eye(m + far * from_, m, wide) for m in go(mid)]
 
-    def sheet(self, says=None, path=None, columns=8, size=240, wide=.36, aside=.22):
-        """A page of the face in each of the words it knows, or in those of `says`, `{"her words": pose}`."""
+    def sheet(self, says=None, path=None, columns=8, size=240, of="face", wide=None, aside=.22):
+        """A page of the face in each of the words it knows, or in those of `says`, `{"her words": pose}`; `of`, `wide` and `aside` as in `view`."""
         c = self._controls
         if says is None:
             says = {n: {n: 1} for n in c.whole["face"]} | {f"{p}: {s}": {p: s} for p in ("eyes", "brows", "mouth") for s in list(c.shapes[p])[1:] if not c.lacks(p, s)} | {w: {w: 1} for w in c.words}
-        poses = [self.pose(v) for v in says.values()]
+        poses = {n: self.pose(v) for n, v in says.items()}
+        self.on_goals(poses)
+        poses = list(poses.values())
         keys = dict.fromkeys(k for p in poses for k in p)
-        values = {k: np.array([p.get(k, c.value_at_rest(k)) for p in poses]) for k in keys if k[0] != "gaze"}
+        values = {k: np.array([p.get(k, self.stands.get(k, c.value_at_rest(k))) for p in poses]) for k in keys if k[0] != "gaze"}
         S = self.rig(self.said(values, len(poses), Gaze(_Still(len(poses)), [(0.0, (None, 0.0, True))])), len(poses))
-        page = sheet.page(sheet.shots(self.file, S, self.face_eye(S, wide, aside, turns=True), size, size, hidden=self.card.hidden), list(says), columns)
+        page = sheet.page(sheet.shots(self.file, S, self.view(S, of, wide, aside, turns=True), size, size, hidden=self.card.hidden), list(says), columns)
         if path:
             draft.write_png(path, page)
         return page
@@ -573,7 +606,7 @@ class Acting:
             if start is not None:
                 begins[float(t)] = float(start)
         self.seconds = float(seconds if seconds is not None else max(keys) + .6)
-        self._on_goals(keys)
+        figure.on_goals(keys)
         within = {**WITHIN, **(within if isinstance(within, Mapping) else {} if within is None else dict.fromkeys(WITHIN, within))}
         overlap = {**OVERLAP, **(overlap or {})}
         hands = [h for h in c.hands]
@@ -589,16 +622,6 @@ class Acting:
         while at < self.seconds + 1:
             at += float(rng.gamma(3.0, .28)) + .25
             self._darts.append((at, *(rng.normal(0, 1, 2) * (.55 * _D, .30 * _D))))
-
-    def _on_goals(self, keys):
-        """A hand is on one thing at a time: a pose that names one has it on none of the others that the act names, and until it is said where a hand
-        is, it is where the figure stands with it."""
-        for h in self.figure._controls.limbs:
-            goals = dict.fromkeys(c for p in [self.figure.stands, *keys.values()] for c in p if c[0] == h and isinstance(c[1], tuple) and c[1][0] == "on")
-            for t, p in keys.items():
-                mine = [c for c in p if c in goals]
-                if mine:
-                    keys[t] = Pose({**{g: 0.0 for g in goals if g not in mine}, **p._says}, p.of)
 
     def told(self, t):
         return np.atleast_1d(np.asarray(t, float))
@@ -635,12 +658,13 @@ class Acting:
     def points(self, mesh, t, until="cage"):
         return self.figure.file.skins.points(mesh, self.state(t), until)
 
-    def strip(self, start=0.0, stop=None, every=.125, path=None, face=True, columns=8, size=240, wide=.36, aside=.22, eye=None, names=True):
-        """Consecutive moments of it: the face alone, or by an `eye` of your own, with the seconds and what moves."""
+    def strip(self, start=0.0, stop=None, every=.125, path=None, columns=8, size=240, of="face", wide=None, aside=.22, eye=None, names=True):
+        """Consecutive moments of it, each with its second and what moves: `of` the face or another part, as `view` has it, or by an `eye` of your own
+        (one, or one for each moment)."""
         t = np.arange(start, (self.seconds if stop is None else stop) + 1e-6, every)
         S = self.state(t)
         F = self.figure
-        eyes = eye if eye is not None else F.face_eye(S, wide, aside)
+        eyes = eye if eye is not None else F.view(S, of, wide, aside)
         words = [f"{x:.2f}" for x in t]
         if names:
             words = [w + self.moves(x, every) for w, x in zip(words, t)]

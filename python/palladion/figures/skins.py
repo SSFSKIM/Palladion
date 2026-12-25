@@ -170,16 +170,28 @@ class Skins:
             sizes = np.concatenate([sizes, sizes, np.full(len(rim), 4)])
         return sizes, corners, own
 
-    def division(self, name):
+    def division(self, name, levels=None):
+        """The surface that a mesh's cage goes to, with the points of so many levels, or as the artist has it."""
         m = self.meshes[name]
+        if levels is not None and not hasattr(m, "divided"):
+            m.few = getattr(m, "few", {})
+            if levels not in m.few:
+                m.few[levels] = self._division(name, levels)
+            return m.few[levels]
+        if levels is not None:
+            return m.divided.but(levels)
         if not hasattr(m, "divided"):
-            sizes, corners, _ = self.cage(name)
-            s = next(s for s in m.meta["stages"] if s["kind"] == "subdivide")
-            on, number = np.nonzero(m.crease > 0)[0] if s["creases"] else [], np.where(m.hidden, -1, np.cumsum(~m.hidden) - 1)
-            pairs = number[m.edges[on]].reshape(-1, 2)
-            there = (pairs >= 0).all(1)
-            m.divided = Division(sizes, corners, s["levels"], sharp=(pairs[there], 10 * m.crease[on][there] ** 2))
+            m.divided = self._division(name)
         return m.divided
+
+    def _division(self, name, levels=None):
+        m = self.meshes[name]
+        sizes, corners, _ = self.cage(name)
+        s = next(s for s in m.meta["stages"] if s["kind"] == "subdivide")
+        on, number = np.nonzero(m.crease > 0)[0] if s["creases"] else [], np.where(m.hidden, -1, np.cumsum(~m.hidden) - 1)
+        pairs = number[m.edges[on]].reshape(-1, 2)
+        there = (pairs >= 0).all(1)
+        return Division(sizes, corners, s["levels"] if levels is None else levels, sharp=(pairs[there], 10 * m.crease[on][there] ** 2))
 
     def _solid(self, m, s, P):
         """A second skin at `thickness` along the normals, as deep as the points' weights say."""

@@ -47,10 +47,9 @@ class FigureFile:
         uv, slots = m.uv[own].astype(float), m.slot[np.searchsorted(np.cumsum(m.face_sizes), own, "right")]
         way = None
         if divided:
-            whole = self.skins.division(mesh)
             uv = _finer(sizes, uv, levels)
             slots = np.repeat(slots, 4 ** levels)
-            way = whole.but(levels)
+            way = self.skins.division(mesh, levels)
             sizes, corners = way.sizes, way.corners
         start = np.cumsum(sizes) - sizes
         fan = np.concatenate([np.stack([start[sizes > k + 1], start[sizes > k + 1] + k, start[sizes > k + 1] + k + 1], 1) for k in range(1, int(sizes.max()) - 1)])

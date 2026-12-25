@@ -130,6 +130,10 @@ class Rig:
             d["run"], d["curve"] = formula(d["expr"]) if d["type"] == "SCRIPTED" else None, Curve(d["keys"]) if d["keys"]["k"] and not d["mods"] else None
             self.at[d["owner"], d["path"], d["index"]] = len(self.drivers)
             self.drivers.append(d)
+        self.given = {}  # of a constraint, by where it is: which of its numbers a driver gives
+        for o, p, _ in self.at:
+            if o == "rig" and (cut := p.rfind('"].')) > 0 and ".constraints[" in p and "." not in p[cut + 3:] and not p.endswith(".influence"):
+                self.given.setdefault(p[:cut + 3], []).append(p)
         self.chains = {}
         for b in self.bones.values():
             for k in b["constraints"]:
@@ -363,9 +367,8 @@ class State:
     def _told(self, b, k):
         """A constraint with those of its numbers that drivers give."""
         at = f'pose.bones["{b}"].constraints["{k["name"]}"].'
-        if "driven" not in k:
-            k["driven"] = [p for o, p, _ in self.rig.at if o == "rig" and p.startswith(at) and "." not in p[len(at):] and not p.endswith(".influence")]
-        return {**k, **{p[len(at):]: self.driven(p) for p in k["driven"]}} if k["driven"] else k
+        given = self.rig.given.get(at)
+        return {**k, **{p[len(at):]: self.driven(p) for p in given}} if given else k
 
     def _constrained(self, b, M):
         for k in self.rig.bones[b]["constraints"]:
