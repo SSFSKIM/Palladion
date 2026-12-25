@@ -685,6 +685,11 @@ def light_with(node, inner) -> tuple | None:
     return None if at is None else (("emission", {0, 1}), ("emission", {2}), ("emission_strength", {0}))[at]
 
 
+def as_said(node, prop: str) -> tuple:
+    """`node` and its `prop` as an author says them: a value of a surface's light is that surface's `emission`."""
+    return (node.parent, light_with(node.parent, node)[0]) if isinstance(node, LightPart) and node.parent is not None else (node, prop)
+
+
 def alike(node, other) -> None:
     """Gives `node`, a copy of `other` made before an animation found it another gradient, as many colours, and its light the
     values an animation has found it."""

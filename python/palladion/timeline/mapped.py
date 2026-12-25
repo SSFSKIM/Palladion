@@ -1557,8 +1557,11 @@ class Maps:
                 for a in writers[:i]:
                     if a is not b and not compiler.before(a, b) and not compiler.before(b, a) and not self._asked(
                             compiler, node, prop, a, b):
+                        from palladion.paint.node import as_said
+
+                        of, word = as_said(node, prop)
                         raise DiagnosticError(
-                            "PROPERTY_CONFLICT", f"Two clips move {node.key or node.type_name}'s {prop} at once, which "
+                            "PROPERTY_CONFLICT", f"Two clips move {of.key or of.type_name}'s {word} at once, which "
                             f"follows a value. {compiler.put_in_order(a, b)}", *b.site[:2])
 
     @staticmethod

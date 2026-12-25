@@ -47,7 +47,8 @@ class Act:
                 "Uncreate": {"trim_end": (1., 0.)}, "paint": {"fill_opacity": (None, self.arg)}, "Write": reveal,
                 "DrawBorderThenFill": reveal,
                 "Unwrite": {"trim_end": (1., 0.), "fill_opacity": (None, 0.), "stroke_width": (None, OUTLINE)},
-                "Indicate": {"fill_color": "over"}, "colour": {"fill_color": (None, self.arg)}, "move": {}}[self.kind]
+                "Indicate": {"fill_color": "over"}, "colour": {"fill_color": (None, self.arg)}, "move": {},
+                "shine": {"brightness": (None, self.arg)}}[self.kind]
 
     def share(self, prop, f) -> float:
         """How far along it is at frame `f`: the outline in the first half of a reveal, its paint in the second."""
@@ -65,6 +66,8 @@ class Act:
             return a.animate(**length).set_fill(color=self.arg)
         if self.kind == "move":
             return a.animate(**length).shift(P.UP * self.arg)
+        if self.kind == "shine":
+            return a.animate(**length).set_brightness(self.arg)
         if self.kind.startswith("Fade") and self.arg:
             length["shift"] = P.UP * self.arg
         if self.kind == "Indicate":
@@ -216,7 +219,7 @@ def differs(e, acts, present, end) -> str | None:
         if e.visible("a", f) != shown[f]:
             return f"frame {f}: on the screen {e.visible('a', f)}, not {shown[f]}"
     for prop, start in (("opacity", 1.), ("trim_end", 1.), ("fill_opacity", 1.), ("stroke_width", WIDTH),
-                        ("fill_color", COLOURS[P.RED])):
+                        ("brightness", 1.), ("fill_color", COLOURS[P.RED])):
         its = [Act(x.kind, x.start, x.end, x.index, x.rate, COLOURS[x.arg] if x.kind == "colour" else x.arg) for x in acts]
         for f, want in enumerate(rule(its, prop, start, end)):
             got = np.array(e.prop("a", prop, f))[:len(np.atleast_1d(want))]
@@ -247,10 +250,10 @@ def some_acts(rng) -> list:
     out = []
     for i in range(rng.randint(2, 5)):
         kind = rng.choice(["FadeIn", "FadeOut", "FadeIn", "FadeOut", "Create", "Uncreate", "Write", "Unwrite", "paint", "paint",
-                           "DrawBorderThenFill", "Indicate", "colour", "move", "move"])
+                           "DrawBorderThenFill", "Indicate", "colour", "move", "move", "shine"])
         start = rng.randint(0, 12)
         out.append(Act(kind, start, start + rng.randint(1, 9), i, rng.choice([linear, smooth]),
-                       {"paint": rng.choice([.2, .5, .8]), "colour": rng.choice([P.BLUE, P.GREEN]), "move": rng.choice([1, -2]),
+                       {"paint": rng.choice([.2, .5, .8]), "colour": rng.choice([P.BLUE, P.GREEN]), "move": rng.choice([1, -2]), "shine": rng.choice([.2, .6]),
                         "FadeIn": rng.choice([0, 1]), "FadeOut": rng.choice([0, -1])}.get(kind)))
     return out
 

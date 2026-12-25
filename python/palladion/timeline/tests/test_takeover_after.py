@@ -34,6 +34,7 @@ PAINT = {
     "opacity": lambda a, r, kw: a.animate(**kw).set_opacity(.3 + r / 5),
     "stroke": lambda a, r, kw: a.animate(**kw).set_stroke(width=2 + 2 * r),
     "accent": lambda a, r, kw: P.Indicate(a, run_time=kw["run_time"]),
+    "shine": lambda a, r, kw: a.animate(**kw).set_brightness(.1 + r / 3),
 }
 MOVES = {
     "shift": lambda a, r, kw: a.animate(**kw).shift(P.UP * r),
@@ -71,7 +72,7 @@ def _play(rng, a, moves) -> list:
             rng.choice(BACK)(a, run_time=rng.choice([.4, 1.])).delay(rng.randint(1, 9) / FPS)]
 
 
-PROPS = ("opacity", "fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "trim_start", "trim_end")
+PROPS = ("opacity", "brightness", "fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "trim_start", "trim_end")
 
 
 def _drawn(film, frame) -> list:

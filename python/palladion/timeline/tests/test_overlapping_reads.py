@@ -33,6 +33,7 @@ ACTS = {
     "opacity": lambda a, b, r, kw: a.animate(**kw).set_opacity(r / 4),
     "colour": lambda a, b, r, kw: a.animate(**kw).set_color([P.RED, P.BLUE, P.GREEN][round(r)]),
     "stroke": lambda a, b, r, kw: a.animate(**kw).set_stroke(width=2 * r),
+    "shine": lambda a, b, r, kw: a.animate(**kw).set_brightness(r / 4),
     "as wide": lambda a, b, r, kw: b.animate(**kw).match_width(a),
     "accent": lambda a, b, r, kw: P.Indicate(a, run_time=kw["run_time"]),
     "away": lambda a, b, r, kw: P.FadeOut(a, shift=P.UP, **kw),
@@ -43,6 +44,7 @@ READS = {
     "a is wide": lambda a, b: [a.width],
     "b stands": lambda a, b: b.get_center()[:2],
     "a is painted": lambda a, b: [a.get_fill_opacity(), a.get_stroke_width()],
+    "a is bright": lambda a, b: [a.get_brightness()],
     "a is coloured": lambda a, b: a.get_fill_color().to_rgb(),
     "b is wide": lambda a, b: [b.width],
 }
@@ -54,7 +56,8 @@ def _filmed(film) -> dict:
     paint = film.style("a", -1)
     middle = [(p.min(0) + p.max(0)) / 2 for p in (a, b)]
     return {"a stands": middle[0], "a is wide": [np.ptp(a[:, 0])], "b stands": middle[1],
-            "a is painted": [film.prop("a", "fill_opacity", -1)[0], paint[-1]], "a is coloured": paint[:3], "b is wide": [np.ptp(b[:, 0])]}
+            "a is painted": [film.prop("a", "fill_opacity", -1)[0], paint[-1]],
+            "a is bright": film.prop("a", "brightness", -1), "a is coloured": paint[:3], "b is wide": [np.ptp(b[:, 0])]}
 
 
 def _scene():

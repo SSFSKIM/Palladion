@@ -1,9 +1,10 @@
 """Light of its own, `emission=` times `emission_strength=`, and `unlit=True`: said when a thing is made and after, read back,
 animated, followed, copied, and as the package has it at each frame."""
 
+import json
 import random
 import subprocess
-import json
+import warnings
 
 import numpy as np
 import pytest
@@ -13,6 +14,7 @@ from palladion.animation.tests import golden
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme.colors import color, srgb_to_linear
+from palladion.timeline.takeover import TakenOverWarning
 
 from ..emission import light as split
 from .gltf_maker import png
@@ -710,6 +712,85 @@ def test_random_scripts_with_values_go_as_roughness_goes(seed, film):
     for m in things:
         got, want = ([ev.prop(m.node.key, prop, f)[0] for f in range(len(ev.frames))] for prop in ("emission", "roughness"))
         np.testing.assert_allclose(got, want, atol=1e-6, err_msg=m.node.key)
+
+
+def _overlapping(rng, t, things) -> tuple:
+    """Animations of one play that change the light and the finish of some things alike, and how long they last together."""
+    out, inks, ends = [], [P.RED, P.BLUE, P.GREEN, P.WHITE], 0
+    for _ in range(rng.randint(2, 5)):
+        i, k = sorted(rng.sample(range(len(things)), 2))
+        a, b, v, ink = things[i], things[k], rng.choice([.1, .4, .9]), rng.choice(inks)
+        frames, at = rng.choice([3, 5, 8, 12]), rng.randint(0, 9)
+        kind = rng.choice(["to", "to", "colour", "both", "accent", "value", "from another", "group", "lag"])
+        x = (P.Group(a, b) if kind in ("group", "lag") else a).animate(run_time=frames / FPS, **{
+            "accent": {"rate_func": P.there_and_back}, "lag": {"lag_ratio": .3}}.get(kind, {"rate_func": rng.choice([P.linear, P.smooth])}))
+        if kind in ("colour", "both"):
+            x = x.set(emission=ink, color=ink)
+        if kind != "colour":
+            of = {"value": lambda: (t.value,) * 2, "from another": lambda: (b.live.emission_strength, b.live.roughness)}.get(
+                kind, lambda: (v, v))()
+            x = x.set(emission_strength=of[0], roughness=of[1])
+        out.append(x.delay(at / FPS))
+        ends = max(ends, at + frames)
+    if rng.random() < .5:
+        out.append(t.animate(run_time=.7).set_value(rng.random()))
+        ends = max(ends, 7)
+    return out, ends
+
+
+@pytest.mark.parametrize("seed", range(80))
+def test_a_light_told_twice_at_once_goes_as_roughness_and_colour_go(seed, film):
+    """Plays whose animations of one thing overlap, a line or another play after them: a later one takes over, an accent gives
+    back, and a read afterwards is what the film leaves, of the light as of the rest."""
+    rng, t = random.Random(seed), P.ValueTracker(.5)
+    goes_by, now, read = rng.random() < .3, 0, []
+    things = [P.Sphere(emission=P.WHITE, color=P.WHITE, emission_strength=v, roughness=v, key=f"m{k}")
+              for k, v in enumerate((.3, t.value if goes_by else .6, .8))]
+    film.scene.add(t, *things)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for _ in range(rng.randint(1, 3)):
+            items, frames = _overlapping(rng, t, things)
+            film.scene.play(*items)
+            now += frames
+            m, unknown = rng.choice(things), []
+            for word in ("roughness", "emission_strength", "color", "emission"):
+                try:
+                    v = getattr(m, word)
+                except DiagnosticError as e:
+                    assert e.code == "PLAY_READ_UNKNOWN"
+                    unknown.append(word)
+                    continue
+                if isinstance(v, (int, float, P.ManimColor)):
+                    read.append((m.node.key, now, word, v if isinstance(v, (int, float)) else srgb_to_linear(v)))
+            assert ("emission_strength" not in unknown or "roughness" in unknown) and ("emission" not in unknown or "color" in unknown)
+            film.scene.wait(1 / FPS)
+            now += 1
+            if rng.random() < .3 and not goes_by:
+                m.set(emission_strength=.25, roughness=.25)
+        film.scene.wait(.2)
+        ev = golden.Evaluated(film.exe, film.scene, film.tmp)
+    looks = {m.node.key: {prop: np.array([ev.prop(m.node.key, prop, f) for f in range(len(ev.frames))])
+                          for prop in ("emission", "roughness", "base_color")} for m in things}
+    for key, look in looks.items():
+        np.testing.assert_allclose(look["emission"], look["base_color"][:, :3] * look["roughness"], atol=2e-6, err_msg=key)
+    for key, frame, word, v in read:
+        left = looks[key]["roughness" if word in ("emission_strength", "roughness") else "base_color"][frame]
+        np.testing.assert_allclose(left[:3], v, atol=1e-5, err_msg=f"{word} of {key} at {frame}")
+
+
+def test_of_two_that_start_together_the_one_that_never_shows_is_told_by_its_word():
+    s, ball, t = P.Scene(fps=FPS), P.Sphere(emission=P.WHITE, key="ball"), P.ValueTracker(.5)
+    s.add(ball)
+    s.play(ball.animate.set(emission_strength=2, emission=P.RED), ball.animate.set(emission_strength=3, emission=P.BLUE))
+    with pytest.warns(TakenOverWarning, match="never changes the emission and emission strength of Sphere 'ball'"):
+        s.to_wire()
+    s, lamp = P.Scene(fps=FPS), P.Sphere(emission=P.WHITE, emission_strength=t.value, key="lamp")
+    s.add(t, lamp)
+    s.play(lamp.animate.set(emission_strength=2), lamp.animate.set(emission_strength=3).delay(.5))
+    lamp.set(emission_strength=.2)
+    with refused("Two clips move lamp's emission_strength at once", "PROPERTY_CONFLICT"):
+        s.to_wire()
 
 
 def test_light_in_the_air_is_light_already():

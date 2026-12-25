@@ -30,6 +30,7 @@ from palladion.core import timing as T
 from palladion.core.nodes import Tracker
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.values import fold
+from palladion.paint.node import as_said
 from palladion.rate import smooth
 
 from .composition import AnimationGroup, Succession, _written
@@ -295,7 +296,7 @@ class Properties:
         for (nid, prop), writes in [*self.written.items()]:
             node = writes[0][1].node
             if (x := self._twice(writes)) is not None:
-                self.twice.append((x, prop, node))
+                self.twice.append((x, *as_said(node, prop)[::-1]))
             elif (run := self._run(compiler, node, prop)) is not None:
                 run.write()
                 self.goes_on |= {(id(x), nid, prop) for p in [p for p, _ in run.never] + [
@@ -645,8 +646,8 @@ class _Run:
         some = tuple(map(_Some(1), range(self.n)))
         mine, its = (None if x.change is None else _floats(_tuple(x.change.value(1., some))) for x in (p, by))
         if mine is None or its is None or _apart(np.array(mine), np.array(its)).any():
-            self.compiler.properties.unseen.setdefault((id(p.by[0]), id(by.by[0])), (p.by[0], by.by[0], {}))[2].setdefault(
-                self.prop, self.node)
+            node, prop = as_said(self.node, self.prop)
+            self.compiler.properties.unseen.setdefault((id(p.by[0]), id(by.by[0])), (p.by[0], by.by[0], {}))[2].setdefault(prop, node)
 
 
 class _Span:
