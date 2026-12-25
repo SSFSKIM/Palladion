@@ -35,45 +35,25 @@ def refuse(message: str):
 # ---- the order
 
 
-def _hilbert(cell: np.ndarray, bits: int) -> np.ndarray:
-    """Of n x 3 whole numbers below 2^bits, the place of each along Hilbert's curve, whose neighbours always lie side by side
-    (Skilling 2004)."""
-    x = [cell[:, k].astype(np.uint32) for k in range(3)]
-    for b in range(bits - 1, 0, -1):
-        q, low = np.uint32(1 << b), np.uint32((1 << b) - 1)
-        for k in range(3):
-            on = (x[k] & q) != 0
-            t = np.where(on, 0, (x[0] ^ x[k]) & low).astype(np.uint32)
-            x[0] = np.where(on, x[0] ^ low, x[0] ^ t)
-            if k:
-                x[k] = x[k] ^ t
-    x[1] ^= x[0]
-    x[2] ^= x[1]
-    t = np.zeros_like(x[0])
-    for b in range(bits - 1, 0, -1):
-        t ^= np.where((x[2] & np.uint32(1 << b)) != 0, np.uint32((1 << b) - 1), np.uint32(0))
-    out = np.zeros(len(cell), np.uint64)
-    for b in range(bits - 1, -1, -1):
-        for k in range(3):
-            out = out << np.uint64(1) | ((x[k] ^ t) >> np.uint32(b) & np.uint32(1)).astype(np.uint64)
-    return out
-
-
-def near_order(at: np.ndarray) -> np.ndarray:
-    """An order of the places in which those that follow one another lie together."""
+def near_order(at: np.ndarray, each: int) -> np.ndarray:
+    """An order of the places in which every `each` that follow one another are a small box of them: all are halved across their
+    longest side, and each half again. A curve through space would leave a surface and come back to it elsewhere."""
+    order = np.arange(len(at))
     low = at.min(0)
-    size = float((at.max(0) - low).max()) or 1.0
-    return np.argsort(_hilbert(((at - low) * (65535 / size)).astype(np.int64), 16), kind="stable")
-
-
-def _first_use(names: np.ndarray, count: int) -> tuple[np.ndarray, np.ndarray]:
-    """The names in the order of their first use, then those never used; and of each its place there."""
-    first = np.full(count, len(names), np.int64)
-    np.minimum.at(first, names, np.arange(len(names)))
-    order = np.argsort(first, kind="stable")
-    place = np.empty(count, np.int64)
-    place[order] = np.arange(count)
-    return order, place
+    cell = ((at - low) * (4294967295.0 / (float((at.max(0) - low).max()) or 1.0))).astype(np.uint64)
+    starts, groups = np.zeros(1, np.int64), np.array([-(-len(at) // each)])  # of each part, and the groups it has
+    while (groups > 1).any():
+        own = cell[order]
+        wide = np.maximum.reduceat(own, starts) - np.minimum.reduceat(own, starts)
+        part = np.repeat(np.arange(len(starts)), np.diff(np.r_[starts, len(at)]))
+        along = own[np.arange(len(at)), wide.argmax(1)[part]]
+        order = order[np.argsort(part.astype(np.uint64) << np.uint64(32) | along, kind="stable")]
+        left = (groups + 1) // 2
+        starts = np.stack([starts, starts + left * each], 1).reshape(-1)
+        groups = np.stack([left, groups - left], 1).reshape(-1)
+        there = groups > 0
+        starts, groups = starts[there], groups[there]
+    return order
 
 
 def _joined(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -106,12 +86,10 @@ def constant(points: np.ndarray, faces: np.ndarray, *, normals: str, crease: flo
     """`points` at the first moment, in the author's order; `uvs` for each point, or for each corner of the triangles."""
     count, given = len(points), None
     tri = faces.astype(np.int64)
-    tri = tri[near_order(points[tri].mean(1))] if uvs is None or np.ndim(uvs) != 3 else tri
     if uvs is not None:
         given = np.asarray(uvs, np.float32)
         if given.ndim == 3 and given.shape == (*faces.shape, 2):
-            order = near_order(points[tri].mean(1))
-            tri, given = tri[order], given[order].reshape(-1, 2)
+            given = given.reshape(-1, 2)
         elif given.shape != (count, 2):
             refuse(f"Mesh.from_samples(uvs=...) has the shape {given.shape}: give u, v for each of the {count} points, or for each corner, {len(faces)} x 3 x 2")
         if not np.isfinite(given).all():
@@ -146,18 +124,17 @@ def constant(points: np.ndarray, faces: np.ndarray, *, normals: str, crease: flo
                 _, one, share = np.unique(_joined(source, side), return_index=True, return_inverse=True)
             share = share.reshape(-1)
             share = None if len(one) == len(source) else one[share]
-    order, place = _first_use(name, len(source))
-    source, indices = source[order], place[name].reshape(-1, 3)
+    numbers = near_order(points, GROUP)
+    at = np.empty(count, np.int64)
+    at[numbers] = np.arange(count)
+    # Vertices in the order of their points, and triangles in that of their first vertices.
+    order = np.argsort(at[source], kind="stable")
+    place = np.empty(len(source), np.int64)
+    place[order] = np.arange(len(source))
+    vertices, indices = at[source][order], place[name].reshape(-1, 3)
+    indices = indices[np.argsort(indices.min(1), kind="stable")]
     uv = None if uv is None else uv[order]
-    if share is not None:
-        share = place[share[order]]
-    numbers, at = _first_use(source, count)
-    vertices = at[source]
-    if normals == "smooth" and len(vertices) == int(vertices.max()) + 1:  # one vertex a point; those of no triangle are vertices too
-        rest = np.arange(len(vertices), count)
-        vertices = np.r_[vertices, rest]
-        uv = uv if uv is None else np.r_[uv, np.zeros((len(rest), 2), np.float32)]
-        share = None if share is None else np.r_[share, rest]
+    share = None if share is None else place[share[order]]
     c = None
     if colors is not None:
         c = np.asarray(colors, np.float32)

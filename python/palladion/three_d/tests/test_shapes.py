@@ -85,14 +85,14 @@ def test_a_moment_is_what_was_given(own_store):
     assert sorted(c.numbers) == list(range(len(points[0]))) and shape.carried and shape.step == 705_600_000 // 24
     for k, s in enumerate(shape.samples):
         got = read(own_store, s)
-        assert np.abs(got["place"] - points[k][c.numbers]).max() < 3e-5 and s.error == pytest.approx(np.linalg.norm(got["place"] - points[k][c.numbers], axis=1).max(), rel=.02)
+        assert np.abs(got["place"] - points[k][c.numbers]).max() < 2e-5 and s.error == pytest.approx(np.linalg.norm(got["place"] - points[k][c.numbers], axis=1).max(), rel=.02)
         assert np.abs(got["velocity"] - speed[k][c.numbers]).max() < 2e-3
         assert (got["values"][:, 0] == foam[k][c.numbers]).all()
     # the same triangles, turned and in another order
     own = {tuple(np.roll(t, -int(t.argmin()))) for t in faces}
     assert {tuple(np.roll(t, -int(t.argmin()))) for t in c.numbers[c.vertices[c.indices]]} == own
     assert np.median(np.ptp(points[0][c.numbers][: len(c.numbers) // 64 * 64].reshape(-1, 64, 3), axis=1).max(1)) < 1.3  # a group lies together
-    assert sea.rounding < 5e-5 and 3.9 < sea.width <= 4.01
+    assert sea.rounding < 2e-5 and 3.9 < sea.width <= 4.01
 
 
 def test_speeds_are_made_where_there_are_none(own_store):
@@ -139,11 +139,12 @@ def test_a_font_beside_it_moves_no_blob(monkeypatch):
         assert all(package.Blobs(s.Samples(k).Points()).Role() == b"shape" for k in range(5))
 
 
-def test_the_order_never_jumps():
-    n = 16
-    at = np.stack(np.meshgrid(*[np.arange(n)] * 3, indexing="ij"), -1).reshape(-1, 3)
-    own = at[np.argsort(shapes._hilbert(at, 4))]
-    assert (np.abs(np.diff(own, axis=0)).sum(1) == 1).all()
+def test_each_group_is_a_small_box():
+    at = np.random.default_rng(3).random((64 * 37 + 5, 3))
+    order = shapes.near_order(at, 64)
+    assert sorted(order) == list(range(len(at)))
+    boxes = [np.ptp(at[order[k:k + 64]], axis=0) for k in range(0, len(at), 64)]
+    assert max(b.max() for b in boxes) < .6 and np.mean([b.prod() for b in boxes]) < 2 / 37
 
 
 def cube():
