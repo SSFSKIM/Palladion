@@ -90,7 +90,7 @@ std::string wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire
 /// Of an ILitAtPlace, the kernel that asks its `place`. The one that is examined is pushed a surface's point as `eval`'s is, whose
 /// words for `own`, `normal`, `uv`, `uv2`, `color` and `value` are those of a PlacePoint, and stores PlaceSaid.
 std::string place_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool far);
-enum PlaceSaid : std::uint32_t { kSaidOwn, kSaidLength, kSaidClear };  // floats: a sum that is finite where the place is; the square of its normal's length; `clear`
+enum PlaceSaid : std::uint32_t { kSaidLength, kSaidClear };  // floats: the square of its normal's length; `clear`
 /// What passes.h runs: the count of passes, the size of one, and whether the type gives sizes.
 std::string passes_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields);
 

@@ -592,9 +592,8 @@ class Check {
       if (odd) return say({odd->at, "returns what is no finite number, from " + odd->what}, where);
     if (!o.stored) return say({{}, "returns nothing"}, where);
     if (place_) {
-      if (!std::isfinite(real(o.bits[kSaidOwn])) || !std::isfinite(real(o.bits[kSaidLength]))) say({{}, "says in `place` what is no finite number"}, where);
-      else if (!(real(o.bits[kSaidLength]) > 0)) say({{}, "says in `place` a normal without a length"}, where);
-      else if (!(real(o.bits[kSaidClear]) >= 0) || !std::isfinite(real(o.bits[kSaidClear]))) say({{}, "says in `place` a `clear` of " + shown(real(o.bits[kSaidClear])) + "; it is a length, 0 or more"}, where);
+      if (!(real(o.bits[kSaidLength]) > 0)) say({{}, "says in `place` a normal without a length"}, where);
+      else if (!(real(o.bits[kSaidClear]) >= 0)) say({{}, "says in `place` a `clear` of " + shown(real(o.bits[kSaidClear])) + "; it is a length, 0 or more"}, where);
       return;
     }
     if (const float alpha = real(o.bits[3]); colour && !(alpha >= -0.002f && alpha <= 1.002f))

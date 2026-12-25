@@ -131,7 +131,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "}\n";
 }
 
-/// Where a surface's light is asked, on one point: `own` and the normal as one number each that is finite where they are.
+/// Where a surface's light is asked, on one point. All of what is said is looked at, or nobody would see what is no number.
 std::string examined_place(const Kernel& k, const std::string& values, const std::string& fill) {
   std::string s = "struct PldPush { uint pldPoint[" + std::to_string(std::uint32_t(kPointWords)) + "]; " + values +
                   "DescriptorHandle<RWTexture2D<uint4>> output; Tex2D input; };\n"
@@ -149,7 +149,8 @@ std::string examined_place(const Kernel& k, const std::string& values, const std
     at += part.size;
   }
   return s + "    const LightPlace said = " + k.type_name + "::place(p, at);\n"
-             "    pldPush.output[t.xy] = uint4(asuint(abs(said.own.x) + abs(said.own.y) + abs(said.own.z)), asuint(dot(said.normal, said.normal)), asuint(said.clear), 0u);\n}\n";
+             "    const uint3 own = givenWords(said.own), normal = givenWords(said.normal);\n"
+             "    pldPush.output[t.xy] = uint4(asuint(dot(said.normal, said.normal)), givenWords(said.clear).x, own.x ^ own.y ^ own.z ^ normal.x ^ normal.y ^ normal.z, 0u);\n}\n";
 }
 /// And on the points of one slab, as shipped_surface: what is said lies where what arrives there will.
 std::string shipped_place(const Kernel& k, const std::string& values, const std::string& fill) {
