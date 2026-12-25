@@ -339,6 +339,7 @@ bool rounds_alike(uint32_t a, uint32_t b) {
 struct Differences {
   uint64_t frames = 0, fronted = 0, stacked = 0, parts = 0, makers = 0, colour = 0, points = 0, records = 0, ids = 0;
   std::string first;
+  uint64_t roomed = 0;  // Bench's
   uint64_t all() const { return colour + points + records + ids; }
 };
 void compare(const std::string& name, const Pixels& got, const Pixels& want, Differences& d) {
@@ -387,6 +388,7 @@ struct Bench {
   bool stepped, alone;
   std::string error;
   std::optional<view3d::TestStore> store;
+  uint64_t roomed = 0;  // runs again for a step's room
 
   Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped), alone(arm.alone) {
     if (arm.resident) store.emplace(device);
@@ -404,6 +406,12 @@ struct Bench {
     Pixels got = run(f, *made.instance, why);
     if (got.layer_words) {
       room_for_layers(f, got.layer_words);
+      made = graph::instantiate(f.ic), why.clear();
+      ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
+      got = run(f, *made.instance, why);
+    }
+    for (int k = 0; k < 3 && (got.rooms[0] || got.rooms[1]); ++k) {
+      room_for_step(f, got.rooms), ++roomed;
       made = graph::instantiate(f.ic), why.clear();
       ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
       got = run(f, *made.instance, why);
@@ -438,6 +446,7 @@ Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, b
   };
   for (const Input& in : made()) one(in);
   if (real) each_real(one);
+  d.roomed = bench.roomed;
   say(name, d, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
   return d;
 }
@@ -472,6 +481,22 @@ TEST(CoverageCompose, WhatCannotBeSeenIsLeftOut) {
   bin::see_always = false;
   EXPECT_EQ(diff.all(), 0u);
   EXPECT_EQ(diff.fronted != 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// A step that has less room than it takes says how much that is, and is the same picture once it has it.
+TEST(CoverageCompose, AStepIsDrawnAgainWithTheRoomItAskedFor) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no front passes here";
+  Arm arm;
+  arm.options = fronted();
+  bin::see_always = bin::rough_always = true;
+  const Differences diff = against_cpu(*d, "front, little room", arm, false);
+  bin::see_always = bin::rough_always = false;
+  EXPECT_EQ(diff.all(), 0u);
+  EXPECT_GT(diff.roomed, 50u);
+  EXPECT_LE(diff.roomed, 2 * diff.fronted);  // once a pool
   EXPECT_TRUE(tk::noErrors(*d));
 }
 

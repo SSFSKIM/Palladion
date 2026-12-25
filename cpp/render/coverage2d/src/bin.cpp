@@ -28,7 +28,9 @@ static_assert(G2_GRID == kGrid && (1 << G2_TILE_GRID_BITS) == kTile*kGrid);
 // 0.1 s for a whole frame of such tiles. The videos' fullest tile has 319 and
 // their largest frame 10 MB.
 constexpr U kMostTileSegments = 32768, kMostWorkWords = 1u<<25;
+constexpr U kMostSeenWords = 1u<<26;  // of a step with the walk, whose deepest tiles that kernel never gets
 constexpr U kDeepFrame = 24;           // boxes over a tile of the frame on average, from which on the walk of seen.h is shorter
+constexpr U kMostRoughWords = 1u<<28;  // of the cover slot, where part of it is sized by what frames need
 constexpr U kMostCoverWords = 1u<<27;  // of the slot that groups add, which scratch memory backs only while a step has some
 static_assert(G2_MOST_LEVELS == kMostLevels);
 // Rectangle differences for candidate counts; sum of segment bounds
@@ -253,6 +255,7 @@ struct Summary {
     U tile, room, entries, steps;
   };
   std::vector<Deep> deep;  // the tiles left to `foldAny`
+  bool rough = false;      // whether the step may have less of the cover slot than it can take
   Eight eight;
   std::vector<U>& single;  // segments of the easy curves, by tile
 
@@ -637,19 +640,18 @@ struct Summary {
     b.step_words = plus(plus(entries,border_words),times(2,plus(layers,b.covers)));
     b.heads = plus(plus(times(10,b.held),entries),plus(border_words,times(8,layers)));
     b.chunk_words = plus(times(16,layers),times(2,masks));
-    auto& c = out.constants;
-    U at = V_FIRST;
-    const auto part = [&](U which,U words) {
-      c[C_COVER+which] = at;
-      add(at,words,"P5 cover offsets");
-    };
-    part(V_LISTS,times(2*(V_VALUES+1),frame.size()));
-    part(V_RAW,times(G2_RAW_WORDS,b.covers));
-    part(V_PIXELS,times(3,b.pixels));
-    part(V_HEADS,b.heads);
-    part(V_CHUNKS,b.chunk_words);
-    if (at > kMostCoverWords) throw Refused{"P5 cover"};
-    b.cover_words = at;
+    if (rough && rough_always.load(std::memory_order_relaxed)) {
+      out.rough = true;
+      b.cover_words = lay_cover(out.constants,b,b.pixels/64,b.chunk_words/64);
+      return;
+    }
+    b.cover_words = lay_cover(out.constants,b,b.pixels,b.chunk_words);
+    if (b.cover_words <= kMostCoverWords) return;
+    // An outline through a tile counts for as many pixels as it can cross there at most, and it crosses a third. Where the
+    // frame that reads it can ask for more, it gets what such steps take and says what it needed.
+    out.rough = rough;
+    b.cover_words = lay_cover(out.constants,b,std::min(b.pixels,times(24,b.covers)),std::min(b.chunk_words,times(64,layers)));
+    if (!rough || b.cover_words > kMostRoughWords) throw Refused{"P5 cover"};
   }
 
   template <class F>
@@ -742,7 +744,7 @@ struct Summary {
     region(R_TCNT,nt,1); region(R_TOFF,nt+1,1); region(R_TLIST,nt,1); region(R_DENSE,nt+3,1); region(R_CHORD,b.chords,G2_CHORD_WORDS);
     region(R_STEPS,b.step_words,1); region(R_HELD,b.held,G2_HELD_WORDS); region(R_COVERS,b.covers,G2_COVER_WORDS);
     region(R_ARGS,out.folds ? 9 : 0,1); region(R_ROOM,b.room_words,1);
-    if (b.work_words > kMostWorkWords) throw Refused{"P5 work"};
+    if (b.work_words > (seen ? kMostSeenWords : kMostWorkWords)) throw Refused{"P5 work"};
     b.report_words = K_HARD+3+nt;
     auto* p = c.data()+C_PROMISE;
     p[B_POINTS] = 4*nd; p[B_CLEARED] = 2*b.path_tiles+nt;
@@ -759,7 +761,8 @@ struct Summary {
     p[B_MAX_ENT] = b.max_entries; p[B_PAIRS] = b.rank_pairs;
     p[B_LIVE] = nt; p[B_ENTRY_CURSOR] = b.path_tiles; p[B_SEG_CURSOR] = b.incidences;
     p[B_STEP_WORDS] = b.step_words; p[B_HELD] = b.held; p[B_COVERS] = b.covers;
-    p[B_PIXELS] = b.pixels; p[B_HEADS] = b.heads; p[B_CHUNK_WORDS] = b.chunk_words;
+    p[B_HEADS] = b.heads;
+    p[B_ROUGH] = out.rough;  // B_PIXELS and B_CHUNK_WORDS: lay_cover
   }
 };
 
@@ -875,6 +878,21 @@ struct Scratch {
 };
 }  // namespace
 
+uint32_t lay_cover(std::span<uint32_t> c, const Bounds& b, uint32_t pixels, uint32_t chunk_words) {
+  U at = V_FIRST;
+  const auto part = [&](U which,U words) {
+    c[C_COVER+which] = at;
+    at = plus(at,words);
+  };
+  part(V_LISTS,times(2*(V_VALUES+1),times(c[C_TX],c[C_TY])));
+  part(V_RAW,times(G2_RAW_WORDS,b.covers));
+  part(V_PIXELS,times(3,pixels));
+  part(V_HEADS,b.heads);
+  part(V_CHUNKS,chunk_words);
+  c[C_PROMISE+B_PIXELS] = pixels, c[C_PROMISE+B_CHUNK_WORDS] = chunk_words;
+  return at;
+}
+
 void write_paths(const Upload& u, std::span<std::byte> to) {
   if (to.size() < 4*size_t(u.path_words)) throw std::length_error("coverage2d: the paths' region is too short");
   for (size_t i=0; i<u.paths.size(); ++i) {
@@ -898,7 +916,7 @@ uint64_t drawn_points(const scene::FrameDescription& frame, size_t step, const C
 
 Upload build(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
              float tolerance, PathStore* kept, bool lanes, SoftStore* soft, const ResidentPlaces* resident, const StepLayers* layers, bool fold,
-             const TileWindow& window, bool above, See look) try {
+             const TileWindow& window, bool above, See look, bool rough) try {
   if (look == See::Auto && see_always.load(std::memory_order_relaxed)) look = See::Always;
   if (width<=0 || height<=0 || width>kGridLimit || height>kGridLimit ||
       !(tolerance>0 && tolerance<=curve::kMaxDeviceTolerance) ||
@@ -1111,7 +1129,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     if (!walk) summary.draw(U(u.draws.size())-1,d,p,!members.empty() && members[at].clips);
     if (look == See::Auto && u.bounds.path_tiles > kDeepFrame*U(tiles)) {
       // Deep enough that the walk is the shorter way (seen.h). Its steps are laid out for folding.
-      if (plain) return build(frame,step,width,height,resources,tolerance,kept,lanes,soft,resident,layers,fold,window,above,See::Always);
+      if (plain) return build(frame,step,width,height,resources,tolerance,kept,lanes,soft,resident,layers,fold,window,above,See::Always,rough);
       walk = true;
     }
     if (members.empty()) continue;
@@ -1174,12 +1192,13 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   if (u.folds) put_groups(u,groups,paints,placed,table,s.base ? std::optional(base_colour(*s.base,above)) : std::nullopt);
   u.paints = std::move(table);
   Summary& bounds = anew ? *anew : summary;
+  bounds.rough = rough;
   bounds.finish(groups,paints,extents);
   if (seen) put_seen(u,*seen,bounds.deep);
   return u;
 } catch (Refused failure) {
   if (look == See::Auto)  // what can be seen of it may fit
-    return build(frame,step,width,height,resources,tolerance,kept,lanes,soft,resident,layers,fold,window,above,See::Always);
+    return build(frame,step,width,height,resources,tolerance,kept,lanes,soft,resident,layers,fold,window,above,See::Always,rough);
   Upload refused;
   refused.refusal = failure.why;
   return refused;

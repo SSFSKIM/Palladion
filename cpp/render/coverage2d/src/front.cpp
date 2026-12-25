@@ -129,6 +129,7 @@ const std::vector<Stage>& stages(bool folds) {
 }
 constexpr char kReportPass[] = "coverage2d.report", kPackStart[] = "coverage2d.pack.start", kPackReport[] = "coverage2d.pack.report";
 constexpr char kLayerWords[] = "words";  // the capacity of a layer's node
+constexpr char kCoverPixels[] = "cover_pixels", kCoverChunks[] = "cover_chunks";  // a step's, where it is bin::Upload::rough
 
 // Guesses on both classes: about twice the least times of the densest
 // illustration frame on the L4 at held clocks (2026-12-22, g-dispatch.md),
@@ -253,6 +254,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   f.passes.push_back(std::move(p));
   f.judged = {{"front passes", {Found}}};
   f.abreast = what == What::Step;  // a shutter's steps; of layers the scratch of one serves the next (layer_sizes)
+  if (what == What::Step && folds) f.capacities = {kCoverPixels, kCoverChunks};
   if (layer) plan_pack(f, pc, folds);
   if (several)
     for (PassTemplate& each : f.passes) {
@@ -604,8 +606,21 @@ Sizes sizes(const SizeContext& c) {
     else if (ctx.settings.output_width != c.width || ctx.settings.output_height != c.height)
       s.error = "coverage2d: the step was not laid out at the node's size";
     if (!s.error.empty()) return s;
-    front_sizes(front->upload, s);
-    if (const size_t layers = product_count(c); layers && front->upload.folds) s.slots.push_back(product_table_bytes(0, layers));
+    const Upload& u = front->upload;
+    front_sizes(u, s);
+    if (u.rough) {  // room for what was asked, else for what steps before took and some more, else for what such steps take
+      const auto room = [&](U capacity, U most, U first) {
+        const uint64_t learned = capacity < c.learned.size() ? c.learned[capacity].value_or(first) : first;
+        return U(std::min<uint64_t>(most, c.demanded(capacity) ? learned : learned + learned / 4));
+      };
+      const U* first = &u.constants[C_PROMISE];
+      const U pixels = room(0, u.bounds.pixels, first[B_PIXELS]), chunks = room(1, u.bounds.chunk_words, first[B_CHUNK_WORDS]);
+      auto constants = u.constants;
+      s.slots[Cover] = 4 * std::max<uint64_t>(u.bounds.cover_words, bin::lay_cover(constants, u.bounds, pixels, chunks));
+      s.counts.push_back({kCoverPixels, pixels, std::nullopt});  // from which `cpu` lays it out alike
+      s.counts.push_back({kCoverChunks, chunks, std::nullopt});
+    }
+    if (const size_t layers = product_count(c); layers && u.folds) s.slots.push_back(product_table_bytes(0, layers));
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     const uint64_t largest = std::max(std::ranges::max(s.slots), regions::overlay_pixel_bytes(c.width, c.height));
     if (largest > limit)
@@ -626,7 +641,12 @@ void cpu(const CpuContext& c) {
       const U start[LAYER_REPORT_WORDS] = {0, U(d.words)};
       std::memcpy(to(layer_slot(ReportStart, u.folds)), start, sizeof start);
     }
-    std::memcpy(to(Constants), u.constants.data(), sizeof u.constants);
+    auto constants = u.constants;
+    if (u.rough) {
+      const auto room = [&](std::string_view name) { return U(std::ranges::find(c.sizes.counts, name, &Count::name)->total); };
+      bin::lay_cover(constants, u.bounds, room(kCoverPixels), room(kCoverChunks));
+    }
+    std::memcpy(to(Constants), constants.data(), sizeof constants);
     std::memcpy(to(Constants) + sizeof u.constants, pattern.data(), sizeof pattern);
     if (!u.draws.empty()) std::memcpy(to(Draws), u.draws.data(), u.draws.size() * sizeof(bin::Draw));
     if (!u.tables.empty()) std::memcpy(to(Draws) + u.draws.size() * sizeof(bin::Draw), u.tables.data(), 4 * u.tables.size());
@@ -782,7 +802,7 @@ constexpr FigureName kFigures[B_COUNT] = {
     "coverage2d: segments placed of a chord", "coverage2d: the entries' end", "coverage2d: the segments' end",
     "coverage2d: chords", "coverage2d: chords of a verb", "coverage2d: words of folded tiles", "coverage2d: tiles held for their groups or paints",
     "coverage2d: edge lists of such tiles", "coverage2d: their pixels", "coverage2d: words of their records",
-    "coverage2d: words of the records' chunks"};
+    "coverage2d: words of the records' chunks", "coverage2d: a step whose rooms may be passed"};
 
 Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
@@ -792,6 +812,16 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
     return j;
   }
   std::memcpy(r.data(), words[0].data(), sizeof r);
+  if (r[K_PAIRS + 2 * B_ROUGH] == 1) {  // Upload::rough: a step, whose capacities are these
+    const std::array<std::pair<U, U>, 2> rooms{{{0, B_PIXELS}, {1, B_CHUNK_WORDS}}};
+    for (const auto& [capacity, of] : rooms) {
+      const U room = r[K_PAIRS + 2 * of], took = r[K_PAIRS + 2 * of + 1];
+      if (took > room) j.overflowed(capacity, took);
+      else j.needed(capacity, took);
+      r[K_PAIRS + 2 * of + 1] = std::min(room, took);
+    }
+    if (j.count) r[K_ERROR + 5] = 0;  // which the pool that was passed says too
+  }
   for (U k = 0; k < B_COUNT; ++k)
     if (r[K_PAIRS + 2 * k + 1] > r[K_PAIRS + 2 * k]) j.exceeded(kFigures[k], r[K_PAIRS + 2 * k], r[K_PAIRS + 2 * k + 1]);
   for (U k = 0; k < K_PAIRS - K_ERROR; ++k)

@@ -133,6 +133,7 @@ struct Upload {
   PaintTable paints;  // whose words are in `tables`, and whose pictures follow them
   size_t table_words() const { return tables.size() + paints.picture_words(); }
   size_t places_at() const { return draws.size() * sizeof(Draw) + 4 * tables.size(); }  // the byte of the pictures' places
+  bool rough = false;  // the cover slot has room for less than the step can take (Bounds::pixels, chunk_words), and P6's passes say what it took
   bool folds = false;  // groups that clip or set draws apart, a draw that isn't solid and normal, or a base
   uint32_t rows = 0;   // paints, the further ones included
   std::vector<Path> paths;  // those a draw names, by offset
@@ -149,11 +150,15 @@ struct Upload {
 // `look`: whether the draws are bounded by what can be seen of them (src/seen.h), and hidden ones left out. Such a step is
 // laid out for folding. Auto: where it is deep, or else refused.
 enum class See { Auto, Never, Always };
+// `rough`: its reader learns from frames how much of the cover slot they need, and asks for that (Upload::rough).
 inline std::atomic<bool> see_always{false};  // test-only: Auto is Always
+inline std::atomic<bool> rough_always{false};  // test-only: `rough` steps have next to no room at first
 Upload build(const scene::FrameDescription&, size_t step, int width, int height, const CpuResources& = {},
              float tolerance = kCurveTolerance, PathStore* kept = nullptr, bool lanes = true, SoftStore* soft = nullptr,
              const ResidentPlaces* resident = nullptr, const StepLayers* layers = nullptr, bool fold = false,
-             const TileWindow& window = {}, bool above = false, See look = See::Auto);
+             const TileWindow& window = {}, bool above = false, See look = See::Auto, bool rough = false);
+// Lays out the cover slot in a step's constants with room for so many pixels and words of chunks. Its words, saturated.
+uint32_t lay_cover(std::span<uint32_t> constants, const Bounds&, uint32_t pixels, uint32_t chunk_words);
 // The points of the step's drawn paths, a path once a draw: what drawing it
 // costs the CPU grows with them. Read from the description alone, so that a
 // frame gives one figure whatever was drawn before it. An unreadable path has none.

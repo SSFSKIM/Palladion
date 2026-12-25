@@ -183,4 +183,5 @@
 #define B_PIXELS 33
 #define B_HEADS 34
 #define B_CHUNK_WORDS 35
-#define B_COUNT 36
+#define B_ROUGH 36       // promised 1: B_PIXELS and B_CHUNK_WORDS are what there is room for, and may be passed (Upload::rough)
+#define B_COUNT 37
