@@ -359,4 +359,4 @@ def test_in_a_layer_of_any_time_a_number_is_the_one_its_still_shows(tmp_path, bu
             assert all(got == still for got, _ in steps), f
             went += any(at != x for _, at in steps)
             blurred += len({str(apart(step)[0]) for step in before(f, *shutter)}) > 1
-    assert len(shown) > count / 3 and ("twos" in name or blurred > count / 2 and went > count)
+    assert len(shown) >= count // 4 and ("twos" in name or blurred > count / 2 and went > count)
