@@ -278,6 +278,7 @@ struct Ask {
   bool two_views = false;  // a moving shutter by engine.shutter (shutter.h)
   bool wide = false;       // or by engine.shutter.lookup
   bool lit = false;        // the views are engine.lit3d's, all of the light arriving
+  std::optional<float> behind{};  // and one view in the middle has the next surfaces behind its nearest ones (TodayRoots::behind)
   const char* transform = "AgX", *output = "sRGB";
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   std::string view;  // the member of engine.view3d to draw with, or the device's
@@ -375,7 +376,7 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
   if (ask.wide) {
     const A pixels = A(ask.width + 256) * (ask.height + 256);
     capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, pixels);
-    for (const char* kind : {kWideSurfaces, kWideUnderSurfaces}) capacities.learn({kind, "surfaces.ids", "rest", preset.key}, 3 * pixels);
+    for (const char* kind : {kWideSurfaces, kWideUnderSurfaces, kWideBehindSurfaces}) capacities.learn({kind, "surfaces.ids", "rest", preset.key}, 3 * pixels);
     capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, pixels);
   }
   for (const auto& [name, records] : ask.pools) {
@@ -410,6 +411,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide);
   TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
   roots.lit = ask.lit;
+  roots.behind = ask.behind;
   if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
   f.built = build_today(*desc, *reg, roots, {}, kept, drawn ? &*drawn : nullptr);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;

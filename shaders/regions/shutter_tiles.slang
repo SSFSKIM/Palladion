@@ -429,7 +429,7 @@ struct Meeting : IVisit {
     }
     [mutating] void beyond() { met.out = true; }
 };
-struct Opening : IVisit {
+struct Opening : IVisit {  // POSED: of the layer behind the view's nearest surfaces
     [mutating] void at(uint2 tile) {
         const uint t = tile.y * forNeed.p->tiles.x + tile.x;
         uint had = forNeed.kinds[t], n;
@@ -495,7 +495,17 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
             for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) along(forNeed.p, time, tile, unpacked(all.v[m]), 4.0, finish);
         }
     }
-#ifndef POSED
+#ifdef POSED
+    // Past an edge in a tile where things pass each other shows what the view has behind its nearest surfaces, at any place of
+    // the view that some moment may read.
+    if ((enough & (kOne | kHeld)) == 0u && forNeed.second != nullptr) {
+        Opening open;
+        for (uint layer = 0; layer < layers; ++layer) {
+            const Things all = forNeed.lists[slotOf(forNeed.p, 0, layer, 1, tile)];
+            for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) along(forNeed.p, time, tile, unpacked(all.v[m]), (all.n & kCurved << m) != 0u ? 8.0 : 2.0, open);
+        }
+    }
+#else
     else if (forNeed.second != nullptr) {  // which stands as far from the shutter's end as this one from its start
         Opening open;
         for (uint layer = 0; layer < layers; ++layer) {

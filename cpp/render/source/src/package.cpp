@@ -387,6 +387,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   static const bool given = std::getenv("PLD_GIVEN") != nullptr;  // trial: every frame's views by the nodes that light them
   if (registry_->kind(view3d::kLit) && description->scene3 && (given || shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
     roots.lit = true;
+    static const bool behind = std::getenv("PLD_BEHIND") != nullptr;  // trial: with what lies behind the nearest surfaces
+    if (behind) roots.behind = 0.f;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
       choice.bytes = mesh_bytes;

@@ -15,11 +15,15 @@ struct Raster {
     uint* words;
     Atomic<uint>* heads;
     BumpCounter* counter;
+#ifdef VIEW_BEHIND
+    float2 apart;  // in x, how much farther than the nearest surface the next one is, in the raster's depth
+#else
     uint* nodes;
+#endif
     Shaded* shaded;  // of a build whose fragments light what is transparent (lit_through.slang)
     Chunk* others;   // of the two that `chunks` may be, the other
 #if defined(VIEW_UNDER) && defined(VIEW_IDS)
-    DescriptorHandle<Texture2D<uint2>> nearest;   // in y, one more than each pixel's nearest draw, which is left out; 0: none
+    DescriptorHandle<Texture2D<uint2>> nearest;   // in y, one more than each pixel's nearest draw, which is left out; 0: none. VIEW_BEHIND: in x its depth, a float's bits
 #elif defined(VIEW_UNDER)
     DescriptorHandle<Texture2D<float2>> nearest;  // in y, the code of each pixel's nearest draw (draw_code.slang), which is left out
 #else
@@ -68,8 +72,10 @@ uint drawn(uint id) {
     return (copies == (k >= copied) ? gScene.chunks : gScene.others)[k].draw;
 }
 
+#ifndef VIEW_BEHIND
 // A null link is zero. Node 1 occupies words [0,8) in the pool.
 uint takeNode() {
     uint base = bumpTakeGuarded(gScene.counter, 8u);
     return bumpRefused(base) ? 0u : base / 8u + 1u;
 }
+#endif

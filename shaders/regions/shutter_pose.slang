@@ -9,8 +9,12 @@
 //
 // A moment asks the view nearest to it in time and then, where that can't tell, the others by turns. How many whole views there
 // are is a constant here (VIEWS), and each one's instant a value (ViewRef's `time`): one, in the middle of the shutter, is enough.
-static const uint VIEWS = 1u;
-// What a view has for this beside its ViewRef; csRefs writes both.
+//
+// Behind a view's nearest surfaces there may be the next ones, drawn from the same moment (UNDER; engine.surfaces.behind.wide):
+// read as one more view, that is asked where something stands in the way, in the tiles that csNeed opened. What bends isn't
+// found there.
+static const uint VIEWS = 1u, kBehind = VIEWS;
+// What a view has for this beside its ViewRef; csRefs writes both. Of the layer behind there are no `ways`.
 struct PosedRef {
     uint4 pad;
     Posed* posed;
@@ -124,6 +128,8 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
             f.depth = s.z;
             // Another thing in front of it here hides it, if it goes on behind that; the list knows only that it is about.
             if (!f.any && s.z > list->z[m]) hider = max(hider, s.z);
+        } else if (bends(set) && q.ways == nullptr) {
+            hider = 1.0;
         } else if (bends(set)) {
             const float2 from = unpacked(asuint(list->z[m]));
             const float by = beforeOrAfter(r, t);
@@ -274,9 +280,9 @@ void lightOfThing<let glass : bool>(uint k, Found f, Over over, Layer layer, flo
     else if (weights > 1e-3) { c = own / weights; d = ownS / weights; }
     else { c = most; d = mostS; }
 }
-struct Starts { float2 here; Last solid, glassy; };
+struct Starts { float2 here; Last solid, glassy, behind; };
 Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
-    Starts from = { float2(0.0), none(), none() };
+    Starts from = { float2(0.0), none(), none(), none() };
     const float2 at = float2(xy) + 0.5;
     if ((g.kinds[tile] & kOne) != 0u) from.here = kind == ALONG_GLASS || kind == GLASS ? oneMotion<1>(tile, at) : oneMotion<0>(tile, at);
     return from;
@@ -300,6 +306,16 @@ Found searchAll<let layer : uint>(inout uint k, uint tile, float2 x, float t, in
     }
     return f;
 }
+// What the view hides, in the layer behind it. True where that tells, and be it that nothing is there.
+bool searchBehind(uint k, uint tile, float2 x, float t, inout Last last, inout Found f, inout uint seen) {
+    if ((g.flags & UNDER) == 0u || (g.kinds[tile] & kSecond) == 0u) return false;
+    float hider;
+    const Found there = search<0>(kBehind, slotOf(k, 0, 0, tile), x, t, last, hider);
+    if (!there.any) return hider == 0.0;
+    f = there;
+    seen = kBehind;
+    return true;
+}
 // A pixel's light at the moment t. Always true: what no view shows comes from beside it.
 bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, uint2 xy, float2 at, float t, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
     const ViewRef r = g.views[k];
@@ -315,7 +331,7 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, uint2 xy, flo
     float hider;
     uint seen = k;
     Found hit = searchAll<0>(seen, tile, at, t, starts.solid, hider);
-    if (!hit.any && hider > 0.0) hit = beside(k, slotOf(k, 0, 0, tile), at, t);
+    if (!hit.any && hider > 0.0 && !searchBehind(k, tile, at, t, starts.behind, hit, seen)) hit = beside(k, slotOf(k, 0, 0, tile), at, t);
     if (hit.any) moved = moved || any(abs(hit.at - at) > kStill);
     else moved = moved || shownAt<0>(r, posedOf(k), int2(floor(at))).set != kNothing;
     Over over = Over.Nothing;

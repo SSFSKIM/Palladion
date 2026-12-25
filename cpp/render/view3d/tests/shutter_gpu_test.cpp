@@ -25,6 +25,7 @@ struct Drawer {
   bool wide = false;  // two views by engine.shutter.lookup, and those of a step by engine.lit3d, which shades as theirs do
   bool two_moments = false;  // a frame of eight steps that is drawn from two views is described at two, and its overlays at eight
   bool middle = false;       // and with a step in the middle, for one view there
+  bool behind = false;       // which has the surfaces behind its nearest ones too, where other nodes draw it
   std::vector<std::uint8_t> operator()(Shutter s, bool two_views = false) {
     std::vector<std::uint8_t> out;
     Frame f;
@@ -32,6 +33,7 @@ struct Drawer {
     if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
     const bool one = two_views && middle && s.steps == 8 && !s.dims;
+    if (one && wide && behind) ask.behind = 0.f;
     if (two_views && two_moments && s.steps == 8) s.steps = 2, s.overlays = 8;
     [&] {
       auto described = shutter_frame(meshes, s, kWidth, kHeight);
@@ -62,15 +64,16 @@ double rms(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& 
 }
 
 // Each by engine.shutter from a frame described at eight steps and at two, from one view in the middle, and by engine.shutter.lookup over views that
-// other nodes draw and light.
-enum class Views { Own, OfTwoMoments, Middle, Given, GivenMiddle };
+// other nodes draw and light; there of the one view also with what lies behind its nearest surfaces.
+enum class Views { Own, OfTwoMoments, Middle, Given, GivenMiddle, GivenBehind };
 class ShutterGpu : public ::testing::TestWithParam<Views> {
  protected:
-  static bool one() { return GetParam() == Views::Middle || GetParam() == Views::GivenMiddle; }
-  static void set(Drawer& d) { d.wide = GetParam() == Views::Given || GetParam() == Views::GivenMiddle, d.two_moments = GetParam() == Views::OfTwoMoments || one(), d.middle = one(); }
+  static bool one() { return GetParam() == Views::Middle || GetParam() == Views::GivenMiddle || behind(); }
+  static bool behind() { return GetParam() == Views::GivenBehind; }
+  static void set(Drawer& d) { d.behind = behind(), d.wide = GetParam() == Views::Given || GetParam() == Views::GivenMiddle || behind(), d.two_moments = GetParam() == Views::OfTwoMoments || one(), d.middle = one(); }
 };
-std::string name_of(const ::testing::TestParamInfo<Views>& p) { return std::array{"Own", "OfTwoMoments", "Middle", "Given", "GivenMiddle"}[std::size_t(p.param)]; }
-INSTANTIATE_TEST_SUITE_P(Views, ShutterGpu, ::testing::Values(Views::Own, Views::OfTwoMoments, Views::Middle, Views::Given, Views::GivenMiddle), name_of);
+std::string name_of(const ::testing::TestParamInfo<Views>& p) { return std::array{"Own", "OfTwoMoments", "Middle", "Given", "GivenMiddle", "GivenBehind"}[std::size_t(p.param)]; }
+INSTANTIATE_TEST_SUITE_P(Views, ShutterGpu, ::testing::Values(Views::Own, Views::OfTwoMoments, Views::Middle, Views::Given, Views::GivenMiddle, Views::GivenBehind), name_of);
 
 TEST_P(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
   PLD_GPU_OPEN(dev, tk::options());
@@ -320,14 +323,16 @@ TEST_P(ShutterGpu, WhatComesOutFromBehindAPaneLeavesItsColour) {
 }
 
 TEST_P(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
-  if (one()) GTEST_SKIP() << "what one view hides is taken from beside it";
+  if (one() && !behind()) GTEST_SKIP() << "what one view hides is taken from beside it";
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes), bare(*dev, meshes, {.under = false});
   set(draw);
+  if (one()) set(bare), bare.behind = false;
   const Shutter empty{.way = 2, .turn = 0};
   for (const Shutter& s : {Shutter{.way = 2, .turn = 0, .covered = true}, {.way = 2, .turn = 0, .covered_shape = true}}) {
+  if (one() && s.covered_shape) continue;  // what bends isn't found behind another
   Shutter many = s, many_empty = empty;
   many.steps = many_empty.steps = 64;
   // How much of the small cube's own light, over the pixels it lights in a long exposure, each picture has.

@@ -31,7 +31,8 @@ struct Find {
 static_assert(sizeof(Find) == shaders::push::find_surfaces::g::size && sizeof(Find) <= gpu::kPushBytes);
 constexpr U kRecordWords = 4;
 
-enum class Of { View, Front, Under };  // which surfaces: engine.surfaces', engine.surfaces.front's, engine.surfaces.under's
+enum class Of { View, Front, Under, Behind };  // which surfaces: engine.surfaces', engine.surfaces.front's, engine.surfaces.under's, engine.surfaces.behind's
+constexpr bool leaves_out(Of of) { return of == Of::Under || of == Of::Behind; }
 enum Slot : U { Initial = id_step::kSlots, Pool, Report };
 constexpr U kOpen = 1, kNear = 2;  // a wide view's ports after engine.view3d's
 template <class N>
@@ -57,7 +58,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
               std::move(find),
               {"report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Pool), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}}};
   if (opened(nodes.front())) f.passes[Numbers].uses.push_back({SlotRef::input(kOpen, 0, OpenTiles), Read, gpu::kStageIndirect | gpu::kStageVertex});
-  if (of == Of::Under) f.passes[Numbers].uses.push_back({SlotRef::input(kNear, 0, OpenNear), Read, gpu::kStageFragment});
+  if (leaves_out(of)) f.passes[Numbers].uses.push_back({SlotRef::input(kNear, 0, OpenNear), Read, gpu::kStageFragment});
   f.judged = {{"surfaces", {Report}}};
   f.capacities = {"rest"};
   return f;
@@ -109,7 +110,7 @@ void record(RecordContext& c, Of of) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
     case Numbers: {
       const raster_step::Pipelines pipelines{c.pipelines[1], c.pipelines[3], c.pipelines[1]};
-      if (of == Of::Under) return id_step::record_under(c, pipelines, c.pipelines[4]);
+      if (leaves_out(of)) return id_step::record_under(c, pipelines, c.pipelines[4], of == Of::Behind ? std::optional(c.nodes.front()->params.back().f[0]) : std::nullopt);
       return id_step::record(c, pipelines, of == Of::Front ? std::optional(glass_of(c)) : std::nullopt, false, opened(*c.nodes.front()) ? c.pipelines[4] : nullptr);
     }
     case Initialize:
@@ -242,10 +243,10 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
   x.pipelines = {id_step::addresses_pipeline(), id_step::pipeline("surfaces.view"),
                  gpu::ComputePipelineDesc{x.modules[2], "csFindSurfaces", "surfaces.find"}};
   if (wide) i.forms.inputs.push_back({kOpenForm, kShutterForm}), x.modules.push_back(shaders::view_open());
-  if (of == Of::Under) {
+  if (leaves_out(of)) {
     i.forms.inputs.push_back({kOpenForm, kShutterForm});
-    x.modules[1] = shaders::view_ids_under();
-    x.pipelines[1] = id_step::under_pipeline("surfaces.under");
+    x.modules[1] = of == Of::Under ? shaders::view_ids_under() : shaders::view_ids_behind();
+    x.pipelines[1] = of == Of::Under ? id_step::under_pipeline("surfaces.under") : id_step::behind_pipeline("surfaces.behind");
   }
   x.pipelines.push_back(raster_step::cut(std::get<gpu::RenderPipelineDesc>(x.pipelines[1])));
   if (wide) x.pipelines.push_back(id_step::open_pipeline("surfaces.open"));
@@ -275,10 +276,15 @@ void register_under_surfaces_kind(Registry& r) {
   PortDecl near;
   near.name = "near";
   k.inputs.push_back(near);
+  NodeKind behind = k;
+  behind.id = kWideBehindSurfaces;
+  ParamDecl apart;
+  apart.name = "apart", apart.type = ParamType::F32;
+  behind.params.push_back(apart);
   std::string error;
-  if (!r.add_kind(std::move(k), &error)) throw std::logic_error("register_under_surfaces_kind: " + error);
+  if (!r.add_kind(std::move(k), &error) || !r.add_kind(std::move(behind), &error)) throw std::logic_error("register_under_surfaces_kind: " + error);
 }
-void register_under_surfaces(Registry& r) { implement(r, kWideUnderSurfaces, Of::Under, true); }
+void register_under_surfaces(Registry& r) { implement(r, kWideUnderSurfaces, Of::Under, true), implement(r, kWideBehindSurfaces, Of::Behind, true); }
 
 std::string key_surfaces(U divide) { return kKeySurfaces + std::to_string(divide); }
 void register_key_surfaces(Registry& r) {

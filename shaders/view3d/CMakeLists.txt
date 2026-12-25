@@ -10,7 +10,7 @@ foreach(name opaque build_metal card_build_metal resolve
              tail_32 tail_128 tail_512 tail_4096 tail_parallel32 tail_parallel128 coded motion motion_posed moved moved_posed under open shape shape_copies
              glass_see glass_cards glass_lists glass_tail_32 glass_tail_128 glass_tail_512 glass_tail_4096
              given_lists given_tail_32 given_tail_128 given_tail_512 given_tail_4096
-             see cards ids ids_under shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
+             see cards ids ids_under ids_behind shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
              lit opaque_lit lit_around opaque_lit_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_see lit_cards shade_cards card_ids tile_draw tile_fold)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()

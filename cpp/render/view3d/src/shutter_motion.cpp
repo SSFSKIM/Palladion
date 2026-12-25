@@ -21,7 +21,7 @@ using namespace shutter_step;
 using enum gpu::Access;
 
 enum Port : U { Formulas, Seen, Layer, First };  // First: engine.shutter.need's, of the second view alone
-enum Param : U { View, Scene, Steps, Width, Height, Overlays };
+enum Param : U { View, Scene, Steps, Width, Height, Overlays, Behind };  // Behind: engine.shutter.need's
 enum Slot : U { Motions, Chunks, Values, Refs, Counts, Over, Given, kRigid, Shapes = kRigid, ShapeDepth, ShapeMeshes, kAll, ShapeDeep = kAll, kDeep };
 enum Pass : U { ClearLists, ClearKinds, CopyLists, CopyKinds, ClearView, DrawShapes, Move, ShapesOfGlass, MoveGlass, Views, ClearCounts, ClearOver, Sweep, Clear, Again, Distinct,
                 ClearTiles, Need, ClearQueue, Sort, Search, Count, Open };
@@ -32,6 +32,7 @@ enum Pipeline : U { CsMoved, CsRefs, CsSearch, CsCount, CsOpen, CsGlassMotion, T
 struct Asked {
   bool later, shapes, glass;  // later: the second view
   bool middle = false;        // one view in the middle of the shutter, whose things have poses, and no other
+  bool behind = false;        // and of what is behind its nearest surfaces the tiles where that is wanted
   std::vector<Pass> order() const {
     std::vector<Pass> out;
     if (middle) {
@@ -58,8 +59,13 @@ struct Asked {
   U layers() const { return glass ? 2 : 1; }
 };
 struct Member { bool shapes = false, middle = false; };  // for the frames with a surface that changes its shape; from one view
+bool behind(const Node& n) { return n.params[Behind].u; }
+bool behind(const NodeShape& n) { const Value* v = n.param("behind"); return v && v->u; }
 template <class N>
-Asked asked(const N& n, Member m) { return {n.inputs.size() > First, m.shapes, !n.inputs[Layer].empty(), m.middle}; }
+Asked asked(const N& n, Member m) {
+  const bool later = n.inputs.size() > First;
+  return {later, m.shapes, !n.inputs[Layer].empty(), m.middle, m.middle && !later && behind(n)};
+}
 
 SlotRef out(U component) { return SlotRef::output(graph::Port::Main, component); }
 SlotRef first(U component) { return SlotRef::input(First, 0, component); }
@@ -70,7 +76,8 @@ const tile_sort::Where kTiles = {SlotRef::own(Values), out(ViewLists), out(ViewL
                                  out(ViewKinds), out(ViewQueue), out(ViewTiles), {}, {}};
 tile_sort::Where tiles_at(const Asked& a) {
   tile_sort::Where at = kTiles;
-  if (a.middle) at.second.reset(), at.posed = SlotRef::own(Motions);
+  if (a.middle) at.posed = SlotRef::own(Motions);
+  if (a.middle && !a.behind) at.second.reset();
   return at;
 }
 std::optional<tile_sort::Pass> tiles_of(Pass p) {
@@ -227,7 +234,7 @@ Sizes sizes(const SizeContext& c, Member member) {
 
 std::vector<std::vector<Address>> outputs(const SizeContext& c, Member member) {
   const Address n = tile_count(c.width, c.height);
-  if (member.middle) return {{kOpenWords * 4, 0, 0, 0, n * kAllThings + (member.shapes ? 2 * kWay * c.width * c.height : 0), n * 4, tile_sort::queue_bytes(n)}};
+  if (member.middle) return {{(kOpenWords + (asked(*c.nodes.front(), member).behind ? n : 0)) * 4, 0, 0, 0, n * kAllThings + (member.shapes ? 2 * kWay * c.width * c.height : 0), n * 4, tile_sort::queue_bytes(n)}};
   const bool later = c.nodes.front()->inputs.size() > First;
   return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList, n * 4, later ? tile_sort::queue_bytes(n) : 16}};
 }
@@ -280,7 +287,7 @@ void record(RecordContext& c, Member member) {
     const auto depth = raster_depth(eye);
     if (a.middle) {
       PosedMoved p{by.address(SlotRef::own(Motions)), by.address(SlotRef::own(Chunks)), by.address(seen(SurfacesRest)), own, lists + kAllThings * Address(n),
-                   {depth[0], depth[1]}, (eye.projection == schema::Projection::Perspective ? 1u : 0u) | a.layers() << 1, ~0u,
+                   {depth[0], depth[1]}, (eye.projection == schema::Projection::Perspective ? 1u : 0u) | a.layers() << 1, ~0u, 0,
                    by.handle(seen(SurfacesK)), by.handle(seen(SurfacesS)), by.handle(seen(SurfacesMore)), by.handle(out(ViewNear)), by.handle(out(ViewMotion))};
       if (shapes) p.shapes = by.handle(SlotRef::own(Shapes)), p.deep = by.handle(SlotRef::own(ShapeDeep));
       e->dispatch(c.pipelines[CsMoved], &p, sizeof p, tiles(c.width), tiles(c.height));
@@ -373,9 +380,16 @@ void register_shutter_motion(Registry& r, const ShutterOptions& with) {
   ensure_surface_forms(r);
   for (const char* id : {kShutterNeed, kShutterMotion}) {
     const bool later = id == kShutterMotion;
-    k.id = id;
-    if (later) k.inputs.push_back(need);
-    require(r.add_kind(k, &error));
+    NodeKind one = k;
+    one.id = id;
+    if (later) one.inputs.push_back(need);
+    else {
+      ParamDecl behind;
+      behind.name = "behind", behind.type = ParamType::U32;
+      behind.shape = true;
+      one.params.push_back(behind);
+    }
+    require(r.add_kind(std::move(one), &error));
     // Members: the first for the frames without a surface that changes its shape, and with ShutterOptions::middle the same two
     // for one view there.
     for (const bool middle : {false, true}) for (const bool shapes : {false, true}) {
