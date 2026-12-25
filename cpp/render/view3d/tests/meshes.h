@@ -29,6 +29,9 @@ struct Meshes {
   // The same, but for the last bits, with u read from samples: its slopes are taken for the samples' own.
   ir::Hash sampled_ring;
   std::vector<U> sampled_outputs;
+  // A sheet of 600 by 600 by the graph of either; and rings by the first that differ in what they ask for alone, each another kernel.
+  std::vector<U> sheet_outputs[2];
+  std::vector<std::vector<U>> crowd;
   ir::Hash pattern;  // an image without two texels alike
   std::shared_ptr<const ir::Blobs> blobs;  // where the points of those that change them lie
   Meshes() {
@@ -82,6 +85,9 @@ struct Meshes {
       const auto u = along * 6.283185307179586, v = b.param(1) * 6.283185307179586;
       const auto wide = 1.0 + 0.15 * eval::sin(b.time()) + 0.35 * eval::cos(v);
       (sampled ? sampled_outputs : ring_outputs) = {(wide * eval::cos(u)).id, (wide * eval::sin(u)).id, (0.35 * eval::sin(v)).id};
+      sheet_outputs[sampled] = {(300.0 - 600.0 * along).id, (600.0 * b.param(1) - 300.0).id, (0.0 * b.time()).id};
+      if (!sampled)
+        for (auto more = eval::sin(b.time()); crowd.size() < 40; more = eval::sin(more + 0.1)) crowd.push_back({ring_outputs[0], ring_outputs[1], (0.35 * eval::sin(v) + 1e-9 * more).id});
       const auto graph = eval::serialize(b.graph);
       const ir::Hash h = ir::blake3(graph);
       (sampled ? sampled_ring : ring) = h;

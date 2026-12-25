@@ -119,7 +119,7 @@ FormulaHits::Work FormulaHits::work(const void* frame, U step) const {
   return w;
 }
 
-void FormulaHits::plan(Fragment& f, const NodeShape& n, U slot) {
+void FormulaHits::plan(Fragment& f, const NodeShape& n, U slot) const {
   constexpr U cs = gpu::kStageCompute;
   f.slots.push_back({"formulas", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   f.slots.push_back({"formula tiles"});
@@ -135,7 +135,7 @@ void FormulaHits::plan(Fragment& f, const NodeShape& n, U slot) {
   for (const auto& use : id_step::uses(n)) tiles.uses.push_back(use), move.uses.push_back(use);
   // Provisional: the tiles as engine.surfaces' own finding; the hits by what a formula of 300 operations took an L4 for each.
   tiles.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(200'000)}}};
-  move.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"formula operations", Cost::Fs::fs(10'000)}}, kLists};
+  move.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"formula operations", Cost::Fs::fs(10'000)}}, std::max<U>(1, U(kernel_of_.size()))};
   f.passes.push_back({"clear formula tiles", gpu::PassKind::Fill, 0, Axis::None, {{own(Lists), Write, gpu::kStageCopy}}, {}, {}});
   f.passes.push_back(std::move(tiles)), f.passes.push_back(std::move(move));
 }

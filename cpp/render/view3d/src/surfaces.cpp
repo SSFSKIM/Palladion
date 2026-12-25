@@ -48,7 +48,7 @@ template <class N>
 bool moves(const N& node, Of of) { return of != Of::Front && !node.inputs.at(0).empty(); }
 constexpr U kFound = 2;  // of the last but one's uses, the first that they write
 
-Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of, const FormulaHits* formulas) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
   Fragment f;
   f.cpu = true;
@@ -84,7 +84,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
   if (of == Of::Under) f.passes[Numbers].uses.push_back({SlotRef::input(kNear, 0, OpenNear), Read, gpu::kStageFragment});
   f.judged = {{"surfaces", {Report}}};
   f.capacities = {"rest"};
-  if (moves(nodes.front(), of)) FormulaHits::plan(f, nodes.front(), FormulaSlots);
+  if (moves(nodes.front(), of)) formulas->plan(f, nodes.front(), FormulaSlots);
   return f;
 }
 
@@ -312,7 +312,7 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
     x.pipelines.push_back(over), x.pipelines.push_back(raster_step::cut(over));
   }
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[2], "csFindLeft", "surfaces.find.left"});
-  x.plan = [of](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, of); };
+  x.plan = [of, formulas](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, of, formulas.get()); };
   const U own = U(x.pipelines.size());
   if (formulas) {
     x.modules.insert(x.modules.end(), formulas->modules().begin(), formulas->modules().end());

@@ -28,7 +28,7 @@ class FormulaHits {
   enum Pass : std::uint32_t { Clear, Tiles, Move };
   /// Its slots, from `slot` on, and its passes: over the node's product, with what id_step's uses read.
   enum Slot : std::uint32_t { Table, Lists, kSlots };
-  static void plan(graph::Fragment&, const graph::NodeShape&, std::uint32_t slot);
+  void plan(graph::Fragment&, const graph::NodeShape&, std::uint32_t slot) const;
   void sizes(const graph::SizeContext&, graph::Sizes&, std::uint32_t slot) const;
   /// The bytes of the product's `moved`, for so many records of its `rest`.
   std::uint64_t moved_bytes(const graph::SizeContext&, std::uint64_t rest) const;

@@ -75,7 +75,7 @@ void moveOnto(int2 p, uint2 k, inout uint2 s, uint index, uint moved) {
     const Line sight = { camera->origin + (deep ? 0.0 : aside), camera->ahead + (deep ? aside : 0.0) };
 
     const float2 cell = (of->range.zw - of->range.xy) / float2(of->across - 1u, of->down - 1u);
-    const float2 uv = clamp(of->range.xy + (a + b * shares.y + c * shares.z) * cell, min(of->range.xy, of->range.zw), max(of->range.xy, of->range.zw));
+    const float2 past = of->range.xy + (a + b * shares.y + c * shares.z) * cell, uv = clamp(past, min(of->range.xy, of->range.zw), max(of->range.xy, of->range.zw));
     const float pixel = surfacePixel(camera, f);
     // Its normals are cross(u, v) and are turned to the camera with the corners' (find_surfaces.slang, normalOf).
     const bool back = dot(stand.normal(cross(t.pb - t.pa, t.pc - t.pa)), f.flat) < 0.0;
@@ -88,6 +88,9 @@ void moveOnto(int2 p, uint2 k, inout uint2 s, uint index, uint moved) {
     Stood<Formula> surface = { { of }, stand };
     const MovedHit hit = movedHit<Stood<Formula>>(surface, of->moment, sight, uv, f.depth, may, kSteps);
     if (hit.what == HitIs::Triangles) return;
+    // The point of a surface of several triangles may lie far past the edge of the one that it names, where that one's u and v
+    // say nothing: what settles from there is on the formula, but what doesn't keeps the mean of its samples' normals.
+    if (hit.what == HitIs::Drawn && any(abs(shares - .5) > 1.5)) return;
 
     const float off = max(bendOf(t, stand), abs(dot(sight.way, f.flat) * (hit.t - f.depth)));
     float3 normal = normalize(hit.normal * (side / max(max(abs(hit.normal.x), abs(hit.normal.y)), max(abs(hit.normal.z), 1e-30))));
@@ -108,9 +111,9 @@ void moveOnto(int2 p, uint2 k, inout uint2 s, uint index, uint moved) {
 #endif
     s.x = withNormal(s.x, normal, liftFor(off / pixel));
     if (of->follows == 0u) return;
-    const float2 to = (hit.uv - of->range.xy) / cell - a;
+    const float2 to = (hit.went + (uv - past)) / cell;
     const float turn = 1.0 / (b.x * c.y - b.y * c.x);
-    g.moved[moved] = packMoved(float2(to.x * c.y - to.y * c.x, b.x * to.y - b.y * to.x) * turn);
+    g.moved[moved] = packMoved(shares, float2(to.x * c.y - to.y * c.x, b.x * to.y - b.y * to.x) * turn);
 }
 
 [shader("compute")]

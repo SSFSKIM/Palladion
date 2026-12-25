@@ -1,16 +1,21 @@
 // Where a hit was moved to on a surface given as a formula (formula_hits.slang), for what reads u and v there: a pixel's first
-// surface under its number, and the others under Surface::index after all of those. In shares of the triangle that the
-// surface names, whose corners lie a cell of the surface's grid apart: those of its second and third corner, of -4 to 4 cells,
-// 16 bits each. 0: the surface has no such place, and its triangle says all.
+// surface under its number, and the others under Surface::index after all of those. In shares of the triangle that the surface
+// names, whose corners lie a cell of the surface's grid apart: how much greater those of its second and third corner are there
+// than at the surface's point, two halves (from the nearest place within a cell of the triangle, if that lies further off, as it
+// may where one triangle stands for several). So the word is off by a thousandth of the way that the hit went, and not by a part
+// of a triangle that may be as large as the picture. 0: the surface was not asked for such a place, and its triangle says all.
 #pragma once
-uint packMoved(float2 shares) {
-    const uint2 v = uint2(clamp(shares / 8.0 + .5, 0.0, 1.0) * 65534.0 + 1.5);
-    return min(v.x, 65535u) | min(v.y, 65535u) << 16;
+#include "half16.slang"
+float2 startOf(float3 shares) { return clamp(shares.yz, -1.0, 2.0); }
+uint packMoved(float3 shares, float2 by) {
+    by += shares.yz - startOf(shares);
+    const uint word = packHalf2(by.x, by.y);
+    return word == 0u ? 0x80008000u : word;  // it went nowhere: minus nought
 }
-// The corners' shares there; false where there is none.
+// The corners' shares there, of those at the surface's point; false where there is no such place.
 bool unpackMoved(uint word, inout float3 shares) {
     if (word == 0u) return false;
-    const float2 v = (float2(uint2(word & 0xffffu, word >> 16)) - 1.0) / 65534.0 * 8.0 - 4.0;
+    const float2 v = startOf(shares) + unpackHalf2(word);
     shares = float3(1.0 - v.x - v.y, v);
     return true;
 }

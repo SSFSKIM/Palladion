@@ -30,10 +30,10 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans,
         const Placed place = placeOf(chunk);
         const Corners t = cornersOf(f.triangle, chunk, place);
         const uint2 size = uint2(pictureSize());
-        float3 moved = 0.0;  // the shares of the place that the surface was moved to
+        float3 moved = t.shares(float2(p) + f.place, pictureSize());  // the shares of the surface's point, and then of the place that it was moved to
         const bool onto = lit->moved != nullptr && unpackMoved(lit->moved[f.index == kFirstSurface ? uint(p.y) * size.x + uint(p.x) : size.x * size.y + f.index], moved);
         if (d.meta.w != 0u) {
-            float3 w = onto ? moved : max(t.shares(float2(p) + f.place, pictureSize()), 0.0);
+            float3 w = onto ? moved : max(moved, 0.0);
             d.base.rgb = surfaceColour(d, dot(d.base.rgb, t.point(w / (w.x + w.y + w.z))) + d.params.y);
         }
         float3 leant;

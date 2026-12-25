@@ -52,6 +52,7 @@ enum HitIs : uint {
 struct MovedHit {
     HitIs what;
     float2 uv;
+    float2 went;    // and how far that is from where it began: in a range that lies far from 0, closer than uv tells it
     float t;
     float3 normal;  // cross(u, v) there, of any length: on either side of the surface, and through a mirroring matrix turned
     uint asked;     // how often the surface was
@@ -64,9 +65,9 @@ bool isPlace(float3 v) { return all(abs(v) < 1e30); }  // false of what is no nu
 // fine the surface is asked once or twice, and not three times.
 static const float kThere = 1.0 / 16.0, kGrazes = 1e-3;
 MovedHit movedHit<S : ISurfacePlace>(S surface, uint moment, Line line, float2 uv, float t, MayMove may, uint steps) {
-    MovedHit o = { HitIs::Triangles, uv, t, 0.0, 0u };
+    MovedHit o = { HitIs::Triangles, uv, 0.0, t, 0.0, 0u };
     const float way2 = dot(line.way, line.way);
-    float2 to = uv;
+    float2 to = uv, went = 0.0;
     float far = t, missed = 0.0;
     for (uint k = 0u;; ++k) {
         const SurfacePlace p = surface.place(to, moment);
@@ -82,14 +83,15 @@ MovedHit movedHit<S : ISurfacePlace>(S surface, uint moment, Line line, float2 u
         if (k > 0u && !(misses <= max(missed, kThere * may.pixel))) return o;  // it came no nearer
         if (misses <= kThere * may.pixel || k == steps) {
             // Past half a pixel it isn't there yet.
-            if (shown && misses <= .5 * may.pixel) o.what = HitIs::Moved, o.uv = to, o.t = far - on, o.normal = n;
+            if (shown && misses <= .5 * may.pixel) o.what = HitIs::Moved, o.uv = to, o.went = went, o.t = far - on, o.normal = n;
             return o;
         }
         missed = misses;
         if (!(abs(into) > kGrazes * sqrt(n2 * way2))) return o;
         const float by = -dot(n, gap) / into;
         const float3 on_plane = gap + line.way * by;
-        to += float2(dot(cross(on_plane, p.v), n), dot(cross(p.u, on_plane), n)) / n2;
+        went += float2(dot(cross(on_plane, p.v), n), dot(cross(p.u, on_plane), n)) / n2;
+        to = uv + went;
         far += by;
         if (any(to < may.low) || any(to > may.high) || any(abs(to - uv) > may.aside) || abs(far - t) > may.along) return o;
     }

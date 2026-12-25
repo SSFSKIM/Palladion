@@ -195,11 +195,12 @@ TEST(FormulaPlaceGpu, BothEvaluatorsAnswerWithTheFormulasPlaceAndSlopes) {
         program->bound({time, params, reads}, v, e, &near);
         const auto agrees = [&](int which) {
           double most = 0, worst = 0, room = 0;
+          bool number = true;
           for (int k = 0; k < 3; ++k) {
             const double want = which ? v[k].d[which - 1] : v[k].v, off = which ? e[k].d[which - 1] : e[k].v;
-            most = std::max(most, std::abs(want)), room = std::max(room, off), worst = std::max(worst, std::abs(got[9 * i + 3 * which + k] - want));
+            most = std::max(most, std::abs(want)), room = std::max(room, off), worst = std::max(worst, std::abs(got[9 * i + 3 * which + k] - want)), number &= std::isfinite(got[9 * i + 3 * which + k]);
           }
-          return worst <= std::max((which ? 1e-3 : 1e-4) * most, 2 * room) + 1e-7;
+          return number && worst <= std::max((which ? 1e-3 : 1e-4) * most, 2 * room) + 1e-7;
         };
         bool known = near.near.empty();
         for (int k = 0; k < 3; ++k)

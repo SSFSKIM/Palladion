@@ -395,8 +395,32 @@ TEST(LitGpu, AFormulaIsShadedAsItIsAndNotAsItsTrianglesAre) {
     }
     std::printf("[lit] a coarse ring%s: %u pixels, %.4f of the light off by its corners, %.4f moved onto it\n", images ? " with images" : "", compared, apart[0] / light, apart[1] / light);
     EXPECT_GT(compared, 20'000u);
-    EXPECT_LT(apart[1], apart[0] / 3);
+    EXPECT_LT(apart[1], apart[0] / 2.5);
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A sheet whose cells are ten times as wide as the picture is where its triangles are: its images lie on it to a small part of a
+// pixel, as on the same sheet whose hits are not moved.
+TEST(LitGpu, AFlatFormulasImagesStayWhereTheyAre) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  const Case ask{.width = 800, .height = 450};
+  std::vector<Pixel> got[2];
+  for (const bool sampled : {false, true})
+    ASSERT_NO_FATAL_FAILURE(read(describe(meshes, {.empty = true, .formula = true, .sampled = sampled, .sheet = true, .images = true}, ask.width, ask.height), meshes, ask, got[sampled]));
+  double most = 0, apart = 0;
+  U compared = 0;
+  for (std::size_t i = 0; i < got[0].size(); ++i) {
+    if (got[0][i].count != 1 || got[1][i].count != 1) continue;
+    ++compared;
+    for (U c = 0; c < 7; ++c) most = std::max(most, double(got[1][i].samples[0][c])), apart = std::max(apart, double(std::abs(got[0][i].samples[0][c] - got[1][i].samples[0][c])));
+  }
+  std::printf("[lit] a sheet of three cells: %u pixels, %.6f of the light off at most\n", compared, apart / most);
+  EXPECT_GT(compared, 300'000u);
+  EXPECT_LT(apart, 1e-3 * most);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

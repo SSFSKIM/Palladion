@@ -234,7 +234,7 @@ struct Reader {
       f.ctx = {};
       f.ctx.graph = &*f.built.graph, f.ctx.canonical = &f.canon, f.ctx.plan = f.lowered.plan.get();
       f.ctx.registry = reg, f.ctx.preset = &*f.preset, f.ctx.resolver = f.resolver.get(), f.ctx.capacities = &f.capacities;
-      f.ctx.pipelines = pl, f.ctx.device = &d, f.ctx.frame = f.data->context();
+      f.ctx.pipelines = pl, f.ctx.device = &d, f.ctx.frame = f.data->context(), f.ctx.count_dispatches = true;
       f.inst = instantiate(f.ctx);
       ASSERT_TRUE(f.inst.instance) << f.inst.error;
       std::vector<std::uint8_t> bytes;
@@ -532,16 +532,24 @@ TEST(SurfacesGpu, AHitOnAFormulaIsMovedOntoIt) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   const auto desc_of = [&](const Scene& s, U w, U h) { return describe(meshes, s, w, h); };
-  const auto first = desc_of({.formula = true}, 128, 72);
-  const auto package = exprnodes::Package::open([&meshes](const ir::Hash& h) { return meshes(h); }, exprnodes::surfaces_of({&first, 1}));
+  const std::shared_ptr<const scene::FrameDescription> all[] = {desc_of({.formula = true, .crowd = true}, 128, 72), desc_of({.formula = true, .turned = true}, 128, 72)};
+  const auto package = exprnodes::Package::open([&meshes](const ir::Hash& h) { return meshes(h); }, exprnodes::surfaces_of(all));
   double today = 0;  // the share of the pixels whose normal is the ring's where it stays the corners'
-  for (const auto& [name, kernels, sampled, camera, margin] :
-       {std::tuple{"samples", false, true, 0.f, 0u}, {"tape", false, false, 0.f, 0u}, {"tape, from aside, with a margin", false, false, .3f, 16u}, {"kernel", true, false, 0.f, 0u}, {"kernel, from aside, with a margin", true, false, .3f, 16u}}) {
+  struct Case {
+    const char* name;
+    bool kernels = false, sampled = false, turned = false, crowd = false;
+    float camera = 0;
+    U margin = 0;
+  };
+  for (const auto& [name, kernels, sampled, turned, crowd, camera, margin] :
+       {Case{.name = "samples", .sampled = true}, {.name = "tape"}, {.name = "tape, from aside, with a margin", .camera = .3f, .margin = 16}, {.name = "kernel", .kernels = true},
+        {.name = "kernel, from aside, with a margin", .kernels = true, .camera = .3f, .margin = 16}, {.name = "kernel, the backs seen, u running down", .kernels = true, .turned = true},
+        {.name = "tape, the backs seen, u running down", .turned = true}, {.name = "kernel, of 41", .kernels = true, .crowd = true}}) {
     SCOPED_TRACE(name);
     Reader read(*dev, kernels ? package : nullptr);
     constexpr U width = 400, height = 225;
     std::vector<Pixel> got;
-    ASSERT_NO_FATAL_FAILURE(read(desc_of({.formula = true, .sampled = sampled, .camera = camera}, width, height), meshes, width, height, got, 0, margin));
+    ASSERT_NO_FATAL_FAILURE(read(desc_of({.formula = true, .sampled = sampled, .turned = turned, .crowd = crowd, .camera = camera}, width, height), meshes, width, height, got, 0, margin));
     const FrameData& f = *read.data;
     const double pixel = surface_camera(f.source->view->steps[0], width, height, margin).pixel;
     V eye;
