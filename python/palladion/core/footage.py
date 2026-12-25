@@ -22,6 +22,10 @@ class Footage(Tracker):
         super().__init__(**kw)
         self.clip, self.file = clip, None if file is None else tuple(file)
 
+    def makers(self) -> list:
+        """The shaders it reads: none (`Shader.makers`)."""
+        return []
+
 
 def write(emitter, n: Footage, clips: dict[str, int]) -> tuple[int, int]:
     """The kind of a Footage, by the scene's emitter. `clips`: the scene's generated clips' places, by key."""
