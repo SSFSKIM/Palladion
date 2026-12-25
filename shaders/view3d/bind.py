@@ -20,10 +20,6 @@ SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", 
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
 
-# What shades the pixels that are cleaned (edge_step.h).
-SHADES += ["cleaned", "cleaned_cards"]
-
-
 def replace(text, old, new):
     if text.count(old) != 1:
         raise ValueError(f"expected one Tier 1 binding: {old!r}")
