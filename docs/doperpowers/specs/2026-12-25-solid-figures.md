@@ -148,6 +148,8 @@ act.strip(4, 7, .125, path="strip.png")                              # and what 
 
 **A desk lamp** (`tools/figures/lamp.py`: a plain glTF of eight bones, and a card of twenty lines) is a figure like the others: `hips` is its foot, `chest` and `neck` its two arms, `head` its shade, which does all of the looking since its eyes reach nowhere. It finds a marble, leans down to it, jumps back as it rolls off and looks after it, by the words that Rain has; its cable swings by `[hangs]`, and the light in it is a lamp added to `lamp["bulb"]`. No step, word or line of the engine was added for it. What it showed: a figure without a face shouldn't offer expressions (`words()` leaves them out), and what glows in a file is taken as glowing and throws no shadow, or the bulb would shut in its own light.
 
+**Limbs of any number** (`figures/limbs.py`). Hands and feet are what a person has. A card's `[limbs]` names what else a body puts somewhere, each a chain of bones from where it hangs to its end: a creature's four legs or eight, a trunk, a tail's tip, a machine's arm. All joints of a limb open and close by one number, each by its share of how it is bent at rest, so a hind leg of three parts folds as it is built and an arm of eight reaches in a bow; that number is found by a few steps of Newton's from one side, so the limb stays a function of the moment and a stretch of the program. `stands` keeps an end where it stands while the body moves. A plain model has names for its bones that say nothing to a program, so its card starts as the list of its bones with their places, and a person or an agent writes the rest: a fox from the Khronos samples (24 bones, no controls) crouches, sits, bows, wags and gives a paw by a card of 25 lines. A foot is put on its sole, on top of a thing.
+
 **What an author sees** is half of what this makes: learning forty controls by trial was the study's dearest hour. `sheet()`: each word the figure knows as one picture. `strip(start, stop, every)`: consecutive moments with the names and values of what moves under each. Only a run of frames shows timing, and a number alone read as fright. Made with plain light by the processor, without a card, a daemon or the scene. Measured on a machine that others kept busy: 53 pictures of Rain's face in 21 s, ten of a whole Seed-san in 2 s, one of Rain in 5 to 9 s. The goal of two seconds for the first is step 3's, where the rig is native.
 
 ## The first slice, and how it is judged
@@ -166,12 +168,12 @@ act.strip(4, 7, .125, path="strip.png")                              # and what 
 | 2 | Built. Card, face controls, shapes, look, blink; sheet and strip; the shot again, its frames worked out in numpy and handed to the engine as the study's were: the road until 3 stands, for this shot only | `C5`'s step 1 of shapes by samples; `C2`'s `rig/` module |
 | 2b | Built. The VRM figure by the same words | 2 |
 | 3 | Built: the tape and its steps in C++, held against 1; the record in the package; `P.Figure` and `P.Act`, with `Posed` parted into what owns values and what is a layer; stages up to the last shares on the processor, the surface and its normals on the card. Left: all stages on the card in one pass, skins in the blob store, pictures that let light through, normal maps | schema (steward), `gpu-driven-rendering`: the node that writes posed points |
-| 4 | glTF and VRM into the same record | 3; `C5`'s import of files |
-| 5 | The guide stands, the new author is at work; then a figure that is no person | 2 to 4 |
+| 4 | A `.glb` or `.vrm` becomes a figure by a command (`python3 -m palladion.figures`), with a card that is drafted or lists the bones. Left: its own animations, morph normals, several skins that share bones by different rests | 3; `C5`'s import of files |
+| 5 | A new author made Rain act in 16 minutes. At work, from the guide alone: one with a creature whose card is theirs, one with two figures who react to each other | 2 to 4 |
 
 The numpy evaluator stays as the oracle, as the full path stays beside the frame program, and answers what a script asks while it is written ("where is her hand at 3 s").
 
-**After the slice:** walking; cloth and hair by `P3-simulation` over her posed points; lines spoken; creatures (whose cards name wings and tails, and whose steps are the same); correctives learnt from an artist's poses.
+**After the slice:** walking; cloth and hair by `P3-simulation` over her posed points; lines spoken; correctives learnt from an artist's poses.
 
 ## What I need from others
 
