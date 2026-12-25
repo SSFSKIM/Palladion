@@ -278,11 +278,11 @@ class Lamp(Dot):
         return self
 
     def mirror_in(self, thing, distance=None, *, at=None, camera=None) -> Lamp:
-        """Puts it where the camera sees it in `thing` as in a mirror, and has it shine there: `panel.mirror_in(box.faces[2],
-        distance=3)` lays a clean highlight on the middle of that face. What isn't one flat face is said by a point of it,
-        `at=ball.get_top()`. `distance` is how far from there the lamp stands, as far as now unless stated; one far away takes the
-        direction. The camera is that of the scene made last, or `camera`, as it stands at this line:
-        `lamp.always.mirror_in(...)` keeps the lamp there as camera and thing move."""
+        """Puts it where the camera sees it in `thing` as in a mirror, and has it shine there: `panel.mirror_in(box,
+        at=box.get_zenith(), distance=3)` lays a clean highlight there. `at` is a point of the thing, which one flat face does not
+        need. `distance` is how far from there the lamp stands, as far as now unless stated; one far away takes the direction.
+        The camera is that of the scene made last, or `camera`, as it stands at this line: `lamp.always.mirror_in(...)` keeps the
+        lamp there as camera and thing move."""
         from .mirror import seen_in
 
         if self._kind == "near":

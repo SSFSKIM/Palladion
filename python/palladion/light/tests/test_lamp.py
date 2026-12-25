@@ -689,6 +689,8 @@ def test_seen_in_a_ball_and_on_a_box_at_a_point(film) -> None:
             lamp.mirror_in(thing, **words)
     with pytest.raises(TypeError, match="no surface"):
         panel.mirror_in(P.Square())
+    for thing in (ball, box):  # as the refusals and the docstring say it
+        panel.mirror_in(thing, at=thing.get_zenith())
 
 
 def test_seen_in_a_face_as_the_camera_moves(film) -> None:

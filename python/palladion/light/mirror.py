@@ -115,7 +115,7 @@ def _where(thing, at) -> tuple:
     middle = np.asarray(thing.get_center(), float)
     way = np.asarray(as_point(at, "mirror_in: at="), float) - middle
     if not np.linalg.norm(way) > 0:
-        raise ValueError(f"mirror_in: at= is a point of the scene on {thing!r}, as `at=ball.get_top()`, and not its middle")
+        raise ValueError(f"mirror_in: at= is a point of the scene on {thing!r}, as `at=ball.get_zenith()`, and not its middle")
     best = None
     for n, p, sides, normals in _faces(now):
         W = _numbers(repr(thing), n)
@@ -152,12 +152,12 @@ def seen_in(thing: Mobject, at, camera, how: str) -> tuple[list, list]:
     line; "live", at every moment; "captured", as a play begins."""
     thing, camera = (None if x is None else vars(x).get("_real", x) if isinstance(x, Mobject) else x for x in (thing, camera))
     if not isinstance(thing, Mobject):
-        raise TypeError(f"mirror_in: a lamp is seen in a solid or in one of its faces, `box.faces[2]`, not in {thing!r}")
+        raise TypeError(f"mirror_in: a lamp is seen in a solid, `lamp.mirror_in(box, at=box.get_zenith())`, not in {thing!r}")
     node = camera_node(camera)
     found = _where(thing, at) if at is not None else _flat(thing)
     if found is None:
         raise ValueError(f"mirror_in: {thing!r} is no flat face, and shows a lamp elsewhere at each of its points: say which, "
-                         "`lamp.mirror_in(ball, at=ball.get_top())`; a flat face of a body is `body.faces[3]`")
+                         "`lamp.mirror_in(ball, at=ball.get_zenith())`. A polyhedron has its faces by number, `body.faces[3]`")
     n, p, facing = found
     if how == "numbers":
         w = [float(v) for v in _numbers(repr(thing), n).T.ravel()]
