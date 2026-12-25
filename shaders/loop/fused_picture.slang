@@ -16,6 +16,7 @@
 // With FUSED_SHADED as well (shaders/view3d/shaded_bytes.slang, shaded_planes.slang) the raster holds triangle numbers,
 // `samples` is a Shaded, and the four colours are shaded here, as the view's own resolve shades them (shade.slang).
 #include "views.slang"
+#define UNFINISHED
 #include "../regions/compose_step.slang"
 #include "output_codes.slang"
 #ifdef FUSED_RASTER

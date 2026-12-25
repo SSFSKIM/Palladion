@@ -19,6 +19,13 @@ struct View {
 };
 
 static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u, OVERLAY_ABOVE = 0x4000u, EXPOSED = 0x8000u;
+// UNFINISHED: of a module that makes the bytes of a picture itself, between which and them there is no finish. It has neither of the
+// two then, and doesn't ask: the question alone is 3% of a still 3D frame, on an L4.
+#ifdef UNFINISHED
+bool ofFinish(uint flag) { return false; }
+#else
+bool ofFinish(uint flag) { return (g.flags & flag) != 0u; }
+#endif
 float ocioTableAt(uint i) { return g.tables[4u + i]; }
 float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
 float3 viewTransform(float3 x) {
@@ -28,7 +35,7 @@ float3 viewTransform(float3 x) {
 // Under a finish's exposure the look sees its light so, and gives it back as light that has none: whoever finishes the picture
 // (finish_picture.slang) multiplies all of it by that, what is drawn too.
 float3 toneMap(float3 x) {
-    if ((g.flags & EXPOSED) == 0u) return viewTransform(x);
+    if (!ofFinish(EXPOSED)) return viewTransform(x);
     return viewTransform(x * g.tables[3]) / g.tables[3];
 }
 
@@ -60,7 +67,7 @@ float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
     float3 B = ow.xyz / m;
     if (ow.w > 0.0) B += (ow.w / m) * toneMap(s.xyz / ow.w);
     if (ov.a == 0.0 && all(ov.o == 0.0)) return B;
-    return overlayOver(ov.o, ov.a, B, (g.flags & OVERLAY_ABOVE) != 0u);
+    return overlayOver(ov.o, ov.a, B, ofFinish(OVERLAY_ABOVE));
 }
 
 // The shares of a pixel's four samples in its backdrop: what the overlay lets through at each.
