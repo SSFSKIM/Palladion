@@ -56,6 +56,17 @@ ChangesByTime OwnTimes::found() const {
   return out;
 }
 
+bool OwnTimes::rests(std::uint32_t d, std::int64_t f0, std::int64_t f1) const {
+  if (f0 == f1) return true;
+  constexpr std::int64_t kLook = 8;
+  if (std::abs(f1 - f0) > kLook) return false;
+  const auto at = [&](std::int64_t f) { return shown_[d][std::size_t(std::clamp<std::int64_t>(f, 0, std::int64_t(shown_[d].size()) - 1))]; };
+  const std::int64_t stands = at(f0).first;
+  for (std::int64_t f = std::min(f0, f1); f <= std::max(f0, f1); ++f)
+    if (at(f).first != stands || at(f).last != stands) return false;
+  return true;
+}
+
 void OwnTimes::into_scene(ChangesByTime& changes) const {
   for (std::uint32_t d = 1; d < shown_.size(); ++d) {
     std::vector<TimeChange>& own = changes.own[d];

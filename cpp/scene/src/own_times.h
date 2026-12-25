@@ -35,6 +35,8 @@ class OwnTimes {
 
   /// What of domain `d`'s time the scene shows at all.
   const eval::TimeSpan& ever(std::uint32_t d) const { return ever_[d]; }
+  /// Whether domain `d` stands at one instant all through frames `f0` to `f1`, or they are one frame.
+  bool rests(std::uint32_t d, std::int64_t f0, std::int64_t f1) const;
   /// `changes`' domains' changes joined to its scene's, which are left sorted and disjoint.
   void into_scene(ChangesByTime& changes) const;
   /// When the scene shows an instant of domain `d`'s time in one of `spans`: whole frames.

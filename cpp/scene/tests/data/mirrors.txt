@@ -59,7 +59,9 @@
 frame_snapshot.cpp	5504fadcb8f6d557d532f1cf12388313
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
-static_path.cpp	37e057fe09b147004a6b972eba05d861
+# C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
+# (Node.at_opening) does not vary within one; from frame to frame varies.cpp asks whether its own time rests (OwnTimes::rests).
+static_path.cpp	053a2384ea5aafd4c5ab72c70b8351e9
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.

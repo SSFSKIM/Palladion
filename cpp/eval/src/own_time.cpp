@@ -380,16 +380,20 @@ bool SceneEvaluator::Impl::prepare_domains(
                 std::ranges::any_of(graph.waits[q], [&](std::uint32_t w) { return opened[w] != 0; });
     if (order_of[q] >= 0) at[std::size_t(order_of[q])] = std::uint32_t(q);
   }
-  opened_outside.assign(order.size(), 0);
+  opened_outside.assign(order.size(), Opened::None);
   for (std::size_t s = 0; s < order.size(); ++s) {
     const EvalStep& step = order[s];
     const std::uint32_t d = domain_of[step.node];
-    opened_outside[s] =
-        std::ranges::any_of(step.reads, [&](std::uint32_t r) {
-          return seen_outside(d, r) && std::ranges::any_of(graph.read_steps[r], [&](std::uint32_t q) { return opened[q] != 0; });
-        }) ||
-        (step.kind == EvalStep::Kind::Gradient &&
-         std::ranges::any_of(nodes[step.node].apart, [&](std::uint32_t q) { return opened[at[q]] != 0; }));
+    bool some = step.kind == EvalStep::Kind::Gradient &&
+                std::ranges::any_of(nodes[step.node].apart, [&](std::uint32_t q) { return opened[at[q]] != 0; });
+    bool all = step.kind != EvalStep::Kind::Gradient && step.kind != EvalStep::Kind::Geometry;  // these see more than reads
+    for (const std::uint32_t r : step.reads) {
+      if (!seen_outside(d, r)) continue;
+      const std::vector<std::uint32_t>& of = graph.read_steps[r];
+      some = some || std::ranges::any_of(of, [&](std::uint32_t q) { return opened[q] != 0; });
+      all = all && std::ranges::all_of(of, [&](std::uint32_t q) { return domains[domain_of[graph.order[q].node]].under_opening; });
+    }
+    if (some) opened_outside[s] = all ? Opened::All : Opened::Some;
   }
   return true;
 }

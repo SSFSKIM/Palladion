@@ -1482,7 +1482,11 @@ struct SceneEvaluator::Impl {
   /// Where domain `d` stands as the film shows instant `t`.
   DomainState shown_in(std::int64_t t, std::uint32_t d, DomainViews& views) const;
   bool by_openings = false;             // whether a domain is at_opening
-  std::vector<char> opened_outside;     // per step, whether it takes something of one from outside its own domain; or empty
+  /// What a step takes from outside its own domain of what goes by the film's frame: nothing, something, or all that it
+  /// takes from there, which is then the same over a whole frame.
+  enum class Opened : char { None, Some, All };
+  Opened opened(std::size_t s) const { return opened_outside.empty() ? Opened::None : opened_outside[s]; }
+  std::vector<Opened> opened_outside;   // per step, or empty
   /// Per domain, what of its own time the scene's own time from `t0` to `t1` shows. Empty without domains.
   std::vector<TimeSpan> domain_spans(std::int64_t t0, std::int64_t t1) const;
   /// The instants of domain `d`'s own time that `times` of the scene's show, each once and in their order: none where one
