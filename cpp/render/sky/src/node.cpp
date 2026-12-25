@@ -72,11 +72,11 @@ constexpr U kList = 1000;
 constexpr U kAsk = kList, kEdge = kList + 16, kNear = kList + 32, kMissing = kList + 32;  // the last of `own`
 constexpr U kKnots = 999;  // `over`: a group's side times how far the knots are apart
 
-enum class Form : U { Key, Front, Frame };  // of a node: a key view, what moves in a view, a frame's view
+enum class Form : U { Key, Front, Frame };  // of a node: a key view, a view's see-through surfaces, a frame's view
 Form form_of(const NodeShape& n) { return n.inputs.size() > 2 ? Form::Frame : n.inputs[Scenes].size() > 1 ? Form::Front : Form::Key; }
 Form form_of(const Node& n) { return n.inputs.size() > 2 ? Form::Frame : n.inputs[Scenes].size() > 1 ? Form::Front : Form::Key; }
 U apart_of(const Node& n) { return std::min(2 * n.params[kDivide].u, 4u); }  // a frame's knots, in pixels
-U now_by(const Node& n) { return kNowBy * n.params[kDivide].u; }  // of a frame's and of what moves
+U now_by(const Node& n) { return kNowBy * n.params[kDivide].u; }  // of what a frame's and a see-through one's hold
 const char* name_of(Form f) { return f == Form::Key ? "key_light." : f == Form::Front ? "sky_now." : "sky_light."; }
 
 using Uses = std::vector<Used>;

@@ -75,7 +75,7 @@ static const uint kFront = 8u;  // the nearest see-through surfaces, which are i
 static const float4 kWaits = float4(-1, 0, 0, 0), kNoLight = float4(0, 0, 0, -1);
 
 // A node's values, in stream memory; sky.h's Frame. After it, by `draws` and `through`, two tables: view3d::chunk_draws,
-// with the upper bit of a draw that moves; and view3d::Takes (rays/let_by.slang), where some caster is translucent or has holes.
+// and view3d::Takes (rays/let_by.slang), where some caster is translucent or has holes.
 struct SkyFrame {
     SurfaceCamera camera;
     uint rays;        // of a surface, shared with neighbours: 4
@@ -708,7 +708,7 @@ float leavesLine(float size, float near, float goes, float off, float second) {
     return part * min(3.0 * second * (1.0 - second) * bend * bend + 2.0 * aside, 1.0);
 }
 static const float kLittle = .002;  // no more than this of one thing is nothing
-static const uint kSeveral = 4u;    // more things than so many are not looked at one by one: the place asks
+static const uint kSeveral = 10u;    // more things than so many are not looked at one by one: the place asks
 groupshared float3 groupAt[5][64], groupFrom[5], groupTo[5];  // where the places are at the three times; how far they go from the one key view to the
                                                               // other; and how far off that way they are in the frame
 groupshared bool groupHas[64], groupAny, groupAlone;  // the last: one key view alone shows some of them
