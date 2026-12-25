@@ -197,3 +197,60 @@ def test_reading_wrapped_ink_and_positions_reuses_one_wire_until_the_tree_change
         assert writes == [3, 3]
         dot.node.angle = .4
         assert col.height > 0 and writes == [3, 3, 3]
+
+
+def test_reads_in_two_threads_at_once_leave_the_next_read_to_see_an_edit():
+    """What one read holds of a layout is its thread's own."""
+    import threading
+    import time
+
+    import palladion as P
+    from palladion.mobject import using_measure_provider
+
+    class Slow:
+        def ink_box(self, request):
+            return 0., 0., 1., 1.
+
+        def layout_boxes(self, request):
+            time.sleep(.002)
+            wide = 2. + (request.nodes[0].container.gap or 0.)
+            return [(0., 0., wide, 1., 0., 0., 0.)] * len(request.nodes)
+
+    with using_measure_provider(Slow()):
+        def read():
+            for gap in range(8):
+                assert P.Flex(P.Square(), P.Square(), gap=gap).width == 2 + gap
+
+        threads = [threading.Thread(target=read) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        row = P.Flex(P.Square(), P.Square(), gap=1.)
+        assert row.width == 3
+        row.layout(gap=4.)
+        assert row.width == 6
+
+
+@needs_daemon
+def test_a_layout_answered_from_an_earlier_run_is_let_go_with_its_container(tmp_path, runtime):
+    import gc
+    import weakref
+
+    import palladion as P
+    from palladion.client import Client, Roots
+    from palladion.mobject import using_measure_provider
+    from palladion.runner.measure import DaemonMeasure
+    from palladion.runner.measured import Measured
+
+    with Client(roots=Roots.for_project(tmp_path)) as client:
+        for _ in range(2):  # asked, then kept
+            kept = Measured(tmp_path / "scene.py", tmp_path / "cache")
+            with using_measure_provider(DaemonMeasure(client.connect, kept)):
+                row = P.Flex(P.Square(), P.Square(), gap=.5)
+                assert row.width > 0
+                gone = weakref.ref(row)
+                del row
+                gc.collect()
+                assert gone() is None
+            kept.save()

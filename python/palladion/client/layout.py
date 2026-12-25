@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import flatbuffers
 
@@ -14,14 +14,14 @@ from .protocol import ProtocolError
 
 @dataclass(frozen=True)
 class LayoutQuery:
-    """The exact job inputs, including the protocol and statically linked
-    typesetter identity. Equality is also the SDK's per-root cache key."""
+    """What the answer follows from, by its name (`layout.projection.inputs_name`), with the protocol
+    and statically linked typesetter identity. Equality is also the SDK's per-root cache key."""
 
-    nodes: tuple[int, ...]
-    payload: bytes
-    wire: bytes
+    nodes: range
+    name: bytes
     protocol_id: str
     build_id: str
+    write: list = field(compare=False, repr=False)  # what gives `(wire, node indices)`, until it is asked
 
 
 def encode(nodes: tuple[int, ...]) -> bytes:
