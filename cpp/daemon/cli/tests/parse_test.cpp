@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "args.h"
+#include "chunks.h"
 #include "json.h"
 #include "palladion/daemon/cli/film.h"
 
@@ -25,6 +26,27 @@ TEST(CliArgs, WholeTakesTheWholeToken) {
   EXPECT_EQ(args::whole("9223372036854775807"), std::numeric_limits<std::int64_t>::max());
   for (const char* bad : {"", "5oops", "-1", "+1", " 1", "1 ", "9223372036854775808", "99999999999999999999"})
     EXPECT_FALSE(args::whole(bad)) << bad;
+}
+
+TEST(Told, WhyFramesWereDrawnOnTheProcessor) {
+  using palladion::daemon::cli::Picture;
+  using palladion::daemon::cli::processor_line;
+  Picture p;
+  p.rendered = 540;
+  EXPECT_EQ(processor_line(p), "");
+  p.processor_frames = 540, p.processor_draws = 14698, p.processor_why = "P6 entries";
+  EXPECT_EQ(processor_line(p), "540 of 540 frames were drawn on the processor, not on the graphics card: too many shapes lie over one another in one "
+                               "place (14698 shapes). The picture is correct, only slow to make.");
+  p.processor_frames = 1, p.processor_why = "P9 something new";
+  EXPECT_NE(processor_line(p).find("1 of 540 frames was drawn"), std::string::npos);
+  EXPECT_NE(processor_line(p).find("the engine says \"P9 something new\""), std::string::npos);
+  // Of a film's shots together: the sum, and why of the one with the most shapes.
+  Picture other;
+  other.width = p.width = 16, other.rendered = 10, other.processor_frames = 4, other.processor_draws = 20000, other.processor_why = "P5 work";
+  const Picture all = palladion::daemon::cli::together({p, other, Picture{}});
+  EXPECT_EQ(all.processor_frames, 5u);
+  EXPECT_EQ(all.processor_draws, 20000u);
+  EXPECT_EQ(all.processor_why, "P5 work");
 }
 
 TEST(CliArgs, FrameList) {

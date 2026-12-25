@@ -17,6 +17,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/ir/hash.h"
 #include "palladion/media/video.h"
+#include "palladion/render/coverage2d/on_processor.h"
 #include "render_job.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -43,6 +44,7 @@ struct ChunkFile {
 struct ChunkCounts {
   std::uint64_t frames = 0, rendered = 0, reused = 0, cached = 0;  // of the files made
   std::uint64_t bitstream_bytes = 0, frame_bytes_read_on_cpu = 0, host_barriers = 0, readbacks = 0, cache_readback_bytes = 0;
+  render::coverage2d::OnProcessor on_processor;
 };
 
 struct ChunkOrder {

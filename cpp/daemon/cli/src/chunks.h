@@ -79,6 +79,10 @@ struct Picture {
   std::uint64_t bitstream_bytes = 0, frame_bytes_read_on_cpu = 0, host_barriers = 0, readbacks = 0,
                 cache_readback_bytes = 0, typeset_calls = 0;
   std::uint32_t backend_errors = 0;
+  // Of the rendered, those that the processor drew a part of, the most shapes of one, and why (ChunkEncodeReply).
+  std::uint64_t processor_frames = 0;
+  std::uint32_t processor_draws = 0;
+  std::string processor_why;
   std::vector<std::string> diagnostics;  // JSON objects
   double plan_seconds = 0, job_seconds = 0;
   int jobs = 0;  // chunk_encode jobs
@@ -97,5 +101,8 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
 /// What the run did over all parts: the sums, every chunk (counted from its own part's first frame), and what the parts
 /// share. Its keys and epoch are empty, since each part has its own; `renderer` is "both" where the shots' differ.
 Picture together(const std::vector<Picture>& pictures);
+
+/// What an author is told where the processor drew what the card's passes refused; empty: nothing. make_pictures prints it.
+std::string processor_line(const Picture& all);
 
 }  // namespace palladion::daemon::cli

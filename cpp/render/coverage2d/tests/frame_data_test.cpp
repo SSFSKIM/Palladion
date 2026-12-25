@@ -6,6 +6,7 @@
 #include <map>
 #include <set>
 
+#include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/context.h"
@@ -35,13 +36,37 @@ std::shared_ptr<const FrameDescription> frame(std::vector<std::vector<Draw2>> st
   return db.finish();
 }
 
-regions::FrameContext context(std::shared_ptr<const FrameDescription> f, std::shared_ptr<const FrameData> data) {
+regions::FrameContext context(std::shared_ptr<const FrameDescription> f, std::shared_ptr<const FrameData> data,
+                              std::shared_ptr<const ProcessorFrame> told = nullptr) {
   schema::PresetSettingsT settings;
   settings.output_width = 128, settings.output_height = 96;
   settings.shutter_steps = 1, settings.samples_3d = 4;
   regions::Producers producers;
-  producers.coverage = std::move(data);
+  producers.coverage = std::move(data), producers.on_processor = std::move(told);
   return {std::move(f), settings, {}, std::move(producers)};
+}
+
+TEST(CoverageFrameData, CountsAFrameOnceThatTheFrontPassesRefuse) {
+  const auto tally = std::make_shared<ProcessorTally>();
+  const auto drawn = [&](const std::shared_ptr<const FrameDescription>& f, bool asked) {
+    const auto data = FrameData::make(f);
+    const auto ctx = context(f, data, std::make_shared<const ProcessorFrame>(tally));
+    for (const auto& step : f->overlay) {
+      const FrontData* front = asked ? data->front(step->hash, ctx) : nullptr;
+      if (front && front->upload) continue;  // the card's
+      EXPECT_EQ(data->build(step->hash, ctx)->error, "");
+      data->build(step->hash, ctx);
+    }
+    return tally->take();
+  };
+  const auto deep = [](size_t n, float x) { return std::vector<Draw2>(n, triangle(x, 1)); };
+  EXPECT_EQ(drawn(frame({deep(3, 0)}), true).frames, 0u);
+  EXPECT_EQ(drawn(frame({deep(3, 0)}), false).frames, 0u);  // left to the CPU, not refused
+  const OnProcessor one = drawn(frame({deep(3, 0), deep(G2_MAX_ENT + 1, 0), deep(G2_MAX_ENT + 2, 9)}), true);
+  EXPECT_EQ(one.frames, 1u);
+  EXPECT_EQ(one.draws, G2_MAX_ENT + 2u);
+  EXPECT_EQ(one.why, "P6 entries");
+  EXPECT_EQ(tally->take().frames, 0u);
 }
 
 TEST(CoverageFrameData, DrawsEachDistinctStepOnceFromItsFirst) {

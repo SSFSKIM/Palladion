@@ -189,6 +189,7 @@ class LoopChunks final : public ChunkPath {
     for (bool again = false;; again = true) try {
         drawn(out);
         g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
+        out.on_processor = refused_->take();
         return out;
       } catch (const LoopRefusal& e) {
         ended();
@@ -203,6 +204,7 @@ class LoopChunks final : public ChunkPath {
         std::fprintf(stderr, "palladiond: the frame loop tries again without what earlier jobs left: %s\n", e.what());
         if (out.frames) {  // as if it made room: the next request asks for the rest
           g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
+          out.on_processor = refused_->take();
           return out;
         }
       } catch (const std::runtime_error& e) {
@@ -324,7 +326,7 @@ class LoopChunks final : public ChunkPath {
     source::FilmSource::With with;
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
     with.roots = {{kind}, false, false, by_.drawing.two_views};
-    with.kept = g_.overlay, with.whose = by.kept;
+    with.kept = g_.overlay, with.kept.refused = refused_, with.whose = by.kept;
     return {std::make_shared<source::FilmSource>(std::move(with)), {}, {}};
   }
   // One more, a shot of its own, or a passage with the shots whose pictures it shows; the film's positions now.
