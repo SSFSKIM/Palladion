@@ -5,6 +5,7 @@
 #include "light/lamps.slang"
 #include "light/reach.slang"
 #include "shadows/arrives.slang"
+#include "shadows/many_arrives.slang"
 // VIEW_AROUND: a kernel of a frame with light from all round, which is apart so that another frame's pays nothing for it.
 #if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH)
 #define VIEW_ALL_ROUND
@@ -27,6 +28,7 @@ struct Lit {
     uint kinds;             // 1 << a lamp's kind, of those there are; kLampSky's is the light from all round; and kFrontLit
     Surfaces surfaces;
     LampShares shares;
+    ManyShares many;        // in the place of `shares`, of a frame of many lamps (kManyLit)
     LitRound around;        // how much of the light from all round arrives
     uint materialRoom;      // records of the next
     uint reach;             // bytes from `camera` to the table of which lamps light what (light/reach.slang); 0: every one all
@@ -61,9 +63,11 @@ Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Li
 struct FrontLit {
     Surfaces surfaces[2];
     LampShares shares[2];
+    ManyShares many[2];
     LitRound around[2];
 };
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
+static const uint kManyLit = 1u << 10;  // of Lit::kinds: the opaque surfaces', and the next bit the FrontLit's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
 static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle | 1u << kLampSphere;
 static const uint kConeLit = 1u << 7;   // of Lit::kinds: some ball is held to a cone
@@ -82,12 +86,14 @@ PixelOn pixelOn(Lit* lit, float3 at, float3 flat) {
 }
 
 interface IArriving {
+    uint2 lamps();  // those that give it any light, as far as is known
     float share(uint lamp);
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
 #endif
 }
 struct AllArrives : IArriving {
+    uint2 lamps() { return ~0u; }
     float share(uint lamp) { return 1.0; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
@@ -134,10 +140,11 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
     const PixelOn pixel = pixelOn(lit, s.position, flat);
-    uint2 mine = ~0u;
-    if (lit->reach != 0u) mine = lampsThatLight((uint*)(uint64_t(lit->camera) + uint64_t(lit->reach)), thing);
-    for (uint k = 0; k < lit->lamps; ++k) {
-        if (!hasLamp(mine, k)) continue;
+    uint2 mine = arriving.lamps();
+    if (lit->reach != 0u) mine &= lampsThatLight((uint*)(uint64_t(lit->camera) + uint64_t(lit->reach)), thing);
+    mine &= uint2(lit->lamps >= 32u ? ~0u : (1u << lit->lamps) - 1u, lit->lamps >= 64u ? ~0u : lit->lamps > 32u ? (1u << (lit->lamps - 32u)) - 1u : 0u);
+    while (any(mine != 0u)) {
+        const uint k = nextLamp(mine);
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
         if (one.cosine > 0.0) light += one.total() * arriving.share(k);
     }

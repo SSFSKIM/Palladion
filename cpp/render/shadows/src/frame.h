@@ -35,7 +35,7 @@ struct Frame {
   float glass_hi[3];
   std::uint32_t moves;  // bytes from here to put_after's second part
   std::uint32_t sheer;  // whether anything translucent casts
-  std::uint32_t reach, insides, pad2;  // bytes from here to put_reach's words, and to put_insides'; 0: none
+  std::uint32_t reach, insides, many;  // bytes from here to put_reach's words, and to put_insides'; 0: none
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
@@ -83,6 +83,11 @@ void put_insides(std::span<const std::array<std::uint32_t, 2>>, std::byte* to);
 std::vector<std::uint32_t> lights_of(const scene::Scene3&, std::span<const std::uint32_t> lamps, std::span<const std::uint32_t> chunks);
 /// Whether some of the lamps are not for everything.
 bool lights_some(const scene::Scene3&, std::span<const std::uint32_t> lamps);
+
+/// engine.many_lamps' part of add_shares, and its kind.
+graph::NodeRef add_many(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const CastScenes> scenes, std::uint32_t step,
+                        bool whole, float opacity);
+void register_many(graph::Registry&);
 
 /// from_first.slang's: where the first view of a shutter had what the second shows. Then, where some draw moves between
 /// their steps, twelve floats a draw, and view3d::chunk_draws.

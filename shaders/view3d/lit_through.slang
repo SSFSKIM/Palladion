@@ -22,7 +22,11 @@ struct FrontArrives : IArriving {
     Surface at;
     bool found;
     bool leans;  // an image leans the surface from its normal
+    bool many;
+    ManyKnown known;
+    uint2 lamps() { return found && many && at.lit ? known.lamps : ~0u; }
     float share(uint lamp) {
+        if (many) return found && at.lit ? known.share(lamp) : 1.0;
         const uint place = found ? lampPlace(front->shares[side].where[lamp >> 2], lamp) : 0u;
         if (place == 0u || !at.lit) return 1.0;
         return lampArrives(front->shares[side].part[(place - 1u) / 3u], front->shares[side].room, place, sPixel, at);
@@ -45,6 +49,8 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
         arriving.front = frontOf(lit);
         const TrianglesOf whose = { gScene.shaded };
         arriving.found = frontSurface(arriving.front->surfaces[arriving.side], lit->camera, whose, sPixel, sDraw, sSamples, world, arriving.at);
+        arriving.many = arriving.found && (lit->kinds & kManyLit << 1) != 0u;
+        if (arriving.many) arriving.known = manyAt(arriving.front->many[arriving.side], *lit->camera, sPixel, arriving.at, surfacePoint(lit->camera, sPixel, arriving.at));
     }
     return litLight(lit, s, n, gScene.step.env.rgb, 1.0 - d.params.z, sThing, arriving);
 }

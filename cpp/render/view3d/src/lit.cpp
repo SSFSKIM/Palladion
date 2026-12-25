@@ -2,6 +2,8 @@
 #include "palladion/render/view3d/lit.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -34,7 +36,7 @@ bool has_panel(const scene::Scene3& s) {
   return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind != schema::LightKind::Directional; });
 }
 bool needs_lit(const scene::Scene3& s) {
-  return has_panel(s) || reach_bytes(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
+  return s.lamps.size() > kMaxLights || has_panel(s) || reach_bytes(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
            return l.kind == schema::LightKind::Directional && l.angular_size != 0 && l.angular_size != float(ir::kSunAngularSize);
          });
 }
@@ -59,10 +61,23 @@ bool same_way(const scene::Scene3& s, U a, U b) {
 }
 }  // namespace
 
-std::vector<std::vector<U>> share_nodes(const scene::Scene3& s) {
+ManyPlaces ManyPlaces::of(U width, U height) {
+  ManyPlaces t;
+  t.across = (width + 7) / 8, t.down = (height + 7) / 8;
+  const Bytes tiles = Bytes(t.across) * t.down;
+  t.blocks = kManyTileBytes * tiles, t.alone = t.blocks + 4 * kManyBlockBytes * tiles;
+  return t;
+}
+bool many_lamps(const scene::Scene3& s) {
+  static const U from = std::getenv("PLD_MANY_FROM") ? U(std::atoi(std::getenv("PLD_MANY_FROM"))) : 9;  // TMP
+  if (casting_lamps(s).empty()) return false;
+  return s.lamps.size() >= from || s.lamps.size() > kMaxLights || share_nodes(s).size() > kMostNodes;
+}
+
+std::vector<std::vector<U>> share_nodes(const scene::Scene3& s, U most) {
   std::vector<std::vector<U>> out;
   for (const U lamp : casting_lamps(s)) {
-    const auto at = std::ranges::find_if(out, [&](const std::vector<U>& node) { return node.size() < kNodeLamps && same_way(s, node[0], lamp); });
+    const auto at = std::ranges::find_if(out, [&](const std::vector<U>& node) { return node.size() < most && same_way(s, node[0], lamp); });
     if (at == out.end()) out.push_back({lamp});
     else at->push_back(lamp);
   }
@@ -124,6 +139,7 @@ struct Lit {
   U lamps = 0, kinds = 0;
   Surfaces surfaces;
   LampShares shares;
+  ManyShares many;
   Round around;
   U material_room = 0;                          // records of the next
   U reach = 0;                                  // bytes from `camera`
@@ -133,10 +149,12 @@ static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces)
   Surfaces surfaces[2];
   LampShares shares[2];
+  ManyShares many[2];
   Round around[2];
 };
 static_assert(sizeof(FrontLit) == kFrontWords * sizeof(Bytes));
 constexpr U kCone = 1u << 7;   // of Lit::kinds: a ball is held to a cone
+constexpr U kMany = 1u << 10;  // of Lit::kinds: `many` has the lamps' shares, and not `shares`
 constexpr U kFront = 1u << 8;  // of Lit::kinds: its class 0, and the next bit its class 1
 
 // The classes whose nearest surfaces the frame has, in order: a product each in the port.
@@ -146,29 +164,33 @@ std::vector<U> classes(const FrameData& f) {
     if (f.front(glass != 0).count || f.front_copies(glass != 0)) out.push_back(glass);
   return out;
 }
-constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kRound[] = {AroundLightPart, AroundA, AroundB, AroundRest}, kMade[] = {MaterialsFirst, MaterialsRest};
+constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kManyShare[] = {ManyLight, ManyRest, ManyTables}, kRound[] = {AroundLightPart, AroundA, AroundB, AroundRest}, kMade[] = {MaterialsFirst, MaterialsRest};
 
 void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> components, U stage) {
   if (port >= node.inputs.size()) return;  // engine.lit3d.wide's has no fifth
   for (U e = 0; e < node.inputs[port].size(); ++e)
     for (const U component : components) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), component), gpu::Access::Read, stage});
 }
+void read_shares(PassTemplate& pass, const NodeShape& node, U port, U stage) {
+  const bool many = port < node.inputs.size() && !node.inputs[port].empty() && node.inputs[port][0].form == kManySharesForm;
+  read(pass, node, port, many ? std::span<const U>(kManyShare) : std::span<const U>(kShare), stage);
+}
 }  // namespace
 
 void uses(PassTemplate& pass, const NodeShape& node) {
   read(pass, node, Seen, kSeen, gpu::kStageCompute);
-  read(pass, node, Shares, kShare, gpu::kStageCompute);
+  read_shares(pass, node, Shares, gpu::kStageCompute);
   read(pass, node, AllRound, kRound, gpu::kStageCompute);
   read(pass, node, Materials, kMade, gpu::kStageCompute);
 }
 void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
   read(pass, node, Front, kSeen, stage);
-  read(pass, node, FrontShares, kShare, stage);
+  read_shares(pass, node, FrontShares, stage);
   read(pass, node, FrontAround, kRound, stage);
 }
 
 std::string refusal(const SizeContext& c, const FrameData& f) {
-  const std::size_t have = c.nodes.front()->inputs.at(Shares).size(), want = share_nodes(*f.source->scene3).size();
+  const std::size_t have = c.nodes.front()->inputs.at(Shares).size(), want = many_lamps(*f.source->scene3) ? 1 : share_nodes(*f.source->scene3).size();
   if (const std::size_t n = c.nodes.front()->inputs.at(AllRound).size(); n > (f.view3d.around.empty() ? 0u : 1u))
     return "a lit view has " + std::to_string(n) + " products of the light from all round, which its frame does not say it has";
   if (const auto& in = c.nodes.front()->inputs; in.size() > Front) {
@@ -187,6 +209,10 @@ std::string needed(const FrameData& f) {
 }
 
 namespace {
+light::Vec3 unit_of(const scene::Vec3& v) {
+  const double n = std::hypot(double(v[0]), double(v[1]), double(v[2]));
+  return n > 0 ? light::Vec3{float(v[0] / n), float(v[1] / n), float(v[2] / n)} : light::Vec3{};
+}
 bool lobes(const FrameData& f) { return has_panel(*f.source->scene3) || !f.view3d.around.empty(); }
 }  // namespace
 
@@ -216,18 +242,16 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   // The step's own light, exposed as the step has it, with the size that the scene gives the lamp.
   const StepUniforms& step = f.view3d.steps.at(light);
   for (U l = 0; l < f.view3d.lights; ++l) {
-    const auto& d = step.lightDir[l];
-    const auto& e = step.lightE[l];
     const scene::Lamp& of = f.source->scene3->lamps[l];
     // Where it stands: at a step at which it is out, as in the mean of the steps, where it was or will be.
     const scene::LampValue* v = &of.value.at(std::min(light, f.view3d.steps3d - 1));
     if (ir::same_light(*v, scene::LampValue{})) v = &*std::ranges::find_if_not(of.value.values, [](const auto& x) { return ir::same_light(x, scene::LampValue{}); });
-    const light::Vec3 much{e[0], e[1], e[2]};
+    const light::Vec3 much = f.view3d.lamp_light.at(std::size_t(light) * f.view3d.lights + l);
     const light::LampRecord lamp =
         of.kind == schema::LightKind::Rectangle ? light::rectangle(v->place, of.width, of.height, of.two_sided, much, 1, 1)
         : of.kind == schema::LightKind::Ball
             ? light::ball(v->at, v->radius, {-v->direction[0], -v->direction[1], -v->direction[2]}, v->angle, v->softness, much, 1, 1)
-            : light::directional({d[0], d[1], d[2]}, much, 1, of.angular_size, 1);
+            : light::directional(l < kMaxLights ? light::Vec3{step.lightDir[l][0], step.lightDir[l][1], step.lightDir[l][2]} : unit_of(v->direction), much, 1, of.angular_size, 1);
     std::memcpy(to, &lamp, sizeof lamp);
     to += sizeof lamp;
   }
@@ -270,8 +294,15 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     }
     return out;
   };
+  const bool many = many_lamps(*f.source->scene3);
+  const auto many_of = [&](U port, U element) {
+    const U rest = use(port, element, ManyRest), tables = use(port, element, ManyTables);
+    const ManyPlaces t = ManyPlaces::of(c.width, c.height);
+    return ManyShares{e.address(tables), e.address(rest), e.handle(use(port, element, ManyLight)), U(bytes_of(rest) / 8), U(t.blocks), U(t.alone), U((bytes_of(tables) - t.alone) / kManyAloneBytes), t.across, t.down};
+  };
   if (!in.at(Seen).empty()) lit.surfaces = surfaces(Seen, 0);
-  lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
+  if (many && !in.at(Shares).empty()) lit.many = many_of(Shares, 0), lit.kinds |= kMany;
+  else lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
   // A kind that has these ports and others of its own (engine.shutter's glass) has something else there.
   if (in.size() > Materials && !in[Materials].empty() && c.nodes.front()->kind->inputs[Materials].name == kMaterialsPort) {
@@ -287,7 +318,8 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
       const U glass = which[k];
       lit.kinds |= kFront << glass;
       front.surfaces[glass] = surfaces(Front, k);
-      front.shares[glass] = shares(FrontShares, k * each, each);
+      if (many && each) front.many[glass] = many_of(FrontShares, k), lit.kinds |= kMany << 1;
+      else front.shares[glass] = shares(FrontShares, k * each, each);
       if (!in.at(FrontAround).empty()) front.around[glass] = round(FrontAround, k);
     }
     std::memcpy(words.data(), &front, sizeof front);
@@ -309,6 +341,11 @@ void register_lit_kind(Registry& r) {
   rest.name = "rest", rest.kind = gpu::SlotKind::Bytes, rest.record_bytes = 4, rest.defined_by = "light";
   // Both are read by the places of the surfaces' records.
   require(r.add_form({.id = kLampSharesForm, .components = {light, rest}, .rounding = "", .lies_as_inputs = true}, &error));
+  Component six, others_six, tables;
+  six.name = "light", six.format = gpu::Format::RG32Uint, six.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
+  others_six.name = "rest", others_six.kind = gpu::SlotKind::Bytes, others_six.record_bytes = 8, others_six.defined_by = "light";
+  tables.name = "tables", tables.kind = gpu::SlotKind::Bytes, tables.record_bytes = 4, tables.defined_by = "light";
+  require(r.add_form({.id = kManySharesForm, .components = {six, others_six, tables}, .rounding = "", .lies_as_inputs = true}, &error));
   Component first;
   first.name = "light", first.format = gpu::Format::RGBA16Float, first.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
   Component a, b, others;

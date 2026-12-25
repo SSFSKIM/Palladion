@@ -413,6 +413,10 @@ struct Taken {
 };
 std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const CastScenes> scenes, U step, bool whole,
                          float opacity, const Taken* taken) {
+  if (view3d::many_lamps(*d.scene3)) {
+    if (!whole && scene::scene3_steps(d) > kMoments) throw std::invalid_argument("shadows: a shutter of more plain steps than moments that rays tell apart");
+    return {add_many(b, d, surfaces, scenes, step, whole, opacity)};
+  }
   const auto nodes = view3d::share_nodes(*d.scene3);
   if (nodes.size() > kMostNodes)
     throw std::invalid_argument("shadows: lamps that cast in " + std::to_string(nodes.size()) + " nodes of " + std::to_string(kNodeLamps) + ", past " + std::to_string(kMostNodes));
@@ -489,7 +493,7 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
 std::vector<rays::Scenes> scenes_of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const rays::Casters::Choice& choice) {
   std::vector<rays::Scenes> out;
   std::vector<std::vector<std::uint8_t>> of;
-  for (const auto& lamps : view3d::share_nodes(*d->scene3)) {
+  for (const auto& lamps : view3d::share_nodes(*d->scene3, view3d::many_lamps(*d->scene3) ? 64 : kNodeLamps)) {
     of.push_back(view3d::share_casters(*d->scene3, lamps));
     if (const auto same = std::ranges::find(of, of.back()); same != of.end() - 1) {
       out.push_back(out[std::size_t(same - of.begin())]);
@@ -593,6 +597,7 @@ void register_shadows(Registry& r) {
     y.sizes = second::sizes, y.record = second::record, y.judge = judge;
     require(r.add_implementation(std::move(again), &error));
   }
+  register_many(r);
   const std::string first = group_of(kRays[0]);
   for (const char* kind : {kLampSharesKind, kLampSharesFromFirst}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {first}, &error));
 }

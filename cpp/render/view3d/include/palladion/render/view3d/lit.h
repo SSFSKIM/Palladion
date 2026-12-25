@@ -55,6 +55,29 @@ struct LampShares {
 };
 static_assert(sizeof(LampShares) == 144);
 
+/// How much of each of up to ir::kMostLamps lamps arrives, as one product, whatever their number (shaders/shadows/many_arrives.slang):
+/// of a frame that has many_lamps, in the place of all of the others.
+///   light   RG32Uint  a pixel's first surface: ten bits for each of six lamps that its tile names; nothing where it shows none
+///   rest    8 bytes   the other surfaces', by Surface::index
+///   tables  words     by tile of 8 x 8 its lamps, by block of 4 x 4 the weak ones, and the records of surfaces with their own
+inline constexpr char kManySharesForm[] = "many_shares.v1";
+enum ManySharesComponent : std::uint32_t { ManyLight, ManyRest, ManyTables };
+inline constexpr std::uint32_t kManyTileBytes = 32, kManyBlockBytes = 40, kManyAloneBytes = 24;
+/// many_arrives.slang's.
+struct ManyShares {
+  std::uint64_t tables = 0, rest = 0, first = 0;  // addresses, a handle
+  std::uint32_t room = 0, blocks = 0, alone = 0, alone_room = 0, across = 0, down = 0;
+};
+static_assert(sizeof(ManyShares) == 48);
+/// Where a picture's tables have their parts, in bytes, after its tiles.
+struct ManyPlaces {
+  std::uint32_t across = 0, down = 0;  // tiles
+  std::uint64_t blocks = 0, alone = 0;
+  static ManyPlaces of(std::uint32_t width, std::uint32_t height);
+};
+/// Whether a frame's lamps are asked that way: more of them cast, or meet more different things, than the other can hold.
+bool many_lamps(const scene::Scene3&);
+
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
 /// Whether a frame has a lamp of a size, a rectangle or a ball; and whether it has any lamp that engine.lit3d alone draws, shadows aside: one, or a sun
@@ -64,7 +87,7 @@ bool needs_lit(const scene::Scene3&);
 /// Those lamps by the nodes that make their shares, kNodeLamps at most each: a node's rays meet one scene, so its lamps have
 /// the same things in their way, but for what one stands in (scene::Lamp::stands_in). All of them in order where every
 /// lamp has everything in its way.
-std::vector<std::vector<std::uint32_t>> share_nodes(const scene::Scene3&);
+std::vector<std::vector<std::uint32_t>> share_nodes(const scene::Scene3&, std::uint32_t most = kNodeLamps);
 /// What is in the way of a node's lamps, a byte a draw; empty: all that casts.
 std::vector<std::uint8_t> share_casters(const scene::Scene3&, std::span<const std::uint32_t> lamps);
 /// LampShares::where, for products that hold share_nodes.
