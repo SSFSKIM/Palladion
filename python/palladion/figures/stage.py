@@ -171,7 +171,7 @@ class Figure(Posable, SpaceHandle):
     maker has it. `girl.sheet(path=...)` draws every word it knows, `girl.act(poses).strip(path=...)` an act before it is played."""
 
     _ACTS = {"overlap": OVERLAP, "push": 0.0, "within": WITHIN, "blinks": ()}
-    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_swings", "_lines", "_tracks")
+    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_swings", "_lines", "_tracks", "_steps")
 
     def __init__(self, name: str, *, alive: float = 1.0, blinking: float = 1.0, eye_light: float = 1.0, levels: int | None = None, loose=None, key: str | None = None):
         F = self.plain = name if isinstance(name, Plain) else Plain(name)
@@ -198,6 +198,7 @@ class Figure(Posable, SpaceHandle):
         self.eye_light = self._own(ValueTracker(float(eye_light)))
         self._lines = {}  # what spoken lines have of it, by whether it hears them, the track and the channel's name (`rig.speech`)
         self._tracks = {False: 0, True: 0}  # how many lines it says and hears
+        self._steps, self._walks = {}, []  # what its walks say of its body, by its name, and they (`walking.py`)
         self.loose = {n: F.card.swings[n] for n in F.card.hangs} | self._springs(loose)
         self._swings = {(n, i, k): self._own(ValueTracker(0.0)) for n, how in self.loose.items() if how is not None for i in range(len(F.card.hangs[n]["bones"])) for k in range(4)}
         if "glint" in F.card.eyes:  # at hand when the scene is compiled
@@ -421,6 +422,20 @@ class Figure(Posable, SpaceHandle):
                 got.node._called = repr(it), f"what it {'hears' if hears else 'says'}: {n}"
                 it._unsettled = True
         return [it._lines[hears, track, n] for n in names]
+
+    # -- its walks (`walking.py`) -----------------------------------------------------------------
+    def _walk(self, *args, **how):
+        from .walking import Walk
+
+        return Walk(self, *args, **how)
+
+    def _step(self, name) -> ValueTracker:
+        it = self._itself
+        if name not in it._steps:
+            got = it._steps[name] = it._own(ValueTracker(0.0))
+            got.node._called = repr(it), f"its walk: {' '.join(name)}"
+            it._unsettled = True
+        return it._steps[name]
 
     # -- an act of it ------------------------------------------------------------------------
     def _starts(self, poses) -> Pose:
@@ -825,6 +840,7 @@ class Figure(Posable, SpaceHandle):
         for line in lines:
             if line:
                 speaks(told, line, own, self._controls.shapes["mouth"])
+        told |= {("walk", n): v.node.read("value", 0) for n, v in self._steps.items()}
         # The program knows a goal by its number, so that one made for a scene serves wherever its goals are.
         told |= self._swung()
         over = {g: _numbered_as(g) for g in goals}
@@ -840,7 +856,7 @@ class Figure(Posable, SpaceHandle):
         parts = {n: (*self._goes_with(p.name), p.still) for n, p in self._parts.items()}
 
         def make():
-            at_rest = {c: self._at_rest(c) if c[0] not in ("place", "hangs") else 0.0 for c in order}
+            at_rest = {c: self._at_rest(c) if c[0] not in ("place", "hangs", "walk") else 0.0 for c in order}
             lies = {}
             R = record.Recording(F, {called[c]: at_rest[c] for c in order}, lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1, settled=lies), 1), self.meshes, parts, more=lies, still={w: lambda k, goes=w is not True: F.rig(F.said({c: k[called[c]] for c in order}, 1, looks=False, goes=goes), 1) for w in ("looks", True)})
             fields, readings = R.fields()

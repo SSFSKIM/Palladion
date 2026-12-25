@@ -503,10 +503,18 @@ class Walk(Animation):
 
     It takes the time its steps take, the arms' coming to rest included; `run_time` plays it in another. A walk is added to
     the pose, so she walks and waves; while her feet are on the ground it is the walk that has her legs. One walk begins
-    where the one before it ended, or broke off."""
+    where the one before it ended, or broke off.
+
+    **A solid figure** (`P.Figure`) walks over the ground of the scene: `to=` a place or a thing, before which it stops with room for its knees (`before=` says how far from its
+    middle), `through=` places on the way, which then is a curve. It turns to where it goes, on the spot first where that is behind it, and at last to what it is `facing=`; with
+    `facing=` alone it turns where it stands, and `to=chair, facing="away"` has it stand before the chair with its back to it, to sit down there. `by=` is straight ahead, below 0 backward. `ground`: the ground's height at a place of the scene, `lambda x, y: ...`."""
 
     _SETS_VALUES = True
     _known = False
+
+    def __new__(cls, rig=None, *args, **more):
+        solid = getattr(rig, "_walk", None)  # one with bones in the round has a walk of its own (`figures.walking`)
+        return super().__new__(cls) if solid is None or isinstance(rig, Rig) else solid(*args, **more)
 
     def __init__(self, rig: Rig, to=None, *, by: float | None = None, mood: str | Mapping[str, float] | G.Gait | Paces | Sequence = "usual", push: float = 1.0, stand=..., first: str | None = None,
                  ground=None, facing: str | None = None, run_time=None, rate_func=linear, key: str | None = None, **gait):
@@ -564,18 +572,10 @@ class Walk(Animation):
 
     def _by_step(self, by: float) -> list:
         """How it goes, as its legs are told it: on two, of several ways one after the other, a gait for each step."""
-        if len(self._how) == 1 or isinstance(self._rig.limbs, Legs):
+        if isinstance(self._rig.limbs, Legs):
             return self._how
-        leg, steps, far = self._rig.limbs.leg, [], abs(by)
-        sole = self._rig._sole or G.sole_of(leg)
-        while True:
-            steps = [over(self._how, (k + .5) / (len(steps) + 1)) for k in range(len(steps) + 1)]
-            long = leg * sum(g.stride for g in steps)
-            # A step ends on the foot that the next one leaves, so it goes no farther than that one's gait lets the legs reach.
-            fits = all(leg * g.stride * far / long <= G.farthest(on, leg, sole) for g, on in zip(steps, [*steps[1:], steps[-1]]) if on.double >= 0)
-            if long >= far - .5 * leg * self._how[-1].stride and fits or long > 2 * far + leg * steps[0].stride:
-                break
-        return steps
+        leg = self._rig.limbs.leg
+        return by_step(self._how, leg, self._rig._sole or G.sole_of(leg), abs(by))
 
     def _stands(self) -> dict:
         """The figure's walking numbers at this line of the script."""
@@ -664,6 +664,20 @@ class Walk(Animation):
             out.append(Change(rig._step(n).node, "value", lambda p, cur, i=i: (X.sampled(self._table, self.alpha(p), i), 0.0),
                               destination=(after[n], 0.0)))
         return out
+
+
+def by_step(how: list, leg: float, sole, far: float) -> list:
+    """Of several ways of going on two legs, one after the other, a gait for each step of a way so `far`; of one, that one."""
+    if len(how) == 1:
+        return how
+    steps: list = []
+    while True:
+        steps = [over(how, (k + .5) / (len(steps) + 1)) for k in range(len(steps) + 1)]
+        long = leg * sum(g.stride for g in steps)
+        # A step ends on the foot that the next one leaves, so it goes no farther than that one's gait lets the legs reach.
+        fits = all(leg * g.stride * far / long <= G.farthest(on, leg, sole) for g, on in zip(steps, [*steps[1:], steps[-1]]) if on.double >= 0)
+        if long >= far - .5 * leg * how[-1].stride and fits or long > 2 * far + leg * steps[0].stride:
+            return steps
 
 
 def _same(a: dict, b: dict) -> bool:

@@ -21,13 +21,18 @@ seed.rotate(-62*D, axis=P.OUT).shift((.42, 0, 0))
 stools = [P.Cylinder(radius=.17, height=.05, color="#6b4630", roughness=.7).move_to((x, .02, .425)) for x in (-.44, .44)]
 table = P.Box(.52, 1.1, .04, bevel=.008, color="#5c3820", roughness=.9).move_to((0, -.25, TABLE - .02))
 
-lit = P.ValueTracker(.10)                                     # a little of it comes through between her fingers
-beats = 1 + .07*X.sin(5.1*X.time()) + .05*X.sin(8.3*X.time() + 1)   # it is alive
+lit = P.ValueTracker(.16)                                     # a little of it comes through between her fingers
+T = X.time()
+beats = 1 + .10*X.sin(2.1*T) + .04*X.sin(8.3*T + 1) + .03*X.sin(13.1*T)      # it is alive: a slow breath, and a flicker over it
 HOLD = (0, -.24, .918)                                       # where she opens her hands
-ball = P.Sphere(radius=.0085, color="#fff3c8", glow=P.Glow(strength=(2.2*lit.value + .02)*beats, size=.05, color="#ffc65e", white=1))
-star = P.Group(ball).move_to(HOLD)
+ball = P.Sphere(radius=.0030, color="#fff8e0", glow=P.Glow(strength=(9*lit.value + .05)*beats, size=.016, color="#ffd98a", white=1))   # a small white-hot core
+def haze(k, far, size, strength, turn):                      # and light about it, more on one side than on the other, which goes slowly round
+    a = turn*T + 2.1*k
+    return P.Halo((HOLD[0] + far*X.cos(a), HOLD[1] + far*X.sin(a), HOLD[2] + .6*far*X.sin(1.3*a + k)), radius=size*(1 + .10*X.sin(2.1*T + k)), color="#ffb84e", strength=strength*lit.value*beats)
+star = P.Group(ball, haze(0, 0, .055, .55, 0), haze(1, .010, .026, .8, .7), haze(2, .013, .020, .6, -.5), haze(3, .008, .034, .5, .4))
+ball.move_to(HOLD)
 ball.casts_shadows = False
-def thrown(to, lux, size=.03):                               # the star is the light: on each face, and on the palm it lies in
+def thrown(to, lux, size=.055):                               # the star is the light: on each face, and on the palm it lies in
     light = Light(kind="rectangle", size=(size, size), casts_shadows=True, color="#ffbe66")
     light.translation = HOLD
     m = P.Mobject(light.aim(to, illuminance=lux))

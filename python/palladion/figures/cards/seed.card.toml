@@ -18,6 +18,7 @@ hand = "*Hand"
 leg = "*UpperLeg"
 shin = "*LowerLeg"
 foot = "*Foot"
+toes = "*Toes"
 twist = { "*LowerArm" = 0.35, "forearm.twist.*" = 0.35 }  # how much of the hand's turn about the forearm each takes
 
 [eyes]

@@ -18,6 +18,7 @@ hand = "IK-Hand_Parent.*"
 elbow = "IK-Pole-Forearm.*"
 leg = "Root_Leg.*"
 foot = "MSTR-Foot_Parent.*"
+toes = "FK-Toe.*"                              # they stay flat as the heel comes up
 
 [eyes]
 bone = "MSTR-Eye.*"

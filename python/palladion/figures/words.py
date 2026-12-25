@@ -291,7 +291,9 @@ class SolidControls(Controls):
     def _joint(self, name, v, number):
         self._parts(name, v, ("turn", "nod", "tilt", "shift", *(("at", "by") if name == "hips" else ())))
         out = {(name, k): number(name, x) for k, x in v.items() if k in ("turn", "nod", "tilt")}
-        if "at" in v:
+        if "at" in v and v["at"] is None:  # it stands up (`Figure.on_goals`)
+            out[name, ("off",)] = 1.0
+        elif "at" in v:
             if isinstance(v["at"], str):
                 raise ValueError(f"hips: it sits on a thing of the scene or at a point, not at {v['at']!r}")
             out |= self._put(name, v["at"], v.get("by"), number)

@@ -1747,7 +1747,7 @@ class ScriptState:
                 return _partway(r)
             return _Decision.partial(_touched(item), _POINTS, "leaves its points aligned to another shape's, which "
                                                               "this build does not follow at the script's line")
-        if getattr(kind, "_SETS_VALUES", False):  # values, each with where it is as the play ends (`Change.destination`)
+        if getattr(kind, "_SETS_VALUES", False) or getattr(kind, "_SETS_PLACE", False):  # values, each with where it is as the play ends (`Change.destination`), and a place
             r = _ends(item, 1.0, end)
             return _NOOP_DECISION if r == 0.0 else _partway(r) if r is None or end is not None and r != 1.0 else \
                 _Decision.edit(item.mobjects[0], ())
