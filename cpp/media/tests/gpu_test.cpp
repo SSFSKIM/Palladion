@@ -1113,6 +1113,34 @@ TEST_F(Encode, TheLoopsSinkEncodesCellsAndRepeatsInTenBits) {
     EXPECT_EQ(file->claim(0, eight.format), "");
 }
 
+// What is looked at for longest is nearest to its frame: a key frame's picture, and one that stands for a fifth of a second.
+TEST_F(Encode, TheLoopsSinkWritesKeyFramesAndStandingPicturesFiner) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    if (!kCells) GTEST_SKIP() << "this encoder's quality is its own for every picture";
+    CellsVideo v{10, 1920, 1080, {}, {}};
+    for (uint32_t i = 0; i < 9; ++i) v.add({v.all()});
+    const std::vector<uint32_t> counts{1, 1, 1, 11, 1, 1, 12, 1, 1}, shows = [&] {
+        std::vector<uint32_t> s;
+        for (uint32_t i = 0; i < counts.size(); ++i) s.insert(s.end(), counts[i], i);
+        return s;
+    }();
+    for (const bool cells : {true, false}) {
+        SCOPED_TRACE(cells);
+        LoopEncoderOptions o = CellsVideo::options(cells, 10, 1920, 1080);
+        o.keyframeInterval = 120;
+        const std::string file = g.out + "/loop-finer.mp4";
+        ASSERT_EQ(cellsRun(v, o, file, counts).written, shows.size());
+        const auto areas = areasPsnr(file, v, shows);
+        ASSERT_EQ(areas.size(), shows.size());
+        std::array<double, 9> worst;
+        for (size_t n = 0; n < shows.size(); ++n) worst[shows[n]] = std::ranges::min(areas[n]);
+        for (const uint32_t still : {0u, 6u})
+            for (const uint32_t other : {2u, 3u, 4u, 5u, 8u}) EXPECT_GT(worst[still], worst[other] + 4) << still << " against " << other;
+    }
+    EXPECT_NE(streamSettings(CellsVideo::options(true, 10)).find(" finer 9"), std::string::npos);
+    EXPECT_EQ(streamSettings(CellsVideo::options(true, 8)).find(" finer"), std::string::npos);
+}
+
 // No chunk of one output is taken for another's, and no file holds two.
 TEST_F(Encode, AnOutputsStreamsAreItsOwn) {
     LoopEncoderOptions o = CellsVideo::options(true, 10);

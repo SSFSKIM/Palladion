@@ -264,6 +264,7 @@ struct Session {
     NV_ENC_INITIALIZE_PARAMS init{};  // names config, so a Session stays where it is
     std::vector<uint8_t> sets;        // the parameter sets it states
     bool used = false;                // since it was opened or reset
+    uint32_t finer = 0;               // than the stream's quantiser, by its settings now
     std::vector<NV_ENC_OUTPUT_PTR> buffers;  // for bitstreams, every one; the committer's own
     std::vector<NV_ENC_OUTPUT_PTR> free;     // of them, those no picture has; under the encoder's buffersM_
     bool blocks = false;            // its inputs are in blocks
@@ -430,9 +431,9 @@ public:
         *ns = cellsNs_;
         return cellsFailure_;
     }
-    // Gives the cells of a part to sessions, the tallest to the largest, before its key frame. Pictures of the part before
-    // may still be with them.
-    std::string seat(Seats& seats) {
+    // Gives the cells of a part to sessions, the tallest to the largest, before its key frame, quantised `finer`. Pictures of
+    // the part before may still be with them.
+    std::string seat(Seats& seats, uint32_t finer) {
         Current c(cuda_);
         const std::vector<HevcCell>& cells = *seats.cells;
         std::vector<uint8_t> order(cells.size());
@@ -446,6 +447,7 @@ public:
             e.at = to;
             e.init.encodeWidth = e.init.darWidth = to.width;
             e.init.encodeHeight = e.init.darHeight = to.height;
+            quantise(e, finer);
             if (std::string why = restart(e); !why.empty()) return why;
         }
         return {};
@@ -454,19 +456,27 @@ public:
     // Before a part of whole pictures, as seat() before one of cells. A key frame alone doesn't free a part from what its
     // session coded before, and with two encoders another part comes before it from one run to the next: its bytes, and those
     // of the file, were not the same each time.
-    std::string fresh() {
+    std::string fresh(uint32_t finer) {
         Current c(cuda_);
+        if (sessions_[0].used) quantise(sessions_[0], finer);
         return sessions_[0].used ? restart(sessions_[0]) : std::string();
     }
 
     // Queues picture `frame`, the surface's contents, with the sessions of `which`: a bit for each, the whole picture's
-    // the lowest. Empty, or why it was refused: then nothing of the encoder's holds the surface, or it is lost.
-    std::string submit(Slot& s, uint64_t frame, bool key, uint32_t which) {
+    // the lowest, quantised `finer` than most. Empty, or why it was refused: then nothing of the encoder's holds the surface,
+    // or it is lost.
+    std::string submit(Slot& s, uint64_t frame, bool key, uint32_t which, uint32_t finer) {
         Current c(cuda_);
         bool any = false;
         for (size_t i = 0; i < sessions_.size(); ++i) {
             if (!(which >> i & 1)) continue;
-            std::string why = submit(sessions_[i], s, s.places[i], frame, key);
+            Session& e = sessions_[i];
+            std::string why;
+            if (e.finer != finer) {  // the session goes on: what it coded stays its reference
+                quantise(e, finer);
+                why = reconfigure(e, false);
+            }
+            if (why.empty()) why = submit(e, s, s.places[i], frame, key);
             if (!why.empty()) {
                 s.lost |= any;
                 return why;
@@ -497,14 +507,21 @@ public:
     std::span<const uint8_t> wholeSets() const { return sessions_[0].sets; }
     const CellLimits limits;  // none: whole pictures alone
     bool repeats() const { return o_.repeats && noRepeats.empty(); }
+    uint32_t finer() const { return quantizer(o_.qp, o_.format).finer; }
 
 private:
     // With the session's size as it is now: its next picture is a key frame, and nothing refers back.
-    std::string restart(Session& e) {
+    // How much finer than the stream's constant quantiser the next pictures are, from the next change of the session's settings on.
+    void quantise(Session& e, uint32_t finer) const {
+        e.finer = finer;
+        const uint32_t all = quantizer(o_.qp, o_.format).qp, qp = all - std::min(finer, all);
+        e.config.presetCfg.rcParams.constQP = {qp, qp, qp};
+    }
+    std::string restart(Session& e) { return reconfigure(e, true); }
+    std::string reconfigure(Session& e, bool reset) {
         NV_ENC_RECONFIGURE_PARAMS r{NV_ENC_RECONFIGURE_PARAMS_VER};
         r.reInitEncodeParams = e.init;
-        r.resetEncoder = 1;
-        r.forceIDR = 1;
+        r.resetEncoder = r.forceIDR = reset;
         return nv(e, "nvEncReconfigureEncoder", fl_.nvEncReconfigureEncoder(e.enc, &r));
     }
     std::string submit(Session& e, Slot& s, Slot::Place& at, uint64_t frame, bool key) {
@@ -1095,18 +1112,22 @@ private:
         const uint64_t cpu = threadCpu();
         std::string why;
         uint64_t moving = 0;
+        // What is looked at for longest: a key frame's picture, which stays wherever nothing moves in its part, and one that
+        // stands for a fifth of a second or more.
+        const VideoFormat& f = encoder_->format();
+        const uint32_t finer = key || uint64_t(q.count) * 5 * f.rate.den >= f.rate.num ? encoder_->finer() : 0;
         if (cells && key) {
             auto seats = std::make_shared<Seats>(Seats{cells, {}});
-            why = encoder_->seat(*seats);
+            why = encoder_->seat(*seats, finer);
             seats_ = std::move(seats);
             moving = since(t);
         } else if (key) {
-            why = encoder_->fresh();
+            why = encoder_->fresh(finer);
         }
         q.which = cells ? 0 : 1;
         if (cells) q.seats = seats_;
         for (size_t i = 0; cells && i < cells->size(); ++i) q.which |= (changed >> i & 1) << seats_->session[i];
-        if (why.empty()) why = encoder_->submit(encoder_->slots[q.index], q.first, key, q.which);
+        if (why.empty()) why = encoder_->submit(encoder_->slots[q.index], q.first, key, q.which, finer);
         {
             std::lock_guard l(m_);
             stats_.submitNs += since(t);
@@ -1359,6 +1380,7 @@ std::string streamSettings(const LoopEncoderOptions& o) {
     const CellLimits cells = cellLimits(o);
     const Quantizer q = quantizer(o.qp, o.format);
     return "loop/3 nvenc hevc p1 hq qp " + std::to_string(q.qp) + (q.chroma ? " chroma " + std::to_string(q.chroma) : "") +
+           (q.finer ? " finer " + std::to_string(q.finer) : "") +
            " key " + std::to_string(keyInterval(o)) +
            (o.format.bits == 10 ? " main10 left" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every") +
            (toldToSplit(o.format.height) ? " split" : "") +
