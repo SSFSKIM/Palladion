@@ -3357,9 +3357,9 @@ void Writer::tier1_first() {
   for (Placed& p : cards3_) p.per_step.clear();
   for (Density& a : scene3_->densities) a.pose.clear();
   camera_steps_.clear();
-  sky3_.clear();
   cutters3_.assign(o_.cutters.size(), {});
   for (std::size_t c = 0; c < cutters3_.size(); ++c) cutters3_[c].shape = prep(o_.cutters[c]).cutter;
+  sky3_.clear();
   for (Run& r : runs3_)
     if (r.part >= 0 && !r.shared)
       if (const auto& shown = shared_run3(std::uint32_t(r.part))->made) r.shared = {shown, shown->run.get()}, r.drawn = &shown->drawn;

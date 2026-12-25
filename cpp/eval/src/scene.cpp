@@ -1089,6 +1089,7 @@ bool Preparer::node(std::uint32_t i) {
     }
     case S::NodeKind::Cutter:
       p.cutter = n.kind_as_Cutter()->shape();
+      e_.cutters = true;
       return true;
     case S::NodeKind::Density: {
       const S::Density& a = *n.kind_as_Density();

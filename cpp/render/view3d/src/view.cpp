@@ -358,7 +358,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }
-    head.lines = scene::shows_sky(draw) ? abi::kSkyImage : draw.lines ? 1 : 0, head.cutters = std::uint32_t(draw.cut_by.size());
+    head.after = (draw.lines ? 1 : 0) | std::uint32_t(draw.cut_by.size()) << 1, head.sky = scene::shows_sky(draw);
     if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {
       if (by->value == schema::SurfaceValue::Vertex) {
         head.value = mesh(on.draw).skin.value, head.stride = 1;

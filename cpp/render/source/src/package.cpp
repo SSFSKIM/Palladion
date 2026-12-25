@@ -40,8 +40,8 @@
 #include "palladion/render/view3d/meter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/render/world2d/node.h"
-#include "palladion/scene/cutting.h"
 #include "palladion/scene/compose.h"
+#include "palladion/scene/cutting.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/moments.h"
 #include "planned.h"
@@ -417,8 +417,6 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
     return refuse(why);
   }
-  // Which entity is where depends on no light, so its passes are asked for none; and what stands in the world is the overlay's.
-  if (roots_.ids_alone) description = scene::without_light(scene::laid_flat(std::move(description)));
   try {
     auto faced = cuts_->of(std::move(description), std::move(resources), preset_->table.settings->output_height,
                            [&](const scene::Kernel& k, std::size_t step) { return points_of(*brought.formulas, k, step); });
@@ -426,6 +424,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } catch (const std::invalid_argument& e) {
     return refuse(e.what());
   }
+  // Which entity is where depends on no light, so its passes are asked for none; and what stands in the world is the overlay's.
+  if (roots_.ids_alone) description = scene::without_light(scene::laid_flat(std::move(description)));
   if (*output == ir::OutputTransform::Pq && shows_light(*description)) return no_output(std::string(ir::kNoPqSceneLight));
   if (flat_ && !has_3d(*description)) result->preset = flat_;
   const graph::ResolvedPreset& preset = result->preset ? *result->preset : *preset_;
@@ -593,6 +593,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   if (in_steps_ && roots_.two_views && !roots_.ids && graph::views_of(*description, roots) == graph::Views::Each && scene::moving_steps(*description) > 1) {
     std::string why = preset_->group(view3d::kShutter).empty() ? "this device or preset draws every step" : view3d::shutter_refuses(*description, settings.output_width, settings.output_height);
+    if (why.empty() && scene::cutters_slide(*description)) why = "a cut goes through a solid, and leaves another face at each step";
     if (why.empty() && !graph::looked_up(*description, roots))
       why = "a shutter of " + std::to_string(scene::scene3_steps(*description)) + " steps under 2D of " + std::to_string(description->overlay.size()) + " is not looked up in two views";
     if (why.empty()) why = "this renderer lights no view for a whole shutter";

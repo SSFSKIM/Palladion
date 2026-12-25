@@ -1134,14 +1134,14 @@ class Scene:
             camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
+        from palladion.mobject.cuts import standing
+
+        self._handles += standing(self._handles, self._timeline_handles())  # as is what cuts from where it stands
         if (sky := self.__dict__.get("sky")) is not None:
             from palladion.three_d.sky import Sky
 
             if isinstance(sky, Sky) and not any(m is sky for m in self._handles):  # else it is an author's own `self.sky`
                 self._handles.insert(0, sky)
-        from palladion.mobject.cuts import standing
-
-        self._handles += standing(self._handles, self._timeline_handles())  # as is what cuts from where it stands
         with settling():
             if "palladion.tex.external" in sys.modules:
                 from palladion.tex.external import prepare

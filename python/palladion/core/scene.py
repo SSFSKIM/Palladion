@@ -1626,8 +1626,8 @@ class _Emitter:
         avoid = self.avoid(n) if n.avoid is not None else None
         world = self.world(n) if n.world else None
         order_by = self.order_by(n) if n.order_by else None
-        shown, own = (None if e is None else self.expr_ref([e]) for e in (n.shown_frame, n.own_time))
         cut_by = self.cut_by(n) if n.cut_by else None
+        shown, own = (None if e is None else self.expr_ref([e]) for e in (n.shown_frame, n.own_time))
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
         fb.NodeAddParent(b, parent)
@@ -1659,12 +1659,12 @@ class _Emitter:
             fb.NodeAddOrderBy(b, order_by)
         if world is not None:
             fb.NodeAddWorld(b, world)
+        if cut_by is not None:
+            fb.NodeAddCutBy(b, cut_by)
         if shown is not None:
             fb.NodeAddShownFrame(b, shown)
         if own is not None:
             fb.NodeAddOwnTime(b, own)
-        if cut_by is not None:
-            fb.NodeAddCutBy(b, cut_by)
         return fb.NodeEnd(b)
 
     def order_by(self, n: N.Node) -> int:

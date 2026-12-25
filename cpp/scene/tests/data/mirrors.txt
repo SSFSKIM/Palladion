@@ -103,7 +103,7 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # no step evaluates that yet.
 # C2 read (schema 50): a Form's marks and a RestMesh's corners are their step's, which no memo holds: they draw nothing.
 # N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
-# C5 (schema 68): read_at_opening also names CutColor, which one frame has one value of, as a surface's other colours; no
+# C5 (schema 61): read_at_opening also names CutColor, which one frame has one value of, as a surface's other colours; no
 # rule changes.
 # N1 D2 read (c12/n1-curve-cuts): a curve that moves takes the cuts of the run of frames about it; the box of values
 # that they are for is in the memo's key.
