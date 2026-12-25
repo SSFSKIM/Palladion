@@ -30,6 +30,7 @@ from palladion.mobject.values import fold, is_expr, point
 from palladion.shader import ShaderField, ShaderMaterial, ShaderSampler, ShaderTexture
 from palladion.shader.source import PICTURES
 from palladion.theme.colors import color as _color
+from palladion.three_d.sky import ClearSky
 from palladion.three_d.coloring import SurfaceHandle, surface_look
 
 from . import afloat
@@ -153,7 +154,6 @@ class Sea(SurfaceHandle):
         node = Surface(lambda u, v: (at[0] + (2 * u - 1) * half[0], at[1] + (2 * v - 1) * half[1], 0.0), samples=(resolution[0] + 1, resolution[1] + 1),
                        double_sided=True, casts_shadows=False, key=key, type_name="Sea")
         surface_look(node, "Sea", material=None, color=color, default="height")
-        node.outdoors = True
         super().__init__(node)
         if ground is not None and size is None:
             raise ValueError("Sea(ground=...): the ground is known over a rectangle: give the sea a size=(width, length)")
@@ -417,10 +417,7 @@ class Sea(SurfaceHandle):
                 found.append((float(strong) if isinstance(strong, (int, float)) else 1.0, len(found), n))
             stack.extend(n.children)
         if not found:
-            order = lighting.preorder(scene.core.root)
-            if any(isinstance(n, Light) for n, _ in order):
-                return (0.0, 0.0, 1.0), (0.0, 0.0, 0.0)
-            return lighting.open_sun(order), tuple(c * lighting.SUN[3] for c in lighting.SUN[2])
+            return (0.0, 0.0, 1.0), (0.0, 0.0, 0.0)
         sun = max(found, key=lambda f: f[:2])[2]
         x, y, z, w = (sun.read("rotation", k) for k in range(4))
         lux = sun.read("illuminance")
@@ -490,10 +487,22 @@ def _place(lay: dict, u, v, nu: int, nv: int):
 
 
 def begin(scene) -> None:
-    """A sea lies before the camera, so a scene that shows one has a camera of its own from the start."""
-    for sea in list(_ALL):
-        if any(m is sea for m in reachable(list(scene._handles))):
-            scene.camera._posed = True
+    """A sea lies before the camera, so a scene that shows one has a camera of its own from the start. And half of what one
+    sees of water is the sky: a scene that says nothing about light has a clear one with a few clouds, and its sun."""
+    handles = reachable(list(scene._handles))
+    here = [sea for sea in list(_ALL) if any(m is sea for m in handles)]
+    if not here:
+        return
+    scene.camera._posed = True
+    ours = here[0]._story.kept.get("sky")
+    if scene.sky is not None and scene.sky is not ours:
+        return
+    lit = any(isinstance(n, Light) for m in scene._handles if m is not ours and m.node is not None for n, _ in lighting.preorder(m.node))
+    if lit and ours is not None:
+        scene._handles[:] = [m for m in scene._handles if m is not ours]
+        scene.sky = None
+    elif not lit and ours is None:
+        scene.sky = here[0]._story.once("sky", lambda: ClearSky(clouds=.35, haze=1.5))
 
 
 def place(scene) -> None:

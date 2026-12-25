@@ -97,7 +97,7 @@ constexpr LowerRow kRows[] = {
      "a field at a place: a kernel gets it as a leaf where the place is one for the whole surface, and any other as Fetch and Held"},
     {eval::kFetch, "Fetch", T::None, F::Composite, 0, "read",
      "a component of a texel of one of the surface's textures; by the emitted kernels of the frame's graph alone"},
-    {eval::kHeld, "Held", T::None, F::Composite, 0, "", "the number itself, without its tangent"},
+    {eval::kHeld, "Held", T::None, F::Composite, 0, "x", "the number itself, without its tangent"},
 };
 
 }  // namespace

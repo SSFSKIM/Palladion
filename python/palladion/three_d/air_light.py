@@ -241,10 +241,11 @@ def sky(high: int, elevation: float, haze: float, cover: float, seed: int) -> np
         before, np.maximum(light - before, 0), .8 * sun * onwards(facing, .75)[..., None], sun * lit / math.pi, 1.6 * round_))
     mu = np.sin(ups)
     out = np.minimum(-r * mu + np.sqrt((r * mu) ** 2 - r * r + (GROUND + CLOUDS) ** 2), 400.0) * np.cos(ups)
-    near = out < 150
-    deep = np.zeros((high, 4 * high, 1), np.float32)
-    x, y = (np.outer(out[near], f(turn)).astype(np.float32) for f in (np.sin, np.cos))
-    deep[near, :, 0] = thickness(x, y, cover, seed) * np.clip((150 - out[near]) / 90, 0, 1)[:, None]
+    # Far away a row of the picture passes over many of them, so it has their mean.
+    x, y = (np.outer(np.minimum(out, 150), f(turn)).astype(np.float32) for f in (np.sin, np.cos))
+    deep = thickness(x, y, cover, seed)
+    far = np.clip((out - 60) / 90, 0, 1)[:, None].astype(np.float32)
+    deep = (deep * (1 - far) + far * -np.log(np.mean(np.exp(-deep[out < 150])) + 1e-6))[..., None].astype(np.float32)
     through = np.exp(-deep)
     veil = 1 - through
     # Scattered once, and seen so where it is thin; many times; and what the sky round it gives it.

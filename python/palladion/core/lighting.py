@@ -30,12 +30,6 @@ LAMPS = (("key", -141.0, 57.0, 2.5, (1.4, 1.4), (1.0, 0.94, 0.86), 4.0, True),
 ROUND = (0.92, 0.95, 1.0), 0.2
 KEY = "palladion.default_light."
 
-# What stands in the open (a node whose `outdoors` is True: a sea) is lit by a sun and a sky, since no lamp is large enough:
-# where the sun stands, in degrees round the vertical from the camera and above the ground, its colour and its lux; the
-# colours of the sky above and at the horizon, and its lux.
-SUN = 128.0, 27.0, (1.0, .90, .775), 4.0
-SKY = "#6f8aa8", "#b9c4cc", 2.2
-
 # The looks of a scene: how its light becomes colour (cpp/ir's look.h).
 LOOKS = {"film": fb.Look.Film, "vivid": fb.Look.Vivid, "soft": fb.Look.Soft}
 
@@ -81,7 +75,7 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
     none where the scene states a lamp of any kind, shown or not (but an automatic fill: DEFAULT_FILL), or holds
     nothing that light falls on: a surface, or drawing on a card in the world, unless it is display-referred. They
     stand still in the world, placed by the first camera as the scene writes it, at time 0 and before any clip, so that
-    a camera that goes round a thing sees its lit and its shaded side. A scene in the open has a sun and a sky (SUN)."""
+    a camera that goes round a thing sees its lit and its shaded side."""
     lit, stated, inherited = None, set(), []  # each node's embedding and domain, its own or its ancestors'
     for n, parent in order:
         if isinstance(n, N.Light):
@@ -100,12 +94,6 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
         automatic = N.Light(kind="fill", key=KEY + "fill")
         automatic.site = lit.site
         return [automatic]
-    if any(getattr(n, "outdoors", False) for n, _ in order):
-        sun, sky = N.Light(kind="directional", casts_shadows=True, key=KEY + "sun"), N.Light(kind="sky", color=SKY[0], horizon=SKY[1], key=KEY + "sky")
-        sun.translation, sun.color, sky.illuminance = tuple(100 * v for v in open_sun(order)), SUN[2], SKY[2]
-        sun.aim((0.0, 0.0, 0.0), illuminance=SUN[3])
-        sun.site = sky.site = lit.site
-        return [sun, sky]
     turn, height = _camera_stands(order)
     middle, size = _seen(order)
     out = []
@@ -124,12 +112,6 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
     for lamp in out:
         lamp.site = lit.site  # a report on one names the surface it is there for
     return out
-
-
-def open_sun(order: list[tuple[N.Node, int]]) -> tuple[float, float, float]:
-    """Towards the sun of a scene in the open that states no lamp: before the camera, to one side."""
-    turn, up = _camera_stands(order)[0] + math.radians(SUN[0]), math.radians(SUN[1])
-    return math.cos(turn) * math.cos(up), math.sin(turn) * math.cos(up), math.sin(up)
 
 
 def _camera_stands(order: list[tuple[N.Node, int]]) -> tuple[float, float]:

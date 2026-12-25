@@ -15,7 +15,7 @@ skies = dict(noon=dict(elevation=42 * D, clouds=.35), low=dict(elevation=9 * D, 
 eyes = dict(noon=((-40, -60, 9), (0, 0, 3)), low=((0, -40, 5), (0, 0, 4)), dusk=((0, -40, 5), (0, 0, 5)), storm=((-60, -70, 7), (0, 0, 6)), air=((0, -1400, 700), (0, 0, 0)),
             flat=((0, -12, 1.6), (0, 0, 1.4)), hill=((0, -60, 12), (0, 0, 6)), default=((-40, -60, 9), (0, 0, 3)))
 winds = dict(noon=9, low=7, dusk=5, storm=24, air=13, flat=2, default=9)
-s = P.Scene(fps=24, sky=P.ClearSky(**skies[what]), camera=look(*eyes[what]))
+s = P.Scene(fps=24, sky=P.ClearSky(**skies[what]) if skies[what] else None, camera=look(*eyes[what]))
 if what == "hill":
     X = P.expr
     s.add(P.ParametricSurface(lambda u, v: (u, v, 5 * X.sin(u * .06) * X.cos(v * .05) + 9 * X.exp(-((u - 20) ** 2 + (v - 40) ** 2) / 900)), u_range=(-200, 200), v_range=(-100, 300), resolution=200, color="#7d8a4e"),

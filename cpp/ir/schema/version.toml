@@ -64,4 +64,4 @@
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
 # 68: numbers on a grid that a shader makes as a frame needs them: ColumnSource.Made, Column.maker, least and greatest.
 version = 68
-fingerprint = "801c7044f8dc060623a842d90666faa6b7c7356fb44b057309874c5a4682fa1b"
+fingerprint = "a387089f79a2ca47e7e02ab777243d328b9ee88ef37e8310ed5582d1d649a6e2"

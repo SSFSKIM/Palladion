@@ -17,7 +17,7 @@ namespace {
 
 TEST(OpTable, EveryOpHasEveryRule) {
   const auto& values = schema::EnumValuesExprOp();
-  ASSERT_EQ(op_table().size(), std::size(values)) << "an ExprOp without a row, or a row without an ExprOp";
+  ASSERT_EQ(std::size_t(std::ranges::count_if(op_table(), [](const OpRow& r) { return !(r.flags & kOfKernel); })), std::size(values)) << "an ExprOp without a row, or a row without an ExprOp";
   for (ExprOp op : values) {
     const OpRow* row = find_op(static_cast<std::uint32_t>(op));
     ASSERT_NE(row, nullptr) << schema::EnumNameExprOp(op);
@@ -32,7 +32,7 @@ TEST(OpTable, EveryOpHasEveryRule) {
     EXPECT_LE(row->arity, 3);
     if (row->flags & kLeaf) EXPECT_EQ(row->arity, 0) << row->name;
   }
-  EXPECT_EQ(find_op(static_cast<std::uint32_t>(std::size(values))), nullptr);
+  EXPECT_EQ(find_op(static_cast<std::uint32_t>(op_table().size())), nullptr);
 }
 
 TEST(OpTable, IdsAreStable) {

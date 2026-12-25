@@ -112,6 +112,7 @@ const char* operand_name(ev::Operand o) {
 
 int ops() {
   for (const ev::OpRow& r : ev::op_table()) {
+    if (r.flags & ev::kOfKernel) continue;  // no operation of a package
     std::string flags;
     for (auto [bit, name] : {std::pair{ev::kLeaf, "leaf"}, {ev::kDecision, "decision"}, {ev::kMayJump, "may_jump"},
                              {ev::kLoop, "loop"}, {ev::kVariadic, "variadic"}, {ev::kResource, "resource"}, {ev::kOfGrid, "of_grid"}})

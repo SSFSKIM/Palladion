@@ -157,6 +157,10 @@ class SkyPicture(Sky):
         on_a_floor = float(sky_suns.facing(light) @ sky_suns.LUMINANCE)
         if _suns:  # whose light the picture leaves out; a low one gives a wall more than the floor
             on_a_floor += sum(max(s.direction[2], .45) * float(np.dot(s.light, sky_suns.LUMINANCE)) for s in _suns)
+        if _suns is not None:  # and where the sun has set, the eye goes by the glow over it
+            rows, middle = light.shape[0] // 2, light.shape[1] // 2
+            glow = light[rows - rows // 4: rows, middle - rows // 2: middle + rows // 2].mean(axis=(0, 1), dtype=float)
+            on_a_floor = max(on_a_floor, 1.5 * math.pi * float(glow @ sky_suns.LUMINANCE))
         if not on_a_floor > 0 and not measured:
             _refuse(f"{what}: nothing above its horizon gives any light")
         factor, most = 1.0 if measured else LEVEL / on_a_floor, float(light.max(initial=0))

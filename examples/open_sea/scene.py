@@ -20,7 +20,7 @@ def trawler():
 
 
 def build():
-    s = P.Scene(fps=24)
+    s = P.Scene(fps=24, sky=P.ClearSky(elevation=14 * P.DEGREES, from_camera=140 * P.DEGREES, clouds=.5, haze=1.5))
     sea = P.Sea(wind=(5, 6), fetch=1.2e5)
     boat = trawler().rotate(25 * P.DEGREES).always.float_on(sea)
     s.add(sea, boat)
