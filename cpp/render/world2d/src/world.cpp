@@ -19,8 +19,8 @@ using namespace coverage2d::maps;
 using graph::Value;
 constexpr double kNoDisc = .7, kAllDisc = 1.4;  // px across: up to here the picture alone, from here on its copies alone
 constexpr double kLeastDisc = .5;               // of the wanted width: what a copy's own disc has at least
-constexpr double kTravels = .1;                 // px over the shutter: a sharp picture drawn for the frame that goes farther has
-constexpr std::uint64_t kMostDense = 1u << 18;  // two cells a pixel each way, while those layers take no more tiles together
+constexpr double kTravels = .1, kSlight = 5;    // px over the shutter, and of a disc: a picture drawn for the frame has two cells a
+constexpr std::uint64_t kMostDense = 1u << 18;  // pixel each way where it goes farther or is less blurred; as many tiles for them all
 constexpr double kStepped = 6;                  // px: a smaller disc that changes is mixed from two of fixed widths
 /// Px of a cell of a copy that a disc of so many is made for: a pixel at most for a small one, and an eighteenth of a wide one,
 /// at whose dark side a little light is many codes.
@@ -154,6 +154,7 @@ struct Sight {
   double travels = 0;                 // px, at most, over the shutter
   bool smeared = false;
   bool nears = false;  // or goes away, over the shutter
+  bool dense = false;  // drawn for the frame with two cells a pixel each way
   Box looks{};      // the part of the plane of pixels that the frame sees while the shutter is open
   double disc = 0;  // px
 };
@@ -191,7 +192,6 @@ struct Maker {
     Beyond more;
   };
   std::vector<coverage2d::LayerPicture> pictures;
-  std::uint64_t dense = 0;  // tiles of those with two cells a pixel
   std::vector<std::pair<std::size_t, std::size_t>> of_drawn;  // by copy that reads one, which
   void part_words(std::uint32_t word, std::uint32_t at) {
     records.back()[word] = at;
@@ -451,12 +451,7 @@ void Maker::draw(const Sight& at, double coarse) {
   };
   // Under a wide disc cells of two pixels at most, near what the copy's are, so that light is averaged and not its code.
   if (!sized(disc < kAllDisc ? 1 : std::clamp(18 / disc, .5, 1.))) return;
-  // What moves is read between its cells. A cell of a pixel is a pixel's mean already, and the mean of two such is wider than
-  // a pixel by what every edge in motion would be softer by.
-  if (disc < kAllDisc && at.travels > kTravels) {
-    const std::uint64_t tiles = (2 * std::uint64_t(size[0]) + 15) / 16 * ((2 * std::uint64_t(size[1]) + 15) / 16);
-    if (dense + tiles <= kMostDense && std::max(size[0], size[1]) <= 32768) dense += tiles, sized(2);
-  }
+  if (at.dense && std::max(size[0], size[1]) <= 32768) sized(2);
   of.drawn = pictures.size();
   pictures.push_back(coverage2d::layer_picture(*l.content, {after({of.cells, 0, 0, of.cells, -double(of.first[0]), -double(of.first[1])}, at.m), l.seen[l.seen.size() / 2].stroke_scale * double(unit) * of.cells},
                                                size[0], size[1], unit));
@@ -560,6 +555,19 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
     const Box own = widened(mapped(at.m, at.box), .5 * at.disc, .5 * at.disc);
     const auto side = [&](std::size_t i) { return std::max(0., std::min(own[i + 2], at.looks[i + 2]) - std::max(own[i], at.looks[i])); };
     blurred[at.own != nullptr].push_back({at.disc, side(0) * side(1), at.nears && at.disc < kStepped ? 2 : 1});
+  }
+  // Which of those drawn for the frame have two cells a pixel. What moves, and what a lens blurs slightly, is read between its
+  // cells; a cell of a pixel is a pixel's mean already, and the mean of two such is wider than a pixel, by what every edge
+  // would be softer by. The sharpest come first, as long as there is room.
+  std::vector<std::pair<double, std::size_t>> between;
+  for (std::size_t i = 0; i < seen.size(); ++i)
+    if (const Sight& at = seen[i]; !at.own && (at.disc > kNoDisc ? at.disc < kSlight : at.travels > kTravels)) between.push_back({at.disc, i});
+  std::ranges::stable_sort(between, {}, &std::pair<double, std::size_t>::first);
+  std::uint64_t dense = 0;
+  for (const auto& [disc, i] : between) {
+    const Box own = widened(mapped(seen[i].m, seen[i].box), 1, 1), in = widened(seen[i].looks, .5 * disc + 3, .5 * disc + 3);
+    const auto tiles = [&](std::size_t k) { return std::uint64_t(std::max(0., std::min(own[k + 2], in[k + 2]) - std::max(own[k], in[k])) / 8) + 2; };
+    if (dense + tiles(0) * tiles(1) <= kMostDense) dense += tiles(0) * tiles(1), seen[i].dense = true;
   }
   const std::array coarse{coarser(blurred[0], std::uint64_t{1} << 30), coarser(blurred[1], most_copies)};
   std::array<std::size_t, 2> next{};
