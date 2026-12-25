@@ -599,7 +599,8 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
     : width_(s.output_width), height_(s.output_height), steps_(s.shutter_steps), view_(0) {
   if (!width_ || !height_ || !steps_ || s.samples_3d != 4 || Address(width_) * height_ > UINT32_MAX)
     throw std::invalid_argument("motion composite requires a nonempty 4x raster and exposure");
-  const std::string_view shown = ir::shown_by(s.view_transform, d.view ? d.view->look : schema::Look::Film);
+  std::string shown(ir::shown_by(s.view_transform, d.view ? d.view->look : schema::Look::Film));
+  if (s.output_transform == ir::name(ir::OutputTransform::Pq)) shown += ir::kOnPq;
   if (shown == "test:reinhard-w4") view_ = 1;
   for (std::size_t i = 0; i < kOcio.count; ++i)
     if (shown == kOcio.views[i].name) view_ = kOcio.views[i].shader_id;
@@ -617,7 +618,7 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
       return card.domain == schema::RadiometricDomain::SceneReferred && card.content && !card.content->draws.empty();
     };
     if (d.scene3->lights_air() || std::ranges::any_of(d.scene3->runs, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
-      throw std::invalid_argument("unknown view transform: " + std::string(shown));
+      throw std::invalid_argument("unknown view transform: " + shown);
   }
   // With a held screen overlay every pixel has exactly one run, even with
   // camera motion. This changes storage, not the number or order of adds.

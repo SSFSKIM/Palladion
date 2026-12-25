@@ -15,7 +15,7 @@ uint4 filmOver(uint4 words, float4 film) {
     const float4 o = float4(unpackHalf2(words.x), unpackHalf2(words.y)) * through;
     const float2 last = unpackHalf2(words.w);
     const float3 l = float3(unpackHalf2(words.z), last.x) * through + film.rgb;
-    const float c = last.y > 0.0 ? through * last.y + (o.a + film.a) * luminanceOfLight(film.rgb) : 0.0;  // endSample's
+    const float c = last.y > 0.0 ? through * last.y + (o.a + film.a) * lightLuminance(film.rgb) : 0.0;  // endSample's
     return uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + film.a), packHalf2(l.r, l.g), packHalf2(l.b, c));
 }
 #endif

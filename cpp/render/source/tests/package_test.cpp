@@ -14,6 +14,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/key.h"
+#include "palladion/ir/look.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
@@ -1295,8 +1296,9 @@ TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
   auto device = gpu::trace::TraceDevice::running(cls);
   loop::Engine engine(*device, {});
   auto store = engine.residents();
-  const auto refusal = [&](const char* output, graph::OutputKind kind, bool chosen = true, bool cache_write = false) {
+  const auto refusal = [&](const char* output, graph::OutputKind kind, bool chosen = true, bool cache_write = false, const char* view = "") {
     auto input = graph::builtin_preset("preview", *registry).value();
+    input.settings->view_transform = view;
     input.settings->output_transform = output;
     if (chosen) loop::choose_output(input);
     auto resolved = graph::resolve_preset(input, *registry, cls, device->facts());
@@ -1314,7 +1316,11 @@ TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
     EXPECT_TRUE(refusal(output, Surface10, true, true).contains("only a video of 10 bits"));
     EXPECT_TRUE(refusal(output, Surface10, false).contains("names no output kind"));  // it would be drawn as sRGB
   }
-  EXPECT_TRUE(refusal("PQ", Surface10).contains("light")) << "the scene has a lit mesh";
+  // The scene has a lit mesh, which each look can show there, and a transform that ends at white can not.
+  EXPECT_EQ(refusal("PQ", Surface10), "");
+  for (const ir::Look& l : ir::kLooks) EXPECT_EQ(refusal("PQ", Surface10, true, false, l.view_transform.data()), "") << l.name;
+  EXPECT_TRUE(refusal("PQ", Surface10, true, false, "ACES 2.1").contains("on PQ, 3D light is shown by the looks film, vivid and soft"));
+  EXPECT_EQ(refusal("sRGB", Surface10, true, false, "ACES 2.1"), "");
   EXPECT_TRUE(refusal("HLG", Surface10).contains("Display P3")) << "the names there are";
   EXPECT_EQ(refusal("sRGB", Surface10), "");
   EXPECT_EQ(device->residentBudget().used(), 0u);
