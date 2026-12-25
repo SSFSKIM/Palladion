@@ -16,8 +16,8 @@ class BodyDepth {
   using Triangle = std::array<Point, 3>;
 
   /// A body is what the triangles wind around more than half a time. Skin is what has the inside on one side
-  /// alone: not what lies inside another body, nor a wall where two stand flush, to a thousandth of the whole's size. Without any,
-  /// every place lies infinitely far outside.
+  /// alone: not what lies inside another body, nor a wall where two stand flush, nearer than two millionths of the whole's
+  /// size. Without any, every place lies infinitely far outside.
   explicit BodyDepth(std::vector<Triangle> triangles);
   ~BodyDepth();
 
