@@ -15,11 +15,12 @@ target_compile_options(pld_reference_scene PUBLIC $<$<CXX_COMPILER_ID:Clang,Appl
 add_executable(pld-exact-frame pld_exact_frame.cpp)
 target_compile_options(pld-exact-frame PRIVATE -Wall -Wextra)
 target_link_libraries(pld-exact-frame PRIVATE pld_reference_scene pld_reference_paint_scene pld_eval pld_reference)
-# The two looks' definition: data, read through OpenColorIO.
+# The look film as it was: data, read through OpenColorIO.
 target_compile_definitions(pld-exact-frame PRIVATE PALLADION_AGX_OCIO="${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx.ocio")
 set_target_properties(pld-exact-frame PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-pld_test(pld_reference_scene_test SOURCES tests/scene_test.cpp tests/lobes_test.cpp tests/lines_test.cpp tests/finish_test.cpp tests/schema_test.cpp DEPS pld_reference_scene LABELS reference)
+pld_test(pld_reference_scene_test SOURCES tests/scene_test.cpp tests/lobes_test.cpp tests/lines_test.cpp tests/finish_test.cpp tests/look_test.cpp tests/schema_test.cpp DEPS pld_reference_scene LABELS reference)
+target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_AGX_OCIO="${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx.ocio")
 # The one file of shaders/ that is read here: what authors write against, which every package holds (C9, 2026-12-25).
 target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_PACKAGE_MODULE="${CMAKE_SOURCE_DIR}/shaders/package/palladion/shader.slang")
 add_test(NAME pld_exact_frame_python

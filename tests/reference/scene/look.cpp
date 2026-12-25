@@ -51,26 +51,31 @@ double ease(double x) {
   const double u = std::clamp(x, 0.0, 1.0);
   return u * u * (3 - 2 * u);
 }
-double agx_curve(double x) {
-  const double t = std::clamp((std::log2(x) + 12.969008) / 16.499999, 0.0, 1.0);
-  double p = 0;
-  for (const double c : {-17.86, 78.01, -126.7, 92.06, -28.72, 4.361, -0.1718, 0.002857}) p = p * t + c;
-  return std::pow(std::max(p, 0.0), 2.64);
-}
-/// And with a brighter screen: from a middle grey on it goes on to that screen's peak.
-double film_curve(double x, double peak) {
-  constexpr double grey = 0.18;
-  if (peak == 1 || x <= grey) return agx_curve(x);
-  static const double y0 = agx_curve(grey);
-  static const double s0 = [] {  // by the curve's own derivative
-    const double t = (std::log2(grey) + 12.969008) / 16.499999;
+/// AgX's curve for one channel, from light to light: `start` stops below which nothing is told apart, and the power that is laid on.
+struct Curve {
+  double start, power;
+  double low(double x) const {
+    const double t = std::clamp((std::log2(x) + start) / 16.499999, 0.0, 1.0);
+    double p = 0;
+    for (const double c : {-17.86, 78.01, -126.7, 92.06, -28.72, 4.361, -0.1718, 0.002857}) p = p * t + c;
+    return std::pow(std::max(p, 0.0), power);
+  }
+  /// How steep it is at x, both in stops.
+  double steep(double x) const {
+    const double t = (std::log2(x) + start) / 16.499999;
     double p = 0, d = 0;
     for (const double c : {-17.86, 78.01, -126.7, 92.06, -28.72, 4.361, -0.1718, 0.002857}) d = d * t + p, p = p * t + c;
-    return 2.64 * d / p / (16.499999 * std::numbers::ln2);
-  }();
-  const double n = s0 / (1 - y0 / peak), z = std::pow(x, n);
-  return peak * z / (z + std::pow(grey, n) * (peak / y0 - 1));
-}
+    return power * d / p / (16.499999 * std::numbers::ln2);
+  }
+  /// And with a brighter screen: from a middle grey on it goes on to that screen's peak.
+  double operator()(double x, double peak) const {
+    constexpr double grey = 0.18;
+    if (peak == 1 || x <= grey) return low(x);
+    const double y0 = low(grey), z = std::pow(x / grey, steep(grey) / (1 - y0 / peak));
+    return peak * z / (z + peak / y0 - 1);
+  }
+};
+constexpr Curve kFilm{12.969008, 2.64}, kSoft{12.47393, 2.2};
 template <class F>
 Vec each(const Vec& c, F&& f) { return {f(c.x), f(c.y), f(c.z)}; }
 const Matrix kInset{{{0.856627153315983, 0.0951212405381588, 0.0482516061458583}, {0.137318972929847, 0.761241990602591, 0.101439036467562}, {0.11189821299995, 0.0767994186031903, 0.811302368396859}}};
@@ -78,12 +83,19 @@ const Matrix kSaturation{{{1.141732, -0.128736, -0.012996}, {-0.038268, 1.051264
 const Matrix kOutset{{{0.899796955911611, 0.0871996192028351, 0.013003424885555}, {0.11142098895748, 0.875575586156966, 0.0130034248855548}, {0.11142098895748, 0.0871996192028349, 0.801379391839686}}};
 const Matrix kFilmInto{{{0.627403895934699, 0.3292830383778838, 0.043313065687417183}, {0.069097289358232, 0.9195403950754588, 0.011362315566309173}, {0.016391438875150224, 0.08801330787722578, 0.8955952532476239}}};
 const Matrix kFilmFrom = inverse(kFilmInto), kOut = times(inverse(kOutset), kSaturation);
+Vec positive(const Vec& c) { return each(c, [](double x) { return std::max(x, 0.0); }); }
+Vec held(const Vec& c, double peak) { return each(c, [&](double x) { return std::clamp(x, 0.0, peak); }); }
+/// `soft-1`, by C4's page "The looks `vivid` and `soft`" of 2026-12-26, of light over Rec. 2020's primaries.
+Vec soft_1(const Vec& light, double peak) {
+  static const Matrix out = inverse(kOutset);
+  const Vec x = each(kInset(positive(light)), [&](double x) { return std::pow(kSoft(std::max(x, 1e-10), peak), 1 / 2.2); });
+  return held(kFilmFrom(each(positive(out(x)), [](double x) { return std::pow(x, 2.2); })), peak);
+}
 Vec film_2(const Vec& light, double peak) {
-  const auto positive = [](const Vec& c) { return each(c, [](double x) { return std::max(x, 0.0); }); };
-  const Vec v = each(kInset(positive(light)), [&](double x) { return std::pow(film_curve(std::max(x, 1e-10), peak), 1 / 2.2); });
-  const Vec f = each(kFilmFrom(each(positive(kOut(v)), [](double x) { return std::pow(x, 2.2); })), [&](double x) { return std::clamp(x, 0.0, peak); });
+  const Vec v = each(kInset(positive(light)), [&](double x) { return std::pow(kFilm(std::max(x, 1e-10), peak), 1 / 2.2); });
+  const Vec f = held(kFilmFrom(each(positive(kOut(v)), [](double x) { return std::pow(x, 2.2); })), peak);
   const Vec c = positive(kFilmFrom(light));
-  const double m = std::max(largest(c), 1e-10), t = std::max(film_curve(m, peak), largest(f)), e = 0.06 * std::max(m - 1, 0.0);
+  const double m = std::max(largest(c), 1e-10), t = std::max(kFilm(m, peak), largest(f)), e = 0.06 * std::max(m - 1, 0.0);
   const Vec q = c / m, g = (q + (Vec{1, 1, 1} - q) * (e / (1 + e))) * t, root = each(q, [](double x) { return std::sqrt(x); });
   const double hold = ease((t - 0.12) / 0.43) * (0.75 - 0.25 * ease(m - 1));
   const double r = root.x, gr = root.y, b = root.z;
@@ -99,19 +111,20 @@ Vec from_rec2020(const Vec& c) { return kFrom(c); }
 double luminance(const Vec& c, Primaries p) { return p == Primaries::Srgb ? luminance(c) : dot(kRec2020.rows[1], c); }
 
 Look::Look(const std::string& name, const std::string& config, Primaries of_light) : name_(name), of_light_(of_light) {
-  definition_ = name == "vivid" ? "Khronos PBR Neutral of what is not below 0" : "light as it is";
+  definition_ = "light as it is";
+  if (name == "vivid" || name == "soft") definition_ = name + "-1 of 2026-12-26-c4-vivid-soft.md at 1151c65010";
   if (name == "film-2") definition_ = "film-2 of 2026-12-25-c4-film-look.md at 8d51d9a321";
-  if (name == "none" || name == "vivid" || name == "film-2") return;
-  const char* view = name == "film" ? "AgX film" : name == "soft" ? "AgX" : nullptr;
-  if (!view) throw std::runtime_error("no look is called '" + name + "': film, film-2, vivid, soft, or none");
+  if (name == "none" || name == "vivid" || name == "soft" || name == "film-2") return;
+  if (name != "film") throw std::runtime_error("no look is called '" + name + "': film, film-2, vivid, soft, or none");
+  const std::string view = "AgX film";
   unsetenv(OCIO::OCIO_OPTIMIZATION_FLAGS_ENVVAR);
   const auto cfg = OCIO::Config::CreateFromFile(config.c_str());
   // The view transform by itself: from scene-linear to display-linear light, both over Rec.709's primaries.
-  const auto transform = cfg->getViewTransform(view);
-  if (!transform) throw std::runtime_error("no view transform '" + std::string(view) + "' in " + config);
+  const auto transform = cfg->getViewTransform(view.c_str());
+  if (!transform) throw std::runtime_error("no view transform '" + view + "' in " + config);
   std::ifstream file(config, std::ios::binary);
   const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
-  definition_ = std::string(view) + " of " + config.substr(config.find_last_of('/') + 1) + " " + ir::blake3(bytes).hex().substr(0, 12);
+  definition_ = view + " of " + config.substr(config.find_last_of('/') + 1) + " " + ir::blake3(bytes).hex().substr(0, 12);
   const auto made = std::make_shared<View>();
   made->cpu = cfg->getProcessor(transform->getTransform(OCIO::VIEWTRANSFORM_DIR_FROM_REFERENCE))
                    ->getOptimizedCPUProcessor(OCIO::BIT_DEPTH_F32, OCIO::BIT_DEPTH_F32, OCIO::OPTIMIZATION_LOSSLESS);
@@ -134,23 +147,24 @@ Vec Look::operator()(const Vec& given) const {
     return own(given * exposure_) / exposure_;
   }
   const Vec& light = given;
-  if (name_ == "film-2") return film_2(of_light_ == Primaries::Srgb ? to_rec2020(light) : light, peak_);
+  if (name_ == "film-2" || name_ == "soft") return (name_ == "soft" ? soft_1 : film_2)(of_light_ == Primaries::Srgb ? to_rec2020(light) : light, peak_);
   const Vec c = of_light_ == Primaries::Srgb ? light : from_rec2020(light);
   if (view_) {
     float rgb[3] = {float(c.x), float(c.y), float(c.z)};
     view_->cpu->applyRGB(rgb);
     return {rgb[0], rgb[1], rgb[2]};
   }
-  return name_ == "vivid" ? pbr_neutral({std::max(c.x, 0.0), std::max(c.y, 0.0), std::max(c.z, 0.0)}) : c;
+  return name_ == "vivid" ? held(pbr_neutral(positive(c), peak_), peak_) : c;
 }
 
-Vec pbr_neutral(Vec c) {
-  constexpr double start = 0.8 - 0.04, desaturation = 0.15, d = 1 - start;
+Vec pbr_neutral(Vec c, double white) {
+  constexpr double start = 0.8 - 0.04, desaturation = 0.15;
+  const double d = white - start;
   const double x = std::min({c.x, c.y, c.z}), offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
   c = c - Vec{offset, offset, offset};
   const double peak = std::max({c.x, c.y, c.z});
   if (peak < start) return c;
-  const double now = 1 - d * d / (peak + d - start), g = 1 - 1 / (desaturation * (peak - now) + 1);
+  const double now = white - d * d / (peak + d - start), g = 1 - 1 / (desaturation * (peak - now) + 1);
   return c * (now / peak) * (1 - g) + Vec{now, now, now} * g;
 }
 

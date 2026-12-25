@@ -45,7 +45,7 @@ TEST(ExactFinish, TheLookForABrighterScreen) {
            Row{{0.98, 0.04, 0.02}, {0.827294, 0.055355, 0.028665}, 1}})
     near(film.with(peak, 1)(light), shows, 2e-5, "film-2 at " + std::to_string(peak));
   near(film.with(1, 4)({0.25, 0.25, 0.25}), Vec{0.607044, 0.607044, 0.607044} / 4, 1e-6, "with an exposure");
-  EXPECT_THROW((void)Look("vivid", "").with(100, 1), std::runtime_error);
+  EXPECT_THROW((void)Look("film", PALLADION_AGX_OCIO).with(100, 1), std::runtime_error);
 }
 
 TEST(ExactFinish, CornersGradeAndBend) {
