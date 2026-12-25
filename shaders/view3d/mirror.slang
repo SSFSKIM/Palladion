@@ -44,7 +44,7 @@ struct MirrorFrame {
     float seen;        // codes of 255: a surface that is less certain than this sends more rays
     uint times;        // how often such a one stands in the list at most, by how many times that it is off
     uint set;          // of the row of rays' numbers, which another frame's has another place in
-    uint pad0;
+    uint pad0, pad1, pad2;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {

@@ -39,7 +39,7 @@ struct MirrorFrame {
   float reach;
   U lit, lamps, kinds, casts, takes, things;
   float seen;
-  U times, set, pad;
+  U times, set, pad[3];
 };
 static_assert(sizeof(MirrorFrame) == 80);
 struct MirrorTable {
