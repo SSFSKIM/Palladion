@@ -505,8 +505,8 @@ TEST(Lights, WhatNothingDrawsYetIsRefusedByName) {
   const auto with = [](const char* says, auto&& edit) {
     Package s;
     stage(s);
-    const auto surface = std::uint32_t(std::find_if(s.t().nodes.begin(), s.t().nodes.end(), [](const auto& n) { return n->kind.type == S::NodeKind::Surface; }) - s.t().nodes.begin());
-    edit(s, surface, *s.t().nodes[surface]->kind.AsSurface());
+    const auto surface = std::uint32_t(std::find_if(s.pkg->composition->nodes.begin(), s.pkg->composition->nodes.end(), [](const auto& n) { return n->kind.type == S::NodeKind::Surface; }) - s.pkg->composition->nodes.begin());
+    edit(s, surface, *s.pkg->composition->nodes[surface]->kind.AsSurface());
     const std::string said = refusal(s);
     EXPECT_NE(said.find(says), std::string::npos) << says << "\n  said: " << said;
   };

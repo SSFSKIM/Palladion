@@ -154,7 +154,7 @@ Implementation distance_implementation(Registry& r) {
     return f;
   };
   i.exec.sizes = [](const SizeContext& c) {
-    Sizes z = raster_step::sizes(c);
+    Sizes z = raster_step::sizes(c, false);
     if (!z.error.empty()) return z;
     z.counts = raster_step::counts(c.frame, c.width, c.height);
     z.counts.push_back({"meter.rows", c.height, 1});
