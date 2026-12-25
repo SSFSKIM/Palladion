@@ -107,6 +107,18 @@ def up_at(azimuth, elevation, home):
     return add(azimuth, ratio(X.arctan2, mul(k, ratio(X.sin, off)), add(sub(1.0, k), mul(k, ratio(X.cos, off)))))
 
 
+# What stands in for the table that the build finds which way is up by (`core.nodes.Upright`): nobody else's is equal to it.
+TO_COME = X.SampledTable(-1.0, 0.0, [[-1.0] * 3, [1.0] * 3])
+
+
+def lean_to_come(azimuth, elevation):
+    """The roll that is added near straight above, by the table that the build makes. Rounded, so that how it is read from
+    a table which is longer or shorter for another part of the film changes no bit of it."""
+    x, y, share = (X.sampled(TO_COME, X.time(), k) for k in range(3))
+    lean = share * X.clip(3.0 * X.sin(elevation), -1.0, 1.0) * wrapped(sub(azimuth, X.arctan2(y, x)))
+    return X.floor(lean * 2.0 ** 32 + 0.5) / 2.0 ** 32
+
+
 def over_the_top(v: np.ndarray, home: float, first: float | None = None, last: float | None = None) -> np.ndarray | None:
     """The azimuth that says which way is up, all along a way: `v`, n places from what is looked at. None where it nowhere
     comes near enough to straight above or below for that to be another than its own.
@@ -216,7 +228,7 @@ def over_time(values, times: np.ndarray, moved: set) -> np.ndarray | None:
             out = e.value
         elif e.op == Op.Time:
             out = times
-        elif e.op == Op.Sampled:
+        elif e.op == Op.Sampled and e.owner != TO_COME:
             t, x = e.owner, at(e.args[0])
             out = np.interp(x, np.linspace(t.domain_min, t.domain_max, len(t.values)), t.values[:, e.index])
         elif e.op == Op.Read and e.owner.channel == "property" and isinstance(e.owner.node, Tracker) and (

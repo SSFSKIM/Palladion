@@ -19,6 +19,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import Camera as CameraNode
 from palladion.core import timing as T
+from palladion.core.nodes import Upright
 from palladion.expr import call_site
 from palladion.expr.containers import expressions, mapped
 from palladion.mobject import at_line, world
@@ -206,6 +207,7 @@ class Camera(FrameCamera, Mobject):
         # (`course.Pose`), and the value that holds what that adds to its roll.
         self._stands = self._turns = self._home = None
         self._lean, self._leans = 0.0, None
+        self._north = None  # the azimuth stated last at each moment, and whether the angles are what is said (`_upright`)
         self._target = [ValueTracker() for _ in range(3)]
         self._values = {name: ValueTracker() for name in self._QUANTITIES}
         self.set(look_at=look_at, distance=distance, fov=fov)
@@ -568,11 +570,15 @@ class Camera(FrameCamera, Mobject):
     def _pose(self, base) -> Pose:
         """How it is on the first frame, `base(tracker)` being what each quantity starts as."""
         of = {n: base(t) for n, t in self._values.items()}
-        s = Pose(tuple(map(base, self._target)), roll=of.pop("roll", 0.0), lean=self._lean, home=of["azimuth"], **of)
+        s = Pose(tuple(map(base, self._target)), roll=of.pop("roll", 0.0), lean=self._lean, home=of["azimuth"], north=of["azimuth"], **of)
         if self._stands is None:
             return s
-        s = replace(s, place=self._stands, home=self._home)
+        s = replace(s, place=self._stands, home=self._home, north=self._home, said=0.0 if self._turns is None else 1.0)
         return aimed(s) if self._turns is None else turned(replace(s, azimuth=self._home), self._turns)
+
+    def _lean_at_first(self) -> float:
+        """What is added to its roll near straight above on the first frame."""
+        return 0.0 if self._leans is None else _at_start(self._pose(self._stated_base).lean)
 
     def _write_place(self) -> None:
         """What it goes by, where it stands from the first frame on."""
@@ -608,7 +614,7 @@ class Camera(FrameCamera, Mobject):
         except _Unknown:
             _refuse("camera: how far it stands from what it looks at follows a value here that is known only as the film plays. State "
                     "where it stands anew, `camera.at = ...`, or all of `distance`, `azimuth` and `elevation` before `at`")
-        lean = 0.0 if self._leans is None else _at_start(self._leans.base)
+        lean = self._lean_at_first()
         if self._turns is not None:
             for t, v in kept:
                 t.set_value(v)
@@ -718,7 +724,7 @@ class Camera(FrameCamera, Mobject):
         if self._to_go is not None:
             angles = [_at_start(t.base) for t in self._turning()]
             if self._leans is not None:
-                angles[2:] = [_at_start(self._leans.base) + (angles[2] if len(angles) > 2 else 0.0)]
+                angles[2:] = [self._lean_at_first() + (angles[2] if len(angles) > 2 else 0.0)]
             starts = self._starts(angles)
             if self._stands is not None:
                 self._stands = tuple(add(p, L.sub(b, a)) for p, a, b in zip(
@@ -857,10 +863,32 @@ class Camera(FrameCamera, Mobject):
         first = self._pose(self._stated_base)
         if self._came is not None:
             first = replace(first, came=self._first_came(first))
-        s = Course(self, first, moves, order).poses()
+        course = Course(self, first, moves, order)
+        s = course.poses()
+        found = course.above and is_expr(s.lean)
+        if found:  # the build finds it, which has the whole way before it
+            for m in moves:
+                m._held, m._kept = [], {}
+                m._shares.pop("progress", None)
+            s = Course(self, first, moves, order, leans=False).poses()
         self._write(replace(s, turned=True), self._join_to)
+        if found:
+            self._upright(s)
         if self._came is not None:
             self._have_come(s.came)
+
+    def _upright(self, s: Pose) -> None:
+        """Has the build find what is added to its roll near straight above (`core.nodes.Upright`)."""
+        if self._leans is None:
+            self._leans = ValueTracker(0.0)
+            self._aim()
+        self._north = self._north or (ValueTracker(0.0), ValueTracker(0.0))
+        for t, value in zip(self._north, (s.north, s.said), strict=True):
+            t.node.value = value, 0.0
+        azimuth, elevation = self._values["azimuth"], self._values["elevation"]
+        self._leans.node.value = L.lean_to_come(azimuth.value, elevation.value), 0.0
+        self.node.upright = Upright(*(t.node for t in (azimuth, elevation, *self._north, self._leans)), L.TO_COME,
+                                    self._values["roll"].node if "roll" in self._values else None)
 
     def _join_to(self, t, value) -> None:
         """Has the tracker `t` hold `value`, which moves are in."""
@@ -904,6 +932,7 @@ class Camera(FrameCamera, Mobject):
             own.add(id(m._shares))
             m._held, m._kept = [], {}
         moves, order = _as_they_start(moves, self._scene)
+        self.node.upright = None
         if placed := self._is_placed(moves):
             self._go_by_course(moves, order)
         far, nearing = self._values["distance"], {}  # by the move: how it brings the camera nearer (`place.nearing`)

@@ -170,8 +170,8 @@ def test_places_go_straight_and_angles_round_and_each_goes_on_from_the_other(pos
     assert eye[2] == pytest.approx([r, r, 5], abs=1e-4)
     assert eye[4] == pytest.approx(np.array([0, 10, 5]) * 5 / math.sqrt(125), abs=1e-4)  # nearer, on the same ray
     assert eye[5] == pytest.approx([0, -10, 0], abs=1e-4)
-    for e, t in zip(eye, turn):
-        assert t == pytest.approx(looking(e, (0, 0, 0)), abs=1e-5)
+    for e, t in zip(eye, turn):  # the last goes over the top, and comes to it without a stop
+        assert t == pytest.approx(looking(e, (0, 0, 0)), abs=5e-3)
 
 
 def test_where_it_stands_it_stays_as_it_looks_elsewhere(poses):
