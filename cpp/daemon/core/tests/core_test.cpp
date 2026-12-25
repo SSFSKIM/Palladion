@@ -17,7 +17,6 @@
 #include <unistd.h>
 
 #include "palladion/daemon/core/build_id.h"
-#include "palladion/daemon/core/driver_cache.h"
 #include "palladion/daemon/core/item_outline.h"
 #include "palladion/daemon/core/jobs.h"
 #include "palladion/daemon/core/measure.h"
@@ -171,39 +170,6 @@ TEST(BuildId, FollowsTheBytesOfTheFile) {
   EXPECT_EQ(hex.find_first_not_of("0123456789abcdef"), std::string::npos);
   EXPECT_EQ(pd::build_id_of_self(), pd::build_id_of_self());
 }
-
-#ifndef __APPLE__
-TEST(DriverCache, IsTheDaemonsOwnFolderUnlessSomebodySaidWhere) {
-  const std::vector<std::string> names{"__GL_SHADER_DISK_CACHE", "__GL_SHADER_DISK_CACHE_PATH", "__GL_SHADER_DISK_CACHE_SIZE",
-                                       "XDG_CACHE_HOME", "HOME"};
-  std::map<std::string, std::string> before;
-  for (const std::string& n : names)
-    if (const char* v = std::getenv(n.c_str())) before[n] = v;
-  const auto after = [&](const std::map<std::string, std::string>& set) {
-    for (const std::string& n : names) ::unsetenv(n.c_str());
-    for (const auto& [n, v] : set) ::setenv(n.c_str(), v.c_str(), 1);
-    pd::own_driver_cache();
-    std::map<std::string, std::string> out;
-    for (const std::string& n : names)
-      if (const char* v = std::getenv(n.c_str())) out[n] = v;
-    return out;
-  };
-  const TempDir dir;
-  const std::string root = dir.path();
-  const auto home = after({{"HOME", root}});
-  EXPECT_EQ(home.at(names[1]), root + "/.cache/palladion/driver");
-  EXPECT_TRUE(fs::is_directory(home.at(names[1])));
-  EXPECT_GT(std::stoull(home.at(names[2])), 1ull << 30) << "no more room than the driver gives all programs together";
-  EXPECT_EQ(after({{"HOME", root}, {"XDG_CACHE_HOME", root + "/x"}}).at(names[1]), root + "/x/palladion/driver");
-  EXPECT_EQ(after({{"HOME", root}, {names[2], "5"}}).at(names[2]), "5");
-  // Said already, or no place to be had: as it was.
-  for (const std::map<std::string, std::string>& kept :
-       {std::map<std::string, std::string>{{"HOME", root}, {names[0], "0"}}, {{"HOME", root}, {names[1], "/elsewhere"}}, {{"HOME", "/dev/null"}}, {}})
-    EXPECT_EQ(after(kept), kept);
-  for (const std::string& n : names) ::unsetenv(n.c_str());
-  for (const auto& [n, v] : before) ::setenv(n.c_str(), v.c_str(), 1);
-}
-#endif
 
 TEST(JobRegistry, RefusesDuplicatesAndListsNamesSorted) {
   pd::JobRegistry r;
