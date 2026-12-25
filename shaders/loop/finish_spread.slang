@@ -326,7 +326,7 @@ void csVeil(uint3 t : SV_DispatchThreadID) {
         sum += gVeil.narrow.at[abs(j)].x * one + gVeil.narrow.at[abs(j)].y * two;
     }
     float3 veil = gVeil.amount * (sum + readUp(g.wide, gVeil.grid[1], int2(t.xy) - PAD, 4.0).rgb);
-    if (gVeil.look != 0u) veil = lookLight(gVeil.look - 1u, veil);
+    if (gVeil.look != 0u) veil = lookLight(gVeil.look - 1u, srgbInScene(veil));
     g.output[t.xy] = kept(float4(veil, 1.0));
 }
 

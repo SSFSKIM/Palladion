@@ -14,6 +14,10 @@ static const float LOOK_PEAK = 100.0;
 // No light x gives a channel above this times x's largest: what is dimmer than a level by it need not be asked.
 static const float LOOK_MOST = 2.0;
 
+// Light before the look in sRGB's primaries, which flat colours have, and back: the one place that knows which it has.
+float3 sceneInSrgb(float3 light) { return light; }
+float3 srgbInScene(float3 light) { return light; }
+
 float3 vividLight(float3 light) {
     const float kStart = 0.76, kDesaturation = 0.15;
     float3 c = max(light, 0.0);

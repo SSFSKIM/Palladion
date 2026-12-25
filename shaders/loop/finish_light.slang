@@ -56,7 +56,7 @@ float3 ocioViewTransform(uint view, float3 x) { return x; }
 struct Light {
     float3 all, seen;
     bool plain;  // the two are one
-    float3 allBare, seenBare;  // before the look
+    float3 allBare, seenBare;  // before the look, in sRGB's primaries
 }
 View solidView() { const View v = { gLight.samples, gLight.stored, 1u, gLight.ow, gLight.s, gLight.edge }; return v; }
 // `least`: what is under it need not be known.
@@ -78,7 +78,7 @@ Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) {
         contribution(whole, at, ov, ow, s);
     } else contribution(solidView(), at, ov, ow, s);
     float3 B = ow.xyz;
-    const float3 bare = ow.w > 0.0 ? B + s : B;
+    const float3 bare = ow.w > 0.0 ? B + sceneInSrgb(s) : B;
     if (ow.w > 0.0) {
         const float3 light = s / ow.w * gLight.exposure;
         const float most = max(max(light.x, light.y), light.z) * LOOK_MOST;
