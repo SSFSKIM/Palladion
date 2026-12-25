@@ -49,35 +49,45 @@ struct Run {
   std::vector<P2> points;     // those of `degrees`, after the first
   std::vector<int> degrees;
   bool closed = false;
+  std::vector<double> widths{};  // the share of the stroke's width at each point
 };
 bool finite(P2 p) { return std::isfinite(p.x) && std::isfinite(p.y); }
 
+// `widths`: one for each point, or none.
 template <class Verbs, class Points>
-std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Points& points, std::size_t point_count) {
+std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Points& points, std::size_t point_count,
+                         const std::vector<double>& widths = {}) {
+  struct Fat {
+    P2 p;
+    double width;
+  };
   std::vector<Run> out;
   Run run;                    // being made; its first point is the pen where it began
   bool open = false;          // `run` holds its first point
-  std::optional<P2> pen, start;
+  std::optional<Fat> pen, start;
   std::size_t first_run = 0;  // of this subpath, in `out`
   bool gap = false;           // a segment of this subpath is left out
   std::size_t at = 0;
-  const auto next = [&]() -> P2 {
-    if (at + 2 > point_count) throw Refused("a path with fewer points than its verbs ask");
+  const auto next = [&]() -> Fat {
+    if (at + 2 > point_count || (!widths.empty() && at / 2 >= widths.size())) throw Refused("a path with fewer points than its verbs ask");
     const float x = float(points[at]), y = float(points[at + 1]);  // the definition's points have 32 bits
+    const float width = widths.empty() ? 1 : float(widths[at / 2]);
     at += 2;
-    return {double(x), double(y)};
+    return {{double(x), double(y)}, double(width)};
   };
   const auto finish = [&] {
     if (open) out.push_back(std::move(run));
     run = {};
     open = false;
   };
-  const auto draw = [&](int degree, const std::vector<P2>& to) {
-    if (!open) {
-      run.points.push_back(*pen);
-      open = true;
-    }
-    run.points.insert(run.points.end(), to.begin(), to.end());
+  const auto begin = [&](const Fat& a) {
+    run.points.push_back(a.p);
+    run.widths.push_back(a.width);
+    open = true;
+  };
+  const auto draw = [&](int degree, const std::vector<Fat>& to) {
+    if (!open) begin(*pen);
+    for (const Fat& a : to) run.points.push_back(a.p), run.widths.push_back(a.width);
     run.degrees.push_back(degree);
     pen = to.back();
   };
@@ -86,14 +96,11 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
     if (verb == int(S::PathVerb::MoveTo)) {
       // A move that nothing follows draws nothing, but one that is a whole subpath may be a dot: it stays a run of one point.
       finish();
-      const P2 p = next();
-      pen = start = finite(p) ? std::optional(p) : std::nullopt;
+      const Fat p = next();
+      pen = start = finite(p.p) ? std::optional(p) : std::nullopt;
       first_run = out.size();
       gap = false;
-      if (pen) {
-        run.points.push_back(p);
-        open = true;
-      }
+      if (pen) begin(p);
     } else if (verb == int(S::PathVerb::Close)) {
       if (!gap) {
         if (open) run.closed = true;
@@ -101,14 +108,13 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
       } else if (start && pen) {
         // The line back to the start, and the first run joined on behind it. The start's run is there unless the first
         // segment was left out.
-        if (!open) {
-          run.points.push_back(*pen);
-          open = true;
-        }
-        if (!(*pen == *start)) draw(1, {*start});
-        if (first_run < out.size() && out[first_run].points.front() == *start && !out[first_run].degrees.empty()) {
+        if (!open) begin(*pen);
+        if (!(pen->p == start->p)) draw(1, {*start});
+        if (first_run < out.size() && out[first_run].points.front() == start->p && !out[first_run].degrees.empty() &&
+            pen->width == start->width) {
           const Run head = out[first_run];
           run.points.insert(run.points.end(), head.points.begin() + 1, head.points.end());
+          run.widths.insert(run.widths.end(), head.widths.begin() + 1, head.widths.end());
           run.degrees.insert(run.degrees.end(), head.degrees.begin(), head.degrees.end());
           out.erase(out.begin() + std::ptrdiff_t(first_run));
         }
@@ -121,14 +127,14 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
       gap = false;
     } else {
       const int degree = verb == int(S::PathVerb::LineTo) ? 1 : verb == int(S::PathVerb::QuadTo) ? 2 : 3;
-      std::vector<P2> to;
+      std::vector<Fat> to;
       for (int k = 0; k < degree; ++k) to.push_back(next());
-      if (pen && std::all_of(to.begin(), to.end(), finite)) {
+      if (pen && std::all_of(to.begin(), to.end(), [](const Fat& a) { return finite(a.p); })) {
         draw(degree, to);
       } else {
         finish();
         gap = true;
-        pen = finite(to.back()) ? std::optional(to.back()) : std::nullopt;
+        pen = finite(to.back().p) ? std::optional(to.back()) : std::nullopt;
       }
     }
   }
@@ -270,11 +276,13 @@ struct Maker {
       case Kind::None: return {};
       case Kind::PathResource: {
         const S::PathData& d = data(g.resource);
-        return runs_of(*d.verbs(), d.verbs()->size(), *d.points(), d.points()->size());
+        std::vector<double> widths;
+        if (d.widths()) widths.assign(d.widths()->begin(), d.widths()->end());
+        return runs_of(*d.verbs(), d.verbs()->size(), *d.points(), d.points()->size(), widths);
       }
       case Kind::Path:
         if (!g.path->complete) refuse(i, "a path that is not complete (" + eval::path_refusal(g.path->refusal, scene.time).text + ")");
-        return runs_of(g.path->verbs, g.path->verbs.size(), g.path->points, g.path->points.size());
+        return runs_of(g.path->verbs, g.path->verbs.size(), g.path->points, g.path->points.size(), g.path->widths);
       case Kind::Trail: {
         if (g.last == 0) return {};
         const S::PathData& d = data(g.resource);
@@ -295,16 +303,6 @@ struct Maker {
       case Kind::Kernel: refuse(i, "a surface: 3D");
     }
     return {};
-  }
-
-  // Whether the path's points say that a stroke is not as wide everywhere.
-  bool varies(std::uint32_t i) const {
-    const eval::NodeGeometry& g = scene.nodes[i].geometry;
-    const auto off = [](double w) { return w != 1; };
-    if (g.kind == eval::NodeGeometry::Kind::Path) return std::any_of(g.path->widths.begin(), g.path->widths.end(), off);
-    if (g.kind != eval::NodeGeometry::Kind::PathResource) return false;
-    const auto* widths = flatbuffers::GetRoot<S::PathData>(evaluator.resource(g.resource)->data())->widths();
-    return widths && std::any_of(widths->begin(), widths->end(), off);
   }
 
   static Contour contour(const Run& r, const Affine& m) {
@@ -353,6 +351,7 @@ struct Maker {
     const Affine to_scene = into_scene(i);
     for (const Run& run : runs) {
       Contour k = contour(run, m);
+      if (std::any_of(run.widths.begin(), run.widths.end(), [](double w) { return w != 1; })) k.widths = run.widths;
       const P2 a = on(to_scene, run.points.front()), b = on(to_scene, run.points.back());
       const auto alike = [](double x0, double x1) { return std::fabs(x0 - x1) <= 1e-6 + 1e-5 * std::fabs(x1); };
       k.closed = run.closed || (alike(a.x, b.x) && alike(a.y, b.y));
@@ -361,14 +360,24 @@ struct Maker {
       const bool no_length = std::all_of(k.segments.begin(), k.segments.end(), [&](const Segment& s) {
         return std::all_of(s.p.begin(), s.p.begin() + s.degree, one);
       });
-      if (k.closed && no_length) k.segments.clear();
+      if (k.closed && no_length) {
+        if (k.widths.empty()) k.segments.clear();
+        for (Segment& s : k.segments) s.p.fill(k.start);
+      }
+      // One that comes back as wide as it began is closed; with another width it has two ends there.
+      if (k.closed && !k.widths.empty() && k.widths.front() != k.widths.back()) {
+        const P2 end = k.segments.empty() ? k.start : k.segments.back().end();
+        if (one(end) || (alike(a.x, b.x) && alike(a.y, b.y))) k.closed = false;
+      }
       if (k.closed && !k.segments.empty()) {
         Segment& last = k.segments.back();
         const P2 end = last.end(), gap = end - k.start;
         if (std::hypot(gap.x, gap.y) <= near)
           last.p[std::size_t(last.degree - 1)] = k.start;
-        else
+        else {
           k.segments.push_back({1, {k.start}});
+          if (!k.widths.empty()) k.widths.push_back(k.widths.front());
+        }
       }
       r.contours.push_back(std::move(k));
     }
@@ -459,12 +468,13 @@ struct Maker {
       out->sets.push_back({numbers(i, s.picture), s.distance, s.softness == 255 ? -1 : int(s.softness), s.weight, s.low, s.high, s.softness_high});
     if (!f.grain.is_zero() && f.grain_strength != 0) {
       out->grain = f.grain_strength;
-      with_image(i, p, f.grain, f.grain_place);  // its outermost pixels go on, whatever the image says of its sides
+      p.wrap = {spread_of(f.grain_u), spread_of(f.grain_v)};
+      with_image(i, p, f.grain, f.grain_place);
     }
     p.field = std::move(out);
     return p;
   }
-  Paint formed(std::uint32_t i, const eval::EvaluatedPaint& used, Paint p) const {
+  Paint formed(std::uint32_t i, const eval::EvaluatedPaint& used, Paint p, S::PropertyId own) {
     p.kind = Paint::Kind::Form;
     finite_or_refuse(i, {used.color[0], used.color[1], used.color[2], used.color[3]}, "a colour");
     p.color = used.color;
@@ -503,15 +513,41 @@ struct Maker {
       q.from = l.from, q.to = l.to, q.cut = l.cut, q.rim_from = l.rim_from, q.rim_to = l.rim_to, q.grain = l.grain;
       q.lamp = l.lamp;
       q.at = l.at, q.softness = l.softness, q.gain = l.gain, q.reach = l.reach;
+      q.on_base = l.on_base, q.factor = l.factor, q.sheen = l.sheen;
+      q.shadowed = l.shadowed;
+      if (q.on_base) finite_or_refuse(i, {q.factor[0], q.factor[1], q.factor[2], q.sheen}, "a light's colour");
       out->lights.push_back(std::move(q));
+    }
+    out->shadow_reach = f.shadow_reach, out->shadow_softness = f.shadow_softness, out->shadow_lift = f.shadow_lift;
+    for (const auto& c : f.casters) {
+      Paint::Form::Caster q;
+      q.place = c.place, q.rise = c.rise, q.alpha = c.alpha;
+      for (const auto& o : *c.pieces) {
+        if (o.shape != S::FormShape::Capsule || !o.there(c.marks->points)) continue;
+        auto& to = q.capsules.emplace_back();
+        std::copy_n(c.marks->points.begin() + std::ptrdiff_t(4 * std::size_t(o.from)), 4, to.from.begin());
+        std::copy_n(c.marks->points.begin() + std::ptrdiff_t(4 * std::size_t(o.to)), 4, to.to.begin());
+        to.flat = o.flat;
+      }
+      if (!q.capsules.empty()) out->casters.push_back(std::move(q));
     }
     if (!f.strokes.is_zero()) {
       out->stroke_reach = f.stroke_reach, out->stroke_share = f.stroke_share;
-      if (p.net && f.stroke_share != 0)
+      if (p.net && (f.stroke_share != 0 || !f.casters.empty()))
         for (const Net::Triangle& t : p.net->triangles)
           if (cross(t.rest[1] - t.rest[0], t.rest[2] - t.rest[0]) == 0) refuse(i, "strokes on a net with a triangle that had no area at rest");
       p.wrap = {spread_of(f.strokes_u), spread_of(f.strokes_v)};
       with_image(i, p, f.strokes, f.strokes_place);
+    }
+    if (f.base) {
+      finite_or_refuse(i, {f.shade[0], f.shade[1], f.shade[2], f.shade_sheen}, "a shade");
+      out->shade = f.shade, out->shade_sheen = f.shade_sheen;
+      auto under = *f.base;
+      if (f.base_at_rest) under.net = used.net, under.corners = used.corners;
+      auto made = paint(i, under, own, {1, 0, 0, 1, 0, 0});
+      if (!made) made.emplace();  // it is seen edge on, or is no paint: the lights have nothing to lie on
+      made->bright = 1;  // which the whole has
+      p.base = std::make_shared<const Paint>(std::move(*made));
     }
     p.form = std::move(out);
     return p;
@@ -564,7 +600,7 @@ struct Maker {
       case Kind::Radial: break;
       case Kind::Form:
         if (!lies()) return std::nullopt;
-        return formed(i, *used, std::move(p));
+        return formed(i, *used, std::move(p), own);
       case Kind::Field:
         if (!lies()) return std::nullopt;
         return fielded(i, *used, std::move(p));
@@ -958,19 +994,24 @@ struct Maker {
       d.clips.insert(d.clips.end(), clips.begin(), clips.end());
       d.paint.to_gradient = times(d.paint.to_gradient, *back);
       d.to_edge = times(d.to_edge, *back);
-      d.paint.pointwise = d.paint.image != nullptr;  // a picture of a drawing is a function of the point
+      d.paint.pointwise = d.paint.image != nullptr || d.paint.base != nullptr;  // a picture of a drawing is a function of the point
       out.draws.push_back(std::move(d));
     }
   }
 
   // Whether in the source of an inverse picture the paint counts as opaque, and not as it shows; and the paint so.
-  static bool opaque_there(const std::optional<eval::EvaluatedPaint>* used) {
+  static bool opaque_there(const std::optional<eval::EvaluatedPaint>* used) { return !used || !*used || opaque_there(**used); }
+  static bool opaque_there(const eval::EvaluatedPaint& used) {
     using Kind = eval::EvaluatedPaint::Kind;
-    if (!used || !*used) return true;
-    const Kind kind = (*used)->kind;
-    return kind == Kind::Solid || kind == Kind::Linear || kind == Kind::Radial || kind == Kind::Image || (kind == Kind::Form && (*used)->color[3] > 0);
+    if (used.kind == Kind::Form) return used.color[3] > 0 && (!used.form->base || opaque_there(*used.form->base));  // by what its lights lie on
+    return used.kind == Kind::Solid || used.kind == Kind::Linear || used.kind == Kind::Radial || used.kind == Kind::Image;
   }
   static void make_opaque(Paint& p) {
+    if (p.base) {
+      Paint under = *p.base;
+      make_opaque(under);
+      p.base = std::make_shared<const Paint>(std::move(under));
+    }
     if (p.color[3] > 0) p.color[3] = 1;
     double least = 1, most = 0;
     for (const Paint::Stop& s : p.stops) least = std::min(least, std::clamp(s.color[3], 0.0, 1.0)), most = std::max(most, std::clamp(s.color[3], 0.0, 1.0));
@@ -1053,7 +1094,6 @@ struct Maker {
         out.draws.back().edge = e;
       }
     }
-    if (stroke > 0 && width > 0 && varies(i)) refuse(i, "a line whose width varies along it");
     if (stroke > 0 && width > 0)
       add(stroke_region(i, runs, m, width), n.paints ? &n.paints->stroke : nullptr, S::PropertyId::StrokeColor, stroke);
   }
@@ -1353,7 +1393,10 @@ struct Maker {
         for (int q = 0; q < s.degree; ++q) take(s.p[std::size_t(q)]);
     }
     // A miter reaches limit / 2 widths from its corner, a square cap's corner 0.71.
-    const double grow = r.stroke ? r.half_width * std::max(1.5, r.join == Join::Miter ? r.miter_limit : 0) : 0;
+    double widest = 1;
+    for (const Contour& k : r.contours)
+      for (double w : k.widths) widest = std::max(widest, w);
+    const double grow = r.stroke ? r.half_width * widest * std::max(1.5, r.join == Join::Miter ? r.miter_limit : 0) : 0;
     return {b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow};
   }
 

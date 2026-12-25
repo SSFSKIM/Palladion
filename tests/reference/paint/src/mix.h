@@ -22,7 +22,7 @@ class Shader {
   /// blurred picture and edge it takes over.
   /// `back`: of one that a tilt lays down (picture.h), from the picture to the coordinates that its paint is said in. `at`,
   /// `nothing`, `edged` and the seams are asked in those; what is read by the pixel, by the picture's own.
-  explicit Shader(const Draw& draw, double near, bool above_white = false, const Shader* like = nullptr, const Nine* back = nullptr);
+  explicit Shader(const Draw& draw, double near, const Shader* like = nullptr, const Nine* back = nullptr);
   P2 own(P2 p) const { return back_ ? on(*back_, p) : p; }
   bool constant() const { return constant_ && !edge_; }
   /// `level`: how finely a blurred picture is made, or the mean of an image.
@@ -36,8 +36,8 @@ class Shader {
   bool has_edge() const { return edge_ != nullptr; }
   Rgba edged(Rgba v, double x, double y, int level) const;
   /// Whether what it paints at the points of a frame's pixel takes something that is read once for all of it: a Field's
-  /// grain, a Form's strokes.
-  bool has_beside() const { return lit_ && draw_->paint.image != nullptr && !draw_->paint.pointwise; }
+  /// grain, a Form's strokes, a smoothed image under its lights.
+  bool has_beside() const;
   lit::Beside beside(double i, double j, int level) const;
   Rgba at(double x, double y, const lit::Beside& beside, int level) const;
   /// Of an image whose pixels are squares, the lines between them: a x + b y + c is `first`, one more, and so on to
@@ -70,11 +70,15 @@ class Shader {
 
  private:
   struct Bent;
+  struct Base;
   double paint_seams(P2 lo, P2 hi, int level, std::vector<Line>& lines, std::vector<Circle>& circles, std::vector<std::pair<P2, P2>>& chords, const lit::Beside* beside) const;
   double seams_on_net(P2 lo, P2 hi, int level, std::vector<Line>& lines, std::vector<Circle>& circles, std::vector<std::pair<P2, P2>>& chords) const;
   double gradient_seams(P2 lo, P2 hi, std::vector<Line>& lines, std::vector<Circle>& circles) const;
   double grain_seams(P2 lo, P2 hi, int level, std::vector<std::pair<P2, P2>>& chords) const;
   Rgba fill(double x, double y, int level) const;  // without the edge
+  Rgba lit(double x, double y, const lit::Beside& beside, bool pixels, int level) const;
+  // Of a paint of squares, the lines between them in a box; of more than there may be the result is as seams'.
+  double square_seams(P2 lo, P2 hi, std::vector<Line>& lines) const;
   Line line_through(P2 p, P2 q) const;  // of the paint's coordinates
   bool coordinate(double x, double y, double& t) const;
   double spread(double t) const;
@@ -90,6 +94,7 @@ class Shader {
 
   Rgba of_pixel(const std::array<double, 6>& next, P2 centre, int level) const;
   bool known(const std::array<double, 6>& next, P2 centre) const;
+  lit::Beside beside(const std::array<double, 6>& next, P2 centre, int level) const;
   // From the picture's coordinates to its own, about a pixel's centre.
   std::array<double, 6> next(P2 centre) const { return back_ ? next_to(*back_, centre) : std::array<double, 6>{1, 0, 0, 1, 0, 0}; }
 
@@ -108,6 +113,7 @@ class Shader {
   double ax_ = 0, ay_ = 0, a0_ = 0;                   // a Linear's coordinate: ax x + ay y + a0
   std::shared_ptr<const Ramp> ramp_;                  // and a Radial's: the stops' colours
   std::shared_ptr<const lit::Reader> lit_;            // a Field's and a Form's
+  std::shared_ptr<const Base> base_;                  // what a Form's lights lie on
   std::shared_ptr<const edge::Reader> edge_;          // of a fill that ends softly
 };
 

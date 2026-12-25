@@ -47,6 +47,9 @@ struct Contour {
   P2 start;
   std::vector<Segment> segments;
   bool closed = false;  // of a stroke: a join where it meets itself, no caps. A fill closes each contour
+  /// Of a stroke whose width varies: the share of it at the start and at every control point after it, 0 or more; between
+  /// a segment's ends it goes by the segment's own polynomial. Closed: the last is the first. Empty: 1 everywhere.
+  std::vector<double> widths{};
   bool operator==(const Contour&) const = default;
 };
 
@@ -123,7 +126,10 @@ struct Paint {
     bool keeps_width = true;
     bool operator==(const Field&) const = default;
   };
-  /// Light on a form (2026-12-24-c2-form-light-design.md, 1 and 2): `color`, and over it the lights.
+  /// Light on a form (2026-12-24-c2-form-light-design.md, 1, 2 and 6): `color`, or what `base` paints, and over it the
+  /// lights. With a base, b its colour at a point as light and s = min(1, 20 Y)^2 of b's luminance Y, that point has
+  /// shade (b + shade_sheen s) without a light, and a light `on_base` the colour factor (b + sheen s), both held to 1; it lies
+  /// on what is there as far as that covers. After the last light each colour is held to the alpha.
   struct Form {
     struct Piece {
       enum class Shape : std::uint8_t { Capsule, Swell, Picture };
@@ -143,16 +149,31 @@ struct Paint {
       std::vector<Stop> stops;
       Space space = Space::Encoded;
       bool premultiplied = false;
-      bool far = false, add = false;
+      bool far = false, add = false, on_base = false;
       double from = -0.5, to = 0.5, cut = 0, rim_from = 0, rim_to = 0, grain = 0;
       std::array<double, 3> lamp{};
       double at = 0, softness = 0, gain = 1, reach = 0;
+      std::array<double, 3> factor{1, 1, 1};  // as light
+      double sheen = 0;
+      double shadowed = 0;  // how much of a full shadow it has, 0 to 1
       bool operator==(const Light&) const = default;
+    };
+    // What takes the lamps from it (package.fbs FormPaint): capsules, in a space of their own. `place` leads from there to this
+    // form's, where a height is the square root of its area times as much and `rise` more. `alpha`: how much of it is there.
+    struct Caster {
+      std::vector<Piece> capsules;
+      std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+      double rise = 0, alpha = 1;
+      bool operator==(const Caster&) const = default;
     };
     std::vector<Piece> pieces;  // those that are there; without one, or without a light, it is `color`
     double melt = 0;
     std::vector<Light> lights;
     double stroke_reach = 0, stroke_share = 0;  // of the image's red and green, along the axes of the drawing at rest
+    std::array<double, 3> shade{1, 1, 1};  // as light
+    double shade_sheen = 0;
+    std::vector<Caster> casters;
+    double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0;  // a reach of 0 has no end, a softness of 0 a hard edge
     bool operator==(const Form&) const = default;
   };
   Kind kind = Kind::Solid;
@@ -170,6 +191,9 @@ struct Paint {
   std::array<double, 6> from_rest{1, 0, 0, 1, 0, 0};
   std::shared_ptr<const Field> field;
   std::shared_ptr<const Form> form;
+  // What a Form's lights lie on in place of `color`, whose alpha its own is multiplied by: any paint but a Soft and a Form. It
+  // reads what it reads as it would by itself; its `to_gradient` leads on from where this one's has led.
+  std::shared_ptr<const Paint> base;
   // A Linear's and a Radial's: how strongly `image`, all of whose alpha is 1, breaks up each way from one stop to the next, from
   // 0 to 1: at each point by g, the mean of its three colours, read smoothed. A share f of the way, after the spread, counts as 1/2 + (f - 1/2 + s (g - 1/2)) / (1 - s), kept in [0, 1]; for s = 1 as
   // the nearer of 0 and 1. `to_gradient` then leads to the drawing's coordinates and `from_rest` on, with a net or without,
@@ -284,7 +308,7 @@ inline bool Paint::operator==(const Paint& o) const {
     return std::tie(p.kind, p.color, p.stops, p.spread, p.space, p.premultiplied, p.to_gradient, p.from_rest, p.to_image, p.from, p.to, p.sigma, p.fade, p.bright, p.grain,
                     p.tinted, p.inverse, p.pixelated, p.pointwise, p.wrap);
   };
-  return rest(*this) == rest(o) && alike(source, o.source) && alike(net, o.net) && alike(image, o.image) && alike(field, o.field) && alike(form, o.form);
+  return rest(*this) == rest(o) && alike(source, o.source) && alike(net, o.net) && alike(image, o.image) && alike(field, o.field) && alike(form, o.form) && alike(base, o.base);
 }
 
 }  // namespace palladion::reference

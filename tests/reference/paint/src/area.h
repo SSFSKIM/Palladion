@@ -310,7 +310,7 @@ struct Ready {
     draws_of.resize(picture.regions.size());
     for (std::uint32_t d = 0; d < picture.draws.size(); ++d) {
       const Tilt* tilt = picture.draws[d].tilt < 0 ? nullptr : &tilts.at(std::size_t(picture.draws[d].tilt));
-      shaders.emplace_back(picture.draws[d], tilt ? near / tilt->large : near, picture.above_white, like ? &like->shaders[d] : nullptr, tilt ? &tilt->back : nullptr);
+      shaders.emplace_back(picture.draws[d], tilt ? near / tilt->large : near, like ? &like->shaders[d] : nullptr, tilt ? &tilt->back : nullptr);
       draws_of[picture.draws[d].region].push_back(d);
     }
   }

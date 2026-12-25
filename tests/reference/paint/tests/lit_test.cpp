@@ -188,6 +188,78 @@ TEST(Lit, StrokesOnATriangleThatHadNoAreaAreNamed) {
   EXPECT_THROW(b.draw(), Refused);
 }
 
+// Two lights that are as strong everywhere, over a paint of each kind: a laid one that takes the surface's colour, then an
+// added one.
+TEST(Lit, LightOnAGradientAnImageAndAField) {
+  const auto light = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+  const auto code = [](double v) { return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055; };
+  for (const int kind : {0, 1, 2, 3, 4}) {  // a gradient, one that is clear in part, squares of an image, a field, a gradient at rest
+    Box b;
+    const auto n = [&](double v) { return b.s.b.constant(v).id; };
+    const auto paint = b.s.form_paint(b.s.form({n(0), n(0), n(0), n(1)}, {S::FormPieceT{}}), {1, 0, 1});
+    const auto lamp = b.s.form_lamp({0, 0, 1}, 0, S::FormLampKind::Far);
+    b.s.base(lamp, P::FillColor, constant({0.8, 0.8, 0.8}));
+    b.s.base(paint, P::Shade, constant({0.7, 0.7, 0.7}));
+    b.s.base(paint, P::Opacity, constant({0.9}));
+    const auto all = [&](double alpha) { return b.s.stop_list({{0, {0, 0, 0}, alpha}, {1, {0, 0, 0}, alpha}}); };  // whose black doesn't count
+    for (const bool add : {false, true}) {
+      auto& l = *b.s.pkg->composition->nodes[b.s.form_light(paint, lamp, all(add ? 0.25 : 0.5))]->kind.AsFormLight();
+      l.on_base = true, l.add = add, l.strength = 1.5, l.power = 2, l.sheen = 0.1;
+    }
+    auto& t = *b.s.pkg->composition->nodes[paint]->kind.AsFormPaint();
+    t.shade_sheen = 0.2;
+    t.base = std::make_unique<S::PaintUseT>();
+    const auto place = [&](Six m) { t.base->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(m)); };
+    if (kind == 2) {
+      t.base->node = b.s.image_paint(image_data(2, 1, {51, 0, 0, 255, 204, 0, 0, 255}));
+      b.s.pkg->composition->nodes[t.base->node]->kind.AsImagePaint()->pixelated = true;
+      place({2, 0, 0, 2, -1, -1});
+    } else if (kind == 3) {
+      t.base->node = b.s.field_paint(b.dark_to_light(), {2, 2});
+      b.s.field_set(t.base->node, slope(1, 0, -1), {-10, 10});  // x
+      b.s.base(t.base->node, P::FieldSoftness, constant({2}));
+      place({1, 0, 0, 1, -1, -1});
+    } else {
+      const auto stops = kind == 1 ? b.s.stop_list({{0, {0, 0, 0}, 0.2}, {1, {1, 1, 1}, 1}}) : b.dark_to_light();
+      t.base->node = b.s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 0, 0});
+      place({2, 0, 0, 2, -1, 0});
+    }
+    if (kind == 4) {
+      // Black at the left and white at the right at rest, which is a quarter turned now: from the bottom up.
+      t.base->unit = S::PaintUnit::Rest;
+      b.s.lies_on(b.node, b.net({-1, -1, 1, -1, 1, 1, -1, 1}, {1, -1, 1, 1, -1, 1, -1, -1}, {0, 1, 2, 0, 2, 3}));
+    }
+    b.s.paint_with(b.node, true, paint, kind == 4 ? S::PaintUnit::Rest : S::PaintUnit::User);
+    const FlatFrame f = b.draw();
+    for (const auto [x, y] : {std::pair(-0.7, 0.1), std::pair(-0.45, -0.6), std::pair(0.2, 0.5), std::pair(0.6, -0.3)}) {
+      const At p = at(f, x, y);
+      const double own = kind == 2 ? (p.x < 0 ? 0.2 : 0.8) : ((kind == 4 ? p.y : p.x) + 1) / 2;
+      const double cover = 0.9 * (kind == 1 ? 0.2 + 0.8 * own : 1), c = light(own), bright = (kind == 2 ? 0.2126 : 1) * c;
+      const double s = std::pow(std::min(1.0, 20 * bright), 2);
+      const double shade = code(std::min(1.0, light(0.7) * (c + 0.2 * s))), lit = code(std::min(1.0, 1.5 * std::pow(light(0.8), 2) * (c + 0.1 * s)));
+      EXPECT_NEAR(p.v, cover * std::min(1.0, 0.5 * (shade + lit) + 0.25 * lit), 1.2e-3) << kind << " " << x << " " << y;
+    }
+  }
+}
+
+// Light that is added is held to what the paint covers once, after the last: one laid over it still sees what passed.
+TEST(Lit, AddedLightStaysWithinThePaint) {
+  Box b;
+  const auto n = [&](double v) { return b.s.b.constant(v).id; };
+  const auto paint = b.s.form_paint(b.s.form({n(0), n(0), n(0), n(1)}, {S::FormPieceT{}}), {0.6, 0.6, 0.6});
+  b.s.base(paint, P::Opacity, constant({0.5}));
+  const auto lamp = b.s.form_lamp({0, 0, 1}, 0, S::FormLampKind::Far);
+  const auto lay = [&](double c, double alpha, bool add) {
+    const auto l = b.s.form_light(paint, lamp, b.s.stop_list({{0, {c, c, c}, alpha}, {1, {c, c, c}, alpha}}));
+    b.s.pkg->composition->nodes[l]->kind.AsFormLight()->add = add;
+  };
+  lay(1, 0.9, true);
+  lay(0, 0.4, false);
+  b.s.paint_with(b.node, true, paint);
+  // 0.3 + 0.9 = 1.2 at the alpha 0.5; then 0.72 at 0.7.
+  EXPECT_NEAR(at(b.draw(), 0.3, 0.3).v, 0.7, 1e-6);
+}
+
 TEST(Lit, ABallUnderAFarLampAndANearOne) {
   const auto ball = [](Box& b) {
     S::FormPieceT piece;
@@ -232,6 +304,127 @@ TEST(Lit, ABallUnderAFarLampAndANearOne) {
     const At p = at(b.draw(), 0.1, -0.1);
     EXPECT_NEAR(p.v, 0.5, 1e-3);
   }
+}
+
+// ---- the shadow of one part on another --------------------------------------------------------------------
+// A white light on a black form that is flat at height 0, and one capsule that takes it away.
+struct Shaded : Box {
+  std::uint32_t paint, light, by;
+  S::FormPaintT& form_of() { return *s.pkg->composition->nodes[paint]->kind.AsFormPaint(); }
+  std::uint32_t n(double v) { return s.b.constant(v).id; }
+  /// `lamp`: a direction, or a place in the box's units. The caster's node lies as `place`, x and y scaled, its origin.
+  Shaded(std::array<double, 3> lamp, S::FormLampKind kind, std::array<double, 4> from, std::array<double, 4> to, double flat = 1,
+         std::array<double, 2> scale = {1, 1}, std::array<double, 3> origin = {0, 0, 0}, double shadowed = 1) {
+    S::FormPieceT flat_one;
+    flat_one.shape = S::FormShape::Swell;
+    paint = s.form_paint(s.form({n(0), n(0), n(0), n(1)}, {flat_one}), {0, 0, 0});
+    for (double& v : lamp) v *= 3;
+    light = s.form_light(paint, s.form_lamp(lamp, 0, kind), s.stop_list({{0, {1, 1, 1}}, {1, {1, 1, 1}}}));
+    s.base(light, P::LightShadowed, constant({shadowed}));
+    s.paint_with(node, true, paint);
+    S::FormPieceT body;
+    body.to = 1, body.flat = flat;
+    std::vector<std::uint32_t> marks;
+    for (const auto& m : {from, to})
+      for (const double v : m) marks.push_back(n(v));
+    by = s.group();
+    s.base(by, P::Scale, constant({3 * scale[0], 3 * scale[1], 1}));
+    s.base(by, P::Translation, constant({3 * origin[0], 3 * origin[1], 3 * origin[2]}));
+    s.cast(paint, by, s.form(marks, {body}));
+  }
+  /// What is taken of the light, in square units, and its middle.
+  Spot shade() {
+    FlatFrame f = draw();
+    for (int j = 0; j < f.height; ++j)
+      for (int i = 0; i < f.width; ++i) {
+        float& v = f.rgb[std::size_t(j * f.width + i) * 3];
+        v = std::max(std::fabs(i + 0.5 - 160), std::fabs(j + 0.5 - 90)) < 66 ? 1 - v : 0;
+      }
+    return spot(f);
+  }
+};
+constexpr auto kFar = S::FormLampKind::Far, kNear = S::FormLampKind::Near;
+
+TEST(Shadows, ABallsHardShadowHasItsPlaceAndSize) {
+  const auto is = [](Shaded&& b, double area, P2 middle, const char* what, double close = 2e-4) {
+    const Spot s = b.shade();
+    EXPECT_NEAR(s.area, area, close) << what;
+    EXPECT_NEAR(s.middle.x, middle.x, close) << what;
+    EXPECT_NEAR(s.middle.y, middle.y, close) << what;
+  };
+  constexpr double pi = std::numbers::pi;
+  {
+    const std::array<double, 4> ball{0, 0, 0.5, 0.2};
+    is({{0, 0, 1}, kFar, ball, ball, 1, {2, 0.5}, {0.3, -0.1, 0}}, pi * 0.04, {0.3, -0.1}, "squashed, under a lamp straight above it");
+  }
+  const std::array<double, 4> ball{0.2, -0.1, 0.3, 0.2};
+  is({{1, 0, 1}, kFar, ball, ball, 0.5}, pi * 0.2 * std::hypot(0.2, 0.1), {-0.1, -0.1}, "a flat one under a slanting light");
+  {
+    // As high over the form as its node, its own height and `raise` say, less the lift.
+    Shaded b{{1, 0, 1}, kFar, ball, ball, 0.5, {1, 1}, {0, 0, 0.1}};
+    b.form_of().casters[0]->raise = 0.15;
+    b.form_of().shadow_lift = 0.05;
+    is(std::move(b), pi * 0.2 * std::hypot(0.2, 0.1), {-0.3, -0.1}, "raised");
+  }
+  {
+    const std::array<double, 4> under{0.2, 0, 0.4, 0.2};
+    is({{0.2, 0, 1}, kNear, under, under}, pi * 0.125, {0.2, 0}, "a cone from a near lamp");  // sin 1/3, tan sqrt(1/8)
+  }
+  is({{0, 0, 1}, kFar, {-0.4, 0, 0.5, 0.2}, {0.4, 0, 0.9, 0.2}}, pi * 0.04 + 0.8 * 0.4, {0, 0}, "a limb from above");
+  {
+    // A lamp below a ball isn't shaded by it, nor one between the form and the ball.
+    const std::array<double, 4> high{0, 0, 0.8, 0.2};
+    EXPECT_NEAR((Shaded{{0, 0, -1}, kFar, high, high}.shade().area), 0, 1e-6);
+    EXPECT_NEAR((Shaded{{0, 0, 0.5}, kNear, high, high}.shade().area), 0, 1e-6);
+  }
+}
+
+TEST(Shadows, HowMuchOfTheLightIsTaken) {
+  {
+    // Its edge, the way from the form to its middle where it is round, and how much of it is there.
+    Shaded b{{0, 0, 1}, kFar, {-0.5, 0.1, 0.05, 0.3}, {0.5, 0.1, 0.05, 0.3}, 0.5, {1, 1}, {0, 0, 0}, 0.8};
+    b.form_of().shadow_softness = 0.2;
+    b.s.base(b.by, P::Opacity, constant({0.5}));
+    const FlatFrame f = b.draw();
+    for (const auto [x, y] : {std::pair(0.0, 0.1), std::pair(-0.2, 0.38), std::pair(0.3, -0.2), std::pair(0.4, 0.45), std::pair(0.7, 0.2)}) {
+      const At p = at(f, x, y);
+      const double d = std::hypot(std::max(std::fabs(p.x) - 0.5, 0.0), p.y - 0.1);
+      EXPECT_NEAR(p.v, 1 - 0.8 * 0.5 * std::clamp((0.3 - d) / 0.2 + 0.5, 0.0, 1.0) * (0.05 / 0.5 / 0.2), 1e-4) << x << " " << y;
+    }
+  }
+  {
+    // One that is smaller than its edge is soft.
+    const std::array<double, 4> ball{0, 0, 0.5, 0.05};
+    Shaded b{{0, 0, 1}, kFar, ball, ball};
+    b.form_of().shadow_softness = 0.2;
+    const At p = at(b.draw(), 0.05, 0);
+    EXPECT_NEAR(p.v, 1 - ((0.05 - std::hypot(p.x, p.y)) / 0.2 + 0.5) * 0.5, 1e-3);
+  }
+  {
+    // It ends with the way across the picture to where the light leaves the ball.
+    const std::array<double, 4> ball{0.4, 0, 0.5, 0.3};
+    Shaded b{{1, 0, 1}, kFar, ball, ball};
+    b.form_of().shadow_reach = 0.4;
+    const FlatFrame f = b.draw();
+    for (const auto [x, y] : {std::pair(-0.1, 0.0), std::pair(-0.05, 0.1), std::pair(-0.2, 0.05)}) {
+      const At p = at(f, x, y);
+      const double along = (0.9 - p.x) / std::sqrt(2), d2 = p.y * p.y + (p.x + 0.1) * (p.x + 0.1) / 2, way = (along - std::sqrt(0.09 - d2)) / std::sqrt(2);
+      EXPECT_NEAR(p.v, 1 - (0.4 - way) / 0.24, 1e-3) << x << " " << y;
+    }
+  }
+}
+
+TEST(Shadows, WithStrokesHalfTheWayToTheirMiddle) {
+  const std::array<double, 4> ball{0.1, -0.1, 0.5, 0.3};
+  Shaded b{{0, 0, 1}, kFar, ball, ball};
+  auto& t = b.form_of();
+  t.strokes = std::make_unique<S::PaintUseT>();
+  t.strokes->node = b.s.image_paint(image_data(1, 1, {255, 192, 128, 255}));
+  t.stroke_reach = 0.25;  // and a share of 0
+  const Spot s = b.shade();
+  EXPECT_NEAR(s.area, std::numbers::pi * 0.09, 0.01);
+  EXPECT_NEAR(s.middle.x, 0.1 - 0.125, 5e-3);
+  EXPECT_NEAR(s.middle.y, -0.1 - 0.125 * 64 / 127, 5e-3);
 }
 
 }  // namespace

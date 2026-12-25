@@ -5,13 +5,13 @@ pld_library(pld_reference_paint SOURCES src/outline.cpp src/image.cpp src/net.cp
 pld_library(pld_reference_paint_points SOURCES src/point_picture.cpp src/point_world.cpp PUBLIC_DEPS pld_reference_paint)
 
 pld_test(pld_reference_paint_test
-  SOURCES tests/random_picture.cpp tests/agree_test.cpp tests/world_test.cpp tests/slant_test.cpp
+  SOURCES tests/random_picture.cpp tests/agree_test.cpp tests/world_test.cpp tests/slant_test.cpp tests/widths_test.cpp
   DEPS pld_reference_paint_points LABELS reference)
 # The random pictures take most of the time: a family each, side by side.
-set_tests_properties(pld_reference_paint_test PROPERTIES ENVIRONMENT "GTEST_FILTER=-Agree.*:Blur.AnyPicture:World.Still:World.Moving:World.SoftEdges:Slant.Still:Slant.Moving:Slant.SoftEdges")
-foreach(family Agree.Fills Agree.Strokes Agree.Tilted Agree.TiltedPaints Agree.TiltedBlurs Agree.Streaks Agree.StreaksOfPaints Agree.Gradients Agree.Groups Agree.Images
-        Agree.OnNets Agree.Lit Agree.LitOnNets Agree.LitAndBlurred Agree.Edges Agree.Grain Agree.GrainOnNets Agree.BlurredEdges
-        Agree.BlurredImages Agree.Blurs Blur.AnyPicture World.Still World.Moving World.SoftEdges Slant.Still Slant.Moving Slant.SoftEdges)
+set_tests_properties(pld_reference_paint_test PROPERTIES ENVIRONMENT "GTEST_FILTER=-Agree.*:Blur.AnyPicture:World.Still:World.Moving:World.SoftEdges:World.Lit:Slant.Still:Slant.Moving:Slant.SoftEdges:Slant.Lit")
+foreach(family Agree.Fills Agree.Strokes Agree.Widths Agree.Tilted Agree.TiltedPaints Agree.TiltedBlurs Agree.Streaks Agree.StreaksOfPaints Agree.Gradients Agree.Groups Agree.Images
+        Agree.OnNets Agree.Lit Agree.LitOnNets Agree.LitPaints Agree.LitPaintsOnNets Agree.Shadows Agree.ShadowsOnNets Agree.LitAndBlurred Agree.Edges Agree.Grain Agree.GrainOnNets Agree.BlurredEdges
+        Agree.BlurredImages Agree.Blurs Blur.AnyPicture World.Still World.Moving World.SoftEdges World.Lit Slant.Still Slant.Moving Slant.SoftEdges Slant.Lit)
   add_test(NAME pld_reference_paint_${family} COMMAND pld_reference_paint_test --gtest_filter=${family})
   set_tests_properties(pld_reference_paint_${family} PROPERTIES LABELS reference)
 endforeach()

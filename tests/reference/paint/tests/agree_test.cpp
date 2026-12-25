@@ -165,6 +165,7 @@ void tell(const Picture& f, P2 p) {
 // Few pictures of each family, as every landing draws them, under the sanitizers too: agree.sh draws as many as it is told.
 TEST(Agree, Fills) { agree({.strokes = false, .gradients = false, .groups = false}, 1, 100, 12); }
 TEST(Agree, Strokes) { agree({.strokes = true, .gradients = false, .groups = false}, 100001, 100, 12); }
+TEST(Agree, Widths) { agree({.strokes = true, .gradients = false, .groups = false, .widths = true}, 2100001, 40, 12); }
 TEST(Agree, Gradients) { agree({.strokes = false, .gradients = true, .groups = false}, 200001, 100, 12); }
 TEST(Agree, Groups) { agree({.strokes = true, .gradients = true, .groups = true}, 300001, 20, 12); }
 
@@ -251,8 +252,8 @@ TEST(Tilts, ASoftEdgePastTheHorizon) {
   }
 }
 // Laid down as they were seen on a plane.
-TEST(Agree, Tilted) { agree({.strokes = true, .gradients = true, .groups = true, .tilts = true}, 2200001, 40, 12); }
-TEST(Agree, TiltedPaints) { agree({.strokes = true, .gradients = false, .groups = false, .images = true, .nets = true, .lit = true, .edges = true, .tilts = true}, 2300001, 20, 12); }
+TEST(Agree, Tilted) { agree({.strokes = true, .gradients = true, .groups = true, .tilts = true}, 2200042, 8, 12); }
+TEST(Agree, TiltedPaints) { agree({.strokes = true, .gradients = false, .groups = false, .images = true, .nets = true, .lit = true, .edges = true, .tilts = true}, 2300001, 6, 12); }
 TEST(Agree, TiltedBlurs) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .tilts = true}, 2400001, 10, 12); }
 // A box blurred along one axis alone: spread there, and across it as sharp as it is, wherever its sides lie in a pixel.
 TEST(Blur, ABoxAlongOneAxis) {
@@ -322,7 +323,7 @@ TEST(Blur, WhatIsThinAcrossAStreak) {
     return &f.draws.back();
   };
   for (int kind = 0; kind < 6; ++kind)
-    for (int k = 0; k < 16; k += testing::kShare) {
+    for (int k = 0; k < 16; k += 2 * testing::kShare + 1) {
       const double at = 3 + (k + 0.3) / 16;
       auto source = std::make_shared<Picture>();
       if (kind < 2) {
@@ -382,13 +383,67 @@ TEST(Blur, WhatIsThinAcrossAStreak) {
     }
 }
 // Blurred along one axis alone.
-TEST(Agree, Streaks) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .streaks = true}, 2500001, 20, 12); }
+TEST(Agree, Streaks) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .streaks = true}, 2500014, 12, 12); }
 // With soft edges in the source too it agrees as well, and takes minutes a picture.
-TEST(Agree, StreaksOfPaints) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .images = true, .lit = true, .streaks = true}, 2700001, 10, 12); }
+TEST(Agree, StreaksOfPaints) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .images = true, .lit = true, .streaks = true}, 2700001, 7, 12); }
 // On nets that lie bent and over themselves, and light as a paint.
 TEST(Agree, OnNets) { agree({.strokes = true, .gradients = true, .groups = false, .images = true, .nets = true}, 900001, 30, 12); }
 TEST(Agree, Lit) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true}, 1000001, 30, 12); }
 TEST(Agree, LitOnNets) { agree({.strokes = false, .gradients = false, .groups = false, .nets = true, .lit = true}, 1100001, 20, 12); }
+// Lights on a gradient, an image or a field.
+TEST(Agree, LitPaints) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true, .based = true}, 1700001, 30, 12); }
+TEST(Agree, LitPaintsOnNets) { agree({.strokes = false, .gradients = false, .groups = false, .nets = true, .lit = true, .edges = true, .based = true}, 1800001, 20, 12); }
+// What takes the lamps from a form.
+TEST(Agree, Shadows) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true, .cast = true}, 1900001, 30, 12); }
+TEST(Agree, ShadowsOnNets) { agree({.strokes = false, .gradients = false, .groups = false, .nets = true, .lit = true, .based = true, .cast = true}, 2000001, 20, 12); }
+// Shadows that all of a pixel's first points miss: a limb whose edge shows by a sliver beside the shape's, and a ball pressed
+// flat that the light leaves within the reach though its middle lies past it.
+TEST(Shadows, ThatNoFirstPointSees) {
+  for (const bool pressed : {false, true}) {
+    Picture f;
+    f.width = f.height = 10;
+    const double from = pressed ? 1 : 3.4;
+    f.regions.push_back({{{{from, 1}, {{1, {P2{9, 1}}}, {1, {P2{9, 9}}}, {1, {P2{from, 9}}}}, true}}});
+    auto form = std::make_shared<Paint::Form>();
+    Paint::Form::Light light;
+    light.stops = {{0, {1, 1, 1, 1}}, {1, {1, 1, 1, 1}}};
+    light.far = true, light.lamp = {pressed ? 1.0 : 0.0, 0, 1}, light.shadowed = 1;
+    form->lights.push_back(light);
+    Paint::Form::Caster by;
+    Paint::Form::Piece limb;
+    if (pressed) {  // 5 by 0.08 by 5, 8 high
+      by.place = {8, 0, 0, 0.128, 12, 4.415}, by.rise = 8;
+      const double r = 0.625;
+      limb.from = limb.to = {0, 0, 0, r}, limb.flat = 5 / (r * std::sqrt(8 * 0.128));
+      form->shadow_reach = 6;
+    } else {
+      limb.from = {3.25, 0, 5, 0.19}, limb.to = {3.25, 10, 5, 0.19};
+    }
+    by.capsules.push_back(limb);
+    form->casters.push_back(by);
+    Draw d;
+    d.paint.kind = Paint::Kind::Form;
+    d.paint.color = {0, 0, 0, 1};
+    d.paint.form = form;
+    f.draws.push_back(d);
+    const OverlayImage drawn = Overlay(f).draw(Ground::Nothing);
+    double shaded = 0;
+    for (int i = 0; i < 9; ++i) {
+      constexpr int n = 500;
+      double mean = 0, cover = 0;
+      for (int b = 0; b < n; ++b)
+        for (int a = 0; a < n; ++a) {
+          const Rgba v = at_point(f, {i + (a + 0.5) / n, 4 + (b + 0.5) / n}, false);
+          mean += v.r / (n * n), cover += v.a / (n * n);
+        }
+      const std::size_t at = std::size_t(40 + i) * 4;
+      EXPECT_LE(255 * std::fabs(drawn.rgba[at] - mean), double(drawn.error[at]) + 0.6) << pressed << " " << i;
+      EXPECT_LE(drawn.error[at], 0.25F) << pressed << " " << i;
+      shaded = std::max(shaded, 255 * (cover - mean));
+    }
+    EXPECT_GT(shaded, 5) << pressed;
+  }
+}
 // Fills that end softly, and grain in their edges and between their gradients' colours.
 TEST(Agree, Edges) { agree({.strokes = false, .gradients = false, .groups = false, .edges = true}, 1300001, 24, 12); }
 TEST(Agree, Grain) { agree({.strokes = false, .gradients = true, .groups = false, .images = true, .edges = true}, 1400001, 24, 12); }

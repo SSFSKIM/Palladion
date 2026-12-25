@@ -27,7 +27,7 @@ inline constexpr int kShare = 1;
 inline double most_spread(long n) { return std::max(1.25, std::sqrt(1.15 + 7.4 * std::sqrt(3.0 / double(std::max(n, 1L))))); }
 
 struct Wants {
-  bool strokes = true, gradients = true, groups = true, blurs = false, images = false, nets = false, lit = false, edges = false, tilts = false, streaks = false;
+  bool strokes = true, gradients = true, groups = true, blurs = false, images = false, nets = false, lit = false, edges = false, based = false, cast = false, widths = false, tilts = false, streaks = false;
 };
 Picture random_picture(std::uint64_t seed, const Wants& wants);
 

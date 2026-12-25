@@ -15,14 +15,17 @@ namespace palladion::reference::lit {
 struct Beside {
   double grain = 0.5;               // a Field's mean of three colours, a Form's blue
   std::array<double, 3> middle{};   // a Form's: the stroke's share of its middle's normal
+  P2 stroke;                        // that middle, in the form's space, and its height, where shadows ask for them
+  double stroke_height = 0;
+  Rgba base;                        // of the paint under its lights: its colour, or
+  double base_grain = 0.5;          // the grain that it takes itself
 };
 
 class Reader {
  public:
-  /// `above_white`: no sum of colours is held at white.
-  Reader(const Paint& paint, bool above_white);
-  /// Premultiplied and encoded, at a point of the drawing's coordinates now.
-  Rgba at(P2 p, const Beside& beside) const;
+  explicit Reader(const Paint& paint);
+  /// Premultiplied and encoded, at a point of the drawing's coordinates now. `base`: what a Form's paints there.
+  Rgba at(P2 p, const Beside& beside, const Rgba* base = nullptr) const;
   /// The image at a point of them; for the frame's pixel with its centre at (x, y), `m` leading from there to them.
   Beside beside(P2 p) const;
   Beside of_pixel(double x, double y, const std::array<double, 6>& m, int level) const;
@@ -44,8 +47,28 @@ class Reader {
   };
   // How a light stands at a point: its place among its stops, and the two that are held between 0 and 1 to make its share.
   struct State {
-    double place, strength, rim;
+    double place, strength, rim, shadow = 0;  // and what is taken of it
   };
+  // A caster's capsule where it is round (package.fbs FormPaint): `across` leads there from the form's space, a height h is
+  // (h - rise) / flat, and a length of there is one of the form's by the scale of the caster's place.
+  struct Round {
+    std::array<double, 6> across;
+    double rise, flat, alpha;
+    std::array<double, 3> a, b;
+    double ra, rb;
+  };
+  // What makes the shadow of one of a capsule's three balls, each held between 0 and 1: how far within its edge the way to the
+  // lamp passes, how far on that way, how near, and how large the ball is.
+  struct Ball {
+    double in, on, near, wide;
+    double nearer = 0;  // by how much `near` may be more where the way goes through its middle
+    double shadow() const;
+  };
+  struct States {
+    std::vector<State> lights;
+    std::vector<Ball> balls;  // by lamp that is shaded, by capsule, three of each
+  };
+  void balls(const std::array<double, 3>& p, const Paint::Form::Light& light, std::vector<Ball>& out) const;
   std::uint32_t triangle(P2 p) const { return net_ ? net_->triangle(p) : 0; }
   P2 rest(std::uint32_t k, P2 p) const { return net_ ? net_->rest(k, p) : p; }
   Where where(std::uint32_t k, P2 now, P2 rest) const;
@@ -55,14 +78,16 @@ class Reader {
   std::array<double, 6> to_image(P2 p, const std::array<double, 6>& m) const;
   void outline_small(P2 low, P2 high, const std::array<double, 6>& m, int level, std::vector<std::pair<P2, P2>>& chords, double& many) const;
   double field(P2 p, const Beside& beside) const;
-  void states(P2 p, const Beside& beside, std::vector<State>& out) const;
+  void states(P2 p, const Beside& beside, States& out) const;
 
   const Paint& paint_;
-  bool above_white_;
   std::optional<NetReader> net_;
   std::array<double, 6> back_{};       // from the paint's space to the drawing's
   std::vector<mix::Ramp> ramps_;       // a Field's one, or by light
   std::vector<std::vector<double>> bends_;  // the places of its stops
+  std::vector<Round> rounds_;
+  std::vector<std::size_t> shaded_;         // lights whose lamps are shaded, one of each lamp,
+  std::vector<std::ptrdiff_t> shades_;      // and by light which of these is its own, or -1
 };
 
 }  // namespace palladion::reference::lit
