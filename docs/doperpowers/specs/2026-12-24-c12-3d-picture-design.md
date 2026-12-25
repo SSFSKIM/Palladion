@@ -18,6 +18,7 @@ Asked for by the owner on 2026-12-24 ([below-package design](2026-12-11-below-pa
 - [x] (2026-12-24) Study 9: **one view, in the middle of the shutter. Section 2 changed accordingly and binds** (solids, fragments, tiles, what is stored).
 - [x] (2026-12-25) Study 13: many soft copies by one sorted pass of the raster. Light in Rec. 2020's primaries.
 - [x] (2026-12-25) One view timed in the engine for the first time; what new authors' lit shots cost; fine things in motion as the most common fault of a finished film.
+- [x] (2026-12-26) The owner on what a lit scene gets without a word: the new default light and the finish, both from the 52nd (sections 5 and 5a).
 - [ ] The other studies of section 9.
 
 ## 1. What it is for
@@ -297,6 +298,7 @@ A list entry per pixel and surface is the last resort, not the first form.
 3d-light's design stands: a surface is shaded once in a pixel, in compute, from the point that the solids give; shadows and sky by rays; shares apart from the light. Under one sun it costs about 1.7 ms of a blurred frame at 1080p today (sun 1.0, sky 0.7). This design adds:
 
 - **The automatic fill is measured at the build** (3d-light, for the 51st). The guessed one, from lux and areas, was twice too strong by day and too grey, the largest fault that `classroom` shows beside its converged picture. One traced colour for each lamp and the sky brings the median to 1.07 of the truth and eight of nine places within 0.64 to 1.3, and no frame costs more. *First pictures* of the form with four numbers a colour, read with the normal, at 64 places through the scene: 43 → 14 codes RMS against the exact picture in `classroom` by day, `diorama` 49 → 14, `gearbox` 22 → 16; traced in 0.15 to 0.3 s at the build. Where an author states suns alone, a weak even daylight comes with them. That is the smallest form of the light kept in cells (section 1) and stays as its fast form.
+- **The default light is the new one** (the owner, 2026-12-26, on the [director's reading](../ledgers/2026-12-25-c5-wide-set-read-by-a-director.md); from the 52nd): a scene whose author names no lamp gets one strong lamp from the left, a cool edge and little fill, as far lamps, over the measured fill, and other lights by name (`P.Scene(light="evening")`). A mathematical surface on a bare black page keeps "Clean on black", which the owner approved for it, until pictures show the new light better there. It changes how an old script without lamps looks, and that is meant.
 - A share is asked once for the frame, and a lamp that casts on nothing visible costs nothing.
 - **What light a layer needs.** *A plane* (card, pane, disc): lamps without shadow are smooth over it, so only the shadow is fine; its shares are asked in the plane's own coordinates, on cells of about 4 x 4 pixels and finer where a shadow's edge crosses, and kept from frame to frame while card, lamps and casters rest. *A small round thing:* one answer for sky and fill, and a few cells for the lamps; `forces` paid 25 ms a frame for one a pixel. *A glow* only sends light out: none. *A cloud:* its own shade in closed form toward the lamp, others' shadow by one ray, a share for each cell of 8 x 8.
 - Only a layer through which the eye still sees a noticeable part asks at all.
@@ -322,6 +324,7 @@ From `C4`'s [one camera](2026-12-23-c4-one-camera-design.md): the shutter first,
   - *What is transparent is asked by the same places as a layer of its own,* so a pane before or behind the focus is soft by its own disc and what stands behind it by its own.
   - *Rays through the lens* cost about 1.4 ms for each a pixel: for the highest preset, and for what neither depth shows.
 - **A glow** softens in closed form.
+- **Every lit 3D scene has a finish by default** (the owner, 2026-12-26; from the 52nd): slightly darker corners, a little more contrast and colour, a glow round the brightest places, fine grain. One word turns it off, one replaces it. Not on flat 2D, on drawings alone or on clean mathematics on black. So the storing below is the ordinary case of a lit film, and its time counts in the level *lit*.
 - **With a finish the fold ends in the composed light** (the fourth reason to store).
   - *The tone map stays in the fold.* By `I4` only the 3D's radiance goes through a look, before overlays and layers are laid on it; a label is mixed in encoded values over the finished scene. A tone map after the overlay would change a white label's colour as soon as any effect is on.
   - *The look doesn't change under a finish,* and a finish at strength zero gives the bytes of no finish. Colours up to white pass the last step unchanged, so a look that lifts 3D higher for the bloom could never be brought back, and a bloom that fades in would jump.
