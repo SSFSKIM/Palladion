@@ -18,3 +18,9 @@ target_include_directories(pld-scene-rays PRIVATE "${CMAKE_SOURCE_DIR}/cpp/rende
 target_link_libraries(pld-scene-rays PRIVATE pld_render_rays pld_rows pld_shapes pld_rays_check_shaders pld_exprnodes pld_coverage2d_node pld_motion_composite pld_package_source
   pld_gpu_trace pld_gpu_testkit GTest::gtest pld_gpu_test_guard)
 set_target_properties(pld-scene-rays PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# What a large mesh whose points are data over time costs. Run by hand (tests/posed_main.cpp).
+add_executable(pld-posed-rays tests/posed_main.cpp)
+target_include_directories(pld-posed-rays PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests" "${CMAKE_SOURCE_DIR}/cpp/render/shapes/tests")
+target_link_libraries(pld-posed-rays PRIVATE pld_render_rays pld_rows pld_shapes pld_rays_check_shaders pld_exprnodes pld_coverage2d_node pld_motion_composite
+  pld_gpu_trace pld_gpu_testkit GTest::gtest pld_gpu_test_guard)
+set_target_properties(pld-posed-rays PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
