@@ -1727,6 +1727,9 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::ShaderElement:
     case S::PropertyId::ShaderReach:
     case S::PropertyId::SampleTime:
+    case S::PropertyId::LampRadius:
+    case S::PropertyId::ConeAngle:
+    case S::PropertyId::ConeSoftness:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -2054,6 +2057,9 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::ShaderElement:
     case S::PropertyId::ShaderReach:
     case S::PropertyId::SampleTime:
+    case S::PropertyId::LampRadius:
+    case S::PropertyId::ConeAngle:
+    case S::PropertyId::ConeSoftness:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:

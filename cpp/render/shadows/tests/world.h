@@ -146,7 +146,12 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     const auto chunks = view3d::chunk_draws(*frame.producers.view);
     std::ranges::fill(f.glass_lo, -1e30f), std::ranges::fill(f.glass_hi, 1e30f);  // asked everywhere: it is what the box is checked by
     f.solid = v.taken.words.empty() || c.nodes[0]->inputs.at(1).size() == 2;
-    put_after(d, frame.producers.view.get(), ask->step, v.taken, v.m, chunks, nullptr, f, c.stream[0].data());
+    const std::size_t more = put_after(d, frame.producers.view.get(), ask->step, v.taken, v.m, chunks, nullptr, f, c.stream[0].data());
+    if (const auto in = insides(*d.scene3, {lamps.begin(), lamps.begin() + std::min<std::size_t>(lamps.size(), kNodeLamps)}); !in.empty()) {
+      f.insides = U(sizeof f + more);
+      std::memset(c.stream[0].data() + f.insides, 0, insides_bytes(d.scene3->draw_count));
+      put_insides(in, c.stream[0].data() + f.insides);
+    }
     std::memcpy(c.stream[0].data(), &f, sizeof f);
     Looks l{};
     const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));
@@ -157,7 +162,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     for (std::size_t j = 0; j < lamps.size() && j < 8; ++j) {
       const auto& lamp = d.scene3->lamps[lamps[j]];
       const auto& v = lamp.value.at(ask->step);
-      const double area = lamp.kind == schema::LightKind::Rectangle ? double(lamp.width) * lamp.height * M_PI * (lamp.two_sided ? 2 : 1) : 1;
+      const double area = lamp.kind == schema::LightKind::Rectangle ? double(lamp.width) * lamp.height * M_PI * (lamp.two_sided ? 2 : 1) : lamp.kind == schema::LightKind::Ball ? 4 * M_PI : 1;
       for (int k = 0; k < 3; ++k) l.light[j][k] = float(v.color[k] * v.strength * exposure / area);
     }
     std::byte* to = c.stream[1].data();

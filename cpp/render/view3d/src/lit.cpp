@@ -22,13 +22,16 @@ std::vector<U> casting_lamps(const scene::Scene3& s) {
   for (U k = 0; k < s.lamps.size(); ++k) {
     const scene::Lamp& l = s.lamps[k];
     const bool shines = std::ranges::any_of(l.value.values, [](const auto& v) { return !ir::same_light(v, scene::LampValue{}); });
-    if (l.casts_shadows && shines && (l.kind == schema::LightKind::Directional || l.kind == schema::LightKind::Rectangle)) out.push_back(k);
+    if (l.casts_shadows && shines && ir::is_lamp(l.kind)) out.push_back(k);
   }
   return out;
 }
 
+bool has(const scene::Scene3& s, schema::LightKind kind) {
+  return std::ranges::any_of(s.lamps, [&](const scene::Lamp& l) { return l.kind == kind; });
+}
 bool has_panel(const scene::Scene3& s) {
-  return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind == schema::LightKind::Rectangle; });
+  return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind != schema::LightKind::Directional; });
 }
 bool needs_lit(const scene::Scene3& s) {
   return has_panel(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
@@ -65,6 +68,7 @@ struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces
   Round around[2];
 };
 static_assert(sizeof(FrontLit) == kFrontWords * sizeof(Bytes));
+constexpr U kCone = 1u << 7;   // of Lit::kinds: a ball is held to a cone
 constexpr U kFront = 1u << 8;  // of Lit::kinds: its class 0, and the next bit its class 1
 
 // The classes whose nearest surfaces the frame has, in order: a product each in the port.
@@ -111,7 +115,7 @@ std::string refusal(const SizeContext& c, const FrameData& f) {
 }
 
 std::string needed(const FrameData& f) {
-  return has_panel(*f.source->scene3) ? "tier1.lamps: a Rectangle light is drawn where shadows are, by engine.lit3d alone" : "";
+  return has_panel(*f.source->scene3) ? "tier1.lamps: a Rectangle or a Ball light is drawn where shadows are, by engine.lit3d alone" : "";
 }
 
 namespace {
@@ -142,10 +146,15 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
     const auto& d = step.lightDir[l];
     const auto& e = step.lightE[l];
     const scene::Lamp& of = f.source->scene3->lamps[l];
+    // Where it stands: at a step at which it is out, as in the mean of the steps, where it was or will be.
+    const scene::LampValue* v = &of.value.at(std::min(light, f.view3d.steps3d - 1));
+    if (ir::same_light(*v, scene::LampValue{})) v = &*std::ranges::find_if_not(of.value.values, [](const auto& x) { return ir::same_light(x, scene::LampValue{}); });
+    const light::Vec3 much{e[0], e[1], e[2]};
     const light::LampRecord lamp =
-        of.kind == schema::LightKind::Rectangle
-            ? light::rectangle(of.value.at(std::min(light, f.view3d.steps3d - 1)).place, of.width, of.height, of.two_sided, {e[0], e[1], e[2]}, 1, 1)
-            : light::directional({d[0], d[1], d[2]}, {e[0], e[1], e[2]}, 1, of.angular_size, 1);
+        of.kind == schema::LightKind::Rectangle ? light::rectangle(v->place, of.width, of.height, of.two_sided, much, 1, 1)
+        : of.kind == schema::LightKind::Ball
+            ? light::ball(v->at, v->radius, {-v->direction[0], -v->direction[1], -v->direction[2]}, v->angle, v->softness, much, 1, 1)
+            : light::directional({d[0], d[1], d[2]}, much, 1, of.angular_size, 1);
     std::memcpy(to, &lamp, sizeof lamp);
     to += sizeof lamp;
   }
@@ -160,7 +169,11 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   };
   Lit lit;
   lit.camera = camera, lit.lamps = f.view3d.lights;
-  if (has_panel(*f.source->scene3)) lit.kinds |= 1u << light::kRectangle;
+  if (has(*f.source->scene3, schema::LightKind::Rectangle)) lit.kinds |= 1u << light::kRectangle;
+  if (has(*f.source->scene3, schema::LightKind::Ball)) lit.kinds |= 1u << light::kSphere;
+  const auto cone = [](const scene::LampValue& v) { return v.direction != scene::Vec3{}; };
+  if (std::ranges::any_of(f.source->scene3->lamps, [&](const scene::Lamp& l) { return l.kind == schema::LightKind::Ball && std::ranges::any_of(l.value.values, cone); }))
+    lit.kinds |= kCone;
   if (!f.view3d.around.empty()) lit.kinds |= 1u << light::kSky;
   const auto& in = c.nodes.front()->inputs;
   const auto surfaces = [&](U port, U k) {

@@ -57,7 +57,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     s.width = widthInPixel(s.width, 0.0, spread);
 #endif
     const Arriving arriving = { lit->shares, f, p, leans };
-    return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, open, arriving)), 1.0);
+    return float4(roundHalf3(litLight(lit, s, f.flat, SHADED->step[0].env.rgb, open, arriving)), 1.0);
 }
 
 // The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And the

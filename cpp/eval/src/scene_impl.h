@@ -680,6 +680,8 @@ struct NodePrep : SourcePrep {
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
   float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;
+  std::int32_t stands_in = -1;  // a Ball's, a node; or -1
+  bool houses = false;          // some Ball stands in the node
   FillSurfaces surfaces;  // a Fill's
   struct {
     S::DensityKind kind = S::DensityKind::Ball;

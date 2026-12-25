@@ -251,11 +251,13 @@ class Reader {
         const std::string at = path + ".values[" + std::to_string(k) + "]";
         const S::Vec3f* direction = need(v.direction(), at + ".direction");
         const S::Vec3f* color = need(v.color(), at + ".color");
-        const bool panel = r.kind == S::LightKind::Rectangle;
-        if (!direction || !color || (panel && !need(v.place(), at + ".place"))) return std::nullopt;
+        const bool panel = r.kind == S::LightKind::Rectangle, ball = r.kind == S::LightKind::Ball;
+        if (!direction || !color || (ball && !need(v.at(), at + ".at")) || (panel && !need(v.place(), at + ".place"))) return std::nullopt;
         if (!panel && v.place()) return fail(at + ".place: present on a lamp that is no Rectangle"), std::nullopt;
-        r.value.values.push_back({vec(*direction), panel ? mat(*v.place()) : Mat4{}, vec(*color), v.strength()});
+        if (!ball && v.at()) return fail(at + ".at: present on a lamp that is no Ball"), std::nullopt;
+        r.value.values.push_back({vec(*direction), panel ? mat(*v.place()) : Mat4{}, vec(*color), v.strength(), ball ? vec(*v.at()) : Vec3{}, v.radius(), v.angle(), v.softness()});
       }
+    if (l.stands_in()) r.stands_in.assign(l.stands_in()->begin(), l.stands_in()->end());
     if (!within(r.value, l.steps(), path)) return std::nullopt;
     return r;
   }
@@ -552,9 +554,10 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         if (l.kind == S::LightKind::Rectangle) value->place = std::make_unique<S::Mat4f>(mat4f(v.place));
         value->color = vec3f(v.color);
         value->strength = v.strength;
+        if (l.kind == S::LightKind::Ball) value->at = vec3f(v.at), value->radius = v.radius, value->angle = v.angle, value->softness = v.softness;
         lamp->values.push_back(std::move(value));
       }
-      lamp->steps = l.value.steps;
+      lamp->steps = l.value.steps, lamp->stands_in = l.stands_in;
       s.tier1->lamps.push_back(std::move(lamp));
     }
     if (!t->sky.dark()) {

@@ -93,6 +93,61 @@ TEST(ShadowsGpu, BlockersOfKnownShapeTakeWhatTheyCover) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Balls: one far enough to be a disc, one so near and large that it fills a quarter of the floor's sky, one of no size, one
+// under a cone; behind a plate, and behind glass.
+TEST(ShadowsGpu, ABallsShadowIsWhatHidesIt) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const Box small{{.1f, .05f, .3f}, {.12f, .2f, 1e-4f}}, glass{{-.3f, .1f, .2f}, {.3f, .25f, 1e-4f}, .4f};
+  const std::vector<scene::Lamp> lamps{ball({.3f, -.2f, 2}, .1f), ball({-.2f, 0, .9f}, .5f), ball({.5f, .3f, .8f}, 0)};
+  for (const std::vector<Box>& plates : {std::vector{small}, {small, glass}}) {
+    std::vector<scene::Draw3> draws{box(kFloor)};
+    for (const Box& p : plates) draws.push_back(box(p));
+    const auto d = above(draws, lamps);
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    for (U j = 0; j < lamps.size(); ++j) {
+      const CastLamp l = cast_lamp(lamps[j], 0);
+      const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return left(plates, at, v); }, 64); }, j);
+      std::printf("[shadows] %zu plates, a ball of %.2f m: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", plates.size(), lamps[j].value.values[0].radius, o.mean, o.worst, o.pixels, o.half);
+      EXPECT_LT(o.mean, .01);
+      EXPECT_LT(o.worst, j == 2 ? 1.01 : .25);  // a point's edge falls inside a pixel
+      if (j != 2 || plates.size() > 1) EXPECT_GT(o.half, j == 0 && plates.size() == 1 ? 10u : 100u);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A lamp in a box of its own, solid or glass: the box is in no way of this lamp's light and in that of another, and a plate
+// beyond it is in both.
+TEST(ShadowsGpu, WhatALampStandsInTakesNoneOfItsLight) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 320, w.ask->height = 180;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const Box plate{{.4f, .1f, .3f}, {.2f, .2f, 1e-3f}};
+  for (const float alpha : {1.f, .5f}) {
+    Box shade{{0, 0, 1}, {.2f, .2f, .2f}, alpha}, second{{0, .1f, .7f}, {.1f, .05f, .02f}, alpha};
+    std::vector<scene::Lamp> bare{ball({0, 0, 1}, .05f), sun({.2f, .1f, 1}, .02f)};
+    ASSERT_NO_FATAL_FAILURE(w.frame(above({box(kFloor), box(plate)}, bare), resources(), formulas(above({}, {}))));
+    const auto want = w.seen;
+    bare[0].stands_in = {1, 2};
+    ASSERT_NO_FATAL_FAILURE(w.frame(above({box(kFloor), box(shade), box(second), box(plate)}, bare), resources(), formulas(above({}, {}))));
+    U floor = 0, dark = 0;
+    double most = 0;
+    for (std::size_t k = 0; k < want.size(); ++k) {
+      if (std::abs(want[k].arrives[3] - 20) > .001f || std::abs(w.seen[k].arrives[3] - 20) > .001f) continue;
+      ++floor, most = std::max(most, double(std::abs(want[k].arrives[0] - w.seen[k].arrives[0])));
+      dark += w.seen[k].arrives[1] < want[k].arrives[1] - .2f;
+    }
+    std::printf("[shadows] a ball in a box of alpha %.1f: %.3f off at most what it gives without, of %u; %u pixels of the sun's light it takes\n", alpha, most, floor, dark);
+    EXPECT_LT(most, .04);
+    EXPECT_GT(dark, 500u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 /// How often two pictures' first lamps differ by more than a rounding.
 double differs(const std::vector<Seen>& a, const std::vector<Seen>& b) {
   std::size_t n = 0;

@@ -66,6 +66,14 @@ CastLamp cast_lamp(const scene::Lamp& l, std::size_t step) {
     y = cross(x, away);
     // Not nothing: an edge without a width is one that nobody looks for.
     out.half_u = out.half_v = float(std::max(std::tan(double(l.angular_size) / 2), 1e-5));
+  } else if (l.kind == schema::LightKind::Ball) {
+    out.kind = 3;
+    away = unit({-double(v.direction[0]), -double(v.direction[1]), -double(v.direction[2])});
+    if (v.direction == scene::Vec3{}) away = {0, 0, -1};
+    x = unit(cross(away, std::abs(away[2]) < .999 ? D3{0, 0, 1} : D3{1, 0, 0}));
+    out.half_u = out.half_v = v.radius;
+    y = {v.angle < float(2 * std::numbers::pi) ? 2 * std::sin(double(v.angle) / 4) : 2.01, 0, 0};
+    for (int k = 0; k < 3; ++k) out.at[k] = v.at[k];
   } else {
     const auto column = [&](int k) { return D3{v.place[4 * k], v.place[4 * k + 1], v.place[4 * k + 2]}; };
     out.kind = l.two_sided ? 2 : 1;
@@ -88,7 +96,10 @@ void put_lamps(const scene::FrameDescription& d, const Asked& a, Frame& f) {
   for (std::uint32_t m = 0; m < kMoments; ++m) {
     const std::uint32_t shown = rays::moment_step(m, steps);
     if (a.whole || shown == a.step) f.mask |= 1u << m;
-    for (std::size_t j = 0; j < a.lamps.size(); ++j) f.lamp[m][j] = cast_lamp(d.scene3->lamps[a.lamps[j]], a.whole ? shown : a.step);
+    for (std::size_t j = 0; j < a.lamps.size(); ++j) {
+      f.lamp[m][j] = cast_lamp(d.scene3->lamps[a.lamps[j]], a.whole ? shown : a.step);
+      if (!d.scene3->lamps[a.lamps[j]].stands_in.empty()) f.lamp[m][j].inside = 1u << j;
+    }
   }
   // Those of the view's own middle first: what a surface faces is asked of them.
   f.turning = 0;
@@ -96,6 +107,21 @@ void put_lamps(const scene::FrameDescription& d, const Asked& a, Frame& f) {
 }
 
 static_assert(std::size(kPoints4) == kPoints);
+std::vector<std::array<std::uint32_t, 2>> insides(const scene::Scene3& s, const std::vector<std::uint32_t>& lamps) {
+  std::vector<std::array<std::uint32_t, 2>> out;
+  for (std::size_t j = 0; j < lamps.size(); ++j)
+    for (const std::uint32_t draw : s.lamps[lamps[j]].stands_in) {
+      const auto at = std::ranges::find(out, draw, [](const auto& e) { return e[0]; });
+      if (at != out.end()) (*at)[1] |= 1u << j;
+      else out.push_back({draw, 1u << j});
+    }
+  return out;
+}
+std::size_t insides_bytes(std::uint32_t draws) { return (std::size_t(draws) * 4 + 15) / 16 * 16; }
+void put_insides(std::span<const std::array<std::uint32_t, 2>> of, std::byte* to) {
+  for (const auto& [draw, bits] : of) std::memcpy(to + 4 * std::size_t(draw), &bits, 4);
+}
+
 void put_points(Frame& f) {
   for (std::uint32_t k = 0; k < kPoints; ++k) {
     const std::uint32_t(&p)[5] = kPoints4[k];

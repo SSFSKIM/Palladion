@@ -169,7 +169,7 @@ const view3d::FrameData& view_of(const void* frame) {
 // What Frame and all that follows it come to.
 A values_room(const Node& n, const void* frame) {
   const auto& d = *regions::FrameContext::from(frame).description;
-  return sizeof(Frame) + after_bytes(some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, some_moves(n) ? movers(d, n.params[kStep].u) : Movers{},
+  return sizeof(Frame) + (insides(*d.scene3, asked_of(*d.scene3, n).lamps).empty() ? 0 : insides_bytes(d.scene3->draw_count)) + after_bytes(some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, some_moves(n) ? movers(d, n.params[kStep].u) : Movers{},
                                      some_moves(n) ? view3d::chunk_draws(view_of(frame)).size() : 0);
 }
 
@@ -212,8 +212,13 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
     // takes most of the light would leave the picture half as far off again (perf/tools/shadows), and gain a tenth.
     if (taken.at_most(view3d::takes(1 - kClear))) f.apart = kGlassRays;
   }
-  const A more = some_moves(n) ? put_after(d, &view, a.step, taken, movers(d, a.step), view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data())
+  A more = some_moves(n) ? put_after(d, &view, a.step, taken, movers(d, a.step), view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data())
                                : put_after(d, &view, a.step, taken, {}, {}, nullptr, f, c.stream[0].data());
+  if (const auto in = insides(*d.scene3, a.lamps); !in.empty()) {
+    f.insides = U(sizeof f + more), more += insides_bytes(d.scene3->draw_count);
+    std::memset(c.stream[0].data() + f.insides, 0, insides_bytes(d.scene3->draw_count));
+    put_insides(in, c.stream[0].data() + f.insides);
+  }
   std::memcpy(c.stream[0].data(), &f, sizeof f);
   return sizeof f + more;
 }
@@ -429,6 +434,10 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
     std::memcpy(values.data(), f.lamp, sizeof f.lamp);
     std::memcpy(values.data() + sizeof f.lamp, &f.mask, 4);
     std::memcpy(values.data() + sizeof f.lamp + 4, &f.lamps, 4);
+    if (const auto in = insides(*d.scene3, a.lamps); !in.empty()) {
+      const auto* bytes = reinterpret_cast<const std::uint8_t*>(in.data());
+      values.insert(values.end(), bytes, bytes + in.size() * sizeof in[0]);
+    }
     std::vector<Value> params{Value::of(hash_of(values.data(), values.size())), Value::of(through),
                               Value::u32(first), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::of(moving), Value::boolean(through != ir::Hash{})};
     if (!taken) {

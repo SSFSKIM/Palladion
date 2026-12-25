@@ -6,14 +6,17 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <numbers>
 #include <span>
 #include <vector>
+
+#include "palladion/ir/schema.h"
 
 namespace palladion::ir {
 
 /// The real sun's disc, radians across: Light.angular_size where none is stated.
 inline constexpr double kSunAngularSize = 0.0093;
-/// The most suns and rectangles that shine in one frame, whether they cast shadows or not.
+/// The most lamps that shine in one frame, whether they cast shadows or not.
 inline constexpr std::uint32_t kMostLamps = 8;
 
 /// A lamp's light at one shutter step (snapshot.fbs LampValue).
@@ -21,7 +24,32 @@ struct LampValue {
   std::array<float, 3> direction{};  // a Directional's: unit, towards the light
   std::array<float, 16> place{};     // a Rectangle's: local -> view-relative world, column-major
   std::array<float, 3> color{};      // linear
-  float strength = 0;                // lux of a Directional, lumens of a Rectangle
+  float strength = 0;                // lux of a Directional, lumens of a Rectangle or a Ball
+  std::array<float, 3> at{};         // a Ball's: its middle, view-relative; and in metres
+  float radius = 0;
+  float angle = 0, softness = 0;     // of the cone about -direction: radians, all of it, and the share of that at its rim
+};
+
+/// Whether a kind is a lamp: light from somewhere, which can be in shadow; the other kinds come from all round.
+constexpr bool is_lamp(schema::LightKind k) {
+  return k == schema::LightKind::Directional || k == schema::LightKind::Rectangle || k == schema::LightKind::Ball;
+}
+
+/// The cone of a Ball (package.fbs ConeAngle): of its light, `at(cosine)` goes along a way that lies so far from its axis. It is
+/// even up to `inner` and nothing past `outer`, and between them a smooth step over the cosine.
+struct Cone {
+  double inner = -1, outer = -1;  // cosines
+  static Cone of(double angle, double softness) {
+    const double half = std::clamp(angle, 0.0, 2 * std::numbers::pi) / 2;
+    return {std::cos((1 - std::clamp(softness, 0.0, 1.0)) * half), half < std::numbers::pi ? std::cos(half) : -1};
+  }
+  double at(double cosine) const {
+    if (std::max(cosine, -1.0) >= inner) return 1;
+    const double t = std::max((cosine - outer) / (inner - outer), 0.0);
+    return t * t * (3 - 2 * t);
+  }
+  /// Of all the light, how much leaves it.
+  double share() const { return (2 - inner - outer) / 4; }
 };
 
 /// The sky's radiances at one step; the same three for a constant environment.
