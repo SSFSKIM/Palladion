@@ -171,6 +171,7 @@ class Figure(Posable, SpaceHandle):
         F = self.plain = name if isinstance(name, Plain) else Plain(name)
         self._speaks(F._controls)
         self._parts: dict[str, Part] = {}
+        self._off = ()  # what its hands go round (`keep_off`)
         self.rig = rigs.Rig(b"", {}, (), key="rig")
         node = Group(self.rig, key=key, type_name="Figure")
         self.meshes = [n for n in F.file.skins.meshes if n not in F.card.hidden]
@@ -232,6 +233,7 @@ class Figure(Posable, SpaceHandle):
         of the scene is where it is at this line of the script."""
         here = copy.copy(self.plain)
         here._standing(*self._stands_at())
+        here.keeps_off = self._kept_off()
         for value in ("alive", "blinking"):
             how.setdefault(value, float(now([current_value(getattr(self, value))], f"{value} of a figure")[0]))
         return here.act(poses, **how)
@@ -239,6 +241,26 @@ class Figure(Posable, SpaceHandle):
     def words(self) -> str:
         """What poses may say of it: `print(girl.words())`."""
         return self.plain.words()
+
+    # -- what is in its way ------------------------------------------------------------------
+    def keep_off(self, *things) -> Figure:
+        """Its hands go round these things, over the nearest edge, instead of through them: `girl.keep_off(table)`. Each is taken for the box about it, as it
+        stands at the line of an act. It holds for the acts after this line, and `girl.keep_off()` ends it."""
+        for thing in things:
+            if not hasattr(thing, "get_zenith"):
+                raise TypeError(f"keep_off: a thing of the scene, a table or a shelf, not {thing!r}")
+        self._itself._off = things
+        return self
+
+    def _kept_off(self) -> list:
+        """The boxes about the things that its hands go round: the middle, the box's own ways and half its size, in the scene."""
+        out = []
+        for thing in self._itself._off:
+            half = Goal(thing).across()
+            if half is None:
+                raise ValueError(f"keep_off: how large {thing!r} is isn't known at this line")
+            out.append((np.asarray(goal_now(Goal(thing)), float), np.eye(3), np.asarray(half)))
+        return out
 
     # -- light on it -----------------------------------------------------------------------
     def lamp(self, view, illuminance: float = 5.0, *, side: float = lamps.SIDE, above: float = lamps.ABOVE, away: float | None = None, size=None, color="#ffe3c4",
@@ -412,7 +434,7 @@ class Figure(Posable, SpaceHandle):
             if ("gaze", "at") in says:
                 seen.append((float(t), says.pop(("gaze", "at"))))
         stops = [t for t, _, _ in takes]
-        through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, stops=stops)  # noqa: E731
+        through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, there=self._there_here, stops=stops, off=self._kept_off())  # noqa: E731
         steps = self._through_hands(plain, takes, start, through, overlap, when) if takes or self._in_hands(start, when) else {}
         ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps
         if not seen and not blinks:
@@ -645,6 +667,11 @@ class Figure(Posable, SpaceHandle):
             return self.plain._place_now(goal)
         A, b = self._stands_at()
         return np.linalg.solve(A, np.asarray(self._goal_now(goal, {}), float) - b)
+
+    def _there_here(self, p):
+        """Where a point of the figure's own space is in the scene, at this line of the script."""
+        A, b = self._stands_at()
+        return A @ np.asarray(p, float) + b
 
     def _goal_now(self, goal: Goal, lies: dict):
         """Where a goal in the scene is at this line of the script, for the hand that is on it or for a look."""

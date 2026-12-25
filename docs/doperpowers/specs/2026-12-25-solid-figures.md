@@ -202,7 +202,7 @@ Rain's eight seconds are the first proof, not the measure, and the lamp shows th
 ## Open
 
 - In a timeline written as one (`scene.timeline = ...`, no plays) an act after another ends up to 5 mm from its last pose: it doesn't know how the one before leaned (`figures/tests/test_ways_to_act.py`, the one way that is expected to fail). Acts that are played are exact.
-- A hand goes through a table that lies on its way. Now an author leads it round by two poses; better a figure that knows what to keep off.
+- What a figure keeps off (`girl.keep_off(table)`, `round_box`) is a box as it stands at the act's line, for its hands alone: a lower arm may still go through an edge.
 - Weight: a creature that rears, charges or lands has only what its author says of hips and feet. Steps come with walking.
 - Colours by a model's points are left out, with a word about it.
 

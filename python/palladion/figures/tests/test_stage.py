@@ -531,3 +531,20 @@ def test_one_changes_hands_with_two_things(file, pld_ir, tmp_path):  # noqa: F81
     s.play(P.Act(girl, {.8: L(cup, holds=cup), 1.4: L((.2, -.4, 1.3))}))
     assert np.allclose(pen.get_center(), (-.2, -.4, 1.3), atol=1e-2)
     _ends(s, cup, (.2, -.4, 1.3), tmp_path, pld_ir)
+
+
+def test_hands_keep_off_a_table_of_the_scene(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    girl.shift((1, .2, 0)).rotate(.5, axis=(0, 0, 1))
+    A, b = girl._stands_at()
+    at = lambda p: tuple(float(v) for v in A @ np.array(p, float) + b)  # noqa: E731
+    table = P.Box(1.6, .64, .04).move_to(at((0, -.62, .98)))
+    s.add(girl, table)
+    girl["right hand"]
+    assert girl.keep_off(table) is girl
+    s.play(P.Act(girl, {0: {"right hand": {"at": at((-.18, -.16, .84)), "with": "wrist"}}, 1.2: {"right hand": {"at": at((-.2, -.45, 1.03)), "with": "wrist"}}}))
+    p = spots(values(s, tmp_path, pld_ir), girl, "right hand") @ A.T + b
+    inside = (np.array([.8, .32, .02]) + .03 - np.abs(p - np.array(table.get_center()))).min(1)
+    assert inside.max() < .021 and np.linalg.norm(p[-1] - at((-.2, -.45, 1.03))) < .03  # it lies on the table at the end
+    with pytest.raises(TypeError, match="keep_off: a thing of the scene"):
+        girl.keep_off((1, 2, 3))

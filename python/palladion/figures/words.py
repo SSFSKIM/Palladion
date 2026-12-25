@@ -121,6 +121,8 @@ class Goal:
     """A place that a hand goes to or a gaze: a name of the figure's own (`"mouth"`), a point of the scene, a thing of the scene, which it goes on
     being on wherever that goes, or what gives a point for seconds. `on`: the limb that is put there, if it isn't looked at."""
 
+    passes = False  # whether a hand only comes by it, on its way round a thing
+
     def __init__(self, at, on: str | None = None):
         from palladion.expr import Expr
 

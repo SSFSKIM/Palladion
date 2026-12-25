@@ -63,6 +63,7 @@ class Figure:
         self.chains = {n: limbs.Chain(limb, self.rig.bones) for n, limb in limbs.in_turn(c.limbs, self.rig.bones)}
         self.wants: dict = {}  # where each limb was last told to have its end, which may be further than it reaches
         self.stands = self._controls.pose(c.data.get("stands", {}))
+        self.keeps_off = ()  # boxes of the scene that its hands go round (`round_box`)
         self._standing(turned(facing, 0, 0)[0], place)
 
     def _standing(self, A, b):
@@ -759,9 +760,12 @@ class Figure:
                     keys[t] = Pose({**{c: 0.0 for c in [*(g for g in goals if g not in mine), *usual]}, **p._says}, p.of)
 
     # -- acting ----------------------------------------------------------------------------
-    def ways(self, keys, start, *, within=None, overlap=None, push=0.0, begins=None, place=None, stops=(), **_more):
-        """Each control's way through poses at their seconds, from `start`; `keys` without their looks. `place`: where a goal is, in the figure's own space.
-        `stops`: seconds at which a hand doesn't pass, since it takes something or lets go."""
+    def ways(self, keys, start, *, within=None, overlap=None, push=0.0, begins=None, place=None, there=None, stops=(), off=(), **_more):
+        """Each control's way through poses at their seconds, from `start`; `keys` without their looks. `place`: where a goal is, in the figure's own space, and
+        `there` where a point of that is in the scene.
+        `stops`: seconds at which a hand doesn't pass, since it takes something or lets go. `off`: boxes of the scene that hands go round (`round_box`)."""
+        if off:
+            keys = self._round(keys, start, begins or {}, place or self._place_now, there or self._to_scene, off)
         self.on_goals(keys, start)
         hands = self._controls.hands
         told = within is not None and (not isinstance(within, Mapping) or within.get("hands", WITHIN["hands"]) != WITHIN["hands"] or any(h in within for h in hands))
@@ -772,6 +776,46 @@ class Figure:
         place = place or self._place_now
         ways = self._onward(ways if told else self._by_how_far(ways, begins or {}, place), place, stops)
         return carried(ways, {*self._controls.limbs, *self.chains, "left elbow", "right elbow"}, hands)
+
+    def _round(self, keys, start, begins, place, there, off):
+        """The poses with places between them where a hand would go through one of the boxes that it keeps `off`: over an edge, the shortest way round."""
+        out, on = dict(keys), lambda says, hand: next((c[1][1] for c, v in says.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v > .5), None)  # noqa: E731
+        for hand in self._controls.hands:
+            side = hand.split(" ")[0]
+            if "arm" not in self.card.body:
+                continue
+            hangs, arm = (self.rig.bones[self.card.side(self.card.body[k], side)]["rest"][:3, 3] for k in ("hand", "arm"))
+            long = float(numpy.linalg.norm(hangs - arm))
+            goal, by = on(start, hand), numpy.zeros(3)
+            p, was = hangs if goal is None else place(goal), 0.0
+            for t in sorted(keys):
+                says = keys[t]
+                to, moves = on(says, hand), any((hand, ("by", goal, i)) in says for i in range(3))
+                if to is None and not moves:
+                    if goal is not None and says.get((hand, ("on", goal)), 1.0) < .5:
+                        goal, p, was = None, hangs, t
+                    continue
+                goal = to or goal
+                by = numpy.array([float(says.get((hand, ("by", goal, i)), 0.0)) for i in range(3)])
+                q = place(goal)
+                if q is None:
+                    p, was = None, t
+                    continue
+                q = q + by
+                if p is not None and t - was > .2:
+                    for box in off:
+                        if len(over := round_box(there(p), there(q), *box)):
+                            way = numpy.array([there(p), *over, there(q)])
+                            far = numpy.concatenate([[0.0], numpy.cumsum(numpy.linalg.norm(numpy.diff(way, axis=0), axis=1))])
+                            takes = min(t - begins[t] if t in begins else .30 + .30 * min(far[-1] / long, 2.0), t - was)
+                            for x, f in zip(over, far[1:-1] / far[-1]):
+                                at = t - takes * (1.0 - min(max(f, .3), .75))
+                                on_way = Goal(tuple(float(v) for v in x), hand)
+                                on_way.passes = True
+                                out[at] = Pose({**(out[at]._says if at in out else {}), (hand, ("on", on_way)): 1.0}, says.of)
+                            break
+                p, was = q, t
+        return dict(sorted(out.items()))
 
     @functools.cached_property
     def _at_rest(self):
@@ -804,7 +848,10 @@ class Figure:
                 far = float(numpy.linalg.norm(d) * numpy.linalg.norm(e))
                 on_ = max(float(d @ e) / far, 0.0) if far > 1e-9 else 0.0
                 round_ = [T.unit(v + w - self.rig.bones[self.card.side(self.card.body["arm"], hand.split(" ")[0])]["rest"][:3, 3]) for v, w in zip(p, by)]
-                on_ *= min(max((min(float(round_[0] @ round_[1]), float(round_[1] @ round_[2])) - .2) / .5, 0.0), 1.0)  # and not as it swings far round its shoulder
+                if three[1][1][1].passes:
+                    on_ = max(on_, .75)  # it is there for the way's sake alone
+                else:
+                    on_ *= min(max((min(float(round_[0] @ round_[1]), float(round_[1] @ round_[2])) - .2) / .5, 0.0), 1.0)  # and not as it swings far round its shoulder
                 for k, sign in ((three[0], -1.0), (three[2], 1.0)):
                     if on_ and three[0] != three[2]:
                         w = out[k]
@@ -1256,6 +1303,56 @@ class Carried:
         return v
 
 
+def round_box(p, q, middle, turn, half, clear=.085):
+    """The places by which a hand comes from `p` to `q` without going through a box: none where nothing is in the way, else one or two on its edges, `clear` of
+    it. `turn`: the box's own three ways, in columns. A hand that lies on it, or nearly, is beside it."""
+    h = np.asarray(half, float) + clear
+    a, b = ((np.asarray(v, float) - middle) @ turn for v in (p, q))
+
+    def beside(v):
+        if (np.abs(v) >= h).any():
+            return v
+        k = int(np.argmin(h - np.abs(v)))
+        return np.where(np.arange(3) == k, np.copysign(h, v), v)
+
+    def free(u, v):
+        """Whether the ways from the points `u` to the points `v` keep out of it."""
+        u, d = np.broadcast_arrays(u, v)[0], np.asarray(v) - u
+        with np.errstate(divide="ignore", invalid="ignore"):
+            inside = h * (1 - 1e-6)
+            s, e = (-np.copysign(inside, d) - u) / d, (np.copysign(inside, d) - u) / d
+        still = np.abs(d) < 1e-12
+        s, e = np.where(still, np.where(np.abs(u) < inside, -np.inf, np.inf), s), np.where(still, np.where(np.abs(u) < inside, np.inf, -np.inf), e)
+        return np.minimum(e.min(-1), 1) <= np.maximum(s.max(-1), 0) + 1e-9
+
+    a, b = beside(a), beside(b)
+    if free(a, b):
+        return np.zeros((0, 3))
+    edges = []
+    for k in range(3):
+        i, j = (k + 1) % 3, (k + 2) % 3
+        for x in (-1, 1):
+            for y in (-1, 1):
+                e = np.zeros((25, 3))
+                e[:, k], e[:, i], e[:, j] = np.linspace(-h[k], h[k], 25), x * h[i], y * h[j]
+                if a[k] != b[k]:  # and right where the straight way passes
+                    e = np.concatenate([e, e[:3]])
+                    e[25:, k] = np.clip([a[k], b[k], (a[k] + b[k]) / 2], -h[k], h[k])
+                edges.append(e)
+    e = np.concatenate(edges)
+    out, in_ = np.where(free(a, e), np.linalg.norm(e - a, axis=1), np.inf), np.where(free(e, b), np.linalg.norm(e - b, axis=1), np.inf)
+    best = e[[int(np.argmin(out + in_))]] if np.isfinite(out + in_).any() else None
+    if best is None:
+        u, v = e[np.isfinite(out)], e[np.isfinite(in_)]
+        if not len(u) or not len(v):
+            return np.zeros((0, 3))
+        far = np.linalg.norm(u[:, None] - v[None], axis=2) + out[np.isfinite(out)][:, None] + in_[np.isfinite(in_)][None]
+        far = np.where(free(u[:, None], v[None]), far, np.inf)
+        i, j = np.unravel_index(int(np.argmin(far)), far.shape)
+        best = np.stack([u[i], v[j]]) if np.isfinite(far[i, j]) else np.zeros((0, 3))
+    return best @ np.asarray(turn, float).T + middle
+
+
 def carried(ways: dict, limbs_, hands) -> dict:
     """The ways of an act, with those of limbs as things go that have weight, and of hands how fast they go from one place to the next."""
     out = {}
@@ -1314,7 +1411,7 @@ class Acting:
             if start is not None:
                 begins[float(t)] = float(start)
         self.seconds = float(seconds if seconds is not None else max([max(keys, default=0.0) + .6, *(at + L.long + .4 for at, L in self.lines)]))
-        self.ways = figure.ways(keys, figure.stands, within=within, overlap=overlap, push=push, begins=begins)
+        self.ways = figure.ways(keys, figure.stands, within=within, overlap=overlap, push=push, begins=begins, off=figure.keeps_off)
         gazes.sort(key=lambda g: g[0])
         self.gaze = Gazes(gazes if gazes and gazes[0][0] <= 0 else [(0.0, (None, 0.0, True)), *gazes])
         #: What moves of the places that a hand goes to or a gaze, by its goal.

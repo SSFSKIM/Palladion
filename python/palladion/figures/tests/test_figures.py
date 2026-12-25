@@ -1,4 +1,5 @@
 """A small VRM made here (bones, a face of nine points, two keys), read, drafted a card, and told to do things."""
+import copy
 import json
 import shutil
 import struct
@@ -438,3 +439,33 @@ def test_a_hand_never_jumps_whatever_its_places(figure):
         p = act.state(s).matrix("rightHand")[:, :3, 3]
         d = np.linalg.norm(np.diff(p, axis=0), axis=1) * 240
         assert np.abs(np.diff(d)).max() < .25 * max(d.max(), 1), (int(np.abs(np.diff(d)).argmax()), at, t)
+
+
+def test_a_hand_goes_round_what_it_keeps_off(figure):
+    """From the lap onto a table: over its near edge without a stop, and through it where nobody said to keep off."""
+    from palladion.figures.figure import round_box
+
+    here = copy.copy(figure)
+    middle, half = np.array([0, -.62, .98]), np.array([.8, .32, .02])
+    poses = {0: {"right hand": {"at": (-.18, -.16, .86)}}, 1.2: {"right hand": {"at": (-.2, -.42, 1.03)}}}
+    t = np.linspace(0, 1.4, 141)
+
+    def depth(f):
+        """How far within the table's box the hand's own middle is at its deepest."""
+        act = f.act(poses, alive=0)
+        p = np.array([f._to_scene(v) for v in act.state(t).matrix(f.card.side(f.card.body["hand"], "right"))[:, :3, 3]])
+        pace = np.linalg.norm(np.diff(p, axis=0), axis=1) * 100
+        return (half + .03 - np.abs(p - middle)).min(1).max(), pace
+
+    through, _ = depth(here)
+    here.keeps_off = [(middle, np.eye(3), half)]
+    past, pace = depth(here)
+    assert through > .02 > past
+    moves = np.flatnonzero(pace > .05)
+    assert (pace[moves[0]:moves[-1]] > .05).all()  # and doesn't stop at the edge
+
+    # The way round is on the box's edges, a hand's thickness off, and free; nothing where nothing is in the way.
+    way = round_box((-.2, -.1, .8), (-.2, -.6, 1.05), middle, np.eye(3), half)
+    assert len(way) == 1 and way[0] == pytest.approx([-.2, -.215, 1.085], abs=.04)
+    assert len(round_box((-.2, -.6, .8), (-.2, -.6, 1.2), middle, np.eye(3), half)) == 2  # from right under it
+    assert not len(round_box((-.2, -.5, 1.03), (.4, -.6, 1.03), middle, np.eye(3), half))  # along the top
