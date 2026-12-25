@@ -307,7 +307,7 @@ class Body:
             own = F.Grid((*p.min(0), *p.max(0)), 64, 3)
             z = F.swelled(own, own.inside(self.lines[k], self.evenodd[k]), [(self.lines[k], self.evenodd[k])])
             x, y = own.middles()
-            z = self.grid.seen(self.whole, x[None, :], y[:, None]) + F.share(z.max(), self.whole.max()) * np.maximum(z, -3 * own.cell)
+            z = self.grid.smooth(self.whole, x, y) + F.share(z.max(), self.whole.max()) * np.maximum(z, -3 * own.cell)
             low, high = float(z.min()), float(max(z.max(), z.min() + 1e-6))
             self.owns[k] = own, np.rint((z - low) / (high - low) * 65535).astype(np.uint16), low, high
         return self.owns[k]

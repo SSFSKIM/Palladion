@@ -94,6 +94,13 @@ class Grid:
         u, v = u - i, v - j
         return (f[j, i] * (1 - u) + f[j, i + 1] * u) * (1 - v) + (f[j + 1, i] * (1 - u) + f[j + 1, i + 1] * u) * v
 
+    def smooth(self, f: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """`seen` without a crease where cells meet: heights that go into finer cells are lit by how they lean."""
+        from scipy import ndimage
+
+        v, u = np.meshgrid((self.y0 + self.size[1] - y) / self.cell - .5, (x - self.x0) / self.cell - .5, indexing="ij")
+        return ndimage.map_coordinates(f, [v, u], order=3, mode="nearest", prefilter=False)
+
 
 def _off(grid: Grid, outlines: list, near: np.ndarray) -> np.ndarray:
     """How far the cells `near` an outline are inside of the shapes, each given by its lines and whether it fills by even and odd;
