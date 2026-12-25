@@ -35,7 +35,7 @@ from . import forms, lighting
 from . import meshes
 from . import nodes as N
 from . import fields as grids
-from . import shaders, tables
+from . import shaders, shapes, tables
 from . import timing as T
 from .invocation import scene_script
 
@@ -679,7 +679,11 @@ class Scene:
         screen then and no other (`core/reach.py`)."""
         if self._broken:
             raise RuntimeError(f"the scene is unusable: {self._broken}")
-        return _Emitter(self, at).emit()
+        made = _Emitter(self, at)
+        wire = made.emit()
+        if made.reads_blobs and made._fonts != made.fonts:  # its nodes named files by their places among those of the fonts, too
+            wire = _Emitter(self, at, fonts=made._fonts).emit()
+        return wire
 
     def intervals(self) -> tuple[T.Interval, ...]:
         """The scene's intervals in wire order: element i is interval i of the timing table
@@ -884,7 +888,7 @@ WRITTEN_CHECKS: list = []
 
 
 class _Emitter:
-    def __init__(self, scene: Scene, at=None):
+    def __init__(self, scene: Scene, at=None, fonts=()):
         self.s, self.at = scene, at
         self.only = None  # what the frame `at` needs (`core/reach.py`), where the wire is that frame's alone
         self.b = builder(1 << 20)
@@ -899,6 +903,7 @@ class _Emitter:
         self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
         self._fonts: set[bytes] = set()  # the digests of the font files the styles name
+        self.fonts, self.reads_blobs = frozenset(fonts), False  # what they are taken to be, and whether a node named a blob by that
         # Equal tables are written once and shared (a buffer may be a DAG): most
         # nodes repeat the same constants, provenance lines and property lists.
         self._shared: dict[tuple, int] = {}
@@ -1139,7 +1144,9 @@ class _Emitter:
             members = {name: getattr(n, name) for name in N.LAYOUT_TABLES[n.TABLE]}
             return n.KIND, self.layout_table(n.TABLE, members)
         if isinstance(n, N.Surface):
-            if n.mesh is None:
+            if n.shape is not None:
+                st, src = shapes.write(self, n)
+            elif n.mesh is None:
                 idx = [self.expr_index(e) for e in n.components[:3]]
                 fb.ParametricSurfaceStart(b)
                 for add, v in zip((fb.ParametricSurfaceAddX, fb.ParametricSurfaceAddY, fb.ParametricSurfaceAddZ), idx):
@@ -1329,6 +1336,8 @@ class _Emitter:
         fb.ColorByAddValue(b, getattr(fb.SurfaceValue, c.value.capitalize()))
         if formula is not None:
             fb.ColorByAddFormula(b, formula)
+        if n.shape is not None and c.value == "vertex":
+            fb.ColorByAddOf(b, n.shape.names.index(n.shape_value))
         fb.ColorByAddPalette(b, palette)
         fb.ColorByAddInterpolation(b, fb.Interpolation.OkLab)
         if c.range is None:
@@ -1795,6 +1804,8 @@ class _Emitter:
         for lamp in s._lamps_to_write(order if only is None else None):
             self.node_index[id(lamp)] = len(order)
             order.append((lamp, 0))
+        self._shapes = {bytes.fromhex(m.digest): (m.size, "shape") for n, _ in order if getattr(n, "shape", None) is not None and isinstance(n, N.Surface)
+                        for m in n.shape.samples}
         self.nodes = [n for n, _ in order]  # holds the lamps too, so that no other object takes one's id
         # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
         # its index among them (sorted by node, then property). Written after the nodes, as before.
@@ -2032,13 +2043,19 @@ class _Emitter:
         b.Finish(fb.ScenePackageEnd(b), file_identifier=b"PLIR")
         return container.write_wire(bytes(b.Output()), self.resources)
 
+    def blob_of(self, digest: str) -> int:
+        """The place of a blob of the scene's in the package's table, which is ordered by the digests of all there are."""
+        if not self.reads_blobs:
+            self.reads_blobs, self._places = True, {d: k for k, d in enumerate(sorted({*self.fonts, *self._shapes, *self.s._blobs}))}
+        return self._places[bytes.fromhex(digest)]
+
     def _blob_table(self) -> dict[bytes, tuple[int, str]]:
-        """The scene's blobs and its texts' font files, which are bytes the package reads like any other."""
+        """The scene's blobs, its shapes' samples and its texts' font files, which are bytes the package reads like any other."""
         if not self._fonts:
-            return self.s._blobs
+            return {**self._shapes, **self.s._blobs}
         from palladion import files
 
-        return {**{d: (files.size(d.hex()), "font") for d in self._fonts}, **self.s._blobs}
+        return {**{d: (files.size(d.hex()), "font") for d in self._fonts}, **self._shapes, **self.s._blobs}
 
     def track(self, node: int, pid: int, clips: list[N.Clip]) -> int:
         b = self.b
