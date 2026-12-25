@@ -756,9 +756,9 @@ class EffectsMixin:
         _guard_edit(self)
         if share is not None:
             if not lamps:
-                more_said = {"form": form, "palette": palette, "stuff": stuff, "shade": shade, "more": more, "edge": edge, "grain": grain,
-                             "brush": brush, "torn": torn, "shadow": shadow, "casts": casts}
-                if odd := [name for name, v in more_said.items() if v is not self.set_light.__kwdefaults__[name]]:
+                told = {"form": (form, None), "palette": (palette, None), "stuff": (stuff, None), "shade": (shade, "#463e73"), "more": (more, 0),
+                        "edge": (edge, 1), "grain": (grain, 1), "brush": (brush, 1), "torn": (torn, 1), "shadow": (shadow, .9), "casts": (casts, None)}
+                if odd := [name for name, (v, usual) in told.items() if v is not usual and (usual is None or v != usual)]:
                     raise ValueError(f"set_light: {odd[0]}= is of a light, so name its lamps too, `set_light(lamp, {odd[0]}=...)`; without "
                                      "them `share=` says how much of the figure's light a part of it takes")
             reached(self, share)
