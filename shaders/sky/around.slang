@@ -722,7 +722,7 @@ void findNear(uint lane, Stood s) {
     if (lane == 0u) groupAny = groupAlone = false;
     GroupMemoryBarrierWithGroupSync();
     if (groupHas[lane]) groupAny = true;
-    if (groupHas[lane] && s.second != g.frame->weight) groupAlone = true;
+    if (groupHas[lane] && abs(s.second - g.frame->weight) > 1e-3) groupAlone = true;
     if (lane < 5u) {
         float3 low = 1e30, high = -1e30;
         for (uint i = 0; i < 64; ++i)
