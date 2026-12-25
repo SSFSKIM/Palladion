@@ -98,8 +98,9 @@ void register_finish(graph::Registry& r, const std::function<bool(graph::FusedFo
 graph::NodeRef add_finish(graph::GraphBuilder& b, graph::NodeRef light, std::optional<graph::NodeRef> source, std::optional<graph::NodeRef> fixed,
                           const Finish& finish, const FinishFrame& frame,
                           const std::function<graph::NodeRef(graph::NodeRef)>& effects = {});
-/// The small picture of `light`, for `finish`.
-graph::NodeRef add_finish_source(graph::GraphBuilder& b, graph::NodeRef light, const Finish& finish);
+/// The small picture of `light`, for `finish`. `overlay`: what lies over it all, where that may be brighter than white; a lamp in it
+/// then gives light by how much of a pixel it covers (shaders/regions/overlay_lamp.slang).
+graph::NodeRef add_finish_source(graph::GraphBuilder& b, graph::NodeRef light, const Finish& finish, graph::Input overlay = graph::Input::absent());
 
 // ---- The spread's design ----
 

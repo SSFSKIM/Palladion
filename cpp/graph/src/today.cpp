@@ -307,7 +307,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // Kept before the lists go into their nodes.
   const auto over = [&](std::size_t k) { return d.overlay.empty() ? Input::absent() : at(ov, k); };
   std::optional<Seen> seen;
-  if (has3d && !pair) seen = {at(v3, steps3 / 2), {}, {}, over(ov.size() / 2)};
+  if (!pair) seen = {has3d ? at(v3, steps3 / 2) : Input::absent(), {}, {}, has3d || ov.size() == 1 ? over(ov.size() / 2) : Input::absent()};
   if (!d.world.empty()) {
     if (!world || has3d || ov.size() > 1) {
       BuildResult r;

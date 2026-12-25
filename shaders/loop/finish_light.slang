@@ -53,6 +53,7 @@ float3 ocioViewTransform(uint view, float3 x) { return x; }
 float3 toneMap(float3 x) { return lookLight(gLight.flags >> 8, x * gLight.exposure) / gLight.exposure; }
 #include "../regions/compose_step.slang"
 #include "../view3d/draw_code.slang"
+#include "../regions/overlay_lamp.slang"
 
 // compose_step.slang's closeRun of one step, exposed, with the other look: `all`, and `seen`, what of it is the view's, as much as
 // the overlay lets through. `at`: the pixel of the view; `inFrame`: whether the frame has it, as `xy`.
@@ -80,7 +81,7 @@ float3 bareOf(Places p, float4 q) {
 }
 View solidView() { const View v = { gLight.samples, gLight.stored, 1u, gLight.ow, gLight.s, gLight.edge }; return v; }
 // `least`: what is under it need not be known.
-Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) {
+Light composed(uint2 at, uint2 xy, bool inFrame, float least) {
     const uint width = gLight.extent & 0xffffu;
     const OverlayRec ov = unpackOverlay(inFrame && (gLight.flags & HAS_OVERLAY) != 0u ? overlayRecord(gLight.overlay, gLight.overlayTiles, xy, width) : uint4(0u));
     Light to = { float3(0.0), float3(0.0), true, float3(0.0), float3(0.0) };
@@ -107,6 +108,17 @@ Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) {
     to.seen = to.plain ? to.all : overlayOver(float3(0.0), ov.a, B, above) * gLight.exposure;
     to.allBare = (to.plain ? bare : overlayOver(ov.o, ov.a, bare, above)) * gLight.exposure;
     to.seenBare = to.plain ? to.allBare : overlayOver(float3(0.0), ov.a, bare, above) * gLight.exposure;
+    return to;
+}
+
+Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) {
+    Light to = composed(at, xy, inFrame, least);
+    // The overlay's own lamps, by how much of the pixel they cover.
+    if (!inFrame || (gLight.flags & ABOVE) == 0u || to.plain || !(most(to.all) > (1.0 / 128.0) * gLight.exposure)) return to;
+    const int2 extent = int2(int(gLight.extent & 0xffffu), int(gLight.extent >> 16));
+    const OverlayRec ov = unpackOverlay(overlayRecord(gLight.overlay, gLight.overlayTiles, xy, uint(extent.x)));
+    const float3 lamp = lampLight(gLight.overlay, gLight.overlayTiles, int2(xy), extent, ov.o, ov.a, float3(0.0)) * gLight.exposure;
+    to.all = max(to.all, lamp), to.allBare = max(to.allBare, lamp);
     return to;
 }
 

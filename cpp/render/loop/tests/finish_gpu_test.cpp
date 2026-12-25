@@ -629,6 +629,55 @@ TEST(FinishGpu, ALampJustAboveWhiteKeepsItsHue) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A spark of a drawing, narrower than two pixels: its cover is averaged with the encoded colours, so the light that the picture
+// shows of it changes with its place on the pixels, by a third. Its glow doesn't.
+TEST(FinishGpu, ASparkOfADrawingGlowsTheSameWhereverItStands) {
+  PLD_GPU_OPEN(dev, tk::options());
+  World w{*dev, {}};
+  const U size = 64;
+  const double code = reference::encode(900);
+  // The light around a round lamp there, of what its picture shows alone and with its cover; `fades`: over how many pixels.
+  const auto around = [&](double x, double y, double r, double fades, bool covers) {
+    Light l(size, size);
+    FinishShot s;
+    s.light = &l;
+    s.finish.bloom = 0.1f;
+    for (U j = 0; j < size; ++j)
+      for (U i = 0; i < size; ++i) {
+        double cover = 0;
+        for (int k = 0; k < 256; ++k) {
+          const double d = std::hypot(i + (k % 16 + .5) / 16 - x, j + (k / 16 + .5) / 16 - y);
+          cover += (fades ? std::clamp((r + fades - d) / fades, 0., 1.) : d < r) / 256;
+        }
+        const float v = float(reference::decode(cover * code));
+        l.at(i, j) = {v, v, v};
+        const U o = reference::half_bits(float(cover * code)), a = reference::half_bits(float(cover));
+        if (covers) s.over.insert(s.over.end(), {o | o << 16, o | a << 16, a | a << 16, a | a << 16});
+      }
+    s.prepare();
+    const Light got = w.light(s);
+    double sum = 0;
+    for (U j = 0; j < size; ++j)
+      for (U i = 0; i < size; ++i)
+        if (const double d = std::hypot(i + .5 - x, j + .5 - y); d > r + fades + 5 && d < 24) sum += got.at(i, j)[0];
+    return sum;
+  };
+  double least[2]{1e9, 1e9}, most[2]{};
+  for (const auto [x, y] : std::vector<std::pair<double, double>>{{32.5, 32.5}, {32, 32.5}, {32, 32}, {32.25, 32.4}, {32.1, 32.9}})
+    for (int covers = 0; covers < 2; ++covers) {
+      const double v = around(x, y, .6, 0, covers);
+      least[covers] = std::min(least[covers], v), most[covers] = std::max(most[covers], v);
+    }
+  std::printf("[finish] a spark's glow over five places: %.3f to %.3f by its picture, %.3f to %.3f by its cover\n", least[0], most[0], least[1], most[1]);
+  EXPECT_LT(most[1] / least[1], 1.03);
+  EXPECT_GT(least[1], most[0]);
+  // One that is drawn to fade away glows as it is shown.
+  const double soft = around(32, 32, 3, 9, true) / around(32, 32, 3, 9, false);
+  std::printf("[finish] of one that fades away: %.3f of the glow of what is shown\n", soft);
+  EXPECT_NEAR(soft, 1, .06);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(FinishGpu, ACaptionOverAFlameStaysTextWhite) {
   PLD_GPU_OPEN(dev, tk::options());
   World w{*dev, {}};

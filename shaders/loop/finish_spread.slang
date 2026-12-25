@@ -16,6 +16,9 @@
 // kernels vanish at their grid's own frequency, or a light's glow would change as it moves across the cells.
 #include "palladion/glow_source.slang"
 #include "palladion/look_light.slang"
+#include "../regions/overlay_record.slang"
+#include "../regions/overlay_over.slang"
+#include "../regions/overlay_lamp.slang"
 import palladion.graph.forms;
 
 static const int PAD = 2;
@@ -62,9 +65,19 @@ struct SourcePush {
     uint row0, rows;  // the chunk, in cells
     float level;
     float exposure;
+    uint4* overlay;       // where it may be brighter than white: the overlay over an even background or layers in the world
+    uint4* overlayTiles;
     DescriptorHandle<Texture2D<float4>> picture;
 };
 [[vk::push_constant]] ConstantBuffer<SourcePush> gSource;
+
+float3 lightAt(uint2 xy) {
+    const float3 shown = gSource.picture.Load(int3(int2(xy), 0)).rgb;
+    if (gSource.overlay == nullptr || !(max(max(shown.x, shown.y), shown.z) > 1.0 / 128.0)) return shown;
+    const uint4 record = overlayRecord(gSource.overlay, gSource.overlayTiles, xy, gSource.width);
+    const float2 ba = unpackHalf2(record.y);
+    return lampLight(gSource.overlay, gSource.overlayTiles, int2(xy), int2(int(gSource.width), int(gSource.height)), float3(unpackHalf2(record.x), ba.x), ba.y, shown);
+}
 
 void source<let VEIL : bool>(uint3 t) {
     const uint across = (gSource.width + 3u) / 4u;
@@ -74,7 +87,7 @@ void source<let VEIL : bool>(uint3 t) {
     for (uint k = 0; k < 16u; ++k) {
         const uint2 at = uint2(k & 3u, k >> 2u), xy = cell * 4u + at;
         if (any(xy >= uint2(gSource.width, gSource.height))) continue;
-        const float3 light = gSource.picture.Load(int3(int2(xy), 0)).rgb * gSource.exposure;
+        const float3 light = lightAt(xy) * gSource.exposure;
         sum.add(at, glowOf(light, gSource.level));
         if (VEIL) veil.add(at, glareOf(light, light));
     }

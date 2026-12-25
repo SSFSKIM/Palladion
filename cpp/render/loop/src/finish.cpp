@@ -25,7 +25,7 @@ struct SourcePush {
   std::uint64_t records;
   U width, height, row0, rows;
   float level, exposure;
-  std::uint64_t picture;
+  std::uint64_t overlay, overlay_tiles, picture;
 };
 static_assert(sizeof(SourcePush) == spread_push::gSource::size);
 static_assert(offsetof(SourcePush, picture) == spread_push::gSource::offset::picture);
@@ -521,15 +521,19 @@ Implementation source() {
   i.kind = kFinishSource;
   i.id = "loop.finish.source";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {kGlowSource, "", {{regions::kPicture, regions::kPackagePicture}}};
+  i.forms = {kGlowSource, "", {{regions::kPicture, regions::kPackagePicture}, {regions::kOverlay, regions::kOverlayTiled}}};
   const auto module = shaders::finish_spread();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csGlowSource", i.id}, gpu::ComputePipelineDesc{module, "csGlowSourceVeil", i.id + ".veil"}};
-  i.exec.plan = [](std::span<const NodeShape>, const PlanContext& pc) {
+  i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment f;
     PassTemplate p;
     p.name = "glow source";
     p.uses = {{SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::output(), gpu::Access::Write, gpu::kStageCompute}};
+    if (const auto& over = nodes[0].inputs.at(1).at(0); over.from != InputShape::From::Absent) {
+      p.uses.push_back({SlotRef::input(1, 0, regions::OverlayPixels), gpu::Access::Read, gpu::kStageCompute});
+      if (over.form == regions::kOverlayTiled) p.uses.push_back({SlotRef::input(1, 0, regions::OverlayTiles), gpu::Access::Read, gpu::kStageCompute});
+    }
     p.cost = cost(pc.device_class, "finish.texels", 38);
     p.cut = CutAxis{"finish.rows", 4, std::nullopt};
     f.passes = {std::move(p)};
@@ -544,7 +548,8 @@ Implementation source() {
   i.exec.record = [](RecordContext& c) {
     auto* e = c.open();
     if (!e) return;
-    const SourcePush p{e->address(c.uses[1][0]), c.width, c.height, U(c.chunk.begin), U(c.chunk.end - c.chunk.begin), c.nodes[0]->params[0].f[0], c.nodes[0]->params[1].f[0], e->handle(c.uses[0][0])};
+    const SourcePush p{e->address(c.uses[1][0]), c.width, c.height, U(c.chunk.begin), U(c.chunk.end - c.chunk.begin), c.nodes[0]->params[0].f[0], c.nodes[0]->params[1].f[0],
+                       c.uses.size() > 2 ? e->address(c.uses[2][0]) : 0, c.uses.size() > 3 ? e->address(c.uses[3][0]) : 0, e->handle(c.uses[0][0])};
     e->dispatch(c.pipelines[c.nodes[0]->params[2].u ? 1 : 0], &p, sizeof p, groups(groups(c.width, 4), 16), groups(p.rows, 4));
     e->end();
   };
@@ -588,7 +593,7 @@ void register_finish(Registry& r, const std::function<bool(FusedForm&)>& fit) {
   small.id = kFinishSource;
   small.stage = Stage::Data;
   small.conversion = Conversion::RenderToTexture;
-  small.inputs = {port("picture", Domain::DisplayLinear, Structure::PerPixel, Coverage::None, false)};
+  small.inputs = {port("picture", Domain::DisplayLinear, Structure::PerPixel, Coverage::None, false), port("overlay", Domain::SrgbEncoded, Structure::PerPixel, Coverage::Overlay, true)};
   small.params = {param("level", ParamType::F32), param("exposure", ParamType::F32), param("veils", ParamType::Bool, true)};
   small.output = fixed(table);
   require(r.add_kind(std::move(small), &error), error);
@@ -619,7 +624,9 @@ void register_finish(Registry& r, const std::function<bool(FusedForm&)>& fit) {
   }
 }
 
-NodeRef add_finish_source(GraphBuilder& b, NodeRef light, const Finish& f) { return b.add(kFinishSource, {Value::f32(f.bloom_from), Value::f32(f.exposure), Value::boolean(f.veils())}, {{Input::of(light)}}); }
+NodeRef add_finish_source(GraphBuilder& b, NodeRef light, const Finish& f, Input overlay) {
+  return b.add(kFinishSource, {Value::f32(f.bloom_from), Value::f32(f.exposure), Value::boolean(f.veils())}, {{Input::of(light)}, {overlay}});
+}
 
 NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source, std::optional<NodeRef> fixed, const Finish& f, const FinishFrame& frame,
                    const std::function<NodeRef(NodeRef)>& effects) {
