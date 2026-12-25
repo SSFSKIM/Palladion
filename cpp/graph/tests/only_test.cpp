@@ -282,21 +282,30 @@ TEST(Only, OneAnsweredKeepIsMadeOnlyForAnotherThatReadsIt) {
   EXPECT_TRUE(f.stored(f.b) && f.stored(f.d) && !f.res.find(f.key(f.c)));
   f.res.forget();
 
+  // The same where what it is made from is not named: a stored input that the store keeps out is the pack's own.
   f.keep = {f.key(f.a)};
-  const Instantiated under = f.make({f.a, f.b});
-  ASSERT_TRUE(under.instance) << under.error;
-  ASSERT_EQ(under.instance->units.size(), 1u);
-  const Unit& u = under.instance->units[0];
-  EXPECT_EQ(u.products, Products{f.b});
-  std::size_t made = 0;
-  for (std::uint32_t s = 0; s < u.slots.size(); ++s) {
-    if (u.slots[s].role != SlotSite::Role::Product || u.slots[s].index != f.a) continue;
-    ++made;
-    EXPECT_EQ(u.graph.slots[s].own, gpu::Ownership::FrameLocal);
+  for (const Products& only : {Products{f.a, f.b}, Products{f.b}}) {
+    SCOPED_TRACE(only.size());
+    const Instantiated under = f.make(only);
+    ASSERT_TRUE(under.instance) << under.error;
+    ASSERT_EQ(under.instance->units.size(), 1u);
+    const Unit& u = under.instance->units[0];
+    EXPECT_EQ(u.kind, Unit::Kind::Frame);
+    EXPECT_EQ(u.products, Products{f.b});
+    EXPECT_EQ(under.instance->answers[f.a].answer, Answer::Keep);
+    std::size_t made = 0;
+    for (std::uint32_t s = 0; s < u.slots.size(); ++s) {
+      if (u.slots[s].role != SlotSite::Role::Product || u.slots[s].index != f.a) continue;
+      ++made;
+      EXPECT_EQ(u.graph.slots[s].own, gpu::Ownership::FrameLocal);
+    }
+    EXPECT_EQ(made, 1u);
+    EXPECT_EQ(std::ranges::count(kinds(*under.instance, *f.p.plan, u), "t.tint_shared"), 1);
+    EXPECT_TRUE(all_completed(ran(f, *under.instance, run)));
+    run.release();
+    EXPECT_TRUE(f.stored(f.b) && !f.res.find(f.key(f.a)));
+    f.res.forget();
   }
-  EXPECT_EQ(made, 1u);
-  EXPECT_EQ(std::ranges::count(kinds(*under.instance, *f.p.plan, u), "t.tint_shared"), 1);
-  f.res.forget();
 
   // A match may elide it, as any product that is kept.
   f.keep = {f.key(f.e)};
