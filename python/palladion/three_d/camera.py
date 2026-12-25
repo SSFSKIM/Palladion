@@ -20,6 +20,7 @@ from palladion import expr as X
 from palladion.core import Camera as CameraNode
 from palladion.core import timing as T
 from palladion.expr import call_site
+from palladion.expr.containers import expressions, mapped
 from palladion.mobject import at_line, world
 from palladion.mobject.frame import add, mul
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
@@ -78,6 +79,19 @@ def _changing(value, what: str):
 def _same(a, b) -> bool:
     a = fold(a)
     return not is_expr(a) and a == b
+
+
+def _with(value, nodes: dict, by):
+    """`value`, a number, a point or any other that a word of the camera takes, each read of one of `nodes` (trackers, by the
+    id of their node) made what `by` gives for it."""
+    if not nodes or not (exprs := expressions([value], [])):
+        return value
+
+    def leaf(e):
+        t = nodes.get(id(getattr(e.owner, "node", None))) if e.op == X.Op.Read and not e.owner.captured else None
+        return None if t is None else X.lift(by(t))
+
+    return mapped(value, {id(a): b for a, b in zip(exprs, X.replace_leaves(exprs, leaf), strict=True) if a is not b})
 
 
 def _is_distance(of) -> bool:
@@ -601,9 +615,24 @@ class Camera(FrameCamera, Mobject):
                 t.set_value(v)
             self._stands, self._lean = None, lean
 
+    def _makes(self, name: str) -> list[ValueTracker]:
+        """What `name` is made of, and all that what it is given changes: a value for it that is worked out from one of these
+        (`camera.at + (0, 0, 3)`) takes it as it is."""
+        if name in self._FINISH:
+            return self._finish.of(name)
+        if name in self._LENS:
+            of = [self._lens.get(n) for n in (("shift_x", "shift_y") if name == "lens_shift" else (name,))]
+            of += [self._came] if name == "focus" else []
+        elif name == "fov":
+            of = [self._values[name]]
+        else:
+            of = [*self._target, *(t for n, t in self._values.items() if n != "fov"), self._leans]
+        return [t for t in of if t is not None]
+
     def set(self, **values) -> Camera:
         if self._played("set", **values):
             return self
+        values = {n: _with(v, {id(t.node): t for t in self._makes(n)}, lambda t: fold(t.base)) for n, v in values.items()}
         rest, at, turn, home = self._placing(values)
         around = [n for n in ("distance", "azimuth", "elevation") if n in rest]
         if self._stands is not None and around:
@@ -663,7 +692,8 @@ class Camera(FrameCamera, Mobject):
         """`scene.camera.animate.travel(forward, aside, up)`, `.orbit(azimuth, elevation)` and `.set(focus=, aperture=,
         lens_shift=, look_at=, distance=, azimuth=, elevation=, fov=)` or of `bloom=`, `exposure=` and the others that are
         done to the picture, and `.sharp_between(near, far)`, together or alone: each quantity goes from where it is then to
-        what is stated, so that the camera swings round. `scene.camera.animate(run_time=4)` gives the timing."""
+        what is stated, so that the camera swings round. What is said by what the camera has, `set(at=camera.at + (0, 0, 3))`, is
+        that as it is when the animation starts. `scene.camera.animate(run_time=4)` gives the timing."""
         return CameraMove(self)
 
     # -- the scene it is handed over with --------------------------------------------------------
@@ -729,19 +759,21 @@ class Camera(FrameCamera, Mobject):
                                          for t, (_, by) in m._ends.items()):
                 return None  # what a move that was still running did after this one ended
             share, before = float(m.rate_func(1.0)), dict(now)
+            was = lambda t: t.value if (v := before.get(id(t))) is None else v  # noqa: B023, E731
             turning = [before[id(t)] for t in self._turning()]
             for t, (end, by) in m._ends.items():
-                if id(t) not in now or is_expr(end := fold(end)) or before[id(t)] is None and (by or share != 1.0):
+                if id(t) not in now or is_expr(end := fold(m._filled(end, was))) or before[id(t)] is None and (by or share != 1.0):
                     now[id(t)] = None
                 else:
                     now[id(t)] = end if share == 1.0 and not by else before[id(t)] + share * (end if by else end - before[id(t)])
             if m._by:
-                ways = _going(_axes(*turning), m._by) if None not in turning else [None] * 3
+                goes = [fold(m._filled(v, was)) for v in m._by]
+                ways = _going(_axes(*turning), goes) if None not in turning else [None] * 3
                 for t, way in zip(self._target, ways, strict=True):
                     now[id(t)] = None if way is None or is_expr(way) or before[id(t)] is None else before[id(t)] + share * way
-                if is_expr(m._by[0]):
+                if is_expr(goes[0]):
                     return None
-                came += share * m._by[0]
+                came += share * goes[0]
             elif any(t in m._ends for t in self._target):
                 pairs = [(now[id(t)], before[id(t)]) for t in self._target]
                 if None in turning or any(None in p for p in pairs):
@@ -867,13 +899,22 @@ class Camera(FrameCamera, Mobject):
             for a in moves[:i] if any(map(a._moves, pose)))
         turns = any(m._moves(t) or is_expr(self._stated_base(t)) for t in self._turning() for m in moves)
         together = together or not placed and self._came is not None and turns and any(m._moves(t) for t in self._target for m in moves)
+        def as_it_is(m, i):
+            """What stands in for a tracker as it is when `m` starts, which is known once all of them are gone through."""
+            def of(t):
+                base = self._stated_base(t)
+                if not is_expr(base) and not any(k._moves(t) for k in moves[:i]):
+                    return base
+                return m._kept.setdefault(id(t), (t, ValueTracker(0.0)))[1].value
+            return of
+
         went = {}  # by the move: how far ahead it takes what it looks at
         looks = {}  # by the move, and which angle: that before it
         alone = [*self._lens.values(), *self._finish.trackers()]  # each goes by itself, whatever the pose does
         for t in (*pose, *alone):
             lens = any(t is x for x in alone)
             mine = [m for m in moves if m._moves(t)]
-            if not (lens and (self._overlap(mine) or any(is_expr(fold(m._ends[t][0])) for m in mine)) or together and not lens):
+            if not (lens and (self._overlap(mine) or any(m._changes_by_itself(m._ends[t][0]) for m in mine)) or together and not lens):
                 continue
             stated = value = self._stated_base(t)
             for i, m in enumerate(moves):
@@ -882,12 +923,14 @@ class Camera(FrameCamera, Mobject):
                     continue
                 if t not in m._ends:  # it travels
                     angles = [looks[id(m), id(a)] for a in self._turning()]
-                    way = _going(_axes(*angles), m._by)[next(k for k, x in enumerate(self._target) if x is t)]
+                    by = [m._filled(v, as_it_is(m, i)) for v in m._by]
+                    way = _going(_axes(*angles), by)[next(k for k, x in enumerate(self._target) if x is t)]
                     value = add(value, mul(m._share("travel"), way))
-                    went[id(m)] = mul(m._share("travel"), m._by[0])
+                    went[id(m)] = mul(m._share("travel"), by[0])
                     continue
                 before = value
                 own, (end, by) = m._share(t), m._ends[t]
+                end = m._filled(end, as_it_is(m, i))
                 if by:
                     value = add(value, mul(own, end))
                 elif t is self._lens.get("focus"):
@@ -903,6 +946,10 @@ class Camera(FrameCamera, Mobject):
                         went[id(m)] = add(went.get(id(m), 0.0), way)
             t.node.value = value, 0.0
             self._joined[id(t)] = stated, t.node.base("value")[0]
+        if not placed:
+            for m in moves:
+                for t, kept in m._kept.values():
+                    kept.node.value = looks.get((id(m), id(t)), t.value), 0.0
         return None if placed else [*went.values()]
 
     def _overlap(self, moves) -> bool:
@@ -1041,6 +1088,8 @@ class CameraMove(Animation):
         # holds the shares of those that are still running as this ends, each with what it holds.
         self._shares, self._held = {}, []
         self._kept = {}  # by the id of a value: it, and what holds it as it is when this starts (`course.py`)
+        # By the id of its node: what stands in a value for one of the camera's own as that is when this starts, and that one.
+        self._own = {}
         # What gives the focus by a distance, with the farthest of these; and how much nearer `camera.frame` is by then.
         self._focus, self._zoomed = None, 0.0
 
@@ -1054,15 +1103,36 @@ class CameraMove(Animation):
         self._guard_recording("set")
         if self._by and ("look_at" in values or "at" in values):
             self._refuse_two()
+        view = self._view
+        values = {n: self._as_it_is(v, view._makes(n)) for n, v in values.items()}
         if values.get("focus") is not None:
             self._note_focus("camera.focus = {:g}", values["focus"])
-        view = self._view
         values, at, turn, home = view._placing(values)
         self._to_place, self._to_turn = at or self._to_place, turn or self._to_turn
         self._to_home = self._to_home if home is None else home
         self._to(view._stated(values))
         self._one_way()
         return self
+
+    def _as_it_is(self, value, of: list):
+        """`value`, with a stand-in for what it has of the trackers `of`: that is as it is when this starts."""
+        def stand_in(t):
+            node, got = next(((n, g) for n, (g, own) in self._own.items() if own is t), (None, None))
+            if node is None:
+                got = ValueTracker(0.0)
+                self._own[id(got.node)] = got, t
+            return got.value
+
+        return _with(value, {id(t.node): t for t in of}, stand_in)
+
+    def _filled(self, value, by):
+        """`value`, what stands in it for one of the camera's own being `by` of that."""
+        return fold(_with(value, {n: t for n, (_, t) in self._own.items()}, by)) if self._own and is_expr(value) else value
+
+    def _changes_by_itself(self, value) -> bool:
+        """Whether `value` goes on changing once this has started."""
+        value = fold(value)
+        return is_expr(value) and any(e.op != X.Op.Const and id(getattr(e.owner, "node", None)) not in self._own for e in X.leaves(value))
 
     def _one_way(self) -> None:
         """Refuses what says where it goes, or how it turns, twice in one animation."""
@@ -1102,7 +1172,8 @@ class CameraMove(Animation):
         """The camera goes so many units forward, to its right and upwards, as it looks when the animation starts, or as an
         animation that started before it and goes on turns it meanwhile."""
         self._guard_recording("travel")
-        by, view = _way(forward, aside, up), self._view
+        view = self._view
+        by = tuple(self._as_it_is(v, view._makes("at")) for v in _way(forward, aside, up))
         if self._to_place is not None or any(t in self._ends for t in view._target):
             self._refuse_two()
         view._posed = True
@@ -1143,7 +1214,7 @@ class CameraMove(Animation):
         self._guard_recording("orbit")
         self._view._posed = True
         for name, more in (("azimuth", azimuth), ("elevation", elevation)):
-            tracker, more = self._view._values[name], fold(more)
+            tracker, more = self._view._values[name], self._as_it_is(fold(more), self._view._makes(name))
             if is_expr(more) or more:
                 value, by = self._ends.get(tracker, (0.0, True))
                 self._ends[tracker] = add(value, more), by
@@ -1163,24 +1234,27 @@ class CameraMove(Animation):
         def share(p, cur):
             return self.rate_func(p), 0.0
 
+        def at_its_start(t):
+            return t.node.read("value", 0, captured=True)
+
         view = self._view
         whole = "pose" in self._shares  # what the camera goes by goes by one share (`course.py`)
         pose = {*view._target, *view._values.values()} if whole else ()
         out = [Change(self._shares[t].node, "value", share) if t in self._shares else
                Change(t.node, "value", focused(end) if t is view._lens.get("focus") else moved(end, by))
-               for t, (end, by) in self._ends.items() if t not in pose]
+               for t, (end, by) in ((t, (self._filled(e, at_its_start), by)) for t, (e, by) in self._ends.items()) if t not in pose]
         out += [Change(kept.node, "value", lambda p, cur, t=t: (t.value, 0.0)) for kept, t in self._held]
         if whole:
             out.append(Change(self._shares["pose"].node, "value", share))
             if "progress" in self._shares:
                 out.append(Change(self._shares["progress"].node, "value", lambda p, cur: (p, 0.0)))
-            out += [Change(t.node, "value", lambda p, cur: (cur[0], 0.0)) for _, t in self._kept.values()]
-        elif "travel" in self._shares:
+        out += [Change(t.node, "value", lambda p, cur: (cur[0], 0.0)) for _, t in self._kept.values()]
+        if "travel" in self._shares:
             out.append(Change(self._shares["travel"].node, "value", share))
-        elif self._by:
+        elif self._by and not whole:
             angles = [t.node.read("value", 0, captured=True) for t in view._turning()]
             out += [Change(t.node, "value", moved(way, True))
-                    for t, way in zip(view._target, _going(_axes(*angles), self._by), strict=True)]
+                    for t, way in zip(view._target, _going(_axes(*angles), [self._filled(v, at_its_start) for v in self._by]), strict=True)]
         return out
 
 
