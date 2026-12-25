@@ -579,7 +579,7 @@ struct Stage::Spot {
   bool alone = false;  // `emission` is all that it sends
   std::array<double, 2> place{};  // a formula's parameters
   Vec color, emission;
-  Vec under{1, 1, 1};  // what all that mirrors leaves to the matte part, and
+  Vec beneath{1, 1, 1};  // what all that mirrors leaves to the matte part, and
   Vec own_matte;       // that part's own colour: `matte` is the two together
   /// Of a body that light goes into; `sent` is what of it comes to the viewer, beside what is matte.
   struct Inside {
@@ -1658,12 +1658,12 @@ void Stage::made_of(Spot& s, const Vec& n, const Vec& v, double metalness, const
   s.f0 = one * (std::min(0.04 * white, 1.0) * (1 - metalness)) + held(s.color) * metalness;
   s.f90 = white >= 1 ? 1 : white * (1 - metalness) + metalness;
   const Lobe::Sent sent = s.lobe().sent(s.v, s.nv);
-  s.under = one - (s.f0 * (sent.all - sent.edge) + one * (s.f90 * sent.edge));
+  s.beneath = one - (s.f0 * (sent.all - sent.edge) + one * (s.f90 * sent.edge));
   const double root = std::sqrt(sent.all);
   const auto bounce = [&](double f0) { return 1 + f0 * (1 / sent.all - 1) * root / (1 - f0 * (1 - root)); };
   s.bounce = {bounce(s.f0.x), bounce(s.f0.y), bounce(s.f0.z)};
-  if (world_.surfaces == Surfaces::Matte) metalness = 0, s.under = one, s.bounce = {};
-  s.own_matte = s.color * (1 - metalness), s.matte = s.own_matte * s.under;
+  if (world_.surfaces == Surfaces::Matte) metalness = 0, s.beneath = one, s.bounce = {};
+  s.own_matte = s.color * (1 - metalness), s.matte = s.own_matte * s.beneath;
   if (world_.surfaces == Surfaces::Mirror) s.matte = {}, s.f0 = s.bounce = one, s.f90 = 1;
 }
 
@@ -1709,7 +1709,7 @@ void Stage::laid_over(Spot& s, const Layers& over, const Vec& v) const {
     c.much = left * w * bounce, coated = left * w * all;
     s.coat = std::move(c), left *= 1 - w * all;
   }
-  s.matte = s.matte * left, s.under = s.under * left, s.bounce = s.bounce * left, s.emission = s.emission * left;
+  s.matte = s.matte * left, s.beneath = s.beneath * left, s.bounce = s.bounce * left, s.emission = s.emission * left;
   const double under = base * left;
   s.gloss = under + coated + fibres;
   if (!(s.gloss > 0)) return;
@@ -1727,11 +1727,11 @@ void Stage::goes_in(Spot& s, const Body& body, double metalness) const {
     // No more than all of it, back and through together.
     const auto part = [](double c, double t) { return c + t > 1 ? 1 / (c + t) : 1; };
     const Vec back = held(s.color), t = held(*body.through), less{part(back.x, t.x), part(back.y, t.y), part(back.z, t.z)};
-    s.matte = back * less * s.under * (1 - metalness), s.through = t * less * s.under * (1 - metalness);
+    s.matte = back * less * s.beneath * (1 - metalness), s.through = t * less * s.beneath * (1 - metalness);
   }
   if (!body.inside || !(body.inside->share > 0)) return;
   const double g = std::clamp(body.inside->forward, -1.0, 1.0), share = std::min(body.inside->share, 1.0), grown = std::cbrt(std::fabs(body.place.determinant()));
-  Spot::Inside in{.sent = s.under * ((1 - metalness) * share), .on = {}, .rate = {}, .forward = g};
+  Spot::Inside in{.sent = s.beneath * ((1 - metalness) * share), .on = {}, .rate = {}, .forward = g};
   const auto on = [&](double c) {  // van de Hulst's, from the colour that a thick piece has
     c = std::clamp(c, 0.0, 0.999);
     const double x = 4.09712 + 4.20863 * c - std::sqrt(9.59217 + 41.6808 * c + 17.7126 * c * c);
