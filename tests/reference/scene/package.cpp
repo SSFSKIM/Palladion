@@ -645,6 +645,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         world.bodies.push_back(std::move(body));
         break;
       }
+      case schema::NodeKind::Density: refuse("light or mist in the air"); break;
       case schema::NodeKind::Copies: refuse("copies of what stands below it, for the rows of a table"); break;
       default: refuse("node of a kind this renderer does not know");
     }
