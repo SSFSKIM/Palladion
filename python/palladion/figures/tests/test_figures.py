@@ -491,3 +491,20 @@ def test_a_neck_gives_up_what_lies_behind(figure):
         S = figure.act({0: {"gaze": {"at": at, "head": 1}}}, alive=0).state(np.array([1.0]))
         R = S.matrix(head)[0, :3, :3] @ figure.rig.bones[head]["rest"][:3, :3].T
         assert R[2, 2] > .55  # it isn't bent over farther than a neck goes
+
+
+def test_an_act_says_where_a_part_is(figure):
+    A = figure.act({0: {}, (1, 2): {"hips": {"shift": (.1, 0, 0)}}}, alive=0, seconds=3)
+    assert np.allclose(np.subtract(A.where("head", 3), A.where("head", 0)), (.1, 0, 0), atol=.02) and len(A.where("right hand", 1)) == 3
+    with pytest.raises(ValueError, match="where"):
+        A.where("tail", 1)
+
+
+def test_a_hand_goes_round_its_own_head(figure):
+    figure, last = copy.copy(figure), figure.card.body["head"][-1][0]
+    middle, half = figure.rig.bones[last]["rest"][:3, 3] + (0, -.03, .1), np.array([.12, .13, .15])
+    figure.__dict__["_room"] = last, middle, half  # too few points here to be measured on
+    A = figure.act({0: {"right hand": {"at": tuple(middle + (0, .01, 0)), "with": "wrist"}}}, alive=0)
+    S = A.state(np.array([1.0]))
+    head = S.matrix(last)[0, :3, :3] @ figure.rig.bones[last]["rest"][:3, :3].T
+    assert np.linalg.norm(head.T @ (figure.wants["right hand"][0] - figure._goes(S, last, middle)[0]) / half) > .8

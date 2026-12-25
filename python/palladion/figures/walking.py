@@ -56,7 +56,7 @@ READY = .22
 #: How high the first foot comes, for its gait; and how far apart the feet are put down in a step on the spot, for how they stand.
 FIRST, WIDER = .5, 1.3
 #: How far the body falls forward as it sets out, in legs.
-FALLS = .022
+FALLS = .036
 #: How far hips and chest go on as the feet have stopped, in legs and in radians.
 ON, BOWED = .030, .045
 #: By how many steps the chest is ahead of the hips in a turn, and how much of that shows.
@@ -431,7 +431,7 @@ class Way:
         at = np.interp(self.times - ready, t, q)
         sooner = np.interp(self.times - ready * G._smooth(self.times / (2.5 * READY)), t, q)  # the weight goes over before the first foot leaves
         self.q, self.steps = at, part.steps
-        self.rows = {n: np.interp(sooner if n in (("hips", "x"), ("hips", "tilt"), ("chest", "tilt"), ("head", "tilt")) else at, q, v) for n, v in out.items() if np.ptp(v) > 1e-9 or abs(v[0]) > 1e-9}
+        self.rows = {n: np.interp(sooner if n in (("hips", "x"), ("hips", "y"), ("chest", "nod"), ("hips", "tilt"), ("chest", "tilt"), ("head", "tilt")) else at, q, v) for n, v in out.items() if np.ptp(v) > 1e-9 or abs(v[0]) > 1e-9}
         for n, v in self.rows.items():  # it stands at last as it stood
             if n[0] != "place":
                 v -= v[-1] * np.linspace(0, 1, len(v)) ** 8 + v[0] * np.linspace(1, 0, len(v)) ** 8

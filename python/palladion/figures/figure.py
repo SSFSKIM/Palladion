@@ -1703,6 +1703,22 @@ class Acting:
     def points(self, mesh, t, until="cage"):
         return self.figure.file.skins.points(mesh, self.state(t), until)
 
+    def where(self, part, t):
+        """Where a part of it is at a second of the act, `"head"`, `"right hand"`, in the scene: `girl.act(POSES).where("head", 15)`."""
+        F = self.figure
+        S, at = self.state([float(t)]), None
+        if part in F.own_places:
+            at = F.own_places[part](S)[0]
+        elif part in F.chains:
+            at = S.matrix(F.chains[part].limb.bones[-1])[0, :3, 3]
+        else:
+            name, _, side = part.partition(" ")[::-1] if part.startswith(("left ", "right ")) else (part, "", None)
+            bone = F.card.body.get(name)
+            if bone is None:
+                raise ValueError(f"where: {F.name!r} has no {part!r}; there are {', '.join(map(repr, [*F.card.body, *F.chains, *F.own_places]))}")
+            at = S.matrix(bone[-1][0] if isinstance(bone, list) else F.card.side(bone, side or "left"))[0, :3, 3]
+        return tuple(round(float(v), 3) for v in np.asarray(F._to_scene(at)).reshape(-1))
+
     def strip(self, start=0.0, stop=None, every=.125, path=None, columns=8, size=240, of="face", wide=None, aside=.22, eye=None, names=True):
         """Consecutive moments of it, each with its second and what moves: `of` the face or another part, as `view` has it, or by an `eye` of your own
         (one, or one for each moment)."""
