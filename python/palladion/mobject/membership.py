@@ -83,6 +83,23 @@ def placed_by_layout(handle) -> bool:
     return False
 
 
+class steady:
+    """While held, nothing that a layout is made of is edited (one read of a drawing, or one look at how a stack
+    fits): each layout tree is described, and compared with what was last asked, at the first need, and not again
+    for every one of its members (`layout.measure.solve`)."""
+
+    __slots__ = ("outer",)
+    trees: dict | None = None  # by `id` of the root container: (it, its core nodes, the result, the boxes by core node)
+
+    def __enter__(self):
+        self.outer = steady.trees
+        if self.outer is None:
+            steady.trees = {}
+
+    def __exit__(self, *exc):
+        steady.trees = self.outer
+
+
 def member_read(handle) -> None:
     """Asks each owner up the chain above `handle` whether its member may be read now
     (`Owner._member_read`), before the member's own geometry is evaluated; a read of an
