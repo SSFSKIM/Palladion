@@ -511,6 +511,18 @@ struct Card {
   Hash leaf;
 };
 
+/// What a cloud is made of, in a space of its own: balls, each (1 - r^2)^2 thick, that add up to no more than one where they
+/// lie in each other.
+struct Cloud {
+  struct Ball {
+    std::array<float, 3> at{};
+    float radius = 0;
+    bool operator==(const Ball&) const = default;
+  };
+  std::vector<Ball> balls;
+  Hash hash;  // cloud_hash's
+};
+
 /// Light or mist in the air, whose sum along any line of sight a formula gives (shaders/view3d/air.slang): a glow, a
 /// haze, a ball of a cloud. No FrameSnapshot holds one. Each is a simple shape in a space of its own, which `pose` places:
 /// Ball: (1 - r^2)^2 within the unit ball. Halo: 1 / (r^2 + a^2) there, less its value at the rim, a = shape[0]. Haze:
@@ -519,18 +531,20 @@ struct Card {
 /// Two go along the third axis from 0 to 1, times (1 - z^2)^2, and are light alone. Cone: round it, r = a at 0 and 1 at 1
 /// between them, a = shape[0], (1 - (d/r)^2)^2 / r^2 at the distance d from the axis; a beam where a is 1. Shaft: from -1 to 1 along
 /// the other two axes, with sides that rise smoothly within shape[0] of them.
+/// A Cloud has no such formula: `cloud` says what it is, and a kernel walks through it (shaders/view3d/bodies.slang).
 struct Density {
-  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4 };
+  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5 };
   Kind kind = Kind::Ball;
   /// Mist covers what lies behind it, in its colour. Light only adds its own.
   bool covers = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::SceneReferred;
   Vec3 color{};      // linear: the radiance of something that emits it, or what is shown if display-referred
   /// Of light, how much of its colour a line of sight through the middle gets; of mist, its optical depth there. Of a
-  /// Haze, optical depth a metre.
+  /// Haze, optical depth a metre, and of a Cloud that where it is thickest.
   float amount = 0;
   std::array<float, 2> shape{};
   std::vector<Pose> pose;  // per shutter step
+  std::shared_ptr<const Cloud> cloud;
   std::uint32_t entity = 0;
 };
 
@@ -604,6 +618,9 @@ struct Scene3 {
 
   /// Whether a frame with it has a 3D picture.
   bool shows() const { return !runs.empty() || !cards.empty() || !densities.empty(); }
+  bool clouds() const {
+    return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.kind == Density::Kind::Cloud; });
+  }
   bool lights_air() const {
     return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.domain == schema::RadiometricDomain::SceneReferred; });
   }
