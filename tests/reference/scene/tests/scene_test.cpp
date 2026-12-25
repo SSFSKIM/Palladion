@@ -2155,7 +2155,7 @@ struct Paints : IPaintedSurface {
         return shown(float3(step(light.lamps[0].arrives, p.edge, 0.0), step(light.lamps[0].arrives, p.edge, 0.5), 0.0));
     }
 };
-)"}}, "Paints", {{Type::Float, "edge", 1, 1}}, true);
+)"}}, "Paints", {{Type::Float, "edge", 1, 1}}, Code::Kind::Painted);
   const auto paints = painter.with({{0.4}, {}, {}});
   EXPECT_TRUE(paints->painted() && !plain->painted());
   Arriving a{.together = 0.5, .open = 0.125, .shine = 3, .around = {1, 2, 3}, .rest = {4, 5, 6}, .highlight = {7, 8, 9}, .unshaded = {10, 11, 12}};
@@ -2173,6 +2173,139 @@ struct Paints : IPaintedSurface {
   EXPECT_TRUE(is(told(4), {1007, 1108, 1209}, true, 1));
   const double part = (0.5 - 0.15) / 0.5;  // smoothstep over .15 to .65
   EXPECT_TRUE(is(told(5), {1, part * part * (3 - 2 * part), 0}, false, 1));
+}
+
+/// The module as the package's shaders import it.
+std::string shader_module() {
+  std::ifstream file(PALLADION_PACKAGE_MODULE);
+  return {std::istreambuf_iterator<char>(file), {}};
+}
+
+TEST(ExactScene, ATextureThatAShaderMakes) {
+  using Type = Code::Field::Type;
+  const std::string module = shader_module(), import = "import palladion.shader;\n";
+  const auto number = [](const Numbers& n, unsigned x, unsigned y, unsigned k = 0) { return double(std::bit_cast<float>(n.words[(y * n.width + x) * n.channels + k])); };
+  // Each texel from its place, the size and the seed; and a value of the scene's.
+  const std::string telling = import + "struct Tells : IDataTexel { struct Params { float a; }; typealias Texel = float2; static float2 eval(Params p, uint2 xy, uint2 extent, uint seed) "
+                              "{ return xy.y == 0u ? float2(p.a * float(xy.x), float(extent.x * 10u + extent.y)) : float2(random(seed, 3u, int3(int2(xy), 5)), 2049.0 + 2.0 * float(xy.x)); } };";
+  const auto told = [&](Code::Texel texel, double a) { return Code(module, {{"t.slang", telling}}, "Tells", {{Type::Float, "a", 1, 1}}, Code::Kind::Texel, texel).make({{a}, {}, {}, {}}, 77, 3, 2, 2); };
+  const auto whole = told({2, false, false}, 0.1), half = told({2, false, true}, 0.1);
+  ASSERT_EQ(whole->words.size(), 12u);
+  EXPECT_EQ((std::array{whole->width, whole->height, whole->channels}), (std::array{3u, 2u, 2u}));
+  EXPECT_EQ(number(*whole, 2, 0), double(0.1f * 2));
+  EXPECT_EQ(number(*whole, 1, 0, 1), 32);
+  EXPECT_EQ(number(*half, 1, 0), 0.0999755859375);  // 1638 / 2^14
+  EXPECT_EQ((std::array{number(*half, 0, 1, 1), number(*half, 1, 1, 1), number(*half, 2, 1, 1)}), (std::array{2048.0, 2052.0, 2052.0}));  // of 2049, 2051 and 2053
+  EXPECT_EQ(number(*told({2, false, true}, 3e-8), 1, 0), std::ldexp(1.0, -24));  // of about half the least, the least
+  EXPECT_THROW(told({2, false, true}, 65520), Refused);
+  // The page's `random`, by numbers of our own: PCG's hash of three.
+  const auto random_of = [](std::uint32_t seed, std::uint32_t n, std::array<std::uint32_t, 3> v) {
+    v[0] ^= seed, v[1] ^= n * 0x9e3779b9u, v[2] ^= seed * 0x85ebca6bu + n;
+    for (auto& x : v) x = x * 1664525u + 1013904223u;
+    const std::array<std::uint32_t, 3> a{v[0] + v[1] * v[2], v[1] + v[2] * v[0], v[2] + v[0] * v[1]};
+    std::array<std::uint32_t, 3> b = a;
+    for (auto& x : b) x ^= x >> 16;
+    return double((b[0] + b[1] * b[2]) >> 8) / 16777216.0;
+  };
+  for (unsigned x = 0; x < 3; ++x) EXPECT_EQ(number(*whole, x, 1), random_of(77, 3, {x, 1, 5})) << x;
+
+  // In several passes, each from all of the one before, which is empty for the first.
+  const std::string passes = import + "struct Grows : IDataPasses { struct Params { int n; }; typealias Texel = uint; static int passes(Params p, int2 extent) { return p.n + extent.y; }\n"
+                             "static uint eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<uint> before, uint seed) {\n"
+                             "  if (pass.first) return uint(before.extent.x + pass.count * 100) + before.load(int2(1, 1)) + xy.x;\n"
+                             "  return before.load(int2(xy) + int2(1, 0)) * 2u + uint(pass.index); } };";
+  const Code grows(module, {{"t.slang", passes}}, "Grows", {{Type::Int, "n", 1, 1}}, Code::Kind::Passes, {1, true, false});
+  const auto grown = grows.make({{2}, {}, {}, {}}, 1, 4, 1, 3);  // three passes: 300 + x; twice its neighbour, and 1; twice that one's, and 2
+  for (unsigned x = 0; x < 4; ++x) EXPECT_EQ(grown->words[x], 4 * (300 + std::min(x + 2, 3u)) + 2 + 2) << x;
+  EXPECT_THROW(grows.make({{-1}, {}, {}, {}}, 1, 4, 1, 1), Refused);
+  EXPECT_THROW(grows.make({{4096}, {}, {}, {}}, 1, 4, 1, 1), Refused);
+  // Where the passes have sizes of their own, all but the last: a picture halved until it is one texel, and grown again.
+  const std::string sized = import + "struct Mean : IDataPasses, IPassSize { struct Params { [Color] Tex2D picture; }; typealias Texel = float4; static int passes(Params p, int2 extent) { return 4; }\n"
+                            "static int2 size(Params p, Pass pass, int2 extent) { return extent >> int2(pass.index); }\n"
+                            "static float4 eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<float4> before, uint seed) {\n"
+                            "  if (pass.first) return p.picture.Load(int3(int2(xy), 0));\n"
+                            "  if (pass.last) return before.load(int2(xy)) + float4(0.0, 0.0, 0.0, float(before.extent.x) + 0.5 * float(extent.x));\n"
+                            "  const int2 q = 2 * int2(xy);\n"
+                            "  return 0.25 * (before.load(q) + before.load(q + int2(1, 0)) + before.load(q + int2(0, 1)) + before.load(q + 1)); } };";
+  auto image = std::make_shared<Image>(Image{4, 4, {}});
+  for (int k = 0; k < 64; ++k) image->texels.push_back(std::uint8_t(k % 4 == 3 ? 255 : (k * 73 + 11) % 256));
+  double mean = 0;
+  for (std::size_t k = 0; k < 16; ++k) mean += decode(image->texels[4 * k] / 255.0) / 16;
+  const auto shrunk = Code(module, {{"t.slang", sized}}, "Mean", {{Type::Texture, "picture", 4, 1}}, Code::Kind::Passes, {4, false, false}).make({{}, {{image, true}}, {}, {}}, 1, 4, 4, 2);
+  EXPECT_NEAR(number(*shrunk, 3, 2), mean, 1e-6);
+  EXPECT_EQ(number(*shrunk, 0, 0, 3), 1 + 1 + 2);  // its alpha; one texel before; four now
+
+  // A material reads what was made: what a texture lacks is 0, and its alpha 1; whole numbers as they are.
+  const std::string reading = import + "struct Reads : ISurfaceMaterial { struct Params { Tex2D two; Tex2DUint many; Sampler way; }; static const uint reads = 0u; static Material eval(Params p, MaterialPoint at) {\n"
+                              "  if (at.value < 0.5) { const float4 c = p.two.SampleLevel(p.way, float2(0.5, 0.25), 0.0); return Material.lightOnly(float3(c.x, c.y, c.z * 10.0 + c.w)); }\n"
+                              "  return Material.lightOnly(float3(float(p.many.Load(int3(2, 0, 0))), 0.0, 0.0)); } };";
+  const auto reads = Code(module, {{"t.slang", reading}}, "Reads", {{Type::Texture, "two", 4, 1}, {Type::Whole, "many", 1, 1}, {Type::Sampler, "way", 1, 1}})
+                         .with({{}, {{.image = {}, .numbers = whole}, {.image = {}, .numbers = grown}}, {{}}, {}});
+  EXPECT_LT(largest(reads->at({}).light - Vec{0.1, 32, 1}), 1e-6);
+  EXPECT_EQ(reads->at({.value = 1}).light.x, grown->words[2]);
+}
+
+TEST(ExactScene, NumbersOnAGrid) {
+  using Past = Grid::Axis::Past;
+  const auto numbers = [](std::vector<double> v) -> Grid::Of { return [v = std::move(v)](std::size_t i) { return v.at(i); }; };
+  // Linear between samples along each axis, and past the ends as each axis says.
+  Grid line{.axes = {{4, Past::Pad, 10, -2}}, .now = numbers({1, 2, 4, 8})};
+  const auto at = [&](const Grid& g, double q) { return g.at({q, 0, 0})[0]; };
+  EXPECT_EQ((std::array{at(line, 0), at(line, 0.25), at(line, 2.5), at(line, 3), at(line, 7), at(line, -1e30)}), (std::array{1.0, 1.25, 6.0, 8.0, 8.0, 1.0}));
+  line.axes[0].past = Past::Repeat;
+  EXPECT_EQ((std::array{at(line, 3.5), at(line, 4), at(line, -1), at(line, -5.5)}), (std::array{4.5, 1.0, 8.0, 3.0 * 2}));
+  line.axes[0].past = Past::Reflect;
+  EXPECT_EQ((std::array{at(line, 3.5), at(line, 4), at(line, -1), at(line, 6), at(line, 7.5)}), (std::array{6.0, 4.0, 2.0, 1.0, 3.0}));
+  line.nearest = true;
+  EXPECT_EQ((std::array{at(line, 0.49), at(line, 0.5), at(line, 4)}), (std::array{1.0, 2.0, 4.0}));
+  // Three axes, two numbers to a place: x + 10 y + 100 z + 1000 x y z is what linear along each axis gives of itself.
+  const auto f = [](double x, double y, double z) { return x + 10 * y + 100 * z + 1000 * x * y * z; };
+  std::vector<double> v;
+  for (int z = 0; z < 2; ++z)
+    for (int y = 0; y < 3; ++y)
+      for (int x = 0; x < 4; ++x) v.push_back(f(x, y, z)), v.push_back(-1);
+  const Grid solid{.axes = {{4}, {3}, {2}}, .width = 2, .now = numbers(v)};
+  EXPECT_NEAR(solid.at({2.25, 1.5, 0.75})[0], f(2, 1.5, 0.75) * 0.75 + f(3, 1.5, 0.75) * 0.25, 1e-9);
+  EXPECT_EQ(solid.at({2.25, 1.5, 0.75})[1], -1);
+  // Between moments: linear; a cubic, which gives a cubic back; and carried along.
+  Grid moving{.axes = {{3}}, .now = numbers({0, 1, 2}), .next = numbers({4, 5, 6}), .between = Grid::Between::Mixed, .share = 0.25, .seconds = 2};
+  EXPECT_EQ(at(moving, 1), 2);
+  const auto cubic = [](double t) { return 3 - 2 * t + 5 * t * t - 4 * t * t * t; };
+  const auto slope = [](double t) { return -2 + 10 * t - 12 * t * t; };
+  const Grid curved{.axes = {{1}}, .now = numbers({cubic(0)}), .next = numbers({cubic(2)}), .from = numbers({slope(0)}), .to = numbers({slope(2)}), .between = Grid::Between::Cubic, .share = 0.3, .seconds = 2};
+  EXPECT_NEAR(at(curved, 0), cubic(0.6), 1e-12);
+  const Grid carried{.axes = {{8, Past::Pad, 0, 0.5}}, .now = numbers({0, 0, 1, 0, 0, 0, 0, 0}), .next = numbers({0, 0, 0, 0, 0, 0, 1, 0}), .from = numbers(std::vector<double>(8, 1)), .to = numbers(std::vector<double>(8, 1)),
+                     .between = Grid::Between::Followed, .share = 0.25, .seconds = 2};  // four samples in two seconds: one by now
+  EXPECT_EQ((std::array{at(carried, 2), at(carried, 3), at(carried, 3.5), at(carried, 4)}), (std::array{0.0, 1.0, 0.5, 0.0}));
+  // A colour counts by its alpha; one that is encoded is light after it is mixed.
+  const Grid light{.axes = {{2}}, .width = 4, .now = numbers({1, 0, 0, 0.25, 0, 1, 0, 0.75}), .weighed = true};
+  EXPECT_LT(largest(Vec{light.at({0.5, 0, 0})[0], light.at({0.5, 0, 0})[1], light.at({0.5, 0, 0})[2]} - Vec{0.25, 0.75, 0}), 1e-12);
+  EXPECT_EQ(light.at({0.5, 0, 0})[3], 0.5);
+  const Grid clear{.axes = {{1}}, .width = 4, .now = numbers({1, 1, 1, 0}), .weighed = true};
+  EXPECT_EQ(clear.at({0, 0, 0}), (std::array{0.0, 0.0, 0.0, 0.0}));
+  const Grid ink{.axes = {{2}}, .width = 3, .now = numbers({0, 0, 0, 1, 1, 1}), .encoded = true};
+  EXPECT_NEAR(ink.at({0.5, 0, 0})[1], decode(0.5), 1e-12);
+
+  // And as a shader reads them, in the axes' units.
+  using Type = Code::Field::Type;
+  const Code code(shader_module(), {{"g.slang", R"(import palladion.shader;
+struct Reads : ISurfaceMaterial {
+    struct Params { Field1<float> line; float k; Field3<float2> solid; Field2<float3> ink; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) {
+        if (p.k < 0.5) return Material.lightOnly(float3(p.line.at(at.position.x), p.line.sample(-1), p.line.first + 100.0 * p.line.step + 10000.0 * float(p.line.count)));
+        if (p.k < 1.5) return Material.lightOnly(float3(p.solid.at(at.position), p.solid.sample(int3(3, 2, 1)).x));
+        return Material.lightOnly(p.ink.at(at.position.xy));
+    }
+};)"}}, "Reads", {{Type::Grid, "line", 1, 1, 1}, {Type::Float, "k", 1, 1}, {Type::Grid, "solid", 2, 1, 3}, {Type::Grid, "ink", 3, 1, 2}});
+  line.nearest = false;
+  const std::vector<std::shared_ptr<const Grid>> grids = {
+      std::make_shared<const Grid>(line), std::make_shared<const Grid>(solid),
+      std::make_shared<const Grid>(Grid{.axes = {{1}, {2, Past::Pad, -1, 4}}, .width = 3, .now = numbers({1, 2, 3, 5, 6, 7})})};
+  const auto told = [&](double k, const Vec& place) { return code.with({{k}, {}, {}, grids})->at({.at = place}).light; };
+  EXPECT_LT(largest(told(0, {5, 0, 0}) - Vec{6, 2, 10 - 200 + 40000}), 1e-2);  // two samples and a half from 10, two apart downwards
+  EXPECT_LT(largest(told(1, {1, 0.5, 1}) - Vec{f(1, 0.5, 1), -1, f(3, 2, 1)}), 1e-2);
+  EXPECT_LT(largest(told(2, {9, 0, 0}) - Vec{2, 3, 4}), 1e-6);
 }
 
 TEST(ExactScene, WhatStandsBesideTheAir) {

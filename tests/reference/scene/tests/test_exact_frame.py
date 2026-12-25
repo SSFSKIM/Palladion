@@ -604,6 +604,17 @@ def test_copies_by_the_rows_of_a_table(tmp_path):
     assert run.returncode == 3 and "copies that are pressed flat" in run.stderr
 
 
+def built(tmp_path, scene):
+    """The package that the engine's own build makes of a scene's code."""
+    (tmp_path / "scene.py").write_text(scene)
+    runtime = tempfile.mkdtemp(prefix="exact3d-")  # a socket's path is short
+    env = dict(os.environ, PALLADION_DAEMON=os.environ["PLD_PALLADIOND"], PALLADION_RUNTIME_DIR=runtime, PALLADION_CACHE_DIR=str(tmp_path / "cache"))
+    run = subprocess.run([sys.executable, "scene.py", "--build", "--out", "build"], cwd=tmp_path, env=env, capture_output=True, text=True)
+    package = next((tmp_path / "build").glob("*.pldn"), None)
+    assert package, run.stdout + run.stderr
+    return package
+
+
 @pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
 def test_a_surface_that_wears_a_shader(tmp_path):
     # Stripes along x of two colours, of which every other pair is darker. (No package of the engine's holds an opacity yet.)
@@ -619,7 +630,7 @@ struct Stripes : ISurfaceMaterial {
     }
 };
 """)
-    (tmp_path / "scene.py").write_text("""
+    package = built(tmp_path, """
 import math
 import numpy as np
 import palladion as P
@@ -635,11 +646,6 @@ scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevati
 scene.wait(1)
 P.run(scene)
 """)
-    runtime = tempfile.mkdtemp(prefix="exact3d-")  # a socket's path is short
-    env = dict(os.environ, PALLADION_DAEMON=os.environ["PLD_PALLADIOND"], PALLADION_RUNTIME_DIR=runtime, PALLADION_CACHE_DIR=str(tmp_path / "cache"))
-    built = subprocess.run([sys.executable, "scene.py", "--build", "--out", "build"], cwd=tmp_path, env=env, capture_output=True, text=True)
-    package = next((tmp_path / "build").glob("*.pldn"), None)
-    assert package, built.stdout + built.stderr
 
     def drawn(*options):
         out = tmp_path / "out"
@@ -658,6 +664,64 @@ P.run(scene)
     assert record["shaders"]["shared"] == ""
     _, all_, _ = drawn("--light", "all", "--tolerance", "0.3")  # nothing stands beside it that could light it
     assert np.allclose(all_, picture, atol=6e-3)
+
+
+@pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
+def test_what_a_shader_makes_and_numbers_on_a_grid(tmp_path):
+    # A strip 8 texels wide that is made in three passes, and in it a number for a shader; and a grid that moves.
+    (tmp_path / "look.slang").write_text("""
+import palladion.shader;
+struct Steps : IDataPasses {
+    struct Params { float by; Tex2D seed; };
+    typealias Texel = float2;
+    static int passes(Params p, int2 extent) { return 3; }
+    static float2 eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<float2> before, uint seed) {
+        return pass.first ? float2(p.by * float(xy.x), p.seed.Load(int3(0, 0, 0)).x) : before.load(int2(xy)) + float2(p.by, 0.0);
+    }
+};
+struct Seed : IDataTexel {
+    struct Params { int unused; };
+    typealias Texel = float;
+    static float eval(Params p, uint2 xy, uint2 extent, uint seed) { return random(seed, 1u, int3(0)); }
+};
+struct Reads : IPaintedSurface {
+    struct Params { Tex2D strip; Sampler way; Field1<float> heat; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const float2 s = p.strip.SampleLevel(p.way, float2(at.own.x / 8.0 + 0.5, 0.5), 0.0).xy;
+        return shown(float3(s, p.heat.at(at.own.x)));
+    }
+};
+""")
+    package = built(tmp_path, """
+import math
+import numpy as np
+import palladion as P
+from palladion.core.fields import Axis, SampledField
+from palladion.core.timing import FLICKS_PER_SECOND
+heat = SampledField(Axis(9, -4, 1), step=FLICKS_PER_SECOND)
+heat.sampled("t")
+heat.sample({"t": np.zeros(9)})
+heat.sample({"t": np.arange(9) / 8})
+strip = P.ShaderTexture("look.slang", "Steps", size=(8, 1), by=0.0625, seed=P.ShaderTexture("look.slang", "Seed", size=(1, 1), unused=0))
+look = P.PaintedMaterial("look.slang", "Reads", strip=strip, way=P.ShaderSampler(smooth=False), heat=heat.column("t"))
+scene = P.Scene(fps=4, background="#000000")
+scene.add(heat, P.Mesh([(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], [(0, 1, 2), (0, 2, 3)], material=look))
+scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevation=90 * P.DEGREES, fov=2 * math.atan(1 / 3))
+scene.wait(1)
+P.run(scene)
+""")
+    out = tmp_path / "out"
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "2", "--shutter", "1", "--size", "16x4", "--threads", "2", "--out", out, "--look", "none", "--unchecked"], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    picture = np.fromfile(out / "picture.f32", "<f4").reshape(4, 16, 3)
+    # Two metres high, so 8 wide, over which the strip and nine samples lie. A pixel is half a texel and half a metre wide.
+    x = np.arange(16) // 2
+    assert np.allclose(picture[1, :, 0], encoded((x + 2) * 0.0625), atol=2e-3), picture[1, :, 0]
+    assert np.allclose(picture[1, :, 2], encoded((np.arange(16) + .5) / 2 / 8 * 0.5), atol=2e-3), picture[1, :, 2]
+    assert np.ptp(picture[..., 1]) == 0 and 0 < picture[0, 0, 1] < 1
+    assert json.loads((out / "record.json").read_text())["shaders"]["types"] == "Reads, Seed, Steps"
 
 
 # ---------------------------------------------------------------- coat, brushed metal, cloth and hair, summed here by the page

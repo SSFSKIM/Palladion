@@ -6,6 +6,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -14,6 +16,7 @@
 #include <iterator>
 #include <regex>
 #include <sstream>
+#include <thread>
 
 #include "palladion/reference/picture.h"
 #include "world.h"
@@ -41,11 +44,17 @@ struct ArrivingWords {
   } lamps[Arriving::kLamps];
   float together, open, shine, around[3], rest[3], highlight[3], unshaded[3];
 };
+struct TexelWords {
+  std::uint32_t xy[2], extent[2], before[2], index, count, seed, asks;  // 0: the texel; 1: how many passes; 2: a pass's size
+};
+struct MadeWords {
+  std::uint32_t v[4];
+};
 struct Given {
   const std::uint32_t* words;
   void* const* textures;
   void* const* samplers;
-  const ArrivingWords* arriving;
+  const void* beside;  // of a painted surface what arrives; of a pass the texture of the one before
 };
 
 // The answer's fields as they are, which the module keeps from other modules.
@@ -79,8 +88,21 @@ Arriving arriving(ArrivingWords* w) {
     return a;
 }
 )";
+constexpr const char* kGiven = "struct Given { uint* words; Tex2D* textures; Sampler* samplers; void* beside; };\n";
+// In place of the module's: our own two textures, one that is asked by a place, in its bits, and one by a sample's number.
+constexpr const char* kGrid = R"(public struct FieldGrid {
+    internal Tex2D places, samples;
+    internal int3 count;
+    internal float3 first, step;
+    public __init(Tex2D places, Tex2D samples, int3 count, float3 first, float3 step) { this.places = places; this.samples = samples; this.count = count; this.first = first; this.step = step; }
+    float4 at<let D : int>(float3 place) { return places.Load(int3(asint(place.x), asint(place.y), asint(place.z))); }
+    float4 sample<let D : int>(int3 index) { return samples.Load(index); }
+})";
+constexpr const char* kTexelCaller = R"(
+struct Told { uint2 xy, extent, before; uint index, count, seed, asks; };
+struct Answered { uint4 v; };
+)";
 constexpr const char* kCaller = R"(
-struct Given { uint* words; Tex2D* textures; Sampler* samplers; void* arriving; };
 struct Told {
     float3 at, at_x, at_y, own, own_x, own_y, normal, normal_x, normal_y, flat, to_eye;
     float2 uv, uv_x, uv_y, uv2, uv2_x, uv2_y;
@@ -113,13 +135,13 @@ template <class T> struct Whole2D : Texture2D<T> {
   Whole2D(const Texture2D<T>& t) : Texture2D<T>(t) {}
   T SampleGrad(SamplerState s, const float2& at, const float2&, const float2&) const { return this->SampleLevel(s, at, 0.0f); }
 };
-typedef void LoadCall(const void*, int, int, float*);
+typedef void LoadCall(const void*, int, int, int, float*);
 typedef void ReadCall(const void*, const void*, float, float, float*);
 struct Ours : ITexture {
   const void* of; unsigned w, h; LoadCall* load; ReadCall* read;
   Ours(const void* of, unsigned w, unsigned h, LoadCall* load, ReadCall* read) : of(of), w(w), h(h), load(load), read(read) {}
   TextureDimensions GetDimensions(int) override { TextureDimensions d; d.reset(); d.shape = SLANG_TEXTURE_2D; d.width = w, d.height = h, d.numberOfLevels = 1; return d; }
-  void Load(const int32_t* v, void* out, size_t size) override { float o[4]; load(of, v[0], v[1], o); memcpy(out, o, size < 16 ? size : 16); }
+  void Load(const int32_t* v, void* out, size_t size) override { float o[4]; load(of, v[0], v[1], v[2], o); memcpy(out, o, size < 16 ? size : 16); }
   void Sample(SamplerState s, const float* at, void* out, size_t size) override { SampleLevel(s, at, 0, out, size); }
   void SampleLevel(SamplerState s, const float* at, float, void* out, size_t size) override { float o[4]; read(of, s.state, at[0], at[1], o); memcpy(out, o, size < 16 ? size : 16); }
 };
@@ -171,11 +193,22 @@ fs::path slang() {
 }
 
 using Wrap = Code::Sampler::Wrap;
+/// What the code's textures read: a load of a texel and a sample at a place.
+struct Read {
+  std::uint32_t width = 1, height = 1;
+  virtual ~Read() = default;
+  virtual void load(int x, int y, int z, float* out) const = 0;
+  virtual void sample(const Code::Sampler&, float, float, float* out) const { std::fill_n(out, 4, 0.0f); }
+  static void loads(const void* self, int x, int y, int z, float* out) { static_cast<const Read*>(self)->load(x, y, z, out); }
+  static void samples(const void* self, const void* sampler, float u, float v, float* out) { static_cast<const Read*>(self)->sample(*static_cast<const Code::Sampler*>(sampler), u, v, out); }
+};
 /// As the light page reads an image, from its upper left corner.
-struct Texels {
+struct Texels : Read {
   Code::Texture texture;
   std::array<float, 256> light{};
   explicit Texels(Code::Texture t) : texture(std::move(t)) {
+    if (texture.numbers) width = texture.numbers->width, height = texture.numbers->height;
+    else width = texture.image->width, height = texture.image->height;
     for (std::size_t k = 0; k < 256; ++k) light[k] = float(texture.color ? decode(double(k) / 255) : double(k) / 255);
   }
   static double wrapped(double k, std::uint32_t n, Wrap w) {
@@ -184,23 +217,29 @@ struct Texels {
     return in < n ? in : round - 1 - in;
   }
   std::array<double, 4> texel(double x, double y) const {
-    const Image& i = *texture.image;
-    const std::uint8_t* t = &i.texels[(std::size_t(y) * i.width + std::size_t(x)) * 4];
+    const std::size_t at = std::size_t(y) * width + std::size_t(x);
+    if (const Numbers* n = texture.numbers.get()) {
+      std::array<double, 4> v{0, 0, 0, 1};
+      for (unsigned k = 0; k < n->channels; ++k) v[k] = std::bit_cast<float>(n->words[at * n->channels + k]);
+      return v;
+    }
+    const std::uint8_t* t = &texture.image->texels[at * 4];
     return {light[t[0]], light[t[1]], light[t[2]], t[3] / 255.0};
   }
-  static void load(const void* self, int x, int y, float* out) {  // past an edge there is nothing
-    const Texels& t = *static_cast<const Texels*>(self);
-    const Image& i = *t.texture.image;
-    const bool in = x >= 0 && y >= 0 && std::uint32_t(x) < i.width && std::uint32_t(y) < i.height;
-    const auto v = in ? t.texel(x, y) : std::array<double, 4>{};
+  void load(int x, int y, int, float* out) const override {  // past an edge there is nothing
+    const bool in = x >= 0 && y >= 0 && std::uint32_t(x) < width && std::uint32_t(y) < height;
+    if (const Numbers* n = texture.numbers.get(); n && n->whole) {
+      std::uint32_t v[4] = {0, 0, 0, in};
+      for (unsigned k = 0; in && k < n->channels; ++k) v[k] = n->words[(std::size_t(y) * width + std::size_t(x)) * n->channels + k];
+      std::memcpy(out, v, sizeof v);
+      return;
+    }
+    const auto v = in ? texel(x, y) : std::array<double, 4>{};
     for (std::size_t k = 0; k < 4; ++k) out[k] = float(v[k]);
   }
-  static void sample(const void* self, const void* sampler, float u, float v, float* out) {
-    const Texels& t = *static_cast<const Texels*>(self);
-    const Code::Sampler& s = *static_cast<const Code::Sampler*>(sampler);
-    const Image& i = *t.texture.image;
-    const double x = double(u) * i.width, y = double(v) * i.height;
-    const auto at = [&](double a, double b) { return t.texel(wrapped(a, i.width, s.u), wrapped(b, i.height, s.v)); };
+  void sample(const Code::Sampler& s, float u, float v, float* out) const override {
+    const double x = double(u) * width, y = double(v) * height;
+    const auto at = [&](double a, double b) { return texel(wrapped(a, width, s.u), wrapped(b, height, s.v)); };
     if (!(std::isfinite(x) && std::isfinite(y))) return void(std::fill_n(out, 4, 0.0f));
     if (!s.smooth) {
       const auto one = at(std::floor(x), std::floor(y));
@@ -212,15 +251,96 @@ struct Texels {
     for (std::size_t k = 0; k < 4; ++k) out[k] = float((c[k] * (1 - p) + d[k] * p) * (1 - q) + (e[k] * (1 - p) + f[k] * p) * q);
   }
 };
+/// A grid, asked by a place whose numbers come as their bits, or by a sample's numbers.
+struct Gridded : Read {
+  std::shared_ptr<const Grid> grid;
+  bool places;
+  Gridded(std::shared_ptr<const Grid> g, bool places) : grid(std::move(g)), places(places) {}
+  void load(int x, int y, int z, float* out) const override {
+    const std::array<int, 3> given{x, y, z};
+    std::array<double, 3> at{};
+    for (std::size_t k = 0; k < grid->axes.size(); ++k) at[k] = places ? (double(std::bit_cast<float>(given[k])) - grid->axes[k].first) / grid->axes[k].step : given[k];
+    const auto v = grid->at(at);
+    for (std::size_t k = 0; k < 4; ++k) out[k] = float(v[k]);
+  }
+};
+
+/// A float as 16 bits hold it: to the nearest, ties to even.
+float halved(float v) {
+  if (v == 0 || !std::isfinite(v)) return v;
+  const double unit = std::ldexp(1.0, std::max(std::ilogb(v), -14) - 10), to = std::nearbyint(v / unit) * unit;
+  return std::abs(to) >= 65536 ? std::copysign(INFINITY, v) : float(to);
+}
 
 void put(float (&to)[3], const Vec& v) { to[0] = float(v.x), to[1] = float(v.y), to[2] = float(v.z); }
 void put(float (&to)[2], const std::array<double, 2>& v) { to[0] = float(v[0]), to[1] = float(v[1]); }
 Vec vec(const float (&v)[3]) { return {v[0], v[1], v[2]}; }
 }  // namespace
 
+std::array<double, 4> Grid::mixed(const Of& of, const std::array<double, 3>& samples, unsigned wide, bool value) const {
+  std::array<std::array<std::int64_t, 2>, 3> index{};
+  std::array<double, 3> way{};
+  std::size_t stride = 1;
+  std::array<std::size_t, 3> strides{};
+  for (std::size_t k = 0; k < axes.size(); ++k) {
+    const Axis& axis = axes[k];
+    const double q = std::clamp(samples[k], -1e9, 1e9), low = std::floor(nearest && value ? q + 0.5 : q);
+    way[k] = nearest && value ? 0 : q - low;
+    for (std::int64_t e = 0; e < 2; ++e) {
+      const std::int64_t i = std::int64_t(low) + e, n = axis.count;
+      if (axis.past == Axis::Past::Pad) index[k][std::size_t(e)] = std::clamp<std::int64_t>(i, 0, n - 1);
+      else {
+        const std::int64_t round = axis.past == Axis::Past::Repeat ? n : std::max<std::int64_t>(2 * (n - 1), 1), r = ((i % round) + round) % round;
+        index[k][std::size_t(e)] = axis.past == Axis::Past::Repeat ? r : std::min(r, round - r);
+      }
+    }
+    strides[k] = stride, stride *= std::size_t(axis.count);
+  }
+  std::array<double, 4> out{};
+  for (unsigned corner = 0; corner < 1u << axes.size(); ++corner) {
+    double much = 1;
+    std::size_t at = 0;
+    for (std::size_t k = 0; k < axes.size(); ++k) {
+      const std::size_t e = corner >> k & 1;
+      much *= e ? way[k] : 1 - way[k], at += std::size_t(index[k][e]) * strides[k];
+    }
+    if (much == 0) continue;
+    const double alpha = weighed && value ? of(at * wide + 3) : 1;
+    for (unsigned j = 0; j < wide; ++j) out[j] += much * of(at * wide + j) * (j < 3 ? alpha : 1);
+  }
+  return out;
+}
+std::array<double, 4> Grid::at(std::array<double, 3> q) const {
+  std::array<double, 4> v{};
+  if (between == Between::Still) v = mixed(now, q, width, true);
+  else if (between == Between::Followed) {
+    const unsigned n = unsigned(axes.size());
+    const auto was = mixed(from, q, n, false), is = mixed(to, q, n, false);
+    std::array<double, 3> a = q, b = q;
+    for (std::size_t k = 0; k < n; ++k) a[k] -= was[k] * share * seconds / axes[k].step, b[k] += is[k] * (1 - share) * seconds / axes[k].step;
+    const auto x = mixed(now, a, width, true), y = mixed(next, b, width, true);
+    for (std::size_t j = 0; j < 4; ++j) v[j] = x[j] * (1 - share) + y[j] * share;
+  } else {
+    const auto x = mixed(now, q, width, true), y = mixed(next, q, width, true);
+    const double w = share;
+    if (between == Between::Mixed)
+      for (std::size_t j = 0; j < 4; ++j) v[j] = x[j] * (1 - w) + y[j] * w;
+    else {  // the cubic through both with these slopes
+      const auto a = mixed(from, q, width, false), b = mixed(to, q, width, false);
+      for (std::size_t j = 0; j < 4; ++j)
+        v[j] = x[j] * (1 + 2 * w) * (1 - w) * (1 - w) + y[j] * w * w * (3 - 2 * w) + seconds * (a[j] * w * (1 - w) * (1 - w) - b[j] * w * w * (1 - w));
+    }
+  }
+  if (weighed)
+    for (std::size_t j = 0; j < 3; ++j) v[j] = v[3] > 0 ? v[j] / v[3] : 0;
+  if (encoded)
+    for (std::size_t j = 0; j < 3; ++j) v[j] = std::copysign(decode(std::abs(v[j])), v[j]);
+  return v;
+}
+
 struct Code::Library {
   void* library = nullptr;
-  void* (*texture)(const void*, unsigned, unsigned, void (*)(const void*, int, int, float*), void (*)(const void*, const void*, float, float, float*)) = nullptr;
+  void* (*texture)(const void*, unsigned, unsigned, void (*)(const void*, int, int, int, float*), void (*)(const void*, const void*, float, float, float*)) = nullptr;
   void (*free)(void*) = nullptr;
   void (*ask)(void*, void*, void*) = nullptr;
   ~Library() {
@@ -228,18 +348,34 @@ struct Code::Library {
   }
 };
 
-namespace {
-template <class Library>
-struct Asked : Written {
+/// The values it is called with.
+struct Code::Held {
   std::shared_ptr<const Library> code;  // it outlives what is made in it
   std::vector<std::uint32_t> words;
-  std::vector<std::unique_ptr<const Texels>> texels;
-  std::vector<Code::Sampler> samplers;
+  std::vector<std::unique_ptr<const Read>> reads;
+  std::vector<Sampler> samplers;
   std::vector<void*> textures, states;
-  bool paints = false;
-  ~Asked() override {
+  Held() = default;
+  Held(const Held&) = delete;
+  ~Held() {
     for (void* t : textures) code->free(t);
   }
+  void* texture(const Read& of) const { return code->texture(&of, of.width, of.height, Read::loads, Read::samples); }
+  void reads_by(std::unique_ptr<const Read> of) {
+    reads.push_back(std::move(of));
+    textures.push_back(texture(*reads.back()));
+  }
+  void ask(const void* beside, void* told, void* answered) const {
+    Given given{words.data(), textures.data(), states.data(), beside};
+    code->ask(&given, told, answered);
+  }
+};
+
+namespace {
+template <class Held>
+struct Asked : Written {
+  Held held;
+  bool paints = false;
   bool painted() const override { return paints; }
   Shown shown(const Told& t, const Arriving& a) const override {
     ArrivingWords w{};
@@ -263,8 +399,7 @@ struct Asked : Written {
     w.tangent[0] = float(t.tangent.x), w.tangent[1] = float(t.tangent.y), w.tangent[2] = float(t.tangent.z), w.tangent[3] = float(t.hand);
     put(w.base, t.base), w.value = float(t.value), w.frame = float(t.frame), w.steps = float(Told::kFiner), w.front = t.front;
     AnsweredWords a{};
-    Given given{words.data(), textures.data(), states.data(), arriving};
-    code->ask(&given, &w, &a);
+    held.ask(arriving, &w, &a);
     return a;
   }
   Answered at(const Told& t) const override {
@@ -292,20 +427,55 @@ std::string Code::compiler() {
   return version;
 }
 
-Code::Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, bool painted)
-    : fields_(std::move(fields)), painted_(painted) {
+Code::Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, Kind kind, Texel texel)
+    : fields_(std::move(fields)), kind_(kind), texel_(texel) {
   if (files.empty()) throw std::runtime_error("a shader without a file");
+  const bool painted = kind == Kind::Painted, makes = kind == Kind::Texel || kind == Kind::Passes;
+  if (makes && (texel.channels == 3 || texel.channels < 1 || texel.channels > 4 || (texel.whole && texel.half))) throw std::runtime_error("a texture of texels that there are none of");
+  // Numbers on a grid are read by our own reading of the page, and what the engine packs them into is none of ours.
+  std::string text = module;
+  bool grids = false;
+  for (const Field& f : fields_) grids = grids || f.type == Field::Type::Grid;
+  if (grids) {
+    const std::size_t from = text.find("public struct FieldGrid {"), to = from == std::string::npos ? from : text.find("\n}", from);
+    if (to == std::string::npos) throw Refused("a shader that reads numbers on a grid, by a module that keeps them in another way");
+    text.replace(from, to + 2 - from, kGrid);
+  }
   // Before a point had `steps`, how wide its pixel is followed from its changes alone, which are a 1024th here.
   const bool counted = module.find("float steps;") != std::string::npos;
-  if (!counted)
+  if (!counted && !makes)
     for (const File& f : files)
       if (std::regex_search(f.text, std::regex("\\.\\s*pixel\\b"))) throw Refused("a shader that asks how wide a pixel is, built before a point said how many of its changes go to one");
   std::string caller = "import palladion.shader;\nimport \"" + files[0].path + "\";\n";
-  caller += counted ? kCaller : std::regex_replace(kCaller, std::regex(" p\\.steps = t\\.steps;"), "");
+  caller += kGiven;
+  if (makes) caller += kTexelCaller;
+  else caller += counted ? kCaller : std::regex_replace(kCaller, std::regex(" p\\.steps = t\\.steps;"), "");
   if (painted) caller += kArrives;
+  const std::string held = (texel.whole ? "uint" : "float") + (texel.channels > 1 ? std::to_string(texel.channels) : "");
+  // A type whose passes have sizes says so by an interface beside its own; one that doesn't has them all as large as the last.
+  if (kind == Kind::Passes)
+    caller += "int2 sized<T : IPassSize>(T.Params p, Pass pass, int2 extent) { return T.size(p, pass, extent); }\n";
   caller += "export __extern_cpp void exact_call(Given* g, Told* t, Answered* o) {\n    " + type + ".Params p;\n";
   std::size_t word = 0, textures = 0, samplers = 0;
   for (const Field& f : fields_) {
+    if (f.type == Field::Type::Grid) {
+      if (f.elements != 1 || f.axes < 1 || f.axes > 3) throw std::runtime_error(type + "." + f.name + ": a grid that there is none of");
+      const auto three = [&](const char* name, const char* as) {
+        std::string v = name;
+        for (int j = 0; j < 3; ++j) v += (j ? ", " : "(") + std::string(as) + "(g.words[" + std::to_string(word++) + "])";
+        return v + ")";
+      };
+      const std::string count = three("int3", "int"), first = three("float3", "asfloat"), step = three("float3", "asfloat");
+      caller += "    p." + f.name + " = Field" + std::to_string(f.axes) + "<float" + (f.size > 1 ? std::to_string(f.size) : "") + ">(FieldGrid(g.textures[" + std::to_string(textures) + "], g.textures[" +
+                std::to_string(textures + 1) + "], " + count + ", " + first + ", " + step + "));\n";
+      textures += 2;
+      continue;
+    }
+    if (f.type == Field::Type::Whole) {
+      for (unsigned k = 0; k < f.elements; ++k)
+        caller += "    p." + f.name + (f.elements > 1 ? "[" + std::to_string(k) + "]" : "") + " = ((Tex2DUint*)g.textures)[" + std::to_string(textures++) + "];\n";
+      continue;
+    }
     if (f.type == Field::Type::Texture || f.type == Field::Type::Sampler) {
       const bool texture = f.type == Field::Type::Texture;
       for (unsigned k = 0; k < f.elements; ++k)
@@ -322,8 +492,19 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
       caller += "    p." + f.name + (f.elements > 1 ? "[" + std::to_string(k) + "]" : "") + " = " + (f.size > 1 ? name + std::to_string(f.size) + "(" + value + ")" : value) + ";\n";
     }
   }
-  if (painted)
-    caller += "    const Answer a = " + type + ".eval(p, place(t), arriving((ArrivingWords*)g.arriving));\n    const float4 c = a.exact_colour();\n    o.base = c.rgb; o.share = c.a; o.alone = a.exact_light() ? 1u : 0u;\n}\n";
+  const std::string sizes = "    if (t.asks == 2u) { o.v = uint4(uint2(sized<" + type + ">(p, Pass(int(t.index), int(t.count)), int2(t.extent))), 0u, 0u); return; }\n";
+  if (makes) {
+    if (kind == Kind::Passes)
+      caller += "    if (t.asks == 1u) { o.v = uint4(uint(" + type + ".passes(p, int2(t.extent))), 0u, 0u, 0u); return; }\n//sizes\n";
+    caller += "    const " + held + " v = " + type + ".eval(p, t.xy, t.extent, " +
+              (kind == Kind::Passes ? "Pass(int(t.index), int(t.count)), Texels<" + held + ">(*(DescriptorHandle<Texture2D<" + held + ">>*)g.beside, int2(t.before)), " : "") + "t.seed);\n    o.v = uint4(0u);\n";
+    for (unsigned k = 0; k < texel.channels; ++k) {
+      const std::string of = texel.channels > 1 ? std::string("v.") + "xyzw"[k] : "v";
+      caller += std::string("    o.v.") + "xyzw"[k] + " = " + (texel.whole ? of : "asuint(" + of + ")") + ";\n";
+    }
+    caller += "}\n";
+  } else if (painted)
+    caller += "    const Answer a = " + type + ".eval(p, place(t), arriving((ArrivingWords*)g.beside));\n    const float4 c = a.exact_colour();\n    o.base = c.rgb; o.share = c.a; o.alone = a.exact_light() ? 1u : 0u;\n}\n";
   else caller += "    Material m = " + type + ".eval(p, place(t));\n    const float4 rest = m.exact_rest();\n    const SpreadNormal n = m.exact_normal();\n    const uint2 marks = m.exact_marks();\n"
             "    o.base = m.exact_base(); o.light = m.exact_light(); o.normal = n.direction; o.spread = n.spread;\n"
             "    o.metalness = rest.x; o.roughness = rest.y; o.open = rest.z; o.share = rest.w; o.bends = marks.x; o.alone = marks.y;\n}\n";
@@ -342,13 +523,18 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
     if (path.is_absolute() || path.empty() || *path.begin() == "..") throw std::runtime_error("a shader's file outside its own: " + f.path);
     write(where / "of" / path, f.text);
   }
-  write(where / "module" / "palladion" / "shader.slang", module + kReads + (painted ? kReadsPainted : ""));
+  write(where / "module" / "palladion" / "shader.slang", text + (makes ? "" : kReads) + (painted ? kReadsPainted : ""));
   // What the module includes for its packing, which nothing here calls: an answer's fields are read as they are given.
   write(where / "module" / "palladion" / "light_colour.slang", "float3 toLight(float3 c) { return c; }\n");
-  write(where / "call.slang", caller);
-  write(where / "round.cpp", "#include \"" + (slang() / "include" / "slang-cpp-prelude.h").string() + "\"\n#include <cstring>\n#define TOLD " + std::to_string(sizeof(ToldWords)) + "\n#define ANSWERED " + std::to_string(sizeof(AnsweredWords)) + "\n" + kRound);
+  write(where / "round.cpp", "#include \"" + (slang() / "include" / "slang-cpp-prelude.h").string() + "\"\n#include <cstring>\n#define TOLD " + std::to_string(makes ? sizeof(TexelWords) : sizeof(ToldWords)) + "\n#define ANSWERED " + std::to_string(makes ? sizeof(MadeWords) : sizeof(AnsweredWords)) + "\n" + kRound);
   std::string said;
-  if (!run({slang() / "bin" / "slangc", where / "call.slang", "-target", "cpp", "-I", where / "module", "-I", where / "of", "-o", where / "code.cpp"}, where, said))
+  const auto made = [&](const std::string& call) {
+    write(where / "call.slang", call);
+    return run({slang() / "bin" / "slangc", where / "call.slang", "-target", "cpp", "-I", where / "module", "-I", where / "of", "-o", where / "code.cpp"}, where, said);
+  };
+  const std::size_t sized = caller.find("//sizes\n");
+  sizes_ = sized != std::string::npos && made(std::string(caller).replace(sized, 8, sizes));
+  if (!sizes_ && !made(caller))
     throw Refused("the shader " + type + ", which slangc does not make C++ of: " + said);
   const char* cxx = std::getenv("CXX");
   if (!run({cxx && *cxx ? cxx : "c++", "-std=c++17", "-O2", "-ffp-contract=off", "-shared", "-fPIC", "-w", "-o", where / "code.so", where / "round.cpp"}, where, said))
@@ -365,36 +551,103 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
 }
 Code::~Code() = default;
 
-std::unique_ptr<const Written> Code::with(Values values) const {
-  auto out = std::make_unique<Asked<Library>>();
-  out->code = library_, out->paints = painted_;
-  std::size_t at = 0, textures = 0, samplers = 0;
+void Code::hold(Held& out, Values values) const {
+  out.code = library_;
+  std::size_t at = 0, textures = 0, samplers = 0, grids = 0;
+  const auto word = [&](float v) { out.words.push_back(std::bit_cast<std::uint32_t>(v)); };
+  if (std::size_t(std::ranges::count_if(fields_, [](const Field& f) { return f.type == Field::Type::Grid; })) != values.grids.size()) throw std::runtime_error("a shader given other grids than it has");
   for (const Field& f : fields_) {
-    if (f.type == Field::Type::Texture) textures += f.elements;
-    else if (f.type == Field::Type::Sampler) samplers += f.elements;
+    if (f.type == Field::Type::Texture || f.type == Field::Type::Whole) {
+      for (unsigned k = 0; k < f.elements; ++k) {
+        if (textures == values.textures.size()) throw std::runtime_error("a shader given fewer textures than it has");
+        Texture& t = values.textures[textures++];
+        if (!t.image == !t.numbers || (t.numbers && t.numbers->whole) != (f.type == Field::Type::Whole)) throw std::runtime_error("a shader given a texture of another kind than its field");
+        out.reads_by(std::make_unique<const Texels>(std::move(t)));
+      }
+    } else if (f.type == Field::Type::Grid) {
+      const std::shared_ptr<const Grid> grid = values.grids[grids++];
+      if (grid->axes.size() != f.axes || grid->width != f.size) throw std::runtime_error("a shader given a grid of another kind than its field");
+      const auto axis = [&](std::size_t k) { return k < grid->axes.size() ? grid->axes[k] : Grid::Axis{}; };
+      for (std::size_t k = 0; k < 3; ++k) out.words.push_back(std::uint32_t(axis(k).count));
+      for (std::size_t k = 0; k < 3; ++k) word(float(axis(k).first));
+      for (std::size_t k = 0; k < 3; ++k) word(float(axis(k).step));
+      out.reads_by(std::make_unique<const Gridded>(grid, true)), out.reads_by(std::make_unique<const Gridded>(grid, false));
+    } else if (f.type == Field::Type::Sampler) samplers += f.elements;
     else
       for (unsigned k = 0; k < f.size * f.elements; ++k) {
         if (at == values.numbers.size()) throw std::runtime_error("a shader given fewer numbers than it has");
         const double v = values.numbers[at++];
-        std::uint32_t word = 0;
-        if (f.type == Field::Type::Float) {
-          const float single = float(v);
-          std::memcpy(&word, &single, 4);
-        } else if (f.type == Field::Type::Int) word = std::uint32_t(std::int32_t(std::clamp(std::nearbyint(v), -2147483648.0, 2147483647.0)));
-        else if (f.type == Field::Type::Uint) word = std::uint32_t(std::clamp(std::nearbyint(v), 0.0, 4294967295.0));
-        else word = v != 0;
-        out->words.push_back(word);
+        if (f.type == Field::Type::Float) word(float(v));
+        else if (f.type == Field::Type::Int) out.words.push_back(std::uint32_t(std::int32_t(std::clamp(std::nearbyint(v), -2147483648.0, 2147483647.0))));
+        else if (f.type == Field::Type::Uint) out.words.push_back(std::uint32_t(std::clamp(std::nearbyint(v), 0.0, 4294967295.0)));
+        else out.words.push_back(v != 0);
       }
   }
   if (at != values.numbers.size() || textures != values.textures.size() || samplers != values.samplers.size()) throw std::runtime_error("a shader given other fields than it has");
-  out->samplers = std::move(values.samplers);
-  for (Sampler& s : out->samplers) out->states.push_back(&s);
-  for (Texture& t : values.textures) {
-    out->texels.push_back(std::make_unique<const Texels>(std::move(t)));
-    const Image& i = *out->texels.back()->texture.image;
-    out->textures.push_back(library_->texture(out->texels.back().get(), i.width, i.height, Texels::load, Texels::sample));
-  }
+  out.samplers = std::move(values.samplers);
+  for (Sampler& s : out.samplers) out.states.push_back(&s);
+}
+
+std::unique_ptr<const Written> Code::with(Values values) const {
+  if (kind_ != Kind::Material && kind_ != Kind::Painted) throw std::runtime_error("what makes a texture is no surface's look");
+  auto out = std::make_unique<Asked<Held>>();
+  hold(out->held, std::move(values)), out->paints = kind_ == Kind::Painted;
   return out;
+}
+
+std::shared_ptr<const Numbers> Code::make(Values values, std::uint32_t seed, std::uint32_t width, std::uint32_t height, int threads) const {
+  if (kind_ != Kind::Texel && kind_ != Kind::Passes) throw std::runtime_error("a surface's look makes no texture");
+  Held held;
+  hold(held, std::move(values));
+  const auto asked = [&](std::uint32_t asks, std::uint32_t index, std::uint32_t count) {
+    TexelWords t{.extent = {width, height}, .index = index, .count = count, .asks = asks};
+    MadeWords o{};
+    held.ask(nullptr, &t, &o);
+    return o;
+  };
+  const bool several = kind_ == Kind::Passes;
+  const std::int32_t passes = several ? std::int32_t(asked(1, 0, 0).v[0]) : 1;
+  if (passes < 1 || passes > 4096) throw Refused("a texture's shader that asks for " + std::to_string(passes) + " passes, and may have 1 to 4096");
+  std::shared_ptr<Numbers> before = std::make_shared<Numbers>(Numbers{.width = 0, .height = 0, .channels = texel_.channels, .whole = texel_.whole, .words = {}});
+  for (std::uint32_t pass = 0; pass < std::uint32_t(passes); ++pass) {
+    const bool last = pass + 1 == std::uint32_t(passes);
+    auto made = std::make_shared<Numbers>(Numbers{.width = width, .height = height, .channels = texel_.channels, .whole = texel_.whole, .words = {}});
+    if (several && sizes_ && !last) {
+      const MadeWords size = asked(2, pass, std::uint32_t(passes));
+      if (std::int32_t(size.v[0]) < 1 || std::int32_t(size.v[1]) < 1 || size.v[0] > 16384 || size.v[1] > 16384) throw Refused("a texture's shader, a pass of which has no size that a texture can have");
+      made->width = size.v[0], made->height = size.v[1];
+    }
+    made->words.resize(std::size_t(made->width) * made->height * texel_.channels);
+    const Texels reads(Texture{.image = {}, .numbers = before});
+    void* const texture = held.texture(reads);
+    std::atomic<std::uint32_t> row = 0;
+    std::atomic<bool> none = false;
+    {
+      std::vector<std::jthread> pool;
+      for (int n = 0; n < std::max(1, threads); ++n)
+        pool.emplace_back([&] {
+          for (std::uint32_t y; (y = row++) < made->height;)
+            for (std::uint32_t x = 0; x < made->width; ++x) {
+              TexelWords t{.xy = {x, y}, .extent = {made->width, made->height}, .before = {before->width, before->height}, .index = pass, .count = std::uint32_t(passes), .seed = seed, .asks = 0};
+              MadeWords o{};
+              held.ask(&texture, &t, &o);
+              for (unsigned k = 0; k < texel_.channels; ++k) {
+                if (!texel_.whole) {
+                  float v = std::bit_cast<float>(o.v[k]);
+                  if (last && texel_.half) v = halved(v);
+                  if (!std::isfinite(v)) none = true;
+                  o.v[k] = std::bit_cast<std::uint32_t>(v);
+                }
+                made->words[(std::size_t(y) * made->width + x) * texel_.channels + k] = o.v[k];
+              }
+            }
+        });
+    }
+    library_->free(texture);
+    if (none) throw Refused("a texture's shader that answers with what is no number");
+    before = std::move(made);
+  }
+  return before;
 }
 
 }  // namespace palladion::reference::scene

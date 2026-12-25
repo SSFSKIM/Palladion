@@ -4,6 +4,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -68,16 +69,53 @@ class Written {
   virtual Shown shown(const Told&, const Arriving&) const { return {}; }
 };
 
+/// A texture of numbers, `channels` to a texel, each the bits of a float or, where they are `whole`, itself. Rows from the top.
+/// Whoever reads one that lacks channels gets 0 for blue and green and 1 for alpha.
+struct Numbers {
+  std::uint32_t width = 0, height = 0;
+  unsigned channels = 4;
+  bool whole = false;
+  std::vector<std::uint32_t> words;
+};
+
+/// Numbers on a regular grid at an instant, as the schema (SampledField, ColumnKind) and the page say what lies between them.
+struct Grid {
+  struct Axis {
+    std::int64_t count = 1;
+    enum class Past : std::uint8_t { Pad, Reflect, Repeat } past = Past::Pad;
+    double first = 0, step = 1;  // the place of sample 0, and from one to the next
+  };
+  std::vector<Axis> axes;  // 1 to 3
+  unsigned width = 1;      // numbers to a place
+  /// The i-th number of the moment's sample and of the one after it, the first axis' places the fastest; and of what they
+  /// change by in a second, or the flow that carries them.
+  using Of = std::function<double(std::size_t)>;
+  Of now, next, from, to;
+  enum class Between : std::uint8_t { Still, Mixed, Cubic, Followed } between = Between::Still;
+  double share = 0, seconds = 0;  // how far from the one to the other, and how long that takes
+  bool nearest = false;   // the nearest place's
+  bool weighed = false;   // a colour counts by its alpha, the fourth
+  bool encoded = false;   // a colour is mixed as it is encoded, and is light after that
+  /// At a place counted in samples from the first one.
+  std::array<double, 4> at(std::array<double, 3> samples) const;
+
+ private:
+  std::array<double, 4> mixed(const Of& of, const std::array<double, 3>& samples, unsigned width, bool value) const;
+};
+
 /// A shader's code, made to run here.
 class Code {
  public:
+  /// What calls it: a surface's material, a painted surface, what makes a texture, and what makes one in several passes.
+  enum class Kind : std::uint8_t { Material, Painted, Texel, Passes };
   struct File {
     std::string path, text;  // the path as an import finds it
   };
   struct Field {
-    enum class Type : std::uint8_t { Float, Int, Uint, Bool, Texture, Sampler } type = Type::Float;
+    enum class Type : std::uint8_t { Float, Int, Uint, Bool, Texture, Whole, Sampler, Grid } type = Type::Float;  // Whole: a texture of whole numbers
     std::string name;
     unsigned size = 1, elements = 1;
+    unsigned axes = 0;  // of a Grid
   };
   struct Sampler {
     bool smooth = true;
@@ -86,24 +124,38 @@ class Code {
   struct Texture {
     std::shared_ptr<const Image> image;
     bool color = false;  // its colours arrive as light
+    std::shared_ptr<const Numbers> numbers = {};  // in place of the image
   };
   struct Values {
     std::vector<double> numbers;  // of the fields of numbers, in their order
     std::vector<Texture> textures;
     std::vector<Sampler> samplers;
+    std::vector<std::shared_ptr<const Grid>> grids;
+  };
+  /// What a texture's texel is stored as.
+  struct Texel {
+    unsigned channels = 4;  // 1, 2 or 4
+    bool whole = false, half = false;
   };
   /// `module`: the text of palladion.shader. Of `files` the first holds the type. Throws Refused with what slangc says.
-  Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, bool painted = false);
+  Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, Kind kind, Texel texel);
+  Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, Kind kind = Kind::Material) : Code(module, files, type, std::move(fields), kind, Texel{}) {}
   ~Code();
   Code(const Code&) = delete;
   std::unique_ptr<const Written> with(Values values) const;
+  /// The texture that it makes, of a Texel or Passes; each texel by itself.
+  std::shared_ptr<const Numbers> make(Values values, std::uint32_t seed, std::uint32_t width, std::uint32_t height, int threads) const;
   /// Whose C++ it is.
   static std::string compiler();
 
  private:
   struct Library;
+  struct Held;
+  void hold(Held& to, Values values) const;
   std::vector<Field> fields_;
-  bool painted_;
+  Kind kind_;
+  Texel texel_;
+  bool sizes_ = false;  // its passes have sizes of their own
   std::shared_ptr<const Library> library_;
 };
 
