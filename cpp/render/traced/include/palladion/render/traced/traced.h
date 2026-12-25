@@ -32,9 +32,12 @@ inline constexpr char kLightSum[] = "engine.light_sum", kView[] = "engine.traced
 inline constexpr char kSumForm[] = "traced.sum.v1";
 
 /// Samples are counted in units: one for every pixel of a kRows-th part of the rows. So many a node adds, for a picture of this
-/// size: what an L4 traces in about a fifth of a second, a room's light.
+/// size: about a million paths, some 10 ms of an L4 in a room.
 inline constexpr std::uint32_t kRows = 16;
 std::uint32_t units_each(std::uint32_t width, std::uint32_t height);
+/// How many samples a pixel a sum of so many has after each of its parts, rising: each part is a work of its own (source/sums.h),
+/// short enough for others to come between. Where it is cut changes no byte.
+std::vector<std::uint32_t> parts_of(std::uint32_t width, std::uint32_t height, std::uint32_t samples);
 
 /// Why a frame can't be drawn so yet, or "".
 std::string refusal(const scene::FrameDescription&);

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -251,7 +252,15 @@ void record_show(RecordContext& c) {
 
 std::uint32_t units_each(U width, U height) {
   constexpr A kSamples = A(1) << 20;
-  return U(std::clamp<A>(kSamples * kRows / std::max<A>(A(width) * height, 1), 1, 64 * kRows));
+  return U(std::bit_floor(std::clamp<A>(kSamples * kRows / std::max<A>(A(width) * height, 1), 1, 64 * kRows)));
+}
+std::vector<U> parts_of(U width, U height, U samples) {
+  constexpr U kNodes = 8;  // some 0.1 s of an L4 in a room
+  const U each = std::max(units_each(width, height) * kNodes / kRows, 1u);
+  std::vector<U> out;
+  for (U n = each; n < samples; n += each) out.push_back(n);
+  out.push_back(samples);
+  return out;
 }
 
 std::string refusal(const scene::FrameDescription& d) {
@@ -313,7 +322,9 @@ void register_traced(Registry& r) {
     return p;
   };
   const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record}; };
-  require(r.add_form({kSumForm, {bytes("light", kQuarters), bytes("shown", kQuarters), bytes("told", kTold)}, "", false}, &error));
+  Form form{kSumForm, {bytes("light", kQuarters), bytes("shown", kQuarters), bytes("told", kTold)}, ""};
+  form.for_later = true;
+  require(r.add_form(std::move(form), &error));
   Raster raster;
   raster.grid = Grid::frame();
   const ProductType sum_type{Domain::Data, Structure::PerPixel, Coverage::None, raster};

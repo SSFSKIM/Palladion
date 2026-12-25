@@ -12,12 +12,15 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/source/sums.h"
+#include "palladion/render/traced/traced.h"
 
 namespace palladion::render::traced::test {
 
 struct FramesAsk {
   std::uint32_t width = 480, height = 270, samples = 64, steps = 1;
   float angle = 180;  // of the shutter, where it has steps
+  bool in_parts = true;  // each frame's sum part by part (source/sums.h), or as one work
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
 };
 struct FramesMade {
@@ -49,9 +52,14 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       if (*std::getenv("PLD_TRACED_ATTEMPTS") == '2') std::fprintf(stderr, "%s\n", i.print().c_str());
     };
   loop::Engine engine(device, options);
-  graph::TodayRoots roots{{graph::OutputKind::Rgba8}};
-  roots.samples = ask.samples;
-  auto source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(), roots, source::ViewBounds::Whole, source::Positions::Frames);
+  const source::OverlayStores kept = source::OverlayStores::make();
+  const auto plans = std::make_shared<graph::PlanMemo>();
+  const auto of = [&](std::uint32_t samples) -> std::shared_ptr<loop::JobSource> {
+    graph::TodayRoots roots{{graph::OutputKind::Rgba8}};
+    roots.samples = samples;
+    return std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(), roots, source::ViewBounds::Whole, source::Positions::Frames, std::span<const ir::Hash>{}, kept, plans);
+  };
+  const auto source = std::make_shared<source::SumsSource>(of, ask.in_parts ? parts_of(ask.width, ask.height, ask.samples) : std::vector{ask.samples}, std::uint32_t(frames.size()));
   out.bytes.resize(frames.size());
   media::LoopRawSinkOptions raw;
   raw.format = {ask.width, ask.height, {60, 1}};

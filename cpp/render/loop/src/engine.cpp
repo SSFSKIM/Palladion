@@ -1808,7 +1808,7 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
     const auto above = picks.keep.find(over);
     under = over && above != picks.keep.end() && above->second.stored() && (!again || before->second->over == over) &&
             std::all_of(first, last, [&](const auto& w) { return w.second.over == over; });
-    keep = under || (!again && std::all_of(first, last, [&](const auto& w) { return w.second.at == at; }));
+    keep = under || (!again && !(own != last && own->second.chain) && std::all_of(first, last, [&](const auto& w) { return w.second.at == at; }));
   }
   picks.keep[key] = {keep, under};
   if (keep) {
@@ -1851,8 +1851,9 @@ struct SharedKey {
   ir::Hash key;
   std::string form;
   std::uint32_t over = ~0u;
+  std::uint32_t chain = ~0u, before = 0;  // of a form that is for later (Want's)
 };
-std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPreset* preset, const ir::Hash& epoch) {
+std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPreset* preset, const ir::Hash& epoch, const graph::RegistrySnapshot* registry) {
   std::vector<SharedKey> out;
   if (!d.graph || !d.canonical || !d.plan || !preset) return out;
   const std::uint64_t limit = preset->tuning("slot_bytes_limit").value_or(0);
@@ -1865,6 +1866,16 @@ std::vector<SharedKey> sharedKeys(const Described& d, const graph::ResolvedPrese
       out.push_back({graph::product_key(d.graph->nodes()[d.canonical->graph_node[p.node]].hash, p.port, preset->key, epoch,
                                         graph::stored_layout(p.form, limit)), p.form});
     }
+  for (std::uint32_t n = 0; n < nodes; ++n) {
+    const graph::Form* form = shared[n] != kNone && registry ? registry->form(out[shared[n]].form) : nullptr;
+    if (!form || !form->for_later) continue;
+    SharedKey& own = out[shared[n]];
+    own.chain = shared[n];
+    for (const auto& port : d.plan->nodes[n].wiring)
+      for (const graph::ShapeInput& in : port)
+        if (in.from == graph::InputShape::From::Node && shared[in.node] != kNone && out[shared[in.node]].form == own.form)
+          own.chain = out[shared[in.node]].chain, own.before = out[shared[in.node]].before + 1;
+  }
   if (out.size() < 2) return out;
   for (const graph::PlanProduct& p : d.plan->products)
     if (p.root) over[p.node] = kNone;
@@ -2085,16 +2096,24 @@ void Engine::reapJob(JobId job) {
 }
 
 Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at, bool ahead) {
-  std::vector<std::tuple<bool, std::uint64_t, std::pair<Key, std::uint64_t>>> order;  // wanted, last used, which
+  std::vector<std::tuple<std::uint32_t, std::uint64_t, std::pair<Key, std::uint64_t>>> order;  // how much wanted, last used, which
   std::uint64_t now = 0, later = 0;
+  // Of those that are for later, how far each chain has come.
+  std::map<Key, std::uint32_t> come;
+  for (const auto& [which, p] : products_)
+    if (const auto w = wants_.find(which.first); w != wants_.end() && w->second.chain && core_.trusted(which.first, which.second)) {
+      std::uint32_t& far = come[w->second.chain];
+      far = std::max(far, w->second.before);
+    }
   for (const auto& [which, p] : products_) {
     const auto [first, last] = wants_.equal_range(which.first);
-    if (std::any_of(first, last, [&](const auto& w) { return w.second.at == at; })) continue;  // its own
-    if (ahead && first != last) continue;
+    const bool passed = first != last && first->second.chain && first->second.before < come[first->second.chain];
+    if (!passed && std::any_of(first, last, [&](const auto& w) { return w.second.at == at; })) continue;  // its own
+    if (ahead && first != last && !passed) continue;
     later += p.charge;
     if (p.product.use_count() != 1) continue;
     now += p.charge;
-    order.emplace_back(first != last, p.used, which);
+    order.emplace_back(passed ? 0 : first == last ? 1 : 2, p.used, which);
   }
   Room room;
   room.later = later >= bytes;
@@ -2585,24 +2604,28 @@ void Engine::execPool(const Effect& e) {
         if (refusal.empty() && desc->residents && !(d.set = residents_->rangeSet(desc->residents)))
           fault = true, refusal = "its resident set is not of this engine's store";
         d.text = desc->name;
-        std::vector<Key> wants, over;
+        std::vector<Key> wants, over, chain;
+        std::vector<std::uint32_t> before;
         std::map<Key, std::string> forms;
         auto names = std::make_shared<HashedKeys>();
         if (refusal.empty()) {
-          auto shared = sharedKeys(*desc, desc->preset ? desc->preset.get() : preset.get(), epoch);
+          auto shared = sharedKeys(*desc, desc->preset ? desc->preset.get() : preset.get(), epoch, in.job->job.registry.get());
           std::vector<ir::Hash> hashes;
           for (const SharedKey& k : shared) hashes.push_back(k.key);
           wants = keysOf(hashes);
           for (std::size_t k = 0; k < wants.size(); ++k) names->emplace_back(hashes[k], wants[k]);
           std::ranges::sort(*names);
-          for (const SharedKey& k : shared) over.push_back(k.over < wants.size() ? wants[k.over] : 0);
+          for (const SharedKey& k : shared) {
+            over.push_back(k.over < wants.size() ? wants[k.over] : 0);
+            chain.push_back(k.chain < wants.size() ? wants[k.chain] : 0), before.push_back(k.before);
+          }
           if (options_.hostProducts)
             for (std::size_t k = 0; k < shared.size(); ++k) forms.emplace(wants[k], std::move(shared[k].form));
         }
         {
           std::lock_guard l(eM_);
           if (!in.job->ended) {
-            for (std::size_t k = 0; k < wants.size(); ++k) wants_.emplace(wants[k], Want{Where{e.job, e.stream, e.pos}, over[k]});
+            for (std::size_t k = 0; k < wants.size(); ++k) wants_.emplace(wants[k], Want{Where{e.job, e.stream, e.pos}, over[k], chain[k], before[k]});
             JobRt::Picks& picks = in.job->picks[{e.stream, e.pos}];
             picks.wants = std::move(wants), picks.forms = std::move(forms), picks.names = std::move(names);
           }
@@ -3741,7 +3764,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       }
     }
   }
-  const std::uint32_t frames = source ? std::max(1u, source->frames(s.local, e.pos)) : 1;
+  const std::uint32_t frames = source ? std::max(s.sink && s.sink->ring() ? 1u : 0u, source->frames(s.local, e.pos)) : 1;
   source.reset();
   if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();
@@ -3776,7 +3799,9 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       o.bytes = std::move(held);
     }
     try {
-      if (s.sink->ring() || s.sink->takesCounts()) {
+      if (!frames) {
+        // Nobody is shown it: it was made for what it leaves in the store.
+      } else if (s.sink->ring() || s.sink->takesCounts()) {
         o.position = s.given;
         o.count = frames;
         s.given += frames;

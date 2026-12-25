@@ -41,6 +41,7 @@ int main(int argc, char** argv) try {
   const std::vector<std::int64_t> asked = frames_of(argv[6]);
   if (argc > 7) ask.steps = U(std::stoul(argv[7]));
   if (argc > 8) ask.angle = std::stof(argv[8]);
+  ask.in_parts = !std::getenv("PLD_TRACED_WHOLE");
 
   std::string why;
   gpu::DeviceOptions options;
