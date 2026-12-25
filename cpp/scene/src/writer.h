@@ -79,7 +79,7 @@ struct KeptPicture {
   struct Blurred {
     std::array<double, 2> sigma{};
     S::Interpolation light = S::Interpolation::Encoded;
-    bool tinted = false;
+    bool tinted = false, inverse = false;
     SoftPaint paint;
   };
   std::vector<Blurred> blurred;  // of `content`, the oldest dropped past kBlurred
@@ -90,6 +90,7 @@ struct KeptPicture {
     std::optional<GeometryRef> geometry;
   };
   std::unordered_map<std::uint32_t, Narrowed> narrowed;
+  eval::RowColumns::Kept rows;  // of a Copies of 2D nodes
   /// Of a layer (eval NodePrep::layered): the content as the step of a SeenLayer, and which node wrote which of its draws.
   std::shared_ptr<const OverlayStep> step;
   std::vector<LayerRule::Listed> listed;
@@ -498,6 +499,7 @@ class Writer {
   std::shared_ptr<const StopList> stops_of(const std::vector<eval::EvaluatedPaint::Stop>& from, S::Interpolation interpolation, bool premultiplied);
   template <class Paint>
   std::shared_ptr<const Rest> at_rest(const Paint& g, const std::array<double, 2>* q0);
+  std::optional<Density> density(const Scene& s0, std::uint32_t i);
   std::optional<Card> card(const Scene& s0, std::size_t k);  // of Impl::card_roots
   std::shared_ptr<const CardContent> card_content(const Scene& s0, std::uint32_t root);  // null: nothing of it shows
   std::shared_ptr<const View> view(const Scene3& scene3) const;
@@ -542,6 +544,7 @@ class Writer {
   /// StrokeWidth times the StrokeScale of node i and its ancestors below the view group, root-down:
   /// a stroke in view's width without the group's factor.
   double width_below_group(const EvaluatedNode& n, std::uint32_t i, const Scene& sc) const;
+  double scale_below_group(std::uint32_t i, const Scene& sc) const;  // the StrokeScale of it and of all above it there
   /// compare.h's range: the header's budget, tested once per scene (a step's, or the resident one),
   /// and a record's, on its own factors below the group, tested when it is written.
   detail::HeaderRange header_in_range(const Scene& sc);
@@ -610,13 +613,14 @@ class Writer {
     bool still = false;  // Card::still, with FrameContext::layers
   };
   std::vector<Placed> cards3_;  // parallel to scene3_'s cards
+  std::vector<std::uint32_t> airs3_;  // the nodes of scene3_'s densities, whose poses are taken step by step
   bool cards_finite_ = true;
   std::vector<CameraStep> camera_steps_;
-  bool shows3_ = false;  // a 3D draw or a card
+  bool shows3_ = false;  // a 3D draw, a card or a density
   float exposure_ = 0;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening
   bool effects_finite_ = true;
-  std::optional<eval::LightSteps> light_;  // a frame with a 3D draw or card: its light, step by step
+  std::optional<eval::LightSteps> light_;  // a frame that shows3_: its light, step by step
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
   std::vector<std::uint32_t> chain_;  // exact_values' scratch: a node and its ancestors below the group
   mutable std::vector<std::uint32_t> below_chain_;  // width_below_group's scratch, the same
@@ -663,9 +667,46 @@ class Writer {
   template <class Drawn>
   void content_walk(std::uint32_t source, const Passed& from, const Scene& sc, const eval::Beside& beside, KeptPicture* kept,
                     std::vector<Draw2>& out, Drawn&& drawn);
-  /// Node i's draws in the content of `source`.
-  void content_draws(std::uint32_t i, std::uint32_t source, const Passed& from, const Scene& sc, KeptPicture* kept,
+  /// What content_draws is told of the content that node i's draws are in.
+  struct Content {
+    bool source = false;    // the node is the source: its own mode is no part of its picture
+    bool of_frame = false;  // the draws go into a frame's list: of a layer, or copies
+    /// Whose copies they are drawn for. What each has its own of is left open: a colour white, an alpha 1.
+    const eval::NodePrep::CopiesPrep* copies = nullptr;
+  };
+  /// Node i's draws in a content.
+  void content_draws(std::uint32_t i, const Content& in, const Passed& from, const Scene& sc, KeptPicture* kept,
                      std::vector<Draw2>& out);
+  std::span<const std::uint32_t> painted_below(std::uint32_t i) const {  // its children, but of a Copies, which draws them
+    return prep(i).flat_copies() ? std::span<const std::uint32_t>() : std::span<const std::uint32_t>(prep(i).children);
+  }
+  // -- copies of 2D nodes (NodePrep::CopiesPrep::flat) --
+  /// A draw of what is copied, below its Copies: its place there, and what of it each copy has its own of.
+  struct Shape {
+    Draw2 draw;
+    std::array<double, 9> place;  // x, y and z of the columns of its plane, and of its origin
+    double opacity = 1, width = 0;
+    std::uint32_t color = eval::kNone, alpha = eval::kNone;  // columns of CopiesPrep::rows
+    std::uint32_t fades = 0, fades_end = 0;                  // into Shapes::fades
+  };
+  struct Shapes {
+    std::vector<Shape> list;
+    std::vector<std::uint32_t> fades;                                // columns, of one draw after another
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> of_child;   // the stretch of `list` that each child has
+    std::vector<Draw2> drawn;
+  } shapes_;
+  /// Where a Copies stands: what its copies' maps go through, and the scene's own where the draws are Place::Own.
+  struct Stands {
+    Place place = Place::Direct;
+    eval::Mat4 map;
+    std::optional<eval::Mat4> scene_map;
+  };
+  /// The draws of what Copies i copies into shapes_: `from`, what goes down to its children, `place` the identity.
+  void shape(std::uint32_t i, const Passed& from, const Scene& sc, bool of_frame, KeptPicture* kept);
+  /// The draws of its copies, by row, each copy's whole before the next's.
+  void copies(std::uint32_t i, const Stands& at, const Passed& from, const Scene& sc, bool of_frame, KeptPicture* kept,
+              std::vector<Draw2>& out);
+  std::vector<Affine2d> copied_places_;  // of the draws that copies() wrote last with Place::Direct into a frame's content
   /// The draws of the flat layer `top`, which stands apart, at step k; `drawn` as content_walk's.
   template <class Drawn>
   void apart_draws(std::uint32_t top, std::size_t k, const Scene& sc, std::vector<Draw2>& out, Drawn&& drawn);

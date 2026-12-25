@@ -284,6 +284,22 @@ TEST(ScenePictures, ContentsThatShowTheSameAreOnePicture) {
             soft({graded({{0, {0, 1, 0, 1}}, {1, {0, 1, 1, 0}}})}, true).picture->hash);
   EXPECT_NE(soft({graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 0}}})}, true).picture->hash,
             soft({graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}})}, true).picture->hash);
+  // To an inverse what is painted is there, however faint its paint; but a halo keeps its shape, and what fades its fade.
+  const auto inverse = [](std::vector<Draw2> draws) {
+    return make_soft_picture(make_picture_content(std::move(draws)), {1, 1}, S::Interpolation::Linear, true, true).picture->hash;
+  };
+  Draw2 full = square(1);
+  full.color = {0, 0, 0, 1};
+  EXPECT_EQ(inverse({red}), inverse({fainter}));
+  EXPECT_EQ(inverse({red}), soft({full}, true).picture->hash);  // the drop shadow's picture serves where all is opaque
+  EXPECT_EQ(inverse({graded({{0, {1, 0, 0, 0.5f}}, {1, {0, 0, 1, 0.25f}}})}), inverse({graded({{0, {0, 0, 1, 0.125f}}, {1, {0, 0, 1, 1}}})}));
+  EXPECT_EQ(inverse({graded({{0, {1, 0, 0, 0.5f}}, {1, {0, 0, 1, 0}}})}), inverse({graded({{0, {0, 0, 1, 1}}, {1, {0, 0, 1, 0}}})}));
+  EXPECT_NE(inverse({graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 0}}})}), inverse({graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}})}));
+  EXPECT_NE(inverse({red}), inverse({red, pictured({red, white}, Vec4{0, 0, 0, 0.5f})}));
+  EXPECT_NE(inverse({pictured({red, white}, Vec4{0, 0, 0, 0.5f})}), inverse({pictured({red, white}, Vec4{0, 0, 0, 1})}));
+  Draw2 going = red;
+  going.opacity = 0.5f;
+  EXPECT_NE(inverse({red}), inverse({going}));
   // What a mask by luminance holds counts whole; a mask by alpha is no colour of the picture.
   const auto masked = [&](Draw2 mask, MaskKind kind) {
     return soft({red, std::move(mask)}, false, {{.first = 0, .last = 2, .mask_first = 1, .mask = kind}});

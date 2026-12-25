@@ -231,14 +231,14 @@ def test_a_name_that_is_not_there_is_met_when_the_function_runs(bench):
 
 def test_modules_of_every_kind_count_by_the_values_read_of_them(bench):
     """One in a directory without an `__init__`, one the script makes, and a setting of a package's."""
-    (bench.home / "parts").mkdir()
-    (bench.home / "parts" / "common.py").write_text("import shared\nWIDTH = shared.GAIN * 2\n")
-    text = ("import types, warnings\nimport numpy as np\nimport palladion as P\nimport parts.common\nMADE = types.ModuleType('made')\n"
-            "MADE.depth = 1\nwarnings.level = 1\n@P.cached\ndef heavy():\n    return parts.common.WIDTH + MADE.depth + warnings.level\n"
+    (bench.home / "no_init").mkdir()
+    (bench.home / "no_init" / "common.py").write_text("import shared\nWIDTH = shared.GAIN * 2\n")
+    text = ("import types, warnings\nimport numpy as np\nimport palladion as P\nimport no_init.common\nMADE = types.ModuleType('made')\n"
+            "MADE.depth = 1\nwarnings.level = 1\n@P.cached\ndef heavy():\n    return no_init.common.WIDTH + MADE.depth + warnings.level\n"
             "out = heavy()\n")
 
     def run(text, shared=SHARED):
-        sys.modules.pop("parts.common", None)
+        sys.modules.pop("no_init.common", None)
         main = bench.run(text, shared)
         assert bench.why() == []
         return main.entered["heavy"], main.out

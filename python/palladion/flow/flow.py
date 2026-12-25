@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from functools import partial
 
 import numpy as np
 
@@ -783,8 +784,7 @@ class Course:
             row = C.under((row,), both)[0] if is_expr(row) else row
             nodes = [memo.get(id(n), n) for n in nodes]
             new.seats[id(row) if is_expr(row) else row, what] = row, width, nodes
-            for n in nodes:
-                n.flows = new
+            new._goes(what, nodes)
         new.formulas = {n: getattr(new, fn.__name__) if getattr(fn, "__self__", None) is self else fn for n, fn in self.formulas.items()}
         node.course, node.table = new, new.rows.table
         for v in list(memo.values()):
@@ -806,16 +806,23 @@ class Course:
             v = self._told(row, what)
             kept = [ValueTracker(0.0) for _ in v[::2]]
             self.seats[at] = row, len(v), [t.node for t in kept]
-            for t in kept:
-                t.node.flows = self
+            self._goes(what, [t.node for t in kept])
             flow.trackers = (*flow.trackers, *kept)
             self.reseat(at)
         _, width, nodes = self.seats[at]
         return tuple(nodes[k // 2].read("value", k % 2) for k in range(width))
 
-    def goes_with(self, moved: set) -> bool:
-        """Whether an edit of the objects of these ids moves the line, all of it."""
-        return all(w.of is not None and id(w.of) in moved for w in self.ways)
+    def _goes(self, what: str, nodes: list) -> None:
+        """Has the values of where a thing is say that it goes with the line, whose points an edit of a group moves
+        (`mobject/together.py`)."""
+        def goes_with(moved: set, k: int):
+            if all(w.of is not None and id(w.of) in moved for w in self.ways):
+                read = self.ways[0].node.read_world
+                return (read(12 + 2 * k), read(13 + 2 * k) if k == 0 else 0.0)
+
+        if what == "in the scene":
+            for k, n in enumerate(nodes):
+                n.goes_with = partial(goes_with, k=k)
 
     def _told(self, row, what: str) -> tuple:
         c, fn = _Told(self, row), self.formulas.get(what)

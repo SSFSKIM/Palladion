@@ -382,14 +382,16 @@ def test_what_follows_one_goes_with_it_in_a_group_and_not_twice(film) -> None:
     mark, tag = P.Dot(), P.Square(.3)
     mark.always.move_to(f[3])
     tag.always.next_to(f[3], P.UP, buff=.1)
-    whole = P.Group(wire, f, mark, tag).shift(P.UP)
+    lead = P.Line(tag.live.get_bottom(), f[3])
+    whole = P.Group(wire, f, mark, tag, lead).shift(P.UP)
     s = scene(whole, wait=.2)
     s.play(whole.animate.shift(P.RIGHT), run_time=.5)
     s.play(whole.animate.rotate(.5), run_time=.5)
     whole.shift(P.DOWN)
     s.wait(.2)
-    got = film(s, **each(f), mark=list(mark.live.get_center()), tag=list(tag.live.get_bottom()))
+    got = film(s, **each(f), mark=list(mark.live.get_center()), tag=list(tag.live.get_bottom()), lead=list(lead.live.get_center()))
     assert got["mark"] == pytest.approx(got["scene"][:, 3], abs=1e-9)
+    assert got["lead"] == pytest.approx((got["scene"][:, 3] + got["tag"]) / 2, abs=1e-6)
 
 
 def test_the_camera_follows_one(film) -> None:
