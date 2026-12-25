@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -71,15 +70,14 @@ struct Step {
 constexpr U kList = 1000;
 constexpr U kAsk = kList, kEdge = kList + 16, kNear = kList + 32, kMissing = kList + 32;  // the last of `own`
 constexpr U kKnots = 8 * view3d::kKnotsApart;  // `over`, of the knots
+// Past so much from a knot to the next of what there is of a light, the pixels between look for themselves: what is left out is
+// then a code at most in classroom and diorama, but for one pixel in 500.
+constexpr float kFine = .04f;
 
 enum class Form : U { Key, Moving, Frame };  // of a node: a key view, what moves in a view, a frame's view
 Form form_of(const NodeShape& n) { return n.inputs.size() > 2 ? Form::Frame : n.inputs[Scenes].size() > 1 ? Form::Moving : Form::Key; }
 Form form_of(const Node& n) { return n.inputs.size() > 2 ? Form::Frame : n.inputs[Scenes].size() > 1 ? Form::Moving : Form::Key; }
 U now_by(const Node& n) { return kNowBy * n.params[kDivide].u; }  // of a frame's and of what moves
-float fine_of() {  // trial
-  static const float v = std::getenv("SKYFINE") ? float(std::atof(std::getenv("SKYFINE"))) : .06f;
-  return v;
-}
 const char* name_of(Form f) { return f == Form::Key ? "key_light." : f == Form::Moving ? "sky_now." : "sky_light."; }
 
 using Uses = std::vector<Used>;
@@ -129,7 +127,7 @@ std::vector<Step> make(Form form) {
   } else {
     const Uses from{{Table, Read}, {KeyViews, Read}, {Of::Now, Read}, {Of::Copies, Read}}, written{{Light, ReadWrite}, {OpenA, ReadWrite}, {OpenB, ReadWrite}};
     out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, Write}, {Knots, Write}})});
-    out.push_back({"fill", "csFill", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Knots, ReadWrite}, {Table, Read}})});
+    out.push_back({"apart", "csApart", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Knots, ReadWrite}, {Table, Read}})});
     out.push_back({"missing", "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, Read}, {Knots, Read}})});
     ask("ask", "csAskFresh", "csAlone", "csOwnFresh", "csAcross", "csDown", {{Scene, Read}});
   }
@@ -468,7 +466,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
     return every(by, of, (of.width + by - 1) / by, (of.height + by - 1) / by);
   };
   if (form == Form::Moving) f.camera = less(f.camera), f.by = now_by(n), f.flags |= kParts;
-  if (form == Form::Frame) f.flags |= kKnotted, f.fine = fine_of(), f.some = std::getenv("SKYSOME") ? float(std::atof(std::getenv("SKYSOME"))) : .2f;
+  if (form == Form::Frame) f.flags |= kKnotted, f.fine = kFine;
   if (form == Form::Frame && !n.inputs[Now].empty()) f.now = place_of(less(camera(n.params[kFrom].u)));
   // A veil's light counts by its opacity, and so does what is wrong with it.
   const float opacity = form == Form::Key ? 1 : n.params[kOpacity].f[0];

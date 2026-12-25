@@ -11,7 +11,7 @@
 //   what moves (Ask::Moved) a node of its own, over every second of a key view's pixels each way, of a view's surfaces. csNear: tiles where a
 //                           moving thing shows or can cover much of a surface's half sphere. There a still surface asks
 //                           what is taken from it, a moving one for all of its light
-//   a frame (Ask::Fresh)    csKnots, csFill, csMissing: what the key views before and after it hold, less what is taken; what moves, from the
+//   a frame (Ask::Fresh)    csKnots, csApart, csMissing: what the key views before and after it hold, less what is taken; what moves, from the
 //                           node before; and the tiles where a surface finds nothing, which then asks for itself
 //
 // after each of which come csAsk, csEdges, csAlone, csOwn, csAcross, csDown and csSettle.
@@ -73,7 +73,7 @@ struct SkyFrame {
     uint carry;       // as `draws`: three rows a draw, which take a point of its to where it was in the view that `now` is of;
                       // 0: nothing has moved since
     float fine;       // of four knots that differ by more, those between look for themselves
-    float some;
+    uint pad0;
     KeyPlace key[2];
     KeyPlace now;     // the view that holds what moves
     MoverBox box[kBoxes];
@@ -631,13 +631,12 @@ Taken takenAt(uint2 id, Surface s) {
     return o;
 }
 
-// csKnots looks light up at the knots (Knots), and csFill finds the pixels that are not between four of their own surface.
-// One that has some of them takes theirs. One that has none, or lies where the light changes much from a knot to the next, and
-// the surfaces behind a pixel's first, are listed and look for themselves.
+// csKnots looks light up at the knots (Knots), and csApart finds the pixels that are not between four of their own surface,
+// or lie where the light changes much from a knot to the next. Those, and the surfaces behind a pixel's first, are listed and
+// look for themselves.
 //   work: a knot's surface, k's first word and its second with what it is in the four upper bits, or 0: nothing; then the
 //   list, pixel and surface, 8 bytes each
-static const uint kKnot = 1u, kKnotOwn = 2u;  // The second: its light is of its own (ofItsOwn)
-static const float kSome = .2;                // so much of the four's weight is enough
+static const uint kKnot = 1u, kKnotOwn = 2u;  // the second: its light is of its own (ofItsOwn)
 uint2* knotAt(uint2 k) { return (uint2*)g.work + k.y * knotsOf().count().x + k.x; }
 uint2* missing() {
     const uint2 n = knotsOf().count();
@@ -660,41 +659,25 @@ void csKnots(uint3 id : SV_DispatchThreadID) {
     *to = uint4(packAround(t.light), packOpens(t.opens));
     *knotAt(id.xy) = uint2(x.first.x, x.first.y & 0xfffffffu | knotOf(s) << 28);
 }
-// How much of the weight of the four knots about a pixel is of knots of its own surface, by a bit each in `which`.
-float ownKnots(uint2 id, uint2 first, uint is, out uint which) {
-    const uint2 n = knotsOf().count(), low = id / kApart;
-    const float2 part = float2(id - low * kApart) / float(kApart);
+// Whether the four knots about a pixel are its own surface's. `is`: what they are to be, or 0: all are alike.
+bool betweenOwn(uint2 id, uint2 first, uint is) {
+    const uint2 n = knotsOf().count(), low = id / kApart, part = id - low * kApart;
     float2 side;
     const Plane m = planeOf(id, first, side);
-    float sum = 0.0;
-    which = 0u;
     [ForceUnroll] for (uint c = 0; c < 4; ++c) {
-        const uint2 at = low + uint2(c & 1u, c >> 1);
-        const float share = ((c & 1u) != 0u ? part.x : 1.0 - part.x) * ((c >> 1) != 0u ? part.y : 1.0 - part.y);
-        if (share == 0.0 || any(at >= n)) continue;
+        const uint2 on = uint2(c & 1u, c >> 1), at = low + on;
+        if (any(on > part)) continue;  // it counts for nothing there
+        if (any(at >= n)) return false;
         const uint2 k = *knotAt(at);
-        if (k.y == 0u || (is != 0u && k.y >> 28 != is)) continue;
-        if (abs(along(m, float2(at * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance > 1.0 || dot(fromOctahedral(k.y, 14), m.flat) < .98) continue;
-        which |= 1u << c, sum += share;
+        if (k.y == 0u || (is != 0u && k.y >> 28 != is)) return false;
+        if (abs(along(m, float2(at * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance > 1.0 || dot(fromOctahedral(k.y, 14), m.flat) < .98) return false;
     }
-    return sum;
-}
-Taken fromKnots(uint2 id, uint which, float sum) {
-    const uint2 low = id / kApart;
-    const float2 part = float2(id - low * kApart) / float(kApart);
-    Taken o = (Taken)0;
-    for (uint c = 0; c < 4; ++c) {
-        if ((which >> c & 1u) == 0u) continue;
-        const float share = ((c & 1u) != 0u ? part.x : 1.0 - part.x) * ((c >> 1) != 0u ? part.y : 1.0 - part.y) / sum;
-        const uint4 v = knotsOf().knot(low + uint2(c & 1u, c >> 1));
-        o.light += aroundOf(v.xy) * share, o.opens = plus(o.opens, opensOf(v.zw), share);
-    }
-    return o;
+    return true;
 }
 groupshared uint groupApart[2], groupFine;
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csFill(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
+void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
     if (at == 0u) groupRest = groupFine = groupApart[0] = groupApart[1] = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (at < 4u) {
@@ -719,20 +702,13 @@ void csFill(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
         if (x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
         uint from = 0u;  // the first of the pixel's surfaces that look for themselves
         if (x.count != 0u) {
-            uint is = 0u, which;
-            // Where nothing moves a knot is as good as another.
-            if ((g.frame->flags & kMoved) != 0u) is = knotOf(surfaceIn(x, p, 0u));
             const bool fine = (groupFine >> (lane.x >> 2 | (lane.y >> 2) << 1) & 1u) != 0u;
-            const float sum = fine ? 0.0 : ownKnots(id.xy, x.first, is, which);
-            if (sum > .999) {
+            // Where nothing moves a knot is as good as another.
+            if (!fine && betweenOwn(id.xy, x.first, (g.frame->flags & kMoved) != 0u ? knotOf(surfaceIn(x, p, 0u)) : 0u)) {
                 from = 1u;
             } else {
                 InterlockedOr(groupApart[lane.y >> 2], 1u << (lane.x | (lane.y & 3u) << 3));
                 if (!surfaceIn(x, p, 0u).lit) setProduct(p, kFirstSurface, kNoLight, (Opens)0), from = 1u;
-                else if (sum > g.frame->some) {
-                    const Taken t = fromKnots(id.xy, which, sum);
-                    setProduct(p, kFirstSurface, t.light, t.opens), from = 1u;
-                }
             }
         }
         if (from < x.count) {

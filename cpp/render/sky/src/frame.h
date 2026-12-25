@@ -34,7 +34,8 @@ struct Frame {
   std::uint32_t rays, own, mask, room, list, keys, boxes, draws;
   float reach, weight;
   std::uint32_t through, flags, by, carry;
-  float fine, some;
+  float fine;
+  std::uint32_t pad;
   KeyPlace key[kMostKeys], now;
   MoverBox box[kBoxes];
   SkyPoint point[kPoints];
