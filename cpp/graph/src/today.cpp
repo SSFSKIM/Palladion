@@ -155,6 +155,9 @@ void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::o
   if (roots.ids) b.root(RootKind::Ids, ids.value_or(picture));
 }
 
+// Whether some copies of flat pictures are drawn by no view.
+static bool stands_apart(const scene::Scene3& s) { return std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->apart > 0; }); }
+
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   const scene::Scene3& s3 = *d.scene3;
   if (!roots.two_views || roots.ids || (s3.runs.empty() && s3.cards.empty() && !scene::lit(s3))) return false;
@@ -186,6 +189,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   for (const Params& p : pictures) cards.push_back(Input::of(b.add("engine.layer2d", p)));
   if (drawn) cards.push_back(Input::of(b.add("engine.cards2d", *drawn)));
   const bool pair = has3d && views_of(d, roots) == Views::Two;
+  const bool crowd = stands_apart(s3);
+  if (crowd && (!pair || !roots.wide[0] || all != 3 || !roots.crowd)) throw std::invalid_argument("copies of flat pictures apart from the views: only one view in the middle of a shutter has them laid over it");
   const auto params = [&](const scene::ShaderCall& c) { return package_params(c, passes ? passes(c) : ShaderPasses{}); };
   // A texture that a shader makes reads those that others make for it, in the order of its fields.
   std::function<std::vector<Input>(const scene::ShaderCall&)> made = [&](const scene::ShaderCall& c) {
@@ -355,7 +360,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     Params all = what(steps);
     all.push_back(Value::u32(ov.size() > 1 ? std::uint32_t(ov.size()) : 0));
     const bool behind = steps == 3 && roots.behind;
-    const char* const seen = layered ? "engine.surfaces.wide.drawn" : "engine.surfaces.wide";
+    const char* const seen = layered || crowd ? "engine.surfaces.wide.drawn" : "engine.surfaces.wide";
     const NodeRef one = b.add(seen, what(first), {surfaces, {}});
     const Input light = lit(one, first, &taken);
     layer(one, light, first, {});
@@ -379,8 +384,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       below.push_back(Input::of(under));
       lights.push_back(lit(under, first));
     }
+    TodayRoots::Crowd laid;
+    if (crowd) laid = roots.crowd(b, one, layered ? std::optional(glass[0].node) : std::nullopt);
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
-                 {surfaces, std::move(moved), std::move(lights), std::move(below), std::move(overlay_in), std::move(glass)});
+                 {surfaces, std::move(moved), std::move(lights), std::move(below), std::move(overlay_in), std::move(glass), std::move(laid.copies), std::move(laid.slabs)});
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},

@@ -27,6 +27,7 @@
 #include "palladion/render/materials/materials.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/crowd.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/shutter.h"
@@ -60,7 +61,9 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
 
 void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) {
   view3d::register_shutter(r, with);
-  if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r, with);
+  if (!r.kind(view3d::kWideLit)) return;
+  view3d::register_shutter_lookup(r, with);
+  if (with.crowds) view3d::register_crowd(r);
 }
 
 }  // namespace
@@ -94,7 +97,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     regions::register_composite(r, parts.reads);
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
-  const view3d::ShutterOptions shutter{.under = parts.under, .middle = parts.middle, .cards = parts.cards};
+  const view3d::ShutterOptions shutter{.under = parts.under, .middle = parts.middle, .crowds = parts.crowds, .cards = parts.cards};
   if (parts.two_views) register_two_views(r, shutter);
   register_overlay(r, parts.overlay, parts.layers, parts.cards);
   if (parts.outputs) {
@@ -146,7 +149,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   const auto kinds = r.implemented_kinds();
-  const view3d::ShutterOptions with{.cards = std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end()};
+  const view3d::ShutterOptions with{.crowds = true, .cards = std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end()};
   register_two_views(r, with), view3d::register_shutter_codes(r, with);
   return r.freeze();
 }

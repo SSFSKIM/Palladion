@@ -1600,7 +1600,7 @@ std::vector<FusedForm> shutter_codes(const Registry& r, const ShutterOptions& wi
     }
     if (r.kind(kShutterLookup))
       for (const bool middle : {false, true}) for (const bool shapes : {false, true}) {
-        if (middle && !with.middle) break;
+        if (middle && !with.given_middle()) break;
         out.push_back(codes_step::form(kShutterLookup, "shutter.given", lookup_id(shapes, middle), bits, lookup_executable(shapes, middle, with, bits)));
       }
   }

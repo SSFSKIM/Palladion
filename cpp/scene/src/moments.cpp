@@ -488,8 +488,8 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
         }
       }
       run.leaves = from.leaves, run.meshes = from.meshes;
-      run.opaque = from.opaque, run.steps = 3, run.reach = from.reach;
-      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.coloured = from.coloured, run.images = from.images;
+      run.opaque = from.opaque, run.apart = from.apart, run.steps = 3, run.reach = from.reach;
+      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.coloured = from.coloured, run.images = from.images, run.shaded = from.shaded, run.copied = from.copied;
       run.hash = named(from.hash);
       placed.run = std::make_shared<const Run3>(std::move(run));
     }

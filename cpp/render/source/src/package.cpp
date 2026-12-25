@@ -30,6 +30,7 @@
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/crowd.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
@@ -103,7 +104,7 @@ static std::shared_ptr<const scene::FrameDescription> solids_alone(std::shared_p
 }
 
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
-    : scene_(std::move(scene)), worker_(scene_, options) {}
+    : scene_(std::move(scene)), worker_(scene_, options), flat_pictures_(std::make_shared<view3d::FlatPictures>()) {}
 
 Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, bool only_3d, Kept kept, bool two_views) {
   const auto& settings = *preset.table.settings;
@@ -112,6 +113,7 @@ Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot&
   out.size = {settings.output_width, settings.output_height};
   out.lit = registry.kind(view3d::kShutterLookup) != nullptr;
   out.middle = registry.implementation(view3d::kShutter, view3d::kShutterMiddle) != nullptr;
+  out.crowds = out.lit && registry.implementation(view3d::kCrowdList, view3d::kCrowdList) != nullptr;
   return out;
 }
 
@@ -125,16 +127,29 @@ static bool light_of_two(const scene::FrameDescription& d) {
   });
 }
 
+// Sets the frame's copies of flat pictures apart, where one view in the middle of the shutter can have them laid over it: under a
+// camera with perspective, and with no copies of other things, which that view has no poses for.
+bool Describer::crowd_apart(std::shared_ptr<const scene::FrameDescription>& d, const Blur& blur) {
+  if (!d->view || std::ranges::any_of(d->view->steps, [](const auto& s) { return s.projection != schema::Projection::Perspective; })) return false;
+  auto apart = scene::with_crowds(*d, [&](const scene::Draw3& draw) { return flat_pictures_->of(draw, resources_of(scene_)); });
+  if (!apart || !view3d::shutter_draws(*apart, blur.size[0], blur.size[1])) return false;
+  for (const auto& placed : apart->scene3->runs)
+    if (placed.run->copied && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& w) { return w.copied && !w.flat; })) return false;
+  d = std::move(apart);
+  return true;
+}
+
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
   ir::Diagnostics later;  // what is wrong is said by the description at every step
   auto two = solids_alone(worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur)));
   if (!two || later.has_errors()) return nullptr;
   const bool still = scene::scene3_steps(*two) == 1;
+  const bool crowd = blur.crowds && crowd_apart(two, blur);
   if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
   if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
-  // Where a row is between the two, no renderer works out yet.
-  if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
+  // Where a row is between the two, the views do not work out yet.
+  if (!still && !crowd && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
   if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return nullptr;
   auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], [&](const ir::Hash& path) {
     const auto [at, is_new] = extents_.try_emplace(path);
@@ -154,6 +169,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     scene::seal(*placed);
     two = std::move(placed);
   }
+  if (crowd) return still ? scene::middle_of_still(*two) : scene::with_middle(*two);
   const bool pictures = keeps(blur) && !two->scene3->cards.empty();  // among which the views are still two
   if (!blur.middle || pictures || (still && !(blur.still_too && has_3d(*two)))) return two;
   return still ? scene::middle_of_still(*two) : scene::with_middle(*two);
@@ -497,6 +513,14 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   // How far past the picture's edges its views reach: known where it was asked above, else the most.
   const std::uint32_t margin = data.shutter ? data.shutter->margin : scene::moving_steps(*description) > 1 ? view3d::most_margin(settings.output_height) : 0;
+  const view3d::CrowdView hides{roots.wide, margin, 1};
+  if (view3d::has_crowd(*description))
+    roots.crowd = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::optional<graph::NodeRef> glass) {
+      const view3d::CrowdNodes n = view3d::add_crowd(b, *description, settings.output_width, settings.output_height, hides, surfaces, glass);
+      graph::TodayRoots::Crowd out{{graph::Input::of(n.list)}, {graph::Input::of(n.crowd)}};
+      if (n.low) out.slabs.push_back(graph::Input::of(*n.low));
+      return out;
+    };
   roots.copies = [&](graph::GraphBuilder& b) {
     return *(copied = view3d::add_copies(b, *description, settings.output_width, settings.output_height, margin));
   };
@@ -547,6 +571,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         }
       }
       if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures->drawn;
+      if (node.kind->id == view3d::kCrowdList) data.crowd = view3d::Crowd::of(data.view, hides);
       if (node.kind->id == view3d::kCopies) data.copies = view3d::Copies::of(data.view, margin);
       if (node.kind->id == graph::kWorld2d) data.world = world.world;
       if (node.kind->id == graph::kExprSurface && !data.expressions)

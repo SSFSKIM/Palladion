@@ -475,7 +475,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
     after = view3d::chunk_draws(view);
     const auto moves = [&](U i, const scene::Draw3& w) { return w.domain == schema::RadiometricDomain::SceneReferred && !d.around->still[i]; };
     bool copies = false;  // the last word is all of theirs
-    d.scene3->each_draw([&](U i, const scene::Draw3& w) { copies = copies || (w.copied && moves(i, w)); });
+    d.scene3->each_draw([&](U i, const scene::Draw3& w) { copies = copies || (w.copied && !w.flat && moves(i, w)); });
     if (copies) after.back() |= 1u << 31;
     for (std::size_t k = 1; k + 1 < after.size(); ++k)
       if (moves(after[k], d.scene3->draw(after[k]))) after[k] |= 1u << 31;

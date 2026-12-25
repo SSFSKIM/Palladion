@@ -31,6 +31,7 @@ struct Parts {
   bool two_views = false;
   bool under = true;  // register_shutter's
   bool middle = false;  // and its ShutterOptions::middle
+  bool crowds = true;   // and its ShutterOptions::crowds, with the nodes that draw such copies
   // And those that one with TodayRoots::lit asks for (Vulkan alone). A source of a registry that has them draws a frame
   // with a lamp that casts through them by itself (PackageSource).
   bool lit = true;

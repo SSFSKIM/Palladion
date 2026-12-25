@@ -162,7 +162,7 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
   for (const auto& [run, first] : d.scene3->runs)
     for (std::uint32_t k = 0; run->steps > 1 && k < run->draws.size(); ++k) {
       const scene::Draw3& w = run->draws[k];
-      if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
+      if (w.domain != schema::RadiometricDomain::SceneReferred || w.flat) continue;  // no view has those
       const bool by_place = std::ranges::any_of(w.model, [&](const scene::Pose& p) { return !(p == at_step(w, step)); });
       if (w.copied) {
         if (scene::rows_move(w) || by_place) out.any = out.copies = true;
@@ -227,7 +227,7 @@ bool moved(const scene::Scene3& s, std::uint32_t step, std::uint32_t from) {
 
 bool copies_moved(const scene::Scene3& s, std::uint32_t step, std::uint32_t from) {
   return std::ranges::any_of(s.runs, [&](const scene::Scene3::Placed& p) {
-    return p.run->copied && std::ranges::any_of(p.run->draws, [&](const scene::Draw3& d) { return d.copied && (moves(d, step, from) || scene::rows_move(d)); });
+    return p.run->copied && std::ranges::any_of(p.run->draws, [&](const scene::Draw3& d) { return d.copied && !d.flat && (moves(d, step, from) || scene::rows_move(d)); });
   });
 }
 

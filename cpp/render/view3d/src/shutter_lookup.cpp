@@ -569,7 +569,7 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
 
   // Members: the first for the frames without a surface that changes its shape, and the same two for one view in the middle.
   for (const bool middle : {false, true}) for (const bool shapes : {false, true}) {
-    if (middle && !with.middle) break;
+    if (middle && !with.given_middle()) break;
     Implementation i;
     i.kind = kShutterLookup;
     i.id = lookup_id(shapes, middle);

@@ -108,7 +108,9 @@ struct ShutterData {
 ///
 /// engine.shutter.lookup: engine.shutter's parameters. Inputs: the formulas; the two products; the two views'
 /// light and then, or not at all, the light of the layer under the first; that layer's surfaces; the overlays, as
-/// engine.shutter has them; and the two views' engine.shutter.glass, or none.
+/// engine.shutter has them; the two views' engine.shutter.glass, or none; and of a frame of one view in the middle whose copies of flat
+/// pictures stand apart, engine.crowd.list, and engine.crowd with engine.crowd.low where there is one (crowd.h). They are parted
+/// by the view's engine.shutter.glass, where the frame has it, and lie at each moment over what it shows without them.
 /// Known: the light of a surface is its mean over the shutter and goes with it (rays/shadows). Where something passes under a
 /// shadow that stands still, the shadow's edge is drawn out by as much as the thing moves, where the steps have it sharp: at 180
 /// degrees by half of its way from one frame to the next, 16 px at 1080p for what crosses the picture in two seconds.
@@ -140,6 +142,10 @@ struct ShutterOptions {
   /// one view there, in which each moment finds a thing by the thing's own pose (shaders/regions/shutter_pose.slang). The
   /// others are drawn from two as they were.
   bool middle = false;
+  /// Whether the given views' nodes draw frames whose copies of flat pictures stand apart (crowd.h, scene::with_crowds): from one
+  /// view in the middle then, whatever `middle` says of the others. The copies' own nodes are not registered here.
+  bool crowds = false;
+  bool given_middle() const { return middle || crowds; }
   bool cards = false;  // with what draws frames whose cards are read as pictures (after the 2D function's layers)
 };
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On

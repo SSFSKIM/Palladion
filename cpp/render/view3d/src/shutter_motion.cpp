@@ -397,7 +397,7 @@ void register_shutter_motion(Registry& r, const ShutterOptions& with) {
     // Members: the first for the frames without a surface that changes its shape, and with ShutterOptions::middle the same two
     // for one view there.
     for (const bool middle : {false, true}) for (const bool shapes : {false, true}) {
-      if (middle && (later || !with.middle)) break;
+      if (middle && (later || !with.given_middle())) break;
       const Member member{shapes, middle};
       Implementation i;
       i.kind = id;

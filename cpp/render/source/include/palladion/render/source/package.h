@@ -34,6 +34,10 @@ namespace palladion::render::view3d { class DrawSets; }
 namespace palladion::render::package { class Package; }
 namespace palladion::render::rows { class Package; }
 
+namespace palladion::render::view3d {
+class FlatPictures;
+}
+
 namespace palladion::render::source {
 
 enum class ViewBounds { Whole, Swept };
@@ -61,7 +65,8 @@ Brought join(std::span<const Brought> all);
 // described at two moments only, a quarter and three quarters into the shutter, and the overlay is placed at as many as it
 // needs (scene/moments.h). `lit`: so are those whose light is drawn. Which frames these are follows from the frame alone.
 // `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there. `still_too`: and so has one
-// whose 3D holds still (scene::middle_of_still), for what draws those from it as well, as a lens does.
+// whose 3D holds still (scene::middle_of_still), for what draws those from it as well, as a lens does. `crowds`: where all of a frame's
+// copies are of flat pictures they stand apart from its views (scene::with_crowds), and it has such a step whatever else it is.
 enum class Kept : std::uint8_t {
   None,
   Worlds,  // those that may have layers in the world, which are read from such pictures (add_world)
@@ -74,6 +79,7 @@ struct Blur {
   std::array<std::uint32_t, 2> size{};
   bool lit = false;
   bool middle = false, still_too = false;
+  bool crowds = false;
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
@@ -93,10 +99,12 @@ class Describer {
   // Null where the frame has to be described at every step.
   std::shared_ptr<const scene::FrameDescription> at_two(std::int64_t frame, const Blur&);
   std::shared_ptr<const scene::FrameDescription> blurred(std::int64_t frame, const Blur&, ir::Diagnostics&);
+  bool crowd_apart(std::shared_ptr<const scene::FrameDescription>&, const Blur&);
   bool keeps(const Blur& b) const { return b.kept == Kept::All || (b.kept == Kept::Worlds && scene_->has_world()); }
   std::shared_ptr<const scene::OpenedScene> scene_;
   scene::Worker worker_;
   std::map<ir::Hash, std::optional<std::array<float, 4>>> extents_;  // of the paths that moved
+  std::shared_ptr<view3d::FlatPictures> flat_pictures_;
   bool flat_ = false;  // the last frame had nothing in the 3D pass: tried first at the next
 };
 

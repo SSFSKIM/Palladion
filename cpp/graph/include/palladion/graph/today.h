@@ -103,6 +103,13 @@ struct TodayRoots {
   /// Adds the node that says which copies of its things the view shows (view3d::kCopies), of a frame that has some: every
   /// reader of the frame's surfaces reads it after them.
   std::function<NodeRef(GraphBuilder&)> copies{};
+  /// With `wide`, of a frame with a step in the middle of its shutter whose copies of flat pictures stand apart
+  /// (scene::with_crowds): adds the nodes that draw them (cpp/render/view3d/crowd.h), behind the view's surfaces, which have their raster, and parted
+  /// by its transparent layer where it has one. What engine.shutter.lookup reads of them: the list, and what is laid.
+  struct Crowd {
+    std::vector<Input> copies, slabs;
+  };
+  std::function<Crowd(GraphBuilder&, NodeRef surfaces, std::optional<NodeRef> glass)> crowd{};
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
   bool cards = false;
