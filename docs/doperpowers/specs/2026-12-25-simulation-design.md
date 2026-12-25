@@ -66,7 +66,7 @@ The words are `C3-Manim-Advisor`'s (2026-12-25).
 scene.add(P.Wind((7, 0, 0), gusts=.5))                                  # metres a second; blows on all that gives way
 
 flag   = P.Cloth(width=3, height=2, fabric="nylon", pinned=P.LEFT)
-spread = P.Cloth(width=1.8, height=1.8, fabric="linen", touches=[table, floor]).move_to((0, 0, 1))
+spread = P.Cloth(width=1.8, depth=1.8, fabric="linen", touches=[table, floor]).move_to((0, 0, 1))
 sail   = P.Cloth(outline, fabric="canvas", pinned=P.UP)                 # any closed 2D shape, or a mesh, as the cut
 sail.pin(corner, to=yard, slack=.02)
 shirt  = P.Cloth(pattern, fabric="cotton", worn_by=girl, settle=2)      # two seconds to fall into place before the film
@@ -79,7 +79,7 @@ import palladion as P
 
 scene = P.Scene(sky="noon.hdr")                                         # a flag in the wind
 pole = P.Cylinder(radius=.03, height=6, color=P.GREY_B)
-flag = P.Cloth(width=3, height=2, fabric="nylon", pinned=P.LEFT, color=P.ImagePaint("flag.png"))
+flag = P.Cloth(width=3, height=2, fabric="nylon", pinned={P.LEFT: pole}, color=P.ImagePaint("flag.png"))
 flag.next_to(pole, P.RIGHT, buff=0, aligned_edge=P.OUT)
 scene.add(P.Wind((7, 0, 0), gusts=.5), pole, flag)
 scene.camera.set(look_at=flag, distance=7)
@@ -93,7 +93,7 @@ import palladion as P
 scene = P.Scene()                                                       # a cloth falls over a table
 floor = P.Box(6, 6, .1, color=P.GREY_D).shift(.05 * P.IN)
 table = P.Cylinder(radius=.5, height=.75, bevel=.02, color="#6b4a2f").next_to(floor, P.OUT, buff=0)
-cloth = P.Cloth(width=1.8, height=1.8, fabric="linen", touches=[table, floor], color="#d9cfb8")
+cloth = P.Cloth(width=1.8, depth=1.8, fabric="linen", touches=[table, floor], color="#d9cfb8")
 cloth.next_to(table, P.OUT, buff=.3)
 scene.add(floor, table, cloth)
 scene.wait(3)
@@ -105,22 +105,23 @@ import palladion as P
 
 scene = P.Scene(sky="noon.hdr")                                         # a sail: it fills, the wind turns, a corner tears loose
 mast, boom = P.Cylinder(radius=.05, height=6), P.Cylinder(radius=.04, height=3, direction=P.RIGHT)
-sail = P.Cloth(P.Polygon((0, 0, 0), (2.8, 0, 0), (0, 5.4, 0)), fabric="canvas", pinned=P.LEFT)
+sail = P.Cloth(P.Polygon((0, 0, 0), (2.8, 0, 0), (0, 0, 5.4)), fabric="canvas", pinned={P.LEFT: mast})
 boom.next_to(mast, P.RIGHT, buff=0, aligned_edge=P.IN)
 clew = sail.pin((2.8, 0, 0), to=boom, slack=.05)
 wind = P.Wind((3, 6, 0), gusts=.3)
 scene.add(wind, mast, boom, sail)
 scene.wait(3)
 scene.play(wind.animate.set(velocity=(-2, 8, 0)), run_time=2)
-scene.play(P.Do(sail.release, clew))
+sail.release(clew)
 scene.wait(3)
 P.run(scene)
 ```
 
-Two things these scripts found, for `C3-Manim-Advisor` to rule on:
+Ruled by `C3-Manim-Advisor` (2026-12-25) after these scripts:
 
-- **How a cloth stands before anything pulls at it.** A flat shape lies in the plane of the table, and a flag has to stand. Proposed: a cloth that is `pinned=` hangs upright, its height along z and its front towards the viewer, and one that isn't lies flat. So neither scene needs a turn, and `.rotate(...)` says otherwise.
-- **A pin has a name of its own.** `pin` gives back the pin, so that `release`, `slack` and a moving `to=` can be said of it later, where a corner found by its place would have to be found twice.
+- **How a cloth stands is said by its measures,** the kit's own: `width` along x, `depth` along y, `height` along z. `width, height` stands with its front to the viewer, `width, depth` lies; one or three are refused. A shape or a mesh as the cut stands where its own points say. `pinned=` says nothing about it, for a hammock or a sheet held at four corners would lie the wrong way.
+- **`pinned={P.LEFT: pole}`** holds that edge to the pole and goes along with it; `pinned=P.LEFT` alone holds it to the group it is in; a list pins several places.
+- **`pin` gives back the pin.** `release` takes a pin, a corner or place, or nothing for all; `clew.animate.set(slack=.3)` and `clew.to` belong to it. `P.Do` is for a cue inside a play.
 
 And what a director says next, each a line:
 
