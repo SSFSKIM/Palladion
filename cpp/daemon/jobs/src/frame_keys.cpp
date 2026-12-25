@@ -131,7 +131,7 @@ void PlannedFrames::name(std::size_t frame) {
     }
   std::uint8_t was = kUnknown;
   if (!state_[frame].compare_exchange_strong(was, kTelling)) return;
-  keys_[frame] = named(shown_[frame], near);
+  keys_[frame] = named(shown_[frame], near, std::int64_t(frame));
   state_[frame].store(kKnown, std::memory_order_release);
   known_.fetch_add(1, std::memory_order_acq_rel);
 }
@@ -148,13 +148,19 @@ std::string scene_name(const std::filesystem::path& package) {
   return package.string();
 }
 
-ir::Hash named(const Shown& own, const Near& near) {
+ir::Hash named(const Shown& own, const Near& near, std::int64_t frame) {
   if (!own.beside) return own.key;
-  constexpr std::string_view kDomain = "palladion.beside.v1";
+  constexpr std::string_view kDomain = "palladion.beside.v2";
   std::vector<std::uint8_t> all(kDomain.begin(), kDomain.end());
   const auto add = [&](const ir::Hash& h) { all.insert(all.end(), h.bytes.begin(), h.bytes.end()); };
   add(own.key);
-  for (const Shown* n : near) add(n && n->beside ? n->key : own.key);
+  bool still = true;
+  for (const Shown* n : near) {
+    const ir::Hash& key = n && n->beside ? n->key : own.key;
+    add(key), still = still && key == own.key;
+  }
+  // Which of the sets is whose, where they aren't all of one content.
+  if (!still) all.push_back(std::uint8_t(frame % graph::kRecordSets));
   return ir::blake3(all);
 }
 
@@ -247,7 +253,7 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
     Near near{};
     for (std::size_t k = 0; k < near.size(); ++k)
       if ((*out)[i].beside && inside(frames[i] + graph::kRecordOffsets[k])) near[k] = &shown.at(frames[i] + graph::kRecordOffsets[k]);
-    (*out)[i].key = named(shown.at(frames[i]), near);
+    (*out)[i].key = named(shown.at(frames[i]), near, frames[i]);
   }
   return out;
 }
@@ -354,13 +360,15 @@ std::vector<std::int64_t> beats_of(const schema::ScenePackage& p) {
   return out;
 }
 
-// By the nodes alone: a Surface or a Density that states no other domain is in light, and so is a plane in the world that states it.
+// By the nodes alone: a Surface or a Density that states no other domain is in light, and so are a plane in the world that states
+// it and a sky's picture that the camera sees.
 bool light_of(const schema::ScenePackage& p) {
   const auto* nodes = p.composition() ? p.composition()->nodes() : nullptr;
   if (!nodes) return false;
   using enum schema::RadiometricDomain;
   std::vector<schema::RadiometricDomain> domain;  // through the parents, which come first
   for (const schema::Node* n : *nodes) {
+    if (const auto* l = n->kind_as_Light(); l && l->picture() && !l->unseen()) return true;
     const bool inherits = n->domain() == Inherit && n->parent() >= 0 && std::size_t(n->parent()) < domain.size();
     domain.push_back(inherits ? domain[std::size_t(n->parent())] : n->domain());
     if (n->kind_type() == schema::NodeKind::Surface || n->kind_type() == schema::NodeKind::Density ? domain.back() != DisplayReferred
@@ -386,9 +394,13 @@ std::string loop_only(const schema::ScenePackage& package) {
   };
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
     const schema::Node& n = *nodes->Get(i);
+    if (n.kind_as_FrameFinish()) return it(i, " finishes the picture");
     if (n.blend() != schema::BlendMode::Normal) return it(i, std::string(" blends by ") + schema::EnumNameBlendMode(n.blend()));
     if (n.part() != schema::Part::Content || n.isolate()) return it(i, " is of a group that shows as one picture");
     if (const auto* l = n.kind_as_Light(); l && l->kind() == schema::LightKind::Rectangle) return it(i, " is a rectangle that shines");
+    if (const auto* l = n.kind_as_Light(); l && l->kind() == schema::LightKind::Ball) return it(i, " is a lamp at a place");
+    if (const auto* l = n.kind_as_Light(); l && (l->lights() || l->casts())) return it(i, " is a lamp for some things and not for others");
+    if (const auto* l = n.kind_as_Light(); l && l->picture()) return it(i, " is a sky with a picture");
     if (n.kind_as_Path2D() && eval::uses_paint(n))
       return it(i, " is painted by a gradient or a picture");
     if (const auto* s = n.kind_as_Surface(); s && s->maps() && s->maps()->size()) return it(i, " has an image on it");
@@ -434,7 +446,7 @@ std::string lamp_that_casts(const schema::ScenePackage& package) {
     const schema::Node& n = *nodes->Get(i);
     const schema::Light* l = n.kind_as_Light();
     if (!l) continue;
-    const bool sun = l->kind() == schema::LightKind::Directional, lamps = sun || l->kind() == schema::LightKind::Rectangle;
+    const bool sun = l->kind() == schema::LightKind::Directional, lamps = ir::is_lamp(l->kind());
     const char* what = !lamps ? (fill || l->casts_shadows() ? " is light from all round, darker where things stand in its way" : nullptr)
                        : caster && l->casts_shadows() ? " is a lamp that casts shadows"
                        : sun && l->angular_size() != 0 && l->angular_size() != ir::kSunAngularSize ? " is a sun of a stated width" : nullptr;

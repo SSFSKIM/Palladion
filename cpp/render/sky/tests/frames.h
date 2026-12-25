@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "exact.h"
+#include "palladion/graph/neighbours.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
@@ -29,6 +30,7 @@ struct FramesAsk {
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
   float angle = 180;  // of a film's shutter
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
+  bool beside = false;   // what is mirrored is shared with the frames beside each
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
@@ -52,8 +54,10 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? ask.angle : s.shutter_angle;
-    for (auto& line : preset.class_preferences)
-      if (!ask.mirror.empty() && line->node == kSkyMirror) line->implementations = {ask.mirror};
+    for (auto& line : preset.class_preferences) {
+      if (!ask.mirror.empty() && (line->node == kSkyMirror || line->node == kMirrorRays)) line->implementations = {ask.mirror};
+      if (ask.beside && line->node == graph::kRecord) line->implementations = {ask.mirror.empty() ? mirror_group(kMirrorQualities[0]) : ask.mirror};
+    }
     for (auto& line : preset.class_preferences)
       if (!ask.group.empty() && (line->node == kSkyLight || (!many && (line->node == kSkyNow || line->node == kKeyLight)))) line->implementations = {ask.group};
   }, parts);

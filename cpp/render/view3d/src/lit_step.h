@@ -24,7 +24,7 @@ std::string needed(const FrameData&);
 /// its records, of which these are the places of the lamps and of the table, 0 where there is none.
 bool whole(const FrameData&);
 struct WholeAt {
-  std::uint32_t lamps = 0, lobes = 0;
+  std::uint32_t lamps = 0, lobes = 0, reach = 0;
 };
 WholeAt whole_at(const FrameData&, std::uint64_t records);
 
@@ -33,9 +33,11 @@ WholeAt whole_at(const FrameData&, std::uint64_t records);
 std::uint64_t bytes(const FrameData&);
 /// The camera of `step` for a view of this width, in the light of step `light`.
 void put(const FrameData&, std::uint32_t step, std::uint32_t light, std::uint32_t width, std::byte* to);
+/// How many of those bytes come before which lamps light what, which is last (shaders/light/reach.slang); 0 where every one lights all.
+std::uint64_t reach_at(const FrameData&);
 /// lamps_of.slang's Lit, which a pass with `uses` and `front_uses` writes before the view's Shaded, and before it, where the
 /// node has any of the last three ports, its Front: so many words of 8 bytes.
-inline constexpr std::uint32_t kLitWords = 24, kFrontWords = 32;
+inline constexpr std::uint32_t kLitWords = 36, kFrontWords = 54;
 template <class Node>
 std::uint32_t head_words(const Node& n) { return kLitWords + (n.inputs.size() <= Front || n.inputs[Front].empty() ? 0 : kFrontWords); }
 std::vector<std::uint64_t> head(const graph::RecordContext&, const gpu::PassEncoder&, const FrameData&, std::uint64_t camera);

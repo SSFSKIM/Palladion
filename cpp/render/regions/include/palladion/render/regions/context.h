@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "palladion/ir/resource_fn.h"
 #include "palladion/render/regions/composite.h"
 
 namespace palladion::render {
@@ -24,7 +25,7 @@ namespace regions {
 
 // The opened package must stay pinned while the function or its result is
 // used. A description built by the scene worker already pins its package.
-using ResourceFn = std::function<std::span<const std::uint8_t>(const ir::Hash&)>;
+using ResourceFn = ir::ResourceFn;
 
 // Each producer defines its own prepared state. An absent node needs none.
 // No recording addresses or borrowed worker scratch live in a frame.
@@ -35,6 +36,7 @@ struct Producers {
   std::shared_ptr<const coverage2d::FrameData> coverage{};  // N5's group of the overlay
   std::shared_ptr<const view3d::ShutterData> shutter{};     // of `view`, for engine.shutter
   std::shared_ptr<const rays::FrameData> rays{};            // of a frame that asks rays of its scene
+  std::shared_ptr<const rays::FrameData> around{};          // of one that asks them of all that stands in the light from all round
   std::shared_ptr<const package::FrameData> shaders{};      // of the package's own
   std::shared_ptr<const materials::FrameData> materials{};  // of the surfaces that wear one of those
   std::shared_ptr<const rows::FrameData> rows{};            // of its tables

@@ -85,6 +85,27 @@ static const float kBeyond = 1e6;
 float sunWide(Lamp l) { return kLampPi * l.size * l.size; }  // the solid angle of its disc, `size` a chord
 float3 sunRadiance(Lamp l) { return l.light / (sunWide(l) * (1.0 - .25 * l.size * l.size)); }
 bool shinesTo(Lamp l, float3 way) { return (l.flags & kLampTwoSided) != 0u || dot(way, cross(l.x, l.y)) > 0.0; }
+// A ball from a place, as ballLight has it: the ways to what is seen of it fill a disc about the way to its middle.
+struct BallFrom {
+    float3 middle;    // the way there
+    float square;     // how far off that is, squared; from inside, as from its own surface
+    float chord2;     // the disc's radius as a chord of the unit sphere, squared
+    float3 radiance;  // along each of these ways
+    float far(float less) {  // how far off it begins, along a way whose cosine to the middle's is so much less than 1
+        return max(sqrt(square) * (1.0 - less) - sqrt(max(chord2 * (1.0 - .25 * chord2) - less * (2.0 - less), 0.0) * square), 0.0);
+    }
+    float density() { return 1.0 / (kLampPi * chord2); }
+};
+BallFrom ballFrom(Lamp l, float3 at) {
+    BallFrom o;
+    const float3 to = l.at - at;
+    const float real2 = max(dot(to, to), 1e-30), r2 = l.size * l.size, one = rsqrt(real2);
+    o.middle = to * one, o.square = max(real2, r2 * 1.0001);
+    const float s2 = clamp(r2 / o.square, 1e-8, .9999);
+    o.chord2 = 2.0 * s2 / (1.0 + sqrt(1.0 - s2));
+    o.radiance = l.light * (((l.flags & kLampCone) != 0u ? coneLets(l, -o.middle, one, pointOn()) : 1.0) / (o.square * kLampPi * s2));
+    return o;
+}
 LampWay lampWay(Lamp l, float3 at, float2 of) {
     LampWay o = { 0.0, kBeyond, 0.0, 0.0 };
     if (l.kind == kLampRectangle) {
@@ -96,6 +117,11 @@ LampWay lampWay(Lamp l, float3 at, float2 of) {
         const float down = of.x * .5 * l.size * l.size, side = sqrt(max(down * (2.0 - down), 0.0)), turn = 2.0 * kLampPi * of.y;
         o.way = normalize(mul(float3(side * cos(turn), side * sin(turn), 1.0 - down), axesAbout(l.at)));
         o.radiance = sunRadiance(l), o.density = 1.0 / sunWide(l);
+    } else if (l.kind == kLampSphere) {
+        const BallFrom ball = ballFrom(l, at);
+        const float less = of.x * .5 * ball.chord2, side = sqrt(max(less * (2.0 - less), 0.0)), turn = 2.0 * kLampPi * of.y;
+        o.way = normalize(mul(float3(side * cos(turn), side * sin(turn), 1.0 - less), axesAbout(ball.middle)));
+        o.far = ball.far(less), o.radiance = ball.radiance, o.density = ball.density();
     } else if (l.kind == kLampDirectional) {
         o.way = l.at, o.radiance = l.light;
     }
@@ -112,6 +138,14 @@ bool lampAlong(Lamp l, float3 at, float3 way, out LampWay o) {
         const float3 on = way * o.far - to;
         if (o.far <= 0.0 || abs(dot(on, l.x)) > dot(l.x, l.x) || abs(dot(on, l.y)) > dot(l.y, l.y)) return false;
         o.radiance = l.light, o.density = o.far * o.far / (4.0 * abs(along));
+        return true;
+    }
+    if (l.kind == kLampSphere) {
+        const BallFrom ball = ballFrom(l, at);
+        const float3 off = way - ball.middle;
+        const float chord2 = dot(off, off);
+        if (chord2 > ball.chord2) return false;
+        o.far = ball.far(.5 * chord2), o.radiance = ball.radiance, o.density = ball.density();
         return true;
     }
     const float3 off = way - l.at;

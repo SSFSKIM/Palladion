@@ -28,6 +28,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/range.h"
 #include "palladion/ir/hash.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
 
@@ -1771,8 +1772,9 @@ TEST(FrameSnapshot, AFrameWithNoTier1ContentHoldsTheEmptySection) {
   const S::SkyValue& sky = *snap2.tier1()->sky()->values()->Get(0);
   const S::Vec3f& sent = *snap2.tier1()->fill()->values()->Get(0);  // what things send on of it
   for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) {
-    EXPECT_FLOAT_EQ(side.x() + sent.x(), 1);
-    EXPECT_FLOAT_EQ(side.y() + sent.y(), 2);
+    const auto stated = palladion::ir::to_light(std::array<float, 3>{1, 2, 2});
+    EXPECT_FLOAT_EQ(side.x() + sent.x(), stated[0]);
+    EXPECT_FLOAT_EQ(side.y() + sent.y(), stated[1]);
   }
 }
 
@@ -2193,6 +2195,10 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   s.base(mesh, P::Opacity, constant({0.5}));
   s.base(mesh, P::Emission, constant({1, 2, 3}));
   s.tween(mesh, P::Translation, all, constant({0, 0, 0}), constant({1, 0, 0}));
+  const auto spot = s.light(0, S::LightKind::Ball);
+  s.pkg->composition->nodes[spot]->kind.AsLight()->stands_in = mesh;
+  s.base(spot, P::Translation, constant({1, 2, 3})), s.base(spot, P::Power, constant({500})), s.base(spot, P::LampRadius, constant({0.1}));
+  s.base(spot, P::ConeAngle, constant({1})), s.base(spot, P::ConeSoftness, constant({0.25}));
   const auto card = s.group(0, S::Embedding::PlanarInWorld);
   s.tween(card, P::Translation, all, constant({0, 1, 0}), constant({0, 2, 0}));
   const auto label = s.path(card, unit_square());
@@ -2216,6 +2222,9 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   using V = S::PathVerb;
   const auto pressed = s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 1, 0, 1, 1}, {0.5f, 1, 0.25f}));
   s.base(pressed, P::TrimEnd, constant({0.75}));  // cut, so its points are the frame's
+  const auto finish = s.picture_finish({pressed});
+  s.base(finish, P::Bloom, constant({0.25}));
+  s.base(finish, P::FilmGrain, constant({0.01}));  // so that it holds the frame's time
   s.pkg->composition->background = std::make_unique<S::Vec3>(0.1, 0.2, 0.3);
   b = build(s);
   if (!b) return {};

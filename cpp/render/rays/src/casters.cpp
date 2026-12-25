@@ -189,9 +189,9 @@ scene::Pose Places::at(std::uint32_t moment) const {
   return way_ ? way_->pose((2 * n + 1) * 8 / moments_) : draw_.model.at(n);
 }
 
-bool Casters::blocks(const scene::Draw3& d, bool blockers) {
+bool Casters::blocks(const scene::Draw3& d) {
   if (d.translucent && d.material.base_color[3] < kFaint) return false;
-  return d.domain == schema::RadiometricDomain::SceneReferred && (d.casts_shadows || (blockers && !d.translucent));
+  return d.domain == schema::RadiometricDomain::SceneReferred && d.casts_shadows;
 }
 
 std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDescription> d, std::uint32_t steps,
@@ -208,7 +208,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   auto out = std::make_shared<Casters>();
   out->moments = moments;
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
-  const auto asked = [&](const scene::Draw3& w) { return choice.seen || blocks(w, choice.blockers); };
+  const auto asked = [&](const scene::Draw3& w) { return choice.seen || blocks(w); };
   const auto takes = [&](std::uint32_t i) {
     return asked(*draws[i]) && (choice.only.empty() || choice.only[i]) &&
            (choice.kind == Kind::Both || solid(*draws[i]) == (choice.kind == Kind::Opaque));
@@ -221,7 +221,11 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       ++node;
     }
   }
-  const Alike same = alike(draws, streams, choice.bytes, takes);
+  // What a lamp stands in is a structure by itself, so that a ray of that lamp's can tell that it met it.
+  std::vector<std::uint8_t> apart(draws.size());
+  for (const scene::Lamp& l : d->scene3->lamps)
+    for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
+  const Alike same = alike(draws, streams, choice.bytes, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
   std::size_t moving = 0;
   for (const scene::Draw3* draw : draws) moving += asked(*draw) && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));

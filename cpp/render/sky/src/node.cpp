@@ -7,6 +7,7 @@
 
 #include "../../shadows/src/frame.h"
 #include "frame.h"
+#include "palladion/graph/neighbours.h"
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/exprnodes/frame_data.h"
@@ -518,7 +519,7 @@ U divide_of(const ResolvedPreset& p) {
 
 Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes) {
   const scene::Around& a = *d->around;
-  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.blockers = true, .only = only, .bytes = bytes}); };
+  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.only = only, .bytes = bytes}); };
   Casting out;
   out.all = of({});
   if (!out.all) return out;
@@ -530,7 +531,7 @@ Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U s
   out.still = out.moves ? of(a.still) : out.all;
   if (out.moves) out.moving = of(moving);
   if (out.still)
-    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.blockers = true, .bytes = bytes}));
+    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.bytes = bytes}));
   return out;
 }
 
@@ -540,7 +541,7 @@ Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPres
   if (a.still.size() != d->scene3->draw_count || a.keys.size() > kMostKeys) throw std::invalid_argument("sky: the frame's draws or key views are not what it says of them");
   Lit l;
   const auto& settings = *preset.table.settings;
-  l.settings_ = settings, l.divide_ = divide_of(preset);
+  l.settings_ = settings, l.divide_ = divide_of(preset), l.beside_ = !preset.group(kRecord).empty();
   Casting c = Casting::of(d, U(scene::scene3_steps(*d)), bytes);
   l.all_ = std::move(c.all), l.moving_ = std::move(c.moving), l.still_ = std::move(c.still), l.moved_ = c.moves;
   l.d_ = d;
@@ -623,6 +624,17 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
                {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen, copied});
 }
 
+namespace {
+std::shared_ptr<const rays::FrameData> rays_of(const std::shared_ptr<const rays::Casters>& casters, const std::shared_ptr<const view3d::FrameData>& data) {
+  return std::make_shared<const rays::FrameData>(std::vector{casters}, data->residents(), [&](U draw) {
+    const auto& m = data->mesh(draw);
+    return rays::FrameData::Mesh{m, m.place};
+  });
+}
+}  // namespace
+
+std::shared_ptr<const rays::FrameData> Lit::around(const std::shared_ptr<const view3d::FrameData>& view) const { return record_ ? rays_of(all_, view) : nullptr; }
+
 Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources,
                             const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows, KeptViews& kept) const {
   Contexts out;
@@ -634,12 +646,6 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
     for (const auto& port : n.inputs)
       for (const Input& part : port) out.emplace(g.nodes()[part.node.index].hash, data);
   };
-  const auto rays_of = [](const std::shared_ptr<const rays::Casters>& casters, const std::shared_ptr<const view3d::FrameData>& data) {
-    return std::make_shared<const rays::FrameData>(std::vector{casters}, data->residents(), [&](U draw) {
-      const auto& m = data->mesh(draw);
-      return rays::FrameData::Mesh{m, m.place};
-    });
-  };
   if (all_at_) {
     std::vector<std::pair<std::shared_ptr<const rays::Casters>, NodeRef>> own{{all_, *all_at_}};
     if (moving_ && still_) own.emplace_back(moving_, *moving_at_), own.emplace_back(still_, *still_at_);
@@ -648,12 +654,6 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
       data.view = view, data.rays = rays_of(casters, view), data.rows = rows;
       give(node, std::make_shared<const regions::FrameContext>(d_, settings_, resources, std::move(data)));
     }
-  }
-  if (!mirrors_.empty()) {
-    regions::Producers data;
-    data.view = view, data.rays = rays_of(all_, view);
-    const auto of = std::make_shared<const regions::FrameContext>(d_, settings_, resources, std::move(data));
-    for (const NodeRef n : mirrors_) out.emplace(hash_of_node(n), of);
   }
   for (const Key& k : keys_) {
     if (!k.light) continue;

@@ -262,6 +262,9 @@ std::string refusal(const scene::FrameDescription& d) {
   else if (!s.cards.empty()) what = "drawings or text on cards in the world";
   else if (!s.densities.empty()) what = "light or mist in the air";
   else if (!d.world.empty()) what = "layers in the world";
+  else if (s.picture) what = "a sky that is a picture";
+  else if (!s.lamps_of.empty()) what = "a lamp that lights or passes some things alone";
+  else if (std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); })) what = "a lamp that stands in a thing";
   else if (some([](const scene::Draw3& w) { return w.shader != nullptr; })) what = "a surface with a shader of the package";
   else if (some([](const scene::Draw3& w) { return w.lines.has_value(); })) what = "lines on a surface";
   else if (some([](const scene::Draw3& w) { return w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1; })) what = "a surface that changes its shape while the shutter is open";
