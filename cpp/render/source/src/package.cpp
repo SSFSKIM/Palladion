@@ -25,6 +25,7 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/shapes/shapes.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/copies.h"
@@ -65,13 +66,15 @@ Brought join(std::span<const Brought> all) {
   std::vector<std::shared_ptr<const exprnodes::Package>> formulas;
   std::vector<std::shared_ptr<const package::Package>> shaders;
   std::vector<std::shared_ptr<const rows::Package>> tables;
+  std::shared_ptr<const ir::Blobs> blobs;  // one store for them all
   bool world = false;
   for (const Brought& b : all) {
     formulas.push_back(b.formulas), shaders.push_back(b.shaders);
     world = world || b.world;
+    if (b.blobs) blobs = b.blobs;
     if (b.rows) tables.push_back(b.rows);
   }
-  return {exprnodes::Package::join(formulas), package::Package::join(shaders), tables.empty() ? nullptr : rows::Package::join(tables), world};
+  return {exprnodes::Package::join(formulas), package::Package::join(shaders), tables.empty() ? nullptr : rows::Package::join(tables), world, std::move(blobs)};
 }
 
 SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named, Ahead ahead)
@@ -386,6 +389,22 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       return refuse("a surface wears a shader of the package (ShaderMaterial), which this engine draws on Vulkan alone so far");
     roots.lit = true;
   }
+  // What its shapes are read from: its own, and those of the views from other times that light it. For rays the first sample of
+  // each, too.
+  std::shared_ptr<const shapes::Residents> samples;
+  if (description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->sampled; })) {
+    const bool asked = casters.opaque || casters.translucent || lit;
+    if (const std::string why = shapes::refusal(*description, brought.blobs != nullptr, asked); !why.empty()) return refuse("SHAPE_UNSUPPORTED: " + why);
+    std::vector<const scene::Scene3*> scenes{description->scene3.get()};
+    if (description->around)
+      for (const scene::KeyView& k : description->around->keys) scenes.push_back(k.seen->scene3.get());
+    try {
+      samples = shapes::Residents::of(*store_, scenes, resources, brought.blobs, asked);
+    } catch (const std::exception& e) {
+      result->fault = !dynamic_cast<const std::invalid_argument*>(&e) && !dynamic_cast<const std::runtime_error*>(&e);
+      return refuse(std::string("frame preparation failed: ") + e.what());
+    }
+  }
   regions::Producers data;
   const auto failed = [&](const std::exception& e) {
     // The mesh's loader names the content. Add its package draw(s) to the
@@ -521,6 +540,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.kind->id == graph::kWorld2d) data.world = world.world;
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
+      if (node.kind->id == shapes::kKind && !data.shapes) data.shapes = shapes::FrameData::make(*description->scene3, samples);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     if (casters.opaque || casters.translucent)
@@ -532,9 +552,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
     if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders);
-    const std::array both{first, data.coverage ? data.coverage->residents() : nullptr};
+    const std::array both{first, data.coverage ? data.coverage->residents() : nullptr, samples ? samples->set() : nullptr};
     result->residents = store_->join(both);
-    if (lit) result->others = lit->contexts(*result->graph, data.view, resources, brought.formulas, data.rows, *key_views_);
+    if (lit) result->others = lit->contexts(*result->graph, data.view, resources, brought.formulas, data.rows, samples, *key_views_);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->contexts = {std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
