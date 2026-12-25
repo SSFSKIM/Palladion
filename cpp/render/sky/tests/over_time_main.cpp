@@ -59,7 +59,7 @@ void register_study(Registry& r, std::shared_ptr<Ask> ask) {
   NodeKind k;
   k.id = kStudy, k.stage = Stage::Frame, k.conversion = Conversion::Ingest;
   PortDecl surfaces, scene;
-  surfaces.name = "surfaces", surfaces.optional = true, scene.name = "scene", scene.structure = Structure::Records, scene.list = true, scene.optional = true;
+  surfaces.name = "surfaces", surfaces.list = true, surfaces.optional = true, scene.name = "scene", scene.structure = Structure::Records, scene.list = true, scene.optional = true;
   k.inputs = {surfaces, scene};
   ParamDecl nonce;
   nonce.name = "nonce", nonce.type = ParamType::U32;
