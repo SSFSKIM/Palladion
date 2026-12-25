@@ -118,9 +118,17 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    const MaterialLook look = pldPush.looks[pldFrom[1] & 0x7fffffffu];\n"
          "    PldValues* pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n"
          "    " + k.type_name + ".Params p;\n" + fill +
-         "    const uint4 record = " + k.type_name + "::eval(p, readMaterialPoint(pldFrom, " + k.type_name + "::reads, pldPush.view, look)" +
-         (painted ? ", readArriving(pldFrom + materialPointWords(" + k.type_name + "::reads), " + k.type_name + "::lamps, fromMaterialNormals(pldFrom), pldPush.view[0].exposure)" : "") +
-         ").packed(pldPush.view[0].exposure);\n"
+         "    const MaterialPoint pldAt = readMaterialPoint(pldFrom, " + k.type_name + "::reads, pldPush.view, look);\n" +
+         (painted ? "    uint* pldLight = pldFrom + materialPointWords(" + k.type_name + "::reads);\n"
+                    "    const MaterialNormals pldNormals = fromMaterialNormals(pldFrom);\n"
+                    "    Answer pldAnswer = " + k.type_name + "::eval(p, pldAt, readArriving(pldLight, " + k.type_name + "::lamps, pldNormals, pldPush.view[0].exposure));\n"
+                    "    const uint pldSecond = pldLight[kSecondWord];\n"
+                    "    if (pldSecond != 0u) {\n"
+                    "        uint* pldMore = pldPush.points + pldSecond;\n"
+                    "        pldAnswer = pldAnswer.partly(" + k.type_name + "::eval(p, pldAt, readArriving(pldMore + 1u, " + k.type_name + "::lamps, pldNormals, pldPush.view[0].exposure)), asfloat(pldMore[0]));\n"
+                    "    }\n"
+                    "    const uint4 record = pldAnswer.packed(pldPush.view[0].exposure);\n"
+                  : "    const uint4 record = " + k.type_name + "::eval(p, pldAt).packed(pldPush.view[0].exposure);\n") +
          "    const uint pldTo = pldFrom[0];\n"
          "    if ((pldTo & kOfRest) != 0u) pldPush.rest[pldTo & ~kOfRest] = record;\n"
          "    else pldPush.first[uint2(pldTo & 32767u, pldTo >> 15)] = record;\n"

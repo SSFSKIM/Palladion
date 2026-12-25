@@ -718,6 +718,16 @@ public struct Answer {
         return a;
     }
 
+    // For the engine: `w` of another answer and the rest of this one, as the shutter has the one and then the other.
+    public Answer partly(Answer other, float w) {
+        if (other.light != light) return w > 0.5 ? other : this;
+        Answer a = this;
+        const float mine = share * (1.0 - w), its = other.share * w;
+        a.share = mine + its;
+        if (a.share > 0.0) a.colour = (colour * mine + other.colour * its) / a.share;
+        return a;
+    }
+
     // For the engine: the 16 bytes that it is handed on in.
     public uint4 packed(float exposure) {
         return light ? packedLight(toLight(colour) * exposure, share) : packedShown(colour, share);
