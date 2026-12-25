@@ -20,7 +20,7 @@ case "${PALLADION_SCCACHE_NICE:-}" in
     unset SCCACHE_SERVER_UDS  # it would take precedence over the port
     ;;
 esac
-# Checkouts share compiled files: a C, C++ or Objective-C++ compile hears of this checkout and its build directory
+# With PALLADION_SCCACHE_SHARED (cmake/Palladion.cmake) checkouts share compiled files: a C, C++ or Objective-C++ compile hears of this checkout and its build directory
 # only by paths relative to the build directory it runs in (../../cpp/x.h, ./cpp/ir/generated/y.h). Then neither the
 # cache's key nor the object nor the dependency file names the checkout, and what one stored is right in every other:
 # the recorded dependencies lead each to its own headers. A path the program itself is to see (-D) stays as it is, and

@@ -241,13 +241,14 @@ class Check {
           const S::Node* made = at->second->node() < nodes_.size() ? nodes_.Get(at->second->node()) : nullptr;
           const S::SampledField* grid = made ? made->kind_as_SampledField() : nullptr;
           if (const std::uint32_t axes = grid_axes(f->type()); axes || grid) {
+            const std::uint32_t column = at->second->column();
             textures.erase(at);
             if (!grid) {
               field(i, "gives " + is + ", a texture; it reads a column of a SampledField");
             } else if (!axes) {
               field(i, "gives " + is + ", numbers on a grid; a Field" + std::to_string(axes_of(*grid)) + " reads them");
             } else {
-              const std::uint32_t has = axes_of(*grid), width = grid->columns() && at->second->column() < grid->columns()->size() ? grid->columns()->Get(at->second->column())->width() : 0;
+              const std::uint32_t has = axes_of(*grid), width = grid->columns() && column < grid->columns()->size() ? grid->columns()->Get(column)->width() : 0;
               if (has != axes || width != f->size())
                 field(i, "gives " + is + ", numbers on a grid of " + std::to_string(has) + (has == 1 ? " axis, " : " axes, ") + std::to_string(width) + " to a place: a Field" + std::to_string(has) +
                              "<float" + (width > 1 ? std::to_string(width) : "") + ">");
