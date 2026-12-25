@@ -699,6 +699,26 @@ def test_a_floor_and_who_stands_on_it(tmp_path, aperture):
     close(at(image, 1.5, -3.2), (0, 1, 0))  # there the floor, 9.4 ahead, is nearer than he is
 
 
+def test_where_planes_meet_the_error_is_not_known(tmp_path):
+    """A floor whose far end passes under an upright wall 15.2 ahead: only there is the error said to be all."""
+    start = TimePoint(0)
+    floor, wall = N.Group(box(-6, -4, 6, 17, (1, 0, 0))), N.Group(box(-8, -4, 8, 4, (0, 0, 1)))
+    floor.world, floor.distance = (N.WorldLayer(start, plane="in_plan", anchor=(0, -3)),), 10.
+    floor.plane_turn = (-math.sqrt(.5), 0., 0., math.sqrt(.5))
+    wall.world, wall.distance = (N.WorldLayer(start),), 15.2
+    floor.world_choice = wall.world_choice = 1
+    camera = N.Camera()
+    camera.vertical_fov, camera.translation = 2 * math.atan(4.5 / 20), (0., 0., 20.)
+    view = N.Group(floor, wall)
+    ran(EXACT, *made(tmp_path, camera, view, view=view), "--threads", "2", "--out", tmp_path / "out")
+    record = json.loads((tmp_path / "out/record.json").read_text())
+    error = np.fromfile(tmp_path / "out/error.f32", dtype="<f4").reshape(H, W, 3)
+    # The floor is so far ahead where it is seen at -30 / 15.2, 64.7 rows down.
+    rows = np.unique(np.nonzero(error.max(2) > .25)[0])
+    assert record["pixels_where_planes_meet"] == (error.max(2) == 255).sum() > 0
+    assert rows.tolist() == [64]
+
+
 def test_a_node_painted_beside_another(tmp_path):
     # A sword of two parts, faded as one, goes between a palm and its thumb.
     palm, thumb = box(-6, 1, -3, 3, (1, 1, 1)), box(-5, 1, -4, 3, (0, 0, 1))

@@ -88,7 +88,7 @@ int main(int argc, char** argv) {
     if (f.layers > 0) {
       double most = 0;
       for (float v : f.rgb) most = std::max(most, std::isfinite(v) ? double(v) : 0.0);
-      j.kv("layers", f.layers).kv("brightest", most);  // encoded
+      j.kv("layers", f.layers).kv("pixels_where_planes_meet", f.meet).kv("brightest", most);  // encoded
     }
     j.kv("traced_curves", f.traced).kv("traced_departure_pixels", f.traced_departure);
     j.kv("seconds", seconds).kv("threads", threads).end();
