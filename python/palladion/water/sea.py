@@ -44,7 +44,7 @@ class Sea(SurfaceHandle):
     how much of the foam that such a wind makes there is (0: none)."""
 
     def __init__(self, wind=8.0, *, fetch: float | None = None, depth: float = math.inf, swell: float | None = None, size=None,
-                 at=(0.0, 0.0), color="#0c3440", foam: float = 1.0, chop: float = 1.0, sun=None, resolution=SHEET, seed: int = 3,
+                 at=(0.0, 0.0), color="#08242c", foam: float = 1.0, chop: float = 1.0, sun=None, resolution=SHEET, seed: int = 3,
                  key: str | None = None):
         blows = np.atleast_1d(np.asarray(wind, float))
         speed, way = float(np.linalg.norm(blows[:2])), math.atan2(blows[1], blows[0]) if len(blows) > 1 else 0.0

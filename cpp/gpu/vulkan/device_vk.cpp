@@ -3182,6 +3182,7 @@ void VkBackend::watch() {
     // The bound is on delivery (DeliveryWatch). What the device has ended is the timeline semaphore's value, read with
     // no lock.
     DeliveryWatch watch;
+    const auto bound = guard ? kGuardedStallBound : facts_.executor == Executor::Cpu ? kProcessorStallBound : kStallBound;
     const bool lines = deliveryLinesAsked();
     std::unique_lock<std::mutex> l(watchM);
     while (!watchCv.wait_for(l, std::chrono::milliseconds(250), [&] { return watchStop; })) {
@@ -3193,7 +3194,7 @@ void VkBackend::watch() {
         ended = std::max<uint64_t>(ended, doneSerial.load());
         char line[1024];
         const auto now = DeliveryWatch::Clock::now();
-        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan", guard ? kGuardedStallBound : kStallBound)) {
+        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan", bound)) {
             if (marksOn) reportMarks();
             stallAbort("%s", line);
         }

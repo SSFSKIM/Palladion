@@ -22,6 +22,8 @@ namespace palladion::gpu::detail {
 constexpr std::chrono::seconds kStallBound{20};
 // Under DeviceOptions::guard every access is checked, and a submission can take a hundred times as long.
 constexpr std::chrono::seconds kGuardedStallBound{10 * kStallBound};
+// A processor's driver translates a program while it runs it first, a large one in half a minute, and has no watchdog.
+constexpr std::chrono::seconds kProcessorStallBound{5 * kStallBound};
 
 // The CPU time this process has consumed, all its threads (ns).
 uint64_t processCpuNs();
