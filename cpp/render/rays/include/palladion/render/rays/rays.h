@@ -156,12 +156,10 @@ struct Casters {
   std::uint32_t instances = 0;   // of all
   ir::Hash key;  // of what is above, but for the parts' own hashes
   std::shared_ptr<const scene::FrameDescription> description;
-  /// Which draws. Without `blockers`, those that cast a shadow; with them, for light from all round, every one that is
-  /// opaque too, whatever it says of a lamp's shadow: a wall that casts none still keeps the sky out. And of these, where
-  /// `only` is not empty, those with a byte that is not 0 there. The structures of single meshes are the same nodes for all.
+  /// Which of the draws that cast: one that casts no shadow keeps no light out, a lamp's, the sky's or what a room throws
+  /// back. Where `only` is not empty, those with a byte that is not 0 there. The structures of single meshes are the same nodes for all.
   enum class Kind : std::uint8_t { Both, Opaque, Translucent };
   struct Choice {
-    bool blockers = false;
     bool between = false;
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
@@ -170,7 +168,7 @@ struct Casters {
   /// Whether a thing can be in a ray's way at all. What takes less than kFaint of the light is in none: nobody sees that it
   /// takes any, and one such pane in a room has every ray there ask twice, by kernels that are slower for all.
   static constexpr float kFaint = 1 / 64.f;
-  static bool blocks(const scene::Draw3&, bool blockers);
+  static bool blocks(const scene::Draw3&);
   /// Null where there are none. `steps`: those that the frame is described at.
   static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription>, std::uint32_t steps,
                                            std::uint32_t moments, const Choice&);

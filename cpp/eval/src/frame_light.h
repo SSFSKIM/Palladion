@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -53,13 +54,14 @@ inline std::array<double, 3> sent_on(const std::array<double, 3>& color, const s
 /// place and the way its light goes. Within their reach all of it lands on them; from twice that on, what a thing of their
 /// size has of it there: a quarter of what faces the panel at their middle gets, as of a sun. Between, the one goes over
 /// into the other evenly by the distance.
-inline double lands(const FillSurfaces& on, const std::array<double, 3>& at, const std::array<double, 3>& way, bool two_sided) {
+/// Of a ball its cone says how much leaves it, and how much of that goes towards their middle.
+inline double lands(const FillSurfaces& on, const std::array<double, 3>& at, const std::array<double, 3>& way, bool two_sided, const ir::Cone* ball = nullptr) {
   if (!(on.area > 0)) return 0;
   const std::array<double, 3> to{on.middle[0] - at[0], on.middle[1] - at[1], on.middle[2] - at[2]};
-  const double square = to[0] * to[0] + to[1] * to[1] + to[2] * to[2], away = std::sqrt(square), all = 1 / on.area;
+  const double square = to[0] * to[0] + to[1] * to[1] + to[2] * to[2], away = std::sqrt(square), all = (ball ? ball->share() : 1) / on.area;
   if (!(away > on.reach)) return all;
   const double facing = (way[0] * to[0] + way[1] * to[1] + way[2] * to[2]) / away;
-  const double far = std::min(all, (two_sided ? std::fabs(facing) / 2 : std::max(facing, 0.0)) / (4 * std::numbers::pi * square));
+  const double far = std::min(1 / on.area, (ball ? ball->at(facing) / 4 : two_sided ? std::fabs(facing) / 2 : std::max(facing, 0.0)) / (4 * std::numbers::pi * square));
   return away >= 2 * on.reach ? far : all + (far - all) * (away / on.reach - 1);
 }
 
@@ -99,8 +101,7 @@ class LightSteps {
       std::array<double, 3> to, at;  // unit, the way that a lamp's light goes, and where it stands
       std::array<double, 3> much;    // lux on what faces a sun; a panel's lumens
       bool sun, two_sided;
-      double share = 1;  // of a ball's lumens, what leaves its cone
-      bool ball = false;
+      std::optional<ir::Cone> ball;
     };
     std::vector<Way> ways;
     for (auto& [i, steps] : lamps_) {
@@ -130,7 +131,7 @@ class LightSteps {
       }
       if (const double length = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]); length > 0) {  // both shine along their local -Z
         ways.push_back({{m[8] / -length, m[9] / -length, m[10] / -length}, {m[12], m[13], m[14]}, {color[0] * strength, color[1] * strength, color[2] * strength}, sun, p.two_sided,
-                        p.light == Kind::Ball ? ir::Cone::of(v.angle, v.softness).share() : 1, p.light == Kind::Ball});
+                        p.light == Kind::Ball ? std::optional(ir::Cone::of(v.angle, v.softness)) : std::nullopt});
       }
       steps.push_back(v);
     }
@@ -148,7 +149,7 @@ class LightSteps {
         std::array<double, 3> falls{}, way{};  // and the lamps' mean way, each by the light that it gives; shorter where they disagree
         double all = 0;
         for (const Way& w : ways) {
-          const double part = w.sun ? .25 : lands(p.surfaces, w.at, w.to, w.two_sided || w.ball) * w.share, much = luminance(w.much) * part;
+          const double part = w.sun ? .25 : lands(p.surfaces, w.at, w.to, w.two_sided, w.ball ? &*w.ball : nullptr), much = luminance(w.much) * part;
           for (std::size_t k = 0; k < 3; ++k) falls[k] += w.much[k] * part, way[k] += w.two_sided || w.ball ? 0 : w.to[k] * much;
           all += much;
         }
@@ -202,7 +203,7 @@ class LightSteps {
     for (std::size_t k = 0; k < 3; ++k) v.at[k] = float(m[12 + k] - origin[k]);
     // As large as its transform makes a ball on average.
     const double volume = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
-    v.radius = float(std::max(n[P::LampRadius][0], 0.0) * std::cbrt(std::fabs(volume)));
+    v.radius = float(std::max(n[P::LampRadius][0], 0.0) * std::pow(std::fabs(volume), 1 / 3.0));
     const double angle = std::clamp(n[P::ConeAngle][0], 0.0, 2 * std::numbers::pi);
     v.softness = float(std::clamp(n[P::ConeSoftness][0], 0.0, 1.0));
     v.angle = float(angle);
