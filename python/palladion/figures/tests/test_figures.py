@@ -417,3 +417,16 @@ def test_a_hand_goes_on_through_a_place_between_two_others(figure):
     v = pace(a, b, c)
     assert v[np.abs(t[1:] - 1.5) < .1].min() > .4 and np.abs(np.diff(v)).max() < .2
     assert pace(a, b, a)[np.abs(t[1:] - 1.5) < .1].min() < .05
+
+
+def test_a_hand_never_jumps_whatever_its_places(figure):
+    """From place to place, stopping or going on, near or on the other side of the shoulder: at no moment is it elsewhere than just before."""
+    rng = np.random.default_rng(3)
+    for _ in range(12):
+        at = [tuple(p) for p in rng.uniform((-.65, -.45, .85), (.1, -.1, 1.75), (6, 3))]
+        t = np.cumsum(rng.uniform(.15, .9, 6)) + .3
+        act = figure.act({0: {"right hand": {"at": "right side"}}} | {float(s): {"right hand": {"at": p if k % 3 else "right hip" if k == 3 else p, "palm": "down", "fingers": "forward"}} for k, (s, p) in enumerate(zip(t, at))}, alive=0)
+        s = np.arange(0, t[-1] + .3, 1 / 240)
+        p = act.state(s).matrix("rightHand")[:, :3, 3]
+        d = np.linalg.norm(np.diff(p, axis=0), axis=1) * 240
+        assert np.abs(np.diff(d)).max() < .25 * max(d.max(), 1), (int(np.abs(np.diff(d)).argmax()), at, t)

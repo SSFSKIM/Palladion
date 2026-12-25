@@ -803,6 +803,8 @@ class Figure:
                 d, e = p[1] + by[1] - p[0] - by[0], p[2] + by[2] - p[1] - by[1]
                 far = float(numpy.linalg.norm(d) * numpy.linalg.norm(e))
                 on_ = max(float(d @ e) / far, 0.0) if far > 1e-9 else 0.0
+                round_ = [T.unit(v + w - self.rig.bones[self.card.side(self.card.body["arm"], hand.split(" ")[0])]["rest"][:3, 3]) for v, w in zip(p, by)]
+                on_ *= min(max((min(float(round_[0] @ round_[1]), float(round_[1] @ round_[2])) - .2) / .5, 0.0), 1.0)  # and not as it swings far round its shoulder
                 for k, sign in ((three[0], -1.0), (three[2], 1.0)):
                     if on_ and three[0] != three[2]:
                         w = out[k]
@@ -827,17 +829,19 @@ class Figure:
                 p = None if g is None else place(g)
                 return None if p is None else p + numpy.array([float(w(t)) if (w := ways.get((hand, ("by", g, i)))) is not None else 0.0 for i in range(3)])
 
-            sooner = {}
-            for a, b in dict.fromkeys((float(a), float(b)) for c, w in ways.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] in ("on", "by") and type(w) is Way for a, b, *_ in w.parts()):
+            sooner, them = {}, dict.fromkeys((float(a), float(b)) for c, w in ways.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] in ("on", "by") and type(w) is Way for a, b, *_ in w.parts())
+            for a, b in them:
                 if b - a > .1 and not any(-1e-6 < b - (t[0] if isinstance(t, tuple) else t) < .11 for t in begins) and (p := at(a)) is not None and (q := at(b)) is not None:
-                    sooner[a, b] = b - (.30 + .30 * min(float(numpy.linalg.norm(q - p)) / long, 2.0))
+                    since = max(b - (.30 + .30 * min(float(numpy.linalg.norm(q - p)) / long, 2.0)), *(y for _, y in them if y <= a + 1e-9), 0.0)  # not before it is where it was going
+                    if abs(since - a) > 1e-9 and not any(abs(y - a) < 1e-9 for _, y in them):
+                        sooner[a, b] = since
             for c, w in ways.items() if sooner else ():
                 if c[0] not in (hand, f"{side} elbow") or type(w) is not Way:
                     continue
                 x = w.times.copy()
                 for i in range(1, len(x) - 1):
                     if (a := sooner.get((float(x[i]), float(x[i + 1])))) is not None and w.values[i] == w.values[i - 1]:
-                        x[i] = max(a, x[i - 1] + 1e-3)
+                        x[i] = max(a, x[i - 1] + 1e-6)
                 if (x != w.times).any():
                     first = w.first and next((tuple(x[i:i + 2]) for i in range(len(x) - 1) if tuple(w.times[i:i + 2]) == tuple(w.first)), w.first)
                     out[c] = Way(x, w.values, w.slopes, first)
@@ -1073,7 +1077,10 @@ def _evenly_round(places) -> list:
     far apart is halfway is passed in no time."""
     if len(places) == 1:
         return [places[0][0]]
-    mean, one = sum((s / np.maximum(far, 1e-9))[:, None] * d for s, d, far in places), 1 - sum(s * s for s, _, _ in places)
+    is_ = [np.maximum(s, 0.0) for s, _, _ in places]  # a place that it goes on through has a little less than none of those beside it
+    whole = np.maximum(sum(is_), 1e-9)
+    mean = sum((s / whole / np.maximum(far, 1e-9))[:, None] * d for s, (_, d, far) in zip(is_, places))
+    one = 1 - sum((s / whole) ** 2 for s in is_)
     a = np.arccos(np.clip(1 - np.maximum(1 - (mean * mean).sum(-1), 0.0) / np.maximum(one, 1e-6), -.97, .9998))
     v = [np.sin(s * a) for s, _, _ in places]
     total = np.maximum(sum(v), 1e-9)
