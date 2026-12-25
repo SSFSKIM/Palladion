@@ -1224,8 +1224,9 @@ Bytes copied_chunks_at(const RecordContext& c, const FrameData& f, Bytes product
 // What the cards' glyphs are drawn with beside what `push` already has: what a card is judged against where something opaque is
 // is a number, which leads to its draw through the frame's chunks, or the copies'. The view's list of surfaces is the pass's
 // uses from `first` on (use_surfaces). False as put_table says.
-template <class Encoder>
-bool card_push(RecordContext& c, Encoder& e, const FrameData& f, abi::Raster& push, U first) {
+bool push_table(RecordContext& c, gpu::PassEncoder& e, abi::Raster& push, const FrameData& f, U first, U step);
+bool card_push(RecordContext& c, gpu::PassEncoder& e, const FrameData& f, abi::Raster& push, U first, U step) {
+  if (body_words(f) && !push_table(c, e, push, f, first, step)) return false;  // what lies before a card is read by it
   push.first = 0, push.bits = f.triangle_ids().bits;
   push.chunks = chunks_at(f, f.residents() ? f.residents()->pin(c) : std::span<const Bytes>{}, push.draws);
   if (f.chunk_count() && !push.chunks) return false;
@@ -1566,7 +1567,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     push.glyphs = addr(2);
     push.curves = addr(3);
     push.words = addr(4);
-    if (!card_push(c, *e, f, push, kBuildUses + lit)) return;
+    if (!card_push(c, *e, f, push, kBuildUses + lit, c.nodes.front()->params[2].u)) return;
     e->draw(c.pipelines[air + BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
     count_draw(U(v.glyphs.size() * 6));
   }
@@ -2094,7 +2095,7 @@ void record_build(RecordContext& c, const raster_step::Pipelines& meshes, gpu::P
   if (!draw_chunks(c, *e, meshes, push, f, blended ? std::span<const ChunkRange>(listed) : std::span<const ChunkRange>(all), Copied::SeenThrough, kGlassUses + lit, step)) return;
   if (!f.view3d.glyphs.empty()) {
     push.glyphs = addr(2), push.curves = addr(3), push.words = addr(4);
-    if (!card_push(c, *e, f, push, kGlassUses + lit)) return;
+    if (!card_push(c, *e, f, push, kGlassUses + lit, step)) return;
     const U vertices = U(f.view3d.glyphs.size() * 6);
     e->draw(cards, &push, sizeof push, vertices);
     count_draw(vertices);
