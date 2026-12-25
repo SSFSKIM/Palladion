@@ -38,6 +38,11 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
     const double x = double(rest.corners[i][0]), y = double(rest.corners[i][1]);
     corners[i] = {to[0] * x + to[2] * y + to[4], to[1] * x + to[3] * y + to[5]};
   }
+  const auto side = [](const std::array<std::array<double, 2>, 3>& p) {  // the longest
+    double longest = 0;
+    for (size_t k = 0; k < 3; ++k) longest = std::max(longest, std::hypot(p[k][0] - p[(k + 1) % 3][0], p[k][1] - p[(k + 1) % 3][1]));
+    return longest;
+  };
   static thread_local std::vector<Triangle> all;
   all.clear();
   all.reserve(rest.net->triangles.size() / 3);
@@ -55,7 +60,8 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
     }
     const auto twice = [](const auto& p) { return (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]); };
     double area = twice(t.at), before = twice(t.rest);
-    if (!(std::fabs(area) >= 1e-9 && std::fabs(area) <= 1e18)) continue;  // without an area, or without a place
+    // Without a height that single precision can hold beside its length, or without a place.
+    if (const double longest = side(t.at); !(std::fabs(area) >= longest * std::max(1e-3, 1e-6 * longest) && std::fabs(area) <= 1e18)) continue;
     if (first == 0) first = before;
     if (before * first < 0) std::swap(t.at[1], t.at[2]), std::swap(t.rest[1], t.rest[2]), area = -area, before = -before;
     const double ax = t.at[0][0], ay = t.at[0][1];
@@ -80,12 +86,11 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
     all.push_back(t);
   }
   // A row that is squashed to less than a pixel across, as where a limb bends at once, has no place to show: what lies beside goes on.
-  if (then > 0 && turns[0] > 0 && turns[1] > 0) {
+  // Whether or not the net has folded over: a row is as thin just before, and a figure must not change at once.
+  if (then > 0) {
     const double size = std::sqrt(2 * now / then);
-    const auto high = [](const std::array<std::array<double, 2>, 3>& p) {
-      double longest = 0;
-      for (size_t k = 0; k < 3; ++k) longest = std::max(longest, std::hypot(p[k][0] - p[(k + 1) % 3][0], p[k][1] - p[(k + 1) % 3][1]));
-      return std::fabs((p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0])) / longest;
+    const auto high = [&](const std::array<std::array<double, 2>, 3>& p) {
+      return std::fabs((p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0])) / side(p);
     };
     const auto squashed = [&](const Triangle& t) { return high(t.at) < std::min(1., .25 * size * high(t.rest)); };
     if (!std::ranges::all_of(all, squashed)) std::erase_if(all, squashed);
