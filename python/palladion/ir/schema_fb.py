@@ -266,6 +266,7 @@ class PropertyId(object):
     AnisotropyTurn = 83
     Sheen = 84
     SheenRoughness = 85
+    MotionBlur = 86
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -605,6 +606,7 @@ class NodeKind(object):
     Density = 39
     FrameFinish = 40
     Footage = 41
+    Lines = 42
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that

@@ -47,6 +47,9 @@ void resolvePixel(int2 p, bool alone = false) {
 #endif
 #ifdef VIEW_CARDS
     if (alone) flatsOver(p, words);
+#ifdef VIEW_AIR
+    flatFrom = -1.0;  // for the next pixel of this thread
+#endif
 #endif
 #ifndef VIEW_OPAQUE_ONLY
     if (filmed())

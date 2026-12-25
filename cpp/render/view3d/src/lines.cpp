@@ -279,8 +279,12 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     } else {
       a.count = l.rows, points += l.rows;
     }
-    if (points > kMostLinePoints || points * steps > Bytes(kBlock) * kBlock * kBlock)
-      throw std::invalid_argument("lines: " + std::to_string(points) + " points in one frame at " + std::to_string(steps) + " steps are over what it numbers");
+    if (const Bytes most = std::min<Bytes>(kMostLinePoints, Bytes(kBlock) * kBlock * kBlock / steps); points > most) {
+      std::string whose;
+      for (const Lines& x : s.lines) whose += (whose.empty() ? "" : ", ") + std::to_string(Bytes(x.rows) * (x.copied ? rows::layout_of(*x.copied->places).rows : 1)) + " of entity " + std::to_string(x.entity);
+      throw std::invalid_argument("lines: a frame of " + std::to_string(steps) + " shutter steps draws at most " + std::to_string(most) +
+                                  " rows of all its Lines and their copies together, and this one has " + whose + "; give them fewer rows, or let fewer show at once");
+    }
     a.first = U(points - a.count), a.rows = l.rows;
     a.shown = l.domain == schema::RadiometricDomain::DisplayReferred;
     a.flags = (l.dots ? abi::kLineDots : 0) | (l.closed ? abi::kLineClosed : 0) | (l.covers ? abi::kLineCovers : 0) | (l.in_space ? abi::kLineSpace : 0) |

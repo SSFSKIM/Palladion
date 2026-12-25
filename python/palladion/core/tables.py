@@ -270,7 +270,7 @@ class Lines(Node):
     What holds for all of it, and does not change:
 
     - `dots`: no row is joined to another: stars, sparks. stroke_width is then how large each is.
-    - `closed`: the last row of each line is joined to its first. Not with `dots`.
+    - `closed`: the last row of each line is joined to its first, where none of its rows is missing. Not with `dots`.
     - `width_in`: "frame", as wide on the screen wherever it stands and however it or a copy is scaled; "space", a round
       thread of that thickness in this node's own units, thinner farther away.
     - `cap`: how the ends look, "round", "butt" or "square".
@@ -281,7 +281,8 @@ class Lines(Node):
     - `casts_shadows`: refused by the build for now, as nothing draws it yet.
 
     A `Copies` may hold one, and copies the lines whole for each of its own rows. The build refuses, by LINES_INVALID, a column of
-    another kind or width than it is said to be here, and a table of more than 2 ** 20 rows."""
+    another kind or width than it is said to be here, and more than 2 ** 20 rows, those of all copies counted; a frame that has
+    more than that of all its lines together, or 2 ** 24 over all its shutter steps, is refused as it is drawn."""
 
     KIND = fb.NodeKind.Lines
     NAMES = ("table",)

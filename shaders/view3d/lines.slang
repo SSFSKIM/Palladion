@@ -36,8 +36,8 @@ bool finite(float x) { return (asuint(x) & 0x7F800000u) != 0x7F800000u; }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void linesHead(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
-    const uint i = 64u * (gPush.base + gid.y * kFold + gid.x) + lane;
-    if (i < gPush.words) ((uint*)gPush.head)[i] = gPush.from[i];
+    const uint group = gPush.base + gid.y * kFold + gid.x, i = 64u * group + lane;
+    if (group < gPush.end && i < gPush.words) ((uint*)gPush.head)[i] = gPush.from[i];
 }
 
 // ---- one point
@@ -99,11 +99,12 @@ struct Drawn {
         }
         return finite(w * scale) ? max(w * scale, 0.0) : 0.0;
     }
+    bool follows(uint row) { return row != 0u && row < d->rows && look(LINE_LINE, row, 0.0) == look(LINE_LINE, row - 1u, 0.0); }  // the row before it on its line
     bool joined(uint copy, uint row, uint step) {  // to the row before it, which is there
-        if ((d->flags & LINE_DOTS) != 0u || row == 0u) return false;
         float3 p;
-        return look(LINE_LINE, row, 0.0) == look(LINE_LINE, row - 1u, 0.0) && seen(copy, row - 1u, step, p);
+        return (d->flags & LINE_DOTS) == 0u && follows(row) && seen(copy, row - 1u, step, p);
     }
+    bool whole(uint first, uint last) { return !follows(first) && !follows(last + 1u); }  // these are all rows of their line
 };
 float squared(float2 v) { return dot(v, v); }
 
@@ -111,8 +112,8 @@ float squared(float2 v) { return dot(v, v); }
 [numthreads(64, 1, 1)]
 void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     LinesHead* h = gPush.head;
-    const uint i = 64u * (gPush.base + gid.y * kFold + gid.x) + lane;
-    if (i >= h->points * h->steps) return;
+    const uint group = gPush.base + gid.y * kFold + gid.x, i = 64u * group + lane;
+    if (group >= gPush.end || i >= h->points * h->steps) return;
     const uint step = i / h->points, point = i % h->points, index = drawOf(point);
     Drawn l = {h, gPush.draws + index, index};
     LineDraw* d = l.d;
@@ -170,13 +171,7 @@ void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
 }
 
 // ---- how far along its line each point is
-// The part of a piece that lies before the camera, px; what goes behind it ends at the nearest distance that is seen.
-uint pieceLength(LinesHead* h, float3 a, float3 b, float near) {
-    if (a.z < near && b.z < near) return 0u;
-    if (a.z < near) a = lerp(b, a, (b.z - near) / (b.z - a.z));
-    if (b.z < near) b = lerp(a, b, (a.z - near) / (a.z - b.z));
-    return uint(min(distance(pixelOf(h, a), pixelOf(h, b)), 65536.0) * 256.0 + 0.5);
-}
+uint in256ths(float length) { return uint(length * 256.0 + 0.5); }
 groupshared Sum held[2][256];
 Sum* blocks() { return gPush.sums; }
 Sum* superblocks() { return gPush.sums + (gPush.head->points * gPush.head->steps + kBlock - 1u) / kBlock; }
@@ -186,6 +181,7 @@ Sum* superblocks() { return gPush.sums + (gPush.head->points * gPush.head->steps
 void linesScan(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     LinesHead* h = gPush.head;
     const uint group = gPush.base + gid.y * kFold + gid.x, i = kBlock * group + lane, points = h->points * h->steps;
+    if (group >= gPush.end) return;
     const uint level = gPush.level, all = level == 0u ? points : level == 1u ? (points + kBlock - 1u) / kBlock : (points + kBlock * kBlock - 1u) / (kBlock * kBlock);
     Sum s;
     s.arc = {0u, 0u}, s.first = 0u, s.last = kNone;
@@ -196,7 +192,7 @@ void linesScan(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             if (p.first == 0u) {
                 const LinePoint before = linePoints(h)[i - 1u];
                 const float near = lineCameras(h)[i / h->points].near;
-                s.arc = {pieceLength(h, v3(before.p0), v3(p.p0), near), pieceLength(h, v3(before.p1), v3(p.p1), near)};
+                s.arc = {in256ths(pieceLength(h, v3(before.p0), v3(p.p0), near)), in256ths(pieceLength(h, v3(before.p1), v3(p.p1), near))};
             }
         } else {
             s = (level == 1u ? blocks() : superblocks())[i];
@@ -233,8 +229,8 @@ void linesScan(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
 [numthreads(64, 1, 1)]
 void linesFinish(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     LinesHead* h = gPush.head;
-    const uint i = 64u * (gPush.base + gid.y * kFold + gid.x) + lane, points = h->points * h->steps;
-    if (i >= points) return;
+    const uint group = gPush.base + gid.y * kFold + gid.x, i = 64u * group + lane, points = h->points * h->steps;
+    if (group >= gPush.end || i >= points) return;
     LinePoint* p = linePoints(h) + i;
     const uint b = i / kBlock, s = b / kBlock, last = (points - 1u) / kBlock;
     uint2 arc = uint2(p->arc[0], p->arc[1]);
@@ -292,7 +288,7 @@ struct Line {
         }
         return b - a > 1e-3 ? p + (q - p) * ((s - a) / (b - a)) : p;
     }
-    // How far along a share of it is, by its rows or by their own numbers.
+    // How far along a share of it is, by its rows or by their own numbers, and evenly in space between two of them.
     float reached(Drawn l, float share) {
         const uint pieces = last - first + (closed ? 1u : 0u);
         uint k;
@@ -311,8 +307,12 @@ struct Line {
             const float x = share * float(pieces);
             k = min(uint(x), max(pieces, 1u) - 1u), f = x - float(k);
         }
-        const float a = arc(first + k), b = first + k >= last ? whole : arc(first + k + 1u);
-        return a + (b - a) * f;
+        const uint i = first + k, n = i < last ? i + 1u : first;
+        const float a = arc(i), b = i >= last ? whole : arc(n);
+        float za = pose == 0u ? linePoints(h)[i].p0[2] : linePoints(h)[i].p1[2], zb = pose == 0u ? linePoints(h)[n].p0[2] : linePoints(h)[n].p1[2];
+        if (za < near && zb >= near) f = saturate((lerp(za, zb, f) - near) / (zb - near)), za = near;  // of what lies before the camera
+        else if (zb < near && za >= near) f = saturate((lerp(za, zb, f) - za) / (near - za)), zb = near;
+        return a + (b - a) * (min(za, zb) >= near ? inPicture(h, f, za, zb) : f);
     }
 };
 static const float kEndless = 65536.0;
@@ -321,8 +321,8 @@ static const float kEndless = 65536.0;
 [numthreads(64, 1, 1)]
 void linesSlide(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     LinesHead* h = gPush.head;
-    const uint i = 64u * (gPush.base + gid.y * kFold + gid.x) + lane;
-    if (i >= h->points * h->steps) return;
+    const uint group = gPush.base + gid.y * kFold + gid.x, i = 64u * group + lane;
+    if (group >= gPush.end || i >= h->points * h->steps) return;
     const uint step = i / h->points, index = drawOf(i % h->points);
     Drawn l = {h, gPush.draws + index, index};
     const LinePoint p = linePoints(h)[i];
@@ -333,7 +333,9 @@ void linesSlide(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         return;
     }
     const float near = lineCameras(h)[step].near;
-    const bool closed = (l.d->flags & LINE_CLOSED) != 0u && p.last > p.first + 1u;
+    const uint row = (p.first % h->points - l.d->first) % l.d->rows;  // of its first point
+    const bool closed = (l.d->flags & LINE_CLOSED) != 0u && p.last > p.first + 1u && l.whole(row, row + (p.last - p.first));
+    if (closed) o.draw |= LINE_ROUND;
     const Line L0 = Line(h, i, 0u, closed, near), L1 = Line(h, i, 1u, closed, near);
     float2 a0 = L0.at(i), a1 = L1.at(i);
     const float own0 = L0.arc(i), own1 = L1.arc(i);
@@ -353,16 +355,17 @@ void linesSlide(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         const float2 w0 = L0.along(s0 + 1.0) - L0.along(s0 - 1.0), w1 = L1.along(s1 + 1.0) - L1.along(s1 - 1.0);
         const float c0 = dot(w0, u) / max(length(w0), 0.5), c1 = dot(w1, u) / max(length(w1), 0.5);
         const float miss = max(abs(dot(m - a0, u)), abs(dot(m - a1, u)));
-        o.stay = max(smoothstep(0.75, 0.45, min(c0, c1)), smoothstep(0.5, 1.5, miss));
+        o.stay = max(1.0 - smoothstep(0.45, 0.75, min(c0, c1)), smoothstep(0.5, 1.5, miss));
         if (o.stay > 0.0) {
             s0 = lerp(s0, own0, o.stay), s1 = lerp(s1, own1, o.stay);
             a0 = L0.along(s0), a1 = L1.along(s1);
         }
+    } else if (!ahead) {
+        o.stay = 1.0;
     }
     o.a0 = {a0.x, a0.y}, o.a1 = {a1.x, a1.y};
     // Which part of the line is there, as the step opens and closes.
     float2 part0, part1;
-    const uint row = (p.first % h->points - l.d->first) % l.d->rows;
     {
         const float half = 0.5 / float(h->steps), middle = (float(step) + 0.5) / float(h->steps);
         const float2 x = clamp((0.5 + p.blur * (float2(middle - half, middle + half) - 0.5)) * float(h->steps) - 0.5, -0.5, float(h->steps) - 0.5);
@@ -402,12 +405,10 @@ uint keyOf(uint i) {
     LinesHead* h = gSort.head;
     const LinePoint p = linePoints(h)[i];
     const LineSlid s = lineSlid(h)[i];
-    const LineDraw d = lineDraws(h)[s.draw];
-    const bool closed = (d.flags & LINE_CLOSED) != 0u && p.last > p.first + 1u;
-    if (p.width < 0.0 || s.whole[0] < 0.0 || (i == p.last && !closed && p.last != p.first)) return 0xFFFFu;
+    if (p.width < 0.0 || s.whole[0] < 0.0 || (i == p.last && !lineRound(s) && p.last != p.first)) return 0xFFFFu;
     const uint next = p.last == p.first ? i : i < p.last ? i + 1u : p.first;
     const float near = lineCameras(h)[i / h->points].near, z = 0.5 * (p.pm[2] + linePoints(h)[next].pm[2]);
-    return 0xFFFEu - min(z > near ? (asuint(z) - asuint(near)) >> 11 : 0u, 0xFFFEu);  // 4096 of them each time it is twice as far
+    return 0xFFFEu - min(z > near ? (asuint(z) - asuint(near)) >> 12 : 0u, 0xFFFEu);  // 2048 of them each time it is twice as far, up to 2^32 times the nearest
 }
 groupshared uint digits[256];
 
@@ -415,6 +416,7 @@ groupshared uint digits[256];
 [numthreads(256, 1, 1)]
 void linesCount(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const uint group = gSort.base + gid.y * kFold + gid.x, blocks = keyBlocks(), step = group / blocks, block = group % blocks, points = gSort.head->points;
+    if (group >= gSort.end) return;
     digits[lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
     for (uint k = 0; k < kKeys; k += 256u) {
@@ -440,6 +442,7 @@ groupshared uint total[2][256];
 [numthreads(256, 1, 1)]
 void linesTotal(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const uint group = gSort.base + gid.y * kFold + gid.x, i = 256u * group + lane, level = gSort.level;
+    if (group >= gSort.end) return;
     const bool is = i < countsOf(level);
     uint* at = countsAt(level) + i;
     total[0][lane] = is ? *at : 0u;
@@ -461,6 +464,7 @@ groupshared uint same[256 * kKeys / 32];  // of each digit, which keys of the bl
 void linesPlace(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     LinesHead* h = gSort.head;
     const uint group = gSort.base + gid.y * kFold + gid.x, blocks = keyBlocks(), step = group / blocks, block = group % blocks, points = h->points;
+    if (group >= gSort.end) return;
     for (uint k = 0; k < kKeys / 32u; ++k) same[256u * k + lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
     uint2 key[2];

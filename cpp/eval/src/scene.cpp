@@ -1389,12 +1389,12 @@ void Preparer::rows() {
       made->values[v] = std::uint32_t(ask.size());
       ask.push_back(columns[v]);
     }
-    made->places = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, places));
+    made->places = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, places, made->values[std::size_t(LineValue::Place)]));
     if (!looks.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, looks));
     const RowTable& table = *e_.rows->table(made->table);
     made->rows = table.rows();
-    const std::uint32_t place = columns[std::size_t(LineValue::Place)], color = columns[std::size_t(LineValue::Color)];
-    made->origin = table.origin(place);
+    const std::uint32_t color = columns[std::size_t(LineValue::Color)];
+    made->origin = made->places->origin;
     if (color != kNone) made->color_width = std::uint8_t(e_.rows->width(made->table, color)), made->color_encoded = e_.rows->kind(made->table, color) == S::ColumnKind::Color;
     follow(i, *made);
     e_.nodes[i].space_lines = std::move(made);

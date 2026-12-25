@@ -57,9 +57,14 @@ bool check_lines(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics
       check.refuse(kInvalid, i, "has a most_smear of " + std::to_string(l->most_smear()) + ", which is no finite number of at least 0");
     const S::Table* t = check.table_of(kInvalid, i, l->table());
     if (!t) continue;
-    if (t->rows() > kMostLineRows)
-      check.refuse(kInvalid, i, "is drawn for the " + std::to_string(t->rows()) + " rows of " + check.named(l->table()) + ", and at most " +
-                                    std::to_string(kMostLineRows) + " can be: cut it into several");
+    std::uint64_t copies = 1;
+    for (std::int32_t up = n.parent(); up >= 0 && up < std::int32_t(i); up = nodes->Get(std::uint32_t(up))->parent())
+      if (const S::Copies* over = nodes->Get(std::uint32_t(up))->kind_as_Copies(); over && over->table() < count)
+        if (const S::Table* of = nodes->Get(over->table())->kind_as_Table()) copies = of->rows();
+    if (t->rows() * copies > kMostLineRows)
+      check.refuse(kInvalid, i, "is drawn for the " + std::to_string(t->rows()) + " rows of " + check.named(l->table()) +
+                                    (copies > 1 ? ", for each of " + std::to_string(copies) + " copies," : ",") + " and at most " +
+                                    std::to_string(kMostLineRows) + " can be, of all lines that show in a frame together");
     if (l->place() == kNone) check.refuse(kInvalid, i, "names no column of " + check.named(l->table()) + " as its place, a Place 3 wide");
     using K = S::ColumnKind;
     const auto number = [](const char* what, std::uint32_t column) { return RowChecks::Wanted{what, column, {K::Number, K::Number}, {1, 1}, "a Number 1 wide"}; };

@@ -1112,7 +1112,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   const Bytes report = lists ? sizeof(Report) : sizeof(SampleReport);
   const Bytes air = air_of(f, c.width, c.height);
   if (air && (apple || !airy)) {
-    s.error = "light and mist in the air are not drawn yet by what draws this view";
+    s.error = has_lines(*f.source) ? "lines in space are drawn by Vulkan alone as yet" : "light and mist in the air are not drawn yet by what draws this view";
     return s;
   }
   s.slots = {sizeof(StepUniforms) + air + tile_bytes(c.frame, c.width, c.height, choice), lit ? numbered_records(f) : whole_records(f), v.glyphs.size() * sizeof(CardGlyph),
@@ -1137,7 +1137,8 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   s.slots.insert(s.slots.end(), {0, lists_words * 4, places + nodes * 32, Bytes(s.bands) * 12});
   if (!apple) s.slots.push_back(0);
   if (lit && drawn_before(c.fragment)) s.absent = {DrawId, Depth};
-  if (f.pictures) {
+  const bool pictures = reads_pictures(*c.nodes.front(), lit);  // which numbers the slots after these: a frame's cards may all be out of its sight
+  if (pictures) {
     s.slots.push_back(runs_offset(f) + std::max<Bytes>(f.pictures->tiles, 1) * abi::kRunBytes);
     s.counts.push_back({"card tiles", f.pictures->tiles, std::nullopt});
   }
@@ -1147,7 +1148,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   if (!apple && (airy || !has_films(c.fragment, f))) s.extents.resize(s.slots.size());
   if (!apple && !has_films(c.fragment, f)) s.extents[FilmLight] = {1, 1};
   for (U k = 0; airy && k < 4; ++k)
-    if (!lines || !(k < 2 ? lines->light : lines->shown)) s.extents[line_slot(f.pictures != nullptr, k)] = {1, 1};
+    if (!lines || !(k < 2 ? lines->light : lines->shown)) s.extents[line_slot(pictures, k)] = {1, 1};
   if (airy) s.counts.push_back({"line quads", 2 * Bytes(lines ? lines->head.points : 0), std::nullopt});
   finish(PoolLimits::for_view(c, apple).groups());
   s.counts.push_back({"place bytes", places, std::nullopt});
@@ -1448,11 +1449,10 @@ void join_cards(RecordContext& c) {
 
 // Where the kernel that asks for a pixel's lines finds their pictures, whose uses are four from `first` on: in the pass's table.
 // 0 where the recording is refused.
-Bytes put_lines(RecordContext& c, const gpu::PassEncoder& e) {
+Bytes put_lines(RecordContext& c, const gpu::PassEncoder& e, bool pictures) {
   const TableRow row = c.table(e);
   if (row.bytes.empty()) return 0;
   const auto& all = regions::FrameContext::from(c.frame).producers.lines;
-  const bool pictures = frame(c.frame).pictures != nullptr;
   const U first = U(std::ranges::find(c.tmpl.uses, SlotRef::own(line_slot(pictures, 0)), &UseTemplate::slot) - c.tmpl.uses.begin());
   abi::LinesSeen seen{};
   for (U k = 0; k < 2; ++k) seen.light[k] = e.handle(c.uses[first + 2 * k][0]), seen.more[k] = e.handle(c.uses[first + 2 * k + 1][0]);
@@ -1563,7 +1563,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
                             shaded ? addr(counter + 1) + (lit ? lit_step::head_words(*c.nodes.front()) * sizeof(Bytes) : 0) : tex(counter + 1),
                             !lit ? tex(counter + 2) : deep ? 0 : addr(left_use), e->handle(y[0]), e->handle(y[1]),
                             e->handle(y[2]), ids ? tex(output + 2) : blended && !deep ? tex(film_use) : ~Bytes{0}, depth != c.tmpl.uses.end() ? tex(U(depth - c.tmpl.uses.begin())) : 0};
-    if (airy && lists && !(push.lines = put_lines(c, *e))) return;
+    if (airy && lists && !(push.lines = put_lines(c, *e, pictures))) return;
     if (shaded) push = shaded_order(push);
     if (left)
       e->dispatchIndirect(lit_pipeline(0, kLitResolves - 2 + !v.around.empty()), &push, sizeof push, c.uses[left_use][0], 0);

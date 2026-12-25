@@ -242,6 +242,9 @@ struct RowAsk {
   /// Where a copy stands and which child it is. Without it what was wanted is kept as it is.
   using Placing = eval::Placing;
   std::optional<Placing> placing;
+  /// Of what is kept as it is: which of the plan's `wanted` is a place counted from `origin`, kNone for none.
+  std::uint32_t counted = kNone;
+  std::array<double, 3> origin{};
 };
 class RowTables;
 /// What a frame asks of it.
@@ -288,7 +291,8 @@ class RowTables {
   RowPlan plan(std::span<const std::pair<std::uint32_t, std::uint32_t>> wanted, std::uint32_t itself = kNone) const;
   /// What a Copies needs for its places, `children` of its children being content; and to keep some columns of a table.
   RowAsk placing(const schema::Copies& copies, std::uint32_t children) const;
-  RowAsk keeping(std::uint32_t table, std::span<const std::uint32_t> columns) const;
+  /// `place`: which of `columns` is a place to be counted from its table's origin (RowTable::origin), a formula's from 0.
+  RowAsk keeping(std::uint32_t table, std::span<const std::uint32_t> columns, std::uint32_t place = kNone) const;
   /// `ask` at the instants of a shutter's steps.
   static RowWork work(std::shared_ptr<const RowTables> tables, std::shared_ptr<const RowAsk> ask, std::span<const Instant> steps);
   schema::ColumnKind kind(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).kinds[column]; }

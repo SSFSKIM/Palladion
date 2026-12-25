@@ -44,10 +44,13 @@ void csMeter(uint3 t : SV_DispatchThreadID) {
     if ((gMeter.flags & HAS_VIEW) != 0u) {
         const OverlayRec ov = unpackOverlay((gMeter.flags & HAS_OVERLAY) != 0u ? overlayRecord(gMeter.overlay, gMeter.overlayTiles, xy, gMeter.width) : uint4(0u));
         const View view = { gMeter.samples, gMeter.stored, 1u, gMeter.ow, gMeter.s, gMeter.edge };
-        float4 ow;
-        float3 s;
-        contribution(view, xy, ov, ow, s);
-        light = ow.xyz + s;
+        const Places places = contribution(view, xy);
+        const float4 shares = sampleShares(ov);
+        light = float3(0);
+        for (uint j = 0; j < 4u; ++j) {
+            const Parts part = placeAt(places, j);
+            light += shares[j] * (part.ow.xyz + part.s.xyz);
+        }
         if (ov.a != 0.0 || any(ov.o != 0.0)) light = overlayOver(ov.o, ov.a, light, (gMeter.flags & ABOVE) != 0u);
         if (ov.a <= 0.5) distance = gMeter.distance.Load(int3(int2(xy), 0));
     } else {

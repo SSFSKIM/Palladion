@@ -445,7 +445,8 @@ void Writer::sections_at(const Scene& sc) {
   for (std::size_t k = 0; k < lines3_.size(); ++k) {
     Lines& l = scene3_->lines[k];
     const EvaluatedNode& n = node(sc, lines3_[k].node);
-    lines3_[k].places.step({sc.time, sc.reads});
+    const Scene its = e_.seen_by(sc, lines3_[k].node);
+    lines3_[k].places.step({its.time, its.reads});
     l.pose.push_back(pose(sc, lines3_[k].node));
     l.part.push_back({f32(clamp01(n[P::TrimStart][0])), f32(clamp01(n[P::TrimEnd][0]))});
   }
@@ -3631,7 +3632,8 @@ std::optional<Lines> Writer::lines(const Scene& s0, std::uint32_t i) {
   l.entity = p.entity;
   if (said.looks) {
     eval::RowWorking looks(e_.rows, said.looks);
-    looks.step({s0.time, s0.reads});
+    const Scene its = e_.seen_by(s0, i);
+    looks.step({its.time, its.reads});
     l.looks = std::make_shared<const eval::RowWork>(looks.done());
   }
   return l;

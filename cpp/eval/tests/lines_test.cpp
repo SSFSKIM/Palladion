@@ -88,20 +88,33 @@ TEST(SpaceLines, WhatIsWrongIsRefusedWithTheNodeAndTheColumn) {
 
 TEST(SpaceLines, NoMoreRowsThanAreDrawn) {
   // Sampled, none there: a table that long needs no bytes for it.
-  const auto made = [](std::uint32_t rows) {
+  const auto made = [](std::uint32_t rows, std::uint32_t copies = 0) {
     Rows s;
     s.camera();
     const auto t = s.table(rows);
     s.column(t, "at", Kind::Place, 3, S::ColumnSource::Sampled);
     const std::vector<std::uint32_t> one{5};
     s.samples(t, {{0, 0, 0}}, 1, &one);
-    s.lines(t, 0);
+    std::uint32_t over = 0;
+    if (copies) {
+      const auto many = s.table(copies);
+      s.column(many, "at", Kind::Place, 3, S::ColumnSource::Sampled);
+      s.samples(many, {{0, 0, 0}}, 1, &one);
+      S::CopiesT c;
+      c.table = many, c.place = 0;
+      S::NodeKindUnion k;
+      k.Set(std::move(c));
+      over = s.add(std::move(k), 0, "Copies");
+    }
+    s.lines(t, 0, over);
     ir::Diagnostics d;
     ir::build_package(s.wire(), d);
     return messages(d);
   };
   EXPECT_EQ(made(kMostLineRows), "");
   EXPECT_TRUE(has(made(kMostLineRows + 1), "LINES_INVALID", "for the 1048577 rows of")) << made(kMostLineRows + 1);
+  EXPECT_EQ(made(kMostLineRows / 1024, 1024), "");
+  EXPECT_TRUE(has(made(kMostLineRows / 1024 + 1, 1024), "LINES_INVALID", "for each of 1024 copies")) << made(kMostLineRows / 1024 + 1, 1024);
 }
 
 TEST(SpaceLines, WhatIsNotDrawnYetIsSaidByName) {

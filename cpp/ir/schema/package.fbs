@@ -1454,7 +1454,8 @@ enum LineWidth : ubyte {
 
 /// Lines in a 3D scene, and points of light: so thin that they have a width and a colour and no other shape. A row of `table`
 /// is a point; rows that follow one another in a line are joined by straight pieces, whose corners show when a camera comes
-/// close: how many rows there are is their maker's to choose. Between two rows a width runs evenly, and a colour as its
+/// close: how many rows there are is their maker's to choose, up to 2^20 of all lines and their copies in a frame, and 2^24 of
+/// all its shutter steps. Between two rows a width runs evenly, and a colour as its
 /// column's kind mixes two samples: a Color in the encoded values, a Light in linear light; the node's own multiplies after.
 /// One narrower than a pixel is a pixel wide, its light and its cover spread over that (root I4).
 /// Where two cross, the nearer piece lies over the farther by where the middles of the two are, so a long straight line that
@@ -1469,7 +1470,7 @@ table Lines {
   line:uint = 4294967295 (id: 2);   // a Whole 1 wide: rows that follow one another and have the same are one line.
                                     // None: all rows are one. A row that is not there parts its line in two
   dots:bool (id: 3);                // no row is joined to another: stars, sparks. StrokeWidth is how large each is
-  closed:bool (id: 4);              // the last row of each line is joined to its first
+  closed:bool (id: 4);              // the last row of each line is joined to its first, where all of its rows are there
   /// Of Frame, the width is of the frame that its camera shows, a second camera's too, and no scale changes it, a copy's
   /// neither. Of Space it is scaled as all of its space is.
   width_in:LineWidth (id: 5);

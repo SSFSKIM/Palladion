@@ -1074,12 +1074,14 @@ RowAsk RowTables::placing(const S::Copies& c, std::uint32_t children) const {
   return out;
 }
 
-RowAsk RowTables::keeping(std::uint32_t table, std::span<const std::uint32_t> columns) const {
+RowAsk RowTables::keeping(std::uint32_t table, std::span<const std::uint32_t> columns, std::uint32_t place) const {
   RowAsk out;
   out.table = table;
   std::vector<std::pair<std::uint32_t, std::uint32_t>> wanted;
   for (const std::uint32_t c : columns) wanted.push_back({table, c});
   out.plan = plan(wanted);
+  if (place != kNone && out.plan.values[out.plan.wanted[place]].of == RowPlan::Value::Of::Stored)
+    if (const auto& from = tables_.at(table).rows->origin(columns[place]); from != std::array<double, 3>{}) out.counted = place, out.origin = from;
   return out;
 }
 
@@ -1131,6 +1133,7 @@ RowWork RowWorking::done() {
     whole.u32(p->children);
     for (const double x : p->origin) whole.f64(x);  // what its places are counted from
   }
+  if (made_.ask->counted != kNone) whole.u32(made_.ask->counted);  // whose key says from where
   for (std::uint32_t s = 0; s < made_.steps; ++s) whole.hash(keys_[s]);
   made_.hash = whole.done();
   return std::move(made_);
