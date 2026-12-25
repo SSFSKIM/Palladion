@@ -45,6 +45,7 @@ target_compile_options(pld-closedform PRIVATE -Wall -Wextra)
 target_link_libraries(pld-closedform PRIVATE pld_closedform_s3 pld_closedform_c9 pld_closedform_c4)
 set_target_properties(pld-closedform PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_pld_ref_bin}")
 pld_test(pld_closedform_test SOURCES closedform/tests/closedform_test.cpp DEPS pld_closedform_s3 pld_closedform_c9 pld_closedform_c4 LABELS reference)
+target_compile_definitions(pld_closedform_test PRIVATE PLD_FILM_LOOK_PAGE="${CMAKE_SOURCE_DIR}/docs/doperpowers/specs/2026-12-25-c4-film-look.md")
 
 find_program(PLD_PYTHON3 python3 REQUIRED)
 set(_pld_ref_fixtures "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
