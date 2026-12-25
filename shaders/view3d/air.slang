@@ -35,7 +35,7 @@ struct AirRow {
     float3 p; float at;
     float3 px; float inv;  // 1 / at; 0 where the lines of sight are parallel
     float3 py; float pad0;
-    float3 d; float pad1;
+    float3 d; float pad1;  // of a body, BodyWay's
 };
 static const uint AIR_TILE = 16u, AIR_KIND = 255u, AIR_COVERS = 1u << 8, AIR_SHOWN = 1u << 9;
 static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u, AIR_CONE = 3u, AIR_SHAFT = 4u, AIR_BODY = 5u;  // a cone and a shaft: light alone
@@ -52,27 +52,69 @@ BodyTexels airBody(AirLayer l) {
 // A step of the shutter may read the walk of another one (air.h, BodyArea::way): its places and distances to that one's.
 struct BodyWay {
     float4 row[3];
-    float middle;  // how far away its middle is; 0: the walk is this step's own
+    float middle;     // how far away its middle is; 0: the walk is this step's own
+    float near, far;  // where the slabs begin and end that it is read by, as thick as each other to the eye (in 1 / s)
+    uint slabs;       // 1: all of it by one place
     __init(AirRow r) {
-        row[0] = float4(r.p, r.at), row[1] = float4(r.px, r.inv), row[2] = float4(r.py, r.pad0), middle = r.d.x;
+        row[0] = float4(r.p, r.at), row[1] = float4(r.px, r.inv), row[2] = float4(r.py, r.pad0);
+        middle = r.d.x, near = r.d.y, far = r.d.z, slabs = uint(r.pad1);
     }
 };
-// A line of sight of the view in such a walk: the place it reads, in px, and its distances there and back.
+// A line of sight of the view in such a walk: the place it reads, in px, and its distances there and back. Of a body that is thick
+// for how the two views differ, the lines of the one cross many of the other: each slab is read at its own middle's place.
 struct BodySeen {
     BodyTexels body;
     float2 place;
-    float add, times;  // the walk's distance from the view's
+    float add, times;       // the walk's distance from the view's
+    uint slabs;
+    bool deep;
+    float2 ends;            // of the slabs: 1 / s, or s where the lines are parallel
+    float3 per, rest;       // the way: rest + s per
+    float2 first, inScale;  // to px
     float there(float s) { return add + times * s; }
     float back(float s) { return times > 0.0 ? (s - add) / times : s; }
-    float4 before(float s) { return body.before(place, there(s)); }
-    float2 around(float2 share) {
-        const float2 at = body.around(place, share);
-        return float2(back(at.x), back(at.y));
+    float edge(float k) { const float u = lerp(ends.x, ends.y, k / float(slabs)); return deep ? 1.0 / u : u; }
+    float2 placeOf(float s) { const float3 h = rest + s * per; return ((deep ? h.xy / max(h.z, 1e-20) : h.xy) - first) * inScale; }
+    // How it has grown at the end of slab k, or by the distance s in it, from what it was at its beginning.
+    float4 grows(uint k, float s, float4 grown, out float4 was, out float share) {
+        const float from = k == 0u ? 0.0 : there(edge(float(k)));
+        float4 now;
+        body.between(placeOf(edge(float(k) + 0.5)), from, there(k + 1u < slabs ? min(s, edge(float(k) + 1.0)) : s), was, now);
+        share = (1.0 - grown.a) / max(1.0 - was.a, 1e-3);
+        return grown + share * max(now - was, 0.0);
+    }
+    float4 before(float s) {
+        if (slabs < 2u) return body.before(place, there(s));
+        float4 grown = float4(0), was;
+        float share;
+        for (uint k = 0u; k < slabs && (k == 0u || s > edge(float(k))) && grown.a < 0.999; ++k) grown = grows(k, s, grown, was, share);
+        return grown;
+    }
+    float2 around(float2 much) {
+        if (slabs < 2u) {
+            const float2 at = body.around(place, much);
+            return float2(back(at.x), back(at.y));
+        }
+        float2 at = float2(back(body.far));
+        bool2 met = bool2(false);
+        float4 grown = float4(0), was;
+        float share;
+        for (uint k = 0u; k < slabs && !all(met); ++k) {
+            const float4 now = grows(k, 1e30, grown, was, share);
+            const bool2 here = bodySeen(now) > much && !met;
+            if (any(here)) {
+                const float2 of = body.around(placeOf(edge(float(k) + 0.5)), bodySeen(was) + (much - bodySeen(grown)) / max(share, 1e-6));
+                at = select(here, float2(back(of.x), back(of.y)), at), met = met || here;
+            }
+            grown = now;
+        }
+        return at;
     }
 };
 BodySeen bodySeenFrom(AirHead* air, AirLayer l, AirRow r, float2 place, float2 q) {
     BodySeen o;
-    o.body = airBody(l), o.place = place, o.add = 0.0, o.times = 1.0;
+    o.body = airBody(l), o.place = place, o.add = 0.0, o.times = 1.0, o.slabs = 1u;
+    o.deep = false, o.ends = 0.0, o.per = o.rest = 0.0, o.first = o.inScale = 0.0;
     const BodyWay way = BodyWay(r);
     if (!(way.middle > 0.0)) return o;
     const bool deep = air->perspective != 0u;
@@ -83,6 +125,11 @@ BodySeen bodySeenFrom(AirHead* air, AirLayer l, AirRow r, float2 place, float2 q
         per[k] = way.row[k].z + (deep ? side : 0.0), rest[k] = way.row[k].w + (deep ? 0.0 : side);
     }
     o.add = rest.z, o.times = per.z;
+    if (way.slabs > 1u) {
+        o.slabs = way.slabs, o.deep = deep, o.ends = deep ? 1.0 / float2(way.near, way.far) : float2(way.near, way.far);
+        o.per = per, o.rest = rest, o.first = air->first, o.inScale = 1.0 / air->scale;
+        return o;
+    }
     float s = way.middle;
     for (uint k = 0u; k < 2u; ++k) {  // where most of it is seen, once that is known
         const float3 h = rest + s * per;

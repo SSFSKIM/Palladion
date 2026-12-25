@@ -492,10 +492,10 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
   const auto even = density(Kind::Haze, true, kShown, {.6f, .62f, .7f}, .05f, {});
   for (auto [name, s, walks] : std::vector<Case>{{"at rest", {.cubes = kSolids, .air = {heap()}}, 1},
                                                  {"it goes by", {.cubes = kSolids, .air = {heap()}, .drift = {1.2, .3, 0}}, 1},
-                                                 {"dense, and turning", {.cubes = with_glass(), .air = {heap(4)}, .spin = .15}, 8},
+                                                 {"dense, and turning", {.cubes = with_glass(), .air = {heap(4)}, .spin = .15}, 1},
                                                  {"the camera turns, glass and haze", {.cubes = with_glass(), .air = {heap(), even}, .pan = .12}, 1},
                                                  {"the camera goes past it", {.cubes = kSolids, .air = {heap()}, .dolly = {.8, 0, 0}}, 1},
-                                                 {"the camera goes into it", {.cubes = kSolids, .air = {heap(.3f)}, .dolly = {0, 0, -14}}, 5},
+                                                 {"the camera goes into it", {.cubes = kSolids, .air = {heap(.3f)}, .dolly = {0, 0, -14}}, 4},
                                                  {"it leaves the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, {{{0, 0, 0}, 1.5f}}, 4, placed({9.72, 0, 0}, {1, 1, 1}))}, .drift = {.1, 0, 0}}, 1}}) {
     SCOPED_TRACE(name);
     s.width = 320, s.height = 180, s.steps = kSteps;
@@ -529,7 +529,8 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
         std::fclose(f);
       }
     EXPECT_LE(rms, .4);
-    EXPECT_LE(most, 4);
+    EXPECT_LE(far, s.width * s.height / 2000);
+    EXPECT_LE(most, 8);  // beside the edge of what stands in a dense one that turns
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

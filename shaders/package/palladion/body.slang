@@ -117,6 +117,20 @@ struct BodyTexels {
         }
         return sum;
     }
+    // The same by two distances, `a` before `b`, or by the second alone where `a` is not above 0.
+    void between(float2 place, float a, float b, out float4 first, out float4 second) {
+        const float2 u = place * scale - 0.5, f = u - floor(u);
+        const int2 from = int2(floor(u));
+        const float4 share = float4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+        first = second = float4(0);
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+            const int2 p = clamp(from + int2(k & 1u, k >> 1), int2(0), last);
+            const float4 end = body.whole.Load(int3(p, 0));
+            if (!any(end > 0.0)) continue;
+            if (a > 0.0) first += share[k] * (a < far ? bodyBefore(record(p), end, range, a) : end);
+            second += share[k] * (b < far ? bodyBefore(record(p), end, range, b) : end);
+        }
+    }
     // How much of it is seen there in all, by the nearest texel.
     float seen(float2 place) { return bodySeen(whole(clamp(int2(floor(place * scale)), int2(0), last))); }
     float4 whole(int2 p) { return body.whole.Load(int3(p, 0)); }
