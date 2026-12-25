@@ -3,6 +3,7 @@
 // same order of its parts. The Earth's size may be anything from a ball in the frame to a street, and its bend from a globe's
 // to none, so lengths are measured from the place that is looked at and nothing large is taken from something large.
 import palladion.shader;
+import numbers;
 
 static const float kPi = 3.14159265358979;
 
@@ -225,93 +226,38 @@ struct EarthRelief : IPaint {
     }
 };
 
-// Numbers on a grid of meridians and parallels in the colours of a palette, smooth, in steps, or with lines of equal value.
+// Numbers on a grid of meridians and parallels, in degrees, in the colours of a palette (numbers.slang).
 struct EarthNumbers : IPaint {
     struct Params {
         float4 place, scale, leans, shares;
         float2 lens;
-        Field2<float2> numbers;  // the number, and 1 where there is one, by longitude and latitude in degrees
+        Field2<float> numbers, shown;  // by longitude and latitude
         [Color] Tex2D palette;
         Sampler s;
-        float2 span;             // what its first and its last colour stand for
-        float steps;             // so many colours, or smooth: 0
-        float lines;             // from one line to the next, or none: 0
+        float2 span;
+        float steps, lines;
         [Color] float4 ink;
-        float width;             // of the lines, in the scene's units
-        float holes;             // 1 if there are places without a number
+        float width, holes;
+        [Color] float4 missing;
+        float nearest;
     };
     static const uint reads = 0;
 
-    // The numbers at a place and how they change over one cell, by the cubics through the samples round it.
-    static void cubic(Params p, float2 q, inout float2 v, inout float2 dx, inout float2 dy) {
-        const float2 low = floor(q), t = q - low;
-        const float2 t2 = t * t, t3 = t2 * t;
-        const float2 w[4] = { -0.5 * t3 + t2 - 0.5 * t, 1.5 * t3 - 2.5 * t2 + 1.0, -1.5 * t3 + 2.0 * t2 + 0.5 * t, 0.5 * t3 - 0.5 * t2 };
-        const float2 d[4] = { -1.5 * t2 + 2.0 * t - 0.5, 4.5 * t2 - 5.0 * t, -4.5 * t2 + 4.0 * t + 0.5, 1.5 * t2 - t };
-        v = dx = dy = 0.0;
-        for (int j = 0; j < 4; ++j)
-            for (int i = 0; i < 4; ++i) {
-                const float2 s = p.numbers.sample(int2(low) + int2(i - 1, j - 1));
-                v += s * (w[i].x * w[j].y);
-                dx += s * (d[i].x * w[j].y);
-                dy += s * (w[i].x * d[j].y);
-            }
-    }
-
     static float4 eval(Params p, PaintPoint at, uint seed) {
+        const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.width, p.holes, p.missing, p.nearest };
         const Footprint f = Footprint(EarthView(p.place, p.scale, p.leans, p.shares, p.lens), at);
         const float deg = 180.0 / kPi;
-        const float2 cell = p.numbers.step, x = f.x * deg / cell, y = f.y * deg / cell;
-        float2 from = f.at * deg - p.numbers.first;
-        from.x -= 360.0 * floor(from.x / 360.0 + 0.5 * abs(cell.x) / 360.0);
-        const float2 q = from / cell;
-        float2 v, dx, dy;  // how it changes to the next pixel
-        const float far = max(dot(x, x), dot(y, y));
-        if (far < 1.0) {
-            float2 a, b;
-            cubic(p, q, v, a, b);
-            dx = a * x.x + b * x.y;
-            dy = a * y.x + b * y.y;
-        } else {
-            const int n = clamp(int(ceil(sqrt(far))), 2, 4);
-            v = dx = dy = 0.0;
-            for (int j = 0; j < clamp(n, 1, 4); ++j)
-                for (int i = 0; i < clamp(n, 1, 4); ++i) {
-                    const float2 o = (float2(i, j) + 0.5) / float(n) - 0.5;
-                    const float2 s = p.numbers.at((q + x * o.x + y * o.y) * cell + p.numbers.first);
-                    v += s;
-                    dx += s * o.x;
-                    dy += s * o.y;
-                }
-            const float m = float(n * n);
-            v /= m;
-            dx *= 12.0 / m;
-            dy *= 12.0 / m;
-        }
-        float there = 1.0;
+        const float2 cell = p.numbers.step;
         const int2 count = p.numbers.count;
+        float2 from = f.at * deg - p.numbers.first;
+        // Counted from half a cell before the first column, the way that the columns go.
+        const float turn = cell.x > 0.0 ? 360.0 : -360.0;
+        from.x -= turn * floor(from.x / turn + 0.5 * cell.x / turn);
+        const float2 q = from / cell;
         const bool round_ = float(count.x) * abs(cell.x) > 359.9;
-        if (p.holes > 0.0) {
-            there = saturate((v.y - 0.5) / max(length(float2(dx.y, dy.y)), 1e-4) + 0.5);
-            const float w = max(v.y, 0.05);
-            dx.x = (dx.x - v.x / w * dx.y) / w;
-            dy.x = (dy.x - v.x / w * dy.y) / w;
-            v.x /= w;
-        }
+        const Numbers2 n = { p.numbers, p.shown, round_ ? int(round(360.0 / abs(cell.x))) : 0 };
         // It goes half a cell beyond its outer samples.
-        if (q.y < -0.51 || q.y > float(count.y) - 0.49 || (!round_ && (q.x < -0.51 || q.x > float(count.x) - 0.49))) there = 0.0;
-        const float change = max(length(float2(dx.x, dy.x)), 1e-9), wide = p.span.y - p.span.x;
-        float t = (v.x - p.span.x) / wide;
-        if (p.steps > 0.0) {  // the edge between two steps as wide as a pixel
-            const float s = t * p.steps, e = round(s), by = max(change / abs(wide) * p.steps, 1e-6);
-            t = (clamp(e - 0.5 + saturate((s - e) / by + 0.5), 0.5, p.steps - 0.5) - 0.5) / max(p.steps - 1.0, 1.0);
-        }
-        float3 c = p.palette.SampleLevel(p.s, float2((saturate(t) * 1023.0 + 0.5) / 1024.0, 0.5), 0.0).rgb;
-        if (p.lines > 0.0) {
-            const float off = abs(v.x - p.lines * round(v.x / p.lines)) / change, pixel = length(at.positionX), half_ = 0.5 * p.width / max(pixel, 1e-9);
-            // Where they lie closer than they are wide they fade into the mean.
-            c = lerp(c, p.ink.rgb, p.ink.a * saturate(half_ + 0.5 - off) * saturate(p.lines / change / 3.0 - 0.5));
-        }
-        return float4(c * there, there);
+        const bool off = q.y < -0.51 || q.y > float(count.y) - 0.49 || (!round_ && (q.x < -0.51 || q.x > float(count.x) - 0.49));
+        return c.at(n, q, f.x * deg / cell, f.y * deg / cell, off ? 0.0 : 1.0, length(at.positionX));
     }
 };

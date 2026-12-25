@@ -29,7 +29,7 @@ from . import atlas as at
 from . import looking, marks, outline
 from . import projection as pr
 from .atlas import Lines
-from .ground import GroundField, GroundPicture, _Relief, ground_of
+from .ground import GroundPicture, _Relief, ground_of
 from .coloring import Data
 from .looking import Aim, share
 from .marks import MapLabel, MapPin, MapPoint, Way
@@ -550,7 +550,7 @@ class WorldMap(Layer):
                                                      stroke_width=1.2, fill_opacity=0), self.borders)
 
     def lay(self, ground) -> MapPath:
-        """Lays a picture of the Earth (its file, an array, `P.GroundPicture`) or numbers in colours (`P.GroundField`) under the borders and
+        """Lays a picture of the Earth (its file, an array, `P.GroundPicture`) or numbers in colours (`P.FieldPaint`) under the borders and
         names and over the land, and gives it as a part of the map, which comes and goes as any: `heat = world.lay(field)`,
         `scene.play(FadeIn(heat))`. A country that has a colour of its own stays over it."""
         said = ground_of(ground)
@@ -1151,4 +1151,4 @@ def settle(core) -> None:
             t.step("value", lambda s, values=values: values, during=core.timeline, hold=True)
 
 
-__all__ = ["Country", "Globe", "GroundField", "GroundPicture", "Place", "WorldMap"]
+__all__ = ["Country", "Globe", "GroundPicture", "Place", "WorldMap"]

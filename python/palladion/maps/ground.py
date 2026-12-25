@@ -1,6 +1,6 @@
 """What lies on the Earth under a map's borders: a picture of all of it or of a part, numbers in colours, the light and shade of
 mountains. Each stays as it is given; a shader reads it where each pixel of the map lies, by the map's own formula backwards
-(`ground.slang`)."""
+(`shader/earth.slang`)."""
 
 from __future__ import annotations
 
@@ -9,18 +9,15 @@ from pathlib import Path
 
 import numpy as np
 
-from palladion.core.fields import Axis, SampledField
-from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.mobject.tracker import ValueTracker
-from palladion.shader import ShaderPaint, ShaderSampler, source
-from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
+from palladion.core.fields import FieldColumn
+from palladion.field import Field
+from palladion.shader import FieldPaint, ShaderPaint, ShaderSampler, source
 
 from . import looking
 from . import projection as pr
-from .coloring import _mixed
 from .looking import share
 
-_FILE = Path(__file__).with_name("ground.slang")
+_FILE = Path(__file__).parents[1] / "shader" / "earth.slang"
 #: Natural Earth's shaded relief, 10800 by 5400 (tools/maps/build_relief.py).
 RELIEF = Path(__file__).with_name("data") / "relief.webp"
 WHOLE = (-180.0, -90.0, 180.0, 90.0)
@@ -57,75 +54,21 @@ class GroundPicture:
                            texels=pixels.shape[1::-1], box=tuple(map(math.radians, self.box)), **view_of(world, still))
 
 
-class GroundField:
-    """Numbers that lie on a map's Earth in colours: temperature, rain, height, how many people.
+class _Numbers:
+    """Numbers that lie on a map's Earth in colours: a `P.FieldPaint` whose x is a longitude and whose y a latitude, in degrees."""
 
-        heat = P.GroundField(numbers, palette="coolwarm", color_range=(-4, 4))
-        earth = P.Globe(ground=heat)
-        scene.play(heat.moment.animate.set_value(143), run_time=8)
-
-    `numbers`: rows by columns, the first row the northernmost and the first column the westernmost, over the whole Earth. Where a
-    file has them otherwise, `lat` and `lon` say in degrees where the rows and columns lie: the first and the last, or a list with the place
-    of each, evenly spaced. NaN is a place without a number, where what lies below is seen. `moments` by rows by columns are
-    maps one after another; `field.moment`, a tracker, says which is shown, and between two they are mixed.
-
-    `palette` and `color_range` are as for a map's `color_by`: left out, the range is what the numbers reach over. `steps` makes so
-    many colours of it, `lines` draws a line at every so many of its units."""
-
-    def __init__(self, numbers, *, lat=None, lon=None, palette=DEFAULT_PALETTE, color_range=None, steps: int = 0, lines: float = 0,
-                 line_color="#ffffff", line_opacity: float = .5, line_width: float = 1.5, moment: float = 0):
-        a = np.ma.filled(np.ma.asarray(numbers).astype(np.float32), np.nan)
-        if a.ndim not in (2, 3) or min(a.shape) < 1 or min(a.shape[-2:]) < 2:
-            raise ValueError(f"GroundField: numbers are rows by columns, or moments by rows by columns, not {' by '.join(map(str, a.shape)) or 'one'}")
-        rows, columns = a.shape[-2:]
-        y = _places("lat", lat, rows, (90 - 90 / rows, 90 / rows - 90))
-        x = _places("lon", lon, columns, (180 / columns - 180, 180 - 180 / columns))
-        if abs(y[1]) * (rows - 1) > 180.01 or abs(x[1]) * (columns - 1) > 360.01:
-            raise ValueError("GroundField: lat= and lon= are degrees: rows over 180 at most, columns over 360")
-        round_ = abs(x[1]) * columns > 359.9
-        if abs(x[1]) * (columns - 1) > 359.9:  # its last column is its first again
-            a, columns = a[..., :-1], columns - 1
-        there = np.isfinite(a)
-        if not there.any():
-            raise ValueError("GroundField: there is no number in it")
-        stops, pairs = palette_stops(palette)
-        low, high = (stops[0][1], stops[-1][1]) if pairs else map(float, color_range) if color_range is not None else (float(a[there].min()), float(a[there].max()))
-        if low == high:
-            low, high = low - .5, high + .5
-        self.span, self.holes = (low, high), not there.all()
-        shades = [_mixed(stops[0][1] + (stops[-1][1] - stops[0][1]) * i / 1023, stops) for i in range(1024)]
-        self._palette = np.array([[[*(round(255 * v) for v in c), 255] for c in shades]], np.uint8)
-        self.steps, self.lines, self._line = int(steps), float(lines), (line_color, float(line_opacity), float(line_width) / 100)
-        field = SampledField(Axis(columns, *x, "repeat" if round_ else "edge"), Axis(rows, *y), type_name="GroundField",
-                             **(dict(step=FLICKS_PER_SECOND) if a.ndim == 3 else {}))
-        both = np.stack([np.where(there, a, 0), there], axis=-1).astype(np.float32)
-        #: Which of the moments is shown, from 0: a tracker.
-        self.moment = ValueTracker(moment)
-        if a.ndim == 3:
-            field.sampled("numbers", 2)
-            field.sample({"numbers": both}, count=len(a))
-            field.value = self.moment.node.read("value", 0)
-        else:
-            field.constant("numbers", both)
-        self._field = field
+    def __init__(self, said: FieldPaint):
+        axes = said.node_of().axes
+        ends = [(min(a.first, a.first + a.step * (a.count - 1)), max(a.first, a.first + a.step * (a.count - 1))) for a in axes]
+        if len(axes) != 2:
+            raise ValueError("ground=: a field on the Earth has two axes, y the latitude and x the longitude, in degrees: `P.Field(numbers, y=(90, -90), x=(-180, 180))`")
+        if ends[1][0] < -90.01 or ends[1][1] > 90.01 or ends[0][1] - ends[0][0] > 360.01:
+            raise ValueError(f"ground=: the field's y, a latitude, goes from {ends[1][0]:g} to {ends[1][1]:g} and its x, a longitude, from {ends[0][0]:g} to {ends[0][1]:g}: degrees "
+                             "between -90 and 90, and a whole turn at most. The axes are written in the order the array has them")
+        self.said = said
 
     def paint(self, world, still: bool = False) -> ShaderPaint:
-        from palladion.theme.colors import color
-
-        ink, opacity, width = self._line
-        return ShaderPaint(_FILE, "EarthNumbers", numbers=self._field.column("numbers"), palette=self._palette, s=ShaderSampler(), span=self.span,
-                           steps=float(self.steps), lines=self.lines, ink=(*color(ink).to_rgb(), opacity), width=width, holes=float(self.holes), **view_of(world, still))
-
-
-def _places(name: str, said, count: int, whole: tuple) -> tuple[float, float]:
-    """The first place along an axis and the step to the next."""
-    a = np.asarray(whole if said is None else said, float).ravel()
-    if len(a) not in (2, count) or not np.isfinite(a).all():
-        raise ValueError(f"GroundField({name}=...): the places of the first and the last of {count}, or one for each, not {len(a)}")
-    step = float(a[-1] - a[0]) / (count - 1)
-    if step == 0 or len(a) == count and np.abs(a - (a[0] + step * np.arange(count))).max() > .02 * abs(step):
-        raise ValueError(f"GroundField({name}=...): its places are not evenly spaced; bring the numbers to an even grid first (np.interp)")
-    return float(a[0]), step
+        return self.said.with_view(_FILE, "EarthNumbers", view_of(world, still))
 
 
 class _Relief:
@@ -174,7 +117,7 @@ def _grey(said: GroundPicture, texel: float) -> tuple[np.ndarray, int]:
 
 
 def view_of(world, still: bool = False) -> dict:
-    """The numbers of a map's view as `ground.slang` takes them, or as they stand at this line of the script."""
+    """The numbers of a map's view as `shader/earth.slang` takes them, or as they stand at this line of the script."""
     v = {n: t.value for n, t in world.state.items()} if not still else {n: x if isinstance(x, (int, float)) else 0.0 for n, x in world._shared.last.items()}
     bend = 1.0
     for n in pr.FLAT_MAPS:
@@ -186,7 +129,14 @@ def view_of(world, still: bool = False) -> dict:
 
 def ground_of(said):
     """What an author gave as `ground=`."""
-    return said if isinstance(said, (GroundPicture, GroundField)) else GroundPicture(said)
+    if isinstance(said, GroundPicture):
+        return said
+    if isinstance(said, np.ndarray) and (said.ndim != 3 or said.dtype != np.uint8):
+        raise TypeError("ground=: an array of numbers says where it lies on the Earth and how it is coloured: `P.FieldPaint(P.Field(numbers, y=(90, -90), "
+                        "x=(-180, 180)), palette=\"coolwarm\")`; a picture is height x width x 4 of uint8")
+    if isinstance(said, (Field, FieldColumn)):
+        said = FieldPaint(said)
+    return _Numbers(said) if isinstance(said, FieldPaint) else GroundPicture(said)
 
 
-__all__ = ["GroundField", "GroundPicture"]
+__all__ = ["GroundPicture"]
