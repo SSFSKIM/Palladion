@@ -1006,7 +1006,7 @@ class Moves:
             w.item, w.interval, w.change.by or (w.item,), w.change.window) == (e.item, e.interval, e.by, e.window)]
         if w.alone != "MAP" and w.clip is None or prop == "rotation":
             self._refuse_alone(compiler, e, its, id(node), prop)
-        if (key := (id(e.interval), id(its.interval))) not in spans:
+        if (key := tuple(sorted({id(e.interval), id(its.interval)}))) not in spans:  # as `_write` has it
             spans[key] = compiler._span([(x.item, x.interval) for x in (e, its)], compiler._frames(need=False))
             compiler.stand_for(spans[key], its.item)
         none = SimpleNamespace(capture=None, box=None, place=None, start=lambda n, p: ())

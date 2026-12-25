@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import random
+import subprocess
 import warnings
 
 import numpy as np
@@ -155,6 +157,27 @@ def test_paints_that_overlap_over_a_value_that_walks(block, prop, unit, pld_ir, 
         np.testing.assert_allclose(got, [there(f, len(acts)) for f in range(len(got))], atol=1e-6, err_msg=f"{seed}: {acts}")
 
 
+@pytest.mark.parametrize("other", ["a value", "another's"])
+@pytest.mark.parametrize("first", [True, False])
+def test_an_accent_over_a_paint_that_follows_is_in_a_frame_alone_too(pld_ir, tmp_path, first, other):
+    s, a, k = P.Scene(fps=FPS), P.Square(1.5, color=P.RED, fill_opacity=.6, key="a"), P.ValueTracker(.2)
+    b = P.Square(1, color=P.BLUE, fill_opacity=.2, key="b")
+    s.add(k, a, b)
+    goes = [lambda x: x.set_fill(opacity=k.value if other == "a value" else b.live.get_fill_opacity()), lambda x: x.set_fill(opacity=.9)]
+    s.play(goes[not first](a.animate(run_time=1)), goes[first](a.animate(run_time=1, rate_func=P.there_and_back)).delay(.5),
+           k.animate(run_time=.7).set_value(.1))
+    s.wait(.2)
+    film = _evaluated(pld_ir, s, tmp_path, "film")
+    for f in (2, 7, 12, 15):
+        (tmp_path / "one.wire").write_bytes(s.to_wire(at=f / FPS))
+        subprocess.run([pld_ir.exe, "build", str(tmp_path / "one.wire"), "-o", str(tmp_path / "one.pldn")], check=True)
+        dump = json.loads(subprocess.run([pld_ir.exe, "dump", str(tmp_path / "one.pldn")], check=True, capture_output=True, text=True).stdout)
+        at = next(str(n["id"]) for n in dump["composition"]["nodes"] if n.get("key") == "a")
+        lines = subprocess.run([pld_ir.exe, "evaluate", str(tmp_path / "one.pldn")], check=True, capture_output=True, text=True).stdout
+        got = json.loads(lines.splitlines()[f])["nodes"][at]["properties"]["fill_opacity"]
+        assert [float.fromhex(v) for v in got] == pytest.approx(film.prop("a", "fill_opacity", f), abs=1e-9), f
+
+
 # -- a leaving that is called off, of what follows a value ---------------------------------------------------------------
 @pytest.mark.parametrize("then", [lambda a, **kw: P.FadeIn(a, **kw), lambda a, **kw: P.FadeIn(a, shift=P.RIGHT, **kw),
                                   lambda a, **kw: P.Create(a, **kw), lambda a, **kw: P.FadeOut(a, **kw)],
@@ -172,6 +195,8 @@ def test_what_follows_a_value_comes_back_from_a_leaving_as_what_stands_does(pld_
         s.play(P.FadeOut(a, run_time=1, rate_func=P.linear, **away), then(a, run_time=1).delay(.5),
                *([k.animate(run_time=1.5, rate_func=P.linear).set_value(2.5)] if walks else []))
         s.wait(.2)
+        wires = {s.to_wire() for _ in range(5)}
+        assert len(wires) == 1  # whatever the addresses its parts have in memory
         film = _evaluated(pld_ir, s, tmp_path, follows.replace(" ", ""))
         seen[follows] = [film.points("a", f) - (min(f / 10, 1.5) * walks, 0, 0) for f in range(17) if film.visible("a", f)]
     np.testing.assert_allclose(seen["a value"], seen["nothing"], atol=1e-5)

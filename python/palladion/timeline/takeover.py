@@ -456,7 +456,8 @@ class _Run:
                 out = self._value(x, x.progress(q, r.a, r.b), out, r)
             return tuple(out)
 
-        c._exprs(self.node.progress(self.prop, fn, during=during, release=p.release, site=p.item.site))
+        c._exprs(self.node.progress(self.prop, fn, during=during, release=p.release, site=p.item.site)).expr  # traced at once,
+        # for a single frame too: what it reads of another moment is written after it (`held`)
         if p.release and self._cut(k):  # nothing holds what it has come to but this
             self.left[k + 1] = self._numbers_at(k + 1) or self._kept(fn, during, p.item.site)
         return during
