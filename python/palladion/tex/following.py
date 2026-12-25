@@ -121,13 +121,18 @@ class TrackerRegisters:
     node whose base value is the two expressions, and what follows reads it. The
     trackers, in the order they are evaluated, are `trackers`; each is labelled with
     its register's name and has no key, so two numbers' registers never share an
-    identity."""
+    identity.
+
+    They are worked out at the opening of the film's frame (`Node.at_opening`): the number is one
+    number in a frame, however fast it counts, whatever the shutter and in a layer of any time,
+    and what moves it as a whole still moves within the frame."""
 
     def __init__(self):
         self.trackers: list[Tracker] = []
 
     def __call__(self, name: str, a, b):
         t = Tracker(label=name)
+        t.at_opening = True
         t.value = (a, b)
         self.trackers.append(t)
         return t.read("value", 0), t.read("value", 1)

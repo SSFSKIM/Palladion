@@ -74,17 +74,44 @@ struct Slant::Part {
   }
 };
 
+namespace {
+// Points of the frame, and past its edges as far as a disc reaches, at which a plane is looked at.
+std::vector<P2> looked_at(const Plane& plane, int width, int height) {
+  constexpr int kGrid = 20;
+  const double past = std::isfinite(plane.most) ? 0.5 * plane.most : 0;
+  std::vector<P2> grid;
+  for (int b = 0; b <= kGrid; ++b)
+    for (int a = 0; a <= kGrid; ++a) grid.push_back({-past + (width + 2 * past) * a / kGrid, -past + (height + 2 * past) * b / kGrid});
+  return grid;
+}
+bool sees(const Plane& plane, const Stance& s, P2 p) {
+  const double n = reference::at(s.nearness, p);
+  return n > 0 && n * plane.fades[0] < 1;
+}
+// How large the picture is on the frame at most, where it is in sight; 0 where it isn't.
+double largest_of(const Plane& plane, const Stance& stance, const std::vector<P2>& grid) {
+  double large = 0;
+  for (P2 p : grid)
+    if (const double least = sees(plane, stance, p) ? stretches(*stance.from, p)[1] : 0; least > 0) large = std::max(large, 1 / least);
+  return large;
+}
+}  // namespace
+
+double Slant::largest(const Plane& plane, int width, int height) {
+  const std::vector<P2> grid = looked_at(plane, width, height);
+  double large = 1;
+  for (int k = 0; k <= 8; ++k)
+    if (const auto stance = Stance::at(plane, k / 8.0); stance && stance->from) large = std::max(large, largest_of(plane, *stance, grid));
+  return large;
+}
+
 Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int width, int height, bool plus)
     : picture_(std::move(picture)), plane_(plane), plus_(plus) {
   moves_ = !(plane.seen[0] == plane.seen[1] && plane.seen[1] == plane.seen[2] && plane.drawing[0] == plane.drawing[1] && plane.drawing[1] == plane.drawing[2]);
   if (!(plane.focus > 0) || !(plane.lens >= 0)) throw Refused("a layer on a plane before a lens that is none");
   if (!(plane.fades[0] > 0 && plane.fades[1] >= plane.fades[0])) throw Refused("a layer on a plane that nothing hides where it reaches the eye");
-  // Points of the frame, and past its edges as far as a disc reaches, at which it is looked at.
-  constexpr int kGrid = 20;
-  const double past = std::isfinite(plane.most) ? 0.5 * plane.most : 0;
-  std::vector<P2>& grid = grid_;
-  for (int b = 0; b <= kGrid; ++b)
-    for (int a = 0; a <= kGrid; ++a) grid.push_back({-past + (width + 2 * past) * a / kGrid, -past + (height + 2 * past) * b / kGrid});
+  grid_ = looked_at(plane, width, height);
+  const std::vector<P2>& grid = grid_;
   const double nearest = plane.fades[0];
   const auto in_sight = [&](const Stance& s, P2 p) { return this->in_sight(s, p); };
   int count = 1;
@@ -137,10 +164,7 @@ Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int
   if (std::all_of(parts_.begin(), parts_.end(), [](const auto& p) { return p == nullptr; })) parts_.clear();
 }
 
-bool Slant::in_sight(const Stance& s, P2 p) const {
-  const double n = reference::at(s.nearness, p);
-  return n > 0 && n * plane_.fades[0] < 1;
-}
+bool Slant::in_sight(const Stance& s, P2 p) const { return sees(plane_, s, p); }
 
 std::shared_ptr<Slant::Part> Slant::part(const Stance& stance) const {
   if (!stance.from) return nullptr;
@@ -149,10 +173,7 @@ std::shared_ptr<Slant::Part> Slant::part(const Stance& stance) const {
   auto through = std::make_shared<area::Window::Through>();
   through->forth = stance.laid();
   through->back = *stance.from;
-  // How large the picture is on the frame at most, where it is in sight.
-  double large = 0;
-  for (P2 p : grid_)
-    if (const double least = in_sight(stance, p) ? stretches(through->back, p)[1] : 0; least > 0) large = std::max(large, 1 / least);
+  double large = largest_of(plane_, stance, grid_);
   if (large == 0) large = 1;
   const double clip = 0.4 * plane_.fades[0];
   const Row shown = row_of(stance.drawing, 2), distance = row_of(through->forth, 2);

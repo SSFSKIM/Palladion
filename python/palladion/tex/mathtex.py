@@ -128,7 +128,8 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.frame import authored, frame_of, mul
 from palladion.mobject.handle import _guard_edit, settling
 from palladion.mobject.style import _paint_color, apply_style
-from palladion.theme.colors import WHITE
+from palladion.theme.default import current_theme
+from palladion.theme.tokens import number_now
 
 from .parts import TexGlyph, TexSelection
 from .resolution import resolve, ship_parts
@@ -169,7 +170,7 @@ class SingleStringMathTex(GlyphTypeset):
 
     def __init__(self, tex_string: str, *, stroke_width: float = 0, should_center: bool = True, height=None,
                  organize_left_to_right: bool = False, tex_environment: str | None = "align*", tex_template=None,
-                 font_size: float = 48, color=WHITE, engine: str = "typst", key: str | None = None, **kwargs):
+                 font_size: float = 48, color=None, engine: str = "typst", key: str | None = None, **kwargs):
         if not isinstance(tex_string, str):
             raise TypeError("SingleStringMathTex takes one TeX string")
         self._setup([tex_string], "", (), stroke_width=stroke_width, should_center=should_center, height=height,
@@ -181,14 +182,15 @@ class SingleStringMathTex(GlyphTypeset):
     # -- construction ---------------------------------------------------------------------
     def _setup(self, strings: list[str], separator: str, isolate, *, stroke_width=0, should_center=True, height=None,
                width=None, organize_left_to_right=False, tex_environment="align*", tex_template=None, font_size=48,
-               color=WHITE, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None, opacity=None,
+               color=None, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None, opacity=None,
                engine="typst", key=None, z_index=0, name=None, sheen_factor=0.0, sheen_direction=None,
                background_stroke_color=None, background_stroke_width=0, background_stroke_opacity=None,
                svg_default=None, path_string_config=None, use_svg_cache=True, glyph_trim_mode="proportion",
-               shadow=None, glow=None, blend="normal", font=None):
+               shadow=None, glow=None, blend="normal", brightness=1, font=None):
         if font is not None:
             raise TypeError(f"{type(self).__name__}(font={font!r}): an equation has the faces of LaTeX. Words in a typeface "
                             "are P.Text(\"...\", font=...), a number P.DecimalNumber(3.5, font=...)")
+        font_size = number_now(font_size, "an equation's size")
         if not font_size > 0:
             raise ValueError("font_size must be greater than 0")
         if tex_template is not None and engine != "tex":
@@ -201,7 +203,7 @@ class SingleStringMathTex(GlyphTypeset):
         paragraph = ({"mode": "paragraph", "environment": _paragraph_environment(type(self).__name__, tex_environment),
                       "markers": self._resolution.markers} if self._PARAGRAPH else {})
         node = self._new_node(font_size, engine=engine, key=key, type_name=type(self).__name__, **paragraph)
-        self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0),
+        self._init_glyph_typeset(apply_style(node, color=current_theme().color if color is None else color, fill_opacity=1.0, stroke_width=0.0),
                                  glyph_trim_mode=glyph_trim_mode)
         self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
                        for i, s in enumerate(strings)] if self._PARTS else []
@@ -223,7 +225,7 @@ class SingleStringMathTex(GlyphTypeset):
                        sheen_direction=sheen_direction)
         if z_index:
             self.z_index = z_index
-        self._first_effects(shadow, glow, blend)
+        self._first_effects(shadow, glow, blend, brightness)
         if not should_center:
             self._waive_centring()
         if engine == "tex":
@@ -491,7 +493,7 @@ class MathTex(SingleStringMathTex):
     _PARTS = True
 
     def __init__(self, *tex_strings: str, arg_separator: str = " ", substrings_to_isolate=None, tex_to_color_map=None,
-                 tex_environment: str | None = "align*", font_size: float = 48, color=WHITE, engine: str = "typst",
+                 tex_environment: str | None = "align*", font_size: float = 48, color=None, engine: str = "typst",
                  key: str | None = None, **kwargs):
         if not tex_strings or not all(isinstance(t, (str, numbers.Real)) and not isinstance(t, (bool, np.bool_))
                                       for t in tex_strings):

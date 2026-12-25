@@ -83,6 +83,7 @@ struct PictureAsk {
   const W::RenderSettings* settings;
   bool entity = false;   // the entity ids too, those of the first step of a blurred frame
   bool opening = false;  // the frames' openings, whatever blur the settings ask for
+  bool measured = false;  // no pictures: their pixels are engine.meter's numbers (render/view3d/meter.h). The loop's alone
   Laps* laps = nullptr;  // told the parts of a path that has several
   // Where not empty, the pictures are these, each made of two of `packages` (mixed.h), and a path's "frames" are places
   // among them. `package` is the first of them then. The loop's alone.

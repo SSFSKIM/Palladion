@@ -26,7 +26,7 @@ from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
 from .animation import TRANSFORM, Parallel
-from .mapped import Move, maps, moves_what_swings
+from .mapped import Move, left_to, maps, moves_what_swings
 
 _UNKNOWN = plain_reads._NotNumbers
 _HELD = ("moves a live value that another animation of its play holds (suspend_mobject_updating=True), and "
@@ -177,7 +177,7 @@ class Cut:
         self.first = leaf.place is play or type(play) is Parallel and leaf.place._at is None and any(
             leaf.place is x for x in play.items)  # whether it starts as the play does
         self.handles = {}
-        self.cache = {}
+        self.cache, self.known = {}, ({}, {})  # (what expressions share, captured and then resolved)
         self.reason = ""
         self.changes = []  # those of a place, a turn or a size, each with how it is written where not by a clip
         with settling(), plain_reads.Off(), plain_reads.at_cut(state, self):
@@ -197,7 +197,11 @@ class Cut:
             return record[key]
         if not t.captured:
             return None  # resolve live controls together, including those in captured boxes
+        if t.channel == "property" and "_follows" in t.node.__dict__:  # a figure's (`rig.reads.write`): nothing but its expressions
+            return X.lift(_components(t.node.base(t.node.property_names()[t.property]))[t.component])
         h = self.handles.get(id(t.node))
+        if h is None and getattr(type(owner := getattr(t.node, "_palladion_owner", None)), "_SETS_VALUES", False):
+            h = owner  # a figure, which its joints read for its place alone
         if h is None:
             raise _UNKNOWN
         start = self.state.state(h)
@@ -240,14 +244,18 @@ class Cut:
     def _number(self, v):
         if isinstance(v, X.Expr):
             try:
-                v, = X.replace_leaves((v,), self._capture)
-                if v.has_time:  # a captured box or property may itself read a control
-                    v, = self.state.resolve_controls((v,), self.writing)
+                v = self._captured(v)
             except _UNKNOWN:
                 return None
             if v.has_time or v.has_param or v.has_loop:
                 return None
         return float(v)
+
+    def _captured(self, v):
+        v, = X.replace_leaves((v,), self._capture, done=self.known[0])
+        if v.has_time:  # a captured box or property may itself read a control
+            v, = self.state.resolve_controls((v,), self.writing, self.known[1])
+        return v
 
     def _end(self, h, change):
         if change.destination is not None:
@@ -288,9 +296,7 @@ class Cut:
 
         for v in edit:
             try:
-                v, = X.replace_leaves((v,), self._capture)
-                if v.has_time:
-                    v, = self.state.resolve_controls((v,), self.writing)
+                v = self._captured(v)
                 if v.has_time:
                     raise _UNKNOWN
                 yield fold(X.replace_leaves((v,), substitute)[0])
@@ -336,7 +342,14 @@ class Cut:
                 for prop in v.__dict__.get("_undrawn_paint", ()):
                     record, key = undrawn_field(v, prop)
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
+        def base(node, prop):
+            h = self.handles.get(id(node))
+            return (node if h is None else self.state.state(h).node).base(prop)
+
         for change in item.changes():
+            if change.prop in TRANSFORM and (change := left_to(
+                    change, (item,), base, outlines=self.state.outlines)) is None:
+                continue  # its outline is drawn from what goes along
             if change.node.casts is not None or change.node.parent is not None and change.node.parent.casts is not None:
                 continue  # of a shadow, a glow or a blur: said again of the state (`publish`)
             if id(change.node) in inner:  # a colour of a shape's gradient
@@ -374,6 +387,6 @@ class Cut:
             for h, prop, result, style in self.writes:
                 self.state.settle_field(self.item, h, prop, result, style, self.reason)
             for h, kind, given, changes in self.casts:
-                restate(self.state.touch(h), kind, given, changes)
+                restate(self.state.touch(h), kind, given, changes, h)
             for placed in vars(self.item).get("_placed_in", ())[-1:]:  # what `place_in` leaves an object knowing
                 placed.settle(self.state, self.item.mobjects[0])

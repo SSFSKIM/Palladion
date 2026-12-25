@@ -1,5 +1,8 @@
 // An image as a paint (picture.h), at a point of it or over a frame's pixel.
 #pragma once
+#include <memory>
+#include <vector>
+
 #include "palladion/reference/picture.h"
 
 namespace palladion::reference::image {
@@ -22,6 +25,20 @@ class Reader {
   Paint::Spread wrap_u_, wrap_v_;
   bool pixelated_;
   P2 side_;  // how wide and high the box is whose mean a frame's pixel takes; 0 where the image isn't drawn smaller
+};
+
+/// A grain's image (picture.h Paint::grain): at a point of it the mean of its three colours, read smoothed.
+class Light {
+ public:
+  /// Of one image there is one, for all who hold it.
+  static std::shared_ptr<const Light> of(const std::shared_ptr<const Pixels>& image, const std::array<Paint::Spread, 2>& wrap);
+  double at(P2 p) const;
+
+ private:
+  Light(std::shared_ptr<const Pixels> image, const std::array<Paint::Spread, 2>& wrap);
+  std::shared_ptr<const Pixels> image_;
+  std::array<Paint::Spread, 2> wrap_;
+  std::vector<double> grey_;  // its pixels' light, where all of them are grey and opaque
 };
 
 }  // namespace palladion::reference::image

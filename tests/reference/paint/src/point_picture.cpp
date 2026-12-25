@@ -1,5 +1,6 @@
 #include "palladion/reference/point_picture.h"
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -202,7 +203,7 @@ const Net::Triangle& holds(const Net& n, P2 p) {
     const P2 s = along(t->now, p);
     const double least = std::fmin(std::fmin(s.x, s.y), 1 - s.x - s.y);
     if (least >= -1.0 / 4096) return *t;
-    if (best == nullptr || least > most) best = &*t, most = least;
+    if (best == nullptr || least > most + 1e-9) best = &*t, most = least;
   }
   return *best;
 }
@@ -331,10 +332,41 @@ Straight drawn_from(const Paint& g, P2 p, const std::function<double()>* random,
   return straight(g, mean);
 }
 Straight between_stops(const Paint& g, double t);
+// How light a grain is at a place of its image.
+double grain_at(const Pixels& image, const std::array<Paint::Spread, 2>& wrap, P2 q) {
+  Paint g;
+  g.image = std::shared_ptr<const Pixels>(&image, [](const Pixels*) {});
+  g.wrap = wrap;
+  const Rgba c = smoothed(g, q);
+  return (c.r + c.g + c.b) / 3;
+}
+// A share between two colours or of an edge, 0 to 1, as a grain of strength s and light g leaves it.
+double broken(double share, double s, double g) {
+  s = clip(s);
+  if (s == 1) return share + g - 1 < 0 ? 0 : 1;
+  return clip((share - s * (1 - g)) / (1 - s));
+}
 Straight colour(const Paint& g, P2 p) {
   if (g.kind == Paint::Kind::Solid) return {{clip(g.color[0]), clip(g.color[1]), clip(g.color[2])}, clip(g.color[3])};
   double t = 0;
-  return coordinate(g, to_own(g, p), p, t) ? between_stops(g, t) : Straight{{0, 0, 0}, 0};
+  if (!g.image) return coordinate(g, to_own(g, p), p, t) ? between_stops(g, t) : Straight{{0, 0, 0}, 0};
+  P2 rest = through(g.to_gradient, p);
+  if (g.net) rest = at_rest(holds(*g.net, rest), rest);
+  if (!coordinate(g, {1, 0, 0, 1, 0, 0}, through(g.from_rest, rest), t)) return {{0, 0, 0}, 0};
+  // The spread, and then the way between the two stops about it.
+  Paint plain = g;
+  plain.spread = Paint::Spread::Pad;
+  if (g.spread == Paint::Spread::Repeat) t = t - std::floor(t);
+  if (g.spread == Paint::Spread::Reflect) t = std::acos(std::cos(t * M_PI)) / M_PI;
+  for (std::size_t k = 0; k + 1 < g.stops.size(); ++k) {
+    const double a = g.stops[k].place, b = g.stops[k + 1].place;
+    if (!(a <= t && t < b)) continue;
+    const double f = broken((t - a) / (b - a), g.grain, grain_at(*g.image, g.wrap, through(g.to_image, rest)));
+    // Its colour the whole way or none of it, however the stops beside it lie.
+    plain.stops = {{0, g.stops[k].color}, {1, g.stops[k + 1].color}};
+    return between_stops(plain, f);
+  }
+  return between_stops(plain, t);
 }
 Straight between_stops(const Paint& g, double t) {
   if (g.spread == Paint::Spread::Repeat) t = t - std::floor(t);
@@ -369,6 +401,131 @@ Straight between_stops(const Paint& g, double t) {
   }
   for (double& v : sum) v = g.space == Paint::Space::Encoded ? clip(v) : encoded_of(clip(v));
   return {{sum[0], sum[1], sum[2]}, alpha};
+}
+
+// ---- a soft edge ------------------------------------------------------------------------------------
+// The share of the kernel (1 - r^2)^2 about p, as wide as 2 `radius`, that lies inside a fill's outline: along level lines of
+// its disc, from curve to curve.
+// And the share outside, which near 0 tells more than what is left of 1.
+std::array<double, 2> share_inside(const Region& r, P2 p, double radius) {
+  std::vector<Curve> all;
+  double beside = INFINITY;  // the least that p is outside the box of a curve
+  for (const Contour& c : r.contours) {
+    std::vector<Curve> some = curves(c);
+    if (some.empty()) continue;
+    some.push_back({{some.back().q.back(), c.start}});
+    for (Curve& k : some) {
+      P2 low = k.q[0], high = k.q[0];
+      for (P2 v : k.q) low = {std::fmin(low.x, v.x), std::fmin(low.y, v.y)}, high = {std::fmax(high.x, v.x), std::fmax(high.y, v.y)};
+      beside = std::fmin(beside, std::fmax(std::fmax(low.x - p.x, p.x - high.x), std::fmax(low.y - p.y, p.y - high.y)));
+      if (low.x < p.x + radius && low.y < p.y + radius && high.y > p.y - radius) all.push_back(std::move(k));
+    }
+  }
+  if (!(radius > 0) || beside >= radius) return covers(r, p) ? std::array{1.0, 0.0} : std::array{0.0, 1.0};
+  std::vector<std::pair<Poly, Poly>> lines;
+  for (const Curve& k : all) lines.emplace_back(coefficients(k.q, false), coefficients(k.q, true));
+  // What a line holds goes evenly with its height between those at which a curve begins, ends or turns back.
+  std::vector<double> turns{-1, 1};
+  const auto turn = [&](double y) {
+    if (const double v = (y - p.y) / radius; std::fabs(v) < 1) turns.push_back(v);
+  };
+  for (const auto& [px, py] : lines) {
+    turn(value(py, 0)), turn(value(py, 1));
+    if (py.size() > 2)
+      for (double t : sign_changes(derivative(py), 0, 1)) turn(value(py, t));
+  }
+  std::sort(turns.begin(), turns.end());
+  double in = 0, out = 0;
+  std::vector<std::pair<double, int>> met;
+  const auto along_line = [&](double v, double weight) {
+    const double y = p.y + radius * v, c = 1 - v * v, half = std::sqrt(c);
+    met.clear();
+    for (const auto& [px, py] : lines) {
+      Poly at = py;
+      at[0] -= y;
+      bool below = value(at, 0) < 0;
+      for (double t : sign_changes(at, 0, 1)) {
+        met.emplace_back((value(px, t) - p.x) / radius, below ? 1 : -1);
+        below = !below;
+      }
+    }
+    std::sort(met.begin(), met.end());
+    const auto until = [&](double x) {  // the kernel along the line up to x
+      x = std::fmin(std::fmax(x, -half), half);
+      return x * (c * c - x * x * (2 * c / 3 - x * x / 5));
+    };
+    int wind = 0;
+    double from = until(-1);
+    for (std::size_t q = 0; q <= met.size(); ++q) {
+      const double to = until(q < met.size() ? met[q].first : 1);
+      ((r.even_odd ? wind % 2 != 0 : wind != 0) ? in : out) += weight * (to - from);
+      from = to;
+      if (q < met.size()) wind += met[q].second;
+    }
+  };
+  for (std::size_t k = 0; k + 1 < turns.size(); ++k) {
+    const double a = turns[k], b = turns[k + 1];
+    if (!(b - a > 1e-12)) continue;
+    const int n = 16 + int(40 * (b - a));  // Chebyshev's points, which crowd to the ends, with Fejer's weights
+    for (int q = 0; q < n; ++q) {
+      const double turn = M_PI * (q + 0.5) / n;
+      double weight = 1;
+      for (int j = 1; j <= n / 2; ++j) weight -= 2 * std::cos(2 * j * turn) / (4 * j * j - 1);
+      along_line((a + b) / 2 + (b - a) / 2 * std::cos(turn), (b - a) * weight / n);
+    }
+  }
+  // What is less than this is the digits' own.
+  if (in < 1e-13) return {0, 1};
+  if (out < 1e-13) return {1, 0};
+  return {in / (in + out), out / (in + out)};
+}
+// The share past a straight outline that lies sin(a) of the radius from the middle: cos^6 from a to a right angle.
+double straight_share(double a) {
+  return 0.5 - 16 / (5 * M_PI) * (5 * a / 16 + 15 * std::sin(2 * a) / 64 + 3 * std::sin(4 * a) / 64 + std::sin(6 * a) / 192);
+}
+// What an edge leaves of a fill's colour at a point.
+Straight ends(const SoftEdge& e, P2 p, Straight fill) {
+  double wide = e.softness;
+  if (!e.places.empty()) {
+    // Each place by the product of the others' squared distances.
+    double sum = 0, all = 0;
+    for (std::size_t i = 0; i < e.places.size(); ++i) {
+      double w = 1;
+      for (std::size_t k = 0; k < e.places.size(); ++k)
+        if (k != i) w *= std::pow(p.x - e.places[k].at.x, 2) + std::pow(p.y - e.places[k].at.y, 2);
+      sum += w * e.places[i].share, all += w;
+    }
+    wide *= sum / all;
+  }
+  const auto [share, rest] = share_inside(e.outline, p, wide / 2);
+  const bool grained = e.image && e.grain > 0;
+  if (share <= 0) return {{0, 0, 0}, 0};
+  if (!grained && e.stops.empty()) return {{fill.c[0], fill.c[1], fill.c[2]}, fill.a * share};
+  double t = -0.5;
+  if (rest > 0) {
+    double lo = 0, hi = M_PI / 2;  // by the lesser of the two
+    for (int k = 0; k < 50; ++k) {
+      const double m = (lo + hi) / 2;
+      (straight_share(m) > std::fmin(share, rest) ? lo : hi) = m;
+    }
+    t = (share < rest ? 1 : -1) * std::sin((lo + hi) / 2) / 2;
+    if (grained) {
+      P2 q = p;
+      if (e.net) q = at_rest(holds(*e.net, q), q);
+      t = broken(t + 0.5, e.grain, grain_at(*e.image, e.wrap, through(e.to_image, q))) - 0.5;
+    }
+  }
+  if (t >= 0.5) return {{0, 0, 0}, 0};
+  if (e.stops.empty()) {
+    fill.a *= straight_share(std::asin(2 * t));
+    return fill;
+  }
+  Paint g;
+  g.stops = e.stops;
+  g.space = e.space;
+  g.premultiplied = e.premultiplied;
+  const Straight by = between_stops(g, (t - e.from) / (e.to - e.from));
+  return {{fill.c[0] * by.c[0], fill.c[1] * by.c[1], fill.c[2] * by.c[2]}, fill.a * by.a};
 }
 
 // ---- light as a paint -------------------------------------------------------------------------------
@@ -625,11 +782,12 @@ struct Painter {
         bool shows = in(d.region);
         for (std::uint32_t c : d.clips) shows = shows && in(c);
         if (!shows) continue;
-        const Straight s = d.paint.kind == Paint::Kind::Soft    ? drawn_from(d.paint, p, random, draws)
+        Straight s = d.paint.kind == Paint::Kind::Soft    ? drawn_from(d.paint, p, random, draws)
                            : d.paint.kind == Paint::Kind::Image ? straight(d.paint, imaged(d.paint, to_own(d.paint, pixels && !d.paint.pixelated && !d.paint.pointwise ? P2{std::floor(p.x) + 0.5, std::floor(p.y) + 0.5} : p), p, random, pixels))
                            : d.paint.kind == Paint::Kind::Field ? fielded(d.paint, p, pixels && !d.paint.pointwise)
                            : d.paint.kind == Paint::Kind::Form  ? formed(d.paint, p, pixels && !d.paint.pointwise, white)
                                                                 : colour(d.paint, p);
+        if (d.edge) s = ends(*d.edge, through(d.to_edge, p), s);
         const double a = s.a * clip(d.alpha);
         const double c = a * d.paint.bright;
         on = laid(on, {s.c[0] * c, s.c[1] * c, s.c[2] * c, a}, Blend::Normal, white);

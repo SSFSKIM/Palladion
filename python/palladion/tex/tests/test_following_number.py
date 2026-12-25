@@ -475,3 +475,17 @@ def test_letters_coloured_after_a_live_colour_of_the_whole_are_not_warned_of(fak
             with warnings.catch_warnings():
                 warnings.simplefilter("error")
                 made._hand_over()
+
+
+def test_the_registers_go_by_the_frame_and_the_value_does_not(fake) -> None:
+    """The registers are worked out at the frame's opening (`Node.at_opening`), so all that a frame shows of the number is of
+    one value; the value, which other things follow too, goes on."""
+    v = ValueTracker(3.0)
+    numbers = [DecimalNumber(v.value), Integer(v.value), Variable(1.0, "x").value]
+    numbers.append(VGroup(DecimalNumber(v.value)).copy()[0])
+    for d in numbers:
+        d._declare()
+        first, *rest = d._follow.registers
+        assert rest and all(t.at_opening for t in (first, *rest))
+        assert not d.value_tracker.node.at_opening
+        assert id(d.value_tracker.node) in _trackers_read(first.base("value")[0])

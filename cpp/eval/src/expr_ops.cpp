@@ -10,6 +10,8 @@
 // absorbs a non-monotone last bit.
 #include "palladion/eval/expr_ops.h"
 
+#include "palladion/eval/fields.h"
+
 #include "expr_line.h"
 
 #include <algorithm>
@@ -1105,6 +1107,25 @@ std::optional<std::uint32_t> knot_near(const SampledTable& t, double x, bool up)
 double slope_at(const SampledTable& t, std::uint32_t c, double x) {
   return x >= t.domain_min && x < t.domain_max ? segment_slope(t, segment_of(t, x), c) : 0.0;
 }
+/// Joins component c of the samples [first, last) to lo and hi, in their order, by the blocks of SampledTable::ranges where whole
+/// ones lie inside. `level` 0 is the samples', and `items` how many a level has, whose ranges begin at `at`.
+void join_samples(const SampledTable& t, std::uint32_t c, std::size_t first, std::size_t last, double& lo, double& hi, std::uint32_t level = 0,
+                  std::size_t items = 0, std::size_t at = 0) {
+  constexpr std::size_t kBlock = SampledTable::kBlock;
+  const auto each = [&](std::size_t from, std::size_t to) {
+    for (std::size_t k = from; k < to; ++k) {
+      const double* const both = level ? &t.ranges[at + 2 * (k * t.dims + c)] : nullptr;
+      const double least = both ? both[0] : t.values[k * t.dims + c], most = both ? both[1] : least;
+      lo = std::min(lo, least), hi = std::max(hi, most);
+    }
+  };
+  if (!level) items = t.count();
+  const std::size_t from = (first + kBlock - 1) / kBlock, to = last / kBlock;
+  if (t.ranges.empty() || from >= to) return each(first, last);
+  each(first, from * kBlock);
+  join_samples(t, c, from, to, lo, hi, level + 1, items / kBlock, level ? at + 2 * items * t.dims : 0);
+  each(to * kBlock, last);
+}
 bool bound_table(const OpContext& n) { return n.table != nullptr && n.index < n.table->dims && n.table->count() >= 2; }
 
 double v_sampled(const double* x, const OpContext& n) {
@@ -1132,7 +1153,7 @@ Interval i_sampled(const Interval* x, const OpContext& n) {
   r.may_be_nan = std::isinf(a.lo) || std::isinf(a.hi);
   const std::uint32_t k0 = segment_of(t, a.lo), k1 = segment_of(t, a.hi);
   auto add = [&](std::uint32_t k) { r.lo = std::min(r.lo, sample_at(t, k, n.index)), r.hi = std::max(r.hi, sample_at(t, k, n.index)); };
-  for (std::uint32_t k = k0 + 1; k <= k1; ++k) add(k);
+  join_samples(t, n.index, std::size_t(k0) + 1, std::max(std::size_t(k0), std::size_t(k1)) + 1, r.lo, r.hi);
   if (const auto k = knot_near(t, a.lo, true)) add(*k);
   if (const auto k = knot_near(t, a.hi, false)) add(*k);
   return inherit(r, {a});
@@ -1174,6 +1195,21 @@ Err b_sampled(const Dual* x, const Err* e, const Dual& r, const OpContext& n) {
   }
   return o;
 }
+
+// ------------------------------------------------------------------ numbers on a grid
+
+double v_field(const double* x, const OpContext& n) { return n.field ? n.field->value(x) : Interval::kNaN; }
+Dual d_field(const Dual* x, const OpContext& n) { return n.field ? n.field->value(x) : Dual{Interval::kNaN, {}}; }
+Interval i_field(const Interval* x, const OpContext& n) {
+  if (!n.field) return Interval::nan();
+  Interval marks = Interval::of(0, 0);
+  for (std::uint32_t k = 0; k < n.field->operands(); ++k) {
+    if (x[k].empty()) return Interval::nan();
+    marks = inherit(marks, {x[k]});
+  }
+  return inherit(n.field->over(x), {marks});
+}
+Err b_field(const Dual*, const Err*, const Dual&, const OpContext&) { return unbounded(); }
 
 // NumPy's minimum and maximum: NaN propagates; at equal values -0 is the smaller
 // (fixed here; NumPy's own choice for zeros differs by host).
@@ -1491,6 +1527,20 @@ Interval di_select(const IntervalDual* x, const Interval&, const OpContext&) {
 /// Sampled: the slopes of the segments the box reaches, 0 where it reaches outside
 /// (min, max), and both sides of a knot at either end of the box, times the argument's
 /// derivative.
+Interval di_field(const IntervalDual* x, const Interval&, const OpContext& n) {
+  if (!n.field) return Interval::nan();
+  const std::uint32_t count = n.field->operands();
+  bool still = true, there = true;
+  std::array<Interval, kMostOperands> box{}, slope{};
+  for (std::uint32_t k = 0; k < count; ++k) box[k] = x[k].v, still &= zero(x[k].d), there &= !x[k].v.empty();
+  if (still) return kZero;
+  if (!there) return Interval::nan();
+  n.field->over(box.data(), {slope.data(), count});
+  Interval d = kZero;
+  for (std::uint32_t k = 0; k < count; ++k)
+    if (!zero(x[k].d)) d = iadd(d, ichain(slope[k], x[k].d));
+  return d;
+}
 Interval di_sampled(const IntervalDual* x, const Interval&, const OpContext& n) {
   const IntervalDual& a = x[0];
   if (zero(a.d)) return kZero;
@@ -1597,6 +1647,8 @@ constexpr std::array kTable = {
           di_sampled},
     // A value of a table of rows, which the caller works out (Point::columns). Over a box it is any number.
     OpRow{ExprOp::Column, "Column", 0, kNone3, O::F64, kLeaf | kOfRow, v_leaf, d_leaf, i_leaf, b_sampled, nullptr, di_pass},
+    // A field at a place and a moment (Program::Node::field). No kernel reads one yet: no bound of its own in f32.
+    OpRow{ExprOp::Field, "Field", 0, kNone3, O::F64, kResource | kOfGrid, v_field, d_field, i_field, b_field, nullptr, di_field},
 };
 
 #undef LEAF
@@ -1660,6 +1712,25 @@ void sine_lanes(bool is_sin, const EnclosureLanes& a, const EnclosureLanes& out,
 }
 
 std::span<const OpRow> op_table() { return kTable; }
+
+void SampledTable::find_ranges() {
+  ranges.clear();
+  std::size_t at = 0;  // of the level that is read, once the first is there
+  for (std::size_t items = count(), level = 0; items >= kBlock; ++level) {
+    const std::size_t blocks = items / kBlock, to = ranges.size();
+    ranges.resize(to + 2 * blocks * dims);
+    for (std::size_t b = 0; b < blocks; ++b)
+      for (std::uint32_t c = 0; c < dims; ++c) {
+        double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+        for (std::size_t k = b * kBlock; k < (b + 1) * kBlock; ++k) {
+          lo = std::min(lo, level ? ranges[at + 2 * (k * dims + c)] : values[k * dims + c]);
+          hi = std::max(hi, level ? ranges[at + 2 * (k * dims + c) + 1] : values[k * dims + c]);
+        }
+        ranges[to + 2 * (b * dims + c)] = lo, ranges[to + 2 * (b * dims + c) + 1] = hi;
+      }
+    at = to, items = blocks;
+  }
+}
 
 const OpRow* find_op(std::uint32_t id) { return id < kTable.size() ? &kTable[id] : nullptr; }
 
