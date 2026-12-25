@@ -1140,9 +1140,6 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
           const Draw3& x = p.run->draws[k];
           if (!x.shader) continue;
           ok = ok && x.shader->finite;
-          if (x.translucent)
-            own.add(ir::code("SHADER_INVALID"), "frame " + std::to_string(frame) + ": a surface with a shader's material (\"" + shader_name(o, *x.shader) + "\") lets light through there (its opacity is " +
-                                                     two_digits(x.material.base_color[3]) + "), and such a material is drawn on what is opaque alone yet: bring it in without a fade, by its size or its place");
         }
       ok = ok && w.effects_finite() && w.overlay_finite() && w.cards_finite();  // every 2D record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field

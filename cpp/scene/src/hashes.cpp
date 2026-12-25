@@ -117,7 +117,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
   if (d.shader) n += 32;
-  if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + 16 : 0);
+  if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + sizeof d.copied->own : 0) + (d.copied->params.empty() ? 0 : 8 + sizeof(Copied::Param) * d.copied->params.size());
   return (n + 63) / 64 * 64;
 }
 
@@ -163,8 +163,9 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   if (const auto& l = d.lines) put(l->u), put(l->v), put(l->color), put(l->width), put(l->part);
   if (d.shader) put(d.shader->hash);
   if (const auto& c = d.copied) {
-    put(c->places->hash), put(c->child), vec(c->below), byte(c->looks ? 1 : 0);
+    put(c->places->hash), put(c->child), vec(c->below), byte((c->looks ? 1u : 0u) | (c->params.empty() ? 0u : 2u));
     if (c->looks) put(c->looks->hash), put(c->own);
+    if (!c->params.empty()) vec(c->params);
   }
   std::memset(q, 0, draw3_length(d) - std::size_t(q - out));
 }

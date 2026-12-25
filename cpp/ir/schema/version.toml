@@ -70,5 +70,7 @@
 #     high and detail.
 # 70 (likewise): a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh,
 #     ColorBy.of, and a Surface's SampleTime.
-version = 70
+# 71 (likewise): a shader's surface below Copies with values of the row, a copy's own Opacity, and a shader's surface that lets
+#     light through (no new fields).
+version = 71
 fingerprint = "fabd99af976a82efabf0e7d36055427580fac922be0a3253df35eeccd6f4673f"
