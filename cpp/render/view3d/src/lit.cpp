@@ -273,8 +273,8 @@ void register_lit_kind(Registry& r) {
   require(r.add_kind(std::move(shaded_wide), &error));
   for (const bool wide_view : {false, true}) {
     NodeKind m = *r.kind(wide_view ? kWideSurfaces : kSurfaces);
+    m.reuse = Reuse::Frame;  // it lies in the order of those very surfaces, which another making of them has otherwise
     m.id = wide_view ? kWideMaterials : kMaterials;
-    m.reuse = Reuse::Frame;  // by the places of the surfaces' records, which each making of them orders anew
     PortDecl textures;
     textures.name = "textures", textures.list = true;
     m.inputs = {view->inputs.at(0), seen, textures};
