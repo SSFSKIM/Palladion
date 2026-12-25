@@ -96,7 +96,6 @@ TEST(Rest, AnUnbentNetShowsWhatThePaintShowsWithoutOne) {
     }
 }
 
-// Of those that have folded over only where no other holds it, nor is within a pixel.
 TEST(Rest, APlaceIsThatOfTheLastTriangleThatHoldsIt) {
   // Bent round, and over itself.
   const auto to = [](const Point& p) {
@@ -116,8 +115,7 @@ TEST(Rest, APlaceIsThatOfTheLastTriangleThatHoldsIt) {
     const auto& ts = rest->net->triangles;
     for (int y = 0; y < H; ++y)
       for (int x = 0; x < W; ++x) {
-        std::optional<Point> want, under;
-        double beside = INFINITY;
+        std::optional<Point> want;
         bool close = false;  // to a side, where roundings choose
         for (size_t i = 0; i < ts.size(); i += 3) {
           std::array<Point, 3> p, q;
@@ -127,14 +125,8 @@ TEST(Rest, APlaceIsThatOfTheLastTriangleThatHoldsIt) {
           const Point here{x + .5, y + .5};
           const double all = cross(p[0], p[1], p[2]), b = cross(p[0], here, p[2]) / all, c = cross(p[0], p[1], here) / all, least = std::min({1 - b - c, b, c});
           if (std::fabs(least) < .001) close = true;
-          for (size_t c = 0; c < 3 && all > 0; ++c) {
-            const Point& from = p[c], by{p[(c + 1) % 3][0] - from[0], p[(c + 1) % 3][1] - from[1]};
-            const double t = std::clamp(((here[0] - from[0]) * by[0] + (here[1] - from[1]) * by[1]) / (by[0] * by[0] + by[1] * by[1]), 0., 1.);
-            beside = std::min(beside, std::hypot(here[0] - from[0] - t * by[0], here[1] - from[1] - t * by[1]));
-          }
-          if (least >= 0) (all > 0 ? want : under) = Point{(1 - b - c) * q[0][0] + b * q[1][0] + c * q[2][0], (1 - b - c) * q[0][1] + b * q[1][1] + c * q[2][1]};
+          if (least >= 0) want = Point{(1 - b - c) * q[0][0] + b * q[1][0] + c * q[2][0], (1 - b - c) * q[0][1] + b * q[1][1] + c * q[2][1]};
         }
-        if (!want && beside > 1.01) want = under;
         if (!want || close) continue;
         ++inside;
         const auto got = rest_at(net.words, x, y);
