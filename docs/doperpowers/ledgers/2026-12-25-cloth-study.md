@@ -7,11 +7,18 @@ For [simulation's first slice](../specs/2026-12-25-simulation-design.md), "The s
 No system is solved. The cloth takes steps as short as the fastest wobble of its mesh asks for, some 700 to 1,800 a frame of 1/60 s, each one kernel over tiles of 64 points that read their rim and add up nothing across tiles. Agreed with `Palladion-advisor` as the one to beat: rivals are tried where it is weak and not on every scene.
 
 - *Stretch* along warp and weft and shear by triangle; *bending* by hinges whose weights are fitted once per mesh, so that a cylinder costs what the fabric's number says (within .5 % along warp and weft; up to 34 % too stiff on the bias of an even grid, 16 % on a free mesh).
-- *Air* by triangle, normal and along; a wind that carries its own turning.
-- *Contact:* pairs are found once a millisecond on straight ways; in each step they push and rub, added as whole numbers so that no order shows.
+- *Air:* see "How the air is worked out" below.
+- *Which pairs can meet* is asked once a period of 1 ms, along each point's **mean** speed over the last period and as far to its side as it strayed before. A point that strays further has the frame done again in periods half as long, so nothing that could meet is ever left out. Periods are tried longer again after 4 good frames, then 8, 16, up to 64.
+- *Contact:* in each step pairs push and rub, added as whole numbers so that no order shows. *Friction holds:* each pair has a spring from where it stuck, carried from period to period; past Coulomb's limit it slides. *Cloth doesn't bounce:* a pair that parts is pushed no more, and a point's force is shared by all pairs about to push it.
 - *The bound:* no point goes further in one step than .45 of its distance to the nearest thing. Pushes alone let one pair of edges through in an elbow: up to 49 contacts share a point's force there, and each got weak.
 - *A list that runs over* is made longer and the frame done again; no pair is left out.
-- *Where a body's skin has folded into itself* it is no obstacle: a point is told by its winding number two gaps outside the skin.
+- *Where a body's skin has folded into itself* it is no obstacle: a point is told by its winding number two gaps outside the skin, on the card, for the points near the cloth. The run gives the list of points left out.
+
+### How the air is worked out
+
+Each triangle is dragged by the air that meets it: across its face with 1.6 times half the density times speed times speed across, along it with a thirtieth of that. The wind carries its own turning, eddies of 1.5 m and three halvings.
+
+A better founded air was built and lost. In it the sheet parts a flow without friction: where it pushes air across itself the pressure jumps, long waves take much air along and short ones little, and air running along a wave drives it on. It costs a third more and does what it says: a flag beats by itself, 2.7 times a second, without any gust. But small wrinkles then live on, because plain drag is what dies them down (within 10 ms): the flag of 45,000 points looked like crumpled paper, while plain drag gives broad folds with fine ones where the cloth is pulled. It stays in the source (`air=True`), off. Two things from it: a flag beats some 3 times a second either way; and gusts of 60 % of the wind, with which the first flags ran, are a storm that crumples any flag. 30 % is a lively day.
 
 ## Measured
 
@@ -31,15 +38,46 @@ What goes through, counted as edges that cross a face, in 64 bits, on the solver
 | elbow that closes tightly, to 2.7 s (processor) | 5,500 | yes | 0 at 54 moments |
 | elbow without room, 1.65 to 2.05 s, folded skin left out (processor) | 5,500 | yes | 0 at 24 frames |
 
-Stretch: 99 of 100 edges under 1 % in the drapes, under 3 % in the flag and the tight elbow; single edges to 10 or 12 %. A run stopped and gone on with gives the same bits, with contact and with lists that ran over; tested up to 1,000 points on a processor's driver, not yet on the card.
+With the bound and the friction that holds (all 0 at every moment looked at): flag 40,000 to 2.85 s, silk and linen drapes 40,000 to 4 s, **a figure's shirt of 22,456 points over 11 s of acting** (28 moments; a body of 66,403 points). The surface that is drawn, refined 3 parts an edge, doesn't cross itself or the refined body either in the flag, both drapes and the tight elbow.
+
+| On an L4, others beside | Points | Seconds of card for a second of film |
+|---|---|---|
+| linen drape, 3 s | 37,900 | 5.1 (13.6 with a full card) |
+| the same, stretch a quarter as stiff | 37,900 | 3.3 |
+| silk drape, 4 s | 37,900 | 15.4 with a full card |
+| flag, 7.5 s | 44,900 | 12.3 |
+| figure's shirt, 11 s | 22,500 | 9.4 |
+
+*How much softer stretch may be* (linen drape): a quarter as stiff looks the same at every one of 12 moments, folds in the same places; 99 of 100 edges then stretch under 1.6 %, the worst 4 %, and it takes half the steps. A sixteenth looks alike in a still, but stretches 6 and 14 %, and the points stray so far that periods get short and it costs twice the time instead of half. The flag at a quarter is still to be seen.
+*Stretch:* 99 of 100 edges under 1 % in the drapes, 2 % in the shirt (single edges 10 %), 2.5 % in the flag.
+*Bits:* a run done again, and one stopped and gone on with, give the same bits on the L4 with contact, lists that ran over and shortened periods; so do runs whose memory was filled with anything beforehand.
+*Slope:* on a board at 15° a cotton patch moves 0.000 mm in half a second; at 25° it gathers speed at 1.32 m/s² where Coulomb says 1.03 (friction 9 % low).
+*Rest:* nothing shivers; what still moves after 6 s is the hanging part dying down, under .6 mm/s.
+
+*The laboratories' drape test* (30 cm of cloth over an 18 cm disc, share of the ring in shadow and number of folds, at 9 mm):
+
+| | here | measured |
+|---|---|---|
+| silk .055 kg/m² | 55 %, 8 folds | |
+| cotton .12 | 51, 9 | 62 to 66 (cotton with polyester, .14 to .25) |
+| linen .17 | 69, 7 | 76 to 82 (.19 to .24) |
+| wool .25 | 49, 8 | |
+| denim .40 | 78, 7 | 77 to 89 (.30 to .35) |
+| leather .70 | 95, 7 | |
+
+Measured values: Indian Journal of Fibre & Textile Research 48 (2023), p. 99, fifteen cloths; none found yet for silk, wool and leather.
 
 ## What went wrong, and what it taught
 
 - **A test that asked for the impossible.** The first arm folded through itself from 1.7 s on, and the cloth was blamed. The arm is now checked for crossing itself. Real elbows and armpits do this, so it stays as a test of its own.
 - **Dropped pairs looked like a result.** The first sleeve ran with a list that had overflowed; the picture looked fine.
-- **A card that failed, 2026-12-25 06:04Z** (Xid 109, a dispatch that held the card too long; one job of another session was lost). Changed kernels had run on a processor's driver only and then beside other people's jobs. The cause is not known yet. The same kernels with ceilings on every loop agree with the processor on the card, and the longest dispatch is .4 ms, without drawing. Rule since: a changed kernel runs alone first.
+- **A card that failed, 2026-12-25 06:04Z** (Xid 109, a dispatch that held the card too long; one job of another session was lost). Changed kernels had run on a processor's driver only and then beside other people's jobs. It could not be repeated: the failed source three at once with empty caches ran 6 times of 6, and filled memory gives the same bits. The first cause stays unknown; the drawing kernel that walked the whole picture for each of thousands of blown-up triangles explains how it held the card, and has a ceiling now, as every loop has. Rule since: a changed kernel runs alone first, after a run in filled memory on a processor.
+- **A record that grew and a buffer that didn't.** One number was added to the box of a piece, and its buffer stayed 16 numbers wide: kernels wrote 4 bytes a piece past the end. On a processor's driver every second run died or gave other numbers; it was found the hour before the card would have run it. Now the widths are read from the kernels' own text and compared, and the filled-memory run looks behind every buffer's end.
 - **Speeds of one instant are not the speeds to store.** In resting silk single points quiver at up to 15 m/s within a frame and move by under .5 m/s from frame to frame. A sample has to store the mean over a short time, or motion blur shows the quiver.
+
+- **Friction that only slowed** let leather slide off its disc within 7 s. A pair needs to remember where it stuck.
+- **A start under strain** (a shirt sewn from flat pieces round a body) snapped points further than anybody had looked. Now a point that strays is noticed, and such a start comes loose at a bounded speed.
 
 ## Not done
 
-Refined cloth against refined body; how much softer each fabric's stretch may be before it shows; 40,000 refined points beside 160,000, close and in motion; the drape test against laboratories' values; rest, and when the bytes stay the same; the figure's shirt; the rivals; the flag and the drapes again with the bound; anything in the engine's own picture.
+How much softer each fabric's stretch may be before it shows; 40,000 refined points beside 160,000, close and in motion; rest, and when the bytes stay the same; the elbow without room over its whole course; the rivals, where this method is weak; an own picture of the shirt.
