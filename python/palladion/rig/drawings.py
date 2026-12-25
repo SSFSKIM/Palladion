@@ -182,6 +182,14 @@ class DrawnOutline:
         return LinearPath(self.shape.verbs, terms, pieces=self.shape.pieces, **kw)
 
 
+def switched(x, at: Sequence[float], values: Sequence[float]):
+    """The first of the values until `x` comes to `at[0]`, the second from there to `at[1]`, and so on: at once, and exactly."""
+    if len(values) == 1:
+        return lift(float(values[0]))
+    k = len(at) // 2
+    return where(lift(x) >= float(at[k]) - 1e-6, switched(x, at[k + 1:], values[k + 1:]), switched(x, at[:k], values[:k + 1]))
+
+
 def largest(weights: Sequence):
     """Which of the values is the largest, counted from 0; the first of several that are equal."""
     best, at = lift(weights[0]), lift(0.0)

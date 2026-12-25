@@ -23,8 +23,8 @@ import numpy as np
 from palladion import expr as X
 from palladion.mobject.copying import SHADOW
 from palladion.mobject.handle import Mobject
+from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
-from palladion.timeline.stepped import Stepped
 
 from .drawn import One
 from .face import ACROSS, AHEAD
@@ -32,7 +32,7 @@ from .form import Turn, leaning
 from .head import ASLANT, Acting, Does, Face, Spot
 from .neck import ALONG, BENDS, Stand, UnderJaw
 from .points import Place
-from .reads import Pair, place_of, write
+from .reads import Pair, held, hold, place_of, write
 from .skeleton import SIDES, _list
 from .spring import Spring
 
@@ -102,14 +102,14 @@ class Head(Acting):
         high = size(min((s for s in seen if "mouth" in s.view._shows), key=lambda s: abs(s.at), default=seen[0]))
         self._tall = [high / size(s) * (1 - (LESS * math.sin(s.at) ** 2 if s.view.form.side else 0)) for s in seen]
         super().__init__(key=key, **layer)
-        self._shown = self._own(Pair())
+        self._shown, self._comes = self._own(Pair()), self._own(ValueTracker(0.0))
         if body is not None:
             self._put_body(body, [(s.view._under, s.M, s.t) for s in seen])
         for i, v in enumerate(self.views):
             v._head = weakref.ref(self)
             one = One(v)
             super().add(one)
-            one.visible = X.eq(self._shown.node.read("value", 0), float(i))
+            one.visible = X.eq(held(self._shown, self._comes), float(i))
         for n in self._where:
             self._places[n] = Spot(self, n, self._rest(n))
         self._bind()
@@ -176,12 +176,10 @@ class Head(Acting):
         pose = {c: v.node.read("value", 0) for c, v in self._said.items() if c[1][0] == "drawing"}
         round_, = self._kept("round", X.mod(yaw + math.pi, 2 * math.pi) - math.pi if isinstance(yaw, X.Expr) else _round(yaw))
         # The one whose side is nearest, the same for all of a frame's exposure.
-        which, shown = self._edges[-1][1] if self._edges else 0.0, self._shown.node
+        which = self._edges[-1][1] if self._edges else 0.0
         for (_, before), (edge, _) in reversed([*zip([self._edges[-1], *self._edges[:-1]], self._edges)] if self._edges else ()):
             which = X.where(X.lift(round_) < edge, before, which)
-        which = fold(which)
-        write(shown, "value", (which, 0.0))
-        shown._stepped = Stepped(lambda dt: [(shown, lambda _: (which, 0.0))], hold=True)
+        hold(self._shown, self._comes, fold(which))
         turn, stands = self._standing(Turn(yaw, pitch, roll), yaw, pitch)
         at, stands = self._kept("at", turn.x, turn.y), self._kept("stands", *stands)
         self._turn_body(Turn(yaw, pitch, roll, *at), stands)
@@ -205,13 +203,14 @@ class Head(Acting):
             does = Does(turn, (s.other_way(look[0]) - v.features.ahead / ACROSS, look[1]), blink, s.other_way(lean), {s.own(n): by for n, by in off.items()}, self._tall[i],
                         (s.other_way(stands[0]), s.other_way(body) - self._stand.turned(v.form.view[0], math) if own and s.shoulders else s.other_way(stands[1])), tuple(self._nearness(row, round_) for row in self._beside[i]))
             v._lay(does, {(s.own(part), what): w for (part, what), w in pose.items()}, later)
+        seen = held(self._shown, self._comes)
         for n in self._where:
             at = None
             for i in range(len(self.views)):
                 s = self._sides[self._nearest(n, i)]
                 node = s.view._places[s.own(n)].node
                 there = s.outwards(*(node.read("translation", k) for k in (0, 1)))
-                at = there if at is None else tuple(X.where(X.eq(shown.read("value", 0), float(i)), a, b) for a, b in zip(there, at))
+                at = there if at is None else tuple(X.where(X.eq(seen, float(i)), a, b) for a, b in zip(there, at))
             write(self._places[n].node, "translation", (*map(fold, at), 0.0))
             write(self._places[n].node, "angle", fold(lean))
 

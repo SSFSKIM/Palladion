@@ -15,6 +15,8 @@ from palladion.paint.opaque import outline
 
 from .svg import PaintedShape, _file
 
+#: How many pixels are left out of a picture's empty margin at a time.
+BLOCK = 32
 _KINDS = ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF8", "gif"), (b"RIFF", "webp"))
 
 
@@ -109,6 +111,35 @@ class ImageMobject(PaintedShape):
         low, right, _, up = self.points[::4][:4]  # its corners, from the lower left
         return low + (right - low) * ((x - left) / wide) + (up - low) * (1 - (y - top) / high)
 
+    def _keep(self, left: int, top: int, right: int, bottom: int) -> None:
+        """Of its pixels it keeps those of this box, where they lie."""
+        use = self.node.fill_paint
+        a, b, c, d, x, y = use.place
+        high, wide = use.node.pixels.shape[:2]
+        if (right - left) * (bottom - top) >= wide * high:
+            return
+        use.node.pixels = np.ascontiguousarray(use.node.pixels[top:bottom, left:right])
+        use.node.pixels.flags.writeable = False
+        p, q, u, v = left / wide, 1 - bottom / high, (right - left) / wide, (bottom - top) / high
+        self.node.fill_paint = PaintUse(use.node, (a * u, b * u, c * v, d * v, x + p * a + q * c, y + p * b + q * d), "user")
+
+    def _keep_what_shows(self) -> None:
+        """Keeps no pixels of an empty margin. It is as large as it was: past its pixels the outermost ones go on, which show nothing. Some of the margin
+        stays, so that this holds of the picture drawn small too, and whole blocks of pixels go, for it is drawn small from means of such blocks."""
+        use = self.node.fill_paint
+        if self._hugged is not None or not isinstance(use, PaintUse) or not isinstance(use.place, tuple):
+            return
+        shows = use.node.pixels[:, :, 3] > 0
+        if not shows.any():
+            return self._keep(0, 0, 1, 1)
+        box = []
+        for axis in (1, 0):
+            n, at = shows.shape[axis], np.flatnonzero(shows.any(1 - axis))
+            room = max(shows.shape) // BLOCK + 2
+            box.append((max(at[0] - room, 0) // BLOCK * BLOCK, min(-(-(at[-1] + 1 + room) // BLOCK) * BLOCK, n)))
+        (left, right), (top, bottom) = box
+        self._keep(left, top, right, bottom)
+
     def _hug(self) -> None:
         """Its outline goes close round what is painted, as something bends it, and of its pixels it keeps those within that."""
         if self._hugged is not None:
@@ -121,11 +152,7 @@ class ImageMobject(PaintedShape):
         high, wide = use.node.pixels.shape[:2]
         corners = np.concatenate(rings) * (wide, high)
         (left, low), (right, up) = np.floor(corners.min(0)).astype(int), np.ceil(corners.max(0)).astype(int)
-        if (right - left) * (up - low) < wide * high:
-            use.node.pixels = np.ascontiguousarray(use.node.pixels[high - up:high - low, left:right])
-            use.node.pixels.flags.writeable = False
-            p, q, u, v = left / wide, low / high, (right - left) / wide, (up - low) / high
-            self.node.fill_paint = PaintUse(use.node, (a * u, b * u, c * v, d * v, x + p * a + q * c, y + p * b + q * d), "user")
+        self._keep(left, high - up, right, high - low)
         points, breaks = [], []
         for ring in rings:
             at = np.column_stack([ring @ (a, c) + x, ring @ (b, d) + y, np.zeros(len(ring))])

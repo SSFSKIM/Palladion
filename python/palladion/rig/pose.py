@@ -16,7 +16,7 @@ import numpy as np
 from palladion import expr as X
 
 from . import gaze
-from .places import AT_ONCE, Follow, Round, is_place, shared, through
+from .places import AT_ONCE, Round, is_place, shared, through
 from .places import told as _place
 from .skeleton import SIDES, Skeleton, _list, _near
 
@@ -72,7 +72,7 @@ class Controls:
         an expression and `{"face": {"happy": .5, "surprised": .3}}` some way to two. `{"right hand": {"at": (2, 1)}}` is where a hand, a
         foot or a mark is (`places`), `{"gaze": {"at": clock, "head": .3}}` what the eyes are on and how much of the way the head goes with them. What comes later in the dict goes over what came before. `figure`: whose pose it is; its own points
         are meant by their names, and so by a copy's pose for the copy's."""
-        return Pose(self.told({**({self.alone: says} if isinstance(says, str) and self.alone else says or {}), **more}, _number, figure), self, figure)
+        return Pose(self.told({**({self.alone: says} if self.alone and (isinstance(says, str) or _is_number(says)) else says or {}), **more}, _number, figure), self, figure)
 
     def told(self, says: Mapping[str, object], number: Callable, figure=None) -> dict:
         """Each control's value in what `pose` takes. `number(name, v)` gives a number as it is kept, or refuses it: a pose's are plain, and
@@ -308,6 +308,8 @@ class Pose(_Mapping):
                     return b + name[len(a):]
             return name
 
+        if (mirror := getattr(self.of, "mirror", None)) is not None:  # controls that know their own sides (a solid figure's)
+            return Pose(mirror(self._says), self.of, self.figure)
         out = {}
         for (name, what), v in self._says.items():
             to = swapped(name, what)
@@ -408,6 +410,8 @@ class Way:
 #: How animation goes from one stand to another, for `act(push=1)`: this share of the way back before it goes and past where it
 #: stops, the longest those take in seconds, and how long a move has to last to have all of the one before it.
 BACK, PAST, WIND, SETTLE, LONG = .13, .10, .24, .36, .55
+#: How long what changes at once takes to: it is there at its moment.
+STEP = 1e-3
 
 
 def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str, float] = 0.06, push: float = 0.0,
@@ -428,7 +432,8 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
 
     `within`: how long a change takes at most. Before it the control stands where it was, so that what isn't moving is still; as a dict by
     joint, chain or part, and `...` for all others. A pose that it only passes, going on the same way, it goes through where it would stand there
-    for less than that. `begins`: for a pose's moment, when the way to it begins, which goes before `within`."""
+    for less than that. 0: it changes at its moment, and so does a pose whose way begins there. `begins`: for a pose's moment, when the way to it
+    begins, which goes before `within`."""
     if not keys:
         raise ValueError("an act has at least one pose at a moment")
     if not (isinstance(push, (int, float)) and math.isfinite(push) and push >= 0):
@@ -452,11 +457,13 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     out = {}
     for c in dict.fromkeys(c for t in moments for c in keys[t]):
         x, y, first = [0.0], [start.get(c, of.value_at_rest(c))], None
-        longest = at_most.get(c, at_most.get(c[0], others))
+        # A number of a part has times of its own if they are told, by the control or by its name alone.
+        own = c, c[1][1] if isinstance(c[1], tuple) and c[1][0] == "number" else c, c[0]
+        longest = next((at_most[n] for n in own if n in at_most), others)
         behind = 0.0
         chain, k = ("", 0) if is_place(c[1]) else late.get(c[0], ("", 0))
         if isinstance(overlap, _Mapping):
-            behind = alone.get(c, alone.get(c[0])) if c in alone or c[0] in alone else k * chains.get(chain, 0.0) + sum(v for j, v in more.items() if late[j][0] == chain and 0 < late[j][1] <= k)
+            behind = alone[told] if (told := next((n for n in own if n in alone), None)) is not None else k * chains.get(chain, 0.0) + sum(v for j, v in more.items() if late[j][0] == chain and 0 < late[j][1] <= k)
         else:
             behind = k * overlap
         for t in moments:
@@ -466,8 +473,12 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                 else:
                     v, there = keys[t][c], max(t + behind, .5 * t)
                     leaves = None
-                    if begins and t in begins:
+                    if begins and begins.get(t) == t:  # it is held until then
+                        leaves, there = t - STEP, t
+                    elif begins and t in begins:
                         leaves = max(begins[t] + behind, .5 * begins[t])
+                    elif longest == 0:
+                        leaves = there - STEP
                     elif longest is not None:
                         # A pose it only passes, on its way, it goes through where a stop would be shorter than the way: that is a hitch.
                         passes = len(y) > 1 and (y[-1] - y[-2]) * (v - y[-1]) > 0 and not is_place(c[1])
@@ -497,6 +508,8 @@ def _pushed(x: list, y: list, push: float) -> tuple[list, list]:
     n, xs, ys = len(x), [x[0]], [y[0]]
     for i in range(n - 1):
         go, long = y[i + 1] - y[i], x[i + 1] - x[i]
+        if abs(long - STEP) < .5 * STEP:
+            go = 0  # at once
         if go and (i == 0 or y[i] == y[i - 1]):  # it has stood
             much = min(max((long - .12) / (LONG - .12), 0.0), 1.0)
             if much:

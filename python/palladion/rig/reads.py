@@ -130,6 +130,19 @@ def write(node, prop: str, value) -> None:
         setattr(n, prop, value)
 
 
+def held(kept: ValueTracker, comes: ValueTracker):
+    """What `hold` has `comes` come to, one value for all of a frame's exposure: for what is there or is not."""
+    # A film's first frame is where a step begins and is not stepped to: there it is what it comes to.
+    return X.where(kept.node.read("value", 1) > .5, kept.node.read("value", 0), comes.node.read("value", 0))
+
+
+def hold(kept: ValueTracker, comes: ValueTracker, value) -> None:
+    from palladion.timeline.stepped import Stepped
+
+    write(comes.node, "value", (value, 0.0))
+    kept.node._stepped = Stepped(lambda dt, n=kept.node, of=comes.node: [(n, lambda _: (of.read("value", 0), 1.0))], hold=True)
+
+
 def by_itself(value, at_rest: float) -> ValueTracker:
     """A value that goes on by itself, as breath does with the time: a script that reads what goes by it reads it at rest."""
     t = ValueTracker(0.0)
