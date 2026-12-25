@@ -20,7 +20,7 @@ from .places import told as _place
 from .skeleton import SIDES, Skeleton, _list, _near
 
 #: A control's value where nothing says otherwise.
-_REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0, "x": 0.0, "y": 0.0}
+_REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0, "x": 0.0, "y": 0.0, "twist": 0.0}
 _ANGLES = {("number", "turn"), ("number", "nod"), ("number", "tilt")}  # of a head
 
 
@@ -63,6 +63,7 @@ class Controls:
     def pose(self, says: Mapping[str, object] | None = None, figure=None, /, **more) -> "Pose":
         """`{"right elbow": angle}` turns what hangs from a joint. A chain's name bends the chain by that angle in all, each of
         its bones by as much, and turns nothing that hangs beside it. `{"back": {"stretch": .7}}` makes its bones that long.
+        `{"chest": {"twist": .5}}` turns the shoulders about the back, the left one forward, and `{"hips": {"twist": -.2}}` the hips.
         `{"hips": {"shift": (0, -.4)}}` is a joint out of its place, with all that hangs from it: she crouches, for the feet stay
         where they stand whatever the body does; of a joint there are two of, x is outwards.
         `{"right hand": "fist"}` is a drawing, `{"mouth": {"oh": .6}}` some way to one from the first; `{"face": "happy"}` is
@@ -100,7 +101,7 @@ class Controls:
                     out.update(self._drawing(name, v, number))
                     continue
                 # What lies on a joint may be called as it: an angle is the joint's, and what is no angle and no stretch is the drawing's.
-                limb = {k: x for k, x in v.items() if k in ("turn", "stretch", "shift", "at", "by")} if isinstance(v, _Mapping) else {} if isinstance(v, str) else v
+                limb = {k: x for k, x in v.items() if k in ("turn", "stretch", "shift", "twist", "at", "by")} if isinstance(v, _Mapping) else {} if isinstance(v, str) else v
                 if drawn := {k: x for k, x in v.items() if k not in limb} if isinstance(v, _Mapping) else isinstance(v, str) and v:
                     out.update(self._drawing(name, drawn, number))
                 if isinstance(limb, dict) and not limb:
@@ -119,8 +120,11 @@ class Controls:
                 out.update({(name, k): number(name, x) for k, x in zip("xy", v)})
                 continue
             v = dict(v) if isinstance(v, _Mapping) else {"turn": v}
-            if odd := set(v) - {"turn", "stretch", "shift"}:
-                raise ValueError(f"{name!r}: a pose says its turn (a number alone), its stretch, how far it is shifted and where it is, `at`, not {sorted(odd)[0]!r}")
+            if odd := set(v) - {"turn", "stretch", "shift", "twist"}:
+                raise ValueError(f"{name!r}: a pose says its turn (a number alone), its stretch, its twist, how far it is shifted and where it is, `at`, not "
+                                 f"{sorted(odd)[0]!r}")
+            if "twist" in v:
+                out[self._turns_about(name), "twist"] = number(name, v.pop("twist"))
             if "shift" in v:
                 if name not in self.skeleton.rest:
                     raise ValueError(f"{name!r}: a joint is shifted, one of {_list(self.skeleton.rest)}, and a chain is not")
@@ -137,6 +141,17 @@ class Controls:
             if "stretch" in v:
                 out.update({(j, "stretch"): number(name, v["stretch"]) for j in bones})
         return out
+
+    def _turns_about(self, name: str) -> str:
+        """The joint by which a body turns about its back where a pose says it of a joint or of a chain: of the back that is the one that carries
+        the shoulders."""
+        s = self.skeleton
+        self._known(name)
+        on = [j for j in s.find(name) if j in s.carries]
+        if not on:
+            raise ValueError(f"{name!r}: what carries two arms or two legs is twisted about the back, " +
+                             (f"one of {_list([*s.carries, *(c for c, js in s.own.items() if set(js) & set(s.carries))])}" if s.carries else "and this figure has none"))
+        return on[-1]
 
     def names(self) -> list[str]:
         """All that a pose may speak of."""
@@ -226,7 +241,7 @@ class Controls:
     @property
     def rest(self) -> "Pose":
         """Every control as the figure was drawn."""
-        out = {(j, k): v for j in self.skeleton.order for k, v in _REST.items()}
+        out = {(j, k): v for j in self.skeleton.order for k, v in _REST.items() if k != "twist" or j in self.skeleton.carries}
         out |= {(n, k): 0.0 for n in self.marks for k in "xy"} | {(n, "reach"): 0.0 for n in (*self.skeleton.ends, *self.marks)}
         for p in self.drawings:
             out |= self._drawing(p, self.drawings[p][0], _number)
@@ -245,7 +260,7 @@ class Controls:
 
 
 class Pose(_Mapping):
-    """Some controls' values, `{(joint, "turn" | "swing" | "stretch" | "x" | "y") or (part, ("drawing", name)): number}`. Never changed:
+    """Some controls' values, `{(joint, "turn" | "swing" | "stretch" | "twist" | "x" | "y") or (part, ("drawing", name)): number}`. Never changed:
     every method gives another pose. `figure`: whose own points it means by their names."""
 
     __slots__ = ("_says", "of", "figure")
@@ -301,13 +316,13 @@ class Pose(_Mapping):
             if isinstance(what, tuple) and is_place(what) and isinstance(what[1], str):
                 what = what[0], swapped(what[1], "turn")
             other_way = what == "x" and (to == name or name in self.of.marks) or what[0] == "by x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x")
-            out[to, what] = -v if other_way and not self.of.skeleton.profile else v
+            out[to, what] = -v if what == "twist" or other_way and not self.of.skeleton.profile else v
         return Pose(out, self.of, self.figure)
 
     def __repr__(self) -> str:
         def one(c, v):
             what = "" if c[1] == "turn" else f" {c[1] if isinstance(c[1], str) else ' '.join(map(str, c[1])) if is_place(c[1]) else c[1][1]}"
-            return f"{c[0]}{what} {math.degrees(v):.4g} deg" if c[1] in ("turn", "swing", *_ANGLES) else f"{c[0]}{what} {v:.4g}"
+            return f"{c[0]}{what} {math.degrees(v):.4g} deg" if c[1] in ("turn", "swing", "twist", *_ANGLES) else f"{c[0]}{what} {v:.4g}"
 
         return "<Pose " + ", ".join(one(c, v) for c, v in self._says.items()) + ">"
 

@@ -7,7 +7,7 @@ import numpy as np
 import palladion as P
 
 HERE = Path(__file__).parent
-CUT = {"head": (195, 60, 215, 240), "hair": (540, 15, 350, 285), "tunic": (1050, 30, 240, 335), "arm": (140, 400, 85, 400), "bare": (140, 400, 85, 300), "belt": (315, 420, 235, 80),
+CUT = {"head": (195, 60, 215, 240), "hair": (540, 15, 350, 285), "tunic": (1045, 27.083, 237.083, 332.083), "arm": (140, 400, 85, 400), "bare": (140, 400, 85, 300), "belt": (315, 420, 235, 80),
        "tail": (560, 380, 150, 445), "tail2": (800, 390, 85, 250), "leg": (990, 405, 160, 420), "hand": (1225, 495, 185, 205)}
 DRAWN = {"head": (195, 60), "hair": (540, 15), "tunic": (1050, 30), "arm": (140, 400), "bare": (140, 400), "belt": (320, 420), "tail": (565, 385), "tail2": (800, 390), "leg": (995, 405),
          "hand": (1225, 495)}  # where the drawings of `boy.py`, whose pixels its places are told by, lie on the same sheet
@@ -17,7 +17,9 @@ def painted(name, pixel, at, size):
     """`boy.py`'s own `piece`, from the painted sheet."""
     (x, y, w, h), (x0, y0) = CUT[name], DRAWN[name]
     there = lambda a, b: (at[0] + (a - pixel[0]) * size, at[1] - (b - pixel[1]) * size, 0)  # noqa: E731
-    return P.ImageMobject(HERE / "boy/painted.png", crop=CUT[name], height=h * size).shift(there(x - x0 + w / 2, y - y0 + h / 2)), there
+    own = {"tunic": "boy/painted-tunic.png"}.get(name)  # finer, and painted again with his bare shoulder in the armhole
+    part = P.ImageMobject(HERE / own, height=h * size) if own else P.ImageMobject(HERE / "boy/painted.png", crop=CUT[name], height=h * size)
+    return part.shift(there(x - x0 + w / 2, y - y0 + h / 2)), there
 
 
 def shade(part):
@@ -31,7 +33,8 @@ told = (HERE / "boy.py").read_text().replace("__file__", repr(str(HERE / "boy.py
 head, body = told.split("leg, LEG = piece(")
 exec(compile(head, "boy.py", "exec"))
 piece, dark = painted, shade
-body = body.replace('for gap in list(hair.select(".green")):\n    gap.set_opacity(0)\n', "").replace('fill_color="#db9355"', 'fill_color="#a8603a"').replace('background="#fbf5e6"', 'background="#d9d2bd"').replace("#f4d7b0", "#b99a78")
+BARE = next(line for line in body.splitlines() if line.startswith("tunic.select"))
+body = body.replace('for gap in list(hair.select(".green")):\n    gap.set_opacity(0)\n', "").replace(BARE, "").replace('fill_color="#db9355"', 'fill_color="#a8603a"').replace('background="#fbf5e6"', 'background="#d9d2bd"').replace("#f4d7b0", "#b99a78")
 body = body.replace("lid = P.", """for part in (arm, bare, hand, hair, belt):  # each darkens what of him it lies on
     part.set_shadow(P.Shadow(atop=True, color="#2c1024", opacity=.5, blur=.06, offset=(-.05, -.07)))
 lid = P.""")

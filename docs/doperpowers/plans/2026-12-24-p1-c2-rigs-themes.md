@@ -30,6 +30,8 @@ An agent that writes a film needs figures that act: that stand, turn, walk, reac
 
 **D7. Light takes a figure for bodies, and lies on a net under what bends** (2026-12-24). What goes together is one body: all on one joint, all along one chain, a whole face with its hair. Each is swelled from its outline as it was drawn, a face with a nose, eyes' hollows and cheeks besides. A part a joint carries has its form in its own coordinates. A part that bends names a `RestMesh`, a net of some 100 to 600 triangles moved by the same weights and values as its outline (D2), and its brush marks, grain and heights are read where the drawing lay at rest. Several paths on one chain share a net. A form an author says by hand (`P.Form`) may name joints instead. Gradients, patterns and pictures on a part that bends lie on the same nets, which are made as the package is written, one for each way of bending.
 
+**D8. The drawing of a body goes with the limbs it carries** (2026-12-25; the owner on the painted boy: "rigging is still awkward"). A turn of the body about its back is one number of the joint that carries a pair of limbs, `twist`, in poses and in a walk alike, and the skeleton makes of it how far each shoulder and hip is out of its place. The body's own way of bending, a chain or marks, has a second one added (`trunk.Trunk`, `skin.Added`) whose values are those ways and whose weights say how much of them each point takes: all of it at the joint, none past the edges, the waist between chest and hips. So whatever moves a shoulder, a twist, a shrug or a raised arm, moves the cloth round it by as much, and no arm slides in its armhole. A body seen from the side shows its near side alone; one that faces us has both its shoulders at its edges. The weights are such that a quarter turn doesn't fold the drawing. It costs three columns a figure from the side and six from the front, and an edit to one limb still costs that limb and, where its shoulder goes, the body.
+
 ## What is there
 
 On `c2/face` (above `c3/core-49`); and light on a figure, places in poses, paints that bend and themes on `c2/lit-rigs`, which has `c2/face` and `light-transport`'s and `C2-shapes-svg`'s branches in it.
@@ -40,8 +42,9 @@ On `c2/face` (above `c3/core-49`); and light on a figure, places in poses, paint
 | `posed`, `points`, `pose`, `parts`, `reads` | What these share: points and controls as values, poses, parts that follow, reads at a line of the script |
 | `bend`, `drawings` | Outlines bent by named marks; several drawings of one thing, one shown, bent towards the next |
 | `chain`, `skin` | What bends along joints; what lies on one joint, and one drawing that goes over from one way of bending to another |
+| `trunk` | A body whose drawing goes with the limbs it carries |
 | `skeleton` | Joints that carry one another, two sides from one, figures from the side, hands and feet that reach |
-| `walk`, `stance` | Fourteen ways to walk and run, over hills and up stairs, a gait a step, from one way of standing into another; breathing, and a body that answers its arms |
+| `walk`, `stance` | Fourteen ways to walk and run, over hills and up stairs, toes that stay on the ground, arms that aren't each other's mirror, a gait a step, from one way of standing into another; breathing, and a body that answers its arms |
 | `form`, `face` | A head as a rounded form that turns some 15 to 25 degrees either way; eyes, brows and mouths fitted to a character's marks, twenty-five expressions as poses |
 | `sheet`, `net` | Which shapes of a figure are one body, how each lay as drawn, and the net under those that bend |
 | `light` | Light painted on a part for several places of a lamp, made into numbers that mix (`2026-12-24-c2-light-between.md`) |
@@ -130,6 +133,8 @@ Each says so as it is written, or stays as it was before; none draws a wrong pic
 | `P.Transform(a, card)` whose corners are a token's, in a theme that changes later | Refused, and `ReplacementTransform` named | A morph's outline is made of two fixed ones |
 | `match_style` in an `.animate` chain of a scene whose theme changes; an updater that paints a themed shape | Refused | Rare; `set_fill` with the name says it |
 | A figure whose hand is `{"at": cup.live...}`, copied together with the cup | The copy's hand is on the first cup | `reach(...)` copies right; a place told by an expression keeps what it reads |
+| A figure that faces us walks with shoulders that go apart and together, as one half turned does | Its middle doesn't go round | Which way it is half turned isn't said; a pose's `twist` has it |
+| A body put whole on a joint, `on="chest"` | It goes with the joint and doesn't bend for its limbs | What a joint carries can be anything, a text or a picture that is edited later; on the back's chain it bends |
 | A foot that reaches for a point on a leg as good as straight | It stops short by up to 6 per cent of the leg, as a hand does | What keeps an elbow from snapping |
 
 ## Open
