@@ -411,7 +411,7 @@ void register_many(Registry& r) {
     i.id = group_of(asked);
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {view3d::kManySharesForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
+    i.forms = {view3d::kManySharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
     auto& x = i.exec;
     x.modules = variants();
     for (const auto& m : x.modules)
