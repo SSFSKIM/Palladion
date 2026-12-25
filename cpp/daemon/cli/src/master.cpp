@@ -100,10 +100,10 @@ constexpr std::int64_t kNoClick = media::kFlicksPerSecond / 200;  // over which 
 void with_the_picture(media::Stem& s, const Film::Shot& shot, std::int64_t clock, std::int64_t frame) {
   s.fadeOut = kNoClick;
   s.fadeIn = s.from ? kNoClick : 0;
-  // In a passage it rises or falls with its picture; one that begins or ends inside rises or falls over what is left of it.
-  const std::int64_t risen = clock + (shot.first + shot.in) * frame, falling = clock + (shot.end - shot.out) * frame;
-  if (shot.in) s.fadeIn = std::max(s.fadeIn, std::min(risen - s.start, s.duration));
-  if (shot.out) s.fadeOut = std::max(s.fadeOut, std::min(s.start + s.duration - falling, s.duration));
+  // In a passage it rises or falls with its picture, wherever in it the sound begins or ends.
+  const auto at = [&](std::int64_t f) { return clock + f * frame - s.start; };
+  if (shot.in) s.passage = {{at(shot.first), 0}, {at(shot.first + shot.in), 1}};
+  if (shot.out) s.passage.insert(s.passage.end(), {{at(shot.end - shot.out), 1}, {at(shot.end), 0}});
 }
 
 // One package's part of the plan: a shot's sound, words and clips, placed by the shot's clock. A cut cuts the picture
@@ -456,7 +456,10 @@ std::string sound_key(const Plan& plan, const std::string& file, double loudness
     s += "\n" + plan.digests[i] + " " + std::to_string(plan.stems[i].start) + " " + std::to_string(plan.stems[i].duration) + " " +
          std::to_string(plan.stems[i].fadeOut) + " " + std::to_string(plan.stems[i].from) + " " +
          std::to_string(plan.stems[i].fadeIn) + " " + number17(plan.stems[i].gainDb) + (plan.stems[i].effect ? " effect" : "");
-    for (const media::Stem::Level& l : plan.stems[i].levels) s += " " + std::to_string(l.at) + ":" + number17(l.level);
+    for (const media::Stem::Levels& of : {plan.stems[i].levels, plan.stems[i].passage}) {
+      if (!of.empty()) s += " levels";
+      for (const media::Stem::Level& l : of) s += " " + std::to_string(l.at) + ":" + number17(l.level);
+    }
   }
   return hex_of(ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).bytes);
 }

@@ -163,6 +163,66 @@ def test_what_cannot_be_is_refused(files, seconds):
         s.to_wire()
 
 
+def test_it_waits_where_it_begins_and_begins_where_it_was_told_to(files, seconds):
+    def shown(at, before=lambda lake, s: None, **how):
+        s = P.Scene(fps=60)
+        lake = P.VideoMobject("lake.mp4", **how)
+        before(lake, s)
+        s.add(lake)
+        s.wait(8)
+        return seconds(s, at)
+
+    assert np.allclose(shown([0, .5, 1, 2], loop=True, delay=1), [0, 0, 0, 1], atol=1e-6)
+    assert np.allclose(shown([0, .5, 1, 2], time=2, delay=1), [2, 2, 2, 3])
+    assert np.allclose(shown([0, 1], lambda lake, s: lake.set(time=2)), [2, 3])
+    assert np.allclose(shown([1, 2], lambda lake, s: (s.wait(1), lake.set(time=2))), [2, 3])
+    s = P.Scene(fps=60)  # told while it waits
+    lake = P.VideoMobject("lake.mp4", delay=2)
+    s.add(lake)
+    s.wait(1)
+    s.play(lake.animate(run_time=2, rate_func=P.linear).set(time=2))
+    s.wait(1)
+    assert np.allclose(seconds(s, [.5, 1.5, 2.5, 3, 3.5]), [0, .5, 1.5, 2, 2.5])
+
+
+def test_a_loop_goes_to_a_second_from_where_it_is_in_its_round(files, seconds):
+    s = P.Scene(fps=60)
+    lake = P.VideoMobject("lake.mp4", loop=True)
+    s.add(lake)
+    s.wait(10)
+    s.play(lake.animate(run_time=1, rate_func=P.linear).set(time=3))
+    s.wait(1)
+    assert np.allclose(seconds(s, [9.5, 10, 10.5, 11, 11.5]), [1.5, 2, 2.5, 3, 3.5], atol=1e-6)
+
+
+def test_a_speed_that_changes_while_it_goes_to_a_second_counts_from_there(files, seconds):
+    s = P.Scene(fps=60)
+    lake = P.VideoMobject("lake.mp4")
+    s.add(lake)
+    s.play(lake.animate(run_time=2, rate_func=P.linear).set(time=3), lake.animate(run_time=1).set(speed=0))
+    s.wait(1)
+    assert np.allclose(seconds(s, [0, .5, 1, 1.5, 2, 2.5]), [0, .75, 1.5, 2.25, 3, 3])
+
+
+def test_what_cannot_be_with_a_value_or_an_end_is_refused(files):
+    x = P.ValueTracker(1)
+    for how, before in (({"time": x.get_value()}, None), ({}, x.get_value())):
+        s = P.Scene(fps=60)
+        lake = P.VideoMobject("lake.mp4", **how)
+        if before is not None:
+            lake.set(time=before)
+        s.add(lake)
+        s.play(lake.animate.set(time=3))
+        with pytest.raises(DiagnosticError, match="since an earlier line"):
+            s.to_wire()
+    s = P.Scene(fps=60)
+    lake = P.VideoMobject("lake.mp4")
+    lake.set(speed=2)
+    s.play(P.FadeIn(lake), P.FadeOut(lake).at(lake.end - 1))
+    with pytest.raises(DiagnosticError, match="counts as it was made"):
+        s.to_wire()
+
+
 def test_a_phones_file_is_read_as_it_is(files, seconds):
     phone = P.VideoMobject("phone.mov", height=4)
     m = phone.playing.file.media
@@ -235,6 +295,7 @@ def test_no_sound_is_said_where_it_is_not_at_its_own_speed(files):
         of(speed=.5, sound=False)
         of(speed=0)
         of(1, loop=4)
+        of(1, trim=(1.1, 3.3), loop=2.2)
         of(1)
         s = P.Scene(fps=60)
         lake = P.VideoMobject("lake.mp4")

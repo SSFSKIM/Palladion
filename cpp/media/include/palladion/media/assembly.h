@@ -31,7 +31,8 @@ struct Stem {
         double level = 1;  // a factor
         bool operator==(const Level&) const = default;
     };
-    std::vector<Level> levels = {};   // straight from one to the next, held before the first and after the last; none: 1
+    using Levels = std::vector<Level>;  // straight from one to the next, held before the first and after the last; none: 1
+    Levels levels = {}, passage = {};   // its own, and what a film's passage leaves of its picture: both count
     bool effect = false;              // a sound effect: heard in the mix, and no part of what its gain is worked out from
 };
 

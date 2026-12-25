@@ -30,6 +30,7 @@ _NODES = [(0.5 * (1 + s * x), 0.5 * w) for x, w in ((0.1834346424956498, 0.36268
           for s in (-1, 1)]
 
 
+_BY_A_VALUE = "shows the second that a value says"
 _RAMP = FLICKS_PER_SECOND // 200  # over which a sound comes or goes where its picture does at once
 
 
@@ -114,9 +115,12 @@ class _Clock:
         if not self._is_number(base):
             self._show(self._held(X.lift(base) - p.first) + p.first)
             self._no_clips("speed", self.speed)
-            self.odd = "shows the second that a value says"
+            for _, _, clip in self._changes(self.second):
+                self._refuse(clip, "it shows the second that a value says since an earlier line: change the value")
+            self.odd = _BY_A_VALUE
             return
-        self._show(p.first + self._place(None if p.time is None else float(base) - p.first))
+        said = p.time is not None or base  # or `set(time=)` before the timeline
+        self._show(p.first + self._place(min(max(float(base) - p.first, 0.0), p.length) if said else None))
 
     def _show(self, second) -> None:
         self.footage.value = second if isinstance(self.footage, Footage) else (second, 0.0)
@@ -162,73 +166,89 @@ class _Clock:
         return place if self.playing.loop else min(max(place, 0.0), self.playing.length)
 
     def _place(self, at: float | None):
-        """The seconds into the stretch as an expression of the scene's time, from `at` on, or from the end that its speed leaves."""
+        """The seconds into the stretch as an expression of the scene's time, from `at` on, or from the end that its speed leaves:
+        it plays by itself between the clips that take it to a second, each of which holds from its start until the next."""
+        p, now, goes = self.playing, X.time(), self._changes(self.second)
+        self._check_end(goes)
+        self.shown: list[tuple[int, X.Expr]] = []  # what is shown from these moments on
+        place = at if at is not None else p.length if self._speed(self._when(self.begins)) < 0 else 0.0
+        t = 0
+        for k, (start, end, clip) in enumerate(goes):
+            if start > t:
+                place = self._plays(t, start, place)
+            target, s = self._target(clip), _seconds(start)
+            place = place % p.length if p.loop else place  # from its round
+            if isinstance(target, X.Expr):  # by a value from here on
+                self._no_clips("speed", self.speed, start)
+                if k + 1 < len(goes):
+                    self._refuse(goes[k + 1][2], "it shows the second that a value says since an earlier line: change the value")
+                self.odd = self.odd or _BY_A_VALUE
+                then = self._held(target - p.first)
+                if end > start:
+                    r = self._rate(clip, X.minimum(X.maximum((now - s) / _seconds(end - start), 0.0), 1.0))
+                    then = self._held(X.lift(place)) * (1 - r) + then * r
+                self.shown.append((start, then))
+                break
+            to = min(max(target - p.first, 0.0), p.length)
+            t = start
+            if end > start:
+                t = end if k + 1 == len(goes) else min(end, goes[k + 1][0])
+                goes_on = lambda q, place=place, to=to, clip=clip: place + (to - place) * self._rate(clip, q)  # noqa: E731
+                self.shown.append((start, self._held(goes_on((now - s) / _seconds(end - start)))))
+                to = to if t == end else float(goes_on(X.lift((t - start) / (end - start))))
+            place = to  # and plays on from there
+        else:
+            self._plays(t, None, place)
+        out = self.shown[0][1]
+        for a, e in self.shown[1:]:
+            out = X.where(now >= _seconds(a) - 1e-9, e, out)
+        return out
+
+    def _plays(self, a: int, b: int | None, place: float) -> float:
+        """It plays by itself in [a, b) from `place` on, and is at the place given back then."""
         p, now = self.playing, X.time()
-        fast, goes = self._changes(self.speed), self._changes(self.second)
-        if self.handle is not None and "_end_asked" in vars(self.handle) and (fast or goes):
-            c = (fast or goes)[0][2]
-            file, line = self.handle._end_asked[:2]
-            self._refuse(c, f"it is played at another speed or from another second here, and its .end is asked for at {file}:{line}, which "
-                         "counts at the speed it was made with: say the moment by the animation that should end it")
-        ends = sorted({t for start, end, _ in (*fast, *goes) for t in (start, end) if t > self.begins} | {self.begins})
-        place = at
-        if place is None:
-            place = p.length if self._speed(self._when(self.begins)) < 0 else 0.0
-        pieces, k = [], 0
-        while k < len(ends):
-            a, b = ends[k], ends[k + 1] if k + 1 < len(ends) else None
-            going = next((c for start, end, c in goes if start <= a and (end > a or start == end == a)), None)
-            s = _seconds(a)
-            if going is not None:
-                start, end = self.moments._span(going)
-                target = self._target(going)
-                if isinstance(target, X.Expr):  # by a value from here on
-                    self.odd = self.odd or "shows the second that a value says"
-                    self._no_clips("speed", self.speed, start)
-                    then = self._held(target - p.first)
-                    if end > start:
-                        q = X.minimum(X.maximum((now - s) / _seconds(end - start), 0.0), 1.0)
-                        r = self._rate(going, q)
-                        then = self._held(place) + (then - self._held(place)) * r
-                    pieces.append((a, then))
-                    if any(c is not going and first >= end for first, _, c in goes):
-                        self._refuse(next(c for first, _, c in goes if c is not going and first >= end),
-                                     "it shows the second that a value says since an earlier line: change the value")
-                    break
-                to = min(max(target - p.first, 0.0), p.length)
-                if end == start:
-                    place = to
-                    goes = [g for g in goes if g[2] is not going]
-                    continue  # and plays on from there
-                pieces.append((a, self._held(self._kept(place) + (to - place) * self._rate(going, (now - s) / _seconds(end - start)))))
-                place, k = to, k + 1
-                continue
-            v0, v1 = self._speed(self._when(a)), None if b is None else self._speed(self._when(b, "left"))
-            moving = any(start < (b or a + 1) and end > a and end > start for start, end, _ in fast)
-            if not moving:
-                line = place + v0 * (now - s)
-                pieces.append((a, self._held(line)))
-                if v0 == 1.0:
+        if a < self.begins:  # not yet
+            self.shown.append((a, self._held(X.lift(place))))
+            if b is not None and b <= self.begins:
+                return place
+            a = self.begins
+        fast = self._changes(self.speed)
+        cuts = [a, *sorted({t for start, end, _ in fast for t in (start, end) if a < t and (b is None or t < b)}), b]
+        k = 0
+        while k + 1 < len(cuts):
+            a, b = cuts[k], cuts[k + 1]
+            s, v0, v1 = _seconds(a), self._speed(self._when(a)), None if b is None else self._speed(self._when(b, "left"))
+            k += 1
+            if not any(start < (a + 1 if b is None else b) and end > a and end > start for start, end, _ in fast):
+                self.shown.append((a, self._held(place + v0 * (now - s))))
+                if abs(v0 - 1) < 1e-9:
                     self.pieces.append((a, b, place))
                 elif v0 and (p.loop or 0 < place < p.length or (place == 0) == (v0 > 0)):
                     self.odd = self.odd or f"plays at {v0:.3g} times its speed"
-                if b is None:
-                    break
-                place, k = self._kept(place + v0 * _seconds(b - a)), k + 1
+                if b is not None:
+                    place = self._kept(place + v0 * _seconds(b - a))
                 continue
             turn = None if p.loop or v0 * v1 >= 0 else self._turns(a, b, v0)
             if turn is not None and a < turn < b:
-                ends.insert(k + 1, turn)
+                cuts.insert(k, turn)
                 b = turn
             length = _seconds(b - a)
-            run = length * sum(w * self._speed(self._when(a + round((b - a) * x))) for x, w in _NODES)
             t = X.minimum(now, _seconds(b)) - s
-            pieces.append((a, self._held(place + t * sum(w * self._speed(_When(s + t * x)) for x, w in _NODES))))
-            place, k = self._kept(place + run), k + 1
-        out = pieces[0][1]
-        for a, e in pieces[1:]:
-            out = X.where(now >= _seconds(a) - 1e-9, e, out)
-        return out
+            self.shown.append((a, self._held(place + t * sum(w * self._speed(_When(s + t * x)) for x, w in _NODES))))
+            place = self._kept(place + length * sum(w * self._speed(self._when(a + round((b - a) * x))) for x, w in _NODES))
+        return place
+
+    def _check_end(self, goes: list) -> None:
+        """Refuses an `.end` that was asked for and isn't where it was said to be."""
+        if self.handle is None or "_end_asked" not in vars(self.handle):
+            return
+        file, line = self.handle._end_asked[:2]
+        why = (f"it is played at another speed or from another second than it was made with, and its .end is asked for at {file}:{line}, which "
+               "counts as it was made: give VideoMobject the speed= and the time=, or say the moment by the animation that should end it")
+        for _, _, clip in (*self._changes(self.speed), *goes):
+            self._refuse(clip, why)
+        if self.speed.base("value")[0] != self.playing.speed or self.second.base("value")[0] != (self.playing.time or 0):
+            raise DiagnosticError("MANIM_FORM_UNSUPPORTED", f"{self.playing.file.name!r}: {why}", file, line)
 
     def _when(self, flicks: int, side: str = "now") -> _When:
         return _When(_seconds(flicks), flicks, side)

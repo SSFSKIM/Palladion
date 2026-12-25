@@ -220,12 +220,14 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
     struct Part {  // of a file, where it plays
         int64_t start = 0, from = 0, count = 0, in = 0, out = 0;
         double gain = 1;
-        std::vector<std::pair<int64_t, double>> levels;
-        double level(int64_t k) const {
+        using Levels = std::vector<std::pair<int64_t, double>>;
+        Levels levels, passage;
+        double level(int64_t k) const { return at(levels, k) * at(passage, k); }
+        static double at(const Levels& levels, int64_t k) {
             const auto after = std::ranges::upper_bound(levels, k, {}, &std::pair<int64_t, double>::first);
             if (after == levels.begin()) return levels.empty() ? 1 : after->second;
-            const auto& [at, was] = *std::prev(after);
-            return after == levels.end() ? was : was + (after->second - was) * double(k - at) / double(after->first - at);
+            const auto& [then, was] = *std::prev(after);
+            return after == levels.end() ? was : was + (after->second - was) * double(k - then) / double(after->first - then);
         }
     };
     std::vector<Part> parts;
@@ -237,6 +239,7 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
         p.count = held - p.from;
         if (s.duration > 0) p.count = std::min(p.count, sampleOf(s.duration));
         for (const Stem::Level& l : s.levels) p.levels.emplace_back(sampleOf(l.at), l.level);
+        for (const Stem::Level& l : s.passage) p.passage.emplace_back(sampleOf(l.at), l.level);
         out->played.push_back(double(p.count) / kMixRate);
         parts.push_back(std::move(p));
     }
@@ -260,10 +263,10 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
                     double g = p.gain;
                     if (k < p.in) g *= (double(k) + 0.5) / double(p.in);
                     if (p.count - k <= p.out) g *= (double(p.count - k) - 0.5) / double(p.out);
-                    return p.levels.empty() ? g : g * p.level(k);
+                    return g * p.level(k);
                 };
                 play(0, faded, fade);
-                if (p.levels.empty()) play(faded, fading, [g = float(p.gain)](int64_t) { return g; });
+                if (p.levels.empty() && p.passage.empty()) play(faded, fading, [g = float(p.gain)](int64_t) { return g; });
                 else play(faded, fading, fade);
                 play(fading, p.count, fade);
             }

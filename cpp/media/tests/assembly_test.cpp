@@ -384,6 +384,11 @@ TEST_F(Assembly, AStemFollowsItsLevels) {
     std::string error;
     ASSERT_TRUE(mix({s, again}, 4 * kS, {}, &m, &error)) << error;
     const auto near = [&](double seconds, double want) { EXPECT_NEAR(m.samples[size_t(seconds * 48000)], 0.5 * want, 2e-3) << seconds; };
+    again.passage = {{0, 0}, {kS, 1}}, again.levels = {{0, 0.5}};
+    Mix rising;
+    ASSERT_TRUE(mix({again}, 4 * kS, {}, &rising, &error)) << error;
+    EXPECT_NEAR(rising.samples[size_t(2.5 * 48000)], 0.5 * 0.25, 2e-3);
+    EXPECT_NEAR(rising.samples[size_t(3.5 * 48000)], 0.5 * 0.5, 2e-3);
     near(0.2, 1), near(0.5, 1), near(0.75, 0.625), near(1, 0.25), near(1.25, 0.25), near(1.9, 0.25), near(2.5, 1);
 }
 
