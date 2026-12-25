@@ -24,9 +24,9 @@ using V = std::array<double, 3>;
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
   if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
 
-/// A floor at -1 of y, which the camera, along -z, sees from above; and what stands about it.
+/// A floor, which the camera, along -z, sees from above; and what stands about it.
 struct Room : eval::test::Package {
-  static constexpr double kFloor = -1;
+  static constexpr double kFloor = -.6;
   std::uint32_t block(V at, V half, V color, double metal, double rough, V glow = {}) {
     std::vector<double> p;
     for (int k = 0; k < 8; ++k)
@@ -48,7 +48,7 @@ struct Room : eval::test::Package {
   std::uint32_t floor(double rough) { return block({0, kFloor - .5, 0}, {6, .5, 6}, {1, 1, 1}, 1, rough); }
   Room() {
     const auto eye = camera();
-    base(eye, P::Translation, constant({0, 2, 8})), base(eye, P::ExposureEv100, constant({0}));
+    base(eye, P::Translation, constant({0, .4, 6})), base(eye, P::ExposureEv100, constant({0}));
     const auto sky = light(0, S::LightKind::Sky), fill = light(0, S::LightKind::Fill);
     base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.4, .5, .6})), base(sky, P::GroundColor, constant({.3, .3, .3}));
     base(sky, P::Illuminance, constant({.6})), base(fill, P::Illuminance, constant({.2}));
@@ -81,8 +81,8 @@ const std::string kMany = mirror_group(kMirrorQualities[3]);
 TEST(MirrorGpu, AMirrorShowsAThingAsItStandsBehindIt) {
   PLD_MIRROR_OPEN(dev);
   Room room, behind;
-  room.floor(.02), room.block({-1.2, 0, 0}, {.6, .5, .5}, {0, 0, 0}, 0, 1, kGlow);
-  behind.block({-1.2, 2 * Room::kFloor, 0}, {.6, .5, .5}, {0, 0, 0}, 0, 1, kGlow);
+  room.floor(.02), room.block({-.8, -.1, 0}, {.6, .3, .3}, {0, 0, 0}, 0, 1, kGlow);
+  behind.block({-.8, 2 * Room::kFloor + .1, 0}, {.6, .3, .3}, {0, 0, 0}, 0, 1, kGlow);
   const auto shown = room.open(), there = behind.open();
   ASSERT_TRUE(shown && there);
   const Picture got = picture(*dev, shown), want = picture(*dev, there);
@@ -122,7 +122,7 @@ TEST(MirrorGpu, WithNothingInTheWayTheRaysChangeNothing) {
 TEST(MirrorGpu, FewRaysShowWhatManyDo) {
   PLD_MIRROR_OPEN(dev);
   Room room;
-  room.floor(.3), room.block({-1.2, 0, 0}, {.6, .5, .5}, {0, 0, 0}, 0, 1, kGlow), room.block({1.2, 0, 1}, {.5, .8, .5}, {.1, .3, .6}, 0, .3), room.block({0, 0, -2}, {.3, 1, .3}, {.9, .7, .3}, 1, .2);
+  room.floor(.3), room.block({-1, .1, 0}, {.5, .4, .4}, {0, 0, 0}, 0, 1, kGlow), room.block({1, .1, .5}, {.4, .6, .4}, {.1, .3, .6}, 0, .3), room.block({0, .4, -2}, {.3, .9, .3}, {.9, .7, .3}, 1, .2);
   room.base(room.light(), P::Illuminance, constant({1}));
   const auto scene = room.open();
   ASSERT_TRUE(scene);
@@ -131,6 +131,7 @@ TEST(MirrorGpu, FewRaysShowWhatManyDo) {
   // Grain that is as fine as a pixel, and what is left of it over 8 x 8, where it would be a patch.
   const auto off = [&](const Picture& p) {
     double fine = 0, patch = 0, worst = 0;
+    std::size_t at_x = 0, at_y = 0;
     std::uint32_t blocks = 0;
     for (std::size_t y = 0; y + 8 <= kHigh; y += 8)
       for (std::size_t x = 0; x + 8 <= kWide; x += 8) {
@@ -142,14 +143,17 @@ TEST(MirrorGpu, FewRaysShowWhatManyDo) {
               const double e = double(p[at]) - many[at];
               sum[c] += e, fine += e * e;
             }
-        for (const double s : sum) patch += s * s / 4096, worst = std::max(worst, std::abs(s) / 64);
+        for (const double s : sum) {
+          patch += s * s / 4096;
+          if (std::abs(s) / 64 > worst) worst = std::abs(s) / 64, at_x = x, at_y = y;
+        }
         ++blocks;
       }
-    return std::array{std::sqrt(fine / (192. * blocks)), std::sqrt(patch / (3. * blocks)), worst};
+    return std::array{std::sqrt(fine / (192. * blocks)), std::sqrt(patch / (3. * blocks)), worst, double(at_x), double(at_y)};
   };
   for (const auto& [how, quality, fine, patch, worst] : {std::tuple{"a film's", 0, 1.5, .4, 4.}, {"a still picture's", 1, 1.2, .3, 3.}, {"a quick look's", 2, 2.5, .8, 8.}}) {
-    const auto [f, p, w] = off(picture(*dev, scene, mirror_group(kMirrorQualities[quality])));
-    std::printf("[mirror] %-18s %.2f codes by the pixel, %.2f by 8 x 8, %.2f at worst\n", how, f, p, w);
+    const auto [f, p, w, x, y] = off(picture(*dev, scene, mirror_group(kMirrorQualities[quality])));
+    std::printf("[mirror] %-18s %.2f codes by the pixel, %.2f by 8 x 8, %.2f at worst at %.0f, %.0f\n", how, f, p, w, x, y);
     EXPECT_LE(f, fine) << how;
     EXPECT_LE(p, patch) << how;
     EXPECT_LE(w, worst) << how;
@@ -161,11 +165,11 @@ TEST(MirrorGpu, TheSameBytesWhoeverDraws) {
   PLD_MIRROR_OPEN(dev);
   Room room;
   room.floor(.25);
-  const auto mover = room.block({-1.2, 0, 0}, {.6, .5, .5}, {.7, .2, .1}, 0, .4), pane = room.block({1, .2, 1}, {.5, .6, .1}, {.3, .5, .8}, 0, .3);
+  const auto mover = room.block({-1.2, .1, 0}, {.6, .5, .5}, {.7, .2, .1}, 0, .4), pane = room.block({1, .2, 1}, {.5, .6, .1}, {.3, .5, .8}, 0, .3);
   room.base(pane, P::Opacity, constant({.5}));
   const auto slide = room.frames(16);
   room.t().root = slide;
-  room.tween(mover, P::Translation, slide, constant({-1.2, 0, 0}), constant({.4, .3, 1}));
+  room.tween(mover, P::Translation, slide, constant({-1.2, .1, 0}), constant({.4, .3, 1}));
   const auto scene = room.open();
   ASSERT_TRUE(scene);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
