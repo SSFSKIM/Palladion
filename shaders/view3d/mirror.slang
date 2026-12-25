@@ -13,7 +13,7 @@
 //   csOver   three times: a pixel's mean with those of its surface about it, 1, 2 and 4 pixels apart
 //
 // What a ray meets is lit as the view has it where the view shows that place, and by rays of its own elsewhere. A pixel's
-// rays are the same in every frame. Each has a moment of the shutter to itself.
+// rays are the same wherever the camera stands still. Each has a moment of the shutter to itself.
 #define VIEW_AROUND
 #include "scene_types.slang"
 #include "half16.slang"
@@ -43,7 +43,7 @@ struct MirrorFrame {
                        // of a copied one is; and where the draws of a structure that begins with it are, the second first
     float seen;        // codes of 255: a surface that is less certain than this sends more rays
     uint times;        // how often such a one stands in the list at most, by how many times that it is off
-    uint set;          // of the row of rays' numbers, which another frame's has another place in
+    uint set;          // which place in the row of rays' numbers the frame's begin at
     uint pad0, pad1, pad2;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.

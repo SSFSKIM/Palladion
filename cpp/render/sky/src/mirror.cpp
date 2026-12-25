@@ -128,6 +128,17 @@ const view3d::FrameData& view_of(const void* frame) {
   if (!view) throw std::invalid_argument("sky mirror: the frame context holds no view");
   return *view;
 }
+// Other numbers for each place that a camera stands in, so that grain is another one from frame to frame while it moves, which the
+// eye averages; and the same where it rests, whatever the shutter, where what is still would else shimmer.
+U set_of(const scene::CameraStep& c) {
+  std::array<float, 18> words;
+  std::ranges::copy(c.view_from_world, words.begin());
+  words[16] = c.vertical_fov, words[17] = c.ortho_height;
+  const auto bytes = std::as_bytes(std::span(words));
+  U out;
+  std::memcpy(&out, ir::blake3({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}).bytes.data(), sizeof out);
+  return out;
+}
 // Where what follows a MirrorFrame begins, in bytes.
 struct Places {
   std::size_t takes = 0, things = 0, bytes = 0;  // `takes`: 0 for none
@@ -167,7 +178,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   const Places at = places(n, view);
   std::byte* to = c.stream[Values].data();
   MirrorFrame f{};
-  f.first = q.first, f.own = q.own, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times, f.set = 0;
+  f.first = q.first, f.own = q.own, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times, f.set = set_of(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)]);
   f.mask = moments_of(step, U(scene::scene3_steps(d)), n.params[kWhole].u != 0);
   f.reach = n.params[kReach].f[0];
   f.room = U(c.sizes.output_bytes[0][view3d::MirrorRest] / view3d::kMirrorBytes), f.list = U((c.sizes.slots[Own] - kOwnHead) / 8);
