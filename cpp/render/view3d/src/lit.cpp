@@ -117,7 +117,8 @@ namespace {
 // lamps_of.slang's.
 struct Round {  // LitRound there
   Bytes rest = 0, part = 0, a = 0, b = 0;  // an address, handles; 0: all of it arrives
-  U room = 0, pad = 0;                     // records of the first
+  U room = 0, size = 0;                    // records of the first; the picture's, width | height << 16
+  Bytes knots = 0;                         // an address; 0: the textures have every pixel's
 };
 struct Lit {
   Bytes camera = 0;
@@ -150,8 +151,10 @@ constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare
 
 void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> components, U stage) {
   if (port >= node.inputs.size()) return;  // engine.lit3d.wide's has no fifth
-  for (U e = 0; e < node.inputs[port].size(); ++e)
+  for (U e = 0; e < node.inputs[port].size(); ++e) {
     for (const U component : components) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), component), gpu::Access::Read, stage});
+    if (node.inputs[port][e].form == kKnottedForm) pass.uses.push_back({SlotRef::input(port, std::int32_t(e), AroundKnots), gpu::Access::Read, stage});
+  }
 }
 }  // namespace
 
@@ -257,7 +260,11 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   const auto bytes_of = [&](U at) { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + at].slot].bytes; };
   const auto round = [&](U port, U k) {
     const U rest = use(port, k, AroundRest);
-    return Round{e.address(rest), e.handle(use(port, k, AroundLightPart)), e.handle(use(port, k, AroundA)), e.handle(use(port, k, AroundB)), U(bytes_of(rest) / kAroundBytes)};
+    const U light = use(port, k, AroundLightPart);
+    const auto& of = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + light].slot];
+    const bool knotted = std::ranges::contains(c.tmpl.uses, SlotRef::input(port, std::int32_t(k), AroundKnots), &UseTemplate::slot);
+    return Round{e.address(rest), e.handle(light), e.handle(use(port, k, AroundA)), e.handle(use(port, k, AroundB)), U(bytes_of(rest) / kAroundBytes),
+                 of.texture.width | of.texture.height << 16, knotted ? e.address(use(port, k, AroundKnots)) : 0};
   };
   const auto shares = [&](U port, U first, U nodes) {  // no more than `refusal` lets by
     LampShares out;
@@ -316,6 +323,10 @@ void register_lit_kind(Registry& r) {
   b = a, b.name = "open 2";
   others.name = "rest", others.kind = gpu::SlotKind::Bytes, others.record_bytes = kAroundBytes, others.defined_by = "light";
   require(r.add_form({.id = kAroundForm, .components = {first, a, b, others}, .rounding = "", .lies_as_inputs = true}, &error));
+  Component knots;
+  knots.name = "knots", knots.kind = gpu::SlotKind::Bytes, knots.record_bytes = 16;
+  first.defined_by = a.defined_by = b.defined_by = others.defined_by = "knots";
+  require(r.add_form({.id = kKnottedForm, .components = {first, a, b, others, knots}, .rounding = "", .lies_as_inputs = true}, &error));
   Component made;
   made.name = "first", made.format = gpu::Format::RGBA32Uint, made.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
   Component made_others;

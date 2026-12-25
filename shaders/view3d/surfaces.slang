@@ -64,13 +64,14 @@ uint2 packK(float depth, float3 flat, uint count) { return uint2(asuint(depth), 
 uint2 packS(float3 normal, uint samples, uint at, bool lit, uint triangle) {
     return uint2(octahedral(normal, 11) | samples << 22 | at << 26 | (lit ? 1u << 29 : 0u), triangle);
 }
+bool isLit(uint2 s) { return (s.x >> 29 & 1u) != 0u; }
 Surface unpackSurface(uint2 k, uint2 s, uint index) {
     Surface o;
     o.depth = asfloat(k.x);
     o.flat = fromOctahedral(k.y, 14);
     o.normal = fromOctahedral(s.x, 11);
     o.samples = s.x >> 22 & 15u;
-    o.lit = (s.x >> 29 & 1u) != 0u;
+    o.lit = isLit(s);
     const uint at = s.x >> 26 & 7u;
     float2 sum = 0.0;
     [ForceUnroll] for (uint i = 0; i < 4; ++i)
