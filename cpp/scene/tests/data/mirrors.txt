@@ -56,6 +56,8 @@
 # C4 (schema 64): a scene's finish is written of the opening, and takes what is fixed to the frame out of the steps (finish.h,
 # which both use; writer.cpp run and layered, description.cpp take_over_finish). Its numbers are read as the frame opens.
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
+# C3 read (layers ordered by name): the comment at paint()'s apart(i) alone, changed alike in writer.cpp; what is written is
+# the same.
 # C3 (schema 68; N1's read of it is owed): a snapshot of a scene with a ColorScale is refused by name, and nothing else of the file
 # changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
 frame_snapshot.cpp	89b98af74ac0956fba2824f4b5432055
@@ -108,8 +110,10 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # that they are for is in the memo's key.
 # C12-densities read (schema 53): a snapshot refuses a Density by name, whose colour and strength are read at the opening
 # (varies.cpp takes read_at_opening from there); the description's oracle alone holds the writer to one.
+# C3 read (c3/formula-speed): the strokes of one formula keep their samplings together, each found by the values, the exponent
+# and the cuts it was made of, as before; the memo's key names the same three.
 # C2 read (schema 66): of a node with time of its own those runs are of that time (ReadsAhead::node), and the memo's key asks
 # for them at it.
-run_geometry	0c5665f0e428a7769da03d1ffd7d93f1
+run_geometry	ac5cead816e11b8ff351704594d401a1
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

@@ -399,17 +399,25 @@ struct SourcePrep {
   // same bits takes it again; any other samples and replaces it. The slot holds the
   // sampling only: what run_geometry does with it after (morph, warp, trim, dash,
   // bounds) runs at every use, and the snapshot cuts it to the view at every draw
-  // (drawn_path), never here. A source keeps one entry. The lock covers the lookup and
+  // (drawn_path), never here. A source keeps one entry; those of one formula, drawn by several
+  // strokes, keep theirs together (Preparer::shared_curves), so that a frame samples it once. The lock covers the lookup and
   // the store, never the sampling, so instants on several threads sample in parallel;
   // with different values they may replace each other's entry (time only: each gets
   // its own values' sampling).
   struct TimedCuts;
   struct LastSampling {
+    struct Kept {
+      int exponent = 0;
+      std::vector<double> values;  // the instant's
+      std::shared_ptr<const TimedCuts> cuts;  // it is cut as, or none
+      Sampling sampling;
+      std::uint64_t used = 0;
+    };
     std::mutex mutex;
-    int exponent = 0;
-    std::vector<double> values;  // the instant's
-    std::shared_ptr<const TimedCuts> cuts;  // it is cut as, or none
-    Sampling sampling;           // no path until the first
+    std::size_t sources = 1;  // that keep theirs here
+    std::uint64_t uses = 0;
+    std::vector<Kept> kept;
+    const Kept& latest() const { return *std::ranges::max_element(kept, {}, &Kept::used); }
   };
   std::shared_ptr<LastSampling> last;
   /// Where a curve that moves is cut (plot.h cut_curve), once for a run of frames (ReadsAhead): for all that its

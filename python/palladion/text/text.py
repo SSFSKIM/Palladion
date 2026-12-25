@@ -50,9 +50,11 @@ given.
 
 from __future__ import annotations
 
+import math
 import warnings
 from dataclasses import replace
 from functools import partial
+from numbers import Real
 
 from palladion.core import Text as CoreText
 from palladion.core import TextStyle
@@ -60,6 +62,7 @@ from palladion.expr import call_site
 from palladion.glyphs.parts import GlyphSelection, Ref, TypesetGlyph, copy_ran
 from palladion.glyphs.typeset import GlyphTypeset
 from palladion.mobject.style import apply_style
+from palladion.mobject.values import is_expr
 from palladion.theme.colors import Color
 from palladion.theme.default import current_theme
 from palladion.theme.fonts import Font, font_of, weight_number
@@ -80,7 +83,7 @@ class FontWeightWarning(UserWarning):
 
 
 def text_style(font_size: float, font="", weight=NORMAL, slant: str = NORMAL, line_spacing: float = -1, *,
-               features: dict[str, int] | None = None) -> TextStyle:
+               letter_spacing: float = 0, features: dict[str, int] | None = None) -> TextStyle:
     """The face a text is set in, from what its author gives; no `font` is the theme's. An author's own font
     takes those of `features` that it has and says nothing of."""
     weight = weight_number(weight)
@@ -92,10 +95,22 @@ def text_style(font_size: float, font="", weight=NORMAL, slant: str = NORMAL, li
     if features and not face.is_linked:
         face = face.with_features(features)
     family, weight, italic, lacks = face.setting(
-        weight, slant, font_size, None if line_spacing in (-1, .3) else (1 + line_spacing) * _SIZE_PER_EM)
+        weight, slant, font_size, None if line_spacing in (-1, .3) else (1 + line_spacing) * _SIZE_PER_EM,
+        spacing_of(letter_spacing))
     if lacks:
         warnings.warn_explicit(FontWeightWarning(lacks), FontWeightWarning, *call_site())
     return TextStyle(font_family=family, font_size=font_size * EM_PER_FONT_SIZE, weight=weight, italic=italic)
+
+
+_RESPACED = ": the letters of a text are set once: P.Transform(text, P.Text(words, letter_spacing=.2)) moves them apart on screen"
+
+
+def spacing_of(value) -> float:
+    """`letter_spacing` as an author gives it."""
+    if isinstance(value, bool) or not isinstance(value, Real) or not (value > -1 and math.isfinite(value)):
+        raise ValueError("letter_spacing is what is added between two letters, in em of its size: .05 sets them a little further "
+                         f"apart, -.02 nearer, and 0 is as the face has them, not {value!r}" + (_RESPACED if is_expr(value) else ""))
+    return float(value)
 
 
 class TextGlyph(TypesetGlyph):
@@ -137,7 +152,9 @@ class Text(GlyphTypeset):
     `font` is "serif", "sans-serif" or "monospace", a font file, a folder of one typeface's files, or
     `P.Font(...)`; `P.set_theme(font=...)` gives every text one. `weight` is a name or, of a variable font,
     any number: P.BOLD is 700. `line_spacing` is Manim's: how much further than the type's size the next line stands, of that
-    size; .3 where it is left out. `align` says how the lines stand to one another: "left", "center" or "right".
+    size; .3 where it is left out. `letter_spacing` is what is added between letters, in em of the type's size: .05 for small or
+    all-capital type, -.02 for large. Kerning stays; letters so set are not joined (an "ffi" is three).
+    `align` says how the lines stand to one another: "left", "center" or "right".
 
     `t2c`, `t2w`, `t2s`, `t2f` and `t2g` give parts of the text a colour, a weight, a slant, a font or a gradient: by
     their words, wherever they stand in it, or by their characters, spaces counted, as a slice. `gradient=` runs over the whole text.
@@ -156,8 +173,8 @@ class Text(GlyphTypeset):
                  "out of what a later animation acts on, use a VGroup of the letters wanted")
 
     def __init__(self, text: str, *, font_size: float = 48, color=None, font="", weight=NORMAL, slant=NORMAL,
-                 line_spacing: float = -1, align: str | None = None, t2c=None, t2w=None, t2s=None, t2f=None, t2g=None,
-                 gradient=None, disable_ligatures: bool = False, tab_width: int = 4, z_index: float = 0,
+                 line_spacing: float = -1, letter_spacing: float = 0, align: str | None = None, t2c=None, t2w=None, t2s=None,
+                 t2f=None, t2g=None, gradient=None, disable_ligatures: bool = False, tab_width: int = 4, z_index: float = 0,
                  key: str | None = None, glyph_trim_mode: str = "proportion", shadow=None, glow=None, blend: str = "normal",
                  brightness=1, **manim):
         for name in _LONG.keys() & manim.keys():
@@ -183,11 +200,12 @@ class Text(GlyphTypeset):
         for words, one in _pairs("t2c", t2c):
             paints += [Paint(a, b, color=one) for a, b in spans(words, text)]
         self._make(text, styles, paints, font_size=font_size, color=color, font=font, weight=weight, slant=slant,
-                   line_spacing=line_spacing, align=align, disable_ligatures=disable_ligatures, z_index=z_index,
-                   key=key, glyph_trim_mode=glyph_trim_mode, effects=(shadow, glow, blend, brightness), manim=manim)
+                   line_spacing=line_spacing, letter_spacing=letter_spacing, align=align,
+                   disable_ligatures=disable_ligatures, z_index=z_index, key=key, glyph_trim_mode=glyph_trim_mode,
+                   effects=(shadow, glow, blend, brightness), manim=manim)
 
     def _make(self, text: str, styles=(), paints=(), marks=(), *, font_size, color, font, weight, slant, line_spacing,
-              align, disable_ligatures, z_index, key, glyph_trim_mode, effects, manim) -> None:
+              letter_spacing, align, disable_ligatures, z_index, key, glyph_trim_mode, effects, manim) -> None:
         """Its node, and what its parts say (`palladion.text.ranges`)."""
         noun = type(self).__name__
         style = {name: manim.pop(name) for name in _STYLE & manim.keys()}
@@ -203,10 +221,11 @@ class Text(GlyphTypeset):
                              + (": no line is stretched to fill its width" if isinstance(align, str) and align.startswith("just") else ""))
         if disable_ligatures:
             font = _face_of(font, True)
-        face = text_style(font_size, font, weight, slant, line_spacing)
+        spacing = spacing_of(letter_spacing)
+        face = text_style(font_size, font, weight, slant, line_spacing, letter_spacing=spacing)
         own, said = face.font_family, None
         if styles or paints or marks or align is not None:
-            said = Parts(text, Style(_face_of(font, False), weight_number(weight), slant), styles, paints, marks)
+            said = Parts(text, Style(_face_of(font, False), weight_number(weight), slant, spacing=spacing), styles, paints, marks)
             runs, lacks = said.runs(font_size)
             for lack in lacks:
                 warnings.warn_explicit(FontWeightWarning(lack), FontWeightWarning, *call_site())
@@ -222,7 +241,7 @@ class Text(GlyphTypeset):
             self.set_style(**style)
         if z_index:
             self.z_index = z_index
-        self.line_spacing = line_spacing
+        self.line_spacing, self._letter_spacing = line_spacing, spacing
         if said is not None and said.painted and self._has_source_glyphs():
             src, items = Bytes(text), self._ask_structure().items
             if apart := said.ligatures(items, src):  # a glyph over letters of two colours is set as two
@@ -236,6 +255,15 @@ class Text(GlyphTypeset):
                 if opacity is not None:
                     letter.set_opacity(opacity)
         self._first_effects(*effects)
+
+    @property
+    def letter_spacing(self) -> float:
+        """What stands between its letters more than their face puts there, in em."""
+        return self._letter_spacing
+
+    @letter_spacing.setter
+    def letter_spacing(self, value) -> None:
+        raise AttributeError(f"{self._typeset_label()}.letter_spacing = {value!r}{_RESPACED}")
 
     def _own_parts(self) -> list:
         """Its members, where they are not its letters (`_PARTS`)."""

@@ -69,7 +69,7 @@ def _changes(item) -> tuple:
     of = ("place",) if isinstance(item, (Rotate, Rotating, MoveAlongPath)) else ("look", "place")
     if isinstance(item, AnimationBuilder):
         views = item._views.views.values()
-        if any(v._paint for v in views) != (moves := any(v._ops or v._values for v in views)):
+        if any(v._paint or v.__dict__.get("_cast_ends") for v in views) != (moves := any(v._ops or v._values for v in views)):
             of = ("place",) if moves else ("look",)
     tracker = vars(item).get("tracker")
     return {id(m): m for m in reachable([*_touched(item), *([] if tracker is None else [tracker])])}, of
