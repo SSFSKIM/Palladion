@@ -160,7 +160,7 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
       if (!pool[21].i) pool[21] = g.image(W, H, f16);
       pool[22] = g.image(tw, th, f32), pool[23] = g.image((W + 1) / 2, (H + 1) / 2, f16), pool[24] = g.image((W + 1) / 2, (H + 1) / 2, f16), pool[25] = g.image((W + 3) / 4, (H + 3) / 4, f16), pool[26] = g.image((W + 3) / 4, (H + 3) / 4, f16);
       lists = g.buffer(128 + 20 * tw * th), goes = g.buffer(tw * th * 4 * 32), comes = g.buffer(tw * th * 88), glints = g.buffer(16 + 8192 * 80 + tw * th * 128 + ((W + 127) / 128) * ((H + 127) / 128) * 4096);
-      pool[36] = g.image(pw, ph, f16), pool[37] = g.image(pw, ph, f32, 6);
+      pool[38] = g.image(W, H, f16), pool[39] = g.image(W, H, f32), pool[36] = g.image(pw, ph, f16), pool[37] = g.image(pw, ph, f32, 6);
       pool[32] = g.image((W + 63) / 64 * 8, (H + 63) / 64 * 8, f32, 6), pool[33] = g.image(W, H, f16), pool[34] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16), pool[35] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16);
     }
     clear(sum);
@@ -181,7 +181,7 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
       }
       for (U l = 1; l < 7; ++l) { Push m = p; m.a[0] = l; run(c, file, "csLess", m, ((pw >> l) + 7) / 8, ((ph >> l) + 7) / 8); }
       mark(c, "copies");
-      Push s = p; s.a[3] = tw * th;
+      Push s = p; s.a[3] = tw * th; const U edge = pool[38].slot << 16;
       s.a[0] = pool[22].slot, s.f[3] = number("wide", 1), run(c, file, "csHold", s, tw, th, base); if (shut) run(c, file, "csGo", s, tw / 8 + 1, th / 8 + 1, base);
       s.a[1] = pool[19].slot, s.f[0] = number("reach", 130), s.f[1] = number("every", 8), s.f[2] = number("more", 20), run(c, file, "csReach", s, tw / 8 + 1, th / 8 + 1, base);
       std::swap(s.a[0], s.a[1]), run(c, file, "csClass", s, tw / 8 + 1, th / 8 + 1);
@@ -190,7 +190,7 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
       mark(c, "tiles");
       s.a[0] = pool[15].slot, s.a[1] = pool[16].slot, s.a[2] = pool[17].slot, s.step = pool[18].slot | pool[20].slot << 8 | pool[21].slot << 16;
       s.f[0] = number("bias", 0), s.f[1] = number("from", 1.7f), s.f[2] = number("to", 2.7f), s.f[3] = number("slack", .25f), s.g[0] = float(n), s.g[1] = number("mirror", 6), s.g[2] = number("fill", 5), s.g[3] = number("start", 3);
-      if (set.count("steps")) s.seed = sum.slot;
+      s.a[3] |= edge; if (set.count("steps")) s.seed = sum.slot;
       run(c, file, "csSharp", s, 0, 0, "", false);
       run(c, file, "csAsk", s, 1, 0, "-DSTEP=0" + more);
       mark(c, "each");
@@ -201,7 +201,7 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
       if (glint > 0) { Push z = s; z.a[0] = pool[33].slot, z.g[0] = number("gspread", .08f), run(c, file, "csLit", z, 4, 0, base); mark(c, "lit"); }
       s.a[3] = glint > 0 ? pool[33].slot : 0;
       if (set.count("steps")) return;
-      for (U k = 0; k < 4; ++k) s.b[k] = pool[23 + k].slot;
+      for (U k = 0; k < 4; ++k) s.b[k] = pool[23 + k].slot; s.b[3] |= edge, s.step |= pool[39].slot << 24;
       s.seed = sum.slot, run(c, file, "csTogether", s, gx(), gy());
       mark(c, "together");
     };
@@ -211,6 +211,10 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
   } else fail("no such form: " + kind);
   auto v = g.read(sum, 4);
   double lost = 0;
+  if (kind == "tiles" && !set.count("steps")) {  // two pictures and their shares: NAME.f32 and NAME.b.f32
+    const auto b = g.read(pool[39], 4); std::ofstream o(out + "." + name + ".b.f32", std::ios::binary); o.write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size() * 4));
+    std::ofstream a(out + "." + name + ".f32", std::ios::binary); a.write(reinterpret_cast<const char*>(v.data()), std::streamsize(v.size() * 4)); std::cout << "{\"form\":\"" << name << "\"}\n"; return;
+  }
   for (std::size_t k = 0; k < v.size(); k += 4) { const float by = v[k + 3] > 0 ? 1 / v[k + 3] : 0; for (int a = 0; a < 3; ++a) v[k + a] *= by; lost += v[k + 3]; }
   std::cout << "{\"form\":\"" << name << "\",\"found\":" << lost / double(W) / H << "}\n";
   std::ofstream o(out + "." + name + ".f32", std::ios::binary);

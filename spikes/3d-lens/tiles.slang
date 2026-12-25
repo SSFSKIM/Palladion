@@ -217,7 +217,7 @@ void csClass(uint3 i : SV_DispatchThreadID) {
     if ((any_ & 4u) != 0u && mine > 0u) put(2u, where);            // a coarser class goes one tile on: the mean reads over its border
     if ((any_ & 8u) != 0u && mine > 1u) put(3u, where);
 }
-void put(uint list, uint tile) { uint n; InterlockedAdd(box()->list[4u * list + 3u], 1u, n); box()->list[32u + list * p.a.w + n] = tile; }
+void put(uint list, uint tile) { uint n; InterlockedAdd(box()->list[4u * list + 3u], 1u, n); box()->list[32u + list * (p.a.w & 0xffffu) + n] = tile; }
 // 5: groups of 64 threads, from how many tiles; a.x 0: empty the lists
 [shader("compute")] [numthreads(1, 1, 1)]
 void csCount() {
@@ -228,14 +228,15 @@ void csCount() {
 uint apart1(uint v) { v &= 0x55u; v = (v | v >> 1) & 0x33u; return (v | v >> 2) & 0xfu; }                                                    // Morton's order
 bool pixel(uint t, uint list, uint side, out uint2 tile, out uint2 xy) {                                                              // the thread's tile and pixel (of `side` to a tile)
     const uint n = t / (side * side), k = t % (side * side); tile = 0u, xy = 0u; if (n >= box()->list[4u * list + 3u]) return false;
-    const uint w = box()->list[32u + list * p.a.w + n]; tile = uint2(w & 0xffffu, w >> 16), xy = tile * side + uint2(apart1(k), apart1(k >> 1)); return true;
+    const uint w = box()->list[32u + list * (p.a.w & 0xffffu) + n]; tile = uint2(w & 0xffffu, w >> 16), xy = tile * side + uint2(apart1(k), apart1(k >> 1)); return true;
 }
 // 6: what nothing soft or moving reaches. a.xyz: near, far, sharp; step: glow, mid, over; b.w: out
 [shader("compute")] [numthreads(64, 1, 1)]
 void csSharp(uint3 i : SV_DispatchThreadID) {
     uint2 tile, at; if (!pixel(i.x, 0u, 16u, tile, at) || any(at >= p.size)) return;
     const float4 a = tex[p.b.x].Load(int3(at, 0)); const float3 x = a.rgb + tex[p.c.x].Load(int3(at, 0)).rgb + (1.0 - a.a) * tex[p.b.y].Load(int3(at, 0)).rgb;
-    img[p.a.x][at] = 0.0, img[p.a.y][at] = 0.0, img[p.a.z][at] = float4(x, 1.0), img[p.step & 255u][at] = 0.0, img[p.step >> 8 & 255u][at] = 0.0, img[p.step >> 16][at] = 0.0;
+    img[p.a.x][at] = 0.0, img[p.a.y][at] = 0.0, img[p.a.z][at] = float4(x, 1.0), img[p.step & 255u][at] = 0.0, img[p.step >> 8 & 255u][at] = 0.0, img[p.step >> 16 & 255u][at] = 0.0;
+    const float4 far = float4(tex[p.b.y].Load(int3(at, 0)).rgb, 1.0) * (1.0 - a.a); img[p.a.w >> 16][at] = a.a > 0.004 ? far : 0.0;
 }
 
 // ---- the walk ----------------------------------------------------------------------------------------------------------------------------------
@@ -321,7 +322,7 @@ void csAsk(uint3 i : SV_DispatchThreadID) {
 #else
     const uint motions = 1u;
 #endif
-    float4 near = 0.0, far = 0.0, sharp = 0.0, glow = 0.0, mid = 0.0; float3 over = 0.0; float steps = 0.0, met = 0.0, lost = 0.0, asked = 0.0;
+    float4 near = 0.0, far = 0.0, sharp = 0.0, glow = 0.0, mid = 0.0, edge = 0.0; float3 over = 0.0; float steps = 0.0, met = 0.0, lost = 0.0, asked = 0.0;
     for (uint k = 0; k < n; ++k) {
         const float4 place = box()->places[n * turn + k]; const float2 o = place.xy; const uint moment = uint(place.z);
         Shown hit[3]; uint found = 0u; float shut = last - 1.0;                                       // what is met, the nearest first; nothing beyond `shut` is seen
@@ -346,7 +347,7 @@ void csAsk(uint3 i : SV_DispatchThreadID) {
                 gone = m.hit, c = min(c, m.hit) - w.eps;
             }
         }
-        float left = 1.0;
+        float left = 1.0; bool part = false;                                                     // `part`: something sharp lies nearer and fills a part of the pixel
         for (uint j = 0; j < found && left > 0.004; ++j) {
             const Shown x = hit[j]; float4 apart; float3 light = lightOf(x, spread, apart);
             float3 shown = 0.0; float widest; bool mirrors = false, astray = false;
@@ -362,18 +363,19 @@ void csAsk(uint3 i : SV_DispatchThreadID) {
             else {
                 const float s = abs(whole(x.c)), soft = smoothstep(p.f.y, p.f.z, s), some = (1.0 - soft) * smoothstep(0.6, 1.4, s);
                 if (x.c > 0.0) near += y * soft; else far += y * soft;
-                mid += y * some, sharp += y * (1.0 - soft - some);
+                mid += y * some; { const float4 z = y * (1.0 - soft - some); sharp += z; if (part) edge += z; }
                 if (mirrors) {                                                                     // as soft as the softer of the two, where that can be shared
                     const float softer = smoothstep(p.f.y, p.f.z, widest), both = min(soft, softer), only = max(softer - soft, 0.0); if (x.c > 0.0) near.rgb += shown * both; else far.rgb += shown * both;
-                    glow += float4(shown, by) * only; if (x.c > 0.0) over += shown * (1.0 - both - only); else sharp.rgb += shown * (1.0 - both - only);
+                    glow += float4(shown, by) * only; if (x.c > 0.0) over += shown * (1.0 - both - only); else { const float3 z = shown * (1.0 - both - only); sharp.rgb += z; if (part) edge.rgb += z; }
                 }
+                if (x.a < 1.0 && s < 1.0) part = true;
             }
         }
         if (found > 0u) met += 1.0;                                                               // what the view doesn't show: the other places stand for it
     }
     const float by = 1.0 / max(met, 1.0);
     img[p.a.x][at] = near * by, img[p.a.y][at] = far * by;
-    if (STEP == 0) img[p.a.z][at] = sharp * by, img[p.step & 255u][at] = glow * by, img[p.step >> 8 & 255u][at] = mid * by, img[p.step >> 16][at] = float4(over * by, 0.0);
+    if (STEP == 0) img[p.a.z][at] = sharp * by, img[p.step & 255u][at] = glow * by, img[p.step >> 8 & 255u][at] = mid * by, img[p.step >> 16 & 255u][at] = float4(over * by, 0.0), img[p.a.w >> 16][at] = edge * by;
     if (p.seed != 0u) for (uint y = 0; y < (1u << STEP); ++y) for (uint x = 0; x < (1u << STEP); ++x) img[p.seed][(at << STEP) + uint2(x, y)] = COUNT == 1 ? float4(lost, asked, met, float(n)) : float4(steps / float(n), float(STEP), met / float(n), float(motions));
 }
 
@@ -527,16 +529,17 @@ float3 soft_(float2 at, uint near_, uint far_) { float4 near = 0.0, far = 0.0; s
 void csTogether(uint3 i : SV_DispatchThreadID) {
     if (any(i.xy >= p.size)) return;
     const float4 tile = tex[p.c.w].Load(int3(i.xy / 16u, 0)); const uint kind = uint(tile.z), sides = uint(tile.w) & 511u; const float2 at = float2(i.xy) + 0.5;
-    if (kind == 0u) { img[p.seed][i.xy] = float4(img[p.a.z][i.xy].rgb, 1.0); return; }
+    const float4 edge = kind < 2u ? img[p.b.w >> 16][i.xy] : 0.0; float4 all_ = float4(img[p.a.z][i.xy].rgb, 1.0);
+    if (kind == 0u) { two(i.xy, all_.rgb, all_, edge); return; }
     float coarser = 0.0;                                                                                  // how much the next coarser mean counts here
     if (sides != 0u) { const float2 in = float2(i.xy % 16u) + 0.5; float away = 99.0; for (int k = 0; k < 9; ++k) if ((sides >> k & 1u) != 0u) { const int2 by = int2(k % 3, k / 3) - 1; away = min(away, length(select(by < 0, in, select(by > 0, 16.0 - in, float2(0))))); } coarser = saturate(kind == 1u ? (7.5 - away) / 5.0 : (12.0 - away) / 10.0); }
-    float3 o = 0.0, rough = 0.0; if (coarser > 0.0 || kind == 3u) { if (kind == 1u) rough = soft_(at / 2.0, p.b.x, p.b.y); else rough = soft_(at / 4.0, p.b.z, p.b.w); }
+    float3 o = 0.0, rough = 0.0; if (coarser > 0.0 || kind == 3u) { if (kind == 1u) rough = soft_(at / 2.0, p.b.x, p.b.y); else rough = soft_(at / 4.0, p.b.z, p.b.w & 0xffffu); }
     if (kind == 3u) o = rough;
     else if (kind == 2u) o = coarser < 1.0 ? soft_(at / 2.0, p.b.x, p.b.y) : 0.0;
     else if (coarser < 1.0) {
         float4 near = 0.0, far = 0.0, mid = 0.0; const float4 own = img[p.step & 255u][i.xy]; shared(at, p.a.x, p.a.y, near, far);
         for (int k = 0; k < 4; ++k) mid += 0.25 * tex[p.step >> 8 & 255u].SampleLevel(samplers[1], (float2(i.xy) + float2(k & 1, k >> 1)) / float2(p.size), 0.0);
-        const float4 sharp = img[p.a.z][i.xy]; const float back = img[p.a.y][i.xy].a, all = sharp.a + mid.a + back; float3 rest = sharp.rgb + mid.rgb;
+        const float4 sharp = img[p.a.z][i.xy]; all_ = sharp; const float back = img[p.a.y][i.xy].a, all = sharp.a + mid.a + back; float3 rest = sharp.rgb + mid.rgb;
         if (own.a > 0.0) {
             const float mine = tex[p.c.z].Load(int3(i.xy, 0)).x; float4 glow = 0.0;
             for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) { const int2 q = clamp(int2(i.xy) + int2(x, y) - 2, int2(0), int2(p.size) - 1); if (same(tex[p.c.z].Load(int3(q, 0)).x, mine, 0.9)) glow += img[p.step & 255u][q]; }
@@ -544,8 +547,15 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         }
         if (far.a > 0.0) rest += far.rgb / far.a * back;
         if (all > 1e-3) rest /= all; else if (far.a > 0.0) rest = far.rgb / far.a;
-        o = (all > 1e-3 || far.a > 0.0 ? near.rgb + (1.0 - near.a) * rest : near.rgb / max(near.a, 1e-3)) + img[p.step >> 16][i.xy].rgb;
+        o = (all > 1e-3 || far.a > 0.0 ? near.rgb + (1.0 - near.a) * rest : near.rgb / max(near.a, 1e-3)) + img[p.step >> 16 & 255u][i.xy].rgb;
     }
-    o = lerp(o, rough, coarser); if (p.a.w != 0u && sown(i.xy / 16u)[0] > 0u) o += img[p.a.w][i.xy].rgb;
-    img[p.seed][i.xy] = float4(o, 1.0);
+    all_ *= 1.0 - coarser; o = lerp(o, rough, coarser); if (p.a.w != 0u && sown(i.xy / 16u)[0] > 0u) o += img[p.a.w][i.xy].rgb;
+    two(i.xy, o, all_, edge * (1.0 - coarser));
+}
+// A pixel that an edge goes through is two pictures: what lies before the edge and what lies behind it, each a mean over the lens and the shutter; the look goes over each, and the pixel is the
+// mean of the two. o: the pixel's light; sharp: the part of it that is sharp; edge: of that, what lies behind the edge. Out: one picture with its share, and the other
+void two(uint2 at, float3 o, float4 sharp, float4 edge) {
+    float share = sharp.a > 1e-3 ? saturate(edge.a / sharp.a) : 0.0; float3 a = o, b = o;
+    if (share > 0.004 && share < 0.996) { const float3 rest = o - sharp.rgb, front = (sharp.rgb - edge.rgb) / (1.0 - share), back = edge.rgb / share; a = max(rest + front, 0.0), b = max(rest + back, 0.0); } else share = 0.0;
+    img[p.seed][at] = float4(a, 1.0 - share), img[p.step >> 24][at] = float4(b, share);
 }
