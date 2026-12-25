@@ -141,6 +141,15 @@ struct Body {
   /// It is a thread along its u, or many: of what is above it reads `color`, `roughness`, `specular` and `emission`.
   bool strand = false;
   double scale_tilt = 2 * kPi / 180;
+  /// Light goes into it, wanders and comes out elsewhere (the definition's "A body"): `share` of the matte part is this.
+  struct Inside {
+    Vec free;            // how far light goes before it meets something, on average, by channel, in the body's own space
+    double forward = 0;  // g: from -1 to 1
+    double share = 1;
+  };
+  std::optional<Inside> inside;
+  /// Or it is a sheet that lets this much light through, spread, beside what `color` sends back.
+  std::optional<Vec> through;
 };
 
 /// 2D at a point: sRGB-encoded, premultiplied.
@@ -400,6 +409,8 @@ class Stage {
   /// With `along` the lobe is drawn out along that way in the surface.
   void made_of(Spot& spot, const Vec& shading_normal, const Vec& v, double metalness, const Vec* along = nullptr) const;
   void made_of(Spot& spot, const Answered& answered, const Vec& shading_normal, const Vec& v) const;
+  /// What of its matte part goes in, or through.
+  void goes_in(Spot& spot, const Body& body, double metalness) const;
   /// What lies over a surface at a place, each number held to its range later.
   struct Layers {
     double coat = 0, coat_roughness = 0;
@@ -417,6 +428,11 @@ class Stage {
   double open(const Spot& spot, const Vec& way, double reach, const Lamp& lamp) const;
   /// And through the mists before it, with World::all_light.
   double clear(const Spot& spot, const Vec& way, double reach, const Lamp& lamp) const;
+  /// Where light that leaves the spot from within its body came in: one way through the inside, ended at a place whose light it takes. Its matte
+  /// part is what the way leaves of that light, and it has no other. None for a way that brings nothing.
+  std::optional<Spot> wandered(const Spot& spot, const Point& point, std::uint32_t pair) const;
+  /// The other side of a sheet, as matte as that lets through.
+  Spot behind(const Spot& spot) const;
   /// How much of what a body sends of itself counts for what the spot mirrors along `way`: less where it is a lamp's, which
   /// is mirrored there by itself.
   double own_glow(const Spot& spot, const Vec& way, std::uint32_t body) const;

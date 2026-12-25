@@ -2340,9 +2340,11 @@ TEST(ExactScene, TheAirWithAllTheLight) {
   same(under, grey * (1 - 2 * e3), "a haze that is shown as it is written");
   under.air[0].display_referred = false, under.bodies.pop_back(), under.sky = {{0.2, 0.2, 0.2}, {0.2, 0.2, 0.2}, {}};
   same(under, {0.2, 0.2, 0.2}, "a sky is stated as it arrives");
-  // A ball of mist that hides all before the sky overhead leaves the ring beside it.
-  under.air = {{.kind = Density::Kind::Ball, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 2}}, .covers = true, .color = {}, .amount = 1e7}};
-  same(under, Vec{0.2, 0.2, 0.2} * 0.75, "a cloud before the sky", 0.3);
+  // A ball of mist before the sky overhead, of the depth a (1 - b^2)^2.5 at the offset b.
+  under.air = {{.kind = Density::Kind::Ball, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 2}}, .covers = true, .color = {}, .amount = 3}};
+  double kept = 0;
+  for (int k = 0; k < 100000; ++k) kept += std::exp(-3 * std::pow((k + 0.5) / 1e5, 2.5)) / 1e5;
+  same(under, Vec{0.2, 0.2, 0.2} * (0.75 + 0.25 * kept), "a cloud before the sky");
 
   // Lamps through mist: a point above the floor, and a sun.
   const auto lit = [&](double lux) { return Vec{1, 1, 1} * (lux / kPi); };
@@ -2376,6 +2378,106 @@ TEST(ExactScene, TheAirWithAllTheLight) {
   small.bodies[1].color = {}, small.bodies[1].emission = {100, 100, 100}, small.bodies[1].double_sided = true;
   small.air = {{.kind = Density::Kind::Haze, .place = here, .covers = true, .color = {}, .amount = 0.9}};
   same(small, Vec{1, 1, 1} * (100 * 4 / kPi * side * std::atan(side) * std::exp(-0.9 * (1 + half * half / 3))), "a small thing that glows", 0.1);
+}
+
+TEST(ExactScene, LightInsideThings) {
+  // The page's known answers: what an endless flat layer in even light on one side sends back and lets through, by walks that
+  // are none of ours. The three channels have layers of three depths of their own, which tells their shared ways apart.
+  const auto cube = [](const Vec& at, const Vec& half) { return Body{.name = "body", .shape = cube_shape(), .place = {{half.x, 0, 0}, {0, half.y, 0}, {0, 0, half.z}, at}}; };
+  const auto even = [](double c) { return Vec{c, c, c}; };
+  const auto mean = [](const World& w, int side = 32) {  // of the pixels' radiance, and how sure that is
+    const Picture p = draw(Stage(w, kThreads), Look("none", ""), {.width = side, .height = side, .tolerance = 0.4, .least = 256, .most = 4096, .threads = kThreads});
+    std::array<double, 3> sum{}, squares{};
+    const double n = double(p.radiance.size() / 3);
+    for (std::size_t i = 0; i < p.radiance.size(); ++i) sum[i % 3] += double(p.radiance[i]) / n, squares[i % 3] += std::pow(double(p.radiance[i]), 2) / n;
+    const auto off = [&](std::size_t k) { return std::sqrt(std::max(0.0, squares[k] - sum[k] * sum[k]) / n); };
+    return std::pair{Vec{sum[0], sum[1], sum[2]}, Vec{off(0), off(1), off(2)}};
+  };
+  const auto near = [&](const std::pair<Vec, Vec>& got, const Vec& want, double within, const std::string& what) {
+    for (int k = 0; k < 3; ++k) EXPECT_NEAR(got.first[k], want[k], within + 4.5 * got.second[k]) << what << ", channel " << k;
+  };
+  const auto top = looking({0, 0, 1}, 1e-3), below = looking({0, 0, -1}, 1e-3);
+  struct Row {
+    double g, c;
+    Vec back, through;
+    double endless;
+  };
+  // At h/ℓ of 0.5, 2 and 8.
+  for (const Row& r : {Row{0, 0.1, {.0780, .1011, .1019}, {.5091, .0907, .0002}, .1020}, Row{0, 0.4, {.2261, .3781, .4011}, {.6407, .2274, .0052}, .4019},
+                       Row{0, 0.8, {.2910, .5898, .7797}, {.6997, .3737, .0980}, .8000}, Row{0, 0.95, {.2955, .6096, .8535}, {.7040, .3884, .1387}, .9500},
+                       Row{0.8, 0.1, {.0527, .0900, .0990}, {.7453, .3534, .0232}, .0985}, Row{0.8, 0.4, {.0902, .2219, .3718}, {.8769, .6552, .2528}, .4000},
+                       Row{0.8, 0.8, {.0978, .2623, .5455}, {.9003, .7302, .4249}, .7999}, Row{0.8, 0.95, {.0978, .2646, .5592}, {.9021, .7350, .4392}, .9502}}) {
+    const std::string what = "g " + std::to_string(r.g) + ", C " + std::to_string(r.c);
+    World w;
+    w.surfaces = Surfaces::Matte, w.sky = {even(1), even(1), {}};
+    w.bodies = {cube({0, 0, -0.5}, {2000, 2000, 0.5})};
+    // A body grows with its inside: it states its lengths at rest.
+    const double grown = std::cbrt(2000.0 * 2000 * 0.5);
+    w.bodies[0].color = even(r.c), w.bodies[0].inside = Body::Inside{.free = Vec{2, 0.5, 0.125} / grown, .forward = r.g};
+    w.camera = top;
+    near(mean(w), r.back, 0.001, what + " back");
+    w.camera = below, w.camera.place.at.z -= 1;
+    near(mean(w), r.through, 0.001, what + " through");
+    if (r.c > 0.9) continue;
+    w.camera = top, w.bodies[0].place.z.z = 1000, w.bodies[0].place.at.z = -1000;
+    w.bodies[0].inside->free = Vec{1, 2, 0.5} / std::cbrt(2000.0 * 2000 * 1000);
+    near(mean(w), even(r.endless), 0.0015, what + " endless");
+    w.bodies[0].inside->share = 0.25, w.bodies[0].inside->free = {};  // no length at all: matte
+    near(mean(w), even(r.c), 1e-6, what + " matte");
+  }
+
+  // White in even light from all sides sends all of it back, whatever its shape; by the page's rule for surfaces and by all the light.
+  World w;
+  w.surfaces = Surfaces::Matte, w.sky = {even(0.5), even(0.5), even(0.5)};
+  w.bodies = {cube({0, 0, -1}, {1, 0.6, 1})};
+  w.bodies[0].color = even(1), w.bodies[0].inside = Body::Inside{.free = {1, 0.3, 0.1}, .forward = 0.3};
+  w.camera = top;
+  for (const bool all : {false, true}) w.all_light = all, near(mean(w), even(0.5), 0.001, "a white body");
+  // What it is matte of besides, and what a mirror over it leaves, count as they do for what is matte.
+  w.bodies[0].color = {0.7, 0.4, 0.2}, w.bodies[0].inside->free = {1e9, 1e9, 1e9}, w.bodies[0].inside->share = 0.25;
+  for (const bool all : {false, true}) w.all_light = all, near(mean(w), (even(0.25) + Vec{0.7, 0.4, 0.2} * 0.75) * 0.5, 0.001, "a quarter goes through");
+  w.surfaces = Surfaces::Defined, w.bodies[0].inside->share = 1, w.bodies[0].metalness = 0.3, w.bodies[0].roughness = 1;
+  World matte = w;
+  matte.bodies[0].inside.reset(), matte.bodies[0].color = even(1);
+  w.all_light = matte.all_light = false, w.bodies[0].color = even(1);
+  near(mean(w), mean(matte).first, 0.002, "under a gloss");
+
+  // Things within: a white solid sends a way back, a see-through one by its opacity, and another body has numbers of its own.
+  World in;
+  in.surfaces = Surfaces::Matte, in.sky = {even(1), even(1), {}};
+  in.bodies = {cube({0, 0, -0.5}, {2000, 2000, 0.5}), cube({0, 0, -0.5}, {1999, 1999, 0.499})};
+  in.bodies[0].color = {}, in.bodies[0].inside = Body::Inside{.free = even(1e9)};
+  in.bodies[1].color = {0.6, 0.3, 0.1};
+  in.camera = top;
+  near(mean(in), {0.6, 0.3, 0.1}, 0.002, "a bone");
+  in.bodies[1].display_referred = true;
+  near(mean(in), {}, 0.002, "what is not lit is not met");
+  in.camera = below, in.camera.place.at.z -= 1;
+  near(mean(in), even(1), 0.002, "clear");
+  in.bodies[1].display_referred = false, in.bodies[1].opacity = 0.5, in.bodies[1].color = {};
+  near(mean(in), even(0.25), 0.004, "through two sides of half a thing");
+  in.bodies[1].opacity = 1, in.bodies[1].inside = Body::Inside{.free = Vec{4, 1, 0.5} / std::cbrt(1999.0 * 1999 * 0.499)};
+  const auto e3 = [](double x) {  // twice the third exponential integral: what a slab that swallows lets through of even light
+    double sum = 0;
+    for (int k = 0; k < 20000; ++k) sum += (k + 0.5) / 2e4 * std::exp(-x / ((k + 0.5) / 2e4)) / 2e4;
+    return 2 * sum;
+  };
+  const double h = 0.998;
+  near(mean(in), {e3(h / 4), e3(h), e3(h / 0.5)}, 0.003, "a body within a body");
+
+  // A sheet: what it sends back of the one side and lets through of the other, no more than all together, and of a lamp behind it.
+  World sheet;
+  sheet.surfaces = Surfaces::Matte, sheet.sky = {even(0.8), even(0.8), even(0.4)};
+  sheet.bodies = {floor_of({{0.3, 0.8, 0.1}, 0, 1})};
+  sheet.bodies[0].double_sided = true, sheet.bodies[0].through = Vec{0.5, 0.8, 0};
+  sheet.camera = top;
+  const Vec back{0.3, 0.5, 0.1}, through{0.5, 0.5, 0};
+  for (const bool all : {false, true}) sheet.all_light = all, expect_everywhere(sheet, back * 0.8 + through * 0.4, "a sheet");
+  sheet.camera = below;
+  for (const bool all : {false, true}) sheet.all_light = all, expect_everywhere(sheet, back * 0.4 + through * 0.8, "a sheet from below");
+  sheet.sky = {}, sheet.camera = top;
+  sheet.lamps = {{.kind = Lamp::Kind::Sun, .to = unit({0.6, 0, -0.8}), .lux = 2}};
+  for (const bool all : {false, true}) sheet.all_light = all, expect_everywhere(sheet, through * (2 * 0.8 / kPi), "a sheet before a lamp");
 }
 
 TEST(ExactScene, WhatStandsBesideTheAir) {
