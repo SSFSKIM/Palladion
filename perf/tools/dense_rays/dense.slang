@@ -66,7 +66,11 @@ float3 posed(uint grid) {
 void csPose(uint3 group : SV_GroupID, uint t : SV_GroupIndex) {
     const uint i = 64 * (group.x + 65535 * group.y) + t;
     if (i >= g.count) return;
-    const float3 p = posed(g.grid[i]);
+    float3 p = posed(g.grid[i]);
+    if (g.order == 7) {  // holes, some of single points and some over many clusters
+        const uint2 q = uint2(g.grid[i] % g.nx, g.grid[i] / g.nx);
+        if (length(float2(q % 200u) - 100) < 20 + 60 * frac(sin(float(q.x / 200 + 31 * (q.y / 200))) * 4711.3) || (q.x * 7919u + q.y * 104729u) % 977u == 0) p.x = asfloat(0x7FC00000u);
+    }
     float* to = g.to + g.stride * i;
     to[0] = p.x, to[1] = p.y, to[2] = p.z;
     if (g.stride == 6) to[3] = 0, to[4] = 0, to[5] = 1;  // room for a normal; nothing here reads it
