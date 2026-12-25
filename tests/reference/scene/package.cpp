@@ -264,10 +264,10 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
     case schema::SurfaceMapKind::Emission: out.kind = Kind::Emission; break;
     case schema::SurfaceMapKind::Cut: out.kind = Kind::Cut; break;
     case schema::SurfaceMapKind::Specular: out.kind = Kind::Specular; break;
-    case schema::SurfaceMapKind::Coat:
-    case schema::SurfaceMapKind::CoatNormal:
-    case schema::SurfaceMapKind::Anisotropy:
-    case schema::SurfaceMapKind::Sheen: throw Refused("an image of a surface's coat, drawn-out gloss or sheen");
+    case schema::SurfaceMapKind::Coat: out.kind = Kind::Coat; break;
+    case schema::SurfaceMapKind::CoatNormal: out.kind = Kind::CoatNormal; break;
+    case schema::SurfaceMapKind::Anisotropy: out.kind = Kind::Anisotropy; break;
+    case schema::SurfaceMapKind::Sheen: out.kind = Kind::Sheen; break;
     default: throw Refused("an image of a kind this renderer does not know");
   }
   const auto wrap = [](schema::Spread s) {
@@ -782,10 +782,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
-        if (m[PropertyId::Coat][0] > 0) not_drawn("clear coat");
-        if (m[PropertyId::Anisotropy][0] > 0) not_drawn("gloss drawn out one way");
-        if (largest(vec(m[PropertyId::Sheen])) > 0) not_drawn("sheen of a cloth");
-        if (surface.strand()) not_drawn("hair");
+        const bool layered = m[PropertyId::Coat][0] > 0 || m[PropertyId::Anisotropy][0] > 0 || largest(vec(m[PropertyId::Sheen])) > 0 || surface.strand();
+        if (surface.strand() && world.surfaces != Surfaces::Defined) not_drawn("hair, whose matte part and mirror are not drawn apart");
+        if (layered && surface.shader() != UINT32_MAX) not_drawn("coat, sheen, drawn-out gloss or hair of a material that is a package's shader");
         if (!drawn) break;
         Body body{.name = name,
                   .color = vec(m[PropertyId::BaseColor]),
@@ -797,6 +796,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
                   .specular = m[PropertyId::Specular][0],
                   .lights_others = surface.lights_others()};
         body.opacity = m.opacity, body.fade = fade, body.cut = surface.cut();
+        body.coat = m[PropertyId::Coat][0], body.coat_roughness = m[PropertyId::CoatRoughness][0];
+        body.anisotropy = m[PropertyId::Anisotropy][0], body.anisotropy_turn = m[PropertyId::AnisotropyTurn][0];
+        body.sheen = vec(m[PropertyId::Sheen]), body.sheen_roughness = m[PropertyId::SheenRoughness][0];
+        body.strand = surface.strand(), body.scale_tilt = surface.scale_tilt();
         for (std::uint32_t k = 0; surface.maps() && k < surface.maps()->size(); ++k)
           body.images.push_back(image_of(*surface.maps()->Get(k), m.paints->maps.at(k), [&](const ir::Hash& h) -> std::shared_ptr<const Image>& { return kept_->images[h]; }, evaluator));
         body.display_referred = e.domain == schema::RadiometricDomain::DisplayReferred;
@@ -834,6 +837,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
             kept = std::move(shape);
           }
           body.shape = kept;
+          if ((body.anisotropy > 0 || body.strand) && kept->tangents.size() != kept->points.size()) {
+            refuse(body.strand ? "hair on a mesh without tangents" : "gloss drawn out one way on a mesh without tangents");
+            break;
+          }
         }
         if (below[i].copies == ~0u) {
           world.bodies.push_back(std::move(body)), of_node.push_back(i);

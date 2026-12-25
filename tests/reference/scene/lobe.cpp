@@ -71,7 +71,7 @@ Vec Lobe::direction(const Vec& v, Pair p) const {
 double Lobe::density(const Vec& v, const Vec& l) const {
   const Vec h = v + l;
   const double hh = dot(h, h);
-  if (!(hh > 0)) return 0;
+  if (!(h.z > 0)) return 0;  // no slope faces so
   if (along_ != alpha_) return slopes(h, along_, alpha_) * 0.5 / (v.z + root(v, v.z, along_, alpha_));
   const double q = (h.z * h.z * a2_ + h.x * h.x + h.y * h.y) / hh;
   // D G1(v) / (4 n·v), G1 = 2 n·v / (n·v + sqrt(a2 + (1 − a2) n·v²))
@@ -173,8 +173,8 @@ Lobe::Sent Widths::sent(double roughness, double nv) const {
 }
 
 Lobe::Sent Lobe::sent(const Vec& v, double nv) const {
-  if (along_ == alpha_) return sent(nv);
-  return drawn_ ? drawn_->sent(roughness_, anisotropy_, v, nv) : integrate(v, nv, 128, 256);
+  if (drawn_) return drawn_->sent(roughness_, anisotropy_, v, nv);
+  return among_ || !table_.empty() ? sent(nv) : integrate(v, nv, 128, 256);
 }
 
 namespace {
@@ -193,7 +193,7 @@ std::vector<double> squares(int n, double from) {
 }
 }  // namespace
 
-DrawnOut::DrawnOut(int threads) : DrawnOut(squares(25, kNarrowest), squares(17, 0), 49, 13, 96, 192, threads) {}
+DrawnOut::DrawnOut(int threads) : DrawnOut(squares(33, kNarrowest), squares(21, 0), 49, 17, 64, 128, threads) {}
 
 DrawnOut::DrawnOut(std::vector<double> roughness, std::vector<double> anisotropy, int slants, int sides, int rings, int sectors, int threads)
     : widths_(roughness.size()), shares_(anisotropy.size()), slants_(std::size_t(slants)), sides_(std::size_t(sides)), at_(widths_ * shares_ * slants_ * sides_) {
