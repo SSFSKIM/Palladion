@@ -1,6 +1,6 @@
 # One scale from value to colour
 
-Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner, on `C3-Manim-Advisor`'s words and fields. Status: **settled; `C3` builds the record, the leaf, the words and the key for the fifty-second; `3d-light` and `C12-lines-3d` read it.**
+Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner, on `C3-Manim-Advisor`'s words and fields. Status: **settled; `C3` builds the record, the leaf, the words, the key and `ColorBy`'s use of it for the fifty-second; `C12-lines-3d` reads it.**
 
 ## What it is for
 
