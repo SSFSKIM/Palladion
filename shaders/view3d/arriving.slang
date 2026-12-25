@@ -172,19 +172,19 @@ Amount fitted<K : IKept>(Lit* lit, int2 p, Surface s, inout Near near, K kept, u
 }
 
 struct KeptShare : IKept {
-    LampShares shares;
+    Lit* lit;
     uint lamp;
-    float at(int2 p, Surface s) { return lampArrives(shares, p, s, lamp); }
+    float at(int2 p, Surface s) { return shareAt(lit, lamp, p, s); }
     bool same(int2 q, float here) {
         Surface first = (Surface)0;
         first.lit = true, first.index = kFirstSurface;
-        return abs(lampArrives(shares, q, first, lamp) - here) < 1.5 / 1023.0;
+        return abs(shareAt(lit, lamp, q, first) - here) < 1.5 / 1023.0;
     }
 }
 // How much of a lamp arrives: its shadow alone, 0 to 1. `lamp`: its place in the frame's list. 1 of one that does not cast.
 Amount lampShare(Lit* lit, int2 p, Surface s, inout Near near, uint lamp) {
-    if ((lit->shares.where >> (4u * lamp) & 15u) == 0u || !s.lit) return Amount(1.0);
-    const KeptShare kept = { lit->shares, lamp };
+    if (!castsShares(lit, lamp) || !s.lit) return Amount(1.0);
+    const KeptShare kept = { lit, lamp };
     return fitted(lit, p, s, near, kept, kRings, 0.05).held(0.0, 1.0);
 }
 
@@ -233,11 +233,13 @@ float3 restLight(Lit* lit, int2 p, Surface f, uint named, Scattering s) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     Lobe white = lobeOf(s);
     white.matte = 1.0;
+    const uint2 mine = lampsFor(lit, drawOf(SHADED, f.triangle));
+    const PixelOn pixel = pixelOn(lit, s.position, f.flat);
     float3 light = 0.0;
     for (uint k = 0u; k < lit->lamps; ++k) {
-        if ((named >> k & 1u) != 0u) continue;
-        const LampLight one = lampLight<kLitLamps>(s, white, lamps[k]);
-        if (one.cosine > 0.0) light += one.diffusePart() * lampArrives(lit->shares, p, f, k);
+        if ((named >> k & 1u) != 0u || !hasLamp(mine, k)) continue;
+        const LampLight one = lampLight<kLitLamps>(s, white, lamps[k], pixel);
+        if (one.cosine > 0.0) light += one.diffusePart() * shareAt(lit, k, p, f);
     }
     return light;
 }
@@ -253,26 +255,32 @@ Lobe mirrorOf(Lit* lit, Scattering s) {
 float3 highlight(Lit* lit, int2 p, Surface f, Scattering s) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     const Lobe lobe = mirrorOf(lit, s);
+    const uint2 mine = lampsFor(lit, drawOf(SHADED, f.triangle));
+    const PixelOn pixel = pixelOn(lit, s.position, f.flat);
     float3 light = 0.0;
     for (uint k = 0u; k < lit->lamps; ++k) {
-        const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k]);
-        if (one.cosine > 0.0) light += one.mirroredPart() * lampArrives(lit->shares, p, f, k);
+        if (!hasLamp(mine, k)) continue;
+        const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
+        if (one.cosine > 0.0) light += one.mirroredPart() * shareAt(lit, k, p, f);
     }
     return light;
 }
 // Its luminance and how that changes to the next pixel, `x` and `y` being the surface there; the shares fitted, as every
 // other number that a step is put over.
-float mirrored(Scattering s, Lobe lobe, Lamp lamp) {
-    const LampLight one = lampLight<kLitLamps>(s, lobe, lamp);
+float mirrored(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
+    const LampLight one = lampLight<kLitLamps>(s, lobe, lamp, pixel);
     return one.cosine > 0.0 ? lightLuminance(one.mirroredPart()) : 0.0;
 }
 Amount shine(Lit* lit, int2 p, Surface f, inout Near near, Scattering s, Scattering x, Scattering y) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     const Lobe lobe = mirrorOf(lit, s), toX = mirrorOf(lit, x), toY = mirrorOf(lit, y);
+    const uint2 mine = lampsFor(lit, drawOf(SHADED, f.triangle));
+    const PixelOn pixel = pixelOn(lit, s.position, f.flat);
     Amount light = Amount(0.0);
     for (uint k = 0u; k < lit->lamps; ++k) {
-        const float here = mirrored(s, lobe, lamps[k]);
-        const Amount one = Amount(here, float2(mirrored(x, toX, lamps[k]), mirrored(y, toY, lamps[k])) - here);
+        if (!hasLamp(mine, k)) continue;
+        const float here = mirrored(s, lobe, lamps[k], pixel);
+        const Amount one = Amount(here, float2(mirrored(x, toX, lamps[k], pixel), mirrored(y, toY, lamps[k], pixel)) - here);
         if (here > 0.0) light = light + one * lampShare(lit, p, f, near, k);
     }
     return light;

@@ -79,7 +79,7 @@ class ParametricSurface(SurfaceHandle):
     `lines=` are thin lines of constant u and of constant v on it: (10, 36) divides it into 10 cells along u and 36 along v,
     True into as many as fit its shape, and a `P.SurfaceLines` says their colour and width too. A surface coloured by value has them, one of a stated colour has none, and `lines=False` takes them away.
     `material=` is a `ShaderMaterial`, which gives all of its look.
-    Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it throws no shadow."""
+    Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it keeps no light out."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
                  color_range=None, lines=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = True,

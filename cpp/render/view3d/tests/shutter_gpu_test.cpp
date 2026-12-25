@@ -345,7 +345,10 @@ TEST(ShutterGpuOwn, ViewsThatOtherNodesDrawGiveTheSamePicture) {
   for (Shutter s : {Shutter{}, {.display = true}, {.way = 2}, {.pan = true}, {.way = 2, .pan = true}, {.overlay = true}, {.display = true, .overlay = true}, {.moving_overlay = true},
                     {.way = 2, .turn = 0, .covered = true}, {.moving_overlay = true, .turn = 0, .covered = true}, {.ortho = true}, {.way = 2, .ortho = true, .close = true}, {.valued = true},
                     {.glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.pan = true, .glass = true, .cards = true}, {.moving_overlay = true, .glass = true, .cards = true}, {.deep = 120},
-                    {.way = 2, .shapes = true}, {.way = 2, .pan = true, .glass = true, .shapes = true}, {.way = 2, .turn = 0, .covered_shape = true}, {.glass = true, .ortho = true}, {.edges = true}, {.beside = true}}) {
+                    {.way = 2, .shapes = true}, {.way = 2, .pan = true, .glass = true, .shapes = true}, {.way = 2, .turn = 0, .covered_shape = true}, {.glass = true, .ortho = true}, {.edges = true}, {.beside = true},
+                    // Beside what crosses, still things and a still pane go along with the camera: they are read from the finished
+                    // picture. The crossing pane reaches some of their tiles in the second view alone.
+                    {.pan = true, .glass = true, .ortho = true}, {.way = 2, .pan = true, .glass = true, .cards = true, .ortho = true}, {.pan = true, .glass = true, .display_glass = true, .ortho = true}}) {
     SCOPED_TRACE(::testing::Message() << "display " << s.display << " way " << s.way << " pan " << s.pan << " overlay " << s.overlay << s.moving_overlay << " covered " << s.covered << " ortho " << s.ortho
                                       << " close " << s.close << " valued " << s.valued << " glass " << s.glass << s.display_glass << " cards " << s.cards << " shapes " << s.shapes);
     const auto a = own(s, true), b = given(s, true);

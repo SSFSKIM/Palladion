@@ -35,7 +35,7 @@ void csSortCards(uint3 t : SV_DispatchThreadID) {
         uint now = 0u;
         if (x < end) {
             const uint word = words[y * g.across + x];
-            now = (word & 7u) == LAYER_EMPTY ? 0u : (word & LAYER_OPAQUE) != 0u ? 1u : 2u;
+            now = (word & 7u) == LAYER_EMPTY ? 0u : (word & LAYER_OPAQUE) != 0u && !card.leans() ? 1u : 2u;  // a run has one depth
         }
         if (now == kind) continue;
         const uint2 at = g.at + uint2(from, y);
