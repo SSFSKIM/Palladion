@@ -31,7 +31,7 @@ authors' shots and an example), and in [every one of 264 pictures](renderer-qual
 3D is held against exact pictures since 2026-12-24, [as a viewer sees it](stretch.md): on the fiftieth two of four lit scenes differ at thin edges only, and two still in polished metal.
 
 **What it can show.** Twelve new authors made the best eight seconds they could of twelve films that people watch, and [two judges would rather have made ten of them](wide-1.md) than three plain moments of the real film; they lose to the best animated ones, and
-faces, bodies, glass and water give them away. The authors asked first for depth of field in 3D, their own surfaces on many copies, haze, and bodies that bend. A figure holds for the picture that its shots hold: the first set's 3D bakes its light into thousands of
+faces, bodies, glass and water give them away. [In motion](wide-1.md#whether-they-move-well) a third judge would let six of the twelve go out: fine things such as fences and stalks break into dots in five, a fault of the default blur and of four samples a pixel. The authors asked first for depth of field in 3D, their own surfaces on many copies, haze, and bodies that bend. A figure holds for the picture that its shots hold: the first set's 3D bakes its light into thousands of
 coloured meshes, and the second set's has the shadows of one to three lamps. [Each aim names its level](../../docs/doperpowers/specs/2026-12-11-below-package-design.md), and from the second set on each figure does. And [how many things of a kind](counts.md) can move while a video is still made within its aim: thousands of shapes, letters or solid objects, but not four see-through films.
 
 ## How far to trust it
