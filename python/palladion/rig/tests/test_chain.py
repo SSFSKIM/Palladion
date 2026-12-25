@@ -63,6 +63,39 @@ def test_a_bent_limb_keeps_its_width_and_does_not_fold() -> None:
     assert np.allclose(_held(x, np)[x <= FREE], 1) and (np.diff(x * _held(x, np)) >= 0).all() and (x * _held(x, np)).max() < 1
 
 
+@pytest.mark.parametrize("a", [.6, 1.2, 1.7, 2.2, -1.7])
+def test_a_hinge_bends_like_an_elbow(a) -> None:
+    """Within the limb's own thickness, its bones straight about it; its outside with a point, and inside the two bones lie on one another."""
+    r = .14
+    chain = Chain(ARM, across=r, hinges=(1,))
+    assert chain.round[0] == pytest.approx(r) and Chain(ARM, across=r).round[0] >= .5
+    s = np.linspace(.02, 1.98, 393)
+    go, turn = chain.moved(turned(ARM, a)), np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]])
+    middle, left, right = (p + chain.weights(p) @ go for p in (np.c_[s, 0 * s + d] for d in (0, r, -r)))
+    (outer, inner), way = ((right, left), -1) if a > 0 else ((left, right), 1)
+    later = lambda p: (p - (1, 0)) @ turn.T  # by the bone after it  # noqa: E731
+    before, after = s <= 1 - r, s >= 1 + r
+    assert np.allclose(middle[before, 1], 0, atol=1e-6) and np.allclose(later(middle[after])[:, 1], 0, atol=1e-6)
+    # The outside keeps to the edges of the two bones and comes out of the round between them; no part of the limb is thinner by it.
+    assert (way * outer[:, 1]).max() < r * 1.005 and (way * later(outer)[:, 1]).max() < r * 1.005
+    assert np.linalg.norm(outer - middle, axis=1).min() > .995 * r
+    round_one = Chain(ARM, round=r, across=r)
+    p = np.array([(1.0, way * r)])
+    assert np.linalg.norm(p + chain.weights(p) @ go - (1, 0)) > np.linalg.norm(p + round_one.weights(p) @ round_one.moved(turned(ARM, a)) - (1, 0)) + (.02 if abs(a) > 1 else 0) * r
+    # Inside, neither half goes past the line on which they meet by more than a touch, so the edge never makes a loop.
+    half = np.array([np.cos(a / 2), np.sin(a / 2)])  # across that line
+    over = (inner - (1, 0)) @ half * np.where(s < 1, 1, -1)
+    assert over.max() < .1 * r
+    away = np.abs(s - 1) > 3 * r
+    assert np.allclose(np.linalg.norm(inner - middle, axis=1)[away], r, rtol=1e-3)
+
+
+def test_a_hinge_is_only_where_a_limb_is_narrow_and_nobody_says_how_round() -> None:
+    assert Chain(ARM, across=.14, hinges=(1,), round=.3).hinges == () and Chain(ARM, across=.55, hinges=(1,)).hinges == ()
+    a, b = Chain(ARM, across=.14, hinges=(1,), round=.3), Chain(ARM, across=.14, round=.3)
+    assert np.array_equal(a.moved(turned(ARM, 1.2)), b.moved(turned(ARM, 1.2)))
+
+
 @pytest.mark.parametrize("across", [0, .18])
 def test_a_limb_folded_all_the_way_is_whole_round_its_joint(across) -> None:
     chain = Chain(ARM, round=.24, across=across)

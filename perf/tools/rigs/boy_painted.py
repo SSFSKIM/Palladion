@@ -22,6 +22,13 @@ def painted(name, pixel, at, size):
     return part.shift(there(x - x0 + w / 2, y - y0 + h / 2)), there
 
 
+def with_hand(name):
+    """His arm with one of three hands, painted in register with it."""
+    size, (x, y), (w, h) = .00118, {"open": (100, 390)}.get(name, (115, 390)), {"open": (170, 450)}.get(name, (140, 420))
+    there = (.004 + (x + w / 2 - 176) * size, .855 - (y + h / 2 - 439) * size, 0)  # his shoulder is at (176, 439) on the sheet
+    return P.ImageMobject(HERE / f"boy/painted-arm-{name}.png", height=h * size).shift(there)
+
+
 def shade(part):
     """The same limb on his far side."""
     a = part.get_pixel_array().astype(float)
@@ -35,9 +42,13 @@ exec(compile(head, "boy.py", "exec"))
 piece, dark = painted, shade
 BARE = next(line for line in body.splitlines() if line.startswith("tunic.select"))
 body = body.replace('for gap in list(hair.select(".green")):\n    gap.set_opacity(0)\n', "").replace(BARE, "").replace('fill_color="#db9355"', 'fill_color="#a8603a"').replace('background="#fbf5e6"', 'background="#d9d2bd"').replace("#f4d7b0", "#b99a78")
-body = body.replace("lid = P.", """for part in (arm, bare, hand, hair, belt):  # each darkens what of him it lies on
+body = body.replace("lid = P.", """arm = P.Drawings({n: with_hand(n) for n in ("relaxed", "fist", "open")})  # a walk has them relaxed, a run closes them, a pose says the open one
+for part in (arm, hair, belt):  # each darkens what of him it lies on
     part.set_shadow(P.Shadow(atop=True, color="#2c1024", opacity=.5, blur=.06, offset=(-.05, -.07)))
 lid = P.""")
+far = P.Drawings({n: shade(with_hand(n)) for n in ("relaxed", "fist")})
+was = next(line for line in body.splitlines() if "\"closed\": arm" in line)
+body = body.replace(was, "boy.add(arm, on=\"right arm\", name=\"right hand\")").replace("boy.add(dark(arm), on=\"left arm\")", "boy.add(far, on=\"left arm\", name=\"left hand\")")
 exec(compile("leg, LEG = piece(" + body.split("if __name__")[0], "boy.py", "exec"))
 
 if __name__ == "__main__":

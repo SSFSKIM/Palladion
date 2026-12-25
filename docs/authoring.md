@@ -671,7 +671,7 @@ P.run(scene)
 - **Put a figure together in any order**: a part stays where it is seen and goes with the figure from there, one that was moved, posed or goes by a value too.
 - `alive=1` lets her breathe and shift her weight by herself.
 - What hangs comes after: `loose={"tail": P.Spring(1.7, .25)}` for a chain, a braid, a sash. `P.Spring(2, .3).follow(x.value)` is the same for anything else.
-- **`P.Drawings({"open": hand, "fist": fist})`** is several drawings of one part, shown one at a time or, where they have the same paths, blended: `on="right hand"`, then `{"right hand": "fist"}` in a pose. `P.Drawings(..., along="turn")` is one value along a row of views, `P.Drawings("art/splash/*.png", height=2.4)` a row of files. `marks=` names the same places in each, by which one bends toward the next.
+- **`P.Drawings({"open": hand, "fist": fist})`** is several drawings of one part, shown one at a time or, where they have the same paths, blended: `on="right hand"`, then `{"right hand": "fist"}` in a pose. Draw a hand `"relaxed"` first and a `"fist"` beside it: a run, a march and a stomp close it by themselves (`fist=0` leaves it open), and a pose that says `"open"` goes over that. `P.Drawings(..., along="turn")` is one value along a row of views, `P.Drawings("art/splash/*.png", height=2.4)` a row of files. `marks=` names the same places in each, by which one bends toward the next.
 - **`P.Face(head, eyes=..., brows=..., mouth=...)`** is a head that turns and a face that acts, on places you read off the drawing: `P.Act(face, {.2: {"surprised": 1, "nod": 5*D}, 1.4: "happy"})`, `face.animate.look_at(bird)`.
 
 ### Your own drawings, traced or painted
@@ -689,7 +689,7 @@ boy.add(arm, on="arm")                                             # the paintin
 ```
 
 - A painted part, `P.ImageMobject`, bends by what is painted of it: leave what is round it empty. A drawing, `P.trace("boy.png", crop=..., ground="white")` or `P.SVGMobject`, bends path by path, can be lit (`boy.set_light(lamp)`) and follows a theme. The same rig takes either, or both.
-- Type the joints straight where the drawing is straight. `boy["elbow"].bend = -1` says to which side the elbow goes as the hand reaches: right of the way from shoulder to hand, 1 left of it.
+- Type the joints straight where the drawing is straight. A drawn or painted limb whose joint is called elbow or knee bends there as one does, within its own thickness, with a point outside and the two halves touching inside. A `P.Limb` and any other chain, a tail, a sash, go round as a hose does; `round=.3` on a part makes it so for a sleeve. `boy["elbow"].bend = -1` says to which side the elbow goes as the hand reaches: right of the way from shoulder to hand, 1 left of it.
 - Where a limb goes under another part, draw it on under there: the end of a thigh is seen when the leg swings. In an armhole paint the bare shoulder, not the dark of an empty sleeve: some of it is seen beside the arm.
 - Draw the toes on past a last joint where they begin, `"leg": "hips hip knee foot toe"`: they bend there and lie flat on the ground as the heel comes up. The same goes for any limb whose drawing goes on past its last joint.
 - A forearm out of a sleeve is a stretch of the arm: `chains={"arm": "shoulder elbow hand", "fore": "elbow hand"}`, the forearm `on="fore"` and over it the sleeve `on="arm", round=.3`, which bends close about the elbow and keeps that inside.

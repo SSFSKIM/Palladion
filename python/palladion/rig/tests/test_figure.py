@@ -297,6 +297,37 @@ def test_she_walks_and_her_feet_stay_where_they_are_put(pld_ir, tmp_path) -> Non
     assert np.allclose(place(f[-1], feet[0]), knee[:2], atol=1e-6) and knee[1] > ground + .05
 
 
+def test_a_run_closes_the_hands_that_have_a_fist(pld_ir, tmp_path) -> None:  # noqa: F811
+    """Where nobody has said another drawing; a copy has hands of its own."""
+    def scene(g):
+        s = P.Scene(fps=12)
+        s.add(g)
+        at = []
+        for mood in ("usual", "run"):
+            s.play(Walk(g, by=3, mood=mood, run_time=2))
+            at.append(len(at) * 24 + 12)
+        g.set_pose({"right hand": {"drawing": "open"}})
+        s.play(Walk(g, by=3, mood="run", run_time=2))
+        return values(s, tmp_path, pld_ir), at
+
+    def wide(node):
+        return np.ptp(np.array([float.fromhex(v) for v in node["geometry"]["points"]]).reshape(-1, 2)[:, 0])
+
+    g = girl()
+    sizes = {"relaxed": .2, "fist": .15, "open": .3}
+    g.add(P.Drawings({n: P.Square(size, key=f"left {n}") for n, size in sizes.items()}).move_to(g["left hand"]), on="left hand")  # they blend
+    g.add(P.Drawings({n: P.VGroup(P.Square(size, key=f"right {n}"), *(P.Dot() for _ in range(i))) for i, (n, size) in enumerate(sizes.items())}).move_to(g["right hand"]),
+          on="right hand")  # and these change places
+    twin = g.copy()
+    for figure in (twin, g):
+        figure._sets["right hand"]._shown.node.key = "which"
+        next(m for m in figure._sets["left hand"].get_family() if isinstance(m, P.Square)).node.key = "left"
+        f, (walks, runs) = scene(figure)
+        at = (0, walks, runs, runs + 24)
+        assert [float.fromhex(f[k]["which"]["properties"]["value"][0]) for k in at] == [0, 0, 1, 2]
+        assert [wide(f[k]["left"]) for k in at] == pytest.approx([.2, .2, .15, .15], abs=1e-3)
+
+
 def test_a_walk_says_what_it_can_not_do() -> None:
     g = girl()
     with pytest.raises(ValueError, match="did you mean 'sneaky'"):

@@ -57,16 +57,16 @@ boy.mark({"top": HAIR(232, 12), "tuft": HAIR(18, 112), "low": HAIR(62, 205), "fr
          on="head", loose=P.Spring(3, .32))
 cloth = ("neck band", "back shoulder", "front shoulder", "back", "front", "back waist", "front waist", "back hem", "mid hem", "front hem")
 
-boy.add(dark(arm), on="left arm", round=(.09, .05))
-boy.add(dark(leg), on="left leg", round=(.15, .08))
-boy.add(leg, on="right leg", round=(.15, .08))
+boy.add(dark(arm), on="left arm")
+boy.add(dark(leg), on="left leg")
+boy.add(leg, on="right leg")
 lid = P.Ellipse(width=.0406, height=.0551, fill_color="#db9355", fill_opacity=1, stroke_width=0).move_to(HEAD(176.5, 105))
 boy.add(head, on="head")
 boy.add(P.Drawings({"open": P.VGroup(), "shut": lid}), on="head", name="eye")
 boy.add(tunic, on=cloth)
 boy.add(hair, on=("temple", "ear", "crown", "nape", "brow", "top", "tuft", "low", "fringe", "under", "left top"))
 boy.add(end, on="end").add(sash, on="sash").add(belt, on=cloth)
-boy.add(P.Drawings({"closed": arm, "open": P.VGroup(bare, hand.rotate(P.PI, about_point=ARM(43, 291)))}), on="right arm", name="right hand", round=(.09, .05))
+boy.add(P.Drawings({"closed": arm, "open": P.VGroup(bare, hand.rotate(P.PI, about_point=ARM(43, 291)))}), on="right arm", name="right hand")
 
 boy.scale(4.3, about_point=P.ORIGIN).shift(2.95 * P.DOWN + 3 * P.LEFT)
 ahead = [boy[f"{side} knee"].live.get_center()[0] - boy["hips"].live.get_center()[0] for side in ("left", "right")]  # the hem goes with his thighs

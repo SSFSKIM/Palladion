@@ -26,6 +26,8 @@ from palladion import expr as X
 SIDES = ("left", "right")
 #: How far from the back's line a shoulder and a hip lie before and behind the picture, for a figure seen from the side; in legs.
 SHOULDERS, HIPS = .19, .16
+#: What a quarter turn takes of the square of how far apart two shoulders are that are seen from the front.
+NEARER = .6
 
 
 class Placed(NamedTuple):
@@ -37,11 +39,12 @@ class Placed(NamedTuple):
 
 
 class Carries(NamedTuple):
-    """The two limbs of a kind that hang from one joint of the body, by their own first joints, left and right."""
+    """The two limbs of a kind that hang from one joint of the body by first joints of their own, a shoulder or a hip each."""
 
-    tops: tuple[str, str]
+    on: str  #: that joint
+    tops: tuple[str, str]  #: their first joints, left and right
     wide: float  #: how far each is from the back's line
-    side: int  #: of a figure that faces us, the sign of x where the left one is
+    side: int  #: of a figure that faces us, the sign of x where the left one is; it is below 0 for one seen from behind
 
 
 @dataclass(frozen=True)
@@ -185,30 +188,41 @@ class Skeleton:
             stretch = any(_within(js, other) and (len(js) < len(other) or n < k) for n, other in enumerate(self.chains.values()) if n != k)
             self.own[c] = () if stretch else tuple(j for i, j in enumerate(js) if j not in taken and (i or self.parent[j] is None))
             taken |= set(self.own[c])
-        #: The joints of the body that carry limbs with a shoulder or a hip of their own, and those limbs.
+        #: The pairs of limbs that the body carries by shoulders or hips of their own, each under its left first joint; and the joints they hang from.
         self.carries: dict[str, Carries] = self._carrying()
+        self.carriers = tuple(j for j in self.order if any(c.on == j for c in self.carries.values()))
 
     def _carrying(self) -> dict[str, Carries]:
-        pairs = {}
+        pairs = []
         for c in self.chains:
             name, other = c.removeprefix("left "), "right " + c.removeprefix("left ")
-            if c == name or other not in self.chains or len(self.own[c]) < 3:
+            if c == name or other not in self.chains:
                 continue
-            (top, *_, end), (across, *_) = self.limb(c), self.limb(other)
-            on = self.parent[top]
-            if top in self.own[c] and on is not None and on == self.parent[across]:
-                pairs.setdefault(on, (top, across, self.rest[end][1], sum(math.hypot(*self.bone(j)) for j in self.limb(c)[1:])))
+            try:
+                two = self.limb(c), self.limb(other)
+            except ValueError:  # an ear, or an arm that is cut off at the elbow
+                continue
+            long = min(sum(math.hypot(*self.bone(j)) for j in limb[1:]) for limb in two)
+            pairs.append((c, tuple(limb[0] for limb in two), long, self.rest[two[0][2]][1], two[0][1].split()[-1] == "knee"))
         if not pairs:
             return {}
-        low = min(pairs, key=lambda j: pairs[j][2])
-        out, leg = {}, pairs[low][3]
-        for j, (top, across, *_) in pairs.items():
-            wide, off = (HIPS if j == low and (j == self.root or len(pairs) > 1) else SHOULDERS) * leg, self.rest[top][0] - self.rest[j][0]
+        legs, _, leg, *_ = min(pairs, key=lambda p: p[3])  # what stands lowest, with hips of its own or not
+        out = {}
+        for c, (top, across), _, _, knee in pairs:
+            on = self.parent[top]
+            if top not in self.own[c] or on is None or on != self.parent[across] or top == across:
+                continue
+            wide, off = (HIPS if c == legs and (len(pairs) > 1 or knee) else SHOULDERS) * leg, self.rest[top][0] - self.rest[on][0]
             if self.profile:
-                out[j] = Carries((top, across), wide, 1)
+                out[top] = Carries(on, (top, across), wide, 1)
             elif abs(off) > .35 * wide:  # drawn from the front; with both in one place, it is seen from the side and nobody has said so
-                out[j] = Carries((top, across), abs(off), 1 if off > 0 else -1)
+                out[top] = Carries(on, (top, across), abs(off), 1 if off > 0 else -1)
         return out
+
+    def limbs(self) -> set[str]:
+        """The joints of all that there is one of on each side, from its own first one on."""
+        firsts = [next((j for j in self.own[c] if self.parent[j] is not None), None) for c in self.chains if c.startswith(SIDES)]
+        return {j for top in firsts if top is not None for j in self._down(top)}
 
     @staticmethod
     def _parents(rest, chains) -> tuple[dict[str, str | None], str]:
@@ -365,20 +379,27 @@ class Skeleton:
         """Where every joint is, all that makes the pose in one value."""
         return self.solve(moves.turn, swing=moves.swing, stretch=moves.stretch, shift=self.shifts(moves, m), reaches=moves.reaches, at=moves.at, m=m, **keep)
 
+    def twisted(self, moves: Moves, pair: str):
+        """How far the body is turned about its back where it carries a pair of limbs, the left one forward: what is said of the joint they hang
+        from holds for all that hang there, and a walk says it of the shoulders and of the hips."""
+        said = [v for j in (self.carries[pair].on, pair) if (v := moves.twist.get(j)) is not None]
+        return sum(said[1:], said[0]) if said else 0.0
+
     def shifts(self, moves: Moves, m=X) -> dict[str, tuple]:
         """How far each joint is out of its place on what carries it, with what the body's turns about its back do: from the side one shoulder
-        goes forward and the other back, and from the front both come nearer to the middle, of a body half as deep as wide."""
+        goes forward and the other back, and from the front both come nearer to the middle."""
         out = dict(moves.shift)
-        for j, twist in moves.twist.items():
+        for j in moves.twist:
+            if j not in self.carriers and j not in self.carries:
+                self.find(j)
+                raise ValueError(f"{j!r} carries no two limbs, so it has nothing to turn about the back" + (f"; {_list(self.carriers)} do" if self.carriers else ""))
+        for pair, c in self.carries.items():
+            twist = self.twisted(moves, pair)
             if _plain(twist) and twist == 0:
                 continue
-            if j not in self.carries:
-                self.find(j)
-                raise ValueError(f"{j!r} carries no two limbs, so it has nothing to turn about the back" + (f"; {_list(self.carries)} do" if self.carries else ""))
-            (left, right), wide, _ = self.carries[j]
             sine = _sin(twist, m)
-            far = self.profile * wide * sine if self.profile else wide * ((math.sqrt if _plain(twist) else m.sqrt)(1 - .75 * sine * sine) - 1)
-            for top, by in ((left, far), (right, -far if self.profile else far)):
+            far = self.profile * c.wide * sine if self.profile else c.side * c.wide * ((math.sqrt if _plain(twist) else m.sqrt)(1 - NEARER * sine * sine) - 1)
+            for top, by in zip(c.tops, (far, -far if self.profile else far)):
                 x, y = out.get(top, (0.0, 0.0))
                 out[top] = x + by, y
         return out

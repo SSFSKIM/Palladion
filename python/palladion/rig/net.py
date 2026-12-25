@@ -18,6 +18,8 @@ from palladion.rig.light import covered
 #: How far off its place a paint may lie: a pixel of a 4K frame. An arm of two bones then takes some 570 triangles; half of it
 #: would take twice as many.
 SLACK = 10 * TOLERANCE
+#: What is painted less than this shows what lies behind it, and ends a net that folds onto itself.
+FULL = .9
 
 
 @dataclass(frozen=True)
@@ -51,13 +53,16 @@ class Net:
 
 
 def net(outlines: Sequence[tuple], way, *, moves: Sequence[np.ndarray], margin: float = 0.0, tolerance: float = SLACK,
-        over: Callable[[np.ndarray], np.ndarray] | None = None) -> Net:
+        over: Callable[[np.ndarray], np.ndarray] | None = None, seen: Callable[[np.ndarray], np.ndarray] | None = None) -> Net:
     """The net under a part: `outlines` its (verbs, points) at rest, `way` what bends them, `moves` the poses it will take, as
     `bendable` has them. Between its corners a triangle is off the true bend by `tolerance` at most.
 
     `margin` is how far beyond the outlines something of the part can be drawn: half the width of its widest stroke.
     `over` says for places at rest which lie over which where the part folds onto itself, the greater over the smaller: for
-    an arm `lambda p: chain.place(p)[0]`, the forearm over the upper arm."""
+    an arm `lambda p: chain.place(p)[0]`, the forearm over the upper arm.
+    `seen` says how much is painted at places at rest, 0 to 1, where that is less than the outlines hold: a picture, whose outline
+    goes a little away from the painting. Where it folds onto itself the triangles then end at the painting's own edge, or the
+    empty rim of a forearm would lie over the upper arm."""
     points = np.concatenate([np.asarray(p, float).reshape(-1, 2) for _, p in outlines])
     low, high = points.min(0), points.max(0)
     size = float((high - low).max())
@@ -87,12 +92,15 @@ def net(outlines: Sequence[tuple], way, *, moves: Sequence[np.ndarray], margin: 
         miss = weights[:, 4:] - middles
         return np.max([np.linalg.norm(miss @ m, axis=-1).max(1) for m in poses], axis=0) if poses else np.zeros(len(x))
 
+    edge = np.zeros_like(near) if seen is None or over is None or not poses else _folded(corner, unit, near, way, poses, over, seen)
     squares, w = [], top
     y, x = (v.ravel() * top for v in np.mgrid[:count[1] // top, :count[0] // top])
     while len(x):
         has = np.array([near[b:b + w, a:a + w].any() for a, b in zip(x, y)])
         x, y = x[has], y[has]
         split = off(x, y, w) > tolerance if w > 1 and len(x) else np.zeros(len(x), bool)
+        if w > 2 and len(x):
+            split |= np.array([edge[b:b + w, a:a + w].any() for a, b in zip(x, y)])
         squares += [(a, b, w) for a, b in zip(x[~split], y[~split])]
         x, y, w = x[split], y[split], w // 2
         x, y = np.concatenate([x, x + w, x, x + w]), np.concatenate([y, y, y + w, y + w])
@@ -113,11 +121,71 @@ def net(outlines: Sequence[tuple], way, *, moves: Sequence[np.ndarray], margin: 
             triangles += [(middle, ring[i], ring[(i + 1) % len(ring)]) for i in range(len(ring))]
     places = corner + np.array(list(index), dtype=np.float64) / 2 * unit
     triangles = np.array(triangles, dtype=np.uint32)
+    if edge.any():
+        places, triangles = _cut(places, triangles, seen, edge, corner, unit)
     if over is not None:
         middle = places[triangles].mean(1)
         cell = np.clip(((middle - corner) / unit * 4).astype(int), 0, np.array(touched.shape)[::-1] - 1)
         inside = touched[cell[:, 1], cell[:, 0]]  # what lies past the outline is over what is behind, and under its own part
         step = np.asarray(over(middle), dtype=float)
         step = np.floor((step - step.min()) / (np.ptp(step) or 1) * 12)
-        triangles = triangles[np.lexsort((inside, step))]
+        triangles = triangles[np.lexsort((inside, step) if seen is None else (step, seen(middle) >= FULL))]  # what is empty under all that is painted
     return Net(places, triangles, way.weights(places))
+
+
+def _folded(corner, unit, near, way, poses, over, seen) -> np.ndarray:
+    """Which squares have the painting's edge in them and come to lie over another part of it, in some pose."""
+    from scipy.spatial import cKDTree
+
+    at = np.argwhere(near)[:, ::-1]
+    p = corner + (at[:, None] + np.array([(.5, .5), (0, 0), (1, 0), (0, 1), (1, 1)])) * unit
+    painted = seen(p.reshape(-1, 2)).reshape(-1, 5) >= FULL
+    rim, full = painted.any(1) & ~painted.all(1), painted.all(1)
+    p, out = p[:, 0], np.zeros_like(near)
+    if rim.any() and full.any():
+        weights, step = way.weights(p), np.asarray(over(p), dtype=float)
+        hit = np.zeros(int(rim.sum()), bool)
+        for m in poses:
+            now = p + weights @ m
+            _, k = cKDTree(now[full]).query(now[rim], k=16)
+            k = np.minimum(k, int(full.sum()) - 1)
+            far = np.linalg.norm(p[full][k] - p[rim][:, None], axis=2) > 2.5 * unit
+            on = np.linalg.norm(now[full][k] - now[rim][:, None], axis=2) < 3 * unit
+            hit |= (far & on & (step[full][k] < step[rim][:, None])).any(1)
+        out[tuple(at[rim][hit].T[::-1])] = True
+        from scipy import ndimage
+
+        out = ndimage.binary_dilation(out, np.ones((3, 3), bool))
+    return out
+
+
+def _cut(places, triangles, seen, edge, corner, unit) -> tuple[np.ndarray, np.ndarray]:
+    """The triangles with those in the squares `edge` cut in two along the painting's edge: each side of one that the edge crosses has
+    a corner there, for both triangles beside it."""
+    painted = seen(places) >= FULL
+    sides = np.unique(np.sort(triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2).astype(int), axis=1), axis=0)
+    sides = sides[painted[sides[:, 0]] != painted[sides[:, 1]]]
+    cell = np.clip(((places[sides].mean(1) - corner) / unit).astype(int), 0, np.array(edge.shape)[::-1] - 1)
+    sides = sides[edge[cell[:, 1], cell[:, 0]]]
+    inner = np.where(painted[sides[:, 0]], sides[:, 0], sides[:, 1])
+    a, b = places[inner], places[sides.sum(1) - inner]
+    for _ in range(10):
+        m = (a + b) / 2
+        on = (seen(m) >= FULL)[:, None]
+        a, b = np.where(on, m, a), np.where(on, b, m)
+    new = {tuple(s): len(places) + i for i, s in enumerate(sides.tolist())}
+    out = []
+    for t in triangles.tolist():
+        at = [new.get((min(p, q), max(p, q))) for p, q in zip(t, t[1:] + t[:1])]
+        crossed = [i for i in range(3) if at[i] is not None]
+        if len(crossed) == 2:  # the corner between the two, and the other two corners
+            i = next(i for i in range(3) if at[i] is not None and at[i - 1] is not None)
+            p, q, r = t[i], t[(i + 1) % 3], t[(i + 2) % 3]
+            out += [(p, at[i], at[i - 1]), (at[i], q, r), (at[i], r, at[i - 1])]
+        elif crossed:
+            i, = crossed
+            p, q, r = t[i], t[(i + 1) % 3], t[(i + 2) % 3]
+            out += [(p, at[i], r), (at[i], q, r)]
+        else:
+            out.append(tuple(t))
+    return np.concatenate([places, a]), np.array(out, dtype=np.uint32)

@@ -99,9 +99,10 @@ def answer(of: Skeleton, turn: Mapping[str, object], *, back: str, arms, much: f
             shift[top] = 0.0, .16 * much * math.hypot(*of.bone(mid)) * up
             raised = raised + (of.profile or of.side[end]) * up  # it takes its side of the chest up with it
     lean = late("lean", much * (leaned(of, turn, arms, m) + .8 * raised))
-    if of.profile and carrier in of.carries:  # seen from the side, an arm that goes out takes its shoulder along
+    first = of.limb(next(iter(arms)))[0] if arms else None
+    if of.profile and first in of.carries:  # seen from the side, an arm that goes out takes its shoulder along
         forward = {c: leaned(of, turn, (c,), m) * of.profile * (1 if c.startswith("left ") else -1) for c in arms}
-        twist[carrier] = late("twist", .24 * much * sum(forward.values()))
+        twist[first] = late("twist", .24 * much * sum(forward.values()))
     out = Moves(swing={spine[0]: .085 * lean}, turn={}, shift=shift, at=(-.05 * trunk * lean, 0.0), twist=twist)
     if carrier in spine:
         out.turn[carrier] = .05 * lean

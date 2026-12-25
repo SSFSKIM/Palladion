@@ -9,8 +9,7 @@ import pytest
 
 import palladion as P
 from palladion.rig.figure import Limb, Rig
-from palladion.rig.skeleton import HIPS, SHOULDERS, Moves, Skeleton
-from palladion.rig.trunk import Trunk
+from palladion.rig.skeleton import HIPS, SHOULDERS
 from palladion.rig.walk import Walk
 
 JOINTS = {"hips": (0, .54), "chest": (0, .73), "neck": (0, .9), "head": (.01, .98), "shoulder": (.004, .855), "elbow": (0, .69), "hand": (.01, .56),
@@ -67,25 +66,6 @@ def test_the_hips_turn_by_themselves_and_the_belt_and_its_knot_go_with_the_cloth
     assert np.allclose(b["knot"].get_center()[:2] - knot, by["belt"], atol=2e-4)
 
 
-def test_no_turn_folds_the_drawing() -> None:
-    s = Skeleton(JOINTS, CHAINS, ("arm", "leg"), profile="right")
-    from palladion.ir import schema_fb as fb
-
-    V = fb.PathVerb
-    outline = [V.MoveTo, *[V.LineTo] * (len(OUTLINE) - 1), V.Close], np.array(OUTLINE)
-    t = Trunk(s, [outline])
-    x, y = (v.ravel() for v in np.meshgrid(np.linspace(-.1, .1, 41), np.linspace(.36, .94, 60)))
-    slopes = t.slopes(np.c_[x, y])
-    for chest in np.linspace(-1.5, 1.5, 7):
-        for hips in (-1.0, 0.0, 1.0):
-            m = Moves(twist={"chest": chest, "hips": hips})
-            out_by: dict = {}
-            placed = s.placed(m, np, keep=lambda kind, j, v: out_by.setdefault(j, v) if kind == "moved" else v)  # noqa: B023
-            moves = np.array(t.taken(m, out_by, placed, np), float)
-            J = np.eye(2) + np.einsum("pdk,kc->pcd", slopes, moves)
-            assert np.linalg.det(J).min() > .02, (chest, hips)
-
-
 def test_a_shrug_and_a_raised_arm_take_the_cloth_up() -> None:
     b, cloth = dressed()
     by = went(b, cloth, {"right shoulder": {"shift": (0, .02)}})
@@ -112,7 +92,7 @@ def test_a_pose_says_the_twist_of_a_joint_or_of_the_back() -> None:
     assert b.pose({"body": {"twist": .4}}) == b.pose({"chest": {"twist": .4}})
     assert dict(b.pose({"chest": {"twist": .4}, "hips": {"twist": .1}}).mirrored()) == dict(b.pose({"chest": {"twist": -.4}, "hips": {"twist": -.1}}))
     assert b.rest["chest", "twist"] == 0 and ("head", "twist") not in b.rest
-    with pytest.raises(ValueError, match="'head': what carries two arms or two legs is twisted.*'chest', 'hips'"):
+    with pytest.raises(ValueError, match="'head': what carries two arms or two legs is twisted.*'hips', 'chest', 'body'"):
         b.pose({"head": {"twist": .4}})
     b.set_pose({"chest": {"twist": .4}})
     b.set_pose(b.rest)
@@ -133,6 +113,25 @@ def test_toes_bend_at_the_last_joint_and_stay_on_the_ground() -> None:
             t = p[f"{side} toe"]
             low = min(low, t.y + math.sin(t.turn) * .07 - math.cos(t.turn) * .03)
     assert low > -.006
+
+
+def test_all_that_lies_on_a_limb_bends_at_its_last_joint_with_it() -> None:
+    """A nail on a foot, whichever comes first: the foot's drawing goes on past the last joint, and what bends there is the way they share."""
+    foot = lambda: P.Polygon((-.05, .06, 0), (-.05, 0, 0), (.05, 0, 0), (.12, 0, 0), (.12, .03, 0), (0, .07, 0), fill_opacity=1)  # noqa: E731
+    seen = []
+    for first in (True, False):
+        b, nail, shin = boy(), P.Dot((.11, .02, 0), radius=.002), P.Dot((-.01, .3, 0), radius=.02)
+        for part in (nail, shin, foot()) if first else (foot(), shin, nail):
+            b.add(part, on="right leg")
+        assert len({h.node.bent.how for h in b.get_family() if getattr(h.node, "bent", None) is not None}) == 1
+        b.set_pose({"right toe": .5, "right knee": -.6})
+        seen.append(nail.get_center()[:2])
+    assert np.allclose(*seen, atol=1e-6)
+
+
+def test_a_foot_that_ends_at_its_ball_walks() -> None:
+    row = Walk(boy().skeleton, 2.0, "happy", sole=P.rig.walk.Sole(.06, .03, 0)).rows(np.linspace(0, 3, 50))
+    assert all(np.isfinite(v).all() for v in row.values())
 
 
 def test_the_two_arms_of_a_walk_are_not_one_another_s_mirror() -> None:

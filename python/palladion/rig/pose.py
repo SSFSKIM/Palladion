@@ -147,10 +147,10 @@ class Controls:
         the shoulders."""
         s = self.skeleton
         self._known(name)
-        on = [j for j in s.find(name) if j in s.carries]
+        on = [j for j in s.find(name) if j in s.carriers]
         if not on:
             raise ValueError(f"{name!r}: what carries two arms or two legs is twisted about the back, " +
-                             (f"one of {_list([*s.carries, *(c for c, js in s.own.items() if set(js) & set(s.carries))])}" if s.carries else "and this figure has none"))
+                             (f"one of {_list([*s.carriers, *(c for c, js in s.own.items() if set(js) & set(s.carriers))])}" if s.carriers else "and this figure has none"))
         return on[-1]
 
     def names(self) -> list[str]:
@@ -241,7 +241,7 @@ class Controls:
     @property
     def rest(self) -> "Pose":
         """Every control as the figure was drawn."""
-        out = {(j, k): v for j in self.skeleton.order for k, v in _REST.items() if k != "twist" or j in self.skeleton.carries}
+        out = {(j, k): v for j in self.skeleton.order for k, v in _REST.items() if k != "twist" or j in self.skeleton.carriers}
         out |= {(n, k): 0.0 for n in self.marks for k in "xy"} | {(n, "reach"): 0.0 for n in (*self.skeleton.ends, *self.marks)}
         for p in self.drawings:
             out |= self._drawing(p, self.drawings[p][0], _number)

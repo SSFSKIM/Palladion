@@ -176,8 +176,40 @@ def _nets(by) -> dict:
     for name, them in paths.items():
         sheet, outlines = by._sheet(name), [h.node.terms[0][0] for h in them]
         lines = ((h.node.verbs, p @ h._bent.M.T + h._bent.t) for h, p in zip(them, outlines))  # for a new net alone
-        out[name] = by._nets.under(name, outlines, lambda: net(list(lines), sheet.way, moves=sheet.poses, over=sheet.over)), sheet
+        out[name] = by._nets.under(name, outlines, lambda: net(list(lines), sheet.way, moves=sheet.poses, over=sheet.over, seen=_seen(them))), sheet
     return out
+
+
+def _seen(paths: list) -> Callable | None:
+    """How much is painted at places at rest of what these paths are, 0 to 1; None where no picture is among them."""
+    from .light import covered
+
+    pictures, plain = [], []
+    for h in paths:
+        use, b = h.node.fill_paint, h._bent
+        if use is not None and use.unit == "user" and isinstance(use.node, ImagePaint) and isinstance(use.place, tuple):
+            m, x, y = np.reshape(use.place[:4], (2, 2)) @ b.M.T, *(b.M @ use.place[4:] + b.t)
+            pictures.append((np.linalg.inv(m), np.array([x, y]), use.node.pixels[:, :, 3]))
+        else:
+            plain.append((h.node.verbs, np.asarray(h.node.terms[0][0]) @ b.M.T + b.t))
+    if not pictures:
+        return None
+    if plain:
+        p = np.concatenate([q for _, q in plain])
+        low, size = p.min(0), float(np.ptp(p, axis=0).max()) or 1.0
+        whole = covered(plain, (*low, *(low + size)), (512, 512))
+        pictures.append((np.eye(2) / size, low, np.rint(whole * 255)))
+
+    def seen(points: np.ndarray) -> np.ndarray:
+        out = np.zeros(len(points))
+        for m, at, alpha in pictures:
+            h, w = alpha.shape
+            q = (points - at) @ m
+            on = np.flatnonzero((q > 0).all(1) & (q < 1).all(1))
+            out[on] = np.maximum(out[on], alpha[((1 - q[on, 1]) * h).astype(int).clip(0, h - 1), (q[on, 0] * w).astype(int)] / 255)
+        return out
+
+    return seen
 
 
 def settle(core, made: dict) -> None:
