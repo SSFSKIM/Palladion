@@ -1,0 +1,1 @@
+exposure=0.5 bloom=.10 halation=.05 grain=.010 saturation=.86 contrast=1.04 vignette=.18 shadows=.006,.011,.013
