@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "air.h"
 #include "lobe.h"
 #include "tree.h"
 #include "vec.h"
@@ -211,6 +212,7 @@ struct World {
   std::vector<Cutter> cutters;
   std::vector<Card> cards;
   std::vector<Lamp> lamps;
+  std::vector<Density> air;  // seen by the eye and in mirrors; it takes nothing from what lights a surface, nor lights any
   Sky sky;
   Fill fill;
   /// How many mirrored steps (the definition's "What a surface mirrors"). Along a mirrored direction comes the light of
@@ -264,10 +266,19 @@ class Stage {
 
   /// Where a ray from the camera ends: the light it brings (in the camera's exposure), or the background.
   struct Seen {
-    Vec display;       // of what is display-referred, weighted: O
-    double scene = 0;  // the weight of what is scene-referred: W
-    Vec light;         // its radiance, weighted, times the exposure: S
-    Vec radiance;      // without the exposure
+    Vec display;   // of what is display-referred, weighted: O
+    Vec scene;     // the weight of what is scene-referred, by channel: W
+    Vec light;     // its radiance, weighted, times the exposure: S
+    Vec radiance;  // without the exposure
+    Vec sent;      // the cover at which it was sent, by channel, times its luminance (I4's o)
+    bool air = false;  // there may be light that covers nothing
+  };
+  /// What a ray from the camera meets, for whoever asks what of the shown colours stands before the light (I4's F and V).
+  struct Layer {
+    double depth;
+    Vec shown, veil;  // a display-referred thing: what it adds to O, and the share of the picture that it takes
+    double light;     // or the luminance of light that comes from there
+    bool air = false;  // a stretch of it, which stands half before what it sends itself
   };
   /// How the light from all round is looked for at a point.
   struct Search {
@@ -285,7 +296,9 @@ class Stage {
     Parts* parts = nullptr;
   };
   /// Of the picture's point (x, y), both 0 to 1 from its top left corner, `aspect` its width over its height.
-  Seen see(double x, double y, double aspect, const Point& point, const Search& search) const;
+  Seen see(double x, double y, double aspect, const Point& point, const Search& search, std::vector<Layer>* layers = nullptr) const;
+  /// Whether something that shows a colour of its own may stand before light.
+  bool layered() const { return layered_; }
 
   /// Rays traced so far by the calling thread.
   static std::uint64_t& rays();
@@ -309,9 +322,9 @@ class Stage {
   /// What shows of `met` towards `v`: `opacity` is a card's too, and with `display` only the spot's colour counts. False
   /// where a card has nothing there.
   bool shown(const Met& met, const Ray& ray, const Vec& v, const Eye& eye, Spot& spot, double& opacity, bool& display) const;
-  /// Adds the light of all that stands along `way`, of so many steps, to `light`, and gives what that lets through.
+  /// Adds the light of all that stands along `way`, of so many steps, to `light`, and gives what that lets through, by channel.
   /// `density` is that with which `way` was chosen (see `aim`).
-  double neighbours(const Spot& spot, const Vec& along, double density, const Point& point, std::uint32_t pair, int steps, Vec& light) const;
+  Vec neighbours(const Spot& spot, const Vec& along, double density, const Point& point, std::uint32_t pair, int steps, Vec& light) const;
   /// All that the ray from a spot along `way` meets as far as the nearest opaque thing, in its order, and from where it is seen.
   Eye ahead(const Spot& spot, const Vec& way, std::vector<Met>& met) const;
   /// With World::all_light: what comes along `way`, in the spot's frame, by one path that goes on from thing to thing.
@@ -320,8 +333,8 @@ class Stage {
   /// What glows may be too small for the directions of a surface to meet it, so one more goes to a point of it: `along`, in
   /// the spot's frame, chosen with `density`, brings `light` over that density. Both ways of meeting it share what it sends
   /// by how likely each is to (Veach's power heuristic). False where it does not see it. `lamps`: it is a lamp's, and
-  /// only mirrored.
-  bool aim(const Spot& spot, Pair pick, Pair place, Vec& along, Vec& light, double& density, bool& lamps) const;
+  /// only mirrored. `air`: what the air lets through, which counts for what is mirrored.
+  bool aim(const Spot& spot, Pair pick, Pair place, Vec& along, Vec& light, double& density, bool& lamps, Vec& air) const;
   /// The share of what a direction met that is its own, and the density with which `aim` would have chosen it.
   double own_share(const Spot& spot, const Vec& along, const Met& met, const Vec& way, double density) const;
   Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;
@@ -378,7 +391,7 @@ class Stage {
   std::vector<char> lamps_;     // by body: a lamp stands in it
   std::vector<double> glow_;    // by body: its emission's luminance, or 0 where `aim` passes it over
   std::vector<double> grain_;                       // by body: how far off a formula's triangles may meet its own points
-  bool skylit_ = false, filled_ = false;
+  bool skylit_ = false, filled_ = false, layered_ = false;
 };
 
 }  // namespace palladion::reference::scene
