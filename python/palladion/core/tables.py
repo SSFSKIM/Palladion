@@ -231,7 +231,8 @@ class Lines(Node):
     """Lines in a 3D scene, and points of light (package.fbs Lines): so thin that they have a width and a colour and no other
     shape. Each row of `table` is a point, and rows that follow one another are joined by straight pieces. A curve by
     formula is a table with a formula of the row for its place, points a constant column, a simulation a sampled one; ten
-    thousand arcs are one table and one node.
+    thousand arcs are one table and one node. Where two pieces cross, the one whose middle is nearer lies over the other,
+    so a long straight line that others pass behind and before takes several rows.
 
     It is one of two things, by its `domain`:
 
