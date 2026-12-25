@@ -391,6 +391,7 @@ class Figure:
             for t, p in keys.items():
                 mine = [c for c in p if c in goals]
                 if mine:
+                    p = keys[t] = Pose({**{(h, ("by", c[1][1], i)): 0.0 for c in mine for i in range(3)}, **p._says}, p.of)
                     usual = [c for c in hold if c[0] == h] if any(isinstance(c[1][1].at, str) and p[c] for c in mine) else []
                     keys[t] = Pose({**{c: 0.0 for c in [*(g for g in goals if g not in mine), *usual]}, **p._says}, p.of)
 
@@ -666,6 +667,8 @@ class Acting:
             says = dict(p._says)
             if ("gaze", "at") in says:
                 gazes.append((float(t), says.pop(("gaze", "at"))))
+            for held in [k for k in says if isinstance(k[1], tuple) and k[1][0] == "holds"]:
+                del says[held]  # a thing in a hand is the scene's: `stage.Figure`
             keys[float(t)] = Pose(says, c)
             if start is not None:
                 begins[float(t)] = float(start)

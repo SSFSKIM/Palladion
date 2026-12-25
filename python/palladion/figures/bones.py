@@ -170,16 +170,16 @@ class State:
             if b not in rig.bones:
                 raise KeyError(f"no bone {b!r}")
             self.said[b, what] = np.broadcast_to(np.asarray(v, float), (n, CHANNELS[what]) if what in CHANNELS else (n,))
-        self._done, self._busy = {}, []
+        self._been, self._busy = {}, []
 
     def _once(self, key, make):
-        if key not in self._done:
+        if key not in self._been:
             if key in self._busy:
                 raise Circle(" > ".join(map(str, [*self._busy[self._busy.index(key):], key])))
             self._busy.append(key)
-            self._done[key] = make()
+            self._been[key] = make()
             self._busy.pop()
-        return self._done[key]
+        return self._been[key]
 
     # -- numbers -------------------------------------------------------------------------
     def driven(self, path, index=0, owner="rig"):
@@ -621,12 +621,12 @@ class State:
             raise ValueError(f"{tip}: a solve over {len(chain)} bones")
         a, c = chain
         A = self._constrained(a, self.raise_(a, self.channels(a)))
-        self._done["bone-before", a] = A
-        parent = self._done.pop(("parent", c), None)
-        self._done["chain", tip] = {a: A}
+        self._been["bone-before", a] = A
+        parent = self._been.pop(("parent", c), None)
+        self._been["chain", tip] = {a: A}
         C = self._constrained(c, self.raise_(c, self.channels(c)))
-        self._done.pop(("parent", c), None)
-        del self._done["chain", tip], parent
+        self._been.pop(("parent", c), None)
+        del self._been["chain", tip], parent
         L1, L2 = np.linalg.norm(A[:, :3, 1], axis=1) * rig.bones[a]["length"], np.linalg.norm(C[:, :3, 1], axis=1) * rig.bones[c]["length"]
         root, goal, pole = A[:, :3, 3], self.matrix(k["targets"][0][0])[:, :3, 3], self.matrix(k["pole_subtarget"])[:, :3, 3]
         v = goal - root

@@ -780,8 +780,13 @@ class Compiler(PresenceMixin):
     # is not a `Sequential` is one child. Each as played.
     def _stand(self) -> None:
         """How each object stands before the camera, once every clip is written (`mobject/world.py`)."""
+        from palladion.mobject import membership
         from palladion.mobject.world import place
 
+        if membership.HELD[0]:
+            from palladion.figures import holding
+
+            holding.place(self)
         place(self)
 
     def _root_children(self) -> tuple[list, set]:

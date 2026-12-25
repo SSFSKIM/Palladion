@@ -109,7 +109,7 @@ class Goal:
     """A place that a hand goes to or a gaze: a name of the figure's own (`"mouth"`), a point of the scene, a thing of the scene, which it goes on
     being on wherever that goes, or what gives a point for seconds."""
 
-    def __init__(self, at):
+    def __init__(self, at, on: bool = False):
         from palladion.expr import Expr
 
         if hasattr(at, "get_center"):
@@ -120,9 +120,11 @@ class Goal:
                 raise ValueError(f"a place is a point (x, y, z), a thing of the scene or a name of the figure's own, not {at!r}")
             at = Follows(at) if any(isinstance(v, Expr) for v in at) else tuple(float(v) for v in at)
         self.at = at
+        #: Whether a hand or a foot is on it. A thing that its own hand holds is elsewhere for that hand than for a look (`holding.Held`).
+        self.on = on and isinstance(at, Follows)
 
     def __eq__(self, other):
-        return isinstance(other, Goal) and self.at == other.at
+        return isinstance(other, Goal) and self.at == other.at and self.on == other.on
 
     def __hash__(self):
         return hash(self.at)
@@ -266,10 +268,15 @@ class SolidControls(Controls):
                 raise ValueError(f"{name}: what of it is put there is one of {', '.join(GRIPS)}, not {part!r}")
             out |= {(name, ("with", k)): float(k == part) for k in GRIPS if k != "palm"}
         if "at" in v:
-            goal = Goal(v.pop("at"))
+            goal = Goal(v.pop("at"), on=True)
             if isinstance(goal.at, str) and goal.at not in self.places:
                 raise KeyError(f"{name!r} is put on {goal.at!r}, which is no place of this figure: {_near(goal.at, self.places)}")
-            out |= {(name, ("on", goal)): 1.0} | {(name, ("by", goal, i)): number(name, x) for i, x in enumerate(by or (0.0, 0.0, 0.0))}
+            out |= {(name, ("on", goal)): 1.0} | {(name, ("by", goal, i)): number(name, x) for i, x in enumerate(by or ())}
+        if "holds" in v:
+            thing = v.pop("holds")
+            if thing is not None and not hasattr(thing, "live"):
+                raise ValueError(f"{name}: what it holds is a thing of the scene, or None for nothing any longer, not {thing!r}")
+            out[name, ("holds", None if thing is None else Follows(thing))] = 1.0
         for k in ("turn", "nod", "tilt"):
             if k in v:
                 out[name, k] = number(name, v.pop(k))
