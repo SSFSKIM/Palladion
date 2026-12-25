@@ -138,14 +138,15 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   const double stroke_share = eval::EvaluatedPaint::share_of_way(f.stroke_share, f.torn);
   if (!f.strokes.is_zero() && f.stroke_reach > 0) {
     if (!store.images().extent({f.strokes, f.strokes_u, f.strokes_v}, resources).opaque) throw std::invalid_argument("coverage2d: strokes' numbers in an image with alpha");
-    if (auto of = place_image({f.strokes, f.strokes_u, f.strokes_v, f.torn > 0}, false, after(net ? net->frame : px, f.strokes_place), resources, store.images())) {
+    if (auto of = place_image({f.strokes, f.strokes_u, f.strokes_v, true}, false, after(net ? net->frame : px, f.strokes_place), resources, store.images())) {
       w[FORM_STROKES] = 1 + uint32_t(to.pictures.size() * (PICTURE_WORDS / 4));
       to.pictures.push_back(std::move(*of));
       const Affine2d& m = net ? net->frame : px;
       for (size_t k = 0; k < 4; ++k) real(FORM_WAY + k, m[k] * f.stroke_reach * 255 / 127);
       far = widths(m[0], m[1], m[2], m[3])[0] * f.stroke_reach * (net ? 1.5 : 1.01);
       real(FORM_SHARE, stroke_share);
-      if (f.torn > 0) real(FORM_TORN, f.torn), real(FORM_TORN_PER, 1 / (1 - .9 * f.torn)), real(FORM_WAY_WIDE, std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2])) * f.stroke_reach * 255 / 127);
+      if (f.torn > 0) real(FORM_TORN, f.torn), real(FORM_TORN_PER, 1 / (1 - .9 * f.torn));
+      real(FORM_WAY_WIDE, std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2])) * f.stroke_reach * 255 / 127);
     }
   }
   far = std::min(far, 4096.);

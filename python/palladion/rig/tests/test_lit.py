@@ -163,6 +163,21 @@ def test_a_net_goes_where_its_drawing_goes() -> None:
     assert seen == {"Rig", "Face", "Drawings"}
 
 
+def test_a_feature_has_the_form_of_all_the_head_that_it_moves_on() -> None:
+    head = face().set_light(P.Lamp((2, 2)))
+    scene = P.Scene()
+    scene.add(head)
+    scene.play(head.animate.set("laughing"))  # its mouth goes far past the place it had as it was lit
+
+    def sizes() -> list:
+        drawn = {id(h.node) for them in head._pieces.values() for h, *_ in them}
+        forms = {id(m.node) in drawn: m.node.fill_paint.node.form for m in head.get_family() if m.node is not None and isinstance(getattr(m.node.__dict__.get("fill_paint"), "node", None), N.FormPaint)}
+        return forms[True].pieces[0].size, forms[False].pieces[0].size
+
+    features, own = as_written(sizes, scene=scene)
+    assert min(features) > .9 * min(own)
+
+
 def test_a_mark_moved_after_the_light_moves_the_net() -> None:
     square = lambda at: P.Square(1, color=P.BLUE, fill_opacity=1).shift(at)  # noqa: E731
     d = Drawings({"a": square(P.ORIGIN), "b": square(P.RIGHT)}, marks={"a": {"l": (-.5, 0), "r": (.5, 0)}, "b": {"l": (.5, 0), "r": (1.8, .2)}})

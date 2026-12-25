@@ -100,6 +100,8 @@ void sampleColours(uint id[4], int2 p, float3 background, out float4 colour[4]) 
     while (todo != 0u) {
         const uint first = firstbitlow(todo), which = id[first];
         const float4 c = triangleColour(which, p);
+        colour[first] = c;
+        todo &= ~(1u << first);  // whatever the target reads the second time: a loop without an end hangs the card
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
             if (id[s] == which) {
                 colour[s] = c;

@@ -75,7 +75,7 @@
 #define BLEND_HARD_LIGHT 11u
 #define BLEND_DIFFERENCE 12u
 #define BLEND_EXCLUSION 13u
-#define BLEND_HUE 14u  // from here on of the three channels together
+#define BLEND_HUE 14u  // from here to Luminosity of the three channels together
 #define BLEND_SATURATION 15u
 #define BLEND_COLOR 16u
 #define BLEND_LUMINOSITY 17u
@@ -127,10 +127,15 @@
 #define NET_LIST 4
 #define NET_TRIANGLES 5  // a whole four of words
 #define NET_SHIFT 6      // a cell is 1 << that many pixels wide
+#define NET_FOLDED 7     // where some of its triangles have folded over, which way round these go, else 0
+#define NET_FOLDS_BACK 1u  // the determinant of their shares is below 0
+#define NET_FOLDS_ON 2u
 // A triangle, binary32: the shares l1 and l2 of its second and third corner as forms of a pixel's number, its first
 // corner's place at rest, and the way from there to the others'. A pixel's place is that, l1 and l2 of the ways on.
 #define TRIANGLE_WORDS 12
 #define NET_SLACK 0.000244140625f  // 2^-12: a share that is this far below 0 is still inside
+#define NET_BESIDE 0.75f    // so many pixels beside a triangle a border may still be of what it shows
+#define NET_ANOTHER 2.0f    // and this far from one another at rest, in pixels, are places of two limbs
 #define NET_FAR 1048576.0f         // 2^20: places at rest end here
 
 // A list: the header; 1 << PAINT_BITS cells over [0, 1], four words each: the colours at a cell's ends, between which it
