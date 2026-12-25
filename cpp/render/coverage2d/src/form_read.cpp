@@ -197,7 +197,10 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
     // Back through the net to the output's pixels.
     const float det = turn[0] * turn[3] - turn[1] * turn[2], size = std::fabs(det);
     if (size > 0x1p-20f) {
-      if (torn_per != 0.f) apart = length(1.f, (middles * inverse_root(middles + 0x1p-60f)) * inverse_root(size));
+      if (torn_per != 0.f) {  // a stroke's own way is not even over a pixel: 1.5 is its share
+        const float square = 1.f + std::max(middles * inverse(size) - 1.5f, 0.f);
+        apart = square * inverse_root(square);
+      }
       const float by = det < 0.f ? -inverse(size) : inverse(size), far = real(FORM_FAR);
       const float sx = std::clamp((gx * turn[3] - gy * turn[2]) * by, -far, far), sy = std::clamp((gy * turn[0] - gx * turn[1]) * by, -far, far);
       const float mx = real(FORM_TURN) * sx + real(FORM_TURN + 2) * sy, my = real(FORM_TURN + 1) * sx + real(FORM_TURN + 3) * sy;

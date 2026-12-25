@@ -235,9 +235,9 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
     float mixed = 0.0f, middles = 0.0f, apart = 1.0f;
     if (strokes != 0u) {
         const bool spread = torn_per != 0.0f;
-        const Seen seen_ = imageMean(places + (strokes - 1u), fineOf(p.at), spread);
         float3 part;
         if (spread) {
+            const Seen seen_ = imageMean(places + (strokes - 1u), fineOf(p.at), true);
             const float code = 0.0039215688593685627f, wide = asfloat(w[FORM_WAY_WIDE]);  // 1 / 255
             const float4 s = seen_.c * code;
             const float square = max((s.w * code) * 0.25f - s.z * s.z, 0.0f);
@@ -245,7 +245,7 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
             mixed = 3.0f * (square * inverseRoot(square + asfloat(0x21800000u)));
             part = s.xyz;
         } else {
-            part = float3(imageColour(seen_.c, places[strokes - 1u][IMAGE_FLAGS], float4(1.0f)).xyz >> 4) * asfloat(0x35800000u);  // 2^-20
+            part = float3(imageAt(places + (strokes - 1u), float4(1.0f), fineOf(p.at)).xyz >> 4) * asfloat(0x35800000u);  // 2^-20
         }
         const float2 red = part.xy - asfloat(0x3F008081u);  // 128 / 255
         grain = part.z - 0.5f;
@@ -254,7 +254,10 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
         // Back through the net to the output's pixels.
         const float det = p.turn.x * p.turn.w - p.turn.y * p.turn.z, size = abs(det);
         if (size > asfloat(0x35800000u)) {
-            if (torn_per != 0.0f) apart = lengthOf(float2(1.0f, (middles * inverseRoot(middles + asfloat(0x21800000u))) * inverseRoot(size)));
+            if (torn_per != 0.0f) {  // a stroke's own way is not even over a pixel: 1.5 is its share
+                const float square = 1.0f + max(middles * inverse(size) - 1.5f, 0.0f);
+                apart = square * inverseRoot(square);
+            }
             const float one_ = inverse(size), by = det < 0.0f ? -one_ : one_, far_ = asfloat(w[FORM_FAR]);
             const float2 moved = clamp(float2(g.x * p.turn.w - g.y * p.turn.z, g.y * p.turn.x - g.x * p.turn.y) * by, float2(-far_), float2(far_));
             const float2 off = turn.xy * moved.x + turn.zw * moved.y;

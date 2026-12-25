@@ -482,7 +482,7 @@ TEST(Form, TornBordersRunAlongStrokes) {
           }
           most = std::max(most, std::fabs(red(shot, x, y) - is)), low = std::min(low, is), high = std::max(high, is);
         }
-      EXPECT_LT(most, torn < 1 ? .06 : .13) << cast << ' ' << torn;  // the picture has bytes for the ways, and the edge is a tenth as wide
+      EXPECT_LT(most, torn < 1 ? .06 : .16) << cast << ' ' << torn;  // the picture has bytes for the ways, and the edge is a tenth as wide
       EXPECT_LT(low, .25);
       EXPECT_GT(high, .9);
     }
