@@ -2,6 +2,8 @@
 
 Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on findings by `science-animation`; read the same day by `C12-package-shaders`, `C12-densities`, `C4-frame-output`, `C9`, `Palladion-advisor` and `science-animation`, whose changes are in it. Status: **settled, not built.** `C12-package-shaders` builds it after the field's leaf and the material that answers light with colours of its own; `C12-densities` lays it among the air's layers. The words are `C3-Manim-Advisor`'s (below).
 
+**As built** (`C12-package-shaders`, 2026-12-25; the plan's M10): the record is a `Density` of kind Shader and no node kind of its own; `Along` has no `at`, since a body leaves how its light and cover grow on the way (`palladion/body.slang`), which panes, cards, solids and other air read; for the same reason there is no form with several ends. A march's start is the same in every frame. Not built yet: `moments`, `shades`, one walk for a blurred frame, the lens, `through` by colour behind it, mirrors.
+
 ## What it is for
 
 An author who had built none of the engine redrew the study's shot of waves and a spectrum in 35 minutes with four shaders, to within 3 of 255 of the target. Nothing in it is the engine's but the text, the camera's values and the loop. Four of the six things they missed most come from one cause, that a shader can change the finished frame or give a surface its material, and nothing between the two:
