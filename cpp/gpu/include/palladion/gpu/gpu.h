@@ -185,6 +185,10 @@ struct DeviceOptions {
     // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). None given: where it
     // has been measured to pay, which is Vulkan. Never under poison or guard, whose memory is each slot's own.
     std::optional<bool> queueMemory;
+    // How many chunks of each kind it has, 1 to 4, which the frames take in turn. With one, every frame's work there waits
+    // for the frame before it; with more, for the one that many before, which costs as many chunks' memory.
+    static constexpr uint32_t kMostQueueChunks = 4;
+    uint32_t queueChunks = 1;
     // Acceleration structures and ray queries (Rays, below): asked for at open, since a device opened for them enables
     // more of its driver. DeviceFacts::rays says whether it has them; one that has not opens all the same, and refuses
     // by name what needs them. Not asked for, nothing of the device differs from one that has none.
@@ -951,8 +955,9 @@ struct SurfaceAnswer {
 // drop under such a wait is freed at once, with no idle wait.
 // The queue's memory. Scratch whose contents live inside one submission need not be each frame's own: the queue runs one
 // frame's work after another's, so they may use the same bytes in turn. Such slots are placed in a chunk the pool lends
-// to the queue: one of bytes and one of textures under each root, from its start in every recording, no two slots of one
-// graph in the same bytes.
+// to the queue: one of bytes and one of textures under each root (or DeviceOptions::queueChunks of each, which the frames
+// take in turn, each as this text says of the one), from its start in every recording, no two slots of one graph in the
+// same bytes.
 //  - Which slots: frame-local, neither carried nor kept, Scratch bytes or a texture (never a Structure, whose driver
 //    object stays with its place). A recording that has any there is submitted whole: every segment in one
 //    Device::submit, one after another, or that submit is refused by name. A graph whose segments go apart says so

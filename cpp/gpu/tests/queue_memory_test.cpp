@@ -406,6 +406,30 @@ TEST(QueueMemory, ARefusalNamesWhatTheAdmissionWouldAdd) {
     a->release(), b->release(), own->release(), other->release(), third->release();
 }
 
+// With two chunks the frames take them in turn, and each is charged and let go as the one is.
+TEST(QueueMemory, FramesTakeSeveralChunksInTurn) {
+    DeviceOptions o;
+    o.queueChunks = 2;
+    Fixture f(64 * MiB, DeviceClass::VulkanCore, o);
+    std::vector<std::shared_ptr<Frame>> a;
+    for (int i = 0; i < 4; ++i) a.push_back(f.admit(share(2 * MiB)));
+    const auto of = [&](size_t i) { return a[i]->queued()[kBytes].chunk; };
+    EXPECT_NE(of(0), of(1));
+    EXPECT_EQ(of(0), of(2));
+    EXPECT_EQ(of(1), of(3));
+    EXPECT_EQ(f.root().used(), 4 * MiB);
+    a[0]->release(), a[2]->release();
+    EXPECT_EQ(f.root().used(), 2 * MiB);
+    const uint64_t first = of(1);
+    a.push_back(f.admit(share(2 * MiB)));  // the first turn's chunk, idle meanwhile
+    a.push_back(f.admit(share(2 * MiB)));
+    EXPECT_NE(of(4), first);
+    EXPECT_EQ(of(5), first);
+    EXPECT_EQ(f.t->framePool().made, 2u);
+    for (const auto& x : a) x->release();
+    EXPECT_EQ(f.t->framePool().idleChunks, 2u);
+}
+
 // ---- A share that grows under frames in flight ----------------------------------------------------------------------
 
 // At the bound, the frame whose share grew waits for the frames that hold the smaller chunk, which its refusal names; as
@@ -627,8 +651,9 @@ TEST(QueueMemory, AFrameThatHoldsOnlyAShareHoldsMemoryInAStall) {
     auto own = f.admit(r);
     Frame::StreamAnswer a = own->stream(1, 1 * MiB);
     ASSERT_TRUE(a.refused.waits()) << "a frame that holds only a share, and works, was not counted as one whose end gives room";
-    const Frame::StreamAnswer b = shares->stream(1, 1 * MiB);
-    EXPECT_EQ(b.refused.action(), Refusal::Action::AHolderEnds) << "two holders wait for each other and none is told";
+    ASSERT_EQ(shares->grow(kWholeFrame, 1 * MiB, [](bool, const std::string&) {}), Grow::Waiting);
+    a = own->stream(1, 1 * MiB);
+    EXPECT_EQ(a.refused.action(), Refusal::Action::AHolderEnds) << "two holders wait for each other and none is told";
     shares->release();
     for (int i = 0; i < 3 && a.bytes.empty(); ++i) f.d().reclaim(), a = own->stream(1, 1 * MiB);
     EXPECT_FALSE(a.bytes.empty());
