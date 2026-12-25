@@ -2,6 +2,7 @@
 // of ranges (expr_jets.cpp). internal to cpp/eval. T has + - * with T and double, / by double, and:
 //   static T of(double);
 //   std::optional<double> cell(const T&);      the whole number of the cell that all of it lies in, or none where it is in several
+//   T held(const T&)                           within kFar of 0, where a cell has a whole number
 //   std::optional<T> over(const T&, const T&)  the quotient, or none where the divisor may be 0 and is not
 #pragma once
 #include <array>
@@ -10,6 +11,8 @@
 #include "palladion/eval/fields.h"
 
 namespace palladion::eval {
+
+constexpr double kFar = 1e15;  // steps from the first place: still a whole number and its neighbour
 
 template <class T>
 struct FieldRule {
@@ -62,8 +65,8 @@ struct FieldRule {
       Place x = q, y = q;
       const T left = T::of(1) - *w;
       for (std::uint32_t a = 0; a < f.axes(); ++a) {
-        x[a] = x[a] - (*was)[a] * *w * f.rows().seconds() / f.axis(a).step;
-        y[a] = y[a] + (*is)[a] * left * f.rows().seconds() / f.axis(a).step;
+        x[a] = held(x[a] - (*was)[a] * *w * f.rows().seconds() / f.axis(a).step);
+        y[a] = held(y[a] + (*is)[a] * left * f.rows().seconds() / f.axis(a).step);
       }
       v = mixed(column, k, x);
       const auto to = mixed(column, k + 1, y);
