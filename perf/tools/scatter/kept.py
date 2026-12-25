@@ -63,7 +63,7 @@ class Kept:
         k.level = [np.arange(k.n)]; k.nlev = [k.n]; k.up = []; Q, M_, q = k.P, k.N, k.r
         for l in range(1, LEVELS): s = darts(Q, M_, q * 2.4**l, np.random.default_rng(l).permutation(len(Q))); s = np.sort(s); k.up.append(nearest(Q, M_, Q[s], M_[s])); Q, M_, q = Q[s], M_[s], q[s]; k.nlev.append(len(s))
         k.t_places = time.time() - t0
-        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-v9-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}-{relief}-{seen}-{S if False else round(float(k.r.sum()), 6)}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
+        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-v10-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}-{relief}-{seen}-{S if False else round(float(k.r.sum()), 6)}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
         k.walks, k.M = walks, M
 
 
@@ -120,6 +120,10 @@ def thin(rows, first, up, base, C, rad, kid0, kid, area, M, walks):
                 e = 0.
                 for q in range(kid0[j], kid0[j + 1]): u = kid[q]; e += max(abs(g[u, c] - g[j, c] * area[u] / area[j]) - np.sqrt(1.5 * g[j, c] * area[u] / area[j] / walks), 0.)
                 bad[j] += e / max(whole[c], 1e-6)
+        # and by its size over its distance, however even its shares: half of it may lie in shadow
+        p = C[first + r]; full = whole.sum()
+        for j in range(n0, nt):
+            if s[j] > 0: d = max(np.sqrt(((C[j] - p)**2).sum()), rad[j] * .5); bad[j] += .3 * s[j] / full * min(1., (rad[j] / d)**2)
         for l in range(1, len(base) - 2):  # what is wrong further down shows when a group is opened: a part of it counts already
             for j in range(base[l], base[l + 1]): bad[up[j]] += .5 * bad[j]
         for j in range(top, nt):

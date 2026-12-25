@@ -58,6 +58,8 @@ Why the fine part is a difference: the kept light already holds everything wide.
 - **A body that bends** (points move, triangles stay): shares stay as found at rest. A face that acts for two seconds, a hand that closes, a fish that swims: @@BEND@@. Areas that stretch 2 : 1 are within that.
 - **A body that changes its shape altogether** (melts, grows, swells): find shares at a few times and take the mean of what comes out by time, `B = (1−u) B_a + u B_b`; the places are the same ones, so this costs a second exchange and nothing else. @@MELT@@ The build's rule: compare the straight way through the body at the places (one ray in) with that at rest; where the median over `ℓ` has changed by more than a third, add a time. A body that grows evenly, by its matrix, needs none of it: the way grows along.
 - **A mesh given anew in each frame** (liquids, marching cubes) has no triangles that stay, so nothing can be kept. It is drawn by steps 4 and 5 alone with the found light in place of the difference (way `bare` in `ways.py`). That is right for a leaf and wrong for a candle (table above). So the build says by a word that such a body is told without what comes from its hidden sides, and doesn't refuse.
+- **Which space.** Everything at build (places, distances, walks, `Matter`'s places) is in metres in the space the body was *made* in, `at_rest` of its surface: an SDK solid is a unit mesh that its node stretches, an imported model many parts under one scale. In a frame the places go through the surface's matrix or its points like any vertex, and a way is longer in the scene by `|det(M · at_rest⁻¹)|^(1/3)`: that factor goes on `ℓ` in steps 4 and 5, and the shares need nothing, since they are parts of light and have no length. A body stretched unevenly by its matrix is one that changes its shape (above).
+- **A body in several surfaces** that share one `Inside` (a face and its scalp, a hull and its caps) is ONE closed body: the walks meet all their triangles, go out through any, and the places, rows and factors number through all. In `kept.slang` that is one list of triangles for the body and, for each, the surface it is of.
 - **`Inside` that changes in time.** *Light of its own* only: shares stay, one more number a place at each time. *Colour or way*: shares at a few times as above, the times where the way has changed by a third or the albedo's distance from 1 by a third, at most eight; a body that asks for more is refused by name (`inside changes too fast to find its light`). Not run.
 - **`Inside` by place** (`Matter`, the one road for it). The definition takes the numbers of `x`, the seen place, for the whole way; the shares do so too, with each place's own numbers, and a pixel's texture multiplies at the end. With a shader for places, the walks ask `Matter` where the way *is*: fly by the greatest density in the body and at each stop count a meeting with probability density/greatest (delta tracking). It costs nothing in a frame, since the shares hold it; at build it is one call of `Matter` a stop, so the build's walks take as much longer as that function takes beside a ray (not measured). Take it whenever the inside has a shader of places: rust in wax or a dark core in jade is not seen otherwise. The fine part and the other side keep the numbers of `x`.
 - **Two bodies that touch**, or two fingers of one hand: light leaves the one and enters the other through the air, as defined; no shares go across. In the exact picture it is the same, so touching and parting change nothing but the light that arrives, and there is no step. (A nail and its flesh are one mesh here. Where an author makes them two bodies that should be one to the light, the inner one is named as lying inside, as bones are.)
@@ -90,7 +92,7 @@ The record is `Inside` (`color`, `way` in metres at rest, `light`, `forward`, `s
 | `Marble` | .83 .79 .75 | .46 .38 .33 | 0 | Jensen 2001 |
 | `Jade` | .50 .80 .52 | 1.2 2.2 1.3 | 0 | tuned here |
 | `Leaf` | .13 .30 .035 | .16 .20 .12 | 0 | tuned here for a blade .33 mm thick; as one face: `Sheet` |
-| `Flesh` | .86 .50 .44 | 3.0 1.3 1.0 | 0 | `tissue` here, for a fold 5 mm thick |
+| `Tissue` | .86 .50 .44 | .060 .026 .020 | 0 | tuned here for folds a tenth of a millimetre thick, as under a microscope |
 | `Snow` | .96 .975 .985 | 1.0 1.0 1.0 | .87 | from grains of .5 mm at 300 kg/m³ (ℓ = 2 r ρᵢ/3ρ); not drawn |
 
 A scene that isn't in metres to scale (a cell a metre wide) sets one number, `size=`: how large the body is meant to be in the world; the SDK divides. That is the mistake authors will make most, since a way of 1 mm in a scene where a head is 2 units tall makes stone of skin.
@@ -102,10 +104,10 @@ A scene that isn't in metres to scale (a cell a metre wide) sets one number, `si
 ## Tried and dropped
 
 - **Spreading on the screen alone**, as most engines do, at its best (256 samples, the profile itself): .74 on marble and 1.7 on a face, but 14 to 36 on a fish, a leaf, a hand before a flame: it knows nothing of light from behind.
-- **Walks in the frame**, a few a pixel: 4 walks a pixel are grain, 64 are far too slow, and to hide grain takes earlier frames or a filter that eats the pattern.
+- **Walks in the frame**, a few a pixel: a pixel's walk ends anywhere in the body, so 4 of them are grain (drawn, `walk:4`), and to hide it takes earlier frames or a filter that eats the pattern.
 - **Shares by a formula** from the straight distance, without walks: candle 2.0, jade 3.5, fish 4.1, leaf 12, hand 15. A formula made for flat stone can't know a thin finger.
-- **Light kept in a texture** laid on the body (as film renderers did once, and engines do for faces): needs a layout by the author, has seams, and a finger's two sides are far apart in it.
-- **Smoothing far shares from groups' rows**: hid the grain of few walks and brought a bias; with more walks it is not needed.
+- **Smoothing far shares from groups' rows**: hid the grain of few walks; with more walks it changes nothing.
+- *Not tried:* light kept in a texture laid on the body. It needs a layout from the author, has seams, and a finger's two sides are far apart in it.
 
 ## In what order to build
 
@@ -119,6 +121,20 @@ A scene that isn't in metres to scale (a cell a metre wide) sets one number, `si
 8. **More times** for bodies that melt; the word for meshes given anew.
 
 *Later, behind the same steps:* the reading and step 4 together are half of the cost at 1080p and both ask the same few places many times; asking by blocks of 4 × 4 pixels and between them where the hat is wide should halve it.
+
+### As landings in the engine, for the 53rd
+
+Where it goes: `engine.lit3d` shades a pixel's surfaces from the lamps' arriving light (`shadows/arrives.slang`). A body's surface is left with its matte part open: a node between the two, `engine.inside`, turns "light that arrives here, without the colour" into "light that comes out here", and `litLight` takes that in place of the matte sum. The rays are `rays::add_scene`'s, with the bodies' own triangles told apart by a bit of the mask (step 4 meets only its own body).
+
+1. **A hand before a candle.** `Inside` with constant `color`, `way`, `forward` on a mesh, whole or posed by points; a node of data `engine.inside_shares` (places, groups, walks, rows) keyed by the mesh at rest, `Inside`, lengths and the version of its code; then `engine.inside_light` (steps 1 and 2: lamps and sky at the places, exchange) each frame, and step 3 in `lit3d`, with the fine part unspread but weighed by `share(κ, 0.5 px)`. One set of shares, one moment (the middle of the shutter) for the kept light. New shaders: `kept.slang` less its last kernel. The picture is the hand's and the candle's; a shadow's edge on lit skin is softer than it should be. SDK: `Skin`, `Wax`, `Marble`, `Milk`, `Jade`. It touches `lit.slang` in one place, and needs nothing of `C5-cut-open`'s but the record. Refused by name: `shader`, a change in time, translucent bodies.
+   *Where the shares live:* they are thrown by chance, so two kinds of card give rows that differ in the third digit, and a film whose frames come from two of them would show it. The first worker that needs them writes them to the blob store by their key, and the others read them: same bytes everywhere, and a second film finds them.
+2. **Fine shadows and thin things:** steps 4 and 5 (`fast.slang` as it is), for both views of a blurred frame (the kept light is shared between them, the fine part isn't). Leaves, fins, the red rim of a hard shadow on skin.
+3. **Rims and folds, and close-ups:** the corners' factors, places by the film's cameras.
+4. **Sheets**, glTF's two extensions, the words for authors in the guide. Independent of 1 to 3: whoever is free.
+5. **Copies and crowds, resting places, several surfaces as one body.** After it a bunch of grapes costs what one costs, and what rests costs nothing.
+6. **Shapes and insides that change**; `Matter` by place in the walks.
+
+1 to 3 give the pictures on this page; 1 is the smallest that is worth showing.
 
 ## The programs
 

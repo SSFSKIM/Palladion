@@ -12,7 +12,7 @@ def packed(i, w):
 class Ways(Study):
     READ = 1.5; LEVELS = 7; patience = env('PATIENCE', 75.); born = time.time()  # a turn on the shared card is 2 minutes: rows not done by then are gone on with in the next
     BUILD_T = env('BUILD_T', -1.)  # the time whose shapes the ways inside are found in; -1: the time drawn
-    def build(s, most=env('MOST', 16384), S=env('SPOTS', 8), walks=env('WALKS', 384), M=env('ROW', 256), spacing=env('SPACING', .5)):
+    def build(s, most=env('MOST', 16384), S=env('SPOTS', 8), walks=env('WALKS', 768), M=env('ROW', 256), spacing=env('SPACING', .5)):
         """Places and rows of every thing with a medium."""
         os.makedirs(f'{ROOT}/kept', exist_ok=True); s.K = K = []; at = {}
         for i in s.media: T = s.S.things[i]; k = at[i] = kept.Kept(s, i, spacing * float(np.median(T.mfp)), most, S, walks, M, env('RELIEF', 1) > 0, env('SEEN', 1) > 0) if T.same is None else kept.copied(at[T.same], i, *T.pose); K.append(k)
