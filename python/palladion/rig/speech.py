@@ -185,8 +185,10 @@ def hearer(told: Sequence[Phrase], t, seed: int, beats: float) -> dict[str, np.n
         last = p is told[-1]
         out["calm"] = np.maximum(out["calm"], _step(t, p.start + .1, .5) * (1 - (_step(t, p.end, Spoken.AFTER - .05) if last else _step(t, p.end + .35, .7))))
         if beats:
-            out["blink"] = np.maximum(out["blink"], _closes(t, p.end + float(rng.uniform(.12, .30))))
-            out["lids"] = np.maximum(out["lids"], _step(t, p.start, .2) * (1 - _step(t, p.end + (.25 if last else .6), .3)))
+            shuts = p.end + float(rng.uniform(.12, .30))
+            if not last:  # what it makes of the whole is the poses' to show, and lids that come down then would hide it
+                out["blink"] = np.maximum(out["blink"], _closes(t, shuts))
+            out["lids"] = np.maximum(out["lids"], _step(t, p.start, .2) * (1 - _step(t, p.end + (.25 if last else 1.0), .3)))
         goes = _step(t, p.start + .35, max(p.end - p.start, .8))
         out["tilt"] += np.radians(1.5) * lean * beats * goes / len(told)
         for when, a in p.accents:

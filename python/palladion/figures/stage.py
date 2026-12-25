@@ -33,7 +33,7 @@ from palladion.timeline.stepped import Stepped
 
 from . import holding, lamps, record
 from . import turns as T
-from .figure import OVERLAP, WITHIN, Gazes, breathes, darting, darts, shifts, speaks, spoken, sways, turned, went
+from .figure import OVERLAP, WITHIN, Gazes, breathes, darting, darts, not_wide, shifts, speaks, spoken, sways, turned, went
 from .figure import Figure as Plain
 from .words import Follows, Goal, look_anew
 
@@ -778,7 +778,7 @@ class Figure(Posable, SpaceHandle):
         if _moves(self.alive) or fold(self.alive.node.base("value")[0]) != 0:
             b, w = ("face", ("number", "blink")), ("face", ("number", "breath"))
             own = _unrest(F.seed)
-            told[b] = np.maximum(told.get(b, 0.0), own[0] * np.minimum(20 * alive, 1.0) * self.blinking.node.read("value", 0) * math.prod(1 - n["lids"] for n in lines if "lids" in n))
+            told[b] = np.maximum(told.get(b, 0.0), own[0] * np.minimum(20 * alive, 1.0) * self.blinking.node.read("value", 0) * not_wide(told, self._controls) * math.prod(1 - n["lids"] for n in lines if "lids" in n))
             told[w] = told.get(w, 0.0) + alive * breathes(t, F.seed)
             for c, v in shifts(t, F).items():
                 told[c] = told.get(c, 0.0) + alive * v

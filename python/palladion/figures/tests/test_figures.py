@@ -135,6 +135,14 @@ def test_blinks_of_ones_own_only(figure):
     assert figure.act({0: {}}, seconds=30, blinks=(4.5,), blinking=0).blinks == [4.5] and len(figure.act({0: {}}, seconds=30, blinks=(4.5,)).blinks) > 4
 
 
+def test_eyes_wide_with_surprise_stay_open(figure):
+    act = figure.act({0: {"eyes": {"wide": 1}}}, seconds=30)
+    inside = np.linspace(1, 29, 2000)
+    lids = lambda a: a.inputs(inside)["face", ("number", "blink")].max()  # noqa: E731
+    assert act.blinks and lids(act) < 1e-9 < .9 < lids(figure.act({0: {}}, seconds=30))
+    assert lids(figure.act({0: {"eyes": {"wide": 1}}}, seconds=30, blinks=(4.5,))) > .9  # one that is asked for comes
+
+
 def test_a_body_goes_after_a_hand_and_sits_where_it_is_put(figure):
     chest = lambda p: figure.state(p).matrix("chest")[0, :3, :3]  # noqa: E731
     near, far = ({"right hand": {"at": at, "with": "wrist"}} for at in ((-.2, -.2, 1.25), (-.2, -.52, 1.45)))

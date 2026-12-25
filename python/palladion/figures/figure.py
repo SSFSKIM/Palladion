@@ -1281,6 +1281,12 @@ def went(way, t):
     return v
 
 
+def not_wide(values, controls):
+    """What is left of the blinks that come by themselves: none while the eyes are wide with surprise."""
+    wide = [values[c] for eye in controls.pairs.get("eyes", ()) if (c := (eye, ("drawing", "wide"))) in values]
+    return 1.0 - np.minimum(np.maximum(2.5 * sum(wide) / len(wide) - .5, 0.0), 1.0) if wide else 1.0
+
+
 class Acting:
     """Poses at their seconds, as a figure goes through them: `girl.act({0: BENT, 4.4: {"gaze": clock}})`.
 
@@ -1350,7 +1356,7 @@ class Acting:
         values, seed = self.values(t) | self.gaze.values(t), self.figure.seed
         b, w = ("face", ("number", "blink")), ("face", ("number", "breath"))
         down = values.get(b, 0.0) + 0.0 * t
-        own = [1.0 - L.at(t - at).get("lids", 0.0) for at, L in self.lines]
+        own = [not_wide(values, self.figure._controls), *(1.0 - L.at(t - at).get("lids", 0.0) for at, L in self.lines)]
         for at in self.blinks:
             down = np.maximum(down, looks.blink(t, at) * (1.0 if at in self._told else math.prod(own)))
         values[b] = down
