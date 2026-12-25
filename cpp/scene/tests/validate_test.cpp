@@ -8,6 +8,7 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/pictures.h"
+#include "palladion/scene/rest.h"
 #include "palladion/scene/testing/key_contract.h"
 
 namespace palladion::scene {
