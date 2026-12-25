@@ -36,12 +36,16 @@ def refuse(message: str):
 
 def near_order(at: np.ndarray, each: int) -> np.ndarray:
     """An order of the places in which every `each` that follow one another are a small box of them: all are halved across their
-    longest side, and each half again. A curve through space would leave a surface and come back to it elsewhere."""
+    longest side, and each half again, down to 8, so that triangles in the order of their points lie together in small runs too.
+    A curve through space would leave a surface and come back to it elsewhere."""
     order = np.arange(len(at))
     low = at.min(0)
     cell = ((at - low) * (4294967295.0 / (float((at.max(0) - low).max()) or 1.0))).astype(np.uint64)
     starts, groups = np.zeros(1, np.int64), np.array([-(-len(at) // each)])  # of each part, and the groups it has
-    while (groups > 1).any():
+    while each > 8 or (groups > 1).any():
+        if (groups <= 1).all():  # within each of them
+            groups, each = -(-np.diff(np.r_[starts, len(at)]) // 8), 8
+            continue
         own = cell[order]
         wide = np.maximum.reduceat(own, starts) - np.minimum.reduceat(own, starts)
         part = np.repeat(np.arange(len(starts)), np.diff(np.r_[starts, len(at)]))
