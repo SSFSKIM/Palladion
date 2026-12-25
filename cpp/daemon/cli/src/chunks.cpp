@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "job_io.h"
+#include "on_processor.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/media/store.h"
@@ -97,6 +98,20 @@ void tell_store_error(const flatbuffers::String* error) {
   static bool told = false;  // once a run
   if (error && error->size() && !std::exchange(told, true))
     std::fprintf(stderr, "palladion: a chunk was not kept for the next run: %s\n", error->c_str());
+}
+
+// The one of most shapes says why.
+void add_on_processor(Picture& to, std::uint64_t frames, std::uint32_t draws, const std::string& why) {
+  to.processor_frames += frames;
+  if (!to.processor_why.empty() && draws <= to.processor_draws) return;
+  to.processor_draws = draws, to.processor_why = why;
+}
+
+// Once a render, whatever command it is of.
+void tell_processor(const std::optional<std::vector<Picture>>& pictures) {
+  if (!pictures) return;
+  const Picture p = together(*pictures);
+  if (const std::string line = processor_line(p.processor_frames, p.rendered, p.processor_draws, p.processor_why); !line.empty()) std::fprintf(stderr, "palladion: %s\n", line.c_str());
 }
 
 // Where the chunks are, and how many were there before this run.
@@ -297,6 +312,7 @@ Asked encode(Client& client, const std::vector<Shoot*>& shoots) {
   all.host_barriers += r->host_barriers(), all.readbacks += r->readbacks();
   all.cache_readback_bytes += r->cache_readback_bytes(), all.typeset_calls += r->typeset_calls();
   all.job_seconds += r->job_seconds();
+  add_on_processor(all, r->processor_frames(), r->processor_draws(), text(r->processor_why()));
   tell_store_error(r->store_error());
   if (out.refused.empty()) return out;
   // The passages that show the refused chunk; of a shot's frame, every shot of its package that still misses a chunk. Else
@@ -348,6 +364,7 @@ void add_costs(Picture& to, const Picture& of) {
   to.bitstream_bytes += of.bitstream_bytes, to.frame_bytes_read_on_cpu += of.frame_bytes_read_on_cpu;
   to.host_barriers += of.host_barriers, to.readbacks += of.readbacks, to.cache_readback_bytes += of.cache_readback_bytes;
   to.typeset_calls += of.typeset_calls, to.backend_errors += of.backend_errors;
+  add_on_processor(to, of.processor_frames, of.processor_draws, of.processor_why);
   to.plan_seconds += of.plan_seconds, to.job_seconds += of.job_seconds, to.jobs += of.jobs;
 }
 
@@ -414,6 +431,7 @@ std::optional<std::vector<Picture>> at_once(Client& client, const std::vector<Pi
     }
     ++costs.jobs;
     costs.bitstream_bytes += r->bitstream_bytes(), costs.typeset_calls += r->typeset_calls(), costs.job_seconds += r->job_seconds();
+    add_on_processor(costs, r->processor_frames(), r->processor_draws(), text(r->processor_why()));
     if (r->unfinished()) continue;  // it made room for another job
 
     const W::ChunkMaker* maker = r->maker();
@@ -634,7 +652,7 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
   std::string eight, again;
   Picture spent;
   std::optional<std::vector<Picture>> out = pictures_of(client, options, film, renderer, eight, spent);
-  if (eight.empty()) return out;
+  if (eight.empty()) return tell_processor(out), out;
   // One video has one depth. The loop's job is the first, so as a rule no frame was made with 10 bits by then.
   PictureOptions o = options;
   o.bits = 8;
@@ -650,6 +668,7 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
     add_costs(p, spent);
     p.diagnostics.insert(p.diagnostics.begin(), spent.diagnostics.begin(), spent.diagnostics.end());
   }
+  tell_processor(out);
   return out;
 }
 

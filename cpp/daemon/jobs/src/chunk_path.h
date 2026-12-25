@@ -43,6 +43,9 @@ struct ChunkFile {
 struct ChunkCounts {
   std::uint64_t frames = 0, rendered = 0, reused = 0, cached = 0;  // of the files made
   std::uint64_t bitstream_bytes = 0, frame_bytes_read_on_cpu = 0, host_barriers = 0, readbacks = 0, cache_readback_bytes = 0;
+  std::uint64_t processor_frames = 0;  // as ChunkEncodeReply's
+  std::uint32_t processor_draws = 0;
+  std::string processor_why;
 };
 
 struct ChunkOrder {

@@ -28,6 +28,7 @@
 #include "palladion/render/coverage2d/fine.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/layer.h"
+#include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/shaders/pld_coverage2d_bin_shaders.h"
 #include "palladion/shaders/pld_coverage2d_shaders.h"
@@ -1028,10 +1029,12 @@ Implementation packed_layer_member() {
     return s;
   };
   i.exec.cpu = [](const CpuContext& c) {
-    const LayerInput* in = layers(regions::FrameContext::from(c.frame)).find(layer_name(c.nodes.front()->params));
+    const auto& ctx = regions::FrameContext::from(c.frame);
+    const LayerInput* in = layers(ctx).find(layer_name(c.nodes.front()->params));
     if (!in || !in->words || c.stream[0].size() < 4 * in->words->size()) throw std::logic_error("coverage2d: a layer that was not sized");
     std::memcpy(c.stream[0].data(), in->words->data(), 4 * in->words->size());
     count_stream(4 * in->words->size());
+    if (ctx.producers.on_processor) ctx.producers.on_processor->refused(in->facts->refusal, in->facts->draws);
   };
   i.exec.record = [](RecordContext& c) { c.list.copy(c.pass, 0, 0, c.sizes.slots.at(0)); };
   return i;
