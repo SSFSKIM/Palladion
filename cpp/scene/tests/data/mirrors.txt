@@ -44,9 +44,9 @@
 # C4 read (planes): the lens of a camera step (lens.h), which both writers take and compare alike;
 # a snapshot refuses a layer on a plane by name. A Seen or a PlaceIn read also waits for the turn of its layer's plane and
 # for the grounds that it lies on (layers_under), which varies.cpp has from the read graph.
-frame_snapshot.cpp	8753d7866054c4771374ad4f76d79017
+frame_snapshot.cpp	5af5b8ba4aeb42801f3f3e621a7ada54
 static_path.cpp	32b710b321900c1ffd2a803621eaf6c6
-read_dependencies	91141994ac665c0e703df85f0e8bd462
+read_dependencies	e80cfc9c23ac7db12efa54774ba2214e
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
