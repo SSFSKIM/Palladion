@@ -104,6 +104,27 @@ std::vector<Input> made() {
     const testing::Scene s = testing::random_scene(seed);
     out.push_back({"groups " + std::to_string(seed), testing::frame_of(s, seed % 2), 1, {uint32_t(s.width), uint32_t(s.height)}, std::cref(paths)});
   }
+  // More draws in a tile than the folds with room of their own take: blends as Illustrator writes them, each shape a
+  // little smaller and on top of the last, under clips, in groups that stay and in ones that vanish, and with a mask.
+  for (const int kind : {0, 1, 2, 3}) {
+    testing::Scene s(90, 70);
+    s.draw(testing::box(-9, -9, 99, 80), {.2f, .4f, .9f, kind == 1 ? .5f : 1.f});
+    for (int g = 0; g < 3; ++g) {
+      if (kind) s.open({.mask = kind == 3 ? MaskKind::Luminance : MaskKind::None, .clipped = g != 1, .isolate = g == 1, .opacity = kind == 2 ? .8f : 1.f},
+                       g != 1 ? testing::poly({{3.f + g, 2.3f}, {88, 9.f + g}, {41.f - g, 68}}) : curve::Path{});
+      for (int k = 0; k < 420; ++k) {
+        const float in = .06f * float(k), x = 20.f * float(g);
+        s.draw(testing::poly({{1 + x + in, 4 + .7f * in}, {70 + .2f * x - in, 11 + in}, {38 + x, 66 - .8f * in}}),
+               {.002f * float(k), .3f + .2f * float(g), .9f - .002f * float(k), kind == 1 && k % 3 ? .04f : 1.f}, k % 97 == 96 && kind == 2 ? BLEND_MULTIPLY : BLEND_NORMAL);
+      }
+      if (kind == 3) {
+        s.masks();
+        for (int k = 0; k < 40; ++k) s.draw(testing::box(5 + .5f * k, 3 + .4f * k, 80 - .3f * k, 66 - .5f * k), {.025f * k, .025f * k, .025f * k, 1});
+      }
+      if (kind) s.close();
+    }
+    out.push_back({"groups, a blend " + std::to_string(kind), testing::frame_of(s), 1, {90, 70}, std::cref(paths)});
+  }
   {  // eight levels at once
     testing::Scene s(40, 40);
     s.draw(testing::box(-9, -9, 60, 60), {.2f, .4f, .9f, 1});
@@ -435,6 +456,20 @@ TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
   Arm arm;
   arm.options = fronted();
   const Differences diff = against_cpu(*d, "front", arm, true);
+  EXPECT_EQ(diff.all(), 0u);
+  EXPECT_EQ(diff.fronted != 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// So they do where every step's draws are bounded by what can be seen of them (src/seen.h), and not deep ones alone.
+TEST(CoverageCompose, WhatCannotBeSeenIsLeftOut) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  Arm arm;
+  arm.options = fronted();
+  bin::see_always = true;
+  const Differences diff = against_cpu(*d, "front, what is seen", arm, true);
+  bin::see_always = false;
   EXPECT_EQ(diff.all(), 0u);
   EXPECT_EQ(diff.fronted != 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
   EXPECT_TRUE(tk::noErrors(*d));

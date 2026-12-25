@@ -122,6 +122,7 @@ struct Bounds {
   // edges whose coverage is taken by itself, their pixels, and the records
   // made of them (bin_layout.h).
   uint32_t step_words{}, held{}, covers{}, pixels{}, heads{}, chunk_words{}, cover_words{};
+  uint32_t deep_tiles{}, room_words{};  // the tiles that `foldAny` folds, and what it lays them out in
 };
 using TileWindow = std::array<uint32_t, 4>;  // C_WINDOW
 struct Upload {
@@ -145,10 +146,14 @@ struct Upload {
 // `lanes`: off, every curve is bounded by itself, so more closely. `layers`: the step's, where kept ones are read. `fold`:
 // it is laid out for the passes of steps that fold, whether or not it needs them. `window`: only these tiles are drawn.
 // `above`: as CpuFrame's; with `fold`.
+// `look`: whether the draws are bounded by what can be seen of them (src/seen.h), and hidden ones left out. Such a step is
+// laid out for folding. Auto: where it is deep, or else refused.
+enum class See { Auto, Never, Always };
+inline std::atomic<bool> see_always{false};  // test-only: Auto is Always
 Upload build(const scene::FrameDescription&, size_t step, int width, int height, const CpuResources& = {},
              float tolerance = kCurveTolerance, PathStore* kept = nullptr, bool lanes = true, SoftStore* soft = nullptr,
              const ResidentPlaces* resident = nullptr, const StepLayers* layers = nullptr, bool fold = false,
-             const TileWindow& window = {}, bool above = false);
+             const TileWindow& window = {}, bool above = false, See look = See::Auto);
 // The points of the step's drawn paths, a path once a draw: what drawing it
 // costs the CPU grows with them. Read from the description alone, so that a
 // frame gives one figure whatever was drawn before it. An unreadable path has none.
