@@ -205,11 +205,7 @@ Asking askingOf(uint2 p, Surface f) {
     // A ray begins off its surface by eight of the last bits that the place is told in, and a tenth of a pixel, as the
     // sky's do (sky/around.slang).
     const SurfaceCamera v = *camera();
-    const float2 px = float2(p) + f.place;
-    const float3 way = v.perspective != 0.0 ? v.ahead + v.across * px.x + v.down * px.y : v.ahead;
-    const float scale = v.perspective != 0.0 ? f.depth : 1.0, into = 1.0 / min(dot(way, f.flat), -.06 * length(way));
-    o.across = v.across * scale, o.down = v.down * scale;
-    o.across -= way * (dot(o.across, f.flat) * into), o.down -= way * (dot(o.down, f.flat) * into);
+    sides(v, sight(v, float2(p) + f.place), f.depth, f.flat, o.across, o.down);
     const float3 large = max(abs(s.position), abs(v.origin));
     o.at = s.position + f.flat * max(8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, f.depth)), .1 * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
     if (f.samples != 15u) o.across = o.down = 0.0;
