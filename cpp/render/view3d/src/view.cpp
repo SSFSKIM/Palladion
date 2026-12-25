@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <span>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -1083,7 +1084,7 @@ void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, TileRes
   put(Curves, std::span(v.curves));
   put(Words, std::span(v.words));
   if (const auto& own = v.list->entities; !c.stream[Entities].empty()) {
-    std::memcpy(c.stream[Entities].data(), own.data(), own.size() * sizeof(U));
+    std::ranges::copy(std::as_bytes(std::span(own)), c.stream[Entities].begin());  // none where only the GPU places objects
     if (!v.entities.empty()) std::memcpy(c.stream[Entities].data() + own.size() * sizeof(U), v.entities.data(), v.entities.size() * sizeof(U));
     written += (own.size() + v.entities.size()) * sizeof(U);
   }
