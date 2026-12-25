@@ -261,6 +261,65 @@ TEST(CurveReuse, WhatReachesTheCurveAsTheSameNumberIsReused) {
   expect_reuse(b, 22, 30, false, "in it");
 }
 
+/// The formula of `e` written again: nodes of its own, as a script makes them each time it writes one.
+E again(Package& s, E e) {
+  std::vector<std::uint32_t> at;
+  const std::uint32_t outputs[1] = {e.id};
+  Graph& g = s.b.graph;
+  const Graph part = part_of(g, outputs, at, [](ExprNode&) {});
+  const std::uint32_t from = std::uint32_t(g.nodes.size());
+  for (ExprNode n : part.nodes) {
+    for (std::uint32_t* o : {&n.a, &n.b, &n.c})
+      if (*o != kNone) *o += from;
+    for (std::uint32_t& o : n.args) o += from;
+    g.nodes.push_back(std::move(n));
+  }
+  return {&s.b, at[0] + from};
+}
+
+TEST(CurveReuse, TheStrokesOfOneFormulaSampleItOnce) {
+  Package s;
+  Spans span{s, {}};
+  const auto r = tracker(s), small = s.group();
+  s.base(r, P::Value, constant({0.25, 0}));
+  s.base(small, P::Scale, constant({0.125, 0.125, 1}));
+  s.tween(r, P::Value, span(5, 20), from_current(), constant({1, 0}));
+  span.finish(30);
+  const E t = s.b.param(0), v = read(s, r, C::Property, 0, P::Value);
+  const E y = s.b.loop(3, {0 * t}, [&](E k, std::span<const E> sum) { return std::vector<E>{sum[0] + sin((k + 1) * 3 * t)}; })[0] * v;
+  std::vector<std::uint32_t> strokes;
+  for (int k = 0; k < 4; ++k) strokes.push_back(s.curve(0, again(s, t), again(s, y), -1, 1));
+  const auto far = s.curve(small, again(s, t), again(s, y), -1, 1);  // at a size of its own
+  const auto other = s.curve(0, again(s, t), again(s, y * 2), -1, 1), shorter = s.curve(0, again(s, t), again(s, y), -1, 0.5);
+  const auto still = s.curve(0, again(s, t), again(s, sin(4 * t)), -1, 1), beside = s.curve(0, again(s, t), again(s, sin(4 * t)), -1, 1);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  EXPECT_EQ(impl.nodes[strokes[0]].curve, impl.nodes[strokes[3]].curve);
+  EXPECT_EQ(impl.nodes[strokes[0]].last, impl.nodes[far].last);
+  EXPECT_NE(impl.nodes[strokes[0]].last, impl.nodes[other].last);
+  EXPECT_NE(impl.nodes[strokes[0]].last, impl.nodes[shorter].last);
+  EXPECT_EQ(impl.nodes[still].samplings, impl.nodes[beside].samplings);
+  for (std::int64_t f = 0; f < 30; ++f) {
+    const std::uint64_t before = curve_samplings();
+    const EvaluatedScene scene = e->evaluate(e->grid().frame_start(f));
+    const auto path = [&](std::uint32_t node) { return scene.nodes[node].geometry.path; };
+    if (f > 0) EXPECT_EQ(curve_samplings() - before, f > 5 && f <= 25 ? 4u : 0u) << f;
+    for (const std::uint32_t k : strokes) EXPECT_EQ(path(k), path(strokes[0])) << f;
+    EXPECT_NE(path(far), path(strokes[0]));
+    EXPECT_LT(path(far)->verbs.size(), path(strokes[0])->verbs.size());
+    EXPECT_EQ(path(still), path(beside));
+    // As each has it alone.
+    const ReuseOff off;
+    const EvaluatedScene fresh = evaluator(*built)->evaluate(e->grid().frame_start(f));
+    for (const std::uint32_t k : {strokes[1], far, other, shorter, still}) {
+      EXPECT_EQ(fresh.nodes[k].geometry.path->points, path(k)->points) << f;
+      EXPECT_EQ(fresh.nodes[k].geometry.path->verbs, path(k)->verbs) << f;
+    }
+  }
+}
+
 /// How many of the frames [from, to) draw the curve cut as the run of frames about it is.
 int in_runs(const Built& built, std::uint32_t node, std::int64_t from, std::int64_t to) {
   const auto e = evaluator(built);
@@ -272,7 +331,7 @@ int in_runs(const Built& built, std::uint32_t node, std::int64_t from, std::int6
     const EvaluatedScene scene = e->evaluate(t);
     std::vector<double> values(p.curve_split->instant.output_count());
     p.curve_split->instant.evaluate(Point{FrameGrid::seconds(t), {}, scene.reads}, std::span<double>(values));
-    const auto held = impl.timed_cuts(p, t, values, p.last->exponent);
+    const auto held = impl.timed_cuts(p, t, values, p.last->latest().exponent);
     if (!held) continue;
     ++out;
     // Every vertex is where its cuts say, and the curve's own point there (a sine may differ by an ulp of its own, expr_line.h).

@@ -86,6 +86,21 @@ def sums(n: int):
     return s
 
 
+def packets(n: int):
+    """Sums that no table can stand for: each frequency runs at a pace of its own, its size by place out of a table."""
+    s = P.Scene(fps=FPS, background="#0e1424")
+    for i in range(n):
+        table, y = field(i), 6.4 * (i + .5) / n - 3.2
+
+        def height(x, y=y, table=table):
+            total = 0.
+            for k in range(TERMS):
+                total = total + X.sampled(table, 1.35 * x, k) * X.cos(6 * float(NU[k]) * x - 3 * float(NU[k]) ** 2 * T)
+            return y + .4 * total
+        s.add(P.FunctionGraph(height, x_range=(-6.6, 6.6), color=INKS[i % len(INKS)]))
+    return s
+
+
 def shared(n: int):
     """Curves that differ by a few numbers: one field, at `n` shares of itself."""
     s = P.Scene(fps=FPS, background="#0e1424")
@@ -135,7 +150,7 @@ def plain(n: int):
     return s
 
 
-KINDS = {"waves": (waves, 11), "strokes": (strokes, 11), "sums": (sums, 11), "shared": (shared, 11), "projected": (projected, 11),
+KINDS = {"waves": (waves, 11), "strokes": (strokes, 11), "sums": (sums, 11), "packets": (packets, 11), "shared": (shared, 11), "projected": (projected, 11),
          "standing": (standing, 11), "plain": (plain, 48)}
 
 

@@ -151,6 +151,38 @@ Graph part_of(const Graph& graph, std::span<const std::uint32_t> outputs, std::v
   return out;
 }
 
+std::uint32_t SameNodes::first(std::uint32_t node) {
+  first_.resize(graph_.nodes.size(), kNone);
+  std::vector<std::uint32_t> stack{node};
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    if (first_[x] != kNone) {
+      stack.pop_back();
+      continue;
+    }
+    const ExprNode& n = graph_.nodes[x];
+    const ExprNode::Operands operands = n.operands();
+    bool ready = true;
+    for (const std::uint32_t o : operands)
+      if (first_[o] == kNone) stack.push_back(o), ready = false;
+    if (!ready) continue;
+    stack.pop_back();
+    std::uint64_t key = std::uint64_t(n.op) << 8 | std::uint64_t(n.type);
+    const auto add = [&](std::uint64_t v) { key = (key ^ v) * 0x9E3779B97F4A7C15u, key ^= key >> 32; };
+    add(std::bit_cast<std::uint64_t>(n.value)), add(std::uint64_t(n.resource) << 32 | n.index), add(operands.size());
+    for (const std::uint32_t o : operands) add(first_[o]);
+    const auto [from, to] = by_content_.equal_range(key);
+    const auto known = std::find_if(from, to, [&](const auto& k) {
+      const ExprNode& m = graph_.nodes[k.second];
+      return m.op == n.op && m.type == n.type && std::bit_cast<std::uint64_t>(m.value) == std::bit_cast<std::uint64_t>(n.value) &&
+             m.index == n.index && m.resource == n.resource &&
+             std::ranges::equal(m.operands(), operands, {}, [&](std::uint32_t o) { return first_[o]; }, [&](std::uint32_t o) { return first_[o]; });
+    });
+    first_[x] = known != to ? known->second : by_content_.emplace(key, x)->second;
+  }
+  return first_[node];
+}
+
 std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph) {
   auto out = std::make_unique<schema::ExprGraphT>();
   for (const ExprNode& n : graph.nodes) {
