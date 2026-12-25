@@ -815,7 +815,8 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
     if (!listedAt(id.x, p, f, time) || time != 0u) return;
     const Asking v = askingOf(p, f);
     if (f.index == kFirstSurface) {
-        // What the surface's further rays have heard, with what it shared before as the first of them: csOver shares both on.
+        // What the surface's further rays have heard, with what it shared before as so many of them as that was worth (keep counts
+        // the even set four times): csOver shares both on.
         const uint here = p.y * size().x + p.x, word = g.listed[here];
         const uint first = ((word & (1u << kTimes) - 1u) - 1u) * g.frame->own, rays = ((word >> kTimes) + 1u) * g.frame->own;
         const Mirrors m = mirrorsOf(v.s, v.flat);
@@ -825,11 +826,11 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
         for (uint i = first; i < first + rays; ++i) take(h, v, m, c, fill, g.more[i], v.s.position, 1.0);
         if (h.weight <= 0.0) return;
         const Kept had = g.kept[here];
-        const float mean = h.light / h.weight, by = h.weight / greyOf(h), n = float(g.frame->first), all = 1.0 / (n + h.weight);
-        const float differs = max(h.lights / h.weight - mean * mean, 0.0) * by * by, e = unpackHalf2(had.off).x, was = e * e * unpackHalf2(had.off).y;
+        const float mean = h.light / h.weight, by = h.weight / greyOf(h), n = .25 * unpackHalf2(had.off).y, all = 1.0 / (n + h.weight);
+        const float differs = max(h.lights / h.weight - mean * mean, 0.0) * by * by, e = unpackHalf2(had.off).x;
         Kept o;
         o.other = halves((fromHalves(had.other) * n + float4(otherOf(h), mean * by) * h.weight) * all);
-        o.off = packHalf2(sqrt((was * n + differs * h.weight) * all * all), n + h.weight), o.near = had.near;
+        o.off = packHalf2(sqrt(n * n * e * e + .25 * differs * h.weight) * all, 4.0 * (n + h.weight)), o.near = had.near;
         g.kept[here] = o;
         return;
     }
