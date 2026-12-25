@@ -104,6 +104,6 @@ scene.play(P.Sequential(P.Wait(.9), l1, P.Wait(.35), l2, P.Wait(.6), l3, P.Wait(
            P.Act(rain, RAIN), P.Act(seed, SEED),
            *(P.Says(rain, l) for l in (l1, l3, l5)), *(P.Says(seed, l) for l in (l2, l4)), *(P.Hears(seed, l) for l in (l1, l3, l5)), *(P.Hears(rain, l) for l in (l2, l4)),
            lit.animate(run_time=(.1, None)).set_value(1).at(open_ + .05).until(open_ + .80), lit.animate(run_time=2.5).set_value(1.25).at(l4.start),
-           cut("on seed", l2.start - .30), cut("rain's face", l3.start - .35), cut("her hands", open_ - .10), cut("rain's face", open_ + .95), cut("seed's face", sees - .05), cut("both", l5.start - .45))
+           cut("on seed", l2.start - .30), cut("rain's face", l3.start - .35), cut("her hands", open_ - .10), cut("rain's face", open_ + 1.10), cut("seed's face", sees - .05), cut("both", l5.start - .45))
 if __name__ == "__main__":
     P.run(scene)
