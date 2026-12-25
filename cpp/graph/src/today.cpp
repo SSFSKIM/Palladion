@@ -264,7 +264,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what = view_params(k);
       std::string kind = !roots.lit ? "engine.view3d" : worn.empty() ? "engine.lit3d" : "engine.lit3d.materials";
-      const bool clean = roots.edges && steps3 == 1 && registry.kind(kind + ".clean");
+      const bool clean = roots.edges && !roots.ids_alone && steps3 == 1 && registry.kind(kind + ".clean");
       if (clean) kind += ".clean";
       Params drawn_by = what;
       if (clean) drawn_by.push_back(Value::u32(std::uint32_t(view.look)));

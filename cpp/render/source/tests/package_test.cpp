@@ -1237,7 +1237,7 @@ TEST_F(PackageTest, IdsAloneAreTheFirstStepsOnly) {
   ASSERT_TRUE(by_a_panel);
   const auto lit = described(by_a_panel, {1}, {})[0], dark = described(by_a_panel, {1}, {.ids = true, .picture = false})[0];
   EXPECT_EQ(lit->contexts[0]->description->scene3->lamps.size(), 1u);
-  EXPECT_EQ(nodes(*lit, "engine.lit3d").size(), 1u);
+  EXPECT_EQ(nodes(*lit, view3d::kLitClean).size(), 1u);
   EXPECT_FALSE(scene::lit(*dark->contexts[0]->description->scene3));
   EXPECT_EQ(dark->contexts[0]->description->scene3->draw_count, lit->contexts[0]->description->scene3->draw_count);
   EXPECT_EQ(nodes(*dark, "engine.view3d").size(), 1u);

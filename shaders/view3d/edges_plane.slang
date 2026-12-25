@@ -95,11 +95,16 @@ SetUp setUp(uint id, Numbered n, int2 corner) {
         columns = uint2(from.x, last.x), rows = uint2(from.y, last.y);
     }
     const float3 most = float3(a.z + max(a.x, 0.0) + max(a.y, 0.0), b.z + max(b.x, 0.0) + max(b.y, 0.0), c.z + max(c.x, 0.0) + max(c.y, 0.0));
+    // Row by row: from where on and up to where every side lets a pixel in.
+    const float3 across = float3(a.x, b.x, c.x), down = float3(a.y, b.y, c.y), by_x = -1.0 / across;
     uint2 touch = 0u;
-    [ForceUnroll] for (uint k = 0; k < 64; ++k) {
-        const float x = float(k & 7u), y = float(k >> 3u);
-        const float in = min(most.x + a.x * x + a.y * y, min(most.y + b.x * x + b.y * y, most.z + c.x * x + c.y * y));
-        touch[k >> 5u] |= (in >= 0.0 ? 1u : 0u) << (k & 31u);
+    [ForceUnroll] for (uint y = 0; y < 8; ++y) {
+        const float3 row = most + down * float(y), at_x = row * by_x;
+        const float low = max(across.x > 0.0 ? at_x.x : 0.0, max(across.y > 0.0 ? at_x.y : 0.0, across.z > 0.0 ? at_x.z : 0.0));
+        const float high = min(across.x < 0.0 ? at_x.x : 7.0, min(across.y < 0.0 ? at_x.y : 7.0, across.z < 0.0 ? at_x.z : 7.0));
+        if (any(across == 0.0 && row < 0.0) || !(low <= 7.0) || !(high >= 0.0)) continue;
+        const uint from = uint(ceil(max(low - 1e-3, 0.0))), last = uint(min(high + 1e-3, 7.0));
+        if (from <= last) touch[y >> 2u] |= ((2u << last) - (1u << from)) << (8u * (y & 3u));
     }
     // A thin one's sides meet far out: no further than its corners.
     const uint row = ((2u << columns.y) - (1u << columns.x)) * 0x01010101u;
