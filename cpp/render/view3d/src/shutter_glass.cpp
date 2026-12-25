@@ -206,9 +206,10 @@ void record(RecordContext& c) {
 
 }  // namespace
 
-void register_shutter_glass(Registry& r) {
+void ensure_glass_form(Registry& r) {
+  if (r.form(kGlassForm)) return;
   std::string error;
-  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shutter_lookup: " + error); };
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("the form of what is transparent: " + error); };
   const auto texture = [](const char* name, gpu::Format format, U more = 0) {
     Component c;
     c.name = name, c.format = format, c.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc | more;
@@ -225,6 +226,12 @@ void register_shutter_glass(Registry& r) {
   require(r.add_form({kGlassForm,
                       {texture("light", RGBA16Float, gpu::kTexColorTarget), texture("display", RGBA16Float, gpu::kTexColorTarget), texture("near", RG16Float, gpu::kTexColorTarget),
                        bytes("tiles", 4), listed(texture("ow", RGBA16Float)), listed(texture("s", RGBA16Float)), listed(texture("edge", R32Uint)), listed(bytes("store", 64))}, "", false}, &error));
+}
+
+void register_shutter_glass(Registry& r) {
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shutter_lookup: " + error); };
+  ensure_glass_form(r);
   const NodeKind* wide = r.kind(kWideLit);
   if (!wide) throw std::logic_error("register_shutter_lookup: after register_lit");
   NodeKind k = *wide;

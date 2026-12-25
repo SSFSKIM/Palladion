@@ -20,16 +20,18 @@ struct CrowdHead {
     float focal, near;                 // px: x / z times it, from `middle`
     float2 middle;
     float2 depth;                      // of what hides: x + y / z is the raster's depth at a distance
-    uint2 solids;                      // its picture's size; 0: nothing hides
+    uint2 solids;                      // its picture's size, and that of what parts the copies
     uint2 margin;                      // where the frame begins in it
     uint coarse, units;                // px a side of a texel of the coarse layer; 0: no copy goes there
     uint2 low, lowBeside;              // that layer's size, and its levels beside one another
     float dense;                       // so many screens they cover before they are drawn in parts
-    uint3 empty;
+    uint holds;                        // kHolds...
+    uint2 empty;
     float4 scene[3];                   // the camera's space in the middle of the shutter to the scene's (StepUniforms)
     float4 toMiddle[kCrowdPoses * 3];  // the camera's space at a pose to that in the middle
     DescriptorHandle<SamplerState> between, unused;
 };
+static const uint kHoldsLight = 1u, kHoldsShown = 2u, kHoldsSecond = 4u;  // copies of either kind of light; a second slab
 struct CrowdDraw {
     uint* which;                       // which child each row shows (rows.h), at the first step
     float* matrices;                   // where each stands

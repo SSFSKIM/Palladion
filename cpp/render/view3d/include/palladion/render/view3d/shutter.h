@@ -114,6 +114,7 @@ struct ShutterData {
 /// degrees by half of its way from one frame to the next, 16 px at 1080p for what crosses the picture in two seconds.
 inline constexpr const char *kShutterNeed = "engine.shutter.need", *kShutterMotion = "engine.shutter.motion", *kShutterLookup = "engine.shutter.lookup", *kShutterGlass = "engine.shutter.glass";
 inline constexpr char kGlassForm[] = "shutter_glass.v1";
+void ensure_glass_form(graph::Registry&);
 enum ShutterGlassComponent : std::uint32_t { GlassLight, GlassDisplay, GlassNear, GlassTiles, GlassOw, GlassS, GlassEdge, GlassStore };
 enum ShutterViewComponent : std::uint32_t { ViewTiles, ViewNear, ViewMotion, ViewGlass, ViewLists, ViewKinds, ViewQueue };  // kShutterForm's
 

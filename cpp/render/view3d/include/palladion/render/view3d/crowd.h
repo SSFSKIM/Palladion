@@ -16,16 +16,18 @@
 //                      Inputs: the list; the coarse layer or none; the solids that hide copies (kDrawnForm), or none. A
 //                      copy is hidden where the middle of the shutter, or whenever `step` is, has something nearer at its
 //                      own place in the world.
-//   engine.crowd.more  the same with a second slab each: where copies of both kinds of light are, what is shown as it is; else
-//                      in a how much of the pixel is not stood on, which small bright things need: a spark that is white on a third
-//                      of a pixel is no grey pixel.
+//   engine.crowd.more  the same with a second slab each, for the look (place_picture.slang), which takes what stands somewhere for a
+//                      part of the time otherwise than what is seen through: the light times the opacity of the copy that sent it.
+//                      Where nothing moves, in a how much of the pixel is not stood on: a spark that is white on a third of a
+//                      pixel is no grey pixel. And where copies of both kinds of light are, in place of both what is shown as it is.
 //
 //   ....parted         either with a slab, or two, more: `under`, of the copies that stand behind a pane of glass, a card or
-//                      whatever else lets them through at a pixel. Input `parts`: that one's depth in the picture that hides,
-//                      a texel each, 0 for none; of several the nearest.
+//                      whatever else lets them through at a pixel. Input `parts`, kGlassForm: its GlassNear, of the picture
+//                      that hides, says how near that one is there; of several the nearest.
 //
 // Whoever lays them over a pixel lays each slice's slab over what stood behind it in that slice, the coarse layer first:
 //   b' = b low.a + low.rgb, low = crowdLow(.., the solid's distance);  out = b' slab.a + slab.rgb
+// (shaders/regions/shutter_crowd.slang, with what the look asks for).
 // With a pane, first crowdLowBetween(.., the pane's, the solid's) and `under`, then the pane, then the coarse copies before it
 // and the slab.
 //
@@ -51,7 +53,7 @@
 namespace palladion::render::view3d {
 
 inline constexpr char kCrowdList[] = "engine.crowd.list", kCrowdLow[] = "engine.crowd.low", kCrowd[] = "engine.crowd";
-inline constexpr char kCrowdListForm[] = "crowd_list.v1", kCrowdLowForm[] = "crowd_low.v1", kPartsForm[] = "crowd_parts.v1";
+inline constexpr char kCrowdListForm[] = "crowd_list.v1", kCrowdLowForm[] = "crowd_low.v1";
 /// Of the slabs, one kind for each way of them: "engine.crowd", and what it has besides; the form of its product is likewise.
 std::string crowd_kind(bool more, bool parted);
 std::string crowd_form(bool more, bool parted);
@@ -63,6 +65,7 @@ namespace abi {
 // crowd.h.slang's.
 inline constexpr std::uint32_t kCrowdPoses = 5, kCrowdBatches = 4, kCrowdLevels = 16, kCrowdBins = 256, kCrowdLook = 12;
 inline constexpr std::uint32_t kCrowdPicture = 1u << 28, kCrowdGlow = 1u << 29, kCrowdSame = 1u << 30, kCrowdOneSided = 1u << 31;
+inline constexpr std::uint32_t kHoldsLight = 1, kHoldsShown = 2, kHoldsSecond = 4;
 struct CrowdHead {
   std::uint32_t draws, rows, slices, poses;
   std::uint32_t size[2], beside[2];
@@ -72,7 +75,7 @@ struct CrowdHead {
   std::uint32_t coarse, units;
   std::uint32_t low[2], low_beside[2];
   float dense;
-  std::uint32_t empty[3];
+  std::uint32_t holds, empty[2];
   float scene[3][4];
   float to_middle[kCrowdPoses * 3][4];
   std::uint64_t between, unused;

@@ -80,12 +80,13 @@ struct Shot {
   std::array<float, 2> camera{};                 // how far it goes to the side and ahead in the shutter
   double solid = 0;                              // a panel over the picture's left half, so far away; 0: none
   double pane = 0;                               // the crowd is parted there
-  bool shown = true, light = false;              // as they are; or light: of a draw each where both
+  bool shown = true, light = false;              // as they are; or light: of a draw each where both, the second one beside the first
   bool everywhere = false;                       // the batches are not used, however many there are
   U width = 160, height = 96;
   U moments = 12, places = 3;                    // of the truth, in a slice and a side of a pixel
 };
 constexpr float kFov = .9f;
+constexpr D3 kBeside{.21, .1, .13}, kGives{.9, .7, .5};
 constexpr double kOpens = .3, kLong = .5;  // of the shutter, in the table's steps
 
 struct Flock : table::Rows {
@@ -217,31 +218,20 @@ void register_reader(Registry& r) {
   Implementation p;
   p.kind = p.id = p.group = kPane;
   p.classes = {gpu::DeviceClass::VulkanCore};
-  p.forms = {kPartsForm, "", {}};
+  p.forms = {kGlassForm, "", {}};
   p.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
-    f.cpu = true;
-    f.slots = {{"depths", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
     PassTemplate t;
-    t.name = "pane", t.kind = gpu::PassKind::Copy;
-    t.uses = {{SlotRef::own(0), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(), gpu::Access::Write, gpu::kStageCopy}};
+    t.name = "pane", t.kind = gpu::PassKind::Render;
+    t.uses = {{SlotRef::output(Port::Main, GlassNear), gpu::Access::Write, gpu::kStageColorTarget}};
     f.passes = {t};
     return f;
   };
-  const auto row = [](U width) { return (width * 4 + 255) / 256 * 256; };
-  p.exec.sizes = [row](const SizeContext& c) {
-    const auto& ps = c.nodes.front()->params;
-    Sizes s;
-    s.slots = {A(row(ps[0].u)) * ps[1].u};
-    return s;
-  };
-  p.exec.cpu = [](const CpuContext& c) {
-    const auto to = c.stream[0];
-    for (std::size_t i = 0; i + 4 <= to.size(); i += 4) std::memcpy(to.data() + i, &asked.pane, 4);
-  };
-  p.exec.record = [row](RecordContext& c) {
-    const auto& ps = c.nodes.front()->params;
-    c.list.copy(c.pass, 0, 0, A(row(ps[0].u)) * ps[1].u, 0, row(ps[0].u));
+  p.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<A>>{{0, 0, 0, 16, 0, 0, 0, 64}}; };
+  p.exec.record = [](RecordContext& c) {
+    gpu::Attachment near;
+    near.use = c.use(SlotRef::output(Port::Main, GlassNear)), near.clear[0] = asked.pane;
+    if (auto* e = c.list.render(c.pass, std::span<const gpu::Attachment>(&near, 1))) e->end();
   };
   ASSERT_TRUE(r.add_implementation(p, &why)) << why;
   ASSERT_TRUE(r.prefer(kPane, gpu::DeviceClass::VulkanCore, {kPane}, &why)) << why;
@@ -284,8 +274,9 @@ class CrowdOnTheGpu : public ::testing::Test {
     std::vector<std::array<D3, 3>> of;
   };
   double focal(const Shot& s) const { return s.height / 2. / std::tan(double(kFov) / 2); }
-  Leaves leaves(const Shot& s, double when) const {  // 0 where the shutter opens, 1 where it closes
+  Leaves leaves(const Shot& s, double when, U draw = 0) const {  // 0 where the shutter opens, 1 where it closes
     Leaves out;
+    const D3 by = draw ? kBeside : D3{};
     const RowTables::Instant at{std::int64_t(std::llround(double(table::kStep) * (s.moves ? kOpens + kLong * when : kOpens))), {}};
     for (U row = 0; row < s.rows; ++row) {
       double p[3], q[4], size;
@@ -294,13 +285,14 @@ class CrowdOnTheGpu : public ::testing::Test {
       const D3 y{size * 2 * (q[0] * q[1] - q[2] * q[3]), size * (1 - 2 * (q[0] * q[0] + q[2] * q[2])), size * 2 * (q[1] * q[2] + q[0] * q[3])};
       const auto seen = [](double a, double b, double c) { return D3{a, -b, -c}; };
       const double go = s.moves ? when : .5;
-      out.of.push_back({seen(p[0] - x[0] - y[0] - s.camera[0] * (go - .5), p[1] - x[1] - y[1], p[2] - x[2] - y[2] + s.camera[1] * (go - .5)), seen(2 * x[0], 2 * x[1], 2 * x[2]), seen(2 * y[0], 2 * y[1], 2 * y[2])});
+      out.of.push_back({seen(by[0] + p[0] - x[0] - y[0] - s.camera[0] * (go - .5), by[1] + p[1] - x[1] - y[1], by[2] + p[2] - x[2] - y[2] + s.camera[1] * (go - .5)), seen(2 * x[0], 2 * x[1], 2 * x[2]), seen(2 * y[0], 2 * y[1], 2 * y[2])});
     }
     return out;
   }
   /// What the crowd shows and covers in each pixel of a slice, of `n` moments and `m` by `m` places in each pixel; `under`:
-  /// behind the pane.
-  void truth(const Shot& s, U slice, U slices, U n, U m, Image& before, Image& under) const {
+  /// behind the pane. Of what it shows all, or what is no light, or each copy's times its opacity.
+  enum class Of { All, Shown, Light, TimesOwn };
+  void truth(const Shot& s, U slice, U slices, U n, U m, Of what, Image& before, Image& under) const {
     const std::size_t pixels = std::size_t(s.width) * s.height;
     before.assign(pixels, {}), under.assign(pixels, {});
     struct Hit {
@@ -313,10 +305,13 @@ class CrowdOnTheGpu : public ::testing::Test {
     const double f = focal(s), cx = s.width / 2., cy = s.height / 2., weight = 1. / (n * m * m);
     for (U k = 0; k < n; ++k) {
       const double when = (slice + (k + .5) / n) / slices;
-      const Leaves all = leaves(s, when);
+      const U draws = U(s.shown) + s.light;
+      const std::array all{leaves(s, when), leaves(s, when, draws - 1)};
       for (auto& h : hits) h.clear();
-      for (U row = 0; row < s.rows; ++row) {
-        const auto& [o, a, b] = all.of[row];
+      for (U i = 0; i < s.rows * draws; ++i) {
+        const U row = i % s.rows, draw = i / s.rows;
+        const bool lights = !s.shown || draw == 1;
+        const auto& [o, a, b] = all[draw].of[row];
         const auto cross = [](const D3& u, const D3& v) { return D3{u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]}; };
         const auto dot = [](const D3& u, const D3& v) { return u[0] * v[0] + u[1] * v[1] + u[2] * v[2]; };
         const D3 ra = cross(b, o), rb = cross(o, a), rz = cross(a, b);
@@ -340,8 +335,10 @@ class CrowdOnTheGpu : public ::testing::Test {
             if (u < 0 || u > 1 || v < 0 || v > 1) continue;
             if (s.solid > 0 && px < cx && z > s.solid) continue;
             D4 c = s.picture.read(u, 1 - v);
-            for (int j = 0; j < 3; ++j) c[j] *= s.opacity * tint[row][j];
+            for (int j = 0; j < 3; ++j) c[j] *= s.opacity * (lights ? kGives[j] : tint[row][j]);
             c[3] *= s.opacity;
+            const double part = what == Of::All ? 1 : what == Of::TimesOwn ? c[3] : lights == (what == Of::Light);
+            for (int j = 0; j < 3; ++j) c[j] *= part;
             if (c[3] > 0) hits[(std::size_t(y / int(m)) * s.width + std::size_t(x / int(m))) * m * m + std::size_t(y % int(m)) * m + std::size_t(x % int(m))].push_back({z, c});
           }
       }
@@ -403,6 +400,7 @@ class CrowdOnTheGpu : public ::testing::Test {
     scene::DescriptionBuilder db;
     scene::View v;
     v.frame_size = {16, 16.f * float(s.height) / float(s.width)};
+    v.exposure_ev100 = -std::log2(1.2f);  // light as it is
     for (U k = 0; k < steps; ++k) {
       const float go = s.moves ? float(when(k)) - .5f : 0;
       v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -s.camera[0] * go, 0, s.camera[1] * go, 1}, S::Projection::Perspective, kFov, 0, .1f, 100.f});
@@ -425,19 +423,22 @@ class CrowdOnTheGpu : public ::testing::Test {
       std::vector<scene::Pose> poses;
       for (U k = 0; k < steps; ++k) {
         scene::Pose p{scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
-        for (int j = 0; j < 3; ++j) p.at[j] = origin[j];
+        for (int j = 0; j < 3; ++j) p.at[j] = origin[j] + (which && s.shown ? kBeside[j] : 0);
         poses.push_back(p);
       }
       for (const scene::Pose& p : poses) d.model.push_back(p);
       auto copied = std::make_shared<scene::Copied>();
-      copied->places = work, copied->child = 0, copied->looks = looks, copied->own[0] = 0;
+      copied->places = work, copied->child = 0, copied->looks = looks;
+      if (!which) copied->own[0] = 0;
       d.copied = copied;
       d.domain = which ? S::RadiometricDomain::SceneReferred : S::RadiometricDomain::DisplayReferred;
-      d.material = {{1, 1, 1, float(s.opacity)}, which ? 1.f : 0.f, 1.f, {}};
+      d.material = {{1, 1, 1, float(s.opacity)}, 0, 1, {}};
+      if (which) d.material = {{0, 0, 0, float(s.opacity)}, 0, 1, {float(kGives[0]), float(kGives[1]), float(kGives[2])}};
       d.translucent = d.double_sided = true;
       scene::SurfaceMap m;
       m.kind = S::SurfaceMapKind::Color, m.alpha = true, m.image = image, m.to_image = {1, 0, 0, -1, 0, 1};
       d.maps.push_back(m);
+      if (which) m.kind = S::SurfaceMapKind::Emission, m.alpha = false, d.maps.push_back(m);
       d.entity = U(10 + which);
       db.draw3(d);
     }
@@ -557,8 +558,9 @@ class CrowdOnTheGpu : public ::testing::Test {
   void check_list(const Shot& s, const Crowd& crowd, const float* words, const Slabs& out) const {
     const U poses = crowd.head.poses, n = out.found.fine + out.found.coarse, draws = U(crowd.draws.size());
     ASSERT_LE(n, s.rows * draws);
-    std::vector<Leaves> all;
-    for (U p = 0; p < poses; ++p) all.push_back(leaves(s, poses == 1 ? .5 : double(p) / (poses - 1)));
+    std::vector<Leaves> all;  // each draw's
+    for (U draw = 0; draw < draws; ++draw)
+      for (U p = 0; p < poses; ++p) all.push_back(leaves(s, poses == 1 ? .5 : double(p) / (poses - 1), draw));
     std::vector<std::uint8_t> listed(s.rows * draws);
     double last = 0;
     for (U i = 0; i < n; ++i) {
@@ -572,10 +574,10 @@ class CrowdOnTheGpu : public ::testing::Test {
       for (U p = 0; p < poses; ++p)
         for (int part = 0; part < 3; ++part)
           for (int j = 0; j < 3; ++j) {  // a pose lies beyond the rows' first and last steps
-            const auto& [o, a, b] = all[p].of[row];  // the list begins at the corner that only one of the two triangles has
+            const auto& [o, a, b] = all[draw * poses + p].of[row];  // the list begins at the corner that only one of the two triangles has
             ASSERT_NEAR(at[9 * p + 3 * part + j], part == 0 ? o[j] + a[j] : part == 1 ? b[j] : -a[j], 3e-3 * s.large + 2e-5 * s.to) << "row " << row << " pose " << p << " part " << part << " of " << j;
           }
-      const auto& m = all[poses / 2].of[row];
+      const auto& m = all[draw * poses + poses / 2].of[row];
       const double z = m[0][2] + .5 * (m[1][2] + m[2][2]);
       if (i == out.found.fine) last = 0;
       ASSERT_GE(z, last - 1e-5 * z) << i;
@@ -583,10 +585,12 @@ class CrowdOnTheGpu : public ::testing::Test {
     }
     // What is not there lies outside of the picture.
     const double f = focal(s);
-    for (U row = 0; row < s.rows; ++row) {
-      if (listed[row]) continue;
-      for (const Leaves& l : all)
+    for (U i = 0; i < listed.size(); ++i) {
+      if (listed[i]) continue;
+      const U row = i % s.rows;
+      for (U pose = 0; pose < poses; ++pose)
         for (int c = 0; c < 4; ++c) {
+          const Leaves& l = all[i / s.rows * poses + pose];
           double p[3];
           for (int j = 0; j < 3; ++j) p[j] = l.of[row][0][j] + (c & 1 ? l.of[row][1][j] : 0) + (c & 2 ? l.of[row][2][j] : 0);
           const double x = p[0] / p[2] * f + s.width / 2., y = p[1] / p[2] * f + s.height / 2.;
@@ -633,10 +637,10 @@ class CrowdOnTheGpu : public ::testing::Test {
   static constexpr double kBehind = .18, kThrough = .5, kPaneLight = .1;
 
   /// The slabs against the truth, slice by slice and as the mean of them.
-  void against_truth(const Shot& s, const Slabs& got, double mean, double worst, double whole) {
+  void against_truth(const Shot& s, const Slabs& got, double mean, double worst, double whole, Of what = Of::All) {
     const U slices = got.head.slices;
     std::vector<Image> before(slices), under(slices);
-    for (U k = 0; k < slices; ++k) truth(s, k, slices, s.moves ? s.moments : 1, s.moves ? s.places : 6, before[k], under[k]);
+    for (U k = 0; k < slices; ++k) truth(s, k, slices, s.moves ? s.moments : 1, s.moves ? s.places : 6, what, before[k], under[k]);
     const auto of = [&](U slice, std::size_t i, int k) {
       double b = kBehind;
       if (s.pane > 0) b = kThrough * (b * (1 - under[slice][i][3]) + under[slice][i][k]) + kPaneLight;
@@ -715,6 +719,30 @@ TEST_F(CrowdOnTheGpu, OfBothClassesAndAPane) {
   EXPECT_GT(got.found.coarse, 10u);
   EXPECT_GT(got.found.fine, 10u);
   against_truth(s, got, 2, 20, 2);
+}
+
+// Of light: its second slab is what the look asks for beside it, the light times the opacity of what sent it.
+TEST_F(CrowdOnTheGpu, OfLightWithItsOpacity) {
+  Shot s;
+  s.shown = false, s.light = true, s.pane = 8, s.opacity = .6;
+  Slabs got;
+  ASSERT_NO_FATAL_FAILURE(draw(s, got));
+  EXPECT_EQ(got.head.holds, abi::kHoldsLight | abi::kHoldsSecond);
+  against_truth(s, got, 4.5, 80, 3.5);
+  got.light = got.second, got.under = got.under_second;
+  against_truth(s, got, 4.5, 80, 3.5, Of::TimesOwn);
+}
+
+// Of light and of what is shown as it is, one among the other: each has a slab, and each hides the other.
+TEST_F(CrowdOnTheGpu, OfBothKindsOfLight) {
+  Shot s;
+  s.light = true, s.rows = 90, s.pane = 8;
+  Slabs got;
+  ASSERT_NO_FATAL_FAILURE(draw(s, got));
+  EXPECT_EQ(got.head.holds, abi::kHoldsLight | abi::kHoldsShown | abi::kHoldsSecond);
+  against_truth(s, got, 5.5, 130, 4, Of::Light);
+  got.light = got.second, got.under = got.under_second;
+  against_truth(s, got, 5.5, 130, 4, Of::Shown);
 }
 
 TEST_F(CrowdOnTheGpu, ManyScreensOfThemByParts) {

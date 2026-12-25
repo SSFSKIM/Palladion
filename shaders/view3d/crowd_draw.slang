@@ -15,7 +15,7 @@ struct Push {
     DescriptorHandle<Texture2DMS<float, 4>> solids;
     DescriptorHandle<Texture2D<float2>> about;  // crowd_solids.slang's
     DescriptorHandle<Texture2D<float4>> low;    // what the coarse layer adds up to; in fsShut the target
-    DescriptorHandle<Texture2D<float>> parts;   // the depths of what stands in the crowd and lets it through; 0: nothing
+    DescriptorHandle<Texture2D<float2>> parts;  // in x the depths of what stands in the crowd and lets it through; none above 0: nothing
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
 static const uint kWhole = 0xFFFFFFFFu;
@@ -24,6 +24,7 @@ static const uint kCoarse = 2u;   // the coarse layer's copies
 static const uint kUnderLow = 4u;  // there are coarse copies
 static const uint kBoth = 8u;      // of the copies some are light and some are shown as they are
 static const uint kParted = 16u;   // Push::parts is there
+static const uint kHides = 32u;    // Push::solids is there
 static const float kWeight = 0.5;     // the opacity from which on a copy parts what lies before it from what lies behind
 static const float kLeast = 4.0;      // and the least it has to be on the picture, px
 static const float kAcross = 0.577;
@@ -185,7 +186,7 @@ float3 inTheMiddle(float2 at, float distance, float when) {
 int2 hidingPixel(float2 at) { return clamp(int2(floor(at)) + int2(gPush.head->margin), 0, int2(gPush.head->solids) - 1); }
 // 1: before all that is solid thereabouts, 0: behind it all, -1: that has to be asked.
 int seenAtOnce(float2 at, float nearest, float farthest, float when) {
-    if (gPush.head->solids.x == 0) return 1;
+    if ((gPush.flags & kHides) == 0) return 1;
     const float3 a = inTheMiddle(at, 0.5 * (nearest + farthest), when);
     const float2 about = gPush.about.Load(int3(hidingPixel(a.xy) / 8, 0));
     return rasterDepth(farthest) > about.y ? 1 : rasterDepth(nearest) <= about.x ? 0 : -1;
@@ -204,6 +205,7 @@ float2 pictureBy(float4 u, float4 v, float2 p) { return float2(dot(u.xy, p), dot
 struct Shown {
     float4 light;    // times how much of the pixel it covers, and that
     float touched;   // how much of the pixel it stands on
+    float own;       // its opacity there
     bool asIs;       // it is shown as it is, and else light
     bool under;      // it stands behind what parts the crowd
 };
@@ -232,6 +234,7 @@ Shown shown(Varying i, float2 at, bool hides) {
     const float vary = ddx(c.a) * ddx(c.a) + ddy(c.a) * ddy(c.a);
     r.touched = s.cover * c.a * c.a / max(c.a * c.a + vary / 12.0, 1e-12);
     float4 o = float4(light, c.a) * (s.cover * i.by.w);
+    r.own = c.a * i.by.w;
     const float distance = lerp(z0, z1, s.when), exactly = head->poses < 2 ? 0 : float(i.what.y) + s.when;
     if (known < 0) {
         const float n = seen(at, distance, exactly);
@@ -240,7 +243,7 @@ Shown shown(Varying i, float2 at, bool hides) {
     float parts = 0;
     if ((gPush.flags & kParted) != 0) {
         const float3 a = inTheMiddle(at, distance, exactly);
-        const float d = gPush.parts.Load(int3(hidingPixel(a.xy), 0));
+        const float d = gPush.parts.Load(int3(hidingPixel(a.xy), 0)).x;
         r.under = rasterDepth(a.z) < d;
         if (r.under) parts = crowdDistance(head, d);
     }
@@ -263,11 +266,12 @@ bool nothing(Shown c) { return c.light.a <= 0 && all(c.light.rgb <= 0); }
 // The targets hold in a what comes through, which is 1 at first and goes down by the share that each copy covers: a half has
 // room for little there and none for nearly all. So the blend asks for minus that share.
 float4 laid(float3 light, float cover) { return float4(light, -cover); }
-// Of a frame whose copies are of both kinds, each apart, and each hides the other; else with how much of the pixel they stand on.
+// The second slab: of copies of both kinds what is shown as it is, and each kind hides the other; else, over the shutter, the light
+// times the opacity of what sent it, and where nothing moves how much of the pixel is not stood on.
 void apart(Shown c, out float4 light, out float4 second) {
     const bool both = (gPush.flags & kBoth) != 0;
     light = laid(both && c.asIs ? 0.0 : c.light.rgb, c.light.a);
-    second = both ? laid(c.asIs ? c.light.rgb : 0.0, c.light.a) : laid(0.0, c.touched);
+    second = both ? laid(c.asIs ? c.light.rgb : 0.0, c.light.a) : gPush.head->poses > 1 ? laid(c.light.rgb * c.own, c.light.a) : laid(0.0, c.touched);
 }
 struct One { float4 light : SV_Target0; };
 struct Two { float4 light : SV_Target0; float4 more : SV_Target1; };
