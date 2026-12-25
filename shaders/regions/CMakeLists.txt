@@ -29,7 +29,7 @@ file(RELATIVE_PATH _looks_impl "${_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/looks_chec
 file(CONFIGURE OUTPUT "${_gen}/looks_check.slang" CONTENT
   "#include \"views.slang\"\n#include \"${_looks_impl}\"\n")
 pld_gpu_shader_library(pld_looks_check_shaders NAMESPACE palladion::render::regions::looks NO_CONTRACT
-  SOURCES "${_gen}/looks_check.slang")
+  SOURCES "${_gen}/looks_check.slang" INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_looks_check_shaders pld_motion_shaders)
 
 # The folds that add several shutter steps in a pass.
