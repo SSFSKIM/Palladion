@@ -1,6 +1,6 @@
 # Data made from data
 
-Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner, on `science-animation`'s reading of the plans; for `C5-water`, `C12-package-shaders`, `C12-densities` and `C3-Manim-Advisor`. Status: **settled in its shape, to be read by them; nothing built.** Whoever needs one of its uses first builds the record with it.
+Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner, on `science-animation`'s reading of the plans; for `C5-water`, `C12-package-shaders`, `C12-densities` and `C3-Manim-Advisor`. Status: **settled in its shape; `C5-water` builds step 1 with the record's first form, `C12-package-shaders` reads it.** Whoever needs one of the other uses first builds it.
 
 ## What it is for
 
@@ -29,8 +29,12 @@ Rows and fields go into drawings and never come back. So a film can't show the d
 // ColumnSource.Made = 3
 // Column:  maker:uint = 4294967295 (id: 7);   // Made: the Shader or the Gather that gives it
 //          output:uint (id: 8);               // which of its outputs
+//          least, greatest                    // what a Made column's values lie between, stated by its author: boxes, culling and shadows ask for it,
+//                                             // and nothing can read it out of a shader
 
-// ShaderPoint: DataRow        // a Shader that gives rows, or a grid's places: the outputs of its type are the columns that name it
+// a field's column may be made by a DataTexel whose size is the counts of the axes, in several passes too (a sum by FFT): step 1 needs no more
+// ShaderPoint: DataRow        // a Shader that gives rows, or a grid's places: a struct of named outputs, a column each. Called by row, or by
+//                             // place in the axes' own units, and not by pixel, hence a point of its own beside DataTexel (C12-package-shaders)
 //   Shader.run:uint = 1       // how many rows that follow one another one call gives: the points of a line that it follows
 
 /// One of the engine's own.
@@ -49,6 +53,7 @@ table Gather {
 - **It has a form on the processor too,** so that a label, a layout or an axis may read a total, a rank or a histogram, by the leaves that exist. What an author's shader makes stays on the card, and a label that asks for it is refused by name, with the way out: work it out in the script.
 - **Its name in a frame's key** is the maker's text and what it reads, never its result.
 - 32 bits, as all data on the card.
+- **A reader far away wants the mean over many places:** a field that is made has smaller copies of itself, made on the card with it, and `mean(from, to)` reads them as it does a sampled one's.
 
 ## What a script says
 
