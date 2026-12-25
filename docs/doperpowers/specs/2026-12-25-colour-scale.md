@@ -14,7 +14,8 @@ enum ScaleSpacing : ubyte { Even = 0, Ratio = 1 }
 
 /// A definition, as a gradient is. The colour of a value v is its StopList's at the place
 ///   t = (v - low) / (high - low),   with Ratio log(v / low) / log(high / low),
-/// held between 0 and 1. Where t is no number it is the scale's own FillColor with its own Opacity.
+/// held between 0 and 1; 1/2 where the range has no width. Where t is no number it is the scale's own FillColor with its own
+/// Opacity. ScaleRange alone may move: the stops and the scale's own colour are constants, and refused otherwise.
 table ColorScale {
   stops:uint = 4294967295 (id: 0);              // a StopList, its own or another's
   interpolation:Interpolation = OkLab (id: 1);
@@ -22,7 +23,8 @@ table ColorScale {
 }
 
 // ExprOp ScaleColor     // `index`: an entry of Composition.column_reads whose table is a ColorScale; its component is 0 to 2 for
-                         // the colour, sRGB-encoded, and 3 for the opacity. `a`: the value
+                         // the colour, sRGB-encoded, and 3 for the opacity. `a`: the value; `b` and `c`: the scale's low and high,
+                         // mostly Reads of its ScaleRange, so that what a formula waits for stands in it, as with a Field's moment
 // ColorBy, Lines:  scale:uint = 4294967295   // a ColorScale, in place of a palette, an interpolation and a range of their own
 ```
 
@@ -33,4 +35,4 @@ table ColorScale {
 - **The same colour** means the same before light and look, to within half a step of a 10-bit picture. The same bits on the processor and on the card aren't asked for.
 - **In a frame's key** stands, with each thing that wears a scale, what the scale is at that moment by value.
 
-*Left for later, behind the same record:* a spacing that is even about 0 and by ratio beyond, as one more `ScaleSpacing`; a colour for two values at once.
+*Left for later, behind the same record:* colours that move, one palette turning into another; a spacing that is even about 0 and by ratio beyond, as one more `ScaleSpacing`; a colour for two values at once.
