@@ -534,13 +534,14 @@ using ir::FillValue;
 using ir::SkyValue;
 using ir::Within;
 
-/// A sun or a panel (snapshot.fbs Lamp): what it is stands once, what it gives a value at a time.
+/// A sun, a panel or a ball (snapshot.fbs Lamp): what it is stands once, what it gives a value at a time.
 struct Lamp {
   schema::LightKind kind = schema::LightKind::Directional;
   float angular_size = float(ir::kSunAngularSize);  // a Directional's; else zero, as a field that is another kind's always is
   float width = 0, height = 0;
   bool two_sided = false, casts_shadows = true;
   Within<LampValue> value;
+  std::vector<std::uint32_t> stands_in{};  // a Ball's: the numbers of the draws that are not in its light's way, ascending
 };
 
 /// A Directional lamp that holds still.

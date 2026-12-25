@@ -54,7 +54,7 @@ bool seenAt(ShadowFrame* f, Spot s, uint2 p, float2 pixel, out float3 at) {
     const float3 way = sight(c, px), from = c.origin + (c.perspective == 0.0 ? c.across * px.x + c.down * px.y : float3(0));
     float hit = 0.0;
     at = 0.0;
-    if (!stopped<true>(gCheck.scene, from, normalize(way), 1e6, f->mask, hit)) return false;
+    if (!stopped<true>(gCheck.scene, f, 0u, from, normalize(way), 1e6, f->mask, hit)) return false;
     at = from + normalize(way) * hit;
     return abs(dot(at - s.at, s.flat)) < 3.0 * s.off;
 }
@@ -70,7 +70,7 @@ float exactly(ShadowFrame* f, uint lamp, Spot spot, uint2 p, uint rays) {
         for (uint k = 0; k < 5; ++k) at[k] = frac(turn[k] + float(i) * step[k]);
         CastPoint a = {};
         a.lamp = float2(at[0], at[1]) * 2.0 - 1.0;
-        if (f->lamp[lamp].kind == kCastSun) a.lamp = ontoDisc(a.lamp);
+        if (pointsFor(f->lamp[lamp]) == 0u) a.lamp = ontoDisc(a.lamp);
         a.pixel = float2(at[2], at[3]) - 0.5;
         a.moment = at[4];
         Spot there = spot;
@@ -88,6 +88,7 @@ float3 given(ShadowFrame* f, uint lamp, Spot spot, float4 light) {
     const float3 to = l.at - spot.at, way = l.kind == kCastSun ? -l.away : normalize(to);
     const float faces = max(dot(spot.normal, way), 0.0);
     if (l.kind == kCastSun) return light.rgb * faces * 0.318309886;
+    if (l.kind == kCastBall) return light.rgb * faces / max(dot(to, to), l.halfU * l.halfU) * 0.318309886;  // of an intensity
     const float leaves = -dot(l.away, way);
     return light.rgb * faces * (l.kind == kCastTwoSided ? abs(leaves) : max(leaves, 0.0)) / dot(to, to) * 1.27323954 * l.halfU * l.halfV;
 }

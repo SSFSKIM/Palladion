@@ -63,6 +63,14 @@ inline double lands(const FillSurfaces& on, const std::array<double, 3>& at, con
   return away >= 2 * on.reach ? far : all + (far - all) * (away / on.reach - 1);
 }
 
+/// Whether node `i` is `of` or below it.
+template <class Nodes>
+bool is_under(const Nodes& nodes, std::uint32_t i, std::int32_t of) {
+  std::int32_t at = std::int32_t(i);
+  while (at >= 0 && at != of) at = nodes[std::size_t(at)].parent;
+  return at == of;
+}
+
 struct FrameLight {
   struct Lamp {
     std::uint32_t node = 0;
@@ -78,7 +86,7 @@ class LightSteps {
   /// `lights`: the scene's Light nodes in node order.
   LightSteps(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> lights) : e_(e) {
     for (const std::uint32_t i : lights)
-      if (const auto kind = e.nodes[i].light; kind == Kind::Directional || kind == Kind::Rectangle)
+      if (const auto kind = e.nodes[i].light; ir::is_lamp(kind))
         lamps_.push_back({i, {}});
       else
         around_.push_back(i), darkened_ = darkened_ || kind == Kind::Fill || e.nodes[i].casts_shadows;
@@ -91,6 +99,8 @@ class LightSteps {
       std::array<double, 3> to, at;  // unit, the way that a lamp's light goes, and where it stands
       std::array<double, 3> much;    // lux on what faces a sun; a panel's lumens
       bool sun, two_sided;
+      double share = 1;  // of a ball's lumens, what leaves its cone
+      bool ball = false;
     };
     std::vector<Way> ways;
     for (auto& [i, steps] : lamps_) {
@@ -110,11 +120,17 @@ class LightSteps {
       if (sun) {  // it shines along its local -Z
         const double length = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
         for (std::size_t k = 0; k < 3; ++k) v.direction[k] = float(length > 0 ? m[8 + k] / length : m[8 + k]);
+      } else if (p.light == Kind::Ball) {
+        if (!ball(n, m, origin, v)) {
+          steps.push_back({});
+          continue;
+        }
       } else {
         for (std::size_t k = 0; k < 16; ++k) v.place[k] = float(k >= 12 && k < 15 ? m[k] - origin[k - 12] : m[k]);
       }
       if (const double length = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]); length > 0) {  // both shine along their local -Z
-        ways.push_back({{m[8] / -length, m[9] / -length, m[10] / -length}, {m[12], m[13], m[14]}, {color[0] * strength, color[1] * strength, color[2] * strength}, sun, p.two_sided});
+        ways.push_back({{m[8] / -length, m[9] / -length, m[10] / -length}, {m[12], m[13], m[14]}, {color[0] * strength, color[1] * strength, color[2] * strength}, sun, p.two_sided,
+                        p.light == Kind::Ball ? ir::Cone::of(v.angle, v.softness).share() : 1, p.light == Kind::Ball});
       }
       steps.push_back(v);
     }
@@ -132,8 +148,8 @@ class LightSteps {
         std::array<double, 3> falls{}, way{};  // and the lamps' mean way, each by the light that it gives; shorter where they disagree
         double all = 0;
         for (const Way& w : ways) {
-          const double part = w.sun ? .25 : lands(p.surfaces, w.at, w.to, w.two_sided), much = luminance(w.much) * part;
-          for (std::size_t k = 0; k < 3; ++k) falls[k] += w.much[k] * part, way[k] += w.two_sided ? 0 : w.to[k] * much;
+          const double part = w.sun ? .25 : lands(p.surfaces, w.at, w.to, w.two_sided || w.ball) * w.share, much = luminance(w.much) * part;
+          for (std::size_t k = 0; k < 3; ++k) falls[k] += w.much[k] * part, way[k] += w.two_sided || w.ball ? 0 : w.to[k] * much;
           all += much;
         }
         const auto sent = sent_on(p.surfaces.color, falls);
@@ -181,6 +197,23 @@ class LightSteps {
  private:
   using Kind = schema::LightKind;
   using P = schema::PropertyId;
+  /// A Ball's place, size and cone; false where that lets no light out.
+  static bool ball(const EvaluatedNode& n, const Mat4& m, const std::array<double, 3>& origin, ir::LampValue& v) {
+    for (std::size_t k = 0; k < 3; ++k) v.at[k] = float(m[12 + k] - origin[k]);
+    // As large as its transform makes a ball on average.
+    const double volume = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+    v.radius = float(std::max(n[P::LampRadius][0], 0.0) * std::cbrt(std::fabs(volume)));
+    const double angle = std::clamp(n[P::ConeAngle][0], 0.0, 2 * std::numbers::pi);
+    v.softness = float(std::clamp(n[P::ConeSoftness][0], 0.0, 1.0));
+    v.angle = float(angle);
+    if (v.angle <= 0) return false;
+    if (angle < 2 * std::numbers::pi || v.softness > 0) {
+      const double length = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
+      if (!(length > 0)) return false;  // a cone about no way
+      for (std::size_t k = 0; k < 3; ++k) v.direction[k] = float(m[8 + k] / length);
+    }
+    return true;
+  }
   const SceneEvaluator::Impl& e_;
   std::vector<std::pair<std::uint32_t, std::vector<ir::LampValue>>> lamps_;
   std::vector<std::uint32_t> around_;  // skies, environments and fills

@@ -22,7 +22,8 @@
 // groups of about kTogether by what the meshes are, so that the cuts stay where they are as things come and go. No hit
 // changes with the grouping: a mesh is met through the same corners and the same transform. Small formula surfaces that one
 // node evaluates (exprnodes/groups.h) are together too, and built together as they are evaluated: the opaque ones, and of
-// those that are translucent such as follow one another in the draws, for whose hits the sum above holds.
+// those that are translucent such as follow one another in the draws, for whose hits the sum above holds. What a lamp stands in
+// (scene::Lamp::stands_in) is with no other.
 //
 // Copies (scene::Copied) are instances too, one for each row of their table at each step of theirs, made on the GPU from what
 // engine.rows works out: a row that shows another thing there is one that no ray meets. All of a draw's have its index.

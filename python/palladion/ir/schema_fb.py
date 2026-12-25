@@ -96,6 +96,7 @@ class LightKind(object):
     Rectangle = 2
     Sky = 3
     Fill = 4
+    Ball = 5
 
 
 # How scene light becomes a picture's colours, by name (palladion/ir/look.h). Display-referred content is the same
@@ -240,6 +241,9 @@ class PropertyId(object):
     EdgeSoftness = 59
     Grain = 60
     SampleTime = 61
+    LampRadius = 62
+    ConeAngle = 63
+    ConeSoftness = 64
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -6940,7 +6944,7 @@ class Light(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
-    # Directional, Rectangle: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
+    # Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
     # in any case beside a Fill, which holds true.
     # Light
     def CastsShadows(self):
@@ -6997,8 +7001,17 @@ class Light(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # Ball: a node, by its index, that the lamp stands in, as in its bulb or its shade. The surfaces of it and of all that is
+    # below it are not in the way of this lamp's light. Nobody's: 0xFFFFFFFF.
+    # Light
+    def StandsIn(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def LightStart(builder):
-    builder.StartObject(11)
+    builder.StartObject(12)
 
 def LightAddKind(builder, kind):
     builder.PrependUint8Slot(0, kind, 0)
@@ -7032,6 +7045,9 @@ def LightAddMiddle(builder, middle):
 
 def LightAddReach(builder, reach):
     builder.PrependFloat64Slot(10, reach, 0.0)
+
+def LightAddStandsIn(builder, standsIn):
+    builder.PrependUint32Slot(11, standsIn, 4294967295)
 
 def LightEnd(builder):
     return builder.EndObject()
@@ -14817,8 +14833,42 @@ class LampValue(object):
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
         return 0.0
 
+    # Ball, and only there: its middle, view-relative. Its light is held to a cone about -direction, whose whole opening is
+    # `angle` and which falls off over the share `softness` of that; where `angle` is 2 pi and `softness` 0 there is none, and
+    # `direction` is zero.
+    # LampValue
+    def At(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3f()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # LampValue
+    def Radius(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # LampValue
+    def Angle(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # LampValue
+    def Softness(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def LampValueStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(8)
 
 def LampValueAddDirection(builder, direction):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(direction), 0)
@@ -14832,12 +14882,24 @@ def LampValueAddColor(builder, color):
 def LampValueAddStrength(builder, strength):
     builder.PrependFloat32Slot(3, strength, 0.0)
 
+def LampValueAddAt(builder, at):
+    builder.PrependStructSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(at), 0)
+
+def LampValueAddRadius(builder, radius):
+    builder.PrependFloat32Slot(5, radius, 0.0)
+
+def LampValueAddAngle(builder, angle):
+    builder.PrependFloat32Slot(6, angle, 0.0)
+
+def LampValueAddSoftness(builder, softness):
+    builder.PrependFloat32Slot(7, softness, 0.0)
+
 def LampValueEnd(builder):
     return builder.EndObject()
 
 
 
-# A Directional or a Rectangle light (common.fbs LightKind, package.fbs Light).
+# A Directional, a Rectangle or a Ball light (common.fbs LightKind, package.fbs Light).
 class Lamp(object):
     __slots__ = ['_tab']
 
@@ -14953,8 +15015,36 @@ class Lamp(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
         return o == 0
 
+    # Ball: the draws, by their place in Tier1Section.draws, ascending, that are not in the way of its light.
+    # Lamp
+    def StandsIn(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # Lamp
+    def StandsInAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # Lamp
+    def StandsInLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Lamp
+    def StandsInIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        return o == 0
+
 def LampStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def LampAddKind(builder, kind):
     builder.PrependUint8Slot(0, kind, 0)
@@ -14985,6 +15075,12 @@ def LampAddSteps(builder, steps):
 
 def LampStartStepsVector(builder, numElems):
     return builder.StartVector(2, numElems, 2)
+
+def LampAddStandsIn(builder, standsIn):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(standsIn), 0)
+
+def LampStartStandsInVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def LampEnd(builder):
     return builder.EndObject()

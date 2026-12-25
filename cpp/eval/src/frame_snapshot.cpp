@@ -1020,12 +1020,13 @@ class Realizer {
 
   std::unique_ptr<S::Tier1SectionT> tier1() const {
     auto t = std::make_unique<S::Tier1SectionT>();
+    std::vector<std::uint32_t> nodes;  // of the draws
     for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
       const NodePrep& p = prep(i);
       if (!steps_.opened(i).visible) continue;
       // Independent: a Surface that sets PlanarInWorld is a draw and a card root.
       if (p.kind == S::NodeKind::Surface)
-        if (auto d = draw3d(i)) t->draws.push_back(std::move(d));
+        if (auto d = draw3d(i)) t->draws.push_back(std::move(d)), nodes.push_back(i);
       if (p.card == std::int32_t(i))
         if (auto c = card(i)) t->cards.push_back(std::move(c));
     }
@@ -1054,9 +1055,13 @@ class Realizer {
         if (p.light == S::LightKind::Rectangle) value->place = std::make_unique<S::Mat4f>(flatbuffers::span<const float, 16>(v.place));
         value->color = std::make_unique<S::Vec3f>(vec(v.color));
         value->strength = v.strength;
+        if (p.light == S::LightKind::Ball) value->at = std::make_unique<S::Vec3f>(vec(v.at)), value->radius = v.radius, value->angle = v.angle, value->softness = v.softness;
         lamp->values.push_back(std::move(value));
       }
       lamp->steps = l.value.steps;
+      if (p.stands_in >= 0 && p.casts_shadows)
+        for (std::size_t k = 0; k < nodes.size(); ++k)
+          if (is_under(e_.nodes, nodes[k], p.stands_in)) lamp->stands_in.push_back(std::uint32_t(k));
       t->lamps.push_back(std::move(lamp));
     }
     if (!light.sky.dark()) {

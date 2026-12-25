@@ -411,7 +411,7 @@ float3 partOf(float3 at, float3 way) {
     float3 o = 1.0;
     for (uint j = 0; j < g.frame->lamps; ++j) {
         const CastLamp l = g.frame->lamp[j];
-        if (l.kind == kCastSun) continue;
+        if (l.kind == kCastSun || l.kind == kCastBall) continue;
         const float3 to = l.at - at;
         const float leaves = dot(to, l.away);
         const float3 d = way - to * (dot(way, l.away) / (abs(leaves) > 1e-3 * length(to) ? leaves : 1e-3 * length(to)));
@@ -612,7 +612,7 @@ void csOwn() {
             j = firstbitlow(left), asked = 0u, o = {}, by = {};
         }
         if (left != 0u) {
-            const CastPoint a = pointAt(f, f->lamp[j].kind == kCastSun ? 0u : 1u, (16u * set + (asked < asks ? asked : asked - asks)) & (kPoints - 1u), spot);
+            const CastPoint a = pointAt(f, pointsFor(f->lamp[j]), (16u * set + (asked < asks ? asked : asked - asks)) & (kPoints - 1u), spot);
             uint all = asks;
 #ifdef GLASS
             if (f->apart != 0u) {  // the glass's part by a few rays, after the others

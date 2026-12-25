@@ -331,6 +331,7 @@ std::string loop_only(const schema::ScenePackage& package) {
     if (n.blend() != schema::BlendMode::Normal) return it(i, std::string(" blends by ") + schema::EnumNameBlendMode(n.blend()));
     if (n.part() != schema::Part::Content || n.isolate()) return it(i, " is of a group that shows as one picture");
     if (const auto* l = n.kind_as_Light(); l && l->kind() == schema::LightKind::Rectangle) return it(i, " is a rectangle that shines");
+    if (const auto* l = n.kind_as_Light(); l && l->kind() == schema::LightKind::Ball) return it(i, " is a lamp at a place");
     if (n.kind_as_Path2D() && eval::uses_paint(n))
       return it(i, " is painted by a gradient or a picture");
     if (const auto* s = n.kind_as_Surface(); s && s->maps() && s->maps()->size()) return it(i, " has an image on it");
@@ -375,7 +376,7 @@ std::string lamp_that_casts(const schema::ScenePackage& package) {
     const schema::Node& n = *nodes->Get(i);
     const schema::Light* l = n.kind_as_Light();
     if (!l) continue;
-    const bool sun = l->kind() == schema::LightKind::Directional, lamps = sun || l->kind() == schema::LightKind::Rectangle;
+    const bool sun = l->kind() == schema::LightKind::Directional, lamps = ir::is_lamp(l->kind());
     const char* what = !lamps ? (fill || l->casts_shadows() ? " is light from all round, darker where things stand in its way" : nullptr)
                        : caster && l->casts_shadows() ? " is a lamp that casts shadows"
                        : sun && l->angular_size() != 0 && l->angular_size() != ir::kSunAngularSize ? " is a sun of a stated width" : nullptr;

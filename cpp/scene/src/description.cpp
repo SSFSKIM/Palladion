@@ -230,7 +230,7 @@ bool only_dims(const Scene3& s) {
     for (const LampValue& v : l.value.values) {
       if (ir::same_light(v, LampValue{})) continue;
       if (!first) first = &v;
-      if (v.direction != first->direction || v.place != first->place) return false;
+      if (v.direction != first->direction || v.place != first->place || v.at != first->at || v.radius != first->radius || v.angle != first->angle || v.softness != first->softness) return false;
     }
     return true;
   });
@@ -712,6 +712,8 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       for (const LampValue& v : t.lamps[k].value.values)
         if (t.lamps[k].kind != schema::LightKind::Rectangle && v.place != Mat4{})
           in.fail("tier1.lamps[" + std::to_string(k) + "].values", "a place on a lamp that is no Rectangle");
+        else if (t.lamps[k].kind != schema::LightKind::Ball && (v.at != Vec3{} || v.radius != 0 || v.angle != 0 || v.softness != 0 || !t.lamps[k].stands_in.empty()))
+          in.fail("tier1.lamps[" + std::to_string(k) + "].values", "what a Ball has on a lamp that is none");
     for (std::size_t k = 0; k < t.cards.size(); ++k) {
       const Card& c = t.cards[k];
       const std::string at = "tier1.cards[" + std::to_string(k) + "]";

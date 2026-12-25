@@ -40,6 +40,6 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
         const TrianglesOf whose = { gScene.shaded };
         arriving.found = frontSurface(arriving.front->surfaces[arriving.side], lit->camera, whose, sPixel, sDraw, sSamples, world, arriving.at);
     }
-    return litLight(lit, s, gScene.step.env.rgb, 1.0 - d.params.z, arriving);
+    return litLight(lit, s, n, gScene.step.env.rgb, 1.0 - d.params.z, arriving);
 }
 #define sceneRadiance litRadiance

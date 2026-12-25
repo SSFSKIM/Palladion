@@ -84,6 +84,9 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.EdgeSoftness: (0.0,),
     P.Grain: (0.0,),
     P.SampleTime: (0.0,),
+    P.LampRadius: (0.0,),
+    P.ConeAngle: (6.283185307179586,),
+    P.ConeSoftness: (0.0,),
 }
 
 # The discrete properties (C3 AD13): a step clip's samples of them are held for the

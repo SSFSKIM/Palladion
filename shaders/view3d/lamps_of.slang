@@ -63,7 +63,21 @@ struct FrontLit {
 };
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
-static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle;
+static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle | 1u << kLampSphere;
+static const uint kConeLit = 1u << 7;   // of Lit::kinds: some ball is held to a cone
+// A pixel's two sides on a surface's plane, where a lamp asks for them; at grazing views 1 / .06 of the pixel at most.
+PixelOn pixelOn(Lit* lit, float3 at, float3 flat) {
+    if ((lit->kinds & kConeLit) == 0u) return pointOn();
+    const SurfaceCamera c = *lit->camera;
+    const float3 axis = cross(c.across, c.down);  // depth is counted along it
+    const float scale = c.perspective != 0.0 ? dot(at - c.origin, axis) / dot(c.ahead, axis) : 1.0;
+    const float3 way = c.perspective != 0.0 ? at - c.origin : c.ahead;
+    const float over = dot(way, flat), into = 1.0 / (abs(over) > .06 * length(way) ? over : over < 0.0 ? -.06 * length(way) : .06 * length(way));
+    PixelOn o;
+    o.across = c.across * scale, o.down = c.down * scale;
+    o.across -= way * (dot(o.across, flat) * into), o.down -= way * (dot(o.down, flat) * into);
+    return o;
+}
 
 interface IArriving {
     float share(uint lamp);
@@ -96,7 +110,8 @@ float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round) {
 #endif
 
 // What a surface sends: its own light, that of all sides, of which its images let `open` in, and each lamp's as it arrives.
-float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 env, float open, A arriving) {
+// `flat`: the plane that the pixel lies on.
+float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, float open, A arriving) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
 #ifdef VIEW_AROUND
     const bool round = true;
@@ -116,8 +131,9 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 env, float open, A
     if (round) light += allRound(around, s, lobe, arriving.around(lit, s.normal.z)) * open;
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
+    const PixelOn pixel = pixelOn(lit, s.position, flat);
     for (uint k = 0; k < lit->lamps; ++k) {
-        const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k]);
+        const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
         if (one.cosine > 0.0) light += one.total() * arriving.share(k);
     }
     return light;

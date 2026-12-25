@@ -34,6 +34,8 @@ void each_node(const S::ScenePackage& pkg, Each&& each) {
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) each(i, *nodes->Get(i));
 }
 
+constexpr std::uint32_t kNobody = 0xFFFFFFFFu;
+
 bool zero(const S::Vec3* v) { return !v || (v->x() == 0 && v->y() == 0 && v->z() == 0); }
 
 }  // namespace
@@ -72,6 +74,11 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     } else if (l->width() != 0 || l->height() != 0 || l->two_sided()) {
       wrong(kLight, "states a size or a second side, which a Rectangle has and " + name + " has not");
     }
+    if (l->stands_in() != kNobody) {
+      const auto& nodes = *pkg.composition()->nodes();
+      if (kind != K::Ball) wrong(kLight, "stands in a node, which a Ball can and " + name + " can't");
+      else if (l->stands_in() >= nodes.size()) wrong(kLight, "stands in node " + std::to_string(l->stands_in()) + ", which there is not");
+    }
     if (!l->casts_shadows() && kind == K::Fill) wrong(kLight, "is a Fill that states casts_shadows: what is near darkens every one");
     const S::Vec3* c = l->mean_color();
     const S::Vec3* middle = l->middle();
@@ -104,7 +111,7 @@ bool may_misplace_lamps(const S::ScenePackage& pkg) {
   std::uint32_t lamps = 0;
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
     const S::Light* l = n.kind_as_Light();
-    if (!l || (l->kind() != S::LightKind::Rectangle && l->kind() != S::LightKind::Directional)) return;
+    if (!l || !ir::is_lamp(l->kind())) return;
     ++lamps;
     if (l->kind() == S::LightKind::Rectangle) panels.push_back(i);
   });
@@ -132,7 +139,7 @@ bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
     const S::Light* l = n.kind_as_Light();
     if (l && l->kind() == S::LightKind::Rectangle) panels.push_back(i);
-    if (l && (l->kind() == S::LightKind::Rectangle || l->kind() == S::LightKind::Directional)) lamps.push_back(i);
+    if (l && ir::is_lamp(l->kind())) lamps.push_back(i);
   });
   if (lamps.size() <= ir::kMostLamps) lamps.clear();
   if (panels.empty() && lamps.empty()) return true;
@@ -172,6 +179,7 @@ bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
       const EvaluatedNode& n = scene.nodes[i];
       const auto& color = n[S::PropertyId::LightColor];
       const double much = n[e.nodes[i].light == S::LightKind::Directional ? S::PropertyId::Illuminance : S::PropertyId::Power][0];
+      if (e.nodes[i].light == S::LightKind::Ball && !(n[S::PropertyId::ConeAngle][0] > 0)) continue;
       if (n.visible && much != 0 && (color[0] != 0 || color[1] != 0 || color[2] != 0)) shine.push_back(i);
     }
     if (shine.size() > ir::kMostLamps) {
@@ -182,7 +190,7 @@ bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
       }
       const std::string most = std::to_string(ir::kMostLamps);
       refuse(d, ir::code("LIGHT_INVALID"), pkg, shine[ir::kMostLamps],
-             "is one of " + std::to_string(shine.size()) + " suns and rectangles that shine at frame " + std::to_string(frame) + " (" + all +
+             "is one of " + std::to_string(shine.size()) + " lamps that shine at frame " + std::to_string(frame) + " (" + all +
                  "), and a frame has room for " + most + ", whether they cast shadows or not; make one rectangle, as large and with their power "
                  "together, of those that stand side by side, as the panes of a window do, and leave out those whose light the others give");
       return false;
