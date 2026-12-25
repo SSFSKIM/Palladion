@@ -149,6 +149,8 @@ const USES: usize = 200_000;
 const GRAINS: u64 = 1 << 27;
 /// Pixels of a document's pictures that filters may change, each time counted.
 const PIXELS: u64 = 1 << 28;
+/// How many times a sum of a filter counts one of the two that it adds.
+const MANY: f32 = 8.0;
 /// Dashes of one stroke.
 const DASHES: f64 = 200_000.0;
 
@@ -529,6 +531,13 @@ impl Lower<'_> {
                 }
                 [below, above].concat()
             };
+            let mut sum = |below: Vec<Item>, above: Vec<Item>| {
+                if below.is_empty() || above.is_empty() {
+                    return [below, above].concat();
+                }
+                let above = vec![Item::Group(Group { blend: Blend::PlusLighter, ..group(id, above) })];
+                vec![Item::Group(Group { isolate: true, ..group(id, merge(below, above)) })]
+            };
             let r = regions[i];
             let own = Rect::new(r.x.into(), r.y.into(), (r.x + r.width).into(), (r.y + r.height).into());
             let region = common(own, f.region).unwrap_or(Rect::ZERO);
@@ -613,6 +622,21 @@ impl Lower<'_> {
                     {
                         outside(id, input(0), input(1))
                     }
+                    // Colours and alphas added up, each held to 1: so what counts more than once may be added again.
+                    C::Lighter => sum(input(1), input(0)),
+                    C::Arithmetic { k1: 0.0, k2, k3, k4: 0.0 } if (0.0..=MANY).contains(&k2) && (0.0..=MANY).contains(&k3) => {
+                        let times = |items: Vec<Item>, by: f32| {
+                            let rest = faded(id, items.clone(), f64::from(by.fract()));
+                            let whole = std::iter::repeat_n(items, by as usize);
+                            whole.chain((!rest.is_empty()).then_some(rest)).reduce(&mut sum).unwrap_or_default()
+                        };
+                        let (above, below) = (times(input(0), k2), times(input(1), k3));
+                        sum(below, above)
+                    }
+                    // What either leaves of the other.
+                    C::Xor => sum(outside(id, input(1), input(0)), outside(id, input(0), input(1))),
+                    C::Atop if hard(&input(1)) => merge(input(1), inside(id, input(0), input(1))),
+                    C::Atop => sum(outside(id, input(1), input(0)), inside(id, input(0), input(1))),
                     o => return Err(format!("feComposite {}", o.keyword())),
                 },
                 P::Image(v) => {
