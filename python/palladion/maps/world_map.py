@@ -795,7 +795,7 @@ class _Maker:
 
     def sea(self, part: MapPath) -> None:
         data = outline.sea_rows(self.flat)
-        part._take(outline.verbs_of(np.array([0, len(data)]), True), data, (self._moved(outline.sea_formula(self.now, self.flat)),))
+        part._take(outline.verbs_of(outline.sea_starts(self.flat), True), data, (self._moved(outline.sea_formula(self.now, self.flat)),))
 
 
 def settle(core) -> None:

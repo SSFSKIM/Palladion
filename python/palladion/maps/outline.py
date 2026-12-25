@@ -116,22 +116,39 @@ def sheet_formula(view: pr.View, frame: pr.View | None = None) -> tuple:
     return place, keep
 
 
-SIDE = 240
+SIDE, CAP = 240, 60
 
 
 def sea_rows(flat: bool) -> np.ndarray:
-    """The edge of the sea: for each point its place on the horizon, from -1 to 1 with 0 at the place of the horizon that is
-    nearest to what is looked at, and, `flat`, on the sheet's own edge: which side (1 right, -1 left) and how far up it, from
-    -1 to 1 with 0 opposite to what is looked at, where the edge crosses over behind a globe."""
+    """The edge of the sea. The horizon's points: each its place on it, from -1 to 1 with 0 at the place of the horizon that is
+    nearest to what is looked at. `flat`: before them the sheet's own edge, up its right side, back along its top, down its left side and
+    along its foot: for each point which side (1 right, -1 left, else 0), top or foot (1, -1, else 0), and how far along, from -1 to 1
+    with 0 where it passes nearest to the place opposite to the eye; the horizon's have 0 for both."""
     t = (np.arange(2 * SIDE) + .5) / SIDE - 1
     if not flat:
         return t[:, None].astype(np.float32)
-    up = np.linspace(-1, 1, SIDE)
-    # Round the horizon from the bottom to the right, the top and the left, as round the sheet.
-    return np.c_[t, np.repeat([1, -1], SIDE), np.r_[up, -up]].astype(np.float32)
+    up, over = np.linspace(-1, 1, 2 * SIDE), np.linspace(-1, 1, 2 * CAP)
+    n, m = np.zeros(2 * SIDE), np.zeros(2 * CAP)
+    return np.concatenate([np.c_[n + 1, n, up], np.c_[m, m + 1, -over], np.c_[n - 1, n, -up], np.c_[m, m - 1, over], np.c_[n, n, t]]).astype(np.float32)
+
+
+def sea_starts(flat: bool) -> np.ndarray:
+    return np.array([0, 4 * SIDE + 4 * CAP, 6 * SIDE + 4 * CAP] if flat else [0, 2 * SIDE])
+
+
+def _along(u, middle, end, near):
+    """A way from -`end` to `end` with its points close together about `middle`, the closer the nearer it passes, `near`, to a
+    place that its points are seen from: evenly round that place then."""
+    c = np.log(2 * end / pr.most(near, 2e-4 * end))
+    c = pr.held(c, .7, 9.2)
+    f = (np.exp(c * u) - np.exp(-c * u)) / (np.exp(c) - np.exp(-c))
+    return middle + pr.where(u > 0, end - middle, end + middle) * f
 
 
 def sea_formula(view: pr.View, flat: bool):
+    """The sea is what the sheet's edge holds, thrown on the horizon where it is behind the ball. That goes round the disc while
+    the sheet doesn't reach the place opposite to the eye. When it does, its edge goes round what isn't there, a hole in the whole disc,
+    which then is there too."""
     view = view._replace(out=0)
     # Two directions across the way to the eye: the first towards what is looked at.
     e, n = view.e, view.look
@@ -152,17 +169,34 @@ def sea_formula(view: pr.View, flat: bool):
 
     if not flat:
         return horizon
+    ball = view.k > BALL
+    x0, lat0, there, step = view.under
+    whole = pr.where(ball, 1.0, there)  # whether the whole disc is there
 
-    def edge(t, side, up):
-        opposite = pr.held(-view.lat, -math.pi / 2 + .02, math.pi / 2 - .02)
-        reach = pr.where(up > 0, math.pi / 2 - opposite, math.pi / 2 + opposite)
-        lat = opposite + reach * (.25 * up + .75 * up * up * up)
-        a, b, _ = pr.seen(view, pr.on_sheet(view, side * math.pi, lat))
-        c, d = horizon(t)
-        ball = view.k > .9985
-        return pr.where(ball, c, a), pr.where(ball, d, b)
+    def edge(side, cap, u):
+        near = 2 * abs(np.sin(step * (side * math.pi - x0) / 2) * np.cos(lat0))  # round the ball
+        lat = pr.where(side != 0, _along(u, pr.held(lat0, -1.55, 1.55), math.pi / 2, near), cap * (math.pi / 2))
+        x = pr.where(side != 0, side * math.pi, _along(u, pr.held(x0, -3.1, 3.1), math.pi, 2 * abs(cap * (math.pi / 2) - lat0)))
+        a, b = pr.chart(view.shares, x, lat)
+        b = view.k * b
+        c = np.cos(b)
+        t = pr.held(view.k * a / pr.where(abs(c) > 1e-6, c, 1e-6), pr.LAP - math.pi, math.pi - pr.LAP)
+        n = c * np.sin(t), np.sin(b), c * np.cos(t)
+        cs = pr._dot(n, e)
+        w = [q - cs * r for q, r in zip(n, e)]  # its way out from the eye's own: exact beside the place opposite too
+        by = view.side / np.sqrt(pr.most(pr._dot(w, w), 1e-20))
+        a, b, _ = pr.seen(view, [pr.where(cs < view.edge, view.edge * 1.0000001 * r + by * q, m) for m, q, r in zip(n, w, e)])
+        p, q = horizon(u)
+        round_ = (side == 0) & (cap == 0)
+        # What isn't there is all in one point of the horizon.
+        p0, q0 = horizon(1.0)
+        gone = pr.where(round_, whole < .5, ball)
+        return pr.where(gone, p0, pr.where(round_, p, a)), pr.where(gone, q0, pr.where(round_, q, b))
 
     return edge
+
+
+BALL = 1 - 5e-5  # bent so much, a sheet is a ball
 
 
 def _finite(data: np.ndarray) -> np.ndarray:

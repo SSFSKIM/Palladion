@@ -158,7 +158,8 @@ class View(NamedTuple):
     lens, the eye `eye` units ahead of the picture; `e` is the way from the ball's middle to the eye; a place is seen where
     its direction times `e` is above `edge`; `look` is the Earth's direction that is looked at and `behind` the Earth's direction
     towards the eye when the map is a globe; `opposite` the Earth's direction of the place opposite to the eye on a bent sheet, nothing
-    where the sheet doesn't reach round to it; `near` how far from the first the frame
+    where the sheet doesn't reach round to it; `under` where that place would lie on the sheet: how far from its middle meridian, the
+    latitude, whether the sheet reaches it, 1 or 0, and how far a step along the parallel is there, seen from the ball's middle; `near` how far from the first the frame
     reaches, squared, and `far` how far the last place is that it can show, straight through the sheet, in radii of the Earth;
     `fine` is the error, in radii, that is too small to see."""
 
@@ -180,6 +181,7 @@ class View(NamedTuple):
     b0: object = 0.0
     lat: object = 0.0
     shares: dict = {}
+    under: tuple = (0.0, 0.0, 1.0, 1.0)
     out: float = 5.0
 
 
@@ -230,28 +232,44 @@ def view(*, lon, lat, size, tilt, roll, shares: dict, cut, eye: float, half: tup
     ground = 1.35 * eye * math.sin(corner) / most(np.cos(least(leans, 1.5)), .05)
     to_edge = np.arccos(held(edge, -1, 1)) + np.arccos(held(_dot(e, n0), -1, 1))
     reach = where((leans > 1.3) | (ground / r > to_edge), to_edge, ground / r)
-    look, behind, opposite = n0, e, tuple(-w for w in e)
+    look, behind, opposite, under = n0, e, tuple(-w for w in e), (0.0, 0.0, 1.0, 1.0)
     if not ball:
         look = (np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat))
         behind = (e[2] * np.cos(cut) - e[0] * np.sin(cut), e[2] * np.sin(cut) + e[0] * np.cos(cut), e[1])
-        opposite = _opposite(shares, k, e, cut)
+        opposite, under = _opposite(shares, k, e, cut)
     near, far = ((2 * np.sin(least(w, PI) / 2) / k) ** 2 for w in (reach, to_edge))
-    return View(m, c, e, edge, side, look, behind, opposite, near, far, error / size, eye, k, cut, a0, b0, lat, shares)
+    return View(m, c, e, edge, side, look, behind, opposite, near, far, error / size, eye, k, cut, a0, b0, lat, shares, under)
+
+
+#: Mercator's sheet, bent nearly to a ball, would reach over itself about the poles: it ends so far before its other edge.
+LAP = 1e-4
 
 
 def _opposite(shares: dict, k, e, cut) -> tuple:
-    """The Earth's direction of what lies opposite to the eye on a bent sheet, or nothing."""
+    """The Earth's direction of what lies opposite to the eye on a bent sheet, or nothing; and where it lies on the sheet."""
     b = np.arcsin(held(-e[1], -1, 1))
     want = np.arctan2(-e[0], -e[2]) * np.cos(b) / k, b / k
-    lat = held(want[1], -1.5, 1.5)
-    for _ in range(4):  # up the sheet's middle, then out along the parallel: near enough to say what lies there
-        here, on = chart(shares, 1.0, lat)[1], chart(shares, 1.0, lat + .01)[1]
-        lat = held(lat + (want[1] - here) * .01 / most(on - here, 1e-4), -1.55, 1.55)
-    x = want[0] / most(chart(shares, 1.0, lat)[0], 1e-3)
-    there = (abs(x) < PI) & (abs(lat) < 1.54)
+    x, lat = 1.0, held(want[1], -1.5, 1.5)
+    if "winkel tripel" not in shares:  # up the sheet's middle, then out along the parallel, which is straight and evenly divided
+        for _ in range(4):
+            here, on = chart(shares, x, lat)[1], chart(shares, x, lat + .01)[1]
+            lat = held(lat + (want[1] - here) * .01 / most(on - here, 1e-4), -1.6, 1.6)
+        x = want[0] / most(chart(shares, 1.0, lat)[0], 1e-3)
+    else:
+        x, lat = held(want[0], -3.0, 3.0), held(want[1], -1.3, 1.3)
+        for _ in range(6):
+            (p, q), (px, qx), (py, qy) = chart(shares, x, lat), chart(shares, x + .003, lat), chart(shares, x, lat + .003)
+            px, qx, py, qy, dp, dq = (px - p) / .003, (qx - q) / .003, (py - p) / .003, (qy - q) / .003, want[0] - p, want[1] - q
+            d = px * qy - py * qx
+            d = where(abs(d) > 1e-3, d, 1e-3)
+            x = held(x + held((dp * qy - dq * py) / d, -1, 1), -3.6, 3.6)
+            lat = held(lat + held((dq * px - dp * qx) / d, -.5, .5), -1.6, 1.6)
+    step = k * chart(shares, 1.0, lat)[0] / most(np.cos(b), 1e-3)
+    there = (abs(x) < PI) & (abs(step * x) < PI - LAP) & (abs(lat) < PI / 2)
     c = np.cos(lat)
     lon = held(x, -PI, PI) + cut
-    return tuple(where(there, w, 0.0) for w in (c * np.cos(lon), c * np.sin(lon), np.sin(lat)))
+    return (tuple(where(there, w, 0.0) for w in (c * np.cos(lon), c * np.sin(lon), np.sin(lat))),
+            (held(x, -4, 4), lat, where(there, 1.0, 0.0), step))
 
 
 def seen(v: View, n):
