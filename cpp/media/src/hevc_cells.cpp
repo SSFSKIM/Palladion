@@ -250,7 +250,7 @@ struct HevcCells::Impl {
             if (!any) return fail(HevcRefusal::AccessUnit, "an access unit without a picture");
         }
         const bool begins = key.value_or(true);
-        if (!std::ranges::equal(at, places)) {
+        if (!cut || !std::ranges::equal(at, places)) {
             if (!begins) return fail(HevcRefusal::NoKeyFrame, "the cells change without a key frame");
             if (!lay(at)) return false;
         }

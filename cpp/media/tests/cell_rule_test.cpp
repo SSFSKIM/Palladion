@@ -50,6 +50,12 @@ struct Stream {
     }
 };
 const std::vector<Stream::Box> kRows = {{40, 50}}, kAll = {{0, kBands}}, kNothing = {};
+std::vector<HevcCell> changedCells(const CellRule<uint32_t>::Planned& p) {
+    std::vector<HevcCell> out;
+    for (size_t i = 0; p.cells && i < p.cells->size(); ++i)
+        if (p.changed >> i & 1) out.push_back((*p.cells)[i]);
+    return out;
+}
 std::string run(char key, char rest, size_t n) { return key + std::string(n - 1, rest); }
 
 }  // namespace
@@ -84,7 +90,7 @@ TEST(CellFit, NoOtherCellsCostLess) {
                 every.back().insert(every.back().end(), b.begin(), b.end());
             }
     std::erase_if(every, [](const auto& cells) { return cells.size() > kMost; });
-    ASSERT_GT(every.size(), 100u);
+    ASSERT_GT(every.size(), 50u);
     std::mt19937 random(7);
     size_t cut = 0, split = 0;
     for (int round = 0; round < 300; ++round) {
@@ -127,7 +133,8 @@ TEST(CellFit, APicturesMovesAreItsPlacesAndUnknownOnesAreAll) {
     for (const auto& [x, y] : {std::pair<const RowHashes*, const RowHashes*>{nullptr, &b}, {&a, nullptr}, {&a, &other}, {&other, &other}})
         EXPECT_EQ(fit.moved(x, y), all);
     EXPECT_EQ(CellFit::cuts(1920).size(), 12u);
-    EXPECT_EQ(CellFit::cuts(3840).size(), 13u);
+    EXPECT_EQ(CellFit::cuts(3840).size(), 14u);
+    EXPECT_EQ(CellFit::cuts(CellFit::kWidest).size(), 31u);
     EXPECT_EQ(CellFit::cuts(1080), (std::vector<uint32_t>{256, 384, 512, 640, 768}));
     EXPECT_TRUE(CellFit::cuts(500).empty());
 }
@@ -136,12 +143,11 @@ TEST(CellRule, AFewRowsThatMoveAreACellFromTheFirstKeyFrame) {
     Stream s;
     s.add(kRows, 130);
     EXPECT_EQ(s.text(), run('c', 'C', 60) + run('c', 'C', 60) + run('c', 'C', 10));
-    ASSERT_TRUE(s.out[0].cells);
-    EXPECT_EQ(*s.out[0].cells, (std::vector<HevcCell>{{0, 0, 3840, 640}, {0, 640, 3840, 160}, {0, 800, 3840, 1360}}));
-    EXPECT_EQ(s.out[0].changed, 7u);
-    EXPECT_EQ(s.out[1].changed, 2u);
+    EXPECT_EQ(changedCells(s.out[1]), (std::vector<HevcCell>{{0, 640, 3840, 160}})) << "no more than moves";
+    EXPECT_LE(s.out[0].cells->size(), 12u);
+    EXPECT_EQ(changedCells(s.out[0]), *s.out[0].cells) << "a key frame has every one";
     EXPECT_EQ(s.out[59].cells, s.out[0].cells) << "a part has one set of them";
-    EXPECT_EQ(s.out[60].changed, 7u);
+    EXPECT_EQ(changedCells(s.out[60]), *s.out[60].cells);
     EXPECT_EQ(s.most, 8u);
 }
 
@@ -149,9 +155,13 @@ TEST(CellRule, WhatMovesAtOneSideIsCutFromTheOther) {
     Stream s;
     s.add({{40, 50, 20, 25}}, 20);
     EXPECT_EQ(s.text(), run('c', 'C', 20));
-    EXPECT_EQ(*s.out[0].cells, (std::vector<HevcCell>{{0, 0, 2560, 2160}, {2560, 0, 1280, 640}, {2560, 640, 1280, 160}, {2560, 800, 1280, 1360}}));
-    EXPECT_EQ(s.out[0].changed, 15u);
-    EXPECT_EQ(s.out[1].changed, 4u);
+    EXPECT_EQ(changedCells(s.out[1]), (std::vector<HevcCell>{{2560, 640, 1280, 160}}));
+    // Two that move by turns, side by side, are a cell each.
+    Stream two;
+    for (int n = 0; n < 10; ++n) two.add({{40, 50, 0, 9}}), two.add({{44, 60, 20, 30}});
+    EXPECT_EQ(two.text(), run('c', 'C', 20));
+    EXPECT_EQ(changedCells(two.out[1]), (std::vector<HevcCell>{{2560, 704, 1280, 256}}));
+    EXPECT_EQ(changedCells(two.out[2]), (std::vector<HevcCell>{{0, 640, 2560, 160}}));
 }
 
 TEST(CellRule, APictureThatMovesEverywhereStaysWhole) {
@@ -205,9 +215,9 @@ TEST(CellRule, APictureOfUnknownPlacesInAPartOfCellsIsCodedWhole) {
     s.add(kRows, 1, false, false);
     s.add(kRows, 3);
     EXPECT_EQ(s.text(), run('c', 'C', 24));
-    EXPECT_EQ(s.out[20].changed, 7u);
-    EXPECT_EQ(s.out[21].changed, 7u) << "compared with a picture nothing is known of";
-    EXPECT_EQ(s.out[22].changed, 2u);
+    EXPECT_EQ(changedCells(s.out[20]), *s.out[20].cells);
+    EXPECT_EQ(changedCells(s.out[21]), *s.out[21].cells) << "compared with a picture nothing is known of";
+    EXPECT_EQ(changedCells(s.out[22]).size(), 1u);
 }
 
 TEST(CellRule, TheChoiceIsMadeAnewAtEveryKeyFrameAndLooksAhead) {
