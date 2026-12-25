@@ -104,6 +104,7 @@ struct Component {
   /// The defining component is no component defined by another. A surface form has no such component, a Readback one is
   /// none, and no ids port is stored in a form with one (Registry::add_form, add_implementation).
   std::string defined_by;
+  std::uint32_t samples = 1;  // Texture: a pixel's, more than one only of what a raster draws and kernels read (gpu.h, msaaRefusal)
   bool operator==(const Component&) const = default;
 };
 
@@ -129,7 +130,7 @@ struct Form {
   /// may lay its own out in another order (a list that many threads add to at once), and after an overflow the inputs may
   /// be made again though they were clean: they were sent with what failed. So a retry carries no product of the form from
   /// the attempt before it, and makes it again over the inputs that it has. Between frames the kind says the same by its
-  /// reuse (Reuse::Frame).
+  /// reuse, which must be Reuse::Frame (Registry::add_implementation).
   bool lies_as_inputs = false;
   // A frame that makes such products makes many, each with much scratch: the scheduler lets its own unit write them
   // (Resolution::own_unit), so that they share it, also where other frames wait for them. No key or plan has this.
@@ -207,7 +208,7 @@ struct PlanContext {
 /// The readback slots one judged point names (its judge's `words`).
 inline constexpr std::size_t kMaxReadbacksPerPoint = 8;
 /// The capacities one fragment names (a Judgement's entries: each reported once, at its largest demand).
-inline constexpr std::size_t kMaxCapacitiesPerFragment = 8;
+inline constexpr std::size_t kMaxCapacitiesPerFragment = 10;
 
 /// A repetition axis. A maximal run of consecutive pass templates with the same axis repeats as a whole (for each band:
 /// every template of the run, in order), so a loop body keeps its order.

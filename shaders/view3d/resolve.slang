@@ -82,7 +82,11 @@ struct Resolve {
 #else
     DescriptorHandle<Texture2DMS<float4>> opaqueColor;
 #endif
+#ifdef VIEW_LIT
+    uint* left;  // left_over.slang's
+#else
     DescriptorHandle<Texture2DMS<uint>> opaqueDraw;  // VIEW_IDS: the triangles' numbers
+#endif
     DescriptorHandle<Kept<float4>> outOW;
     DescriptorHandle<Kept<float4>> outS;
     DescriptorHandle<Kept<uint>> outEdge;
