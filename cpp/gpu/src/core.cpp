@@ -1016,7 +1016,10 @@ public:
     }
     // The queue's memory (gpu.h): what joining `c` at `charge` adds along the chain, whether that fits beside `bytes`, and
     // the join and the leave themselves. The leave answers whether bytes came back to the root.
-    bool fitsBeside(uint64_t bytes, std::span<const std::pair<const QueueChunk*, uint64_t>> joins) const;
+    using Joins = std::span<const std::pair<const QueueChunk*, uint64_t>>;
+    uint64_t addedHere(Joins) const;    // to this budget
+    uint64_t addedAtMost(Joins) const;  // the most to one on its chain
+    bool fitsBeside(uint64_t bytes, Joins) const;
     void join(QueueChunk& c, uint64_t charge);
     void leave(QueueChunk& c, uint64_t charge);
     // A root's: what was charged to it of KeptMemory. Never more than its limit leaves beside what is charged now, so
@@ -1486,7 +1489,7 @@ public:
     uint64_t reserved() const override;
     uint64_t held() const override;
     uint64_t used() const override;
-    uint64_t queued() const override;
+    std::array<QueueShare, 2> queued() const override;
     StreamAnswer stream(uint32_t key, uint64_t bytes) override;
     Grow grow(uint32_t key, uint64_t bytes, std::function<void(bool, const std::string&)> done) override;
     uint64_t shortfall(const PassGraph& graph) const override;
@@ -2151,11 +2154,9 @@ public:
     }
     uint64_t growCharge(uint64_t bytes) const override { return charges::growth(bytes); }
     uint64_t stagingCharge(uint64_t bytes) const override { return charges::staging(bytes); }
-    uint64_t queueCharge(const Reservation& r) const override {
-        uint64_t bytes = 0;
-        for (const uint64_t share : {r.queueScratch, r.queueTextures})
-            if (queueOn_ && share) bytes = satAdd(bytes, framepool::chunkSize(share));
-        return bytes;
+    std::array<uint64_t, 2> queueCharge(const Reservation& r) const override {
+        const auto of = [&](uint64_t share) { return queueOn_ && share ? framepool::chunkSize(share) : 0; };
+        return {of(r.queueScratch), of(r.queueTextures)};
     }
     Reservation need(const PassGraph&) override;
     std::shared_ptr<Recording> record(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
@@ -3595,12 +3596,21 @@ void BudgetImpl::boundKept() {
     if (BudgetImpl* r = root(); !r->keptWithin()) dev_->boundKept(r);
 }
 
-bool BudgetImpl::fitsBeside(uint64_t bytes, std::span<const std::pair<const QueueChunk*, uint64_t>> joins) const {
-    for (const BudgetImpl* b = this; b; b = b->parent_) {
-        uint64_t add = bytes;
-        for (const auto& [c, charge] : joins) add = satAdd(add, charge - std::min(charge, c->chargeAt(b)));
-        if (!within(b->used_, add, b->lim())) return false;
-    }
+uint64_t BudgetImpl::addedHere(Joins joins) const {
+    uint64_t add = 0;
+    for (const auto& [c, charge] : joins) add = satAdd(add, charge - std::min(charge, c->chargeAt(this)));
+    return add;
+}
+
+uint64_t BudgetImpl::addedAtMost(Joins joins) const {
+    uint64_t most = 0;
+    for (const BudgetImpl* b = this; b; b = b->parent_) most = std::max(most, b->addedHere(joins));
+    return most;
+}
+
+bool BudgetImpl::fitsBeside(uint64_t bytes, Joins joins) const {
+    for (const BudgetImpl* b = this; b; b = b->parent_)
+        if (!within(b->used_, satAdd(bytes, b->addedHere(joins)), b->lim())) return false;
     return true;
 }
 
@@ -4147,9 +4157,12 @@ uint64_t FrameImpl::held() const {
     return bytes;
 }
 
-uint64_t FrameImpl::queued() const {
+std::array<QueueShare, 2> FrameImpl::queued() const {
     DeviceLock l(dev_->m_);
-    return queueCharge();
+    std::array<QueueShare, 2> out;
+    for (int i = 0; i < QueueChunk::kKinds; ++i)
+        if (queue_[i].chunk) out[size_t(i)] = {queue_[i].chunk->alloc.id, queue_[i].charge};
+    return out;
 }
 
 uint64_t FrameImpl::used() const {
@@ -7766,7 +7779,8 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     Reservation own;  // of `r`, the bytes
     own.scratch = r.scratch, own.stream = r.stream, own.readback = r.readback, own.textures = r.textures;
     uint64_t asked[4];
-    const uint64_t sharing = satAdd(charges::frame(own, asked), queueCharge(r));  // what it needs, sharing as it asks
+    const std::array<uint64_t, 2> whole = queueCharge(r);
+    const uint64_t sharing = satAdd(charges::frame(own, asked), satAdd(whole[0], whole[1]));  // what it needs, sharing as it asks
     bool alone = false;
     for (int i = 0; i < QueueChunk::kKinds; ++i) {
         const QueueChunk* stands = root->pool.queue[i].stands.get();
@@ -7778,8 +7792,20 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     const uint64_t total = charges::frame(own, c.parts);
     c.total = total;
     uint64_t charge[QueueChunk::kKinds], needs = total;
-    for (int i = 0; i < QueueChunk::kKinds; ++i) charge[i] = share[i] ? framepool::chunkSize(share[i]) : 0, needs = satAdd(needs, charge[i]);
-    c.asks = needs;
+    for (int i = 0; i < QueueChunk::kKinds; ++i) charge[i] = share[i] ? whole[size_t(i)] : 0, needs = satAdd(needs, charge[i]);
+    // The chunk that stands, for each share it is large enough for; any other share comes to one that nothing is charged yet.
+    std::vector<std::pair<const QueueChunk*, uint64_t>> joins;
+    const QueueChunk nothing;
+    bool makes = false;  // another call makes the chunk this one would need
+    for (int i = 0; i < QueueChunk::kKinds; ++i) {
+        if (!share[i]) continue;
+        const FramePool::OfQueue& q = root->pool.queue[i];
+        const bool stands = q.stands && q.stands->bytes >= charge[i];
+        makes |= !stands && q.making;
+        joins.push_back({stands ? q.stands.get() : &nothing, charge[i]});
+    }
+    const bool untilGone = alone && !b->everFits(needs);  // it waits to share, until the larger chunk has gone
+    c.asks = untilGone ? sharing : satAdd(total, b->addedAtMost(joins));
     // A wait: the obstacle met first, its ticket built in this hold (gpu.h, "Room").
     auto wait = [&](needplan::Obstacle o, bool scheduled) {
         noteAnswer(root, !scheduled);
@@ -7809,6 +7835,30 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
             return wait(needplan::Obstacle::Surface, false);
     const bool growthWaits = heldBehindGrowths(b, nullptr, true);
     if (growthWaits) return wait(needplan::Obstacle::Growth, false);
+    // What a share larger than the chunk that stands waits for, named: the frames that hold that one, whose ends give its
+    // charge and then its bytes back.
+    auto held = [&] {
+        std::string s;
+        for (int i = 0; i < QueueChunk::kKinds; ++i)
+            if (const QueueChunk* c = root->pool.queue[i].stands.get(); c && share[i] && c->bytes < charge[i])
+                s += "; the frame's share of the queue's memory needs a " + std::string(memKindName(QueueChunk::kindOf(i))) + " chunk of " +
+                     std::to_string(charge[i]) + " bytes, and " + std::to_string(c->holders.size()) + " frame(s) hold the one of " +
+                     std::to_string(c->bytes) + " that stands";
+        return s;
+    };
+    if (untilGone) {
+        out.what = "the frame, admitted without loans, waits for the end of the frames that hold a larger chunk of the queue's memory "
+                   "than its own share";
+        return wait(needplan::Obstacle::Bound, false);
+    }
+    if (!b->fitsBeside(total, joins)) {
+        if (const std::string h = held(); !h.empty()) out.what = "budget '" + b->name() + "' has no room for the reservation yet" + h;
+        return wait(needplan::Obstacle::Budget, false);
+    }
+    if (makes) {
+        out.what = "another frame's admission is making the chunk of the queue's memory that this one needs";
+        return wait(needplan::Obstacle::Bound, true);  // that call's end marks the root
+    }
     // Of each share: the chunk that stands where it is large enough; else one of the idle, the last that stood unless it
     // is more than twice what is asked or no room is left beside it, or one of the share's size; else one to be made.
     struct Want {
@@ -7825,32 +7875,13 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
                 if (w.idle.alloc.id) p.idle.restore(w.idle);
         }
     } giveBack{root->pool, want};
-    std::vector<std::pair<const QueueChunk*, uint64_t>> joins;
-    const QueueChunk nothing;
-    bool makes = false;  // another call makes the chunk this one would need
-    uint64_t adds = total;
     for (int i = 0; i < QueueChunk::kKinds; ++i) {
         if (!share[i]) continue;
-        FramePool::OfQueue& q = root->pool.queue[i];
-        const bool stands = q.stands && q.stands->bytes >= charge[i];
-        if (stands) want[i].chunk = q.stands;
-        else makes |= q.making;
-        joins.push_back({stands ? q.stands.get() : &nothing, charge[i]});
-        for (const BudgetImpl* x = b; x; x = x->parent())
-            if (joins.back().first->chargeAt(x) < charge[i]) {
-                adds = satAdd(adds, charge[i]);  // room it needs, somewhere on its chain
-                break;
-            }
-    }
-    c.asks = alone && !b->everFits(needs) ? sharing : adds;
-    if (alone && !b->everFits(needs)) return wait(needplan::Obstacle::Bound, false);  // until the larger chunk has gone
-    if (!b->fitsBeside(total, joins)) return wait(needplan::Obstacle::Budget, false);
-    if (makes) {
-        out.what = "another frame's admission is making the chunk of the queue's memory that this one needs";
-        return wait(needplan::Obstacle::Bound, true);  // that call's end marks the root
-    }
-    for (int i = 0; i < QueueChunk::kKinds; ++i) {
-        if (!share[i] || want[i].chunk) continue;
+        const std::shared_ptr<QueueChunk>& stands = root->pool.queue[i].stands;
+        if (stands && stands->bytes >= charge[i]) {
+            want[i].chunk = stands;
+            continue;
+        }
         const MemKind kind = QueueChunk::kindOf(i);
         FramePool& p = root->pool;
         Want& w = want[i];
@@ -7879,6 +7910,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
                              std::to_string(pl.shortfall) + " idle bytes sent to their free for this request"
                        : "the frame pool is at its bound (" + std::to_string(bound) +
                              " bytes): its room comes back as frames finish and started frees complete";
+        out.what += held();
         return wait(needplan::Obstacle::Bound, pl.outcome == needplan::Outcome::Batch);
     }
     // Fresh parts make memory: under the device's pressure only one such call at a time reserves (the gate).

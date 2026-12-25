@@ -83,6 +83,7 @@
 #include "palladion/gpu/device_class.h"
 #include "palladion/gpu/pass_graph.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -488,9 +489,10 @@ public:
     // The obstacle the attempt met first, in its entry's order of checks (None for an empty ticket).
     RoomObstacle obstacle() const { return RoomObstacle(obstacle_); }
     // The request's bytes, as the budget it was refused under charges them (0 for an empty ticket):
-    //  - an admission: its frame charge (Device::frameCharge, each part at its chunk size), what a frame admitted without
-    //    loans has to reserve of its share as its own included; and its share's charge (Device::queueCharge) where some
-    //    budget on its chain is not charged as much for the chunk it would join, a chunk still to be made included;
+    //  - an admission: the most it would add to one budget on its chain. That is its frame charge (Device::frameCharge,
+    //    each part at its chunk size), what a frame admitted without loans has to reserve of its share as its own included;
+    //    and what its share's charge (Device::queueCharge) is above the most that a frame there is charged already for the
+    //    chunk it would join, or all of it for a chunk to be made or taken from the idle;
     //  - a creation: a range's or a texture's aligned bytes, a product's components' total, a surface's planes' total;
     //    Product::resize, the component's new aligned size; a staged copy, its staging charge;
     //  - a placement (record, Frame::stream, a readback hold): the reservation its frame needs with the placement made
@@ -1194,6 +1196,12 @@ struct Reservation {
     uint64_t total() const { return scratch + stream + readback + textures; }
 };
 
+// A frame's share of one chunk of the queue's memory: which chunk (0: none), and what the share is charged. The number is
+// the chunk's for as long as it is allocated, and no other's on the device.
+struct QueueShare {
+    uint64_t chunk = 0, bytes = 0;
+};
+
 enum class Grow : uint8_t { Granted, Waiting, Refused };
 
 // The key of a growth for the frame as a whole (Frame::grow), naming no slot or stream region: its refusal refuses no
@@ -1211,9 +1219,11 @@ public:
     // the frame loop needs for what a job holds of the pool: the chunks themselves, where reserved() is what its budget
     // charged.
     virtual uint64_t held() const = 0;
-    // What its share of the queue's memory is charged (Budget, "The queue's memory"), beside reserved(): of the frames that
-    // hold one chunk, a budget is charged the most of these, once. 0 with no share, and once it has finished.
-    virtual uint64_t queued() const = 0;
+    // Its share of the queue's memory (Budget, "The queue's memory"), beside reserved(): the bytes', then the textures'. Of
+    // the frames whose share is of one chunk, a budget is charged the most of their bytes, once. So what a set of frames
+    // holds of a budget is the sum of their reserved(), and for each chunk the largest share among them. Empty with no
+    // share, and once the frame has finished.
+    virtual std::array<QueueShare, 2> queued() const = 0;
     // The CPU pointer of the frame's stream region under `key`, of at least `bytes`, before or after a graph names it.
     // A Stream slot binds to the region of its key in every graph of the frame, with no kept and no carried, and a
     // recording that names it holds it until its last submitted segment completes. A region no recording holds may move
@@ -2288,9 +2298,9 @@ public:
     // refusal then carries the new shortfall, and one more grow converges unless another return lands in the new
     // window.
     virtual uint64_t frameCharge(const Reservation& r) const = 0;
-    // What r's share of the queue's memory is charged beside frameCharge(r), where no frame under the budget that holds the
-    // same chunk is charged as much already (Frame::queued).
-    virtual uint64_t queueCharge(const Reservation& r) const = 0;
+    // What r's share of the queue's memory is charged beside frameCharge(r), the bytes' and the textures', where no frame
+    // under the budget that holds the same chunk is charged as much already (Frame::queued).
+    virtual std::array<uint64_t, 2> queueCharge(const Reservation& r) const = 0;
     // What Frame::grow(key, bytes) charges the frame's budget when granted (at once, or when its wait is served).
     virtual uint64_t growCharge(uint64_t bytes) const = 0;
     // What stage(range) charges the resident budget for a copy of `bytes`, until the copy completes. The staging
