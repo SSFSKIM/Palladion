@@ -224,14 +224,15 @@ using detail::ShaderPrep;
 class ShaderValues {
  public:
   ShaderValues(const eval::SceneEvaluator::Impl& e, const ShaderPlan& plan) : e_(e) {
-    std::set<std::uint32_t> read;
+    using P = S::PropertyId;
+    std::set<std::pair<std::uint32_t, P>> read;  // what a call is made of (Calls)
     for (const ShaderPrep& p : plan.shaders) {
-      read.insert(p.node);
-      for (const ShaderPrep::Value& v : p.values) read.insert(v.node);
-      for (const ShaderPrep::Grid& g : p.grids) read.insert(g.field->node);
-      for (const auto& f : p.footage) read.insert(f.second);
+      read.insert({p.node, P::Visible}), read.insert({p.node, P::ShaderReach});
+      for (const ShaderPrep::Value& v : p.values) read.insert({v.node, P::ShaderElement});
+      for (const ShaderPrep::Grid& g : p.grids) read.insert({g.field->node, P::SampleTime});
+      for (const auto& f : p.footage) read.insert({f.second, P::SampleTime});
     }
-    const auto gives = [&](const eval::EvalStep& s) { return s.kind == eval::EvalStep::Kind::Property && read.contains(s.node); };
+    const auto gives = [&](const eval::EvalStep& s) { return s.kind == eval::EvalStep::Kind::Property && read.contains({s.node, s.property}); };
     if (!e.clip_graph) {
       for (std::uint32_t s = 0; s < e.order.size(); ++s)
         if (gives(e.order[s])) steps_.push_back(s);
