@@ -109,6 +109,8 @@ std::string mapped_path_refusal(const S::MappedPath& path, std::uint32_t count,
   if (auto why = linear_columns_problem(resource(ref->index()), points, "the path has " + std::to_string(points) + " points");
       !why.empty())
     return "its MappedPath's data " + why;
+  if (const std::uint32_t columns = flatbuffers::GetRoot<S::LinearData>(resource(ref->index()).data())->columns(); columns > 256)
+    return "its MappedPath's data has " + std::to_string(columns) + " columns, more than 256";
   return {};
 }
 

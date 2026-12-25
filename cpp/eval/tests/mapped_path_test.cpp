@@ -204,6 +204,7 @@ TEST(MappedPath, WhatIsMalformedIsRefusedByName) {
       {"has 1 rows, and the path has 2 points", linear_data(1, xy), 2, 0},
       {"an entry that is not finite", linear_data(2, {1, 2, std::nan(""), 4}), 2, 0},
       {"Param 2", linear_data(2, xy), 2, 2},
+      {"has 300 columns, more than 256", linear_data(2, std::vector<double>(600, 1.0)), 2, 0},
   };
   for (const Case& c : cases) {
     Package s;

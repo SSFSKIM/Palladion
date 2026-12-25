@@ -66,7 +66,7 @@ def test_the_land_is_there_under_a_ground_and_a_coloured_country_over_it() -> No
     assert earth.ground is part and part in earth._earth._submobjects
     assert earth._earth._submobjects.index(part) < earth._earth._submobjects.index(earth.countries)
     assert korea.get_fill_opacity() == 1 and japan.get_fill_opacity() == 0
-    assert len(earth._others()) > before
+    assert len(earth._emptied._lines()) == len(earth.atlas.rings("KOR")) + len(earth.atlas.rings("JPN")) and len(earth._others()) == before
     earth["Brazil"].set_fill(P.GREEN)
     assert earth["Brazil"].get_fill_opacity() == .6
 

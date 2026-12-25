@@ -186,3 +186,82 @@ def test_a_map_is_moved_as_any_object_while_it_opens() -> None:
     assert np.allclose(earth.get_center(), 0, atol=1e-2) and earth.width == pytest.approx(13.2, abs=.1)
     scene.play(earth.animate.set(projection="globe", look_at="Brazil").scale(.5).to_corner(P.UL))
     assert np.allclose(earth.get_corner(P.UL), (-P.config.frame_width / 2 + .5, P.config.frame_height / 2 - .5, 0), atol=.02)
+
+
+def _film(*plays):
+    scene, earth = P.Scene(), P.Globe(radius=3, look_at="Korea")
+    scene.add(earth)
+    for play in plays:
+        scene.play(*play(earth))
+    return scene, earth
+
+
+def test_a_country_is_drawn_round_and_coloured_in_motion() -> None:
+    scene, earth = _film(lambda e: [e["Korea"].animate.set_stroke(P.WHITE, 3)], lambda e: [e["Japan"].animate.set_stroke(width=2)],
+                         lambda e: [e["China"].animate.set_color(P.RED)], lambda e: [P.Indicate(e["Korea"])])
+    assert earth["Korea"].get_stroke_opacity() == 1 and earth["Japan"].get_stroke_opacity() == 1
+    assert earth["China"].get_stroke_opacity() == 0  # a colour alone draws no line
+    scene.to_wire()
+
+
+def test_a_ground_that_is_laid_later_changes_nothing_before_it() -> None:
+    scene, earth = _film(lambda e: [e["Japan"].animate.set_opacity(.4), e["Korea"].animate.set_fill(P.RED)])
+    before = len(earth._others())
+    part = earth.lay(P.GroundField(np.arange(200.).reshape(10, 20)))
+    assert earth["Japan"].node.base("fill_opacity") == 1  # from the first frame on
+    assert earth["Japan"].get_fill_opacity() == 0 and earth["Korea"].get_fill_opacity() == 1  # from here on
+    assert len(earth._others()) == before and part.node.waits is not None
+    scene.play(P.FadeIn(part))
+    earth["Brazil"].set_fill(P.GREEN)  # asked for after it: under the ground as before
+    assert len(earth._others()) == before
+    scene.to_wire()
+
+
+def test_an_author_cuts_a_map_as_any_layer() -> None:
+    scene, earth = P.Scene(), P.Globe(radius=3)
+    earth.set_clip(P.Circle(radius=2, fill_opacity=1))
+    scene.add(earth)
+    scene.play(earth.animate.set(look_at="Korea", zoom=1))
+    scene.to_wire()
+
+
+def test_towns_and_lands_are_looked_at_together() -> None:
+    earth = P.Globe(look_at=["Seoul", "Tokyo", "China"], zoom=1)
+    x, y = drawn(earth, "Seoul", "Tokyo").T
+    assert (np.abs(x) < P.config.frame_width / 2).all() and (np.abs(y) < P.config.frame_height / 2).all()
+    with pytest.raises(ValueError, match="alone"):
+        P.Globe(look_at=["world", "Korea"])
+    with pytest.raises(ValueError, match="nothing"):
+        P.Globe(look_at=[])
+
+
+def test_a_copy_has_the_shape_of_what_is_copied() -> None:
+    earth = P.Globe(radius=3, look_at="Middle East", ground=P.GroundField(np.arange(200.).reshape(10, 20)), relief=True)
+    way = earth.route("Seoul", "Paris").copy()
+    assert way.get_num_points() > 100 and way.get_center()[1] > 0
+    assert earth.sea.copy().width == pytest.approx(6, abs=.01)
+    whole = earth.copy()
+    assert whole.width == pytest.approx(6, abs=.05) and len(whole.submobjects) > 5
+    scene = P.Scene()
+    scene.add(whole)
+    scene.to_wire()
+
+
+def test_a_land_without_a_number_any_more_shows_the_ground_again() -> None:
+    earth = P.Globe(ground=P.GroundField(np.arange(200.).reshape(10, 20)), color_by={"Korea": 1, "Japan": 2})
+    earth.set(color_by={"Japan": 2})
+    assert earth["Korea"].get_fill_opacity() == 0 and earth["Japan"].get_fill_opacity() == .6
+
+
+def test_a_map_is_copied_as_the_plays_leave_it() -> None:
+    scene, earth = P.Scene(), P.Globe(radius=2).shift(2 * P.LEFT)
+    scene.add(earth)
+    scene.play(earth["Korea"].animate.set_fill(P.RED), earth.animate.set(look_at="Korea").shift(P.UP))
+    scene.play(P.FadeIn(earth.lay(P.GroundField(np.arange(200.).reshape(10, 20)))))
+    still = earth.copy()
+    assert any("EarthNumbers" in repr(m.get_fill_color()) for m in still.submobjects if m.get_fill_opacity())
+    assert np.allclose(still.get_center(), (-2, 1, 0), atol=.02)
+    assert any(m.get_fill_color() == P.RED for m in still.submobjects)
+    scene.add(still)
+    scene.play(still.animate.shift(P.RIGHT), earth.animate.set(look_at="Brazil"))
+    scene.to_wire()

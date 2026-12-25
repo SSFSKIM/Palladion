@@ -50,11 +50,11 @@ class GroundPicture:
     def _pixels(self) -> np.ndarray:
         return self.picture if isinstance(self.picture, np.ndarray) else source.pixels(self.picture, "ground=")
 
-    def paint(self, world) -> ShaderPaint:
+    def paint(self, world, still: bool = False) -> ShaderPaint:
         """The paint that lays it on `world`."""
         pixels = self._pixels()
         return ShaderPaint(_FILE, "EarthPicture", picture=pixels, s=ShaderSampler(wrap=("repeat" if _round(self.box) else "edge", "edge")),
-                           texels=pixels.shape[1::-1], box=tuple(map(math.radians, self.box)), **view_of(world))
+                           texels=pixels.shape[1::-1], box=tuple(map(math.radians, self.box)), **view_of(world, still))
 
 
 class GroundField:
@@ -109,12 +109,12 @@ class GroundField:
             field.constant("numbers", both)
         self._field = field
 
-    def paint(self, world) -> ShaderPaint:
+    def paint(self, world, still: bool = False) -> ShaderPaint:
         from palladion.theme.colors import color
 
         ink, opacity, width = self._line
         return ShaderPaint(_FILE, "EarthNumbers", numbers=self._field.column("numbers"), palette=self._palette, s=ShaderSampler(), span=self.span,
-                           steps=float(self.steps), lines=self.lines, ink=(*color(ink).to_rgb(), opacity), width=width, holes=float(self.holes), **view_of(world))
+                           steps=float(self.steps), lines=self.lines, ink=(*color(ink).to_rgb(), opacity), width=width, holes=float(self.holes), **view_of(world, still))
 
 
 def _places(name: str, said, count: int, whole: tuple) -> tuple[float, float]:
@@ -134,13 +134,21 @@ class _Relief:
     def __init__(self, picture=None, *, box=WHOLE):
         self.said = GroundPicture(RELIEF if picture is None else picture, box=box) if not isinstance(picture, GroundPicture) else picture
 
-    def paint(self, world) -> ShaderPaint:
+    def paint(self, world, still: bool = False) -> ShaderPaint:
         grey = np.full((2, 6, 4), 206, np.uint8)
-        self._paint = ShaderPaint(_FILE, "EarthRelief", picture=grey, s=ShaderSampler(), texels=(6, 2), box=tuple(map(math.radians, self.said.box)), pad=0.0,
-                                  level=206 / 255, shade=(.02, .03, .07), light=(1.0, .98, .94), strength=(.9, .42), **view_of(world))
-        return self._paint
+        paint = ShaderPaint(_FILE, "EarthRelief", picture=grey, s=ShaderSampler(), texels=(6, 2), box=tuple(map(math.radians, self.said.box)), pad=0.0,
+                                  level=206 / 255, shade=(.02, .03, .07), light=(1.0, .98, .94), strength=(.9, .42), **view_of(world, still))
+        if not still:
+            self._paint = paint
+        return paint
 
-    def ready(self, texel: float) -> None:
+    def still(self, world) -> ShaderPaint:
+        """The paint of a copy that is on no map any more."""
+        paint = self.paint(world, still=True)
+        self.ready(looking.finest_seen([world._shared.last]), paint)
+        return paint
+
+    def ready(self, texel: float, paint: ShaderPaint | None = None) -> None:
         """Takes the picture in, no finer than `texel` radians of the Earth, the finest that the film shows."""
         grey, level = _grey(self.said, texel)
         pad = min(PAD, grey.shape[1] // 3)
@@ -148,7 +156,7 @@ class _Relief:
         ends = "wrap" if _round(self.said.box) else "edge"
         wide = np.pad(grey, ((0, 0), (pad, pad)), mode=ends)
         thirds = [wide[:, i * third:(i + 1) * third + 2 * pad] for i in range(3)]
-        paint = self._paint
+        paint = paint or self._paint
         paint.node.textures["picture"] = np.stack([*thirds, np.full_like(thirds[0], 255)], axis=-1)
         paint.set(texels=(float(3 * third), float(len(grey))), pad=float(pad), level=level / 255)
 
@@ -165,9 +173,9 @@ def _grey(said: GroundPicture, texel: float) -> tuple[np.ndarray, int]:
     return grey[:, :grey.shape[1] // 3 * 3], level
 
 
-def view_of(world) -> dict:
-    """The numbers of a map's view as `ground.slang` takes them."""
-    v = {n: t.value for n, t in world.state.items()}
+def view_of(world, still: bool = False) -> dict:
+    """The numbers of a map's view as `ground.slang` takes them, or as they stand at this line of the script."""
+    v = {n: t.value for n, t in world.state.items()} if not still else {n: x if isinstance(x, (int, float)) else 0.0 for n, x in world._shared.last.items()}
     bend = 1.0
     for n in pr.FLAT_MAPS:
         bend = bend - v[share(n)]

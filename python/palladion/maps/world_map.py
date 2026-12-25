@@ -91,10 +91,12 @@ class MapPath(Mobject):
     _VECTOR = True
     _BOUNDARY_ANCHORS = True
     _reads_varying = True
+    _CLOSED = True
 
     def __init__(self, what: str, on=None, lines=None, **style):
         super().__init__(_blank())
         self.what, self._on, self._lines = what, on, lines  # its map, and what gives its data
+        self._stands = None  # or, of what is no line of the data, what gives it as it stands
         ParametricFunction._init_style(self, **style)
 
     def __repr__(self) -> str:
@@ -109,6 +111,8 @@ class MapPath(Mobject):
 
     def _shape(self, finer: float = 1.0) -> list[np.ndarray]:
         """Its lines as they stand at this line of the script, in the map's own coordinates."""
+        if self._stands is not None:
+            return self._stands()
         lines = self._lines() if self._lines is not None else None
         return [] if lines is None or not len(lines) else self._on._stands(lines, finer)
 
@@ -124,8 +128,9 @@ class MapPath(Mobject):
 
     def _frozen(self) -> VMobject:
         """A copy of it: as it stands, a drawing of its own that is on no map, to lift out, to scale, to become something else."""
-        closed = self._lines is None or self._lines().closed
-        curves, shape = [], self._shape(3.0)
+        closed = self._lines().closed if self._lines is not None else self._CLOSED
+        shape = self._shape(3.0)
+        curves = []
         if closed:
             shape = _in_order(shape)
         for p in shape:
@@ -165,11 +170,11 @@ class Country(MapPath):
         return super().set_fill(color, opacity, *a, **kw)
 
     def set_stroke(self, color=None, width=None, opacity=None, *a, **kw):
-        """As any shape's: a land has no line of its own until it is given one, which is then there to see."""
-        if opacity is None and (width or color is not None) and self.get_stroke_opacity() == 0:
-            opacity = 1
-            if width is None and self.get_stroke_width() == 0:
-                width = 2
+        """As any shape's: a land has no line of its own until it is given a width, which is then there to see."""
+        if opacity is None and width is not None:
+            had = (self._real if is_view(self) else self).get_stroke_opacity()  # as the script has come to it
+            if isinstance(had, (int, float)) and had == 0:
+                opacity = 1
         return super().set_stroke(color, width, opacity, *a, **kw)
 
     def _base_box(self, which: str):
@@ -193,6 +198,17 @@ class Route(MapPath):
         super().__init__("a route", None, None, **(dict(stroke_width=3, fill_opacity=0, stroke_color="#ffb545", cap_style="round") | style))
         self.way, self.on = way, on
         self.drawn = ValueTracker(0), ValueTracker(1)
+        self._stands = self._still
+
+    _CLOSED = False
+
+    def _still(self) -> list[np.ndarray]:
+        """What of it can be seen as it stands: its pieces between horizons and the map's edges."""
+        view, x0, y0 = self.on._still()
+        rows = self.way.rows(bool(view.shares)).T.astype(float)
+        x, y, wide = marks.route_formula(view, self.way, 0.0, 1.0, lambda x, y: (x + x0, y + y0))(*rows)
+        cuts = np.flatnonzero(np.diff((wide > 0).astype(int)) | (np.diff(rows[1]) != 0)) + 1
+        return [np.c_[a, b] for a, b, w in zip(np.split(x, cuts), np.split(y, cuts), np.split(wide, cuts)) if w[0] > 0 and len(a) > 1]
 
     def _reveal(self, start, end) -> list:
         from palladion.timeline.animation import Change
@@ -226,6 +242,7 @@ class _Shared:
     """What a map and the views of it have in common."""
 
     def __init__(self):
+        self.map: WorldMap | None = None  # itself, for a stand-in of it that answers a read after a play
         self.marks: list[tuple] = []     # what stands on the map: two trackers and the place they are of
         self.flats: set[str] = set()     # every flat map it is ever seen as
         self.views: list[dict] = []      # the views it is ever seen in, and some on the way between them
@@ -269,6 +286,7 @@ class WorldMap(Layer):
         super().__init__(key=key, **layer)
         self.node.type_name = "WorldMap"
         self._shared = _Shared()
+        self._shared.map = self
         self.said = dict(projection=pr.known(projection), look_at=look_at if look_at is not None or region is None else region,
                          zoom=zoom if zoom is not None or region is None else 1.0, tilt=tilt, roll=roll, turn=turn, middle=middle, radius=radius,
                          room=None if within is None else (within.x0, within.y0, within.x1, within.y1))
@@ -285,15 +303,18 @@ class WorldMap(Layer):
         self._air = MapPath("the air", fill_color=lit["air"], fill_opacity=1, **quiet)
         self._shade = MapPath("the light", fill_color=lit["shade"], fill_opacity=1, blend="multiply", **quiet)
         self._rim = MapPath("the air's edge", fill_color=lit["rim"], fill_opacity=1, blend="screen", **quiet)
-        self.sea = MapPath("the sea", fill_color=c["water"], fill_opacity=0 if region is not None else 1, **quiet)
+        self.sea = self._whole_earth("the sea", fill_color=c["water"], fill_opacity=0 if region is not None else 1, **quiet)
         self._rest = MapPath("the land", self, self._others, fill_color=c["land"], fill_opacity=1, **quiet)
         self.countries = VGroup()
         self._grounds: list[MapPath] = []
+        self._emptied: MapPath | None = None  # under the first ground, the lands that were asked for before it
+        self._before: tuple = ()
         self._mountains = None
         self.lakes = MapPath("the lakes", self, lambda: at.water("lake", by, only), fill_color=c["water"], fill_opacity=1, **quiet)
         self.borders = MapPath("the borders", self, lines("borders"), stroke_color=c["line"], stroke_width=1.0, fill_opacity=0)
         self.disputed = MapPath("the disputed borders", self, lines("disputed"), stroke_color=c["line"], stroke_width=1.2, fill_opacity=0)
         self._of: dict[str, Country] = {}
+        self._room_clip: MapPath | None = None  # what keeps it in its room, unless its author cuts it otherwise
         self._filling = True  # its parts are in its own coordinates, wherever it is
         self._keep_in_room()
         # What lies beyond the horizon goes out over the edge of the disc, and is cut there.
@@ -346,6 +367,20 @@ class WorldMap(Layer):
             rim=RadialGradient({0: ("#8cc4ff", 0), 1 - inside: ("#8cc4ff", 0), 1: ("#9ccfff", .3 * edge.value)}, center=(.03, -.03)))
 
     # -- its lands ------------------------------------------------------------------------------------------------------
+    def _whole_earth(self, what: str, **style) -> MapPath:
+        """A part that covers all of the Earth."""
+        part = MapPath(what, **style)
+        part._stands = self._sea_stands
+        return part
+
+    def _sea_stands(self) -> list[np.ndarray]:
+        v, x0, y0 = self._still()
+        flat = bool(v.shares)
+        x, y = outline.sea_formula(v, flat)(*outline.sea_rows(flat).T.astype(float))
+        starts = outline.sea_starts(flat)
+        rings = [np.c_[x[a:b] + x0, y[a:b] + y0] for a, b in zip(starts, starts[1:])]
+        return [p for p in rings if np.ptp(p, axis=0).max() > 1e-6]
+
     def _codes(self, name) -> list[str]:
         """The countries that a name, or several, stands for."""
         if isinstance(name, Country):
@@ -364,8 +399,8 @@ class WorldMap(Layer):
         raise ValueError(f"no land named {name!r} is known" + (f"; did you mean {' or '.join(map(repr, like))}?" if like else ""))
 
     def _others(self) -> Lines:
-        """The outlines of every land that nobody has asked for; under a ground, which may have holes, of all."""
-        rest = [c for c in self._drawn() if c not in self._of or self._grounds]
+        """The outlines of every land that nobody has asked for; with a ground, those too that were asked for after it."""
+        rest = [c for c in self._drawn() if c not in (self._before if self._grounds else self._of)]
         if self.region is None:
             rest += [c for c in self.atlas._mine if c not in self.atlas.codes]
         return _joined([self.atlas.rings(c) for c in rest])
@@ -427,15 +462,22 @@ class WorldMap(Layer):
         names and over the land, and gives it as a part of the map, which comes and goes as any: `heat = world.lay(field)`,
         `scene.play(FadeIn(heat))`. A country that has a colour of its own stays over it."""
         said = ground_of(ground)
-        part = MapPath("the ground", fill_color=said.paint(self), fill_opacity=1, stroke_width=0, stroke_opacity=0)
-        with settling():
-            if not self._grounds:
-                for land in self._of.values():  # the same land is under the ground
-                    if land.get_fill_color() == color(self._colors["land"]):
+        part = self._whole_earth("the ground", fill_color=said.paint(self), fill_opacity=1, stroke_width=0, stroke_opacity=0)
+        part._said = said
+        if not self._grounds:  # a land is under the ground from here on, and its own drawing empty until it has a colour
+            self._before = tuple(self._of)
+            self._emptied = MapPath("the land", self, lambda: _joined([self.atlas.rings(c) for c in self._before]), fill_color=self._colors["land"],
+                                    fill_opacity=1, stroke_width=0, stroke_opacity=0)
+            self._put_in(self._emptied, self.countries)
+            for land in self._of.values():
+                if land.get_fill_color() == color(self._colors["land"]):
+                    if not at_line.plays(land, lambda land=land: land.animate(run_time=0).set_fill(opacity=0)):
                         land.set_fill(opacity=0)
         self._grounds.append(part)
         self._put_in(part, self.countries)
         return part
+
+    lay.plain_read = True  # it acts at its line by itself
 
     @property
     def ground(self) -> MapPath | None:
@@ -448,7 +490,7 @@ class WorldMap(Layer):
         your own in grey, finer for a part of the Earth, is `relief=P.GroundPicture("alps.png", box=(5, 43, 17, 49))`."""
         if self._mountains is None:
             self._mountains = _Relief()
-        return self._part("_relief", lambda: MapPath("the relief", fill_color=self._mountains.paint(self), fill_opacity=1, stroke_width=0, stroke_opacity=0),
+        return self._part("_relief", lambda: self._whole_earth("the relief", fill_color=self._mountains.paint(self), fill_opacity=1, stroke_width=0, stroke_opacity=0),
                           self.lakes if self.lakes in self._earth._submobjects else self.borders)
 
     @property
@@ -474,10 +516,12 @@ class WorldMap(Layer):
         if isinstance(look, Place):
             return looking.round_place(*look.radians)
         if isinstance(look, (list, tuple)):
-            if any(isinstance(o, Place) for o in look):
-                near = [np.array([o.radians]) if isinstance(o, Place) else self._places(o) for o in look]
-                return np.concatenate(near)
-            return looking.places_of(self.atlas, self._codes(look))
+            if not look:
+                raise ValueError("look_at=[] names nothing to look at: \"world\" is all of it")
+            each = [self._places(o) if isinstance(o, str) or not isinstance(o, Place) else np.array([o.radians]) for o in look]
+            if any(p is None for p in each):
+                raise ValueError(f"look_at={look!r}: the world is looked at alone, not beside other places")
+            return np.concatenate(each)
         if isinstance(look, str) and not at.country(look) and at.group(look):
             name = next((k for k in looking.FRAMES if at.group(k) == at.group(look)), None)
             return looking.places_of(self.atlas, self._codes(look), name)
@@ -544,18 +588,20 @@ class WorldMap(Layer):
     def _keep_in_room(self) -> None:
         """A map that is larger than the room it was given shows only in it, from the first time it is."""
         w, h = self._frame
-        if self._clip is None and any((v["wide"] < w or v["high"] < h) and v["size"] > 1.01 * v["whole"] for v in self._shared.views):
+        if self._clip is None and self._room_clip is None and any((v["wide"] < w or v["high"] < h) and v["size"] > 1.01 * v["whole"] for v in self._shared.views):
             with settling():
-                self.set_clip(MapPath("the room", fill_color="#ffffff", fill_opacity=1, stroke_width=0, stroke_opacity=0))
+                self._room_clip = MapPath("the room", fill_color="#ffffff", fill_opacity=1, stroke_width=0, stroke_opacity=0)
+                self.set_clip(self._room_clip)
 
     def _colour(self) -> None:
         """Paints every land by its number; one that has none any more is land again."""
         real = self._real if is_view(self) else self
         colors = real._data.colors(real._codes)
-        for code, c in {**{k: self._colors["land"] for k in real._data.painted - colors.keys()}, **colors}.items():
+        for code, c in {**dict.fromkeys(real._data.painted - colors.keys()), **colors}.items():
             if code in real._drawn():
                 land = real._land(code)
-                (self._vs.view(land) if is_view(self) else land).set_fill(c)
+                land = self._vs.view(land) if is_view(self) else land
+                land.set_fill(c) if c is not None else land.set_fill(self._colors["land"], 0 if real._grounds else 1)
         real._data.painted = set(colors)
 
     def _takes_room(self, area):
@@ -693,12 +739,34 @@ class WorldMap(Layer):
         """The room it fills, with the map where it was moved to."""
         return self._member_groups(self._earth, super()._placed_local_groups(anchors))
 
+    def copy(self) -> Layer:
+        """The map as it stands at this line, as drawings that are on no map any more. A second map is another `P.WorldMap`."""
+        return self._frozen()
+
+    copy.plain_read = True
+
     def _frozen(self) -> Layer:
         """A copy of it: the map as it stands, as drawings that are on no map any more. A second map is another `P.WorldMap`."""
-        parts = [m for p in self._earth._submobjects for m in ([p] if isinstance(p, MapPath) else p)]
+        script, real = at_line.script(), self._shared.map
+
+        def now(m):  # as the plays before this line leave it
+            return script.state(m) if script is not None and script.holds(m) is not None else m
+
         out = Layer()
         out._filling = True
-        out.add(*(m._frozen() for m in parts if m._lines is not None))
+        for p in real._earth._submobjects:
+            for m in [p] if isinstance(p, MapPath) else p:
+                here = now(m)
+                if not here._shape():  # the light on a globe, and what is wholly out of sight
+                    continue
+                new = here._frozen()
+                if any(m is g for g in real._grounds):
+                    new.set_fill(m._said.paint(real, still=True))
+                elif m is real.__dict__.get("_relief"):
+                    new.set_fill(real._mountains.still(real))
+                out.add(new)
+        node = now(real).node
+        out.node.translation, out.node.rotation, out.node.scale = node.base("translation"), node.base("rotation"), node.base("scale")
         return out
 
     # -- the hand-over --------------------------------------------------------------------------------------------------
@@ -742,7 +810,7 @@ class WorldMap(Layer):
         if (relief := self.__dict__.get("_relief")) is not None:
             make.sea(relief)
             self._mountains.ready(looking.finest_seen(self._shared.views))
-        if self._clip is not None:
+        if self._clip is not None and self._clip is self._room_clip:
             v = {n: self.state[n].value for n in ("x", "y", "wide", "high")}
             whole = self.state["whole"].value  # the air round a whole globe goes on into what lies about the room
             out = AIR * (1 - _step(self.state["size"].value / whole, 1.0, 1.25))
@@ -896,7 +964,7 @@ def settle(core) -> None:
         if (holds := n.__dict__.get("_holds")) is None or core.timeline is None:
             continue
         held, state = holds
-        if not any(s._clips or isinstance(fold(s.base("value")[0]), Expr) for s in state):
+        if not any(s.clips("value") or isinstance(fold(s.base("value")[0]), Expr) for s in state):
             continue
         for t in held:
             values = tuple(t.base("value"))
