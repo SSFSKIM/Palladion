@@ -13,9 +13,10 @@
 static const uint kFillPlaces = 64u;  // at most
 // What the scene's surfaces send back of its lights, as the build measured it (ir's): places in the world, each with what
 // arrives there on a surface that faces `way`: for a colour x + dot(yzw, way).
-struct FillPlace { float4 at, red, green, blue, less; };  // at.w: 1 over twelve times the square of how far it reaches
+struct FillPlace { float4 red, green, blue, less; };
 struct AroundLight {
     float4 overhead, horizon, ground, fill;  // fill.w: how many places there are
+    float4 at[kFillPlaces];  // w: 1 over twelve times the square of how far a place reaches
     FillPlace place[kFillPlaces];
 };
 
@@ -113,16 +114,26 @@ struct AllArrives : IArriving {
 // the crowd, where the openness alone is 4 to 34 off, too dark.
 float3 openByBounces(float open, float3 color) { return open / (1.0 - .9 * saturate(color) * (1.0 - open)); }
 
+float placeWeighs(float4 place, float3 at) {
+    const float3 d = place.xyz - at;
+    const float near = 1.0 / (1.0 + dot(d, d) * place.w), two = near * near;
+    return place.w * two * two;
+}
+
 // The places' light at a point, by how near each is: on a surface that faces `n`, and from the way `r`; and what a hollow lacks
 // of the first, times what it does not keep of even light.
 void sentBack(AroundLight* c, float3 at, float3 n, float3 r, out float3 facing, out float3 from, out float3 less) {
     float all = 0.0;
     float4 red = 0.0, green = 0.0, blue = 0.0;
     float3 lacks = 0.0;
-    [loop] for (uint k = 0; k < uint(c->fill.w); ++k) {
+    const uint places = uint(c->fill.w);
+    float most = 0.0;
+    [loop] for (uint k = 0; k < places; ++k) most = max(most, placeWeighs(c->at[k], at));
+    // A handful of them count, and the numbers of those alone are read.
+    [loop] for (uint k = 0; k < places; ++k) {
+        const float w = placeWeighs(c->at[k], at) - .1 * most;
+        if (w <= 0.0) continue;
         const FillPlace f = c->place[k];
-        const float3 d = f.at.xyz - at;
-        const float near = 1.0 / (1.0 + dot(d, d) * f.at.w), two = near * near, w = f.at.w * two * two;
         all += w, red += w * f.red, green += w * f.green, blue += w * f.blue, lacks += w * f.less.rgb;
     }
     const float4 a = float4(1.0, n), b = float4(1.0, r);

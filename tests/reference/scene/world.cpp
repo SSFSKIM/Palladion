@@ -15,10 +15,15 @@ Vec held(const Vec& c) { return {std::clamp(c.x, 0.0, 1.0), std::clamp(c.y, 0.0,
 }  // namespace
 
 std::array<Vec, 2> Fill::from(const Vec& at, const Vec& way) const {
-  double all = 0;
+  double all = 0, most = 0;
   std::array<double, 3> sum{}, lacks{};
+  const auto weighs = [&](const Place& p) {
+    const double near = 1 / (12 * p.reach * p.reach);
+    return near / std::pow(1 + near * dot(at - p.at, at - p.at), 4);
+  };
+  for (const Place& p : places) most = std::max(most, weighs(p));
   for (const Place& p : places) {
-    const double near = 1 / (12 * p.reach * p.reach), w = near / std::pow(1 + near * dot(at - p.at, at - p.at), 4);
+    const double w = std::max(weighs(p) - most / 10, 0.0);
     all += w;
     for (std::size_t c = 0; c < 3; ++c) sum[c] += w * (p.light[c][0] + p.light[c][1] * way.x + p.light[c][2] * way.y + p.light[c][3] * way.z), lacks[c] += w * p.light[c][4];
   }

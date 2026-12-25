@@ -82,7 +82,8 @@ std::array<float, 2> raster_depth(const scene::CameraStep&);
 // The light from all round at a step, pre-exposed, and what the surfaces send on (ir::SentValue): lamps_of.slang's. All floats: add_mean_light.
 struct AroundLight {
   float overhead[4], horizon[4], ground[4], fill[4];  // the fourth of `fill`: how many places there are
-  float place[ir::kMostSentPlaces][20];               // where, view-relative; 1 / (12 reach^2); four numbers a colour; the fifth of each colour, 0
+  float at[ir::kMostSentPlaces][4];                   // where, view-relative; 1 / (12 reach^2)
+  float place[ir::kMostSentPlaces][16];               // four numbers a colour; the fifth of each colour, 0
 };
 static_assert(sizeof(AroundLight) == 64 + 80 * ir::kMostSentPlaces);
 
