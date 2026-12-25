@@ -10,6 +10,11 @@ severity = "error"
 summary = "A video in the picture is not one that can be shown: it names no file or two, a generated clip that is not there or has no file yet, or a file whose frames, rate, size or colour cannot be. The message names the node and what is wrong."
 fix = "Show a bound generated clip, or a video file with a size, a rate and a colour that is stated; until a clip is bound its placeholder is a still picture."
 
+[SPACE_INVALID]
+severity = "error"
+summary = "A place beside the scene, which only views show (a stage), is not one: it stands under something, holds another or a layer in the world, or states more than that it is hidden. The message names the node and what is wrong."
+fix = "Put the stage at the scene's root and move, fade or turn what stands on it, not the stage."
+
 [VIEW_INVALID]
 severity = "error"
 summary = "A view (what a camera sees, as a picture) is not one that can be shown: it names something that is not in the scene or is of the wrong kind, a frame that is not an empty group beside the scene's view group, a size that is none, or it would show itself. The message names the node and what is wrong."
