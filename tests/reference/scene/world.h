@@ -429,7 +429,8 @@ class Stage {
   bool aim(const Spot& spot, Pair pick, Pair place, Vec& along, Vec& light, double& density, Vec& dull, Vec& mirrored) const;
   /// The share of what a direction met that is its own, and the density with which `aim` would have chosen it.
   double own_share(const Spot& spot, const Vec& along, const Met& met, const Vec& way, double density) const;
-  Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;
+  /// With `misty` as the air leaves it, where that is in light's way.
+  Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density, bool misty = true) const;
   Spot spot(const Meeting& meeting, const Vec& v, const Eye& eye) const;
   /// How much of a formula surface's place the ink of its lines covers.
   double inked(const Body& body, const Meeting& meeting, const Eye& eye) const;

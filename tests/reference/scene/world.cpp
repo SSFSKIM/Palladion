@@ -390,6 +390,11 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
              std::any_of(world_.air.begin(), world_.air.end(), [](const Density& d) { return d.display_referred; }) ||
              std::any_of(world_.bodies.begin(), world_.bodies.end(), [](const Body& b) { return b.written && b.written->painted(); });
   if (!world_.all_light && std::ranges::any_of(world_.air, &Density::spreads)) throw std::runtime_error("a mist that spreads light is drawn by all the light alone");
+  // A written light's part goes by all that it is seen through, which a mist that is met by chance doesn't say.
+  if (std::ranges::any_of(world_.air, &Density::spreads) && std::ranges::any_of(world_.air, [](const Density& d) { return d.display_referred && !d.covers; }))
+    throw std::runtime_error("a mist that spreads light beside light that is shown as it is written");
+  for (const Body& b : world_.bodies)
+    if ((b.inside || b.through) && ((b.inside && b.through) || b.written || b.strand)) throw std::runtime_error(b.name + ": light goes into what is a sheet, a thread or a shader's too");
   if (world_.all_light && !world_.air.empty()) {
     for (const Density& d : world_.air)
       if (d.covers || !d.pictures) {
@@ -1079,13 +1084,13 @@ double share(double mine, double other) { return mine * mine / (mine * mine + ot
 
 /// One lamp's light sent to the viewer: by one direction chosen from the lamp and one from the lobe, which share the
 /// mirrored part, and all that a thread sends, between them by how likely each was to find it (Veach's power heuristic).
-Vec Stage::lamp_light(const Spot& s, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const {
+Vec Stage::lamp_light(const Spot& s, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density, bool misty) const {
   Vec out;
   if (!s.lit_by(lamp)) return out;
   const auto arrive = [&](const Vec& l, double distance) {
     if (!lamp.casts_shadows) return 1.0;
     const double left = open(s, s.way(l), distance, lamp);
-    return left > 0 ? left * clear(s, s.way(l), distance, lamp) : 0;
+    return left > 0 && misty ? left * clear(s, s.way(l), distance, lamp) : left;
   };
   // What the lamp's own direction brings, where the other finds the same as often as `density` says beside its own; and the other.
   const auto by_lamp = [&](const Vec& l, double density) {
@@ -1851,7 +1856,7 @@ void Stage::goes_in(Spot& s, const Body& body, double metalness) const {
   if (body.through) {
     // No more than all of it, back and through together.
     const auto part = [](double c, double t) { return c + t > 1 ? 1 / (c + t) : 1; };
-    const Vec back = held(s.color), t = held(*body.through), less{part(back.x, t.x), part(back.y, t.y), part(back.z, t.z)};
+    const Vec back = held(s.color), t = held(lit_in(world_.primaries, *body.through)), less{part(back.x, t.x), part(back.y, t.y), part(back.z, t.z)};
     s.matte = back * less * s.beneath * (1 - metalness), s.through = t * less * s.beneath * (1 - metalness);
   }
   if (!body.inside || !(body.inside->share > 0)) return;
@@ -1907,11 +1912,12 @@ std::optional<Stage::Spot> Stage::wandered(const Spot& x, const Point& point, st
   for (std::uint64_t turn = 0;; ++turn) {
     // How far it flies, by one of the three channels, each as often as it still counts, and stands for all of them.
     const Medium& now = in.back();
-    const double all = left.x + left.y + left.z;
+    const Vec much{std::fabs(left.x), std::fabs(left.y), std::fabs(left.z)};  // a colour past the primaries has a part below 0
+    const double all = much.x + much.y + much.z;
     if (!(all > 0)) return {};
     const Pair p = turn ? Pair{luck(), luck()} : second;
     const double pick = p.a * all;
-    const double t = -std::log(p.b) / (pick < left.x ? now.rate.x : pick < left.x + left.y ? now.rate.y : now.rate.z);
+    const double t = -std::log(p.b) / (pick < much.x ? now.rate.x : pick < much.x + much.y ? now.rate.y : now.rate.z);
     // What it meets on the line ahead, as far as the end of its own body: where there is none it has left through a hole.
     ++rays();
     met.clear();
@@ -1956,8 +1962,8 @@ std::optional<Stage::Spot> Stage::wandered(const Spot& x, const Point& point, st
         }
         if (!(luck() < m.opacity)) continue;
         there = spot(m.surface, -way, x.eye);
-        if (!there.inside) continue;
-        stops = &m, what = What::Enters;
+        // What of it is matte turns the way back, as often as it is that; all of one so near its skin that it has no inside.
+        stops = &m, what = there.inside && luck() < world_.bodies[m.of].inside->share ? What::Enters : What::Turns;
         break;
       }
       if (!(luck() < m.opacity)) continue;
@@ -1968,7 +1974,7 @@ std::optional<Stage::Spot> Stage::wandered(const Spot& x, const Point& point, st
     const double flown = stops ? stops->at : t;
     const auto part = [&](double rate) { return (stops ? 1 : rate) * std::exp(-rate * flown); };
     const Vec each{part(now.rate.x), part(now.rate.y), part(now.rate.z)};
-    const double often = (left.x * each.x + left.y * each.y + left.z * each.z) / all;
+    const double often = dot(much, each) / all;
     if (!(often > 0)) return {};
     left = left * each / often;
     if (!stops) {
@@ -2124,7 +2130,7 @@ Shown Stage::painted(const Meeting& m, const Vec& v, const Eye& eye) const {
             if (lamps[k].facing >= 0) s.lamps[k][0] += got, s.lamps[k][1] += lands;
           } else if (cos < 0 && lamps[k].facing < 0) s.lamps[k][0] -= w.light * cos * comes(back), s.lamps[k][1] -= w.light * cos;
           const Vec way = glint.toward_mirrored(b);
-          s.highlight += lamp_light(glint, lamp, c, way, glint.density_mirrored(way));
+          s.highlight += lamp_light(glint, lamp, c, way, glint.density_mirrored(way), false);  // told as if no air were there
         }
         if (skylit_ || filled_) {
           const Vec l = front.toward_dull(point.pair(pair++, j, many)), to = front.frame.out(l);

@@ -2635,6 +2635,19 @@ TEST(ExactScene, LightInsideThings) {
   const double h = 0.998;
   near(mean(in), {e3(h / 4), e3(h), e3(h / 0.5)}, 0.003, "a body within a body");
 
+  // So near the skin that it is matte, or with a part that is, another body turns a way back; and what is all one colour past the
+  // primaries leaves the others as they are.
+  in.camera = top;
+  in.bodies[1].color = {0.6, 0.3, 0.1}, in.bodies[1].inside->free = {};
+  near(mean(in), {0.6, 0.3, 0.1}, 0.002, "a matte body within a body");
+  in.bodies[1].inside = Body::Inside{.free = even(1e9), .share = 0.75};
+  near(mean(in), Vec{0.6, 0.3, 0.1} * 0.25, 0.003, "one that is a quarter matte");
+  in.bodies[1].inside.reset(), in.bodies[1].color = {0.8, 0.5, -0.4};
+  in.bodies[0].inside->free = Vec{4, 1, 0.5} / std::cbrt(2000.0 * 2000 * 0.5);
+  in.bodies[1].place.at.z = -0.6, in.bodies[1].place.z.z = 0.4;  // a fifth of a metre under the skin
+  near(mean(in), Vec{0.8 * e3(0.05) * e3(0.05), 0.5 * e3(0.2) * e3(0.2), -0.4 * e3(0.4) * e3(0.4)}, 0.003, "a colour past the primaries");
+  EXPECT_THROW((in.bodies[0].through = even(0.1), Stage{in}), std::runtime_error);
+
   // A sheet: what it sends back of the one side and lets through of the other, no more than all together, and of a lamp behind it.
   World sheet;
   sheet.surfaces = Surfaces::Matte, sheet.sky = {even(0.8), even(0.8), even(0.4)};
@@ -2643,7 +2656,13 @@ TEST(ExactScene, LightInsideThings) {
   sheet.camera = top;
   const Vec back{0.3, 0.5, 0.1}, through{0.5, 0.5, 0};
   for (const bool all : {false, true}) sheet.all_light = all, expect_everywhere(sheet, back * 0.8 + through * 0.4, "a sheet");
-  sheet.camera = below;
+  {  // Both its colours pass over to light's primaries, before they are held.
+    World other = sheet;
+    other.primaries = Primaries::Rec2020, other.bodies[0].through = Vec{0.2, 0.1, 0};
+    const Vec want = to_rec2020({0.3, 0.8, 0.1}) * 0.8 + to_rec2020({0.2, 0.1, 0}) * 0.4;
+    EXPECT_LT(largest(mean(other).first - want), 1e-3);
+  }
+  sheet.primaries = Primaries::Srgb, sheet.camera = below;
   for (const bool all : {false, true}) sheet.all_light = all, expect_everywhere(sheet, back * 0.4 + through * 0.8, "a sheet from below");
   sheet.sky = {}, sheet.camera = top;
   sheet.lamps = {{.kind = Lamp::Kind::Sun, .to = unit({0.6, 0, -0.8}), .lux = 2}};
