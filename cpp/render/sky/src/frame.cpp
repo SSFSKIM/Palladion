@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 #include "frame.h"
 #include "palladion/render/rows/rows.h"
 
@@ -98,6 +100,70 @@ MoverBox box_of(const Thing& t) {
   b.there = 1;
   return b;
 }
+// A way to move, from where things are in the frame to where they are in each key view.
+struct Alike {
+  bool known = false;  // else of one thing alone, which isn't there at all three
+  std::array<std::array<D3, 3>, 2> turn{};  // where the axes go
+  std::array<D3, 2> to{};
+  std::size_t count = 0;
+
+  D3 at(std::size_t k, const D3& p) const {
+    D3 o = to[k];
+    for (int a = 0; a < 3; ++a)
+      for (int c = 0; c < 3; ++c) o[c] += turn[k][a][c] * p[a];
+    return o;
+  }
+  static Alike of(const std::array<Thing, 3>& t) {
+    Alike g;
+    const auto& h = t[0].half;
+    const D3 x = cross(h[1], h[2]), y = cross(h[2], h[0]), z = cross(h[0], h[1]);
+    const double volume = dot(h[0], x);
+    g.known = std::ranges::all_of(t, [](const Thing& x) { return x.there && !x.endless; }) && std::abs(volume) > 1e-9 * std::pow(dot(h[0], h[0]) + dot(h[1], h[1]) + dot(h[2], h[2]), 1.5);
+    if (!g.known) return g;
+    for (std::size_t k = 0; k < 2; ++k) {
+      for (int a = 0; a < 3; ++a)
+        for (int c = 0; c < 3; ++c) g.turn[k][a][c] = (x[a] * t[k + 1].half[0][c] + y[a] * t[k + 1].half[1][c] + z[a] * t[k + 1].half[2][c]) / volume;
+      g.to[k] = {};
+      const D3 there = g.at(k, t[0].middle);
+      for (int c = 0; c < 3; ++c) g.to[k][c] = t[k + 1].middle[c] - there[c];
+    }
+    return g;
+  }
+  /// Whether it goes where this says, but for a fiftieth of its size.
+  bool takes(const std::array<Thing, 3>& t) const {
+    if (!known || !std::ranges::all_of(t, [](const Thing& x) { return x.there && !x.endless; })) return false;
+    double size = 0;
+    for (const D3& h : t[0].half) size += dot(h, h);
+    const auto near = [&](const D3& a, const D3& b) {
+      double d = 0;
+      for (int c = 0; c < 3; ++c) d += (a[c] - b[c]) * (a[c] - b[c]);
+      return d <= size / 2500;
+    };
+    for (std::size_t k = 0; k < 2; ++k) {
+      if (!near(at(k, t[0].middle), t[k + 1].middle)) return false;
+      for (int a = 0; a < 3; ++a) {
+        D3 tip = t[0].middle, there = t[k + 1].middle;
+        for (int c = 0; c < 3; ++c) tip[c] += t[0].half[a][c], there[c] += t[k + 1].half[a][c];
+        if (!near(at(k, tip), there)) return false;
+      }
+    }
+    return true;
+  }
+  Thing then(std::size_t k, const Box& b) const {
+    Thing t;
+    t.there = true;
+    D3 middle;
+    for (int c = 0; c < 3; ++c) middle[c] = (b.lo[c] + b.hi[c]) / 2;
+    t.middle = at(k, middle);
+    for (int a = 0; a < 3; ++a)
+      for (int c = 0; c < 3; ++c) t.half[a][c] = turn[k][a][c] * (b.hi[a] - b.lo[a]) / 2;
+    for (int c = 0; c < 3; ++c) {
+      const double aside = std::abs(t.half[0][c]) + std::abs(t.half[1][c]) + std::abs(t.half[2][c]);
+      t.world.lo[c] = t.middle[c] - aside, t.world.hi[c] = t.middle[c] + aside;
+    }
+    return t;
+  }
+};
 }  // namespace
 
 std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole) {
@@ -129,20 +195,49 @@ std::uint32_t put_boxes(const scene::FrameDescription& d, std::uint32_t step, st
       for (std::size_t k = 0; k < 3; ++k) box[k * kBoxes + i] = box_of(things[i][k]);
     return std::uint32_t(things.size());
   }
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> order;
-  for (std::uint32_t i = 0; i < things.size(); ++i) order.emplace_back(curve(std::ranges::find_if(things[i], &Thing::there)->middle, all), i);
+  static const bool say = std::getenv("SKYBOXES");
+  // One box for several has to move as they do, or it says that nothing changes where they pass. So what moves alike is
+  // together, and as many boxes as are left over part the larger of such groups by where the things are.
+  std::vector<Alike> groups;
+  std::vector<std::uint32_t> group(things.size());
+  for (std::size_t i = 0; i < things.size(); ++i) {
+    const auto& t = things[i];
+    const auto it = std::ranges::find_if(groups, [&](const Alike& g) { return g.takes(t); });
+    group[i] = std::uint32_t(it - groups.begin());
+    if (it == groups.end()) groups.push_back(Alike::of(t));
+    ++groups[group[i]].count;
+  }
+  std::vector<std::array<std::uint32_t, 3>> order;  // by group, and then by where
+  for (std::uint32_t i = 0; i < things.size(); ++i) order.push_back({group[i], curve(std::ranges::find_if(things[i], &Thing::there)->middle, all), i});
   std::ranges::sort(order);
-  for (std::size_t g = 0; g < kBoxes; ++g)
-    for (std::size_t k = 0; k < 3; ++k) {
-      Box some;
-      bool any = false, endless = false;
-      for (std::size_t i = g * order.size() / kBoxes; i < (g + 1) * order.size() / kBoxes; ++i)
-        if (const Thing& t = things[order[i].second][k]; t.there) {
-          if (t.endless) endless = true;
-          else some.take(t.world.lo), some.take(t.world.hi), any = true;
+  std::uint32_t n = 0;
+  const auto put = [&](std::size_t first, std::size_t end, const Alike* alike) {
+    std::array<Box, 3> some;
+    std::array<bool, 3> any{}, endless{};
+    for (std::size_t i = first; i < end; ++i)
+      for (std::size_t k = 0; k < 3; ++k)
+        if (const Thing& t = things[order[i][2]][k]; t.there) {
+          if (t.endless) endless[k] = true;
+          else some[k].take(t.world.lo), some[k].take(t.world.hi), any[k] = true;
         }
-      box[k * kBoxes + g] = endless ? MoverBox{{}, {}, 2} : any ? upright(some) : MoverBox{};
+    for (std::size_t k = 0; k < 3; ++k)
+      box[k * kBoxes + n] = endless[k] ? MoverBox{{}, {}, 2} : !any[k] ? MoverBox{} : k && alike && alike->known ? box_of(alike->then(k - 1, some[0])) : upright(some[k]);
+    ++n;
+  };
+  if (say) std::fprintf(stderr, "boxes: %zu things, %zu ways\n", things.size(), groups.size());
+  if (groups.size() <= kBoxes) {
+    const std::size_t spare = kBoxes - groups.size(), more = std::max<std::size_t>(things.size() - groups.size(), 1);
+    for (std::size_t at = 0; at < order.size();) {
+      const Alike& g = groups[order[at][0]];
+      const std::size_t parts = 1 + spare * (g.count - 1) / more;
+      for (std::size_t k = 0; k < parts; ++k) put(at + k * g.count / parts, at + (k + 1) * g.count / parts, &g);
+      at += g.count;
     }
+    return n;
+  }
+  // Too many that go each its own way: those near one another together, whatever they do.
+  std::ranges::sort(order, {}, [](const auto& o) { return std::pair(o[1], o[2]); });
+  for (std::size_t g = 0; g < kBoxes; ++g) put(g * order.size() / kBoxes, (g + 1) * order.size() / kBoxes, nullptr);
   return kBoxes;
 }
 
