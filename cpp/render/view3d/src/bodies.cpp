@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "palladion/ir/light_colour.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/view3d/view.h"
@@ -177,7 +178,9 @@ void walk_cpu(const CpuContext& c) {
     for (std::size_t k = 0; k < 3; ++k)
       for (std::size_t j = 0; j < 4; ++j) r.own[k][j] = float((in[k][j] - (j == 3 ? g.low[k] : 0)) / g.cell);
     const bool shown = d.domain == schema::RadiometricDomain::DisplayReferred;
-    for (std::size_t k = 0; k < 3; ++k) r.colour[k] = float(d.color[k] * (shown ? 1. : exposure)), r.cells[k] = g.cells[k];
+    auto colour = d.color;
+    if (!shown) ir::turn_to_light(colour);
+    for (std::size_t k = 0; k < 3; ++k) r.colour[k] = float(colour[k] * (shown ? 1. : exposure)), r.cells[k] = g.cells[k];
     r.thick = d.amount, r.per_row = g.per_row, r.at[0] = g.x, r.at[1] = g.y;
     std::memcpy(to, &r, sizeof r), to += sizeof r;
   }

@@ -518,7 +518,7 @@ U divide_of(const ResolvedPreset& p) {
 
 Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes) {
   const scene::Around& a = *d->around;
-  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.blockers = true, .only = only, .bytes = bytes}); };
+  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.only = only, .bytes = bytes}); };
   Casting out;
   out.all = of({});
   if (!out.all) return out;
@@ -530,7 +530,7 @@ Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U s
   out.still = out.moves ? of(a.still) : out.all;
   if (out.moves) out.moving = of(moving);
   if (out.still)
-    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.blockers = true, .bytes = bytes}));
+    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.bytes = bytes}));
   return out;
 }
 
@@ -755,8 +755,8 @@ void register_sky(Registry& r) {
       i.id = group_of(quality);
       i.classes = {gpu::DeviceClass::VulkanCore};
       i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-      i.forms = {key ? kKeyForm : view3d::kAroundForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}}};
-      if (form == Form::Frame) i.forms.inputs.insert(i.forms.inputs.end(), {{kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm}, {view3d::kCopiesForm}});
+      i.forms = {key ? kKeyForm : view3d::kAroundForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}}};
+      if (form == Form::Frame) i.forms.inputs.insert(i.forms.inputs.end(), {{kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kCopiesForm}});
       auto& x = i.exec;
       x.modules = modules;
       for (const bool glass : {false, true})

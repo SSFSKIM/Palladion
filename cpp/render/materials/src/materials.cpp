@@ -97,7 +97,7 @@ static_assert(sizeof(FindPush) == view3d::shaders::push::find_materials::g::size
 // gather_painted.slang's.
 struct GatherPush {
   Bytes shaded, tables, points, runs, slab, view, looks, fit, fits, entries;
-  Bytes places, placed[3];
+  Bytes places, shares;
 };
 static_assert(sizeof(GatherPush) == view3d::shaders::push::gather_painted::g::size && sizeof(GatherPush) == view3d::shaders::push::gather_through::g::size);
 // cpp/shaderc/src/wrapper.cpp's, for surface_material.v1 and painted_surface.v1.
@@ -709,7 +709,7 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package)
     i.classes = {cls};
     std::vector<std::string> texels;
     for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(S::TexelFormat(f))) + ".v1");
-    const std::vector<std::string> surfaces = {view3d::kSurfacesForm}, shares = {view3d::kLampSharesForm}, around = {view3d::kAroundForm};
+    const std::vector<std::string> surfaces = {view3d::kSurfacesForm, view3d::kDrawnForm}, shares = {view3d::kLampSharesForm}, around = {view3d::kAroundForm};
     i.forms = {listed ? view3d::kThroughForm : view3d::kMaterialsForm, "", {r.implementation(view3d::kSurfaces, "surfaces.ids")->forms.inputs.at(0), surfaces}};
     if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {shares, around, surfaces, shares, around, {view3d::kMaterialsForm}});
     i.forms.inputs.push_back(texels);

@@ -3,6 +3,8 @@
 // shader is called with numbers of the row, a block of Params of its own: the draw's with those written over it. A thread a
 // place. They lie after the draws' looks, by place, so a point names a look in either (find_materials.slang).
 import palladion.graph.material_points;
+#include "palladion/light_colour.slang"
+#include "../../cpp/render/view3d/include/palladion/render/view3d/turning.h"
 struct Place { float turn[9], high[3], low[3]; uint word; };          // copies.slang's
 struct Look { float base[4], emission[4], params[4]; uint meta[4]; };
 struct Wear { uint first, count, words, own; };  // of a draw's look: its Fields; the words of its Params; whether its copies have colours of their own
@@ -58,6 +60,7 @@ void csCopiedMaterials(uint3 t : SV_DispatchThreadID) {
     if (w.own != 0u) {
         const Look l = g.looks[place];
         base = float3(l.base[0], l.base[1], l.base[2]);
+        if ((l.meta[0] & LOOK_SHOWN) == 0u && !LOOK_TURNS_AT_PIXEL(l.meta[0])) base = fromLight(base);  // a shader is told it as stated
     }
     o.own[0] = float4(a * one, base.x), o.own[1] = float4(b * one, base.y), o.own[2] = float4(c * one, base.z);
     if (w.count != 0u) {

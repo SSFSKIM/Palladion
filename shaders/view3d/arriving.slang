@@ -1,18 +1,20 @@
 // What arrives at a surface, for a package's shader that answers light with colours of its own (palladion.shader's
-// IPaintedSurface): a pass of engine.materials.lit (gather_painted.slang) writes these numbers beside a point's others, and no package's code knows where
-// they come from. A kernel without VIEW_ALL_ROUND takes the light from all round as open.
+// IPaintedSurface): a pass of engine.materials.lit (gather_painted.slang) writes these numbers beside a point's others, and no package's
+// code knows where they come from. All of it is light (palladion/light_colour.slang), which the package's side turns back (readArriving).
+// A kernel without VIEW_ALL_ROUND takes the light from all round as open.
 //
 // Such a shader puts a step over the light. A soft shadow's share is found by few rays, and what is grain of a fiftieth in a
 // shaded picture tears the edge of a colour by one or two pixels: so its lamps' shares are fitted once more, below.
 #pragma once
 import palladion.shader;
+#include "palladion/light_colour.slang"
 #include "lamps_of.slang"
 
 // Where a surface's light is asked: at its own point; or at a place that its shader states for it, a brush mark's middle say, which
 // is told the same light at all its pixels (engine.placed_light, cpp/render/shadows/include/palladion/render/shadows/shadows.h).
 struct PlacedLight {
     uint* places;     // light_places.v1: eight words before the first, and eight of each
-    uint* shares[3];  // of each node of lamps, two words a place
+    uint** shares;    // of each node of lamps, two words a place
 };
 static const uint kOwnPlace = 0xffffffffu;
 float3 toLampFrom(Lamp lamp, float3 at) { return lamp.kind == kLampRectangle || lamp.kind == kLampSphere ? normalize(lamp.at - at) : lamp.at; }
@@ -25,9 +27,9 @@ struct LitSpot {
     // From where a lamp is seen: past what the place's own mark may be hidden by, on the lamp's side.
     float3 from(Lamp lamp) { return !stated ? position : position + normal * (dot(toLampFrom(lamp, position), normal) < 0.0 ? -clear : clear); }
     // How much of it arrives, without a slope. `s`: the surface.
-    float arrives(LampShares shares, int2 p, Surface s, uint lamp) {
-        if (!stated) return lampArrives(shares, p, s, lamp);
-        const uint at = shares.where >> (4u * lamp) & 15u;
+    float arrives(Lit* lit, int2 p, Surface s, uint lamp) {
+        if (!stated) return shareAt(lit, lamp, p, s);
+        const uint at = sharesPlace(lit, lamp);
         if (at == 0u) return 1.0;
         const uint j = (at - 1u) % 3u;
         return float(light.shares[(at - 1u) / 3u][2u * place + (j >> 1)] >> (16u * (j & 1u)) & 65535u) * (1.0 / 65535.0);
@@ -236,18 +238,16 @@ struct KeptShare : IKept {
 }
 // How much of a lamp arrives: its shadow alone, 0 to 1. `lamp`: its place in the frame's list. 1 of one that does not cast.
 Amount lampShare<let Longer : bool>(Lit* lit, int2 p, Surface s, LitSpot spot, inout Near near, uint lamp, inout bool fits) {
-    if (spot.stated) return Amount(spot.arrives(lit->shares, p, s, lamp));
-    const LampShares shares = lit->shares;
-    const uint which = shares.where >> (4u * lamp) & 15u;
-    if (which == 0u || !s.lit) return Amount(1.0);
-    const KeptShare kept = { shareOf(shares, which) };
+    if (spot.stated) return Amount(spot.arrives(lit, p, s, lamp));
+    const uint place = sharesPlace(lit, lamp);
+    if (place == 0u || !s.lit) return Amount(1.0);
+    const KeptShare kept = { sharesOf(lit, place) };
     return fitted<KeptShare, Longer>(lit, p, s, near, kept, kRings, 0.05, fits).held(0.0, 1.0);
 }
 
 AroundLight* aroundOf(Lit* lit) { return (AroundLight*)((Lamp*)(lit->camera + 1) + lit->lamps); }
 #ifdef VIEW_ALL_ROUND
 bool hasRound(Lit* lit) { return (lit->kinds & 1u << kLampSky) != 0u; }
-static const float3 kBright = float3(0.2126, 0.7152, 0.0722);
 float3 roundLight(AroundLight* c, Round r, float3 normal) {
     const float3 even = c->overhead.rgb * r.part.x + c->horizon.rgb * r.part.y + c->ground.rgb * r.part.z;
     return even + c->fill.rgb * (max(1.0 + dot(c->lean.xyz, normal), 0.0) * r.part.w);
@@ -267,11 +267,11 @@ struct KeptRound : IKept {
 Amount openness<let Longer : bool>(Lit* lit, int2 p, Surface s, inout Near near, inout bool fits) {
 #ifdef VIEW_ALL_ROUND
     if (!hasRound(lit) || uint64_t(lit->around.rest) == 0u) return Amount(1.0);
-    const float whole = dot(roundLight(aroundOf(lit), allArrives(s.normal.z), s.normal), kBright);
+    const float whole = lightLuminance(roundLight(aroundOf(lit), allArrives(s.normal.z), s.normal));
     if (!(whole > 0.0) || !s.lit) return Amount(1.0);
     AroundLight* c = aroundOf(lit);
-    const float fill = dot(c->fill.rgb, kBright) * max(1.0 + dot(c->lean.xyz, s.normal), 0.0);
-    const KeptRound kept = { lit->around, float4(dot(c->overhead.rgb, kBright), dot(c->horizon.rgb, kBright), dot(c->ground.rgb, kBright), fill) / whole };
+    const float fill = lightLuminance(c->fill.rgb) * max(1.0 + dot(c->lean.xyz, s.normal), 0.0);
+    const KeptRound kept = { lit->around, float4(lightLuminance(c->overhead.rgb), lightLuminance(c->horizon.rgb), lightLuminance(c->ground.rgb), fill) / whole };
     return fitted<KeptRound, Longer>(lit, p, s, near, kept, 2u, 0.05, fits).held(0.0, 1.0);
 #else
     return Amount(1.0);
@@ -291,12 +291,14 @@ float3 restLight(Lit* lit, int2 p, Surface f, LitSpot spot, uint named, Scatteri
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     Lobe white = lobeOf(s);
     white.matte = 1.0;
+    const uint2 mine = lampsFor(lit, drawOf(SHADED, f.triangle));
+    const PixelOn pixel = pixelOn(lit, s.position, f.flat);
     float3 light = 0.0;
     for (uint k = 0u; k < lit->lamps; ++k) {
-        if ((named >> k & 1u) != 0u) continue;
+        if ((named >> k & 1u) != 0u || !hasLamp(mine, k)) continue;
         s.position = spot.from(lamps[k]);
-        const LampLight one = lampLight<kLitLamps>(s, white, lamps[k]);
-        if (one.cosine > 0.0) light += one.diffusePart() * spot.arrives(lit->shares, p, f, k);
+        const LampLight one = lampLight<kLitLamps>(s, white, lamps[k], pixel);
+        if (one.cosine > 0.0) light += one.diffusePart() * spot.arrives(lit, p, f, k);
     }
     return light;
 }
@@ -312,28 +314,34 @@ Lobe mirrorOf(Lit* lit, Scattering s) {
 float3 highlight(Lit* lit, int2 p, Surface f, LitSpot spot, Scattering s) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     const Lobe lobe = mirrorOf(lit, s);
+    const uint2 mine = lampsFor(lit, drawOf(SHADED, f.triangle));
+    const PixelOn pixel = pixelOn(lit, s.position, f.flat);
     float3 light = 0.0;
     for (uint k = 0u; k < lit->lamps; ++k) {
+        if (!hasLamp(mine, k)) continue;
         s.position = spot.from(lamps[k]);
-        const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k]);
-        if (one.cosine > 0.0) light += one.mirroredPart() * spot.arrives(lit->shares, p, f, k);
+        const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
+        if (one.cosine > 0.0) light += one.mirroredPart() * spot.arrives(lit, p, f, k);
     }
     return light;
 }
 // Its luminance and how that changes to the next pixel, `x` and `y` being the surface there; the shares fitted, as every
 // other number that a step is put over.
-float mirrored(Scattering s, Lobe lobe, Lamp lamp) {
-    const LampLight one = lampLight<kLitLamps>(s, lobe, lamp);
-    return one.cosine > 0.0 ? dot(one.mirroredPart(), float3(0.2126, 0.7152, 0.0722)) : 0.0;
+float mirrored(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
+    const LampLight one = lampLight<kLitLamps>(s, lobe, lamp, pixel);
+    return one.cosine > 0.0 ? lightLuminance(one.mirroredPart()) : 0.0;
 }
 Amount shine<let Longer : bool>(Lit* lit, int2 p, Surface f, LitSpot spot, inout Near near, Scattering s, Scattering x, Scattering y, inout bool fits) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     const Lobe lobe = mirrorOf(lit, s), toX = mirrorOf(lit, x), toY = mirrorOf(lit, y);
+    const uint2 mine = lampsFor(lit, drawOf(SHADED, f.triangle));
+    const PixelOn pixel = pixelOn(lit, s.position, f.flat);
     Amount light = Amount(0.0);
     for (uint k = 0u; k < lit->lamps; ++k) {
+        if (!hasLamp(mine, k)) continue;
         if (spot.stated) s.position = x.position = y.position = spot.from(lamps[k]);
-        const float here = mirrored(s, lobe, lamps[k]);
-        const Amount one = Amount(here, float2(mirrored(x, toX, lamps[k]), mirrored(y, toY, lamps[k])) - here);
+        const float here = mirrored(s, lobe, lamps[k], pixel);
+        const Amount one = Amount(here, float2(mirrored(x, toX, lamps[k], pixel), mirrored(y, toY, lamps[k], pixel)) - here);
         if (here > 0.0) light = light + one * lampShare<Longer>(lit, p, f, spot, near, k, fits);
     }
     return light;

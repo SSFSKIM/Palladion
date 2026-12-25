@@ -160,7 +160,7 @@ std::string shipped_ray(const Kernel& k, const std::string& values, const std::s
          "    float4 all = float4(0.0);\n"
          "    if (texel.walks) {\n"
          "    " + k.type_name + ".Params p;\n" + fill +
-         "    drawAlong<" + k.type_name + ">(p, spaceRay(h, texel.at), h->seed, h->light, h->cover, h->least, h->per, texel.record, all);\n"
+         "    drawAlong<" + k.type_name + ">(p, spaceRay(h, texel.at), h->seed, h->light, h->turns != 0u, h->cover, h->least, h->per, texel.record, all);\n"
          "    }\n"
          "    pldPush.whole.Store(texel.at, all);\n"
          "}\n";

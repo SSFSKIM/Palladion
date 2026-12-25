@@ -6,6 +6,7 @@
 module space;
 __exported import palladion.shader;
 #include "body.slang"
+#include "palladion/light_colour.slang"
 
 // A ray in the thing's own space, whose units are those of its `size`: a place on it is from + s * towards. It may be a
 // pixel's, a mirror's or a shadow's, so nothing in it tells of a picture.
@@ -66,6 +67,7 @@ public interface IAlongRay {
 // the steps of one walk, and no part of it is asked for twice. So are marches one behind another, taken as laid over each other.
 static BodyWalk<10> gWalk;
 static float gUnit = 1.0, gLight = 1.0, gCover = 1.0;
+static bool gTurns = false;  // its colours become light, and are not shown as written
 static uint gTold = 0u;    // 0: nobody listens; 1: the walk; 2: whoever asks how it is made (cpp/shaderc, asked_whole)
 static uint gMarches = 0u;
 static bool gApart = true; // no march began before the one before it had come
@@ -80,7 +82,7 @@ void tell(float s, float3 light, float3 through) {
         if (gTold == 1u) gWalk.met(s * gUnit, grownOf(gNow));
     }
 }
-float4 grownOf(Along a) { return float4(a.light * gLight, gCover * (1.0 - coverOf(a.through))); }
+float4 grownOf(Along a) { return float4((gTurns ? toLight(a.light) : a.light) * gLight, gCover * (1.0 - coverOf(a.through))); }
 float coverOf(float3 through) { return dot(through, float3(0.2126, 0.7152, 0.0722)); }
 
 // A walk along a ray in even steps, through what has no formula of its own:
@@ -180,13 +182,13 @@ public bool askedOnce<T : IAlongRay>(T.Params p, Ray ray, uint seed) {
 // How a kernel hands on what T draws along a ray, as body.slang has it: how light and cover have grown at eight places. A march
 // has told of its steps; what T made of its result since then goes for each of them alike. What is a formula is asked again for
 // halves of the ray, where the most of it is.
-// `light`: what its light is multiplied by, `cover`: how much of it there is. False: nothing is there, and nothing written.
+// `light`: what its light is multiplied by, `turns`: whether that is light in the scene, `cover`: how much of it there is. False: nothing is there, and nothing written.
 static const uint kPieces = 8u;
 struct Piece { float to; Along is; };
-public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light, float cover, float least, float per, uint* record, out float4 end) {
+public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light, bool turns, float cover, float least, float per, uint* record, out float4 end) {
     end = float4(0.0);
     if (ray.empty || !(cover > 0.0)) return false;
-    gUnit = ray.unit, gLight = light * cover, gCover = cover, gTold = 1u;
+    gUnit = ray.unit, gLight = light * cover, gTurns = turns, gCover = cover, gTold = 1u;
     const Along whole = T.eval(p, ray, seed);
     gTold = 0u;
     const BodyRange range = {least, per};

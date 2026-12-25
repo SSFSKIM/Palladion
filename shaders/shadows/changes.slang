@@ -63,9 +63,10 @@ void csChanging(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             const uint word = k == 0u ? gChanges.firstShares.Load(int3(p, 0)) : s.index < gChanges.sharesRoom ? gChanges.shares[s.index] : ~0u;
             const Spot spot = spotOf(f, id.xy, s);
             uint lamps = 0u;
+            const uint mine = lightsOf(f, s.triangle);
             for (uint j = 0u; j < f->lamps; ++j) {
                 const uint share = word >> (10u * j) & 1023u;
-                if (share < 5u || share > 1018u || !everFaces(f, j, spot)) continue;
+                if ((mine >> j & 1u) == 0u || share < 5u || share > 1018u || !everFaces(f, j, spot)) continue;
                 const CastLamp l = f->lamp[j];
                 const bool sun = l.kind == kCastSun;
                 // One way to the lamp's middle, and the box as much wider as the lamp is seen from there.
@@ -89,7 +90,7 @@ void csChanging(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
 // Points over a lamp that are even where they are few: a spiral over a disc, a lattice over a square.
 float2 pointOn(uint kind, uint k) {
     const float part = (float(k) + .5) / float(kAsked);
-    if (kind != kCastSun) return float2(part, frac(float(k) * .618033989 + .5)) * 2.0 - 1.0;
+    if (kind != kCastSun && kind != kCastBall) return float2(part, frac(float(k) * .618033989 + .5)) * 2.0 - 1.0;
     float2 turn;
     sincos(float(k) * 2.39996323, turn.y, turn.x);
     return turn * sqrt(part);
