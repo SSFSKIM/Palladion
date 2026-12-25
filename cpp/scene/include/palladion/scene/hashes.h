@@ -229,7 +229,7 @@ std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes*
 Hash shader_call_hash(const ShaderCall& c, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.finish.v2", f32 bloom, f32 bloom_from, f32 halation, f32 contrast, f32 contrast_around, f32 saturation,
-///   f32x3 tint_darks, f32x3 tint_lights, f32 grain, f32 exposure, f32 glare, u64 time, u8 0, or u8 1 and the step of what lies over it).
+///   f32x3 tint_darks, f32x3 tint_lights, f32 grain, f32 exposure, f32 glare, f32 vignette, u64 time, u8 0, or u8 1 and the step of what lies over it).
 Hash finish_hash(const Finish& f, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film or anything follows;

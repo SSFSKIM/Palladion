@@ -445,6 +445,10 @@ Light finished(const Light& light, const Light& glow, const std::vector<U>& fixe
         const Glowing own = glowing(v, f.bloom_from);
         for (std::size_t c = 0; c < 3; ++c) v[c] += glow.at(x, y)[c] - double(f.bloom) * own[c];
       }
+      if (f.vignette > 0) {
+        const double across = 2 * (x + .5) / light.width - 1, down = 2 * (y + .5) / light.height - 1, r2 = (across * across + down * down) / 2;
+        for (double& c : v) c /= 1 + double(f.vignette) * r2 * r2;
+      }
       if (f.contrast != 1) {
         const double by = std::pow(std::max(luma(v), 1e-6) / double(f.pivot), double(f.contrast) - 1);
         for (double& c : v) c *= by;

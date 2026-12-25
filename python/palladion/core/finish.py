@@ -15,11 +15,11 @@ from .nodes import Prop, Tracker
 P = fb.PropertyId
 
 # Each word with its value where nobody says it. Of an amount, 1 is the natural one.
-WORDS = {"exposure": 0.0, "bloom": 0.0, "bloom_from": 1.0, "halation": 0.0, "glare": 0.0, "contrast": 1.0, "contrast_around": 0.18,
+WORDS = {"exposure": 0.0, "bloom": 0.0, "bloom_from": 1.0, "halation": 0.0, "glare": 0.0, "vignette": 0.0, "contrast": 1.0, "contrast_around": 0.18,
          "saturation": 1.0, "tint_darks": (0.0, 0.0, 0.0), "tint_lights": (0.0, 0.0, 0.0), "tint": 0.15, "grain": 0.0}
 TINTS = ("tint_darks", "tint_lights")
-_NATURAL = {"bloom": 0.28, "halation": 0.15, "grain": 0.0075}  # what 1 is, as the engine counts it
-_LEAST = {"bloom": 0.0, "bloom_from": 0.0, "halation": 0.0, "glare": 0.0, "contrast": 0.0, "saturation": 0.0, "tint": 0.0, "grain": 0.0}
+_NATURAL = {"bloom": 0.28, "halation": 0.15, "vignette": 0.724, "grain": 0.0075}  # what 1 is, as the engine counts it
+_LEAST = {"bloom": 0.0, "bloom_from": 0.0, "halation": 0.0, "glare": 0.0, "vignette": 0.0, "contrast": 0.0, "saturation": 0.0, "tint": 0.0, "grain": 0.0}
 
 
 class FrameFinish(Tracker):
@@ -35,6 +35,7 @@ class FrameFinish(Tracker):
     grain = Prop(P.FilmGrain, 1)
     exposure = Prop(P.Exposure, 1)
     glare = Prop(P.Glare, 1)
+    vignette = Prop(P.Vignette, 1)
 
 
 def say(core, words: dict, *, film: bool = False) -> None:

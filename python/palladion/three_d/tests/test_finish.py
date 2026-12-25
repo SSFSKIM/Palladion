@@ -52,10 +52,11 @@ def dot(x=0.0, y=0.0):
 
 def test_the_words_are_the_engines_numbers_and_none_is_no_finish(finishes):
     s = scene(dot())
-    s.camera.set(bloom=1, grain=2, contrast=1.2, glare=.5, tint_darks="#0000ff", tint=.5)
+    s.camera.set(bloom=1, grain=2, contrast=1.2, glare=.5, vignette=1, tint_darks="#0000ff", tint=.5)
     s.wait(1)
     (got, _), = finishes(s, 3)
     assert got["bloom"] == pytest.approx(.28) and got["grain"] == pytest.approx(.015) and got["contrast"] == pytest.approx(1.2) and got["glare"] == .5
+    assert got["vignette"] == pytest.approx(.724)  # a corner keeps 58 % of its light
     assert got["tint_darks"] == pytest.approx([-.0361, -.0361, .4639], abs=1e-6)  # blue without its own grey
     plain = scene(dot())
     plain.camera.set(bloom=0, exposure=0)

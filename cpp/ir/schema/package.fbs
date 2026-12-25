@@ -140,6 +140,8 @@ enum PropertyId : ushort {
   FilmGrain = 71,     // 1: the film's grain, its deviation in encoded values. Base 0
   Exposure = 72,      // 1: stops, by which all light is multiplied. Base 0
   Glare = 73,         // 1: the veil that light far above white lays over the picture, by the angle from it: 1 is an eye's. Base 0
+  Vignette = 74,      // 1: how much darker the picture is towards its corners: light at the share r of the way from its middle to a corner is
+                      // divided by 1 + Vignette r^4, r^2 being half of (x/w)^2 + (y/h)^2 for half the frame's sides w and h. Base 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1184,13 +1186,13 @@ table Camera {
 }
 
 /// What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
-/// 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Glare, and it
+/// 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Vignette, and it
 /// states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
 /// under the root of all; it holds nothing (FINISH_INVALID).
 ///
 /// Its values are those at the frame's own instant, whatever the shutter, and those at the middle of the shutter in a frame
 /// with a layer in the world, as all else there. In this order: Exposure, on the light of 3D before its look and on what is
-/// drawn, the background with it, as light; bloom, halation and glare; contrast, saturation and the tints; Composition.effects; the
+/// drawn, the background with it, as light; bloom, halation and glare; the vignette; contrast, saturation and the tints; Composition.effects; the
 /// grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
 table FrameFinish {
   /// The nodes whose flat drawings, with those under them, are fixed to the frame, in order, each once: outside the view

@@ -62,7 +62,7 @@ std::vector<U> overlay(U width, U height) {
 Finish everything() {
   Finish f;
   f.bloom = 0.28f, f.bloom_from = 1.35f, f.halation = 0.16f;
-  f.contrast = 1.22f, f.pivot = 0.92f, f.saturation = 1.05f;
+  f.vignette = 0.724f, f.contrast = 1.22f, f.pivot = 0.92f, f.saturation = 1.05f;
   f.shadows = {0.01f, -0.004f, 0.02f}, f.lights = {0.02f, 0.01f, -0.02f};
   f.grain = 0.007f;
   return f;
@@ -353,6 +353,8 @@ TEST(FinishGpu, StartsFromNothingWithoutAJump) {
   near("halation", f);
   f = {}, f.glare = 1e-5f;
   near("glare", f);
+  f = {}, f.vignette = 1e-5f;
+  near("vignette", f);
   f = {}, f.contrast = 1.0001f;
   near("contrast", f);
   f = {}, f.saturation = 1.0001f;

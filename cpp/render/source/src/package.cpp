@@ -62,7 +62,7 @@ static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescrip
   std::optional<graph::NodeRef> fixed, source;
   if (d.finish) {
     const scene::Finish& s = *d.finish;
-    f.exposure = s.exposure, f.bloom = s.bloom, f.bloom_from = s.bloom_from, f.halation = s.halation, f.glare = s.glare;
+    f.exposure = s.exposure, f.bloom = s.bloom, f.bloom_from = s.bloom_from, f.halation = s.halation, f.glare = s.glare, f.vignette = s.vignette;
     f.contrast = s.contrast, f.pivot = s.contrast_around, f.saturation = s.saturation;
     f.shadows = s.tint_darks, f.lights = s.tint_lights, f.grain = s.grain;
     if (s.fixed && !s.fixed->draws.empty())

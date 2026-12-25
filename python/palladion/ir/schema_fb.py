@@ -252,6 +252,7 @@ class PropertyId(object):
     FilmGrain = 71
     Exposure = 72
     Glare = 73
+    Vignette = 74
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -6928,13 +6929,13 @@ def CameraEnd(builder):
 
 
 # What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
-# 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Glare, and it
+# 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Vignette, and it
 # states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
 # under the root of all; it holds nothing (FINISH_INVALID).
 #
 # Its values are those at the frame's own instant, whatever the shutter, and those at the middle of the shutter in a frame
 # with a layer in the world, as all else there. In this order: Exposure, on the light of 3D before its look and on what is
-# drawn, the background with it, as light; bloom, halation and glare; contrast, saturation and the tints; Composition.effects; the
+# drawn, the background with it, as light; bloom, halation and glare; the vignette; contrast, saturation and the tints; Composition.effects; the
 # grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
 class FrameFinish(object):
     __slots__ = ['_tab']
@@ -17687,8 +17688,15 @@ class FinishSection(object):
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
         return 0.0
 
+    # FinishSection
+    def Vignette(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def FinishSectionStart(builder):
-    builder.StartObject(15)
+    builder.StartObject(16)
 
 def FinishSectionAddBloom(builder, bloom):
     builder.PrependFloat32Slot(0, bloom, 0.0)
@@ -17734,6 +17742,9 @@ def FinishSectionAddOverlayAbove(builder, overlayAbove):
 
 def FinishSectionAddGlare(builder, glare):
     builder.PrependFloat32Slot(14, glare, 0.0)
+
+def FinishSectionAddVignette(builder, vignette):
+    builder.PrependFloat32Slot(15, vignette, 0.0)
 
 def FinishSectionEnd(builder):
     return builder.EndObject()

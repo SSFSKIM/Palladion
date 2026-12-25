@@ -1,5 +1,5 @@
 // The finish (C4's M3; docs/doperpowers/specs/2026-12-23-c4-one-camera-design.md, "The finish"): the engine's own effects over
-// a whole frame. In this order: bloom and halation, the grade, an author's effects, the bend of light above white towards the
+// a whole frame. In this order: bloom, halation and the veil, darker corners, the grade, an author's effects, the bend of light above white towards the
 // screen's peak, grain, what is fixed to the frame, the output's codes. Light is not clamped before the bend.
 //
 // It reads the composed light: display-linear, sRGB's primaries, white at 1, without what is fixed to the frame, and multiplies it
@@ -54,10 +54,12 @@ struct Finish {
   std::array<float, 3> lights{};   // added to the light part, encoded
   float grain = 0;           // the film's, in encoded values
   float glare = 0;           // the veil: 1, an eye's
+  float vignette = 0;        // darker corners, as a lens has them: their light is divided by 1 and this
 
   bool spreads() const { return bloom > 0 || halation > 0; }
   bool veils() const { return glare > 0; }
-  bool grades() const { return contrast != 1 || saturation != 1 || shadows != std::array<float, 3>{} || lights != std::array<float, 3>{}; }
+  /// Of a pixel's own light: the corners and the grade.
+  bool grades() const { return vignette > 0 || contrast != 1 || saturation != 1 || shadows != std::array<float, 3>{} || lights != std::array<float, 3>{}; }
   /// Whether it changes nothing.
   bool none() const { return exposure == 1 && !spreads() && !veils() && !grades() && !(grain > 0); }
   bool operator==(const Finish&) const = default;
@@ -155,9 +157,11 @@ struct alignas(16) FinishRow {
   std::uint32_t width, seed;
   std::uint64_t glow_read_at;  // of glow_read, which the shader's struct ends before
   float to_output[3][4], from_output[3][4];
+  float middle[2], corners[2];  // half of the picture's sides, and by what a squared way from there, px, comes to half of r^2 (finish_picture.slang)
+  float vignette, pads[3];
   float glow_read[16][4];
 };
-static_assert(sizeof(FinishRow) == 496);
+static_assert(sizeof(FinishRow) == 528);
 }  // namespace abi
 
 /// The spread of a picture of this extent.

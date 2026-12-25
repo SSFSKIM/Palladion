@@ -394,6 +394,7 @@ table FinishSection {
   /// One for every frame of a scene too: of one with a FrameFinish where something in it can. Never of `fixed`.
   overlay_above:bool (id: 13);
   glare:float (id: 14);
+  vignette:float (id: 15);
 }
 
 table FrameSnapshot {
