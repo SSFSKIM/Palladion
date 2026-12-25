@@ -324,7 +324,7 @@ class Figure(Posable, SpaceHandle):
 
     def _at_rest(self, control) -> float:
         if control[0] == "holds":
-            return holding.REST[control[1][1]][control[1][2]]
+            return holding.REST[control[1][2]][control[1][3]]
         return self.plain.stands.get(control, self._controls.value_at_rest(control))
 
     def _has(self, control) -> bool:
@@ -416,12 +416,18 @@ class Figure(Posable, SpaceHandle):
     def _in_hands(self, values) -> dict:
         """What its hands hold, by the hand, as `values` has it, of a pose or of its trackers."""
         out, it = {}, self._itself
-        for c, v in values.items():
-            if c[0] == "holds" and c[1][1] == holding.WHO:
-                n = round(float(now([current_value(v)], "a hand")[0]) if isinstance(v, ValueTracker) else float(v))
-                if n and (of := c[1][0].hands[n - 1])[0]() is it:
-                    out[of[1]] = c[1][0]
+        for of in dict.fromkeys(c[1][0] for c in values if c[0] == "holds"):
+            count = range(1, len(of.hands) + 1)
+            took, n = max(((self._counted(of, n, holding.TOOK, values), n) for n in count), default=(0.0, 0))
+            if took > max((self._counted(of, n, holding.LEFT, values) for n in count), default=0.0) and of.hands[n - 1][0]() is it:
+                out[of.hands[n - 1][1]] = of
         return out
+
+    def _counted(self, of, n: int, which: str, values) -> float:
+        """The number of a hand's taking, as `values` have it for a hand of its own, and of another figure's as it is by now."""
+        v = of.values[n, which, 0]
+        v = values.get(("holds", (of, n, which, 0)), v) if of.hands[n - 1][0]() is self._itself else v
+        return float(now([current_value(v)], "a hand")[0]) if isinstance(v, ValueTracker) else float(v)
 
     def _through_hands(self, plain, takes, start, through, overlap=None) -> dict:
         """The ways of what is known of the things that its hands take and let go in an act. `plain`, what the poses say by their seconds, comes to say
@@ -433,16 +439,16 @@ class Figure(Posable, SpaceHandle):
         has, steps, lies = self._in_hands(start), {}, {}
         if takes and np.ptp(sizes := np.linalg.norm(A, axis=0)) > 1e-3 * sizes.max():
             raise NotImplementedError(f"{it!r} is stretched along one way, and a hand of such a figure can't hold a thing yet: scale it evenly")
-        value = lambda of, which: [steps[c][-1][1] if (c := ("holds", (of, which, i))) in steps else start.get(c, r) for i, r in enumerate(holding.REST[which])]  # noqa: E731
+        value = lambda of, hand, which: [steps[c][-1][1] if (c := ("holds", (of, of.number(it, hand), which, i))) in steps else start.get(c, r) for i, r in enumerate(holding.REST[which])]  # noqa: E731
         pose = lambda v: (tuple(v[:3]), tuple(v[3:]))  # noqa: E731
 
-        def step(t, of, which, values):
+        def step(t, of, hand, which, values):
             for i, v in enumerate(values):
-                c = ("holds", (of, which, i))
+                c = ("holds", (of, of.number(it, hand), which, i))
                 steps.setdefault(c, [(0.0, start.get(c, self._at_rest(c)))]).append((t, float(v)))
 
         def on_its_way(hand, of, after, until):
-            grip = value(of, holding.GRIP)
+            grip = value(of, hand, holding.GRIP)
             for t, says in plain.items():
                 goals = [c[1][1] for c in says if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and says[c]]
                 if not after < t <= until or not goals:
@@ -456,43 +462,52 @@ class Figure(Posable, SpaceHandle):
                 if (hand, ("with", "wrist")) not in says:
                     says |= {(hand, ("with", w)): grip[9 + k] for k, w in enumerate(("fingers", "pinch", "wrist"))}
 
+        def takings(of):
+            """The number of the next taking but for its seconds, one for all acts of a play."""
+            return 1.0 + max((self._counted(of, n, which, start) for n in range(1, len(of.hands) + 1) for which in (holding.TOOK, holding.LEFT)), default=0.0)
+
         def next_of(hand, after):
             return min((t for t, h, _ in takes if h == hand and t > after), default=math.inf)
 
         for hand, of in has.items():
             on_its_way(hand, of, -1.0, next_of(hand, -1.0))
-        for t, hand, what in takes:
+        def then(when, lies=None):
+            """What it is told at some second of the act, and how it stands."""
             ways = through({s: Pose(says, self._controls) for s, says in ((s, {k: v for k, v in says.items() if k != ("gaze", "at")}) for s, says in plain.items())})
+            told = {c: v for c, v in start.items() if c[0] not in ("gaze", "holds")} | {c: float(w(np.array([when]))[0]) for c, w in ways.items() if c[0] not in ("gaze", "holds")}
+            values, _ = self._numbered(told, lies=lies)
+            return values, F.rig(F.said(values, 1, looks=False), 1)
+
+        taken = []
+        for t, hand, what in takes:
             when = t + late.get(hand, late.get("hands", 0.0)) if t else 0.0
-            values = {c: v for c, v in start.items() if c[0] not in ("gaze", "holds")} | {c: float(w(np.array([when]))[0]) for c, w in ways.items() if c[0] not in ("gaze", "holds")}
-            told = values
+            values, S = then(when, lies)
 
-            def stands(lies):
-                values, over = self._numbered(told, lies=lies)
-                return values, F.rig(F.said(values, 1, looks=False), 1)
-
-            values, S = stands(lies)
-
-            def at(hand):
+            def at(hand, S=S):
                 bone, M = self._goes_with(hand)
                 M = S.matrix(bone) @ M
                 return M[0], (tuple(A @ M[0, :3, 3] + b), tuple(T.to_quat((A / size) @ record._upright(M[:, :3, :3])[0])[0]))
 
             if (old := has.pop(hand, None)) is not None:
-                lies[old] = holding.on(at(hand)[1], pose(value(old, holding.IN)))
-                step(when, old, holding.AT, [*lies[old][0], *lies[old][1]])
-                step(when, old, holding.WHO, [0])
+                lies[old] = holding.on(at(hand)[1], pose(value(old, hand, holding.IN)))
+                step(when, old, hand, holding.AT, [*lies[old][0], *lies[old][1]])
+                step(when, old, hand, holding.LEFT, value(old, hand, holding.TOOK))
+                step(when, old, hand, holding.TOOK, [0])
             if what is None:
                 continue
             of = holding.holding(what.of)
-            number = of.number(it, hand)
+            n, number = of.number(it, hand), takings(of) + when
+            of.first[n] = min(of.first.get(n, number), number)
             if (other := next((h for h, o in has.items() if o is of), None)) is not None:  # out of its other hand
-                there = holding.on(at(other)[1], pose(value(of, holding.IN)))
-                values, S = stands({**lies, (of, hand): there})  # on it where the other hand has it
+                there = holding.on(at(other)[1], pose(value(of, other, holding.IN)))
+                values, S = then(when, {**lies, (of, hand): there})  # on it where the other hand has it
                 del has[other]
             else:
-                there = pose(value(of, holding.AT)) if of in lies or not round(float(now([current_value(of.values[holding.WHO, 0])], "a hand")[0])) else of.now()
-            M, hand_at = at(hand)
+                there = lies.get(of) or next((got for play, m, where in reversed(of.plans) if m != n and play == takings(of) and (got := where(when)) is not None), None)
+                if there is not None and of not in lies:  # another figure of this play has it by then
+                    values, S = then(when, {**lies, (of, hand): there})
+                there = there or of.now()
+            M, hand_at = at(hand, S)
             middle = np.linalg.solve(A, np.array(holding.moved(there, of.middle())) - b)
             goals = [(c[1][1], v) for c, v in values.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v > 1e-9]
             shape = F.hand(hand.split(" ")[0]) if hand in F._controls.hands else None
@@ -503,12 +518,20 @@ class Figure(Posable, SpaceHandle):
                 half = [values.get((hand, ("half", g, i)), 0.0) for i in range(3)]
                 by += v / max(sum(v for _, v in goals), 1e-9) * (F.where(g, S, values)[0] - middle + about @ [values.get((hand, ("by", g, i)), 0.0) for i in range(3)] - flat * np.linalg.norm(frame[:, 2] * half) * frame[:, 2])
             by, way = about.T @ by, (about.T @ frame)[:, [0, 2]].T * (1, -1, 1) if shape is not None else np.zeros((2, 3))
-            step(when, of, holding.IN, [x for v in holding.on(holding.back(hand_at), there) for x in v])
-            step(when, of, holding.AT, [*there[0], *there[1]])
-            step(when, of, holding.GRIP, [*by, *way.ravel(), *(values.get((hand, ("with", w)), 0.0) for w in ("fingers", "pinch", "wrist"))])
-            step(when, of, holding.WHO, [number])
+            step(when, of, hand, holding.IN, [x for v in holding.on(holding.back(hand_at), there) for x in v])
+            step(when, of, hand, holding.GRIP, [*by, *way.ravel(), *(values.get((hand, ("with", w)), 0.0) for w in ("fingers", "pinch", "wrist"))])
+            step(when, of, hand, holding.TOOK, [number])
             lies[of], has[hand] = there, of
             on_its_way(hand, of, t, next_of(hand, t))
+            taken.append((of, n, hand, takings(of)))
+        for of, n, hand, play in taken:  # for the act of another who takes it in the same play
+            def where(t, of=of, n=n, hand=hand):
+                row = lambda which: [_Steps(steps["holds", (of, n, which, i)])(t) for i in range(len(holding.REST[which]))]  # noqa: E731
+                if row(holding.TOOK)[0] <= 0:
+                    return None
+                return holding.on(at(hand, then(t)[1])[1], pose(row(holding.IN)))
+
+            of.plans[:] = [*(p for p in of.plans if p[0] == play and p[1] != n), (play, n, where)]
         return {c: _Steps(rows) for c, rows in steps.items()}
 
     def _limb_at(self, hand: str, still) -> tuple:
@@ -546,8 +569,7 @@ class Figure(Posable, SpaceHandle):
             return holding.moved(of.now("looks"), of.middle())
         how = lies.get((of, goal.on)) or (lies.get(of) if any(f() is self._itself and h == goal.on for f, h in of.hands) else None)
         if how is None:
-            how = now([x for v in of.aside(self._itself, goal.on) for x in v], "a place")
-            how = how[:3], how[3:]
+            how = of.aside_now(self._itself, goal.on)
         return holding.moved(how, of.middle())
 
     def _stands_at(self) -> tuple:

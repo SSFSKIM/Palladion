@@ -5,13 +5,15 @@ timeline is compiled (`place`), as `mobject/world.py` puts one round what stands
 hand has the thing, the hand's, times how the thing lay in it when it was taken; else where it was last put, which is nowhere else before the
 first hand. So who reads where the thing is reads the truth, before, meanwhile and after.
 
-What it follows from are values (`Held.values`): which hand has it, how it lies in that, and where it lies by itself. An act sets them at the
-moment that a hand arrives (`stage.Figure._takes`), from what the plain form says of the hand then, as far as a script can know it: that goes on
-from there. What the film shows is taken at that frame from where hand and thing then are (`Held._kept`), whatever else moved them on the way: so
+What it follows from are values of each hand that ever has it (`Held.values`): when it took the thing, how that lies in it, and where it put it down.
+An act sets those of its own figure's hands alone, at the moment that a hand arrives (`stage.Figure._through_hands`), so two figures who hand something
+over may do so in two acts of one play. Takings are counted on through the film: the hand that took it last has it, unless that taking was ended. An
+act says them from what the plain form says of the hand then, as far as a script can know it: that goes on from there. What the film shows is taken at that frame from where hand and thing then are (`Held._kept`), whatever else moved them on the way: so
 nothing jumps as a hand takes it or lets go.
 
 A hand that was sent to a thing and then has it would follow itself. So the hand goes on being where the thing lay by itself, or in the hands that had it
-before (`Held.aside`), and a look at it goes by the hand as it is but for looks."""
+before; while one has it that first took it later, it goes by where the thing was a frame ago (`Held.aside`). A look at it goes by the hand as it is but
+for looks."""
 
 from __future__ import annotations
 
@@ -30,9 +32,14 @@ from palladion.timeline.stepped import Stepped
 
 _FIGURES: weakref.WeakSet = weakref.WeakSet()
 _ANY = [False]  # whether a hand of this process has ever held anything: who holds nothing pays nothing
-#: What an act moves of a thing that is held: which hand has it, how it lies there, where it lies by itself, and how the hand that took it is on it.
-WHO, IN, AT, GRIP = "who", "in", "at", "grip"
-REST = {WHO: (0.0,), IN: (0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0), AT: (0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0), GRIP: (0.0,) * 12}
+#: What an act moves of a hand that takes a thing: the number of its taking, 0 while it has it not; the number of the last taking that it ended; how the
+#: thing lies there; where it put it down; and how it is on it.
+TOOK, LEFT, IN, AT, GRIP = "took", "left", "in", "at", "grip"
+_LIES = (0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+REST = {TOOK: (0.0,), LEFT: (0.0,), IN: _LIES, AT: _LIES, GRIP: (0.0,) * 12}
+#: And what the film has of the thing: which hand has it, how it lies there, where it lies by itself; where it was in the frame before, and how far that
+#: was from where the still twin of the hand had it.
+WHO, SEEN, OFF = "who", "seen", "off"
 
 
 # A place and a turn, (x, y, z) and a quaternion with w first, of numbers or of expressions.
@@ -70,28 +77,35 @@ class Held:
         self.thing = weakref.ref(thing)
         self.node = Group(type_name="Held")
         self.hands: list = []  # (the figure, its hand), by their numbers from 1
+        self.first: dict = {}  # the number of each hand's first taking
+        #: What the acts of a play say of it, for those of the same play that come to be worked out later: `[(the number of a taking but for its seconds, a
+        #: hand's number, its place by the seconds)]`.
+        self.plans: list = []
+        self.asked: set = set()  # by which twins of the hand that has it its place is being asked
         self.bare = False  # while its own place is asked, whatever hand has it
-        self.values = {(k, i): ValueTracker(v) for k, vs in REST.items() for i, v in enumerate(vs)}
-        self.kept = {(k, i): ValueTracker(0.0) for k, vs in REST.items() if k != GRIP for i in range(len(vs))}
+        self.values: dict = {}  # (a hand's number, which, i): a tracker
+        self.kept = {(k, i): ValueTracker(v) for k, vs in ((WHO, (0.0,)), (IN, _LIES), (AT, _LIES), (SEEN, _LIES), (OFF, (0.0,) * 3)) for i, v in enumerate(vs)}
         stepped = Stepped(self._kept, hold=True)
-        for of, t in self.kept.items():
-            write(t.node, "value", (self._value(*of), 0.0))
+        for t in self.kept.values():
             t.node._stepped = stepped
 
     def _kept(self, dt: float) -> list:
         """The steps of one updater. In the frame after another hand has it, or none, how it lies there is worked out from where hand and thing were as
         that hand arrived, and from then on it goes along: what these read of each other is as the frame before left it (`Node.step`)."""
-        told, last = self._value(WHO, 0), Tracker()
+        told, last = self._has(), Tracker()
         last.value = (told, 0.0)
         who, was = last.read("value", 0), self.kept[WHO, 0].node.read("value", 0)
         before, changed = self._along(enumerate(self.hands, 1), False), abs(who - was) > .5
-        lies = self._pose(IN)
+        lies, there = self._pose(IN), self._along(enumerate(self.hands, 1), False)
         for i, (f, hand) in enumerate(self.hands, 1):
             lies = tuple(tuple(X.where(X.eq(who, float(i)), a, b) for a, b in zip(x, y)) for x, y in zip(on(back(f()._limb_at(hand, False)), before), lies))
         out = [(last, lambda s: (told, 0.0)), (self.kept[WHO, 0].node, lambda s: (who, 0.0))]
-        for which, when, new in ((IN, who > .5, lies), (AT, who < .5, before)):
+        for which, when, new in ((IN, who > .5, lies), (AT, who > -1.0, before)):  # a hand that takes it goes on being where it was then
             for i, v in enumerate((*new[0], *new[1])):
                 out.append((self.kept[which, i].node, lambda s, when=when, v=v: (X.where(changed & when, v, s.value[0]), 0.0)))
+        calm = self._along(enumerate(self.hands, 1), True)[0]
+        out += [(self.kept[SEEN, i].node, lambda s, v=v: (v, 0.0)) for i, v in enumerate((*there[0], *there[1]))]
+        out += [(self.kept[OFF, i].node, lambda s, v=a - b: (v, 0.0)) for i, (a, b) in enumerate(zip(there[0], calm))]
         return out
 
     def number(self, figure, hand: str) -> int:
@@ -99,6 +113,8 @@ class Held:
             if f() is figure and h == hand:
                 return i
         self.hands.append((weakref.ref(figure), hand))
+        n = len(self.hands)
+        self.values |= {(n, k, i): ValueTracker(v) for k, vs in REST.items() for i, v in enumerate(vs)}
         for still in (False, "looks", True):  # at hand when the timeline is compiled
             figure._part(hand, still)
         for f in _FIGURES:  # who looks at it or reaches for it goes by this hand too from now on
@@ -107,6 +123,24 @@ class Held:
 
     def _value(self, *of):
         return self.values[of].node.read("value", 0)
+
+    def _has(self):
+        """The number of the hand that has it, 0 for none: whose taking is the last, if that isn't ended."""
+        who, best = 0.0, 0.0
+        for n in range(1, len(self.hands) + 1):
+            best = X.maximum(best, self._value(n, LEFT, 0))
+        for n in range(1, len(self.hands) + 1):
+            took = self._value(n, TOOK, 0)
+            who, best = X.where(took > best, float(n), who), X.maximum(best, took)
+        return who
+
+    def _last(self):
+        """The number of the hand that put it down last, 0 for none."""
+        who, best = 0.0, 0.0
+        for n in range(1, len(self.hands) + 1):
+            left = self._value(n, LEFT, 0)
+            who, best = X.where(left > best, float(n), who), X.maximum(best, left)
+        return who
 
     def _pose(self, which: str) -> tuple:
         v = [self.kept[which, i].node.read("value", 0) for i in range(7)]
@@ -125,8 +159,39 @@ class Held:
 
     def aside(self, figure, hand: str) -> tuple:
         """The same for a hand of `figure` that is put on it: of the hands that had it before this one did; what this one has done with it is apart."""
-        first = next((i for i, (f, h) in enumerate(self.hands) if f() is figure and h == hand), len(self.hands))
-        return self._along(enumerate(self.hands[:first], 1), True)
+        mine = next((n for n, (f, h) in enumerate(self.hands, 1) if f() is figure and h == hand), None)
+        when = lambda n: self.first.get(n, float("inf"))  # noqa: E731
+        others = [(n, of) for n, of in enumerate(self.hands, 1) if n != mine]
+        who, lies = self.kept[WHO, 0].node.read("value", 0), self._along([(n, of) for n, of in others if mine is None or when(n) < when(mine)], True)
+        off = tuple(self.kept[OFF, i].node.read("value", 0) for i in range(3))  # but for what its body does, which the frame before knew
+        lies = tuple(p + (o if mine is None else X.where(X.eq(who, float(mine)), 0.0, o)) for p, o in zip(lies[0], off)), lies[1]
+        for n, _ in others:
+            if mine is not None and when(n) >= when(mine):
+                lies = tuple(tuple(X.where(X.eq(who, float(n)), a, b) for a, b in zip(x, y)) for x, y in zip(self._pose(SEEN), lies))
+        return lies
+
+    def aside_now(self, figure, hand: str) -> tuple:
+        """And at this line of the script."""
+        n = self.who_now()
+        return self._told(0) if not n or self.hands[n - 1][0]() is figure and self.hands[n - 1][1] == hand else self.now(True)
+
+    def who_now(self) -> int:
+        return self._number(self._has())
+
+    @staticmethod
+    def _number(of) -> int:
+        return round(float(now([of], "a hand")[0]))
+
+    def _told(self, n: int, still=False) -> tuple:
+        """By what the acts say, how it is moved at this line of the script in the hand of a number, or for 0 where it was put down last."""
+        at = n or self._number(self._last())
+        lies = tuple(self._value(at, IN if n else AT, i) for i in range(7)) if at else _LIES
+        lies = lies[:3], lies[3:]
+        if n:
+            figure, hand = self.hands[n - 1]
+            lies = on(figure()._limb_at(hand, still), lies)
+        got = now([*lies[0], *lies[1]], "what is held")
+        return tuple(got[:3]), tuple(got[3:])
 
     def seen(self, how: tuple) -> tuple:
         """Where its middle is, being moved so: an expression."""
@@ -140,9 +205,13 @@ class Held:
 
     def now(self, still=False) -> tuple:
         """How it is moved at this line of the script."""
-        p, q = self.lies(still)
-        got = now([*p, *q], "what is held")
-        return tuple(got[:3]), tuple(got[3:])
+        if still in self.asked:  # what a hand of its holder is on goes by where the thing lay, or it would go by itself
+            return self._told(0)
+        self.asked.add(still)
+        try:
+            return self._told(self.who_now(), still)
+        finally:
+            self.asked.discard(still)
 
     def middle(self) -> np.ndarray:
         """Where its middle is at this line of the script in its own place, whatever hand has it."""
@@ -184,7 +253,10 @@ def holding(thing) -> Held:
         a, b = membership.scene_affine(thing)
         if not (np.asarray(a).dtype != object and np.allclose(a, np.eye(3)) and not any(isinstance(v, X.Expr) or abs(v) > 1e-12 for v in b)):
             raise NotImplementedError(f"{thing!r} is a part of what is moved or turned as a whole, and a hand can't take it out of that: give the hand the whole, or add the part to the scene by itself")
-    got = thing.__dict__["_lent"] = Held(thing)
+    got = Held(thing)
+    for h in thing.get_family():  # a plain group's members are read by themselves
+        if membership.owner_of(h) is None or h is thing:
+            h.__dict__["_lent"] = got
     _ANY[0] = membership.HELD[0] = True
     return got
 

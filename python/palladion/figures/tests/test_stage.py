@@ -228,7 +228,8 @@ def test_what_is_taken_on_its_way_or_by_one_who_turns_never_jumps(file, pld_ir, 
     s.play(P.Act(boy, {.5: {"right hand": {"at": (-.2, -.75, 1.3)}}}))
     rows = values(s, tmp_path, pld_ir)
     ball, cup = world(rows, "ball"), world(rows, "cup")
-    assert np.linalg.norm(np.diff(ball[:, 3, :3], 2, axis=0), axis=1).max() < .035
+    bends = np.linalg.norm(np.diff(ball[:, 3, :3], 2, axis=0), axis=1)
+    assert bends.max() < .035, (np.flatnonzero(bends > .02), bends[bends > .02], ball[70:85, 3, :3].round(3).tolist())
     assert np.linalg.norm(np.diff(cup[:, 3, :3], axis=0), axis=1).max() < .03 and np.abs(np.diff(cup[:, :3, :3], axis=0)).max() < .06
     assert np.allclose(ball[round(1.8 * FPS), 3, :3], (-.2, -.4, 1.35), atol=.01) and np.linalg.norm(cup[-1, 3, :3] - (.2, -.3, 1.15)) < .02
 
@@ -307,3 +308,27 @@ head = [["neck", 0.3], ["head", 0.7]]
     assert np.allclose(np.linalg.norm(ends[int(FPS)] - middle), .05, atol=2e-3)  # on the side of the ball that it comes from
     hoof = np.array([[float.fromhex(v) for v in r["at right hoof"]["properties"]["translation"]] for r in rows])
     assert np.allclose(hoof[-1], (-.2, -.2, .1 + it.plain.rig.bones["rightFoot"]["rest"][2, 3]), atol=1e-5)
+
+
+@pytest.mark.parametrize("order", ["giver first", "taker first"])
+@pytest.mark.parametrize("group", [False, True])
+def test_two_hand_a_thing_over_in_one_play_and_back(file, pld_ir, tmp_path, order, group):  # noqa: F811
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    boy.rotate(np.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift((-.2, -.9, 0))
+    cup = P.Box(.04, .04, .08, key="cup").move_to((-.2, -.35, 1.15))
+    thing = P.Group(cup, P.Sphere(radius=.01).move_to((-.2, -.35, 1.2))) if group else cup
+    s.add(girl, boy, thing)
+    off = np.asarray(cup.get_center()) - thing.get_center()
+    held = (-.2, -.45, 1.35)
+    gives = P.Act(girl, {.6: {"right hand": {"at": thing, "with": "wrist", "holds": thing}}, 1.2: {"right hand": {"at": held}}, 2.6: {"right hand": {"at": "right side"}}})  # who gives it goes once the other has it
+    takes = P.Act(boy, {1.8: {"right hand": {"at": thing, "with": "wrist", "by": (0, .02, 0), "holds": thing}}, 2.6: {"right hand": {"at": (-.25, -.5, 1.25)}}})
+    s.play(*(gives, takes)[::1 if order == "giver first" else -1])
+    assert np.allclose(thing.get_center(), (-.25, -.5, 1.25), atol=5e-3)
+    s.play(P.Act(girl, {.8: {"right hand": {"at": thing, "with": "wrist", "holds": thing}}, 1.6: {"right hand": {"at": (-.1, -.4, 1.3)}}}), P.Act(boy, {1.6: {"right hand": {"at": "right side"}}}))
+    s.wait(.2)
+    assert np.allclose(thing.get_center(), (-.1, -.4, 1.3), atol=5e-3)
+    at = np.array([[float.fromhex(v) for v in r["cup"]["world"][12:15]] for r in values(s, tmp_path, pld_ir)]) - off
+    gone = np.linalg.norm(np.diff(at, axis=0), axis=1)
+    assert gone.max() < .12, np.flatnonzero(gone > .12)
+    assert np.allclose(at[round(1.6 * FPS)], held, atol=5e-3) and np.allclose(at[round(2.65 * FPS)], (-.25, -.5, 1.25), atol=1e-2)
+    assert np.allclose(at[-1], (-.1, -.4, 1.3), atol=1e-2)
