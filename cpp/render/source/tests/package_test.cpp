@@ -683,7 +683,10 @@ TEST_F(PackageTest, ACardIsReadAsAPictureUnlessSomethingElseIsAskedFor) {
   p.t().root = p.frames(60);
   const auto card = p.group(0, schema::Embedding::PlanarInWorld), space = p.group();
   for (const auto above : {card, space})
-    for (int k = 0; k < 12; ++k) p.base(p.path(above, eval::test::unit_square()), P::FillOpacity, constant({0.5}));
+    for (int k = 0; k < 12; ++k) {
+      const auto square = p.path(above, eval::test::unit_square());
+      p.base(square, P::FillOpacity, constant({0.5})), p.base(square, P::StrokeOpacity, constant({0}));
+    }
   for (const auto moves : {card, space}) p.tween(moves, P::Translation, p.t().root, constant({0, 0, 0}), constant({3, 0, 0}));
   const auto package = eval::test::build(p);
   ASSERT_TRUE(package);
