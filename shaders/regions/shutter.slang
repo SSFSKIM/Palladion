@@ -528,8 +528,9 @@ void lightAlong<let whole : bool>(ViewRef r, float2 from, float2 to, out float4 
 }
 // A view's solid light at a place within a moment, where what is seen there goes on by `way`: along all of that way, so that the
 // moments' ways follow on each other. Read at the middle alone, a line narrower than the way from one moment to the next leaves
-// a comb. A short way is read as one place, by the cubic both ways.
-static const float kShortWay = 1.0;
+// a comb. A short way is read as one place, by the cubic both ways: up to a px and a half that is as near the exact picture and
+// costs half as much.
+static const float kShortWay = 1.5;
 bool longWay(float2 way) { return dot(way, way) > kShortWay * kShortWay; }
 void lightWithin(ViewRef r, float2 at, float2 way, out float4 c, out float3 d) {
     if (longWay(way)) lightAlong<false>(r, at - 0.5 * way, at + 0.5 * way, c, d);
