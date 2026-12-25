@@ -5,6 +5,7 @@
 # writes OpenColorIO's GPU code for each view below and its tables, and each composite module is
 # compiled from a wrapper that includes that code ahead of the module's source, so a config file
 # replaced under cpp/render/frame/colour/ changes the view at the next build with no code change.
+# What a video in PQ shows for a view, up to its display's peak, is the view of that name with " on PQ" (palladion/ir/look.h).
 # The views, in shader-id order (2, 3, ...): name|config (relative to the checkout, or a built-in)|
 # input colour space|display|view. A config that is a .slang file is a view written by hand, and its
 # last field the function, or with the display "light" a call for display-linear light x.
@@ -13,7 +14,10 @@ set(_pld_views
   "ACES 2.1|ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6|Linear Rec.709 (sRGB)|sRGB - Display|ACES 2.0 - SDR 100 nits (Rec.709)"
   "AgX film|cpp/render/frame/colour/agx.ocio|Linear Rec.709 (sRGB)|sRGB - Display|AgX film"
   "Khronos PBR Neutral|shaders/frame/pbr_neutral.slang|Linear Rec.709 (sRGB)|sRGB - Display|pbrNeutral"
-  "film 2|shaders/common/palladion/looks.slang|Linear Rec.709 (sRGB)|light|filmLook(toLight(x), 1.0, false)")
+  "film 2|shaders/common/palladion/looks.slang|Linear Rec.709 (sRGB)|light|filmLook(toLight(x), 1.0, false)"
+  "film 2 on PQ|shaders/common/palladion/looks.slang|Linear Rec.709 (sRGB)|light|filmLook(toLight(x), PEAK_PQ, true)"
+  "Khronos PBR Neutral on PQ|shaders/common/palladion/looks.slang|Linear Rec.709 (sRGB)|light|vividLook(toLight(x), PEAK_PQ)"
+  "AgX on PQ|shaders/common/palladion/looks.slang|Linear Rec.709 (sRGB)|light|softLook(toLight(x), PEAK_PQ)")
 
 set(_gen "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(_view_args "")

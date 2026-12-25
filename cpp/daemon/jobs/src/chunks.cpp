@@ -102,7 +102,8 @@ void require_output(const ChunkAsk& a, const std::string& by, bool cache_write) 
   if (a.bits == 8) refuse("has samples of 10 bits, not 8");
   if (by == kPresent) refuse("is the frame loop's to draw; the present renderer draws sRGB alone");
   if (cache_write) refuse("fills no frame cache, which holds the present renderer's sRGB pictures");
-  if (output != ir::OutputTransform::Pq) return;
+  // A preset without a view transform of its own shows each scene by its look, and each look has a form for PQ.
+  if (output != ir::OutputTransform::Pq || a.settings.view_transform.empty() || ir::shows_on_pq(a.settings.view_transform)) return;
   for (const ChunkPackage& p : a.packages)
     if (p.facts.light) refuse("cannot show the 3D light of " + p.file.path.string() + ": " + std::string(ir::kNoPqSceneLight));
 }

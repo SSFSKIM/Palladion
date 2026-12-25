@@ -37,6 +37,15 @@ constexpr std::string_view shown_by(std::string_view asked, schema::Look look) {
   return {};
 }
 
+// Whether a video in PQ can show light by that transform: the looks alone have a form for a display that is brighter than white.
+constexpr bool shows_on_pq(std::string_view view_transform) {
+  for (const Look& l : kLooks)
+    if (l.view_transform == view_transform) return true;
+  return false;
+}
+// That form's name in the frame pipeline's table is the transform's with this after it.
+constexpr std::string_view kOnPq = " on PQ";
+
 // "film, vivid, soft", for a message that refuses another name.
 constexpr std::string_view kLookNames = "film, vivid, soft";
 
