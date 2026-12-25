@@ -218,11 +218,21 @@ struct Step {
   Overlay overlay;
 };
 
-/// A pixel's display-linear colour by FD10: per step the backdrop parts O', W', S' weighted
-/// by q_s = (1 - b_s) / sum(1 - b_s); consecutive steps with equal overlay state form a run,
-/// whose B = mean(O') + mean(W') TM(sum S' / sum W') meets the overlay as
-/// dec(o_hat + (1 - a) enc(B)) (B itself when a = 0, dec(o_hat) when a = 1); runs are
-/// weighted by their share of the steps.
+/// One 3D sample's means over the instants of a run (root I4, "The picture at a place of the pixel"): what shows there
+/// without a look, the scene's light as it arrives, how much of the sample the scene covers, and cover times luminance.
+struct Exposure {
+  Rgb O{}, S{};
+  double W = 0, C = 0;
+  void add(const Sample&, double share);
+};
+/// The picture there: O + (1 - k) o TM(S / o) + k W TM(S / W), with o = C / luminance(S), or W where there is no light, and
+/// per channel k = clamp(O / (1 - W), 0, 1).
+Rgb place_picture(const Exposure&, const ToneMap& tm);
+
+/// A pixel's display-linear colour by FD10 and root I4: consecutive steps with equal overlay state form a run; each 3D
+/// sample has its own means over the run and its own picture, the backdrop B is their sum with the weights
+/// q_s = (1 - b_s) / sum(1 - b_s), and it meets the overlay as dec(o_hat + (1 - a) enc(B)) (B itself when a = 0,
+/// dec(o_hat) when a = 1); runs are weighted by their share of the steps.
 Rgb resolve(const std::vector<Step>& steps, const ToneMap& tm);
 
 }  // namespace palladion::reference::closedform

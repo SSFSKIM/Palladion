@@ -355,18 +355,20 @@ bool searchBehind(uint slot, float2 x, float t, inout Found f, inout uint seen) 
     }
     return told;
 }
-// A pixel's light at the moment t. Always true: what no view shows comes from beside it.
-bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
+// Adds a pixel's light at the moment t, as shutter.slang's lightAt. Always true: what no view shows comes from beside it.
+bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, float lasts, float share, float through, inout Starts starts, inout bool moved, inout Exposure sum) {
     const ViewRef r = g.views[k];
-    c = float4(0);
-    d = float3(0);
     if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
         moved = moved || any(abs(starts.here) > kStill);
+        const float interval = lasts / (r.time.z - r.time.y);
+        const Moment moment = { share, through, interval * starts.here, starts.here, past(r, t), interval, 0u, {} };
         const float2 place = at - past(r, t) * starts.here;
-        if (kind == GLASS) lightUnder(r, place, Over.Whole, {float4(0), float3(0), 1.0}, 0.0, c, d);
-        else lightOf<kind == ALONG_GLASS>(r, place, c, d);
+        const Source from = { r, kind == GLASS || kind == ALONG_GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0, true };
+        expose<kind == GLASS>(from, at, place, moment, sum);
         return true;
     }
+    float4 c = float4(0);
+    float3 d = float3(0);
     float hider;
     uint seen = k;
     Found hit = searchAll<0>(seen, tile, at, t, starts.solid, hider);
@@ -374,7 +376,7 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     if (hit.any) moved = moved || any(abs(hit.at - at) > kStill);
     else moved = moved || shownAt<0>(r, posedOf(k), int2(floor(at))).set != kNothing;
     Over over = Over.Nothing;
-    Layer layer = {float4(0), float3(0), 1.0};
+    Layer layer = noLayer();
     float near = kNone;
     if (kind == GLASS && (g.kinds[tile] & kSees) != 0u) {
         const Found on = search<1>(k, slotOf(k, 1, 0, tile), at, t, starts.glassy, hider);  // the slab of the view that is nearest
@@ -400,15 +402,15 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
             near = keptOf(max(hider, hit.z));
         }
     }
-    if (hit.any) {
-        lightOfThing<kind == GLASS>(seen, hit, over, layer, near, c, d);
-        return true;
+    if (hit.any) lightOfThing<kind == GLASS>(seen, hit, over, layer, near, c, d);
+    else {
+        // The empty background, one colour everywhere.
+        if (kTwoLights || kind == GLASS) c.xyz = float3(g.tables[0], g.tables[1], g.tables[2]);
+        if (over == Over.Found) {
+            c = layer.through * c + layer.ow;
+            d = layer.through * d + layer.s;
+        }
     }
-    // The empty background, one colour everywhere.
-    if (kTwoLights || kind == GLASS) c.xyz = float3(g.tables[0], g.tables[1], g.tables[2]);
-    if (over == Over.Found) {
-        c = layer.through * c + layer.ow;
-        d = layer.through * d + layer.s;
-    }
+    gather(sum.every, placeFrom(c, d, through, kind == GLASS), share);
     return true;
 }

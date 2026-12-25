@@ -328,8 +328,8 @@ struct FrameRenderer::Impl {
       if (detail::kOcio.table_floats) dev.writeBuffer(view_tables, 0, detail::kOcio.table, detail::kOcio.table_floats * 4);
       if (steps > 1) {
         const uint64_t bytes = uint64_t(width) * height * 16;
-        run_ow = buffer(bytes, kBufStorage, "frame.run.ow");
-        run_s = buffer(bytes, kBufStorage, "frame.run.s");
+        run_ow = buffer(4 * bytes, kBufStorage, "frame.run.ow");  // each of a pixel's four places has its own sums
+        run_s = buffer(4 * bytes, kBufStorage, "frame.run.s");
         frame_out = buffer(bytes, kBufStorage, "frame.out");
       }
       for (Slot& s : slot) {
