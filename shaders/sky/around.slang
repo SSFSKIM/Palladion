@@ -835,7 +835,7 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
             const float4 v = aroundOf(knotsOf().knot(low + on).xy);
             least = min(least, v), most = max(most, v);
         }
-        if (!even && any(most - least > g.frame->fine)) InterlockedOr(groupFine, 1u << at);
+        if (any(most - least > g.frame->fine)) InterlockedOr(groupFine, 1u << at);
         const Between o = { float3(m.ahead, m.x, m.y), m.at, m.tolerance, flat ? one.y : 0u };
         groupBetween[at] = o;
     }
@@ -1613,7 +1613,7 @@ void csKeep(uint3 id : SV_DispatchThreadID) { settle(id.xy + uint2(0u, 8u * g.pa
 // What a patch may leave out of the light, of its most in the cell: so much at a pixel, and so much by the mean square; and of
 // where the surface is open, of which a pixel's rays tell more roughly. What is left out so is grain for the most part, and a
 // patch then nearer to what is there than its pixels are.
-static const float kAtOne = .08, kAtAll = .02, kOpenAtOne = .3, kOpenAtAll = .1, kLeast = .0005;
+static const float kAtOne = -1.0, kAtAll = -1.0, kOpenAtOne = .3, kOpenAtAll = .1, kLeast = .0005;
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csCells(uint3 id : SV_DispatchThreadID) {
