@@ -10,9 +10,10 @@ A study for Phase 1 (`docs/doperpowers/specs/2026-12-05-phase1-studio-visual-cor
 2. **The owner's three kinds are 23% of what science films show.** What they leave out is mostly staging: names on parts, a picture put together as it is told, one part lit and the rest dimmed, things cut open, maps, footage.
 3. **What a viewer misses first is what the picture says:** the words, enough of the thing, and one visible thing that turns into another. Then whether the material is true, then where to look. The finer points of rendering come last, and all of them gone at once (the engine of the 48th landing) cost three of the four shots 3.5 to 5.5 of 10, less than a missing change or missing words. In the star they come first: there light and dust are what the picture says.
 4. **An author comes near two of the four shots this week with words alone,** a third with a shader of their own. Out of reach is torn, moving gas. Both of our flat stand-ins for "today" undersold the engine.
-5. **It is affordable.** Each thing that is lacking costs 0.2 to 8 ms of an L4 at 1080p, timed by itself; gas is the dearest.
-6. **Nothing was painted by an image model.** Measured data that is free to take and a few simulations of minutes brought what code can't.
-7. **A careful fake is believed.** Nobody watching tells an invented spectrum from the Sun's, so the record of what is claimed is the only guard. It has a page of its own now.
+5. **Eight moments drawn by lot in the engine all teach what they should,** by authors who had only its guide, in 20 to 45 minutes each. What they missed was matter inside bodies and one rule said once for many things, and hardly ever a lamp or a look.
+6. **It is affordable.** Each thing that is lacking costs 0.2 to 8 ms of an L4 at 1080p, timed by itself; gas is the dearest.
+7. **Nothing was painted by an image model.** Measured data that is free to take and a few simulations of minutes brought what code can't.
+8. **A careful fake is believed.** Nobody watching tells an invented spectrum from the Sun's, so the record of what is claimed is the only guard. It has a page of its own now.
 
 ## What was made
 
@@ -55,6 +56,33 @@ The owner took the four shots as samples and named architecture as what can matt
 **A reader for one form and not for another:** another moment (a field's leaf takes one, a table's doesn't, so no trail and no comet's tail from one table); uneven moments; the lens over solids; one scale from value to colour, shared by surface, copies, chart and legend; a 3D group that fades as one picture. The first is with `C5-3d-content`, the last two with `C3` and the 3D builders.
 
 **What I had thought missing and isn't:** identity across kinds of drawing (rows carry it, but for caps 2 and 5), a recipe for computed data (`@P.cached` keeps it), a state of standing back (settled, not built), a shutter and a time for each thing.
+
+## Eight moments drawn by lot
+
+The structure above was read from plans. To test it, eight moments were drawn by lot from four kinds that the shots don't hold: something opened, a diagram put together as it is told, cases side by side, two views tied to one value. Four authors made two each in the engine (the 51st landing with the finish's words), with the guide and nothing else, on the evening of 2026-12-25. Films, scenes and notes are in the study's folder under `lot/`.
+
+**All eight teach what they should,** 12 to 15 seconds each, made in 38 to 88 minutes for two. The thread that ran the trial gives the pictures 6.5 to 8 of 10; I agree from sheets and frames. The best is a square of 81 small double pendulums that split until they are a picture of all of them, with two taken out that part: 101 lines of shader. The strips under a curve needed neither shader nor 3D. "Hardly anybody missed looks or lamps. They missed matter, and relations between things."
+
+| What an author wanted to say | Authors, moments | Did instead | Where it stands |
+|---|---|---|---|
+| *This is full of liquid, warm here and cold there; this is rock in layers; there is a path of light inside* | 4, 5 | 12,919 balls, two tinted sheets, flat lines laid over a brain, a shader for the whole frame | form 1 below |
+| *All of this bends together* | 1, 1 | one displacement written into each of 16 sheets, the land, the trees, the houses, the labels | form 2 |
+| *The same rule moves the picture and the thing taken out of it* | 4, 4 | said twice, in Python and in Slang or numpy; the largest work of the trial | form 3 |
+| *Light runs along it; it leaves its way behind it, fading; lines grow out of the tip* | 3, 5 | second wires, 18 short curves a trail, curves of time | [lines in space](2026-12-25-3d-picture-study-lines.md), whose points have colour, light and share; a round tube still tells its material no place along itself |
+| *This picture, made by my rule, is a thing on the stage* | 3, 3 | an effect on the whole frame, with marks let through by their brightness | a shader as a paint, built the same day (`C3-maps`), for flat shapes |
+| *Many, each fading or shining by itself; many small drawings* | 4, 4 | shrinking in place of fading, shaders, loops of polygons | materials and opacity by row (`C5-3d-content`), drawings in rows (`C3`), both being built; a glow by row is still refused |
+| *Cut it open* | 3, 3 | everything built as already cut, or a shader | [solids cut open](../specs/2026-12-24-solids-cut-open.md), being built |
+| *They push each other, are drawn to it, hang from it* | 2, 3 | 25 to 91 lines of numpy | rows from samples took them at the first try; the solver is `P3`'s |
+
+**Three forms that were on no page.** All were put to the schema's owner the same day.
+
+1. **What a body is made of, by the place in it.** A solid here is a skin. A cut face has one colour, light inside a thing takes its numbers from the skin where it came in, a clear solid is to have one colour, and what is marched is bounded by a box and never by a mesh: four partial answers, each being built. One would serve: a body names its inside, a function of the place in it at rest and of time, which gives colour, how dense, and light sent. The cut face wears it, the walk goes from skin to skin, and formulas, rows and solvers can ask how deep a point lies in a body. A liquid's level is then a cutter that stands in the scene.
+2. **A bending said once, over everything below a group.** A group's transform is affine. A map of place, time and values that acts after whatever posed the thing would bend solids, copies, lines and the labels' anchors alike: a coast, a beating heart with its vessels and names, a membrane that closes.
+3. **One rule, read by formulas and by shaders.** A shader's field that is a formula of the shader's own arguments, and rows made by a shader that a flat drawing or a label may read.
+
+**What the trial corrects on this page.** The census table below said of diagrams put together and of two views on one value that the engine lacks nothing. That holds for flat drawings. In space, or where one of the views is a picture by rule, all of the above was missing.
+
+**What stills hide.** In a film with a shutter a number that counts showed two numbers over each other, in two films of the three that had such a counter. No still or preview has a shutter, so none shows it, and its author missed it. `incremental-animation` mends it: what changes at once is read once a frame.
 
 ## What a viewer misses
 
@@ -191,13 +219,13 @@ Films that people admire, placed by hand, have three times the depth camera, twi
 | Law in motion: field, wave, ray, orbit, 8% | 2D: all of it. 3D: formula surfaces, lines | [lines of light in space](2026-12-25-3d-picture-study-lines.md), settled |
 | Page of text, sums, bullets, 8% | typesetting, `TransformMatchingTex` | nothing |
 | Opened body, machine or ground at work, 8% | solids, glTF with rigid motion | [solids cut open](../specs/2026-12-24-solids-cut-open.md), being built; flow along a path, `C3`; [meshes that bend](../specs/2026-12-25-shapes-by-samples.md), a draft |
-| Diagram assembled as it is told, 8% | the timeline and cues tied to words | nothing in the engine; how good it looks is authoring |
+| Diagram assembled as it is told, 8% | the timeline and cues tied to words | for a flat one nothing; in space a line that knows the place along itself (above) |
 | Molecules at work, 6% | copies and rows | solid balls and copies inside copies, being built; a reader of structure files, nobody's |
 | Data or simulation over a map, globe or chart, 5% | charts, pictures on a sphere | [sampled field](../specs/2026-12-24-sampled-field.md); real borders and projections, `C3-maps` |
 | Cases side by side, 5% | several axes or groups on one screen | two *3D* views in one frame: [views](../specs/2026-12-25-views.md), settled |
 | Found pictures and footage under words, 5% | photographs | [footage](../specs/2026-12-25-footage.md), `C7` |
 | Parts named on a held picture, 5% | labels that follow a point | names that know when their part is hidden and keep clear of each other: `C3-names-in-space` |
-| Two views tied to one value, 4% | trackers and expressions, one of the SDK's strengths | nothing |
+| Two views tied to one value, 4% | trackers and expressions, one of the SDK's strengths | one rule read by formulas and by shaders, where a view is a picture by rule (above) |
 | Crowd of like things, 4% | rows and copies | a copy's own time, being built |
 | Dive into the inside, through scales, 3% | camera, two scenes and a dissolve | a view one flies through, the last step of [views](../specs/2026-12-25-views.md); a long zoom within one space (`near` and `far` are plain numbers, distance changes evenly and not by ratio) with `C4` and `C5-3d-content` |
 | Drawing locked onto the real, 2% | – | following a camera in footage: left |
@@ -213,7 +241,7 @@ Any linear field over things that stay put is a sum of fixed tables, each times 
 - **Loss was judged by agents of one model** from sheets and runs of frames. Only the owner saw the clips play. The left-out clips were judged against the first version of each target; the ends of shots 2, 3 and 4 were redrawn after that.
 - **Costs are kernels by themselves** on one card at 72 W. None ran inside the engine's frame and none on Metal.
 - **The two reports from the engine** are of builds of the day (the fiftieth's line), on cards that others were using: their times are upper bounds.
-- **The structural reading is judgement.** It was tested on what 204 moments hold, not on scenes drawn. The test, small scenes in the real engine on moments drawn by lot from kinds that the four shots don't hold, by authors who haven't read this, began on 2026-12-25.
+- **The structural reading is judgement,** tested on what 204 moments hold and on eight that were drawn. Those eight are two of each of four kinds, by authors of one model who probably carried the project's own instructions, which name none of the gaps; nobody has judged them at playing speed.
 - **Two further shots exist in words and data only,** kept back for a new author once what this page asks for is built (`P1-D8`'s table of new samples). Nobody who builds knows what they are.
 - **No sound** was made or judged.
 
