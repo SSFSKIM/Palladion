@@ -34,7 +34,7 @@ inline constexpr std::uint32_t kWearsShader = 1u << kFirstImageFrom;
 inline bool says_more(const scene::Draw3& d) {
   return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
 }
-static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::MAX) < 8);
+static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::Cut) < 8);  // those after it are not drawn yet (validate.cpp)
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {

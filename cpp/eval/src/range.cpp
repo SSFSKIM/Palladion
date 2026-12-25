@@ -1733,6 +1733,15 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::LampRadius:
     case S::PropertyId::ConeAngle:
     case S::PropertyId::ConeSoftness:
+    case S::PropertyId::LightSpecular:
+    case S::PropertyId::LightDiffuse:
+    case S::PropertyId::Specular:
+    case S::PropertyId::Coat:
+    case S::PropertyId::CoatRoughness:
+    case S::PropertyId::Anisotropy:
+    case S::PropertyId::AnisotropyTurn:
+    case S::PropertyId::Sheen:
+    case S::PropertyId::SheenRoughness:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -2076,6 +2085,15 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::LampRadius:
     case S::PropertyId::ConeAngle:
     case S::PropertyId::ConeSoftness:
+    case S::PropertyId::LightSpecular:
+    case S::PropertyId::LightDiffuse:
+    case S::PropertyId::Specular:
+    case S::PropertyId::Coat:
+    case S::PropertyId::CoatRoughness:
+    case S::PropertyId::Anisotropy:
+    case S::PropertyId::AnisotropyTurn:
+    case S::PropertyId::Sheen:
+    case S::PropertyId::SheenRoughness:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:

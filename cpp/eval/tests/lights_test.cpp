@@ -500,6 +500,23 @@ TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
   }
 }
 
+// What the schema has for later says so, whether as a value, a clip, an image or a field: nothing takes it for drawn.
+TEST(Lights, WhatNothingDrawsYetIsRefusedByName) {
+  const auto with = [](const char* says, auto&& edit) {
+    Package s;
+    stage(s);
+    const auto surface = std::uint32_t(std::find_if(s.t().nodes.begin(), s.t().nodes.end(), [](const auto& n) { return n->kind.type == S::NodeKind::Surface; }) - s.t().nodes.begin());
+    edit(s, surface, *s.t().nodes[surface]->kind.AsSurface());
+    const std::string said = refusal(s);
+    EXPECT_NE(said.find(says), std::string::npos) << says << "\n  said: " << said;
+  };
+  with("states coat, which nothing draws yet", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.base(n, P::Coat, constant({1})); });
+  with("states sheen, which nothing draws yet", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.tween(n, P::Sheen, s.frames(30), constant({0, 0, 0}), constant({1, 1, 1})); });
+  with("states light_specular, which nothing draws yet", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::LightSpecular, constant({0})); });
+  with("is a strand of hair", [](Package&, std::uint32_t, S::SurfaceT& x) { x.strand = true; });
+  with("lights_others", [](Package&, std::uint32_t, S::SurfaceT& x) { x.lights_others = false; });
+}
+
 TEST(Lights, APanelThatItsParentsShearIsRefusedAndOneThatTheyTurnIsNot) {
   for (const int by : {0, 1, 2}) {  // nothing, an uneven scale, a skew
     const bool sheared = by != 0;

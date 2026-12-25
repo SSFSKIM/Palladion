@@ -137,6 +137,25 @@ class Prop:
         return fn
 
 
+class _Later:
+    """What a package can state (package.fbs) and nothing draws yet: refused by name, for a word that is taken and shows
+    nothing misleads. Whoever draws it puts its Prop here instead."""
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, node, owner=None):
+        if node is None:
+            return self
+        raise AttributeError(self._says(node))
+
+    def __set__(self, node, value):
+        raise TypeError(self._says(node))
+
+    def _says(self, node) -> str:
+        return f"{type(node).__name__}.{self.name}: nothing draws this yet"
+
+
 class LightColor(Prop):
     """A light's colour, stored linear. A colour as the rest of the SDK takes one (`P.BLUE`, "#58C4DD", a mix of
     two) is converted; three plain numbers are linear already, and may go beyond 1."""
@@ -2110,6 +2129,8 @@ class Surface(Node):
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
+    specular, coat, coat_roughness, anisotropy, anisotropy_turn = _Later(), _Later(), _Later(), _Later(), _Later()
+    sheen, sheen_roughness, strand, scale_tilt, lights_others = _Later(), _Later(), _Later(), _Later(), _Later()
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
@@ -2322,6 +2343,7 @@ class Light(Node):
     radius = Prop(P.LampRadius, 1)
     cone = Prop(P.ConeAngle, 1)
     softness = Prop(P.ConeSoftness, 1)
+    specular, diffuse = _Later(), _Later()
     horizon = SkySide(P.HorizonColor, _horizon)
     ground = SkySide(P.GroundColor, lambda over: [0.15 * (c + h) for c, h in zip(over, _horizon(over), strict=True)])
 

@@ -476,7 +476,9 @@ struct Draw3 {
 const Hash& sky_box();
 inline bool shows_sky(const Draw3& d) { return d.kind == Draw3::Kind::Mesh && d.mesh == sky_box(); }
 /// Whether an image cuts holes into it: whether a ray passes is then asked where it meets the surface.
-inline bool has_holes(const Draw3& d) { return !d.maps.empty() && d.maps.back().kind == schema::SurfaceMapKind::Cut; }
+inline bool has_holes(const Draw3& d) {
+  return std::any_of(d.maps.begin(), d.maps.end(), [](const SurfaceMap& m) { return m.kind == schema::SurfaceMapKind::Cut; });
+}
 
 /// A stretch of a list's leaves, with the pieces of the list (hashes.h, C) that lie whole in it where they are made
 /// once for many lists: of leaves [begin, end), which are none where no piece was made.
