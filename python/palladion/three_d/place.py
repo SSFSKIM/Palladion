@@ -53,13 +53,13 @@ def seen_from(v, azimuth, home) -> tuple:
 
 
 # -- the pace of a way that comes nearer ---------------------------------------------------------------
-def nearing(a, b):
+def nearing(a, b, least=1e-3):
     """The logarithm of how many times as far as `a` the distance `b` is. One that follows a value may come to nothing, and
-    counts as a thousandth of the other at the least."""
+    counts as `least` of the other then."""
     if is_expr(b):
-        b = X.maximum(b, mul(1e-3, a))
+        b = X.maximum(b, mul(least, a))
     if is_expr(a):
-        a = X.maximum(a, mul(1e-12, b))
+        a = X.maximum(a, mul(min(least, 1e-12), b))
     return ratio(lambda x, y: X.log(X.lift(x) / y), b, a)
 
 

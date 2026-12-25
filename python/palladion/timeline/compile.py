@@ -158,20 +158,20 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
         with core.compiling(also=also, last=last), \
                 contextlib.nullcontext() if at is None else deferring():
             from palladion import light
+            from palladion.timeline import view as view_of_scene
             from palladion.paint import edge, grain
             from palladion.mobject.effects import gather, settle_shadows
 
             light.place(core, compiler)
             edge.place(core, compiler)
+            view_of_scene.prepare(scene, compiler)
             compiler.compile()
 
             settle_shadows(core)
             light.settle(core)
             edge.settle(core)
             grain.settle(core)
-            from .view import emit
-
-            emit(scene, compiler)
+            view_of_scene.emit(scene, compiler)
             if "lens" in compiler.__dict__:
                 compiler.lens.bind_live_boxes()
             if compiler.traces():  # after the camera and the lens have settled every read's node and frame
@@ -189,6 +189,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             if "lens" in compiler.__dict__:
                 compiler.lens.close()
             _REPLACEMENTS.reset(replaced)
+        scene.__dict__.pop("_frame_stated", None)
         scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
 

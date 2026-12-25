@@ -24,3 +24,8 @@ fix = "One finish for a scene, at its root, with finite numbers: scene.camera.se
 severity = "error"
 summary = "A drawing fixed to the frame blends with the picture in a way that the finish does not have: it lies over the finished picture, and only a normal blend and plus do."
 fix = "Take its blend mode away, or do not fix it to the frame (fix_in_frame), and it lies under the finish."
+
+[FRAME_SIZE_INVALID]
+severity = "error"
+summary = "The 2D camera's frame has no size at a moment: its width and height follow a value, and that is 0, negative or no number there."
+fix = "Keep the value above 0 (X.maximum(value, 1e-3)), or have the frame follow it for a part of the scene alone: frame.animate.set(width=...) goes back to a number."

@@ -302,6 +302,8 @@ class Writer {
   bool effects_finite() const { return effects_finite_; }
   /// The name of a number of the scene's finish that is none at the frame's start, or nothing.
   const std::string& finish_fault() const { return finish_fault_; }
+  /// What is wrong with the size of the camera's frame at the first step where something is (eval::frame_size_fault), or nothing.
+  const std::string& frame_size_fault() const { return frame_size_fault_; }
 
  private:
   static constexpr std::size_t kResident = std::size_t(-1);  // a scene index: the resident scene
@@ -624,7 +626,7 @@ class Writer {
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening
   bool effects_finite_ = true;
   std::optional<eval::FinishNumbers> finish_;  // at the opening
-  std::string finish_fault_;
+  std::string finish_fault_, frame_size_fault_;
   std::optional<eval::LightSteps> light_;  // a frame that shows3_: its light, step by step
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
   std::vector<std::uint32_t> chain_;  // exact_values' scratch: a node and its ancestors below the group

@@ -30,6 +30,7 @@ from palladion.plot.camera import CameraFrame
 from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 from palladion.timeline.animation import Animation, Change
+from palladion.timeline.order import as_they_start, may_overlap
 
 from . import finish
 from . import place as L
@@ -362,7 +363,7 @@ class Camera(FrameCamera, Mobject):
     def _have_come(self, came) -> None:
         from palladion.timeline.view import frame_height, frame_of
 
-        first = frame_of(self._scene)[1] / frame_height(self._scene)
+        first = _at_start(frame_of(self._scene)[1]) / frame_height(self._scene)
         self._came.node.value = add(came, self._plane() * (first - 1.0 / self._glass().read("scale", 0))), 0.0
 
     def _stated_base(self, t):
@@ -746,7 +747,7 @@ class Camera(FrameCamera, Mobject):
         now = {id(t): None if is_expr(v) else v for t, v in zip(
             [*self._values.values(), *self._target], [*values.values(), *starts], strict=True)}
         came = 0.0
-        moves, order = self._by_start(moves)
+        moves, order = as_they_start(moves, self._scene.timeline, self._scene.core)
         for i, m in enumerate(moves):
             if order is not None and any(not by and any(k._moves(t) and not order.ends_by(k, m) for k in moves[:i])
                                          for t, (_, by) in m._ends.items()):
@@ -794,7 +795,7 @@ class Camera(FrameCamera, Mobject):
 
     def _came_to(self, moves) -> float | None:
         """`_came_by` of one."""
-        moves, order = self._by_start(moves)
+        moves, order = as_they_start(moves, self._scene.timeline, self._scene.core)
         if order is not None and any(not order.ends_by(k, m) for i, m in enumerate(moves) for k in moves[:i]):
             return None
         first = self._pose(self._levelled_base)
@@ -853,21 +854,6 @@ class Camera(FrameCamera, Mobject):
                     "is known only as the film plays: give the camera the thing itself, `camera.focus = x`",
                     self._said.get("focus", self._said.get("sharp_between")))
 
-    def _by_start(self, moves) -> tuple:
-        """`moves` as they start, those that start together as they are written; and the order of the timeline, None where
-        each is over before the next."""
-        from palladion.timeline.order import Order
-
-        if not self._overlap(moves):
-            return moves, None
-        order, out = Order(self._scene.timeline, self._scene.core), []
-        for m in moves:
-            at = len(out)
-            while at and order.apart(m, out[at - 1]):
-                at -= 1
-            out.insert(at, m)
-        return out, order
-
     def _join(self) -> list:
         """Has moves of the camera that overlap go together as those of any object do (`timeline/moves.py` on it), and a value
         of the lens that goes over to a value which changes go on following it.
@@ -886,7 +872,7 @@ class Camera(FrameCamera, Mobject):
                 m._shares = {}
             own.add(id(m._shares))
             m._held, m._kept = [], {}
-        moves, order = self._by_start(moves)
+        moves, order = as_they_start(moves, self._scene.timeline, self._scene.core)
         if placed := self._is_placed(moves):
             self._go_by_course(moves, order)
         far, nearing = self._values["distance"], {}  # by the move: how it brings the camera nearer (`place.nearing`)
@@ -941,17 +927,7 @@ class Camera(FrameCamera, Mobject):
         return None if placed else [*went.values()]
 
     def _overlap(self, moves) -> bool:
-        """Whether two of `moves` may go on at once: they are in one play, and not in turn."""
-        from palladion.timeline.animation import Sequential, held
-
-        among = set(map(id, moves))
-
-        def at_once(it) -> bool:
-            inner = held(it)
-            return sum(any(id(x) in among for x in _all(i)) for i in inner) > 1 and not isinstance(it, Sequential) or any(
-                map(at_once, inner))
-
-        return len(moves) > 1 and self._scene.timeline is not None and at_once(self._scene.timeline)
+        return may_overlap(moves, self._scene.timeline)
 
     def _without_layers(self, root) -> None:
         """Refuses what acts on nothing in a scene none of which stands in the world."""
