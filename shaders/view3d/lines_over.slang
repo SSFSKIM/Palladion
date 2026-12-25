@@ -26,7 +26,7 @@ LineSpot lineAt(uint which, int2 p) {
     const float4 m = seen->more[which].Load(int3(p, 0));
     if (m.a <= 0.0) return o;
     const float4 l = seen->light[which].Load(int3(p, 0));
-    o.light = l.rgb, o.cover = min(l.a, 1.0), o.area = min(m.a, 1.0);
+    o.light = min(l.rgb, 65504.0), o.cover = min(l.a, 1.0), o.area = min(m.a, 1.0);
     o.high = clamp(m.x / m.a, 1.0, 2.0), o.much = max(m.y / m.a, 1e-3);
     AirHead* air = viewAir();
     o.away = max(m.z / m.a, 1e-6);

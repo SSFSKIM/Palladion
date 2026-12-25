@@ -19,7 +19,7 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
-enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kOpacity, kMoves, kSheer, kFrom };  // parameters
+enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kOpacity, kMoves, kSheer, kAnswers, kFrom };  // parameters
 constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest;
 
 // shared_rays.slang's.
@@ -61,7 +61,7 @@ const std::vector<Step>& steps() {
         {"rest", "csRest", kList, rest},
         {"rest_through", "csRest", kList + 12, rest, true},
         {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}},
-        {"alone", "csAlone", kList + 4, with(keys, {{Tiles, Read, true}, {Seen, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}})},
+        {"alone", "csAlone", kList + 4, with(keys, {{S, Read}, {Tiles, Read, true}, {Seen, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}})},
         {"own", "csOwn", kList, own},
         {"own_through", "csOwn", kList + kOwnThrough, own, true},
         {"across", "csAcross", kList + 8, with(keys, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Between, Write}, {Light, Read}, {Rest, Read}})},
@@ -166,6 +166,7 @@ constexpr float kClear = .8f;     // glass that lets by this much or more is ask
 constexpr U kGlassRays = 4;       // by a surface that asks for itself
 bool some_glass(const Node& n) { return n.params[kSheer].u != 0; }
 bool some_moves(const Node& n) { return n.params[kMoves].hash != ir::Hash{}; }
+bool some_answer(const Node& n) { return n.params[kAnswers].hash != ir::Hash{}; }
 U variant(const Node& n) { return U(some_glass(n)) + 2 * U(some_moves(n)); }  // of variants()
 std::vector<std::shared_ptr<const gpu::ShaderModule>> variants() { return {shaders::shared_rays(), shaders::shared_rays_glass(), shaders::shared_rays_moves(), shaders::shared_rays_glass_moves()}; }
 const view3d::FrameData& view_of(const void* frame) {
@@ -177,10 +178,11 @@ const view3d::FrameData& view_of(const void* frame) {
 A values_room(const Node& n, const void* frame) {
   const auto& d = *regions::FrameContext::from(frame).description;
   const std::vector<U> lamps = asked_of(*d.scene3, n).lamps;
-  const bool some = lights_some(*d.scene3, lamps);
-  const std::size_t chunks = some || some_moves(n) ? view3d::chunk_draws(view_of(frame)).size() : 0;
+  const bool some = lights_some(*d.scene3, lamps), answer = some_answer(n);
+  const std::size_t chunks = some || answer || some_moves(n) ? view3d::chunk_draws(view_of(frame)).size() : 0;
   return sizeof(Frame) + (insides(*d.scene3, lamps).empty() ? 0 : insides_bytes(d.scene3->draw_count)) + (some ? (4 * chunks + 15) / 16 * 16 : 0) +
-         after_bytes(some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, some_moves(n) ? movers(d, n.params[kStep].u) : Movers{}, some_moves(n) ? chunks : 0);
+         after_bytes(some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, some_moves(n) ? movers(d, n.params[kStep].u) : Movers{}, some_moves(n) ? chunks : 0) +
+         (answer ? answers_bytes(chunks) : 0);
 }
 
 Sizes sizes(const SizeContext& c) {
@@ -233,6 +235,10 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
     const std::vector<U> lights = lights_of(*d.scene3, a.lamps, view3d::chunk_draws(view));
     f.reach = U(sizeof f + more), more += (4 * lights.size() + 15) / 16 * 16;
     std::memcpy(c.stream[0].data() + f.reach, lights.data(), 4 * lights.size());
+  }
+  if (some_answer(n)) {
+    f.answers = U(sizeof f + more);
+    more += put_answers(answering(*d.scene3), view3d::chunk_draws(view), c.stream[0].data() + f.answers);
   }
   std::memcpy(c.stream[0].data(), &f, sizeof f);
   return sizeof f + more;
@@ -438,6 +444,8 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
     if (m.copies && (scenes.empty() || !scenes[0].copies)) throw std::invalid_argument("shadows: copies that move, and no node that says where");
     if (m.copies) copies.push_back(Input::of(*scenes[0].copies));
   }
+  ir::Hash answers{};
+  if (const std::vector<U> draws = answering(*d.scene3); !draws.empty()) answers = hash_of(draws.data(), draws.size() * sizeof(U));
   if (taken && taken->shares.size() != nodes.size()) throw std::invalid_argument("shadows: a second view of other lamps than the first");
   std::vector<NodeRef> out;
   for (U node = 0; node < nodes.size(); ++node) {
@@ -464,7 +472,8 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
       for (const U bits : lights) values.push_back(std::uint8_t(bits));
     }
     std::vector<Value> params{Value::of(hash_of(values.data(), values.size())), Value::of(through),
-                              Value::u32(node * kNodeLamps), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::of(moving), Value::boolean(through != ir::Hash{})};
+                              Value::u32(node * kNodeLamps), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::of(moving), Value::boolean(through != ir::Hash{}),
+                              Value::of(answers)};
     if (!taken) {
       out.push_back(b.add(kLampSharesKind, std::move(params), {{Input::of(surfaces)}, asked, copies}));
       continue;
@@ -538,6 +547,7 @@ void register_shadows(Registry& r) {
   param("lamps", ParamType::Hash), param("through", ParamType::Hash), param("first", ParamType::U32), param("step", ParamType::U32);
   param("whole", ParamType::Bool), param("opacity", ParamType::F32), param("moves", ParamType::Hash);
   param("sheer", ParamType::Bool), k.params.back().shape = true;
+  param("answers", ParamType::Hash);
   k.output = as_port(0);  // as large as the surfaces
   // Its records lie where the surfaces' product has its own, which another making of the same surfaces may order in
   // another way: the two are read together, so this one is not kept for a frame that would make the surfaces again.
@@ -557,7 +567,7 @@ void register_shadows(Registry& r) {
     i.id = group_of(asked);
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
+    i.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
     auto& x = i.exec;
     x.modules = variants();
     for (const U moves : {0u, 2u})
@@ -573,7 +583,7 @@ void register_shadows(Registry& r) {
     again.id = group_of(asked);
     again.classes = {gpu::DeviceClass::VulkanCore};
     again.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    again.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm}, {view3d::kSurfacesForm}, {kLampSharesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
+    again.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {kLampSharesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
     auto& y = again.exec;
     y.modules = variants();
     y.modules.insert(y.modules.begin(), shaders::from_first());

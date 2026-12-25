@@ -23,6 +23,7 @@
 // the build writes, which defines both and includes the build's view_transforms.slang (OpenColorIO's
 // GPU code for each view, shaders/frame/CMakeLists.txt) ahead of the module.
 #pragma once
+#include "../common/palladion/light_colour.slang"
 #include "../tier1/half16.slang"
 
 #define COMPOSITE_ONE 0   // the step of a one-step frame: the target written
@@ -97,6 +98,7 @@ float3 toneMap(float3 x) {
     return float3(0);
 #else
     uint v = gC.u.view.x;
+    x = fromLight(x);
     if (v == kViewReinhardW4) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
     if (v >= kViewOcioFirst) return srgbDecode(ocioViewTransform(v, x));
     return float3(0);  // kViewNone: only a frame whose W' is 0 at every pixel runs without one

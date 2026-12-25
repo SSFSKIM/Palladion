@@ -207,6 +207,7 @@ bool visit_backdrop(const scene::FrameDescription& f, const schema::PresetSettin
   if (!s.densities.empty()) return false;  // what the air shows anywhere follows from every thing's depth there
   if (!s.lines.empty()) return false;      // where they are is known on the GPU alone
   const bool camera = !held(f.view->steps);
+  if (s.picture && (!s.picture->value.steps.empty() || (camera && s.picture->seen))) return false;  // it lies behind everything
   const auto& cards = f.scene3->cards;
   // Refusals first: they cost nothing, projection does.
   bool moves = false;

@@ -180,7 +180,7 @@ def _window(window, what: str) -> tuple:
 class Haze(InTheAir):
     """Mist over the whole scene: what is `half_at` metres from the camera is half hidden, twice as far three quarters. With
     `height` it lies on the ground at `floor` and thins above it, to a third at that height. Unless it has a `color` it has the
-    scene's background, so that things fade into the distance; it may follow a value, and `half_at` too."""
+    scene's background, or the light at the horizon of a sky's picture behind it, so that things fade into the distance; it may follow a value, and `half_at` too."""
 
     def __init__(self, half_at=40, color=None, *, floor=None, height=None, opacity=None, unlit: bool = False, key: str | None = None):
         what = type(self).__name__

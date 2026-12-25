@@ -53,17 +53,31 @@ struct LineSlid {
     float arc[2];         // and how far along itself that is, from its first end
     float stay;           // 1 where it keeps to its own place, since the line turns too much on the way
     float whole[2];       // from its first end to its last
-    uint draw;
+    uint draw;            // with LINE_ROUND, where its line's last row is joined to its first
 };
+static const uint LINE_ROUND = 1u << 31;
 
 LineCamera* lineCameras(LinesHead* h) { return (LineCamera*)((uint*)h + h->camerasAt); }
 LineDraw* lineDraws(LinesHead* h) { return (LineDraw*)((uint*)h + h->drawsAt); }
 LineStep* lineSteps(LinesHead* h) { return (LineStep*)((uint*)h + h->stepsAt); }
 LinePoint* linePoints(LinesHead* h) { return (LinePoint*)((uint*)h + h->pointsAt); }
 LineSlid* lineSlid(LinesHead* h) { return (LineSlid*)((uint*)h + h->slidAt); }
+LineDraw lineDraw(LinesHead* h, LineSlid s) { return lineDraws(h)[s.draw & ~LINE_ROUND]; }
+bool lineRound(LineSlid s) { return (s.draw & LINE_ROUND) != 0u; }
 
 float3 v3(float a[3]) { return float3(a[0], a[1], a[2]); }
 float2 v2(float a[2]) { return float2(a[0], a[1]); }
 float3 mapped(float4 m[3], float3 p) { return float3(dot(m[0], float4(p, 1.0)), dot(m[1], float4(p, 1.0)), dot(m[2], float4(p, 1.0))); }
 // Where in the view something is seen.
 float2 pixelOf(LinesHead* h, float3 p) { return h->middle + (h->perspective != 0u ? p.xy / p.z : p.xy); }
+// How long a straight piece is before the camera, px: what goes behind it ends at the nearest distance that is seen.
+float pieceLength(LinesHead* h, float3 a, float3 b, float near) {
+    if (a.z < near && b.z < near) return 0.0;
+    if (a.z < near) a = lerp(b, a, (b.z - near) / (b.z - a.z));
+    if (b.z < near) b = lerp(a, b, (a.z - near) / (a.z - b.z));
+    return min(distance(pixelOf(h, a), pixelOf(h, b)), 65536.0);
+}
+// Between two ends of a straight piece, at the distances a and b: how far along its picture a share of it is, and the share of
+// it that is as far along the picture.
+float inPicture(LinesHead* h, float share, float a, float b) { return h->perspective != 0u ? share * b / lerp(a, b, share) : share; }
+float inSpace(LinesHead* h, float share, float a, float b) { return h->perspective != 0u ? share * a / lerp(b, a, share) : share; }

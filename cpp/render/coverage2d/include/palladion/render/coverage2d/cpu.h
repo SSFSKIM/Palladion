@@ -5,6 +5,7 @@
 #include <memory>
 #include <mutex>
 
+#include "palladion/ir/resource_fn.h"
 #include "palladion/render/coverage2d/groups.h"
 #include "palladion/render/coverage2d/outline.h"
 #include "palladion/render/coverage2d/record.h"
@@ -134,7 +135,7 @@ class CpuExecutor {
 
 // Synchronous lookup in immutable, pinned package data. No loop calls.
 // The lookup and its captures must remain valid across overlapping steps.
-using CpuResources = std::function<std::span<const uint8_t>(const ir::Hash&)>;
+using CpuResources = ir::ResourceFn;
 
 // Optional diagnostic, written only by the invocation which actually
 // builds. A tile task is not an interruption point of the calling sizes.

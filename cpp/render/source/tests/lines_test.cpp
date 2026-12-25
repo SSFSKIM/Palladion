@@ -72,6 +72,9 @@ struct Strand {
   double most_smear = 0, blur = 1;
   std::vector<double> ids = {}, widths = {}, along = {};
   std::vector<D3> colours = {};  // of each row, linear, times `colour`
+  std::vector<double> alphas = {}, lights = {}, shown = {};  // of each row: beside its colour, times its light, and 0 where it is not there
+  bool encoded = false;          // `colours` are written as encoded ones, which mix as such
+  D3 off{};                      // its rows are counted from there, where its node stands
 };
 /// Where a Copies puts what it copies: turned about z, as large, and there.
 struct Copy {
@@ -169,7 +172,8 @@ struct Drawing : eval::test::Rows {
       column(t, "at", Kind::Place, 3, S::ColumnSource::Sampled);
       for (const auto* v : {&l.from, l.to.empty() ? &l.from : &l.to}) {
         std::vector<double> flat;
-        for (const D3& x : *v) flat.insert(flat.end(), x.begin(), x.end());
+        for (const D3& x : *v)
+          for (std::size_t i = 0; i < 3; ++i) flat.push_back(x[i] - l.off[i]);
         samples(t, {flat});
       }
     }
@@ -182,10 +186,15 @@ struct Drawing : eval::test::Rows {
     if (!l.along.empty()) k.along = next(), constants(t, "s", Kind::Number, 1, singles(l.along));
     if (!l.colours.empty()) {
       std::vector<float> flat;
-      for (const D3& c : l.colours)
-        for (const double x : c) flat.push_back(float(x));
-      k.color = next(), constants(t, "c", Kind::Light, 3, flat);
+      for (std::size_t r = 0; r < rows; ++r) {
+        for (const double x : l.colours[r]) flat.push_back(float(l.encoded ? srgb(x) : x));
+        if (!l.alphas.empty()) flat.push_back(float(l.alphas[r]));
+      }
+      k.color = next(), constants(t, "c", l.encoded ? Kind::Color : Kind::Light, l.alphas.empty() ? 3 : 4, flat);
     }
+    if (!l.lights.empty()) k.light = next(), constants(t, "l", Kind::Number, 1, singles(l.lights));
+    if (!l.shown.empty()) k.shown = next(), constants(t, "is", Kind::Number, 1, singles(l.shown));
+    if (l.off != D3{}) base(line, P::Translation, constant({l.off[0], l.off[1], l.off[2]}));
     k.dots = l.dots, k.closed = l.closed, k.covers = l.covers, k.cap = l.cap, k.most_smear = l.most_smear;
     k.width_in = l.thick ? S::LineWidth::Space : S::LineWidth::Frame;
     base(line, P::StrokeWidth, constant({l.thick ? l.px : l.px * 8 / s.shape.height}));
@@ -231,6 +240,7 @@ struct Point {
 struct Piece {
   U strand, a, b, line;
   double la = 0, lb = 0;  // how far along its line, of 1, for the part that is there
+  bool round = false;     // the line has no ends
 };
 std::vector<Piece> pieces_of(const Shot& s) {
   std::vector<Piece> out;
@@ -240,12 +250,19 @@ std::vector<Piece> pieces_of(const Shot& s) {
     const U n = U(l.from.size());
     for (U first = 0; first < n;) {
       U last = first;
-      while (last + 1 < n && !l.dots && (l.ids.empty() || l.ids[last + 1] == l.ids[first])) ++last;
-      const double all = std::max(last - first + (l.closed ? 1 : 0), 1u);
+      const auto one = [&](U i) { return i < n && (l.ids.empty() || l.ids[i] == l.ids[first]); };
+      const auto there = [&](U i) { return l.shown.empty() || l.shown[i] != 0; };
+      if (!there(first)) {
+        ++first;
+        continue;
+      }
+      while (!l.dots && one(last + 1) && there(last + 1)) ++last;
+      const bool round = l.closed && !one(last + 1) && (first == 0 || !one(first - 1));  // all of its rows are there
+      const double all = std::max(last - first + (round ? 1 : 0), 1u);
       const auto along = [&](U i) { return l.along.empty() ? (i - first) / all : l.along[i]; };
-      for (U i = first; i < last; ++i) out.push_back({k, i, i + 1, line, along(i), along(i + 1)});
+      for (U i = first; i < last; ++i) out.push_back({k, i, i + 1, line, along(i), along(i + 1), round});
       if (first == last) out.push_back({k, first, first, line, 0, 1});
-      else if (l.closed) out.push_back({k, last, first, line, along(last), 1});
+      else if (round) out.push_back({k, last, first, line, along(last), 1, true});
       first = last + 1, ++line;
     }
   }
@@ -307,7 +324,7 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
   // How opaque a line is that covers is a share of the picture (root I4), as is, of one that is shown, how much thinner than a pixel
   // it is: so that many of the places see it whole and the others not at all. Before what is shown alone that makes no difference.
   const bool light = s.mist > 0 || std::ranges::any_of(s.strands, &Strand::light) || std::ranges::any_of(s.panels, &Panel::lit);
-  const bool sifts = light && std::ranges::any_of(s.strands, [](const Strand& l) { return l.covers && (l.opacity < 1 || !l.light); });
+  const bool sifts = light && std::ranges::any_of(s.strands, [](const Strand& l) { return l.covers && (l.opacity < 1 || !l.light || !l.alphas.empty()); });
   const U many = sifts ? 400 : 100;
   std::vector<D3> places(many);
   for (U k = 0; k < many; ++k) places[k] = {std::fmod(.5 + k * .8191725133961645, 1.), std::fmod(.5 + k * .6710436067037893, 1.), std::fmod(.5 + k * .5497004779019703, 1.)};
@@ -351,35 +368,61 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
             const Piece& p = pieces[j];
             const Strand& l = s.strands[p.strand];
             Point a = now[k].rows[p.strand][p.a], b = now[k].rows[p.strand][p.b];
-            if (a.at[2] < kNear) a = cut(a, b);
-            else if (b.at[2] < kNear) b = cut(b, a);
+            double pa = 0, pb = 1;  // the part between the two rows that lies before the camera
+            if (a.at[2] < kNear) pa = (kNear - a.at[2]) / (b.at[2] - a.at[2]), a = cut(a, b);
+            else if (b.at[2] < kNear) pb = 1 - (kNear - b.at[2]) / (a.at[2] - b.at[2]), b = cut(b, a);
+            // Evenly in space is not evenly in the picture.
+            const auto drawn = [&](double v) {
+              const double t = std::clamp((v - pa) / (pb - pa), 0., 1.);
+              return t * b.at[2] / (a.at[2] + (b.at[2] - a.at[2]) * t);
+            };
             const D2 d{b.at[0] - a.at[0], b.at[1] - a.at[1]}, e{X - a.at[0], Y - a.at[1]};
             const double q = d[0] * d[0] + d[1] * d[1], raw = q > 1e-12 ? (e[0] * d[0] + e[1] * d[1]) / q : 0;
             // Which part of the piece is there.
             const double upto = l.part[1] + l.grows * (s.steps == 1 ? 0 : (k + .5) / instants);
             const double lo = p.a == p.b ? 0 : std::clamp((l.part[0] - p.la) / (p.lb - p.la), 0., 1.), hi = p.a == p.b ? 1 : std::clamp((upto - p.la) / (p.lb - p.la), 0., 1.);
-            if (hi <= lo) continue;
-            const double u = std::clamp(raw, lo, hi), w = a.w + (b.w - a.w) * u, wide = std::max(w, 1.);
-            const bool begins = !l.closed && lo > 0 || (p.a == p.b) || (!l.closed && lo == 0 && l.part[0] <= p.la && (p.a == 0 || (j > 0 && pieces[j - 1].line != p.line)));
-            const bool ends = !l.closed && hi < 1 || (p.a == p.b) || (!l.closed && (j + 1 == pieces.size() || pieces[j + 1].line != p.line));
+            const double from = p.a == p.b ? 0 : drawn(lo), to = p.a == p.b ? 1 : drawn(hi);
+            if (to <= from) continue;
+            const double u = std::clamp(raw, from, to), w = a.w + (b.w - a.w) * u, wide = std::max(w, 1.);
+            const bool begins = !p.round && lo > 0 || (p.a == p.b) || (!p.round && lo == 0 && l.part[0] <= p.la && (j == 0 || pieces[j - 1].line != p.line));
+            const bool ends = !p.round && hi < 1 || (p.a == p.b) || (!p.round && (j + 1 == pieces.size() || pieces[j + 1].line != p.line));
             double ex = e[0] - u * d[0], ey = e[1] - u * d[1];
-            if (l.cap != S::LineCap::Round && p.a != p.b && raw != u && (raw < lo ? begins : ends)) {
+            if (l.cap != S::LineCap::Round && p.a != p.b && raw != u && (raw < from ? begins : ends)) {
               const double len = std::sqrt(q), past = std::fabs(raw - u) * len;
               if (past > (l.cap == S::LineCap::Butt ? 0 : wide / 2)) continue;
               ex -= (raw - u) * d[0], ey -= (raw - u) * d[1];
             }
             if (ex * ex + ey * ey > wide * wide / 4) continue;
             const double z = 1 / ((1 - u) / a.at[2] + u / b.at[2]);
-            const D3 ca = l.colours.empty() ? D3{1, 1, 1} : l.colours[p.a], cb = l.colours.empty() ? D3{1, 1, 1} : l.colours[p.b];
-            D3 c = mix(ca, cb, u);
-            for (int i = 0; i < 3; ++i) c[i] *= l.colour[i] * (l.light ? exposure : 1);
-            // Where a line crosses itself it is there twice, and where it bends it isn't.
-            const auto it = std::ranges::find_if(hits, [&](const Hit& h) { return h.line == p.line && (h.to + 1 == j || (l.closed && p.b == 0 && pieces[h.from].a == 0)); });
+            const double v = pa + (pb - pa) * u * a.at[2] / (b.at[2] + (a.at[2] - b.at[2]) * u);
+            const auto between = [&](const std::vector<double>& of) { return of.empty() ? 1 : of[p.a] + (of[p.b] - of[p.a]) * v; };
+            const double alpha = between(l.alphas), sends = between(l.lights);
+            D3 c{1, 1, 1};
+            if (!l.colours.empty())
+              for (int i = 0; i < 3; ++i) {
+                const double ca = l.colours[p.a][i], cb = l.colours[p.b][i];
+                if (l.encoded) c[i] = linear(srgb(ca) + (srgb(cb) - srgb(ca)) * v);
+                else if (l.alphas.empty()) c[i] = ca + (cb - ca) * v;
+                else c[i] = alpha > 0 ? (ca * l.alphas[p.a] * (1 - v) + cb * l.alphas[p.b] * v) / alpha : ca;
+              }
+            for (int i = 0; i < 3; ++i) c[i] *= l.colour[i] * (l.light ? exposure * sends : 1);
+            // Where a line crosses itself, or goes back the way it came, it is there twice, and where it bends it isn't.
+            const auto back = [&](U first, U second) {
+              const auto way = [&](const Piece& x) {
+                const auto &n = now[k].rows[x.strand][x.a].at, &m = now[k].rows[x.strand][x.b].at;
+                const double far = std::max(std::hypot(m[0] - n[0], m[1] - n[1]), 1e-9);
+                return D2{(m[0] - n[0]) / far, (m[1] - n[1]) / far};
+              };
+              const D2 n = way(pieces[first]), m = way(pieces[second]);
+              return std::hypot(n[0], n[1]) > .5 && std::hypot(m[0], m[1]) > .5 && std::hypot(n[0] + m[0], n[1] + m[1]) < .02;
+            };
+            const auto it = std::ranges::find_if(hits, [&](const Hit& h) { return h.line == p.line && ((h.to + 1 == j && !back(h.to, j)) || (p.round && p.b == pieces[h.from].a)); });
             const bool dot_ = p.a == p.b;
             const double thin = (w / wide) * (dot_ ? w / wide : 1);
-            double a_ = l.opacity * thin;
+            const double opacity = l.opacity * alpha;
+            double a_ = opacity * thin;
             if (sifts && l.covers) {
-              if (std::fmod(place[2] + p.line * .6180339887498949, 1.) >= (l.light ? l.opacity : a_)) continue;
+              if (std::fmod(place[2] + p.line * .6180339887498949, 1.) >= (l.light ? opacity : a_)) continue;
               a_ = l.light ? thin : 1;
             }
             Hit h{z - .5 * w * z / f, p.line, &l, c, a_, j, j};
@@ -799,6 +842,101 @@ TEST_F(LinesOnTheGpu, PastTheCameraAndTheEdges) {
   near.from = {{-.2, -.3, 8.6}, {.15, .05, 7}, {.3, .5, 2}};
   s.strands.push_back(near);
   EXPECT_LT(against(s, "edges").mean, 4);
+}
+
+/// The same from the other end, whose first row the camera never sees; and one that comes from behind it far to the side, whose
+/// picture is longer than any length that is counted.
+TEST_F(LinesOnTheGpu, FromBehindTheCamera) {
+  Shot s;
+  const auto line = [&](D3 a, D3 b, U rows, double px, D3 colour) -> Strand& {
+    Strand l{.px = px, .colour = colour};
+    for (U k = 0; k < rows; ++k) l.from.push_back(mix(a, b, double(k) / (rows - 1)));
+    return s.strands.emplace_back(l);
+  };
+  line({1.5, .8, 14}, {-1, -.6, 0}, 2, 1.5, {.9, .9, .9});
+  line({-1.3, 1, 13}, {1, -.8, 2}, 40, 1, {.9, .5, .2});
+  line({110, -1.5, 9.6}, {-3, -2, -1}, 2, 2, {.3, .8, .4});
+  line({-3, 2.5, -1}, {110, 1.8, 9.6}, 2, 2, {.3, .5, .9});
+  Strand& part = line({-1.2, .2, 11}, {-2.5, 2.2, -6}, 2, 3, {.9, .3, .6});  // cut where it is and where it isn't seen
+  part.part = {.1, .6}, part.colours = {{1, 0, 0}, {.1, 1, .4}};
+  Strand& ring = line({}, {1, 0, 0}, 40, 2, {.7, .7, .2});  // about the camera
+  ring.closed = true;
+  for (U k = 0; k < 40; ++k) ring.from[k] = {4 * std::cos(2 * kPi * k / 40), -1.2 + .3 * std::cos(2 * kPi * k / 40), kEye + 4 * std::sin(2 * kPi * k / 40)};
+  EXPECT_LT(against(s, "from-behind").mean, 4);
+}
+
+/// Two rows are enough for a straight line, however far it goes away: solids hide it where it is behind them, and what it has at
+/// its two ends, and which part of it is there, goes evenly in space.
+TEST_F(LinesOnTheGpu, FarAwayFromOneRowToTheNext) {
+  Shot s;
+  const auto post = [&](double x, double z) { s.panels.push_back({{x, -2.5, z}, {.5, 0, 0}, {0, 5, 0}, {.25, .1 + .05 * std::fmod(std::fabs(z), 5), .3}}); };
+  for (U k = 0; k < 7; ++k) post(-3.4 + 1.05 * k, 5.5 - 2.3 * k);
+  for (U k = 0; k < 6; ++k) {
+    Strand l{.px = 2, .colour = {.95, .85, .6}};
+    l.from = {{-3.2, -1.9 + .75 * k, 6}, {3.6, -1.9 + .75 * k, -10}};
+    if (k % 3 == 1) l.colours = {{1, .1, .1}, {.1, .2, 1}};
+    if (k % 3 == 2) l.part = {.15, .55};
+    s.strands.push_back(l);
+  }
+  EXPECT_LT(against(s, "far-away").mean, 5);
+}
+
+TEST_F(LinesOnTheGpu, FarFromWhereTheirRowsAreCounted) {
+  for (const bool copies : {false, true}) {
+    Shot s;
+    Strand l = copies ? Strand{.px = .05, .thick = true} : curl(s.shape, 60, 45, 34, 90, 1.5);
+    for (U k = 0; copies && k < 30; ++k) l.from.push_back({std::cos(.4 * k) * (.2 + .02 * k), std::sin(.4 * k) * (.2 + .02 * k), .03 * k});
+    l.off = {5000.25, -700.5, 90};
+    s.strands.push_back(l);
+    if (copies)
+      for (U k = 0; k < 4; ++k) s.copies.push_back({{-2.7 + 1.8 * k, .4 * std::sin(1.1 * k), 0}, .7 * k, 1});
+    EXPECT_LT(against(s, copies ? "far-from-0-copies" : "far-from-0").mean, 4);
+  }
+}
+
+/// What a row has beside its place: light by a number and a colour in either form, and one that fades with its light.
+TEST_F(LinesOnTheGpu, BetweenTwoRowsEachColumnGoesAsItsKindDoes) {
+  Shot s;
+  for (U k = 0; k < 8; ++k) {
+    Strand l{.px = 3, .colour = {5, 4, 3}, .light = true};
+    const double y = 7 + 10.7 * k;
+    l.from = {seen_at(s.shape, 10, y, 9), seen_at(s.shape, 150, y + 4, 9)};
+    if (k < 6) l.colours = {{1, .1, .02}, {.05, .2, 1}};
+    if (k % 2 == 0) l.lights = {0, 1.5};
+    l.encoded = k == 0 || k == 1 || k == 4;
+    if (k > 3 && k < 6) l.alphas = {1, 0};
+    if (k == 4) l.colours = {{1, .1, .02}, {0, 0, 0}};
+    if (k == 5) l.colours = {{1, .4, .02}, {0, 0, 0}};
+    l.covers = k != 3 && k != 5;
+    s.strands.push_back(l);
+  }
+  EXPECT_LT(against(s, "columns").mean, 5);
+}
+
+/// Back the way it came, twice at one place, and rings that a row is missing of or that are there in part.
+TEST_F(LinesOnTheGpu, OddRows) {
+  Shot s;
+  const auto at = [&](double x, double y) { return seen_at(s.shape, x, y, 9); };
+  const auto ring = [&](double x, double y, double px) {
+    Strand l{.px = px, .colour = {.4, .8, .9}};
+    l.closed = true;
+    for (U k = 0; k < 12; ++k) l.from.push_back(at(x + 14 * std::cos(2 * kPi * k / 12), y + 14 * std::sin(2 * kPi * k / 12)));
+    return l;
+  };
+  for (const auto& [y, px] : {std::pair{8., 2.}, {18., 5.}}) {
+    Strand l{.px = px, .colour = {.9, .7, .3}};
+    l.from = {at(60, y), at(90, y), at(10, y + 1), at(50, y + 1)};
+    s.strands.push_back(l);
+  }
+  Strand twice{.px = 8, .colour = {.9, .4, .3}};
+  twice.opacity = .5, twice.from = {at(100, 8), at(120, 22), at(120, 22), at(120, 22), at(150, 10)};
+  s.strands.push_back(twice);
+  Strand missing = ring(22, 45, 2), first = ring(60, 45, 2), some = ring(98, 45, 7), late = ring(136, 45, 7);
+  missing.shown.assign(12, 1), missing.shown[5] = 0;
+  first.shown.assign(12, 1), first.shown[0] = 0;
+  some.part = {0, .6}, some.opacity = .6, late.part = {.4, 1}, late.opacity = .6;
+  s.strands.insert(s.strands.end(), {missing, first, some, late});
+  EXPECT_LT(against(s, "odd-rows").mean, 6);
 }
 
 TEST_F(LinesOnTheGpu, OfCopies) {
