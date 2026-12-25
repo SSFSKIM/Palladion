@@ -754,7 +754,7 @@ struct CpuExecutor::Impl {
         re.e = ei;
         re.clo = int16_t(std::clamp<int64_t>(lo.whole - (lo.rest == 0), -1, 16));
         re.chi = int16_t(std::clamp<int64_t>(hi.whole, -1, 16));
-        at = to;
+        if (e.dy != 0) at = to;  // one along the row's border lies in both rows, all of it
         {
           const int ca = std::max<int>(re.clo, 0), cb = std::min<int>(re.chi, 15);
           if (ca <= cb) tb[r] |= ((1u << (cb - ca + 1)) - 1) << ca;
