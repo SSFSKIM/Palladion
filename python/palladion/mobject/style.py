@@ -777,6 +777,30 @@ class StyleMixin:
                 s.set_blend(mode)
         return self
 
+    def set_brightness(self, brightness):
+        """How strong the light of what it draws is: 1 its colours as they are, .5 dimmed by half, and above 1 light that shines:
+        a flame, a spark, a line that glows where it crosses another (`blend="plus"`). It multiplies light as lamps and cameras
+        do, so 2 is twice the light and not twice the number of a colour. Above 1 is for what stands in the world (`at_distance`),
+        and for what lies flat on the frame where the camera has a finish (`scene.camera.set(bloom=1)`); without one a flat
+        drawing has no light over white, and the build refuses the number. In a plain group each member is given it, and an
+        arrow's tip with its shaft; what is a drawing of its own (a layer, axes, an equation) has it over what its parts have."""
+        from .effects import _number
+
+        brightness = _number("a brightness", brightness)
+        _guard_family(self)
+        if self.node is not None:
+            self._set_number("brightness", brightness)
+        if self.node is None or not self._owns_members():  # the parts of an owner lie under its node
+            for s in self._submobjects:
+                s.set_brightness(brightness)
+        return self
+
+    def get_brightness(self):
+        """Its own (`set_brightness`), not what a group that holds it adds; a plain group's is its first member's."""
+        if self.node is None and self._submobjects:
+            return self._submobjects[0].get_brightness()
+        return 1.0 if self.node is None else self._get_number("brightness")
+
     def set_sheen(self, factor, direction=None, family: bool = True):
         if factor:
             raise NotImplementedError("set_sheen is not in the package: write the light it adds as a gradient, "

@@ -198,6 +198,32 @@ Program::Split Program::split() const {
   return out;
 }
 
+bool Program::chooses() const {
+  return std::any_of(nodes_.begin(), nodes_.end(), [&](const Node& n) {
+    return n.op == ExprOp::Select && nodes_[operands_[n.first]].op == ExprOp::Read;
+  });
+}
+
+std::vector<char> Program::reads_taken(std::span<const double> reads) const {
+  std::vector<char> out(reads.size(), 0), seen(nodes_.size(), 0);
+  std::vector<std::uint32_t> stack(outputs_.begin(), outputs_.end());
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (seen[x]) continue;
+    seen[x] = 1;
+    const Node& n = nodes_[x];
+    if (n.op == ExprOp::Read) out[n.index] = 1;
+    const std::uint32_t* of = operands_.data() + n.first;
+    if (n.op == ExprOp::Select && nodes_[of[0]].op == ExprOp::Read) {
+      stack.push_back(of[0]), stack.push_back(of[reads[nodes_[of[0]].index] != 0 ? 1 : 2]);
+      continue;
+    }
+    stack.insert(stack.end(), of, of + n.count);
+  }
+  return out;
+}
+
 void Program::keep(std::span<const char> kept) {
   std::vector<std::uint32_t> at(nodes_.size(), kNone), operands;
   std::vector<std::vector<std::uint32_t>> bodies;
