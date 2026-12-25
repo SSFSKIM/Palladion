@@ -12,10 +12,10 @@ class Ways(Study):
     def build(s, most=env('MOST', 16384), S=env('SPOTS', 8), walks=env('WALKS', 96), M=env('ROW', 96), spacing=env('SPACING', .5)):
         """Places and rows of every thing with a medium."""
         os.makedirs(f'{ROOT}/kept', exist_ok=True); s.K = K = []; at = {}
-        for i in s.media: T = s.S.things[i]; k = at[i] = kept.Kept(s, i, spacing * float(np.median(T.mfp)), most, S, walks, M, env('RELIEF', 1) > 0) if T.same is None else kept.copied(at[T.same], i, *T.pose); K.append(k)
+        for i in s.media: T = s.S.things[i]; k = at[i] = kept.Kept(s, i, spacing * float(np.median(T.mfp)), most, S, walks, M, env('RELIEF', 1) > 0, env('SEEN', 1) > 0) if T.same is None else kept.copied(at[T.same], i, *T.pose); K.append(k)
         s.np_ = np.cumsum([0] + [k.n for k in K]); s.S_ = S; s.M = M; s.walks = walks; cells, inc, cb = [], [], 0; pl = np.zeros(s.np_[-1], dtype=[('rest', '<f4', 3), ('obj', '<u4'), ('n', '<f4', 3), ('area', '<f4'), ('c', '<f4', 3), ('pad', '<f4')]); sp = np.zeros((s.np_[-1] * S, 4), np.uint32)
         for k, a in zip(K, s.np_):
-            q = pl[a:a + k.n]; q['rest'], q['obj'], q['n'], q['area'], q['c'] = k.P, k.i, k.N, k.area, k.colour; side = float(np.median(k.r)) * 1.2; q['pad'] = k.r * s.READ * 1.25; h, o, m = kept.grid(k.P, q['pad'].astype(float), side); h[:, 0] += sum(map(len, inc)); cells.append(h); inc.append((o + a).astype(np.uint32)); z = sp[a * S:(a + k.n) * S]; z[:, 0] = k.st.ravel() + s.nf[k.i]; z[:, 1:3] = k.sb.reshape(-1, 2).astype(np.float32).view(np.uint32)
+            q = pl[a:a + k.n]; q['rest'], q['obj'], q['n'], q['area'], q['c'] = k.P, k.i, k.N, k.area, k.colour; side = float(np.median(k.r[k.seen])) * 1.2; q['pad'] = k.r * s.READ * 1.25; h, o, m = kept.grid(k.P, q['pad'].astype(float), side, k.seen); h[:, 0] += sum(map(len, inc)); cells.append(h); inc.append((o + a).astype(np.uint32)); z = sp[a * S:(a + k.n) * S]; z[:, 0] = k.st.ravel() + s.nf[k.i]; z[:, 1:3] = k.sb.reshape(-1, 2).astype(np.float32).view(np.uint32)
             s.objs[k.i, 5] = [a, k.n, side, cb]; s.objs[k.i, 6, 3] = bits(m); k.side, k.m, k.cb = side, m, cb; cb += m
         s.g.update(places=s.buf(pl, 48), cells=s.buf(np.concatenate(cells), 8), inCell=s.buf(np.concatenate(inc), 4), spotsAt=s.buf(sp, 16)); s.pl = pl; s.groups()
     def groups(s):

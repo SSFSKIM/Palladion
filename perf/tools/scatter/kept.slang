@@ -8,8 +8,12 @@ StructuredBuffer<uint4> spotsAt;     // triangle, barycentrics as floats, lamp p
 uint cellOf(int3 q, uint m) { uint3 u = uint3(q); return ((u.x * 73856093u) ^ (u.y * 19349663u) ^ (u.z * 83492791u)) & (m - 1); }
 // P.a of these kernels: x: surfaces; b: x cell side, y cells, z spots a place, w first place of the thing
 uint nearestPlace(float3 rest, float3 n, uint first, float side, uint m, uint cellBase) {
-    uint2 h = cells[cellBase + cellOf(int3(floor(rest / side)), m)]; float best = 1e30; uint at = 0xffffffff;
-    for (uint k = 0; k < h.y; ++k) { uint j = inCell[h.x + k]; float3 d = places[j].rest - rest; float q = places[j].reach, r = dot(d, d) + (1 - dot(places[j].n, n)) * q * q * .14; if (r < best) { best = r; at = j; } }
+    float best = 1e30; uint at = 0xffffffff;
+    for (uint z = 0; z < 2; ++z) {  // places that no camera sees stand further apart, in cells of their own
+        uint2 h = cells[cellBase + (z == 0 ? cellOf(int3(floor(rest / side)), m) : (cellOf(int3(floor(rest / (side * 6))), m) ^ (0x5bd1e995u & (m - 1))))];
+        for (uint k = 0; k < h.y; ++k) { uint j = inCell[h.x + k]; float3 d = places[j].rest - rest; float q = places[j].reach, r = (dot(d, d) + (1 - dot(places[j].n, n)) * q * q * .14) / (q * q); if (r < best) { best = r; at = j; } }
+        if (best < .6) return at;
+    }
     return at;
 }
 #ifdef BUILD
