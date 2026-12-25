@@ -57,7 +57,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     for (std::size_t k = 0; k < v.steps.size(); ++k) {
       const auto part = [&](double by) { const double x = by * double(k + 1); return s.jitter * float(x - std::floor(x) - .5); };
       const float x = part(.7548776662466927), y = part(.5698402909980532);
-      auto& m = v.steps[k].view;
+      auto& m = v.steps[k].view_from_world;
       for (std::size_t c = 0; c < 4; ++c) {
         const float a = m[4 * c], e = m[4 * c + 1], z = m[4 * c + 2];
         m[4 * c] = a - x * z, m[4 * c + 1] = e - y * z, m[4 * c + 2] = z + x * a + y * e;

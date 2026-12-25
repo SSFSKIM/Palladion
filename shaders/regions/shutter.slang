@@ -130,13 +130,15 @@ struct LookupPush {
     uint which;     // the list (listOf)
     OverlayRef* overlays;
     uint* varied;   // the pixels where the steps' overlays differ, as the hidden ones are listed
+#ifdef HIDES
+    float2* about;  // for a slice after another of each 8 x 8 pixels the least and the most depth
+#endif
 #ifdef CODES
     DescriptorHandle<Texture2D<float4>> picture;  // csCodes'
 #else
     DescriptorHandle<RWTexture2D<float4>> picture;
 #endif
 #ifdef HIDES
-    float2* about;  // for a slice after another of each 8 x 8 pixels the least and the most depth
     DescriptorHandle<RWTexture2D<float2>> then;  // two slices beside one another, and two below; then the glass'
 #endif
 };

@@ -59,7 +59,6 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
     }
     Ask ask{.width = c.shot.width, .height = c.shot.height, .steps = steps, .two_views = how == How::OneView, .wide = how == How::OneView, .lit = true};
     ask.pools = {{"nodes", A(c.shot.width) * c.shot.height * 64}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", 4 * A(c.shot.width) * c.shot.height}};
-    std::optional<NodeRef> copied;
     ask.more = [&](const auto& d, const auto&, TestStore& store, regions::Producers& producers, TodayRoots& roots) {
       const auto works = rows::works_of(*d->scene3);
       if (works.empty()) return;

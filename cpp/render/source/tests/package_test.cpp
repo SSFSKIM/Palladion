@@ -26,10 +26,13 @@
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/crowd.h"
 #include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
+#include "table_build.h"
 
 namespace palladion::render::source::test {
 namespace {
@@ -440,9 +443,10 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   EXPECT_EQ(recycled, 8u) << declined;
 }
 
-// Frame 0's refusal, and the kinds of its graph's nodes, by a source on a device with rays or without.
+// Frame 0's refusal, and the kinds of its graph's nodes, by a source on a device with rays or without. `blurred`: under a shutter, where
+// one view may be enough for all of it.
 std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, gpu::DeviceClass c, bool rays,
-                                                       const std::function<void(schema::PresetT&)>& change = {}) {
+                                                       const std::function<void(schema::PresetT&)>& change = {}, bool blurred = false) {
   p.t().root = p.frames(1);
   auto package = eval::test::build(p);
   if (!package) return {"no package", {}};
@@ -451,16 +455,18 @@ std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, g
   auto device = gpu::trace::TraceDevice::running(c);
   loop::Engine engine(*device, {});
   Parts parts;
-  parts.rays = rays;
+  parts.rays = rays, parts.two_views = blurred;
   const auto registry = make_registry(c, parts);
   auto facts = gpu::trace::factsFor(c);
   facts.rays.enabled = rays;
   std::string why;
   auto input = graph::builtin_preset("preview", *registry).value();
+  if (blurred) input.settings->shutter_steps = 8;
   if (change) change(input);
   auto resolved = graph::resolve_preset(input, *registry, c, facts, &why);
   EXPECT_TRUE(resolved) << why;
-  PackageSource source(shared, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), engine.residents());
+  PackageSource source(shared, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), engine.residents(),
+                       {.outputs = {graph::OutputKind::Rgba8}, .two_views = blurred});
   const auto frame = source.describe(0, 0);
   std::set<std::string> kinds;
   if (frame->graph)
@@ -485,6 +491,54 @@ TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   const auto [mac, there] = graph_of(p, gpu::DeviceClass::AppleTile, false);
   EXPECT_EQ(mac, "");
   EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
+}
+
+// Copies of a flat picture that lets light through are laid on one view of a blurred frame, with what hides and parts them taken along
+// its own motion where anything moves. Of a frame with copies of something else, and of a sharp one, each step has them in it.
+TEST_F(PackageTest, CopiesOfAFlatPictureAreLaidOnOneView) {
+  struct Leaves : eval::test::Rows {
+    Leaves(bool moves, bool pane, bool solid, schema::Projection seen) {
+      camera(0, seen);
+      const auto rows = table(2);
+      column(rows, "at", eval::test::Kind::Place, 3, schema::ColumnSource::Sampled);
+      for (int k = 0; k < 2; ++k) samples(rows, {{0, 0, moves ? .1 * k : 0, 1, 1, 0}});
+      schema::CopiesT c;
+      c.table = rows, c.place = 0;
+      schema::NodeKindUnion u;
+      u.Set(std::move(c));
+      const auto copies = add(std::move(u), 0, "Copies");
+      const auto leaf = square(copies);
+      base(leaf, schema::PropertyId::Opacity, eval::test::constant({.5}));
+      if (solid) mesh(copies);
+      mesh(0);
+      if (pane) base(square(0), schema::PropertyId::Opacity, eval::test::constant({.5}));
+    }
+    std::uint32_t square(std::uint32_t parent) {
+      const auto node = mesh(parent);
+      auto& m = *pkg->composition->nodes[node]->kind.AsSurface()->source.AsMeshResource();
+      m.data = std::make_unique<schema::ResourceRef>(ref(eval::test::mesh_data({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}, {0, 1, 2, 0, 2, 3})));
+      return node;
+    }
+  };
+  const auto of = [&](bool moves, bool pane, bool solid = false, bool blurred = true, schema::Projection seen = schema::Projection::Perspective) {
+    Leaves p(moves, pane, solid, seen);
+    const auto [refusal, nodes] = graph_of(p, cls, false, {}, blurred);
+    EXPECT_EQ(refusal, "");
+    EXPECT_EQ(nodes.contains(view3d::kCrowdList), nodes.contains(view3d::crowd_kind(false, false)) || nodes.contains(view3d::crowd_kind(false, true)));
+    return nodes;
+  };
+  for (const bool moves : {false, true})
+    for (const bool pane : {false, true}) {
+      const auto nodes = of(moves, pane);
+      EXPECT_TRUE(nodes.contains(view3d::crowd_kind(false, pane))) << moves << pane;
+      EXPECT_TRUE(nodes.contains(view3d::kShutterLookup)) << moves << pane;
+      EXPECT_EQ(nodes.contains(view3d::kCrowdHides), moves) << pane;
+      EXPECT_FALSE(nodes.contains(view3d::kCopies)) << moves << pane;
+    }
+  for (const auto& nodes : {of(true, false, true), of(true, false, false, false), of(true, false, false, true, schema::Projection::Orthographic)}) {
+    EXPECT_FALSE(nodes.contains(view3d::kCrowdList));
+    EXPECT_TRUE(nodes.contains(view3d::kCopies));
+  }
 }
 
 // A sharp frame's view has its edges cleaned on Vulkan, unless the preset asks for the samples as they are; a Mac's not.

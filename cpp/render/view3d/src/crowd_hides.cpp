@@ -22,8 +22,8 @@ enum Slot : U { Motions, Values, Refs };
 enum Pass : U { Views, Hides };
 
 struct HidesPush {
-  Push lookup;
-  Address about = 0, then = 0;
+  Push lookup;  // whose `picture` the kernel calls `about`
+  Address none = 0, then = 0;
 };
 static_assert(sizeof(HidesPush) == 128);
 
@@ -99,7 +99,7 @@ void record(RecordContext& c) {
     HidesPush p;
     p.lookup.params = by.address(SlotRef::own(Values)), p.lookup.views = refs;
     p.lookup.lists = by.address(need(ViewLists)), p.lookup.kinds = by.address(need(ViewKinds));
-    p.about = by.address(out(HidesAbout)), p.then = by.handle(out(HidesThen));
+    p.lookup.picture = by.address(out(HidesAbout)), p.then = by.handle(out(HidesThen));
     e->dispatch(c.pipelines[Hides], &p, sizeof p, (f.width() + 7) / 8, (f.height() + 7) / 8);
   }
   e->end();

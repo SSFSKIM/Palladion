@@ -77,7 +77,20 @@ TEST(TileClass, TheListsAreThoseThatTheNodesDrawFrom) {
         EXPECT_EQ(listOf(kOverCards, kind, bare), kind);
       }
   EXPECT_EQ(lists.size(), tile_sort::lists({.glass = true, .cards = true}));
-  EXPECT_LT(*lists.rbegin(), kTileLists);
+  EXPECT_LT(*lists.rbegin(), kCrowdLists);
+  // Behind them those of the tiles with copies of flat pictures, which take whatever else such a tile is.
+  EXPECT_EQ(kCrowdLists, tile_sort::kCrowdLists);
+  for (const bool glass : {false, true}) {
+    std::set<uint> crowds;
+    for (uint kind = 0; kind < COVERED; ++kind)
+      if (glass || (kind != GLASS && kind != ALONG_GLASS)) crowds.insert(crowdListOf(kind));
+    EXPECT_EQ(crowds.size(), tile_sort::Has({.glass = glass, .crowd = true}).crowds());
+    EXPECT_EQ(*crowds.begin(), kCrowdLists);
+    EXPECT_EQ(*crowds.rbegin(), kCrowdLists + crowds.size() - 1);
+    EXPECT_LT(*crowds.rbegin(), kTileLists);
+  }
+  EXPECT_EQ(crowdListOf(STILL), kCrowdLists);
+  EXPECT_NE(crowdListOf(ALONG), crowdListOf(STILL));
   // Those that a frame can't have a tile in are not drawn from: without an overlay, or where one keeps a record of every pixel.
   EXPECT_EQ(tile_sort::lists({}), 8u);
   EXPECT_EQ(tile_sort::lists({.laden = false}), 4u);
