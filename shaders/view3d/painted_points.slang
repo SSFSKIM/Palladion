@@ -126,7 +126,8 @@ Varied variedAt(Lit* lit, ShareChanges* c, int2 p, Surface s, LitSpot spot) {
 // lies, for the first's kSecondWord. `named`: as arrivingAt has it.
 uint writeSecond(ShareChanges* c, uint* points, uint* first, Arriving at, Varied v, uint named, uint lamps) {
     if (v.lamp == kNoLamp || v.more() <= 0.0) return 0u;
-    const uint place = c->taken->add(1u);
+    uint place;
+    InterlockedAdd(c->taken[0], 1u, place);
     if (place >= c->secondRoom) return 0u;  // the frame is drawn again
     const uint word = c->seconds + place * kSecondStride;
     uint* to = points + word;

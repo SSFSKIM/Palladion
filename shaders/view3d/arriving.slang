@@ -52,7 +52,7 @@ struct ShareChange { uint2* rest; DescriptorHandle<Texture2D<uint2>> first; };
 struct ShareChanges {
     uint room, nodes;          // words of every `rest`, by two; how many of `part`
     uint seconds, secondRoom;  // where the records begin, in words from the first point; how many there may be
-    Atomic<uint>* taken;       // and how many there would be
+    uint* taken;               // and how many there would be
     ShareChange part[8];       // LampShares' order
     uint2 of(uint node, int2 p, Surface s) { return s.index == kFirstSurface ? part[node].first.Load(int3(p, 0)) : s.index < room ? part[node].rest[s.index] : uint2(0u); }
 };
