@@ -456,6 +456,8 @@ struct Draw3 {
   bool body = false;
   std::uint32_t joint = 0;
   std::optional<Vec3> cut_color;
+  /// Its mesh is likely this frame's alone, a cut face's: no work is worth it that pays off over many frames. In no hash.
+  bool fleeting = false;
   std::uint32_t entity = 0;
 };
 /// Whether an image or a cutter cuts holes into it: whether a ray passes is then asked where it meets the surface.

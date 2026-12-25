@@ -235,6 +235,19 @@ TEST(Faces, OverlappingShellsAreOneBody) {
   EXPECT_NEAR(area(cut(Shape::HalfSpace, plane, {{&both, placed(1)}}), 0, plane), 1.5, 1e-6);
 }
 
+TEST(Faces, ABallWhoseMiddleLiesInASideOrACorner) {
+  // Straight in the cube, so that outlines go right through the poles of the ball's charts.
+  for (const double size : {.3, .5, .8})
+    for (int x = -1; x <= 1; ++x)
+      for (int y = -1; y <= 1; ++y)
+        for (int z = -1; z <= 1; ++z)
+          for (const double turn : {0., kPi / 4}) {
+            const Affine ball_at = placed(size, {x * .5, y * .5, z * .5}, turn);
+            const double share = 1. / (1 << (std::abs(x) + std::abs(y) + std::abs(z)));
+            EXPECT_NEAR(area(cut(Shape::Ball, ball_at, {{&cube(), placed(1)}}), 0, ball_at), kPi * size * size * share, 3e-3) << size << " " << x << " " << y << " " << z << " " << turn;
+          }
+}
+
 /// Every edge of a face is shared by two triangles, or lies on the body's skin: no crack.
 TEST(Faces, HasNoCracksWithinAChart) {
   std::mt19937 rng(3);

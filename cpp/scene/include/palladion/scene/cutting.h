@@ -20,6 +20,9 @@ const auto& step_of(const T& all, std::size_t step) {
   return all[all.size() == 1 ? 0 : step];
 }
 
+/// Whether two places in a cutter are one, but for what binary32 matrices are off by.
+bool same_place(const CutterPlace&, const CutterPlace&);
+
 /// Whether a cutter moves in a body that it cuts while the shutter is open, so that the body's cut faces are others at each
 /// step. Then two moments don't tell what lies between them.
 bool cutters_slide(const FrameDescription&);

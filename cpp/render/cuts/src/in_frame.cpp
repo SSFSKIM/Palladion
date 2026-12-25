@@ -195,7 +195,7 @@ Affine settled(const Affine& m, const Grid& g) {
   const auto [size, far] = g;
   if (!(size > 0) || !(far > 0)) return o;
   const auto on = [](double v, double step) { return std::round(v / step) * step; };
-  const double turn = std::exp2(std::floor(std::log2(far)) - 21), way = std::exp2(std::floor(std::log2(size)) - 21);
+  const double turn = std::exp2(std::floor(std::log2(far)) - 18), way = std::exp2(std::floor(std::log2(size)) - 18);
   for (std::size_t k = 0; k < 9; ++k) o[k] = on(m[k], turn);
   for (std::size_t k = 9; k < 12; ++k) o[k] = on(m[k], way);
   return o;
@@ -342,6 +342,27 @@ struct Faced::Impl {
     return {(*d.cut_color)[0] * strength, (*d.cut_color)[1] * strength, (*d.cut_color)[2] * strength};
   }
 
+  struct Whole {  // a body: the draw that says how its faces look, and all that bound it, that one the first
+    std::vector<U> draws;
+  };
+  /// Whether a body that the cutter cuts lies otherwise in it, or in another of its cutters, or has another shape, at some step.
+  static bool slides(const scene::Scene3& s, const scene::Cutter& cutter, std::span<const U> cut, std::span<const Whole> wholes, std::size_t steps) {
+    const auto moves = [&](const scene::Cutter& in, const Draw3& w) {
+      const auto first = scene::into_cutter(in, w, 0);
+      for (std::size_t k = 1; k < steps; ++k) {
+        const auto now = scene::into_cutter(in, w, k);
+        if (now.has_value() != first.has_value() || (now && !scene::same_place(*first, *now))) return true;
+      }
+      return false;
+    };
+    for (const U n : cut)
+      for (const U i : wholes[n].draws) {
+        const Draw3& w = s.draw(i);
+        if (w.kind == Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count) return true;
+        if (moves(cutter, w) || std::ranges::any_of(w.cut_by, [&](U c) { return moves(s.cutters[c], w); })) return true;
+      }
+    return false;
+  }
   struct Added {
     std::shared_ptr<const scene::Run3> run;
     std::vector<U> of;  // for each face the draw that it belongs to
@@ -349,9 +370,6 @@ struct Faced::Impl {
   };
   Added add(const scene::FrameDescription& d, const ResourceFn& resources, U height, const PointsFn& points) {
     const scene::Scene3& s = *d.scene3;
-    struct Whole {  // a body: the draw that says how its faces look, and all that bound it, that one the first
-      std::vector<U> draws;
-    };
     std::vector<Whole> wholes;
     std::map<U, std::size_t> joints;
     const auto each_cut = [&](auto&& f) {
@@ -419,7 +437,9 @@ struct Faced::Impl {
         }
       std::vector<Face> found;
       std::vector<std::pair<ir::Hash, std::shared_ptr<const Meshes>>> had;
-      for (std::size_t k = 0; k < all; ++k) {
+      // Where nothing slides in the shutter one face serves all of it, made where they lie at the first step.
+      const std::size_t made_at = slides(s, cutter, cut[c], wholes, all) ? all : 1;
+      for (std::size_t k = 0; k < made_at; ++k) {
         std::vector<Part> parts;
         std::vector<U> which;
         for (const U n : cut[c]) {
@@ -478,6 +498,9 @@ struct Faced::Impl {
           else same->at.push_back(k);
         }
       }
+      if (made_at == 1)
+        for (Face& f : found)
+          for (std::size_t k = 1; k < all; ++k) f.at.push_back(k);
       for (const Face& f : found) {
         const Draw3& w = s.draw(f.draw);
         Draw3& face = draws.emplace_back();
@@ -495,7 +518,7 @@ struct Faced::Impl {
         face.material.roughness = w.material.roughness, face.material.metalness = w.material.metalness;
         face.material.emission = glow(w, resources);
         face.translucent = w.translucent, face.glass = w.glass, face.domain = w.domain;
-        face.double_sided = w.translucent, face.casts_shadows = w.casts_shadows, face.entity = w.entity;
+        face.double_sided = w.translucent, face.casts_shadows = w.casts_shadows, face.entity = w.entity, face.fleeting = true;
         out.of.push_back(f.draw), out.brings.push_back(f.mesh);
       }
     }

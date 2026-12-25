@@ -35,15 +35,16 @@ std::optional<CutterPlace> into_cutter(const Cutter& cutter, const Draw3& draw, 
   return std::ranges::all_of(o, [](double v) { return std::isfinite(v); }) ? std::optional(o) : std::nullopt;
 }
 
+bool same_place(const CutterPlace& a, const CutterPlace& b) {
+  double size = 0, off = 0, away = 0;
+  for (std::size_t k = 0; k < 9; ++k) size = std::max(size, std::abs(a[k])), off = std::max(off, std::abs(a[k] - b[k]));
+  double gone = 0;
+  for (std::size_t k = 9; k < 12; ++k) away = std::max(away, std::abs(a[k])), gone = std::max(gone, std::abs(a[k] - b[k]));
+  return off <= 1e-5 * size && gone <= 1e-5 * std::max(size, away);  // more than such matrices are off by
+}
+
 bool cutters_slide(const FrameDescription& d) {
   if (!d.scene3) return false;
-  const auto same = [](const CutterPlace& a, const CutterPlace& b) {
-    double size = 0, off = 0, away = 0;
-    for (std::size_t k = 0; k < 9; ++k) size = std::max(size, std::abs(a[k])), off = std::max(off, std::abs(a[k] - b[k]));
-    double gone = 0;
-    for (std::size_t k = 9; k < 12; ++k) away = std::max(away, std::abs(a[k])), gone = std::max(gone, std::abs(a[k] - b[k]));
-    return off <= 1e-5 * size && gone <= 1e-5 * std::max(size, away);  // more than binary32 matrices are off by
-  };
   for (const Scene3::Placed& p : d.scene3->runs) {
     if (!p.run->cut) continue;
     for (const Draw3& w : p.run->draws) {
@@ -54,7 +55,7 @@ bool cutters_slide(const FrameDescription& d) {
         const auto first = into_cutter(cutter, w, 0);
         for (std::size_t k = 1; k < steps; ++k) {
           const auto now = into_cutter(cutter, w, k);
-          if (now.has_value() != first.has_value() || (now && !same(*first, *now))) return true;
+          if (now.has_value() != first.has_value() || (now && !same_place(*first, *now))) return true;
         }
       }
     }

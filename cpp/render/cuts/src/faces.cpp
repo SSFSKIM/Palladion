@@ -366,6 +366,14 @@ class Sheet {
     piece(label, a, b);
   }
   void around(U label, int count) { all_round_[label] += count; }
+  /// Of a ball: the place behind the chart that decides how often an outline goes round it, a little beside the far pole,
+  /// where outlines of bodies that lie straight in the cutter don't pass.
+  Vec3 behind() const {
+    Vec3 p{};
+    p[chart_.u] = kBehind[0], p[chart_.v] = kBehind[1], p[chart_.w] = -chart_.sign;
+    const double by = 0.5 / std::sqrt(dot(p, p));
+    return {p[0] * by, p[1] * by, p[2] * by};
+  }
   void lattice(U n) { lattice_ = n; }  // so many cells across, on its border first
 
   /// The triangulation, with each triangle's labels. `domain` is 1 inside the square.
@@ -402,6 +410,7 @@ class Sheet {
   const Chart& chart() const { return chart_; }
 
  private:
+  static constexpr double kBehind[2] = {0.0137196, 0.0071153};
   static constexpr std::int64_t kRound = 8 * kGrid;  // the border's length, from the lower left corner counterclockwise
 
   static Point grid(double x, double y) {
@@ -435,6 +444,22 @@ class Sheet {
     at[s] += 1, at[end] -= 1;
     all_round_[label] += turned;
   }
+  /// A place as seen from behind(): of a ball's farther half, so that no direction is asked for at the pole.
+  Vec3 beheld(const Vec3& h) const {
+    if (chart_.kind != Chart::Kind::Ball || !(h[2] < 0)) return h;
+    return {h[0] + kBehind[0] * h[2], h[1] + kBehind[1] * h[2], h[2]};
+  }
+  void outside(U label, const Vec3& from, const Vec3& to) {
+    if (chart_.kind == Chart::Kind::Ball && (from[2] < 0) != (to[2] < 0)) {
+      Vec3 m = along(from, to, from[2] / (from[2] - to[2]));
+      m[2] = 0;
+      const Vec3 a = beheld(from), b = beheld(to);
+      outside(label, border(a), a, border(m), m), outside(label, border(m), m, border(b), b);
+      return;
+    }
+    const Vec3 a = beheld(from), b = beheld(to);
+    outside(label, border(a), a, border(b), b);
+  }
   void outside(U label, std::int64_t s0, const Vec3& a, std::int64_t s1, const Vec3& b) {
     std::int64_t by = s1 - s0;
     const double way = a[0] * b[1] - a[1] * b[0];
@@ -456,7 +481,7 @@ class Sheet {
         if (const double t = da / (da - db); t < t1) t1 = t, at1 = k;
       }
     }
-    if (!(t0 < t1)) return outside(label, border(a), a, border(b), b);
+    if (!(t0 < t1)) return outside(label, a, b);
     const auto place = [&](double t, int side) {
       const Vec3 h = along(a, b, t);
       Point p = grid(h[0] / h[2], h[1] / h[2]);
@@ -464,9 +489,9 @@ class Sheet {
       return p;
     };
     const Point p = place(t0, at0), q = place(t1, at1);
-    if (at0 >= 0) outside(label, border(a), a, border(p), {double(p.x), double(p.y), 0});
+    if (at0 >= 0) outside(label, a, {double(p.x), double(p.y), double(kGrid)});
     if (p != q) steps_.push_back(label), points_.push_back(p), points_.push_back(q);
-    if (at1 >= 0) outside(label, border(q), {double(q.x), double(q.y), 0}, border(b), b);
+    if (at1 >= 0) outside(label, {double(q.x), double(q.y), double(kGrid)}, b);
   }
 
   Chart chart_;
@@ -920,9 +945,8 @@ Faces faces(Shape shape, std::span<const Part> parts, const Fineness& fineness) 
       for (const Step& s : outlines_of(part, b, false, nullptr))
         for (Sheet& sheet : sheets) sheet.step(label, s.from, s.to);
       if (kind != Bound::Kind::Ball) return;
-      for (Sheet& sheet : sheets) {  // how often it winds around what lies farthest from the chart
-        Vec3 far{};
-        far[sheet.chart().w] = -sheet.chart().sign / 2;
+      for (Sheet& sheet : sheets) {  // how often it winds around what lies behind the chart
+        const Vec3 far = sheet.behind();
         int n = 0;
         for (const Piece& p : part.pieces) n += winding(*p.solid, mapped(inverse(p.to_cutter), far));
         if (n) sheet.around(label, n);
