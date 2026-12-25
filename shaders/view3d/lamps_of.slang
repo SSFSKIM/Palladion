@@ -18,19 +18,13 @@ struct LitRound {
     uint room, pad;  // records of `rest`
 };
 
-// And where what rays along their lobes have found is (view3d/mirror.slang): of what a surface mirrors of the sky as much, by
-// colour, and of a fill; and what the things in the way send, as a light that is equal on all sides. A share less than 0:
-// it was not asked, and what is open about it says.
-static const float4 kNotAsked = -1.0;
+// And where what rays along their lobes have found is (view3d/mirror.slang): the mean, over what a surface mirrors, of what the
+// things in the way send, less what of the sky and of a fill they keep out; and how much that counts beside what is open about
+// the place by LitRound: 0 where it wasn't asked.
 struct LitMirror {
     uint2* rest;   // 0: there is none
-    uint2* restSent;
-    DescriptorHandle<Texture2D<float4>> first, sent;
+    DescriptorHandle<Texture2D<float4>> first;
     uint room, pad;
-};
-struct Mirrored {
-    float4 share;
-    float3 sent;
 };
 
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
@@ -68,20 +62,9 @@ Round roundIn(LitRound at, int2 p, Surface s, bool leans, float up) {
     if (leans) o.part = leantSky(o.part, s.normal.z, up);
     return o;
 }
-Mirrored notMirrored() {
-    Mirrored o = { kNotAsked, float3(0) };
-    return o;
-}
-Mirrored mirrorIn(LitMirror at, int2 p, Surface s) {
-    Mirrored o = notMirrored();
-    if (uint64_t(at.rest) == 0u) return o;
-    if (s.index == kFirstSurface) {
-        o.share = at.first.Load(int3(p, 0));
-        if (o.share.w >= 0.0) o.sent = at.sent.Load(int3(p, 0)).rgb;
-    } else if (s.index < at.room) {
-        o.share = aroundOf(at.rest[s.index]), o.sent = aroundOf(at.restSent[s.index]).rgb;
-    }
-    return o;
+float4 mirrorIn(LitMirror at, int2 p, Surface s) {
+    if (uint64_t(at.rest) == 0u) return 0.0;
+    return s.index == kFirstSurface ? at.first.Load(int3(p, 0)) : s.index < at.room ? aroundOf(at.rest[s.index]) : 0.0;
 }
 #endif
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
@@ -105,14 +88,14 @@ interface IArriving {
     float share(uint lamp);
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
-    Mirrored mirrored(Lit* lit);
+    float4 mirrored(Lit* lit);
 #endif
 }
 struct AllArrives : IArriving {
     float share(uint lamp) { return 1.0; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
-    Mirrored mirrored(Lit* lit) { return notMirrored(); }
+    float4 mirrored(Lit* lit) { return 0.0; }
 #endif
 }
 
@@ -125,17 +108,15 @@ float3 lobeOpen(Scattering s, Round round) {
     const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
     return mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b);
 }
-// The sky and the fill, of which what `round` says arrives, and of what the surface mirrors of them `asked`'s shares, where rays
-// have, with what things send in their place.
-float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round, Mirrored asked) {
+// The sky and the fill, of which what `round` says arrives; and of what the surface mirrors of them all, with what `asked` adds.
+float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round, float4 asked) {
     const float4 part = round.part;
     const float3 even = c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z;
     const float3 mirrored = skyLight(s, lobe, c->overhead.rgb, c->horizon.rgb, c->ground.rgb).mirrored;
     const float3 fill = c->fill.rgb * max(1.0 + dot(c->lean.xyz, s.normal), 0.0);
     const LampLight filled = evenLight(s, lobe, fill);
-    if (asked.share.w >= 0.0)
-        return lobe.matte * even + mirrored * asked.share.rgb + filled.diffusePart() * part.w + filled.mirroredPart() * asked.share.w + filled.mirrored * asked.sent;
-    return lobe.matte * even + mirrored * lobeOpen(s, round) + filled.total() * part.w;
+    const float3 plain = asked.w < 1.0 ? mirrored * lobeOpen(s, round) + filled.mirroredPart() * part.w : 0.0;
+    return lobe.matte * even + filled.diffusePart() * part.w + (asked.w > 0.0 ? lerp(plain, max(mirrored + filled.mirroredPart() + filled.mirrored * asked.rgb, 0.0), asked.w) : plain);
 }
 #endif
 

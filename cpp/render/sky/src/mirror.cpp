@@ -43,12 +43,12 @@ struct MirrorFrame {
 };
 static_assert(sizeof(MirrorFrame) == 80);
 struct MirrorTable {
-  A others, rest, rest_sent, round_rest, k, s, more, part, a, b, light, sent, scene, casters, veils;
+  A others, rest, round_rest, k, s, more, part, a, b, light, scene, casters, veils;
   U round_room, has;
   view3d::LampShares shares;
 };
-static_assert(sizeof(MirrorTable) == 184);
-constexpr A kRay = 16;
+static_assert(sizeof(MirrorTable) == 168);
+constexpr A kRay = 16, kKept = 16, kSide = 24;  // bytes of a record: Ray, Kept, Side there
 struct Push {
   A frame, shaded, own, rays, listed, more, table, kept, sides, tiles;
   A pass;
@@ -82,7 +82,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
   };
   PassTemplate first{"mirror.first", gpu::PassKind::Compute}, share{"mirror.share", gpu::PassKind::Compute}, many{"mirror.own", gpu::PassKind::Compute}, join{"mirror.join", gpu::PassKind::Compute};
   shades(first), shades(share), shades(many), shades(join);
-  for (const U part : {view3d::MirrorLight, view3d::MirrorSent, view3d::MirrorRest, view3d::MirrorRestSent}) {
+  for (const U part : {view3d::MirrorLight, view3d::MirrorRest}) {
     first.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs}), share.uses.push_back({SlotRef::output(graph::Port::Main, part), ReadWrite, cs});
     join.uses.push_back({SlotRef::output(graph::Port::Main, part), ReadWrite, cs});
   }
@@ -104,7 +104,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
   for (const char* name : {"mirror.over", "mirror.over2", "mirror.over4"}) {
     PassTemplate over{name, gpu::PassKind::Compute};
     shades(over);
-    for (const U part : {view3d::MirrorLight, view3d::MirrorSent, view3d::MirrorRest, view3d::MirrorRestSent}) over.uses.push_back({SlotRef::output(graph::Port::Main, part), ReadWrite, cs});
+    for (const U part : {view3d::MirrorLight, view3d::MirrorRest}) over.uses.push_back({SlotRef::output(graph::Port::Main, part), ReadWrite, cs});
     over.uses.push_back({SlotRef::own(Tiles), Read, cs | gpu::kStageIndirect}), over.uses.push_back({SlotRef::own(Means), ReadWrite, cs}), over.uses.push_back({SlotRef::own(Sides), Read, cs});
     f.passes.push_back(std::move(over));
   }
@@ -161,7 +161,7 @@ Sizes sizes(const SizeContext& c, const MirrorQuality& q) {
   const auto& f = view_of(c.frame);
   const A pixels = A(c.width) * c.height, own = own_room(c), rest = rest_room(c);
   if (f.view3d.around.size() <= c.nodes[0]->params[kLight].u) s.error = "sky mirror: the frame has no light from all round";
-  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, kRay * q.first * (pixels + rest), 4 * (pixels + rest), std::max<A>(kRay * q.own * own, 16), kOwnHead, sizeof(MirrorTable), 48 * pixels, 32 * pixels, view.slots[view3d::raster_step::kMeshes], 16 + 4 * ((A(c.width) + 7) / 8) * ((A(c.height) + 7) / 8)};
+  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, kRay * q.first * (pixels + rest), 4 * (pixels + rest), std::max<A>(kRay * q.own * own, 16), kOwnHead, sizeof(MirrorTable), 2 * kKept * pixels, kSide * pixels, view.slots[view3d::raster_step::kMeshes], 16 + 4 * ((A(c.width) + 7) / 8) * ((A(c.height) + 7) / 8)};
   if (c.dispatch_limit && (c.width + 7) / 8 > c.dispatch_limit) s.error = "sky mirror: more tiles in a row than one dispatch covers";
   else if (q.first * (pixels + rest) > UINT32_MAX) s.error = "sky mirror: more surfaces than 32 bits count";
   else if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "sky mirror: a slot exceeds the contiguous byte limit";
@@ -239,9 +239,9 @@ void record(RecordContext& c, bool own) {
   const auto round = [](U part) { return SlotRef::input(Round, 0, part); };
   const auto out = [](U part) { return SlotRef::output(graph::Port::Main, part); };
   const auto scene = [&](U port) { return n.inputs[port].empty() ? A(0) : handle(SlotRef::input(port, 0)); };
-  MirrorTable to{address(seen(view3d::SurfacesRest)), address(out(view3d::MirrorRest)), address(out(view3d::MirrorRestSent)), address(round(view3d::AroundRest)),
+  MirrorTable to{address(seen(view3d::SurfacesRest)), address(out(view3d::MirrorRest)), address(round(view3d::AroundRest)),
                  handle(seen(view3d::SurfacesK)), handle(seen(view3d::SurfacesS)), handle(seen(view3d::SurfacesMore)), handle(round(view3d::AroundLightPart)), handle(round(view3d::AroundA)), handle(round(view3d::AroundB)),
-                 handle(out(view3d::MirrorLight)), handle(out(view3d::MirrorSent)), scene(Scene), scene(Casters), scene(Veils), 0, 0, {}};
+                 handle(out(view3d::MirrorLight)), scene(Scene), scene(Casters), scene(Veils), 0, 0, {}};
   const auto bytes_of = [&](U use) { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + use].slot].bytes; };
   to.round_room = U(bytes_of(find(round(view3d::AroundRest))) / view3d::kAroundBytes);
   if (const U nodes = U(n.inputs[Shares].size())) {
@@ -337,7 +337,7 @@ void register_mirror(Registry& r) {
     view3d::images_step::with_images(x, pairs);
     const bool own = quality.own != 0;
     x.plan = [own](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, own); };
-    x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, 0, rest_room(c) * view3d::kMirrorBytes, rest_room(c) * view3d::kMirrorBytes}}; };
+    x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * view3d::kMirrorBytes}}; };
     x.sizes = [quality](const SizeContext& c) { return sizes(c, quality); }, x.judge = judge;
     x.cpu = [quality](const CpuContext& c) { put(c, quality); };
     x.record = [own](RecordContext& c) { record(c, own); };

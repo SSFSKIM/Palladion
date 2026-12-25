@@ -42,13 +42,13 @@ enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest };
 inline constexpr char kAroundForm[] = "around.v3";
 enum AroundComponent : std::uint32_t { AroundLightPart, AroundA, AroundB, AroundRest };
 inline constexpr std::uint32_t kAroundBytes = 16;  // of a record of the last
-/// How much of the sky that a surface mirrors arrives, by colour, and of a fill that it mirrors (cpp/render/sky/mirror.h);
-/// less than 0 where nothing asked, and what kAroundForm says of the place holds.
-///   light      RGBA16Float  a pixel's first surface
-///   sent       RGBA16Float  what the things in the way send to it, as a light equal on all sides
-///   rest, rest sent  8 bytes  the other surfaces', four halves, by Surface::index
-inline constexpr char kMirrorForm[] = "mirrored.v2";
-enum MirrorComponent : std::uint32_t { MirrorLight, MirrorSent, MirrorRest, MirrorRestSent };
+/// What the things about a surface send to it where it mirrors them, less what they keep out of the sky and of a fill, as a light
+/// equal on all sides (cpp/render/sky/mirror.h); and how much that counts beside what kAroundForm says of the place: 0 where nothing
+/// asked.
+///   light  RGBA16Float  a pixel's first surface
+///   rest   8 bytes      the other surfaces', four halves, by Surface::index
+inline constexpr char kMirrorForm[] = "mirrored.v3";
+enum MirrorComponent : std::uint32_t { MirrorLight, MirrorRest };
 inline constexpr std::uint32_t kMirrorBytes = 8;
 inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 3;  // lamps a node, nodes a frame
 /// arrives.slang's.
