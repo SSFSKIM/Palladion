@@ -193,7 +193,7 @@ class Polyhedron(Solids):
                 _refuse(f"{what}(faces_list=...): face {k}, {f}: at least three different corners, by their numbers from 0 to "
                         f"{len(corners) - 1}")
         look = {"default": BLUE, **_face_look({**(faces_config or {}), **kwargs}, what)}
-        cut_color = look.pop("cut_color", None)
+        inside = look.pop("inside", None)
         edges: dict = {}
         for f in faces:
             for a, b in zip(f, f[1:] + f[:1], strict=True):
@@ -206,8 +206,8 @@ class Polyhedron(Solids):
             f.node.skin = skin
         self.graph = Skeleton(corners, list(edges), graph_config or {}, what)
         super().__init__(Group(key=key, type_name=what), self.faces, self.graph)
-        if cut_color is not None:
-            self.faces.cut_color = cut_color
+        if inside is not None:
+            self.faces.inside = inside
 
     @property
     def closed(self) -> bool:

@@ -1,4 +1,4 @@
-"""Solids cut open: `x.cut_by(cutter, ...)` and `cut_color` (C3's words; docs/doperpowers/specs/2026-12-24-solids-cut-open.md).
+"""Solids cut open: `x.cut_by(cutter, ...)` and `inside` (C3's words; docs/doperpowers/specs/2026-12-24-solids-cut-open.md).
 
 - **What cuts** is an object like any other: a `P.HalfSpace`, or a box, a ball or a cylinder of the SDK. Once it cuts, its
   node is a `CutterPlace`, which draws nothing, and below it lies a `Cutter` of the core for each statement that names it:
@@ -275,13 +275,12 @@ def whole(x, line: bool) -> list:
     return _lose(lost, line)
 
 
-def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool, within: bool = False) -> list:
+def cut(x, given: tuple, leave, goes_along: bool, line: bool, within: bool = False) -> list:
     """Makes the statement, all of it or, where it is refused, nothing. `line`: the film holds `x`, so it begins with the
     items this gives, for the line to play, or `within` a play, for it to have among its own."""
     if len(given) == 1 and given[0] is None:
-        for name, v in (("cut_color", cut_color), ("leave", leave)):
-            if v is not None:
-                raise TypeError(f"cut_by(None, {name}=...): what is whole has no {name}")
+        if leave is not None:
+            raise TypeError("cut_by(None, leave=...): what is whole has no leave")
         return whole(x, line)
     cutters = _check(x, given)
     nodes = _covered(x, leave)
@@ -303,12 +302,6 @@ def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool, within:
     _few(x, nodes, len(fresh), {} if line else lost, {} if not line else {id(c): _again(c, ids) for c in fresh})
     if line:
         _few_apart(lost)
-    bodies = _bodies(_surfaces(x, nodes), whole=True) if cut_color is not None else []
-    if cut_color is not None:
-        cut_color = _color(cut_color)
-        if not bodies:
-            raise ValueError(f"cut_by(cut_color=...): {x!r} holds sheets alone, which have an edge and no face where they are cut. "
-                             "One that does bound a body says so where it is made, `closed=True`")
     from palladion.glyphs.typeset import _restore, _snapshot
 
     ways = {id(c): _way(x, c, goes_along, line) for c in cutters}
@@ -316,16 +309,11 @@ def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool, within:
     own, L, t = _local(x, line) if along else (None,) * 3
     middle = [c for c in fresh if "_begins_in_middle" in c.__dict__]
     was = [_snapshot(c) for c in cutters]
-    colors = []
     try:
         for c in fresh:
             _begin(x, c, line)
         for c in along:
             _join(x, c, L, t)
-        if line:  # which refuses a colour that nothing says how to change
-            from . import at_line
-
-            colors = [at_line.change(h, "cut_color", (cut_color,), setter=True) for h in bodies]
     except BaseException:
         for snap in was:
             _restore(snap)
@@ -357,9 +345,7 @@ def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool, within:
         from .handle import take_with
 
         take_with(x, *cutters)
-    for h in () if line else bodies:
-        h.cut_color = cut_color
-    return items + colors
+    return items
 
 
 def _few(x, nodes: list, more: int, lost: dict, again: dict) -> None:
@@ -1003,8 +989,8 @@ def _color(value) -> object:
 
     c = _paint_color(value)
     if not isinstance(c, (Color, tuple)) or any(is_expr(v) for v in c):
-        raise NotImplementedError(f"cut_color={value!r}: the faces of a cut have one colour, which does not follow a value yet: "
-                                  "animate it, `x.animate.set(cut_color=...)`")
+        raise NotImplementedError(f"inside={value!r}: what is inside a solid has one colour yet, and none that follows the place or a "
+                                  "value: animate it, `x.animate.set(inside=...)`")
     return made(c)
 
 
@@ -1016,13 +1002,13 @@ def from_own(h) -> None:
         return
     if any(m.kind == "color" for m in h.node.maps):
         raise NotImplementedError(f"{h!r}: the colour of its cut faces is the middle colour of its image, from which none can change "
-                                  "yet: give it one where it is made, `cut_color=`")
+                                  "yet: give it one where it is made, `inside=`")
     state = script()
     now = h if state is None else state.state(h)
     own = h.node.base("base_color")
     if now.node.base("base_color") != own:
         raise NotImplementedError(f"{h!r}: its cut faces have its own colour, which has changed in the film, and none changes from "
-                                  "there yet: give it `cut_color=` where it is made")
+                                  "there yet: give it `inside=` where it is made")
     for m in {id(m.node): m for m in (h, now)}.values():
         m.node.cut_color = own
 
@@ -1030,7 +1016,7 @@ def from_own(h) -> None:
 class CutsMixin:
     """What every object says of being cut open."""
 
-    def cut_by(self, *cutter, cut_color=None, leave=None, goes_along: bool = True):
+    def cut_by(self, *cutter, leave=None, goes_along: bool = True):
         """Takes away what lies inside `cutter`, and closes what is left with a face: `heart.cut_by(P.HalfSpace(P.RIGHT))`
         opens it down its middle, all to the right gone. A `P.HalfSpace`, or an ordinary `P.Box`, `P.Cube`, `P.Prism`,
         `P.Sphere` or `P.Cylinder`, which is then not drawn, and is moved, turned, sized and animated like any object. With
@@ -1042,8 +1028,8 @@ class CutsMixin:
 
         A part's own cut and that of the whole are two, and both act; `whole.cut_by(None)` ends them all.
 
-        `cut_color=` is the colour of the faces, each body's own without it. `leave=` names parts that stay whole, one or
-        several. The cutter goes along with `x`; with `goes_along=False` it stands in the scene, as it does for a `P.Group`,
+        The face has the colour that a solid says it has inside, `P.Sphere(inside="#a33a3a")` or `heart.set(inside=...)`, and
+        its own where it says none. `leave=` names parts that stay whole, one or several. The cutter goes along with `x`; with `goes_along=False` it stands in the scene, as it does for a `P.Group`,
         which has no place of its own. One that cuts several things goes along with the first, which has to stay as long as they
         do; `P.Group(a, b).cut_by(cutter)` cuts them as one. One that is in a group moves with that."""
         from .handle import guard_family, is_view
@@ -1055,12 +1041,12 @@ class CutsMixin:
         if _IN_CALL and (call := CALL.get()) is not None:
             call.refuse_edit(self, "what cuts it")
         guard_family(self)
-        cut(self, cutter, cut_color, leave, goes_along, False)
+        cut(self, cutter, leave, goes_along, False)
         return self
 
     @property
-    def cut_color(self):
-        """The colour of the faces where it is cut open, or None where they have its own."""
+    def inside(self):
+        """What the solid is made of, which shows where it is cut open: a colour, or None where it has its own there too."""
         from palladion.theme.colors import linear_to_srgb, srgb_to_linear
 
         for h in _of_paint(self):
@@ -1070,8 +1056,8 @@ class CutsMixin:
             return said if said is not None and srgb_to_linear(said) == tuple(v) else linear_to_srgb(v)
         return None
 
-    @cut_color.setter
-    def cut_color(self, value) -> None:
+    @inside.setter
+    def inside(self, value) -> None:
         from .handle import _guard_edit, guard_family, is_view
 
         color, view = _color(value), is_view(self)
@@ -1081,7 +1067,7 @@ class CutsMixin:
             guard_family(self)
         found = _of_paint(self)
         if not found:
-            raise ValueError(f"cut_color: {self._real if view else self!r} holds no closed solid, which alone has a face where it is "
+            raise ValueError(f"inside: {self._real if view else self!r} holds no closed solid, which alone has a face where it is "
                              "cut. A surface that is one says so where it is made, `closed=True`; one side of a solid has none "
                              "of its own: say it of the whole")
         for h in found:
@@ -1093,7 +1079,7 @@ class CutsMixin:
 
 
 def _of_paint(h) -> list:
-    """The bodies whose faces `h.cut_color` speaks of."""
+    """The bodies whose faces `h.inside` speaks of."""
     from .style import drawn
 
     out, stack = [], drawn(h)[::-1]
@@ -1113,10 +1099,10 @@ def _bodies(surfaces: list, whole: bool = False) -> list:
     return [h for h in surfaces if id(h.node) in ids]
 
 
-def line(x, given: tuple, *, cut_color=None, leave=None, goes_along: bool = True, within: bool = False):
+def line(x, given: tuple, *, leave=None, goes_along: bool = True, within: bool = False):
     """What `x.cut_by(...)` plays at a line after a play (`at_line.change`), or `within` one (`P.Do(x.cut_by, ...)`)."""
     from palladion.animation.add import _Say
     from palladion.timeline.animation import Parallel
 
-    items = [i for i in cut(x, given, cut_color, leave, goes_along, True, within) if i is not None]
+    items = [i for i in cut(x, given, leave, goes_along, True, within) if i is not None]
     return _Say(x) if not items else items[0] if len(items) == 1 else Parallel(*items)
