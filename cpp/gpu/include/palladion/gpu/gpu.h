@@ -1984,7 +1984,7 @@ struct ClusterTemplateRecord {
 struct ClusterFillRecord {
     uint32_t id = 0, geometry = 0;  // added to the template's
     uint64_t from = 0;              // its address
-    uint64_t vertices = 0, vertexStride = 12;  // the points that the template's indices name, now. Stride 0: one point for all
+    uint64_t vertices = 0, vertexStride = 12;  // the points that the template's indices name, now. A stride of 0 is not one point for all: a driver takes it for 12
 };
 struct ClusterListRecord {
     uint32_t count = 0, stride = 8;

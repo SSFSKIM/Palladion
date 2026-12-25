@@ -116,13 +116,13 @@ void csTiles(uint3 id: SV_DispatchThreadID) {
     const uint64_t own = gTiles.named[1] + gTiles.at;
     const uint most = gTiles.sizes[kTemplates], mostHoled = gTiles.sizes[kTemplates + 1];
     // Clusters that would take more than their room are not made at all: the frame is made again, and until it knows, this
-    // step's structure is over one cluster of nothing.
+    // step's structure is over one cluster.
     const bool fits = most <= gTiles.each && mostHoled <= gTiles.holed;
-    const uint64_t row = 8 * uint64_t(count), among = gTiles.told + kLists + 24 * steps, places = among + row * steps, records = places + row * steps;
+    const uint64_t row = 8 * uint64_t(count), members = gTiles.told + kLists + 24 * steps, places = members + row * steps, records = places + row * steps;
     ClusterListRecord* list = (ClusterListRecord*)(gTiles.told + kLists) + gTiles.step;
     const uint first = fits ? count * gTiles.step : gTiles.step;
     if (k == 0) {
-        list->stride = 8, list->clusters = among + row * gTiles.step;
+        list->stride = 8, list->clusters = members + row * gTiles.step;
         ((uint64_t*)(gTiles.told + kLists + 16 * steps))[gTiles.step] = own;
         if (gTiles.step == 0) {
             *(uint*)gTiles.told = fits ? count * steps : steps;
@@ -141,20 +141,23 @@ void csTiles(uint3 id: SV_DispatchThreadID) {
             if ((gTiles.flags[p] & kFlagPosition) != 0) holes = true;
             else kept = p;
         }
-    // Unless there is something to show, all of the tile lies in one point.
     ClusterFillRecord r;
     r.id = k, r.geometry = 0;
     uint from = shape;
     uint64_t place = own + gTiles.under + uint64_t(k) * gTiles.each;
-    r.vertices = uint64_t(gTiles.points + 6 * (kept == ~0u ? corner : kept)), r.vertexStride = 0;
-    if (fits && !holes) {
+    r.vertices = uint64_t(gTiles.points + 6 * corner), r.vertexStride = 24;
+    // Of a tile without a single point nothing is there to be met: it is in no structure, whatever its cluster is filled with.
+    // But the first, so that a structure is never over none.
+    bool among = kept != ~0u || k == 0;
+    if (!holes) {
         if (gTiles.indices[6 * cell + 1] != corner + 1) from += kShapes;
-        r.vertices = uint64_t(gTiles.points + 6 * corner), r.vertexStride = 24;
-    } else if (fits && kept != ~0u) {
+    } else if (fits && among) {
         uint n;
         InterlockedAdd(gTiles.state[kCounted + gTiles.step], 1, n);
-        if (n < gTiles.holes) {
+        among = n < gTiles.holes;  // else the frame is made again
+        if (among) {
             float* to = gTiles.corners + 3 * kCorners * n;
+            if (kept == ~0u) kept = corner;
             for (uint c = 0; c < size.x * size.y; ++c) {
                 uint* of = gTiles.indices + 6 * (cell + c / size.x * cells.x + c % size.x);
                 for (uint i = 0; i < 6; ++i) {
@@ -168,12 +171,10 @@ void csTiles(uint3 id: SV_DispatchThreadID) {
         }
     }
     r.from = gTiles.named[0] + uint64_t(from) * gTiles.eachTemplate;
-    // Of a tile without a single point nothing is there to be met. Left in, all such lie in one place, and a structure over
-    // thousands of clusters in one place is hundreds of times dearer to ask. The first is, so that no structure is over none.
-    if (kept != ~0u || k == 0) {
+    if (among) {
         uint n;
         InterlockedAdd(list->count, 1, n);
-        ((uint64_t*)(among + row * gTiles.step))[n] = place;
+        ((uint64_t*)(members + row * gTiles.step))[n] = place;
     }
     ((uint64_t*)places)[first + k] = place;
     ((ClusterFillRecord*)records)[first + k] = r;

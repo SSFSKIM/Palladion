@@ -38,7 +38,7 @@ inline scene::Draw3 ring(U steps, float fast = .1f, U around = 33, U along = 17)
 /// One that is over clusters where the device has them, its grid no whole number of them; or with holes.
 inline scene::Draw3 dense_ring(U steps, float fast = .1f, bool torn = false, bool translucent = false, U around = 323, U along = 211) {
   scene::Draw3 d = ring(steps, fast, around, along);
-  if (torn) d.kernel.kernel = meshes().torn, d.kernel.outputs = meshes().torn_outputs;
+  if (torn) d.kernel.kernel = meshes().torn, d.kernel.outputs = meshes().torn_outputs, d.kernel.domain = {.25f, 1.25f, 0, 1};  // begins in a hole
   d.translucent = translucent, d.material.base_color[3] = translucent ? .25f : 1.f;
   return d;
 }

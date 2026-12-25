@@ -69,7 +69,7 @@ struct Meshes {
     const auto graph = eval::serialize(b.graph);
     ring = ir::blake3(graph);
     bytes[ring] = graph;
-    const auto none = 1e-3 * eval::sqrt(eval::sin(3.0 * u + b.time()) * eval::cos(2.0 * v) + 0.8 * eval::sin(31.0 * u) * eval::sin(17.0 * v) + 0.9);
+    const auto none = 1e-3 * eval::sqrt(eval::sin(3.0 * u + b.time()) * eval::cos(2.0 * v) + 0.8 * eval::sin(11.0 * u) * eval::sin(7.0 * v) + 0.35);
     torn_outputs = {(wide * eval::cos(u) + none).id, (wide * eval::sin(u)).id, (0.35 * eval::sin(v)).id};
     const auto holed = eval::serialize(b.graph);
     torn = ir::blake3(holed);
