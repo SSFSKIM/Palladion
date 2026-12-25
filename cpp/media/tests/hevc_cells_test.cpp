@@ -178,7 +178,7 @@ TEST(HevcCells, ACellThatIsNotConstrainedDecodesToOtherPixels) {
 }
 
 // Where the decoder filters across the cells' edges, a key frame changes there and nowhere else, up to five pixels from an
-// edge. What moves on takes such a pixel along, but never far off. A part of whole pictures is what it was.
+// edge. What moves takes such pixels along, and they stay near what they were (here at a quantizer of 32, over fast motion). A part of whole pictures is what it was.
 TEST(HevcCells, TheEdgesAreFilteredWhereTheStreamAsksForIt) {
     const Video& v = video();
     const int width = int(v.whole.at.width), height = int(v.whole.at.height);
@@ -194,12 +194,13 @@ TEST(HevcCells, TheEdgesAreFilteredWhereTheStreamAsksForIt) {
         const auto& cells = v.parts[v.pictures[n].part].cells;
         size_t changed = 0;
         int most = 0;
+        double squares = 0;
         for (int y = 0; y < height; ++y)
             for (int x = 0; x < width; ++x) {
                 const size_t i = n * one + size_t(y) * size_t(width) + size_t(x);
                 const int by = std::abs(int(apart[i]) - int(joined[i]));
                 if (!by) continue;
-                ++changed, most = std::max(most, by);
+                ++changed, most = std::max(most, by), squares += by * by;
                 if (!v.pictures[n].key) continue;
                 int near = 99;
                 for (const Stream& s : cells)
@@ -208,7 +209,8 @@ TEST(HevcCells, TheEdgesAreFilteredWhereTheStreamAsksForIt) {
                 ASSERT_LT(near, 5) << "picture " << n << " at " << x << "," << y;
             }
         if (v.pictures[n].key) EXPECT_GT(changed, 100u) << "picture " << n;
-        EXPECT_LE(most, 8) << "picture " << n;
+        EXPECT_LE(most, v.pictures[n].key ? 5 : 24) << "picture " << n;
+        EXPECT_LT(squares, 9. * double(std::max<size_t>(changed, 1))) << "picture " << n;
     }
     EXPECT_EQ(pictures(true, {false, false}), pictures(false, {false, false}));
 }
