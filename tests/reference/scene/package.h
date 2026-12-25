@@ -31,6 +31,12 @@ struct Reading {
   double traced_departure = 0;
   /// With Choices::all_light, the fills that the author stated, which are left out.
   std::vector<std::string> stated_fills;
+  /// Of the surfaces whose look the package's own code says: the types' names, the module that they are written against, and what
+  /// of that module they use beyond what the page states, which this renderer then shares with what it judges.
+  struct Shaders {
+    std::set<std::string> types, shared;
+    std::string module;  // its hash
+  } shaders;
 };
 
 struct Choices {

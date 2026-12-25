@@ -493,6 +493,14 @@ int run(int argc, char** argv) {
       for (const scene::Density& d : all.stages[0]->world().air) covers += d.covers;
       j.key("air").obj().kv("light", all.stages[0]->world().air.size() - covers).kv("mist", covers).kv("dims", "what is seen").end();
     }
+    if (const auto& own = reading.shaders; !own.types.empty()) {
+      const auto list = [](const std::set<std::string>& of) {
+        std::string all;
+        for (const std::string& s : of) all += (all.empty() ? "" : " ") + s;
+        return all;
+      };
+      j.key("shaders").obj().kv("types", list(own.types)).kv("compiler", scene::Code::compiler()).kv("module", own.module).kv("shared", list(own.shared)).end();
+    }
     j.key("left_out").obj();
     for (const auto& [kind, nodes] : reading.undrawn) j.kv(kind, nodes.size());
     j.end();

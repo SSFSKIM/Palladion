@@ -2,7 +2,10 @@
 // with it; and whether the error it states is the error it has.
 #include <gtest/gtest.h>
 
+#include <fstream>
 #include <functional>
+#include <iterator>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <set>
@@ -1543,6 +1546,269 @@ TEST(ExactScene, AHazeThinnerThanItsWay) {
           const double want = std::exp(-0.3 * (upto(start + up * far) - upto(start)));
           EXPECT_NEAR(air.through(), want, 1e-7) << height << " high, " << far << " far, from " << start << ", up " << up;
         }
+}
+
+/// Answers as a function here says, and keeps what it was told.
+struct Says : Written {
+  std::function<Answered(const Told&)> say;
+  mutable std::mutex one;
+  mutable std::vector<Told> told;
+  explicit Says(std::function<Answered(const Told&)> say) : say(std::move(say)) {}
+  Answered at(const Told& t) const override {
+    const std::lock_guard<std::mutex> only(one);
+    told.push_back(t);
+    return say(t);
+  }
+};
+
+TEST(ExactScene, WhatAShaderIsTold) {
+  // The page's table, against the geometry worked out here by itself: a triangle with normals and two sets of coordinates, and a
+  // formula, stretched, turned and mirrored, from a camera that is tilted and moved off, straight and in a mirror.
+  std::mt19937_64 random(5);
+  std::uniform_real_distribution<double> u(-1, 1);
+  const auto any = [&] { return Vec{u(random), u(random), u(random)}; };
+  for (int turn = 0; turn < 24; ++turn) {
+    const bool formula = turn % 3 == 2, perspective = turn % 4 != 3, mirrors = turn % 5 == 4;
+    Body b = quad("it", {}, {40, 0, 0}, {0, 40, 0});
+    auto shape = std::make_shared<Shape>(*b.shape);
+    if (formula) {
+      struct Bowl : Formula {
+        At at(double u, double v) const override { return {{u, v, 0.01 * u * v}, unit({-0.01 * v, -0.01 * u, 1})}; }
+        std::array<Vec, 3> moves(double u, double v) const override { return {Vec{u, v, 0.01 * u * v}, Vec{1, 0, 0.01 * v}, Vec{0, 1, 0.01 * u}}; }
+      };
+      shape->points.clear(), shape->triangles.clear(), shape->domain = {-40, 40, 40, -40};
+      constexpr int n = 40;
+      for (int j = 0; j <= n; ++j)
+        for (int i = 0; i <= n; ++i) shape->places.push_back({-40 + 80.0 * i / n, -40 + 80.0 * j / n});
+      shape->formula = std::make_shared<Bowl>();
+      for (const auto& p : shape->places) shape->points.push_back(shape->formula->at(p[0], p[1]).point);
+      for (std::uint32_t j = 0; j < n; ++j)
+        for (std::uint32_t i = 0; i < n; ++i) {
+          const std::uint32_t a = j * (n + 1) + i;
+          shape->triangles.push_back({a, a + 1, a + n + 2}), shape->triangles.push_back({a, a + n + 2, a + n + 1});
+        }
+    } else {
+      for (int k = 0; k < 4; ++k) {
+        shape->normals.push_back(Vec{0.3 * u(random), 0.3 * u(random), 1} * 2);
+        for (auto& set : shape->uvs) set.push_back({u(random), u(random)});
+        shape->tangents.push_back({1, 0.1 * k, 0}), shape->turns.push_back(-1), shape->colors.push_back({0.1 * k, 0.5, 1}), shape->alphas.push_back(0.2 * k), shape->values.push_back(k);
+      }
+    }
+    b.shape = shape;
+    const Frame f(unit(Vec{0.4, 0.2, 1} * 1.0 + any() * 0.3));
+    b.place = {f.x * 1.5, f.y * (turn % 2 ? -0.7 : 0.7), f.z * 1.2, any() * 0.3};
+    b.color = {0.3, 0.4, 0.5};
+    const auto says = std::make_shared<Says>([](const Told& t) { return Answered{.base = {}, .light = {1, 1, 1}, .alone = true, .opacity = t.front ? 1.0 : 1.0}; });
+    b.written = says;
+    World w;
+    const Frame look(unit(Vec{0.1, -0.2, turn % 7 ? 1.0 : -1.0} + any() * 0.2));
+    w.camera = {.place = {look.x, look.y, look.z, look.z * 3 + any() * 0.2}, .perspective = perspective, .height = 0.8, .pixel = 1.0 / 100, .aperture = turn % 6 == 5 && perspective ? 0.1 : 0, .focus = 2, .shift = {0.1, -0.05}};
+    w.steps = 1, w.bodies = {b};
+    if (mirrors) {  // a polished pane between: what it shows is what an eye behind it would see
+      w.bodies.push_back(quad("mirror", {}, {30, 0, 0}, {0, 30, 0}));
+      w.bodies[1].place = {look.x, unit(look.y + look.z * 0.3), unit(look.z - look.y * 0.3), look.z * 2};
+      w.bodies[1].metalness = 1, w.bodies[1].roughness = 0, w.bodies[1].color = {1, 1, 1};
+      w.bodies[0].place.at = look.z * 5 + look.y * 1.5;
+    }
+    const double x = 0.5 + 0.3 * u(random), y = 0.5 + 0.3 * u(random);
+    Stage(w).see(x, y, 1.5, Point(turn, 0), {.ways = 1, .mirrored = 1});
+    ASSERT_FALSE(says->told.empty()) << turn;
+    const Told& t = says->told.back();
+    const Place into = b.place.inverse(), back{into.x, into.y, into.z, -into.direction(w.bodies[0].place.at)};
+    EXPECT_LT(length(t.own - back.point(t.at)), 1e-9) << turn;
+    EXPECT_NEAR(length(t.to_eye), 1, 1e-12);
+    EXPECT_GT(dot(t.flat, t.to_eye), 0) << turn;
+    EXPECT_GT(dot(t.normal, t.flat), 0) << turn;
+    EXPECT_NEAR(length(t.normal), 1, 1e-12);
+    // A step lies in the plane, and 1024 of them are a pixel of the picture to the right, or below.
+    EXPECT_LT(std::fabs(dot(t.at_x, t.flat)) + std::fabs(dot(t.at_y, t.flat)), 1e-12);
+    if (!mirrors) {
+      const auto seen = [&](const Vec& p) -> Pair {
+        const Vec to = p - w.camera.place.at;
+        const double depth = perspective ? -dot(to, w.camera.place.z) : 1;
+        return {dot(to, w.camera.place.x) / depth / 0.8 * 100, -dot(to, w.camera.place.y) / depth / 0.8 * 100};
+      };
+      const Pair here = seen(t.at), right = seen(t.at + t.at_x), below = seen(t.at + t.at_y);
+      EXPECT_NEAR((right.a - here.a) * 1024, 1, 1e-6) << turn;
+      EXPECT_NEAR((right.b - here.b) * 1024, 0, 1e-6) << turn;
+      EXPECT_NEAR((below.a - here.a) * 1024, 0, 1e-6) << turn;
+      EXPECT_NEAR((below.b - here.b) * 1024, 1, 1e-6) << turn;
+      EXPECT_NEAR(t.frame, perspective ? -dot(t.at - w.camera.place.at, w.camera.place.z) * 0.8 : 0.8, 1e-9) << turn;
+      if (!(w.camera.aperture > 0) && perspective) EXPECT_LT(length(t.to_eye - unit(w.camera.place.at - t.at)), 5e-3);  // it is met on a chord
+    } else if (perspective) {
+      const Vec& z = w.bodies[1].place.z;
+      const Vec eye = w.camera.place.at - z * (2 * dot(w.camera.place.at - w.bodies[1].place.at, z));  // its image
+      EXPECT_NEAR(t.frame, length(t.at - eye) * 0.8, 0.02) << turn;  // the mirror's lobe has a little width
+    }
+    EXPECT_EQ(t.base, (Vec{0.3, 0.4, 0.5}));
+    // What the corners hold goes on by the same shares: at a place a step on it is what the step says, to its square.
+    const auto held = [&](const Vec& own) {
+      struct {
+        Vec n;
+        std::array<double, 2> uv, uv2;
+      } out{};
+      if (formula) out.n = shape->formula->at(own.x, own.y).normal, out.uv = {(own.x + 40) / 80, (own.y - 40) / -80};
+      else {
+        const bool upper = own.y > own.x;
+        const std::array<std::size_t, 3> c = upper ? std::array<std::size_t, 3>{0, 2, 3} : std::array<std::size_t, 3>{0, 1, 2};
+        const double p = (own.x + 40) / 80, q = (own.y + 40) / 80;
+        const std::array<double, 3> k = upper ? std::array<double, 3>{1 - q, p, q - p} : std::array<double, 3>{1 - p, p - q, q};
+        for (std::size_t i = 0; i < 3; ++i) {
+          out.n += shape->normals[c[i]] * k[i];
+          for (std::size_t j = 0; j < 2; ++j) out.uv[j] += shape->uvs[0][c[i]][j] * k[i], out.uv2[j] += shape->uvs[1][c[i]][j] * k[i];
+        }
+      }
+      const Vec n = unit(b.place.normal(out.n));
+      out.n = dot(n, t.normal) < 0 ? -n : n;
+      return out;
+    };
+    const auto at = held(t.own), right = held(t.own + t.own_x), below = held(t.own + t.own_y);
+    EXPECT_LT(length(at.n - t.normal), 1e-9) << turn;
+    const double small = 1e-7;
+    EXPECT_LT(length(right.n - at.n - t.normal_x), small) << turn;
+    EXPECT_LT(length(below.n - at.n - t.normal_y), small) << turn;
+    for (std::size_t k = 0; k < 2; ++k) {
+      EXPECT_NEAR(at.uv[k], t.uv[0][k], 1e-9) << turn;
+      EXPECT_NEAR(at.uv2[k], t.uv[1][k], 1e-9) << turn;
+      EXPECT_NEAR(right.uv[k] - at.uv[k], t.uv_x[0][k], small) << turn;
+      EXPECT_NEAR(below.uv2[k] - at.uv2[k], t.uv_y[1][k], small) << turn;
+    }
+    EXPECT_EQ(t.hand, formula ? 0 : turn % 2 ? 1 : -1);
+    if (formula) {
+      EXPECT_EQ(t.color, (Vec{1, 1, 1}));
+      EXPECT_EQ(t.value, 0);
+    }
+  }
+}
+
+TEST(ExactScene, WhatAShaderAnswers) {
+  // Each part of an answer by the page: held to its range, a normal turned back towards the eye, slopes that widen the lobe, the
+  // light from all round held back and no lamp's, a share of the opacity, and light alone.
+  const Vec v = unit({0.3, -0.4, 0.9}), l = unit({-0.5, 0.2, 0.8});
+  const auto drawn = [&](const Answered& a, bool lamp, bool sky, double opacity = 1) {
+    World w;
+    w.bodies = {floor_of({{0.5, 0.5, 0.5}, 0, 1})};
+    w.bodies[0].opacity = opacity, w.bodies[0].written = std::make_shared<Says>([a](const Told&) { return a; });
+    if (lamp) w.lamps = {{.to = l, .lux = 2}};
+    if (sky) w.sky = {{0.3, 0.3, 0.3}, {0.3, 0.3, 0.3}, {0.3, 0.3, 0.3}};
+    w.camera = looking(v, 1e-6), w.background = {0.1, 0.2, 0.3};
+    return w;
+  };
+  const auto plain = [&](const Paper& p, double lux, double sky) {
+    World w;
+    w.bodies = {floor_of(p)}, w.camera = looking(v, 1e-6);
+    if (lux > 0) w.lamps = {{.to = l, .lux = lux}};
+    w.sky = {{sky, sky, sky}, {sky, sky, sky}, {sky, sky, sky}};
+    return w;
+  };
+  const auto same = [](const World& a, const World& b, const char* what, double within = 0.3) {
+    const Vec x = one_code(a), y = one_code(b);
+    EXPECT_LT(largest(x - y), within) << what << ": " << x.x << " " << x.y << " " << x.z << ", wants " << y.x << " " << y.y << " " << y.z;
+  };
+  same(drawn({.base = {0.8, 0.3, 0.1}, .metalness = 0.4, .roughness = 0.3}, true, false), plain({{0.8, 0.3, 0.1}, 0.4, 0.3}, 2, 0), "a gloss under a lamp", 2e-3);
+  same(drawn({.base = {0.8, 0.3, 0.1}, .metalness = -1, .roughness = 7}, true, true), plain({{0.8, 0.3, 0.1}, 0, 1}, 2, 0.3), "held to its range");
+  same(drawn({.base = {0.8, 0.3, 0.1}, .roughness = 0.4, .normal = Vec{0, 0, 3}, .spread = 0.03}, true, false),
+       plain({{0.8, 0.3, 0.1}, 0, std::sqrt(std::sqrt(0.4 * 0.4 * 0.4 * 0.4 + 0.03))}, 2, 0), "slopes that spread", 2e-3);
+  World dark = plain({{0.8, 0.3, 0.1}, 0, 1}, 0, 0.3 * 0.25);
+  same(drawn({.base = {0.8, 0.3, 0.1}, .shaded = 0.25}, false, true), dark, "a quarter of the sky");
+  same(drawn({.base = {0.8, 0.3, 0.1}, .shaded = 0.25}, true, false), plain({{0.8, 0.3, 0.1}, 0, 1}, 2, 0), "a lamp is not held back", 2e-3);
+  const Vec light{0.2, 0.05, 0.4}, ground{0.1, 0.2, 0.3};
+  expect_code(one_code(drawn({.base = {1, 1, 1}, .light = light, .alone = true}, true, true)), light, "light alone", 1e-4);
+  expect_code(one_code(drawn({.base = {}, .light = light, .opacity = 0.5, .alone = true}, true, true, 0.8)), light * 0.4 + ground * 0.6, "seen through", 0.01);
+  // Matte under a lamp the cosine to the normal is all there is: turned back in the plane of itself and the way to the eye.
+  for (const Vec& n : {Vec{0.2, 0.1, 1}, Vec{-3, 4, -1}, v * -2.0 + Vec{0.1, 0, 0}, v * -1.0}) {
+    World w = drawn({.base = {0.8, 0.3, 0.1}, .normal = n}, true, false);
+    w.surfaces = Surfaces::Matte;
+    Vec to = unit(n);
+    if (dot(to, v) < 0.01) {
+      const Vec beside = to - v * dot(to, v);
+      to = length(beside) > 1e-9 ? v * 0.01 + unit(beside) * std::sqrt(1 - 1e-4) : v;
+      EXPECT_NEAR(dot(to, v), length(beside) > 1e-9 ? 0.01 : 1, 1e-12);
+    }
+    expect_code(one_code(w), Vec{0.8, 0.3, 0.1} * (2 / kPi * std::max(dot(to, l), 0.0)), "another normal", 0.01);
+  }
+}
+
+TEST(ExactScene, AnAuthorsCode) {
+  // The author's Slang and the module as they stand, run here: every kind of value arrives, images are read as the light page
+  // reads them, the material's functions hold what they are given, and what cannot be made is refused with slangc's words.
+  std::ifstream file(PALLADION_PACKAGE_MODULE);
+  const std::string module{std::istreambuf_iterator<char>(file), {}};
+  const std::string text = R"(
+import palladion.shader;
+import parts.more;
+struct Tells : ISurfaceMaterial {
+    struct Params { float one; float3 three; float2x3 rows; float2 pairs[3]; int whole; uint many; bool yes; Tex2D picture; Tex2D colours; Sampler way; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) {
+        const int which = int(at.value + 0.5);
+        if (which == 0) return Material.lightOnly(float3(p.one, p.rows[1].z, p.pairs[2].y));
+        if (which == 1) return Material.lightOnly(p.three + p.rows[0]);
+        if (which == 2) return Material.lightOnly(float3(p.whole, p.many, p.yes ? 1.0 : 0.0));
+        if (which == 3) return Material.lightOnly(at.sample(p.picture, p.way).xyz);
+        if (which == 4) return Material.lightOnly(at.sample(p.colours, p.way).xyz);
+        if (which == 5) return metalRough(float3(2.0, 0.5, -1.0), 3.0, -1.0).emitting(float3(-1.0, 2.0, 3.0)).occluded(1.5).withOpacity(-0.5);
+        if (which == 6) return metalRough(0.5, 0.0, 1.0).withNormal(float3(0.0, 0.0, 2.0), 0.25);
+        if (which == 7) return Material.lightOnly(float3(at.pixel, at.frame, at.front ? 1.0 : 0.0));
+        return Material.lightOnly(twice(at.position) + at.toEye);
+    }
+};
+)";
+  const std::vector<Code::File> files = {{"tells.slang", text}, {"parts/more.slang", "public float3 twice(float3 v) { return 2.0 * v; }\n"}};
+  using Type = Code::Field::Type;
+  const Code code(module, files, "Tells",
+                  {{Type::Float, "one", 1, 1}, {Type::Float, "three", 3, 1}, {Type::Float, "rows", 3, 2}, {Type::Float, "pairs", 2, 3}, {Type::Int, "whole", 1, 1}, {Type::Uint, "many", 1, 1},
+                   {Type::Bool, "yes", 1, 1}, {Type::Texture, "picture", 4, 1}, {Type::Texture, "colours", 4, 1}, {Type::Sampler, "way", 1, 1}});
+  auto image = std::make_shared<Image>(Image{5, 3, {}});
+  for (int k = 0; k < 60; ++k) image->texels.push_back(std::uint8_t((k * 73 + 11) % 256));
+  const std::vector<double> numbers = {0.25, 1, 2, 3, 10, 20, 30, 40, 50, 60, 1, 2, 3, 4, 5, 6, -7.4, 8.6, 1};
+  using Wrap = Code::Sampler::Wrap;
+  const auto ask = [&](const Written& of, double which, Told t = {}) {
+    t.value = which;
+    return of.at(t);
+  };
+  const auto plain = code.with({numbers, {{image, false}, {image, true}}, {{}}});
+  EXPECT_EQ(ask(*plain, 0).light, (Vec{0.25, 60, 6}));
+  EXPECT_EQ(ask(*plain, 1).light, (Vec{11, 22, 33}));
+  EXPECT_EQ(ask(*plain, 2).light, (Vec{-7, 9, 1}));
+  EXPECT_TRUE(ask(*plain, 0).alone);
+  const Answered held = ask(*plain, 5), bent = ask(*plain, 6);
+  EXPECT_EQ(held.base, (Vec{1, 0.5, 0}));
+  EXPECT_EQ(held.light, (Vec{0, 2, 3}));
+  EXPECT_EQ((std::array{held.metalness, held.roughness, held.shaded, held.opacity}), (std::array{1.0, 0.0, 1.0, 0.0}));
+  EXPECT_FALSE(held.normal || held.alone);
+  ASSERT_TRUE(bent.normal);
+  EXPECT_EQ(unit(*bent.normal), (Vec{0, 0, 1}));
+  EXPECT_EQ(bent.spread, 0.25);
+  Told place{.at = {1, 2, 3}, .at_x = {0, 3e-5, 4e-5}, .at_y = {1e-5, 0, 0}, .to_eye = {0, 0, 1}, .front = false, .frame = 1.5};
+  EXPECT_EQ(ask(*plain, 8, place).light, (Vec{2, 4, 7}));
+  EXPECT_LT(largest(ask(*plain, 7, place).light - Vec{5e-5 * 1024, 1.5, 0}), 1e-8);
+  std::mt19937_64 random(9);
+  std::uniform_real_distribution<double> u(-2, 3);
+  for (const bool smooth : {true, false})
+    for (const Wrap wu : {Wrap::Clamp, Wrap::Repeat, Wrap::Mirror})
+      for (const Wrap wv : {Wrap::Clamp, Wrap::Repeat, Wrap::Mirror}) {
+        const auto of = [](Wrap w) { return w == Wrap::Clamp ? SurfaceImage::Wrap::Pad : w == Wrap::Repeat ? SurfaceImage::Wrap::Repeat : SurfaceImage::Wrap::Reflect; };
+        const auto read = code.with({numbers, {{image, false}, {image, true}}, {{smooth, wu, wv}}});
+        SurfaceImage page{.kind = SurfaceImage::Kind::Color, .wrap_u = of(wu), .wrap_v = of(wv), .image = image, .nearest = !smooth};
+        for (int k = 0; k < 40; ++k) {
+          Told t;
+          t.uv[0] = {double(float(u(random))), double(float(u(random)))};
+          const auto light = page.at(t.uv[0][0], t.uv[0][1]);
+          EXPECT_LT(largest(ask(*read, 4, t).light - Vec{light[0], light[1], light[2]}), 1e-5) << t.uv[0][0] << ", " << t.uv[0][1];
+          page.kind = SurfaceImage::Kind::Occlusion;
+          const auto number = page.at(t.uv[0][0], t.uv[0][1]);
+          page.kind = SurfaceImage::Kind::Color;
+          EXPECT_LT(largest(ask(*read, 3, t).light - Vec{number[0], number[1], number[2]}), 1e-5);
+        }
+      }
+  try {
+    Code(module, {{"bad.slang", "import palladion.shader;\nstruct Bad : ISurfaceMaterial { struct Params {}; static const uint reads = 0u; static Material eval(Params p, MaterialPoint at) { return nothing; } };"}}, "Bad", {});
+    ADD_FAILURE() << "a shader that is none";
+  } catch (const std::runtime_error& e) {
+    EXPECT_NE(std::string(e.what()).find("nothing"), std::string::npos) << e.what();
+  }
+  EXPECT_THROW(Code("module shader;", files, "Tells", {}), std::runtime_error);
 }
 
 TEST(ExactScene, WhatStandsBesideTheAir) {
