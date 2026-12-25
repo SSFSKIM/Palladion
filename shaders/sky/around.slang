@@ -356,10 +356,11 @@ float3 sideOf(float3 u, float3 v) {
 static const float kSmall = .004;  // of its distance's square its half axes' are less: it hides less than a four hundredth
 MoverWay* waysOf() { return (MoverWay*)(after(g.frame) + g.frame->box); }
 MoverBox* boxesAt(uint time) { return (MoverBox*)(waysOf() + g.frame->boxes) + time * g.frame->boxes; }
-// `within`: it is in the box, which says nothing then.
-float2 hides(MoverBox b, float3 at, float3 normal, inout bool within) {
+// `far`: at all three times so far off that one way and one distance stand for all of the box. `within`: the place is in the
+// box, which says nothing then.
+float2 hides(MoverBox b, bool far, float3 at, float3 normal, inout bool within) {
     const float3 q = float3(dot(b.row[0], float4(at, 1)), dot(b.row[1], float4(at, 1)), dot(b.row[2], float4(at, 1)));
-    if (b.there == 0u || dot(b.half, b.half) < kSmall * dot(q, q)) return 0.0;
+    if (b.there == 0u) return 0.0;
     if (all(abs(q) <= b.half)) {
         within = true;
         return 0.0;
@@ -367,8 +368,7 @@ float2 hides(MoverBox b, float3 at, float3 normal, inout bool within) {
     const float3 n = float3(dot(b.row[0].xyz, normal), dot(b.row[1].xyz, normal), dot(b.row[2].xyz, normal));
     if (dot(abs(n), b.half) <= dot(n, q)) return 0.0;
     const float reach = g.frame->reach, d2 = dot(q, q);
-    const float size2 = dot(b.half, b.half);
-    if (size2 < .06 * d2 && (size2 < .04 * reach * reach || .57 * d2 > 1.44 * reach * reach)) {  // one way stands for all of them, and one distance
+    if (far) {
         const float3 e = abs(q);
         const float off = sqrt(d2), much = 4.0 * (b.half.y * b.half.z * e.x + b.half.x * b.half.z * e.y + b.half.x * b.half.y * e.z) / (3.14159265 * d2 * off);
         const float up = -dot(q, n) / off, rise = dot(abs(n), b.half) / off;
@@ -769,12 +769,15 @@ void findNear(uint lane, Stood s) {
         }
     GroupMemoryBarrierWithGroupSync();
 }
-float leavesLine(Stood s, uint b) {
+float leavesLine(Stood s, uint b, out bool far) {
     const MoverWay w = waysOf()[b];
+    far = false;
     if (w.known == 0u) return 1.0;
     const float3 to[3] = { w.middle0 - s.at[0], w.middle1 - s.at[1], w.middle2 - s.at[2] };
     float close = 1e30;
     [ForceUnroll] for (uint k = 0; k < 3; ++k) close = min(close, nearTo(b, k, w.size, length(to[k]), s.at[k], 0.0));
+    const float reach = g.frame->reach, off = min(length(to[0]), min(length(to[1]), length(to[2])));
+    far = w.size < .25 * off && (w.size < .2 * reach || off - w.size > 1.2 * reach);
     const bool both = s.second > 0.0 && s.second < 1.0;
     return leavesLine(w.size, close, length(to[2] - to[1]) + w.turns, length(to[0] - lerp(to[1], to[2], s.second)) + w.turns * (both ? .25 : 1.0), s.second);
 }
@@ -783,12 +786,13 @@ bool uneven(Stood s) {
     const uint words = (g.frame->boxes + 31u) / 32u;
     uint many = 0u;
     float most = 0.0;
+    bool far;
     for (uint i = 0; i < words; ++i)
         for (uint bits = groupNear[i]; bits != 0u; bits &= bits - 1u) {
-            const float much = leavesLine(s, i * 32u + firstbitlow(bits));
+            const float much = leavesLine(s, i * 32u + firstbitlow(bits), far);
             if (much <= kLittle) continue;
             ++many, most += much;
-            if (most > 1.0 || (many > kSeveral && most > .15)) return true;
+            if (many > kSeveral && most > .15) return true;
         }
     if (most <= .5 * kUneven) return false;
     float2 left[3] = { float2(1.0), float2(1.0), float2(1.0) };
@@ -796,12 +800,12 @@ bool uneven(Stood s) {
     for (uint i = 0; i < words; ++i)
         for (uint bits = groupNear[i]; bits != 0u; bits &= bits - 1u) {
             const uint b = i * 32u + firstbitlow(bits);
-            if (leavesLine(s, b) <= kLittle) continue;
+            if (leavesLine(s, b, far) <= kLittle) continue;
             for (uint k = 0; k < 3; ++k) {
                 if (k != 0u && (k == 1u ? s.second == 1.0 : s.second == 0.0)) continue;
                 const MoverBox x = boxesAt(k)[b];
                 if (x.there == 2u) return true;
-                const float2 it = hides(x, s.at[k], s.flat[k], within);
+                const float2 it = hides(x, far, s.at[k], s.flat[k], within);
                 if (x.there == 3u && it.x > 2.0 * kUneven) return true;
                 left[k] *= 1.0 - it;
             }
