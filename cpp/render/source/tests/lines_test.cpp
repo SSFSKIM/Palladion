@@ -703,6 +703,35 @@ TEST_F(LinesOnTheGpu, PartsOfThemAndTheirRows) {
   EXPECT_LT(against(s, "parts").mean, 4);
 }
 
+/// Rings seen almost from the edge, where they turn back within their own width, and a helix from the side.
+TEST_F(LinesOnTheGpu, WhereTheyTurnBack) {
+  for (const U steps : {1u, 8u}) {
+    Shot s;
+    s.steps = steps;
+    U row = 0;
+    for (const double px : {.8, 1.6, 3., 6.}) {
+      U column = 0;
+      for (const double flat : {.15, .8, 2.5}) {
+        Strand l{.px = px, .colour = {.9, .5 + .2 * column, .2}};
+        l.closed = true;
+        const double x = 25 + 42 * column++, y = 11 + 22 * row;
+        for (U k = 0; k < 90; ++k) {
+          const double a = 2 * kPi * (k + .3) / 90;
+          l.from.push_back(seen_at(s.shape, x + 15 * std::cos(a), y + 4 * std::cos(a) + flat * std::sin(a), 9 + std::sin(a)));
+        }
+        if (steps > 1) l.to = moved(l.from, [](D3 p) { return p + D3{.15, .4, 0}; });
+        s.strands.push_back(l);
+      }
+      Strand coil{.px = px};
+      for (U k = 0; k < 120; ++k) coil.from.push_back(seen_at(s.shape, 142 + 9 * std::cos(.35 * k), 4 + 22 * row + 14. * k / 119, 9 + std::sin(.35 * k)));
+      if (steps > 1) coil.to = moved(coil.from, [](D3 p) { return p + D3{.15, .4, 0}; });
+      s.strands.push_back(coil), ++row;
+    }
+    const Off o = against(s, steps == 1 ? "back" : "back-motion");
+    EXPECT_LT(o.mean, 6);
+  }
+}
+
 TEST_F(LinesOnTheGpu, WhatIsNearerLiesOverWhatIsFarther) {
   Shot s;
   Strand knot{.px = 5};
