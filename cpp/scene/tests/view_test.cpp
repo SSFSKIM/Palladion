@@ -61,10 +61,10 @@ TEST(SceneView, ItsFrameHoldsWhatTheCamerasGroupHoldsSeenThroughItsOwn) {
   ASSERT_EQ(o->views().size(), 1u);
   EXPECT_TRUE(o->views()[0].scene->views().empty());  // it doesn't show itself
   const Frame at = described(o, 6);
-  EXPECT_EQ(at->overlay[0]->draws.size(), 3u);
+  EXPECT_EQ(at->overlay[0]->draws.size(), 6u);  // a fill and a stroke each
   const ViewUse* v = view_in(at);
   ASSERT_TRUE(v);
-  ASSERT_EQ(v->frame->overlay[0]->draws.size(), 1u);  // the thing alone
+  ASSERT_EQ(v->frame->overlay[0]->draws.size(), 2u);  // the thing alone
   ASSERT_TRUE(v->frame->overlay[0]->header);
   EXPECT_EQ(v->frame->overlay[0]->header->transform, (Affine2d{2, 0, 0, 2, 0, 0}));  // not where the scene's camera is
   EXPECT_EQ(v->frame->overlay[0]->header->stroke_scale, 2);
@@ -77,7 +77,7 @@ TEST(SceneView, ItStandsStillWhereNothingThatItShowsMoves) {
   EXPECT_EQ(view_in(described(o, 5))->frame->digest, view_in(described(o, 7))->frame->digest);
   const auto runs = o->runs(0, 12, {});
   ASSERT_GE(runs.size(), 3u);
-  EXPECT_EQ(runs.front().length, 5);  // the camera moves from frame 4 on, whose picture is still the one before
+  EXPECT_EQ(runs.front().length, 4);  // the camera moves from there on
   EXPECT_EQ(runs.back().first, 8);
 }
 

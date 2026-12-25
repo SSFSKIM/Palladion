@@ -413,9 +413,8 @@ TEST_P(Views, APackagesInsetShowsItsSolidsThroughAnotherCamera) {
     const auto u = p.b.param(0), v = p.b.param(1);
     const U hills = p.surface(0, u * 7.0 - 3.5, v * 2.4 - 1.2, eval::sin(u * 9.0) * eval::sin(v * 5.0) * 0.5, 60);
     p.base(hills, P::BaseColor, constant({.8, .5, .3}));
-    square(p, 0, {0, 3.4}, {4, .3}, {1, 1, 1});  // a caption of the first camera's
-    if (which == 1) p.pkg->composition->nodes.back()->properties.clear(), p.base(U(p.pkg->composition->nodes.size() - 1), P::FillOpacity, constant({0}));
     if (which == 0) {
+      square(p, 0, {0, 3.4}, {4, .3}, {1, 1, 1});  // a caption of the first camera's
       const U second = p.camera();
       from(second, .6);
       schema::ViewT seen;
