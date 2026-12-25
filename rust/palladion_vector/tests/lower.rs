@@ -293,6 +293,61 @@ fn a_colour_matrix_that_makes_an_alpha_goes_where_nothing_mixes() {
     assert_eq!((pixel(pixels(&all(made.clone())[0])), all(made)[0].opacity), (vec![0, 0, 0, 54], 1.0));
 }
 
+/// An alpha that comes of the colours reads them, in the picture before it too.
+#[test]
+fn an_alpha_made_of_a_colour_has_that_colour_drawn() {
+    let red = r#"<feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0"/>"#;
+    let of = |before: &str| {
+        let (doc, l) = read(&format!(
+            r#"<filter id="f" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">{before}{red}</filter>
+            <g id="g" filter="url(#f)"><rect width="9" height="9"/></g>"#
+        ));
+        assert!(l.refused.is_empty(), "{:?}", l.refused);
+        draws(&group(&doc, &l, "g").items).into_iter().cloned().collect::<Vec<_>>()
+    };
+    let [shape] = &of(r#"<feComponentTransfer><feFuncR type="linear" slope="0" intercept="1"/></feComponentTransfer>"#)[..] else { panic!() };
+    assert_eq!((&shape.paint, shape.opacity), (&Ground::Color(Color { r: 0, g: 0, b: 0 }), 1.0));
+    let [noise] = &of(r#"<feTurbulence type="fractalNoise" baseFrequency="0.2"/>"#)[..] else { panic!() };
+    let alphas: std::collections::BTreeSet<u8> = pixel(pixels(noise)).chunks(4).map(|p| p[3]).collect();
+    assert!(alphas.len() > 9, "{alphas:?}");
+}
+
+/// Where a ramp has run out to nothing, a filter finds nothing, whatever colour its last stop names.
+#[test]
+fn a_clear_end_of_a_ramp_stays_clear_under_a_colour_matrix() {
+    let of = |ends: &str, stops: &[(f64, &str, f64)], opacity: f64| {
+        let stops: String = stops.iter().map(|(at, c, o)| format!(r#"<stop offset="{at}" stop-color="{c}" stop-opacity="{o}"/>"#)).collect();
+        let (doc, l) = read(&format!(
+            r##"<radialGradient id="r" gradientUnits="userSpaceOnUse" cx="50" cy="50" r="20" {ends}>{stops}</radialGradient>
+            <filter id="f" x="0" y="0" width="1" height="1"><feColorMatrix type="luminanceToAlpha"/></filter>
+            <g id="g" filter="url(#f)"><g opacity="{opacity}"><rect width="99" height="99" fill="url(#r)"/></g></g>"##
+        ));
+        assert!(l.refused.is_empty(), "{:?}", l.refused);
+        let all: Vec<_> = item(&doc, &l.items, "g").into_iter().flat_map(|g| draws(std::slice::from_ref(g))).collect();
+        all.first().map(|d| match &d.paint {
+            Ground::Gradient(g) => g.stops.iter().map(|s| (s.offset, (s.opacity * 100.0).round() / 100.0)).collect::<Vec<_>>(),
+            p => panic!("{p:?}"),
+        })
+    };
+    let ends = |stops: Option<Vec<(f64, f64)>>| {
+        let stops = stops.unwrap();
+        (stops[0], stops[stops.len() - 2], stops[stops.len() - 1])
+    };
+    let fade = [(0.0, "#fff", 1.0), (1.0, "#fff", 0.0)];
+    // White to its very edge, and clear round it.
+    assert_eq!(ends(of("", &fade, 1.0)), ((0.0, 1.0), (1.0, 1.0), (1.0, 0.0)));
+    // In rings nothing lies beyond the edge.
+    assert_eq!(ends(of(r#"spreadMethod="reflect""#, &fade, 1.0)).2, (1.0, 1.0));
+    // Clear before it begins and between two clear stops, one of another colour.
+    let hole = [(0.2, "#fff", 0.0), (0.4, "#fff", 1.0), (0.6, "#fff", 0.0), (0.8, "#0f0", 0.0), (1.0, "#fff", 1.0)];
+    let at = |stops: &[(f64, f64)], from: f64, to: f64| stops.iter().filter(|s| (from..=to).contains(&s.0)).copied().collect::<Vec<_>>();
+    let stops = of("", &hole, 1.0).unwrap();
+    assert_eq!(at(&stops, 0.0, 0.2), [(0.2, 0.0), (0.2, 1.0)]);
+    assert_eq!(at(&stops, 0.6, 0.8), [(0.6, 1.0), (0.6, 0.0), (0.8, 0.0), (0.8, 0.72)]);
+    // Clear as a whole.
+    assert_eq!(of("", &[(0.0, "#fff", 1.0), (1.0, "#000", 1.0)], 0.0), None);
+}
+
 #[test]
 fn a_pattern_is_one_draw_for_each_of_its_shapes() {
     let (doc, l) = read(

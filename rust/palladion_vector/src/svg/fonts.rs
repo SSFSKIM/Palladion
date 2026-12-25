@@ -28,13 +28,14 @@ const NOTO: &str = "Noto Sans";
 const NOTO_MONO: &str = "Noto Sans Mono";
 const LENDERS: [&str; 5] = ["Noto Sans Symbols 2", "Noto Sans Math", "Palladion Math", SANS, "DejaVu Sans"];
 
-/// Families here whose letters are exactly as wide as those of others, whose names begin so.
+/// Families here whose letters are exactly as wide as those of others. A name that goes on after one of these with more
+/// than a style is another family ("Arial Rounded MT", "Times Ten"), of which this is the nearest that is known.
 const AS_WIDE: [(&str, &[&str]); 7] = [
-    ("Liberation Sans", &["arial", "helvetica", "arimo", "nimbussans"]),
-    ("Liberation Serif", &["times", "tinos", "nimbusroman", "stixgeneral"]),
-    ("Liberation Mono", &["courier", "cousine", "nimbusmono", "andalemono"]),
+    ("Liberation Sans", &["arial", "helvetica", "arimo", "nimbussans", "nimbussansl"]),
+    ("Liberation Serif", &["times", "timesnewroman", "tinos", "nimbusroman", "nimbusromanno9l", "stixgeneral"]),
+    ("Liberation Mono", &["courier", "couriernew", "cousine", "nimbusmono", "nimbusmonol", "andalemono"]),
     ("Carlito", &["calibri"]),
-    ("Caladea", &["cambria"]),
+    ("Caladea", &["cambria", "cambriamath"]),
     ("DejaVu Sans", &["bitstreamverasans"]),
     ("DejaVu Sans Mono", &["bitstreamverasansmono", "menlo"]),
 ];
@@ -81,6 +82,34 @@ fn plain(name: &str) -> String {
     name.chars().filter(|c| !matches!(c, ' ' | '-' | '_')).flat_map(char::to_lowercase).collect()
 }
 
+/// A plain name without the style at its end ("dejavusansboldoblique"), and whether that is bold and slanted. Only
+/// what the faces here come in counts as a style: a light one's letters have widths of their own.
+fn styled(name: &str) -> (&str, [bool; 2]) {
+    let (mut rest, mut style) = (name, [false; 2]);
+    loop {
+        let ends = |of: &[&str]| of.iter().find_map(|w| rest.strip_suffix(w));
+        rest = if let Some(rest) = ends(&["bold"]) {
+            style[0] = true;
+            rest
+        } else if let Some(rest) = ends(&["italic", "oblique"]) {
+            style[1] = true;
+            rest
+        } else if let Some(rest) = ends(&["regular", "roman", "book", "normal"]) {
+            rest
+        } else {
+            return (rest, style);
+        };
+    }
+}
+
+/// Whether a name's words say bold and slanted, of whatever family it is.
+fn says(name: &FontFamily) -> [bool; 2] {
+    let FontFamily::Named(name) = name else { return [false; 2] };
+    let (mut said, style) = words(name);
+    said.push(style);
+    [&["bold", "black", "heavy"][..], &["italic", "oblique"]].map(|of| of.iter().any(|w| said.iter().any(|s| s.contains(w))))
+}
+
 impl Class {
     fn of(family: &FontFamily) -> Class {
         match family {
@@ -123,11 +152,14 @@ enum Fits {
     Otherwise,
 }
 
+/// The family here for a text, what it is to the one asked for, and whether the names say bold and slanted.
+type Here<'a> = (&'a str, Fits, [bool; 2]);
+
 pub type File = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
 /// The faces text is set in.
 ///
-/// A text takes the first of its families that is here, or that has one here whose letters are as wide or nearly; a
+/// A text takes the first of its families that is here, by that name or with a style after it (`DejaVuSans-Bold`), or that has one here whose letters are as wide or nearly; a
 /// generic one (`serif`, `sans-serif`, `monospace`) is Liberation's. Where there is none, the first name says which of
 /// Liberation's three to take, and whether bold or slanted (`FrutigerLTStd-Bold`). Without any of them here the first
 /// face's is taken. A character that the face lacks comes from Noto's, whatever the script.
@@ -150,6 +182,21 @@ impl Faces {
         Faces { db, ids }
     }
 
+    /// A family here by the name of one of its faces.
+    fn face(&self, name: &str) -> Option<Here<'_>> {
+        if let Some(here) = self.named(name) {
+            return Some((here, Fits::Itself, [false; 2]));
+        }
+        let plain = plain(name);
+        let (family, style) = styled(&plain);
+        if let Some(here) = self.named(family) {
+            return Some((here, Fits::Itself, style));
+        }
+        // The family is here, and a face of that style isn't.
+        let (family, _) = name.split_once('-').filter(|_| !NARROWS.iter().any(|n| plain.contains(n)))?;
+        Some((self.named(family)?, Fits::Otherwise, says(&FontFamily::Named(name.into()))))
+    }
+
     /// The name under which a family is here.
     fn named(&self, name: &str) -> Option<&str> {
         let wanted = plain(name);
@@ -165,19 +212,27 @@ impl Faces {
         // The longest beginning says most: "Helvetica Neue" is no Helvetica.
         let rows = AS_WIDE.iter().map(|r| (r, true)).chain(NEAREST.iter().map(|r| (r, false)));
         let begins = rows.flat_map(|((here, names), exact)| names.iter().map(move |n| (*n, *here, exact)));
-        let (_, here, exact) = begins.filter(|(n, ..)| name.starts_with(n)).max_by_key(|(n, ..)| n.len())?;
-        Some((self.named(here)?, exact))
+        let (known, here, exact) = begins.filter(|(n, ..)| name.starts_with(n)).max_by_key(|(n, ..)| n.len())?;
+        // What foundries put in a name beside its style: "ArialMT", "TimesNewRomanPS-BoldMT", "NimbusMonoPS-Bold".
+        let bare = |rest: &str| matches!(styled(rest.trim_end_matches("mt")).0, "" | "ps" | "mt" | "psmt");
+        Some((self.named(here)?, exact && bare(&name[known.len()..])))
     }
 
     /// The first of a text's families that is here, or has one here that is like it, and what that is to the one
     /// the text asks for. A generic family is itself only where it stands first.
-    fn first_here(&self, families: &[FontFamily]) -> Option<(&str, Fits)> {
+    fn first_here(&self, families: &[FontFamily]) -> Option<Here<'_>> {
+        let first = says(families.first()?);
         families.iter().enumerate().find_map(|(i, f)| match f {
-            FontFamily::Named(name) => self.named(name).map(|n| (n, Fits::Itself)).or_else(|| {
+            FontFamily::Named(name) => self.face(name).or_else(|| {
                 let (n, exact) = self.like(name)?;
-                Some((n, if exact && i == 0 { Fits::AsWide } else { Fits::Otherwise }))
+                let own = says(f);
+                let style = [first[0] || own[0], first[1] || own[1]];
+                Some((n, if exact && i == 0 { Fits::AsWide } else { Fits::Otherwise }, style))
             }),
-            generic => Some((self.named(Class::of(generic).family())?, if i == 0 { Fits::Itself } else { Fits::Otherwise })),
+            generic => {
+                let fits = if i == 0 { Fits::Itself } else { Fits::Otherwise };
+                Some((self.named(Class::of(generic).family())?, fits, first))
+            }
         })
     }
 
@@ -194,8 +249,8 @@ impl Faces {
     /// of the first it asks for.
     pub fn instead(&self, families: &[FontFamily]) -> Option<(&str, bool)> {
         match self.first_here(families) {
-            Some((_, Fits::Itself)) => None,
-            Some((name, fits)) => Some((name, fits == Fits::AsWide)),
+            Some((_, Fits::Itself, _)) => None,
+            Some((name, fits, _)) => Some((name, fits == Fits::AsWide)),
             None => self.stand_in(families.first()?).map(|name| (name, false)),
         }
     }
@@ -230,16 +285,9 @@ impl Faces {
 impl FontResolver for Faces {
     fn select_font(&self, font: &Font) -> Option<FontKey> {
         let families = font.families();
-        let here = self.first_here(families);
-        if let Some((name, Fits::Itself)) = here {
-            return self.key(self.select(name, font, false, false)?);
-        }
         let first = families.first()?;
-        let (mut said, style) = if let FontFamily::Named(name) = first { words(name) } else { Default::default() };
-        said.push(style);
-        let says = |words: &[&str]| words.iter().any(|w| said.iter().any(|s| s.contains(w)));
-        let (bold, slanted) = (says(&["bold", "black", "heavy"]), says(&["italic", "oblique"]));
-        let name = here.map(|(name, _)| name).or_else(|| self.stand_in(first))?;
+        let stand_in = || Some((self.stand_in(first)?, Fits::Otherwise, says(first)));
+        let (name, _, [bold, slanted]) = self.first_here(families).or_else(stand_in)?;
         self.key(self.select(name, font, bold, slanted)?)
     }
 

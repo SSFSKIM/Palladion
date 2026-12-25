@@ -504,7 +504,7 @@ impl Lower<'_> {
                 if let Input::Result(at) = input {
                     let alpha = match &p.primitive {
                         P::Composite(c) => nth == 1 && matches!(c.operator, C::In | C::Out),
-                        P::ColorMatrix(filter::ColorMatrix::Matrix(m)) => constant(m),
+                        P::ColorMatrix(filter::ColorMatrix::Matrix(m)) => constant(m) && m[15..18] == [0.0; 3],
                         P::Offset(_) | P::GaussianBlur(_) | P::ComponentTransfer(_) => read[i] == Read::Alpha,
                         _ => false,
                     };

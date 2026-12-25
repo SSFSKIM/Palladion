@@ -297,6 +297,9 @@ fn a_family_that_is_not_here_gives_way_to_its_own_kind() {
         ("Helvetica-BoldOblique", "", "Liberation Sans", r#"font-weight="bold" font-style="italic""#),
         ("Times New Roman", "", "Liberation Serif", ""),
         ("TimesNewRomanPS-BoldMT", "", "Liberation Serif", bold),
+        ("ArialMT", "", "Liberation Sans", ""),
+        ("Nimbus Sans L", bold, "Liberation Sans", bold),
+        ("Times-Roman", "", "Liberation Serif", ""),
         ("Courier New", "", "Liberation Mono", ""),
         ("Calibri", slanted, "Carlito", slanted),
         ("Calibri-Bold", "", "Carlito", bold),
@@ -315,6 +318,12 @@ fn a_family_that_is_not_here_gives_way_to_its_own_kind() {
     for (asked, more, here, plain) in [
         ("Verdana", "", "DejaVu Sans", ""),
         ("Arial Black", "", "DejaVu Sans", bold),
+        // Families of their own, whatever their names begin with, and a weight that isn't here.
+        ("Arial Rounded MT Bold", "", "Liberation Sans", bold),
+        ("Times Ten", "", "Liberation Serif", ""),
+        ("Calibri Light", "", "Carlito", ""),
+        ("NotoSans-LightItalic", "", "Noto Sans", slanted),
+        ("DejaVuSans-Condensed", "", "Carlito", ""),
         ("Arial Narrow", "", "Carlito", ""),
         ("Helvetica-Condensed", "", "Carlito", ""),
         ("'Frutiger Neue 65'", "", "Liberation Sans", ""),
@@ -346,13 +355,17 @@ fn a_family_that_is_not_here_gives_way_to_its_own_kind() {
         let first = asked.split(',').next().unwrap().trim_matches('\'');
         assert_eq!(said, [format!("SVG_FONT_SUBSTITUTED {first}: set in {here}, which may be wider or narrower [2]")]);
     }
-    // What is asked for and here, by any case, and a generic family, are no substitution.
-    for (asked, here) in [
-        ("sans-serif", "Liberation Sans"), ("serif", "Liberation Serif"), ("monospace", "Liberation Mono"),
-        ("NotoSans", "Noto Sans"), ("dejavusansmono", "DejaVu Sans Mono"), ("Frutiger, noto serif", "Noto Serif"),
+    // What is asked for and here, by any case or by the name of a face, and a generic family, are no substitution.
+    for (asked, here, plain) in [
+        ("sans-serif", "Liberation Sans", ""), ("serif", "Liberation Serif", ""), ("monospace", "Liberation Mono", ""),
+        ("NotoSans", "Noto Sans", ""), ("dejavusansmono", "DejaVu Sans Mono", ""), ("Frutiger, noto serif", "Noto Serif", ""),
+        ("DejaVuSans-Bold", "DejaVu Sans", bold), ("DejaVuSans-Oblique", "DejaVu Sans", slanted),
+        ("NotoSans-Bold", "Noto Sans", bold), ("NotoSerif-Bold", "Noto Serif", bold), ("Carlito-Bold", "Carlito", bold),
+        ("NotoSans-Regular", "Noto Sans", ""), ("Noto Sans Bold", "Noto Sans", bold), ("Frutiger, Carlito-Bold", "Carlito", bold),
+        ("LiberationMono-BoldItalic", "Liberation Mono", r#"font-weight="bold" font-style="italic""#),
     ] {
         let (got, said) = set(asked, "", "Rag 1");
-        assert_eq!((got, said), (set(here, "", "Rag 1").0, vec![]), "{asked}");
+        assert_eq!((got, said), (set(here, plain, "Rag 1").0, vec![]), "{asked}");
     }
     // Arabic, which only DejaVu's have; and what no face has is said, for each character.
     assert_eq!(set("Arial", "", "\u{633}\u{644}").0, set("DejaVu Sans", "", "\u{633}\u{644}").0);

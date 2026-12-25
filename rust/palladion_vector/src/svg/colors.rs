@@ -165,6 +165,9 @@ fn each(items: &[Item], opacity: f64, matrix: &Matrix, brush: &mut Brush) -> Opt
             Item::Draw(d) if d.blend == Blend::Normal => {
                 let mut d = d.clone();
                 let whole = opacity * std::mem::replace(&mut d.opacity, 1.0);
+                if whole == 0.0 {
+                    continue;
+                }
                 match &mut d.paint {
                     Ground::Color(c) => (*c, d.opacity) = matrix.of(*c, whole),
                     Ground::Gradient(g) => {
@@ -172,7 +175,7 @@ fn each(items: &[Item], opacity: f64, matrix: &Matrix, brush: &mut Brush) -> Opt
                             let (color, opacity) = matrix.of(s.color, s.opacity * whole);
                             Stop { color, opacity, ..s }
                         };
-                        g.stops = ramp(&g.stops, &through);
+                        g.stops = ramp(&g.stops, g.spread, &through);
                         if g.stops.iter().all(|s| s.opacity == 0.0) {
                             d.opacity = 0.0;
                         }
@@ -352,15 +355,19 @@ fn mapped(items: &mut [Item], f: &impl Fn(Color) -> Color, brush: &mut Brush) ->
                 }
                 Ground::Soft(Soft { tint: Some(c), .. }) => *c = f(*c),
                 Ground::Soft(s) => return d.blend == Blend::Normal && mapped(&mut s.content, f, brush),
-                Ground::Gradient(g) => g.stops = ramp(&g.stops, &|s| Stop { color: f(s.color), ..s }),
+                Ground::Gradient(g) => g.stops = ramp(&g.stops, g.spread, &|s| Stop { color: f(s.color), ..s }),
             }
             d.blend == Blend::Normal
         }
     })
 }
 
-/// A ramp with every stop put through `f`, and stops between them where `f` is no line.
-fn ramp(stops: &[Stop], f: &impl Fn(Stop) -> Stop) -> Ramp {
+/// A ramp with every stop put through `f`, which leaves clear what is clear, and stops between them where `f` is no line.
+///
+/// Where the ramp runs out to a clear end, `f` says what its colour comes to there, which may be anything but clear; the
+/// end itself has no colour. So such a place gets a stop for each side: the last that is seen, and a clear one for what
+/// stays clear beyond it.
+fn ramp(stops: &[Stop], spread: Spread, f: &impl Fn(Stop) -> Stop) -> Ramp {
     /// Times a part between two stops is halved.
     const DEEPEST: u32 = 8;
     fn mix(a: Stop, b: Stop, t: f64) -> Stop {
@@ -385,14 +392,28 @@ fn ramp(stops: &[Stop], f: &impl Fn(Stop) -> Stop) -> Ramp {
             between(half, b, f, depth + 1, out);
         }
     }
+    let still = |s: Stop| if s.opacity == 0.0 { Stop { opacity: 0.0, ..f(s) } } else { f(s) };
+    let (first, last) = match stops {
+        [first, .., last] => (*first, *last),
+        _ => return stops.iter().map(|s| still(*s)).collect(),
+    };
+    let pads = spread == Spread::Pad;
     let mut out = Ramp::new();
-    for w in stops.windows(2) {
-        if w[0].color == w[1].color && w[0].opacity == w[1].opacity {
-            out.push(f(w[0]));
+    if pads || first.offset > 0.0 {
+        out.push(still(first));
+    }
+    for w in stops.windows(2).filter(|w| w[0].offset < w[1].offset) {
+        let alike = w[0].color == w[1].color && w[0].opacity == w[1].opacity;
+        if alike || w[0].opacity == 0.0 && w[1].opacity == 0.0 {
+            out.extend([still(w[0]), still(w[1])]);
         } else {
             between(w[0], w[1], f, 0, &mut out);
+            out.push(f(w[1]));
         }
     }
-    out.extend(stops.last().map(|s| f(*s)));
+    if pads || last.offset < 1.0 {
+        out.push(still(last));
+    }
+    out.dedup();
     out
 }
