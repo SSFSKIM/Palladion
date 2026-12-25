@@ -164,7 +164,9 @@ class Held:
         others = [(n, of) for n, of in enumerate(self.hands, 1) if n != mine]
         who, lies = self.kept[WHO, 0].node.read("value", 0), self._along([(n, of) for n, of in others if mine is None or when(n) < when(mine)], True)
         off = tuple(self.kept[OFF, i].node.read("value", 0) for i in range(3))  # but for what its body does, which the frame before knew
-        lies = tuple(p + (o if mine is None else X.where(X.eq(who, float(mine)), 0.0, o)) for p, o in zip(lies[0], off)), lies[1]
+        for n in (n for n, (f, _) in enumerate(self.hands, 1) if f() is figure):  # its own other hand leans with this one, and would run after itself
+            off = tuple(X.where(X.eq(who, float(n)), 0.0, o) for o in off)
+        lies = tuple(p + o for p, o in zip(lies[0], off)), lies[1]
         for n, _ in others:
             if mine is not None and when(n) >= when(mine):
                 lies = tuple(tuple(X.where(X.eq(who, float(n)), a, b) for a, b in zip(x, y)) for x, y in zip(self._pose(SEEN), lies))
