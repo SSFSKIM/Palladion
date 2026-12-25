@@ -24,7 +24,11 @@ struct PlanePicture {
   std::array<double, 3> far{};         // 1 / z by a pixel along x and along y, and at pixel (0, 0)'s middle
   std::array<double, 3> disc{};        // px, in the same way: the signed radius of the lens's disc (scene::PlaneSeen::blur),
   double widest = 0;                   // held to this
-  std::uint32_t number = 0;            // CardLayer::ground
+  std::uint32_t number = 0;            // CardLayer::ground. What slides over its plane, and what lies on that, has a picture of
+                                       // its own, laid after the lens: it is taken as if it were blurred by itself
+  bool smeared = false;                // it moves while the shutter is open:
+  std::array<std::array<double, 9>, 2> ways{};  // PLANE_BACK and PLANE_ON, by rows,
+  std::array<double, 3> gains{};                // and what `far` gains
   bool coloured = false;               // PLANE_IS_COLOURED
   std::vector<std::uint32_t> sheets;   // world_layout.h
   std::uint32_t levels = 0;            // how often it is halved for the lens

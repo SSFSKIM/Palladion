@@ -18,7 +18,8 @@
 #define WORLD_SHARE 32    // how much of the sharp picture shows beside the lens's copies
 #define WORLD_GRAIN 33    // px: 1, or how coarse the finest that can be seen of it is
 #define WORLD_NEAR 34     // in a frame with planes: the largest 1 / z of this layer and all behind it
-#define WORLD_STANDS 35   // whole: there, one more than the place of the plane it stands on; 0: none that is drawn
+#define WORLD_STANDS 35   // whole: there, PLANE_NAME of the plane it stands on; 0: none that is drawn
+#define WORLD_NEARS 36    // and what WORLD_NEAR's layer gains of it while the shutter is open
 #define WORLD_MOST 39     // the brightest colour in it, encoded, over its alpha: 1 but where a draw is brighter than white
 #define WORLD_COPY 40     // the places of the lens's copies, two at most, COPY_WORDS each
 #define COPY_WORDS 12
@@ -39,7 +40,7 @@
 #define WORLD_TOGETHER 32
 
 // All that lies in one plane, a picture by itself (engine.planes2d): a record each, behind the layers' parts.
-#define PLANE_WORDS 16
+#define PLANE_WORDS 40
 #define PLANE_CORNER 0    // int, two: the frame's pixel that is its first cell, a multiple of sixteen
 #define PLANE_ACROSS 2    // whole: tiles, across and down
 #define PLANE_FAR 4       // 1 / z: what it gains by a pixel along x, along y, and at pixel (0, 0)
@@ -47,11 +48,17 @@
 #define PLANE_DISC 8      // px: the signed radius of the lens's disc, in the same way
 #define PLANE_WIDEST 11   // no disc's radius is more
 #define PLANE_SLOT 12     // whole: of one as far off everywhere, how many of the layers are behind it
-#define PLANE_NAME 13     // whole: of two at one distance the one with the larger number is nearer
+#define PLANE_NAME 13     // whole: the same, above 0, for all pictures of one plane, of which a later one lies on those before it
 #define PLANE_PRODUCT 14  // whole: which of the products it is
+// Of one that moves while the shutter is open: what takes a pixel, (x, y, 1), to where the middle's picture shows what it sees at
+// the opening, times a third number, by three rows of four; then the same at the closing. The first three rows' last
+// numbers are what 1 / z gains meanwhile, as PLANE_FAR has it.
+#define PLANE_BACK 16
+#define PLANE_ON 28
 #define PLANE_IS_LEVEL 1    // as far off everywhere
 #define PLANE_IS_COLOURED 2 // it lets through more of one colour than of another
 #define PLANE_IS_GROUND 4   // a layer that is drawn stands on it
+#define PLANE_IS_SMEARED 8
 // Its product: a word for each tile, as a layer's below, up to a multiple of four; then a cell for each pixel, row after row,
 // halves of its premultiplied light and its alpha, and as many times as the lens asks for the same of half as many each way,
 // by the mean of four. Of a coloured one all of those again, of one less what it lets through of each colour.

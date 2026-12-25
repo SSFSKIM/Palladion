@@ -134,5 +134,56 @@ TEST_F(PlanesGpu, OutOfFocusEachPlaceOfAPlaneHasItsOwnDisc) {
         }}, .1, 4);
 }
 
+/// The camera goes from its place to another within so many frames about the one that is drawn.
+void travels(Town& t, std::array<double, 3> from, std::array<double, 3> to, int frames = 20) {
+  t.s.tween(t.camera, P::Translation, t.span(0, frames), kit::constant({from[0], from[1], from[2]}), kit::constant({to[0], to[1], to[2]}));
+}
+
+TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
+  const auto lens = [](Town& t, double aperture, double focus) {
+    t.s.base(t.camera, P::Aperture, kit::constant({aperture})), t.s.base(t.camera, P::FocusDistance, kit::constant({focus}));
+  };
+  const auto street = [](Town& t) {
+    const auto floor = t.floor();
+    t.flags(floor, -14, -6, 14, 34, 2, kStone, kDark);
+    return floor;
+  };
+  near({"a floor in a travel", [&](Town& t) { street(t), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, .3, 13);
+  near({"a floor close to the camera in a travel", [&](Town& t) { t.flags(t.floor(.8), -14, -6, 14, 34, 1, kStone, kDark), travels(t, {-3, 0, 20}, {3, 0, 18}); }, 10, 8}, .3, 13);
+  near({"a wall sweeps by a boy on the floor", [&](Town& t) {
+          const auto floor = street(t);
+          t.flags(t.plane(9, {-1, 0}, turned(1, 1.2)), -3, -4, 3, 4, 1, kBlue, kStone);
+          t.box(t.stands(12, floor), 1, -2.2, 1, 3.5, kRed), travels(t, {-2, 0, 20}, {2, 0, 19});
+        }, 10, 8}, .3, 13);
+  near({"a door that turns", [&](Town& t) {
+          const auto door = t.layer(12);
+          t.set(door, S::LayerPlane::InPlan, {0, 0});
+          t.s.tween(door, P::PlaneTurn, t.span(0, 20), turned(1, -1), turned(1, 1.4));
+          t.flags(door, -2, -3, 2, 3, 1, kRed, kStone);
+        }, 10, 8}, .3, 13);
+  near({"a soft floor in a travel", [&](Town& t) { street(t), lens(t, .4, 16), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, .3, 13);
+  near({"two walls through one another in a travel", [&](Town& t) {
+          t.flags(t.plane(14, {0, 0}, turned(1, .9)), -6, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 6, 3, 1, kBlue, kDark);
+          travels(t, {-2, 0, 20}, {2, 0, 20});
+        }, 10, 8}, .3, 13);
+}
+
+/// A soft shadow and a sharp patch on paving, out of focus: at rest, sliding, and in the frame in which the sliding begins. What
+/// slides has a picture of its own, and is blurred by itself: that may not show where it begins.
+TEST_F(PlanesGpu, WhatBeginsToSlideKeepsItsShade) {
+  for (const int from : {30, 10, 5}) {  // later than the frame; with it; before it
+    const std::string name = from > 10 ? "patches at rest" : from == 10 ? "patches that begin to slide" : "patches that slide";
+    near({name.c_str(), [&](Town& t) {
+            const auto floor = t.floor(), shadow = t.lies(floor), patch = t.lies(floor);
+            t.flags(floor, -14, -6, 14, 34, .5, kStone, kDark);
+            for (int k = 0; k < 8; ++k) t.box(shadow, 0, 4, 6 - .6 * k, 6 - .6 * k, kInk, .1);
+            t.box(patch, 4, 3, 3, 4, kRed);
+            t.s.base(t.camera, P::Aperture, kit::constant({.4})), t.s.base(t.camera, P::FocusDistance, kit::constant({30}));
+            if (from < 20)
+              for (const auto l : {shadow, patch}) t.s.tween(l, P::Translation, t.span(from, 10), kit::constant({0, 0, 0}), kit::constant({1.5, 0, 0}));
+          }, 10, 8}, .3, 13);
+  }
+}
+
 }  // namespace
 }  // namespace palladion::render::world2d::test

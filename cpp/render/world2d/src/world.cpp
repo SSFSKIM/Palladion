@@ -466,27 +466,38 @@ void Maker::draw(const Sight& at, double coarse) {
 
 /// Where the planes lie among the records, of which each is layer `of` of the frame's.
 void Maker::places(const scene::FrameDescription& frame, std::span<const std::uint32_t> of) {
-  double most = 0;
+  double most = 0, gains = 0;
   std::size_t next = 0;
   for (std::size_t k = 0; k < records.size(); ++k) {
-    for (; next <= of[k]; ++next) most = std::max(most, 1 / double(frame.world[next].z));
-    records[k][WORLD_NEAR] = bits(most);
+    for (; next <= of[k]; ++next) {
+      const scene::SeenLayer& l = frame.world[next];
+      if (!(1 / double(l.z) > most)) continue;
+      most = 1 / double(l.z);
+      gains = l.ends[0] > 0 && l.ends[1] > 0 ? 1 / double(l.ends[1]) - 1 / double(l.ends[0]) : 0;
+    }
+    records[k][WORLD_NEAR] = bits(most), records[k][WORLD_NEARS] = bits(gains);
   }
   const std::uint32_t before = std::uint32_t(out.read.size() + out.copies.size() + (out.drawn ? 2 : 0));  // of the products
+  std::uint32_t name = 0;
   for (std::size_t n = 0; n < out.planes.pictures.size(); ++n) {
     const PlanePicture& p = out.planes.pictures[n];
+    if (n == 0 || p.number != out.planes.pictures[n - 1].number) name = std::uint32_t(n + 1);
     std::array<std::uint32_t, PLANE_WORDS> w{};
     for (std::size_t i = 0; i < 2; ++i) w[PLANE_CORNER + i] = std::uint32_t(16 * p.shown_first[i]), w[PLANE_ACROSS + i] = p.shown_tiles[i];
     for (std::size_t i = 0; i < 3; ++i) w[PLANE_FAR + i] = bits(p.far[i]), w[PLANE_DISC + i] = bits(p.disc[i]);
     w[PLANE_WIDEST] = bits(p.widest);
-    w[PLANE_NAME] = p.number, w[PLANE_PRODUCT] = before + std::uint32_t(n);
+    w[PLANE_NAME] = name, w[PLANE_PRODUCT] = before + std::uint32_t(n);
     if (p.coloured) w[PLANE_FLAGS] |= PLANE_IS_COLOURED;
-    if (std::fabs(p.far[0]) * width + std::fabs(p.far[1]) * height <= 1e-6 * std::fabs(p.far[2])) {
+    if (p.smeared) w[PLANE_FLAGS] |= PLANE_IS_SMEARED, out.smeared = true;
+    for (std::size_t i = 0; i < 9; ++i) w[PLANE_BACK + i / 3 * 4 + i % 3] = bits(p.ways[0][i]), w[PLANE_ON + i / 3 * 4 + i % 3] = bits(p.ways[1][i]);
+    for (std::size_t i = 0; i < 3; ++i) w[PLANE_BACK + 4 * i + 3] = bits(p.gains[i]);
+    if (std::fabs(p.far[0]) * width + std::fabs(p.far[1]) * height <= 1e-6 * std::fabs(p.far[2]) &&
+        std::ranges::all_of(p.gains, [](double v) { return std::fabs(v) < 1e-12; })) {
       const std::uint32_t slot = slot_of(frame, p.far[2] + .5 * (p.far[0] * width + p.far[1] * height), p.number);
       w[PLANE_FLAGS] |= PLANE_IS_LEVEL, w[PLANE_SLOT] = std::uint32_t(std::ranges::lower_bound(of, slot) - of.begin());
     }
     for (std::size_t k = 0; k < records.size(); ++k)
-      if (frame.world[of[k]].ground == p.number) records[k][WORLD_STANDS] = std::uint32_t(n + 1), w[PLANE_FLAGS] |= PLANE_IS_GROUND;
+      if (frame.world[of[k]].ground == p.number) records[k][WORLD_STANDS] = name, w[PLANE_FLAGS] |= PLANE_IS_GROUND;
     planes.insert(planes.end(), w.begin(), w.end());
     out.screens += 256. * p.shown_tiles[0] * p.shown_tiles[1] / (double(width) * height);
   }
@@ -610,7 +621,7 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
   // Neighbours that move alike, as all at one distance do.
   const auto between = [&](std::size_t k) {  // a plane may come between it and the one before it
     const Record &a = make.records[k], &b = make.records[k - 1];
-    return leans && (a[WORLD_NEAR] != b[WORLD_NEAR] || a[WORLD_STANDS] != b[WORLD_STANDS]);
+    return leans && (a[WORLD_NEAR] != b[WORLD_NEAR] || a[WORLD_NEARS] != b[WORLD_NEARS] || a[WORLD_STANDS] != b[WORLD_STANDS]);
   };
   for (std::size_t front = std::max<std::size_t>(make.records.size(), 1) - 1, k = front; k > 0; --k) {
     if (front - k + 1 < WORLD_TOGETHER && !between(k) && move_alike(make.records[front], make.records[k - 1], width, height)) make.records[k][WORLD_FLAGS] |= WORLD_IS_WITH;

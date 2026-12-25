@@ -233,7 +233,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
         }
         if (mask == 0u) continue;
         if (PLANES) {
-            if (inside) planes.upTo<TURNS, BLURS, SMEARS>(s, int(top));
+            planes.upTo<TURNS, BLURS, SMEARS>(s, int(top), corner, lane);
             s.veil = planes.veil(standsOn(top));
         }
         const bool open = any(s.left > 0.0f) && s.mean > 0.0f, multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
@@ -243,9 +243,11 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
             uint4* L = layerOf(top);
             const float2 back = gain(L, 0u, q), on = gain(L, 1u, q);
             const bool fine = (is & SEEN_FINE) != 0u;
-            const Path p = pathOf(L, float2(corner), asfloat(L[WORLD_SHARE / 4].y));
+            Layers<TURNS, BLURS> moves;
+            moves.top = top, moves.mask = mask;
+            const Path p = pathOf(moves, float2(corner), asfloat(L[WORLD_SHARE / 4].y));
             const bool shares = fine && p.shared, apart = fine && several;  // the same in the tile
-            if (shares) readShared<TURNS, BLURS>(top, mask, p, lane);
+            if (shares) readShared(moves, p, lane);
             if (open) {
                 Half h[2];
                 float4 mean = float4(0.0f);
@@ -282,13 +284,13 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
                 }
             }
         }
-        if (PLANES && inside) planes.passed<TURNS, BLURS, SMEARS>(s, k);
+        if (PLANES) planes.passed<TURNS, BLURS, SMEARS>(s, k);
         if ((is & SEEN_HIDES) != 0u) {
             s.left = float3(0.0f);
             break;
         }
     }
-    if (PLANES && inside) planes.upTo<TURNS, BLURS, SMEARS>(s, -1);
+    if (PLANES) planes.upTo<TURNS, BLURS, SMEARS>(s, -1, corner, lane);
     if (inside) g.picture[pixel] = roundHalf4(float4(s.light + s.mean * s.left * g.background.xyz, 1.0f));
 }
 
