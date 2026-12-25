@@ -10,8 +10,16 @@ The storm isn't at hand on this machine, so its sea has a stand-in: waves whose 
 
 **Not on the card, for the most part.** The large sea's frame is 140 ms of GPU work with the shutter open and 22 ms without. The seconds are two other things:
 
-1. **The processor bounded the shape by reading the whole table.** To know a surface's box, each step of the shutter asked for the least and the greatest of every table that the formula reads, by going through all of its samples: about 1 s of one core a step, eight steps a frame. Tables keep the range of each 64 samples now, of each 64 of those, and so on, and the answer is the same to the bit.
-2. **Eight shapes a frame don't fit the card.** Each of the shutter's steps kept its points and its own structure for rays: 10.9 GB for the large sea. Where the card had less to give, the driver moved memory in and out of the machine's, and three frames took 15 to 24 s in place of 3.
+1. **The processor bounded the shape by reading the whole table.** To know a surface's box, each step of the shutter asked for the least and the greatest of every table that the formula reads, by going through all of its samples: about 1 s of one core a step, eight steps a frame. Tables keep the range of each 64 samples now, of each 64 of those, and so on, and the answer is the same to the bit. This was nearly all of it.
+2. **Eight shapes a frame need more memory than the card may have to give.** Each of the shutter's steps kept its points and its own structure for rays: 10.9 GB for the large sea. A process that found 8 GB free took three times as long a frame as with two shapes.
+
+Seconds a frame, six frames in one process on a shared L4, 1080p, 8 steps, the finished bytes read back:
+
+| | `sea` | `large sea` |
+|---|---:|---:|
+| as it was | 1.6 | 5 to 8; one run of six frames wasn't through after 90 s |
+| the table's ranges by blocks | .16 | .44 |
+| and two moments in place of eight | **.13** | **.15** |
 
 ## A frame by pass
 

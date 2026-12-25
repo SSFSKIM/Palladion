@@ -805,19 +805,30 @@ std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescripti
   std::vector<std::vector<DrawMotion>> out(parts.size(), std::vector<DrawMotion>(d.scene3->draw_count + d.scene3->cards.size()));
   std::vector<Way> ways;
   for (const ViewPart& part : parts) ways.emplace_back(d, width, height, part);
+  // Under a camera that moves, all that stands still has one motion.
+  std::vector<DrawMotion> still;
+  if (d.view->steps.size() > 1)
+    for (const Way& way : ways)
+      for (int e = 0; e < 2; ++e) {
+        auto& rows = (e ? still.back() : still.emplace_back()).end[e];
+        put_rows<3>({rows[0], rows[1], rows[2]}, way.there[e], identity(), way.unview);
+      }
   each_placed(*d.scene3, [&](size_t i, uint32_t places, const auto& model) {
     const bool moves = places > 1;
-    if (!moves && d.view->steps.size() == 1) return;
+    if (!moves) {
+      for (size_t k = 0; k < still.size(); ++k) out[k][i] = still[k];
+      return;
+    }
     std::optional<scene::Between> between;
-    if (moves && ways.front().two) between.emplace(model(0).m, model(places - 1).m);
+    if (ways.front().two) between.emplace(model(0).m, model(places - 1).m);
     for (size_t k = 0; k < ways.size(); ++k) {
       const Way& way = ways[k];
       M4 now;  // the world to the draw's own
-      if (moves && !between) now = inverse(M4{scene::thickened(model(way.part.at).m)});
+      if (!between) now = inverse(M4{scene::thickened(model(way.part.at).m)});
       for (int e = 0; e < 2; ++e) {
         auto& rows = out[k][i].end[e];
         put_rows<3>({rows[0], rows[1], rows[2]}, way.there[e],
-                    !moves ? identity() : between ? M4{between->way(way.own, way.end[e])} : mul(model(e ? way.part.to : way.part.from), now), way.unview);
+                    between ? M4{between->way(way.own, way.end[e])} : mul(model(e ? way.part.to : way.part.from), now), way.unview);
       }
     }
   });

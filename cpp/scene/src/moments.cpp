@@ -485,6 +485,82 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
   return out;
 }
 
+/// The mean of a light's colour, each step's by how much light it is of.
+struct Coloured {
+  std::array<double, 3> sum{};
+  double light = 0;
+  void add(const Vec3& color, double of) {
+    for (std::size_t k = 0; k < 3; ++k) sum[k] += color[k] * of;
+    light += of;
+  }
+  Vec3 mean(const Vec3& otherwise) const {
+    if (!(light > 0)) return otherwise;
+    return {float(sum[0] / light), float(sum[1] / light), float(sum[2] / light)};
+  }
+};
+template <class V, class F>
+static void hold(Within<V>& light, std::size_t steps, const F& mean) {
+  if (steps > 1) light.values = {mean()}, light.steps.clear();
+}
+
+std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription& two, const FrameDescription& every) {
+  const auto given = two.scene3 ? light_steps(*two.scene3) : std::nullopt, all = every.scene3 ? light_steps(*every.scene3) : std::nullopt;
+  if (!given || *given > 2 || !all || two.scene3->lamps.size() != every.scene3->lamps.size()) throw std::invalid_argument("scene: a light's mean is that of a frame's two moments and all its steps");
+  auto out = std::make_shared<FrameDescription>(two);
+  if (*given == 1 && *all == 1) return out;
+  auto scene = std::make_shared<Scene3>(*two.scene3);
+  const Scene3& from = *every.scene3;
+  const auto dark = [](const LampValue& v) { return ir::same_light(v, LampValue{}); };
+  for (std::size_t i = 0; i < scene->lamps.size(); ++i) {
+    Lamp& lamp = scene->lamps[i];
+    const Within<LampValue>& value = from.lamps[i].value;
+    if (lamp.value.values.size() == 1 && value.values.size() == 1) continue;
+    // Where it stands in the middle of the shutter, or, if it is out at the two moments, at its brightest.
+    const LampValue a = lamp.value.at(0), b = lamp.value.at(*given - 1);
+    LampValue is = dark(a) ? b : a;
+    if (dark(is)) {
+      for (const LampValue& v : value.values)
+        if (v.strength >= is.strength && !dark(v)) is = v;
+      for (std::size_t k = 0; k < 3; ++k) is.place[12 + k] = float(is.place[12 + k] + (from.origin[k] - scene->origin[k]));
+    } else if (!dark(a) && !dark(b)) {
+      if (a.place != b.place) is.place = narrow(Between(wide(a.place), wide(b.place)).at(8));
+      if (a.direction != b.direction) {
+        const Vec3 sum = mix(a.direction, b.direction, .5);
+        if (const double length = std::hypot(sum[0], sum[1], sum[2]); length > 1e-3)
+          for (std::size_t k = 0; k < 3; ++k) is.direction[k] = float(sum[k] / length);
+      }
+    }
+    Coloured light;
+    for (std::size_t k = 0; k < *all; ++k) light.add(value.at(k).color, value.at(k).strength);
+    is.color = value.values.size() == 1 ? value.at(0).color : light.mean(is.color);
+    is.strength = float(light.light / double(*all));
+    lamp.value = {{is}, {}};
+  }
+  const auto mean = [&](const auto& of, auto... part) {  // of colours at each step
+    std::remove_cvref_t<decltype(of.at(0))> is = of.at(0);
+    const auto one = [&](auto field) {
+      std::array<double, 3> sum{};
+      for (std::size_t k = 0; k < *all; ++k)
+        for (std::size_t c = 0; c < 3; ++c) sum[c] += (of.at(k).*field)[c];
+      for (std::size_t c = 0; c < 3; ++c) (is.*field)[c] = float(sum[c] / double(*all));
+    };
+    (one(part), ...);
+    return is;
+  };
+  hold(scene->sky, std::max(from.sky.values.size(), scene->sky.values.size()), [&] { return mean(from.sky, &SkyValue::overhead, &SkyValue::horizon, &SkyValue::ground); });
+  hold(scene->fill, std::max(from.fill.values.size(), scene->fill.values.size()), [&] {
+    FillValue is = mean(from.fill, &FillValue::color);
+    Coloured lean;
+    for (std::size_t k = 0; k < *all; ++k) lean.add(from.fill.at(k).lean, double(from.fill.at(k).color[0]) + from.fill.at(k).color[1] + from.fill.at(k).color[2]);
+    is.lean = lean.mean(is.lean);
+    return is;
+  });
+  scene->hash = scene3_hash(*scene);
+  out->scene3 = std::move(scene);
+  seal(*out);
+  return out;
+}
+
 std::vector<std::shared_ptr<const OverlayStep>> overlay_moments(const FrameDescription& two, double pixels_per_unit, const PathExtent& extent) {
   if (two.overlay.size() < 2) return two.overlay;
   if (two.overlay.size() != 2) return {};

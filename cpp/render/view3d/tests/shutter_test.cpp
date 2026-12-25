@@ -1,5 +1,7 @@
 // Which frames engine.shutter draws, on the trace device, and what it is given: each draw's motion and the margin.
 #include <cstring>
+#include <random>
+#include <set>
 
 #include "palladion/scene/moments.h"
 #include "shutter_frames.h"
@@ -188,6 +190,48 @@ TEST(Shutter, TheMarginHoldsWhatComesIn) {
   EXPECT_LE(margin(1), 1.5f * px + 16);
   EXPECT_EQ(margin(.01f), 16u);
   EXPECT_EQ(margin(12), 128u) << "never more than the widest";
+}
+
+// Many things that stand still are asked by boxes round them, and the margin is that of the one that needs the most by itself.
+TEST(Shutter, TheMarginOfManyIsThatOfTheOneThatNeedsTheMost) {
+  const Meshes meshes;
+  const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  TestStore store(*d);
+  std::mt19937 any(7);
+  const auto within = [&](float lo, float hi) { return lo + (hi - lo) * float(any() % 1024) / 1023; };
+  std::set<U> margins;
+  for (const float turn : {.001f, .01f, .03f, .05f, .1f, .4f})
+    for (int round = 0; round < 4; ++round) {
+      std::vector<scene::Mat4> places;
+      for (int i = 0; i < 300; ++i) {
+        const float a = within(0, 6), size = within(.02f, .4f), c = std::cos(a) * size, n = std::sin(a) * size;
+        places.push_back({c, 0, -n, 0, 0, size, 0, 0, n, 0, c, 0, within(-9, 9), within(-5, 5), within(-30, round ? 4.f : 9.f), 1});
+      }
+      const auto margin = [&](std::span<const scene::Mat4> of) {
+        scene::DescriptionBuilder b;
+        scene::View v;
+        v.frame_size = {16, 9};
+        for (const float t : {.25f, .75f}) {
+          const float s = std::sin(turn * t), k = std::cos(turn * t);
+          v.steps.push_back({{k, 0, s, 0, 0, 1, 0, 0, -s, 0, k, 0, 2 * turn * t, 0, -9, 1}, schema::Projection::Perspective, .8f, 0, .1f, 100.f});
+        }
+        b.view(v);
+        for (const scene::Mat4& at : of) {
+          scene::Draw3 draw;
+          draw.mesh = meshes.cube, draw.model = {at}, draw.material = {{1, 1, 1, 1}, 0, .5f, {}};
+          b.draw3(draw);
+        }
+        schema::PresetSettingsT s;
+        s.output_width = 1920, s.output_height = 1080, s.shutter_steps = 8, s.samples_3d = 4;
+        const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
+        return ShutterData(std::make_shared<const FrameData>(b.finish(), s, resources, store)).margin;
+      };
+      U most = 0;
+      for (const scene::Mat4& at : places) most = std::max(most, margin({&at, 1}));
+      EXPECT_EQ(margin(places), most) << turn << ' ' << round;
+      margins.insert(most);
+    }
+  EXPECT_GE(margins.size(), 4u) << "the cases differ";
 }
 
 // Every pass of the shutter's members, and of the composite's, is recorded over the shapes that a frame gives them, and none
