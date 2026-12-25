@@ -103,3 +103,8 @@ In `notes/engine-repro/shot5/`: `walls.py <case>` (copies, copies-row, clear, co
 
 ## How to run it
 `s5eng_export.sh` (Blender, the bay as arrays; its folder `bay/` then goes to the building machine), `s5eng_data.sh` (light, meshes, strokes), `s5eng_bake.sh` (pictures from under the water, by the engine), `s5eng_soft.sh` (colours of the soft strokes), then `s5eng_clips.sh "e:MARKS=1 SOFT=1"` (package, 168 frames, clip) or `s5eng_build.sh` and `s5l40.sh <version> <frames>` for stills. `shot5_engine_time.sh <version>` on the card's machine gives the milliseconds.
+
+## Since then (2026-12-25)
+- **Light worked out beforehand is no longer needed for the land.** `3d-light` and `C12-package-shaders` drew this bay with live cast shadow by a lamp that the painter's material names (#1000, for the 51st): every leaf, mast and bush casts, moving ones too. Beside the exact picture I can't tell the sides apart, in whole frames, crops of the land and nine frames in a row. What is left of the prepared light is one wish: ask it at the middle of a brush mark, not at the pixel, so that a mark is lit as a whole; for the 52nd.
+- **A dark broken line along the headland's outline is this script's fault,** in `thing()` of `shot5_engine.slang`: `if (dot(N, E) < 0.0) N = -N;`. At an outline a mesh's smoothed normal leans a little past the viewer; turned right round it faces away from the sun. `N = normalize(N - E * dot(N, E))` lays it along the view instead; `3d-light` tried it on frame 124 and the line is gone. Not yet looked at on the leaves in front. The file here is the one that drew the clips.
+- **Before it is drawn on the 51st:** a picture on a surface then lies upright, so the sky's plate, the hull's planks and the sails' baked light need `1 - v`.

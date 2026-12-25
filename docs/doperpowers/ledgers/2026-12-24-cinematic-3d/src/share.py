@@ -9,7 +9,7 @@ def lab(c):
     return np.cbrt(x @ M.T) @ N.T
 if __name__ == "__main__":
     t, v, o = sys.argv[1], sys.argv[2], int(sys.argv[3]); k = int(sys.argv[4]) if len(sys.argv) > 4 else 6
-    n = int(subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-select_streams", "v", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", v], capture_output=True, text=True).stdout.strip().strip(",")); step = int(sys.argv[5]) if len(sys.argv) > 5 else 1
+    n = sum(1 for l in subprocess.run(["ffmpeg", "-loglevel", "error", "-i", v, "-map", "0:v", "-c", "copy", "-f", "framecrc", "-"], capture_output=True, text=True).stdout.splitlines() if l and l[0] != "#"); step = int(sys.argv[5]) if len(sys.argv) > 5 else 1
     at = np.unique(np.linspace(n * .06, n * .94, k).round().astype(int)); a = frames(t, [o + i * step for i in at]).astype(float); b = frames(v, list(at)).astype(float)
     d = np.abs(a - b).max(-1) > 12; e = np.linalg.norm(lab(a) - lab(b), axis=-1) * 100
     print(f"{v.split('/')[-1]:34s} share {d.mean() * 100:5.1f} %   distance {e.mean():5.2f}   worst hundredth {np.percentile(e, 99):5.1f}   frames {[int(o + i * step) for i in at]}", flush=True)
