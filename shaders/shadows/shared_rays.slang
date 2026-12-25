@@ -301,7 +301,7 @@ void csThrough(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at 
     }
     setSeen(tile, at, low, high, kSeenThrough);
 }
-// Where all of it is clear and nothing moves (behind() of cpp/render/shadows/src/node.cpp): the same, by a kernel that knows no
+// Where all of it is clear (behind() of cpp/render/shadows/src/node.cpp): the same, by a kernel that knows no
 // images; and what the glass lets by is kept apart too, so that kernels without GLASS can ask all other rays (csRestBehind).
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -323,13 +323,19 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!everFaces(f, j, spot)) continue;
                 const CastPoint a = pointFor(f, j, spot, k0);
-                const float3 from = spot.start(a.pixel);
+                const Spot then = spotThen(f, spot, momentOf(a));
+                const float3 from = then.start(a.pixel);
                 const CastLamp l = lampAt(f, j, a);
-                const float side = sideTo(l, spot);
+                const float side = sideTo(l, then);
                 float far, weight, hit = 0.0;
-                const float3 way = towards(l, from, a.lamp, spot.normal * side, far, weight);
+                const float3 way = towards(l, from, a.lamp, then.normal * side, far, weight);
                 if (weight <= 0.0) continue;
-                by[j] = letByClear(g.glass, f, l.inside, from + spot.lift * side, above(way, spot.flat * side), max(far - spot.off, 0.0), f->mask, hit);
+#ifdef MOVES
+                const uint mask = 1u << momentOf(a);
+#else
+                const uint mask = f->mask;
+#endif
+                by[j] = letByClear(g.glass, f, l.inside, from + then.lift * side, above(way, then.flat * side), max(far - then.off, 0.0), mask, hit);
                 if (light[j] > 0.0 && hit > 0.0) width[j] = edgeOf(l, hit, far);
                 light[j] *= by[j];
                 if ((mine >> j & 1u) != 0u) low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
