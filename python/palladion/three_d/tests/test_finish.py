@@ -125,7 +125,7 @@ def test_a_scene_in_the_world_has_it_and_one_that_poses_no_camera_holds_none(fin
 
 
 def test_a_flat_lamp_shines_where_there_is_a_finish(finishes, pld_ir, tmp_path):  # noqa: F811
-    s = scene(P.Circle(brightness=4, stroke_width=0))
+    s = scene(P.Circle(brightness=4, fill_opacity=1, stroke_width=0))
     s.camera.bloom = 1
     s.wait(1)
     (got, _), = finishes(s, 5)
