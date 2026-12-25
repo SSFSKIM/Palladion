@@ -478,7 +478,7 @@ TEST(AtRest, AFormsHeightsLieThereAndItsMarksDoNot) {
 // A shader of the package is told its user's own coordinates, through the use's place, and the user's box as it is now.
 TEST(Paints, AShaderIsGivenTheBoxOfWhatItPaints) {
   Package s;
-  const auto n = square(s), line = s.path(0, path_data({S::PathVerb::Move, S::PathVerb::Line}, {0, 1, 4, 1}));
+  const auto n = square(s), line = s.path(0, path_data({V::MoveTo, V::LineTo}, {0, 1, 4, 1}));
   s.base(n, P::Scale, constant({3, 3, 3}));
   const auto hatch = s.shader(S::ShaderPoint::Paint, "Hatch");
   s.paint_with(n, true, hatch, S::PaintUnit::User, Six{2, 0, 0, 2, 1, 0});
