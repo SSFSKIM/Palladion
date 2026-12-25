@@ -333,6 +333,17 @@ The page is `docs/doperpowers/specs/2026-12-25-shader-in-space.md` (palladion-ar
 - **How near the record comes** (a model of a dense fire, 96 steps against 2000; a cut in its middle): cover off by .034 rms, and by .020 between neighbours whose steps begin elsewhere. It shows as a faint grain on a solid inside a bright flame. Fourteen places would make it .011 and .008.
 - **Looked at** (960 by 540, an L4 and Mesa's processor driver): a puff of fire with a pole through it and a ball before it; one wall put through a gas by the engine and by the gas's own shader, equal but for that grain; the 3d orbital of hydrogen with axes through it; a planet's air; a flame behind a bar; northern light behind trees; mist without a size; three panes before, in and behind; a camera inside; one that passes behind a pole, blurred. They are my own; scenes that others chose come before it is called settled.
 
+### M11: one walk for a blurred frame (planned 2026-12-25)
+
+*What is wanted:* a cloud or a shader's gas costs a blurred frame what it costs a sharp one. Today each of the shutter's eight steps walks it anew. It holds for every body, clouds included (agreed with `C12-densities`, whose conditions are: `BodyWalk` stays the only thing a walk writes with; a cloud's form is the middle's, only its place moves; the error at silhouettes against a near solid is stated beside the time).
+
+- **A step reads the walk of the middle.** Its view of a body and the walk's differ by a map: from (a line's place in the picture, distance) of the step, through the thing's own space at both moments, to the same of the walk. It is one 3 by 4 matrix in the homogeneous form, and the layer's `AirRow`, empty for a body today, has room for it.
+- **By which distance a line's place is mapped:** where its light is. First by the body's middle, then once more by the distance at which the walk says that half of what is seen has been met. What the camera or the thing turns is then exact at every depth, and what goes sideways is exact there and off by the parallax of the rest. The distance up to which something is asked is mapped as a point of its own.
+- **How many walks:** one where the parallax within the body, over the steps that a walk serves, is under a fifth of the way that it goes in the picture, or under a pixel; else 2, 4 or 8, each for its share of the steps. Counted on the processor from the box's corners, as shares of the picture's height, so that the graph knows it before the size is known. Clouds that go different ways within one body walk at every step, as now; so does what has no box and is entered by the camera.
+- **What is out of the picture in the middle and in it at the opening:** the walk sees a field wider by so much, with as many texels. Wider by a quarter at the most, and beyond that more walks.
+- **Where:** `scene` says which step's walk serves a step (the graph's builder and the air both ask it), `air.cpp` splits a `BodyArea` into what the walk is and which tiles of the reading step ask it, `air.slang`'s `airBody` maps.
+- *Judged by:* the mean of eight walks against one, in codes of 255: a gas that flies past a pole, a camera that turns, one that goes through a cloud, a gas half behind a near wall; and the time.
+
 ## A table along a surface
 
 `expr.sampled(table, x)` in a `ParametricSurface`'s position, with `x` depending on `u` or `v`, is worked out on the GPU by both evaluators (`cpp/render/expr`, `columns.h`). What was decided:
