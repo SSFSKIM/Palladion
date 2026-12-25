@@ -378,7 +378,7 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("is a shader that no stage of this build compiled", [&](Pkg& s, const Made& m) { over(s, m, s.shader(S::ShaderPoint::Paint, "Hatch")), light(s, m).on_base = true; });
   says("which is no IPaint but a FrameEffect", [&](Pkg& s, const Made& m) { over(s, m, s.shader(S::ShaderPoint::FrameEffect, "Look")); });
   says("in the shape and in its box; its unit is User", [&](Pkg& s, const Made& m) { over(s, m, s.shader(S::ShaderPoint::Paint, "Hatch"), S::PaintUnit::Box); });
-  says("is a form's light on a shader's, and", [&](Pkg& s, const Made& m) {
+  says("is painted by a shader, and", [&](Pkg& s, const Made& m) {
     over(s, m, s.shader(S::ShaderPoint::Paint, "Hatch")), s.paint_with(square(s), true, s.soft_picture(m.user, {0.1, 0.1}));
   });
   says("lights a blurred picture", [&](Pkg& s, const Made& m) { over(s, m, s.soft_picture(square(s, 0), {0.5, 0})); });
