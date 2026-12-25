@@ -43,7 +43,7 @@ class CpuStep {
  public:
   Coverage view() const & { return {width_, height_, index_, {words_.get(), word_count_}}; }
   Coverage view() const && = delete;
-  Paints paints() const & { return {paints_, gradients_, base_, groups_.groups.empty() ? nullptr : &groups_, pictures_}; }
+  Paints paints() const & { return {paints_, placed_.gradients, base_, groups_.groups.empty() ? nullptr : &groups_, placed_.pictures, placed_.nets.placed, placed_.forms, placed_.edges, above_}; }
   Paints paints() const && = delete;
   // By tile. Those of an empty tile are not set.
   std::span<const TileCounts> counts() const & { return {counts_.get(), index_.size()}; }
@@ -72,9 +72,9 @@ class CpuStep {
   uint32_t word_count_ = 0;
   std::unique_ptr<uint32_t[]> words_;
   std::vector<Paint> paints_;
-  std::vector<PlacedGradient> gradients_;
-  std::vector<PlacedPicture> pictures_;
+  Placed placed_;
   std::optional<C4> base_;
+  bool above_ = false;
   GroupTable groups_;
   std::unique_ptr<TileCounts[]> counts_;
 };
@@ -148,13 +148,14 @@ struct CpuProfile {
 class SoftStore;    // soft.h
 
 // Workers can outlive a render, so the render's stores come with its frames. Without a store of blurred pictures a frame
-// that has them makes its own. `layers`: by step, where kept ones are read (FrameLayers::read).
+// that has them makes its own. `layers`: by step, where kept ones are read (FrameLayers::read). `above`: no sum of colours
+// stops at white, up to kAboveWhite, and a brightness may be above 1 (paint_layout.h, ABOVE_BITS); such a frame reuses none.
 class CpuFrame {
  public:
   CpuFrame(std::shared_ptr<const scene::FrameDescription>, int width, int height, CpuResources resources = {},
-           float tolerance = .05f, Keys keys = Keys::Write, std::shared_ptr<CpuReuse> reuse = nullptr,
+           float tolerance = kCurveTolerance, Keys keys = Keys::Write, std::shared_ptr<CpuReuse> reuse = nullptr,
            std::shared_ptr<OutlineStore> outlines = nullptr, SoftStore* soft = nullptr,
-           std::shared_ptr<const std::vector<StepLayers>> layers = nullptr);
+           std::shared_ptr<const std::vector<StepLayers>> layers = nullptr, bool above = false);
   ~CpuFrame();
   // Index into the description's overlay steps, not the expanded shutter.
   const CpuStep& sizes(size_t step, CpuExecutor& worker, CpuProfile* profile = nullptr) const &;

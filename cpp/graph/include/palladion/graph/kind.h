@@ -37,6 +37,10 @@ struct ParamDecl {
   /// A shape parameter may change which passes exist (a count, a flag, a format) and reaches the plan; a value reaches
   /// kernels as data only. Both enter the hash.
   bool shape = false;
+  /// A shape parameter that follows from the node's others and the preset (how often a package's kernel runs, which may
+  /// depend on the output's size). It reaches the plan as any other does, and never the node's hash: a frame key names no
+  /// size. Whoever adds the node works it out, so two nodes of one hash and one preset have the same.
+  bool derived = false;
 };
 
 /// One parameter's value.

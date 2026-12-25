@@ -3,6 +3,7 @@
 // pictures_present.cpp is the present renderer, pictures_loop.cpp the frame loop.
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -71,6 +72,8 @@ class PicturePath {
   // or the backend reports an error: then none of those delivered is to be trusted.
   virtual dl::RenderStats draw(std::span<const std::int64_t> frames, const PictureOrder&,
                                const std::function<void(const Picture&)>& deliver, ir::Diagnostics&) = 0;
+  // Which entity each of these pixels is of (their places in rows from the top), at the frame's opening: PictureAsk::opening.
+  virtual std::vector<std::uint32_t> pick(std::int64_t frame, std::span<const std::uint64_t> pixels, ir::Diagnostics&) = 0;
 };
 
 struct PictureAsk {
@@ -78,12 +81,15 @@ struct PictureAsk {
   const char* job;  // which opens the messages
   const dl::PackageFrames& package;
   const W::RenderSettings* settings;
-  bool entity = false;   // the entity ids too
+  bool entity = false;   // the entity ids too, those of the first step of a blurred frame
+  bool opening = false;  // the frames' openings, whatever blur the settings ask for
   Laps* laps = nullptr;  // told the parts of a path that has several
   // Where not empty, the pictures are these, each made of two of `packages` (mixed.h), and a path's "frames" are places
   // among them. `package` is the first of them then. The loop's alone.
   std::span<const W::MixedFrame> mixed = {};
   std::span<const std::unique_ptr<dl::PackageFrames>> packages = {};
+  // The files of `packages`, or of `package` alone, where pictures are drawn of them: scene_name's.
+  std::vector<std::filesystem::path> files = {};
 };
 std::unique_ptr<PicturePath> present_pictures(const PictureAsk&);
 std::unique_ptr<PicturePath> loop_pictures(const PictureAsk&);

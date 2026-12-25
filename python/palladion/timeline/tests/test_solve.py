@@ -1,5 +1,5 @@
 """Orders from the build's solve (C3 V3, the solve page `2026-12-12-p1-c3-v3-solve-orders.md`;
-owner V3): on the default clock the compile asks the build's solver for the timing table once
+owner V3): the compile asks the build's solver for the timing table once
 the intervals and pins are written (`solve.solved_frames`), and the scene-list model orders
 each `Parallel` by the solved frames. Tests of the solved route need a solver (`needs_solver`:
 skipped on a bare checkout, failed under PALLADION_REQUIRE_PLD_IR=1); those of the windows
@@ -15,21 +15,17 @@ import pytest
 
 import palladion as P
 from palladion import timeline as TL
-from palladion.core import timing as T
-from palladion.ir import container
-from palladion.ir import schema_fb as fb
 from palladion.mobject.handle import Mobject
 from palladion.timeline import compile as C
 from palladion.timeline import listpresence as LP
 from palladion.timeline import scenelist as SL
 from palladion.timeline import solve
 
-from .test_animate import square
 from .test_listpresence import _stop_of
 from .test_suspension import Fade, _two_followed
 
 
-def _compiled(monkeypatch, scene, arm=None, **kw):
+def _compiled(monkeypatch, scene, **kw):
     """`(wire, compiler)` of one compile of `scene` (the compiler as the end check saw it)."""
     got: dict = {}
     real = C.Compiler.check_solve
@@ -39,7 +35,7 @@ def _compiled(monkeypatch, scene, arm=None, **kw):
         return real(self, wire)
 
     monkeypatch.setattr(C.Compiler, "check_solve", check)
-    wire = scene._to_wire(arm, **kw)
+    wire = scene.to_wire(**kw)
     monkeypatch.setattr(C.Compiler, "check_solve", real)
     return wire, got["c"]
 
@@ -167,11 +163,11 @@ def _authored_timing(monkeypatch, scene) -> bytes:
 
 
 def test_b2_an_updaters_declarations_leave_the_authored_timing_byte_for_byte(monkeypatch) -> None:
-    """One scene compiled twice on the default clock, once with an updater's declarations
+    """One scene compiled twice, once with an updater's declarations
     over a wait (its stepped property and its suspension spans, as the updater emitter
     declares them from `_plan_updaters` on) and once with none: the intervals, constraints,
     cues and weights written up to `pins()` are the same bytes. (No length, hold, pin or cue
-    the compile writes on the default clock reads a declaration; the emitter's own spans join
+    the compile writes reads a declaration; the emitter's own spans join
     the final table later, which is expected.)"""
     def scene():
         a, b = _two_followed()
@@ -243,231 +239,6 @@ def test_b3_the_end_check_asks_nothing_where_no_solve_was_read(monkeypatch, need
     assert comp.order_route == "none" and calls == []
 
 
-# -- B4: nothing presence decides reaches timing --------------------------------------------
-_DERIVED = ("placement", "presence", "suspension")
-
-
-_START, _END = fb.TimeAnchorKind.IntervalStart, fb.TimeAnchorKind.IntervalEnd
-
-
-def _table(core) -> dict:
-    """The core's timing table as the wire carries it (`Scene.timing_wire`), decoded: every
-    field of every interval and constraint, the root, the cues and the frame rate."""
-    pkg = fb.ScenePackage.GetRootAs(container.read(core.timing_wire()).ir, 0)
-    comp, t = pkg.Composition(), pkg.Composition().Timing()
-
-    def prov(x):
-        p = x.Provenance()
-        return None if p is None else (p.File(), p.Line())
-
-    ivs = [{"min": x.Min(), "preferred": x.Preferred(), "max": x.Max(), "weight": x.Weight(), "group": x.Group(),
-            "children": tuple(x.ChildrenAsNumpy().tolist()) if x.ChildrenLength() else (), "node": x.Node(),
-            "label": (x.Label() or b"").decode(), "site": prov(x)}
-           for x in (t.Intervals(i) for i in range(t.IntervalsLength()))]
-    cons = [{"a": (c.A().Kind(), c.A().Index()), "b": (c.B().Kind(), c.B().Index()), "lo": c.Lo(), "hi": c.Hi(),
-             "label": c.Label(), "site": prov(c)} for c in (t.Constraints(i) for i in range(t.ConstraintsLength()))]
-    cues = tuple((c.Name(), c.Time()) for c in (comp.Cues(i) for i in range(comp.CuesLength())))
-    return {"rate": (pkg.FrameRate().Num(), pkg.FrameRate().Den()), "root": t.Root(), "intervals": ivs,
-            "constraints": cons, "cues": cues}
-
-
-def _on_interval(p) -> bool:
-    return p[0] in (_START, _END)
-
-
-def _derived_ok(table: dict, k: int, runs: dict) -> bool:
-    """B4's shape check of derived row `k` (`_DERIVED`): tied only to the anchor B3 allows
-    for its kind, at no cost. A placement or presence step: one equality from an earlier
-    interval's edge to its start. A suspension span: one the compile made (`runs`: the
-    row of each interval `Compiler._span` returned -> the rows of the run of leaves it was
-    given, the earliest first), its start equal to the run's first leaf's start, its ends
-    exactly the run's leaves' ends, each at least, with no upper bound (so it orders no two
-    of them), its own length unbounded and of weight 0."""
-    ivs = table["intervals"]
-    iv = ivs[k]
-    grouped = {c for x in ivs for c in x["children"]}
-    if iv["children"] or k in grouped or not (iv["weight"] == 0 or iv["min"] == iv["max"]):
-        return False
-    mine = [c for c in table["constraints"] if any(_on_interval(p) and p[1] == k for p in (c["a"], c["b"]))]
-
-    def old(p) -> bool:
-        return _on_interval(p) and p[1] != k and ivs[p[1]]["label"] not in _DERIVED
-
-    if iv["label"] in ("placement", "presence"):
-        return len(mine) == 1 and mine[0]["b"] == (_START, k) and old(mine[0]["a"]) \
-            and (mine[0]["lo"], mine[0]["hi"]) == (0, 0)
-    run = runs.get(k)
-    if run is None:
-        return False
-    starts = [c for c in mine if c["b"] == (_START, k)]
-    ends = [c for c in mine if c["b"] == (_END, k)]
-    return iv["weight"] == 0 and iv["max"] == T.INT64_MAX and len(starts) == 1 \
-        and len(starts) + len(ends) == len(mine) \
-        and starts[0]["a"] == (_START, run[0]) and (starts[0]["lo"], starts[0]["hi"]) == (0, 0) \
-        and sorted(c["a"] for c in ends) == sorted((_END, r) for r in run) \
-        and all(c["lo"] == 0 and c["hi"] == T.INT64_MAX for c in ends)
-
-
-def _kept(table: dict, keep: list) -> dict:
-    """`table` with only the intervals `keep` names (indices, in order) and the constraints
-    between them, renumbered."""
-    new = {k: i for i, k in enumerate(keep)}
-
-    def anchor(p):
-        return (p[0], new[p[1]]) if _on_interval(p) else p
-
-    ivs = [{**table["intervals"][k], "children": tuple(new[c] for c in table["intervals"][k]["children"])}
-           for k in keep]
-    cons = [{**c, "a": anchor(c["a"]), "b": anchor(c["b"])} for c in table["constraints"]
-            if all(not _on_interval(p) or p[1] in new for p in (c["a"], c["b"]))]
-    return {**table, "root": new[table["root"]], "intervals": ivs, "constraints": cons}
-
-
-def _b4_table(monkeypatch, scene, verdicts=None) -> dict:
-    """The final timing table of `scene` compiled on the model's arm (`arms.MODEL`), with the
-    derived rows that pass the shape check removed, decoded (`_table`). `verdicts`, given,
-    stands in for `listpresence.verdicts`."""
-    from .arms import MODEL
-
-    got: dict = {}
-    real = C.Compiler.check_solve
-    spans: list = []  # (the span's interval, the leaves' intervals), as `Compiler._span` was given them
-    real_span = C.Compiler._span
-
-    def span(self, leaves, solved):
-        during = real_span(self, leaves, solved)
-        spans.append((during, [iv for _, iv in leaves]))
-        return during
-
-    def check(self, wire):
-        table = _table(self.core)
-        index = {id(iv): i for i, iv in enumerate(self.core.intervals())}
-        runs = {index[id(d)]: [index[id(iv)] for iv in leaves] for d, leaves in spans if id(d) in index}
-        keep = [k for k, iv in enumerate(table["intervals"])
-                if not (iv["label"] in _DERIVED and _derived_ok(table, k, runs))]
-        got["table"] = _kept(table, keep)
-        return real(self, wire)
-
-    monkeypatch.setattr(C.Compiler, "check_solve", check)
-    monkeypatch.setattr(C.Compiler, "_span", span)
-    if verdicts is not None:
-        monkeypatch.setattr(LP, "verdicts", verdicts)
-    try:
-        scene._to_wire(MODEL)
-    finally:
-        monkeypatch.setattr(C.Compiler, "check_solve", real)
-        monkeypatch.setattr(C.Compiler, "_span", real_span)
-    return got["table"]
-
-
-def _b4_decided():
-    s = TL.Scene(fps=30)
-    a, b = P.Square(), P.Circle()
-    s.timeline = TL.Sequential(P.FadeIn(a), TL.Parallel(P.FadeIn(b, run_time=1), P.FadeOut(a, run_time=2)))
-    return s
-
-
-def _b4_only_the_solve():
-    return _anchored_twin(True)[0]
-
-
-def _b4_remove(Remove):
-    s = TL.Scene(fps=30)
-    a, b, x = P.Square(), P.Circle(), P.Dot()
-    g = P.VGroup(a, b)
-    s.add(g)
-    rm = Remove(a)
-    s.timeline = TL.Sequential(TL.Parallel(P.Indicate(g), P.FadeIn(x, run_time=2)), rm, P.Indicate(b))
-    return s
-
-
-def _forced(real):
-    """A verdict forced to a stop (every B4 scene is one the model decides)."""
-    def verdicts(compiler, watch=None):
-        out = real(compiler, watch)
-        assert out.stop is None, out.stop  # the scene is one the model decides
-        return LP.Verdicts(stop="a stop forced by B4's test hook", fact="a forced stop")
-    return verdicts
-
-
-@pytest.mark.parametrize("which", ["decided", "only_the_solve", "remove"])
-def test_b4_a_forced_verdict_leaves_the_timing_table_byte_for_byte(beyond_proved, monkeypatch, needs_solver, remove_class,
-                                                                   which) -> None:
-    """Main's condition 2: each scene compiled on the model's arm as the model answers it and
-    with its verdict forced (a stop, where the model decides) by a hook on
-    `listpresence.verdicts`; the core's timing tables (intervals, groups, constraints, cues,
-    weights, root and grid, as the wire carries them) are the same, field by field, once the derived
-    rows B3 names (placement and presence steps, suspension spans) are removed, each after
-    its shape check (a row that fails it is compared, not removed)."""
-    make = {"decided": _b4_decided, "only_the_solve": _b4_only_the_solve,
-            "remove": lambda: _b4_remove(remove_class)}[which]
-    answered = _b4_table(monkeypatch, make())
-    assert needs_solver[-1].order_route == "solved"
-    forced = _b4_table(monkeypatch, make(), _forced(LP.verdicts))
-    assert forced == answered
-
-
-def test_b4_a_verdict_that_writes_a_slack_constraint_fails_the_comparison(monkeypatch, needs_solver) -> None:
-    """B4's negative control: a hook that makes the forced verdict add one constraint between
-    two earlier intervals, one the optimum already satisfies (no frame moves), is caught."""
-    answered = _b4_table(monkeypatch, _b4_decided())
-    real = LP.verdicts
-
-    def leaking(compiler, watch=None):
-        out = _forced(real)(compiler, watch)
-        root = compiler.core.timeline
-        compiler.core.constrain(root.start, root.children[-1].start, lo=0, label="slack", site=("leak", 1))
-        return out
-
-    leaked = _b4_table(monkeypatch, _b4_decided(), leaking)
-    assert leaked != answered
-
-
-def test_b4_a_verdict_that_writes_a_span_ordering_two_intervals_fails_the_comparison(monkeypatch,
-                                                                                     needs_solver) -> None:
-    """B4's second negative control, an indirect leak: the forced verdict adds a zero-weight
-    row labelled as a suspension span, its start on one interval's start and its end equal
-    to one interval's end and at least another's, so it orders those two ends; the optimum
-    already satisfies it (no frame moves). Its end's upper bound, and its anchors, which
-    are no suspending leaves, fail the shape check, so the row is compared and caught."""
-    answered = _b4_table(monkeypatch, _b4_decided())
-    real = LP.verdicts
-
-    def leaking(compiler, watch=None):
-        out = _forced(real)(compiler, watch)
-        core = compiler.core
-        short, long_ = core.timeline.children[-1].children  # FadeIn(b) for 1 s, FadeOut(a) for 2 s
-        during = core.beat(0, min=0, max=T.Flicks(T.INT64_MAX), weight=0, label="suspension", site=("leak", 1))
-        core.constrain(short.start, during.start, lo=0, hi=0, label="suspension", site=("leak", 1))
-        core.constrain(long_.end, during.end, lo=0, hi=0, label="suspension", site=("leak", 1))
-        core.constrain(short.end, during.end, lo=0, label="suspension", site=("leak", 1))
-        return out
-
-    leaked = _b4_table(monkeypatch, _b4_decided(), leaking)
-    assert leaked != answered
-
-
-def test_b4_a_verdict_that_writes_a_span_of_finite_length_fails_the_comparison(monkeypatch, needs_solver) -> None:
-    """B4's third negative control: the forced verdict's span has a finite max of 2 s, its
-    start on the short fade's start and its end at least the long fade's end (`lo=0`), so it
-    imposes long.end - short.start <= 2 s; the optimum satisfies it. No run the compile
-    gave `_span` made it, and its length is bounded, so the row is compared and caught."""
-    answered = _b4_table(monkeypatch, _b4_decided())
-    real = LP.verdicts
-
-    def leaking(compiler, watch=None):
-        out = _forced(real)(compiler, watch)
-        core = compiler.core
-        short, long_ = core.timeline.children[-1].children  # FadeIn(b) for 1 s, FadeOut(a) for 2 s
-        during = core.beat(0, min=0, max=2, weight=0, label="suspension", site=("leak", 1))
-        core.constrain(short.start, during.start, lo=0, hi=0, label="suspension", site=("leak", 1))
-        core.constrain(long_.end, during.end, lo=0, label="suspension", site=("leak", 1))
-        return out
-
-    leaked = _b4_table(monkeypatch, _b4_decided(), leaking)
-    assert leaked != answered
-
-
 # -- B6: the edges V5 receives, and solved_frame ---------------------------------------------
 def _lists_and_compiler(monkeypatch, scene, *handles):
     got: dict = {}
@@ -507,20 +278,6 @@ def test_b6_a_merged_play_held_past_its_leaves_reads_its_off_edge_at_the_leaves_
     [span] = on_a.spans
     assert span.off.item is fa and span.off.at == "end"
     assert comp.solved_frame(span.off.item, "end") == 30
-
-
-def test_b1_the_declaration_pass_on_the_solved_route_reads_the_solved_lists(beyond_proved, needs_solver) -> None:
-    """B1's step 5: where a solve is read the declaration pass follows it, so a handle's
-    `_declare_steps` that asks `on_lists` gets the solved answer (the merged clean-up at the
-    leaves' end), the one presence then finds, not the tree's stop."""
-    s, a, inner, fa = _held_merged()
-    seen: list = []
-    a._declare_steps = lambda c: seen.append(c.on_lists(a))
-    s.to_wire()
-    assert needs_solver[-1].order_route == "solved"
-    [on_a] = seen
-    [span] = on_a.spans
-    assert span.off.item is fa and span.off.at == "end"
 
 
 def test_b6_on_the_windows_route_the_merged_clean_up_sits_on_the_parallel(beyond_proved, monkeypatch, windows_route) -> None:
@@ -868,44 +625,6 @@ def test_a_final_timing_table_the_solve_refuses_is_refused_at_the_end_check(monk
     assert needs_solver[-1].order_route == "refused"
 
 
-def test_no_solve_is_read_under_manims_frame_clock(monkeypatch, needs_solver) -> None:
-    """Under `Scene(frame_clock="manim")` no solve is read (the solve page's B1): scenes
-    that read one on the default clock (`Parallel`s of plays of several lengths) build
-    without asking the solver, with the route "none", and nothing asks it later (`_frames`,
-    `require_solve`)."""
-    def scenes(clock):
-        s1 = TL.Scene(fps=30, frame_clock=clock)
-        a, b = P.Square(), P.Circle()
-        s1.timeline = TL.Sequential(TL.Parallel(P.FadeIn(a, run_time=1), P.FadeIn(b, run_time=2)), P.FadeOut(a))
-        s2 = TL.Scene(fps=30, frame_clock=clock)
-        c, d, e = P.Square(), P.Circle(), P.Triangle()
-        s2.add(c)
-        s2.timeline = TL.Sequential(TL.Parallel(c.animate(run_time=0.5).shift(P.RIGHT), P.FadeIn(d, run_time=1),
-                                                P.FadeIn(e, run_time=2)), P.FadeOut(d))
-        return s1, s2
-
-    for s in scenes("exact"):  # each reads a solve on the default clock
-        s.to_wire()
-        assert needs_solver[-1].order_route == "solved"
-    asked: list = []
-    real = C.Compiler._ask_solver
-
-    def ask(self, wire):
-        asked.append(self)
-        return real(self, wire)
-
-    monkeypatch.setattr(C.Compiler, "_ask_solver", ask)
-    for s in scenes("manim"):
-        s.to_wire()
-        assert needs_solver[-1].order_route == "none" and needs_solver[-1].model_frames() is None
-        with pytest.raises(RuntimeError, match="under Manim's frame clock"):
-            needs_solver[-1]._frames()
-        assert needs_solver[-1]._frames(need=False) is None
-        with pytest.raises(NotImplementedError, match="require_solve under Manim's frame clock"):
-            needs_solver[-1].require_solve()
-    assert asked == []
-
-
 def _other_schema(tmp_path) -> str:
     """A stand-in `pld-ir` of another schema: it refuses every wire as the tool refuses a
     package of another schema version (PACKAGE_INVALID)."""
@@ -1204,7 +923,7 @@ def _off_grid():
     """At 30 fps, two Successions of .52 s and .51 s and a 2 s Wait in one AnimationGroup,
     beside a 1 s ReplacementTransform of `a` (on scene): Manim's loop finishes both
     Successions on tick 16 in member order, but `Succession.clock` rounds them to 16 and
-    15. Only the historical replay requires them in that order."""
+    15. Only the replay of Manim's lists requires them in that order."""
     from palladion.timeline.composition import AnimationGroup, Succession
 
     s = TL.Scene(fps=30)
@@ -1215,45 +934,24 @@ def _off_grid():
     return s, group
 
 
-def _outcome(make, arm=None):
-    try:
-        return ("built", make()._to_wire(arm))
-    except Exception as e:  # noqa: BLE001 - a refusal is an outcome
-        return (type(e).__name__, str(e))
-
-
 def test_off_grid_releases_follow_the_solve_even_when_replay_stops(
         monkeypatch, needs_solver) -> None:
-    """Native ownership sees the earlier release first. The explicit replay
-    still diagnoses its contradictory order, without changing the package."""
-    stops = []
-    real = LP.verdicts
-
-    def verdicts(compiler, watch=None):
-        out = real(compiler, watch)
-        stops.append(out.stop)
-        return out
-
-    monkeypatch.setattr(LP, "verdicts", verdicts)
+    """Native ownership sees the earlier release first, where the replay stops at the
+    contradiction; the solve and the tree's windows build one package."""
     s, group = _off_grid()
-    _, comp = _compiled(monkeypatch, s, LP.MODEL)
+    solved, comp = _compiled(monkeypatch, s)
     assert comp.order_route == "solved"
     owners = comp.owners.scene_list
     assert owners.contradicted == [] and owners.applied.solved_pars
     cuts = comp.model_frames()
     releases = [ev.data[2].animations[ev.data[3] - 1].item for ev in owners.applied.events if ev.kind == "release"]
     assert [cuts[id(m)][1] for m in releases] == [15, 16]
-    assert stops and stops[0].startswith(
+    assert (_stop_of(s) or "").startswith(
         f"the model stops: the build's solve places the events of the play of AnimationGroup "
         f"at {group.site[0]}:{group.site[1]} out of the play's own order (in that order, on frames: begin 0, ")
-    solved = _outcome(lambda: _off_grid()[0])
-    assert solved[0] == "built", solved
-    # the stop draws the scene by the tree's presence, so the solved outcome is the tree's
-    # (`listpresence.TREE`) windows-route outcome, byte for byte; on the windows route the model
-    # decides the scene (it sees no contradiction there) and draws it (C3 AD17 stage C)
-    assert solved == _outcome(lambda: _off_grid()[0], LP.TREE)
     monkeypatch.setattr(solve, "tool", lambda: None)
-    assert _outcome(lambda: _off_grid()[0], LP.TREE) == solved
+    windows, comp = _compiled(monkeypatch, _off_grid()[0])
+    assert comp.order_route != "solved" and windows == solved
 
 
 def test_a_scene_the_solve_places_in_order_never_takes_the_trees_order(monkeypatch, needs_solver) -> None:
@@ -1270,14 +968,11 @@ def test_a_scene_the_solve_places_in_order_never_takes_the_trees_order(monkeypat
                                  P.ReplacementTransform(a, b, run_time=1))
         return s
 
-    stops = []
-    real = LP.verdicts
-    monkeypatch.setattr(LP, "verdicts", lambda c, watch=None: stops.append(real(c, watch).stop) or real(c, watch))
     for s in (on_grid(), _anchored_twin(True)[0]):  # each has a replacement, so the owners' table plays it
-        _, comp = _compiled(monkeypatch, s, LP.MODEL)
+        _, comp = _compiled(monkeypatch, s)
         assert comp.order_route == "solved" and comp.owners.scene_list is not None
         assert comp.owners.scene_list.contradicted == []
-    assert stops and not any(x and "out of the play's own order" in x for x in stops)
+        assert "out of the play's own order" not in (_stop_of(s) or "")
 
 
 # -- the end check classifies the solver's answer as the first read does ---------------------

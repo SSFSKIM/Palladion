@@ -6,7 +6,8 @@
 namespace palladion::render::view3d::raster_test {
 
 struct Shutter {
-  U steps = 8;
+  U steps = 8;  // each in the middle of its part of the shutter
+  U overlays = 0;         // of `moving_overlay`, where they are not as many as the steps
   int only = -1;          // one step alone, as a held frame at that instant has it
   float way = 1;          // of the motion below
   bool display = false;   // one still draw is display-referred
@@ -15,6 +16,7 @@ struct Shutter {
   bool glass = false;     // a transparent cube that stands still over the still draws, and one that crosses, turning
   bool display_glass = false;  // they are display-referred
   bool cards = false;     // a card of two shapes that stands still, and one that crosses
+  bool wall = false;      // right behind them, in their plane, a still wall
   bool shapes = false;    // two surfaces given as a formula that change their shape, one of them transparent, and a still one
   int deep = 0;           // so many more transparent cubes, one inside another, that cross
   float turn = 1.2f;      // radians, times `way`, of the crossing cube
@@ -35,7 +37,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   v.frame_size = {8.f * float(width) / float(height), 8.f};
   std::vector<float> times;
   for (U k = 0; k < s.steps; ++k)
-    if (s.only < 0 || int(k) == s.only) times.push_back(s.way * float(k) / float(s.steps));
+    if (s.only < 0 || int(k) == s.only) times.push_back(s.way * (float(k) + .5f) / float(s.steps));
   for (float t : s.pan ? times : std::vector{0.f}) {
     const float a = .12f * t;
     if (s.ortho) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, .6f * t, 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 12000.f});
@@ -78,9 +80,9 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   using P = std::array<float, 5>;
   const auto overlays = [&] {
     if (s.overlay || s.moving_overlay)
-      for (std::size_t k = 0; k < (s.moving_overlay ? times.size() : 1); ++k) {
+      for (std::size_t k = 0, n = !s.moving_overlay ? 1 : s.overlays ? s.overlays : times.size(); k < n; ++k) {
         scene::Draw2 d;
-        d.opacity = 1 - .01f * float(s.moving_overlay ? 8 * k / times.size() : 0);
+        d.opacity = 1 - .01f * float(8 * k / n);
         b.overlay_step({d});
       }
   };
@@ -169,6 +171,15 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   for (int k = 0; k < s.deep; ++k)
     put(meshes.cube, [k](float t) { return P{.2f + t, -1.5f, 1.5f, .9f - .8f * float(k) / 64, .2f}; }, {.4f, .8f, .9f, .04f}, true, true);
   if (s.cards) {
+    const float z = s.wall ? 2.f : 2.1f;
+    if (s.wall) {
+      scene::Draw3 d;
+      d.mesh = meshes.cube;
+      d.model = {scene::Mat4{4, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, .5f, 0, -.5f, .5f, 1.5f, 1}};
+      d.domain = schema::RadiometricDomain::DisplayReferred;
+      d.material = {{.1f, .3f, .2f, 1}, 0, .45f, {}};
+      b.draw3(d);
+    }
     const auto shape = [](float x) {
       scene::Draw2 d;
       d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 1, 1, 4}, {{x, 0}, {x + .5f, 0}, {x + .5f, .12f}, {x + .14f, .12f}, {x + .14f, .8f}, {x, .8f}}));
@@ -179,7 +190,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     };
     const auto card = [&](auto&& x) {
       std::vector<scene::Mat4> planes;
-      for (float t : times) planes.push_back({1.2f, .2f, 0, 0, -.2f, 1.2f, 0, 0, 0, 0, 1, 0, x(t), .2f, 2.1f, 1});
+      for (float t : times) planes.push_back({1.2f, .2f, 0, 0, -.2f, 1.2f, 0, 0, 0, 0, 1, 0, x(t), .2f, z, 1});
       if (std::ranges::all_of(planes, [&](const auto& m) { return m == planes[0]; })) planes.resize(1);
       b.card(planes, schema::RadiometricDomain::DisplayReferred, {shape(0), shape(.65f)});
     };

@@ -195,6 +195,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
     o += "\n";
   }
   if (f.cpu) o += indent + "cpu\n";
+  if (f.abreast) o += indent + "abreast\n";
   if (f.row_quantum != 1) o += indent + "row-quantum " + std::to_string(f.row_quantum) + "\n";  // only where not 1
 }
 

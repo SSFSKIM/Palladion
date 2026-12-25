@@ -1,22 +1,24 @@
 # tests/reference/paint/ — the exact renderer's 2D part (C9, `exact-2d`): a picture as the definition
 # page has it (picture.h), drawn by exact area (overlay.h) and, to judge that, point by point
 # (point_picture.h). It includes nothing of the engine's renderer.
-pld_library(pld_reference_paint SOURCES src/outline.cpp src/mix.cpp src/overlay.cpp)
-pld_library(pld_reference_paint_points SOURCES src/point_picture.cpp PUBLIC_DEPS pld_reference_paint)
+pld_library(pld_reference_paint SOURCES src/outline.cpp src/image.cpp src/net.cpp src/ramp.cpp src/lit.cpp src/mix.cpp src/overlay.cpp src/cells.cpp src/soft.cpp src/slant.cpp src/order.cpp src/world.cpp)
+pld_library(pld_reference_paint_points SOURCES src/point_picture.cpp src/point_world.cpp PUBLIC_DEPS pld_reference_paint)
 
 pld_test(pld_reference_paint_test
-  SOURCES tests/random_picture.cpp tests/agree_test.cpp
+  SOURCES tests/random_picture.cpp tests/agree_test.cpp tests/world_test.cpp tests/slant_test.cpp
   DEPS pld_reference_paint_points LABELS reference)
 # The random pictures take most of the time: a family each, side by side.
-set_tests_properties(pld_reference_paint_test PROPERTIES ENVIRONMENT "GTEST_FILTER=-Agree.*:Blur.AnyPicture")
-foreach(family Agree.Fills Agree.Strokes Agree.Gradients Agree.Groups Agree.Blurs Blur.AnyPicture)
+set_tests_properties(pld_reference_paint_test PROPERTIES ENVIRONMENT "GTEST_FILTER=-Agree.*:Blur.AnyPicture:World.Still:World.Moving:Slant.Still:Slant.Moving")
+foreach(family Agree.Fills Agree.Strokes Agree.Gradients Agree.Groups Agree.Images
+        Agree.OnNets Agree.Lit Agree.LitOnNets Agree.LitAndBlurred
+        Agree.BlurredImages Agree.Blurs Blur.AnyPicture World.Still World.Moving Slant.Still Slant.Moving)
   add_test(NAME pld_reference_paint_${family} COMMAND pld_reference_paint_test --gtest_filter=${family})
   set_tests_properties(pld_reference_paint_${family} PROPERTIES LABELS reference)
 endforeach()
 target_include_directories(pld_reference_paint_test PRIVATE src)  # soft.h: a blurred picture by itself
 
 # From a package. The evaluator's headers alone: nothing of cpp/curve, whose strokes the engine draws.
-pld_library(pld_reference_paint_scene SOURCES src/scene_picture.cpp src/flat_frame.cpp
+pld_library(pld_reference_paint_scene SOURCES src/standing.cpp src/leaning.cpp src/scene_picture.cpp src/flat_frame.cpp
   PUBLIC_DEPS pld_reference_paint pld_eval pld_ir)
 add_executable(pld-exact-flat tools/pld_exact_flat.cpp)
 target_compile_options(pld-exact-flat PRIVATE -Wall -Wextra)
@@ -26,6 +28,9 @@ add_executable(pld-exact-judge tools/pld_exact_judge.cpp)
 target_compile_options(pld-exact-judge PRIVATE -Wall -Wextra)
 target_link_libraries(pld-exact-judge PRIVATE pld_reference_paint_scene pld_reference_paint_points pld_reference)
 set_target_properties(pld-exact-judge PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+pld_test(pld_reference_paint_layer_test SOURCES tests/layer_test.cpp tests/lit_test.cpp DEPS pld_reference_paint_scene pld_ir_build LABELS reference)
+target_include_directories(pld_reference_paint_layer_test PRIVATE src)
 
 # Packages made by the SDK, their pixels worked out by hand; and what the sources include.
 add_test(NAME pld_reference_paint_packages

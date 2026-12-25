@@ -65,7 +65,7 @@
 // The frame loop draws master's video, or the present renderer where the loop does not (FRAME_LOOP_REFUSED says why, and
 // --json's "renderer" who drew); $PALLADION_FRAME_PATH=loop or =present names one, and chunks goes by the same rule
 // (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.
-// frame, sheet and storyboard go by that rule too, and leave the present renderer's keys and cache to render and keys: the
+// frame, sheet, storyboard and pick go by that rule too, and leave the present renderer's keys and cache to render and keys: the
 // render_key that frame prints is the loop's, and keys gives the same with PALLADION_FRAME_PATH=loop alone, or for a package
 // with something that only the loop draws (a gradient, a group that shows as one, ...), whose render and keys are its too.
 // chunks is a worker's half of master: it encodes into DIR the chunks of the video that start in
@@ -99,7 +99,7 @@
 // Every command takes --blob-root DIR, the blob store (default: C6's, default_blob_root());
 // blob-root prints the root a command would send, and starts no daemon.
 // pick renders frame N with the entity buffer and prints, per output pixel X,Y (from the
-// top-left), what drew it: {"frame", "width", "height", "picked": [{"x", "y", "entity", "node",
+// top-left), what drew it at the frame's opening, whatever BLUR: {"frame", "width", "height", "picked": [{"x", "y", "entity", "node",
 // "node_id", "type", "key", "sub_element", "file", "line"}]}; entity 0 (node -1) is background.
 //
 // Exit status: 0 done; 1 a job reported an error; 2 a usage error; 3 the daemon could not be
@@ -167,7 +167,7 @@ const char* kUsageText =
     "LOOK:  [--look film|vivid|soft] how 3D light becomes colour (default: each scene's own); flat 2D colours are the same in all\n"
     "BLUR:  [--shutter-angle DEGREES] motion blur of that shutter length, 1 to 360 (360: the whole frame)\n"
     "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle);\n"
-    "       1: no blur. With neither, frames with 3D have 180 degrees in a video of a master preset on Linux, and nothing else has any\n";
+    "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n";
 
 struct Usage : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -699,7 +699,8 @@ int pick(cli::Client& c, const Args& a) {
   if (a.frame < 0 || a.at.empty()) throw Usage("palladion pick takes --frame N and at least one --at X,Y");
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreatePickRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                      a.frame, &a.at, package_hash(a).c_str()));
+                                      a.frame, &a.at, package_hash(a).c_str(),
+                                      palladion::daemon::ipc::renderer_from_env().c_str()));
   const cli::Reply reply = c.call("pick", bytes(b));
   const auto* r = reply_as<W::PickReply>(reply);
   if (!print_outcome(r->outcome())) return kError;

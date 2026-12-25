@@ -148,6 +148,11 @@ def rounds_away(flicks: int, frame: int) -> bool:
     return 2 * flicks <= frame
 
 
+def nearest_frame(at, frame: int = 1) -> int:
+    """The frame the solve gives a time that nothing else sets, `at` in the unit in which a frame is `frame` long."""
+    return math.ceil(Fraction(at) / frame - Fraction(1, 2))
+
+
 def make_interval(duration=None, *, min=None, max=None, weight=1.0, label="", group=LEAF, children=(),
                   frame: int = 1, site=None) -> Interval:
     """`duration` alone gives the window [floor, ceil] of it in whole `frame`s, the

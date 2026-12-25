@@ -8,7 +8,7 @@
 #include <stdexcept>
 
 #include "layer_stack.h"
-#include "maps.h"
+#include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/transfer.h"
 #include "palladion/render/tier0/strips.h"
 #include "palladion/scene/compose.h"
@@ -48,6 +48,15 @@ std::optional<LayerPlace> layer_place(const std::array<double, 4>& box, std::arr
   p.skip_x = t.x0 < x0, p.skip_y = t.y0 < y0;
   p.drawn_across = p.across + p.skip_x + (t.x1 > x1), p.drawn_down = p.down + p.skip_y + (t.y1 > y1);
   return p;
+}
+
+LayerPlace layer_window(const LayerPlace& p, const TileRange& in) {
+  const int64_t x0 = std::max<int64_t>(p.x, in[0]), y0 = std::max<int64_t>(p.y, in[1]), x1 = std::min(int64_t(p.x) + p.across, in[2]), y1 = std::min(int64_t(p.y) + p.down, in[3]);
+  LayerPlace out = p;
+  if (x0 >= x1 || y0 >= y1) return out.across = out.down = 0, out;
+  out.x = int32_t(x0), out.y = int32_t(y0), out.across = uint32_t(x1 - x0), out.down = uint32_t(y1 - y0);
+  out.skip_x += uint32_t(x0 - p.x), out.skip_y += uint32_t(y0 - p.y);
+  return out;
 }
 
 std::vector<std::array<int32_t, 2>> layer_parts(const std::array<double, 4>& box, std::array<float, 2> cells, const PartRange& in) {
@@ -160,25 +169,41 @@ struct LayerCells::Impl {
   std::map<ir::Hash, Box> boxes, before;
   std::map<Name, std::shared_ptr<Made>> made;
   SoftStore soft;
+
+  Box box(const ir::Hash& name, const auto& make) {
+    constexpr size_t kMost = 4096;
+    const auto keep = [&](Box box) {  // a copy: what it was found in may go here
+      if (boxes.size() >= kMost) before = std::exchange(boxes, {});
+      boxes.insert_or_assign(name, box);
+      return box;
+    };
+    {
+      std::lock_guard lock(mutex);
+      if (const auto it = boxes.find(name); it != boxes.end()) return it->second;
+      if (const auto it = before.find(name); it != before.end()) return keep(it->second);
+    }
+    const Box made = make();
+    std::lock_guard lock(mutex);
+    return keep(made);
+  }
 };
 LayerCells::LayerCells(size_t bytes) : impl_(std::make_unique<Impl>()) { impl_->limit = bytes; }
 LayerCells::~LayerCells() = default;
 
 std::optional<std::array<double, 4>> LayerCells::box(const scene::PictureContent& content, const CpuResources& resources) {
-  constexpr size_t kMost = 4096;
-  const auto keep = [&](Impl::Box box) {  // a copy: what it was found in may go here
-    if (impl_->boxes.size() >= kMost) impl_->before = std::exchange(impl_->boxes, {});
-    impl_->boxes.insert_or_assign(content.hash, box);
-    return box;
-  };
-  {
-    std::lock_guard lock(impl_->mutex);
-    if (const auto it = impl_->boxes.find(content.hash); it != impl_->boxes.end()) return it->second;
-    if (const auto it = impl_->before.find(content.hash); it != impl_->before.end()) return keep(it->second);
-  }
-  const auto made = content_box(content, resources);
-  std::lock_guard lock(impl_->mutex);
-  return keep(made);
+  return impl_->box(content.hash, [&] { return content_box(content, resources); });
+}
+
+std::optional<std::array<double, 4>> LayerCells::box(const scene::OverlayStep& content, const CpuResources& resources) {
+  return impl_->box(content.hash, [&] {
+    scene::PictureContent own;
+    own.draws.reserve(content.draws.size()), own.groups = content.groups;
+    for (const scene::Draw2* d : content.draws) {
+      if (d->place != scene::Place::Direct) throw std::invalid_argument("coverage2d: a layer's draw that is not in the layer's own space");
+      own.draws.push_back(*d);
+    }
+    return content_box(own, resources);
+  });
 }
 
 std::shared_ptr<const LayerWords> LayerCells::words(const LayerName& name, const std::shared_ptr<const scene::PictureContent>& content, const CpuResources& resources) {
@@ -274,22 +299,70 @@ Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, c
       return cells->words({content->hash, k, x0 + int32_t(part % across), y0 + int32_t(part / across)}, content, resources);
     };
   }
+  // A cell more on each side than the pixels' middles, which the reader finds in binary32.
+  out.need = {int64_t(std::floor((seen[0] - 1) / LAYER_TILE)), int64_t(std::floor((seen[1] - 1) / LAYER_TILE)),
+              int64_t(std::floor((seen[2] + 1) / LAYER_TILE)) + 1, int64_t(std::floor((seen[3] + 1) / LAYER_TILE)) + 1};
   out.view = std::move(view);
   return out;
 }
 
+// The words of a window of a part, from the part's.
+std::shared_ptr<const LayerWords> window_words(const LayerWords& all, const LayerPlace& part, const LayerPlace& window) {
+  auto out = std::make_shared<LayerWords>(window.first());
+  const uint32_t dx = uint32_t(window.x - part.x), dy = uint32_t(window.y - part.y);
+  for (uint32_t y = 0; y < window.down; ++y)
+    for (uint32_t x = 0; x < window.across; ++x) {
+      const uint32_t word = all[(y + dy) * part.across + x + dx], kind = word & 7;
+      if (kind == LAYER_EMPTY) continue;
+      (*out)[y * window.across + x] = (word & 15) | uint32_t(out->size()) << 4;
+      const auto from = all.begin() + (word >> 4);
+      out->insert(out->end(), from, from + (kind == LAYER_ONE ? LAYER_ONE_WORDS : kind == LAYER_EIGHTH ? LAYER_EIGHTH_WORDS : LAYER_FULL_WORDS));
+    }
+  return out;
+}
+// The views read windows of their parts: of each what any draw of the frame reads.
+void open_windows(std::vector<std::vector<Seen>>& all, std::vector<std::pair<LayerName, LayerPlace>>& windows) {
+  std::vector<std::pair<LayerPlace, TileRange>> need;  // by window: the part and the tiles
+  std::map<std::tuple<ir::Hash, std::array<float, 2>, int32_t, int32_t>, size_t> known;
+  std::vector<size_t> window;  // of each name, in the order of the walk
+  for (auto& step : all)
+    for (Seen& s : step)
+      for (const auto& [part, name] : s.names) {
+        const auto [it, fresh] = known.try_emplace({name.content, name.cells, name.x, name.y}, windows.size());
+        window.push_back(it->second);
+        if (fresh) windows.push_back({name, {}}), need.push_back({s.view->parts[part].at, s.need});
+        TileRange& r = need[it->second].second;
+        r = {std::min(r[0], s.need[0]), std::min(r[1], s.need[1]), std::max(r[2], s.need[2]), std::max(r[3], s.need[3])};
+      }
+  for (size_t i = 0; i < windows.size(); ++i) windows[i].second = layer_window(need[i].first, need[i].second);
+  auto next = window.begin();
+  for (auto& step : all)
+    for (Seen& s : step) {
+      if (s.names.empty()) continue;
+      std::vector<std::array<LayerPlace, 2>> of(s.view->parts.size());  // the part and its window
+      for (size_t i = 0; i < of.size(); ++i) of[i][0] = s.view->parts[i].at;
+      for (const auto& [part, name] : s.names) {
+        const size_t at = *next++;
+        LayerView::Part& p = s.view->parts[part];
+        p.x += windows[at].second.x - p.at.x, p.y += windows[at].second.y - p.at.y;
+        p.at = of[part][1] = windows[at].second;
+      }
+      s.view->words = [whole = std::move(s.view->words), of = std::move(of)](uint32_t part) { return window_words(*whole(part), of[part][0], of[part][1]); };
+    }
+}
+
 // Of a step's draws those that are read, by draw.
 std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
-                              const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> drawn) {
+                              const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> drawn, float unit) {
   using namespace maps;
   std::vector<Seen> out;
   const scene::OverlayStep& s = *frame.overlay.at(step);
   if (s.over_scene) return out;
   out.resize(s.draws.size());
-  const float unit = float(width) / frame.view->frame_size[0];
+  if (!(unit > 0)) unit = float(width) / frame.view->frame_size[0];
   for (size_t i = 0; i < s.draws.size(); ++i) {
     const scene::Draw2* d = s.draws[i];
-    if (!d->picture || !d->picture->soft || !(d->picture->kept > 0) || !(d->color[3] * d->opacity > 0) || !scene::composed_shows(*d, s.header)) continue;
+    if (!d->picture || d->rest || !d->picture->soft || !(d->picture->kept > 0) || !(d->color[3] * d->opacity > 0) || !scene::composed_shows(*d, s.header)) continue;
     const scene::PictureUse& use = *d->picture;
     const auto& content = use.soft->content;
     if (std::ranges::find(drawn, content->hash) != drawn.end()) continue;
@@ -319,16 +392,20 @@ std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const sce
 }
 
 std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
-                                                const std::shared_ptr<LayerCells>& cells, bool cut, std::span<const ir::Hash> anew) {
+                                                const std::shared_ptr<LayerCells>& cells, bool cut, std::span<const ir::Hash> anew, bool windows, float unit) {
   auto out = std::make_shared<FrameLayers>();
   auto drawn = std::make_shared<scene::FrameDescription>(frame);
   drawn->overlay.clear();
   bool any = false;
+  std::vector<std::vector<Seen>> all;
+  for (size_t k = 0; k < frame.overlay.size(); ++k)
+    all.push_back(frame.overlay[k] ? seen_layers(frame, k, width, height, resources, cells, anew, unit) : std::vector<Seen>{});
+  if (windows) open_windows(all, out->windows);
   for (size_t k = 0; k < frame.overlay.size(); ++k) {
     const auto& step = frame.overlay[k];
     FrameLayers::Step& of = out->steps.emplace_back();
     of.first = uint32_t(drawn->overlay.size());
-    auto seen = step ? seen_layers(frame, k, width, height, resources, cells, anew) : std::vector<Seen>{};
+    auto& seen = all[k];
     if (std::ranges::any_of(seen, [](const Seen& s) { return s.view != nullptr; })) {
       any = true;
       for (size_t i = 0; i < seen.size(); ++i)
