@@ -131,11 +131,30 @@ float3 flatOf(uint id) {
 }
 // Of a surface that no sample of the pixel sees, the light of the nearest sample round it that does: one of the same draw, on
 // the surface's plane, that faces the same way. A narrow bevel lies as near to the face beside it as to itself, but it is another surface to
-// the light: where it is seen a few pixels on, it has its light from there, and only if it's seen nowhere near from the face beside it.
+// the light. One that passes between the samples for many pixels is looked for along itself, both ways, and has its light from between the
+// two places where it is seen; only if it's seen nowhere near from the face beside it.
 // The pixels next to it are looked through first, from the one that the surface's places lie next to on.
-static const int kFar = 4;
+static const int kFar = 16;  // px
 static const float kFacing = 0.95;
-bool lent(int2 p, uint2 places, uint id, uint draw, float3 z, float3 way, out uint4 words) {
+// Which way a triangle is long.
+float2 alongOf(EdgePixel t, uint id) {
+    for (uint k = 0; k < countOf(t); ++k) {
+        const EdgePlane plane = planes()[g.triangles[t.first + k]];
+        if (plane.id != id) continue;
+        const float2 a = normalize(plane.a.xy), b = normalize(plane.b.xy), c = normalize(plane.c.xy);
+        const float ab = dot(a, b), bc = dot(b, c), ca = dot(c, a);
+        const float2 n = ab <= bc && ab <= ca ? a - b : bc <= ca ? b - c : c - a;  // the two sides that look the most away from each other
+        const float size = length(n);
+        return size > 1e-3 ? float2(-n.y, n.x) / size : 0.0;
+    }
+    return 0.0;
+}
+uint4 between(uint4 a, uint4 b, float by) {
+    uint4 o;
+    [ForceUnroll] for (uint k = 0; k < 4; ++k) { const float2 m = lerp(unpackHalf2(a[k]), unpackHalf2(b[k]), by); o[k] = packHalf2(m.x, m.y); }
+    return o;
+}
+bool lent(int2 p, EdgePixel t, uint2 places, uint id, uint draw, float3 z, float3 way, out uint4 words) {
     words = 0u;
     const float2 middle = middleOf(places) - 0.5;
     const int2 corner = p & ~7;
@@ -143,28 +162,48 @@ bool lent(int2 p, uint2 places, uint id, uint draw, float3 z, float3 way, out ui
     int2 from = 0, others = 0;
     uint whom = 4u, whose = 4u, last = 0u;
     bool faces = false;
-    [loop] for (int ring = 1; ring <= kFar && whom == 4u; ++ring) {
-        if (ring > 1 && (draw == kNone || id == 0u)) break;
-        [loop] for (int k = 0; k < 8 * ring; ++k) {
-            const int side = k / (2 * ring), along = k % (2 * ring) - ring;
-            const int2 q = p + (side == 0 ? int2(along, -ring) : side == 1 ? int2(ring, along) : side == 2 ? int2(-along, ring) : int2(-ring, -along));
-            if (!has(q)) continue;
-            uint its[4];
-            seenAt(q, its);
-            [ForceUnroll] for (uint s = 0; s < 4; ++s) {
-                const float2 at = float2(q - p) + kEdgeSamples[s] - 0.5;
-                const float far = distance(at, middle);
-                if ((far >= best && far >= other) || (its[s] == 0u) != (draw == kNone)) continue;
-                bool same = true;
-                if (its[s] != 0u && its[s] != id) {
-                    const float there = loadMS(g.depth, q, int(s));
-                    if (abs(dot(z, float3(float2(p - corner) + 0.5 + at, 1.0)) - there) > kReach * sideOf(there) || drawOf(g.shaded, its[s]) != draw) continue;
-                    if (its[s] != last) { last = its[s]; faces = dot(flatOf(last), way) > kFacing; }
-                    same = faces;
-                }
-                if (same && far < best) best = far, whom = s, from = q;
-                if (!same && ring == 1 && far < other) other = far, whose = s, others = q;
+    [loop] for (int k = 0; k < 8; ++k) {
+        const int side = k / 2, along = k % 2 - 1;
+        const int2 q = p + (side == 0 ? int2(along, -1) : side == 1 ? int2(1, along) : side == 2 ? int2(-along, 1) : int2(-1, -along));
+        if (!has(q)) continue;
+        uint its[4];
+        seenAt(q, its);
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+            const float2 at = float2(q - p) + kEdgeSamples[s] - 0.5;
+            const float far = distance(at, middle);
+            if ((far >= best && far >= other) || (its[s] == 0u) != (draw == kNone)) continue;
+            bool same = true;
+            if (its[s] != 0u && its[s] != id) {
+                const float there = loadMS(g.depth, q, int(s));
+                if (abs(dot(z, float3(float2(p - corner) + 0.5 + at, 1.0)) - there) > kReach * sideOf(there) || drawOf(g.shaded, its[s]) != draw) continue;
+                if (its[s] != last) { last = its[s]; faces = dot(flatOf(last), way) > kFacing; }
+                same = faces;
             }
+            if (same && far < best) best = far, whom = s, from = q;
+            if (!same && far < other) other = far, whose = s, others = q;
+        }
+    }
+    if (whom == 4u && draw != kNone && id != 0u) {
+        const float2 goes = alongOf(t, id), aside = abs(goes.x) > abs(goes.y) ? float2(0, 1) : float2(1, 0), step = goes / max(max(abs(goes.x), abs(goes.y)), 1e-3);
+        uint4 found[2] = { uint4(0), uint4(0) };
+        float away[2] = { 0.0, 0.0 };
+        if (any(goes != 0.0)) for (uint e = 0; e < 2u; ++e) {
+            [loop] for (int k = 1; k <= kFar && away[e] == 0.0; ++k) [loop] for (int n = 0; n < 3 && away[e] == 0.0; ++n) {
+                const int2 q = p + int2(floor(0.5 + middle + step * (e == 0u ? float(k) : -float(k)) + aside * float(n == 2 ? -1 : n)));
+                if (!has(q)) continue;
+                uint its[4];
+                seenAt(q, its);
+                [loop] for (uint s = 0; s < 4; ++s) {
+                    if (its[s] == 0u || (s > 0u && its[s] == its[s - 1u])) continue;
+                    if (its[s] != id && (drawOf(g.shaded, its[s]) != draw || dot(flatOf(its[s]), way) <= kFacing)) continue;
+                    found[e] = storedWords(q, s); away[e] = float(k);
+                    break;
+                }
+            }
+        }
+        if (away[0] + away[1] > 0.0) {
+            words = away[1] == 0.0 ? found[0] : away[0] == 0.0 ? found[1] : between(found[0], found[1], away[0] / (away[0] + away[1]));
+            return true;
         }
     }
     if (whom == 4u) whom = whose, from = others;
@@ -219,7 +258,7 @@ void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
                 const uint by = seenBy(own, draw, places, others);
                 uint from = 0u;
                 if (by == 0u) {
-                    if (count2(places) <= g.frame->tune[0] || !lent(p, places, behind ? 0u : e[j].id, draw, behind ? float3(0) : e[j].z, behind ? float3(0) : e[j].way, light[more])) continue;
+                    if (count2(places) <= g.frame->tune[0] || !lent(p, t, places, behind ? 0u : e[j].id, draw, behind ? float3(0) : e[j].z, behind ? float3(0) : e[j].way, light[more])) continue;
                     from = more++;
                 }
                 share[count++] = shareOf(places, by, from, behind ? 0u : draw + 1u, behind ? 0.0 : dot(e[j].z, float3(float2(uint2(p) & 7u) + middleOf(places), 1.0)));

@@ -232,6 +232,16 @@ void csTake(uint3 i : SV_DispatchThreadID) {
     const float3 more_ = (r->panes & kMirrors) != 0u ? turnedMean<false>(at) : float3(0);
     const uint edge = r->edge.Load(at);
     const bool cleaned = (edge & kEdgeSurfaces) != 0u;
+    if (lens()->trial >= 16u && lens()->trial < 20u) {
+        const uint m = lens()->trial;
+        float3 o = m == 16u ? float3(edge != 0u ? 0.2 : 0.0, 0.0, 1.0) : light.rgb;
+        if (cleaned) {
+            EdgeSurface* its = (EdgeSurface*)(r->store + 4u * (edge & ~kEdgeSurfaces));
+            if (m == 16u) o = float3(unpackHalf2(its[0].more).y, unpackHalf2(its[1].more).y, unpackHalf2(its[2].more).y);
+            else { const EdgeSurface x = its[m - 17u]; o = float3(unpackHalf2(x.light), unpackHalf2(x.more).x); }
+        }
+        return put(int2(i.xy), float4(o, 1.0), float4(o, 1.0), 0.0, setOf(s.y), float4(0));
+    }
     if (!cleaned && count == 1u && ((s.x >> 22u & 15u) == 15u || !open)) {
         const Part near = { float4(max(light.rgb / max(light.a, 1e-3) + more_, 0.0), 1.0), discAt(asfloat(k.x)), setOf(s.y) }, far = behindIt(at, near, nothing, open);
         return put(int2(i.xy), near.light, far.light, float2(near.disc, far.disc), uint2(near.set, far.set), mirrored);
@@ -1407,15 +1417,7 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         if (m == 11u && (r->panes & kThings) != 0u) o.rgb = r->apart.Load(v).rgb;
         if (m == 12u && (r->panes & kThings) != 0u) o.rgb = saturate(d.w / 40.0);
         if (m == 14u && (r->panes & kThings) != 0u) o.rgb = r->over.Load(q).rgb;
-        if (m >= 16u && m < 20u) {
-            const uint e = r->edge.Load(v);
-            if ((e & kEdgeSurfaces) == 0u) o.rgb = m == 16u ? float3(e != 0u ? 0.2 : 0.0, 0.0, 1.0) : r->light.Load(v).rgb;
-            else {
-                EdgeSurface* its = (EdgeSurface*)(r->store + 4u * (e & ~kEdgeSurfaces));
-                if (m == 16u) o.rgb = float3(unpackHalf2(its[0].more).y, unpackHalf2(its[1].more).y, unpackHalf2(its[2].more).y);
-                else { const EdgeSurface x = its[m - 17u]; o.rgb = float3(unpackHalf2(x.light), unpackHalf2(x.more).x); }
-            }
-        }
+        if (m >= 16u && m < 20u) o.rgb = n.rgb;
         if (m == 13u && (r->panes & kThings) != 0u) o.rgb = r->glow.Load(q).rgb;
     }
     const float there = saturate(1.0 - o.w);
