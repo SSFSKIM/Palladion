@@ -472,7 +472,6 @@ struct Reader::Kept {
   std::map<std::uint32_t, Traced> formulas;  // by node, as it was at the last instant read
   std::map<std::pair<std::uint32_t, std::size_t>, std::shared_ptr<const Drawn>> sheets;  // by node and part of it
   std::shared_ptr<const Laid> overlay;
-  std::optional<eval::EvaluatedScene> start;  // of the composition
 };
 
 Reader::Reader(const ir::Container& package, const eval::SceneEvaluator& evaluator, const Choices& choices)
@@ -785,12 +784,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const bool numbered = by && by->value() == schema::SurfaceValue::Formula;
     Reader::Kept::Traced& kept = kept_->formulas[node];
     std::vector<double> inputs = evaluator.surface_inputs(node, now);
-    // Where bodies share a cutter's face the smallest shows, by its volume as the composition starts.
-    if (const Body& b = world.bodies[at]; b.solid && !b.cut_by.empty() && std::count_if(world.bodies.begin(), world.bodies.end(), [](const Body& o) { return o.solid && !o.cut_by.empty(); }) > 1) {
-      if (!kept_->start) kept_->start = evaluator.evaluate(0);
-      const auto moves = [&](std::uint32_t output) { return kept_->facts[output].has_time || kept_->facts[output].has_read; };
-      if (moves(p.x()) || moves(p.y()) || moves(p.z()) || inputs != evaluator.surface_inputs(node, *kept_->start)) out.undrawn["cut-formula-that-changes"].push_back(b.name);
-    }
     if (kept.shape && inputs == kept.inputs && !(numbered && (kept_->facts[by->formula()].has_time || kept_->facts[by->formula()].has_read))) {
       // The same surface, but perhaps larger or nearer than when it was cut.
       const double off = departure(p, *(kept.shape->formula ? kept.shape->formula : kept.formula), world.bodies[at].place, world.camera, choices, kept.cells).most();
