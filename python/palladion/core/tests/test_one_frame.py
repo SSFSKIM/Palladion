@@ -57,6 +57,7 @@ def scene(seed: int, painted: bool = False) -> Scene:
         s.add(n)
         n.follow("value", lambda t: (t, 1), during=r.choice(beats), release=r.random() < .7)
     slant = random.Random(1000 + seed)  # skews and drawing orders, apart: each scene is otherwise what it was
+    whole = random.Random(2000 + seed)  # what the engine decides over the whole scene, as apart
     world = [False]  # whether one reads world coordinates, which a view group would change
 
     def number(reads: str = "now"):  # or "captured" too, or "none"
@@ -188,6 +189,26 @@ def scene(seed: int, painted: bool = False) -> Scene:
             if slant.random() < .5:
                 turn = slant.uniform(0, .5), slant.choice(places), slant.choice(places)
                 n.follow("paint_order", lambda t: where(t < turn[0], *turn[1:]), during=slant.choice(beats))
+        # What draws only a fill or only a stroke until, or after, a change of the other; and what holds a drawing of its own.
+        if isinstance(n, N._Path2D) and not isinstance(n, (N.StepTrail, N.Morph)) and whole.random() < .4:
+            bare = whole.choice([p for p in (N.Path.fill_opacity, N.Path.stroke_opacity, N.Path.stroke_width) if not n.clips(p.name)])
+            setattr(n, bare.name, 0.)
+            if whole.random() < .7:
+                n.tween(bare.name, start=whole.choice([0., .02]), to=whole.choice([0., .04]), during=whole.choice(beats),
+                        release=whole.random() < .5)
+            if whole.random() < .3:
+                n.add(inner := N.Path(square, [(whole.random() - .5, whole.random() - .5) for _ in range(3)]))
+                inner.fill_opacity, inner.visible = .5, time() < whole.uniform(0, 3)
+        if isinstance(n, N.Group) and whole.random() < .3:
+            n.isolate = True
+        if isinstance(n, N.ParametricCurve):
+            if whole.random() < .3:  # past the view
+                n.scale = (20., 20., 1.)
+            if whole.random() < .3:
+                n.warp(lambda p, x, y: (x * (1 + p), y + p * x), during=whole.choice(beats), release=whole.random() < .5)
+        for g in [n, *(c for c in n.children if c.group_part)] if isinstance(n, N.Group) and any(c.group_part for c in n.children) else ():
+            if not g.clips("opacity") and "opacity" not in g.stated_properties() and whole.random() < .3:
+                g.tween("opacity", start=whole.choice([0., 1.]), to=whole.choice([0., 1.]), during=whole.choice(beats))
         nodes.append(n)
     view = next((n for n in nodes if isinstance(n, N.Group) and n.parent is s.root), None)
     if view is not None and not world[0]:
@@ -353,6 +374,65 @@ def _masked(s, first, second, third, a, b) -> None:
     mask.tween("visible", start=0., to=0., during=second)
 
 
+def _blended_later(s, first, second, third, a, b) -> None:
+    """A group that isolates says so where something in it, or what may stand beside something in it, blends at any time."""
+    s.add(group := N.Group(shown := N.Path([0, 1, 1, 4], [(0., 0.), (1., 0.), (0., 1.)]), off := N.Path([0, 1], [(0., 0.), (1., 0.)])))
+    group.isolate, shown.fill_opacity, off.blend = True, 1., N.fb.BlendMode.Multiply
+    off.tween("visible", start=0., to=0., during=first)
+    off.tween("visible", start=1., to=1., during=third)
+    s.add(other := N.Group(beside := N.Path([0, 1, 1, 4], [(0., 0.), (1., 0.), (0., 1.)])))
+    other.tween("layer_opacity", start=1., to=.5, during=second)
+    b.blend, b.paint_order, beside.fill_opacity = N.fb.BlendMode.Screen, b.beside(beside), 1.
+    b.tween("visible", start=0., to=0., during=first)
+
+
+def _one_draw(s, first, second, third, a, b) -> None:
+    """What blends is one draw with a mode, or a group with one where it may ever draw more: a stroke, or what it holds."""
+    a.blend = b.blend = N.fb.BlendMode.Screen
+    a.opacity = b.opacity = .5
+    a.stroke_width = b.stroke_width = 0.
+    a.tween("stroke_width", to=.1, during=third)
+    b.add(held := N.Path([0, 1], [(0., 0.), (1., 0.)]))
+    held.visible = False
+
+
+def _curves(s, first, second, third, a, b) -> None:
+    """A curve is cut to the view where it is never filled, and is in lines where it is ever warped."""
+    for k in range(3):
+        s.add(curve := N.ParametricCurve(lambda t: (t, sin(3 * t)), (-60., 60.)))
+        if k == 1:
+            curve.tween("fill_opacity", start=0., to=.5, during=third)
+        elif k == 2:
+            curve.warp(lambda p, x, y: (x, y + p), during=third)
+
+
+def _glass(s, first, second, third, a, b) -> None:
+    """A sheet that is never opaque is glass, all through the scene; one that turns opaque, or whose group does, only fades."""
+    s.add(camera := N.Camera())
+    camera.translation = (.5, .5, 5.)
+    for _ in range(9):  # enough that is off for the frame to be written by itself
+        s.add(off := N.Group())
+        off.visible = False
+    for k in range(3):
+        s.add(group := N.Group(sheet := N.Surface(lambda u, v: (u, v, 0.), samples=(3, 3))))
+        sheet.opacity = .5
+        if k == 1:
+            sheet.tween("opacity", to=1., during=third)
+        elif k == 2:
+            sheet.opacity, group.opacity = 1., .5
+            group.tween("opacity", to=1., during=third)
+
+
+def _cut(s, first, second, third, a, b) -> None:
+    """A clip cuts its group and a mask hides it when they have faded away, and a fade of the group reaches neither."""
+    for k, part in enumerate((N.fb.Part.Clip, N.fb.Part.Mask)):
+        for faded in ("the part", "the group"):
+            s.add(group := N.Group(shown := N.Path([0, 1, 1, 4], [(0., 0.), (1., 0.), (0., 1.)]),
+                                   cut := N.Path([0, 1, 1, 4], [(0., 0.), (.5, 0.), (0., .5)])))
+            shown.fill_opacity, cut.fill_opacity, cut.group_part, group.translation = 1., 1., part, (2. * k - 3, 1., 0.)
+            (cut if faded == "the part" else group).tween("opacity", start=0., to=0., during=first)
+
+
 def _in_a_row(s, first, second, third, a, b) -> None:
     """More nodes than Python calls deep, each reading the one before."""
     before = a
@@ -363,8 +443,7 @@ def _in_a_row(s, first, second, third, a, b) -> None:
     b.opacity = before.read("opacity")
 
 
-@pytest.mark.parametrize("made", [_captured, _hidden, _off, _reshaped, _lit, _ranged, _shared, _at_its_end, _masked, _in_a_row])
-def test_what_a_frame_takes_from_elsewhere(made, tmp_path) -> None:
+def small(made) -> Scene:
     s = Scene(fps=10)
     beats = [s.beat(.4) for _ in range(3)]
     s.timeline = s.seq(beats[0], s.seq(*beats[1:]))
@@ -373,4 +452,10 @@ def test_what_a_frame_takes_from_elsewhere(made, tmp_path) -> None:
     for x in pair:
         x.fill_opacity = 1.
     made(s, *beats, *pair)
-    assert wrong(s, tmp_path) == []
+    return s
+
+
+@pytest.mark.parametrize("made", [_captured, _hidden, _off, _reshaped, _lit, _ranged, _shared, _at_its_end, _masked, _blended_later, _one_draw,
+                                  _curves, _glass, _cut, _in_a_row])
+def test_what_a_frame_takes_from_elsewhere(made, tmp_path) -> None:
+    assert wrong(small(made), tmp_path) == []

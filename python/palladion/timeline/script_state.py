@@ -523,8 +523,10 @@ class ScriptState:
         self._schedule: list = []  # (the play, the item) of each updater item, in order
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
+        self.drawn: dict = {}  # id(handle) -> `mobject.pose.Drawn`, of what a play or a line drew as another object
         self._inside: dict[int, object] = {}  # id(a part of such a source) -> the source, whose shadow has other parts
         self.redrawn: set[int] = set()  # ids of what a play gave another outline, so that its node stands otherwise than its shadow's
+        self.outlines: dict = {}  # what the outline of each path that follows values depends on (`mapped._joined`)
         self.plays = 0  # the plays applied
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
         self.frame = None  # the camera's frame after them, `((x, y), height)`; None: as authored
@@ -665,13 +667,14 @@ class ScriptState:
                     stack.append(read.node)
         return False
 
-    def resolve_controls(self, roots, writing=None):
+    def resolve_controls(self, roots, writing=None, known=None):
         """Fold only tracker components proved constant at this cut. Like
         the compiler, follow the read, even for an implicit tracker with
         no explicit handle on stage. An updater can write a different
         handle through a closure: before admission there is no write set.
         A lowered play supplies the affected node IDs in writing (possibly
-        empty); a plain read supplies no such authority."""
+        empty); a plain read supplies no such authority. `known`, a dictionary the caller keeps, carries what was found from
+        one call to the next at the same cut."""
         from palladion import expr as X
         from palladion.core import Tracker
         from palladion.mobject.handle import Mobject, take
@@ -679,7 +682,7 @@ class ScriptState:
 
         if self._updater_seen or self.updated:
             return roots
-        held = {}
+        held = {} if known is None else known.setdefault("held", {})
         from_read = writing is None
         if from_read:
             writing = ()
@@ -716,7 +719,7 @@ class ScriptState:
             held[key] = v
             return v
 
-        return X.replace_leaves(roots, resolve)
+        return X.replace_leaves(roots, resolve, done=None if known is None else known.setdefault("done", {}))
 
     def mark_unknown(self, h, item, why: str, *, reads=None, remedy: str = "") -> None:
         """`h`'s family, and every owner above it, end the play in a state not known here
@@ -759,6 +762,8 @@ class ScriptState:
             if h.node is None and (shadow := self.memo.pop(id(h), None)) is not None:
                 vars(h).update(_style=dict(shadow._style), _background=dict(shadow._background), _z_index=shadow._z_index,
                                _visible=vars(shadow).get("_visible", True))
+                self.worn.discard(id(h))  # it answers by its members again, each of which that play left unknown
+                self.drawn.pop(id(h), None)
         self._introductions = [old.get(id(h), h) for h in self._introductions]
         if self._occupants is not None:
             self._occupants = SequentialSlots(self._scene()._manim, self, [
@@ -899,6 +904,10 @@ class ScriptState:
             for leaf in unit:
                 leaf.held = self._held(leaf, holds, order)
                 self._fits_now(leaf, waiting)
+                if "_placements" in vars(leaf.item):
+                    from palladion.mobject import pose
+
+                    pose.begin(leaf.item, self)
                 if self._inside and leaf.decision.kind != _NOOP:
                     self._apart_from_its_whole(leaf.item)
             if len(unit) > 1 and self._from_one_start(unit, writing):
@@ -1408,6 +1417,11 @@ class ScriptState:
                 if "_placements" not in vars(item):
                     raise
                 return _Leaf(item, _Decision.unknown("puts back a layout one of whose items a play replaced"), place, item, end)
+        if "_placements" in vars(item):
+            from palladion.mobject.pose import unsettled
+
+            if why := unsettled(item):
+                return _Leaf(now, _Decision.unknown(why), place, item, end)
         return _Leaf(now, self._decide(now, end), place, item, end)
 
     def _leaves(self, item, out: list, *, end, place=None) -> None:
@@ -1909,9 +1923,11 @@ class ScriptState:
         for h, now in pairs:
             new = made[id(now)]
             self._inside.pop(id(h), None)
+            lost = self._wears(h, new, item)
             if not follows:
                 self.redrawn.add(id(h))
-            lost = self._wears(h, new, item)
+                if h.node is not None:
+                    self._drew(item, h, [new], False)
             if h.node is not None:
                 self.memo[id(h.node)] = new.node
             mark = self.unknown.get(id(h))
@@ -1933,6 +1949,12 @@ class ScriptState:
             if numbers := _following(target):
                 raise _ShadowUnavailable(numbers[0]._copy_refusal())
         return target
+
+    def _drew(self, item, h, shapes: list, whole: bool) -> None:
+        from palladion.mobject.pose import Drawn, place
+
+        by, was = item._made_seq, self.drawn.get(id(h))
+        self.drawn[id(h)] = Drawn(by, list(map(place, shapes)), whole, by if "_read_at_line" not in vars(item) else was and was.of)
 
     def _wears(self, h, new, item) -> _Unknown | None:
         """`new` is `h`'s shadow from here on, in its groups too, and in the slot it has in a layout. What it was given
@@ -1985,6 +2007,7 @@ class ScriptState:
         if (lost := self._wears(source, worn, item)) is not None:
             self._mark(source, lost)
         self.worn.add(id(source))
+        self._drew(item, source, worn._carriers(), True)
         self.redrawn.update(id(x) for x in reachable([source]))
         self.pinned.append(source)
 

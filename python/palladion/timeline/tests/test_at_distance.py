@@ -393,7 +393,7 @@ def test_a_group_is_one_picture_and_what_is_made_about_it_or_of_it_goes_with_it(
     assert len(last.world[0].draws) == 3 and last.z == pytest.approx([5])
 
 
-def shutters(s) -> list:
+def blurs(s) -> list:
     m = Model(s.to_wire())
     nodes = [m.comp.Nodes(i) for i in range(m.comp.NodesLength())]
     return [n.World(k).Shutter() for n in nodes for k in range(n.WorldLength())]
@@ -404,10 +404,10 @@ def test_scenery_blurs_by_the_camera_and_what_moves_by_itself_is_sharp():
     s = scene(hill, fox, lamp, walker)
     s.play(s.camera.animate.travel(3), fox.animate.shift(P.RIGHT), lamp.animate.set_opacity(.5),
            walker.animate.move_to_distance(20))
-    assert shutters(s) == [1, 0, 1, 0]
-    s = scene(dot().at_distance(60, shutter=False), fox := dot().at_distance(20, shutter=True))
+    assert blurs(s) == [1, 0, 1, 0]
+    s = scene(dot().at_distance(60, motion_blur=False), fox := dot().at_distance(20, motion_blur=True))
     s.play(fox.animate.shift(P.RIGHT))
-    assert shutters(s) == [0, 1]
+    assert blurs(s) == [0, 1]
 
 
 # -- the lens ------------------------------------------------------------------------------------------
@@ -859,7 +859,7 @@ def goes_two_ways():
     (comes_out_of_what_is_elsewhere, "Give both the same distance"),
     (a_part_of_its_own, "call it on the whole"), (a_part_made_flat, "call it on the whole"), (a_part_moved, "call it on the whole"),
     (amid_a_move_of_the_camera, r"Write `x\.at_distance\(30\)` on a line of its own, before that play or after it"), (copied_when_fixed, r"copy\.fix_in_frame\(\)"),
-    (lambda: dot().at_distance(0), "above 0"), (lambda: dot().at_distance(None, shutter=True), "is flat"),
+    (lambda: dot().at_distance(0), "above 0"), (lambda: dot().at_distance(None, motion_blur=True), "is flat"),
     (lambda: dot().animate.at_distance(None), r"P\.Do\(x\.at_distance, None\)"), (lambda: dot().animate.at_distance(3), r"`\.animate\.move_to_distance\(d\)`"),
     (lambda: dot().at_distance(bottom=5, top=40, distance=5), "a few strips"), (lambda: P.Sphere().at_distance(5), "3D world"),
     (drawn_beside_another_layer, "in front of .*the nearer covers the farther"), (drawn_beside_what_is_flat, "drawn behind .*smaller distance"),

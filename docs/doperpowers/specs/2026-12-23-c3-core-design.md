@@ -1,11 +1,11 @@
 # The SDK's core: objects, parts, order, time
 
-> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C3`; root `I1` ("a general core with Manim's math vocabulary on it", the owner, 2026-12-23). Status: second draft, 2026-12-23. `C2-shapes-svg`, `C2-rigs`, `C4-frame-output` and `C5-3d-content` read the first and had no objection to a rule; what they added is in, and so are the findings of an independent critic, who changed rule 4. Names follow [the page on names](2026-12-23-c3-names-for-new-entries.md). Everything called measured was run on the row that opens the 48th (60c9de8e6).
+> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C3`; root `I1` ("a general core with Manim's math vocabulary on it", the owner, 2026-12-23). Status: second draft, 2026-12-23. `C2-shapes-svg`, `C2-rigs`, `C4-frame-output` and `C5-3d-content` read the first and had no objection to a rule; what they added is in, and so are the findings of an independent critic, who changed rule 4. Names follow [the page on names](2026-12-23-c3-names-for-new-entries.md). Everything called measured was run on the row that opens the 48th (60c9de8e6). Built since; [where each step stands](#order-of-building).
 
 ## In short
 
 - **The SDK is not rebuilt.** Overlapping motions, parts inside parts, live values and the solved timeline already work for a scene without mathematics. What is the wrong way round is five rules, and they are listed below with the change to each.
-- **Two parts are rebuilt:** how a change of shape is drawn, because an object can't move while it changes shape; and how a replaced part of a group is tracked, because that still runs a replay of Manim's lists. The old clock and that replay then go, about 11,000 lines (half of them a generated table) and as many of tests.
+- **Two parts are rebuilt:** how a change of shape is drawn, because an object can't move while it changes shape; and how a replaced part of a group is tracked, because a replay of Manim's lists still decides it (every scene pays for reading what the replay needs; the replay itself runs in 15 of 134 scenes). The old clock and that replay then go, about 11,000 lines (half of them a generated table) and as many of tests.
 - **The order rule costs existing scenes next to nothing.** Of 132 scenes (53 of ours, 79 by authors new to the library), 129 built to the same bytes under its first form, and the other three looked the same in the frames I compared. Its final form is nearer to today's.
 - **First come the two things characters wait for:** a place, a turn and a size that follow values on every object, and an order that can change during a shot.
 
@@ -42,7 +42,14 @@ crowd.set_order("back")                      # to the back of the group it is in
 
 **7. Any layer may keep time of its own.** `frames_held=2`, or a list of holds, or `Do(face.set_frames_held, 1)` from a moment on. It shows exactly what it would show at the held frame, its own place, turn, size and order included, while what drives it, the layers around it and the camera go on every frame. It nests: a face on ones in a body on twos. It is said in the package, since a kept picture's name and motion blur go by the held frame. A copy in a field has its own time by the same record (the interface ledger, "Time of its own"), and so has a layer that comes later than the rest, loops, or runs slower. `C2-rigs` builds it.
 
-## What limits a general scene today
+**8. Moves of one object may overlap, and make one move.** They are taken in the order they start; of two that start together, a part's comes before its group's, else the one written first. Each acts on the placement that those before it give at that moment. So two shifts add up, and a figure goes on turning and growing while it walks.
+- **A move to a place ends there,** whatever else runs: it puts the object's middle there, and what still runs goes on turning and sizing it about that middle.
+- **An accent or an entrance** (`Indicate`, `GrowFromEdge`) goes by the box its object has at that moment, and leaves no trace in anything that lasts.
+- What can't be worked out this way is refused by name at its line. No case gets a rule of its own: the first two versions had several, and a reader found nine and then five wrong pictures between them.
+
+## What limited a general scene
+
+This is the state before step 1; [Order of building](#order-of-building) says what has changed since.
 
 Tried with 100 small scenes without mathematics (figures of nested parts, crowds, a mesh, callbacks, plays that overlap).
 
@@ -54,7 +61,7 @@ Tried with 100 small scenes without mathematics (figures of nested parts, crowds
 | **An object that follows a value has only a place.** `x.rotate(v)` and `x.scale(v)` are refused | A shape's turn and size are worked into its points, as in Manim | **In place.** The node holds them, and the timeline accepts such a node: turning, moving and scaling one while its value moves all built. What is missing is the plain reads and edits of it |
 | **Squash and stretch.** A figure can't be squashed once its arm has turned, nor a square stretched, turned and stretched back | A node holds a move, a turn and a size along its own axes, not a lean | **In the package:** `Skew`, three numbers between the size and the turn. With them a node holds any linear map, about ten refusals go, an imported group with a lean keeps it in its node, and so does a model's part |
 | **A thing can't move while it changes shape,** nor can a part while the whole moves | A `Transform` draws a separate object among the scene's own, from where the thing stood | **Rebuilt:** the outline changes inside the object, in its coordinates. If the target stands elsewhere, the way there is an ordinary move of the object's place, which adds to other moves as moves do and carries what is attached. Points travel as now, on straight lines or arcs. Extra parts, where the two shapes have different numbers of them, are its children |
-| **A replaced part inside a group,** and when an updater runs, are found by replaying Manim's lists; a play the replay doesn't know makes the build refuse | The first version proved itself against Manim | **Rebuilt, much smaller,** on the order of plays the timeline proves and on who is on screen |
+| **A replaced part inside a group,** and when an updater runs, are found from Manim's lists, by a replay where the order of the plays doesn't already say it; a play the replay doesn't know makes the build refuse | The first version proved itself against Manim | **Rebuilt, much smaller,** on the order of plays the timeline proves and on who is on screen |
 | **The old clock** (`Scene(frame_clock="manim")`) and all that compares with Manim's own run | The same | **Removed.** Only 11 of `C11`'s scenes use it; nine have a native twin of the same length and I change the other two. `benchmark-evidence-audit` agrees, for the 49th |
 | **A layer can't yet be drawn on by `Create` or `Write`,** or changed into another by `Transform` | Those look for a `VGroup`'s members | **In place,** with `C2-shapes-svg`, who builds `P.Layer`: what takes a `VGroup` takes a layer |
 | **A part's `z_index` inside axes or a table says nothing** when it was meant to pass a curve outside. Two of six new authors met it today | The axes are one object among the scene's | A warning that names `ax.set_z_index(...)` and `set_order(in_front_of=curve)` |
@@ -92,6 +99,18 @@ It begins "Authoring a mathematical shot" and "You know Manim", and every exampl
 6. **Replaced parts and updaters without the replay,** which then goes too. `attach_to` with it.
 
 Steps 1 to 3 are independent of each other, and 4 waits only for its number.
+
+**Where they stand (2026-12-24).** Nothing of it is on `main` yet.
+
+| Step | State |
+|---|---|
+| 1 to 3, the package's half of 4, and rule 8 | Built, on `c3/core-49`, in the row for the 50th (schema 50, inside that landing's 52) |
+| 4, the words for authors | In progress: a lean on `c3/core-lean`, `set_order(in_front_of=, behind=)` on `c3/core-beside` |
+| 5 | Built on `c3/core-shape`, being joined with the 50th: a row of its own after it, schema 53. [Its page](2026-12-24-c3-change-of-shape.md) comes with it |
+| 6 | The compile's half is built on `c3/core-members`, the half that answers a script's reads is in progress. `attach_to` isn't begun |
+| `frames_held` and a time of its own | `C2-rigs`, on `c3/core-49` |
+
+**Next in this part: an edit says what it is when it is made.** Today `x.animate.scale(2).shift(UP)` records what it does to the object's points or numbers, and the code that joins overlapping moves finds out what kind of move that was by trying it on numbers. Recorded as a map about a point, a displacement or a place to reach, the trying goes, and with it the refusals that exist only because the trial can't tell. It follows step 5, which changes the same records.
 
 ## Not decided here
 

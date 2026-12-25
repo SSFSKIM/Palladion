@@ -157,13 +157,17 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
         with core.compiling(also=also, last=last), \
                 contextlib.nullcontext() if at is None else deferring():
             from palladion import light
+            from palladion.paint import edge, grain
             from palladion.mobject.effects import gather, settle_shadows
 
             light.place(core, compiler)
+            edge.place(core, compiler)
             compiler.compile()
 
             settle_shadows(core, compiler.shapes.in_place() if "shapes" in compiler.__dict__ else ())
             light.settle(core)
+            edge.settle(core)
+            grain.settle(core)
             from .view import emit
 
             emit(scene, compiler)
@@ -180,6 +184,8 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
     except _Rollback as done:
         return done.wire
     finally:
+        for it in compiler.items:
+            vars(it).pop("_film", None)
         if replaced is not None:
             if "lens" in compiler.__dict__:
                 compiler.lens.close()
@@ -1982,6 +1988,10 @@ class Compiler(PresenceMixin):
         if c.silent:
             return
         self._touch(node)
+        if c.prop in TRANSFORM and not (self._reshapes and any(self.shapes.changed(node, w) for w in c.by or (self.current,))) and (
+                c := mapped.left_to(c, c.by or (self.current,), Node.base, self.held, self.__dict__.setdefault("_outlines", {})
+                                    if self.s._script is None else self.s._script.outlines)) is None:
+            return
         # A scale about a captured centre can write translation even for an
         # accent that never asked to move the object. Apply only the displacement
         # from the captured pose to the live binding. Do this after group
@@ -2376,6 +2386,8 @@ class Compiler(PresenceMixin):
         if planned is None or id(item) in planned:
             return
         planned.add(id(item))
+        if "_placements" in vars(item):
+            vars(item)["_film"] = self, item  # which say how what it puts back stands by then (`mobject.pose`), until `wire` ends
         if item.__dict__.get("_deferred"):
             self.lens.prepare(item)
         item._plan(self)

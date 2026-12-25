@@ -86,14 +86,15 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
   TimeChanges times(e.graph, e.facts, frame_period_);
   std::unordered_map<std::size_t, std::uint32_t> known;  // per value that its own time leaves still somewhere, its place in own_at_
   own_at_.assign(1, 0);
+  const auto keep = [&](std::size_t at, std::span<const TimeChange> changes) {
+    known.emplace(at, std::uint32_t(own_at_.size() - 1));
+    own_times_.insert(own_times_.end(), changes.begin(), changes.end());
+    own_at_.push_back(std::uint32_t(own_times_.size()));
+  };
   // Whether `outputs` have a Time leaf; and if they do, when that changes them, kept for the value `at`.
   const auto timed = [&](std::size_t at, std::span<const std::uint32_t> outputs) {
     if (!own.of(outputs)) return false;
-    if (std::vector<TimeChange> changes; times.of(outputs, changes)) {
-      known.emplace(at, std::uint32_t(own_at_.size() - 1));
-      own_times_.insert(own_times_.end(), changes.begin(), changes.end());
-      own_at_.push_back(std::uint32_t(own_times_.size()));
-    }
+    if (std::vector<TimeChange> changes; times.of(outputs, changes)) keep(at, changes);
     return true;
   };
   const auto geometry_at = [&](std::uint32_t node) { return count * eval::kPropertyCount + node; };
@@ -137,6 +138,20 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
         }
       }
       geometry_time_[i] = time;
+    }
+    if (p.copies && p.copies->time) {  // its rows: with the samples of their tables, and with the time in what works them out
+      geometry_time_[i] = 1;
+      std::vector<TimeChange> changes;
+      // Where the time itself is in a formula, the GPU works it out, and what it is given is each instant's own (as of a
+      // surface's formula, above), even where a clamp holds the value.
+      const auto by_time = [](const std::shared_ptr<const eval::RowAsk>& ask) {
+        return ask && std::ranges::any_of(ask->plan.values, [](const eval::RowPlan::Value& v) { return std::ranges::count(v.leaves, eval::kNone) > 0; });
+      };
+      if (!own.of(p.copies->outputs) || (!by_time(p.copies->places) && !by_time(p.copies->looks) && times.of(p.copies->outputs, changes))) {
+        if (p.copies->sampled_until > 0) changes.push_back({0, p.copies->sampled_until});
+        TimeChanges::join(changes);
+        keep(geometry_at(i), changes);
+      }
     }
   }
 
@@ -465,6 +480,8 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
   std::vector<std::uint32_t> seen(e_.order.size(), 0), stack, placed;
   for (std::uint32_t n = 0; n < nodes.size(); ++n) {
     stack = own[nodes[n]];
+    if (const std::int32_t over = e_.nodes[nodes[n]].copied; over >= 0)  // the rows that it is copied for
+      stack.insert(stack.end(), own[std::size_t(over)].begin(), own[std::size_t(over)].end());
     while (!stack.empty() && !out[n].always) {
       const std::uint32_t s = stack.back();
       stack.pop_back();

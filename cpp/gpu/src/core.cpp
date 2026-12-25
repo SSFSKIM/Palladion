@@ -1085,6 +1085,7 @@ struct ChunkHold {
     BudgetImpl* budget = nullptr;  // from the frame's finish: the frame's budget, still charged `charged` for it
     uint64_t charged = 0;
     uint32_t holds = 0;
+    std::vector<Allocation> guarded;  // from the frame's finish: what its slots there lived in (FrameImpl::guarded)
     // ReadbackHold::chunk(): unique in the process, never reused (a pointer would be, by a later chunk's hold).
     const uint64_t id = nextId.fetch_add(1, std::memory_order_relaxed);
     static inline std::atomic<uint64_t> nextId{1};
@@ -1170,7 +1171,9 @@ struct Block {
     int arena = -1;  // -1: no memory (a transient texture on apple_tile, an empty slot)
     uint64_t offset = 0, bytes = 0, charged = 0;
     uint64_t memId = 0;
-    uint64_t buffer = 0, address = 0;
+    // Where a kernel finds it: `start` in `buffer`. The arena's, at `offset`, but under DeviceOptions::guard a buffer of
+    // its own and of its exact size, at 0 (FrameImpl::guarded), its place in the arena then only an account.
+    uint64_t buffer = 0, address = 0, start = 0;
     std::byte* cpu = nullptr;
     int holders = 0;
     uint32_t key = 0;     // a stream region's key
@@ -1504,6 +1507,9 @@ public:
     FramePool::Asked asked_{};  // its admission's request, by kind: what its chunks are looked up and given back under
     std::vector<Arena> arenas;
     std::vector<std::unique_ptr<Block>> blocks;
+    // DeviceOptions::guard: every placed block's own buffer and its arena. They live until the frame finishes, not until
+    // their block goes: its place is taken again while the work before still uses it.
+    std::vector<std::pair<int, Allocation>> guarded;
     std::unordered_map<uint32_t, Block*> streams;  // the current region per key
     std::map<uint32_t, Kept> kept;                 // what the latest recording left kept
     std::vector<std::shared_ptr<SurfaceImpl>> surfaces;
@@ -1648,7 +1654,7 @@ public:
     // What the backend noted while it recorded the call (memory the driver refused) refuses the recording.
     void settleBuild(const char* call) const;
 
-    bool check(Pipeline*, uint32_t pushBytes, int indirectUse, const char* call, const uint32_t* groups = nullptr);
+    bool check(Pipeline*, uint32_t pushBytes, std::optional<uint32_t> indirectUse, const char* call, const uint32_t* groups = nullptr);
     // The bump helper's check at a dispatch; `groups` null for an indirect one.
     bool bumpLoad(Pipeline&, const uint32_t* groups, const char* call);
     SlotView view(uint32_t use) const;
@@ -2457,6 +2463,14 @@ public:
         parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
         return ok;
     }
+    // A slot's or a region's own buffer under the guard, made under the lock (a test's mode). Its bytes are no one's: it
+    // stands beside the frame's memory, so its return answers no wait.
+    bool allocateGuarded(MemKind k, uint64_t bytes, Allocation& out) {
+        if (!backend_->allocate(k, bytes, out)) return false;
+        out.kind = k, out.bytes = 0;
+        countBackendAlloc(k);
+        return true;
+    }
     // A creation's made part going to its free because the call was refused or undone: speculative (gpu.h, "Room"),
     // never kept for reuse. Its bytes, for the maker's exit (needplan::leave's `spec`).
     uint64_t rollBackMade(Allocation a) {
@@ -2481,6 +2495,7 @@ public:
     // device's largest allocation where the class is past that and the request is not. One size serves all at the top,
     // whether or not the limit is a class's or aligned.
     uint64_t memoryFor(uint64_t bytes) const {
+        if (opts_.guard) return bytes;  // a class's rounding would hide the end of what was asked for
         const uint64_t c = kept::sizeClass(bytes), most = facts_.limits.maxSlotBytes;
         return most && bytes <= most ? std::min(c, most) : c;
     }
@@ -4135,6 +4150,19 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
         }
         const Allocation& al = arenas[size_t(b->arena)].alloc;
         b->buffer = al.buffer, b->address = al.address + b->offset, b->cpu = al.cpu ? al.cpu + b->offset : nullptr;
+        b->start = b->offset;
+        // The chunk's buffer goes on past this block and hides its end. No room or budget is asked again: the mode is a
+        // test's, and its memory is beside what the frame accounts for (gpu.h, DeviceOptions::guard).
+        if (Allocation own; dev_->opts_.guard && kind != MemKind::Textures) {
+            if (dev_->allocateGuarded(kind, bytes, own)) {
+                b->buffer = own.buffer, b->address = own.address, b->cpu = own.cpu, b->start = 0;
+                guarded.push_back({b->arena, own});
+            } else {
+                dev_->countUnscoped(layerIncident(LayerRule::BackendRefused, "guard: no memory for a buffer of " + std::to_string(bytes) +
+                                                                         " bytes of its own: a " + memKindName(kind) +
+                                                                         " slot or region is not guarded"));
+            }
+        }
     }
     used_ += size;
     blocks.push_back(std::move(b));
@@ -4149,6 +4177,14 @@ void FrameImpl::unhold(Block* b, bool own) {
         return;
     }
     if (!own) roomChanged();  // a usable block returned to the frame (not a recording's own unwind)
+    // Nothing was recorded against an unwound placement: its own buffer (the guard's) goes now, or an owner that records
+    // into one frame again and again while it waits for room would gather them.
+    if (own)
+        if (auto it = std::ranges::find(guarded, b->buffer, [](const auto& g) { return g.second.buffer; });
+            it != guarded.end()) {
+            dev_->retire({it->second});
+            guarded.erase(it);
+        }
     // Kept placed where it sits, for a later frame's slot of its place and description (a chunk's images go when the
     // reclaim step frees the chunk).
     if (b->texture) dev_->keepImage(b->arena >= 0 ? arenas[size_t(b->arena)].alloc.id : 0, b->offset, b->desc, b->texture);
@@ -4183,6 +4219,8 @@ void FrameImpl::maybeFinish(Deferred& d) {
         if (a.held()) {
             a.hold->frame = nullptr;
             a.hold->budget = budget_;
+            for (auto& [arena, own] : guarded)
+                if (arena == int(&a - arenas.data())) a.hold->guarded.push_back(std::exchange(own, {}));
             a.hold->charged = std::min(a.charge, reserved_ - stillHeld);
             stillHeld += a.hold->charged;
             budget_->holdingChanged(+1);
@@ -4191,6 +4229,8 @@ void FrameImpl::maybeFinish(Deferred& d) {
         if (a.hold) a.hold->frame = nullptr;  // dropped already: nothing holds it
         dev_->giveChunk(budget_->root(), a.alloc, asked_);
     }
+    for (const auto& [arena, own] : guarded) dev_->retire({own});
+    guarded.clear();
     arenas.clear();
     physical_ = 0;
     bool surfaceBack = false;
@@ -4278,7 +4318,7 @@ Frame::StreamAnswer FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* 
             if (!r->pendingAt(s) || sd.key != key || sd.bytes > b->bytes) continue;
             sb.block = b;
             hold(b);
-            sb.memId = b->memId, sb.buffer = b->buffer, sb.address = b->address, sb.cpu = b->cpu, sb.offset = b->offset;
+            sb.memId = b->memId, sb.buffer = b->buffer, sb.address = b->address, sb.cpu = b->cpu, sb.offset = b->start;
             r->setPending(s, false);  // after the binding: a pass that reads the flag clear reads the binding
         }
     }
@@ -5269,6 +5309,8 @@ ReadbackHoldImpl::~ReadbackHoldImpl() {
         if (--hold_->holds == 0 && !hold_->frame && hold_->budget) {
             BudgetImpl* b = hold_->budget;
             dev_->giveChunk(b->root(), hold_->alloc, FramePool::Asked{});
+            for (const Allocation& own : hold_->guarded) dev_->retire({own});
+            hold_->guarded.clear();
             b->holdingChanged(-1);
             b->credit(hold_->charged);
             hold_->budget = nullptr, hold_->charged = 0;
@@ -5433,7 +5475,8 @@ Location PassImpl::location(uint32_t use) const {
     return {sb.buffer, sb.offset};
 }
 
-bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const char* call, const uint32_t* groups) {
+bool PassImpl::check(Pipeline* p, uint32_t pushBytes, std::optional<uint32_t> indirectUse, const char* call,
+                     const uint32_t* groups) {
     RecordingImpl& r = *list->rec;
     // A recording that stopped records nothing more: its refusal (or the failure that stopped it) was counted once.
     // What the pass's list binds stays until the list finishes (releaseHeld), so a stop between here and the backend's
@@ -5448,8 +5491,9 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const cha
         why = "a pushed block of " + std::to_string(pushBytes) + " bytes to pipeline '" + p->label() + "', whose entry " +
               (p->pushBytes() ? "reads one of " + std::to_string(p->pushBytes()) + " (its padded size)"
                               : std::string("reads none (push 0 bytes)"));
-    else if (indirectUse >= 0 && (uint32_t(indirectUse) >= pd.useCount ||
-                                  !(r.graph->uses[pd.firstUse + uint32_t(indirectUse)].stages & kStageIndirect)))
+    else if (indirectUse && *indirectUse >= pd.useCount)
+        why = "its arguments' use " + std::to_string(*indirectUse) + " is not one of the pass's " + std::to_string(pd.useCount);
+    else if (indirectUse && !(r.graph->uses[pd.firstUse + *indirectUse].stages & kStageIndirect))
         why = "its arguments' use is not declared at kStageIndirect";
     for (int i = 0; why.empty() && groups && i < 3; ++i)
         if (groups[i] > r.dev->facts_.limits.maxDispatch[i])
@@ -5568,23 +5612,23 @@ bool PassImpl::bumpLoad(Pipeline& p, const uint32_t* groups, const char* call) {
 void PassImpl::dispatch(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y, uint32_t z) {
     RoleScope role_(Role::Recording);
     const std::array<uint32_t, 3> groups{x, y, z};
-    if (!check(p, pushBytes, -1, "dispatch", groups.data()) || !bumpLoad(*p, groups.data(), "dispatch") || !list->nat) return;
+    if (!check(p, pushBytes, {}, "dispatch", groups.data()) || !bumpLoad(*p, groups.data(), "dispatch") || !list->nat) return;
     if (x && y && z) list->nat->dispatch(*p, push, pushBytes, x, y, z);
 }
 void PassImpl::dispatchIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, int(use), "dispatchIndirect") || !bumpLoad(*p, nullptr, "dispatchIndirect") || !list->nat)
+    if (!check(p, pushBytes, use, "dispatchIndirect") || !bumpLoad(*p, nullptr, "dispatchIndirect") || !list->nat)
         return;
     list->nat->dispatchIndirect(*p, push, pushBytes, view(use), offset);
 }
 void PassImpl::draw(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, -1, "draw") || !list->nat) return;
+    if (!check(p, pushBytes, {}, "draw") || !list->nat) return;
     if (vertices && instances) list->nat->draw(*p, push, pushBytes, vertices, instances);
 }
 void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, int(use), "drawIndirect") || !list->nat) return;
+    if (!check(p, pushBytes, use, "drawIndirect") || !list->nat) return;
     list->nat->drawIndirect(*p, push, pushBytes, view(use), offset);
 }
 // The source is resolved to the range the recording holds (by the Pin's buffer among its Index pins), and the address
@@ -5593,7 +5637,7 @@ void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, u
 void PassImpl::drawIndexed(Pipeline* p, const void* push, uint32_t pushBytes, const IndexSource& src, uint32_t indices,
                            uint32_t instances) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, -1, "drawIndexed")) return;
+    if (!check(p, pushBytes, {}, "drawIndexed")) return;
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
     std::string why;
@@ -6732,7 +6776,8 @@ void DeviceImpl::letGo(const Allocation& a, TableIndex entry, BudgetImpl* root, 
     // pending count waits for (needplan::Pressure::pendingSpec). So does a range let go while a wait on the device
     // stands, frames in flight or not: its return is what the wait is for.
     const bool kind = residentKind(a.kind) || a.kind == MemKind::Product;
-    if (!a.id || a.texture || !kind || entry != kNoTableIndex || a.speculative || deviceWaitStands()) {
+    // Under the guard its size is its own, and nothing is kept: a use after it was let go meets no buffer.
+    if (!a.id || a.texture || !kind || entry != kNoTableIndex || a.speculative || opts_.guard || deviceWaitStands()) {
         Retired r{a};
         r.entry = entry;
         return retire(r);
@@ -7823,7 +7868,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     if (sb.block) {
                         fr.hold(sb.block);
                         sb.memId = sb.block->memId, sb.buffer = sb.block->buffer, sb.address = sb.block->address;
-                        sb.cpu = sb.block->cpu, sb.offset = sb.block->offset, sb.texture = sb.block->texture;
+                        sb.cpu = sb.block->cpu, sb.offset = sb.block->start, sb.texture = sb.block->texture;
                     }
                 }
                 if (need && *need) {
@@ -9463,6 +9508,10 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const D
         return nullptr;
     }
     DeviceFacts facts = backend->facts();
+    if (options.guard && !backend->guards()) {
+        if (error) *error = "DeviceOptions::guard: '" + facts.adapter + "' reports no access past the end of a kernel's memory";
+        return nullptr;
+    }
     const std::optional<DeviceClass> c = forced ? forced : classOf(facts);
     if (!c) {
         if (error) *error = "the device meets no class (" + facts.fingerprint() + ")";

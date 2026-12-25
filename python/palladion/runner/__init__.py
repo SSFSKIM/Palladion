@@ -62,8 +62,9 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        `palladion preview` keeps (spare.py), and the seconds it took from the SDK's
                        import, or from the spare taking it, to `palladion.run`; and `where` they went,
                        function by function, when the scene took more than 5 s to reach the build,
-                       which the run prints too (palladion/core/watch.py). `cached`: what each function
-                       marked `P.cached` saved or why it can't be kept (palladion/results)
+                       which the run prints too, and `numbers`, the functions worth a `P.cached`
+                       (palladion/core/watch.py). `cached`: what each function marked
+                       `P.cached` saved or why it can't be kept (palladion/results)
 
 The frame cache (FD6, FD14) is the present renderer's; the frame loop, which draws the frame, the sheet
 and the video ($PALLADION_FRAME_PATH, `.doperpowers/repo-facts.md`), keeps no frames. Every job of
@@ -1652,9 +1653,8 @@ def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) ->
 
 
 def _tell_the_time(report: dict | None = None) -> None:
-    """Says where a slow script's time went, and what its marked functions (`P.cached`) saved; once."""
-    hint = "" if results.marked() else "    A function that only computes numbers is computed once if it is marked @P.cached."
-    where, kept = watch.end(hint), results.end()
+    """Says where a slow script's time went, which functions to mark `P.cached`, and what the marked ones saved; once."""
+    where, kept = watch.end(results.marked()), results.end()
     if report is not None:
         report["builder"] |= where
         report |= kept

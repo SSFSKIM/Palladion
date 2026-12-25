@@ -489,7 +489,7 @@ class Change:
     # The writer (an animation) whose moves of this node stand still from this change's start, as far as they have come.
     stops: object = None
     # A turn written on `rotation` that is about OUT, of a node that lies untilted in untilted owners: it leaves the node
-    # untilted, so what a tilt would refuse may come after it.
+    # untilted, so what a tilt would refuse may come after it. And a lean that ends in the picture's plane.
     level: bool = False
     # What it is one property of (`mobject.form.Form`), where it is written at length if its node, or what that is drawn
     # inside, may be turned, stretched or leaned as the animation starts.

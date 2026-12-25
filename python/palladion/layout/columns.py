@@ -537,6 +537,7 @@ class _Plan:
             "key": child_key(f"leader.{k}"), **style})
         line.shift(a)
         line.node.opacity = shown
+        line.node.settled = True
         return line
 
     def _need(self, levels, places):

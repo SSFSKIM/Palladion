@@ -398,7 +398,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
 
         return make_flat(self, "unfix_from_frame")
 
-    def at_distance(self, distance, seen_at=None, shutter: bool | None = None, *, bottom=None, top=None) -> Mobject:
+    def at_distance(self, distance, seen_at=None, motion_blur: bool | None = None, *, bottom=None, top=None) -> Mobject:
         """Stands the drawing in the world, `distance` units ahead of where the camera first stood: `hills.at_distance(60)`.
         What is drawn flat is at 20. It looks as it did before: as large, at the same place, its lines as wide. The distance
         shows as the camera travels (what is near passes faster), as `scene.camera.focus` picks what is sharp, and in what
@@ -409,11 +409,14 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         film, the call keeps it where it is seen at that line. The distance is counted from where the camera first stood all
         the same: after `camera.travel(8)`, `at_distance(24)` is 16 ahead of it. `seen_at` names another moment, `move.end` or
         seconds, whose picture you lay it out in; its distance is counted from where the camera is then.
-        `shutter`: whether motion blurs it; unless said, what only the camera moves blurs, and what moves or changes shape by
-        itself stays sharp."""
+        `motion_blur`: whether motion blurs it; unless said, what only the camera moves blurs, and what moves or changes shape
+        by itself stays sharp.
+
+        Half-transparent things in the world mix as light does, so mist or a glass pane looks lighter there than flat: give it
+        less opacity."""
         from .world import at_distance
 
-        return at_distance(self, distance, seen_at, shutter, bottom, top)
+        return at_distance(self, distance, seen_at, motion_blur, bottom, top)
 
     def move_to_distance(self, distance) -> Mobject:
         """Moves an object that has an `at_distance` nearer or farther, as a thing that walks: it grows as it comes. The

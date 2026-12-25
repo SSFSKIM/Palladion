@@ -170,7 +170,7 @@ class Lens:
             check(views[id(item.mobject)])
         with settling():
             replay = getattr(item, "_replay_views", None)
-            if replay is not None and (changed or item._fills_anew()):
+            if replay is not None and (changed or item._says_anew()):
                 replay(views)
             if changed:
                 operands = {k: v for k, v in old.items() if id(v) in views and views[id(v)] is not v}
