@@ -269,11 +269,11 @@ TEST(StillLight, IsTheMeanOfEveryStep) {
     return Mat4{c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, x, 0, 3, 1};
   };
   struct Of {
-    Within<LampValue> sun, panel, flash;
+    Within<LampValue> sun, panel;
     Within<SkyValue> sky;
     Within<FillValue> fill;
     Vec3d origin;
-    Within<LampValue> ball, spark;
+    Within<LampValue> ball;
     Within<PictureValue> picture;
   };
   const auto frame = [&](const Of& of) {
@@ -284,10 +284,8 @@ TEST(StillLight, IsTheMeanOfEveryStep) {
     b.draw3(still);
     b.lamp({.value = of.sun});
     b.lamp({.kind = schema::LightKind::Rectangle, .angular_size = 0, .width = 1, .height = 2, .value = of.panel});
-    b.lamp({.kind = schema::LightKind::Rectangle, .angular_size = 0, .width = 1, .height = 2, .value = of.flash});
     b.lamp({.value = {{{{0, 0, 1}, {}, {1, 1, 1}, 5}}, {}}});
     b.lamp({.kind = schema::LightKind::Ball, .angular_size = 0, .value = of.ball});
-    b.lamp({.kind = schema::LightKind::Ball, .angular_size = 0, .value = of.spark});
     b.sky(of.sky), b.fill(of.fill);
     SkyPicture picture;
     picture.image.bytes[0] = 7, picture.value = of.picture;
@@ -300,24 +298,20 @@ TEST(StillLight, IsTheMeanOfEveryStep) {
     return std::array<float, 9>{c, s, 0, -s, c, 0, 0, 0, 1};
   };
   const LampValue east{{1, 0, 0}, {}, {1, 0, 0}, 1}, north{{0, 1, 0}, {}, {0, 1, 0}, 3};
-  // The flash burns at the fourth of the eight steps alone, which neither moment sees.
+  // The sky flashes at the fourth of the eight steps alone, which neither moment sees.
   const auto two = frame({.sun = {{east, north}, {0, 1}},
                           .panel = {{{{}, turned(0, 2), {1, 1, 1}, 4}, {{}, turned(1, 4), {1, 1, 1}, 4}}, {0, 1}},
-                          .flash = {{{}}, {}},
                           .sky = {{{{1, 0, 0}, {2, 0, 0}, {3, 0, 0}}}, {}},
                           .fill = {{{{1, 1, 1}, {1, 0, 0}}, {{3, 3, 3}, {0, 0, 1}}}, {0, 1}},
                           .origin = {10, 0, 0},
                           .ball = {{ball(1, .25f, 10), ball(3, .75f, 10)}, {0, 1}},
-                          .spark = {{{}}, {}},
                           .picture = {{{{1, 1, 1}, round(.2)}, {{3, 1, 1}, round(.6)}}, {0, 1}}});
   const auto every = frame({.sun = {{east, north}, {0, 0, 0, 0, 1, 1, 1, 1}},
                             .panel = {{{{}, turned(-.25, 1.5f), {1, 1, 1}, 4}, {{}, turned(1.25, 4.5f), {1, 1, 1}, 4}}, {0, 0, 0, 0, 1, 1, 1, 1}},
-                            .flash = {{{}, {{}, turned(.3, 5), {1, .5f, 0}, 80}}, {0, 0, 0, 1, 0, 0, 0, 0}},
                             .sky = {{{{1, 0, 0}, {2, 0, 0}, {3, 0, 0}}, {{9, 0, 0}, {10, 0, 0}, {11, 0, 0}}}, {0, 0, 0, 1, 0, 0, 0, 0}},
                             .fill = {{{{1, 1, 1}, {1, 0, 0}}, {{3, 3, 3}, {0, 0, 1}}}, {0, 0, 0, 0, 1, 1, 1, 1}},
                             .origin = {12, 0, 0},
                             .ball = {{ball(-1, .25f, 10), ball(1, .75f, 30)}, {0, 0, 0, 0, 1, 1, 1, 1}},
-                            .spark = {{{}, ball(4, .5f, 80)}, {0, 0, 0, 1, 0, 0, 0, 0}},
                             .picture = {{{{1, 1, 1}, round(.2)}, {{3, 1, 1}, round(.6)}, {{11, 1, 1}, round(.6)}}, {0, 0, 0, 1, 1, 1, 1, 2}}});
   const auto one = with_still_light(*two, *every);
   const Scene3& s = *one->scene3;
@@ -331,21 +325,13 @@ TEST(StillLight, IsTheMeanOfEveryStep) {
   for (std::size_t k = 0; k < 16; ++k) EXPECT_NEAR(panel.place[k], turned(.5, 3)[k], 1e-6) << k;
   EXPECT_TRUE(ir::square_panel(panel.place));
   EXPECT_EQ(panel.strength, 4);
-  const LampValue& flash = s.lamps[2].value.at(0);
-  EXPECT_EQ(flash.place, turned(.3, 7)) << "2 further from an origin that is 2 behind";
-  EXPECT_EQ(flash.color, (Vec3{1, .5f, 0}));
-  EXPECT_EQ(flash.strength, 10);
-  EXPECT_TRUE(ir::same_light(s.lamps[3].value.at(0), two->scene3->lamps[3].value.at(0)));
-  const LampValue& bulb = s.lamps[4].value.at(0);
+  EXPECT_TRUE(ir::same_light(s.lamps[2].value.at(0), two->scene3->lamps[2].value.at(0)));
+  const LampValue& bulb = s.lamps[3].value.at(0);
   EXPECT_EQ(bulb.at, (Vec3{2, 0, 3}));
   EXPECT_EQ(bulb.radius, .5f);
   EXPECT_EQ(bulb.angle, 1.5f);
   EXPECT_EQ(bulb.softness, .25f);
   EXPECT_EQ(bulb.strength, 20);
-  const LampValue& spark = s.lamps[5].value.at(0);
-  EXPECT_EQ(spark.at, (Vec3{6, 0, 3})) << "2 further from an origin that is 2 behind";
-  EXPECT_EQ(spark.place, Mat4{});
-  EXPECT_EQ(spark.strength, 10);
   ASSERT_TRUE(s.picture);
   EXPECT_EQ(s.picture->value.at(0).color, (Vec3{3.25f, 1, 1}));
   for (std::size_t k = 0; k < 9; ++k) EXPECT_NEAR(s.picture->value.at(0).turn[k], round(.4)[k], 1e-6) << k;

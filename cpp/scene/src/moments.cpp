@@ -509,9 +509,18 @@ static void hold(Within<V>& light, std::size_t steps, const F& mean) {
   if (steps > 1) light.values = {mean()}, light.steps.clear();
 }
 
+bool same_lights(const FrameDescription& a, const FrameDescription& b) {
+  if (!a.scene3 || !b.scene3) return !a.scene3 && !b.scene3;
+  const auto same = [](const Lamp& x, const Lamp& y) {
+    return x.kind == y.kind && x.angular_size == y.angular_size && x.width == y.width && x.height == y.height && x.two_sided == y.two_sided &&
+           x.casts_shadows == y.casts_shadows && x.named == y.named;
+  };
+  return std::ranges::equal(a.scene3->lamps, b.scene3->lamps, same) && !a.around == !b.around && !a.scene3->picture == !b.scene3->picture;
+}
+
 std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription& two, const FrameDescription& every) {
   const auto given = two.scene3 ? light_steps(*two.scene3) : std::nullopt, all = every.scene3 ? light_steps(*every.scene3) : std::nullopt;
-  if (!given || *given > 2 || !all || two.scene3->lamps.size() != every.scene3->lamps.size()) throw std::invalid_argument("scene: a light's mean is that of a frame's two moments and all its steps");
+  if (!given || *given > 2 || !all || !same_lights(two, every)) throw std::invalid_argument("scene: a light's mean is that of the same lights at a frame's two moments and at all its steps");
   auto out = std::make_shared<FrameDescription>(two);
   if (*given == 1 && *all == 1) return out;
   auto scene = std::make_shared<Scene3>(*two.scene3);
@@ -521,17 +530,10 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
     Lamp& lamp = scene->lamps[i];
     const Within<LampValue>& value = from.lamps[i].value;
     if (lamp.value.values.size() == 1 && value.values.size() == 1) continue;
-    // Where it stands in the middle of the shutter, or, if it is out at the two moments, at its brightest.
+    // Where it stands in the middle of the shutter, or at the one moment that it shines at.
     const LampValue a = lamp.value.at(0), b = lamp.value.at(*given - 1);
     LampValue is = dark(a) ? b : a;
-    if (dark(is)) {
-      for (const LampValue& v : value.values)
-        if (v.strength >= is.strength && !dark(v)) is = v;
-      for (std::size_t k = 0; k < 3; ++k) {
-        const double by = from.origin[k] - scene->origin[k];
-        (lamp.kind == schema::LightKind::Ball ? is.at[k] : is.place[12 + k]) += float(by);
-      }
-    } else if (!dark(a) && !dark(b)) {
+    if (!dark(a) && !dark(b)) {
       if (a.place != b.place) is.place = narrow(Between(wide(a.place), wide(b.place)).at(8));
       if (a.direction != b.direction) {
         const Vec3 sum = mix(a.direction, b.direction, .5);
@@ -566,15 +568,13 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
     is.lean = lean.mean(is.lean);
     return is;
   });
-  if (from.picture && (from.picture->value.values.size() > 1 || !scene->picture || scene->picture->value.values.size() > 1)) {
+  if (from.picture && (from.picture->value.values.size() > 1 || scene->picture->value.values.size() > 1)) {
     const auto there = [](const PictureValue& v) { return v.turn != std::array<float, 9>{}; };
     const Within<PictureValue>& value = from.picture->value;
-    if (!scene->picture) scene->picture = from.picture, scene->picture->value = {};  // it is there between the two moments alone
     Within<PictureValue>& own = scene->picture->value;
     const PictureValue a = own.at(0), b = own.at(own.steps.empty() ? 0 : *given - 1);
     PictureValue is = there(a) ? a : b;
-    if (!there(is)) is = *std::ranges::find_if(value.values, there);
-    else if (there(a) && there(b) && a.turn != b.turn) {
+    if (there(a) && there(b) && a.turn != b.turn) {
       const auto in_space = [](const std::array<float, 9>& t) { return Mat4{t[0], t[1], t[2], 0, t[3], t[4], t[5], 0, t[6], t[7], t[8], 0, 0, 0, 0, 1}; };
       const Mat4 m = narrow(Between(wide(in_space(a.turn)), wide(in_space(b.turn))).at(8));
       is.turn = {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]};
