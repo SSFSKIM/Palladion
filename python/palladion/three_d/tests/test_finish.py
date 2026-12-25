@@ -124,6 +124,20 @@ def test_a_scene_in_the_world_has_it_and_one_that_poses_no_camera_holds_none(fin
     assert "Camera" not in Model(flat.to_wire()).types
 
 
+def test_a_flat_lamp_shines_where_there_is_a_finish(finishes, pld_ir, tmp_path):  # noqa: F811
+    s = scene(P.Circle(brightness=4, fill_opacity=1, stroke_width=0))
+    s.camera.bloom = 1
+    s.wait(1)
+    (got, _), = finishes(s, 5)
+    assert got["overlay_above"] and got["above_white"]
+    snap = subprocess.run([pld_ir, "snapshot", str(tmp_path / "s.pldn"), "--frame", "5"], capture_output=True, text=True).stdout
+    assert [_number(d["brightness"]) for x in json.loads(snap)["overlay"]["steps"] for d in x["draws"]] == [4]
+    bare = scene(P.Circle(brightness=4))
+    bare.wait(1)
+    with pytest.raises(AssertionError, match="LAYER_INVALID.*brightness above 1 in a scene without a finish"):
+        finishes(bare, 5)
+
+
 def test_one_frame_alone_has_what_the_film_has_there(finishes):
     s = scene(dot(), *(dot(.01 * i, 1) for i in range(20)))
     s.play(s.camera.animate(rate_func=P.linear).set(bloom=1))
