@@ -56,4 +56,4 @@
 # 61: names that the build places: Composition.names (Names, Name, NamePlace, NameStand), StepSource.Planned, and
 #     BakedTrackData.first and jumps.
 version = 61
-fingerprint = "to be set"
+fingerprint = "d0dfbbfa7f46a50c76bea06c3a82d903270682334e771a2a2d542fdafff4ad7b"

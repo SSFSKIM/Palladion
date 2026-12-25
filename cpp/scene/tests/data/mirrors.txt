@@ -63,7 +63,9 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # presence take the same through EdgePrep::each_value).
 # N6 (schema 58): and for the moment along the samples of the fields that shader reads (SampledField's SampleTime), by the
 # same list (NodePrep::shader_values, given_by).
-read_graph	22f980ce934b43d15584ecde121c01dc
+# C3 names (schema 61): a step clip that the build's plan of names writes (StepSource.Planned) is no external piece: its samples
+# are the package's, as a traced one's, and nothing is read for them.
+read_graph	da787c20b46b038a39825c04f0efc427
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
