@@ -1292,7 +1292,7 @@ class PresenceMixin:
                 at[q] = len(at)
             for other in here:
                 q = drawn(other) if other in writes else None
-                if q is None or q is p:
+                if q is None or q is p or other == nid:  # which may lie beside something above its own place
                     continue
                 its, forward = level(q)
                 if (forward, at[q]) > (front, at[p]) if None in (its, mine) else (its, forward, at[q]) > (
@@ -1412,7 +1412,7 @@ class PresenceMixin:
                 elif isinstance(what, str):
                     if what == "takes":  # each piece of what several things become has the `z_index` of the one it was
                         for a, b in pairs_of(arg[0], arg[1]):
-                            if (arg[1] == "start" or by_name(a)) and not has_own(b):
+                            if (isinstance(b, Morph) or by_name(a)) and not has_own(b):
                                 inherits(b, z_of(a), edge)
                     named.happens(edge, what, arg)
                 else:
@@ -1429,9 +1429,8 @@ class PresenceMixin:
                             refuse_apart(p, its)
                         elif its:  # over the highest of them
                             if any(by_name(q.node) for q in its):  # or, where these lie by name, over its own
-                                own = [a for a, b in pairs_of(edge.item, "start") if b is n]
-                                its = [q for q in its if any(q.node is a for a in own)] or [
-                                    q for q in its if not by_name(q.node)] or its
+                                own = [writes[id(a)][-1] for a, b in pairs_of(edge.item, edge.which) if b is n and id(a) in writes]
+                                its = own or [q for q in its if not by_name(q.node)] or its
                             p.source = max(its, key=lambda q: (level(q)[0] or 0., stack.index(q))).node
                     seq = writes.get(id(p.source), ()) if p.source is not None else ()
                     prior = seq[-1] if seq else None

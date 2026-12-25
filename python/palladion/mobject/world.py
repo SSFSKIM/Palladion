@@ -876,7 +876,7 @@ def _beside_one(node: Node, x: _Layer) -> None:
             if any(id(o) not in inside for o, _ in n.order_by):
                 n.give(Group(), ("paint_order",))
                 n.order_by = ()
-    top = nodes[0]
+    beside, top = bool(out), nodes[0]
     while top.parent is not None:
         top = top.parent
     for m in _preorder(top):
@@ -888,6 +888,9 @@ def _beside_one(node: Node, x: _Layer) -> None:
                 _refuse(_among(m, o, behind, x), lines.get(id(o)), fix=_AMONG)
         m.order_by = tuple((node if id(o) in inside else o, behind) for o, behind in m.order_by)
         lines.update({id(node): lines[id(n)] for n in nodes if id(n) in lines})
+        beside = True
+    if beside:  # it is there while one of them is (`_marks`)
+        node.visible = X.where(_any_of([X.lift(_visible(n)) > .5 for n in nodes]), 1.0, 0.0) if len(nodes) > 1 else _visible(nodes[0])
 
 
 def _among(n: Node, o: Node, behind: bool, x: _Layer) -> str:
@@ -903,6 +906,11 @@ def _marked(n: Node) -> Node:
     return n.__dict__[in_frame._WITH][0][0][0] if n.type_name == "Mark" else n
 
 
+def _visible(n: Node):
+    """Whether `n` is there, as a value."""
+    return n.read("visible") if n.clips("visible") or is_expr(fold(n.base("visible"))) else n.base("visible")
+
+
 def _marks_beside(x: _Layer, node: Node) -> list:
     """The marks next to the nodes of a layer that are not in it."""
     ids = set(map(id, x.nodes))
@@ -910,7 +918,8 @@ def _marks_beside(x: _Layer, node: Node) -> list:
 
 
 def _marks(root: Node, of: dict) -> None:
-    """A mark beside what is in a layer lies in it too where those that lie beside the mark do, and else next to it."""
+    """A mark beside what is in a layer lies in it too where those that lie beside the mark do, and else next to it. It is
+    there while that is: a frame refuses to have two beside one another that stand apart, of those that are there."""
     marks = [n for n in _preorder(root) if n.type_name == "Mark"]
     users: dict = {}
     for n in _preorder(root) if marks else ():
@@ -921,7 +930,8 @@ def _marks(root: Node, of: dict) -> None:
         return set().union(*(whose(n) if n.type_name == "Mark" else {_layer_of(n, of)} for n in users.get(id(mark), ())))
 
     for mark in marks:
-        x = of.get(id(_marked(mark)))
+        mark.visible = _visible(h := _marked(mark))
+        x = of.get(id(h))
         if x is not None and whose(mark) == {x}:
             of[id(mark)] = x
             x.nodes.append(mark)

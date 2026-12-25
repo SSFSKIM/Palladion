@@ -17,6 +17,7 @@ import pytest
 
 import palladion as P
 from palladion import runner
+from palladion.animation.remove import Remove
 from palladion.glyphs.structure import TypesetToolProvider
 from palladion.glyphs.tests.test_reveal_built import _needed
 from palladion.ir.diagnostics import DiagnosticError
@@ -61,10 +62,14 @@ class Drawn:
             out = [(k, a * g["opacity"]) if g["first"] <= i < g["last"] else (k, a) for i, (k, a) in enumerate(out)]
         return out
 
+    def away(self, frame) -> list:
+        """The names of what is drawn of all that stands at a distance."""
+        world = json.loads(self._tool("snapshot", self.package, "--frame", frame).stdout).get("world") or {"layers": []}
+        return [self.name(d["entity"] - 1) for layer in world["layers"] for d in layer["draws"]]
+
     def far(self, frame) -> str:
-        """As `self(frame)`, of the one layer that stands at a distance."""
-        [layer] = json.loads(self._tool("snapshot", self.package, "--frame", frame).stdout)["world"]["layers"]
-        return self._keys((self.name(d["entity"] - 1), 1) for d in layer["draws"])
+        """As `self(frame)`, of what stands at a distance."""
+        return self._keys((k, 1) for k in self.away(frame))
 
     def __call__(self, frame) -> str:
         """The keys, from the back to the front, one for what is drawn on end; of a part without one, its owner's."""
@@ -318,6 +323,60 @@ def test_what_takes_its_place_takes_its_part(make, which, film):
         assert " ".join(got) in (kept, {"x": f"y x {left} c", "y": f"y {left} x c"}[which] if f == 5 else kept), f
 
 
+PAIRS = {
+    "ReplacementTransform": P.ReplacementTransform, "Transform": P.Transform, "ClockwiseTransform": P.ClockwiseTransform,
+    "TransformMatchingShapes": P.TransformMatchingShapes, "FadeTransform": P.FadeTransform, "FadeTransformPieces": P.FadeTransformPieces,
+    "one": lambda old, new, **kw: P.ReplacementTransform(old, new[0], **kw),
+    "a copy": lambda old, new, **kw: P.ReplacementTransform(old, old.copy().shift(P.UP), **kw)}
+
+
+@pytest.mark.parametrize("make", PAIRS)
+def test_two_that_lie_by_name_become_two_others_together(make, film):
+    """The word holds between what they become, piece by piece; a crossfade of the whole has the order of its target."""
+    for order in ("b over a", "b over a", "a over b", "b under a"):
+        a, b, c, d, p, q = shapes("abcdpq")
+        s = stage(a, b, c, d)
+        x, y = (b, a) if order[0] == "b" else (a, b)
+        x.set_order(**{"in_front_of" if "over" in order else "behind": y})
+        s.play(PAIRS[make](P.VGroup(a, b), P.VGroup(p, q).shift(P.RIGHT), key="pair", rate_func=P.linear))
+        s.wait(.1)
+        draws, turned = film(s), order != "b over a"
+        first, half, last = (draws(f).split() for f in (1, 5, 10))
+        for f in first, half, last:
+            assert f[-2:] == ["c", "d"], (order, f)
+        fades = make.startswith("Fade")
+        if not fades:
+            assert first[:2] == half[:2] == (["pair1", "pair0"] if turned else ["pair0", "pair1"])
+        else:
+            assert [k for k in half if k in "ab"] == (["b", "a"] if turned else ["a", "b"])
+        ends = {"Transform": first[:2], "one": ["p"], "a copy": ["?"], "FadeTransform": ["p", "q"]}
+        assert last[:-2] == ends.get(make, ["q", "p"] if turned else ["p", "q"]), (order, last)
+
+
+def test_a_word_said_of_what_a_pair_becomes_while_it_does(film):
+    for order in ("pq", "qp", "ab"):
+        its = dict(zip("abcdpq", shapes("abcdpq")))
+        s = stage(*(its[k] for k in "abcd"))
+        s.play(P.ReplacementTransform(P.VGroup(its["a"], its["b"]), P.VGroup(its["p"], its["q"]), key="pair"),
+               P.Do(its[order[0]].set_order, in_front_of=its[order[1]]).at(.3))
+        s.wait(.1)
+        draws = film(s)
+        assert [draws(f) for f in (1, 5, 10)] == ["pair0 pair1 c d", *(("pair0 pair1 c d", "p q c d") if order == "qp" else
+                                                                       ("pair1 pair0 c d", "q p c d"))]
+
+
+def test_neighbours_by_name_are_drawn_together(film):
+    """`c` lies between the places of `a` and `b`, and not between where they are drawn."""
+    for x, y, want in ("b", "a", "pair0 pair1 c d"), ("a", "b", "c pair1 pair0 d"):
+        its = dict(zip("abcdp", shapes("abcdp")))
+        s = stage(*(its[k] for k in "acbd"))
+        its[x].set_order(in_front_of=its[y])
+        s.play(P.ReplacementTransform(P.VGroup(its["a"], its["b"]), its["p"], key="pair"))
+        s.wait(.1)
+        draws = film(s)
+        assert [draws(1), draws(10)] == [want, "p c d" if x == "b" else "c p d"]
+
+
 def test_what_is_said_while_one_becomes_another_is_said_of_what_is_seen(film):
     for which in (0, 1):
         x, new, y, z = shapes(["x", "new", "y", "z"])
@@ -440,6 +499,93 @@ def test_among_what_stands_at_one_distance(make, film):
     assert [draws.far(0), draws.far(3)] == ["b a d", "a b d"] and draws(0) == "c"
 
 
+def test_an_order_holds_while_the_two_stand_as_one(film):
+    """What each stands at before the order begins or after it ends is no matter of it."""
+    def scene(*says):
+        a, b, c = shapes("abc")
+        s = stage(a, b, c)
+        for say in says:
+            say(s, a, b)
+            s.wait(.1)
+        draws = film(s)
+        return [(draws.far(f), draws(f)) for f in range(len(says))]
+
+    def over(s, a, b):
+        a.set_order(in_front_of=b)
+
+    def off(s, a, b):
+        a.set_order()
+
+    assert scene(over, off, lambda s, a, b: b.at_distance(20)) == [("", "b a c"), ("", "a b c"), ("b", "a c")]
+    assert scene(lambda s, a, b: None, lambda s, a, b: b.at_distance(20), lambda s, a, b: b.at_distance(None), over) == [
+        ("", "a b c"), ("b", "a c"), ("", "a b c"), ("", "b a c")]
+    far = lambda s, a, b: (a.at_distance(20), b.at_distance(20))  # noqa: E731
+    assert scene(far, over, off) == [("a b", "c"), ("b a", "c"), ("a b", "c")]
+    assert scene(over, far) == [("", "b a c"), ("b a", "c")]
+    held = lambda s, a, b: (a.fix_in_frame(), b.fix_in_frame())  # noqa: E731
+    assert scene(over, held, off) == [("", "b a c"), ("", "c b a"), ("", "c a b")]
+    assert scene(over, lambda s, a, b: b.fix_in_frame()) == [("", "b a c"), ("", "c b a")]
+    assert scene(over, lambda s, a, b: s.remove(a), lambda s, a, b: b.at_distance(20)) == [("", "b a c"), ("", "b c"), ("b", "c")]
+
+
+def test_two_that_change_places_at_one_distance_and_walk_from_it(film):
+    a, b, c = shapes("abc")
+    s = stage(a, b, c)
+    for x in (a, b):
+        x.at_distance(20)
+    change_places(s, a, b)
+    s.play(*(x.animate.move_to_distance(10) for x in (a, b)))
+    s.wait(.1)
+    draws = film(s)
+    assert [(draws.far(f), draws(f)) for f in (0, 3, 8, 14)] == [("b a", "c")] + [("a b", "c")] * 3
+
+
+def test_beside_what_stands_as_one_picture(film):
+    """The whole of a group that is held in the frame, or at a distance, is what another lies beside, and no part of it."""
+    for make in P.VGroup, P.Layer:
+        a, b, c, d = shapes("abcd")
+        s = stage(group := make(a, b), c, d)
+        c.set_order(behind=group)
+        s.wait(.1)
+        group.fix_in_frame()
+        s.wait(.1)
+        draws = film(s)
+        assert [draws(0), draws(1)] == ["c a b d", "d c a b"]
+        a, b, c = shapes("abc")
+        s = stage(group := make(a, b), c)
+        c.set_order(in_front_of=a)
+        s.wait(.1)
+        group.fix_in_frame()
+        s.wait(.1)
+        with pytest.raises(DiagnosticError, match="stands before the camera as one picture.*Name the whole of it"):
+            s.to_wire()
+
+
+def test_apart_in_the_world_is_refused_with_what_works(film):
+    def film_of(say):
+        a, b, c = shapes("abc")
+        s = stage(a, b, c)
+        a.set_order(in_front_of=b)
+        s.wait(.1)
+        say(s, a, b)
+        s.wait(.1)
+        return s
+
+    for say, match in ((lambda s, a, b: a.at_distance(20), "for a time only <Square key='a'> stands at a distance"),
+                       (lambda s, a, b: (a.at_distance(20), b.at_distance(12)), "the one stands 20 from the camera and the other 12"),
+                       (lambda s, a, b: (a.at_distance(20), b.at_distance(20), s.play(a.animate.move_to_distance(9))), "other 20")):
+        with pytest.raises(DiagnosticError, match=match) as e:
+            film_of(say).to_wire()
+        assert __file__ in str(e.value) and "Give both one distance" in str(e.value) and "take it out" in str(e.value)
+    assert film(film_of(lambda s, a, b: (a.at_distance(20), b.at_distance(20)))).far(1) == "b a"
+    assert film(film_of(lambda s, a, b: (a.set_order(), a.at_distance(12), b.at_distance(20)))).far(1) == "b a"
+    draws = film(film_of(lambda s, a, b: (a.at_distance(20), b.at_distance(20), s.play(
+        a.animate(rate_func=P.linear).move_to_distance(10), b.animate(rate_func=P.smooth).move_to_distance(10)))))
+    assert [draws.far(1), draws.far(11)] == ["b a", "b a"]  # and between, where only a frame knows how far each is, it says so
+    said = subprocess.run([draws.exe, "snapshot", draws.package, "--frame", "4"], capture_output=True, text=True)
+    assert said.returncode != 0 and "frame 4" in said.stderr and "the nearer covers the farther" in said.stderr
+
+
 @pytest.mark.parametrize("late", [False, True])
 def test_not_beside_what_stands_at_another_distance(late):
     a, b = shapes("ab")
@@ -484,6 +630,50 @@ def test_what_cannot_be_is_refused_at_its_line(film):
     c.set_order(behind=a)  # and is cut with it
     s.wait(.1)
     assert film(s)(0).endswith("c a")
+
+
+@pytest.mark.parametrize("what, give", [
+    ("clip", lambda x: x.set_clip(P.Circle())), ("mask", lambda x: x.set_mask(P.Circle(fill_opacity=1))),
+    ("blur", lambda x: x.set_blur(.2)), ("blend mode", lambda x: x.set_blend("multiply"))])
+def test_out_of_a_picture_that_something_acts_on(what, give):
+    a, c = shapes("ac")
+    s = stage(layer := P.Layer(a, key="layer"), c)
+    give(layer)
+    a.set_order(in_front_of=c)
+    s.wait(.1)
+    with pytest.raises(DiagnosticError, match=f"which has a {what}.*or give the {what} to a layer"):
+        s.to_wire()
+
+
+def test_both_ways_through_two_groups_is_said_of_one_part(film):
+    def scene(back):
+        M, N = P.Layer(*shapes("ab"), key="M"), P.Layer(*shapes("cd"), key="N")
+        s = stage(N, M)
+        M.set_order(behind=N[1])
+        s.wait(.1)
+        M.set_order()
+        back(M, N)
+        s.wait(.1)
+        return s
+
+    with pytest.raises(DiagnosticError, match=r"both ways.*`b\.set_order\(behind=M\)`, b being Square 'd' and M Layer 'M'"):
+        scene(lambda M, N: N.set_order(behind=M[1])).to_wire()
+    draws = film(scene(lambda M, N: N[1].set_order(behind=M)))
+    assert [draws(0), draws(1)] == ["c a b d", "c d a b"]
+
+
+def test_marks_grow_with_the_changes_of_each_pair_alone(film):
+    its = shapes([f"s{k}" for k in range(12)])
+    s = stage(*its)
+    for turn in range(4):
+        for a, b in zip(its[::2], its[1::2]):
+            a, b = (b, a) if turn % 2 else (a, b)
+            s.play(P.Do(b.set_order), P.Do(a.set_order, in_front_of=b))
+            s.wait(.1)
+    draws = film(s)
+    assert sum(n["type_name"] == "Mark" for n in draws.nodes) <= 6 * 4
+    assert [draws(f).split()[:4] for f in (0, 5, 6, 7)] == [["s1", "s0", "s2", "s3"], ["s1", "s0", "s3", "s2"], ["s0", "s1", "s3", "s2"],
+                                                           ["s0", "s1", "s2", "s3"]]
 
 
 def test_solids_and_values_have_no_such_place():
@@ -545,7 +735,6 @@ class Picture:
         self.turn = {}  # x -> when that was, counted
         self.its = {}  # x -> the names of the one of them it is by, once that has begun
         self.by = {}  # x -> (one name, whether behind), as it is
-        self.was = {}  # the same as the moment before left it
         self.far = {}  # x -> how it stands before the camera: a distance, "fixed", or None for flat
         self.apart = False  # whether a morph was asked for that may be refused, for drawing in one place what lies in several
 
@@ -595,15 +784,14 @@ class Picture:
             left += [self.home[m]] if self.home[m] else []
         return out
 
-    def top(self, n, by=None):
+    def top(self, n):
         """The one of the scene's own in whose place `n`, one of them too, is drawn."""
-        by = self.by if by is None else by
         while True:
             while self.home[n]:
-                n = by[n][0] if n in by else self.home[n]
-            if n not in by:
+                n = self.by[n][0] if n in self.by else self.home[n]
+            if n not in self.by:
                 return n
-            n = by[n][0]
+            n = self.by[n][0]
 
     # what happens
     def leave(self, xs):
@@ -672,10 +860,9 @@ class Picture:
     def pair_begins(self, group, new, old):
         """A morph draws `new`, in one group, in the place of the first of `old` that has one of its own."""
         row = self.kids[""]
-        own = [x for x in old if x not in self.was]
+        own = [x for x in old if not self.named(x)]
         at = sorted(row.index(x) for x in own)
-        self.apart = self.apart or len({self.z.get(x, 0) for x in own}) > 1 or len(own) > 1 and any(
-            q in self.there and self.top(q, self.was) == q and self.z.get(q, 0) == self.z.get(own[0], 0) for q in row[at[0] + 1:at[1]])
+        self.apart = self.apart or len({self.z.get(x, 0) for x in own}) > 1 or len(own) > 1 and at[1] - at[0] > 1
         first = (own or old)[0]
         self._comes_over([group], first, self.z.get(first, 0))
         self.there -= set(old)
@@ -686,13 +873,17 @@ class Picture:
 
     def pair_ends(self, group, new, old):
         self._comes_over(new, group)
-        self.z.update((n, self.z[group]) for n in new if n not in self.was)
+        self.z.update((n, self.z[group]) for n in new if not self.named(n))
         self.there.discard(group)
         self.kids[""].remove(group)
         del self.kids[group], self.home[group]
 
+    def named(self, x) -> bool:
+        """Whether `x` lies beside another, or does once all of this moment has happened."""
+        return x in self.said and (x in self.its or self.present(x) and any(self.present(y) for t in self.said[x][0] for y in t))
+
     def _highest(self, old):
-        own = [x for x in old if x not in self.was]
+        own = [x for x in old if not self.named(x)]
         return max(own or old, key=lambda x: (self.z.get(x, 0), self.kids[""].index(x)))
 
     def cross_begins(self, group, new, old):
@@ -701,12 +892,26 @@ class Picture:
         self._comes_over(new, over, self.z.get(over, 0))
         self._takes({x: list(new) for x in old}, stays=True)
 
-    def cross_ends(self, group, new, old):
-        over = self._highest(old)
-        self._comes_over(new, over)
-        self.z.update((n, self.z.get(over, 0)) for n in new if n not in self.was)
+    def cross_ends(self, group, new, old, by_pieces=False):
+        if not any(self.named(x) for x in old):
+            over = self._highest(old)
+            self._comes_over(new, over)
+            self.z.update((n, self.z.get(over, 0)) for n in new if not self.named(n))
         self.there -= set(old)
-        self._takes({x: list(new) for x in old}, only=())
+        self._takes({x: [n] if by_pieces else list(new) for x, n in zip(old, new)}, only=())
+
+    def piece_begins(self, group, new, old):
+        """A crossfade by pieces: each takes the place of one, and lies over it where they lie by name."""
+        if not any(self.named(x) for x in old):
+            over = self._highest(old)
+            self._comes_over(new, over, self.z.get(over, 0))
+        else:
+            for n, x in zip(new, old):
+                self._comes_over([n], x, self.z.get(x, 0))
+        self._takes({x: [n] for x, n in zip(old, new)}, stays=True)
+
+    def piece_ends(self, group, new, old):
+        self.cross_ends(group, new, old, by_pieces=True)
 
     def stand(self, x, how):
         self.far[x] = how
@@ -737,7 +942,6 @@ class Picture:
         changed = True
         while changed:
             changed = any([self.lies(x) for x in self.said if x in self.its and (x not in self.by or len(self.its[x]) > 1)])
-        self.was = dict(self.by)
 
     def end(self, ys, x):
         """Of `ys`, the one that is drawn last, or first for one that lies behind them."""
@@ -847,16 +1051,16 @@ def test_random_films_against_the_rules(seed, film):
         long = rng.randint(1, 3)
         two = [k for k in named if k in here and k not in GROUPS and now.home[k] == "" and busy.get(k, -1) < frame]
         if len(two) > 1 and rng.random() < .4:  # two of them become two others together
-            old, new, cross = rng.sample(two, 2), [f"pair{n}0", f"pair{n}1"], rng.random() < .5
+            old, new, kind = rng.sample(two, 2), [f"pair{n}0", f"pair{n}1"], rng.choice(("pair", "pair", "cross", "piece"))
             for k, m in zip(old, new):
                 its[m], busy[m], now.home[m] = shape(m), frame + long, ""
                 named[named.index(k)] = m
             here = here - set(old) | set(new)
-            items.append((P.FadeTransform if cross else rng.choice((P.ReplacementTransform, P.TransformMatchingShapes)))(
+            make = {"cross": P.FadeTransform, "piece": P.FadeTransformPieces}.get(kind) or rng.choice((P.ReplacementTransform, P.TransformMatchingShapes))
+            items.append(make(
                 P.VGroup(*(its[k] for k in old)), P.VGroup(*(its[k] for k in new)), run_time=long / 10, key=f"pair{n}", rate_func=P.linear).at(frame / 10))
-            kind = "cross" if cross else "pair"
             events += [(frame, 1, n, f"{kind}_begins", f"group{n}", new, old), (frame + long, 1, -1, f"{kind}_ends", f"group{n}", new, old)]
-            if cross:
+            if kind != "pair":
                 unseen.add(frame)
                 fading += [(k, frame, long, *(((1, 0) if k in old else (0, 1)))) for k in (*old, *new)]
             continue
@@ -883,7 +1087,9 @@ def test_random_films_against_the_rules(seed, film):
             busy[new] = busy[x]
             items.append(P.ReplacementTransform(its[x], its[new], run_time=long / 10, key=new).at(frame / 10))
             events.append((frame, 1, n, "replaces", new, x))
-    end = max(e[0] for e in events) + 3 if events else 3
+    if all(e[3] != "ordered" for e in events):
+        return
+    end = max(e[0] for e in events) + 3
     s.timeline = P.Parallel(P.Wait(end / 10), *items)
     events.sort(key=lambda e: e[:3])
     script = f"{first} {z} {events}"
@@ -906,8 +1112,8 @@ def test_random_films_against_the_rules(seed, film):
         warnings.simplefilter("ignore")
         try:
             got = film(s)
-        except NotImplementedError:
-            assert now.apart, script
+        except (DiagnosticError, NotImplementedError) as e:
+            assert now.apart or "goes both ways through two groups" in str(e), script
             return
     for f in (frames := [f for f in range(end) if f not in unseen]):
         assert [(k, round(o, 4)) for k, o in got.at(f)] == want[f], f"{f}: {got(f)}, not {' '.join(k for k, _ in want[f])}; {script}"
@@ -915,3 +1121,68 @@ def test_random_films_against_the_rules(seed, film):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         assert [(k, round(o, 4)) for k, o in film(s, at=Fraction(f, 10)).at(f)] == want[f], f"{f} alone {script}"
+
+
+@pytest.mark.parametrize("seed", range(150))
+def test_random_films_with_distances(seed, film):
+    """As above, of five shapes and a layer of three that are given distances and fixed to the frame, and come and go."""
+    rng = random.Random(seed)
+    names, near = list("abcdeL"), rng.random() < .5  # `near`: all that is given a distance is given the same, so that orders hold
+    its = {k: shape(k) for k in "abcdepqr"}
+    its["L"] = P.Layer(*(its[k] for k in "pqr"), key="L")
+    z = {k: rng.choice((0, 0, 1)) for k in "abcde"}
+    for k, v in z.items():
+        its[k].set_z_index(v)
+    now = Picture({"": names, "L": "pqr"}, z, names)
+    s = P.Scene(fps=10)
+    s.add(*(its[k] for k in names))
+    events, items, frame, last = [], [P.Wait(.1)], 0, {}
+    for n in range(rng.randint(3, 14)):
+        frame += rng.choice((0, 1, 1)) or not frame
+        x = rng.choice(names)
+        what = rng.choice(("ordered",) * 4 + ("unsaid", "stand", "stand", "stand", "leaves", "comes"))
+        do = None
+        if what == "ordered":
+            x = rng.choice(names + ["p", "q"] * (rng.random() < .3))
+            ys, behind = rng.sample([k for k in names if k != x], rng.choice((1, 1, 2))), rng.random() < .5
+            event = what, x, ys, behind
+            do = P.Do(its[x].set_order, **{"behind" if behind else "in_front_of": P.VGroup(*(its[y] for y in ys)) if len(ys) > 1 else its[ys[0]]})
+        elif what == "unsaid":
+            event, do = (what, x), P.Do(its[x].set_order)
+        elif last.get(x) == frame:
+            continue
+        elif what == "stand":
+            if x not in now.there:
+                continue
+            how, was, last[x] = rng.choice((10, 10 if near else 20, None, "fixed")), now.far.get(x), frame
+            if how == was or "fixed" in (how, was) and None not in (how, was):
+                continue
+            event, now.far[x] = (what, x, how), how
+            do = P.Do(its[x].fix_in_frame) if how == "fixed" else P.Do(its[x].unfix_from_frame) if was == "fixed" else P.Do(its[x].at_distance, how)
+        elif (x in now.there) is (what == "comes"):
+            continue
+        else:
+            event, do, last[x] = (what, x), P.Add(its[x]) if what == "comes" else Remove(its[x]), frame
+            now.there ^= {x}
+        items.append(do.at(frame / 10))
+        events.append((frame, *event))
+    s.timeline = P.Parallel(P.Wait(frame / 10 + .3), *items)
+    now.there, now.far = set(names), {}
+    script, want, crosses = f"{z} {events}", [], False
+    try:
+        for f in range(frame + 2):
+            for _, what, *arg in (e for e in events if e[0] == f):
+                now.leave(arg) if what == "leaves" else getattr(now, what)(*arg)
+            now.begin()
+            crosses = crosses or any(now.home[x] != now.home[y] for x, (y, _) in now.by.items())
+            want.append((now.layers(), now.picture()))
+        if crosses and any(e[1:3] == ("stand", "L") for e in events):
+            raise Refused
+    except Refused:
+        with pytest.raises(DiagnosticError, match="ORDER_INVALID|the nearer covers the farther|stands before the camera as one picture"):
+            s.to_wire()
+        return
+    got = film(s)
+    for f, (far, all_of) in enumerate(want):
+        assert [k for k, _ in got.at(f)] == [k for k in all_of if k not in far], f"{f} {script}"
+        assert got.away(f) == far, f"{f} {script}"

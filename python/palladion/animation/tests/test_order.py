@@ -342,6 +342,7 @@ def test_a_z_index_of_a_part_that_would_pass_what_is_outside_is_said(late):
     [w] = said(lambda ax, curve: ax.x_axis.set_z_index(5))
     assert "`x.set_order(in_front_of=y)`, x being" in str(w.message) and w.filename == __file__
     assert "`x.set_z_index(5)`, x being the Axes" in str(w.message)
+    assert "NumberLine" in str(w.message) and "tick" not in str(w.message).lower(), str(w.message)
     assert not said(lambda ax, curve: ax.set_z_index(5)) and not said(lambda ax, curve: curve.set_z_index(-1))
 
 

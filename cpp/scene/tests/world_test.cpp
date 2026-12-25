@@ -688,6 +688,15 @@ TEST(SceneWorld, ALayerInTheWorldIsInNoPictureOfOthers) {
       EXPECT_FLOAT_EQ(s.groups[0].opacity, 0.5f);
     }
   EXPECT_NE(refusal(o, 4).find("in the picture that node"), std::string::npos) << refusal(o, 4);
+
+  World b;  // beside one that makes a picture of its own it is in none
+  const auto x = b.layer(10), y = b.layer(10);
+  b.square(x), b.square(y);
+  b.node(y).isolate = true;
+  b.node(x).order_by.emplace_back(y, S::OrderSide::InFront);
+  b.s.base(x, P::Order, constant({1}));
+  const Opened two = opened(b, 2);
+  if (const auto d = described(two, 0)) EXPECT_EQ(d->world.at(1).entity, two.scene->evaluator().entity(x));
 }
 
 // A layer is drawn where the node that it is would be, and as faded, whether it lies in the frame in a way of its own or

@@ -129,13 +129,15 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
   using Step = std::tuple<int, std::pair<double, double>, std::uint32_t>;  // behind the one before it, in it, or before it
   const auto way = [&](std::uint32_t l) {
     std::vector<Step> up;
+    bool holds = false;  // m holds the place, and is not only what it is beside
     for (std::int32_t m = std::int32_t(e_.layers[l].node); m >= 0;) {
       const Ordered::Entry* by = beside(std::uint32_t(m));
       const EvaluatedNode& n = sc.nodes[std::size_t(m)];
       up.emplace_back(by ? by->behind ? -1 : 1 : 0, paint_key(e_.nodes[std::size_t(m)].part, n[P::ZIndex][0], n[P::PaintRank][0]), m);
-      if (e_.nodes[std::size_t(m)].part != S::Part::Content || (e_.nodes[std::size_t(m)].picture && std::uint32_t(m) != e_.layers[l].node))
+      if (holds && (e_.nodes[std::size_t(m)].part != S::Part::Content || e_.nodes[std::size_t(m)].picture))
         fault(e_.layers[l].node, "it stands in the world, and by an order (order_by) in the picture that node " + std::to_string(m) + " makes of what it holds");
       m = by ? std::int32_t(by->node) : e_.nodes[std::size_t(m)].parent;
+      holds = !by;
     }
     std::reverse(up.begin(), up.end());
     return up;
