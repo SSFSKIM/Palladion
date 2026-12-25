@@ -131,6 +131,37 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "}\n";
 }
 
+/// Where a surface's light is asked, on one point: `own` and the normal as one number each that is finite where they are.
+std::string examined_place(const Kernel& k, const std::string& values, const std::string& fill) {
+  std::string s = "struct PldPush { uint pldPoint[" + std::to_string(std::uint32_t(kPointWords)) + "]; " + values +
+                  "DescriptorHandle<RWTexture2D<uint4>> output; Tex2D input; };\n"
+                  "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
+                  "[shader(\"compute\")] [numthreads(1, 1, 1)]\n"
+                  "void " + kEntry + "(uint3 t : SV_DispatchThreadID) {\n"
+                  "    " + k.type_name + ".Params p;\n" + fill + "    PlacePoint at;\n";
+  std::uint32_t at = 0;
+  for (const auto& part : kPointParts) {
+    if (const std::string_view name = part.name; name == "own" || name == "normal" || name == "uv" || name == "uv2" || name == "color" || name == "value") {
+      wire::FieldT f;
+      f.type = kFloat, f.size = std::uint8_t(part.size);
+      s += std::string("    at.") + part.name + " = " + value(f, "pldPush.pldPoint", at) + ";\n";
+    }
+    at += part.size;
+  }
+  return s + "    const LightPlace said = " + k.type_name + "::place(p, at);\n"
+             "    pldPush.output[t.xy] = uint4(asuint(abs(said.own.x) + abs(said.own.y) + abs(said.own.z)), asuint(dot(said.normal, said.normal)), asuint(said.clear), 0u);\n}\n";
+}
+/// And on the points of one slab, as shipped_surface: what is said lies where what arrives there will.
+std::string shipped_place(const Kernel& k, const std::string& values, const std::string& fill) {
+  const std::string own = "materialPointWords(" + k.type_name + "::reads)";
+  return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + kSurfacePush +
+         "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
+         "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" + surface_point(own + " + arrivingWords(" + k.type_name + "::lamps)") +
+         "    " + k.type_name + ".Params p;\n" + fill +
+         "    writeLightPlace(pldFrom + " + own + ", " + k.type_name + "::place(p, placePointOf(readMaterialPoint(pldFrom, " + k.type_name + "::reads, pldPush.view, look), look)));\n"
+         "}\n";
+}
+
 std::string head(const Kernel& k) { return "import palladion.shader;\nimport palladion.graph.rounding;\nimport \"" + k.module_path + "\";\n" + kSetters; }
 
 /// What of a block holds the values and the handles, and the statements that fill Params from it.

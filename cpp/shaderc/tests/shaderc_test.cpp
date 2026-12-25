@@ -615,6 +615,7 @@ std::string surface_says(const std::string& text, std::vector<std::uint32_t> wor
   if (!r->compiled || r->compiled->codes.empty()) return "does not compile: " + (r->compiled ? said(r->compiled->messages) : "");
   auto q = check(*r->compiled, std::move(words));
   q.check->reads = r->compiled->reads, q.check->lamps = r->compiled->lamps;
+  q.check->examined_place = r->compiled->examined_place;
   const auto c = client().ask(q);
   EXPECT_EQ(c->ended, wire::Ended::Well);
   EXPECT_GE(c->checked ? c->checked->runs : 0, 1u);
@@ -735,6 +736,42 @@ TEST(Shaderc, APaintedSurfaceIsTriedInEveryLight) {
   EXPECT_NE(dark.find("division of 0 by 0"), dark.npos) << dark;
   const std::string behind = surface_says(painted("return shown(sqrt(light.lamps[0].facing.value));"));
   EXPECT_NE(behind.find("NaN"), behind.npos) << behind;
+}
+
+std::string strokes(const std::string& place, const std::string& reads = "0", const std::string& type = "ILitAtPlace") {
+  return "import palladion.shader;\nstruct E : " + type + " {\n    struct Params { float x; };\n    static const uint reads = " + reads + ", lamps = 1;\n    static LightPlace place(Params p, PlacePoint at) {\n" + place +
+         "\n    }\n    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(light.lamps[0].lit.value); }\n};\n";
+}
+
+TEST(Shaderc, APaintedSurfaceMaySayWhereItsLightIsAsked) {
+  const std::string middle = "        return { (floor(at.own / p.x) + 0.5) * p.x, at.normal, 0.05 };";
+  const auto r = surface(strokes(middle), true);
+  ASSERT_TRUE(r->compiled);
+  const wire::CompiledT& c = *r->compiled;
+  ASSERT_EQ(said(c.messages), "");
+  EXPECT_EQ(c.point, 4);
+  ASSERT_EQ(c.places.size(), 2u);
+  EXPECT_FALSE(c.places[0]->metal);
+  EXPECT_TRUE(c.places[1]->metal);
+  EXPECT_FALSE(c.examined_place.empty());
+  const std::string path = ::testing::TempDir() + "pld_place_" + std::to_string(::getpid()) + ".spv";
+  std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(c.places[0]->code.data()), std::streamsize(c.places[0]->code.size()));
+  EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()), 0);
+  std::remove(path.c_str());
+  EXPECT_TRUE(surface(strokes(middle, "0", "IPaintedSurface"))->compiled->places.empty());  // one that only has such a function
+  EXPECT_EQ(said(surface(strokes("        return { at.uv.xyx, at.normal, 0.0 };"))->compiled->messages), "look.slang:2: reads the point's uv in `place`, and its `reads` is without kReadsUv: it would be 0\n");
+  EXPECT_NE(said(surface(strokes("        return { at.position, at.normal, 0.0 };"))->compiled->messages).find("look.slang:6: "), std::string::npos);
+}
+
+TEST(Shaderc, WhereLightIsAskedIsTriedToo) {
+  const auto says = [](const std::string& place, const std::string& reads = "0") { return surface_says(strokes("        " + place, reads)); };
+  EXPECT_EQ(says("return { (floor(at.own / p.x) + 0.5) * p.x, at.normal, 0.05 };"), "");
+  EXPECT_EQ(says("return { at.own, normalize(at.normal + 0.2 * float3(at.uv, at.value)), 0.0 };", "kReadsUv | kReadsValue"), "");
+  const std::string root = says("return { sqrt(at.own), at.normal, 0.0 };");
+  EXPECT_TRUE(root.starts_with("look.slang:6: ")) << root;
+  EXPECT_NE(root.find("NaN"), root.npos) << root;
+  EXPECT_NE(says("return { at.own, at.normal - at.normal, 0.0 };").find("look.slang:3: says in `place` a normal without a length"), std::string::npos);
+  EXPECT_NE(says("return { at.own, at.normal, -0.1 };").find("look.slang:3: says in `place` a `clear` of -0.1; it is a length, 0 or more"), std::string::npos);
 }
 
 TEST(Shaderc, WhatAShaderDoesToTheCompilerEndsThere) {
