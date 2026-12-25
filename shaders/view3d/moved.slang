@@ -61,6 +61,7 @@ float2 moved<let shapes : bool>(int2 xy) {
         const DrawMotion d = g.draws[draw];
         if (shapes && changes(d)) motion = shapeMotion(g.shapes, xy, drawCode(draw, false));
         else motion = motionOf(d, xy, g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / away : g.depth.y * away), g.scale);
+        motion = resting(motion);
     }
     g.near.Store(xy, near);
     g.motion.Store(xy, motion);
