@@ -18,6 +18,9 @@ namespace palladion::render::sky {
 /// view's surfaces; its lamps' shares and the kSkyLight of the same; the structure of all that is in the way; and those of what throws a lamp's
 /// shadow, what is opaque and what is not, where there are.
 inline constexpr char kSkyMirror[] = "engine.sky_mirror";
+/// What it reads of the frame itself: what the rays of a view have heard, by the pixel. A frame that shares its light with those beside
+/// it has graph::kRecord in this one's place, which is told the same way.
+inline constexpr char kMirrorRays[] = "engine.mirror_rays";
 /// `first`: the rays that a surface sends, which its neighbours use too; where these leave it uncertain by more than `seen` tenths
 /// of a code of 255 it sends `own` more, up to `times` times as many by how uncertain it is. A ray follows no more than `steps`
 /// things one after another, as long as they are polished and more than `least` thousandths of what the next one sends come to the

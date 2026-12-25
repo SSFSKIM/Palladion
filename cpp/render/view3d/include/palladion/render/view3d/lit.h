@@ -47,8 +47,10 @@ inline constexpr std::uint32_t kAroundBytes = 16;  // of a record of the last
 /// asked.
 ///   light  RGBA16Float  a pixel's first surface
 ///   rest   8 bytes      the other surfaces', four halves, by Surface::index
-inline constexpr char kMirrorForm[] = "mirrored.v3";
-enum MirrorComponent : std::uint32_t { MirrorLight, MirrorRest };
+///   near   R16Float     of a pixel's first surface, for a lens: one over how far off those things stand, a mean by how much light
+///                       each sends; 0 where none does
+inline constexpr char kMirrorForm[] = "mirrored.v4";
+enum MirrorComponent : std::uint32_t { MirrorLight, MirrorRest, MirrorNear };
 inline constexpr std::uint32_t kMirrorBytes = 8;
 inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 3;  // lamps a node, nodes a frame
 /// arrives.slang's.

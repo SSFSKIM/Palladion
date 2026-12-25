@@ -131,7 +131,7 @@ void PlannedFrames::name(std::size_t frame) {
     }
   std::uint8_t was = kUnknown;
   if (!state_[frame].compare_exchange_strong(was, kTelling)) return;
-  keys_[frame] = named(shown_[frame], near);
+  keys_[frame] = named(shown_[frame], near, std::int64_t(frame));
   state_[frame].store(kKnown, std::memory_order_release);
   known_.fetch_add(1, std::memory_order_acq_rel);
 }
@@ -148,13 +148,19 @@ std::string scene_name(const std::filesystem::path& package) {
   return package.string();
 }
 
-ir::Hash named(const Shown& own, const Near& near) {
+ir::Hash named(const Shown& own, const Near& near, std::int64_t frame) {
   if (!own.beside) return own.key;
-  constexpr std::string_view kDomain = "palladion.beside.v1";
+  constexpr std::string_view kDomain = "palladion.beside.v2";
   std::vector<std::uint8_t> all(kDomain.begin(), kDomain.end());
   const auto add = [&](const ir::Hash& h) { all.insert(all.end(), h.bytes.begin(), h.bytes.end()); };
   add(own.key);
-  for (const Shown* n : near) add(n && n->beside ? n->key : own.key);
+  bool still = true;
+  for (const Shown* n : near) {
+    const ir::Hash& key = n && n->beside ? n->key : own.key;
+    add(key), still = still && key == own.key;
+  }
+  // Which of the sets is whose, where they aren't all of one content.
+  if (!still) all.push_back(std::uint8_t(frame % graph::kRecordSets));
   return ir::blake3(all);
 }
 
@@ -247,7 +253,7 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
     Near near{};
     for (std::size_t k = 0; k < near.size(); ++k)
       if ((*out)[i].beside && inside(frames[i] + graph::kRecordOffsets[k])) near[k] = &shown.at(frames[i] + graph::kRecordOffsets[k]);
-    (*out)[i].key = named(shown.at(frames[i]), near);
+    (*out)[i].key = named(shown.at(frames[i]), near, frames[i]);
   }
   return out;
 }
