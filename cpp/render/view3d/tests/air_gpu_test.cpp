@@ -99,6 +99,12 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     b.draw3(d);
   }
   for (const auto& a : s.air) b.density(a);
+  if (std::ranges::any_of(s.air, &scene::Density::lit)) {
+    b.light({{-.5f, .7f, .5f}, {3, 2.8f, 2.6f}, 1});
+    scene::Within<scene::SkyValue> sky;
+    sky.values = {{{.2f, .3f, .6f}, {.5f, .6f, .7f}, {.1f, .1f, .1f}}};
+    b.sky(sky);
+  }
   b.overlay_step({});
   return b.finish();
 }
@@ -663,6 +669,7 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
   if (!asked) GTEST_SKIP() << "timed where PALLADION_VIEW_TIMING says how often";
   auto options = tk::options();
   options.validation = false, options.submissionTiming = true, options.reclaimThread = false, options.reclaimIdleMs = 0;
+  options.timestampsPerList = 256;  // the light in clouds has some forty passes
   PLD_GPU_OPEN(dev, options);
   const Meshes meshes;
   Drawer draw(*dev, meshes);
@@ -683,6 +690,23 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
   const auto with = [](std::vector<scene::Density> a, const std::vector<scene::Density>& b) { return a.insert(a.end(), b.begin(), b.end()), a; };
   const auto heap = [](float divide) {
     return cloud(kScene, {.8f, .82f, .85f}, .7f, {{{-5.5f, -.5f, 0}, 4}, {{-1, .6f, -1}, 4.5f}, {{4, -.2f, .6f}, 4.2f}, {{7, 1.5f, -.4f}, 3}, {{-3, 2.6f, .8f}, 2.5f}, {{1.5f, -2.8f, 0}, 2.8f}}, divide);
+  };
+  // The same as a cloud of billows in daylight; and a deck of clouds that lines of sight run along.
+  const auto billows = [&](float divide, bool lit = true) {
+    auto d = heap(divide);
+    auto c = std::make_shared<scene::Cloud>(*d.cloud);
+    c->billow = 1.4f, c->hash = scene::cloud_hash(*c);
+    d.cloud = c, d.lit = lit, d.amount = 14, d.color = {1, 1, 1};
+    return d;
+  };
+  const auto deck = [&](float divide) {
+    auto d = billows(divide);
+    auto c = std::make_shared<scene::Cloud>(*d.cloud);
+    c->balls.clear(), c->billow = .8f;
+    for (int j = 0; j < 20; ++j)
+      for (int i = 0; i < 20; ++i) c->balls.push_back({{float(i - 9.5 + .4 * std::sin(i * 7. + j)) * 1.5f, -2.2f + .3f * float(std::sin(i * 3. + j * 5.)), float(j - 16 + .4 * std::cos(j * 9. + i)) * 1.5f}, 1.1f + .3f * float(std::cos(i * 5. + j * 11.))});
+    c->hash = scene::cloud_hash(*c), d.cloud = c;
+    return d;
   };
   std::vector<scene::Density> glows, cones;
   for (int k = 0; k < 8; ++k) glows.push_back(wide(Kind::Halo, {14, 14, 14}, .1f, k * .4 - 1.4)), cones.push_back(wide(Kind::Cone, {6, 6, 16}, .1f, k * .2 - .7));
@@ -729,6 +753,10 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
     add("8 cones", cones);
     add("a cloud everywhere", {heap(1)});
     add("a cloud everywhere, half", {heap(2)});
+    add("billows, no lamp", {billows(1, false)});
+    add("billows in daylight", {billows(1)});
+    add("the same at half", {billows(2)});
+    add("a deck of clouds, half", {deck(2)});
     add("that in a haze", {heap(2), haze});
     add("that, 24 lamps, a haze", with(lamps(24), {heap(2), haze}));
   }

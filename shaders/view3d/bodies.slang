@@ -129,7 +129,7 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
             const float cell = 1.0 / length(cloudWay(c, sight.way));  // how far a cell is, along the view
             const float3 p = cloudPlace(c, sight.from + s * sight.way);
             const float2 there = shapes.grid(c, p);
-            stride = min(stride, max(foot, cell * (inner ? 1.4 : c.tile != 0.0 ? min(1.0 / (c.tile * kFiner * 32.0), 1.0) : 1.0)));
+            stride = min(stride, inner ? max(foot, 1.4 * cell) : cell * clamp(foot / cell, c.tile != 0.0 ? min(1.0 / (c.tile * kFiner * 32.0), 1.0) : 1.0, 1.0));
             on = min(on, max(there.y - 1.0, 0.0) * cell);
             if (there.x > 0.0) now += c.thick * shapes.thick(c, p, there.x, inner ? 0.0 : cloudFine(c, foot / cell));
         }

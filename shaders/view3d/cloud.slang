@@ -32,7 +32,8 @@ struct SliceGrid {
         const float z = clamp(g.z - 0.5, 0.0, float(cells.z) - 1.0), k = floor(z);
         const uint a = uint(k);
         t = z - k;
-        return clamp(g.xy, 0.5, float2(cells.xy) - 0.5) + float2(at + cells.xy * uint2(a % perRow, a / perRow));
+        // A hair inside: right on the last texel's middle the sampler also asks the one beyond, of which nobody says what it is.
+        return clamp(g.xy, 0.504, float2(cells.xy) - 0.504) + float2(at + cells.xy * uint2(a % perRow, a / perRow));
     }
     // The same for a picture whose texels have their own slice's numbers alone: the next one's place too.
     float2 place(float3 g, out float t, out float2 next) {
