@@ -7,7 +7,7 @@
 //       the middle of what the key views cost, where one was; the mean of all frames, and the slowest; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
 //       asked for a frame again, with how much; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays.
-//       MIRROR: one of mirror.h's qualities. BESIDE=1: what is mirrored is shared with the frames beside each; their records are kept
+//       MIRROR: one of mirror.h's qualities. BESIDE=0: what is mirrored is not shared with the frames beside each; else their records are kept
 //       from frame to frame, and each makes the one that is new to it.
 #include <chrono>
 #include <iostream>
@@ -62,7 +62,9 @@ TEST(Package, Times) {
     const char* const mirror = std::getenv("MIRROR");
     for (auto& line : preset.class_preferences) {
       if (mirror && (line->node == kSkyMirror || line->node == kMirrorRays)) line->implementations = {mirror};
-      if (std::getenv("BESIDE") && line->node == graph::kRecord) line->implementations = {mirror ? mirror : mirror_group(kMirrorQualities[0])};
+      if (line->node != graph::kRecord) continue;
+      if (const char* const beside = std::getenv("BESIDE"); beside && std::string_view(beside) == "0") line->implementations.clear();
+      else if (mirror) line->implementations = {mirror};
     }
   }, parts);
   const auto store = std::make_shared<view3d::TestStore>(*dev);

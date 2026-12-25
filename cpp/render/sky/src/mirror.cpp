@@ -462,8 +462,7 @@ void register_mirror(Registry& r) {
   require(r.add_kind(k, &error));
 
   add_members(r, false);
-  for (const char* kind : {kSkyMirror, kMirrorRays}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {mirror_group(kMirrorQualities[0])}, &error));
-  require(r.leave_out(kRecord, gpu::DeviceClass::VulkanCore, &error));
+  for (const char* kind : {kSkyMirror, kMirrorRays, kRecord}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {mirror_group(kMirrorQualities[0])}, &error));
 }
 
 void add_mirror_materials(Registry& r) {
