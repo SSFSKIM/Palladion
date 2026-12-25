@@ -13,7 +13,7 @@ from palladion import expr as X
 from palladion.expr import Expr, Op, Type, lift
 from palladion.ir import schema_fb as fb
 
-from .nodes import Node
+from .nodes import Node, Prop, Tracker
 
 KINDS = {"number": fb.ColumnKind.Number, "place": fb.ColumnKind.Place, "turn": fb.ColumnKind.Turn, "color": fb.ColumnKind.Color,
          "light": fb.ColumnKind.Light, "whole": fb.ColumnKind.Whole}
@@ -88,22 +88,25 @@ def _rows(values, what: str) -> np.ndarray:
     return a
 
 
-class Table(Node):
+class Table(Tracker):
     """`rows` rows, all that there ever are. `numbers`: the author's own number of each. `step`: flicks from one sample to the
-    next. `along`: seconds along the samples, an expression; None, the scene's time."""
+    next. `time`: seconds along the samples, a number or an expression; None, the scene's time. It is the node's `value`, as a
+    tracker's, which may be animated and read."""
 
     KIND = fb.NodeKind.Table
     READS = True
+    value = Prop(fb.PropertyId.SampleTime, 1)  # seconds along the samples
 
-    def __init__(self, rows: int, *, numbers=None, step: int = 0, along=None, **kw):
+    def __init__(self, rows: int, *, numbers=None, step: int = 0, time=None, **kw):
         global made
         made = True
         super().__init__(**kw)
         self.rows, self.step = int(rows), int(step)
         self.numbers = None if numbers is None else _rows(numbers, "a table's numbers")
-        self.along: Expr | None = None if along is None else lift(along)
         self.columns: tuple[Column, ...] = ()
         self.samples: tuple[Samples, ...] = ()
+        if step:
+            self.value = X.time() if time is None else time
 
     def constant(self, name: str, values, kind: str = "number") -> Column:
         """A column that never changes: an array with a row each."""
@@ -118,7 +121,7 @@ class Table(Node):
 
     def formula(self, name: str, value, kind: str = "number") -> Column:
         """A column worked out at each instant: an expression, or one a component, of `row()`, `number()`, time, what other
-        nodes are, and columns (`read`)."""
+        nodes are, and columns (`cell`)."""
         exprs = tuple(lift(v) for v in (value if isinstance(value, (tuple, list, np.ndarray)) else (value,)))
         return self._with(Column(name, kind, len(exprs), formula=exprs))
 
@@ -157,7 +160,7 @@ class Table(Node):
         """In a formula: the author's number of the row."""
         return X.param(1)
 
-    def read(self, name: str | int, component: int = 0, *, row=None) -> Expr:
+    def cell(self, name: str | int, component: int = 0, *, row=None) -> Expr:
         """A value of the table: of the row that is worked out, in a formula of this table, or of the row nearest to `row`. In
         place of a column's name, ROW is the row itself and NUMBER the author's number of it."""
         if isinstance(name, int):
@@ -170,8 +173,8 @@ class Table(Node):
         return Expr(Op.Column, Type.F64, () if row is None else (X.lift(row),), 0.0, 0, target)
 
     def expressions(self) -> list[Expr]:
-        """Every expression of the table."""
-        return [*([] if self.along is None else [self.along]), *(e for c in self.columns if c.formula for e in c.formula)]
+        """Every expression of its columns."""
+        return [e for c in self.columns if c.formula for e in c.formula]
 
     def copied(self, made: Mapping[int, Node]) -> None:
         """Of a copy: what its formulas read of a table that was copied with it (`made`, by the id of what it is a copy of) is
@@ -195,8 +198,6 @@ class Table(Node):
                 done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, owner)
             return done[id(root)]
 
-        self.along = None if self.along is None else told(self.along)
-
         def moved(c: Column) -> Column:
             formula = c.formula and tuple(told(e) for e in c.formula)
             return replace(c, formula=formula) if formula and any(a is not b for a, b in zip(formula, c.formula, strict=True)) else c
@@ -208,7 +209,7 @@ class Copies(Node):
     """What its children draw, once for each row of `table` that is there (package.fbs Copies). `place`, `turn`, `size`,
     `shown` and `which`: the names of the table's columns that say where a copy stands, how it is turned, how large it is,
     whether it is there and which child it is; None, no column does. A surface below it may have a base_color, metalness,
-    roughness and emission of the copy's row (`table.read(name)`)."""
+    roughness and emission of the copy's row (`table.cell(name)`)."""
 
     KIND = fb.NodeKind.Copies
     NAMES = ("table",)
@@ -313,7 +314,6 @@ def write(emitter, n: Table | Copies) -> tuple[int, int]:
     columns = emitter.vector(fb.TableStartColumnsVector, columns)
     samples = emitter.vector(fb.TableStartSamplesVector, samples)
     numbers = None if n.numbers is None else _row_list(emitter, n.numbers)
-    along = None if n.along is None else emitter.expr_ref((n.along,))
     fb.TableStart(b)
     fb.TableAddRows(b, n.rows)
     if numbers is not None:
@@ -321,6 +321,4 @@ def write(emitter, n: Table | Copies) -> tuple[int, int]:
     fb.TableAddColumns(b, columns)
     fb.TableAddSamples(b, samples)
     fb.TableAddSampleStep(b, n.step)
-    if along is not None:
-        fb.TableAddSampleTime(b, along)
     return n.KIND, fb.TableEnd(b)

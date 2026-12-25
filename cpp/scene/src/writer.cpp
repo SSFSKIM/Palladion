@@ -368,12 +368,19 @@ eval::Mat4 Writer::below(const Scene& sc, std::uint32_t i, std::uint32_t above) 
   return m;
 }
 
+std::vector<double> Writer::along_of(const Scene& sc) const {
+  std::vector<double> out;
+  for (const std::uint32_t t : e_.rows->nodes()) out.push_back(node(sc, t)[P::SampleTime][0]);
+  return out;
+}
+
 Writer::Rows3 Writer::rows3(const Scene& sc, std::uint32_t copies) const {
   const eval::NodePrep::CopiesPrep& c = *prep(copies).copies;
   Rows3 out{copies, {e_.rows, c.places}, nullptr};
   if (c.looks) {
     eval::RowWorking looks(e_.rows, c.looks);
-    looks.step({sc.time, sc.reads});
+    const std::vector<double> along = along_of(sc);
+    looks.step({sc.time, sc.reads, along});
     out.looks = std::make_shared<const eval::RowWork>(looks.done());
   }
   return out;
@@ -404,7 +411,10 @@ void Writer::sections_at(const Scene& sc) {
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
   }
   for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params);
-  for (Rows3& r : rows3_) r.places.step({sc.time, sc.reads});
+  if (!rows3_.empty()) {
+    const std::vector<double> along = along_of(sc);
+    for (Rows3& r : rows3_) r.places.step({sc.time, sc.reads, along});
+  }
   for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));
   for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
   if (shows3_) {

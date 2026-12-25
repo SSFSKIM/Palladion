@@ -17,10 +17,10 @@ from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import at_line
 from palladion.mobject import stepping as _stepping
-from palladion.mobject.handle import Mobject, is_view
+from palladion.mobject.handle import is_view
+from palladion.mobject.samples import AlongSamples, number, short
 from palladion.mobject.stepping import CALL, TRACING
-from palladion.mobject.tracker import ValueTracker
-from palladion.mobject.values import Vector, fold, point
+from palladion.mobject.values import Vector, point
 from palladion.plot.regions import at_base
 from palladion.theme.colors import Color, LiveColor, ManimColor
 
@@ -121,37 +121,32 @@ def _axis(name: str, given, count: int, again: bool, what: str) -> tuple[Axis, n
     except (TypeError, ValueError):
         a = np.zeros(())
     if a.ndim != 1:
-        _refuse(f"Field({name}={_short(given)}): the places along {name} are two numbers or one list.", say)
+        _refuse(f"Field({name}={short(given)}): the places along {name} are two numbers or one list.", say)
     if not len(a) or not np.isfinite(a).all():
-        _refuse(f"Field({name}={_short(given)}): the places along {name} are finite numbers.", say)
+        _refuse(f"Field({name}={short(given)}): the places along {name} are finite numbers.", say)
     if len(a) == 2 and (count != 2 or isinstance(given, (tuple, list))):
         if a[0] == a[1]:
-            _refuse(f"Field({name}={_short(given)}): its first and its last sample lie at two places.", say)
+            _refuse(f"Field({name}={short(given)}): its first and its last sample lie at two places.", say)
         if count == 1 and not again:
-            _refuse(f"Field({name}={_short(given)}): there is one sample along {name}, which lies at one place.", f"Give {name}=[{a[0]:g}].")
+            _refuse(f"Field({name}={short(given)}): there is one sample along {name}, which lies at one place.", f"Give {name}=[{a[0]:g}].")
         return Axis(count, float(a[0]), float((a[1] - a[0]) / (count if again else count - 1)), past), None
     if len(a) != count and not (again and len(a) == count + 1):
-        _refuse(f"Field({name}={_short(given)}): {name} has {len(a)} places, and {what} {count} samples along it.",
+        _refuse(f"Field({name}={short(given)}): {name} has {len(a)} places, and {what} {count} samples along it.",
                 f"The axes are written in the order the array has them. {say}")
     if count == 1:
         return Axis(1, float(a[0]), float(a[1] - a[0]) if len(a) == 2 else 1.0, past), None
     steps = np.diff(a)
     turned = np.flatnonzero(steps * (np.sign(steps[0]) or 1) <= 0)
     if len(turned):
-        _refuse(f"Field({name}={_short(given)}): the places along {name} stand still or turn back after {a[turned[0]]:g}.",
+        _refuse(f"Field({name}={short(given)}): the places along {name} stand still or turn back after {a[turned[0]]:g}.",
                 "Sort them, and the array with them: `i = np.argsort(places)`, `np.take(values, i, axis=...)`.")
     step = float((a[-1] - a[0]) / (len(a) - 1))
     if np.abs(a - (a[0] + step * np.arange(len(a)))).max() <= max(1e-6 * abs(step), 4 * eps * np.abs(a).max()):
         return Axis(count, float(a[0]), step, past), None
     if again and len(a) == count:
-        _refuse(f"Field({name}={_short(given)}, wrap={name!r}): its places are not even, so it is not known where {name} begins again.",
+        _refuse(f"Field({name}={short(given)}, wrap={name!r}): its places are not even, so it is not known where {name} begins again.",
                 f"Give one more place after the last sample's, where {name} begins again.")
     return Axis(count, 0.0, 1.0, past), a
-
-
-def _short(v) -> str:
-    text = repr(v).replace("\n", "")
-    return text if len(text) <= 40 else text[:36] + "...)"
 
 
 def _said_axes(axes: dict) -> str:
@@ -242,27 +237,7 @@ def _index_of(places: np.ndarray, p: Expr, again: bool) -> Expr:
 # -- the author's own ---------------------------------------------------------------------------
 
 def _number(v, what: str):
-    """A place or a moment an author gives: an array of numbers, or an expression, or an array with one among its items."""
-    if isinstance(v, Mobject):
-        is_value = isinstance(v, ValueTracker)
-        _refuse(f"{what} is a number, and {v!r} is {'a ValueTracker' if is_value else 'an object'}.",
-                "Give `tracker.value`." if is_value else "Give its place, `dot.get_x(), dot.get_y()`.")
-    v = fold(v)
-    if isinstance(v, Expr):
-        return v
-    a = np.asarray(v)
-    if a.dtype.kind == "O":
-        items = [fold(x) for x in a.reshape(-1)]
-        if any(isinstance(x, Expr) for x in items) and all(isinstance(x, (Expr, float, int, bool)) for x in items):
-            changing = np.empty(len(items), object)
-            changing[:] = items
-            return changing.reshape(a.shape)
-    try:
-        if a.dtype.kind not in "biufO":
-            raise TypeError
-        return a.astype(float)
-    except (TypeError, ValueError):
-        _refuse(f"{what} is a number, an array of them or a value that changes, not {_short(v)}.", "Give one number along each axis.")
+    return number(v, _refuse, what)
 
 
 def _changes(v) -> bool:
@@ -344,7 +319,7 @@ class Column(FieldColumn):
         return Vector(items).reshape(*shape, *([c.width] if c.width > 1 else []))
 
 
-class Field(Mobject):
+class Field(AlongSamples):
     """Numbers on a regular grid: a map's heights, a plate's temperature, the density of a gas.
 
         relief = P.Field(heights, y=(-90, 90), x=(-180, 180), wrap="x")     # 181 rows of 360 numbers
@@ -368,6 +343,7 @@ class Field(Mobject):
 
     What changes with time is `P.Field.from_samples`."""
 
+    _CODE = "FIELD_INVALID"
     _draws_nothing = ("a field draws nothing by itself: give it to a shader, `P.ShaderEffect(\"map.slang\", \"Relief\", land=field)`, "
                       "or read it, `field(x, y)`")
 
@@ -386,14 +362,15 @@ class Field(Mobject):
         whatever the order of the axes, in their units a second: all columns are then carried along it from one moment to the
         next, where a cloud would else fade out here and come up there. After the last moment it stays.
 
-        `time`: the seconds along the samples, the scene's time where it is left out. It is the field's own quantity: a number, a
-        value (`time=.25*P.time()` for slow motion), `gas.set(time=2)`, `gas.animate.set(time=3)`, and `gas.time` for others to
-        follow. `gas["heat"](0, 0, 0)` is the number at the script's own moment, `gas["heat"](0, 0, 0, at=1.5)` at another."""
+        `time`: the seconds along the samples; left out, the scene's time up to the last of them. It is the field's own quantity:
+        a number, a value (`time=.25*P.time()` for slow motion), `gas.set(time=2)`, `gas.animate.set(time=3)`, and `gas.time` for
+        others to follow. `gas["heat"](0, 0, 0)` is the number at the script's own moment, `gas["heat"](0, 0, 0, at=1.5)` at another."""
         self = cls.__new__(cls)
         self._make(samples, (fps, time), wrap, key, axes)
         return self
 
     def _make(self, values, sampled, wrap, key, axes: dict) -> None:
+        self._refuse_kept([*axes, *(values if isinstance(values, dict) else ())])
         if odd := [n for n in axes if n not in _NAMES or len(n) != 1]:
             _refuse(f"Field({odd[0]}=...): an axis is x, y or z.", "What changes with time is `P.Field.from_samples(fps, samples, "
                     "y=..., x=...)`, moments first in each array." if odd[0] in ("t", "time", "fps") and sampled is None else
@@ -450,8 +427,7 @@ class Field(Mobject):
                 _refuse(f"Field.from_samples: with a velocity among the samples, things are followed along even places, and those along "
                         f"{uneven[0]} are not even.", f"Give all samples at even places along {uneven[0]}, by `np.interp`, or leave the "
                         "velocity out.")
-        node = SampledField(*(made[n][0] for n in names), step=step, time=time if time is None else _seconds(time),
-                            flow=_FLOW if flow else None, key=key, type_name="Field")
+        node = SampledField(*(made[n][0] for n in names), step=step, flow=_FLOW if flow else None, key=key, type_name="Field")
         given_order = list(axes)
         turned = [given_order.index(n) + moments for n in reversed(names)]
         samples = {}
@@ -467,6 +443,8 @@ class Field(Mobject):
         if moments:
             node.sample(samples, count=len(a))
         super().__init__(node)
+        if moments:
+            self._stand(time)
         self._axes, self._places = "".join(names), tuple(made[n][1] for n in names)
 
     # -- reading ----------------------------------------------------------------------------------
@@ -480,7 +458,7 @@ class Field(Mobject):
         if name in names:
             return Column(self, name)
         near = difflib.get_close_matches(name, names, 3, .5) if isinstance(name, str) else []
-        what = f"has no column {name!r}" if isinstance(name, str) else f"has its columns by its name, not {_short(name)}"
+        what = f"has no column {name!r}" if isinstance(name, str) else f"has its columns by its name, not {short(name)}"
         _refuse(f"{self!r} {what}{': near it ' + _and(map(repr, near)) if near else ''}.",
                 f"It has {_and(map(repr, names))}." + ("" if isinstance(name, str) else " At a place it is read as `field(x, y)`."))
 
@@ -513,25 +491,6 @@ class Field(Mobject):
             "PLAY_READ_UNKNOWN", f"{column!r} is read at the script's own moment, and {why}, so the moment is not known here.", *call_site(),
             fix="Say which one is meant, in seconds along the samples: `field(x, y, at=2.5)`.")
 
-    # -- its time ----------------------------------------------------------------------------------
-    _get_tracked, _set_tracked = ValueTracker._get_tracked, ValueTracker._set_tracked
-
-    def _refuse_still(self) -> None:
-        if not self.node.step:
-            _refuse(f"{self!r} stands still and has no time.", "Give the moments, `P.Field.from_samples(fps, samples, ...)`, each array "
-                    "moments first.")
-
-    @property
-    def time(self):
-        """The seconds along its samples, as they are at each instant."""
-        self._refuse_still()
-        return self._get_tracked()[0]
-
-    @time.setter
-    def time(self, value) -> None:
-        self._refuse_still()
-        self._set_tracked((_seconds(value),))
-
     def __repr__(self) -> str:
         axes = []
         for n, a, places in zip(self._axes, self.node.axes, self._places, strict=True):
@@ -540,15 +499,6 @@ class Field(Mobject):
         moments, names = sum(s.count for s in self.node.samples), self.columns()
         return (f"<Field{f' key={self.key!r}' if self.key is not None else ''}{'' if names == [_ONLY] else ' ' + '/'.join(names)}: "
                 f"{', '.join(axes)}{f'; {moments} moments' if moments else ''}>")
-
-
-def _seconds(value):
-    value = _number(value, "a field's time, seconds along its samples,")
-    if isinstance(value, np.ndarray):
-        if value.shape or not np.isfinite(value).all():
-            _refuse("Field(time=...): one finite number of seconds, or a value that changes.", "Give `.25*P.time()`, or a number.")
-        value = float(value)
-    return value
 
 
 def for_shader(value, what: str) -> tuple[Field, FieldColumn] | None:

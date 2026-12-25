@@ -590,6 +590,8 @@ Z = np.zeros((4, 6))
     (lambda: P.Field.from_samples(24, dict(a=np.zeros((2, 4, 6)), velocity=np.zeros((2, 4, 6, 3))), y=(0, 1), x=(0, 1)),
      ["'velocity' has 3 numbers", "along x and y", r"velocity\[\.\.\., :2\]"]),
     (lambda: P.Field.from_samples(24, dict(a=np.zeros((2, 3)), velocity=np.zeros((2, 3))), x=(0, 1, 5)), ["velocity", "x are not even"]),
+    (lambda: P.Field(dict(source=np.zeros(3)), x=(0, 1)), ["'source' is no name of a column", "where its numbers come from"]),
+    (lambda: P.Field(np.zeros(3), x=(0, 1), unit="K"), ["kept to say what its numbers are counted in", "not take yet"]),
 ])
 def test_what_cannot_be_is_refused_at_its_line(line, says):
     with refuses(*says):

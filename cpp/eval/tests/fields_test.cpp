@@ -174,7 +174,7 @@ TEST(Fields, WhatDoesNotHoldTogetherIsRefusedByName) {
          s.grid_of(f).samples[0]->rows = std::make_unique<S::ResourceRef>(s.ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
        }},
       {"lies under a SampledField", [](Package& s, U f) { s.group(f); }},
-      {"is a SampledField's", [](Package& s, U) { s.base(s.group(), P::SampleTime, constant({1})); }},
+      {"is a Table's or a SampledField's", [](Package& s, U) { s.base(s.group(), P::SampleTime, constant({1})); }},
   };
   for (const Case& c : cases) {
     Package s;

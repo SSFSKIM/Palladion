@@ -52,5 +52,7 @@
 # 59: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
-version = 59
+# 60: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
+#     of its own (Table.sample_time).
+version = 60
 fingerprint = "6c8709a0c491704582a24a99b2149a9eb888c762a5d27fcfef538ede2dbd3df9"

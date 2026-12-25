@@ -14,7 +14,6 @@ from palladion import expr as X
 from palladion.ir import schema_fb as fb
 
 from . import tables
-from .nodes import Prop, Tracker
 from .timing import FLICKS_PER_SECOND
 
 PAST = {"edge": fb.Spread.Pad, "mirror": fb.Spread.Reflect, "repeat": fb.Spread.Repeat}
@@ -61,27 +60,21 @@ class FieldColumn:
         return X.Expr(X.Op.Field, X.Type.F64, (*map(X.lift, place), X.lift(moment)), 0.0, 0, target)
 
 
-class SampledField(tables.Table, Tracker):
+class SampledField(tables.Table):
     """`axes`: 1 to 3, x first, along which the values follow one another: an array of a column is z by y by x (by its width),
     and one of samples has the count of them before that. `step`: flicks from one sample to the next. `time`: seconds along
-    the samples, a number or an expression; left out, the scene's time. It is the node's `value`, as a tracker's, which may be
-    animated and read. `flow`: the name of the sampled column that says
-    how fast the stuff moves along each axis, in its units a second."""
+    the samples, as a table's. `flow`: the name of the sampled column that says how fast the stuff moves along each axis, in its
+    units a second."""
 
     KIND = fb.NodeKind.SampledField
-    value = Prop(fb.PropertyId.SampleTime, 1)  # seconds along the samples
-    read = Tracker.read  # of its properties, as any node's: a table's reads a row
-
     def __init__(self, *axes: Axis, step: int = 0, time=None, flow: str | None = None, **kw):
         if not 1 <= len(axes) <= 3:
             raise ValueError(f"a grid has 1 to 3 axes, not {len(axes)}")
         for a in axes:
             if a.count < 1 or a.past not in PAST:
                 raise ValueError(f"{a!r}: one sample at least, and past the ends one of {', '.join(PAST)}")
-        super().__init__(math.prod(a.count for a in axes), step=step, **kw)
+        super().__init__(math.prod(a.count for a in axes), step=step, time=time, **kw)
         self.axes, self.flow = tuple(axes), flow
-        if step:
-            self.value = X.time() if time is None else time
 
     @property
     def shape(self) -> tuple[int, ...]:
@@ -113,8 +106,6 @@ class SampledField(tables.Table, Tracker):
 
     def formula(self, name, value, kind="number"):
         raise TypeError("a grid's columns are arrays; a formula reads the field, and is not in it")
-
-    read = Tracker.read  # of its properties, as any node's: a table's reads a row
 
     def sample(self, values: Mapping[str, Sequence], *, count: int = 1) -> None:
         """The next `count` samples of every sampled column, by name, each an array of `count` grids; of one, the grid

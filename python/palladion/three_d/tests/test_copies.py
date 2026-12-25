@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion.core.tests.test_lights import package
 from palladion.core.tests.test_paints import kind_of, nodes_of
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -20,8 +21,9 @@ def columns(rows) -> dict:
 
 
 def value(e, t: float = 0.0) -> float:
-    """An expression at a moment."""
-    return float(X.replace_leaves((e,), lambda x: X.const(t) if x.op == X.Op.Time else None)[0])
+    """An expression at a moment, each table where it stands from the start."""
+    stood = X.replace_leaves((e,), lambda x: X.lift(x.owner.node.base("value")) if x.op == X.Op.Read else None)
+    return float(X.replace_leaves(stood, lambda x: X.const(t) if x.op == X.Op.Time else None)[0])
 
 
 def refused(code: str, match: str):
@@ -102,6 +104,41 @@ def test_samples_are_read_between_moments_and_kept_where_a_row_is_gone() -> None
     assert value(round_[1].turn[2], .3) == pytest.approx(np.sin(.5))
     with refused("TABLE_INVALID", "disagree"):
         P.Rows.from_samples(2, dict(place=at, size=np.zeros((3, 2))))
+
+
+def test_where_rows_stand_along_their_samples_is_set_animated_and_followed() -> None:
+    at = np.arange(4.)[:, None, None] * np.array([[1., 0, 0], [0, 2, 0]])
+    birds, x = P.Rows.from_samples(1, dict(place=at)), P.ValueTracker(.5)
+    field = P.Copies(P.Cube(1), birds)
+    s = P.Scene(fps=10)
+    s.add(field, P.Dot([birds.time, birds[0].place[0], 0]))
+    s.play(birds.animate.set(time=3), x.animate.set_value(1))
+    birds.time = x.value
+    s.play(birds.animate.set(time=0))
+    s.wait(1)
+    assert value(X.lift(birds[1].place[1]), 2) == 4 and value(P.Rows.from_samples(1, dict(place=at), time=1.5)[0].place[0]) == 1.5
+    got = nodes_of(s)
+    kinds = [n.KindType() for n in got]
+    assert kinds.count(fb.NodeKind.Table) == 1
+    comp = package(s).Composition()
+    tracks = [comp.Tracks(i) for i in range(comp.TracksLength())]
+    assert [t.ClipsLength() for t in tracks if t.Node() == kinds.index(fb.NodeKind.Table) and t.Property() == fb.PropertyId.SampleTime] == [3]
+    again = field.copy()
+    assert again.rows is birds and again.node.table is birds.node  # it shows the same rows
+    own = birds.copy()
+    own.time = 2
+    assert own.node is not birds.node and P.Copies(P.Cube(1), own).node.table is own.node
+    still = P.Rows(place=AT)
+    with refused("TABLE_INVALID", "stands still and has no time"):
+        still.time = 1
+    with refused("TABLE_INVALID", "one finite number of seconds"):
+        birds.time = np.nan
+    with pytest.raises(TypeError, match="rows draw nothing by themselves"):
+        s.play(P.FadeIn(birds))
+    for given in (lambda: P.Rows(place=AT, source="a survey"), lambda: P.Rows.from_samples(1, dict(place=at, unit=at)),
+                  lambda: P.Rows(3, unit=lambda r: r.number)):
+        with refused("TABLE_INVALID", "is no name of a column. It is kept to say"):
+            given()
 
 
 def test_copies_are_one_node_that_names_its_table() -> None:
