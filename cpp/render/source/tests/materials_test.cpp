@@ -111,6 +111,16 @@ struct ReachedThrough : IPaintedSurface {
     static const uint lamps = 0u;
     static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(Reached.seen(light)).withOpacity(1.0); }
 };
+// Red without the lamp and green with it; blue where it is seen in part.
+struct Halves : IPaintedSurface {
+    struct Params { float least; };
+    static const uint reads = 0u;
+    static const uint lamps = 1u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const float some = step(light.lamps[0].arrives, p.least, 0.0), all = step(light.lamps[0].arrives, 1.0 - p.least, 0.0);
+        return shown(float3(1.0 - some, all, some - all));
+    }
+};
 // Green before a lamp that shines the other way.
 struct Behind : IPaintedSurface {
     struct Params { float least; };
@@ -853,6 +863,37 @@ TEST_F(Materials, AsMuchArrivesAtWhatLetsLightThrough) {
       EXPECT_GT(dark, 100u);
     }
   }
+}
+
+TEST_F(Materials, AShadowThatGoesPastIsSmearedInItsOwnTones) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
+  // A card high over the floor goes a dozen pixels within the shutter, before a narrow sun. Of the time that a place is under it the
+  // floor is red there and the rest of it green; a mean of the light would be a blue that was there at no moment.
+  Ask ask{.moves = true, .steps = 4, .frames = 2, .two_views = true};
+  ask.more = [](eval::test::Package& s, U, U) {
+    U sun = 0;
+    for (U n = 0; n < s.pkg->composition->nodes.size(); ++n)
+      if (auto* light = s.pkg->composition->nodes[n]->kind.AsLight()) light->casts_shadows = true, sun = n;
+    const U shader = s.shader(At::PaintedSurface, "Halves", kLook);
+    s.shader_of(shader).lamps = {sun};
+    s.shader_value(shader, "least", {0.25});
+    for (const auto& n : s.pkg->composition->nodes)
+      if (auto* of = n->kind.AsSurface(); of && of->shader == 0xFFFFFFFFu) of->shader = shader;
+    const U over = s.mesh(0);
+    s.resources.back() = card_mesh();
+    s.pkg->composition->nodes[over]->kind.AsSurface()->double_sided = true;
+    s.tween(over, P::Translation, s.t().root, constant({-0.8, -1.4, 1.2}), constant({0.8, -1.4, 1.2})), s.base(over, P::Scale, constant({0.3, 0.3, 0.3}));
+  };
+  Pictures out;
+  ASSERT_NO_FATAL_FAILURE(draw(ask, out));
+  std::size_t smeared = 0, between = 0;
+  for (std::size_t k = 0, each = out.at(0).size() / (kWide * kHigh); k + 2 < out[0].size(); k += each) {
+    const std::uint8_t* c = out[0].data() + k;
+    smeared += c[0] > 80 && c[1] > 80, between += c[2] > 110;  // what stands about has edges of its own, and a mesh's look some blue
+  }
+  std::printf("[materials] %zu pixels go from red to green, %zu show what lies between\n", smeared, between);
+  EXPECT_GT(smeared, 150u);
+  EXPECT_LT(between, smeared / 10);
 }
 
 TEST_F(Materials, AMarkHasOneLightFromEdgeToEdge) {

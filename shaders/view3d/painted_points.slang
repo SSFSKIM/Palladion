@@ -122,8 +122,8 @@ Varied variedAt(Lit* lit, ShareChanges* c, int2 p, Surface s, LitSpot spot) {
 }
 // What arrives while the varied lamp gives `at` of the way from its least to its greatest, `low` being what does at the least. Of a
 // `turning` one all that goes through its share changes as much from a pixel to the next as it does within the shutter: a step over it
-// is then the mean of what it is meanwhile. (By a quarter more, since step() goes over by a smoothstep and not evenly.)
-Amount goneBy(Amount low, Amount more, float at, bool turning, float2 way) { return Amount(low.value + more.value * at, low.slope + more.slope * at + (turning ? way * (1.25 * more.value) : 0.0)); }
+// is then the mean of what it is meanwhile.
+Amount goneBy(Amount low, Amount more, float at, bool turning, float2 way) { return Amount(low.value + more.value * at, low.slope + more.slope * at + (turning ? way * more.value : 0.0)); }
 Arriving goneBy(Arriving low, Varied v, float at, bool turning, float2 way) {
     Arriving o = low;
     o.together = goneBy(low.together, v.together, at, turning, way), o.shine = goneBy(low.shine, v.shine, at, turning, way);
