@@ -449,6 +449,7 @@ struct Worker::State {
   bool stretch_bound = true;
   bool formulas = true;
   bool memo_gate = true;
+  double layer_least = 0;
   eval::FormulaTable table;             // the formulas' values at the instants expected
   std::vector<std::int64_t> expected;   // those instants
 
@@ -470,7 +471,7 @@ struct Worker::State {
   State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
       : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o),
         time_steps(options.time_steps), stretch_bound(options.stretch_bound), formulas(options.formulas),
-        memo_gate(options.memo_gate) {
+        memo_gate(options.memo_gate), layer_least(options.layer_least) {
     memos.geometry.bound(options.memo_entries, options.memo_bytes);
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
     memos.cut.bound(options.memo_entries, options.memo_bytes);
@@ -1073,7 +1074,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     if (s.pictures.size() < o.picture_slots) s.pictures.resize(o.picture_slots);
     ctx.pictures = s.pictures;
     ctx.inline_guess = &s.inline_guess;
-    if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o);
+    if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o, s.layer_least);
     if (layers) s.layers->under(shutter), ctx.layers = s.layers.get();
     if (stand && stand->any()) ctx.stand = &*stand;
     ctx.opens = stand ? stand->opens() : ev.grid().frame_start(frame);

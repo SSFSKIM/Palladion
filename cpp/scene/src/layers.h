@@ -47,12 +47,17 @@ struct LayerTimes {
 
 /// The pictures of a layer: more than one where its draws lie deep, for whoever draws one keeps a bounded list a tile.
 struct LayerPictures {
+  /// What drawing it takes, in readings of a layer that covers the frame: for each part of a frame that `area` and `soft`,
+  /// in units of its space, cover, and besides.
   struct Draw {
-    float area = 0, work = 0;  // of its box, in units of its space; what its outline costs, in draws that cover a frame
+    float area = 0, each = 0;            // of its box
+    float soft = 0, soft_each = 0;       // of the band that its outline's softness covers
+    float work = 0;
   };
   std::vector<std::shared_ptr<const PictureContent>> contents;  // the lowest first
   std::vector<SoftPaint> paints;
   std::vector<Draw> draws;  // of all of them
+  double worth(double grown) const;  // `grown`: what a unit's square covers of the frame
 };
 
 /// Those made for a scene's frames lately, by what they are made from. Any thread.
@@ -80,10 +85,11 @@ class SharedLayers {
 class LayerRule {
  public:
   static constexpr std::int64_t kReach = 12;     // frames that pay for the making
-  static constexpr double kLeast = 2;            // of LayerPictures::Draw's work, that pays for a read
+  static constexpr double kLeastSeen = 1.2;      // the same of a layer in the world, which is a picture and read whoever draws it
   static constexpr double kDeepest = 48;         // draws over one another in one picture, at the deepest place of it
 
-  explicit LayerRule(const OpenedScene::Impl& o);
+  /// `least`: WorkerOptions::layer_least.
+  LayerRule(const OpenedScene::Impl& o, double least);
 
   /// The shutter of the frames to come: said before the first.
   void under(const eval::Shutter& shutter);
@@ -151,6 +157,7 @@ class LayerRule {
   const EvalImpl& e_;
   const LayerTimes& times_;
   SharedLayers& shared_;
+  double least_;
   eval::Shutter shutter_;
   std::vector<Held> links_, sizes_, groups_, cards_;
   std::vector<std::array<Held, 2>> world_;  // by LayerTimes::world: content, size

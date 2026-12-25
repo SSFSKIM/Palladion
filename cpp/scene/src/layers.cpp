@@ -55,9 +55,33 @@ void own(std::shared_ptr<const T>& p) {  // what lies in a frame's block is that
   if (p && p.use_count() == 0) p = std::make_shared<const T>(*p);
 }
 
+/// Measured on an L4 at 1080p, where reading a layer that covers the frame takes 0.057 ms: 216 forms of each kind of paint in
+/// a pan, the overlay's passes and what the processor's 13 threads take for them (2026-12-23-n5-kept-layers-design.md, "What
+/// is worth keeping"). `scale`: of its geometry's own units.
+LayerPictures::Draw cost_of(const Draw2& d, const std::array<double, 4>& box, double area, std::size_t verbs, double scale) {
+  LayerPictures::Draw out;
+  if (!std::isfinite(area)) return out;
+  out.area = float(area), out.each = d.geometry.kind == GeometryRef::Kind::Whole ? .9f : d.form ? 4.f : d.field || d.picture ? 1.f : .6f;
+  out.work = float(verbs) * (d.stroke ? .3e-3f : .15e-3f) + (d.form ? .07f : 0);
+  if (d.edge) {
+    double widest = d.edge->places.empty() ? 1 : 0;
+    for (const EdgePlace& p : d.edge->places) widest = std::max(widest, p.softness);
+    const double band = 2 * ((box[2] - box[0]) + (box[3] - box[1])) * std::max(d.edge->softness, 0.) * widest * scale;
+    out.soft = float(std::min(band, area)), out.soft_each = d.edge->grain.strength > 0 ? 11 : 7;
+    out.work += .14f;
+  }
+  return out;
+}
+
 Stretch both(const Stretch& a, const Stretch& b) { return {std::max(a.first, b.first), std::min(a.end, b.end)}; }
 
 }  // namespace
+
+double LayerPictures::worth(double grown) const {
+  double out = 0;
+  for (const Draw& d : draws) out += std::min(1., double(d.area) * grown) * d.each + std::min(1., double(d.soft) * grown) * d.soft_each + d.work;
+  return out;
+}
 
 LayerTimes::LayerTimes(const OpenedScene::Impl& o) {
   const EvalImpl& e = *o.e;
@@ -110,8 +134,8 @@ std::shared_ptr<const LayerPictures> SharedLayers::put(const Key& key, std::shar
   return entry.made;
 }
 
-LayerRule::LayerRule(const OpenedScene::Impl& o)
-    : o_(o), e_(*o.e), times_((o.make_layers(), *o.layer_times_made)), shared_(*o.shared_layers_made) {}
+LayerRule::LayerRule(const OpenedScene::Impl& o, double least)
+    : o_(o), e_(*o.e), times_((o.make_layers(), *o.layer_times_made)), shared_(*o.shared_layers_made), least_(least) {}
 
 std::int32_t LayerRule::outermost(std::uint32_t node, std::int32_t stop) const {
   std::int32_t g = e_.grouped.empty() ? -1 : e_.group_of[node];
@@ -289,7 +313,7 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
       const auto& path = d->geometry.path;
       const auto* data = e_.nodes[l.node].path_data;
       const std::size_t verbs = path ? path->verbs.size() : data && data->verbs() ? data->verbs()->size() : 32;
-      made->draws.push_back({std::isfinite(area) ? float(area) : 0, float(verbs) / 1000 * (d->stroke ? 2 : 1)});
+      made->draws.push_back(cost_of(*d, box, area, verbs, std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]))));
     }
   }
   // By cells of the layer, how many draws of the picture lie over each.
@@ -402,10 +426,8 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
   // Several lie over one another as pictures do, by Normal alone.
   if (pictures->paints.size() > 1 && blends(all, step, outside(node))) return nullptr;
   const Affine2d& m = seen.seen[seen.seen.size() / 2].transform;
-  double worth = 0;
-  for (const LayerPictures::Draw& d : pictures->draws)
-    worth += std::min(1., double(d.area) * std::fabs(m[0] * m[3] - m[1] * m[2]) / (e_.frame_size[0] * e_.frame_size[1])) + d.work;
-  if (!(seen.blur > 0) && seen.seen.size() == 1 && worth < kLeast * double(pictures->paints.size())) return nullptr;
+  const double worth = pictures->worth(std::fabs(m[0] * m[3] - m[1] * m[2]) / (e_.frame_size[0] * e_.frame_size[1]));
+  if (!(seen.blur > 0) && seen.seen.size() == 1 && worth < kLeastSeen * double(pictures->paints.size())) return nullptr;
   auto made = std::make_shared<std::vector<Draw2>>();
   for (const SoftPaint& paint : pictures->paints) {
     Draw2 d;
@@ -495,9 +517,7 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
     const Affine2d shown = in_view ? composed_affine(step->header->transform, place) : place;
     if (!reads_kept(shown) || (leans(turned) && std::ranges::any_of(nodes, [&](const Listed& l) { return deep(relative(sc, l.node, space)); }))) continue;
     const double grown = std::fabs(shown[0] * shown[3] - shown[1] * shown[2]) / frame_area;
-    double worth = 0;
-    for (const LayerPictures::Draw& d : pictures->draws) worth += std::min(1., double(d.area) * grown) + d.work;
-    if (worth < kLeast * double(pictures->contents.size())) continue;
+    if (pictures->worth(grown) < least_ * double(pictures->contents.size())) continue;
     if (!made) made = std::make_shared<std::vector<Draw2>>();
     instead.push_back({r.first, r.end, made->size(), pictures->paints.size()});
     for (const SoftPaint& paint : pictures->paints) {
