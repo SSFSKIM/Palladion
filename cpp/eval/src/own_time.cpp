@@ -281,6 +281,11 @@ bool SceneEvaluator::Impl::prepare_domains(
         auto other = std::make_shared<PaintPrep>(*use);
         other->seen_from = c;
         other->further_in = in;
+        if (use->base) {  // one with the light that lies on it
+          auto under = std::make_shared<PaintPrep>(*use->base);
+          under->seen_from = c, under->further_in = in;
+          other->base = std::move(under);
+        }
         own = std::move(other);
       }
       made_of.emplace_back(use, own);

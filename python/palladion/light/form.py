@@ -252,33 +252,26 @@ def _doubled(way: tuple) -> tuple:
 #: What a lamp's colour and the colour of the shade are unless said. The painter's own palettes give this shade, and a lamp a
 #: little redder, "#ffcebe".
 LAMP, SHADE = "#ffd0a0", "#463e73"
+#: How a lamp shines on a colour (package.fbs FormLight strength, power, sheen): in the seam where light turns, in light, in hot
+#: light, and a second lamp's, whose thin edge (`rim`) is a little brighter. The sheen lies on what is not nearly black: an eye stays
+#: the darkest thing there is.
+ON_BASE = {"seam": (.42, 2.06, .08), "light": (.9, 1.0, .08), "hot": (2.112, 1.7, .13636), "other": (.7, 1.0, .5), "rim": (.98, .95, .54)}
+SHADE_SHEEN = .16
 
 
-def _linear(c):
-    if isinstance(c, Expr):
-        return X.where(c <= .04045, c / 12.92, ((X.maximum(c, 0.0) + .055) / 1.055) ** 2.4)
-    return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+def _light_of(c):
+    return X.where(c <= .04045, c / 12.92, ((X.maximum(c, 0.0) + .055) / 1.055) ** 2.4)
 
 
-def _encoded(v):
-    if isinstance(v, Expr):
-        v = X.minimum(X.maximum(v, 0.0), 1.0)
-        return X.where(v <= .0031308, 12.92 * v, 1.055 * X.maximum(v, 1e-9) ** (1 / 2.4) - .055)
-    v = min(max(v, 0.0), 1.0)
-    return 12.92 * v if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055
+def _code_of(v):
+    v = X.minimum(X.maximum(v, 0.0), 1.0)
+    return X.where(v <= .0031308, 12.92 * v, 1.055 * X.maximum(v, 1e-9) ** (1 / 2.4) - .055)
 
 
-def colours(base, lamp, shade) -> dict:
-    """What a lamp makes of a colour: its shade, the seam where light turns, light, hot light, and the light of a second lamp of
-    that colour. All are encoded sRGB, numbers or expressions."""
-    b, e, a = ([_linear(c) for c in tuple(v)[:3]] for v in (base, lamp, shade))
-    # A lamp on a colour with a little sheen, of which what is nearly black has none: an eye stays the darkest thing there is.
-    s = X.minimum((.2126 * b[0] + .7152 * b[1] + .0722 * b[2]) / .05, 1.0) if any(isinstance(v, Expr) for v in b) else \
-        min((.2126 * b[0] + .7152 * b[1] + .0722 * b[2]) / .05, 1.0)
-    s = s ** 1.8
-    out = {"shade": [q * (c + .16 * s) for q, c in zip(a, b)],
-           "seam": [.42 * q ** 2.06 * (c + .08 * s) for q, c in zip(e, b)],
-           "light": [.9 * q * (c + .08 * s) for q, c in zip(e, b)],
-           "hot": [2.4 * q ** 1.7 * (.88 * c + .12 * s) for q, c in zip(e, b)],
-           "other": [.7 * q * (c + .5 * s) for q, c in zip(e, b)]}
-    return {k: tuple(map(_encoded, v)) for k, v in out.items()}
+def shone_on(color, lamp, by: tuple) -> tuple:
+    """A lamp's light on a colour, as the renderer has it for a light that is `on_base` (package.fbs FormPaint): for one on a
+    colour that isn't what lies under it."""
+    b, e = ([_light_of(X.const(c) if not isinstance(c, Expr) else c) for c in tuple(v)[:3]] for v in (color, lamp))
+    strength, power, sheen = by
+    s = X.minimum(20 * (.2126 * b[0] + .7152 * b[1] + .0722 * b[2]), 1.0) ** 2
+    return tuple(_code_of(strength * q ** power * (c + sheen * s)) for q, c in zip(e, b))

@@ -1069,7 +1069,7 @@ bool Preparer::paints(std::uint32_t i) {
     return true;
   };
   // `rest`: the net of the drawing that paints with it.
-  const auto of = [&](const S::PaintUse* use, std::uint32_t rest = kNone) -> std::shared_ptr<const NodePrep::PaintPrep> {
+  const auto of = [&](this const auto& self, const S::PaintUse* use, std::uint32_t rest = kNone) -> std::shared_ptr<const NodePrep::PaintPrep> {
     if (!use) return nullptr;
     const S::Node& def = *comp_->nodes()->Get(use->node());
     auto out = std::make_shared<NodePrep::PaintPrep>();
@@ -1121,10 +1121,12 @@ bool Preparer::paints(std::uint32_t i) {
         out->sets.push_back(at), f.sets.push_back(s);
       }
       if (const auto* grain = g->grain(); grain && g->grain_strength() != 0) {
-        const auto* data = held(comp_->nodes()->Get(grain->node())->kind_as_ImagePaint()->data(), grain->node(), &f.grain, image_data_problem);
+        const auto* image = comp_->nodes()->Get(grain->node())->kind_as_ImagePaint();
+        const auto* data = held(image->data(), grain->node(), &f.grain, image_numbers_problem);
         if (!data) return nullptr;
         if (const auto* m = grain->place()) std::copy_n(m->m()->data(), 6, f.grain_place.begin());
         f.grain_size = {data->width(), data->height()};
+        f.grain_u = image->wrap_u(), f.grain_v = image->wrap_v();
         f.grain_strength = g->grain_strength();
       }
     }
@@ -1150,15 +1152,19 @@ bool Preparer::paints(std::uint32_t i) {
         NodePrep::PaintPrep::LightPrep& one = out->lights.emplace_back();
         one.node = at, one.lamp = l->lamp();
         one.common = lit_above(i, l->lamp(), [&](std::uint32_t m) { return e_.nodes[m].parent; });
+        one.apart = lie_apart(*comp_, i, l->lamp());
         one.stops = e_.nodes[l->stops()].children;
         one.light.interpolation = l->interpolation(), one.light.premultiplied = l->premultiplied(), one.light.add = l->add();
         one.light.far = comp_->nodes()->Get(l->lamp())->kind_as_FormLamp()->kind() == S::FormLampKind::Far;
         one.light.from = l->from(), one.light.to = l->to(), one.light.cut = l->cut();
         one.light.rim_from = l->rim_from(), one.light.rim_to = l->rim_to(), one.light.grain = l->grain();
+        one.light.on_base = l->on_base(), one.light.sheen = l->sheen(), one.strength = l->strength(), one.power = l->power();
       }
+      out->lit.shade_sheen = g->shade_sheen();
+      if (g->base() && !(out->base = self(g->base(), rest))) return nullptr;
       if (const auto* strokes = g->strokes()) {
         const auto* image = comp_->nodes()->Get(strokes->node())->kind_as_ImagePaint();
-        const auto* data = held(image->data(), strokes->node(), &out->lit.strokes, strokes_problem);
+        const auto* data = held(image->data(), strokes->node(), &out->lit.strokes, image_numbers_problem);
         if (!data) return nullptr;
         if (const auto* m = strokes->place()) std::copy_n(m->m()->data(), 6, out->lit.strokes_place.begin());
         out->lit.strokes_size = {data->width(), data->height()};
@@ -2868,6 +2874,10 @@ EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPr
   return g;
 }
 
+// Linear light of an sRGB-encoded value and back.
+double light_of(double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); }
+double code_of(double v) { return v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055; }
+
 double unit_value(double v) { return v >= 0 ? std::min(v, 1.0) : v < 0 ? 0.0 : v; }  // a NaN stays one, and is refused
 
 /// A StopList's stops as they stand, places in [0, 1] and never falling, colours held in their range.
@@ -2886,8 +2896,11 @@ std::vector<EvaluatedPaint::Stop> stops_now(std::span<const std::uint32_t> nodes
   return out;
 }
 
+EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& user, const StepScene& scene);
+
 /// The light of a form as `user` paints with it (package.fbs FormPaint).
-EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, std::uint32_t user, const StepScene& scene) {
+/// `drawn`: that node as the frame has it, in whose box what lies under the lights may lie.
+EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, std::uint32_t user, const EvaluatedNode& drawn, const StepScene& scene) {
   using P = S::PropertyId;
   EvaluatedPaint g;
   const EvaluatedNode& def = scene.node(use.node);
@@ -2898,6 +2911,9 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
   const double own = use.place[0] * use.place[3] - use.place[1] * use.place[2];
   if (own == 0) return g;
   EvaluatedPaint::Form f = use.lit;
+  if (use.base) f.base = std::make_shared<const EvaluatedPaint>(gradient_of(*use.base, drawn, scene)), f.base_at_rest = use.base->rest != 0xFFFFFFFFu;
+  const auto lights = [](const auto& v) { return std::array{light_of(unit_value(v[0])), light_of(unit_value(v[1])), light_of(unit_value(v[2]))}; };
+  f.shade = lights(def[P::Shade]);
   const EvaluatedNode& form = scene.node(use.form);
   f.marks = form.geometry.path;
   f.melt = std::max(form[P::FormMelt][0], 0.0);
@@ -2918,43 +2934,48 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
     l.at = light[P::LightAt][0], l.softness = std::max(light[P::LightSoftness][0], 0.0);
     l.gain = light[P::LightGain][0] * lamp[P::LightGain][0], l.reach = std::max(lamp[P::LampReach][0], 0.0);
     finite = finite && std::isfinite(light[P::LightSoftness][0]) && std::isfinite(lamp[P::LampReach][0]);
-    // The lamp and the user under the node above both; then into the user, and into the form's space.
-    const std::uint32_t frame = prep.common < 0 ? kWorldFrame : std::uint32_t(prep.common);
-    const std::array<double, 6> u = affine2(e.relative(scene, user, frame, {})), s = affine2(e.relative(scene, prep.lamp, frame, {}));
-    const double det = u[0] * u[3] - u[1] * u[2];
-    if (det == 0) return g;
-    const auto into = [&](double x, double y) {
-      const double a = (u[3] * x - u[2] * y) / det, b = (u[0] * y - u[1] * x) / det;
-      return std::array{(use.place[3] * a - use.place[2] * b) / own, (use.place[0] * b - use.place[1] * a) / own};
-    };
-    // What a length of the frame is there.
-    const double shrink = 1 / std::sqrt(std::fabs(det * own));
-    const auto side = [](const Mat4& m) { return std::sqrt(std::fabs(m[0] * m[5] - m[1] * m[4])); };
+    // In the user's space, then in the form's, where a length is `shrink` times as long.
+    const auto [at, unit] = e.lamp_in(prep.lamp, l.far, user, prep.apart ? std::nullopt : std::optional(prep.common), scene);
+    const auto into = [&](double x, double y) { return std::array{(use.place[3] * x - use.place[2] * y) / own, (use.place[0] * y - use.place[1] * x) / own}; };
+    const double shrink = 1 / std::sqrt(std::fabs(own));
     if (l.far) {
-      const auto& d = lamp[P::Translation];
-      const std::int32_t up = e.nodes[prep.lamp].parent;  // in whose coordinates the direction is
-      std::array<double, 6> m{1, 0, 0, 1, 0, 0};
-      if (up != prep.common) m = affine2(e.relative(scene, std::uint32_t(up), frame, {}));
-      const double unit = std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2])) * shrink;
-      const auto to = into(m[0] * d[0] + m[2] * d[1], m[1] * d[0] + m[3] * d[1]);
-      l.lamp = {to[0] / unit, to[1] / unit, d[2]};
+      const auto to = into(at[0], at[1]);
+      l.lamp = {to[0] / shrink, to[1] / shrink, at[2]};
     } else {
-      double height = 0;  // over the frame, by what each node adds in the units of the one above it
-      for (std::int32_t m = std::int32_t(prep.lamp); m != prep.common; m = e.nodes[std::size_t(m)].parent) {
-        const Mat4 local = e.local_in(scene, std::uint32_t(m));
-        height = height * side(local) + local[14];
-      }
-      const auto to = into(s[4] - u[4], s[5] - u[5]);
-      l.lamp = {to[0] - (use.place[3] * use.place[4] - use.place[2] * use.place[5]) / own,
-                to[1] - (use.place[0] * use.place[5] - use.place[1] * use.place[4]) / own, height * shrink};
+      const auto to = into(at[0] - use.place[4], at[1] - use.place[5]);
+      l.lamp = {to[0], to[1], at[2] * shrink};
       const bool falls = l.reach > 0;
-      l.reach *= std::sqrt(std::fabs(s[0] * s[3] - s[1] * s[2])) * shrink;
+      l.reach *= unit * shrink;
       if (falls && l.reach == 0) l.gain = 0;  // a lamp grown from nothing: its light reaches nowhere, not everywhere
     }
     for (const double v : {l.lamp[0], l.lamp[1], l.lamp[2], l.at, l.softness, l.gain, l.reach}) finite = finite && std::isfinite(v);
+    if (l.on_base) {
+      const auto own = lights(lamp[P::FillColor]);
+      for (std::size_t k = 0; k < 3; ++k) l.factor[k] = prep.strength * std::pow(own[k], prep.power);
+    }
     f.lights.push_back(std::move(l));
   }
-  if (!finite) return g;
+  const bool any = std::any_of(f.lights.begin(), f.lights.end(), [](const auto& l) { return l.on_base; });
+  if (!f.base && any && g.color[3] != 1) {  // such a light keeps to what the colour covers
+    f.base = std::make_shared<const EvaluatedPaint>(EvaluatedPaint{.kind = EvaluatedPaint::Kind::Solid, .color = {g.color[0], g.color[1], g.color[2], 1}});
+  } else if (!f.base && (any || f.shade != std::array<double, 3>{1, 1, 1} || f.shade_sheen != 0)) {  // one colour: all of them now
+    const auto b = lights(g.color);
+    const double y = std::min(20 * (.2126 * b[0] + .7152 * b[1] + .0722 * b[2]), 1.0), s = y * y;
+    const auto of = [&](double* to, const std::array<double, 3>& factor, double sheen) {
+      for (std::size_t k = 0; k < 3; ++k) to[k] = code_of(std::min(factor[k] * (b[k] + sheen * s), 1.0));
+    };
+    of(g.color.data(), f.shade, f.shade_sheen);
+    for (EvaluatedPaint::FormLight& l : f.lights) {
+      if (!l.on_base) continue;
+      for (EvaluatedPaint::Stop& stop : l.stops) of(stop.color.data(), l.factor, l.sheen);
+      l.on_base = false;
+    }
+  }
+  if (!finite) {
+    if (!f.base) return g;
+    f.marks = std::make_shared<const EvaluatedPath>(), f.pieces = std::make_shared<const std::vector<EvaluatedPaint::FormPiece>>();
+    f.melt = 0, f.lights.clear();
+  }
   g.kind = EvaluatedPaint::Kind::Form;
   g.form = std::make_shared<const EvaluatedPaint::Form>(std::move(f));
   return g;
@@ -3058,7 +3079,7 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
   // What a paint takes is as it stands at its user's time (own_time.h): this scene's, or that of a view of it.
   const auto from = [&](const PaintPrep& use, const StepScene& taken) {
     EvaluatedPaint g = use.soft                  ? picture_of(e, use, i, scene, taken)
-                       : use.form != 0xFFFFFFFFu ? lit_form(e, use, i, taken)
+                       : use.form != 0xFFFFFFFFu ? lit_form(e, use, i, n, taken)
                                                  : gradient_of(use, n, taken);
     if (use.rest != 0xFFFFFFFFu && g.kind != EvaluatedPaint::Kind::None && g.kind != EvaluatedPaint::Kind::Solid)  // one colour lies alike everywhere
       g.net = e.nodes[use.rest].net, g.corners = taken.node(use.rest).geometry.path;

@@ -9,9 +9,10 @@ import palladion as P
 from palladion import expr as X
 from palladion import light as module
 from palladion.core import nodes as N
+from palladion.expr import Expr
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
-from palladion.light import STUFFS, Stuff, _colour, _made
+from palladion.light import STUFFS, Stuff, _made
 from palladion.light import form as F
 from palladion.mobject.frame import linear_of
 from palladion.rig.reads import as_it_begins
@@ -54,15 +55,25 @@ def test_small_parts_have_no_relief_of_their_own() -> None:
     assert F.share(.05, 1) == 0 and F.share(.3, 1) == F.share(1, 1) == F.OWN and 0 < F.share(.15, 1) < F.OWN
 
 
+def colours(base, lamp, shade) -> dict:
+    """What the engine makes of one colour (package.fbs FormPaint)."""
+    linear = lambda c: np.where(np.array(c) <= .04045, np.array(c) / 12.92, ((np.array(c) + .055) / 1.055) ** 2.4)  # noqa: E731
+    encoded = lambda v: np.where(v <= .0031308, 12.92 * v, 1.055 * np.maximum(v, 1e-9) ** (1 / 2.4) - .055)  # noqa: E731
+    b, e, a = map(linear, (base, lamp, shade))
+    s = min(1, 20 * b @ (.2126, .7152, .0722)) ** 2
+    out = {name: much * e ** power * (b + sheen * s) for name, (much, power, sheen) in F.ON_BASE.items()}
+    return {k: encoded(np.minimum(v, 1)) for k, v in {"shade": a * (b + F.SHADE_SHEEN * s), **out}.items()}
+
+
 def test_the_colours_are_the_painters() -> None:
     """Those he laid on skin and on a dark cloak, from their flat colours alone."""
     rgb = lambda h: tuple(int(h[k:k + 2], 16) / 255 for k in (1, 3, 5))  # noqa: E731
     his = {"#e8935f": ("#46263f", "#b23f1e", "#ea8a42", "#ffc684"), "#333f7b": ("#1d1946", "#40264f", "#63456f", "#a07078")}
     for flat, four in his.items():
-        got = F.colours(rgb(flat), rgb("#ffcebe"), rgb(F.SHADE))
+        got = colours(rgb(flat), rgb("#ffcebe"), rgb(F.SHADE))
         for name, one in zip(("shade", "seam", "light", "hot"), four, strict=True):
             assert np.abs(np.subtract(got[name], rgb(one))).max() < .13, (flat, name)
-    eye = F.colours(rgb("#2a1c22"), rgb(F.LAMP), rgb(F.SHADE))
+    eye = colours(rgb("#2a1c22"), rgb(F.LAMP), rgb(F.SHADE))
     assert max(max(eye[k]) for k in ("shade", "light")) < .19
 
 
@@ -99,9 +110,10 @@ def pictures(*roots, made: bool = True) -> list:
 
 
 def lights(h) -> dict:
-    """The lights on a shape by what they are."""
-    paint = next(c for c in h.node.children if isinstance(c, N.FormPaint))
-    return {c.part: c for c in paint.children if isinstance(c, N.FormLight)}
+    """The lights on a shape by what they are, in their order."""
+    paint, others = next(c for c in h.node.children if isinstance(c, N.FormPaint)), len(h.node.lit.lamps) - 1
+    names = [*["other"] * others, "seam", "light", "hot", *["rim"] * others]
+    return dict(zip(names, (c for c in paint.children if isinstance(c, N.FormLight)), strict=False))
 
 
 def test_a_picture_of_marks_is_as_large_as_a_frame_shows_it() -> None:
@@ -230,11 +242,15 @@ def test_a_second_lamp_that_is_far_gives_a_cold_edge() -> None:
         a = bar().set_light(*lamps)
         _made(a.node)
         assert ("rim" in lights(a)) == has and "seam" in lights(a)
-    a = bar().set_light(near, moon)
-    _made(a.node)
-    _colour(a.node, next(c for c in a.node.children if isinstance(c, N.FormPaint)), a.node.lit)
-    other, rim = (lights(a)[k].children[0].children[0].fill_color for k in ("other", "rim"))
-    assert np.subtract(rim, other)[:3].min() > -1e-9 and sum(rim[:3]) > sum(other[:3]) + .1
+    blue = np.array([89, 137, 255]) / 255
+    for base in ("#e8935f", "#333f7b", "#2a1c22"):  # a little brighter than the lamp's other light
+        got = colours([int(base[k:k + 2], 16) / 255 for k in (1, 3, 5)], blue, (1, 1, 1))
+        assert .01 < (got["rim"] - got["other"]).min() and (got["rim"] - got["other"]).max() < .1
+    one, two = (bar().set_light(near, moon, palette=P.Palette("#111111", "#222222", "#333333", "#444444", other)) for other in ("#404040", None))
+    for a in (one, two):
+        _made(a.node)
+    assert lights(one)["rim"].on_base is None and lights(one)["rim"].children[0].children[0].fill_color == pytest.approx([1.12 * 64 / 255 + .05] * 3)
+    assert lights(two)["rim"].on_base == F.ON_BASE["rim"]  # the shape's own colour, as the package is written
 
 
 def test_what_has_no_light_is_said() -> None:
@@ -255,9 +271,64 @@ def test_what_has_no_light_is_said() -> None:
         with pytest.raises(Exception, match="does not turn into another yet"):
             scene.to_wire()
     scene, two = P.Scene(), P.Square(fill_opacity=1, fill_color=P.LinearGradient(P.RED, P.BLUE))
-    scene.add(two.set_light(lamp))
+    scene.add(two.set_light(lamp, palette=P.Palette("#111111", "#222222", "#333333", "#444444")))
     with pytest.warns(UserWarning, match="keep their gradient"):
         scene.to_wire()
+
+
+def test_a_painted_surface_is_lit_as_it_is_painted() -> None:
+    lamp, moon = P.Lamp((2, 1), color=P.GOLD), P.Lamp(direction=(-1, .5, .3), color="#5989ff")
+    sky = P.Square(fill_opacity=1, fill_color=P.LinearGradient(P.RED, P.BLUE, grain=.5))
+    card, plain = P.Circle(1, fill_opacity=1), P.Circle(1, color=P.GREEN, fill_opacity=1)
+    card.set_fill(P.ImagePaint(np.full((4, 4, 4), 200, np.uint8)))
+    P.VGroup(sky, card, plain).set_light(lamp, moon)
+    scene = P.Scene()
+    scene.add(sky, card, plain)
+    scene.play(sky.animate.set_fill(P.LinearGradient(P.GREEN, P.YELLOW)), lamp.animate.set_color(P.RED), plain.animate.set_color(P.BLUE))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        wire = scene.to_wire()
+    comp = fb.ScenePackage.GetRootAs(container.read(wire).ir, 0).Composition()
+    K, kinds, nodes = fb.NodeKind, [], [comp.Nodes(i) for i in range(comp.NodesLength())]
+
+    def of(n, cls):
+        t = n.Kind()
+        got = cls()
+        got.Init(t.Bytes, t.Pos)
+        return got
+
+    for n in nodes:
+        if n.KindType() == K.FormPaint:
+            base = of(n, fb.FormPaint).Base()
+            kinds.append(None if base is None else nodes[base.Node()].KindType())
+            assert of(n, fb.FormPaint).ShadeSheen() == F.SHADE_SHEEN
+        if n.KindType() == K.FormLight:
+            assert of(n, fb.FormLight).OnBase()
+    assert sorted(kinds, key=str) == sorted([K.LinearGradient, K.ImagePaint, None], key=str)
+    assert sky.node.fill_paint.node.KIND == K.LinearGradient and scene.to_wire() == scene.to_wire()
+
+
+def test_another_lamp_shines_on_the_shapes_own_colour_under_a_palette(monkeypatch) -> None:
+    lamps = P.Lamp((1, 1)), P.Lamp(direction=(.8, .5, .3), color="#5989ff")
+    face, turns = (P.Circle(fill_color="#e8935f", fill_opacity=1, stroke_width=0) for _ in range(2))
+    for m in (face, turns):
+        m.set_light(*lamps, palette=P.Palette("#46263f", "#b23f1e", "#ea8a42", "#ffc684"))
+    scene, made = P.Scene(), []
+    scene.add(face, turns)
+    scene.play(turns.animate.set_color(P.BLUE))
+
+    def seen(core, nets) -> None:  # the nodes as they are written
+        settle(core, nets)
+        for m in (face, turns):
+            other = lights(m)["other"]
+            made.append((other.on_base, other.children[0].children[0].base("fill_color")))
+
+    settle = module.settle
+    monkeypatch.setattr(module, "settle", seen)
+    scene.to_wire()
+    (_, still), (_, moves) = made
+    assert [round(255 * v) for v in still] == [85, 104, 175] and made[0][0] is None
+    assert not isinstance(still[0], Expr) and isinstance(moves[0], Expr)
 
 
 def spread(h) -> np.ndarray:

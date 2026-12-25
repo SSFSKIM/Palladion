@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import light
 from palladion.core import nodes as N
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.ir import container
@@ -33,10 +34,10 @@ def nets_of(h) -> list:
 
 def as_written(look, *things, scene=None):
     """What `look` sees of a scene as its package is written, which is taken back after."""
-    s, out, settle = scene or P.Scene(), [], sheet.settle
+    s, out, settle = scene or P.Scene(), [], light.settle  # the last
     s.add(*things)
     with pytest.MonkeyPatch.context() as at:
-        at.setattr(sheet, "settle", lambda *a: (settle(*a), out.append(look())))
+        at.setattr(light, "settle", lambda *a: (settle(*a), out.append(look())))
         s.to_wire()
     if scene is None:
         s.remove(*things)
@@ -175,6 +176,14 @@ def test_gradients_and_pictures_lie_on_what_bends_as_it_was_drawn() -> None:
     box, middle = as_written(look, g, scene=s)  # as it was drawn, however the arm is bent
     assert np.allclose(box, (.6, 0, 0, .3, x - .3, y - .15)) and np.allclose(middle, (.6, 0, 0, .6, x, y))
     assert whole.node.fill_paint.unit == "box" and nets_of(g) == []
+
+    def lit() -> list:
+        assert all(m.node.fill_paint.unit == "rest" and m.node.rest is plain.node.rest is not None for m in cuffs)
+        assert plain.node.fill_paint.node.base_paint is None and across.node.fill_paint.node.base_paint.unit == "rest"
+        return [m.node.fill_paint.node.base_paint.place for m in (whole, picture)]
+
+    g.set_light(P.Lamp((2, 2)))  # it shines on them where they lay
+    assert np.allclose(as_written(lit, scene=s), (box, middle))
 
 
 def evaluated(scene, k: int, pld_ir, tmp, **at) -> dict:  # noqa: F811

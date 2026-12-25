@@ -628,9 +628,13 @@ void expect_same_paint(const std::optional<EvaluatedPaint>& x, const std::option
   if (a.form) {
     EXPECT_EQ(a.form->marks->points, b.form->marks->points) << where;
     EXPECT_EQ(a.form->melt, b.form->melt) << where;
+    EXPECT_EQ(a.form->shade, b.form->shade) << where;
+    ASSERT_EQ(bool(a.form->base), bool(b.form->base)) << where;
+    if (a.form->base) expect_same_paint(*a.form->base, *b.form->base, where + ", under the light");
     ASSERT_EQ(a.form->lights.size(), b.form->lights.size()) << where;
     for (std::size_t k = 0; k < a.form->lights.size(); ++k) {
       const auto &l = a.form->lights[k], &m = b.form->lights[k];
+      EXPECT_TRUE(l.on_base == m.on_base && l.factor == m.factor) << where << ", light " << k;
       EXPECT_TRUE(l.lamp == m.lamp && l.at == m.at && l.softness == m.softness && l.gain == m.gain && l.reach == m.reach && l.stops == m.stops)
           << where << ", light " << k;
     }
@@ -753,7 +757,7 @@ TEST(OwnTime, EveryKindOfNodeIsAsInTheSceneWithoutItsOwnTime) {
 }
 
 // What paints in a layer and is worked out from other nodes: light from a form and lamps, one in the layer, one outside in a
-// group that moves and one in a layer around; a field's sets; a net at rest that bends, in the layer and out of it; a switch
+// group that moves and one in a layer around, on a gradient; a field's sets; a net at rest that bends, in the layer and out of it; a switch
 // whose drawings have paints and nets of their own; an image and a blurred picture that move by themselves; soft edges with
 // places that move, colours and a grain, one of which lies on a net. In a group that moves, so that where a lamp is to a shape is not said by the layer alone.
 TEST(OwnTime, EveryPaintIsAsInTheSceneWithoutItsLayersOwnTime) {
@@ -784,6 +788,7 @@ TEST(OwnTime, EveryPaintIsAsInTheSceneWithoutItsLayersOwnTime) {
     for (const auto lamp : lamps) {
       s.base(lamp, P::LampReach, constant({3})), s.base(lamp, P::LightGain, constant({1}));
       over(lamp, P::Translation, first, {-1, 1, 1.5}), over(lamp, P::LightGain, second, {0.5}), over(lamp, P::LampReach, whole, {5});
+      over(lamp, P::FillColor, second, {1, 0.5, 0.2});
     }
     for (const bool inside : {true, false}) {
       S::FormPieceT limb, cheek;
@@ -795,7 +800,18 @@ TEST(OwnTime, EveryPaintIsAsInTheSceneWithoutItsLayersOwnTime) {
       over(form, P::FormMelt, first, {0.4});
       const auto skin = s.form_paint(form, {0.6, 0.4, 0.3}, up);
       over(skin, P::FillColor, second, {0.2, 0.2, 0.9});
-      for (const auto lamp : lamps) over(s.form_light(skin, lamp, lamp == lamps[1] ? within : stops, 0.2, 0.1), P::LightAt, second, {0.6});
+      for (const auto lamp : lamps) {
+        const auto light = s.form_light(skin, lamp, lamp == lamps[1] ? within : stops, 0.2, 0.1);
+        over(light, P::LightAt, second, {0.6});
+        s.pkg->composition->nodes[light]->kind.AsFormLight()->on_base = lamp == lamps[2];
+      }
+      // A gradient under them, that moves: in the shape's coordinates, and in its box as it is drawn.
+      over(skin, P::Shade, first, {0.5, 0.4, 0.6});
+      const auto dyed = s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 0, 0});
+      over(dyed, P::GradientTo, first, {2, 1, 0});
+      S::FormPaintT& paint = *s.pkg->composition->nodes[skin]->kind.AsFormPaint();
+      paint.base = std::make_unique<S::PaintUseT>();
+      paint.base->node = dyed, paint.base->unit = inside ? S::PaintUnit::User : S::PaintUnit::Box;
       s.paint_with(shape(), true, skin, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, 0.1, 0});
     }
     // A field in the layer, and one outside.

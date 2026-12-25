@@ -53,7 +53,9 @@
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
-# 61: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
+# 61: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
+#     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
+# 62: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
-version = 61
-fingerprint = "0f9e0d38bc8f5239e6407b04634b3abe72cccb82d06c5c9815a14bd53a76a9e8"
+version = 62
+fingerprint = "6b076bcd7d382a14d1f4ae141a2411d2a8384251723d2e674fedd1d199ddf8ac"

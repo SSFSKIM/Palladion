@@ -429,6 +429,21 @@ class Integrity {
     for (const float c : f.base)
       if (!(c >= 0 && c <= 1)) fail(at + ".base", "a colour outside [0, 1]");
     if (!(f.form->melt >= 0)) fail(at + ".form.melt", "is below 0");
+    if (f.surface) {
+      const Draw2 s = surface_draw(*f.surface, {});
+      const std::string in = at + ".surface";
+      if (f.base != Vec4{}) fail(at + ".base", "a colour beside a surface");
+      const bool gradients = s.paint == PaintKind::Linear || s.paint == PaintKind::Radial;
+      if (s.paint == PaintKind::Form || gradients != bool(s.gradient) || (s.paint == PaintKind::Picture) != bool(s.picture) || (s.paint == PaintKind::Field) != bool(s.field))
+        return fail(in + ".paint", "is not what it holds");
+      if (f.surface->at_rest && !d.rest) fail(in + ".at_rest", "without a net");
+      for (const float c : s.color)
+        if (!(c >= 0 && c <= 1)) fail(in + ".color", "a colour outside [0, 1]");
+      if (!finite(f.shade) || !std::isfinite(f.shade_sheen)) fail(at + ".shade", "holds a number that is not finite");
+      if (s.gradient) gradient(in, s);
+      if (s.picture) picture(in, s);
+      if (s.field) field(in, s);
+    }
     if (!(f.stroke_reach >= 0 && f.stroke_share >= 0 && f.stroke_share <= 1)) fail(at + ".stroke_reach", "is below 0, or a share outside [0, 1]");
     for (std::size_t k = 0; k < f.form->pieces.size(); ++k) {
       const FormPiece& p = f.form->pieces[k];
@@ -445,6 +460,7 @@ class Integrity {
       const std::string in = at + ".lights[" + std::to_string(k) + "]";
       if (!finite(l.lamp) || !finite(std::array{l.from, l.to, l.at, l.softness, l.gain, l.cut, l.reach, l.rim_from, l.rim_to, l.grain})) fail(in, "holds a number that is not finite");
       if (!(l.from < l.to)) fail(in + ".to", "is not past `from`");
+      if (l.on_base && (!f.surface || !finite(l.factor) || !std::isfinite(l.sheen))) fail(in + ".on_base", "without a surface, or by a number that is not finite");
       if (!(l.reach >= 0)) fail(in + ".reach", "is below 0");
       if (!(l.rim_from < l.rim_to) && !(l.rim_from == 0 && l.rim_to == 0)) fail(in + ".rim_to", "is not past `rim_from`");
       stop_list(in + ".stops", l.stops.get());

@@ -285,12 +285,15 @@ struct PaintPrep {
   struct LightPrep {
     std::uint32_t node = 0, lamp = 0;
     std::int32_t common = -1;  // the nearest node above the lamp and the user, or the one that holds the other; -1 for none
+    bool apart = false;        // they lie on planes that may differ (reads.h lie_apart)
     std::vector<std::uint32_t> stops;
     EvaluatedPaint::FormLight light;
+    double strength = 1, power = 1;
   };
   std::uint32_t form = 0xFFFFFFFFu;  // a FormPaint's Form
   std::vector<LightPrep> lights;
   EvaluatedPaint::Form lit;          // its pieces and its strokes
+  std::shared_ptr<const PaintPrep> base;  // what lies under its lights, where that is a paint
   bool radial = false, box = false, premultiplied = false;
   S::Spread spread = S::Spread::Pad;
   S::Interpolation interpolation = S::Interpolation::Encoded;
@@ -661,16 +664,20 @@ struct NodePrep : SourcePrep {
   bool uses_paint() const {
     return shader >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
   }
-  /// Each of its own paints, and each that an alternate has in place of one.
+  /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it too.
   template <class F>
   void each_paint(F&& f) const {
-    if (fill_paint) f(*fill_paint);
-    if (stroke_paint) f(*stroke_paint);
+    const auto of = [&](const PaintPrep& use) {
+      f(use);
+      if (use.base) f(*use.base);
+    };
+    if (fill_paint) of(*fill_paint);
+    if (stroke_paint) of(*stroke_paint);
     for (const SourcePrep& a : alternates) {
-      if (a.fill_paint && a.fill_paint != fill_paint) f(*a.fill_paint);
-      if (a.stroke_paint && a.stroke_paint != stroke_paint) f(*a.stroke_paint);
+      if (a.fill_paint && a.fill_paint != fill_paint) of(*a.fill_paint);
+      if (a.stroke_paint && a.stroke_paint != stroke_paint) of(*a.stroke_paint);
     }
-    for (const MapPrep& m : maps) f(*m.paint);
+    for (const MapPrep& m : maps) of(*m.paint);
   }
   template <class F>
   bool any_paint(F&& f) const {
@@ -769,13 +776,21 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
   if (use.rest != 0xFFFFFFFFu) points(use.rest);
   for (const std::uint32_t s : use.stops) values(s, Ids(kStopProps));
   if (use.form != 0xFFFFFFFFu) {
+    const auto lies = [&](std::uint32_t n, std::int32_t common, bool apart) {  // reads.cpp
+      constexpr S::PropertyId stands[] = {S::PropertyId::WorldChoice, S::PropertyId::Distance};
+      for (const std::uint32_t from : {user, n})
+        for (std::int32_t m = std::int32_t(from); m != common; m = nodes[std::size_t(m)].parent) {
+          place(std::uint32_t(m));
+          if (apart) values(std::uint32_t(m), Ids(stands));
+        }
+    };
     values(use.node, Ids(kFormPaintProps)), values(use.form, Ids(kFormProps)), points(use.form);
     for (const PaintPrep::LightPrep& l : use.lights) {
       values(l.node, Ids(kLightProps)), values(l.lamp, Ids(kLampProps));
       for (const std::uint32_t s : l.stops) values(s, Ids(kStopProps));
-      for (const std::uint32_t from : {user, l.lamp})
-        for (std::int32_t m = std::int32_t(from); m != l.common; m = nodes[std::size_t(m)].parent) place(std::uint32_t(m));
+      lies(l.lamp, l.apart ? -1 : l.common, l.apart);
     }
+    if (use.base) each_taken(nodes, user, *use.base, values, points, place);
     return;
   }
   constexpr S::PropertyId blur[] = {S::PropertyId::BlurSigma};
@@ -1213,6 +1228,27 @@ struct SceneEvaluator::Impl {
   /// A PlaceIn read (package.fbs): the origin of `lamp` for `part`. NaN where the part has no size, or either's layer is laid
   /// out nowhere (check_layouts).
   std::array<double, 3> place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene, const Activation& activation) const;
+  /// How a 2D node lies: its own space in its layout's, and the plane that the layout lies on.
+  struct Lying {
+    S::Stands stands = S::Stands::Flat;
+    LaidPlane plane;  // of its layout, in the world, or of the layout or the frame itself
+    std::array<double, 6> own{};
+    std::uint32_t space = kWorldFrame;  // whose space the layout is
+    std::int32_t layer = -1;            // the node
+  };
+  /// Of the two, each on its own plane, or both on one where one stands in the world and the other doesn't; nullopt where
+  /// either's layer is laid out nowhere.
+  std::optional<std::array<Lying, 2>> lying(std::uint32_t lamp, std::uint32_t part, const StepScene& scene, const Activation& activation) const;
+  /// The place of `lamp`'s origin, by how the two lie.
+  std::array<double, 3> place_by(const std::array<Lying, 2>& two, std::uint32_t lamp, const StepScene& scene, const Activation& activation) const;
+  /// A FormLamp in the space of `part`: a near one's place, and what a unit of its own is there; a far one's direction, as
+  /// long as its Translation. Under `common`, a node that holds both or -1, or, where they lie apart (reads.h lie_apart), as
+  /// place_in has it. NaN where the part has no size.
+  struct LampIn {
+    std::array<double, 3> at;
+    double unit = 1;
+  };
+  LampIn lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
   /// A Seen read: `node`'s map from the layout to the frame, and how far ahead of the eye it stands. NaN where the frame
   /// could not show it.
   std::array<double, 7> seen(std::uint32_t node, const StepScene& scene) const;
