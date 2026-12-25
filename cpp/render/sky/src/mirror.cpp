@@ -41,13 +41,12 @@ struct MirrorFrame {
   float least;
   U mask, room, list;
   float reach;
-  U lit, lamps, kinds;
+  U lit, lamps, kinds, lights;
   U casts[2];
-  U stands, lights;
-  U takes, things;
+  U stands, takes, things;
   float seen;
   U times, set, overs, turn, records;
-  float turns, found, bent, dulls, try_[4];
+  float turns, found, bent, dulls, pad, try_[4];
 };
 static_assert(sizeof(MirrorFrame) == 128);
 struct MirrorTable {
