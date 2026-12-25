@@ -751,7 +751,7 @@ TEST_F(Materials, AFadedPaintedSurfaceIsMixedAsAColour) {
 }
 
 TEST_F(Materials, AsMuchArrivesAtWhatLetsLightThrough) {
-  // Under a card that throws a shadow: neither of the two throws one.
+  // A card nearer to the camera throws its shadow on the hills; neither of the two throws one.
   const auto under = [](const std::string& type) {
     return [=](eval::test::Package& s, U hills, U card) {
       for (const auto& n : s.pkg->composition->nodes)
@@ -765,7 +765,7 @@ TEST_F(Materials, AsMuchArrivesAtWhatLetsLightThrough) {
       const U over = s.mesh(0);
       s.resources.back() = card_mesh();
       s.pkg->composition->nodes[over]->kind.AsSurface()->double_sided = true;
-      s.base(over, P::Translation, constant({-0.4, 0.3, 1.6})), s.base(over, P::Scale, constant({0.3, 0.3, 0.3}));
+      s.base(over, P::Translation, constant({-1.15, -1.6, 1.6})), s.base(over, P::Scale, constant({0.3, 0.3, 0.3}));
     };
   };
   for (const bool two_views : {false, true}) {
