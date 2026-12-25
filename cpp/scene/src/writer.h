@@ -286,7 +286,8 @@ class Writer {
   /// ctx.resident (a worker's detail::ResidentHold; the opened scene alone for the oracle, which
   /// reads no generation).
   std::shared_ptr<FrameDescription> run(std::shared_ptr<const void> pin);
-  /// run()'s frame `d` with its kept layers in place of their draws (layers.h); null where it has none.
+  /// run()'s frame `d` with its kept layers in place of their draws (layers.h), and what of its cards stands still; null
+  /// where it has none of either.
   std::shared_ptr<const FrameDescription> layered(const std::shared_ptr<const FrameDescription>& d) const;
   /// The curves a draw of run() read while they were incomplete, in the order the snapshot names
   /// them: each path read from the scene of its shutter step while it was the frame's (a held
