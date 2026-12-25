@@ -18,7 +18,7 @@ using U = std::uint32_t;
 using Shape = schema::CutterShape;
 constexpr double kPi = std::numbers::pi;
 constexpr std::int64_t kGrid = std::int64_t{1} << 24;  // whole numbers from a chart's middle to its border
-constexpr double kLoose = 8e-6;  // of the size of a body: a little more than places given on a grid of 2^-18 of it are off by
+constexpr double kLoose = 1e-6;  // of where a corner is: more than meshes of single numbers are off by
 constexpr U next(U k) { return k == 2 ? 0 : k + 1; }
 
 Vec3 minus(const Vec3& a, const Vec3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
@@ -190,19 +190,17 @@ bool apart(const Bound& b, const Solid::Group& g, const Affine& m, double loose)
 template <class Emit>
 void outlines(const Solid& s, const Affine& m, const Bound& b, bool reaches, bool* touches, Emit&& emit) {
   const bool mirrors = determinant(m) < 0, flat = b.kind == Bound::Kind::Plane;
-  double loose = 0;
-  if (flat) {  // what rounding of the places leaves: nearer than that lies on it
-    double most = std::abs(b.away), wide[3]{};
-    for (const Solid::Group& g : s.groups())
-      for (int k = 0; k < 3; ++k) wide[k] = std::max({wide[k], std::abs(double(g.lo[k])), std::abs(double(g.hi[k]))});
+  // What rounding of the places leaves, by where a corner lies in its own space: nearer than that it lies on a plane, for all
+  // triangles that have it.
+  const auto loose_at = [&](double x, double y, double z) {
+    double most = std::abs(b.away);
     for (int r = 0; r < 3; ++r)
-      if (b.normal[r] != 0) {
-        most += std::abs(m[9 + r]);
-        for (int k = 0; k < 3; ++k) most += std::abs(m[3 * k + r]) * wide[k];
-      }
-    loose = kLoose * most;
-  }
+      if (b.normal[r] != 0) most += std::abs(m[9 + r]) + std::abs(m[r]) * x + std::abs(m[3 + r]) * y + std::abs(m[6 + r]) * z;
+    return kLoose * most;
+  };
   for (const Solid::Group& g : s.groups()) {
+    const auto far = [&](int k) { return std::max(std::abs(double(g.lo[k])), std::abs(double(g.hi[k]))); };
+    const double loose = flat ? loose_at(far(0), far(1), far(2)) : 0;
     if (apart(b, g, m, loose)) continue;
     for (const Solid::Triangle& tri : s.triangles().subspan(g.begin, g.end - g.begin)) {
       U id[3] = {tri.corners[0], tri.corners[1], tri.corners[2]};
@@ -211,8 +209,9 @@ void outlines(const Solid& s, const Affine& m, const Bound& b, bool reaches, boo
       for (U k = 0; k < 3; ++k) {
         t[k].at = mapped(m, s.point(id[k]));
         if (flat) {
+          const Vec3 own = s.point(id[k]);
           double h = b.height(t[k].at);
-          if (std::abs(h) <= loose) {
+          if (std::abs(h) <= loose_at(std::abs(own[0]), std::abs(own[1]), std::abs(own[2]))) {
             h = 0;
             if (touches) *touches = true;
           }

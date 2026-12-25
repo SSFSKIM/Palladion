@@ -406,11 +406,16 @@ inline Mat4 seen_from(const Pose& p, const Vec3d& origin) {
   return m;
 }
 
+/// An affine map in binary64: the columns of its matrix, then its translation.
+using CutterPlace = std::array<double, 12>;
+
 /// A shape that takes part of the solids away (package.fbs Cutter): where it stands, per shutter step. Its turn is zero
-/// where it takes nothing.
+/// where it takes nothing. `exact`: the same places as they were worked out, one for each, or none; so that where a cutter
+/// lies in a body that it moves with is the same in every frame, and as fine as a picture can ask from however near.
 struct Cutter {
   schema::CutterShape shape = schema::CutterShape::HalfSpace;
   std::vector<Pose> place;
+  std::vector<CutterPlace> exact;
 };
 /// The rows of a table that a draw is drawn for (package.fbs Copies): a copy is the draw's shape taken through `below`, then
 /// through its row's matrix, which engine.rows works out from `places` (eval/tables.h), then through the draw's model,
@@ -456,6 +461,7 @@ struct Draw3 {
   bool body = false;
   std::uint32_t joint = 0;
   std::optional<Vec3> cut_color;
+  std::vector<CutterPlace> exact;  // `model` as Cutter::exact is; of a draw that is cut alone
   /// Its mesh is likely this frame's alone, a cut face's: no work is worth it that pays off over many frames. In no hash.
   bool fleeting = false;
   std::uint32_t entity = 0;

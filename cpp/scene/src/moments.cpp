@@ -461,7 +461,7 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
       run.draws.reserve(from.draws.size());
       for (const Draw3& d : from.draws) {
         Draw3& to = run.draws.emplace_back(d);
-        if (d.model.size() == 2) to.model.insert(to.model.begin() + 1, Between(d.model[0], d.model[1]).pose(8));
+        if (d.model.size() == 2) to.model.insert(to.model.begin() + 1, Between(d.model[0], d.model[1]).pose(8)), to.exact.clear();
         const std::size_t n = d.kernel.leaf_count;
         if (d.kind == Draw3::Kind::Kernel && d.kernel.params.size() == 2 * n) {
           std::vector<float> mean(n);
@@ -478,7 +478,7 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
     for (Card& c : scene->cards)
       if (c.plane.size() == 2) c.plane.insert(c.plane.begin() + 1, narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8))), c.leaf = named(c.leaf);
     for (Cutter& c : scene->cutters)
-      if (c.place.size() == 2) c.place.insert(c.place.begin() + 1, Between(c.place[0], c.place[1]).pose(8));
+      if (c.place.size() == 2) c.place.insert(c.place.begin() + 1, Between(c.place[0], c.place[1]).pose(8)), c.exact.clear();
     scene->middle = true;
     scene->hash = named(two.scene3->hash);
     out->scene3 = std::move(scene);

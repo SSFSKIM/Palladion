@@ -481,6 +481,7 @@ class Writer {
   /// Null: the frame writes its own.
   template <class T, class Holds, class Make>
   const Standing<T>* shared(Standing<T>& held, SharedStanding<T>& all, WorkerCounts::Shared& counts, std::int64_t t1, Holds&& holds, Make&& make);
+  eval::Mat4 placed(const Scene& sc, std::uint32_t i) const;
   Pose pose(const Scene& sc, std::uint32_t i) const;
   /// What a Copies' draws share: its rows worked out once for the frame, their looks at its instant alone.
   struct Rows3 {
@@ -591,6 +592,7 @@ class Writer {
   std::vector<Run> runs3_;
   std::vector<std::uint32_t> own3_;  // the nodes of the frame's own draws, run after run
   std::vector<Pose> poses3_;         // and their poses, step after step, each in that order
+  std::vector<CutterPlace> exacts3_;  // where the scene has cutters: the same poses in binary64
   bool boxes_ = false;               // whether the scene has a light from all round, which asks for drawn_
   std::vector<eval::Bounds> boxes3_;  // where so: what holds each of own3_ in its own space over the steps so far
   std::vector<Drawn3> drawn_;

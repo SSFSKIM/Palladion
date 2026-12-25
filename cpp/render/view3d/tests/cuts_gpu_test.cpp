@@ -374,24 +374,50 @@ TEST(CutsGpu, NothingShowsBetweenSkinAndFace) {
   scene::Draw3 cut = body(s.keep(ball(1, 48)), {.02f, .5f, .02f}, false);
   cut.cut_by = {0}, cut.cut_color = scene::Vec3{.02f, .02f, .6f};
   std::size_t seen = 0, skin = 0, face = 0;
+  const auto count = [&](const Bytes& got, int shape, int k) {
+    for (std::size_t i = 0; i < got.size(); i += 4) {
+      const int r = got[i], g = got[i + 1], b = got[i + 2];
+      const bool through = r > 30 + std::max(std::min(g, b), 60);  // some of its red
+      if (through) std::printf("[cuts] seen through: shape %d, way %d, at %zu %zu: %d %d %d\n", shape, k, i / 4 % films.width, i / 4 / films.width, r, g, b);
+      seen += through;
+      skin += g > b + 40, face += b > g + 40;
+    }
+  };
   for (int k = 0; k < 24; ++k)
     for (const Shape shape : {Shape::HalfSpace, Shape::Box, Shape::Ball, Shape::Cylinder}) {
       const double a = .37 * k;
       const auto place = turned({std::cos(a), .3 + std::sin(2 * a), .4 * std::sin(a)}, .9 * std::sin(1.7 * a), shape == Shape::HalfSpace ? 1 : 1.3,
                                 {.3 * std::sin(3 * a), .3 * std::cos(2 * a), shape == Shape::HalfSpace ? .25 + .2 * std::sin(a) : .9});
       const Bytes got = films.picture(s, {cut}, {{shape, {place}}}, {.distance = 4, .height = .9f}, {});
-      for (std::size_t i = 0; i < got.size(); i += 4) {
-        const int r = got[i], g = got[i + 1], b = got[i + 2];
-        const bool through = r > 30 + std::max(std::min(g, b), 60);  // some of its red
-        if (through) std::printf("[cuts] seen through: shape %d, way %d, at %zu %zu: %d %d %d\n", int(shape), k, i / 4 % films.width, i / 4 / films.width, r, g, b);
-        seen += through;
-        skin += g > b + 40, face += b > g + 40;
-      }
+      count(got, int(shape), k);
       if (k < 2) save("rim-" + std::to_string(int(shape)) + "-" + std::to_string(k), got, films.width, films.height);
     }
   EXPECT_EQ(seen, 0u);
   EXPECT_GT(skin, 96u * 256 * 256 / 50);
   EXPECT_GT(face, 96u * 256 * 256 / 10);
+  // From very near, the rim at the middle of the picture: a ball of 5000 pixels; and one that lies far from where its mesh
+  // counts from, as a part of a large model does.
+  skin = face = 0;
+  Shell far = ball(1, 48);
+  for (Corner& c : far.corners) c.p[0] += 50;
+  scene::Draw3 off = cut;
+  off.mesh = s.keep(far), off.model = {turned({0, 0, 1}, 0, 1, {-50, 0, 0})};
+  for (int k = 0; k < 24; ++k)
+    for (const auto& [draw, height] : {std::pair{cut, .05f}, {off, .05f}, {off, .9f}}) {
+      const double a = .37 * k, d = .2 + .3 * std::sin(a);
+      const auto place = turned({std::cos(a), std::sin(a), .2 * std::sin(3 * a)}, .5 + .5 * std::sin(1.7 * a), 1, {0, 0, 0});
+      D3 n{place.turn[8], place.turn[9], place.turn[10]};
+      const double flat = std::hypot(n[0], n[1]), r = std::sqrt(1 - d * d);
+      const D3 up{-n[2] * n[0] / flat, -n[2] * n[1] / flat, flat};  // the way within the plane that goes most towards the camera
+      scene::Pose at = place;
+      at.at = {d * n[0], d * n[1], d * n[2]};
+      const Bytes got = films.picture(s, {draw}, {{Shape::HalfSpace, {at}}}, {.distance = 4, .height = height, .aim = {float(d * n[0] + r * up[0]), float(d * n[1] + r * up[1])}}, {});
+      count(got, height < .1f ? 10 : 11, k);
+      if (k < 2) save("near-" + std::to_string(height < .1f) + "-" + std::to_string(k), got, films.width, films.height);
+    }
+  EXPECT_EQ(seen, 0u);
+  EXPECT_GT(skin, 72u * 256 * 256 / 10);
+  EXPECT_GT(face, 72u * 256 * 256 / 10);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

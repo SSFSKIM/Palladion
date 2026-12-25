@@ -177,10 +177,12 @@ scene::Vec3 mean_of_corners(const schema::MeshData& mesh) {
   return {float(sum[0] / double(count)), float(sum[1] / double(count)), float(sum[2] / double(count))};
 }
 
-/// Places on a grid far finer than a picture shows, so that a body and a cutter that move together lie alike in every frame,
-/// though each one's matrix is rounded. Along each of the cutter's axes by how far the body reaches there, since a cutter may
-/// be flat or long.
+/// Places on a grid that is finer than a picture can show from however near, and coarser than what they are off by where they
+/// were worked out through a tree of matrices (Cutter::exact): so a body and a cutter that move together lie alike in every
+/// frame, and their faces are made once. Along each of the cutter's axes by how far the body reaches there, since a cutter
+/// may be flat or long.
 struct Grid {
+  static constexpr int kFine = 34;
   Vec3 wide{}, size{};  // of the body, in its own space and in the cutter's
   void reach(const Affine& m, const Body& b) {
     Vec3 own;
@@ -195,7 +197,7 @@ Affine settled(const Affine& m, const Grid& g) {
   for (std::size_t r = 0; r < 3; ++r) {
     if (!(g.size[r] > 0) || !(least > 0)) continue;
     const auto on = [&](double v, double by) {
-      const double step = std::exp2(std::floor(std::log2(g.size[r] / by)) - 18);
+      const double step = std::exp2(std::floor(std::log2(g.size[r] / by)) - Grid::kFine);
       return std::round(v / step) * step + 0.;  // no zero below zero
     };
     for (std::size_t c = 0; c < 3; ++c) o[3 * c + r] = on(m[3 * c + r], std::max(g.wide[c], least));
@@ -350,19 +352,11 @@ struct Faced::Impl {
   };
   /// Whether a body that the cutter cuts lies otherwise in it, or in another of its cutters, or has another shape, at some step.
   static bool slides(const scene::Scene3& s, const scene::Cutter& cutter, std::span<const U> cut, std::span<const Whole> wholes, std::size_t steps) {
-    const auto moves = [&](const scene::Cutter& in, const Draw3& w) {
-      const auto first = scene::into_cutter(in, w, 0);
-      for (std::size_t k = 1; k < steps; ++k) {
-        const auto now = scene::into_cutter(in, w, k);
-        if (now.has_value() != first.has_value() || (now && !scene::same_place(*first, *now))) return true;
-      }
-      return false;
-    };
     for (const U n : cut)
       for (const U i : wholes[n].draws) {
         const Draw3& w = s.draw(i);
         if (w.kind == Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count) return true;
-        if (moves(cutter, w) || std::ranges::any_of(w.cut_by, [&](U c) { return moves(s.cutters[c], w); })) return true;
+        if (scene::slides(cutter, w, steps) || std::ranges::any_of(w.cut_by, [&](U c) { return scene::slides(s.cutters[c], w, steps); })) return true;
       }
     return false;
   }
