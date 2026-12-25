@@ -25,8 +25,10 @@ void resolvePixel(int2 p, bool alone = false) {
             if (f.a == 0.0) continue;
             const float through = 1.0 - f.a;
             const float4 o = float4(unpackHalf2(words[s].x), unpackHalf2(words[s].y)) * through;
-            const float3 l = float3(unpackHalf2(words[s].z), unpackHalf2(words[s].w).x) * through + f.rgb;
-            words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + f.a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
+            const float2 last = unpackHalf2(words[s].w);
+            const float3 l = float3(unpackHalf2(words[s].z), last.x) * through + f.rgb;
+            const float c = last.y > 0.0 ? through * last.y + (o.a + f.a) * luminanceOfLight(f.rgb) : 0.0;  // endSample's
+            words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + f.a), packHalf2(l.r, l.g), packHalf2(l.b, c));
         }
     }
 #endif

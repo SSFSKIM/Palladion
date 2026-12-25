@@ -12,7 +12,9 @@
 #include <thread>
 
 #include "palladion/gpu/testkit.h"
+#include "palladion/render/loop/finish.h"
 #include "palladion/render/view3d/air.h"
+#include "palladion/render/view3d/glow.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -399,8 +401,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// The light in the air is developed by the view where nothing or a thing without light is behind it, and by the composite where a
-// lit solid is: before a black background it is what it is before a black wall, by every look.
+// Scene light in the air goes to the composite as light, whatever is behind it: before a black background it is what it is before a black wall, by every look.
 TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
@@ -422,6 +423,57 @@ TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
     EXPECT_LE(most, 2);
     EXPECT_GT(values.size(), 100u);
   }
+}
+
+// An exposure acts on the light in the air as on every other: a finish's of one stop is what all lights doubled are, before a black background
+// and beside what shines itself.
+TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  Registry with(*registry(false));
+  loop::register_finish(with, [](FusedForm&) { return false; });
+  register_glow_light(with);
+  std::string why;
+  draw.reg = with.freeze(&why);
+  ASSERT_TRUE(draw.reg) << why;
+  draw.pl = Pipelines::warm(*draw.reg, *dev, nullptr, &why);
+  ASSERT_TRUE(draw.pl) << why;
+  AirShot s{{{{2.2, 1.4, -1}, .8, .9, {0, 0, 0, 1}, true, {.9f, .5f, .2f}}},
+            {density(Kind::Haze, true, kScene, {.1f, .12f, .16f}, .05f, {}), density(Kind::Halo, false, kScene, {1, .7f, .3f}, 2, placed({-1.2, .2, 1}, {3, 3, 3}), .1f)},
+            false, 160, 90, {0, 0, 0}};
+  for (const char* look : {"Khronos PBR Neutral", "AgX", "AgX film"}) {
+    const Ask ask{.width = s.width, .height = s.height, .transform = look};
+    Ask exposing = ask;
+    exposing.finish = [](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>&) {
+      loop::Finish f;
+      f.exposure = 2;
+      return loop::add_finish(b, light, std::nullopt, {}, f, {});
+    };
+    auto stated = std::make_shared<scene::FrameDescription>(*describe(meshes, s));
+    auto finish = std::make_shared<scene::Finish>();
+    finish->exposure = 2;
+    stated->finish = std::move(finish);
+    AirShot twice = s;
+    for (float& v : twice.cubes[0].sends) v *= 2;
+    for (auto& a : twice.air)
+      for (float& v : a.color) v *= 2;
+    std::vector<std::uint8_t> exposed, doubled, dim;
+    ASSERT_NO_FATAL_FAILURE(draw(stated, exposing, exposed));
+    ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, twice), ask, doubled));
+    ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, s), ask, dim));
+    double most = 0, moved = 0;
+    for (std::size_t i = 0; i < exposed.size(); ++i) {
+      if (i % 4 == 3) continue;
+      most = std::max(most, std::fabs(double(exposed[i]) - doubled[i]));
+      moved = std::max(moved, std::fabs(double(dim[i]) - doubled[i]));
+    }
+    std::printf("[air] by %-20s a stop more and all lights doubled: %.0f codes apart at most; from the picture as it was %.0f\n", look, most, moved);
+    EXPECT_LE(most, 1);
+    EXPECT_GT(moved, 20);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
 }
 
 // A lamp far away, a beam and a window's light thinner than a pixel: wherever between the pixels they stand, the picture
