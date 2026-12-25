@@ -341,7 +341,9 @@ def reached(h, share) -> None:
 
 
 def _share_of(node):
-    return node.__dict__.get("light_share", 1.0)
+    """How much of the light reaches a shape; None where all of it does."""
+    share = node.__dict__.get("light_share", 1.0)
+    return share if is_expr(share) or share != 1 else None
 
 
 def _objects(h, shapes: list, casts) -> tuple[dict, list[Lit]]:
@@ -758,7 +760,7 @@ def _light(lamp, name: str, border: tuple, lit: Lit, grain: float, share, turned
             s.fill_color = color[:3]
         stops.append(s)
     out = FormLight(lamp._lamp, StopList(*stops), ends=_ENDS, cut=cut, grain=grain, rim=turned, on_base=F.ON_BASE[name] if color is None else None)
-    out.at, out.softness, out.gain = at - lit.said.more.value, soft * lit.stuff.edge * lit.said.edge.value, gain if share == 1 else gain * share
+    out.at, out.softness, out.gain = at - lit.said.more.value, soft * lit.stuff.edge * lit.said.edge.value, gain if share is None else gain * share
     return out
 
 
@@ -1121,7 +1123,7 @@ def _on(node, paint) -> None:
         if own is not None:  # it lies as it did on the shape
             paint.base_paint = own if not callable(own.place) else replace(own, place=lambda _: own.placed(node))
         paint.shade, paint.shade_sheen = lit.said.shade[:3], F.SHADE_SHEEN
-        if (share := _share_of(node)) != 1:
+        if (share := _share_of(node)) is not None:
             around = HOLLOW + (1 - HOLLOW) * (X.minimum(share, 1.0) if is_expr(share) else min(share, 1.0))
             paint.shade = tuple(v * around for v in paint.shade)
         return
