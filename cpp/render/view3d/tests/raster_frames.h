@@ -115,6 +115,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   coverage2d::register_cards2d(r);
   for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
     EXPECT_TRUE(r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) << why;
+  EXPECT_TRUE(r.prefer(coverage2d::kLayerKind, gpu::DeviceClass::AppleTile, {coverage2d::kGroup}, &why)) << why;
   ShutterOptions with = shutter;
   with.cards = true;
   register_shutter(r, with);
@@ -439,6 +440,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   std::vector<Params> kept;
   if (ask.cards != Ask::Cards::Paths) {
     const auto layers = std::make_shared<coverage2d::LayerStore>();
+    layers->draw_on(d.deviceClass());
     const bool two = views_of(*desc, {{kind_of(ask.form)}, false, ask.ids, ask.two_views}) == Views::Two;
     pictures = card_pictures(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures, two, &store);
     ASSERT_TRUE(pictures);

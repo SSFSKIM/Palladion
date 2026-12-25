@@ -46,7 +46,7 @@ Implementation implementation() {
   i.kind = kMeter;
   i.id = "view3d.meter";
   i.classes.assign(std::begin(kClasses), std::end(kClasses));
-  i.forms = {regions::kPackagePicture, "", {{kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {regions::kPicture, regions::kPackagePicture}, {kDistanceForm}}};
+  i.forms = {regions::kPackagePicture, "", {{kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, regions::picture_forms(), {kDistanceForm}}};
   const auto module = loop::shaders::meter();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csMeter", i.id}};

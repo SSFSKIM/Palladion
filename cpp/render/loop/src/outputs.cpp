@@ -440,7 +440,7 @@ Implementation make_implementation(Out k, std::shared_ptr<const gpu::ShaderModul
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   if (linear(k)) i.classes = {gpu::DeviceClass::VulkanCore};
   i.forms = {!linear(k) ? output_form(kind_of(k)) : bits_of(k) == 10 ? kLinearSurface10Form : kLinearSurfaceForm, "",
-             {{regions::kPicture, regions::kPackagePicture}}};
+             {regions::picture_forms()}};
   i.exec.modules = {module};
   const char* entry = k == Out::Rgba8        ? "csRgba8"
                       : k == Out::Nv12       ? "csNv12"

@@ -377,7 +377,7 @@ void add_shaders(Registry& r, std::shared_ptr<const Package> package) {
     i.kind = i.id = i.group = kind;
     i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
     i.forms = {form, "", {}};
-    if (picture) i.forms.inputs.push_back({regions::kPicture, regions::kPackagePicture});
+    if (picture) i.forms.inputs.push_back(regions::picture_forms());
     i.forms.inputs.push_back(texel_forms());
     const auto shared = std::make_shared<const Impl>(std::move(im));
     i.exec.plan = [shared](std::span<const NodeShape> s, const PlanContext& pc) { return plan(s, pc, *shared); };

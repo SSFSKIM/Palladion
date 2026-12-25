@@ -40,17 +40,18 @@ std::array<U, 2> light_size(const Copy& c) { return {c.across() + 2 * c.reach[0]
 std::array<double, 2> steps(const Copy& c) { return {double(c.name.cell[0]) * double(c.name.cells[0]), double(c.name.cell[1]) * double(c.name.cells[1])}; }
 
 enum Slot : U { kTable, kLight, kProducts };
-Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
+Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
   using enum gpu::Access;
   Fragment f;
   f.cpu = true;
   f.slots = {{"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"light"}, {"products", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  const std::uint64_t scale = pc.device_class == gpu::DeviceClass::AppleTile ? kAppleGuess : 1;
   const auto pass = [&](U k, std::vector<UseTemplate> uses, const char* count, std::uint64_t fs) {
     PassTemplate p;
     p.name = kLensPasses[k];
     Cost c;  // guesses
-    c.fixed = Cost::Fs::fs(8'000'000'000);
-    c.counts = {{count, Cost::Fs::fs(fs)}};
+    c.fixed = Cost::Fs::fs(8'000'000'000 * scale);
+    c.counts = {{count, Cost::Fs::fs(fs * scale)}};
     p.cost = c;
     p.uses = std::move(uses);
     f.passes.push_back(std::move(p));
@@ -122,7 +123,7 @@ void record(RecordContext& c) {
 Implementation lens_member(const char* kind) {
   Implementation i;
   i.kind = kind, i.id = i.group = kGroup;
-  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = {kCopyForm, "", {{i.kind == kLens2dDrawn ? coverage2d::kLayersForm : coverage2d::kLayerForm}}};
   const auto module = shaders::lens2d();
   i.exec.modules = {module};

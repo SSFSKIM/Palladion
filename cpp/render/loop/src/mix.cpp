@@ -108,7 +108,7 @@ void register_mix(Registry& r) {
   i.kind = kMix;
   i.id = kMixImplementation;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  const std::vector<std::string> read{regions::kPicture, regions::kPackagePicture};  // the latter after an author's shader
+  const std::vector<std::string> read = regions::picture_forms();
   i.forms = {regions::kPicture, "", {read, read}};
   const auto module = shaders::mix();
   i.exec.modules = {module};
