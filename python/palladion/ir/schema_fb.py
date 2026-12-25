@@ -7099,8 +7099,21 @@ class Surface(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
         return o == 0
 
+    # Where each of its points goes from where its source puts it: x, y and z of Param 0 to 2, both in the surface's own space, of
+    # time and reads too; normals follow by its slope. One that it gives no finite place shows nothing, or stays. What asks for a place at rest gets
+    # the source's: a colour by X, Y or Z or by a formula, a material's `own`.
+    # Surface
+    def Bend(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def SurfaceStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(15)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -7149,6 +7162,9 @@ def SurfaceAddClosedBox(builder, closedBox):
 
 def SurfaceStartClosedBoxVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def SurfaceAddBend(builder, bend):
+    builder.PrependUOffsetTRelativeSlot(14, flatbuffers.number_types.UOffsetTFlags.py_type(bend), 0)
 
 def SurfaceEnd(builder):
     return builder.EndObject()

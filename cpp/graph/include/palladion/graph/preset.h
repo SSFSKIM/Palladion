@@ -36,6 +36,9 @@ bool named_class(gpu::DeviceClass c);
 /// members need nothing, before "kernel", or gives a member of "kernel" a need: "shared" pins the first group that needs
 /// nothing, and its setting names the tape.
 inline constexpr std::string_view kExprSurface = "engine.expr_surface";
+/// The same evaluators over the points of a mesh: whatever is said of kExprSurface is said of this.
+inline constexpr std::string_view kExprBend = "engine.bend";
+inline bool by_evaluator(std::string_view kind) { return kind == kExprSurface || kind == kExprBend; }
 /// The group of kExprSurface an evaluator is; "" for a value the schema does not name.
 std::string_view expr_group(schema::ExprEvaluator e);
 

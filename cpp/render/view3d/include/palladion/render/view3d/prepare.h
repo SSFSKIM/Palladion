@@ -141,7 +141,7 @@ struct DrawList {
   std::span<const std::uint32_t> translucent() const { return std::span(order).subspan(fading); }
   // The draws whose vertices a node of the graph writes for this frame: surfaces given as a formula, but not those with an
   // empty grid, and meshes whose points are data over time. Element `group` of the view's list of products, those of
-  // engine.expr_surface and then of engine.shapes, holds its streams from `offset` on. Ascending by draw.
+  // engine.expr_surface and then of engine.shapes and engine.bend, holds its streams from `offset` on. Ascending by draw.
   struct Surface {
     std::uint32_t draw;
     exprnodes::StreamsLayout layout;  // a formula's

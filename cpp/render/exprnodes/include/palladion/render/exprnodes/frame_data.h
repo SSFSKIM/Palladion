@@ -7,6 +7,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <span>
 #include <string>
@@ -18,6 +19,7 @@
 #include "palladion/render/exprnodes/cost.h"
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/exprnodes/package.h"
+#include "palladion/render/shapes/layout.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::exprnodes {
@@ -52,13 +54,16 @@ struct FrameData {
     std::uint64_t bytes = 0;      // the product's
     std::uint64_t units[2] = {0, 0};  // the axes' extents
     std::uint64_t leaves = 0;         // the words of all of them
+    /// Of meshes that bend (engine.bend): an entry for each one's each step, with its leaves of that step alone. A record's `uv`
+    /// is where in what it goes on from the step's points lie, in words.
+    std::deque<scene::Kernel> steps{};
   };
 
   static std::shared_ptr<const FrameData> make(const scene::FrameDescription& d, std::shared_ptr<const Package> package);
 
   const Package* package() const { return package_.get(); }
   const std::vector<Prepared>& groups() const { return groups_; }
-  /// The group a node names, or null.
+  /// The group a node names, of either kind, or null.
   const Prepared* find(const ir::Hash& surfaces) const;
 
  private:

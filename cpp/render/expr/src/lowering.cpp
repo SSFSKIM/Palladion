@@ -112,7 +112,7 @@ namespace {
 
 /// Which tangents an op's result may carry, given its operands' (`t` of an operand).
 template <class F>
-std::uint8_t node_tangents(const eval::ExprNode& n, F t) {
+std::uint8_t node_tangents(const eval::ExprNode& n, bool places, F t) {
   switch (n.op) {
     case ExprOp::Const:
     case ExprOp::Time:
@@ -128,7 +128,7 @@ std::uint8_t node_tangents(const eval::ExprNode& n, F t) {
     case ExprOp::Or:
       return 0;
     case ExprOp::Param:
-      return static_cast<std::uint8_t>(1u << n.index);
+      return places ? 3 : static_cast<std::uint8_t>(1u << n.index);
     case ExprOp::Select:
       return t(n.b) | t(n.c);
     default: {
@@ -213,7 +213,7 @@ struct Analysis {
         default:
           break;
       }
-      sc.tangents[x] = node_tangents(nd, t);
+      sc.tangents[x] = node_tangents(nd, out.params == 3, t);
     }
   }
 };
@@ -232,7 +232,7 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
     return std::nullopt;
   }
   if (!rows && (params < 1 || params > kMaxParams)) {
-    error = "an expression surface has 1 or 2 parameters, not " + std::to_string(params);
+    error = "an expression surface has 1 to 3 parameters, not " + std::to_string(params);
     return std::nullopt;
   }
   const auto& nodes = graph.nodes;

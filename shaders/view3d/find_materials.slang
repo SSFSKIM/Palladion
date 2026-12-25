@@ -81,8 +81,15 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     at.normal = n / size;
     const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
-    if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue)) == 0u) return at;
     const ImageHead head = ((ImageHead*)(g.tables + g.tables[2]))[look];
+    if (const uint rest = asuint(head.scale); rest != 0u) {
+        uint* places = t.vertices + rest;
+        const uint3 k = t.at * asuint(head.shift);
+        at.own = float3(asfloat(places[k.x]), asfloat(places[k.x + 1u]), asfloat(places[k.x + 2u])) * w.x +
+                 float3(asfloat(places[k.y]), asfloat(places[k.y + 1u]), asfloat(places[k.y + 2u])) * w.y +
+                 float3(asfloat(places[k.z]), asfloat(places[k.z + 1u]), asfloat(places[k.z + 2u])) * w.z;
+    }
+    if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue)) == 0u) return at;
     [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
         if ((reads & (set == 0u ? kReadsUv : kReadsUv2)) == 0u) continue;
         const float2 a = cornerUv(head, t.at.x, set), b = cornerUv(head, t.at.y, set) - a, c = cornerUv(head, t.at.z, set) - a;

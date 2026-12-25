@@ -82,7 +82,7 @@ static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescrip
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   if (!scene) throw std::invalid_argument("scene workers require an opened scene");
   std::vector<exprnodes::SurfaceKey> keys;
-  for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
+  for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs), f.params});
   const auto asks = scene->row_asks();
   return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()),
           asks.empty() ? nullptr : rows::Package::open(asks), scene->has_world(), scene->may_finish(), scene->has_finish()};
@@ -152,7 +152,7 @@ static bool light_of_two(const scene::FrameDescription& d) {
     if (!(placed.run->formula || placed.run->sampled) || placed.run->steps < 2) continue;
     for (const scene::Draw3& w : placed.run->draws) {
       if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
-      if (w.kind == scene::Draw3::Kind::Shape && w.shape->at.size() > 1) changing += w.shape->points;
+      if (w.kind == scene::Draw3::Kind::Shape && scene::shape_steps(*w.shape) > 1) changing += w.shape->points;
       if (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) changing += std::uint64_t(w.kernel.u_samples) * w.kernel.v_samples;
     }
   }
@@ -648,7 +648,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures->drawn;
       if (node.kind->id == view3d::kCopies) data.copies = view3d::Copies::of(data.view, margin);
       if (node.kind->id == graph::kWorld2d) data.world = world.world;
-      if (node.kind->id == graph::kExprSurface && !data.expressions)
+      if (graph::by_evaluator(node.kind->id) && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == shapes::kKind && !data.shapes) data.shapes = shapes::FrameData::make(*description->scene3, samples);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);

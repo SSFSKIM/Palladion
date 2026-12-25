@@ -104,6 +104,17 @@ void each_point_root(const Path& path, F&& visit) {
   }
 }
 
+/// And for every one that the points of a surface, and the number that its colour follows at them, are computed from.
+template <class F>
+void each_surface_root(const schema::Surface& s, F&& visit) {
+  if (const auto* f = s.source_as_ParametricSurface()) {
+    visit(f->x()), visit(f->y()), visit(f->z());
+    if (const auto* c = s.color_by(); c && c->value() == schema::SurfaceValue::Formula) visit(c->formula());
+  }
+  if (s.bend() && s.bend()->outputs())
+    for (const std::uint32_t o : *s.bend()->outputs()) visit(o);
+}
+
 /// Read.frame's default: the world (no frame).
 inline constexpr std::uint32_t kWorldFrame = 0xFFFFFFFFu;
 

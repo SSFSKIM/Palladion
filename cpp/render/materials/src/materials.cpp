@@ -439,9 +439,14 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
       const auto place = f.residence->faces.at(draw.shape->mesh);
       const shapes::Faces faces = shapes::faces_of(f.residents()->layout(place));
       head.uv[0] = faces.uv, head.color = faces.color, head.skin = f.residents()->address(place);
-      if (const auto* posed = f.view3d.list->surface(look.draw)) head.value = posed->posed.values_at();
+      if (const auto* posed = f.view3d.list->surface(look.draw)) {
+        head.value = posed->posed.values_at();
+        if (posed->posed.rested) head.scale = std::bit_cast<float>(posed->posed.rest_at()), head.shift = std::bit_cast<float>(3u);
+      }
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
+      if (const auto* s = f.view3d.list->surface(look.draw))
+        if (const U rest = exprnodes::rest_words(draw, s->layout)) head.scale = std::bit_cast<float>(rest), head.shift = std::bit_cast<float>(6u);
     }
     put(l.tables + l.heads_at * sizeof(U) + i * sizeof head, head);
     Look out;

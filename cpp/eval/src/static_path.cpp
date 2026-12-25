@@ -132,7 +132,7 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span scene,
     case Kind::Content:
       return false;
     case Kind::Geometry: {
-      if (p.source_timed() || (p.surface && p.surface_time)) return true;
+      if (p.source_timed() || p.surface_time) return true;
       if (p.copies && p.copies->time) return true;  // its rows
       // A StepTrail's range (trail.h) grows every frame a clip of its track runs, whatever the values:
       // the track holds only StepClips of 2 or more components (check_trails), none of which holds

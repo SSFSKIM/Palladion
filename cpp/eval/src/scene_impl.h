@@ -220,7 +220,8 @@ struct TrackEval {
 struct KernelInfo {
   ir::Hash hash;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
-  std::uint32_t value = kNone;             // there too, the number its colour follows (SurfaceValue::Formula)
+  std::uint32_t value = kNone;             // there too, the number its colour follows (SurfaceValue::Formula, or of a bent one any)
+  std::array<std::uint32_t, 3> rest{kNone, kNone, kNone};  // and where the point is at rest, of a bent one whose shader may ask
   /// The kernel's Time and Read leaves in node order: kTimeLeaf, kReadLeaf | the
   /// read's index in the scene (C3 AD6), or the output of `values` it is; in the kernel a
   /// Read's index is its place here.
@@ -525,10 +526,14 @@ struct NodePrep : SourcePrep {
   bool clipped_curve = false;  // drawn cut to the box about the view (drawn_path; scene.cpp clips_curve)
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
-  std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach
+  std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach, and its bend's; likewise the next two
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
+  /// Where the points of a surface of any source go (package.fbs Surface.bend), over the place where they are at rest; and the
+  /// kernel of it alone where they are data over time. A formula's `kernel` has both.
+  std::shared_ptr<const Program> bend;
+  KernelInfo bend_kernel;
   /// A mesh whose points are given over time (package.fbs SampledMesh).
   struct ShapePrep {
     std::vector<ir::Hash> blocks;  // the blobs' SHA-256, sample after sample
@@ -758,7 +763,12 @@ struct NodePrep : SourcePrep {
   bool double_sided = false, closed = false;  // a Surface's; closed only where it is not double_sided (inside.h)
   Bounds closed_box;                          // of a closed one that is a side of something: round the whole; else empty
   /// The box that the camera is in or not, of a closed one, `n`.
-  const Bounds& closed_in(const EvaluatedNode& n) const { return closed_box.empty() ? n.local_bounds : closed_box; }
+  Bounds closed_in(const EvaluatedNode& n) const {
+    if (closed_box.empty() || !bend) return closed_box.empty() ? n.local_bounds : closed_box;
+    Bounds out = closed_box;  // about: the whole's box as it was, and where this side of it goes
+    for (int k = 0; k < 3; ++k) out.min[k] = std::min(out.min[k], n.local_bounds.min[k]), out.max[k] = std::max(out.max[k], n.local_bounds.max[k]);
+    return out;
+  }
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
   bool casts_shadows = false;  // a Surface or a Light: package.fbs

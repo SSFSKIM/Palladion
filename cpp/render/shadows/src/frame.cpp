@@ -195,7 +195,7 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
         continue;
       }
       const bool by_shape = (w.kind == scene::Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count) ||
-                            (w.kind == scene::Draw3::Kind::Shape && w.shape->at.size() > 1);
+                            (w.kind == scene::Draw3::Kind::Shape && scene::shape_steps(*w.shape) > 1);
       if (by_shape) out.shapes.push_back(first + k);
       else if (by_place) out.draws.push_back(first + k);
       out.any |= by_place || by_shape;

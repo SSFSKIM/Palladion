@@ -47,7 +47,7 @@ bool placed_still(const SceneEvaluator::Impl& e, std::uint32_t i) {
 }
 bool points_still(const SceneEvaluator::Impl& e, std::uint32_t i) {
   const NodePrep& p = e.nodes[i];
-  return !p.source_timed() && !(p.surface && p.surface_time) && !p.trail && still(e, i, kPointProps);
+  return !p.source_timed() && !p.surface_time && !p.trail && still(e, i, kPointProps);
 }
 
 /// Calls `take(node)` for each node that the value of read `read` is made of and that can differ from one time to another.

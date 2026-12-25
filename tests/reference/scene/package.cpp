@@ -626,6 +626,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (m[PropertyId::Anisotropy][0] > 0) not_drawn("gloss drawn out one way");
         if (largest(vec(m[PropertyId::Sheen])) > 0) not_drawn("sheen of a cloth");
         if (surface.strand()) not_drawn("hair");
+        if (surface.bend()) not_drawn("surface that is bent");
         if (surface.lights_others() != 1) not_drawn("surface that throws other light than it shows");
         if (surface.shader() != UINT32_MAX) not_drawn("surface whose material is a package's shader");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;

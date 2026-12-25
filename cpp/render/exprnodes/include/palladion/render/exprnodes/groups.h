@@ -31,9 +31,9 @@ struct Member {
   StreamsLayout layout;      // of its streams alone
   std::uint64_t offset = 0;  // the bytes before them in the product
   bool again = false;        // an earlier member of the group is the same surface: these are its streams
-  // It holds the number that the colour of the member before it follows (SurfaceValue::Formula), as its x, at the same
-  // places, and is no surface itself: only a surface with such a colour has it, and the two are a group.
-  bool value = false;
+  // It is no surface itself, but holds of the surface that begins its group, at the same places, the number that its colour
+  // follows (SurfaceValue::Formula) as its x, or where its points are at rest (scene::Kernel::rest).
+  enum class Of : std::uint8_t { Itself, Number, Rest } of = Of::Itself;
 };
 struct Group {
   std::vector<Member> members;  // in the draws' order
@@ -43,8 +43,7 @@ struct Group {
 inline constexpr std::uint64_t kAloneBytes = std::uint64_t(1) << 20;   // streams of this size and more have their own node
 inline constexpr std::uint64_t kGroupBytes = std::uint64_t(64) << 20;  // the others' product, at most
 
-/// 1 where the leaves are the same at every shutter step, or there are none; else the frame's shutter steps.
-inline std::uint32_t leaf_steps(const scene::Kernel& k) { return k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1; }
+using scene::leaf_steps;
 /// Whether abi.h can lay the surface out. One it cannot is a node of its own, which refuses it by name.
 inline bool fits_layout(const scene::Kernel& k) {
   return k.u_samples >= 2 && k.v_samples >= 2 && std::uint64_t(k.u_samples) * k.v_samples <= expr::abi::kMaxSamplesPerStep &&
@@ -57,8 +56,11 @@ inline bool evaluated(const scene::Draw3& d) { return d.kind == scene::Draw3::Ki
 inline bool numbered(const scene::Draw3& d) { return evaluated(d) && d.color_by && d.color_by->value == schema::SurfaceValue::Formula; }
 /// What a member of a group evaluates of its draw's kernel.
 inline std::vector<std::uint32_t> outputs_of(const scene::Draw3& d, const Member& m) {
-  return m.value ? std::vector<std::uint32_t>(3, d.color_by->output) : d.kernel.outputs;
+  return m.of == Member::Of::Number ? std::vector<std::uint32_t>(3, d.color_by->output) : m.of == Member::Of::Rest ? d.kernel.rest : d.kernel.outputs;
 }
+/// How many words from its own first the streams that say where its points are at rest begin; 0: they are there. The number
+/// that its colour follows, where it has one, lies between.
+inline std::uint32_t rest_words(const scene::Draw3& d, const StreamsLayout& own) { return d.kernel.rest.empty() ? 0 : std::uint32_t(own.bytes() / 4 * (numbered(d) ? 2 : 1)); }
 
 /// Whether the evaluation reads the same of both, bit for bit: copies of an object in several places do.
 inline bool same_surface(const scene::Kernel& a, const scene::Kernel& b) {
@@ -78,10 +80,16 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
     m.draw = i;
     std::uint64_t bytes = 4;
     if (fits_layout(k)) m.layout = streams_layout(k.u_samples, k.v_samples, leaf_steps(k)), bytes = m.layout.bytes();
-    if (m.layout.count && numbered(s.draw(i))) {
-      Member number = m;
-      number.offset = bytes, number.value = true;
-      out.push_back({{m, number}, 2 * bytes});
+    if (m.layout.count && (numbered(s.draw(i)) || !k.rest.empty())) {
+      Group g{{m}, bytes};
+      const auto beside = [&](Member::Of of) {
+        Member more = m;
+        more.offset = g.bytes, more.of = of;
+        g.members.push_back(more), g.bytes += bytes;
+      };
+      if (numbered(s.draw(i))) beside(Member::Of::Number);
+      if (!k.rest.empty()) beside(Member::Of::Rest);
+      out.push_back(std::move(g));
       return;
     }
     if (!m.layout.count || bytes >= kAloneBytes) {

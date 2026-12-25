@@ -103,25 +103,38 @@ float sampledValue(uint h, float x, out float slope) {
     return finite_(x) ? (f < 1.0 ? a + f * rise : b) : kNaN;
 }
 
+// Where a sample is, u and v or the place of a point, and the two ways in which it is differentiated from there: along u and
+// along v, or across the point's normal (abi.h, kModePlaces).
 struct Sample {
-    float u, v;
+    float3 at, along, across;
     uint leafBase;
 };
+static const uint kModePlaces = 2u;
 
 Sample sampleOf(uint i, uint step) {
     Sample s;
     uint mode = gExpr.job[kJobMode];
+    if (mode == kModePlaces) {
+        float3 n = float3(gExpr.uv[6u * i + 3u], gExpr.uv[6u * i + 4u], gExpr.uv[6u * i + 5u]);
+        float side = n.z < 0.0 ? -1.0 : 1.0, a = -(1.0 / (side + n.z)), b = n.x * n.y * a;
+        s.at = float3(gExpr.uv[6u * i], gExpr.uv[6u * i + 1u], gExpr.uv[6u * i + 2u]);
+        s.along = float3(1.0 + side * (n.x * n.x * a), side * b, -(side * n.x));
+        s.across = float3(b, side + n.y * n.y * a, -n.y);
+        s.leafBase = 0u;
+        return s;
+    }
+    s.at = float3(0.0), s.along = float3(1.0, 0.0, 0.0), s.across = float3(0.0, 1.0, 0.0);
     uint gu = max(gExpr.job[kJobGridU], 1u), gv = gExpr.job[kJobGridV];
     uint x = i % gu, y = i / gu;
     float fu = float(x) / float(gu < 2u ? 1u : gu - 1u);
     float fv = float(y) / float(gv < 2u ? 1u : gv - 1u);
     float u0 = jobf(kJobU0), v0 = jobf(kJobV0);
     if (mode == 0u) {
-        s.u = gExpr.uv[2u * i];
-        s.v = gExpr.uv[2u * i + 1u];
+        s.at.x = gExpr.uv[2u * i];
+        s.at.y = gExpr.uv[2u * i + 1u];
     } else {
-        s.u = u0 + (jobf(kJobU1) - u0) * fu;
-        s.v = v0 + (jobf(kJobV1) - v0) * fv;
+        s.at.x = u0 + (jobf(kJobU1) - u0) * fu;
+        s.at.y = v0 + (jobf(kJobV1) - v0) * fv;
     }
     s.leafBase = step * gExpr.job[kJobLeafStride];
     return s;
@@ -161,6 +174,23 @@ void writeSample(uint i, uint step, float3 P, float3 Pu, float3 Pv) {
     gExpr.outw[gExpr.job[kJobOutF] + step * count + i] = flags;
 }
 
+// Where a point of a mesh goes, with its normal, and what goes along (abi.h, kModePlaces; codegen.cpp's walk_places is the same).
+void writePlace(uint i, float3 was, float3 P, float3 Pa, float3 Pb) {
+    uint from = 6u * i, to = gExpr.job[kJobOutA] + from;
+    float3 n = float3(gExpr.uv[from + 3u], gExpr.uv[from + 4u], gExpr.uv[from + 5u]);
+    bool here = finite_(P.x) && finite_(P.y) && finite_(P.z);
+    if (!here) P = was;
+    float3 dir = float3(Pa.y * Pb.z - Pa.z * Pb.y, Pa.z * Pb.x - Pa.x * Pb.z, Pa.x * Pb.y - Pa.y * Pb.x);
+    float m = max(abs(dir.x), max(abs(dir.y), abs(dir.z)));
+    bool turns = here && 0.0 < n.x * n.x + n.y * n.y + n.z * n.z && finite_(dir.x) && finite_(dir.y) && finite_(dir.z) && 0.0 < m;
+    if (turns) dir = dir / m, n = dir / sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+    float all[6] = { P.x, P.y, P.z, n.x, n.y, n.z };
+    for (uint k = 0u; k < 6u; ++k) gExpr.outw[to + k] = asuint(all[k]);
+    uint values = gExpr.job[kJobOutB], rest = gExpr.job[kJobOutI];
+    if (values != kNoRegion) gExpr.outw[values + i] = asuint(gExpr.uv[gExpr.job[kJobGridU] + i * gExpr.job[kJobGridV]]);
+    if (rest != kNoRegion) gExpr.outw[rest + 3u * i] = asuint(was.x), gExpr.outw[rest + 3u * i + 1u] = asuint(was.y), gExpr.outw[rest + 3u * i + 2u] = asuint(was.z);
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void exprInterpret(uint3 gid : SV_DispatchThreadID) {
@@ -196,9 +226,9 @@ void exprInterpret(uint3 gid : SV_DispatchThreadID) {
         case OpConst: ov = asfloat(A); break;
         case OpLeaf: ov = gExpr.leaves[sm.leafBase + A]; break;
         case OpParam:
-            ov = A == 0u ? sm.u : sm.v;
-            oa = A == 0u ? 1.0 : 0.0;
-            ob = A == 0u ? 0.0 : 1.0;
+            ov = A == 0u ? sm.at.x : A == 1u ? sm.at.y : sm.at.z;
+            oa = A == 0u ? sm.along.x : A == 1u ? sm.along.y : sm.along.z;
+            ob = A == 0u ? sm.across.x : A == 1u ? sm.across.y : sm.across.z;
             break;
         case OpLoopIndex: ov = float(counter[A & (kCounters - 1u)]); break;
         case OpLoopBegin:
@@ -289,7 +319,8 @@ void exprInterpret(uint3 gid : SV_DispatchThreadID) {
         if (write) { rv[d] = ov; ra[d] = oa; rb[d] = ob; }
         pc = next;
     }
-    writeSample(i, step, P, Pu, Pv);
+    if (gExpr.job[kJobMode] == kModePlaces) writePlace(i, sm.at, P, Pu, Pv);
+    else writeSample(i, step, P, Pu, Pv);
 }
 
 float3 positionAt(uint a, uint j) {
