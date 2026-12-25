@@ -55,6 +55,7 @@ DeviceOptions options() {
     o.backend = e == "metal" ? Backend::Metal : Backend::Vulkan;
     if (e == "lavapipe") o.adapter = "llvmpipe";
     o.validation = !envOn("PALLADION_GPU_API_VALIDATION_ONLY") && !envOn("PALLADION_GPU_NO_VALIDATION");
+    if (const char* q = std::getenv("PALLADION_GPU_QUEUE_MEMORY"); q && *q) o.queueMemory = std::string(q) == "1";
     return o;
 }
 
@@ -205,6 +206,7 @@ bool allZero(const Captures& c) {
     for (int i = 0; i < 2; ++i) {
         DeviceOptions o = base;
         o.sync = i == 0 ? SyncMode::Derived : SyncMode::Oracle;
+        if (i == 1) o.queueMemory = false;  // each slot of the reference has its own memory
         std::string why;
         auto d = open(o, &why);
         Drained drained(d);

@@ -146,7 +146,8 @@ TEST(QueueMemory, FramesInFlightUseTheSameBytesInTurn) {
     const PassGraph g = blur(1 * MiB, 256);
     const Reservation need = f.d().need(g);
     auto a = f.admit(need), b = f.admit(need);
-    EXPECT_EQ(f.d().queueCharge(need), (std::array<uint64_t, 2>{1 * MiB, 256 * 1024}));
+    EXPECT_EQ(f.d().queueCharge(need)[kBytes], 1 * MiB);
+    EXPECT_EQ(f.d().queueCharge(need)[kTex], 256 * 1024u);
     EXPECT_EQ(f.root().used(), 1 * MiB + 256 * 1024);
     EXPECT_EQ(f.held(), 1 * MiB + 256 * 1024);
     for (size_t i : {kBytes, kTex}) {
@@ -203,7 +204,7 @@ TEST(QueueMemory, AGraphItsShareDoesNotHoldTakesTheFramesOwnMemory) {
     auto r = f.d().record(a, blur(2 * MiB));
     EXPECT_EQ(r->state(), RecordingState::Refused);
     EXPECT_EQ(r->refusalShortfall(), 2 * MiB) << r->refusal();
-    ASSERT_EQ(a->grow(blur(2 * MiB)), Grow::Granted);
+    ASSERT_EQ(a->grow(blur(2 * MiB), nullptr), Grow::Granted);
     auto own = f.record(a, blur(2 * MiB));
     ASSERT_EQ(own->state(), RecordingState::Recording) << own->refusal();
     EXPECT_NE(f.places(f.submit(own))[0].buffer, a->queued()[kBytes].chunk);
@@ -269,6 +270,7 @@ TEST(QueueMemory, ARecordingThatUsesItGoesToTheQueueInOneSubmission) {
     b.compute({{s, R, kStageCompute}, {u, W, kStageCompute}});
     b.compute({{u, R, kStageCompute}});
     PassGraph g = b.lists({2}).segments({1}).build();
+    g.pieces = false;
     auto a = f.admit(f.d().need(g));
     auto r = f.record(a, g), other = f.record(a, blur(4096));
     const SegmentRef first{r, 0}, between{other, 0};
@@ -291,8 +293,10 @@ TEST(QueueMemory, ARecordingThatUsesItGoesToTheQueueInOneSubmission) {
     const size_t before = f.t->queueHeads().size();
     r = f.record(p, g);
     ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
-    EXPECT_NE(f.d().submit(std::array<SegmentRef, 1>{{{r, 0}}}), 0u) << r->refusal();
-    EXPECT_NE(f.d().submit(std::array<SegmentRef, 1>{{{r, 1}}}), 0u) << r->refusal();
+    for (uint32_t seg : {0u, 1u}) {
+        const SegmentRef ref{r, seg};
+        EXPECT_NE(f.d().submit({&ref, 1}), 0u) << r->refusal();
+    }
     const auto h = f.t->queueHeads();
     ASSERT_EQ(h.size(), before + 2);
     EXPECT_EQ(h[before].pass, 0u);

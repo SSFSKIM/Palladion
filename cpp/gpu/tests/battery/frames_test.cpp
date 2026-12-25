@@ -123,10 +123,7 @@ TEST(SplitFrame, AnAccumulationOverKPassesIsTheSameInOneSubmissionInKSegmentsAnd
             ASSERT_EQ(validate(graphs.back()), "");
         }
         Reservation res;
-        for (const PassGraph& g : graphs) {
-            const Reservation n = d->need(g);
-            res.scratch += n.scratch, res.readback += n.readback;
-        }
+        for (const PassGraph& g : graphs) res.also(d->need(g));
         Admission adm = d->admit(d->frameBudget(), res);
         ASSERT_TRUE(adm.frame) << adm.what;
         std::vector<std::shared_ptr<Recording>> recs;

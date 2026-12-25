@@ -541,8 +541,7 @@ TEST(EmptySubmissions, CompleteInSerialOrderBetweenRealOnesAndAloneHooksOnTheCom
     const auto emptyOne = [&](std::vector<std::shared_ptr<Frame>>& frames,
                               std::vector<std::shared_ptr<Recording>>& keep) -> Serial {
         Reservation r = d->need(writer);
-        const Reservation rr = d->need(reader);
-        r.scratch += rr.scratch, r.stream += rr.stream, r.readback += rr.readback, r.textures += rr.textures;
+        r.also(d->need(reader));
         Admission a = d->admit(d->frameBudget(), r);
         if (!a.frame) return 0;
         frames.push_back(a.frame);

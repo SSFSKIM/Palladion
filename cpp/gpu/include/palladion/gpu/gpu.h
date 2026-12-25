@@ -1194,6 +1194,13 @@ struct Reservation {
     // Beside the parts above, never among them, nor in total().
     uint64_t queueScratch = 0, queueTextures = 0;
     uint64_t total() const { return scratch + stream + readback + textures; }
+    // Room for one more graph of the frame, whose need is `n`: the parts add up, and a share is the largest graph's, for
+    // every graph begins at its start.
+    void also(const Reservation& n) {
+        scratch += n.scratch, stream += n.stream, readback += n.readback, textures += n.textures;
+        queueScratch = queueScratch > n.queueScratch ? queueScratch : n.queueScratch;
+        queueTextures = queueTextures > n.queueTextures ? queueTextures : n.queueTextures;
+    }
 };
 
 // A frame's share of one chunk of the queue's memory: which chunk (0: none), and what the share is charged. The number is
