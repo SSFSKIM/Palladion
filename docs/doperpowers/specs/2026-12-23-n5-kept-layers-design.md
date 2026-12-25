@@ -224,9 +224,26 @@ The preset decides, and nothing of the job.
 
 The clocks were held for `raindrop` alone; elsewhere they fell to 1485 to 2025 MHz at times, in runs that took turns. By the rule before this one, which counted area, `pan` took 1.9 s for 1.27 and 11 GiB, and `illustration` 0.46 for 0.37.
 
-**So the switch is still off,** for two reasons:
-- **`illustration` keeps nothing and is about 7 ms slower,** in the median of runs that spread by as much: choosing takes 0.4 s of the processor's time over its 360 frames.
-- **Layers of forms under a light stall a film's start.** Each part writes the pictures of heights that its forms are made from into memory of its own, 13 to 35 MB a part and up to 0.17 s on one thread, and the first two frames both do it: 6.4 s for a film that takes 1.1 without layers. Frames drawn as usual read those pictures from the device's resident memory, once for all. The parts have to as well.
+**So the switch stayed off** at that point, for two reasons, both gone since:
+- **Layers of forms under a light stalled a film's start** by 5 s. Each part wrote the pictures of heights that its forms are made from into memory of its own, 13 to 35 MB a part and up to 0.17 s on one thread. The parts now read their pictures from the device's resident memory, as frames do: written once, for all the parts and the frames that may make them (`LayerResidents`, `resident_pictures.h`). A part that is made again long after, because it was evicted, still brings its own.
+- **Choosing layers took 0.8 ms of the processor's time a frame** in `illustration`, which keeps nothing. A frame that asks of the same draws as the last one now finds its runs in a memo (`LayerRule::holds`), what a run is worth is known before its pictures are made, and when its nodes move is found on a thread beside the first frame.
+
+### Again, after both (2026-12-26)
+
+1080p files as above, nine runs each, with the store's changes of `c4/world-store` merged in (a part's own room for words), schema 67. Median and range in seconds; `illustration` is 360 frames, the others 600.
+
+| film | kept | layers off | on | memory, GiB | processor, s |
+|---|---|---|---|---|---|
+| `painted` | all 12 layers | 1.521 (1.495 to 1.538) | 1.004 (0.956 to 1.037) | 1.8 to 4.9 | 18.5 to 3.2 |
+| `orbits` | 3 layers | 1.086 (1.078 to 1.090) | 1.022 (1.000 to 1.041) | 2.3 to 6.1 | 2.8 to 3.3 |
+| `pan` | nothing | 1.230 (1.224 to 1.242) | 1.231 (1.224 to 1.238) | the same | 4.9 to 4.9 |
+| `raindrop` | nothing | 0.846 (0.834 to 0.876) | 0.845 (0.827 to 0.854) | the same | 8.3 to 8.6 |
+| `illustration` | nothing | 0.282 (0.274 to 0.289) | 0.289 (0.278 to 0.292) | the same | 2.5 to 2.6 |
+
+The graphics clock fell below its hold in part of the runs, which took turns. The film of forms under a light, with its layers kept by force, takes 0.72 to 0.90 s in ten runs, where one before had taken 6.4 and one, without the present memo, 3.7.
+
+- **What is left of the 6 ms in `illustration`** is each worker's first frame: every one of the 13 fills its own tables and measures the runs. One memo for all workers would save most of it.
+- **The memory** is the store's: it keeps parts until its share, an eighth of the device, is full, and then drops the oldest. It is not what a frame needs.
 
 ## What is worth keeping (2026-12-25)
 
@@ -238,7 +255,7 @@ A layer pays where drawing it takes more than reading it, and that depends on it
 | gradients | 0.53 | 1.79 | 4.0 | 2.37 |
 | shadows | 1.58 | 2.27 | 9.7 | 1.81 |
 | blurs | 1.98 | 2.64 | 5.8 | 2.20 |
-| forms under a light | 1.95 | 3.28 | 14.3 | 2.21, but the first frames take 6 s (below) |
+| forms under a light | 1.95 | 3.28 | 14.3 | 2.21; its first frames took 6 s then |
 | soft edges | 3.11 | 3.86 | 25.0 | 2.46 |
 | glows | 3.73 | 4.72 | 15.6 | 1.87 |
 | soft edges with grain | 5.01 | 6.00 | 24.9 | 2.70 |

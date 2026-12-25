@@ -75,6 +75,9 @@ LayerPictures::Draw cost_of(const Draw2& d, const std::array<double, 4>& box, do
 }
 
 Stretch both(const Stretch& a, const Stretch& b) { return {std::max(a.first, b.first), std::min(a.end, b.end)}; }
+/// A stretch as a key has it: a side that no change bounds lies kFar from whichever frame a worker asked first, and is one
+/// number here, or no worker would find what another made.
+Stretch keyed(const Stretch& s) { return {std::max<std::int64_t>(s.first, -1), std::min(s.end, kFar)}; }
 constexpr Stretch kAlways{std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()};
 
 }  // namespace
@@ -224,6 +227,7 @@ std::size_t LayerRule::bytes() const {
                     memo_.moving.capacity() * sizeof(memo_.moving[0]) + memo_.widened.capacity() * sizeof(Memo::Widened);
   for (const auto* runs : {&last_, &now_})
     for (const Run& r : *runs) out += sizeof(Run) + r.key.capacity() * sizeof(std::uint64_t);
+  for (const Found& r : memo_.runs) out += r.draws.capacity() * sizeof(LayerPictures::Draw);
   return out;
 }
 
@@ -483,7 +487,7 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
   const bool rests = even && sized.first <= still.first && still.end <= sized.end;
   const float rest = float(rests ? *laid_size * places : *laid_size);
 
-  SharedLayers::Key key{std::uint64_t(1) << 63 | node, std::uint64_t(still.first), std::uint64_t(still.end), strokes ? std::bit_cast<std::uint64_t>(widths.size) : 0};
+  SharedLayers::Key key{std::uint64_t(1) << 63 | node, std::uint64_t(keyed(still).first), std::uint64_t(keyed(still).end), strokes ? std::bit_cast<std::uint64_t>(widths.size) : 0};
   for (const Listed& x : all) key.push_back(std::uint64_t(x.node) << 32 | std::uint64_t(step.draws[x.first]->geometry.kind) << 28 | x.count);
   const auto pictures = made_for(key, all, node, widths, step, sc, frame, true, check);
   // Several lie over one another as pictures do, by Normal alone.
@@ -615,7 +619,7 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
     };
     if (!worth(1)) continue;
     if (!r.pictures) {
-      SharedLayers::Key key{space, std::uint64_t(r.at.frames.first), std::uint64_t(r.at.frames.end)};
+      SharedLayers::Key key{space, std::uint64_t(keyed(r.at.frames).first), std::uint64_t(keyed(r.at.frames).end)};
       // How its geometry goes out too: at several shutter steps a frame is written first as the one before it was, and a
       // picture made then may name as a path what the frame itself names as a resource.
       for (const Listed& l : nodes)

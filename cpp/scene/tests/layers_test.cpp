@@ -349,6 +349,21 @@ TEST(SceneLayers, OneThatLiesTooDeepSomewhereIsSeveral) {
   EXPECT_EQ(got[5], (Sizes{48, 48, 5}));
 }
 
+// A layer that nothing ever changes has no end to be named by: whichever frame a worker begins with, it finds what the first made.
+TEST(SceneLayers, WorkersThatBeginAtOtherFramesShareOnePicture) {
+  Package s;
+  Spans span{s, {}};
+  const auto world = s.group();
+  s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
+  for (int k = 0; k < 5; ++k) s.edge_with(sheet(s, world), s.edge(.3));
+  const Told t = told(s, span, 40);
+  Worker one(t.scene), other(t.scene);
+  const auto a = described(one, 3, true), b = described(other, 29, true);
+  ASSERT_EQ(layers_of(*a->overlay[0]), Sizes{5});
+  ASSERT_EQ(layers_of(*b->overlay[0]), Sizes{5});
+  EXPECT_EQ(a->overlay[0]->draws[0]->picture->soft->content.get(), b->overlay[0]->draws[0]->picture->soft->content.get());
+}
+
 // At two shutter steps the frame after a trim ends is written first as the one before it was, whose paths were cut.
 TEST(SceneLayers, WhoeverDrawsAFrameNamesItsPathsAlike) {
   Package s;
