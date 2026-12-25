@@ -76,7 +76,8 @@ class PlanAhead::Running {
   Block split() {
     std::lock_guard l(m_);
     Block out = block;
-    out.count = half(), out.first = end_ -= out.count, out.goes_on = true;
+    out.count = half(), out.first = end_ -= out.count;
+    out.goes_on = block.goes_on || out.first > block.first;  // all of it, where its thread hasn't begun
     out.order += std::uint64_t(out.first - block.first);
     return out;
   }
