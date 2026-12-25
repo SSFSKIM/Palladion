@@ -1,6 +1,6 @@
 # What is inside a body
 
-Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on [`science-animation`'s trial](../ledgers/2026-12-24-science-animation-study.md) of eight moments drawn by lot, for `C5-cut-open`, `3d-light`, `C12-densities`, `C12-package-shaders` and `C3-Manim-Advisor`. Status: **proposed in its shape, for their reading; `C5-cut-open` has agreed and takes steps 1 and 2.**
+Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on [`science-animation`'s trial](../ledgers/2026-12-24-science-animation-study.md) of eight moments drawn by lot, for `C5-cut-open`, `3d-light`, `C12-densities`, `C12-package-shaders` and `C3-Manim-Advisor`. Status: **proposed in its shape, for their reading; `C5-cut-open` has agreed and takes steps 1 and 2, `C12-package-shaders` the point `Matter`.**
 
 ## What it is for
 
@@ -43,9 +43,13 @@ table Inside {
   light:ExprRef (id: 3);     // 3: with a way, sent by each metre; opaque: as Emission
   shader:uint = 4294967295 (id: 4);
 }
-// ShaderPoint Matter       // at a place, of a width: the four numbers
+// ShaderPoint Matter       // static Matter at(Params p, InsidePoint at, uint seed): at.place in the body's own space at rest, at.width
+                            // (what is asked for there, a pixel's or a step's; 0 for the exact line), at.seconds, at.depth below the
+                            // skin. It gives color, way, cloudy and light, each with its default: a type with a colour alone is opaque
 // ExprOp Depth             // `index`: which body; `args`: the place
 ```
+
+*`Matter` is a function that others are compiled with* and no kernel of its own, since four kernels ask it; whoever asks passes the width. `at.depth` costs nothing to a type that doesn't read it, so rust or wax states no hollow a second time in Slang (`C12-package-shaders`).
 
 *Which place is at rest.* Of a body that moves as one, or is moved by a [bending](2026-12-25-bending.md), it is known everywhere. Of one whose skin alone is posed (a figure, samples), it is known for a cutter that goes along with it: the cut is made at rest, and the face is posed with the skin. For a cutter that stands in the scene and sweeps through such a body, `C5-cut-open` proposes (2026-12-25, tried in step 2, judged in motion): every point of the cut's outline lies on an edge of the skin, whose two ends say its place at rest, and the places inside the face are filled in smoothly from the outline. In a stiff pose that is exact, and where the body bends the natural guess. If it doesn't hold up, the face takes the place now, and the build says so.
 
