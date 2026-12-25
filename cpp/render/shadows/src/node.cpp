@@ -45,6 +45,7 @@ struct Step {
   U over;  // pixels a group's side, or by a list: kList + its arguments' words
   std::vector<Used> uses;
   bool glass = false;  // there where something translucent casts, and by the modules that can meet it
+  bool behind = false;    // it has another kernel for clear glass (below)
   Of part = Of::Between;  // the texture that it has none of, in whose place it is told where a part of it begins (shared_rays.slang)
 };
 constexpr U kList = 1000;
@@ -59,17 +60,17 @@ const std::vector<Step>& steps() {
     const auto rest = with(seen, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Edge, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}});
     const auto own = with(seen, {{Own, Read, true}, {Tiles, ReadWrite}, {Spare, Write}, {Width, Write}, {Light, ReadWrite}, {Rest, ReadWrite}});
     return std::vector<Step>{
-        {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write}, {Seen, Write}, {Light, Write}, {Rest, Write}}), false, Edge},
-        {"through", "csThrough", kList + 16, with(seen, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Seen, Write}, {Light, ReadWrite}, {Rest, ReadWrite}}), true, Edge},
+        {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write}, {Seen, Write}, {Light, Write}, {Rest, Write}}), false, false, Edge},
+        {"through", "csThrough", kList + 16, with(seen, {{Tiles, ReadWrite, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Seen, Write}, {Light, ReadWrite}, {Rest, ReadWrite}}), true, true, Edge},
         {"need", "csNeed", 64, {{Values, Read}, {Seen, Read}, {Tiles, ReadWrite}, {Edge, Write}}},
-        {"rest", "csRest", kList, rest, false, Seen},
-        {"rest_through", "csRest", kList + 12, rest, true, Seen},
+        {"rest", "csRest", kList, rest, false, false, Seen},
+        {"rest_through", "csRest", kList + 12, rest, true, true, Seen},
         {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}},
         {"alone", "csAlone", kList + 4, with(keys, {{Tiles, Read, true}, {Seen, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}})},
-        {"own", "csOwn", kList, own, false, Seen},
-        {"own_through", "csOwn", kList + kOwnThrough, own, true, Seen},
-        {"across", "csAcross", kList + 8, with(keys, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Between, Write}, {Light, Read}, {Rest, Read}}), false, Seen},
-        {"down", "csDown", kList + 4, with(keys, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, Seen}};
+        {"own", "csOwn", kList, own, false, false, Seen},
+        {"own_through", "csOwn", kList + kOwnThrough, own, true, true, Seen},
+        {"across", "csAcross", kList + 8, with(keys, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Between, Write}, {Light, Read}, {Rest, Read}}), false, false, Seen},
+        {"down", "csDown", kList + 4, with(keys, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen}};
   }();
   return all;
 }
@@ -163,8 +164,14 @@ Asked asked_of(const scene::Scene3& s, const Node& n) {
 
 constexpr float kClear = .8f;     // glass that lets by this much or more is asked apart
 constexpr U kGlassRays = 4;       // by a surface that asks for itself
+bool clear(const view3d::Takes& t) { return t.at_most(view3d::takes(1 - kClear)); }
 bool some_glass(const Node& n) { return n.params[kSheer].u != 0; }
 bool some_moves(const Node& n) { return n.params[kMoves].hash != ir::Hash{}; }
+// Whether kernels that can meet no glass ask all that is opaque behind it, and one alone what it lets by (csClear). An M2 Pro
+// asks that five times as fast.
+bool behind(const Node& n, bool held, const void* frame) {
+  return held && some_glass(n) && !some_moves(n) && clear(taken_by(*regions::FrameContext::from(frame).description->scene3));
+}
 U variant(const Node& n) { return U(some_glass(n)) + 2 * U(some_moves(n)); }  // of variants()
 std::vector<std::shared_ptr<const gpu::ShaderModule>> variants() { return {shaders::shared_rays(), shaders::shared_rays_glass(), shaders::shared_rays_moves(), shaders::shared_rays_glass_moves()}; }
 const view3d::FrameData& view_of(const void* frame) {
@@ -182,7 +189,10 @@ A values_room(const Node& n, const void* frame) {
 Sizes sizes(const SizeContext& c, const Rays& rays) {
   Sizes s;
   const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8), own = own_room(c), rest = rest_room(c);
-  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 5 * 4 * tiles, kOwnHead + 8 * own, 8 * rest, 0, 0, 0, 0, kOwnHead};
+  // After its lists, of every surface what glass lets by (shared_rays.slang, letsAt).
+  const bool held = std::ranges::any_of(c.fragment.passes, [](const PassTemplate& p) { return p.cut.has_value(); });
+  const A lets = behind(*c.nodes[0], held, c.frame) ? 4 * (A(c.width) * c.height + rest) : 0;
+  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 5 * 4 * tiles + lets, kOwnHead + 8 * own, 8 * rest, 0, 0, 0, 0, kOwnHead};
   s.extents.resize(s.slots.size());
   {
     using namespace rays::parts;
@@ -228,7 +238,7 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
     taken = taken_by(*d.scene3);
     // Clear glass takes little, and what it takes changes slowly over a lamp: a few rays tell it. Asked apart, a sheet that
     // takes most of the light would leave the picture half as far off again (perf/tools/shadows), and gain a tenth.
-    if (taken.at_most(view3d::takes(1 - kClear))) f.apart = kGlassRays;
+    if (clear(taken)) f.apart = kGlassRays;
   }
   const A more = some_moves(n) ? put_after(d, &view, a.step, taken, movers(d, a.step), view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data())
                                : put_after(d, &view, a.step, taken, {}, {}, nullptr, f, c.stream[0].data());
@@ -281,6 +291,7 @@ void record(RecordContext& c) {
   // Of csFirst too, which looks whether anything translucent is on a way.
   if (more < c.uses.size()) p.glass = e->handle(c.uses[more][0]);
   gpu::Pipeline* pipeline = c.pipelines[some_moves(n) * steps().size() + mine[at]];
+  if (s.behind && behind(n, c.tmpl.cut.has_value(), c.frame)) pipeline = c.pipelines[2 * steps().size() + std::ranges::count_if(std::span(steps()).first(mine[at]), &Step::behind)];
   const Over over = over_of(s);
   if (over != Over::Whole) {
     A& to = s.part == Of::Edge ? p.edge : s.part == Of::Seen ? p.seen : p.between;
@@ -546,6 +557,9 @@ void register_shadows(Registry& r) {
     x.modules = variants();
     for (const U moves : {0u, 2u})
       for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[moves + s.glass], s.entry, std::string("shadows.") + s.name});
+    // Step::behind's.
+    for (const auto& [module, entry] : {std::pair{1u, "csClear"}, {0u, "csRestBehind"}, {0u, "csOwnBehind"}})
+      x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[module], entry, std::string("shadows.behind.") + entry});
     x.plan = plan;
     x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
     x.cpu = [asked](const CpuContext& c) { upload(c, asked, c.nodes[0]->inputs.at(kScenes).size(), U(Of::Own), kCopies); };

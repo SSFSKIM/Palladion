@@ -299,6 +299,20 @@ float letBy(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far,
 #endif
 }
 
+#ifdef GLASS
+// The same of clear glass alone, whose draws' words all say what they take.
+float letByClear(CastScene glass, ShadowFrame* f, float3 from, float3 way, float far, uint mask, inout float hit) {
+    if (!nearGlass(f, from, way, far)) return 1.0;
+    uint took = 0u;
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
+    while (q.Proceed())
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+            took += ((uint*)(f + 1))[q.CandidateInstanceID() + q.CandidateGeometryIndex()], hit = max(hit, q.CandidateTriangleRayT());
+    return lets(min(took, kTakesAll));
+}
+#endif
+
 // Where a mesh of few sides is shaded smooth, triangles near the line where the light ends still face the lamp by their
 // normals and no longer by themselves. A ray from one would go into the mesh, and the line would be drawn along the sides:
 // it goes along the triangle instead, over what falls away from it.
@@ -307,6 +321,8 @@ float3 above(float3 way, float3 flat) {
     return over < 0.0 ? normalize(way - flat * over) : way;
 }
 
+// How wide the edge is that a thing so far off casts.
+float edgeOf(CastLamp l, float hit, float far) { return 2.0 * hit * max(l.halfU, l.halfV) * (l.kind == kCastSun ? 1.0 : 1.0 / max(far - hit, .01 * far)); }
 // What a surface's rays to a lamp have found.
 struct Asked {
     float arrived, sent;  // light, of what could arrive
@@ -345,10 +361,7 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
 #endif
     o.arrived += weight * v;
     o.sent += weight;
-    if (hit > 0.0) {
-        o.width += 2.0 * hit * max(l.halfU, l.halfV) * (l.kind == kCastSun ? 1.0 : 1.0 / max(far - hit, .01 * far));
-        o.met += 1.0;
-    }
+    if (hit > 0.0) o.width += edgeOf(l, hit, far), o.met += 1.0;
 }
 // Point k of the pattern, as this surface asks it.
 CastPoint pointAt(ShadowFrame* f, uint table, uint k, Spot s) {
