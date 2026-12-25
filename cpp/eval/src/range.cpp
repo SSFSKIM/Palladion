@@ -1778,7 +1778,6 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::TrimEnd:
     case S::PropertyId::DashOffset:
     case S::PropertyId::MorphProgress:
-    case S::PropertyId::Strength:
     case S::PropertyId::MotionBlur:
     case S::PropertyId::Choice: {
       known = true;
@@ -2118,7 +2117,6 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::TrimEnd:
     case S::PropertyId::DashOffset:
     case S::PropertyId::MorphProgress:
-    case S::PropertyId::Strength:
     case S::PropertyId::MotionBlur:
     case S::PropertyId::Choice:  // a scalar like any other; what it selects is visible()'s (a Glyph's)
       // Componentwise: a tween's linear mix, additive clips summed (tween_value).

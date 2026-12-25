@@ -294,6 +294,7 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
       const Strand* of;
       D3 c;
       double a;
+      U from = 0, to = 0;  // of a line: the pieces of it that this place sees at one go
     };
     constexpr U kPanel = 1u << 30;
     std::vector<Hit> hits, all;
@@ -344,7 +345,8 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
             const D3 ca = l.colours.empty() ? D3{1, 1, 1} : l.colours[p.a], cb = l.colours.empty() ? D3{1, 1, 1} : l.colours[p.b];
             D3 c = mix(ca, cb, u);
             for (int i = 0; i < 3; ++i) c[i] *= l.colour[i] * (l.light ? exposure : 1);
-            const auto it = std::ranges::find(hits, p.line, &Hit::line);
+            // Where a line crosses itself it is there twice, and where it bends it isn't.
+            const auto it = std::ranges::find_if(hits, [&](const Hit& h) { return h.line == p.line && (h.to + 1 == j || (l.closed && p.b == 0 && pieces[h.from].a == 0)); });
             const bool dot_ = p.a == p.b;
             const double thin = (w / wide) * (dot_ ? w / wide : 1);
             double a_ = l.opacity * thin;
@@ -352,9 +354,14 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
               if (std::fmod(place[2] + p.line * .6180339887498949, 1.) >= (l.light ? l.opacity : a_)) continue;
               a_ = l.light ? thin : 1;
             }
-            const Hit h{z - .5 * w * z / f, p.line, &l, c, a_};
-            if (it == hits.end()) hits.push_back(h);
-            else if (z < it->z) *it = h;
+            Hit h{z - .5 * w * z / f, p.line, &l, c, a_, j, j};
+            if (it == hits.end()) {
+              hits.push_back(h);
+              continue;
+            }
+            if (j == it->to + 1) it->to = j;
+            h.from = it->from, h.to = it->to;
+            if (h.z < it->z) *it = h;
           }
           for (U i = 0; i < s.panels.size(); ++i) {
             const Panel& p = s.panels[i];
