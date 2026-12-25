@@ -180,13 +180,14 @@ struct Walk {
     if (r.size() <= 4 || depth == 4 || (m.chords >> depth) < 4 || m.depth) {
       const U part = depth ? std::min(m.chords,(m.chords >> depth)+2) : m.chords;
       float all = 0;  // no longer than that of its points, one after another
-      bool turns_x = false, turns_y = false;
+      std::array<bool,4> goes{};  // left, right, up, down
       for (int i=1; i<n; ++i) {
-        all += std::abs(p[i].x-p[i-1].x)+std::abs(p[i].y-p[i-1].y);
-        turns_x |= (p[i].x-p[i-1].x)*(p[n-1].x-p[0].x) < 0, turns_y |= (p[i].y-p[i-1].y)*(p[n-1].y-p[0].y) < 0;
+        const float dx = p[i].x-p[i-1].x, dy = p[i].y-p[i-1].y;
+        all += std::abs(dx)+std::abs(dy);
+        goes = {goes[0] || dx < 0,goes[1] || dx > 0,goes[2] || dy < 0,goes[3] || dy > 0};
       }
       const float dx = std::abs(p[n-1].x-p[0].x), dy = std::abs(p[n-1].y-p[0].y);
-      const bool turns = turns_x || turns_y;
+      const bool turns = (goes[0] && goes[1]) || (goes[2] && goes[3]);
       return piece(in,margin,p[0],p[n-1],times(part,1+4*m.depth),turns ? 4*(all+1) : once(dx,dy),turns ? all : way(dx,dy));
     }
     Point w[4], a[4], b[4];

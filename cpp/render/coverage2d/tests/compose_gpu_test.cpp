@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <map>
+#include <numbers>
 #include <set>
 #include <sstream>
 
@@ -124,6 +125,22 @@ std::vector<Input> made() {
       if (kind) s.close();
     }
     out.push_back({"groups, a blend " + std::to_string(kind), testing::frame_of(s), 1, {90, 70}, std::cref(paths)});
+  }
+  {  // loops and arches of one curve, which end at the x or the y that they begin at
+    testing::Scene s(48, 40);
+    s.open({.opacity = .7f});
+    for (int k = 0; k < 720; ++k) {
+      const float x = 18.3f + .009f * k, y = 14.f - .004f * k, turn = float(k % 4) * .5f * float(std::numbers::pi);
+      const auto at = [&](float u, float v) { return curve::Point{x + u * std::cos(turn) - v * std::sin(turn), y + u * std::sin(turn) + v * std::cos(turn)}; };
+      curve::Path p;
+      p.move_to(at(0, 0));
+      if (k % 3) p.cubic_to(at(8, -12), at(-8, -12), at(0, 0));
+      else p.cubic_to(at(.2f, -13), at(.3f, -13), at(0, 0));
+      p.close();
+      s.draw(std::move(p), {.0013f * k, .7f, .9f - .001f * k, .05f});
+    }
+    s.close();
+    out.push_back({"groups, loops of one curve", testing::frame_of(s), 1, {48, 40}, std::cref(paths)});
   }
   {  // eight levels at once
     testing::Scene s(40, 40);
