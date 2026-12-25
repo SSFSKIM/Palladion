@@ -106,7 +106,7 @@
   "refused": "ModelStopped"
  },
  "gen0072": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0076": {
   "causes": [
