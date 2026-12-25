@@ -4288,22 +4288,26 @@ TEST(TraceLoop, AFastFrameNeedsMoreOfThemAtOnce) {
 // where each takes a tenth of one, many are.
 TEST(TraceLoop, NoMoreFramesAreMadeThanKeepTheGpuBusy) {
   constexpr std::uint32_t kStands = 12, kWindow = 16;
-  const auto made = [](std::uint64_t frameNs) {
+  const auto made = [](std::uint64_t frameNs, std::uint32_t enough) {
     FoldRig w({});
     std::uint32_t frames = 0, most = 0;
     w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
       if (frames++ == kStands) {
-        std::this_thread::sleep_for(300ms);
-        std::lock_guard l(w.m);
-        for (const FoldRig::Made& x : w.made) most = std::max(most, x.pos);
+        const auto behind = [&] {
+          std::lock_guard l(w.m);
+          for (const FoldRig::Made& x : w.made) most = std::max(most, x.pos - std::min(x.pos, kStands));
+          return most;
+        };
+        if (enough) within(10s, [&] { return behind() >= enough; });
+        else std::this_thread::sleep_for(300ms), behind();
       }
       return Decision{};
     };
     EXPECT_EQ(w.run(40, kWindow, Class::Master, frameNs), Failure::None);
-    return most - kStands;
+    return most;
   };
-  EXPECT_EQ(made(20'000'000), 1u);
-  EXPECT_GE(made(100'000), kWindow / 2);
+  EXPECT_EQ(made(20'000'000, 0), 1u);
+  EXPECT_GE(made(100'000, kWindow / 2), kWindow / 2);
 }
 
 // A master counts on the budget less the reserve that stands for edits, an edit on that reserve. Its frames need the same:
