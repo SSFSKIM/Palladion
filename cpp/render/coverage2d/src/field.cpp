@@ -74,7 +74,7 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, int width, int heig
   const scene::FieldUse& f = *d.field;
   if (!f.stops || !(f.from < f.to)) throw std::invalid_argument("coverage2d: a field without stops, or with ends out of order");
   const float a = d.color[3] * d.opacity;
-  Paint p{{a, a, a, a}, d.entity, uint32_t(d.blend) << 4};
+  Paint p{{a, a, a, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend))};
   const auto nothing = [&] {  // it stays in the records, and paints nothing
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;

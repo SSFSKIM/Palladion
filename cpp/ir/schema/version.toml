@@ -61,5 +61,7 @@
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 #     What shades a part lies on it wherever it goes: FormCaster.lies, FormPaint.ground.
 # 64: FormPaint.torn: borders of light that run along strokes.
-version = 64
+# 65: the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
+#     Color and Luminosity.
+version = 65
 fingerprint = "3193a0e3bf1e58e22e49c0b7afed9d51b45050b28f99306d934d80b5100418ef"

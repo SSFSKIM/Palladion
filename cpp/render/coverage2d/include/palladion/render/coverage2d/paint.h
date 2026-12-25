@@ -181,7 +181,7 @@ struct Paint {
   bool pictured() const { return kind() >= PAINT_PICTURE && kind() <= PAINT_LAYER; }
   bool whole() const { return edge || kind() == PAINT_PICTURE || kind() == PAINT_LAYER; }  // drawn where it reaches, and not by a shape of its own
   std::array<int, 4> reach(const Placed& of) const;
-  bool plain() const { return !(what & 255u); }  // solid and normal
+  bool plain() const { return !(what & PAINT_NOT_PLAIN); }  // solid and normal
   bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
 };
 

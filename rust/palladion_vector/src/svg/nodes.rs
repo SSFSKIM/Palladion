@@ -807,7 +807,15 @@ pub(super) fn mode(blend: Blend) -> &'static str {
         Blend::Lighten => "Lighten",
         Blend::Overlay => "Overlay",
         Blend::SoftLight => "SoftLight",
-        other => unreachable!("the lowering refuses {other}"),
+        Blend::ColorDodge => "ColorDodge",
+        Blend::ColorBurn => "ColorBurn",
+        Blend::HardLight => "HardLight",
+        Blend::Difference => "Difference",
+        Blend::Exclusion => "Exclusion",
+        Blend::Hue => "Hue",
+        Blend::Saturation => "Saturation",
+        Blend::Color => "Color",
+        Blend::Luminosity => "Luminosity",
     }
 }
 

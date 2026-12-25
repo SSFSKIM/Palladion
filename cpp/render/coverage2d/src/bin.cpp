@@ -827,7 +827,7 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, c
     const U end = d+1 < nd ? t.paint[d+1] : u.rows;
     for (U i=t.paint[d]; i<end; ++i) {
       Draw more = draw;
-      more.flags = (draw.flags&(1u|G2_GROUPED)) | paints[i].what<<8;
+      more.flags = (draw.flags&(1u|G2_GROUPED)) | G2_OF_WHAT(paints[i].what);
       std::ranges::copy(paints[i].color,more.paint.color.begin());
       const auto words = std::bit_cast<std::array<U,G2_DRAW_WORDS>>(more);
       to.insert(to.end(),words.begin(),words.end());
@@ -844,7 +844,7 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, c
   to.insert(to.end(),table.words.begin(),table.words.end());
   while (to.size()%kEndWords) to.push_back(0);
   c[C_ENDS] = word();
-  for (const LevelEnd& e : t.ends) to.insert(to.end(),{e.fixed,bits(e.opacity),e.blend|U(e.mask)<<4,e.above ? 1u : 0u});
+  for (const LevelEnd& e : t.ends) to.insert(to.end(),{e.fixed,bits(e.opacity),e.blend|U(e.mask)<<8,e.above ? 1u : 0u});
   c[C_GROUP_OF] = word();
   for (U d=0; d<nd; ++d) to.insert(to.end(),{t.of_draw[d],t.paint[d]});
   c[C_GROUPS] = word();
@@ -976,7 +976,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   const auto solids = [&](size_t end) {  // the draws up to `end` before the first of a step that has another paint
     while (members.size() < end) {
       const Draw& d = shown[members.size()];
-      members.push_back({U(members.size()),0,{d.paint.color,d.paint.entity,d.flags>>8}});
+      members.push_back({U(members.size()),0,{d.paint.color,d.paint.entity,G2_WHAT(d.flags)}});
     }
   };
   U index = 0;
@@ -1032,7 +1032,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     const U path = path_of(start,src);
     for (auto* v : {&map.a,&map.b,&map.c,&map.d,&map.about.x,&map.about.y,&map.at.x,&map.at.y})
       *v = flush_denormal(*v);
-    U flags = U(!d->stroke && !d->edge && d->fill_rule == schema::FillRule::EvenOdd) | (U(paint.opaque())<<1) | paint.what<<8;
+    U flags = U(!d->stroke && !d->edge && d->fill_rule == schema::FillRule::EvenOdd) | (U(paint.opaque())<<1) | G2_OF_WHAT(paint.what);
     shown.push_back({original,path,map,flags,{paint.color,paint.entity}});
     if (s.groups.empty() && plain) continue;
     solids(shown.size()-1);
@@ -1187,6 +1187,8 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   u.constants[C_UNNAMED] = u.folds && !fold && solids_only && !grouped;
   const U nd = U(u.draws.size());
   if (u.folds) add_paints(groups,paints);
+  u.further = std::ranges::any_of(paints,[](const Paint& p) { return BLEND_FURTHER(p.blend()); }) ||
+              std::ranges::any_of(groups.groups,[](const Group& g) { return BLEND_FURTHER(g.blend); });
   u.rows = u.folds ? U(paints.size()) : nd;
   const size_t rows = u.rows*size_t(G2_DRAW_WORDS)+(u.folds ? (u.rows+1)*size_t(PAINT_WORDS) : 0);
   PaintTable table;

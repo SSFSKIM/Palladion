@@ -15,7 +15,10 @@
 
 #define G2_DRAW_WORDS 16  // original, path, LastMap (8), flags, colour (4), entity
 #define G2_GRADIENT 0xf00u        // in its flags: not a solid
-#define G2_PAINTED 0xff00u        // not a solid of normal blending
+#define G2_PAINTED 0xff30u        // not a solid of normal blending
+// Bits 8 on of the flags are the paint table's word of what it is, whose bits 24 and 25 don't fit there: they are 4 and 5.
+#define G2_OF_WHAT(what) (((what) << 8) | (((what) >> 20) & 0x30u))
+#define G2_WHAT(flags) (((flags) >> 8) | (((flags) & 0x30u) << 20))
 #define G2_GROUPED 4u             // it lies in a group
 #define G2_WHITE 8u               // a solid of opaque white
 #define G2_DX_WORDS 8     // tx0, ty0, bw, bh, verb base, path-tile base, row base, reserved

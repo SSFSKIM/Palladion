@@ -65,6 +65,15 @@ class BlendMode(object):
     Overlay = 6
     SoftLight = 7
     Atop = 8
+    ColorDodge = 9
+    ColorBurn = 10
+    HardLight = 11
+    Difference = 12
+    Exclusion = 13
+    Hue = 14
+    Saturation = 15
+    Color = 16
+    Luminosity = 17
 
 
 # What a group's picture is multiplied by: its mask's alpha, or its mask's luminance times its alpha, the luminance

@@ -91,7 +91,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
   const scene::FormUse& f = *d.form;
   const float a = d.color[3] * d.opacity;
-  Paint p{{a, a, a, a}, d.entity, uint32_t(d.blend) << 4};
+  Paint p{{a, a, a, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend))};
   const auto nothing = [&] {  // it stays in the records, and paints nothing
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;
@@ -123,7 +123,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   if (f.surface) {
     if (f.surface->at_rest && !net) throw std::invalid_argument("coverage2d: a form's surface at rest without a net");
     out.under = paint_draw(scene::surface_draw(*f.surface, d), px, width, height, resources, store, to);
-    out.under->what &= ~(15u << 4);
+    out.under->what &= ~PAINT_BLEND_BITS;
     w[FORM_UNDER] = 1;
     for (size_t k = 0; k < 3; ++k) real(FORM_SHADE + k, f.shade[k]);
     real(FORM_SHADE + 3, f.shade_sheen);

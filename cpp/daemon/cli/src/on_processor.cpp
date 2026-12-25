@@ -23,7 +23,7 @@ std::string processor_line(std::uint64_t frames, std::uint64_t of, std::uint32_t
       {"the picture is too large", {"P4 scan", "P6 groups"}},
       {"all the shapes together cover too much for the card to hold at once",
        {"a dispatch", "P0 groups", "P0 path offsets", "P1 path tiles", "P1 rows", "P1 verbs", "P2 chords", "P2 groups", "P2 incidences", "P2 pieces",
-        "P2 row visits", "P2 steps", "P3 groups", "P5 cover offsets", "P5 cover", "P5 covers", "P5 groups", "P5 layers", "P5 masks", "P5 pixels",
+        "P2 row visits", "P2 steps", "P3 groups", "P5 cover offsets", "P5 cover", "P5 covers", "P5 groups", "P5 layers", "P5 masks", "P5 pixels", "P5 room",
         "P5 work offsets", "P5 work"}},
   };
   std::string why = "the engine says \"" + engine + "\"";

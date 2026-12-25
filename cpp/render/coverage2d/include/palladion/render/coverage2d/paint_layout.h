@@ -11,7 +11,7 @@
 #define PAINT_KEEP 4    // solid
 #define PAINT_AT 4      // the others: the list, or a picture's place
 #define PAINT_ENTITY 5
-#define PAINT_WHAT 6  // kind | blend << 4 | spread << 8 | the bits below
+#define PAINT_WHAT 6  // kind | PAINT_BLENDS(blend) | spread << 8 | the bits below
 #define PAINT_MORE 7
 #define PAINT_SOLID 0u
 #define PAINT_LINEAR 1u
@@ -22,7 +22,11 @@
 #define PAINT_FIELD 6u
 #define PAINT_FORM 7u
 #define PAINT_SOFT 8u  // one colour, but for its soft edge: a row as a solid's
-#define PAINT_BLEND(what) (((what) >> 4) & 15u)
+// The blend, its low four bits above the kind, the other two above all else.
+#define PAINT_BLEND(what) ((((what) >> 4) & 15u) | (((what) >> 20) & 48u))
+#define PAINT_BLENDS(mode) ((((mode) & 15u) << 4) | (((mode) & 48u) << 20))
+#define PAINT_BLEND_BITS 0x30000f0u
+#define PAINT_NOT_PLAIN 0x30000ffu  // a solid of normal blending has none of these
 #define PAINT_SPREAD(what) (((what) >> 8) & 3u)
 #define PAINT_OPAQUE 1024u
 // Its colour takes what few draws need: a gradient a pixel's mean or no colour somewhere, a blurred picture several
@@ -36,8 +40,8 @@
 // record has the word that stood there. The draw covers all that the edge reaches.
 #define PAINT_EDGE 0x400000u
 // Of those with PAINT_RARE, the ones that the kernels for images and blurred pictures don't know either: a net, a field, a
-// form, a soft edge, and a gradient with a light of its own or a grain.
-#define PAINT_DRAWN(what) (((what) & 15u) >= PAINT_FIELD || ((what) & (PAINT_BENT | PAINT_EDGE | PAINT_PLACED)) != 0u)
+// form, a soft edge, and a gradient with a light of its own or a grain. And of any draw a blend that few have (BLEND_FURTHER).
+#define PAINT_DRAWN(what) (((what) & 15u) >= PAINT_FIELD || ((what) & (PAINT_BENT | PAINT_EDGE | PAINT_PLACED)) != 0u || BLEND_FURTHER(PAINT_BLEND(what)))
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // A gradient whose light isn't what its colours say, or whose ways between them are broken up in grain: its place then has
 // PLACE_LIGHT and PLACE_STOPS, a linear one's too. What else can have a light has room for it in its row, where the factor
@@ -66,6 +70,18 @@
 #define BLEND_OVERLAY 6u
 #define BLEND_SOFT_LIGHT 7u
 #define BLEND_ATOP 8u
+#define BLEND_COLOR_DODGE 9u
+#define BLEND_COLOR_BURN 10u
+#define BLEND_HARD_LIGHT 11u
+#define BLEND_DIFFERENCE 12u
+#define BLEND_EXCLUSION 13u
+#define BLEND_HUE 14u  // from here on of the three channels together
+#define BLEND_SATURATION 15u
+#define BLEND_COLOR 16u
+#define BLEND_LUMINOSITY 17u
+#define BLEND_MODES 18u
+// From dodge on: the kernels that draw nearly every tile don't know them, since every pixel would pay for the code.
+#define BLEND_FURTHER(mode) (((mode) & 31u) > BLEND_ATOP)
 #define BLEND_KEEPS(mode) ((mode) == BLEND_PLUS || (mode) == BLEND_ATOP)  // the alpha below: it covers nothing
 
 // Above white (Paints::above). The colours of such a step are held in units of 2^ABOVE_BITS times a flat one's, each up to
@@ -73,11 +89,11 @@
 // these modes, which then go by names of their own, and the luminance of a mask.
 #define ABOVE_BITS 6
 #define COMPOSE_ABOVE 0x40000000u  // of the compose kernels' `base`
-#define BLEND_ABOVE(mode) ((mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_OVERLAY || (mode) == BLEND_SOFT_LIGHT ? (mode) + 8u : (mode))
-#define BLEND_IS_ABOVE(mode) ((mode) >= 10u)
+#define BLEND_ABOVE(mode) ((mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_OVERLAY || (mode) == BLEND_SOFT_LIGHT || ((mode) > BLEND_ATOP && (mode) != BLEND_DIFFERENCE) ? (mode) + 32u : (mode))
+#define BLEND_IS_ABOVE(mode) ((mode) >= 32u)
 // Is the mean of blends the blend of the means, where one side varies? Under any other a tile's pixels are complex from one
 // edge on. Above white a screen takes each colour up to white apart from the rest.
-#define BLEND_LINEAR(mode) ((mode) == BLEND_NORMAL || (mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_ATOP || (mode) == BLEND_MULTIPLY + 8u)
+#define BLEND_LINEAR(mode) ((mode) == BLEND_NORMAL || (mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_ATOP || (mode) == BLEND_EXCLUSION || (mode) == BLEND_MULTIPLY + 32u)
 #define SPREAD_PAD 0u
 #define SPREAD_REFLECT 1u
 #define SPREAD_REPEAT 2u
