@@ -18,16 +18,17 @@ namespace palladion::render::sky {
 /// view's surfaces; its lamps' shares and the kSkyLight of the same; the structure of all that is in the way; and those of what throws a lamp's
 /// shadow, what is opaque and what is not, where there are.
 inline constexpr char kSkyMirror[] = "engine.sky_mirror";
-/// The rays that a surface sends, which its neighbours use too, and how many more where these leave it uncertain. How many
-/// things a ray follows one after another at most, as long as they are polished and more than `least` thousandths of what the
-/// next one sends come to the eye; at the end the sky counts where it is open, and of a fill what the nearness of things leaves.
-/// No step: what stands in the way is black. The preset's choice, by the group that it names for kSkyMirror.
+/// `first`: the rays that a surface sends, which its neighbours use too; where these leave it uncertain by more than `seen` tenths
+/// of a code of 255 it sends `own` more, up to `times` times as many by how uncertain it is. A ray follows no more than `steps`
+/// things one after another, as long as they are polished and more than `least` thousandths of what the next one sends come to the
+/// eye; at the end the sky counts where it is open, and of a fill what the nearness of things leaves. No step: what stands in
+/// the way is black. The preset's choice, by the group that it names for kSkyMirror.
 struct MirrorQuality {
-  std::uint32_t first, own, steps, least;
+  std::uint32_t first, own, times, steps, least, seen;
 };
-inline constexpr MirrorQuality kMirrorQualities[] = {{1, 4, 4, 100}, {1, 4, 4, 200}, {1, 4, 1, 0}, {1, 4, 2, 0}, {1, 4, 3, 0}, {1, 4, 4, 0}, {1, 4, 4, 300}, {1, 4, 0, 0}, {1, 1, 4, 200}, {1, 2, 4, 200},
-                                                     {1, 0, 2, 0}, {1, 8, 2, 0}, {1, 16, 2, 0}, {2, 0, 2, 0}, {4, 0, 2, 0}, {16, 0, 2, 0}, {64, 0, 2, 0}, {64, 0, 8, 0}, {64, 0, 0, 0}, {16, 0, 8, 0}};
-std::string mirror_group(const MirrorQuality&);  // "1.4.4.100"
+/// What a film is drawn with; the most, for a still picture; the least; and one that tests hold the others to.
+inline constexpr MirrorQuality kMirrorQualities[] = {{1, 4, 1, 4, 100, 30}, {1, 4, 4, 4, 100, 10}, {1, 0, 1, 2, 100, 0}, {64, 0, 1, 8, 0, 0}};
+std::string mirror_group(const MirrorQuality&);  // "1.4.1.4.100.30"
 
 /// After register_sky.
 void register_mirror(graph::Registry&);

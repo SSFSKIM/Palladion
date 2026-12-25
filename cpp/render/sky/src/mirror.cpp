@@ -38,13 +38,10 @@ struct MirrorFrame {
   U mask, room, list;
   float reach;
   U lit, lamps, kinds, casts, takes, things;
-  float seen, rises;
-  U times;
-  U over;
-  float dulls;
-  U set, picks, alone, pad[2];
+  float seen;
+  U times, set, pad;
 };
-static_assert(sizeof(MirrorFrame) == 96);
+static_assert(sizeof(MirrorFrame) == 80);
 struct MirrorTable {
   A others, rest, rest_sent, round_rest, k, s, more, part, a, b, light, sent, scene, casters, veils;
   U round_room, has;
@@ -62,16 +59,6 @@ constexpr U kCount = 4, kRest = 5, kGiven = 6;               // words of it
 
 // From this width of a lobe on nothing asks (mirror.slang's kWide).
 constexpr float kWide = .3f;
-// Codes: noise as fine as a pixel is seen from about 1.4.
-constexpr float kSeen = 1;
-// A surface stands in the list as often as this times how many times kSeen it is off by, up to kTimes.
-constexpr float kRises = .7f;
-constexpr U kTimes = 4;
-// Which of the passes over the picture share means: taps 1, 2 and 4 pixels apart.
-constexpr U kOver = 6;
-constexpr float kDulls = 1;
-constexpr U kPicks = 1;
-constexpr U kAlone = 0;
 
 Fragment plan(std::span<const NodeShape> nodes, bool own) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
@@ -180,7 +167,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   const Places at = places(n, view);
   std::byte* to = c.stream[Values].data();
   MirrorFrame f{};
-  f.first = q.first, f.own = q.own, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = kSeen, f.rises = kRises, f.times = kTimes, f.over = kOver, f.dulls = kDulls, f.set = 0, f.picks = kPicks, f.alone = kAlone;
+  f.first = q.first, f.own = q.own, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times, f.set = 0;
   f.mask = moments_of(step, U(scene::scene3_steps(d)), n.params[kWhole].u != 0);
   f.reach = n.params[kReach].f[0];
   f.room = U(c.sizes.output_bytes[0][view3d::MirrorRest] / view3d::kMirrorBytes), f.list = U((c.sizes.slots[Own] - kOwnHead) / 8);
@@ -278,7 +265,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 
 }  // namespace
 
-std::string mirror_group(const MirrorQuality& q) { return std::to_string(q.first) + "." + std::to_string(q.own) + "." + std::to_string(q.steps) + "." + std::to_string(q.least); }
+std::string mirror_group(const MirrorQuality& q) { return std::to_string(q.first) + "." + std::to_string(q.own) + "." + std::to_string(q.times) + "." + std::to_string(q.steps) + "." + std::to_string(q.least) + "." + std::to_string(q.seen); }
 
 std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, U step, U light, bool whole, std::array<std::optional<NodeRef>, 2> casters) {
   if (!all_at_) return std::nullopt;  // with nothing in the way the closed form is all
