@@ -89,7 +89,9 @@ if PLACE == "shader":
     s.camera.add_effects(look)
     s.wait(16/60)
 else:
-    s.add(Light(kind="environment", illuminance=8000))
+    sky = Light(kind="environment")
+    sky.illuminance = 2.5
+    s.add(P.Mobject(sky))
     s.camera.set(look_at=(0, 0, 0), distance=8, azimuth=-70 * P.DEGREES, elevation=12 * P.DEGREES)
     turned = angle.animate(run_time=16/60, rate_func=P.linear).set_value(1)
     if PLACE == "still":
