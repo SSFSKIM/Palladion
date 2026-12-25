@@ -39,6 +39,7 @@ struct Choices {
   bool fill_whole = false;  // Fill::whole
   double sky_sent_on = 0.5; // send_on's share; engines before c5/light-50 have 0
   int mirror_steps = 0;     // World::steps
+  Primaries primaries = Primaries::Srgb;  // World::primaries
   bool all_light = false;   // World::all_light: no fill, and a sky sends nothing on
   bool grid = false;        // a formula as the triangles its u_samples by v_samples make, not as itself
   int finer = 1;            // a formula's triangles this many times closer together than they need be
@@ -50,6 +51,8 @@ struct Choices {
   /// Each drawing of a card as a sheet by itself, lit alone and laid on those below it as light, as engines did until
   /// c12/card-pictures.
   bool card_paths = false;
+  /// Every card is a drawing, which mirrors: a package does not tell it from an annotation, which does not.
+  bool cards_mirror = false;
 };
 
 /// Whether nothing of a frame is 3D at any of its instants: then it is a picture (palladion/reference/flat_frame.h), and

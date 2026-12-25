@@ -11,8 +11,9 @@ import numpy as np
 import pytest
 
 from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
-from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
+from palladion.core import Camera, ColorBy, Density, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
 from palladion.core.nodes import SurfaceMap
+from palladion.core.tables import Copies, Table
 from palladion.ir import schema_fb as fb
 
 SHEET = dict(positions=[(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], indices=[(0, 1, 2), (0, 2, 3)])
@@ -39,7 +40,7 @@ def sheet(key="sheet", **kw):
 
 def draw(tmp_path, *content, options=(), size=(8, 4)):
     scene = Scene(fps=60, background=(0.0, 0.0, 0.0))
-    scene.add(*(c if not isinstance(c, (Surface, Light, Camera)) else Mobject(c) for c in content))
+    scene.add(*(c if not isinstance(c, (Surface, Light, Camera, Copies)) else Mobject(c) for c in content))
     scene.timeline = Wait(1.0, key="length")
     wire, package, out = tmp_path / "a.wire", tmp_path / "a.pldn", tmp_path / "out"
     wire.write_bytes(scene.to_wire())
@@ -271,6 +272,64 @@ def test_all_the_light(tmp_path):
     assert draw(tmp_path, *content(), options=("--light", "all", "--mirror", "neighbours"))[0].returncode == 2
     run, _, _ = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all"))
     assert run.returncode == 3 and "mirrored-card" in run.stderr
+    _, _, record = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all", "--cards-mirror", "--unchecked"))
+    assert record["cards"] == 1 and record["cards_mirror"]
+
+
+def test_light_and_mist_in_the_air(tmp_path):
+    # A metre of the haze lets exp(-.1) through whatever its node's size, and the camera is three above the sheet. The ball is
+    # pressed flat, half as wide as the picture's corner is off, and what is behind its middle gets the whole of its light.
+    def density(place=(0, 0, 0), size=1, domain=None, **kw):
+        color, strength, opacity = kw.pop("color"), kw.pop("strength", 1), kw.pop("opacity", 1)
+        d = Density(**kw, **({} if domain is None else {"domain": domain}))
+        d.base_color, d.strength, d.opacity, d.translation, d.scale = color, strength, opacity, place, size
+        return Mobject(d)
+
+    def air():
+        return (density(kind="haze", color=(0.2, 0.4, 0.1), strength=0.2, opacity=0.5, size=7),
+                density(kind="ball", color=(0.3, 0.1, 0.2), strength=2, opacity=0.5, place=(0, 0, 1.5), size=(.2, .2, .01)))
+
+    def seen(metres):
+        through = math.exp(-0.1 * metres)
+        return np.array([0.2, 0.4, 0.1]) * (1 - through) + 0.5 * 2 / math.pi * through
+
+    def wide():
+        c = camera()
+        c.vertical_fov = 0.75
+        return c
+
+    corner = math.hypot(1, 2 ** .5 * 32 / 32.5 * math.tan(0.375))
+    _, picture, record = draw(tmp_path, sheet(), sun(), *air(), wide(), size=(65, 65), options=("--unchecked",))
+    assert np.allclose(picture[0, 0], encoded(seen(3 * corner)), atol=1e-3), picture[0, 0]
+    assert np.allclose(picture[32, 32], encoded(seen(3) + np.array([0.3, 0.1, 0.2]) * math.exp(-0.15)), atol=3e-3), picture[32, 32]
+    assert record["air"] == {"light": 1, "mist": 1, "dims": "what is seen"} and record["left_out"] == {"gloss": 0}
+    _, picture, record = draw(tmp_path, sheet(), sun(), *air(), wide(), size=(65, 65), options=("--unchecked", "--leave-out", "air"))
+    assert np.allclose(picture[32, 32], encoded(np.full(3, 1 / math.pi)), atol=1e-3) and record["left_out"] == {"air": 2, "gloss": 0} and "air" not in record
+    # A written puff that hides three quarters, and a glow over it, on nothing else.
+    puff = density(kind="ball", covers=True, color=(0.8, 0.8, 0.8), opacity=0.75, domain="display", place=(0, 0, 1))
+    glow = density(kind="halo", core=0.1, color=(0.5, 0.5, 0.5), domain="display", place=(0, 0, 2.2), size=.3)
+    _, picture, _ = draw(tmp_path, puff, glow, camera(), size=(33, 33), options=("--unchecked",))
+    assert np.allclose(picture[16, 16], encoded(1 - (1 - 0.6) * 0.5), atol=6e-3), picture[16, 16]
+
+
+def test_looks_and_primaries(tmp_path):
+    # Three looks of one run, each beside its record; and a colour worked out in Rec. 2020's primaries comes back as it was where
+    # white light falls on it.
+    def paint():
+        s = sheet()
+        s.base_color = (0.6, 0.1, 0.2)
+        return s
+
+    _, one, _ = draw(tmp_path, paint(), sun(), camera())
+    _, picture, record = draw(tmp_path, paint(), sun(), camera(), options=("--look", "none,film,vivid", "--primaries", "rec2020"))
+    assert np.allclose(picture, one, atol=1e-4) and record["primaries"] == "rec2020" and record["look"] == "none"
+    for look in ("film", "vivid"):
+        beside = json.loads((tmp_path / "out" / look / "record.json").read_text())
+        assert beside["look"] == look and beside["look_definition"] and beside["pixels_above_tolerance"] == 0
+        assert (tmp_path / "out" / look / "error.f32").stat().st_size == picture.nbytes
+    alone = np.fromfile(tmp_path / "out" / "film" / "picture.f32", "f4")
+    draw(tmp_path, paint(), sun(), camera(), options=("--look", "film"))
+    assert np.allclose(np.fromfile(tmp_path / "out" / "picture.f32", "f4"), alone, atol=2e-4)
 
 
 def test_a_crop_is_part_of_the_picture(tmp_path):
@@ -441,3 +500,38 @@ def test_where_the_look_is_applied(tmp_path):
     beside = np.fromfile(tmp_path / "out" / "picture_pixel.f32", "f4").reshape(5, 5, 3)[2, 2, 0]
     assert math.isclose(by_place, encoded(0.75 * neutral(light)), abs_tol=2e-3)
     assert math.isclose(beside, encoded(neutral(0.75 * light)), abs_tol=2e-3) and math.isclose(edge("pixel"), beside, abs_tol=2e-3)
+
+
+def test_copies_by_the_rows_of_a_table(tmp_path):
+    # Each row's copy is the child it names, sized, turned and put at its place in the space of the copies, with a colour of its
+    # own: the same as so many sheets whose corners are worked out here.
+    rng = np.random.default_rng(4)
+    n, corners = 7, np.array([[-.3, -.2, 0], [.3, -.2, 0], [.3, .2, 0], [-.3, .2, 0]])
+    place, size = rng.uniform(-1, 1, (n, 3)) * (.8, .5, .1), rng.uniform(.5, 1.5, (n, 3))
+    turn = rng.normal(size=(n, 4)) * (.15, .15, 1, 1)
+    turn /= np.linalg.norm(turn, axis=1, keepdims=True)
+    color, which, shown = rng.uniform(.1, .9, (n, 3)), [0, 1, 0, 1, 1, 2, 0], [1, 1, 1, 0, 1, 1, 1]
+
+    def turned(q, v):
+        return v + 2 * np.cross(q[:3], np.cross(q[:3], v) + q[3] * v)
+
+    def child(points, color, key):
+        s = Surface(positions=[tuple(map(float, p)) for p in points], indices=SHEET["indices"], key=key, double_sided=True)
+        s.base_color, s.roughness = color, 1.0
+        return s
+
+    table = Table(n)
+    for name, values, kind in (("place", place, "place"), ("size", size, "number"), ("turn", turn, "turn"), ("color", color, "light"), ("which", which, "whole"), ("shown", shown, "whole")):
+        table.constant(name, values, kind)
+    own = tuple(table.read("color", k) for k in range(3))
+    copies = Copies(table, child(corners, own, "small"), child(corners * (.5, 2, 1), own, "tall"), place="place", size="size", turn="turn", which="which", shown="shown")
+    copies.translation, copies.scale = (0.1, -0.1, 0.2), 1.2
+    run, picture, record = draw(tmp_path, copies, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
+    assert picture is not None, run.stderr
+    sheets = []
+    for k in range(n):
+        if which[k] < 2 and shown[k]:
+            points = corners * ((.5, 2, 1) if which[k] else 1) * size[k]
+            sheets.append(child([(turned(turn[k], p) + place[k]) * 1.2 + (0.1, -0.1, 0.2) for p in points], tuple(map(float, color[k])), f"row {k}"))
+    _, want, _ = draw(tmp_path, *sheets, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
+    assert np.count_nonzero(want.sum(2)) > 400 and np.abs(picture - want).max() < 6 / 255 and np.abs(picture - want).mean() < .2 / 255
