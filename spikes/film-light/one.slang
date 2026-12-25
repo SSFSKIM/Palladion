@@ -943,6 +943,7 @@ void csCarried(uint3 t : SV_DispatchThreadID) {
     InterlockedAdd(((uint*)p.f)[0], uint(sum[0].w * 16.0)), InterlockedAdd(((uint*)p.f)[1], uint(sum[1].w * 16.0));
 }
 
+bool lets(uint body) { return S->materials[p.frame * S->nbodies + S->bodies[body].material].opacity < 1.0; }
 // A whole path from a place that the view doesn't show; mirrored: only what is mirrored there. CLOSED: the lamps in closed form at everything it meets, what is matte by d: Cells.
 float3 pathSeen(Surface at, Hit h, uint instant, uint moment, bool mirrored, inout Rng rng) {
 #ifdef CLOSED
@@ -988,6 +989,8 @@ void csLook(uint3 t : SV_DispatchThreadID) {
         float3 light = 0.0;
         float whole = 0.0, on_near = 0.0, turns = 0.0;
         float4 D = 0.0;
+        // A thing that lets a share of the light through and what lies behind it are one picture in the view: whichever of them this ray met reads that.
+        const bool through = lets(h.body);
         if (q.z > 0.0) [ForceUnroll] for (uint s = 0; s < 4u; ++s) {
             const int2 xy = low + int2(int(s & 1u), int(s >> 1));
             if (any(xy < 0) || any(xy >= int2(S->width, S->height))) continue;
@@ -995,7 +998,7 @@ void csLook(uint3 t : SV_DispatchThreadID) {
             const float w = ((s & 1u) != 0u ? part.x : 1.0 - part.x) * ((s >> 1) != 0u ? part.y : 1.0 - part.y) + 1e-4;
             const float4 near = view[j], discs = view[2u * plane + j], own = view[5u * plane + j];
             // Along a slanted surface a pixel's disc changes; what another thing's lies nearer than that is taken for this one.
-            if (uint(own.x) == h.body + 1u && near.w > 0.0 && abs(discs.x - disc_) < slack * 4.0) { light += (near.rgb - (stuck ? 0.0 : view[3u * plane + j].rgb)) / near.w * w, turns += view[6u * plane + j].y * w, D += view[4u * plane + j] * w, whole += w, on_near += w; }
+            if ((uint(own.x) == h.body + 1u || through || (own.x > 0.0 && lets(uint(own.x) - 1u))) && near.w > 0.0 && abs(discs.x - disc_) < slack * 4.0) { light += (near.rgb - (stuck ? 0.0 : view[3u * plane + j].rgb)) / near.w * w, turns += view[6u * plane + j].y * w, D += view[4u * plane + j] * w, whole += w, on_near += w; }
             else if (abs(discs.y - disc_) < slack && uint(own.x) != h.body + 1u) light += view[plane + j].rgb * w, whole += w;
         }
         if (whole <= 0.0) {

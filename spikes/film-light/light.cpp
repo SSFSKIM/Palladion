@@ -344,13 +344,13 @@ void rays(Tracer& t, const std::vector<std::string>& a) {
 //     aux=1: beside each picture what denoise.py reads: .sum (the light of a pixel's parts) and .aux (colours and normals)
 //   one=exact|few|middle|shared: one sharp view at the shutter's middle, with a second depth, and what is mirrored apart with where it stands (one.slang): OUT/NAME/FRAME.view.*.f32 (files=1), as the lens
 //     study reads them; and, in OUT/NAME+KIND/, the picture that look=N true rays through lens and shutter read from it, for each of looks=all/lens/stuck/sharp (rays, lens-rays: whole paths for what the view does not show); view=NAME: the light and depth of that view's files, vrays=0. The light: by vrays=N whole
-//     paths a pixel; or by rays=N along each lobe, by chance, its middle alone, or by chance and used by the pixels as far as about=2 too, following 4 things (follows=), the lamps in closed form, shadowed by lamprays=N; dulls=, least=, still=1: see
-//     One; calm=, lobe=, near=: over the picture as with shine
-//     sends=METRES: with one=shared: what things send by mirroring is kept in cells of that size and by ways=16 x 16 bins of the way it goes (both as much finer as the lobe before needs), each lit by sendrays=N, all again every
-//     resend=K frames (0: once); a chain ends at the first thing where the lobes before it are together as wide as lobes=
-//     arrives=1: what is kept is the light that arrives at things whose lobe is as wide as lobes=, by the way it comes; they read it reads=16 times along their lobe and send no rays but to see
-//     their lamps, and a chain ends at the first of them; cones=1: a polished thing that bends within the foot of what looks at it counts as wide as it bends; soft=0.25: a pixel's foot is so much of its disc
-//   ref=N the paths of the converged parts (kept in REFS), mirrored=est: the mirrored part estimated too, not converged
+//     paths a pixel (exact); or by rays=N along each lobe (shared), what they bring as the rest of the tracer finds it, or closed=1: with the lamps in closed form at all they meet (closed.slang),
+//     closes=1 lamp each, widened there by blur=0.25 of what the ray stands for; the pixel's own lamps in closed form at spots=8 places, with about shades=8 rays for their shadows; clears=2 whole paths a
+//     sample for clear things; behind=1: the second depth only where the lens can see it; nears=1: an edge's samples take the pixel about them that stands most alike. bends=4: what is followed
+//     Tried and out: about=1: the rays of the pixels about too; still=1: the same numbers each frame, 2: each pixel's by themselves; carry=K,near=CODES: the K views to each side of view=NAME laid
+//     on this one (they and NAME+calm lie in files; calmed=1: as the denoiser left them, moves=1: what is mirrored moves by itself too, others=1: this view's own counts for nothing);
+//     chain=32: where what is mirrored stands, as a mean over so many rays of the lobe; sends=METRES: light that arrives kept by place and way (table=, settle=, evenly=, reads=, sendrays=,
+//     cones=, cone=, soft=, lobes=: from which width on); guides=8: each ray the best of so many by that
 void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) {
   Gpu& g = t.g;
   const std::string name = a.at(0);
