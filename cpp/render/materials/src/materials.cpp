@@ -476,7 +476,7 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package)
     i.classes = {cls};
     std::vector<std::string> texels;
     for (int f = int(S::TexelFormat::MIN); f <= int(S::TexelFormat::MAX); ++f) texels.push_back(std::string(graph::package_texel_kind(S::TexelFormat(f))) + ".v1");
-    i.forms = {view3d::kMaterialsForm, "", {r.implementation(view3d::kSurfaces, "surfaces.ids")->forms.inputs.at(0), {view3d::kSurfacesForm}, texels}};
+    i.forms = {view3d::kMaterialsForm, "", {r.implementation(view3d::kSurfaces, "surfaces.ids")->forms.inputs.at(0), {view3d::kSurfacesForm, view3d::kDrawnForm}, texels}};
     auto& x = i.exec;
     x.modules = {view3d::shaders::addresses(), view3d::shaders::find_materials()};
     x.pipelines = {id_step::addresses_pipeline(), gpu::ComputePipelineDesc{x.modules[1], "csFindMaterials", "materials.find"}};
