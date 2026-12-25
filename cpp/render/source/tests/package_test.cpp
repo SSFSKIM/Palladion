@@ -750,13 +750,19 @@ TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
 }
 
 // A square that moves for five frames in front of one that stays, both filled and stroked.
-std::shared_ptr<const scene::OpenedScene> flat_scene(bool over_a_mesh = false) {
+std::shared_ptr<const scene::OpenedScene> flat_scene(bool over_a_mesh = false, bool by_a_panel = false) {
   using eval::test::constant;
   using schema::PropertyId;
   eval::test::Package p;
   const auto span = p.frames(10);
   p.t().root = span;
   if (over_a_mesh) p.camera(), p.mesh(0);
+  if (by_a_panel) {
+    const auto panel = p.light(0, schema::LightKind::Rectangle);
+    auto& of = *p.pkg->composition->nodes[panel]->kind.AsLight();
+    of.width = of.height = 1;
+    p.base(panel, PropertyId::Power, constant({900}));
+  }
   const auto still = p.path(0, eval::test::unit_square()), moving = p.path(0, eval::test::unit_square());
   p.base(still, PropertyId::StrokeWidth, constant({.1}));
   p.base(moving, PropertyId::StrokeWidth, constant({.2}));
@@ -828,7 +834,7 @@ struct Asked {
   gpu::DeviceClass cls = gpu::DeviceClass::VulkanCore;
   std::string overlay = coverage2d::kGroup;
   std::uint32_t steps = 1;
-  bool ids = false;
+  bool ids = false, picture = true;
   OverlayStores kept = {};
 };
 std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<const scene::OpenedScene> scene,
@@ -845,15 +851,18 @@ std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<co
   const auto engine = std::shared_ptr<loop::Engine>(new loop::Engine(*device, {}), [device](loop::Engine* e) { delete e; });
   auto store = engine->residents();
   const auto count = std::uint32_t(frames.size());
+  graph::TodayRoots roots{.ids = o.ids, .ids_alone = o.ids && !o.picture};
+  if (o.picture) roots.outputs = {graph::OutputKind::Rgba8};
   PackageSource source(std::make_shared<SceneWorkers>(scene), std::move(frames), registry,
-                       std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store,
-                       {{graph::OutputKind::Rgba8}, false, o.ids}, ViewBounds::Whole, Positions::Frames, {}, o.kept);
+                       std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store, std::move(roots), ViewBounds::Whole,
+                       Positions::Frames, {}, o.kept);
   std::vector<std::shared_ptr<const loop::Described>> out;
   for (std::uint32_t pos = 0; pos < count; ++pos) {
-    // A frame that holds a mesh needs the engine and the device to let go of it: each keeps them for as long.
+    // A frame that holds a mesh needs the engine and the device to let go of it, and its nodes' kinds are the registry's: each
+    // keeps them for as long.
     auto frame = source.describe(0, pos);
     const loop::Described* at = frame.get();
-    out.emplace_back(at, [engine, frame = std::move(frame)](const loop::Described*) mutable { frame.reset(); });
+    out.emplace_back(at, [engine, registry, frame = std::move(frame)](const loop::Described*) mutable { frame.reset(); });
     EXPECT_TRUE(out.back()->refusal.empty()) << out.back()->refusal;
   }
   return out;
@@ -870,6 +879,46 @@ TEST_F(PackageTest, TheGpuDrawsLightStepsUnlessItHasAViewToDraw) {
   };
   EXPECT_EQ(light(false), coverage2d::LightSteps::Gpu);
   EXPECT_EQ(light(true), coverage2d::LightSteps::Cpu);
+}
+
+// Which entity each pixel is of, with no picture beside it: what the blurred frame's first step has, composited once.
+TEST_F(PackageTest, IdsAloneAreTheFirstStepsOnly) {
+  const auto scene = flat_scene(true);
+  ASSERT_TRUE(scene);
+  const auto nodes = [](const loop::Described& f, const std::string& kind) {
+    std::vector<const graph::Node*> out;
+    for (const graph::Node& n : f.graph->nodes())
+      if (n.kind->id == kind) out.push_back(&n);
+    return out;
+  };
+  const auto both = described(scene, {1}, {.steps = 4, .ids = true})[0], alone = described(scene, {1}, {.steps = 4, .ids = true, .picture = false})[0];
+  ASSERT_EQ(both->contexts[0]->description->overlay.size(), 4u);
+  EXPECT_EQ(nodes(*both, "engine.overlay2d").size(), 4u);
+  const auto overlay = nodes(*alone, "engine.overlay2d");
+  ASSERT_EQ(overlay.size(), 1u);
+  EXPECT_EQ(overlay[0]->params[0], graph::Value::of(alone->contexts[0]->description->overlay[0]->hash));
+  EXPECT_EQ(alone->graph->nodes().size(), 3u) << "the view, the overlay and their composite";
+  ASSERT_EQ(alone->graph->roots().size(), 1u);
+  EXPECT_EQ(alone->graph->roots()[0].kind, graph::RootKind::Ids);
+  // Nor does it need a pass for light, not even for that which no other than the lit view draws.
+  const auto by_a_panel = flat_scene(true, true);
+  ASSERT_TRUE(by_a_panel);
+  const auto lit = described(by_a_panel, {1}, {})[0], dark = described(by_a_panel, {1}, {.ids = true, .picture = false})[0];
+  EXPECT_EQ(lit->contexts[0]->description->scene3->lamps.size(), 1u);
+  EXPECT_EQ(nodes(*lit, "engine.lit3d").size(), 1u);
+  EXPECT_FALSE(scene::lit(*dark->contexts[0]->description->scene3));
+  EXPECT_EQ(dark->contexts[0]->description->scene3->draw_count, lit->contexts[0]->description->scene3->draw_count);
+  EXPECT_EQ(nodes(*dark, "engine.view3d").size(), 1u);
+  EXPECT_EQ(dark->graph->nodes().size(), 3u);
+  // What stands in the world is drawn there with the overlay, and needs no pass of its own.
+  const auto stands = moving_layer(true);
+  ASSERT_TRUE(stands);
+  const auto layer = described(stands, {7}, {.steps = 4, .ids = true, .picture = false})[0];
+  EXPECT_TRUE(layer->contexts[0]->description->world.empty());
+  ir::Diagnostics diag;
+  EXPECT_EQ(layer->contexts[0]->description->overlay[0]->draws.size(), Describer(stands).describe(7, {}, diag)->world.at(0).content->draws.size());
+  EXPECT_EQ(nodes(*layer, "engine.overlay2d").size(), 1u);
+  EXPECT_EQ(layer->graph->nodes().size(), 2u) << "the overlay and its composite";
 }
 
 // What an edit's first picture finds of the render before it: another package's, whose content is the same but for an

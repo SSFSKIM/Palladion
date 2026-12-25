@@ -2452,8 +2452,15 @@ class PickRequest(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # PickRequest
+    def Renderer(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def PickRequestStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def PickRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -2475,6 +2482,9 @@ def PickRequestStartPointsVector(builder, numElems):
 
 def PickRequestAddPackageHash(builder, packageHash):
     builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
+
+def PickRequestAddRenderer(builder, renderer):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
 
 def PickRequestEnd(builder):
     return builder.EndObject()
@@ -2687,8 +2697,15 @@ class PickReply(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # PickReply
+    def Renderer(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def PickReplyStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def PickReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -2710,6 +2727,9 @@ def PickReplyAddTypesetCalls(builder, typesetCalls):
 
 def PickReplyAddBackendErrors(builder, backendErrors):
     builder.PrependUint32Slot(5, backendErrors, 0)
+
+def PickReplyAddRenderer(builder, renderer):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
 
 def PickReplyEnd(builder):
     return builder.EndObject()
