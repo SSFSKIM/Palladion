@@ -120,7 +120,7 @@ struct Reader {
 }  // namespace
 
 C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint32_t what, const std::array<float, 4>& times, int pixel_x, int pixel_y,
-           const RestPlace& at_rest) {
+           const RestPlace& at_rest, const C4* under) {
   const uint32_t* w = form.words.data();
   const auto real = [&](size_t at) { return std::bit_cast<float>(w[at]); };
   const float px = float(pixel_x), py = float(pixel_y);
@@ -156,6 +156,11 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
   // What the own normal gains along the form's axes, less its part along itself.
   const float bx = ((own.x * own.xx + own.y * own.xy) * per) * per, by = ((own.x * own.xy + own.y * own.yy) * per) * per;
   F4 sum{real(FORM_BASE), real(FORM_BASE + 1), real(FORM_BASE + 2), real(FORM_BASE + 3)};
+  const Surface own_colour(under ? *under : C4{});
+  if (w[FORM_UNDER]) {
+    sum[3] = own_colour.alpha;
+    for (size_t i = 0; i < 3; ++i) sum[i] = own_colour.times(real(FORM_SHADE + i), real(FORM_SHADE + 3), i) * own_colour.alpha;
+  }
   for (uint32_t k = 0; k < w[FORM_COUNT]; ++k) {
     const uint32_t* l = w + w[FORM_LIGHTS] + size_t(LIGHT_WORDS) * k;
     const auto v = [&](size_t at) { return std::bit_cast<float>(l[at]); };
@@ -177,10 +182,12 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
     const float edge = inverse(std::max(std::max(v(LIGHT_SOFTNESS), 0.f), std::max(slope * 0x1p-10f, 0x1p-20f)));
     const ColourList& colours = *form.lists[k];
     const List list{colours.words.data(), colours.entries(), l[LIGHT_WHAT] >> 8};
-    const F4 one = edge_colour(list, {v(LIGHT_PER), v(LIGHT_START), v(LIGHT_PLAIN)}, std::clamp((v(LIGHT_AT) - q) * edge, -0x1p20f, 0x1p20f), slope * edge, v(LIGHT_GRAIN) * grain);
+    F4 one = edge_colour(list, {v(LIGHT_PER), v(LIGHT_START), v(LIGHT_PLAIN)}, std::clamp((v(LIGHT_AT) - q) * edge, -0x1p20f, 0x1p20f), slope * edge, v(LIGHT_GRAIN) * grain);
+    if (l[LIGHT_WHAT] & LIGHT_ON_BASE)  // as far as what it lies on covers, whose alpha stays
+      for (size_t i = 0; i < 3; ++i) one[i] = own_colour.times(v(LIGHT_FACTOR + i), v(LIGHT_FACTOR + 3), i) * (one[3] * sum[3]);
     const float much = share * kWhole, less = l[LIGHT_WHAT] & LIGHT_ADD ? 1.f : 1.f - much * one[3];
     for (size_t i = 0; i < 3; ++i) sum[i] = much * one[i] + less * sum[i];
-    if (!(l[LIGHT_WHAT] & LIGHT_ADD)) sum[3] = much * one[3] + less * sum[3];
+    if (!(l[LIGHT_WHAT] & (LIGHT_ADD | LIGHT_ON_BASE))) sum[3] = much * one[3] + less * sum[3];
   }
   const float alpha = what & PAINT_OPAQUE ? 1.f : std::clamp(sum[3], 0.f, 1.f);
   C4 out;

@@ -229,6 +229,7 @@ std::vector<std::uint8_t> overlay_pdl(const S::FrameSnapshot& snap, const Resour
       refuse("tier1", "the frame has Tier-1 content (" + std::to_string(draws) + " draws, " + std::to_string(cards) +
                           " cards): the exact-area reference covers 2D-only frames");
   }
+  if (snap.finish()) refuse("finish", "the frame has a finish, or light above white: PDL has neither, nor what is fixed over it");
   const S::OverlaySection* ov = snap.overlay();
   if (!ov || !ov->steps() || ov->steps()->size() != 1)
     refuse("overlay.steps", std::to_string(ov && ov->steps() ? ov->steps()->size() : 0) +

@@ -104,6 +104,7 @@ struct Component {
   /// The defining component is no component defined by another. A surface form has no such component, a Readback one is
   /// none, and no ids port is stored in a form with one (Registry::add_form, add_implementation).
   std::string defined_by;
+  std::uint32_t samples = 1;  // Texture: a pixel's, more than one only of what a raster draws and kernels read (gpu.h, msaaRefusal)
   bool operator==(const Component&) const = default;
 };
 
@@ -129,7 +130,7 @@ struct Form {
   /// may lay its own out in another order (a list that many threads add to at once), and after an overflow the inputs may
   /// be made again though they were clean: they were sent with what failed. So a retry carries no product of the form from
   /// the attempt before it, and makes it again over the inputs that it has. Between frames the kind says the same by its
-  /// reuse (Reuse::Frame).
+  /// reuse, which must be Reuse::Frame (Registry::add_implementation).
   bool lies_as_inputs = false;
   // A frame that makes such products makes many, each with much scratch: the scheduler lets its own unit write them
   // (Resolution::own_unit), so that they share it, also where other frames wait for them. No key or plan has this.
@@ -427,6 +428,7 @@ struct PassTemplate {
   /// its kernel reads it; only passes that name a slot as their table use it, and CPU work never sees it (CpuContext).
   /// A Compute, Render or Native pass. In the plan's print. Absent (Sizes::absent), it gives the pass no row.
   std::optional<std::uint32_t> table;
+  std::uint32_t tile_width = 0, tile_height = 0;  // a Render pass with a tile stage (gpu::PassDecl::tileWidth)
   bool operator==(const PassTemplate&) const = default;
 };
 
@@ -963,6 +965,11 @@ struct Pointwise {
 };
 
 /// The functions of an implementation or a fused form.
+/// One pipeline of an implementation, of any of the layer's three kinds.
+using PipelineDesc = std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc, gpu::TilePipelineDesc>;
+/// Made on `device`; null with an error counted there where it refuses it.
+std::shared_ptr<gpu::Pipeline> make_pipeline(gpu::Device& device, const PipelineDesc& desc);
+
 struct Executable {
   /// The plan fragment. For a single node `shapes` holds one shape; for a fused form, one per chain link.
   std::function<Fragment(std::span<const NodeShape> shapes, const PlanContext&)> plan;
@@ -1030,7 +1037,7 @@ struct Executable {
   /// Every pipeline its record callbacks use, each from one of `modules` (checked when it is registered). An Owner has
   /// them made for a device, before its frames or beside them (Pipelines::warm, begin), and they are handed to `record`
   /// in this order (RecordContext::pipelines).
-  std::vector<std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>> pipelines;
+  std::vector<PipelineDesc> pipelines;
 };
 
 /// The forms an implementation writes and reads. The members of one identity group declare equal forms.

@@ -20,7 +20,17 @@ severity = "error"
 summary = "The shader compiler could not be asked, or a shader made it crash or run without end."
 fix = "Where the message names a shader, take its last change back and make it in smaller steps. Else build this checkout whole (cmake --build --preset release): the compiler stands beside palladiond."
 
+[FIELD_INVALID]
+severity = "error"
+summary = "Numbers on a grid do not hold together: no axis or more than three, an axis without samples or without a step, a column without a name or with another's, of a kind a grid does not hold or worked out by a formula, values of another length than the grid's places, a value that is not finite, a flow that is not as wide as there are axes, or a rate beside a flow. The message names the field and the column."
+fix = "Give each column one value for each place of the grid, all finite, and each axis its first place and its step. Where measured numbers have holes, a second column of 0 and 1 says where there is something."
+
 [SHADER_FIELD]
 severity = "error"
 summary = "What the scene gives a shader is not what its Params declares: a field is missing, unknown, given twice, or has another number of components. The message names the field and its type."
 fix = "Give each field of Params by its name, in as many numbers as its type has, and a texture or a sampler for each field that is one."
+
+[BLUR_IN_STEPS]
+severity = "warning"
+summary = "Frames asked for with an open shutter are drawn as a few separate pictures, one for each step of it, and not as things that move through it: what is thin or bright and fast shows as a row of copies of itself. The message names a frame, how many more, how many pictures each is of, and what in the frame asks for them. It counts the frames that this render drew: those kept from an earlier one, which told of its own, aren't among them."
+fix = "Change what the message names, where the video can do without it. Else have the camera or the thing go slower, or the thing be wider."

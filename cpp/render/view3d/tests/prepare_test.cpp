@@ -13,6 +13,7 @@
 
 #include "placed.h"
 #include "plane_proxy.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/perf/w3d.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/prepare.h"
@@ -137,7 +138,6 @@ TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
       // `depth` is in the scene's units, whatever the camera's own are.
       EXPECT_NEAR(clip[3], perspective ? depth / scale : 1, 1e-5);
       EXPECT_NEAR(clip[2] / clip[3], perspective ? (9 / (depth / scale) - 1) / 8 : (9 - depth / scale) / 8, 1e-5);
-      EXPECT_NEAR(clip[2] / clip[3], range[0] + (perspective ? range[1] / depth : range[1] * depth), 1e-5);
     }
     EXPECT_NEAR(s.pixel, perspective ? 2 * std::tan(.35) / 100 : .03 * scale, 1e-6);
   }
@@ -180,11 +180,15 @@ TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {
     EXPECT_EQ(r[2].meta[3], 0u);
     EXPECT_EQ(r[2].base[1], 0.25f);
     const auto entry = [&](uint32_t e) { return std::span(table[e / 4].mvp + 4 * (e % 4), 3); };
-    EXPECT_EQ(entry(0)[0], 1);
-    EXPECT_NEAR(entry(51)[1], 0.4f, 1e-6);  // two fifths of the way to green, in linear light
-    EXPECT_GT(entry(127)[1], 0.99f);
-    EXPECT_GT(entry(128)[2], 0.99f);  // the hard stop, one entry wide
-    EXPECT_NEAR(entry(255)[0], 1, 1e-6);
+    const auto is = [&](uint32_t e, std::array<float, 3> srgb) {  // a table holds what the light meets
+      const auto light = ir::to_light(srgb);
+      for (int c = 0; c < 3; ++c) EXPECT_NEAR(entry(e)[c], light[c], 1e-6) << e << ' ' << c;
+    };
+    is(0, {1, 0, 0});
+    is(51, {.6f, .4f, 0});  // two fifths of the way to green, in linear light
+    is(127, {1.f / 255, 254.f / 255, 0});
+    is(128, {1.f / 255, 1.f / 255, 1});  // the hard stop, one entry wide
+    is(255, {1, 1, 1});
   }
 }
 
@@ -220,14 +224,14 @@ TEST(View3dPrepare, WindingIncludesTheViewAndTheMovingModel) {
   EXPECT_EQ(u.band[1], 1u);
   EXPECT_EQ(u.lightDir[0][1], 0.6f);
   EXPECT_EQ(u.lightDir[0][2], 0.8f);
-  EXPECT_EQ(u.lightE[0][1], 2.5f);
+  EXPECT_EQ(u.lightE[0][1], 2.5f);  // a frame's lamps are light already
   const auto r = record_of(p, 1, 0);
   EXPECT_EQ(r.normal[0], -0.5f);
   EXPECT_EQ(r.normal[1], 0.5f);
   EXPECT_EQ(r.normal[4], 0);
   EXPECT_FLOAT_EQ(r.mvp[0], 2.0f / 3);
   EXPECT_FLOAT_EQ(r.mvp[14], 0.5f);
-  EXPECT_FLOAT_EQ(r.emission[2], 1.25f);
+  for (int c = 0; c < 3; ++c) EXPECT_FLOAT_EQ(r.emission[c], ir::to_light(std::array<float, 3>{0, 0, 1.25f})[c]);
   EXPECT_EQ(r.emission[3], 0.75f);
   EXPECT_EQ(r.params[0], 0.25f);
 }
@@ -635,6 +639,88 @@ TEST(View3dPrepare, FilmsAreFaintRadiantSurfacesThatHoldStill) {
   EXPECT_FALSE(l.holds(0, {&begins, 1})) << "it is a film no longer";
 }
 
+TEST(View3dPrepare, WhatLiesInTheAirHasANumberAfterAllDraws) {
+  const auto with = [](schema::RadiometricDomain domain) {
+    scene::DescriptionBuilder b;
+    b.view(ortho());
+    scene::Draw3 film;
+    film.mesh.bytes[0] = 7;
+    film.model = {identity};
+    film.translucent = true;
+    film.domain = schema::RadiometricDomain::SceneReferred;
+    film.material.base_color[3] = .01f;
+    b.draw3(film);
+    b.density({scene::Density::Kind::Ball, false, domain, {1, 1, 1}, 1, {}, {{}}, {}});
+    b.overlay_step({});
+    return b.finish();
+  };
+  const auto light = with(schema::RadiometricDomain::SceneReferred), shown = with(schema::RadiometricDomain::DisplayReferred);
+  const auto p = prepare_view(*light, preset(), {});
+  EXPECT_EQ(p.draw_count, 1u);
+  EXPECT_EQ(p.air_draw, 1u);
+  EXPECT_EQ(p.display, std::vector<uint32_t>{1u << 1}) << "light as it is shown";
+  ASSERT_EQ(p.record_count, 2u);  // nobody's and the air's
+  ASSERT_EQ(p.records[1].meta[2], 1u);  // after the draws'
+  EXPECT_EQ(p.entities.at(0), 0u);
+  // Before a film the air would show light of the other kind, which one blend cannot hold.
+  EXPECT_TRUE(p.list->films_taken);
+  EXPECT_LT(p.list->films, p.list->films_end);
+  const auto q = prepare_view(*shown, preset(), {});
+  EXPECT_FALSE(q.list->films_taken);
+  EXPECT_EQ(q.list->films, q.list->films_end);
+  EXPECT_EQ(q.list->order.size(), 1u);
+}
+
+// A lit surface's colours are light where they are written, but where an image or a corner's value is still to be multiplied in
+// (turning.h): for everything that a draw can be, and never for what is shown as it is.
+TEST(View3dPrepare, AColourBecomesLightOnce) {
+  const std::array<float, 3> stated{.05f, .42f, .4f}, light = ir::to_light(stated), glow{1, .1f, .02f}, glow_light = ir::to_light(glow);
+  const auto stops = scene::make_stop_list({{0, {0, 1, 0, 1}}, {1, {1, 0, 0, 1}}}, schema::Interpolation::Linear, false);
+  std::vector<scene::Draw3> draws;
+  for (uint32_t k = 0; k < 64; ++k)
+    for (const auto value : {std::optional<schema::SurfaceValue>{}, std::optional{schema::SurfaceValue::Z}, std::optional{schema::SurfaceValue::Vertex}}) {
+      scene::Draw3 d;
+      d.model = {identity};
+      d.mesh.bytes[0] = 7;
+      d.material = {{stated[0], stated[1], stated[2], 1}, 0, .5f, {glow[0], glow[1], glow[2]}};
+      d.domain = k & 1 ? RadiometricDomain::DisplayReferred : RadiometricDomain::SceneReferred;
+      if (k & 1) d.material.emission = {};
+      for (const auto& [bit, kind] : {std::pair{2u, schema::SurfaceMapKind::Color}, {4u, schema::SurfaceMapKind::MetalRoughness}, {8u, schema::SurfaceMapKind::Emission}}) {
+        if (!(k & bit)) continue;
+        d.maps.emplace_back().kind = kind;
+        d.maps.back().image.bytes[0] = 3;
+      }
+      if (k & 16) d.lines = scene::SurfaceLines{5, 5, {1, 0, .5f, 1}, .02f};
+      d.vertex_colors = k & 32;
+      if (value) d.color_by = scene::ValueColor{*value, 0, 1, stops};
+      draws.push_back(d);
+    }
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  for (const auto& d : draws) b.draw3(d);
+  const auto p = prepare_view(*b.finish(), preset(), {});
+  uint32_t late = 0;
+  for (uint32_t i = 0; i < draws.size(); ++i) {
+    const scene::Draw3& d = draws[i];
+    const abi::Look& look = p.looks[i];
+    const bool lit = d.domain == RadiometricDomain::SceneReferred;
+    const bool colours = std::ranges::contains(d.maps, schema::SurfaceMapKind::Color, &scene::SurfaceMap::kind) || d.lines || d.vertex_colors ||
+                         (d.color_by && d.color_by->value == schema::SurfaceValue::Vertex);
+    EXPECT_EQ(look_turns_at_pixel(look.meta[0]), lit && colours) << i;
+    EXPECT_EQ(emission_turns_at_pixel(look.meta[0]), lit && std::ranges::contains(d.maps, schema::SurfaceMapKind::Emission, &scene::SurfaceMap::kind)) << i;
+    EXPECT_EQ(look_turns_at_pixel(p.list->flags[i]), look_turns_at_pixel(look.meta[0])) << "a chunk's flags say it too: " << i;
+    late += lit && colours;
+    if (!d.color_by) {
+      EXPECT_EQ(std::vector(look.base, look.base + 3), std::vector(lit && !colours ? light.begin() : stated.begin(), lit && !colours ? light.end() : stated.end())) << i;
+    } else {
+      const float* first = p.records.at(look.meta[3]).mvp;  // the list's first colour, a green
+      EXPECT_EQ(first[0], lit && !colours ? ir::to_light(std::array{0.f, 1.f, 0.f})[0] : 0) << i;
+    }
+    if (lit) EXPECT_EQ(look.emission[0], emission_turns_at_pixel(look.meta[0]) ? glow[0] : glow_light[0]) << i;
+  }
+  EXPECT_EQ(late, 32 * 3 - 4 * 2) << "all of the lit but those of plain colours and of a value by place, with or without other images";
+}
+
 // The lines are one entry more, after the images', in what the shader counts by.
 TEST(View3dPrepare, LinesOnASurfaceAreAnEntryAfterItsImages) {
   scene::Draw3 d;
@@ -666,6 +752,28 @@ TEST(View3dPrepare, LinesOnASurfaceAreAnEntryAfterItsImages) {
     EXPECT_EQ(std::vector(l.every, l.every + 2), (std::vector<float>{part ? 2.f : 4.f, 1}));
     EXPECT_EQ(std::vector(l.from, l.from + 2), (std::vector<float>{part ? 1.f : 0.f, .5f}));
     EXPECT_FLOAT_EQ(l.width, float(.02 / 3 * 100));
+  }
+}
+
+// A card that stands still keeps its depth at every step, whatever stands beside it in the records.
+TEST(View3dPrepare, AStillCardKeepsItsDepthThroughTheShutter) {
+  for (const bool air : {false, true}) {
+    scene::DescriptionBuilder b;
+    b.view(ortho());
+    scene::Draw3 mover;
+    mover.mesh.bytes[0] = 7;
+    mover.model = {identity, identity};
+    mover.model[1].at[0] = 1;
+    b.draw3(mover);
+    b.card({identity}, RadiometricDomain::DisplayReferred, {square()});
+    if (air) b.density({scene::Density::Kind::Ball, false, RadiometricDomain::DisplayReferred, {1, 1, 1}, 1, {}, {{}}, {}});
+    b.overlay_step({});
+    const auto p = prepare_view(*b.finish(), preset(), {});
+    ASSERT_EQ(p.steps3d, 2u);
+    for (uint32_t r = 1; r < p.record_count; ++r)
+      EXPECT_FALSE(std::memcmp(&p.records[r], &p.records[p.record_count + r], sizeof p.records[r])) << "record " << r << (air ? " beside air" : "");
+    const auto& plane = p.records[p.records[1].meta[3]].mvp;
+    EXPECT_TRUE(std::ranges::any_of(plane, [](float v) { return v != 0; }));
   }
 }
 

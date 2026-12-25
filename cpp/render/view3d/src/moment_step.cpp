@@ -13,12 +13,17 @@
 namespace palladion::render::view3d::moment_step {
 namespace {
 constexpr U kMoments = CardPictures::kMoments;
-constexpr Bytes kRefBytes = 96;  // moment_cards.slang's Cards, before the products' addresses
+constexpr Bytes kRefBytes = 104;  // moment_cards.slang's Cards, before the products' addresses
 struct Card {
   float turn[kMoments][4], from[kMoments][2];
-  U place, pad[3];
+  U place, leans, pad[2];
+  float bend[kMoments][2];
 };
-static_assert(sizeof(Card) == 208);
+static_assert(sizeof(Card) == 272);
+struct LeaningCard {
+  float depth[2][4];
+  U card, pad[3];
+};
 struct BinPush {
   Bytes cards;
   U card, product, x0, y0, x1, y1, x, y, across, pad;
@@ -29,7 +34,9 @@ static_assert(sizeof(LightPush) == shaders::push::card_moments::l::size);
 
 U words(const CardPictures& p) { return p.tiles ? U(p.cards.size() + 31) / 32 : 0; }
 Bytes depths_at(const CardPictures& p) { return p.cards.size() * sizeof(Card); }
-Bytes places_at(const CardPictures& p) { return (depths_at(p) + p.cards.size() * 2 * sizeof(float) + 15) & ~Bytes(15); }
+Bytes leaning_at(const CardPictures& p) { return (depths_at(p) + p.cards.size() * 2 * sizeof(float) + 15) & ~Bytes(15); }
+U leaning(const CardPictures& p) { return U(p.cards.size() - p.upright); }
+Bytes places_at(const CardPictures& p) { return leaning_at(p) + leaning(p) * sizeof(LeaningCard); }
 }  // namespace
 
 std::vector<graph::SlotTemplate> slots() {
@@ -41,9 +48,12 @@ std::vector<graph::SlotTemplate> slots() {
     out.push_back(texture("cards.front", gpu::Format::RGBA16Float));
   }
   out.push_back(texture("cards.ranks.under", gpu::Format::R32Uint));
+  for (const char* role : {"cards.behind", "cards.behind", "cards.behind.under"}) out.push_back(texture(role, gpu::Format::R32Uint));
   out.push_back({"cards.table", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   return out;
 }
+
+bool leans(const CardPictures& p) { return leaning(p) != 0; }
 
 U rank_of_nothing(const CardPictures& p) { return U(p.cards.size()) << 11 | U(p.cards.size()); }  // moment_cards.slang's kRankBits
 
@@ -60,29 +70,51 @@ void sizes(const CardPictures& p, const Shape& s, U base, graph::Sizes& to) {
   to.slots[base + Bins] = bin_bytes(p, s);
   to.slots[base + Tiles] = Bytes(2 * s.tiles() + 4) * sizeof(U);
   to.slots[base + Light] = Bytes(s.width) * s.height * 16;
-  to.slots[base + Spans] = Bytes(2) * s.tiles() * sizeof(U);
+  to.slots[base + Spans] = Bytes(2) * s.tiles() * 2 * sizeof(U);
   for (U t : {Ranks, Front, Ranks1, Front1, RanksUnder}) to.extents[base + t] = {s.room_width, s.room_height};
+  for (U v = 0; v < 3; ++v) to.extents[base + behind(v)] = {leans(p) ? s.room_width : 1, leans(p) ? s.room_height : 1};
 }
 
-void upload(const CardPictures& p, const Shape&, std::span<std::byte> to) {
+void upload(const CardPictures& p, const Shape& s, std::span<std::byte> to) {
   const std::size_t n = p.cards.size();
   std::vector<float> depths(2 * n);
+  std::vector<LeaningCard> leans;
   for (std::size_t i = 0; i < n; ++i) {
     const auto& c = p.cards[i];
     Card o{};
-    if (!c.shown.empty())
+    if (c.leans) {
+      for (U k = 0; k < kMoments; ++k) {
+        auto to_cells = c.bent[k];  // of a place; the shader's pixels are counted at their middles, the first at 0
+        for (std::size_t r = 0; r < 3; ++r) to_cells[6 + r] += .5 * (to_cells[r] + to_cells[3 + r]);
+        for (double& v : to_cells) v /= c.bent[k][8] + .5 * (c.bent[k][2] + c.bent[k][5]);
+        for (std::size_t a = 0; a < 2; ++a) {
+          o.turn[k][a] = float(to_cells[a]), o.turn[k][2 + a] = float(to_cells[3 + a]);
+          o.from[k][a] = float(to_cells[6 + a]), o.bend[k][a] = float(to_cells[3 * a + 2]);
+        }
+      }
+      LeaningCard l{.card = U(i)};
+      for (std::size_t v = 0; v < 2; ++v) {
+        const auto& d = c.depth_at[v];
+        l.depth[v][0] = float(d[0]), l.depth[v][1] = float(d[1]), l.depth[v][2] = float(d[2] + (d[0] + d[1]) * (.5 - double(s.margin)));
+      }
+      leans.push_back(l);
+      o.leans = U(leans.size());
+    } else if (!c.shown.empty()) {
       for (U k = 0; k < kMoments; ++k) {
         const auto cells = coverage2d::maps::inverse(c.moments[k]);
         if (!cells) continue;
         for (int a = 0; a < 4; ++a) o.turn[k][a] = float((*cells)[std::size_t(a)]);
         for (std::size_t a = 0; a < 2; ++a) o.from[k][a] = float(.5 * ((*cells)[a] + (*cells)[2 + a]) + (*cells)[4 + a]);
       }
+    }
     o.place = c.table;
     std::memcpy(to.data() + i * sizeof o, &o, sizeof o);
-    // Two cards that pass each other in depth within the shutter stay in the first view's order.
-    for (std::size_t v = 0; v < 2; ++v) depths[v * n + i] = i ? std::min(depths[v * n + i - 1], c.depths[v]) : c.depths[v];
+    // Two cards that pass each other in depth within the shutter stay in the first view's order. Those that lean have no
+    // say here.
+    for (std::size_t v = 0; v < 2; ++v) depths[v * n + i] = std::min(i ? depths[v * n + i - 1] : INFINITY, c.leans ? INFINITY : c.depths[v]);
   }
   std::memcpy(to.data() + depths_at(p), depths.data(), depths.size() * sizeof(float));
+  std::memcpy(to.data() + leaning_at(p), leans.data(), leans.size() * sizeof(LeaningCard));
   std::memcpy(to.data() + places_at(p), p.words.data(), p.words.size() * sizeof(U));
 }
 
@@ -95,9 +127,9 @@ std::vector<gpu::ComputePipelineDesc> pipelines() {
 }
 
 void record_addresses(gpu::PassEncoder& e, gpu::Pipeline* pipeline, const graph::TableRow& row, const CardPictures& p, const Shape& s, std::span<const Bytes> at, std::span<const Bytes> products, std::span<const float> range) {
-  std::vector<Bytes> all{at[Stream], at[Ref] + kRefBytes, at[Stream] + places_at(p), at[Stream] + depths_at(p), at[Bins], at[Tiles], at[Light], at[Spans]};
+  std::vector<Bytes> all{at[Stream], at[Ref] + kRefBytes, at[Stream] + places_at(p), at[Stream] + depths_at(p), at[Bins], at[Tiles], at[Light], at[Spans], at[Stream] + leaning_at(p)};
   const auto pair = [&](U a, U b) { all.push_back(a | Bytes(b) << 32); };
-  pair(s.width, s.height), pair(U(p.cards.size()), words(p)), pair(std::bit_cast<U>(range[0]), std::bit_cast<U>(range[1])), pair(0, 0);
+  pair(s.width, s.height), pair(U(p.cards.size()), words(p)), pair(std::bit_cast<U>(range[0]), std::bit_cast<U>(range[1])), pair(leaning(p), 0);
   all.insert(all.end(), products.begin(), products.end());
   if (row.bytes.empty()) return;  // the recording has stopped
   std::memcpy(row.bytes.data(), all.data(), all.size() * sizeof(Bytes));
