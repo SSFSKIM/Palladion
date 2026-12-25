@@ -24,9 +24,9 @@ Unfinished black(int width, int height, const Finish& f) {
   Unfinished u{.width = width, .height = height, .cells = cells_for(height)};
   const std::size_t n = std::size_t(width) * std::size_t(height), parts = std::size_t(u.cells) * std::size_t(u.cells);
   u.value.assign(n * 3, 0), u.value_error = u.value;
-  if (f.bloom > 0) u.taken = u.taken_error = u.bloom_error = u.value, u.bloom.assign(n * parts * 3, 0);
-  if (f.halation > 0) u.halation.assign(n * parts, 0), u.halation_error.assign(n, 0);
-  if (f.glare > 0) u.glare.assign(n * parts * 3, 0), u.glare_error = u.value;
+  if (f.bloom > 0) u.taken = u.taken_error = u.bloom_error = u.bloom_off = u.value, u.bloom.assign(n * parts * 3, 0);
+  if (f.halation > 0) u.halation.assign(n * parts, 0), u.halation_error.assign(n, 0), u.halation_off = u.halation_error;
+  if (f.glare > 0) u.glare.assign(n * parts * 3, 0), u.glare_error = u.glare_off = u.value;
   return u;
 }
 
@@ -123,10 +123,45 @@ TEST(ExactFinish, WhatIsEvenStaysEvenAndErrorsSpread) {
     const double slope = (code(0.9 + 1e-5) - code(0.9 - 1e-5)) / 2e-5;
     EXPECT_NEAR(double(even.error[p * 3]), slope * light.light[p].x, 0.03 * slope * light.light[p].x + 1e-6) << p;
   }
+  // What is off alike everywhere is as much off after it is spread.
+  u.bloom_error = u.value_error, u.bloom_off.assign(u.value.size(), 0.1f);
+  for (const Vec& v : added(u, f, kThreads).error) ASSERT_NEAR(v.x, f.bloom * 0.1, 1e-6);
   // As text and back.
   f.lights = {0.1, -1.0 / 3, 1e-7}, f.exposure = std::exp2(-1.3);
   EXPECT_EQ(read_finish(written_out(f)), f);
   EXPECT_THROW((void)read_finish("finish-0"), std::runtime_error);
+}
+
+TEST(ExactFinish, AVeilOverWidePixels) {
+  // Through a wide lens a pixel of 270 lines is wider than the veil's middle: it gets what its sixteen get of 1080 lines.
+  Finish glare;
+  glare.glare = 1;
+  Unfinished wide = black(40, 270, glare), narrow = black(160, 1080, glare);
+  wide.half_tan = narrow.half_tan = 1;
+  const std::size_t parts = std::size_t(wide.cells) * std::size_t(wide.cells);
+  ASSERT_EQ(parts, 16u);
+  ASSERT_EQ(narrow.cells, 1);
+  constexpr std::size_t at = 135 * 40 + 20;
+  for (std::size_t k = 0; k < parts; ++k) wide.glare[(at * parts + k) * 3] = 100;
+  for (std::size_t y = 540; y < 544; ++y)
+    for (std::size_t x = 80; x < 84; ++x) narrow.glare[(y * 160 + x) * 3] = 1600;
+  const Added a = added(wide, glare, kThreads), b = added(narrow, glare, kThreads);
+  for (const std::size_t over : {0u, 1u, 3u, 9u, 15u}) {
+    double mean = 0;
+    for (std::size_t y = 540; y < 544; ++y)
+      for (std::size_t x = 0; x < 4; ++x) mean += b.light[y * 160 + 80 + over * 4 + x].x / 16;
+    EXPECT_NEAR(a.light[at + over].x, mean, 0.006 * mean) << over;
+  }
+}
+
+TEST(ExactFinish, ACaptionThatComesWithinTheShutter) {
+  // Black but for one instant in 64: what is left open is little light, and its codes are off by far more than a 64th of what is below.
+  Finished f{.value = {0.5f, 0.5f, 0.5f}, .error = {1, 1, 1}};
+  std::vector<Fixed> instants(64, Fixed{{}, 1});
+  instants[7] = Fixed{};
+  lay_fixed(f, 0, instants, 0.25);
+  EXPECT_NEAR(double(f.value[0]), encode(decode(0.5) / 64), 1e-6);
+  EXPECT_NEAR(double(f.error[0]), 0.25 + 255 * (encode(decode(0.5 + 1.0 / 255) / 64) - encode(decode(0.5) / 64)), 1e-3);
 }
 
 TEST(ExactFinish, WhatADrawnFrameGives) {
@@ -191,6 +226,18 @@ TEST(ExactFinish, WhatADrawnFrameGives) {
   const Vec over = Vec{decode(0.1 + 0.6 * encode(1.5)), decode(0.1 + 0.6 * encode(0.5)), decode(0.1 + 0.6 * encode(0.1))} * 2, both = (gives_bloom({2, 2, 2}, 0.6) + gives_bloom(over, 0.6)) * 0.5;
   const std::size_t inside = 4 * 8 + 3;
   for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(double(p.unfinished->taken[inside * 3 + k]), both[int(k)], 0.03) << k;
+  // A drawing three times white, over a half of each pixel, is so before and after: nothing holds it.
+  struct Lamp : Over {
+    Paint at(double x, double) const override { return x - std::floor(x) < 0.5 ? Paint{Vec{1, 1, 1} * encode(3), 1, true} : Paint{{}, 0, true}; }
+    Paint mean(int, int) const override { return {Vec{1, 1, 1} * (encode(3) / 2), 0.5, true}; }
+    double error(int, int) const override { return 0; }
+    double alpha(double x, double y) const override { return at(x, y).alpha; }
+  } lamps;
+  ask.over = {&lamps};
+  p = draw(lit, ask.glows->own, ask);
+  EXPECT_NEAR(double(p.unfinished->value[inside * 3]), 2 * decode((encode(3) + encode(1.5)) / 2), 0.02);
+  EXPECT_NEAR(double(p.unfinished->taken[inside * 3]), (5.4 + 2.4) / 2, 0.03);
+  EXPECT_NEAR(double(p.unfinished->value[2]), 2 * decode(encode(3) / 2), 1e-4);  // where nothing is behind it
   ask.over.clear();
 
   // At each moment the light is four times what it is on average at the two places: what is above the level is not that of the mean.
@@ -201,6 +248,22 @@ TEST(ExactFinish, WhatADrawnFrameGives) {
   EXPECT_NEAR(double(p.unfinished->value[lamp * 3]), 1, 0.01);
   EXPECT_NEAR(double(p.unfinished->taken[lamp * 3]), 0.7, 5 * double(p.unfinished->taken_error[lamp * 3]) + 1e-3);
   EXPECT_NEAR(total(p.unfinished->bloom, 3, 0), 4 * 1.4, 0.15);
+
+  // Eight times the light at an eighth of the exposure is the same picture, off by as much: a spark that few points meet.
+  std::vector<Picture> same;
+  for (const double e : {1.0, 1.0 / 8}) {
+    Ask few{.width = 8, .height = 8, .tolerance = 0.5, .threads = kThreads};
+    few.glows = std::make_shared<const Glows>(Glows{{.exposure = e, .contrast = 1.2}, none.with(1, e), none.with(100, e), none});
+    same.push_back(draw(Stage(world({sheet({-0.4, 0.4, 0}, 0.02, 0.02, Vec{40, 40, 40} / e), sheet({0, 0, -1}, 4, 4, Vec{0.1, 0.1, 0.1} / e)})), few.glows->own, few));
+  }
+  double most = 0;
+  for (std::size_t k = 0; k < same[0].unfinished->value.size(); ++k) {
+    const double off = double(same[0].unfinished->value_error[k]);
+    most = std::max(most, off);
+    ASSERT_NEAR(double(same[1].unfinished->value[k]), double(same[0].unfinished->value[k]), 1e-5) << k;
+    ASSERT_NEAR(double(same[1].unfinished->value_error[k]), off, 1e-3 * off + 1e-6) << k;
+  }
+  EXPECT_GT(most, 1e-4);
 }
 
 }  // namespace palladion::reference::scene

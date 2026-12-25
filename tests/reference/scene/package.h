@@ -65,6 +65,9 @@ struct Choices {
   bool cards_mirror = false;
   /// The frame's finish is laid on by whoever asked (finish_of), so it is not among what isn't drawn.
   bool finished = false;
+  /// And that finish changes something in this frame: what is fixed to the frame then comes by itself, and what lies under the
+  /// finish may be brighter than white.
+  bool under_finish = false;
 };
 
 /// Whether nothing of a frame is 3D at any of its instants: then it is a picture (palladion/reference/flat_frame.h), and

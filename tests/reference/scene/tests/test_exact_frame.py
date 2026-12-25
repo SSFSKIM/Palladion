@@ -992,14 +992,17 @@ def test_the_finish(tmp_path):
     # An even sheet: twice the light, and more contrast about a middle grey. What is fixed to the frame lies over it as it is.
     import palladion as P
 
-    def drawn(caption=None, options=(), **words):
+    def drawn(caption=None, options=(), comes=None, **words):
         scene = P.Scene(fps=60, background=(0.0, 0.0, 0.0))
         if words:
             scene.camera.set(**words)
         scene.add(*(P.Mobject(n) for n in (sheet(), sun(), camera())))
         if caption is not None:
-            scene.add(caption)
-        scene.timeline = Wait(1.0, key="length")
+            scene.add(caption())
+        if comes:
+            scene.play(scene.camera.animate.set(**comes))
+        else:
+            scene.timeline = Wait(1.0, key="length")
         wire, package, out = tmp_path / "a.wire", tmp_path / "a.pldn", tmp_path / "out"
         wire.write_bytes(scene.to_wire())
         subprocess.run([os.environ["PLD_IR"], "build", wire, "-o", package], check=True)
@@ -1017,7 +1020,16 @@ def test_the_finish(tmp_path):
     seen, record, _ = drawn(exposure=1, contrast=1.3, options=("--leave-out", "finish"))
     assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "left out"
     assert drawn()[1]["finish"]["is"] == "none"
-    caption = square((0.2, 0.6, 0.4)).fix_in_frame()
+    # One that begins within the shutter: this frame has none.
+    seen, record, _ = drawn(options=("--shutter", "4"), comes={"exposure": 3})
+    assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "none"
+    # A drawing brighter than white, of which an eighth is shown; and it glows.
+    lamp = lambda: square((1, 1, 1)).set_brightness(4)
+    seen, _, _ = drawn(lamp, exposure=-3)
+    assert np.allclose(seen[9, 16], encoded(.5), atol=1e-4) and np.allclose(seen[0, 0], encoded(light / 8), atol=1e-4)
+    glow = drawn(lamp, bloom=1)[0]
+    assert glow[9, 16].min() > .999 and glow[9, 19].min() > encoded(light) + .01
+    caption = lambda: square((0.2, 0.6, 0.4)).fix_in_frame()
     seen, _, _ = drawn(caption, exposure=-3)
     assert np.allclose(seen[9, 16], [.2, .6, .4], atol=1e-5) and np.allclose(seen[0, 0], encoded(light / 8), atol=1e-4)
     # A frame in two parts, finished together: the same as whole, as far as the points of the two are the same.
@@ -1033,3 +1045,5 @@ def test_the_finish(tmp_path):
         (both / name).write_bytes(data if name == "about.txt" else data + parts[1][name])
     subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], check=True)
     assert np.allclose(np.fromfile(tmp_path / "joined" / "picture.f32", "f4").reshape(-1, 32, 3), whole, atol=1e-3)
+    (both / "value.f32").write_bytes(parts[0]["value.f32"])  # a part is missing
+    assert subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True).returncode

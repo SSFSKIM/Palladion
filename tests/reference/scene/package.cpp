@@ -4,6 +4,7 @@
 #include <bit>
 #include <regex>
 #include <stdexcept>
+#include <utility>
 #include <thread>
 
 #include "palladion/eval/expr_program.h"
@@ -550,7 +551,7 @@ class Laid : public Over {
   const Drawing& picture() const { return overlay_.picture(); }
   Paint mean(int x, int y) const override {
     const double* v = &image_.rgba[at(x, y)];
-    return {{v[0], v[1], v[2]}, v[3] > 1 - 1e-9 ? 1 : v[3]};
+    return {{v[0], v[1], v[2]}, v[3] > 1 - 1e-9 ? 1 : v[3], picture().above_white};
   }
   double error(int x, int y) const override {
     const float* e = &image_.error[at(x, y)];
@@ -559,7 +560,7 @@ class Laid : public Over {
   double alpha(double x, double y) const override { return overlay_.alpha(x, y); }
   Paint at(double x, double y) const override {
     const Rgba c = overlay_.at(x, y);
-    return {{c.r, c.g, c.b}, c.a};
+    return {{c.r, c.g, c.b}, c.a, picture().above_white};
   }
 
  private:
@@ -577,7 +578,7 @@ class Drawn : public Sheet {
   bool is(const Drawing& picture, P2 origin, double scale) const { return origin == origin_ && scale == scale_ && picture == overlay_.picture(); }
   Paint at(double x, double y) const override {
     const Rgba c = overlay_.at(origin_.x + scale_ * x, origin_.y - scale_ * y);
-    return {{c.r, c.g, c.b}, c.a};
+    return {{c.r, c.g, c.b}, c.a, overlay_.picture().above_white};
   }
 
  private:
@@ -1186,7 +1187,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       if (!kept || !(kept->picture() == picture)) kept = std::make_shared<const Laid>(std::move(picture), choices.threads);
       return kept;
     };
-    if (choices.finished && scene.finish() < nodes.size() && nodes.Get(scene.finish())->kind_as_FrameFinish()) {
+    if (choices.under_finish && scene.finish() < nodes.size() && nodes.Get(scene.finish())->kind_as_FrameFinish()) {
       const auto* over = nodes.Get(scene.finish())->kind_as_FrameFinish()->over();
       const auto fixed = [&](std::size_t k) {
         for (std::int64_t i = picture.draws[k].node; over && i >= 0; i = nodes.Get(std::uint32_t(i))->parent())
@@ -1202,7 +1203,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           if (first < last) take(first, last);
         }
       });
-      Drawing above = picture;
+      // What is fixed to the frame ends at white; what lies under the finish does not.
+      Drawing above = std::exchange(picture, screen_picture(package, evaluator, now, choices.width, choices.height, true));
+      if (above.draws.size() != picture.draws.size()) throw std::logic_error("a picture that is not held at white has other drawings");
       above.draws.erase(above.draws.begin(), above.draws.begin() + std::ptrdiff_t(from)), picture.draws.resize(from);
       out.fixed = laid(kept_->fixed, std::move(above));
     }
@@ -1213,7 +1216,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const eval::EvaluatedScene& drawings = opening ? kept_->held : now;
     // Their boxes tell how large each is seen; then each is drawn four times as large, so that its chords cannot show.
     std::map<double, std::vector<std::uint32_t>> scales;
-    for (const reference::Card& c : cards(package, evaluator, drawings, 1)) {
+    for (const reference::Card& c : cards(package, evaluator, drawings, 1, choices.under_finish)) {
       if (!choices.cards_mirror && (choices.mirror_steps || choices.all_light)) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
       const double seen = seen_scale(c, Place::of(now.nodes[c.node].world), world.camera, choices);
       if (!(seen > 0) || !std::isfinite(seen)) continue;
@@ -1229,7 +1232,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     std::map<std::pair<std::uint32_t, std::size_t>, std::shared_ptr<const Drawn>> sheets;
     std::map<std::uint32_t, std::vector<scene::Card>> found;
     for (const auto& [scale, these] : scales)
-      for (reference::Card& c : cards(package, evaluator, drawings, scale)) {
+      for (reference::Card& c : cards(package, evaluator, drawings, scale, choices.under_finish)) {
         if (std::find(these.begin(), these.end(), c.node) == these.end()) continue;
         std::vector<Drawing> parts;
         if (choices.card_paths) parts = parted(c.picture);

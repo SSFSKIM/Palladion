@@ -1151,7 +1151,7 @@ bool Stage::shown(const Met& m, const Ray& ray, const Vec& v, const Eye& eye, Sp
   const Paint paint = card.sheet->at(m.x, m.y);
   if (!(paint.alpha > 0)) return false;
   opacity = std::min(paint.alpha, 1.0), display = card.display_referred;
-  const Vec color = decode(held(paint.color / paint.alpha));
+  const Vec color = decode(paint.past_white ? paint.color / paint.alpha : held(paint.color / paint.alpha));
   if (display) s.color = color;
   else s = spot(card, ray.from + ray.along * m.at, lit_in(world_.primaries, color), v), s.eye = eye, s.card = m.of;
   return true;
