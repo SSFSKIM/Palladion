@@ -434,12 +434,14 @@ struct Marks {
     u -= 12 * std::floor(u / 12), v -= 6 * std::floor(v / 6);
     return u > by && u < 12 - by && v > by && v < 6 - by;
   }
-  static void put(FormUse& f, Resources& r, double size) {
-    f.strokes = r.image(W * kFine, H * kFine, [](double x, double y, uint32_t k) {
-      const auto m = at((x + .5) / kFine, (y + .5) / kFine);
+  static void put(FormUse& f, Resources& r, double size, std::array<double, 2> fine = {kFine, kFine}) {
+    const std::array<uint32_t, 2> side{uint32_t(std::lround(W * fine[0])), uint32_t(std::lround(H * fine[1]))};
+    const double u = double(W) / side[0], v = double(H) / side[1];
+    f.strokes = r.image(side[0], side[1], [&](double x, double y, uint32_t k) {
+      const auto m = at(x * u, y * v);
       return k < 2 ? (128 + 127 * m[k] / kReach) / 255 : k == 2 ? m[2] + .5 : 1;
     });
-    f.strokes_place = {size / kFine, 0, 0, size / kFine, 0, 0}, f.stroke_reach = kReach * size;
+    f.strokes_place = {size * u, 0, 0, size * v, 0, 0}, f.stroke_reach = kReach * size;
   }
 };
 
@@ -488,6 +490,37 @@ TEST(Form, TornBordersRunAlongStrokes) {
     }
 }
 
+using Shot = decltype(shoot(bare()));
+
+// How far each of the pictures of `f` is from the mean of one drawn four times as large, where that is no single stroke: as a share of what it
+// would be with one or the other in a pixel.
+std::vector<double> off_by(const FormUse& f, Resources& r, double size, const std::vector<Shot>& shots) {
+  std::vector<double> off(shots.size());
+  double spread = 0;
+  size_t count = 0;
+  for (int j = 0; j < 4; ++j)
+    for (int i = 0; i < 4; ++i) {
+      auto g = f;
+      Marks::put(g, r, 4 * size);
+      g.place = {4, 0, 0, 4, -double(W) * i, -double(H) * j}, g.strokes_place[4] = -double(W) * i, g.strokes_place[5] = -double(H) * j;
+      const auto part = shoot(lit(g), r.resources());
+      for (int y = 0; y < H / 4; ++y)
+        for (int x = 0; x < W / 4; ++x) {
+          const int X = i * W / 4 + x, Y = j * H / 4 + y;
+          if (std::hypot(X - 80, Y - 60) > 42) continue;
+          double mean = 0;
+          for (int b = 0; b < 4; ++b)
+            for (int a = 0; a < 4; ++a) mean += red(part, 4 * x + a, 4 * y + b) / 16;
+          if (mean < .03 || mean > .97) continue;
+          for (size_t k = 0; k < shots.size(); ++k) off[k] += std::pow(red(shots[k], X, Y) - mean, 2);
+          spread += std::pow(std::round(mean) - mean, 2), ++count;
+        }
+    }
+  EXPECT_GT(count, 150u);
+  for (double& v : off) v = std::sqrt(v / spread);
+  return off;
+}
+
 // Where strokes meet, a pixel shows how much of it each takes: a picture is the mean of one drawn four times as large. Those
 // of strokes with numbers, of ones that only their middles tell apart, under a far lamp, of ones smaller than a pixel, and of ones on both sides of a
 // crease, whose mean lies in it.
@@ -510,30 +543,25 @@ TEST(Form, TornBordersHaveNoStairs) {
     }
     f.stroke_share = .5, f.torn = 1, Marks::put(f, r, size);
     f.strokes_u = f.strokes_v = schema::Spread::Repeat;
-    const auto shot = shoot(lit(f), r.resources());
-    double off = 0, spread = 0;
-    size_t count = 0;
-    for (int j = 0; j < 4; ++j)
-      for (int i = 0; i < 4; ++i) {
-        auto g = f;
-        Marks::put(g, r, 4 * size);
-        g.place = {4, 0, 0, 4, -double(W) * i, -double(H) * j}, g.strokes_place[4] = -double(W) * i, g.strokes_place[5] = -double(H) * j;
-        const auto part = shoot(lit(g), r.resources());
-        for (int y = 0; y < H / 4; ++y)
-          for (int x = 0; x < W / 4; ++x) {
-            const int X = i * W / 4 + x, Y = j * H / 4 + y;
-            if (std::hypot(X - 80, Y - 60) > 42) continue;
-            double mean = 0;
-            for (int b = 0; b < 4; ++b)
-              for (int a = 0; a < 4; ++a) mean += red(part, 4 * x + a, 4 * y + b) / 16;
-            if (mean < .03 || mean > .97) continue;
-            off += std::pow(red(shot, X, Y) - mean, 2), spread += std::pow(std::round(mean) - mean, 2), ++count;
-          }
-      }
-    EXPECT_GT(count, 150u) << kind;
-    // Drawn with one or the other it would be `spread`.
-    EXPECT_LT(std::sqrt(off / double(count)), .5 * std::sqrt(spread / double(count))) << kind << ": " << std::sqrt(off / double(count)) << ' ' << std::sqrt(spread / double(count)) << ' ' << count;
+    const auto far = off_by(f, r, size, {shoot(lit(f), r.resources())})[0];
+    // Drawn with one or the other it would be 1.
+    EXPECT_LT(far, .5) << kind;
   }
+}
+
+// The same whatever the picture measures: one that isn't as many pixels to the output's along both axes is read several times a pixel.
+TEST(Form, TornBordersStayWhereTheyAreInPicturesOfAnySize) {
+  Resources r;
+  FormUse f;
+  scene::FormLight l;
+  l.stops = list_of({1, 1, 1, 1}, {0, 0, 0, 1}), l.at = .6, l.softness = .3, l.grain = .9, l.lamp = {150, 20, 90};
+  f.form = scene::make_form(0, {capsule({70, 60, 0, 50}, {90, 62, 0, 46})}), f.base = {0, 0, 0, 1}, f.lights = {l}, f.stroke_share = .5, f.torn = 1;
+  f.strokes_u = f.strokes_v = schema::Spread::Repeat;
+  const std::vector<std::array<double, 2>> fine{{2, 2}, {2.1, 2}, {2, 2.2}, {3.2, 3}, {3.8, 4}, {5, 4.6}, {2, 3.5}};
+  std::vector<Shot> shots;
+  for (const auto& by : fine) Marks::put(f, r, 1, by), shots.push_back(shoot(lit(f), r.resources()));
+  const auto far = off_by(f, r, 1, shots);
+  for (size_t k = 0; k < fine.size(); ++k) EXPECT_LT(far[k], .55) << fine[k][0] << " by " << fine[k][1];
 }
 
 // As a shadow goes over the strokes, each darkens once and brightens once.

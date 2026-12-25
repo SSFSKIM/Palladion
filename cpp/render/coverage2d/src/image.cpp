@@ -466,8 +466,8 @@ constexpr float kCode = 1.f / 255;
 
 std::array<float, 5> image_spread(const PlacedPicture& p, float px, float py) {
   Seen sum = mean_at(p, px, py, Weigh::Spread);
-  for (float& c : sum) c = c * kCode;
-  sum[3] = (sum[3] * kCode) * .25f, sum[4] = sum[4] * kCode;
+  for (size_t i = 0; i < 4; ++i) sum[i] = sum[i] * kCode;
+  sum[3] = (sum[3] * kCode) * .25f, sum[4] = sum[4] * (kCode * kCode);  // by one number: a compiler makes one of two
   return sum;
 }
 
@@ -478,8 +478,9 @@ TwoStrokes image_two(const PlacedPicture& p, float px, float py) {
   const int64_t x = int64_t(std::floor(px * 256.f + .5f)), y = int64_t(std::floor(py * 256.f + .5f));  // in 256ths
   const uint32_t flags = w[IMAGE_FLAGS], bits = IMAGE_BITS(flags);
   const int64_t half = int64_t(1) << (bits - 1);
-  const auto from = [&](size_t k, uint32_t wrap) {
-    const int64_t far = wide(IMAGE_END + 2 * k), at = ((gain(IMAGE_TURN + k, x) + gain(IMAGE_TURN + 2 + k, y)) >> 8) + wide(IMAGE_FROM + 2 * k);
+  const auto from = [&](size_t k, uint32_t wrap) {  // the pixel's middle, where the middle one of its reads is
+    const int64_t first = ((gain(IMAGE_TURN + k, x) + gain(IMAGE_TURN + 2 + k, y)) >> 8) + wide(IMAGE_FROM + 2 * k);
+    const int64_t far = wide(IMAGE_END + 2 * k), at = first + gain(IMAGE_STEP + k, w[IMAGE_READS] >> 1);
     return std::clamp(wrapped(at, far, wrap), -half, far + half) - half;
   };
   const auto part = [&](int64_t at) { return std::bit_cast<float>(uint32_t(at) << (32 - bits) >> 9 | 0x3f800000u) - 1.f; };

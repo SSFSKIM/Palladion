@@ -295,6 +295,8 @@ struct EvaluatedPaint {
     std::array<double, 6> place{1, 0, 0, 1, 0, 0};
     double rise = 0, alpha = 1;
   };
+  /// How much of the way to a stroke's middle its light and its shadows are read at (package.fbs FormPaint).
+  static double share_of_way(double stroke_share, double torn) { return stroke_share + torn * (1 - stroke_share); }
   struct Form {
     std::shared_ptr<const std::vector<FormPiece>> pieces;
     std::shared_ptr<const EvaluatedPath> marks;
