@@ -391,7 +391,7 @@ TEST(Jobs, BlobsValidatesAsTheBuildDoes) {
 TEST(Jobs, AnOversizedSheetIsRefusedBeforeItIsAllocated) {
   Daemon daemon;
   const fs::path pkg = daemon.dir / "scene.pldn";
-  const std::string hash = write_package(pkg, sliding_square(4));
+  const std::string hash = write_package(pkg, sliding_square(2000));
   const fs::path out = daemon.dir / "sheet.png";
   for (const auto& [cells, width] : {std::pair{0xFFFFFFFFu, 480u}, std::pair{12u, 0xFFFFFFFFu}, std::pair{4096u, 480u}}) {
     flatbuffers::FlatBufferBuilder s;
