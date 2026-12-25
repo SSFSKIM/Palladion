@@ -179,7 +179,10 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   };
   i.exec.record = [ask](RecordContext& c) {
     if (c.template_index == 1) return void(c.list.copy(c.pass, 0, 0, c.sizes.slots[2]));
-    if (c.template_index) return void(c.list.copy(c.pass, 0, 8 * ask->places.size() * (c.template_index - 2), 8 * ask->places.size()));
+    if (c.template_index) {
+      const A all = 8 * ask->places.size(), there = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse].slot].bytes;  // fewer at first
+      return void(c.list.copy(c.pass, 0, all * (c.template_index - 2), std::min(all, there)));
+    }
     auto* e = c.open();
     if (!e) return;
     const auto& d = *regions::FrameContext::from(c.frame).description;
