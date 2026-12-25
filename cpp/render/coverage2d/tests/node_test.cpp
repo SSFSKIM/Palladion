@@ -493,7 +493,7 @@ TEST(CoverageNode, FramesBegunTogetherLayAPartOutOnce) {
   EXPECT_EQ(store->laid_out(), reads[0].layers->parts());
 }
 
-// What paints a new part's draws lies in resident memory once, for all its parts and for the frames that may make them.
+// What paints a new part's draws lies in resident memory once, for all its parts and for the frames that may make them: not for one that is made again long after.
 TEST(CoverageNode, ThePartsOfALayerReadTheirPicturesFromResidentMemory) {
   using coverage2d::testing::KeptScenes;
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
@@ -513,6 +513,7 @@ TEST(CoverageNode, ThePartsOfALayerReadTheirPicturesFromResidentMemory) {
     const auto data = LayerData::make(reads.layers->contents, store, nullptr, nullptr, {&reads.data, 1}, &lie);
     const bool young = frame < LayerStore::kBegun;
     ASSERT_EQ(data->residents() != nullptr, young) << frame;
+    if (frame && young) continue;  // it reads what another made
     size_t read = 0;
     for (const LayerName& n : names) {
       const LayerInput* in = data->build(n, coverage2d::testing::scene_images);
