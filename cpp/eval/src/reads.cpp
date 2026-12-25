@@ -990,6 +990,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity};
             for (std::int32_t m = std::int32_t(c.node()); m != common; m = up(std::uint32_t(m))) wait(s, std::uint32_t(m), fades);
             layers(s, i, c.node());
+            if (c.filled()) waits_for(s, prop(c.node(), S::PropertyId::FillOpacity));
             const S::Node& caster = *comp->nodes()->Get(c.node());
             if (is_slot(caster)) waits_for(s, prop(c.node(), S::PropertyId::Choice));
             if (c.form() < count) {
