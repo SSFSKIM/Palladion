@@ -33,6 +33,7 @@ struct Gather {
     Slab* fit;             // csFitted's
     uint* fits;            // where in `points` each of its points is
     ThroughEntry* entries; // VIEW_THROUGH
+    PlacedLight placed;    // where some of them state places
 };
 [[vk::push_constant]] ConstantBuffer<Gather> g;
 
@@ -45,13 +46,14 @@ bool gathered<let Longer : bool>(uint* from) {
     MaterialPoint at = readMaterialPoint(from, reads, g.view, look);
     at.position -= g.view->scene;
     Lit* lit = litOf(g.shaded);
+    const LitSpot spot = ask.place == kOwnPlace ? spotOf(at.position, at.normal) : spotOf(g.placed, ask.place);
     bool fits = false;
 #ifdef VIEW_THROUGH
     const uint index = from[0] & ~kOfRest;
     const Surface s = throughSurface(g.entries[index], index);
-    const Arriving light = throughArriving<Longer>(ask.pixel, s, at, told, look.lamps, to, lamps, fits);
+    const Arriving light = throughArriving<Longer>(ask.pixel, s, at, spot, told, look.lamps, to, lamps, fits);
 #else
-    const Arriving light = arrivingAt<Longer>(lit, ask.pixel, surfaceAt(lit->surfaces, ask.pixel, ask.surface), at, told, look.lamps, to, lamps, fits);
+    const Arriving light = arrivingAt<Longer>(lit, ask.pixel, surfaceAt(lit->surfaces, ask.pixel, ask.surface), at, spot, told, look.lamps, to, lamps, fits);
 #endif
     writeArriving(to, light);
     return fits;

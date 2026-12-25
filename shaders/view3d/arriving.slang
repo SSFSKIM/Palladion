@@ -8,6 +8,42 @@
 import palladion.shader;
 #include "lamps_of.slang"
 
+// Where a surface's light is asked: at its own point; or at a place that its shader states for it, a brush mark's middle say, which
+// is told the same light at all its pixels (engine.placed_light, cpp/render/shadows/include/palladion/render/shadows/shadows.h).
+struct PlacedLight {
+    uint* places;     // light_places.v1: eight words before the first, and eight of each
+    uint* shares[3];  // of each node of lamps, two words a place
+};
+static const uint kOwnPlace = 0xffffffffu;
+float3 toLampFrom(Lamp lamp, float3 at) { return lamp.kind == kLampRectangle || lamp.kind == kLampSphere ? normalize(lamp.at - at) : lamp.at; }
+struct LitSpot {
+    bool stated;       // else its own point
+    uint place;
+    PlacedLight light;
+    float3 position, normal;
+    float clear;
+    // From where a lamp is seen: past what the place's own mark may be hidden by, on the lamp's side.
+    float3 from(Lamp lamp) { return !stated ? position : position + normal * (dot(toLampFrom(lamp, position), normal) < 0.0 ? -clear : clear); }
+    // How much of it arrives, without a slope. `s`: the surface.
+    float arrives(LampShares shares, int2 p, Surface s, uint lamp) {
+        if (!stated) return lampArrives(shares, p, s, lamp);
+        const uint at = shares.where >> (4u * lamp) & 15u;
+        if (at == 0u) return 1.0;
+        const uint j = (at - 1u) % 3u;
+        return float(light.shares[(at - 1u) / 3u][2u * place + (j >> 1)] >> (16u * (j & 1u)) & 65535u) * (1.0 / 65535.0);
+    }
+};
+LitSpot spotOf(float3 position, float3 normal) {
+    LitSpot o = (LitSpot)0;
+    o.position = position, o.normal = normal;
+    return o;
+}
+LitSpot spotOf(PlacedLight light, uint place) {
+    uint* w = light.places + 8u * (1u + place);
+    const LitSpot o = { true, place, light, asfloat(uint3(w[0], w[1], w[2])), fromOctahedral(w[3], 16), asfloat(w[4]) };
+    return o;
+}
+
 // Something that is kept for each surface of a pixel.
 interface IKept {
     float at(int2 p, Surface s);
@@ -187,7 +223,8 @@ struct KeptShare : IKept {
     }
 }
 // How much of a lamp arrives: its shadow alone, 0 to 1. `lamp`: its place in the frame's list. 1 of one that does not cast.
-Amount lampShare<let Longer : bool>(Lit* lit, int2 p, Surface s, inout Near near, uint lamp, inout bool fits) {
+Amount lampShare<let Longer : bool>(Lit* lit, int2 p, Surface s, LitSpot spot, inout Near near, uint lamp, inout bool fits) {
+    if (spot.stated) return Amount(spot.arrives(lit->shares, p, s, lamp));
     if ((lit->shares.where >> (4u * lamp) & 15u) == 0u || !s.lit) return Amount(1.0);
     const KeptShare kept = { lit->shares, lamp };
     return fitted<KeptShare, Longer>(lit, p, s, near, kept, kRings, 0.05, fits).held(0.0, 1.0);
@@ -234,7 +271,7 @@ float3 aroundLight(Lit* lit, int2 p, Surface s, float3 normal) {
 }
 // And of all lamps but the `named`, a bit each by its place in the frame's list, as much of them as arrives. `s`: metalRough
 // of the surface's point, whose own numbers are not asked.
-float3 restLight(Lit* lit, int2 p, Surface f, uint named, Scattering s) {
+float3 restLight(Lit* lit, int2 p, Surface f, LitSpot spot, uint named, Scattering s) {
     s.diffuse = 1.0;
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     Lobe white = lobeOf(s);
@@ -242,8 +279,9 @@ float3 restLight(Lit* lit, int2 p, Surface f, uint named, Scattering s) {
     float3 light = 0.0;
     for (uint k = 0u; k < lit->lamps; ++k) {
         if ((named >> k & 1u) != 0u) continue;
+        s.position = spot.from(lamps[k]);
         const LampLight one = lampLight<kLitLamps>(s, white, lamps[k]);
-        if (one.cosine > 0.0) light += one.diffusePart() * lampArrives(lit->shares, p, f, k);
+        if (one.cosine > 0.0) light += one.diffusePart() * spot.arrives(lit->shares, p, f, k);
     }
     return light;
 }
@@ -256,13 +294,14 @@ Lobe mirrorOf(Lit* lit, Scattering s) {
     return lobe;
 }
 // What the surface mirrors of all lamps.
-float3 highlight(Lit* lit, int2 p, Surface f, Scattering s) {
+float3 highlight(Lit* lit, int2 p, Surface f, LitSpot spot, Scattering s) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     const Lobe lobe = mirrorOf(lit, s);
     float3 light = 0.0;
     for (uint k = 0u; k < lit->lamps; ++k) {
+        s.position = spot.from(lamps[k]);
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k]);
-        if (one.cosine > 0.0) light += one.mirroredPart() * lampArrives(lit->shares, p, f, k);
+        if (one.cosine > 0.0) light += one.mirroredPart() * spot.arrives(lit->shares, p, f, k);
     }
     return light;
 }
@@ -272,14 +311,15 @@ float mirrored(Scattering s, Lobe lobe, Lamp lamp) {
     const LampLight one = lampLight<kLitLamps>(s, lobe, lamp);
     return one.cosine > 0.0 ? dot(one.mirroredPart(), float3(0.2126, 0.7152, 0.0722)) : 0.0;
 }
-Amount shine<let Longer : bool>(Lit* lit, int2 p, Surface f, inout Near near, Scattering s, Scattering x, Scattering y, inout bool fits) {
+Amount shine<let Longer : bool>(Lit* lit, int2 p, Surface f, LitSpot spot, inout Near near, Scattering s, Scattering x, Scattering y, inout bool fits) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     const Lobe lobe = mirrorOf(lit, s), toX = mirrorOf(lit, x), toY = mirrorOf(lit, y);
     Amount light = Amount(0.0);
     for (uint k = 0u; k < lit->lamps; ++k) {
+        if (spot.stated) s.position = x.position = y.position = spot.from(lamps[k]);
         const float here = mirrored(s, lobe, lamps[k]);
         const Amount one = Amount(here, float2(mirrored(x, toX, lamps[k]), mirrored(y, toY, lamps[k])) - here);
-        if (here > 0.0) light = light + one * lampShare<Longer>(lit, p, f, near, k, fits);
+        if (here > 0.0) light = light + one * lampShare<Longer>(lit, p, f, spot, near, k, fits);
     }
     return light;
 }

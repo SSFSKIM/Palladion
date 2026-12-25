@@ -97,6 +97,7 @@ static_assert(sizeof(FindPush) == view3d::shaders::push::find_materials::g::size
 // gather_painted.slang's.
 struct GatherPush {
   Bytes shaded, tables, points, runs, slab, view, looks, fit, fits, entries;
+  Bytes places, placed[3];
 };
 static_assert(sizeof(GatherPush) == view3d::shaders::push::gather_painted::g::size && sizeof(GatherPush) == view3d::shaders::push::gather_through::g::size);
 // cpp/shaderc/src/wrapper.cpp's, for surface_material.v1 and painted_surface.v1.
