@@ -19,10 +19,13 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/finish.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/glow.h"
+#include "palladion/render/view3d/raster_outputs.h"
 
 namespace {
 using namespace palladion;
@@ -133,11 +136,17 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   parts.under = !arm.ends_with("views2-");
   parts.two_views = !parts.under || arm.ends_with("2");
   parts.lit = arm.ends_with("lit") || arm.ends_with("given2");
-  if (arm.ends_with("tiles")) parts.tile_layers = true;
+  parts.tile_layers = arm.ends_with("tiles");
   if (arm == "regions") parts.reads = regions::ViewReads::ActiveTiles;
   // Every view stored and read back, whatever a frame of one step could do without it.
   if (arm.ends_with("stored"))
     parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r); };
+  if (scene->may_finish())
+    parts.outputs = [own = parts.outputs](graph::Registry& r) {
+      if (own) own(r);
+      else loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
+      loop::register_finish(r), view3d::register_glow_light(r);
+    };
   if (const char* overlay = std::getenv("PLD_OVERLAY")) parts.overlay = overlay;  // as in tests/warm.cpp
   // No persistent cache. The witness binary embeds its shader pack and colour code.
   const auto change = [&](schema::PresetT& preset) {

@@ -210,10 +210,10 @@ bool linear(uint blend) { return BLEND_LINEAR(blend); }
 uint row_of(uint d, uint taken) { return taken == 0u ? d : gDraws[tGroupOf+2u*d+1u]+taken-1u; }
 
 // What P6 and the composite's kernels ask of a draw that is shown.
-static const uint A_HELD = 1u, A_SAMPLED = 2u, A_GRADED = 4u, A_RARE = 8u;
+static const uint A_HELD = 1u, A_SAMPLED = 2u, A_GRADED = 4u, A_RARE = 8u, A_DRAWN = 16u;
 uint asks(uint flags) {
   return ((flags&G2_PAINTED) != 0u ? A_HELD : 0u)|(!linear(PAINT_BLEND(flags>>8)) ? A_SAMPLED : 0u)|((flags&G2_GRADIENT) != 0u ? A_GRADED : 0u)
-       | (((flags>>8)&PAINT_RARE) != 0u ? A_RARE : 0u);
+       | (((flags>>8)&PAINT_RARE) != 0u ? (PAINT_DRAWN(flags>>8) ? A_DRAWN : A_RARE) : 0u);
 }
 
 // The folded list, to where its reader is.
@@ -259,7 +259,7 @@ void put_steps(uint tile, uint first, Folding f) {
   const bool fits = take(B_STEP_WORDS,n+2u*(edged+clips),steps) && take(B_COVERS,own+clips,covers) && take(B_HELD,1u,slot);
   if (!fits) return;
   const bool value = edged == 0u && (all&A_GRADED) == 0u;
-  const uint kind = (all&A_RARE) != 0u || levels > 2u ? 2u : levels-1u;
+  const uint kind = (all&A_DRAWN) != 0u || cU(C_ABOVE) != 0u ? 3u : (all&A_RARE) != 0u || levels > 2u ? 2u : levels-1u;
   const uint h = at(R_HELD,G2_HELD_WORDS,slot,0u), to = regOff(R_STEPS)+steps, list = at(R_COVERS,G2_COVER_WORDS,covers,0u);
   gWork[h] = tile;
   gWork[h+1u] = steps;

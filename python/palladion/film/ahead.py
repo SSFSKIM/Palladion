@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 
 from palladion.film import Film
-from palladion.runner import FILM_LOOK
+from palladion.runner import FILM_FINISH, FILM_LOOK
 
 LOADED = ".loaded.json"  # in a scene's output directory: `note`'s
 SDK = Path(__file__).resolve().parents[2]  # and the materializer
@@ -40,7 +40,8 @@ def note(out: Path, script: Path, seconds: float) -> None:
     files = {os.path.realpath(f) for m in list(sys.modules.values()) if isinstance(f := getattr(m, "__file__", None), str)}
     files = {str(script), *(f for f in files if not f.startswith(skipped))}
     since = time.time_ns() - int((seconds + .05) * 1e9)  # a file system's clock runs up to a tick behind this one
-    text = json.dumps({"since": since, "files": sorted(files), "look": os.environ.get(FILM_LOOK, "")})
+    text = json.dumps({"since": since, "files": sorted(files), "look": os.environ.get(FILM_LOOK, ""),
+                       "finish": os.environ.get(FILM_FINISH, "")})
     try:
         (out / LOADED).write_text(text)
     except OSError:
@@ -99,13 +100,13 @@ def touched(film: Film, script: Path, out: Path, daemon: Path) -> set[str]:
     for name, shot in film.scenes.items():
         try:
             loaded = json.loads((out / name / LOADED).read_text())
-            since, files, look = loaded["since"], loaded["files"], loaded["look"]
+            since, files, look, finish = loaded["since"], loaded["files"], loaded["look"], loaded["finish"]
         except (OSError, ValueError, KeyError):
             found.add(name)
             continue
         own = here if shot.path is None else os.path.realpath(os.path.join(script.parent, shot.path))
         newer = {f for f in files if stamps.setdefault(f, _stamp(f)) > since}
-        if own not in files or engine > since or look != (film.look or "") or newer - {here}:
+        if own not in files or engine > since or (look, finish) != (film.look or "", film.finish) or newer - {here}:
             found.add(name)
         elif newer:
             moved.add(name)

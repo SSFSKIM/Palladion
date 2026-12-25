@@ -24,7 +24,7 @@ constexpr std::string_view kExact[] = {"sqrt",      "fabs",  "floor", "ceil",   
                                        "fma",       "nextafter", "nextafterf", "frexp", "ldexp", "copysign"};
 constexpr std::string_view kLibrary[] = {"sin",  "cos",  "__sincos_stret", "tan", "asin",  "acos",
                                          "atan", "atan2", "sinh",          "cosh", "tanh", "exp",
-                                         "expm1", "log",  "pow",           "hypot"};
+                                         "exp2", "expm1", "log", "log1p",  "pow",           "hypot"};
 
 /// The bytes of the image whose base is `base` that loading does not write, as [start, size) ranges:
 /// its code and its constants and tables (a library update that changes only a table moves the
