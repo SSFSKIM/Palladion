@@ -98,17 +98,6 @@ struct Spot {
     uint only;            // the one moment that all of its rays are of, or kMoments
 #endif
 };
-float3 sight(SurfaceCamera c, float2 px) {  // the way of a line of sight for each unit of depth
-    return c.perspective != 0.0 ? c.ahead + c.across * px.x + c.down * px.y : c.ahead;
-}
-// At grazing angles the pixel's strip on the surface has no end: 1 / .06 of the pixel is the longest.
-void sides(SurfaceCamera c, float3 way, float depth, float3 flat, out float3 across, out float3 down) {
-    const float scale = c.perspective != 0.0 ? depth : 1.0;
-    const float into = 1.0 / min(dot(way, flat), -.06 * length(way));
-    across = c.across * scale, down = c.down * scale;
-    across -= way * (dot(across, flat) * into);
-    down -= way * (dot(down, flat) * into);
-}
 // The normal that says which lamps, and which points of them, can light the surface, and by how much: here alone. A surface
 // whose material bends its normal after these passes must have its flat one, or a lamp that the bent one faces would be
 // taken as skipped, which is to say as arriving whole.
