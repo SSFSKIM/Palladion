@@ -5,6 +5,7 @@
 #include <thread>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/tables.h"
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/scene_picture.h"
 
@@ -445,10 +446,20 @@ bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator
   return true;
 }
 
+static eval::PackageResources resources_of(const ir::Container& package) {
+  return {.bytes = [&package](std::uint32_t r) { return package.resource(r); }, .count = std::uint32_t(package.resources.size())};
+}
 struct Reader::Kept {
   std::map<ir::Hash, std::shared_ptr<const Image>> images;
   std::optional<eval::Graph> graph;
   std::vector<eval::NodeFacts> facts;
+  void open(const ir::Container& package) {
+    graph = eval::package_graph(*package.package(), resources_of(package));
+    std::string error;
+    facts = eval::validate(*graph, error);
+    if (!error.empty()) throw std::runtime_error(error);
+  }
+  std::optional<eval::RowTables> rows;
   std::map<std::pair<ir::Hash, std::uint32_t>, std::shared_ptr<const Shape>> meshes;  // the node where a colour reads its numbers, else ~0
   struct Traced {
     std::vector<double> inputs;
@@ -496,6 +507,40 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   const schema::Light* automatic = nullptr;
   std::size_t automatic_node = 0;
   bool has_camera = false;
+  // Of the surfaces below a Copies: which, which of its children they are of, counted among those that are content, and the
+  // number of their first copy among all bodies, which their nodes' come before.
+  struct Below {
+    std::uint32_t copies = ~0u, child = ~0u, first = 0;
+  };
+  std::vector<Below> below(nodes.size());
+  {
+    std::map<std::uint32_t, std::uint32_t> children;
+    std::uint32_t next = nodes.size();
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+      const schema::Node& n = *nodes.Get(i);
+      if (n.parent() < 0) continue;
+      const std::uint32_t up = std::uint32_t(n.parent());
+      const auto defines = [&] {
+        switch (n.kind_type()) {
+          case schema::NodeKind::Surface:
+          case schema::NodeKind::Group: return false;
+          default: return true;
+        }
+      };
+      if (nodes.Get(up)->kind_as_Copies()) {
+        below[i].copies = up;
+        if (!defines() && n.part() == schema::Part::Content) below[i].child = children[up]++;
+      } else below[i].copies = below[up].copies, below[i].child = below[up].child;
+      if (below[i].copies != ~0u && n.kind_as_Surface()) below[i].first = next, next += nodes.Get(nodes.Get(below[i].copies)->kind_as_Copies()->table())->kind_as_Table()->rows();
+    }
+    if (!children.empty() && !kept_->rows) {
+      if (!kept_->graph) kept_->open(package);
+      std::string error;
+      kept_->rows = eval::RowTables::open(*package.package(), *kept_->graph, resources_of(package), error);
+      if (!kept_->rows) throw std::runtime_error(error);
+    }
+  }
+  const eval::RowTables::Instant instant{flicks, now.reads}, opened{opening.value_or(flicks), opening ? std::span<const double>(kept_->held.reads) : std::span<const double>(now.reads)};
   std::vector<char> grouped(nodes.size(), 0);  // under a picture of its own: a blend mode, a mask, a clip, a LayerOpacity
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const schema::Node& node = *nodes.Get(i);
@@ -644,7 +689,51 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           }
           body.shape = kept;
         }
-        world.bodies.push_back(std::move(body));
+        if (below[i].copies == ~0u) {
+          world.bodies.push_back(std::move(body));
+          break;
+        }
+        if (formula) {
+          formulas.pop_back(), refuse("copies of a surface given by a formula");
+          break;
+        }
+        // One for each row that is there: the child it names, sized, turned and put at its place in the space of the Copies.
+        const schema::Copies& c = *nodes.Get(below[i].copies)->kind_as_Copies();
+        const Place in = Place::of(now.nodes[below[i].copies].world), back = in.inverse();
+        const auto after = [](const Place& a, const Place& b) { return Place{a.direction(b.x), a.direction(b.y), a.direction(b.z), a.point(b.at)}; };
+        const eval::RowTables& tables = *kept_->rows;
+        const std::uint32_t rows = nodes.Get(c.table())->kind_as_Table()->rows();
+        if (!finite(back.x) || !finite(back.y) || !finite(back.z)) break;  // pressed flat
+        const Place from = after(back, place);
+        for (std::uint32_t row = 0; row < rows; ++row) {
+          // The column's numbers there, or what is given where there is no column. False where the row is not there.
+          const auto of = [&](std::uint32_t column, std::span<double> to, const eval::RowTables::Instant& at) { return column == eval::kNone || tables.value(c.table(), column, row, at, to); };
+          double which = 0, shown = 1;
+          std::array<double, 3> at{}, size{1, 1, 1};
+          std::array<double, 4> turn{0, 0, 0, 1};
+          const std::uint32_t sizes = c.size() == eval::kNone ? 3 : tables.width(c.table(), c.size());
+          if (!of(c.which(), {&which, 1}, instant) || !of(c.shown(), {&shown, 1}, instant) || !of(c.place(), at, instant) || !of(c.turn(), turn, instant) || !of(c.size(), std::span(size).first(sizes), instant)) continue;
+          if (sizes == 1) size[1] = size[2] = size[0];
+          if (!(shown != 0) || std::round(which) != below[i].child) continue;
+          const Vec axis{turn[0], turn[1], turn[2]};
+          const auto turned = [&](const Vec& v) { return v + cross(axis, cross(axis, v) + v * turn[3]) * 2.0; };
+          Body one = body;
+          one.name += " row " + std::to_string(row), one.node = below[i].first + row;
+          one.place = after(after(in, {turned({size[0], 0, 0}), turned({0, size[1], 0}), turned({0, 0, size[2]}), {at[0], at[1], at[2]}}), from);
+          bool there = true;
+          const auto own = [&](PropertyId id, auto&& take) {
+            const std::uint32_t column = tables.own(i, id);
+            if (column == eval::kNone) return;
+            std::array<double, 4> v{};
+            if (tables.value(c.table(), column, row, opened, std::span(v).first(tables.width(c.table(), column)))) take(v);
+            else there = false;
+          };
+          own(PropertyId::BaseColor, [&](const auto& v) { one.color = vec(v); });
+          own(PropertyId::Emission, [&](const auto& v) { one.emission = vec(v); });
+          own(PropertyId::Metalness, [&](const auto& v) { one.metalness = v[0]; });
+          own(PropertyId::Roughness, [&](const auto& v) { one.roughness = v[0]; });
+          if (there) world.bodies.push_back(std::move(one));
+        }
         break;
       }
       case schema::NodeKind::Density: {
@@ -673,7 +762,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (air.amount > 0) world.air.push_back(air);
         break;
       }
-      case schema::NodeKind::Copies: refuse("copies of what stands below it, for the rows of a table"); break;
+      case schema::NodeKind::Copies: break;  // its surfaces bring one for each row
       default: refuse("node of a kind this renderer does not know");
     }
   }
@@ -703,7 +792,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     // Their boxes tell how large each is seen; then each is drawn four times as large, so that its chords cannot show.
     std::map<double, std::vector<std::uint32_t>> scales;
     for (const reference::Card& c : cards(package, evaluator, drawings, 1)) {
-      if (choices.mirror_steps || choices.all_light) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
+      if (!choices.cards_mirror && (choices.mirror_steps || choices.all_light)) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
       const double seen = seen_scale(c, Place::of(now.nodes[c.node].world), world.camera, choices);
       if (!(seen > 0) || !std::isfinite(seen)) continue;
       if (const double unit = std::max(length(Place::of(now.nodes[c.node].world).x), length(Place::of(now.nodes[c.node].world).y)); !c.picture.traced.empty()) {
@@ -742,7 +831,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     kept_->sheets = std::move(sheets);
     for (auto& [node, some] : found) world.cards.insert(world.cards.end(), some.begin(), some.end());
     // Drawings mirror and annotations do not, and nothing in a package tells which of them a card is.
-    if (choices.mirror_steps || choices.all_light)
+    if (!choices.cards_mirror && (choices.mirror_steps || choices.all_light))
       for (scene::Card& c : world.cards) c.mirrored = false;
   });
   if (!has_camera && !(world.bodies.empty() && world.air.empty())) throw std::runtime_error("a scene with surfaces and no camera");
@@ -750,12 +839,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const schema::Surface& surface = *nodes.Get(node)->kind_as_Surface();
     const schema::ParametricSurface& p = *surface.source_as_ParametricSurface();
     const schema::ColorBy* by = surface.color_by();
-    if (!kept_->graph) {
-      kept_->graph = eval::package_graph(*package.package(), {.bytes = [&](std::uint32_t r) { return package.resource(r); }, .count = std::uint32_t(package.resources.size())});
-      std::string error;
-      kept_->facts = eval::validate(*kept_->graph, error);
-      if (!error.empty()) throw std::runtime_error(error);
-    }
+    if (!kept_->graph) kept_->open(package);
     const bool numbered = by && by->value() == schema::SurfaceValue::Formula;
     Reader::Kept::Traced& kept = kept_->formulas[node];
     std::vector<double> inputs = evaluator.surface_inputs(node, now);
