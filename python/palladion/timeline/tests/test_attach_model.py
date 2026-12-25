@@ -1,6 +1,6 @@
 """Random films in which things go along with others (`cup.attach_to(hand)`), against a model of where each lies: lines and
-plays that move the hand, the cup, a layer that holds one of them, both, or two of them at once; and others that take their
-places. After every line a read is what the model has, and so is the picture, half of the way through a play too."""
+plays that move the hand, the cup, a layer that holds one of them, both, or two of them at once; that give them other shapes, and
+put others in their places. After every line a read is what the model has, and so is the picture, half of the way through a play too."""
 
 import random
 import warnings
@@ -28,6 +28,7 @@ class Film:
     def __init__(self, seed: int):
         self.r, self.scene, self.made, self.at = random.Random(seed), P.Scene(fps=10), {}, {}
         self.along, self.pictures, self.frame, self.said, self.new = {}, [], 0, [], 0
+        self.group: dict = {}  # of what goes along with a group: all that is in it
         for x in "hkcd":
             self.shape(x)
         self.names = {x: x for x in "hkcd"}  # what stands for each now
@@ -83,19 +84,30 @@ class Film:
         """Where all lies when `moves` have come so far."""
         by: dict = {}
 
-        def went(x):
-            """What became of the ground on which `x` lies, and what is done to `x` on that."""
-            if x not in by:
-                on = went(self.along[x]) if x in self.along else went(self.holds(x)) if self.holds(x) else EVEN
-                own = EVEN
-                for target, _, _, to in moves:
+        def went(x, held=()):
+            """What became of the ground on which `x` lies, and what is done to `x` on that. `held`: for what goes along with that
+            group of which `x` is the first, or with `x`: it goes the way of a change of shape, and not along with the turn and the
+            size that the new one has."""
+            if (x, held := tuple(held)) not in by:
+                changed = next((to for _, what, _, to in moves if what == "change" and x in to), {})
+                with_it = x in self.along and not (self.along[x] in changed)  # both changed at once: each by itself
+                on = went(self.along[x], self.group.get(x, (self.along[x],))) if with_it else went(self.holds(x)) if self.holds(x) and x not in self.along else EVEN
+                own = EVEN if x not in changed else changed[x](share)[0] if not held else self.way(changed, held, share)
+                for target, what, _, to in moves:
+                    if what == "change":
+                        continue
                     mine = x in self.its(target) if x != "L" else target.startswith("L")
                     if mine and not (self.holds(x) and target.startswith("L") and x not in self.along) and not self.led(x, target):
                         own = own @ to(share)
-                by[x] = own @ on
-            return by[x]
+                by[x, held] = own @ on
+            return by[x, held]
 
         return {x: self.at[x] @ went(x) for x in self.names.values()}
+
+    def way(self, changed, those, share) -> np.ndarray:
+        """How far a change takes the middle of `those`."""
+        a, b = (np.concatenate([changed[x](1.)[k] for x in those if x in changed]) for k in (1, 2))
+        return EVEN + np.outer([0, 0, 1], ((b.min(0) + b.max(0)) - (a.min(0) + a.max(0))) / 2 * share)
 
     def led(self, x, target) -> bool:
         """Whether that moves something that `x` goes along with, and so `x`."""
@@ -120,21 +132,84 @@ class Film:
             self.frame += 1
         self.at.update(self.goes(moves, 1.))
 
+    def change(self, whole: str) -> None:
+        """Gives each of `whole` another shape, or puts another in its place, at once or in a play, beside a move of one that has
+        nothing to do with it."""
+        r, its = self.r, [self.names[x] for x in whole]
+        how, lasts = r.choice(["become", "T", "T", "R", "R"]) if len(its) == 1 else r.choice(["T", "R"]), r.choice([0, 2, 2])
+        lasts = 0 if how == "become" else lasts
+        late = how == "R" and r.random() < .3 and not any(self.holds(x) for x in its)  # what was seen by itself joins no layer
+        news, to = [], {}
+        for x in its:
+            self.new += 1
+            self.shape(new := f"n{self.new}")
+            news.append(new)
+            now, then = self.at[x], self.at[new]
+
+            def goes(share, now=now, then=then):
+                return np.linalg.inv(now) @ ((1 - share) * now + share * then), TRIANGLE @ now, TRIANGLE @ then
+
+            to[x] = goes
+        moves = [(whole, "change", (how, late), to)]
+        apart = [y for y in "hcdk" if y not in whole and not any(self.has_to_do(self.names[y], x) for x in its)]
+        if lasts and apart and r.random() < .5:
+            moves.append(self.move(r.choice(apart)))
+        self.said.append((self.frame, whole, how, news, "late" if late else "", [m[:3] for m in moves[1:]], lasts))
+        a, b = (self.made[y[0]] if len(y) == 1 else P.VGroup(*(self.made[z] for z in y)) for y in (its, news))
+        if late:
+            self.scene.add(b)
+        if how == "become":
+            a.become(b)
+        else:
+            self.scene.play((P.Transform if how == "T" else P.ReplacementTransform)(a, b), *(
+                getattr(self.made[self.names[x]].animate, what)(*args) for x, what, args, _ in moves[1:]), run_time=lasts / 10)
+        there = dict(self.goes(moves, 1.))
+        if how == "R":
+            half, went = self.goes(moves, .5), dict(zip(its, news, strict=True))
+            self.names = {k: went.get(x, x) for k, x in self.names.items()}
+            self.along = {went.get(x, x): went.get(y, y) for x, y in self.along.items()}
+            self.group = {went.get(x, x): [went.get(z, z) for z in y] for x, y in self.group.items()}
+            there = {went.get(x, x): v for x, v in there.items()}
+            half = {went.get(x, x): self.at[went[x]] if late and x in went else v for x, v in half.items()}
+        else:
+            half = self.goes(moves, .5)
+        if lasts:
+            self.frame += 1
+            self.picture(half)
+            self.frame += 1
+        self.at.update(there)
+
+    def has_to_do(self, x, y) -> bool:
+        """Whether one of the two goes along with the other, or both with a third, or one is in what the other goes along with."""
+        def chain(z) -> set:
+            out = {z}
+            while z in self.along or self.holds(z):
+                z = self.along.get(z) or self.holds(z)
+                out.add(z)
+            return out
+
+        return bool(chain(x) & chain(y))
+
     def attach(self) -> None:
         x, to = self.r.choice([("c", "h"), ("c", "h"), ("d", "c"), ("d", "h"), ("c", "L")])
         x, to = self.names[x], to if to == "L" else self.names[to]
         self.said.append((self.frame, x, "attach_to", to))
         self.made[x].attach_to(self.made[to])
         self.along[x] = "L" if to == "L" and self.layer else self.names["h"] if to == "L" else to
+        self.group.pop(x, None)
+        if to == "L" and not self.layer:
+            self.group[x] = self.its("L")
 
     def step(self) -> None:
         r = self.r
-        how = r.choice(["move"] * 5 + ["two", "attach", "attach", "attach", "detach", "wait"])
+        how = r.choice(["move"] * 5 + ["change"] * 3 + ["two", "attach", "attach", "attach", "detach", "wait"])
         whole = r.choice(["h", "h", "c", "c", "d", "L", "k", "hc", "Lc"])
         if how == "wait":
             self.wait()
         elif how == "move":
             self.play(self.move(whole))
+        elif how == "change":
+            self.change(r.choice(["h", "h", "c", "c", "d", "k", "hc", "hk", "cd"]))
         elif how == "two":
             other = r.choice([x for x in "hcdk" if x not in whole and not (whole[0] == "L" and x in "hk")])
             self.play(self.move(whole), self.move(other))

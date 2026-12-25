@@ -52,6 +52,11 @@ class Change:
     before: object = None
     leaves: tuple = ()
 
+    def instead(self, h):
+        """What takes the place of `h`, alone or with more beside it; None where nothing does."""
+        got = (self.over or {}).get(id(h))
+        return got if got is not None else next((t for _, those, t in self.several if id(h) in those), None)
+
 
 class Moment:
     """The changes that begin at one time."""

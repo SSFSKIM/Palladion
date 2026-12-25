@@ -11,13 +11,15 @@ where it stood without one (`put_aside`).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import partial
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.animation.attach import FIRST, AttachRefused, from_the_start, holder
 from palladion.animation.follows import Follows, From
-from palladion.core import Group, Node
+from palladion.core import Group, Node, Tracker
 from palladion.core import timing as T
 from palladion.core.nodes import _Container
 from palladion.core.properties import PLACING
@@ -37,18 +39,31 @@ from .seats import _tops as _all_tops
 @dataclass(eq=False, slots=True)
 class Carried:
     """`what`, which `drawn` draws, goes along with `by`, from where `since` begins (None: the film) until `until` does (None: its
-    end). `late`: from, or until, where that ends. `node`: the Carrier that stands where `by` does, and `inner` the one in it."""
+    end). `late`: from, or until, where that ends. `its`: all that draws of what it was said to go along with, of which `by` is the
+    first. `over`: `by` took the place of what it went along with before, and `given`, another then took the place of `by`. `node`:
+    the Carrier that stands where `by` does, and `inner` the one in it."""
 
     what: object
     drawn: Node
     by: object
+    its: list
     site: tuple
     since: object = None
     late: bool = False
     until: object = None
     until_late: bool = False
+    over: bool = False
+    given: bool = False
     node: Node = None
     inner: Node = None
+    turned: list = field(default_factory=list)  # the changes of the shape of `by`
+    gone: tuple = ()  # what holds how far those took its outline, in its own coordinates, where no node goes that way: x and y, and z
+    jump: tuple = (0.0, 0.0)  # how far `by` stands from where it is drawn at first, in the place of the one before
+
+    @property
+    def own(self):
+        """What `drawn` draws."""
+        return next((x for x in self.what.get_family() if x.node is self.drawn), self.what)
 
 
 class Carriers:
@@ -56,15 +71,17 @@ class Carriers:
         self.compiler = compiler
         self.of: dict[int, list[Carried]] = {}  # id of what draws something that goes along -> its times
         self._aside: list[tuple] = []
+        self._depth: dict[int, int] = {}
 
     # -- when -------------------------------------------------------------------------------------------
     def take(self) -> None:
         """Works out what goes along with what, and puts the nodes in, before anything is planned."""
         c = self.compiler
-        lines = [item for item in c.items if "_attach" in vars(item)]
+        lines = [item for item in c.items if "_attach" in vars(item) or item._reshapes is not None]
         first = [(h, got) for h in c._declaring_handles() if h in FIRST and (got := from_the_start(h)) is not None] if FIRST else []
-        if not lines and not first:
+        if not first and not any("_attach" in vars(item) for item in lines):
             return
+        c._frames(need=False)  # several lines of one frame are in turn, and which those are only the frames tell
         lens, now = c.lens, {}  # id of what draws -> the time that goes on
         self._following = {id(n) for item in c.items if isinstance(item, Follows) for _, n, prop, value, _ in item._sets
                            if prop in PLACING and is_live(*(v.by if isinstance(v, From) else v for v in _components(value)))}
@@ -79,6 +96,8 @@ class Carriers:
         for item, late in events:
             if "_attach" in vars(item):
                 self._goes(now, *(None if x is None else lens.at(item, x).tree for x in item._attach), item, item.site[:2])
+            elif item._reshapes is not None:
+                self._reshaped(now, item)
             else:
                 self._replaced(now, changes[id(item)], late)
         for times in self.of.values():
@@ -95,11 +114,11 @@ class Carriers:
         for n in _tops(h):
             self._ends(now, n, item, False)
             if by is not None:
-                self._begin(now, n, h, by, site, item, False)
+                self._begin(now, n, h, by, _draws(to), site, item, False)
 
-    def _begin(self, now: dict, n: Node, h, by, site, item, late: bool) -> None:
+    def _begin(self, now: dict, n: Node, h, by, its: list, site, item, late: bool, over: bool = False) -> None:
         self._check(n, h, by, site)
-        now[id(n)] = got = Carried(h, n, by, site, item, late)
+        now[id(n)] = got = Carried(h, n, by, its, site, item, late, over=over)
         self.of.setdefault(id(n), []).append(got)
 
     @staticmethod
@@ -108,19 +127,56 @@ class Carriers:
             got.until, got.until_late = item, late
 
     def _replaced(self, now: dict, change, late: bool) -> None:
-        """What takes the place of something goes along as that did; and with what took the place of what it went along with."""
-        for source, target in change.went:
-            if (its := next((now[id(n)] for n in _tops(source) if id(n) in now), None)) is not None:
+        """What takes the place of something goes along as that did; and with what took the place of what it went along with. Where
+        both are replaced at once each goes there by itself, and the two go along from the end of that on."""
+        moment = next(m for m in self.compiler.lens.members.moments if any(c is change for c in m.changes))
+        goes = {id(got.own): got for got in now.values()}
+        for got in goes.values():
+            by, its = self._instead(moment, got)
+            if (target := change.instead(got.own)) is not None:
+                went = next((went for went, those, _ in change.several if id(got.own) in those), ())
+                if id(got.by) in went:  # one thing stands for the two
+                    self._ends(now, got.drawn, change.item, late)
+                    continue
+                if any(i != id(got.by) and (i not in goes or goes[i].by is not got.by and id(goes[i].by) not in went) for i in went):
+                    raise AttachRefused(f"{_said(change.item)} puts {which(target)} in the place of {which(got.own)}, which goes along "
+                                        f"with {which(got.by)}, and of more that does not. Replace each by itself, or end that before "
+                                        "(`x.detach()`)", change.item.site)
+                both = by is not got.by or got.over and any(got.since is c.item for c in moment.changes)
                 for t in each(target):
                     for n in _tops(t):
                         if id(n) not in now:
-                            self._begin(now, n, t, its.by, its.site, change.item, late)
-        for got in list(now.values()):
-            target = change.over.get(id(got.by))
-            target = target if target is not None else next((t for _, those, t in change.several if id(got.by) in those), None)
-            if target is not None and (by := holder(each(target)[0])) is not None and by is not got.by:
+                            self._begin(now, n, t, by, its, got.site, change.item, late or both)
+                if both:
+                    self._ends(now, got.drawn, change.item, False)
+            elif by is not got.by and got.since is not change.item and change.instead(got.by) is not None and not any(
+                    c.went and c.instead(got.own) is not None for c in moment.changes):
                 self._ends(now, got.drawn, change.item, late)
-                self._begin(now, got.drawn, got.what, by, got.site, change.item, late)
+                got.given = late
+                self._begin(now, got.drawn, got.what, by, its, got.site, change.item, late, over=True)
+
+    @staticmethod
+    def _instead(moment, got: Carried) -> tuple:
+        """What stands for `by` and `its` of `got` after `moment`."""
+        def now(h) -> list:
+            target = next((t for c in moment.changes if c.went and (t := c.instead(h)) is not None), None)
+            return [h] if target is None else each(target)
+
+        by = holder(now(got.by)[0])
+        return (got.by, got.its) if by is None else (by, list({id(x): x for h in got.its for t in now(h) for x in _draws(t)}.values()))
+
+    def _reshaped(self, now: dict, item) -> None:
+        """What goes along with something goes the way of a change of its shape, and not along with what is drawn otherwise in its
+        place; one change of both takes each there itself."""
+        if not now:
+            return
+        its = {id(h.node) for h in self.compiler.lens.family(item, item._reshapes) if h.node is not None}
+        for got in [got for got in now.values() if id(got.by.node) in its]:
+            if id(got.drawn) in its:
+                self._ends(now, got.drawn, item, False)
+                self._begin(now, got.drawn, got.what, got.by, got.its, got.site, item, True)
+            else:
+                got.turned.append(item)
 
     @staticmethod
     def _refuse(h, by, why: str, site) -> None:
@@ -217,7 +273,53 @@ class Carriers:
                     stack += [time.by.node for time in times]
         return [x for x in out.values() if not hasattr(x, CARRIER)]
 
+    def _chain(self, node: Node) -> list[Carried]:
+        """The times by which `node`, or what holds it, goes along with something, and those by which that does."""
+        out, stack = {}, [node]
+        while stack:
+            for x in _above(stack.pop()):
+                if (time := getattr(x, CARRIER, None)) is not None and id(time) not in out:
+                    out[id(time)] = time
+                    stack.append(time.by.node)
+        return list(out.values())
+
+    def _deep(self, time: Carried) -> int:
+        """In how many steps `time` goes along with something: 1 where that goes along with nothing."""
+        if (got := self._depth.get(id(time))) is None:
+            got = self._depth[id(time)] = 1 + max((self._deep(t) for n in (time.by.node, self.of[id(time.drawn)][-1].node.parent)
+                                                   if n is not None for t in self._chain(n)), default=0)
+        return got
+
     # -- where it stands ------------------------------------------------------------------------------------
+    def go_there(self) -> None:
+        """Writes what no node goes of the way of a change of shape: a part goes elsewhere than the whole, each part goes there by
+        itself, or the change takes no time."""
+        c = self.compiler
+        for time in (time for times in self.of.values() for time in times):
+            for item, over in (*((x, False) for x in time.turned), *([(time.since, True)] if time.over else []),
+                               *([(time.until, False)] if time.given else [])):
+                c.current = item
+                if (got := c.shapes.beside_the_way(item, {id(x.node) for x in time.its}, time.by.node, over)) is None:
+                    continue
+                far, beyond, share, clock, brief = got
+                if over:
+                    time.jump = far
+                passes = item is time.until  # and is where it was at its end: another stands there
+                if beyond is None or brief and (over or passes):
+                    continue
+                time.gone = time.gone or tuple(_none_yet(time.site) for _ in range(2 - self._flat(time.by.node)))
+                x, y = beyond
+                away = matmul3(inverse(_at(time.by.node, True)[0]), np.array([[x, -y, 0.0], [y, x, 0.0], [0.0, 0.0, 0.0]], dtype=object))
+
+                def fn(p, *cur, rows, share=share, clock=clock, over=over, brief=brief):
+                    u, v = (1.0, 0.0) if brief else share(clock.progress(p))
+                    u = u - 1.0 if over else u
+                    return tuple(a + u * row[0] + v * row[1] for a, row in zip(cur, rows, strict=True))
+
+                for held, rows in zip(time.gone, (away[:2], [away[2], (0.0, 0.0)])):
+                    held.progress("value", partial(fn, rows=rows), during=clock.interval, release=passes, site=item.site)
+        c.current = None
+
     def write(self) -> None:
         for times in self.of.values():
             above = _above(times[-1].node)[1:]
@@ -229,23 +331,38 @@ class Carriers:
         what holds it. Of what else is played at the frames of `0` and of the end each line finds what the lines before it left
         (`Maps`)."""
         c, by, p = self.compiler, time.by.node, above[0] if above else None
-        nodes = self._goes_by([by, *above[:1]])
+        nodes, gone = self._goes_by([by, *above[:1]]), time.gone
         if any(clip.kind == "step" and self._places(time, prop, clip) for prop in PLACING for clip in time.drawn.clips(prop)):
             self._refuse(time.what, time.by, "an updater says where it is in this film, and not only by how much it moves on", time.site)
-        if not any(x.clips(prop) or is_live(*_components(x.base(prop))) for x in nodes for prop in PLACING):
+        for clip in by.clips("geometry") if hasattr(by, "warp") else ():
+            item = c.item_of.get(id(clip.interval))
+            if not clip.release and _bent(clip) and (item is None or self._now(time, item)):
+                raise AttachRefused(f"{_said(item) if item else 'an animation'} bends {which(time.by)}, with which {which(time.what)} "
+                                    "goes along, and a bend has no place, turn or size to go by. Write a change into the bent shape, "
+                                    "whose way it goes, `Transform(x, x.copy().apply_function(f))`, or end that before "
+                                    "(`x.detach()`)", item.site if item else time.site)
+        chain = {id(t): t for n in (time.by.node, *above[:1]) for t in self._chain(n)}.values()
+        shaped = any(t.gone for t in (time, *chain))
+        if not shaped and not any(is_expr(x) or x for t in (time, *chain) for x in t.jump) and not any(
+                x.clips(prop) or is_live(*_components(x.base(prop))) for x in nodes for prop in PLACING):
             return  # nothing moves it
-        flat = not any(x.clips("rotation") or not _upright(x) for x in nodes)
-        begin, end = self._moment(time.since, time.late), None if time.until is None else self._moment(time.until, time.until_late)
-        self._put(time.inner, begin, _from(_at(by, True), _at(p, True)), flat)
-        now = _from(_at(p, False), _at(by, False))
+        flat = self._flat(*nodes)
+        begin, end = self._moment(time, time.since, time.late), None if time.until is None else self._moment(time, time.until, time.until_late)
+        A, at = _at(p, True)
+        self._put(time.inner, begin, _from(_at(by, True, gone), (A, [x + d for x, d in zip(at, (*time.jump, 0.0))])), flat)
+        now = _from(_at(p, False), _at(by, False, gone))
         self._put(time.node, begin, now, flat)
         if end is None or not self._no_time(time, begin, end):
             stop = c.core.timeline.end if end is None else end.start
             self._put(time.node, self._beat(begin.end, stop, T.Flicks(T.INT64_MAX)), now, flat)
-            if end is not None and any(self._instant(x) for x in nodes):  # until it is let go, it goes along at that frame too
-                self._put(time.node, self._point(stop, None, end), now, flat)
+            if end is not None and (shaped or any(self._instant(x) for x in nodes)):  # until it is let go, it goes along at that frame too
+                self._put(time.node, self._point(time, stop, None, end), now, flat)
         if end is not None:
-            self._put(time.node, end, _from(_at(p, True), _at(by, True)), flat)
+            self._put(time.node, end, _from(_at(p, True), _at(by, True, gone)), flat)
+
+    def _flat(self, *nodes: Node) -> bool:
+        """Whether nothing by which `nodes` stand is ever turned out of the plane."""
+        return not any(x.clips("rotation") or not _upright(x) for x in self._goes_by(nodes))
 
     @staticmethod
     def _places(time: Carried, prop: str, clip) -> bool:
@@ -262,20 +379,22 @@ class Carriers:
         return any(self.compiler.lens.interval(leaf).max == 0 for prop in PLACING
                    for leaf, *_ in self.compiler.written.get((id(n), prop), ()))
 
-    def _moment(self, item, late: bool):
+    def _moment(self, time: Carried, item, late: bool):
         """The moment that `item` begins, or ends (`late`), as an interval of no length; that of the film for None."""
         c = self.compiler
         iv = c.core.timeline if item is None else c.lens.interval(item)
-        return iv if item is not None and iv.max == 0 else self._point(iv.end if late else iv.start, item, iv, late)
+        return iv if item is not None and iv.max == 0 and not late else self._point(time, iv.end if late else iv.start, item, iv, late)
 
-    def _point(self, edge, item, near, late: bool = False):
+    def _point(self, time: Carried, edge, item, near, late: bool = False):
         """An interval of no length at `edge`, the start of `near` or its end (`late`). At its frame it comes right after `item`
         does, before all else for None."""
         c, out = self.compiler, self._beat(edge, edge, 0)
         if item is not None:
             c.item_of[id(out)] = item
-        c.turns[id(out)] = item
+        c.turns[id(out)] = item, .5 / self._deep(time)  # what goes along with what goes along finds that as it was before
         c.brief.add(id(out))
+        if late:
+            c.ends.add(id(out))
         if (got := vars(c).get("_solved")) is not None:
             frames = c._interval_frames(near, got) or (0, 0)
             vars(c).setdefault("_span_frames", {})[id(out)] = (frames[late],) * 2
@@ -334,7 +453,7 @@ class Carriers:
         return [e for n in self.nodes() for clip in n.clips() for e in clip.expr if is_expr(e)]
 
     def nodes(self) -> list[Node]:
-        return [n for times in self.of.values() for time in times for n in (time.node, time.inner)]
+        return [n for times in self.of.values() for time in times for n in (time.node, time.inner, *time.gone)]
 
 
 def _tops(h) -> list[Node]:
@@ -359,12 +478,44 @@ def _instead(old: Node, new: Node) -> None:
     new.parent, old.parent = up, None
 
 
-def _at(n: Node | None, captured: bool) -> tuple:
-    """Where `n` stands: `(its linear part, its place)`. `captured`: at the moment of what reads it."""
+def _bent(clip) -> bool:
+    """Whether `clip`, which bends an outline, leaves it bent, whatever it reads."""
+    rng = np.random.default_rng(0)
+    for _ in range(3):
+        at, read = rng.uniform(-2.0, 2.0, 2), {}
+
+        def leaf(e, read=read):  # a box around the point, and any other number
+            low = e.op == X.Op.Read and e.owner.channel.endswith("_box") and e.owner.component < 3
+            return None if e.op != X.Op.Read else X.lift(read.setdefault(e.owner, float(rng.uniform(2.0, 3.0)) * (-1.0 if low else 1.0)))
+
+        try:
+            end = [X._evaluate(x) for x in X.substitute(X.replace_leaves(tuple(map(X.lift, clip.expr)), leaf),
+                                                        {0: 1.0, 1: float(at[0]), 2: float(at[1])})]
+        except (LookupError, TypeError, ValueError, AttributeError, ArithmeticError):  # by what no number stands for
+            return True
+        if np.abs(at - end).max() > 1e-9:
+            return True
+    return False
+
+
+def _none_yet(site) -> Tracker:
+    out = Tracker(type_name="Gone")
+    out.site, out.value = site, (0.0, 0.0)
+    return out
+
+
+def _draws(h) -> list:
+    return [m for m in h.get_family() if m.node is not None]
+
+
+def _at(n: Node | None, captured: bool, gone: tuple = ()) -> tuple:
+    """Where `n` stands: `(its linear part, its place)`, as far on as `gone` says in its own coordinates. `captured`: at the
+    moment of what reads it."""
     if n is None:
         return np.identity(3), [0.0, 0.0, 0.0]
     at = [[n.read_world(4 * col + row, captured=captured) for col in range(4)] for row in range(3)]
-    return np.array([row[:3] for row in at], dtype=object), [row[3] for row in at]
+    d = ([held.read("value", k, captured=captured) for held in gone for k in range(2)] + [0.0] * 3)[:3]
+    return np.array([row[:3] for row in at], dtype=object), [row[3] + sum(a * x for a, x in zip(row, d)) for row in at]
 
 
 def _from(a: tuple, b: tuple) -> tuple:

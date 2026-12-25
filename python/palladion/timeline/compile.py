@@ -235,7 +235,9 @@ class Compiler(PresenceMixin):
         self.word_pins: list[late_cues.Pin] = []
         self.slips: dict[int, int] = {}  # id(item) -> extra Flicks after its start cue
         self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames
-        self.turns: dict[int, object] = {}  # id of an instant of no item -> the item that it comes right after, or None: before all
+        self.turns: dict[int, tuple] = {}  # id of an instant of no item -> (the item with which it comes, or None: before all; a share: of
+        # those with one item the lower ones come first)
+        self.ends: set[int] = set()  # those of `turns` at which that item is over
         self.instant_ivs: dict[int, object] = {}  # intervals of length 0: their start is their end
         self.fixed_flicks: dict[int, int] = {}  # interval id -> its fixed length in flicks (`beat`)
         self.predicates: dict[int, Node] = {}  # node id -> the tracker of its authored visibility predicate
@@ -696,6 +698,7 @@ class Compiler(PresenceMixin):
         self.emit_leaves()
         if "shapes" in self.__dict__:
             self.shapes.write()
+        self.carriers.go_there()
         self.stands.settle()  # what is written at length, for a node that may not stand as its short changes need
         self.moves.make_one(self)  # the clips of a place that overlap, before anything reads them
         self._updaters("_emit_updaters")

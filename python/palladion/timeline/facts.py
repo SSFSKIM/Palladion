@@ -208,10 +208,12 @@ class Facts:
         """The object drawn as one that `h`, or what it took the place of, is a part of; None where there is none."""
         from palladion.mobject.membership import owner_of
 
-        while h is not None:
+        seen = set()
+        while h is not None and id(h) not in seen:  # one that gave its place away may have it back
             owner = self.members.within.get(id(h)) or (owner_of(h) if h.node is not None else None)
             if owner is not None:
                 return owner
+            seen.add(id(h))
             h = self.took.get(id(h))
         return None
 

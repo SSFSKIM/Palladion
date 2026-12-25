@@ -2047,8 +2047,42 @@ class ScriptState:
             new.node.z_index = z
             if shows is not vars(new).get("_visible", True):
                 new._put_visible(shows)
+        if was is not h and not self._put_under(h, was, new):
+            lost = lost or _Unknown(item, "draws it anew in an object drawn as one, whose place is not known here")
         self.memo[id(h)] = new
         return lost
+
+    def _put_under(self, h, was, new) -> bool:
+        """Has what draws `new` stand where it does in the shadow of the object drawn as one that `h` is in, which held `was`:
+        what moves that moves it too. False where that has no place known here."""
+        import numpy as np
+
+        from palladion.mobject.frame import edit
+        from palladion.mobject.handle import settling
+        from palladion.mobject.values import fold, is_expr
+
+        from .settled import _world
+
+        old, mine = ([] if x is None else x._carriers() for x in (was, new))
+        up = old[0].node.parent if old else None
+        mine = [m.node for m in mine if m.node.parent is None]
+        whole = self.facts.drawn_in(h)
+        if up is None or not mine or whole is None or up is not self.state(whole).node:
+            return True
+        # Where its shadow is: a play may have moved its parts there, and not it (`_frame`).
+        where = [fold(_world(self.state(whole), 4 * col + row)) for row in range(3) for col in range(4)]
+        if any(map(is_expr, where)) or abs(np.linalg.det((where := np.array(where, float).reshape(3, 4))[:, :3])) < 1e-18:
+            return False
+        to = np.linalg.inv(np.vstack([where, [0., 0., 0., 1.]]))
+        k = next(k for k, n in enumerate(up.children) if n is old[0].node)
+        with settling():
+            for n in mine:
+                edit(n, to[:3, :3], (0., 0., 0.), None)
+                edit(n, None, None, tuple(map(float, to[:3, 3])))
+                n.parent = up
+            gone = {id(m.node) for m in old}
+            up.children[:] = [*up.children[:k], *mine, *(n for n in up.children[k:] if id(n) not in gone)]
+        return True
 
     def _replaced(self, item) -> None:
         """Manim's source is left wearing the target's state, its points aligned to the
