@@ -194,8 +194,8 @@ def test_a_side_of_a_solid_has_the_box_round_all_of_it():
     low, high = tube._points().min(0), tube._points().max(0)
     assert tube.node.closed and not tube.node.closed_box
     scene = P.Scene()
-    scene.add(tube)
     scene.play(P.Create(tube))
+    scene.to_wire()
     parts = [tube.node, *(n for n in tube.node.children if n.type_name == "Stretch")]
     assert len(parts) > 3 and all(n.closed and not n.double_sided for n in parts)
     for n in parts:  # in the tube's space it holds the tube, and is no larger than a turn makes it
