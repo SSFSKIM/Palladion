@@ -64,6 +64,9 @@
 // Node.order_by). An Inherit embedding takes the parent's, Screen at a root; an
 // Inherit domain takes the parent's, and at a root the kind's own: SceneReferred for
 // a Surface, DisplayReferred for 2D content and in-world cards.
+//
+// A node with time of its own, and all below it, is evaluated at that time (package.fbs Node.shown_frame states what that
+// means; eval/src/own_time.h how it is done).
 #pragma once
 #include <algorithm>
 #include <array>
@@ -254,6 +257,7 @@ struct EvaluatedPaint {
     ir::Hash grain;  // zero: none
     std::array<double, 6> grain_place{1, 0, 0, 1, 0, 0};
     std::array<std::uint32_t, 2> grain_size{};
+    schema::Spread grain_u = schema::Spread::Pad, grain_v = schema::Spread::Pad;
     double grain_strength = 0;
     bool keeps_width = true;
   };
@@ -279,6 +283,10 @@ struct EvaluatedPaint {
     double from = -.5, to = .5, cut = 0, rim_from = 0, rim_to = 0, grain = 0;
     std::array<double, 3> lamp{};
     double at = 0, softness = 0, gain = 1, reach = 0;
+    /// Its colour comes from that of `Form::base`, by `factor` in linear light, and its stops give their alpha alone.
+    bool on_base = false;
+    std::array<double, 3> factor{1, 1, 1};
+    double sheen = 0;
   };
   struct Form {
     std::shared_ptr<const std::vector<FormPiece>> pieces;
@@ -290,6 +298,11 @@ struct EvaluatedPaint {
     std::array<std::uint32_t, 2> strokes_size{};
     schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;
     double stroke_reach = 0, stroke_share = 0;
+    /// What the lights lie on, where it is no single colour that covers, with its alpha times `color`'s; null: `color`.
+    std::shared_ptr<const EvaluatedPaint> base;
+    bool base_at_rest = false;  // on the net that the paint has
+    std::array<double, 3> shade{1, 1, 1};  // with a base: linear
+    double shade_sheen = 0;
   };
   /// An image whose light breaks up what it lies on, and how strongly, 0 to 1. `place` takes its unit square to the user's
   /// coordinates, or to its drawing at rest.
@@ -317,6 +330,7 @@ struct EvaluatedPaint {
   double brightness = 1;  // of a Soft that is not tinted: its source's, as EvaluatedNode::brightness has it
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash image;
+  std::uint32_t footage = 0xFFFFFFFFu;  // the Footage node whose picture at this instant `image` names (ir/footage.h); a frame shows that of its opening
   std::array<std::uint32_t, 2> size{};  // the image's, in pixels
   Field field;
   /// Of one that lies on its user's drawing at rest: the net, in the package's resources, and x, y of each of its corners
@@ -398,6 +412,29 @@ struct EvaluatedNode {
   const std::array<double, 4>& operator[](schema::PropertyId id) const { return properties[std::size_t(id)]; }
 };
 
+struct ClipEval;    // scene_impl.h
+class DomainViews;  // own_time.h
+
+/// Where a domain (package.fbs Node.shown_frame, Node.own_time: a node with time of its own and all below it) stands in an
+/// evaluated scene: its nodes are evaluated at this instant of its own time.
+struct DomainState {
+  std::int64_t time = 0;  // Flicks
+  /// Which of that instant's states (the track-semantics paragraph above): none left out, or the clips that start at
+  /// `before`, with `steps` the zero-length ones too, and the clip `self`; `as_of`, the clips in force at that instant.
+  std::int64_t before = std::numeric_limits<std::int64_t>::min();
+  const ClipEval* self = nullptr;
+  bool steps = false;
+  std::optional<std::int64_t> as_of;  // Activation::as_of
+  bool made = false;   // worked out (SceneEvaluator::Impl::domain), as it is when a step of a node in it runs
+  bool known = true;   // false where its expressions give no time: `time` is then that around it
+  /// The reads its nodes take, as EvaluatedScene's, where some of them are not what the scene's own hold; else empty.
+  std::vector<double> reads;
+  std::vector<char> has_read;
+  bool same_instant(const DomainState& o) const {
+    return time == o.time && before == o.before && self == o.self && steps == o.steps && as_of == o.as_of;
+  }
+};
+
 struct EvaluatedScene {
   std::int64_t time = 0;             // Flicks
   std::vector<EvaluatedNode> nodes;  // parallel to Composition.nodes
@@ -410,6 +447,14 @@ struct EvaluatedScene {
   /// the evaluator's, dropped with the reads taken (a copy for another instant, a
   /// scratch scene given back), so no two states share one.
   std::unordered_map<std::uint64_t, Mat4> in_frame;
+  /// The domain as whose nodes see it the scene stands, `time` being that domain's: 0, the scene's own, for a frame.
+  std::uint32_t domain = 0;
+  /// By domain; empty in a package where no node has time of its own. `domains[domain]` is `time`.
+  std::vector<DomainState> domains;
+  std::shared_ptr<DomainViews> views;  // the evaluator's, while it evaluates
+  /// Whether all that a step waits for has run before it. Where only what a frame shows does (cpp/scene's workers), what a
+  /// domain sees outside it is taken from a view though it may stand at the scene's own time.
+  bool waited = true;
 };
 
 struct Memo;  // captures.h
@@ -535,6 +580,16 @@ class SceneEvaluator {
   /// Under EvaluatorOptions::defer_missing_bakes, a node that reaches a Spring or Morph
   /// without its bake holds NaN throughout (EvaluatorOptions): check `bakes_available`.
   EvaluatedScene evaluate(std::int64_t flicks) const;
+
+  /// The scene as `node` sees it when its own time (package.fbs Node.shown_frame) is `flicks`: `evaluate` in a package
+  /// where it has none.
+  EvaluatedScene evaluate_as(std::uint32_t node, std::int64_t flicks) const;
+  /// The instant, in Flicks, at which `node` is evaluated in `scene`: the scene's, or its own.
+  std::int64_t time_of(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// Whether every node's own time is a time at every frame of the scene (OWN_TIME_INVALID, at the first where one isn't),
+  /// and nothing that a clip takes once needs itself by way of a node that shows another time (EXPR_READ_CYCLE). A
+  /// snapshot refuses the frames that meet either; the build asks for all of them. Free in a package without such a node.
+  bool own_times_hold(ir::Diagnostics& diagnostics) const;
 
   /// The scene at `t` in S1 (LeftLimit) or S2 (StepsApplied), the states of an
   /// instant before what starts there is active (the track-semantics paragraph

@@ -22,6 +22,7 @@ endif()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)  # no C++ modules here: the scan read every source once more
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_OBJCXX_STANDARD 23)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -67,6 +68,8 @@ if(PALLADION_THREAD_SANITIZE)
   add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-fsanitize=thread;-fno-omit-frame-pointer;-O1;-gline-tables-only>")
   add_link_options(-fsanitize=thread)
 endif()
+# Debug information names files from the build directory, not the checkout: objects are shared between checkouts.
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-fdebug-compilation-dir=.>")
 
 # A lock change moves the install: refuse a build directory configured for another.
 set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -87,12 +90,10 @@ if(DEFINED CACHE{PALLADION_CONFIGURED_INSTALL} AND NOT PALLADION_CONFIGURED_INST
 endif()
 set(PALLADION_CONFIGURED_INSTALL "${PALLADION_INSTALL}" CACHE INTERNAL "")
 
-# Compiler cache (sccache): one server and cache per machine. Keys keep the
-# checkout's absolute paths: a hit returns the depfile of the compile that stored
-# it, so a hit shared across checkouts would leave this build's recorded
-# dependencies in another checkout and a later change here unbuilt. Hits come from
-# the same checkout (a fresh build directory, a branch switched back, CI's fixed
-# workspace path).
+# Compiler cache (sccache): one server and cache per machine, shared by its checkouts. cmake/sccache-launch makes
+# the paths of a compile relative to the build directory, so a hit's dependency file leads to this checkout's own
+# headers. SCCACHE_BASEDIRS stays empty: it would share by the key alone and return the storing checkout's
+# dependency file, whose absolute paths leave a later change here unbuilt.
 # Compiles reach sccache through cmake/sccache-launch, which sends a niced gate
 # job's compiles to a niced server of their own.
 set(PALLADION_SCCACHE "${PALLADION_INSTALL_BIN}/sccache")
@@ -104,11 +105,16 @@ set(_pld_cache_size "${PALLADION_ENV_SCCACHE_CACHE_SIZE}")
 if(DEFINED ENV{PALLADION_SCCACHE_CACHE_SIZE})  # CI's smaller cache
   set(_pld_cache_size "$ENV{PALLADION_SCCACHE_CACHE_SIZE}")
 endif()
+file(RELATIVE_PATH _pld_source_from_binary "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}")
+string(REGEX REPLACE "/$" "" _pld_source_from_binary "${_pld_source_from_binary}")
 set(_pld_sccache_env
   "PALLADION_SCCACHE_BIN=${_pld_sccache_bin}"
   "SCCACHE_DIR=${PALLADION_ENV_SCCACHE_DIR}"
   "SCCACHE_SERVER_PORT=${PALLADION_ENV_SCCACHE_SERVER_PORT}"
   "SCCACHE_CACHE_SIZE=${_pld_cache_size}"
+  "PALLADION_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+  "PALLADION_BINARY_DIR=${CMAKE_BINARY_DIR}"
+  "PALLADION_SOURCE_FROM_BINARY=${_pld_source_from_binary}"
   # Empty, not absent: a server already running falls back to the setting it was
   # started with.
   "SCCACHE_BASEDIRS="
@@ -242,6 +248,16 @@ function(pld_test name)
   endif()
   add_test(NAME ${name} COMMAND ${name})
   set_tests_properties(${name} PROPERTIES LABELS "${A_LABELS}")
+endfunction()
+
+# Paths a source of this directory is to know, as string literals: pld_source_paths(tests/x_test.cpp NAME=path...).
+# Given to that source alone, not to its target: a compile that is told an absolute path is shared with no other
+# checkout (cmake/sccache-launch).
+function(pld_source_paths source)
+  foreach(d IN LISTS ARGN)
+    string(REGEX REPLACE "^([A-Z0-9_]+)=(.*)$" "\\1=\"\\2\"" d "${d}")
+    set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_DEFINITIONS "${d}")
+  endforeach()
 endfunction()
 
 # A Rust crate built by Cargo into this build directory (one target directory
