@@ -213,9 +213,10 @@ inline constexpr double kMostPeriods = 12;  // of stripes in a pixel; with more 
 // The trapezoid is cut where the two rules differ most, until what they differ by adds up to the
 // level's tolerance. Where no cutting resolves a paint (stripes without end about a radial gradient's
 // focus) the count of parts ends it, and the difference between levels says what is left.
-// `periods`: of the finest detail to the pixel's side; `points`: the fewer of the first two rules' along a side.
+// `periods`: of the finest detail to the pixel's side; `points`: the fewer of the first two rules' along a side; `least`: in
+// how many parts each side is looked at whatever its length.
 template <class F>
-Rgba integral(const Trapezoid& whole, int level, F&& f, double periods, int points, double part_of) {
+Rgba integral(const Trapezoid& whole, int level, F&& f, double periods, int points, double part_of, int least = 1) {
   struct Part {
     double off;
     Trapezoid t;
@@ -231,7 +232,7 @@ Rgba integral(const Trapezoid& whole, int level, F&& f, double periods, int poin
   std::vector<Part> parts;
   double off = 0;
   // Few points can agree on a stripe that they all miss: parts of a fifth of a period, before anything is compared.
-  const auto parts_of = [&](double length) { return std::max(1, int(std::ceil(5 * std::min(periods, kMostPeriods) * std::min(length, 1.0)))); };
+  const auto parts_of = [&](double length) { return std::max(least, int(std::ceil(5 * std::min(periods, kMostPeriods) * std::min(length, 1.0)))); };
   const int across = parts_of(std::max(whole.r0 - whole.l0, whole.r1 - whole.l1));
   const int down = parts_of(whole.y1 - whole.y0 + std::max(std::fabs(whole.l1 - whole.l0), std::fabs(whole.r1 - whole.r0)));
   if (across > 1 || down > 1) {
@@ -752,7 +753,7 @@ struct Window {
   // The integral over a trapezoid that the same draws cover, where some are images of squares: over each part of it that
   // is in one square of each.
   template <class Mix>
-  Rgba by_squares(Work& w, const Trapezoid& t, int level, Mix&& mix, double periods) const {
+  Rgba by_squares(Work& w, const Trapezoid& t, int level, Mix&& mix, double periods, int least) const {
     struct Lines {  // value / by is a whole number on them
       Row value, by;
       double first, last;
@@ -807,7 +808,7 @@ struct Window {
           }
         }
         const Trapezoid part{ys[k], ys[k + 1], side[0][0], side[0][1], side[1][0], side[1][1]};
-        if (part.area() > 0) sum = sum + integral(part, level, mix, periods, points(level), enough);
+        if (part.area() > 0) sum = sum + integral(part, level, mix, periods, points(level), enough, least);
       }
     };
     const std::function<void(std::vector<P2>, std::size_t)> cut = [&](std::vector<P2> q, std::size_t n) {
@@ -924,14 +925,15 @@ struct Window {
           if (t.area() > 0) {
             find_covering(w);
             double periods = 0;
+            int least = 1;  // where many cells go to the pixel, in each of which a border of light may lie at the same place
             for (const auto& [d, n] : w.detail)
-              if (std::binary_search(w.covering.begin(), w.covering.end(), d)) periods = std::max(periods, n);
+              if (std::binary_search(w.covering.begin(), w.covering.end(), d)) periods = std::max(periods, n), least = std::max(least, !pixels || !shaders[d].torn() ? 1 : shaders[d].squares() ? 3 + 2 * level : 2 + level);
             const bool known = periods <= kMostPeriods;
             if (!known) w.unresolved = true, periods = 2;  // its value need not take long
             const bool squares = known && std::any_of(w.covering.begin(), w.covering.end(), [&](std::uint32_t d) { return shaders[d].squares(); });
             sum = sum + (constant(w.covering) ? t.area() * mix(0, 0)
-                         : squares            ? by_squares(w, t, level, mix, periods)
-                                              : integral(t, level, mix, periods, points(level), periods > 0 && stack != nullptr ? 20 * enough : w.near ? 5 * enough : enough));
+                         : squares            ? by_squares(w, t, level, mix, periods, least)
+                                              : integral(t, level, mix, periods, points(level), periods > 0 && stack != nullptr ? 20 * enough : w.near ? 5 * enough : enough, least));
           }
           if (k == sides.size()) break;
           if (sides[k].cut->region != kSeam) w.wind[sides[k].cut->region] += sides[k].cut->dir;

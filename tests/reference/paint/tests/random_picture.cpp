@@ -187,6 +187,25 @@ std::shared_ptr<const Pixels> strokes(Random& r) {
   for (int k = 0; k < made->width * made->height * 4; ++k) made->rgba.push_back(std::uint8_t(k % 4 == 3 ? 255 : r.below(256)));
   return made;
 }
+std::array<double, 6> turned(Random& r, double most);
+// Strokes of many of the image's pixels each, all of which lead to one middle and have one blue, as an author's have.
+void brushed(Random& r, Paint& p, Paint::Form& form) {
+  auto made = std::make_shared<Pixels>();
+  const int size = 3 + r.below(10), across = 2 + r.below(3), down = 2 + r.below(3);
+  made->width = size * across, made->height = size * down;
+  const double k = size / r.in(0.5, 6);  // of the image's pixels to a unit
+  p.to_image = {k, 0, 0, k, r.in(-9, 9), r.in(-9, 9)};
+  form.stroke_reach = 0.8 * size / k, form.stroke_share = r.one_in(3) ? 0 : r.unit();
+  for (auto& l : form.lights) l.grain = r.one_in(4) ? 0 : r.unit();
+  std::vector<std::uint8_t> blue;
+  for (int s = 0; s < across * down; ++s) blue.push_back(std::uint8_t(r.below(256)));
+  const auto way = [&](int at) { return std::uint8_t(std::lround(128 + 127 * (0.5 * size - (at % size + 0.5)) / k / form.stroke_reach)); };
+  for (int y = 0; y < made->height; ++y)
+    for (int x = 0; x < made->width; ++x)
+      for (const std::uint8_t c : {way(x), way(y), blue[std::size_t(y / size * across + x / size)], std::uint8_t(255)}) made->rgba.push_back(c);
+  p.image = made;
+  p.wrap = {Paint::Spread(2 * r.below(2)), Paint::Spread(2 * r.below(2))};  // turned round, a way would lead off
+}
 std::array<double, 6> turned(Random& r, double most) {
   const double turn = r.in(0, 6.3), k = std::exp(r.in(-most, most)), l = std::exp(r.in(-most, most));
   return {k * std::cos(turn), k * std::sin(turn), -l * std::sin(turn), l * std::cos(turn), r.in(-3, 3), r.in(-3, 3)};
@@ -388,7 +407,7 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
       // Another picture, turned and scaled, blurred by half a pixel to a dozen of the frame's.
       Paint& p = d.paint;
       p.kind = Paint::Kind::Soft;
-      p.source = std::make_shared<const Picture>(random_picture(r.next(), {.strokes = true, .gradients = false, .groups = false, .images = wants.images, .lit = wants.lit, .edges = wants.edges, .based = wants.based, .cast = wants.cast}));
+      p.source = std::make_shared<const Picture>(random_picture(r.next(), {.strokes = true, .gradients = false, .groups = false, .images = wants.images, .lit = wants.lit, .edges = wants.edges, .based = wants.based, .cast = wants.cast, .torn = wants.torn}));
       const double turn = r.in(0, 6.3), k = std::exp(r.in(-0.5, 0.5)), blur = std::exp(r.in(std::log(0.5), std::log(12.0)));
       p.to_gradient = {k * std::cos(turn), k * std::sin(turn), -k * std::sin(turn), k * std::cos(turn), r.in(-3, 12), r.in(-3, 8)};
       p.sigma = {k * blur, k * blur * (r.one_in(2) ? 1 : r.in(0.5, 2))};
@@ -438,7 +457,9 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
     }
     if (wants.torn && d.paint.form) {
       auto made = std::make_shared<Paint::Form>(*d.paint.form);
-      if (!d.paint.image) {
+      if (r.one_in(3)) {
+        brushed(r, d.paint, *made);
+      } else if (!d.paint.image) {
         d.paint.image = strokes(r), d.paint.to_image = turned(r, r.one_in(5) ? 3 : 0.9);  // some with hundreds to a pixel
         d.paint.wrap = {Paint::Spread(r.below(3)), Paint::Spread(r.below(3))};
         made->stroke_reach = r.in(0.2, 4), made->stroke_share = r.one_in(3) ? 0 : r.unit();

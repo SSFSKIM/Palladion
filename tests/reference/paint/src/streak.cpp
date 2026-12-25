@@ -348,6 +348,7 @@ double Streak::seams(P2 low, P2 high, int level, std::vector<std::pair<P2, P2>>&
           const double u = from.x + (to.x - from.x) * k / (places - 1);
           many = std::max(many, in({u, from.y}, {u, to.y}));
         }
+        if (!chords.empty()) many = std::max(many, 2.0 + 0.7 * level);  // what is seen there goes on between them, nobody says how
       }
       for (const auto& s : lines) m.axis == 0 ? line(s.a, s.b, s.c) : line(s.b, s.a, s.c);
       for (const auto& [p, q] : chords) named(m.turned(p), m.turned(q));

@@ -46,6 +46,8 @@ class Shader {
     double a, b, c, first, last;
   };
   bool squares() const { return (image_ && draw_->paint.pixelated) || (lit_ && lit_->torn() && !lit_->net()); }  // not on a net: there they are seams
+  /// Whether, where its seams come back with detail, it is of cells in each of which more is to be found by many points alone.
+  bool torn() const { return lit_ && lit_->torn(); }
   bool even_squares() const { return image_ != nullptr; }  // each has one colour, but for a soft edge
   std::array<Lines, 2> between_squares() const;
 

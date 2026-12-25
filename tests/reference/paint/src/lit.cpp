@@ -268,7 +268,7 @@ void Reader::balls(const std::array<double, 3>& p, const Paint::Form::Light& lig
       const V left = going(off, -length, to);  // from the lamp, if it isn't far
       out.push_back({(r - std::sqrt(d2)) / w + 0.5, along / std::max(f.shadow_softness, kLeast), f.shadow_reach > 0 ? (f.shadow_reach - far) / (0.6 * f.shadow_reach) : 1, 2 * r / w,
                      light.far || !(r > 0) ? 1 : (dot3(left, left) / (r * r) - 1) / 8,
-                     f.shadow_reach > 0 ? r * over / (0.6 * f.shadow_reach) : 0});
+                     f.shadow_reach > 0 ? r * over / (0.6 * f.shadow_reach) : 0, r - std::sqrt(d2), w});
     };
     ball(c.a, c.ra);
     ball(c.b, c.rb);
@@ -511,19 +511,28 @@ double Reader::bends(P2 low, P2 high, const Affine& m, int level, const std::fun
       return std::pair(lo, hi);
     };
     // Between the points one that is small may be all that it is at its middle.
-    auto in = range(&Ball::in), near = range(&Ball::near);
+    auto near = range(&Ball::near), in = range(&Ball::in);
+    const auto depth = range(&Ball::depth), edge = range(&Ball::edge);
     const auto way = range(&Ball::on), size = range(&Ball::wide), off = range(&Ball::off);
-    const double wide = in.second - in.first;
-    in.second += wide;
+    const double wide = depth.second - depth.first;
+    in.second += in.second - in.first;
     near.second += range(&Ball::nearer).second;
     const auto none = [](std::pair<double, double> r) { return !(r.second + 0.1 * (r.second - r.first) > 0); };
-    if (none(way) || none(near) || none(size) || none(off) || !(in.second > 0)) continue;
-    if (const double times = wide / (size.second + 1); times > 2) many = std::max(many, times > 20 ? INFINITY : times / 2);
+    if (none(way) || none(near) || none(size) || none(off) || !(depth.second + wide + 0.5 * edge.second > 0)) continue;
+    const double across = 2 * std::max(c.ra, c.rb) + edge.first;
+    if (const double times = across > 0 ? wide / across : 0; times > 2) many = std::max(many, times > 20 ? INFINITY : times / 2);
     constexpr double kSlow = 0.2, kStep = 1e4;
-    for (const auto& [r, of] : {std::pair(in, &Ball::in), std::pair(way, &Ball::on), std::pair(near, &Ball::near), std::pair(size, &Ball::wide), std::pair(off, &Ball::off)}) {
+    struct One {
+      std::pair<double, double> r;
+      double Ball::*of;
+      bool step;  // whether it goes over in no way at all
+    };
+    const auto is_step = [](std::pair<double, double> r) { return r.second - r.first > kStep; };
+    for (const auto& [r, of, step] : {One{in, &Ball::in, wide > kStep * edge.second}, One{way, &Ball::on, is_step(way)}, One{near, &Ball::near, is_step(near)}, One{size, &Ball::wide, false},
+                                      One{off, &Ball::off, false}}) {
       const double change = r.second - r.first, lo = r.first - 0.1 * change, hi = r.second + 0.1 * change;
       if (change < kSlow) continue;
-      if (change > kStep) {
+      if (step) {
         if (lo < 0.5 && hi > 0.5) bends.push_back({b, nullptr, 0.5, of});
         continue;
       }
@@ -557,8 +566,9 @@ double Reader::bends(P2 low, P2 high, const Affine& m, int level, const std::fun
 
 // Of a torn one, for each pixel of the strokes' image that lies in the box: one and its triangle say how all goes on there.
 double Reader::bends_by_stroke(P2 low, P2 high, const Affine& m, int level, std::vector<std::pair<P2, P2>>& chords, std::vector<std::array<double, 3>>& lines) const {
-  constexpr std::size_t kMostCells = 12;  // of more each is a small part, and as good as even
-  constexpr double kMostLines = 32;
+  // Of more cells in a box the integral takes many points in each (area.h); in one that is a line each is named.
+  const std::size_t kMostCells = low.x == high.x || low.y == high.y ? 256 : 12;
+  constexpr double kMostLines = 16, kMostAcross = 64;
   const std::vector<std::uint32_t> shown = [&] {
     if (!net_) return std::vector<std::uint32_t>{0};
     NetReader::Shown s = net_->shown(low, high, m);
@@ -579,7 +589,7 @@ double Reader::bends_by_stroke(P2 low, P2 high, const Affine& m, int level, std:
       const double middle = 0.5 * (to[q] * (low.x + high.x) + to[q + 2] * (low.y + high.y)) + to[q + 4];
       const double half = 0.5 * (std::fabs(to[q]) * (high.x - low.x) + std::fabs(to[q + 2]) * (high.y - low.y));
       lo[q] = middle - half, hi[q] = middle + half;
-      if (!(2 * half < 1e6)) return INFINITY;
+      if (!(2 * half < kMostAcross)) return INFINITY;
       if (!net_) continue;
       if (2 * half > kMostLines) {
         many = std::max(many, half);
@@ -609,7 +619,7 @@ double Reader::bends_by_stroke(P2 low, P2 high, const Affine& m, int level, std:
           least = {std::min(least.x, p.x), std::min(least.y, p.y)}, most = {std::max(most.x, p.x), std::max(most.y, p.y)};
         }
         least = {std::max(least.x, low.x), std::max(least.y, low.y)}, most = {std::min(most.x, high.x), std::min(most.y, high.y)};
-        if (least.x < most.x && least.y < most.y) cells.push_back({k, {u + 0.5, v + 0.5}, least, most});
+        if ((least.x < most.x || low.x == high.x) && (least.y < most.y || low.y == high.y) && least.x <= most.x && least.y <= most.y) cells.push_back({k, {u + 0.5, v + 0.5}, least, most});
       }
   }
   outline_small(low, high, m, level, chords, many);

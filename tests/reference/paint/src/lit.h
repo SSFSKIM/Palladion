@@ -63,11 +63,12 @@ class Reader {
     std::array<double, 3> a, b;
     double ra, rb;
   };
-  // What makes the shadow of one of a capsule's three balls, each held between 0 and 1: how far within its edge the way to the
+  // What makes the shadow of one of a capsule's three balls, each held between 0 and 1: how deep within its edge the way to the
   // lamp passes, how far on that way, how near, how large the ball is, and how far it stands from a lamp that isn't far.
   struct Ball {
     double in, on, near, wide, off;
-    double nearer = 0;  // by how much `near` may be more where the way goes through its middle
+    double nearer = 0;           // by how much `near` may be more where the way goes through its middle
+    double depth = 0, edge = 1;  // `in` as lengths: how deep in the ball the way passes, and how wide its edge is there
     double shadow() const;
   };
   struct States {
