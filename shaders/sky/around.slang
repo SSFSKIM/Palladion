@@ -214,15 +214,19 @@ struct Push<Light, Still> {
 #ifndef KEEP
 // A frame's knots; of another view none.
 static const uint kKnotted = 16u;  // of SkyFrame::flags
-#ifndef TAKE
-[[vk::push_constant]] ConstantBuffer<Push<uint2, uint4*>> gKnots;  // the block once more: a frame's knots are in `still`
+#ifdef TAKE
+uint4* knotted() { return ((From*)g.from)->knots; }
+#else
+[[vk::push_constant]] ConstantBuffer<Push<uint2, uint4*>> gKnots;  // the block once more, for Metal: they stand in `still`
+uint4* knotted() {
+    __target_switch {
+    case metal: return gKnots.still;
+    default: return (uint4*)(uint64_t(uint2(g.still).x) | uint64_t(uint2(g.still).y) << 32);
+    }
+}
 #endif
 Knots knotsOf() {
-#ifdef TAKE
-    Knots o = { ((From*)g.from)->knots, uint2(g.frame->camera.width, g.frame->camera.height) };
-#else
-    Knots o = { gKnots.still, uint2(g.frame->camera.width, g.frame->camera.height) };
-#endif
+    Knots o = { knotted(), uint2(g.frame->camera.width, g.frame->camera.height) };
     return o;
 }
 bool isBetween(int2 p) { return (g.frame->flags & kKnotted) != 0u && !knotsOf().apart(p); }
@@ -753,7 +757,7 @@ void leave(bool knots, uint2 what) {
 uint knotOf(Surface s) { return kKnot | ((g.frame->flags & kMoved) != 0u && ofItsOwn(drawOf(s)) ? kKnotOwn : 0u); }
 void knot<let Quick : bool>(uint2 at) {
     const uint2 p = at * kApart;
-    uint4* to = g.knots + knotsOf().first() + at.y * knotsOf().count().x + at.x;
+    uint4* to = knotted() + knotsOf().first() + at.y * knotsOf().count().x + at.x;
     if (Quick) *to = 0u, *knotAt(at) = 0u;
     const Pixel x = pixelAt(int2(p));
     if (x.count == 0u) return;
@@ -871,7 +875,7 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
     if (from < count) InterlockedAdd(groupMany, count - from, its);
     GroupMemoryBarrierWithGroupSync();
     if (at == 0u) {
-        ((uint2*)g.knots)[group.y * tilesOf().x + group.x] = uint2(groupApart[0], groupApart[1]);
+        ((uint2*)knotted())[group.y * tilesOf().x + group.x] = uint2(groupApart[0], groupApart[1]);
         if (groupRest != 0u) InterlockedMax(g.own[kOwnRest], groupRest);
         uint o = 0u;
         if (groupMany != 0u) {
