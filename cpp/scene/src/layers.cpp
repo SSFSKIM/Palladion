@@ -155,11 +155,18 @@ std::vector<DrawGroup> LayerRule::groups(const eval::GroupRuns& runs, const Scen
                           within));
 }
 
-const Stretch& LayerRule::about(const StillTimes& times, Held& held, std::int64_t frame) {
-  const bool there = held.frames.length() > 0 ? held.frames.first <= frame && frame < held.frames.end : held.asked == frame;
-  if (!held.known || !there) held = {times.about(frame, shutter_, kFar), frame, true};
-  return held.frames;
+const Stretch& Held::about(const StillTimes& times, const eval::Shutter& shutter, std::int64_t frame) {
+  const bool there = frames.length() > 0 ? frames.first <= frame && frame < frames.end : asked == frame;
+  if (!known || !there) *this = {times.about(frame, shutter, kFar), frame, true};
+  return frames;
 }
+
+void StillCards::under(const eval::Shutter& shutter) {
+  if (!held_.empty() && shutter == shutter_) return;
+  shutter_ = shutter, held_.assign(o_.card_roots.size(), {});
+}
+
+bool StillCards::still(std::size_t k, std::int64_t frame) { return held_[k].about((*o_.card_times)[k], shutter_, frame).length() > LayerRule::kReach; }
 
 bool LayerRule::inside(std::int32_t node, std::uint32_t above) const {
   while (node >= 0 && std::uint32_t(node) != above) node = e_.nodes[std::size_t(node)].parent;
@@ -171,13 +178,11 @@ void LayerRule::under(const eval::Shutter& shutter) {
   shutter_ = shutter;
   links_.assign(e_.nodes.size(), {}), sizes_.assign(e_.nodes.size(), {});
   groups_.assign(times_.groups.size(), {});
-  cards_.assign(o_.card_roots.size(), {}), world_.assign(times_.world.size(), {});
+  world_.assign(times_.world.size(), {});
 }
 
-bool LayerRule::still_card(std::size_t k, std::int64_t frame) { return about((*o_.card_times)[k], cards_[k], frame).length() > kReach; }
-
 std::size_t LayerRule::bytes() const {
-  std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + groups_.capacity() + cards_.capacity() + 2 * world_.capacity()) * sizeof(Held);
+  std::size_t out = sizeof *this + (links_.capacity() + sizes_.capacity() + groups_.capacity() + 2 * world_.capacity()) * sizeof(Held);
   for (const auto* runs : {&last_, &now_})
     for (const Run& r : *runs) out += sizeof(Run) + r.key.capacity() * sizeof(std::uint64_t);
   return out;

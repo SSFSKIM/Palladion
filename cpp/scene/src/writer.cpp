@@ -3112,6 +3112,7 @@ std::shared_ptr<const FrameDescription> Writer::layered(const std::shared_ptr<co
   std::vector<Hash> steps;
   for (const auto& s : out->overlay) steps.push_back(s->hash);
   out->digest = sections_digest(out->view->hash, out->scene3->hash, steps, nullptr, out->view->look, out->effects, out->world);
+  if (out->around) out->digest = digest_with(out->digest, *out->around);
   return out;
 }
 
@@ -3271,7 +3272,7 @@ void Writer::tier1_opening(const Scene& s0) {
     const std::uint32_t i = o_.card_roots[k];
     if (!node(s0, i).visible) continue;
     if (auto c = card(s0, k)) {
-      cards3_.push_back({i, {}, ctx_.layers && ctx_.layers->still_card(k, ctx_.frame)});
+      cards3_.push_back({i, {}, ctx_.cards && ctx_.cards->still(k, ctx_.frame)});
       t.cards.push_back(std::move(*c));
     }
   }

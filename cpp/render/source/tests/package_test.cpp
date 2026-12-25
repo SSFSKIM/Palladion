@@ -674,6 +674,51 @@ TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
   EXPECT_EQ(drawn(world, 4, usual).refusal, "");
 }
 
+// The 3D view reads a card from a picture where nothing is asked for: on Vulkan by "coverage2d", with no kept layer of the
+// overlay's. Not where the frame's ids are asked for, nor by a caller that says no.
+TEST_F(PackageTest, ACardIsReadAsAPictureUnlessSomethingElseIsAskedFor) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  eval::test::Package p;
+  p.base(p.camera(), P::Translation, constant({0, 0, 10}));
+  p.t().root = p.frames(60);
+  const auto card = p.group(0, schema::Embedding::PlanarInWorld), space = p.group();
+  for (const auto above : {card, space})
+    for (int k = 0; k < 12; ++k) {
+      const auto square = p.path(above, eval::test::unit_square());
+      p.base(square, P::FillOpacity, constant({0.5})), p.base(square, P::StrokeOpacity, constant({0}));
+    }
+  for (const auto moves : {card, space}) p.tween(moves, P::Translation, p.t().root, constant({0, 0, 0}), constant({3, 0, 0}));
+  const auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+  ASSERT_TRUE(scene) << eval::test::messages(diag);
+  const auto shared = std::make_shared<SceneWorkers>(scene);
+  for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    auto device = gpu::trace::TraceDevice::running(c);
+    loop::Engine engine(*device, {});
+    Parts parts;
+    parts.overlay = "coverage2d";
+    const auto r = make_registry(c, parts);
+    const auto preset = make_preset("preview", *r, *device);
+    EXPECT_FALSE(keeps_layers(*preset));
+    const auto reads = [&](graph::TodayRoots roots) {
+      PackageSource source(shared, {30}, r, preset, engine.residents(), std::move(roots));
+      const auto made = source.describe(0, 0);
+      EXPECT_EQ(made->refusal, "");
+      return made->graph && std::ranges::any_of(made->graph->nodes(), [](const auto& n) {
+        return n.kind->id == "engine.cards2d" || n.kind->id == "engine.layer2d" || n.kind->id == "engine.parts2d";
+      });
+    };
+    EXPECT_EQ(reads({{graph::OutputKind::Rgba8}, false, false}), c == gpu::DeviceClass::VulkanCore);
+    graph::TodayRoots paths{{graph::OutputKind::Rgba8}, false, false};
+    paths.cards = false;
+    EXPECT_FALSE(reads(paths)) << "nor any of what lies on the screen";
+    EXPECT_FALSE(reads({{graph::OutputKind::Rgba8}, false, true}));
+  }
+}
+
 TEST_F(PackageTest, OnAMacAFrameWithALayerInTheWorldIsRefusedByNameAndTheOthersAreDrawn) {
   auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
   loop::Engine engine(*device, {});
