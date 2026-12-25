@@ -304,7 +304,7 @@ struct FormUse {
   double stroke_reach = 0, stroke_share = 0;
   /// Their shadow by each lamp (package.fbs FormPaint), as lengths of the form's; reach 0: without an end.
   std::vector<FormCaster> casters;
-  double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0;
+  double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0, shadow_spread = 0;
   Hash hash;
 };
 

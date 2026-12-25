@@ -409,7 +409,7 @@ TEST(Forms, WhatShadesThemIsTakenAsItStands) {
   const auto paint = s.form_paint(lit, {1, 0, 0}), own = s.form_paint(casts, {0, 1, 0});
   s.base(s.form_light(paint, lamp, lights), P::LightShadowed, constant({0.6})), s.form_light(paint, lamp, lights), s.form_light(own, lamp, lights);
   auto& to = *s.pkg->composition->nodes[paint]->kind.AsFormPaint();
-  to.shadow_reach = 2, to.shadow_softness = 0.5, to.shadow_lift = 0.125;
+  to.shadow_reach = 2, to.shadow_softness = 0.5, to.shadow_lift = 0.125, to.shadow_spread = 0.25;
   s.paint_with(n, true, paint, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, 0.1, 0});
   for (const auto x : {arm, hidden, late, plain}) s.paint_with(x, true, x == plain ? s.gradient<Linear>(lights, {0, 0, 0}, {1, 0, 0}) : own);
   s.cast(paint, arm, 0xFFFFFFFFu, 0.25), s.cast(paint, hidden), s.cast(paint, late, never), s.cast(paint, late, gone), s.cast(paint, n, casts), s.cast(paint, plain, lit), s.cast(paint, plain, casts);
@@ -428,7 +428,7 @@ TEST(Forms, WhatShadesThemIsTakenAsItStands) {
   EXPECT_EQ(f.casters[0].marks->points, (std::vector<double>{0, 0, 0, 1}));
   EXPECT_EQ(f.lights[0].shadowed, 0.6);
   EXPECT_EQ(f.lights[1].shadowed, 0);
-  EXPECT_EQ((std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift}), (std::array{2., 0.5, 0.125}));
+  EXPECT_EQ((std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift, f.shadow_spread}), (std::array{2., 0.5, 0.125, 0.25}));
   EXPECT_TRUE(sc.nodes[arm].paints->fill->form->casters.empty());
 }
 
@@ -460,8 +460,8 @@ TEST(Forms, WhatShadesThemLiesOnThem) {
     return std::array{m[2], m[6], m[10]};
   };
   const auto near = [](const std::array<double, 3>& a, const std::array<double, 3>& b) { for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(a[k], b[k], 1e-12) << k; };
-  near(heights(0, n, 0), {0.6, 0.6, 0.5});    // the rod lies over the middle, .5 high, and the ball where that is .4
-  near(heights(0, n, 1), {0.35, 0.35, 0.1});  // twice as large: past the rim at 1.2, and a height of its own counts twice
+  near(heights(0, n, 0), {0.6, 0.6, 0.1 + 0.5 * std::sqrt(1 - 0.16)});  // the rod lies over the middle, .5 high, and the ball .2 from its own
+  near(heights(0, n, 1), {0.35, 0.35, 0.1 + 0.25 * 0.6});              // twice as large, at 1.2 past the rim: a height of its own counts twice
   near(heights(0, n, 2), {0.1, 0.1, 0.1});
   near(heights(0.5, n, 0), {0.1, 0.1, 0.1});  // it has gone
   near(heights(0, other, 0), {0.1, 0.1, 0.1});
@@ -661,8 +661,8 @@ TEST(AtRest, WhatShadesAFormLiesOnItsHeightsWhereTheyHaveGone) {
   const auto e = evaluator(*b);
   ASSERT_TRUE(e);
   const auto height = [&](std::int64_t frame, std::size_t caster) { return e->evaluate(frame * s.frame).nodes[n].paints->fill->form->casters.at(caster).marks->points[2]; };
-  EXPECT_NEAR(height(0, 0), 2 + 0.25 * 1.5, 1e-4);  // a picture's cells are 2/3 apart
-  EXPECT_NEAR(height(30, 0), 2, 1e-4);              // the drawing leans by then, its middle a quarter to the right
+  EXPECT_NEAR(height(0, 0), 2 + 0.35 * 1.5, 1e-4);  // a picture's cells are 2/3 apart, and it is a tenth wide
+  EXPECT_NEAR(height(30, 0), 2 + 0.1 * 1.5, 1e-4);  // the drawing leans by then, its middle a quarter to the right
   EXPECT_EQ(height(0, 1), 0);
 }
 

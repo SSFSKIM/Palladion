@@ -733,7 +733,7 @@ class EffectsMixin:
 
 
     def set_light(self, *lamps, form=None, palette=None, stuff=None, shade="#463e73", more=0.0, edge=1.0,
-                  grain=1.0, brush=1.0, shadow=0.0, casts=None):
+                  grain=1.0, brush=1.0, shadow=0.9, casts=None):
         """Lights it as a painter would: `fox.set_light(lamp, moon)`, the first lamp the one that counts. Its colours in the light
         and in the shade follow from its own colour, the lamps' and `shade`'s, or are said by a `P.Palette(...)`; its form is its
         outline swelled, or a `P.Form(...)`. `stuff="skin"`, "hair", "cloth" or "fur" has them painted as that is; `edge` is how

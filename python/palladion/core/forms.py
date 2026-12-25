@@ -70,7 +70,7 @@ def write(e, n: N.Node) -> tuple[int, int]:
             fb.FormPaintAddCasters(b, casters)
             if ground is not None:
                 fb.FormPaintAddGround(b, ground)
-            for put, v in zip((fb.FormPaintAddShadowReach, fb.FormPaintAddShadowSoftness, fb.FormPaintAddShadowLift), n.shadow, strict=True):
+            for put, v in zip((fb.FormPaintAddShadowReach, fb.FormPaintAddShadowSoftness, fb.FormPaintAddShadowLift, fb.FormPaintAddShadowSpread), n.shadow, strict=True):
                 put(b, float(v))
         if strokes is not None:
             fb.FormPaintAddStrokes(b, strokes)

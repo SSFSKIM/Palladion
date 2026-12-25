@@ -1314,8 +1314,8 @@ class FormPaint(_Paint):
     an ImagePaint whose colours are numbers, `reach` how far they lead, `share` how much of the light is a stroke's. `base`: the
     use of a gradient, an ImagePaint or a FieldPaint that lies there in place of `fill_color`. Where no light is, `shade` and a
     sheen of `shade_sheen` are what is left of its colour. `casters` take of its lights what each has `shadowed`; `shadow`: how
-    far that reaches (0: without an end), how soft its edge is, and how far above the form it is read, lengths of the form's;
-    `ground`: a Form that a caster lies on, None for `form`."""
+    far that reaches (0: without an end), how soft its edge is, and how far above the form it is read, lengths of the form's, and
+    what its softness gains by each unit it has gone; `ground`: a Form that a caster lies on, None for `form`."""
 
     KIND = fb.NodeKind.FormPaint
     NAMES = ("form", "strokes", "base_paint", "ground")
@@ -1324,7 +1324,7 @@ class FormPaint(_Paint):
 
     def __init__(self, form: Form, *children: Node, strokes: PaintUse | None = None, reach: float = 0.0, share: float = 0.0,
                  base: PaintUse | None = None, shade_sheen: float = 0.0, casters: Iterable[FormCaster] = (),
-                 shadow: tuple[float, float, float] = (0.0, 0.0, 0.0), ground: Form | None = None, **kw):
+                 shadow: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0), ground: Form | None = None, **kw):
         super().__init__(*children, **kw)
         self.casters, self.shadow, self.ground = tuple(casters), shadow, ground
         self.form, self.strokes, self.reach, self.share = form, strokes, float(reach), float(share)

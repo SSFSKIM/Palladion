@@ -3994,13 +3994,14 @@ def FormLampEnd(builder):
 # `stroke_share` of the way to the stroke's middle, its height as far from the form's here to the form's there. Each capsule is met in its caster's space at the scale of the form's, heights over its `flat`, where it is round. A
 # ball about C with the radius r there, A the point nearest to C on the way from P to the lamp, d = |A - C|, takes
 #   clamp((r - d) / w + 1/2, 0, 1) clamp(2 r / w, 0, 1) clamp(|A - P| / w, 0, 1) clamp((shadow_reach - way) / (0.6 shadow_reach), 0, 1)
-# as the mean over the pixel, w = shadow_softness, 0 for a hard edge. `way`, a length of the form's across the picture's
+# as the mean over the pixel, w = shadow_softness, 0 for a hard edge, and in the first two factors `shadow_spread` times
+# |A - P| across the picture's plane more, so that an edge is the softer the farther it lies from what throws it. `way`, a length of the form's across the picture's
 # plane, goes from P to where the way to the lamp meets the ball: to A, less sqrt(max(r^2 - d^2, 0)) back along it. A
 # `shadow_reach` of 0 has no end, and the last factor is 1. A lamp L that isn't far is let by what it touches, as by the hand
 # that holds it: times clamp((|L - C|^2 / r^2 - 1) / 8, 0, 1), whole from three radii on. A capsule takes the most that three balls take: those at its two
 # marks, and the one about the point of its axis that is nearest to the lamp's whole line, before P and past the lamp too,
-# its radius the marks' mix there. That times how much of the caster is there, and the most of all of them; a light keeps
-# 1 - LightShadowed times it.
+# its radius the marks' mix there. That times how much of the caster is there is what the capsule takes of what the others
+# leave, so that no notch lies where two meet; a light keeps 1 - LightShadowed times what they take together.
 # PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
 # paints the surface that no light reaches. It is a definition as a gradient is.
 class FormPaint(object):
@@ -4124,14 +4125,21 @@ class FormPaint(object):
         return 0.0
 
     # FormPaint
-    def Ground(self):
+    def ShadowSpread(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FormPaint
+    def Ground(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
 def FormPaintStart(builder):
-    builder.StartObject(11)
+    builder.StartObject(12)
 
 def FormPaintAddForm(builder, form):
     builder.PrependUint32Slot(0, form, 4294967295)
@@ -4166,8 +4174,11 @@ def FormPaintAddShadowSoftness(builder, shadowSoftness):
 def FormPaintAddShadowLift(builder, shadowLift):
     builder.PrependFloat64Slot(9, shadowLift, 0.0)
 
+def FormPaintAddShadowSpread(builder, shadowSpread):
+    builder.PrependFloat64Slot(10, shadowSpread, 0.0)
+
 def FormPaintAddGround(builder, ground):
-    builder.PrependUint32Slot(10, ground, 4294967295)
+    builder.PrependUint32Slot(11, ground, 4294967295)
 
 def FormPaintEnd(builder):
     return builder.EndObject()
@@ -4179,9 +4190,10 @@ def FormPaintEnd(builder):
 # user too. A mask or a clip takes nothing from it. One that isn't Visible, has no area, or has a number that is not finite
 # casts nothing; so does the user itself, and what casts with the Form that the user is lit by. It may lie in another layer,
 # as a lamp may.
-# One that `lies` goes over what it shades wherever it is moved: its marks' heights count from FormPaint.ground, which is 0
-# where it is lower or none. Each capsule is lifted at both its marks by as much more as the ground stands over the line
-# between the two of its heights there, so that one that lies on the rim at both ends does not go through the middle.
+# One that `lies` goes over what it shades wherever it is moved: its marks' heights count from the ground there, the highest
+# that FormPaint.ground stands within a mark's radius of it, 0 where it is lower or none. Each capsule is lifted at both its
+# marks by as much more as the ground stands over the line between its heights at the two, so that one that lies on the rim at
+# both ends does not go through the middle.
 class FormCaster(object):
     __slots__ = ['_tab']
 

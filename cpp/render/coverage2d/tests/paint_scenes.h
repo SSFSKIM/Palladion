@@ -293,7 +293,7 @@ class PaintScenes {
         f.casters.push_back({scene::make_form(0, std::move(bodies)), {g * std::cos(a), g * std::sin(a), -h * std::sin(a), h * std::cos(a), signed_(.5 * unit_), signed_(.5 * unit_)}, signed_(.3 * unit_),
                              pick(3) ? 1 : .1 + .9 * unit()});
       }
-      f.shadow_reach = pick(3) ? 2 * unit_ * unit() : 0, f.shadow_softness = pick(3) ? .2 * unit_ * unit() : 0, f.shadow_lift = pick(2) ? .1 * unit_ * unit() : 0;
+      f.shadow_reach = pick(3) ? 2 * unit_ * unit() : 0, f.shadow_softness = pick(3) ? .2 * unit_ * unit() : 0, f.shadow_lift = pick(2) ? .1 * unit_ * unit() : 0, f.shadow_spread = pick(2) ? .4 * unit() : 0;
       for (scene::FormLight& l : f.lights) l.shadowed = pick(3) ? unit() : 0;
       if (pick(2)) f.lights.back().shadowed = 1, f.lights.back().lamp = f.lights.front().lamp, f.lights.back().far = f.lights.front().far;
     }

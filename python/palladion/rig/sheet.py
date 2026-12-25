@@ -169,6 +169,28 @@ def ride(node, points: np.ndarray) -> list[tuple]:
     return out
 
 
+def cuts(node, a, b, off: float) -> list[float]:
+    """Where a straight way from `a` to `b`, on a figure as it was drawn, is cut into straight pieces that are no farther `off` where it
+    runs on a path that the figure bends, as shares of it with 0 and 1: an arm at the elbow."""
+    bent = node.__dict__["bent"]
+    sheet, t = bent.by()._sheet(bent.by()._lies(bent.how)[1]), np.linspace(0, 1, 25)
+    points = np.asarray(a, float) + t[:, None] * np.subtract(b, a)
+    weights = np.asarray(sheet.way.weights(points), float)
+    every, out, todo = np.array([points, *(points + weights @ np.asarray(m, float) for m in sheet.poses)]), {0, len(t) - 1}, [(0, len(t) - 1)]
+    while todo:
+        i, j = todo.pop()
+        if j - i < 2:
+            continue
+        way, q = every[:, j] - every[:, i], every[:, i + 1:j] - every[:, i][:, None]
+        s = np.clip((q * way[:, None]).sum(2) / np.maximum((way ** 2).sum(1), 1e-300)[:, None], 0, 1)
+        far = np.linalg.norm(q - s[..., None] * way[:, None], axis=2).max(0)
+        k = int(far.argmax())
+        if far[k] > off:
+            out.add(i + 1 + k)
+            todo += [(i, i + 1 + k), (i + 1 + k, j)]
+    return [float(t[k]) for k in sorted(out)]
+
+
 def bring(root, node, what) -> None:
     """Puts on the scene, where a node that a figure bends has its time, the values that `what` goes by and nothing drawn there does: how a
     head is turned of which only the features are drawn, or show at the one frame that is written."""
@@ -255,4 +277,4 @@ def in_reach(marks: Marks) -> list[np.ndarray]:
     return [np.eye(len(marks))[k][:, None] * (np.array(way) * marks.spread / 4) for k in range(len(marks)) for way in ((1, 0), (0, 1))]
 
 
-__all__ = ["Lying", "Nets", "Sheet", "Ways", "at_rest", "bring", "in_reach", "lying", "ride", "settle", "spread"]
+__all__ = ["Lying", "Nets", "Sheet", "Ways", "at_rest", "bring", "cuts", "in_reach", "lying", "ride", "settle", "spread"]

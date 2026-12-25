@@ -31,7 +31,7 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
 from palladion.rig.points import Place
-from palladion.rig.sheet import Lying, at_rest, bring, lying, ride
+from palladion.rig.sheet import Lying, at_rest, bring, cuts, lying, ride
 
 from . import form as F
 
@@ -47,9 +47,11 @@ _PROFILE = ((0.0, 1.0), (.3, .784), (.7, .216), (1.0, 0.0))  # a smooth step, ov
 _ENDS = (-.3125, .3125)
 _GRAIN, _MARKS, _SHARE = 1.1, .8, .62
 #: How far the shadow of a part reaches, in thickest radii of what throws it; and as shares of that, how soft its edge is
-#: and how far over the form it is read, under which a part's own swell leaves specks.
-SHADOW_REACH, SHADOW_SOFT, SHADOW_LIFT = 1.5, .05, 1 / 12
-SHADOW_STANDS = .4  # how high over what it lies on a part's middle is, in its own radii
+#: where it begins and how far over the form it is read, under which a part's own swell leaves specks. Then what the edge's
+#: softness gains by the way.
+SHADOW_REACH, SHADOW_SOFT, SHADOW_LIFT, SHADOW_SPREAD = 3.0, .025, 1 / 24, .25
+#: How high over what it lies on a part reaches, in its own swell's; the middle of the least of it at this share of its radius.
+SHADOW_STANDS, SHADOW_LIES = 1.2, .2
 # Of an image of marks: as many pixels as the brush's size is long, but no more than a frame of 4K shows of it, and some even so.
 _PIXELS, _HAIRS, _LINES, _LEAST = 640, 1024, 2160, 16
 
@@ -410,6 +412,7 @@ class Body:
         self.alone, self.apart = alone, {}
         self.thing, self.objects = thing, [(objects or {}).get(id(n), (0, False)) for n in self.nodes]
         self.owns: dict = {}
+        self.ups: dict = {}
         self.images: dict = {}
         self.turned: dict = {}
 
@@ -456,16 +459,22 @@ class Body:
             z = z + self.relief(np.stack([x.ravel(), y.ravel()], 1)).reshape(z.shape)
         return z
 
+    def up(self, k: int) -> tuple:
+        """The k-th shape swelled by itself: its cells, which are inside, and their heights."""
+        if k not in self.ups:
+            p = np.vstack(self.lines[k])
+            grid = F.Grid((*p.min(0), *p.max(0)), 64, 3)
+            inside = grid.inside(self.lines[k], self.evenodd[k])
+            self.ups[k] = grid, inside, F.swelled(grid, inside, [(self.lines[k], self.evenodd[k])])
+        return self.ups[k]
+
     def own(self, k: int) -> tuple:
         """The whole's swell and some of the k-th shape's own on it, over that shape alone."""
         if k not in self.owns:
-            p = np.vstack(self.lines[k])
-            own = F.Grid((*p.min(0), *p.max(0)), 64, 3)
+            own, _, up = self.up(k)
             z = self.grid.smooth(self.whole, *own.middles())
             if self.placed[k].swells:
-                up = F.swelled(own, own.inside(self.lines[k], self.evenodd[k]), [(self.lines[k], self.evenodd[k])])
                 z = z + F.share(up.max(), self.whole.max()) * np.maximum(up, -3 * own.cell)
-            self.owns[k] = own, *_numbers(z)
         return self.owns[k]
 
     @functools.cached_property
@@ -475,25 +484,22 @@ class Body:
 
     @functools.cached_property
     def limbs(self) -> list[list]:
-        """For each shape the capsules that throw its shadow, over the drawing as it was lit: (x, y, height, radius) at both
-        ends, the height that of what was drawn before. None has what is as thin as a line, nor, unless it was named, what lies
-        by itself on what was drawn before it: a cheek, a spot, a fold."""
+        """For each shape the capsules that throw its shadow, over the drawing as it was lit: at both ends (x, y, how high it lies
+        there, how high over that its middle is, radius). They lie on the forms of what was drawn before, at the highest within the
+        shape's thickness: a neck goes over the collar, and not down to where the coat ends. None has what is as thin as a line,
+        nor, unless it was named, what lies by itself on what was drawn before it: a cheek, a spot, a fold."""
         out, below = [], np.zeros((self.grid.rows, self.grid.cols), bool)
         ids, top = [of for of, _ in self.objects], self.whole.astype(np.float64)
         x, y = self.grid.middles()
-        at = lambda x, y: float(self.grid.seen(top, np.array(x), np.array(y)))  # noqa: E731
         for k, (lines, evenodd, filled, (of, named)) in enumerate(zip(self.lines, self.evenodd, self.filled, self.objects)):
             ways = []
             if filled and lines:
                 inside = self.grid.inside(lines, evenodd)
                 lies = ids.count(of) == 1 and (below & inside).sum() >= .97 * inside.sum()
-                if named or named is None and not lies:
-                    p = np.vstack(lines)
-                    own = F.Grid((*p.min(0), *p.max(0)), 64, 3)
-                    ways = F.limbs(own, own.inside(lines, evenodd))
-                    if _thickest(ways) < F.NONE * self.whole.max():
-                        ways = []
-            out.append([[(a, b, F.DEPTH * max(at(a, b), 0), r) for a, b, r in way] for way in ways])
+                if (named or named is None and not lies) and (thick := _thickest(stands := _stands(*self.up(k)))) >= F.NONE * self.whole.max():
+                    floor = F.held(self.grid, top, thick)
+                    ways = [[(a, b, F.DEPTH * max(float(self.grid.seen(floor, np.array(a), np.array(b))), 0), *up) for a, b, _, *up in way] for way in stands]
+            out.append(ways)
             if filled and lines:
                 below |= inside
                 own, z, low, high = self.own(k)
@@ -511,9 +517,9 @@ class Body:
         if not self.throws:
             return []
         p = np.vstack([line for lines, _ in self.outlines for line in lines])
-        own = F.Grid((*p.min(0), *p.max(0)), 64, 3)
-        inside = functools.reduce(np.logical_or, (own.inside(*outline) for outline in self.outlines))
-        return [[(a, b, 0.0, r) for a, b, r in way] for way in F.limbs(own, inside)]
+        grid = F.Grid((*p.min(0), *p.max(0)), 64, 3)
+        inside = functools.reduce(np.logical_or, (grid.inside(*outline) for outline in self.outlines))
+        return _stands(grid, inside, F.swelled(grid, inside, self.outlines))
 
     @functools.cached_property
     def sizes(self) -> list[float]:
@@ -549,6 +555,12 @@ def _numbers(z: np.ndarray) -> tuple[np.ndarray, float, float]:
     """Heights as whole numbers, from what the first of them is to what the last is."""
     low, high = float(z.min()), float(max(z.max(), z.min() + 1e-6))
     return np.rint((z - low) / (high - low) * 65535).astype(np.uint16), low, high
+
+
+def _stands(grid: F.Grid, inside: np.ndarray, z: np.ndarray) -> list[list]:
+    """The capsules that fill what is swelled so, each end as in `Body.limbs`, and as high as that swell."""
+    high = lambda a, b, r: max(SHADOW_STANDS * float(grid.seen(z, np.array(a), np.array(b))) - r, SHADOW_LIES * r)  # noqa: E731
+    return [[(a, b, 0.0, high(a, b, r), r) for a, b, r in way] for way in F.limbs(grid, inside)]
 
 
 def _thickest(ways: list) -> float:
@@ -901,7 +913,7 @@ def _cast(core, nodes: list) -> None:
             if id(node) in lit and (others := [t for t in thrown if t[0] != of]):
                 paint, reach = node.fill_paint.node, SHADOW_REACH * max(thick for *_, thick in others) / body.scale * size
                 paint.casters = tuple(caster(lies=body.thing is not None or by[0] != id(body)) for by, caster, _ in others)
-                paint.shadow = reach, reach * SHADOW_SOFT, reach * SHADOW_LIFT
+                paint.shadow = reach, reach * SHADOW_SOFT, reach * SHADOW_LIFT, SHADOW_SPREAD
                 if on.form is None and any(c.lies for c in paint.casters):
                     node.add(ground := _swelled(body.ground, inner))
                     paint.ground = ground
@@ -917,25 +929,23 @@ def _caster(core, node, on: Lit, ways: list, made: dict, lies: bool) -> FormCast
         inner, bent = _paint._inverse(on.now(node)), node.__dict__.get("bent")
         size = abs(inner[0] * inner[3] - inner[1] * inner[2]) ** .5
         if bent is not None:  # as many as the bend needs
-            ways = [q for way in ways for q in _pieces(way)]
+            ways = [q for a, b in ways for q in _pieces(np.array(a), np.array(b), cuts(node, a[:2], b[:2], .25 * (a[4] + b[4]) / 2))]
         at: dict = {}
         pieces = [FormPiece("capsule", tuple(at.setdefault(end, len(at)) for end in way), flat=F.DEPTH) for way in ways]
         ends = np.array(list(at), float)
         a, b, c, d, e, f = inner
         places = ends[:, :2] @ np.array([[a, b], [c, d]]) + (e, f) if bent is None else ride(node, ends[:, :2])
-        node.add(form := FormNode(pieces, [(x, y, ((0 if lies else z) + SHADOW_STANDS * r) * size, r * size) for (x, y), (_, _, z, r) in zip(places, ends)]))
+        node.add(form := FormNode(pieces, [(x, y, (up if lies else on + up) * size, r * size) for (x, y), (_, _, on, up, r) in zip(places, ends)]))
         if bent is not None:
             bring(core.root, node, form)
         made[lies] = FormCaster(node, form, lies=lies)
     return made[lies]
 
 
-def _pieces(way: list) -> list:
-    """A capsule in pieces no longer than three quarters of how thick it is, but no more than eight."""
-    a, b = np.array(way)
-    n = min(max(math.ceil(float(np.hypot(*(b - a)[:2])) / max(.75 * (a[3] + b[3]), 1e-9)), 1), 8)
-    at = [tuple(map(float, a + (b - a) * k / n)) for k in range(n + 1)]
-    return list(zip(at, at[1:]))
+def _pieces(a: np.ndarray, b: np.ndarray, at: Sequence[float]) -> list[tuple]:
+    """A capsule cut at some shares of its way."""
+    ends = [tuple(map(float, a + (b - a) * k)) for k in at]
+    return list(zip(ends, ends[1:]))
 
 
 def _now(node) -> tuple:

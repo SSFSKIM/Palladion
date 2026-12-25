@@ -55,10 +55,10 @@
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 # 61: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
 #     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
-# 62: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift;
-#     LightShadowed.
+# 62: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
+#     shadow_spread; LightShadowed.
 # 63: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 #     What shades a part lies on it wherever it goes: FormCaster.lies, FormPaint.ground.
 version = 63
-fingerprint = "c04c4bb57b321842f8cedf883022343725e5336a5ec891bc4778a1d31152e6c3"
+fingerprint = "a77a14201ac12c68ea0fd0bb70b467144ed938923ff805fc4c3ca7e7690114b9"

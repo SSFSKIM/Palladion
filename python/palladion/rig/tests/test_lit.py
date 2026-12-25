@@ -209,19 +209,19 @@ def _shaded(*figures) -> list[dict]:
 
 def test_each_part_of_a_figure_takes_the_lamp_from_those_behind_it() -> None:
     all_ = {"coat": {"head", "sleeve", "palm"}, "button": {"head", "sleeve", "palm"}, "head": {"sleeve", "palm"}, "sleeve": {"palm"}, "palm": set()}
-    r = _holding(shadow=.9)
+    r = _holding()
     assert _shaded(r, r.copy().shift(P.RIGHT)) == [all_, all_]
-    assert _shaded(_holding()) == [dict.fromkeys(all_, set())]
-    said = _holding(shadow=.9, casts=[])
+    assert _shaded(_holding(shadow=0)) == [dict.fromkeys(all_, set())]
+    said = _holding(casts=[])
     assert _shaded(said) == [dict.fromkeys(all_, set())]
-    said.set_light(P.Lamp((3, 3)), shadow=.9, casts=[said["arm"], *said["body"]])
+    said.set_light(P.Lamp((3, 3)), casts=[said["arm"], *said["body"]])
     assert _shaded(said) == [{k: {"sleeve"} - {k} for k in ("coat", "button", "head", "sleeve")} | {"palm": set()}]
     with pytest.raises(ValueError, match="has no shapes"):
-        said.set_light(P.Lamp((3, 3)), shadow=.9, casts=said["hand"])  # a place
+        said.set_light(P.Lamp((3, 3)), casts=said["hand"])  # a place
 
 
 def test_what_throws_a_shadow_bends_with_the_limb_and_lies_on_what_it_is_moved_before() -> None:
-    r = _holding(shadow=.9)
+    r = _holding()
     sleeve = next(m for m in r.get_family() if m.node is not None and m.node.key == "sleeve")
     on = lying(sleeve)
 
@@ -234,7 +234,7 @@ def test_what_throws_a_shadow_bends_with_the_limb_and_lies_on_what_it_is_moved_b
     s.add(r)
     was = as_written(marks, scene=s)
     points = was[:, :2] @ on.M.T + on.t
-    assert len(was) > 4 and np.allclose(was[:, 2], .4 * was[:, 3]) and (was[:, 3] < .16).all() and np.ptp(points[:, 1]) > .8
+    assert 2 < len(was) < 9 and (was[:, 2] >= .2 * was[:, 3]).all() and (was[:, 3] < .16).all() and np.ptp(points[:, 1]) > .8
     r.set_pose({"shoulder": 1.1, "elbow": 1.4})
     there = on.by._posed(sleeve._bent.how, points, sleeve)
     got = as_written(marks, scene=s)
@@ -272,7 +272,7 @@ def _figure():
 
 
 def _shades():
-    r = _holding(shadow=.9)
+    r = _holding()
     return [r], lambda s: s.play(r.animate.set_pose({"shoulder": 1.2, "elbow": 1.4}), r.light.shadow.animate.set_value(.4))
 
 

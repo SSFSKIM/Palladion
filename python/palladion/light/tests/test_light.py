@@ -97,7 +97,8 @@ def test_a_few_capsules_fill_an_outline() -> None:
     assert all(abs(abs(p[0]) - 1.5) < .25 and abs(p[1]) < .05 and abs(p[2] - .3) < .03 for p in first)
 
     limbs, held, over = of([(0, 0), (3, 0), (3, .6), (.6, .6), (.6, 3), (0, 3)])  # two limbs, and nothing across the corner
-    assert len(limbs) <= F.LIMBS and held > .88 and over < .06
+    assert 2 <= len(limbs) <= 4 and held > .82 and over < .06
+    assert len(of([(0, 0), (3, 0), (3, 1), (0, 1)])[0]) == 1  # the corners of a bar throw no fingers
     assert F.limbs(F.Grid((0, 0, 1, 1), 8, 1), np.zeros((10, 10), bool)) == []
     assert len(of([(0, 0), (1, 0), (1, .02), (0, .02)])[0]) >= 1  # thinner than a cell or two
 
@@ -392,14 +393,15 @@ def test_the_parts_of_a_drawing_take_the_lamp_from_one_another() -> None:
     figure = drawn().set_light(*lamps, shadow=.9)
     limbs = figure[0].node.lit.body.limbs
     assert [bool(v) for v in limbs] == [True, False, True, True]  # the spot lies on the body: it is a marking
-    assert all(z > 0 for way in limbs[2] for _, _, z, _ in way)  # they stand on the drawing's swell
+    assert all(on > 0 < up for way in limbs[2] for _, _, on, up, _ in way)  # they stand on the drawing's swell
     counts, reach = cast(figure)
-    assert counts == [0, 0, 2, 2] and reach == pytest.approx(1.5 * .35, abs=.1)
+    assert counts == [0, 0, 2, 2] and reach == pytest.approx(3 * .35, abs=.2)
     assert cast(figure, figure)[0] == [0, 0, 0, 0, 2, 2, 2, 2]  # each copy's own parts
     assert cast(figure[0])[0] == [0]
     figure = drawn()
     assert cast(figure.set_light(*lamps, shadow=.9, casts=figure[1]))[0] == [0, 0, 0, 1]
-    assert cast(figure.set_light(*lamps)) == ([0, 0, 0, 0], 0)
+    assert cast(figure.set_light(*lamps))[0] == [0, 0, 2, 2]
+    assert cast(figure.set_light(*lamps, shadow=0)) == ([0, 0, 0, 0], 0)
     with pytest.raises(ValueError, match="has no shapes"):
         figure.set_light(*lamps, shadow=1, casts=[P.VGroup()])
     before, behind = (P.Circle(.4, fill_opacity=1) for _ in "ab")  # what isn't lit with it throws one on what stands behind it

@@ -874,8 +874,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         const auto* m = base->place() ? base->place()->m() : nullptr;
         if (m && !std::all_of(m->begin(), m->end(), [](double v) { return std::isfinite(v); })) bad("has a base whose place holds a number that is not finite");
       }
-      if (!finite({p->shadow_reach(), p->shadow_softness(), p->shadow_lift()}) || p->shadow_reach() < 0 || p->shadow_softness() < 0)
-        bad("has a shadow whose reach or softness is below 0, or a number that is not finite");
+      if (!finite({p->shadow_reach(), p->shadow_softness(), p->shadow_lift(), p->shadow_spread()}) || p->shadow_reach() < 0 || p->shadow_softness() < 0 || p->shadow_spread() < 0)
+        bad("has a shadow whose reach, softness or spread is below 0, or a number that is not finite");
       for (std::uint32_t k = 0; p->casters() && k < p->casters()->size(); ++k) {
         const schema::FormCaster& c = *p->casters()->Get(k);
         const std::string by = "is shadowed by " + named(c.node());

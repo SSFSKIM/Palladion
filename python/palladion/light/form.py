@@ -21,6 +21,8 @@ FALL = 2.2
 OWN, FULL, NONE = .45, .30, .06
 #: The most capsules that stand for one outline where it throws a shadow.
 LIMBS = 8
+#: And how thick what they leave bare may be, of the outline's thickest: the corners of a bar have .17.
+BARE = .22
 
 
 # -- outlines ----------------------------------------------------------------------------------------------------------
@@ -170,26 +172,43 @@ def limbs(grid: Grid, inside: np.ndarray) -> list[tuple]:
     if not balls:  # thinner than the cells: its largest ball
         k = room.argmax()
         balls.append((x.flat[k], y.flat[k], max(room.flat[k], .5 * grid.cell)))
-    px, py, t = x[inside], y[inside], np.linspace(0, 1, 17)[:, None]
-    ways, fills = [], []
-    for i, a in enumerate(np.array(balls)):
-        for b in np.array(balls)[:i + 1]:
-            q = a + t * (b - a)
-            if (grid.seen(room, q[:, 0], q[:, 1]) < .85 * q[:, 2]).any():  # it leaves the outline
-                continue
-            d = b - a
-            s = np.clip(((px - a[0]) * d[0] + (py - a[1]) * d[1]) / max(d[0] ** 2 + d[1] ** 2, 1e-300), 0, 1)
-            ways.append((tuple(map(float, a)), tuple(map(float, b))))
-            fills.append(np.hypot(px - a[0] - s * d[0], py - a[1] - s * d[1]) < a[2] + s * d[2])
-    fills, left, out = np.array(fills), np.ones(len(px), bool), []
-    while len(out) < LIMBS and left.sum() > .03 * len(px):
-        more = (fills & left).sum(1)
-        k = int(more.argmax())
-        if out and more[k] < .015 * len(px):
+    balls = np.array(balls)
+    i, j = np.tril_indices(len(balls))
+    a, b = balls[i], balls[j]
+    q = a[:, None] + np.linspace(0, 1, 17)[:, None] * (b - a)[:, None]
+    ways = (grid.seen(room, q[..., 0], q[..., 1]) >= .85 * q[..., 2]).all(1)  # else it leaves the outline
+    a, b = a[ways], b[ways]
+
+    def fills(a, b, px, py) -> np.ndarray:
+        a, d = a[:, None], (b - a)[:, None]
+        u, v = px - a[..., 0], py - a[..., 1]
+        s = np.clip((u * d[..., 0] + v * d[..., 1]) / np.maximum(d[..., 0] ** 2 + d[..., 1] ** 2, 1e-300), 0, 1)
+        return np.hypot(u - s * d[..., 0], v - s * d[..., 1]) < a[..., 2] + s * d[..., 2]
+
+    some = slice(None, None, max(inside.sum() // 1000, 1))  # places enough to choose by
+    held = fills(a, b, x[inside][some], y[inside][some])
+    left, bare, out = np.ones(held.shape[1], bool), inside.copy(), []
+    while len(out) < LIMBS:
+        # A corner that a round end leaves is no part of a limb: a capsule in it would throw a finger beside the limb's shadow.
+        if out and (ndimage.distance_transform_edt(np.pad(bare, 1)).max() - 1) * grid.cell < BARE * balls[:, 2].max():
             break
-        out.append(ways[k])
-        left &= ~fills[k]
+        more = (held & left).sum(1)
+        k = int(more.argmax())
+        if not more[k]:
+            break
+        out.append((tuple(map(float, a[k])), tuple(map(float, b[k]))))
+        left &= ~held[k]
+        bare[inside] &= ~fills(a[k:k + 1], b[k:k + 1], x[inside], y[inside])[0]
     return out
+
+
+def held(grid: Grid, height: np.ndarray, thick: float) -> np.ndarray:
+    """How high something as thick lies on these heights at each place: on the highest within its reach."""
+    from scipy import ndimage
+
+    n = max(int(round(thick / grid.cell)), 1)
+    y, x = np.ogrid[-n:n + 1, -n:n + 1]
+    return ndimage.gaussian_filter(ndimage.grey_dilation(height, footprint=x * x + y * y <= n * n, mode="nearest"), n / 2, mode="nearest")
 
 
 def share(own: float, whole: float) -> float:

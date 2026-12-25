@@ -78,14 +78,15 @@ So the first. An outline that its pieces don't fill casts a little less than it 
 A capsule is a row of balls. For a place with its height `P` (section 2), lifted by `lift` towards the viewer, and a lamp at `L`, or along `D` without an end, one ball at `C` with radius `r` gives
 
     A         the point of the line from P to the lamp that is nearest to C;  d = |A - C|
-    share     clamp((r - d) / w + 1/2, 0, 1) x clamp(2 r / w, 0, 1) x clamp(|A - P| / w, 0, 1)     w: softness, at least a pixel
+    share     clamp((r - d) / w + 1/2, 0, 1) x clamp(2 r / w, 0, 1) x clamp(|A - P| / w0, 0, 1)    w0: softness, at least a pixel; w = w0 + spread |A - P| across the drawing's plane
     way       from P to where the line meets the ball, across the drawing's plane: to A, less the part of sqrt(max(r^2 - d^2, 0)) that lies in it
     free      clamp((|L - C|^2 / r^2 - 1) / 8, 0, 1)                                                  1 for a far lamp
     shadow    free x share x clamp((reach - way) / (.6 reach), 0, 1)                                 without the last for a reach of 0
 
-and a capsule the most of three: the balls at its two marks, and the one at the point of its axis that is nearest to the line. The most of all capsules counts, times the caster's own opacity.
+and a capsule the most of three: the balls at its two marks, and the one at the point of its axis that is nearest to the line. That times the caster's own opacity is what it takes of what the other capsules leave: with the most of them instead, a notch lies in the shadow of one limb wherever two of its capsules meet, which a flat style shows.
 
 - **[binding] It has no jumps**, as the place, the lamp or the marks move, or a radius grows from nothing. That is why the balls at the marks count too: where a limb turns through the way to the lamp, the nearest point of its axis leaps from one end to the other. And why the share goes to 0 with `|A - P|`: where two parts meet, a place lies in the other's body, and the shadow there has to begin at nothing.
+- `spread` makes an edge softer the farther it lies from what throws it, as a flame's size does: crisp where an arm lies on the coat, soft at the far end, where the balls of one arm would else show as fingers.
 - What the lamp is about to touch lets it by (`free`), and by itself: the hand that holds a flame would else darken the whole man, since every line to the lamp ends in it. It is asked of each ball, so the elbow of the same arm goes on casting. (It takes the place of `shadowed` going down as an arm reaches, which an author would have had to think of.)
 - **[binding] The line is taken into the caster's own coordinates**, its heights divided by the capsule's flattening, since its bodies are round there: exact for a caster or a part that is squashed or turned by its scale. `w` goes across by sqrt |A|; `way` is measured in the part's drawing.
 - **[binding]** Lengths are the form's, as its marks' radii are, not pixels, so 1080p and 4K show the same shadow, each edge smoothed at its own size.
@@ -95,7 +96,7 @@ and a capsule the most of three: the balls at its two marks, and the one at the 
 
 ```
 FormPaint   + casters:[FormCaster];
-            + shadow_reach:double; shadow_softness:double; shadow_lift:double;     // lengths of the form's space, so not the lamp's; a reach of 0 has no end
+            + shadow_reach:double; shadow_softness:double; shadow_lift:double; shadow_spread:double;     // lengths of the form's space, so not the lamp's; a reach of 0 has no end
 FormCaster    node:uint;                    // a node of 2D: where the caster lies, and how much of it there is
               form:uint = none;             // the Form that casts, in that node's coordinates; without one, that of the node's paint as it is now drawn
               raise:double;                 // how far it stands over this part's plane, added to its marks, in the part's units
