@@ -2,6 +2,9 @@
 // A guard and not #pragma once: a kernel may meet it under two paths.
 #ifndef PALLADION_SURFACE_IMAGE
 #define PALLADION_SURFACE_IMAGE
+#ifndef PER_PIXEL  // [ForceInline] where a call is a cost (tile_draw.slang)
+#define PER_PIXEL
+#endif
 struct SurfaceImage {
     float3 u;            // times (u, v, 1), the place on the image from its left edge to its right
     float strength;       // of a Cut the threshold
@@ -10,6 +13,6 @@ struct SurfaceImage {
     DescriptorHandle<Texture2D<float4>> image;
     DescriptorHandle<SamplerState> sampler;
 };
-float2 imageAt(SurfaceImage m, float2 uv) { return float2(dot(m.u.xy, uv) + m.u.z, dot(m.v.xy, uv) + m.v.z); }
-float2 texelsOf(SurfaceImage m) { return float2((m.bits >> 2 & 16383u) + 1u, (m.bits >> 16 & 16383u) + 1u); }
+PER_PIXEL float2 imageAt(SurfaceImage m, float2 uv) { return float2(dot(m.u.xy, uv) + m.u.z, dot(m.v.xy, uv) + m.v.z); }
+PER_PIXEL float2 texelsOf(SurfaceImage m) { return float2((m.bits >> 2 & 16383u) + 1u, (m.bits >> 16 & 16383u) + 1u); }
 #endif

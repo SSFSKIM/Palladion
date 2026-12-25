@@ -169,6 +169,11 @@ struct Paint {
   std::array<double, 6> from_rest{1, 0, 0, 1, 0, 0};
   std::shared_ptr<const Field> field;
   std::shared_ptr<const Form> form;
+  // A Linear's and a Radial's: how strongly `image`, all of whose alpha is 1, breaks up each way from one stop to the next, from
+  // 0 to 1: at each point by g, the mean of its three colours, read smoothed. A share f of the way, after the spread, counts as 1/2 + (f - 1/2 + s (g - 1/2)) / (1 - s), kept in [0, 1]; for s = 1 as
+  // the nearer of 0 and 1. `to_gradient` then leads to the drawing's coordinates and `from_rest` on, with a net or without,
+  // and `to_image` to the image from the rest, or from the drawing's coordinates without a net.
+  double grain = 0;
   // A Field's grain and a Form's strokes, if any: `image`, all of whose alpha is 1, read smoothed, once for a picture's own
   // pixel at its centre. This leads to its pixels from the drawing's coordinates, a Form's from the rest.
   std::array<double, 6> to_image{1, 0, 0, 1, 0, 0};
@@ -207,6 +212,38 @@ struct Group {
   bool operator==(const Group&) const = default;
 };
 
+/// How a fill ends at its outline (package.fbs Edge). About a point lies a disc as wide as the edge is there, and of its kernel
+/// (1 - r^2)^2, r going from 0 to 1, a share is inside the outline, by its rule. Without stops and a grain that is what
+/// the fill's alpha counts. t, from -1/2 to 1/2, is the depth at which a straight outline would show the share, -1/2 for all
+/// of it. A grain takes t to (t + s (g - 1/2)) / (1 - s), held to those two, for s = 1 to the nearer of them; a t that is
+/// one of them stays. The share is then that of a straight outline at t. With stops their colour and alpha at
+/// (t - from) / (to - from) are what the fill's are multiplied by, channel by channel, and the share doesn't count. Past t = 1/2 there is nothing.
+/// All of it is said in the coordinates in which the disc is round, those of the picture it was made for.
+struct SoftEdge {
+  Region outline;    // a fill's
+  double softness = 0;  // how wide the edge is, at a place its share of that, elsewhere of the places' mean, each counting 1 / distance^2
+  struct Place {
+    P2 at;
+    double share = 1;
+    bool operator==(const Place&) const = default;
+  };
+  std::vector<Place> places;  // none: as wide everywhere
+  std::vector<Paint::Stop> stops;
+  Paint::Space space = Paint::Space::Encoded;
+  bool premultiplied = false;
+  double from = -0.5, to = 0.5;
+  double grain = 0;  // s
+  std::shared_ptr<const Pixels> image;
+  std::array<Paint::Spread, 2> wrap{};
+  std::shared_ptr<const Net> net;                   // of the grain alone
+  std::array<double, 6> to_image{1, 0, 0, 1, 0, 0};  // from the rest, or without a net from the edge's own coordinates
+  bool operator==(const SoftEdge& o) const {
+    return std::tie(outline, softness, places, stops, space, premultiplied, from, to, grain, wrap, to_image) ==
+               std::tie(o.outline, o.softness, o.places, o.stops, o.space, o.premultiplied, o.from, o.to, o.grain, o.wrap, o.to_image) &&
+           alike(image, o.image) && alike(net, o.net);
+  }
+};
+
 struct Draw {
   std::uint32_t node = 0;
   std::uint32_t region = 0;
@@ -214,7 +251,12 @@ struct Draw {
   Paint paint;
   double alpha = 1;                  // FillOpacity or StrokeOpacity, times the inherited Opacity
   std::vector<std::uint32_t> clips;  // regions; it shows where all of them cover
-  bool operator==(const Draw&) const = default;
+  std::shared_ptr<const SoftEdge> edge;               // null: it ends where its region does. Else that covers all that the edge reaches
+  std::array<double, 6> to_edge{1, 0, 0, 1, 0, 0};    // from the picture's coordinates to the edge's
+  bool operator==(const Draw& o) const {
+    return std::tie(node, region, group, paint, alpha, clips, to_edge) == std::tie(o.node, o.region, o.group, o.paint, o.alpha, o.clips, o.to_edge) &&
+           alike(edge, o.edge);
+  }
 };
 
 struct Picture {
@@ -233,7 +275,7 @@ struct Picture {
 
 inline bool Paint::operator==(const Paint& o) const {
   const auto rest = [](const Paint& p) {
-    return std::tie(p.kind, p.color, p.stops, p.spread, p.space, p.premultiplied, p.to_gradient, p.from_rest, p.to_image, p.from, p.to, p.sigma, p.fade, p.bright,
+    return std::tie(p.kind, p.color, p.stops, p.spread, p.space, p.premultiplied, p.to_gradient, p.from_rest, p.to_image, p.from, p.to, p.sigma, p.fade, p.bright, p.grain,
                     p.tinted, p.inverse, p.pixelated, p.pointwise, p.wrap);
   };
   return rest(*this) == rest(o) && alike(source, o.source) && alike(net, o.net) && alike(image, o.image) && alike(field, o.field) && alike(form, o.form);

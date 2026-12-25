@@ -56,14 +56,12 @@ struct Mirror {  // LitMirror there
 struct Lit {
   Bytes camera = 0;
   U lamps = 0, kinds = 0;
-  float depth[2]{};
   Surfaces surfaces;
   LampShares shares;
   Round around;
   U material_room = 0, pad = 0;                 // records of the next
   Bytes material_rest = 0, material_first = 0;  // an address, a handle
   Mirror mirror;
-  U pads[2]{};
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces)
@@ -164,9 +162,6 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   lit.camera = camera, lit.lamps = f.view3d.lights;
   if (has_panel(*f.source->scene3)) lit.kinds |= 1u << light::kRectangle;
   if (!f.view3d.around.empty()) lit.kinds |= 1u << light::kSky;
-  const auto& cameras = f.source->view->steps;
-  const auto& eye = cameras[std::min<std::size_t>(c.nodes.front()->params[2].u, cameras.size() - 1)];
-  std::ranges::copy(raster_depth(eye), lit.depth);
   const auto& in = c.nodes.front()->inputs;
   const auto surfaces = [&](U port, U k) {
     return Surfaces{e.address(use(port, k, SurfacesRest)), e.handle(use(port, k, SurfacesK)), e.handle(use(port, k, SurfacesS)), e.handle(use(port, k, SurfacesMore))};

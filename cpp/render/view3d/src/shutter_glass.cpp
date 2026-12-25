@@ -27,7 +27,7 @@ using namespace shutter_step;
 using enum gpu::Access;
 
 constexpr U kSolid = lit_step::FrontAround + 1, kOpen = kSolid + 1;  // the ports after lit_step's
-enum LitComponent : U { Ow, S, Edge, Depth, Store };  // graph::kY10's
+enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 constexpr U kGlass = id_step::kSlots, kLayer = kGlass + glass_step::kSlots, kSlots = kLayer + 1;
 constexpr glass_step::Own kOwn{kGlass, 0, 1, id_step::kIds, raster_step::kDepth, raster_step::kMeshes, id_step::kAddresses};
 enum Pass : U { Addresses, Solid, ClearHeads, InitPools, ClearTiles, ClearLayer, Build, Route, Arguments, Layer, Resolve, Report, kPasses };
@@ -252,7 +252,7 @@ void register_shutter_glass(Registry& r) {
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
-  i.forms = {kGlassForm, "", {surface_forms(), {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kMirrorForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kY10}, {kOpenForm, kShutterForm}}};
+  i.forms = {kGlassForm, "", {surface_forms(), {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kMirrorForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kStoredView}, {kOpenForm, kShutterForm}}};
   auto& x = i.exec;
   const auto motion = shaders::view_motion(), refs = regions::shaders::shutter_given();
   x.modules = {shaders::addresses(), shaders::view_ids(), motion, refs, shaders::view_open()};
