@@ -64,7 +64,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"NodeKind",
        {"NONE", "Group", "FlexContainer", "GridContainer", "Tracker", "Camera", "Light", "Surface", "Path2D", "Text", "Equation", "Glyph",
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
-        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "SampledField",
+        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "SampledField", "Density",
         "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode"}},  // refused
       {"PropertyId",
        {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "LightColor",
@@ -74,7 +74,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "ZIndex", "FillColor", "FillOpacity", "StrokeColor", "StrokeOpacity", "StrokeWidth", "Value", "StrokeScale", "TrimStart", "TrimEnd",
         "DashOffset", "MorphProgress", "Geometry", "Choice", "PaintRank", "StopOffset", "GradientFrom", "GradientTo", "BlurSigma",
         "ShaderElement", "ShaderReach", "Order", "FieldOffset", "FieldSoftness", "FieldWeight", "FormMelt", "LampReach", "LightGain", "LightAt",
-        "LightSoftness", "WorldChoice", "Distance", "Brightness", "EdgeSoftness", "Grain", "SampleTime"}},
+        "LightSoftness", "WorldChoice", "Distance", "Brightness", "EdgeSoftness", "Grain", "SampleTime", "Strength"}},
   };
   for (const auto& [name, names] : known) EXPECT_EQ(values(name), names) << name;
 }

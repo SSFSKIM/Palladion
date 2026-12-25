@@ -404,6 +404,7 @@ const std::map<std::string, std::string>& may_leave_out() {
       {"curve-in-space", "lines in the world that face the viewer"},
       {"surface-lines", "surfaces with lines of constant u and v"},
       {"frame-effect", "shaders over the whole frame"},
+      {"air", "light and mist in the air"},
   };
   return kinds;
 }
@@ -622,6 +623,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         break;
       }
       case schema::NodeKind::Copies: refuse("copies of what stands below it, for the rows of a table"); break;
+      case schema::NodeKind::Density: refuse("air"); break;
       default: refuse("node of a kind this renderer does not know");
     }
   }
