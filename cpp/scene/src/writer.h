@@ -491,6 +491,7 @@ class Writer {
   Rows3 rows3(const Scene& sc, std::uint32_t copies) const;
   /// Node i's transform in the space of `above`, one of its ancestors or itself: the locals between, never an inverse.
   eval::Mat4 below(const Scene& sc, std::uint32_t i, std::uint32_t above) const;
+  bool sees_sky(const Scene&) const;  // whether the camera does, a picture
   std::shared_ptr<Copied> copied(std::uint32_t i, const Rows3& rows) const;  // without its places and matrices
   /// The kernel's parameters of node i at scene `sc`, appended to `out`.
   void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const;
@@ -599,6 +600,11 @@ class Writer {
     std::vector<float> params;
   };
   std::vector<Kernel3> kernels3_;
+  struct Shape3 {  // likewise of one whose points are data over time: where it stands along its samples
+    std::uint32_t node = 0, run = 0, draw = 0;
+    std::vector<double> along;
+  };
+  std::vector<Shape3> shapes3_;
   std::vector<Rows3> rows3_;  // of the frame's own draws
   struct Copied3 {
     std::uint32_t node = 0, run = 0, draw = 0, rows = 0;  // rows: in rows3_
@@ -618,6 +624,11 @@ class Writer {
   float exposure_ = 0;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening
   bool effects_finite_ = true;
+  struct Sky3 {
+    double reach;  // half the side of the box that shows the sky's picture, about the camera's place
+    Vec3d at;
+  };
+  std::vector<Sky3> sky3_;  // by step, of a frame whose camera sees one
   std::optional<eval::LightSteps> light_;  // a frame that shows3_: its light, step by step
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
   std::vector<std::uint32_t> chain_;  // exact_values' scratch: a node and its ancestors below the group

@@ -181,6 +181,7 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
       (a.geometry.first != b.geometry.first || a.geometry.last != b.geometry.last || a.geometry.head != b.geometry.head ||
        !same(a.geometry.head_point, b.geometry.head_point) || !same(a.geometry.window_bounds, b.geometry.window_bounds)))
     return "trail";
+  if (!same(a.geometry.along, b.geometry.along)) return "samples";
   if (!same(a.local_bounds, b.local_bounds) || !same(a.bounds, b.bounds)) return "bounds";
   return {};
 }
@@ -343,6 +344,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     if (x.geometry.kind != y.geometry.kind || x.geometry.resource != y.geometry.resource ||
         !x.geometry.path != !y.geometry.path)
       return at + "geometry";
+    if (!same(x.geometry.along, y.geometry.along)) return at + "samples";
     if (x.geometry.kind == eval::NodeGeometry::Kind::Trail &&  // C3 V7: the range, its head and window by bits
         (x.geometry.first != y.geometry.first || x.geometry.last != y.geometry.last ||
          x.geometry.head != y.geometry.head || !bits(x.geometry.head_point, y.geometry.head_point) ||
@@ -1119,6 +1121,8 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
           ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
       for (const FillValue& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
+      if (d->scene3->picture)
+        for (const PictureValue& v : d->scene3->picture->value.values) ok = ok && ir::finite_light(v);
       for (const Scene3::Placed& p : d->scene3->runs)
         for (std::size_t k = 0; p.run->shaded && k < p.run->draws.size(); ++k) {
           const Draw3& x = p.run->draws[k];
@@ -1130,7 +1134,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         }
       ok = ok && w.effects_finite() && w.overlay_finite() && w.cards_finite();  // every 2D record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
-        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a gradient, a picture as paint (its place, its blur or what it shows) or a glow's or a mist's colour or strength is not finite, or a shader's value or reach is no number");
+        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a light, a gradient, a picture as paint (its place, its blur or what it shows) or a glow's or a mist's colour or strength is not finite, or a shader's value or reach is no number");
       } else if (!ok) {
         const std::vector<std::uint8_t> bytes = to_snapshot(*d);
         const ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter.steps, ir::producer_snapshot_checks());

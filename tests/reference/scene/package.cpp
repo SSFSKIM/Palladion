@@ -544,6 +544,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       }
       case schema::NodeKind::Light: {
         const schema::Light& light = *node.kind_as_Light();
+        if (light.picture()) refuse("picture as the sky");
         const Vec color = vec(e[PropertyId::LightColor]);
         const double strength = e[PropertyId::Illuminance][0];
         Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows()};
@@ -622,6 +623,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         break;
       }
       case schema::NodeKind::Copies: refuse("copies of what stands below it, for the rows of a table"); break;
+      case schema::NodeKind::Density: refuse("light and mist in the air"); break;
       default: refuse("node of a kind this renderer does not know");
     }
   }

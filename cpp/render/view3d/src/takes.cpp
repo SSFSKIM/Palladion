@@ -5,6 +5,7 @@
 #include <cstring>
 #include <stdexcept>
 
+#include "palladion/render/shapes/faces.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/encoder.h"
 
@@ -96,6 +97,10 @@ void FrameData::put_ray_images(U draw, std::byte* to) const {
       const Mesh mesh = this->mesh(draw);
       last.mesh = residents()->address(mesh.place);
       last.uv = m.uv_set ? mesh.skin.uv2 : mesh.skin.uv, last.indices = U(mesh.index_offset / 4);
+    } else if (d.kind == scene::Draw3::Kind::Shape) {
+      const std::uint32_t place = residence->faces.at(d.shape->mesh);
+      last.mesh = residents()->address(place), last.uv = shapes::faces_of(residents()->layout(place)).uv;
+      last.down = 1;  // no places there
     } else {
       const auto& domain = d.kernel.domain;
       last.across = d.kernel.u_samples, last.down = d.kernel.v_samples;

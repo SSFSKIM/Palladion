@@ -9,6 +9,7 @@
 #include "frame_keys.h"
 #include "loop_request.h"
 #include "mixed.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/ir/keys.h"
 #include "palladion/media/loop_sinks.h"
@@ -25,7 +26,7 @@ using namespace std::chrono_literals;
 class LoopPictures final : public PicturePath {
  public:
   explicit LoopPictures(const PictureAsk& a)
-      : mixed_(a.mixed), by_(a.q, a.job, a.settings, LoopRequest::For::Pictures, a.laps) {
+      : mixed_(a.mixed), blobs_(jobs::blobs_at(a.q.roots.blobs)), by_(a.q, a.job, a.settings, LoopRequest::For::Pictures, a.laps) {
     if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
     for (const auto& p : a.packages) packages_.push_back({p.get(), {}, nullptr});
     for (std::size_t i = 0; i < std::min(packages_.size(), a.files.size()); ++i) packages_[i].name = scene_name(a.files[i]);
@@ -81,7 +82,11 @@ class LoopPictures final : public PicturePath {
   // Opened at the first call.
   const std::shared_ptr<source::SceneWorkers>& scene(std::uint32_t package = 0) {
     auto& [of, name, scene] = packages_[package];
-    if (!scene) scene = std::make_shared<source::SceneWorkers>(opened_scene(*of), source::Brought{}, name);
+    if (!scene) {
+      source::Brought brings;
+      brings.blobs = blobs_;
+      scene = std::make_shared<source::SceneWorkers>(opened_scene(*of), std::move(brings), name);
+    }
     return scene;
   }
 
@@ -244,6 +249,7 @@ class LoopPictures final : public PicturePath {
   };
   std::vector<Of> packages_;
   const std::span<const W::MixedFrame> mixed_;  // PictureAsk's
+  const std::shared_ptr<const ir::Blobs> blobs_;
   LoopRequest by_;
   std::unique_lock<std::mutex> threads_{by_.g.threads_use, std::defer_lock};
   PictureMaker m_;

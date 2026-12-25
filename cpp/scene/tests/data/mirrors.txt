@@ -42,7 +42,7 @@
 # colour and strength vary beside their place.
 # N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
 frame_snapshot.cpp	8753d7866054c4771374ad4f76d79017
-static_path.cpp	32b710b321900c1ffd2a803621eaf6c6
+static_path.cpp	02fd46c9001ba77b988a2aec601b8252
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -83,6 +83,8 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # that they are for is in the memo's key.
 # C12-densities read (schema 53): a snapshot refuses a Density by name, whose colour and strength are read at the opening
 # (varies.cpp takes read_at_opening from there); the description's oracle alone holds the writer to one.
-run_geometry	ce5f7b40aacf754b13d8f1c56cb3ae68
+# C5 read (schema 62): a mesh whose points are given over time stands where its SampleTime says, a geometry property here as
+# there (program.h); it goes through no memo, and what a frame says of it is writer.cpp's shape_at.
+run_geometry	949abb1cbfac91b1024ea6ba73dfa225
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8
