@@ -87,11 +87,16 @@ class Check {
         if (!s || (s->point() != P::FrameEffect && s->point() != P::FrameFilter))
           add(ir::code("SHADER_INVALID"), of, "the scene's effect " + std::to_string(k) + " is " + name_of(comp_, of) +
                                                   (s ? s->point() == P::DataTexel ? ", which makes a texture; an effect is a FrameEffect or a FrameFilter"
+                                                                                   : s->point() == P::AlongRay ? ", which draws in space; an effect is a FrameEffect or a FrameFilter"
                                                                                    : ", which is a surface's material; an effect is a FrameEffect or a FrameFilter"
                                                      : ", which is no Shader"));
       }
     for (std::uint32_t i = 0; i < nodes_.size(); ++i)
       if (const S::Surface* s = nodes_.Get(i)->kind_as_Surface(); s && s->shader() != kNoNode) surface(i, *s);
+      else if (const S::Density* a = nodes_.Get(i)->kind_as_Density(); a && a->kind() == S::DensityKind::Shader) {
+        const S::Shader* of = a->shader() < nodes_.size() ? nodes_.Get(a->shader())->kind_as_Shader() : nullptr;
+        if (!of || of->point() != P::AlongRay) wrong(i, "is drawn by " + name_of(comp_, a->shader()) + (of ? ", whose type is no IAlongRay" : ", which is no Shader"));
+      }
     if (ok_) cycles();
     return ok_;
   }
