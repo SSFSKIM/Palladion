@@ -54,7 +54,7 @@ enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyA, KeyB, KeyRest };
 /// and the structures of all that is in the light's way (rays::Casters::Choice::blockers), of what moves of it and of what
 /// does not.
 inline constexpr char kSkyNow[] = "engine.sky_now";
-/// A frame's, in view3d::kAroundForm, for engine.lit3d. Inputs: its surfaces; the structure of all that is in the way; its
+/// A frame's, in view3d::kKnottedForm, for engine.lit3d. Inputs: its surfaces; the structure of all that is in the way; its
 /// key views' light; where something moves, a kSkyNow's, and the surfaces that this is of where they are not the first.
 inline constexpr char kSkyLight[] = "engine.sky_light";
 

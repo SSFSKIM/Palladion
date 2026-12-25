@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -36,7 +37,7 @@ struct PushKeep {
   A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, kept_k, kept_rest;
 };
 struct PushTake {
-  A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, from;
+  A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, from, knots;
 };
 struct From {  // a row of its pass's table
   A key_k[2], key_light[2], key_a[2], key_b[2], key_rest[2], now_k, now_more, now_light, now_a, now_b, now_others, now_rest;
@@ -53,7 +54,7 @@ constexpr U kOwnCount = 4, kOwnRest = 5;     // words of the latter
 constexpr U kKeptWords = 6;                  // of one of a key view's other surfaces
 
 // The nodes' own slots, in this order, and what else a pass uses.
-enum class Of : U { Values, Tiles, Own, Work, Edge, Report, Table, K, S, More, Others, Scene, Moving, Still, Light, OpenA, OpenB, Rest, KeptK, KeptRest, KeyViews, Now, Copies };
+enum class Of : U { Values, Tiles, Own, Work, Edge, Report, Table, K, S, More, Others, Scene, Moving, Still, Light, OpenA, OpenB, Rest, Knots, KeptK, KeptRest, KeyViews, Now, Copies };
 struct Used {
   Of what;
   gpu::Access access;
@@ -69,13 +70,16 @@ struct Step {
 };
 constexpr U kList = 1000;
 constexpr U kAsk = kList, kEdge = kList + 16, kNear = kList + 32, kMissing = kList + 32;  // the last of `own`
-constexpr U kKnots = 999;  // `over`: a group's side times how far the knots are apart
+constexpr U kKnots = 8 * view3d::kKnotsApart;  // `over`, of the knots
 
 enum class Form : U { Key, Moving, Frame };  // of a node: a key view, what moves in a view, a frame's view
 Form form_of(const NodeShape& n) { return n.inputs.size() > 2 ? Form::Frame : n.inputs[Scenes].size() > 1 ? Form::Moving : Form::Key; }
 Form form_of(const Node& n) { return n.inputs.size() > 2 ? Form::Frame : n.inputs[Scenes].size() > 1 ? Form::Moving : Form::Key; }
-U apart_of(const Node& n) { return std::min(2 * n.params[kDivide].u, 4u); }  // a frame's knots, in pixels
 U now_by(const Node& n) { return kNowBy * n.params[kDivide].u; }  // of a frame's and of what moves
+float fine_of() {  // trial
+  static const float v = std::getenv("SKYFINE") ? float(std::atof(std::getenv("SKYFINE"))) : .06f;
+  return v;
+}
 const char* name_of(Form f) { return f == Form::Key ? "key_light." : f == Form::Moving ? "sky_now." : "sky_light."; }
 
 using Uses = std::vector<Used>;
@@ -88,8 +92,9 @@ std::vector<Step> make(Form form) {
   const Uses seen{{Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}};
   const bool key = form == Form::Key;
   // The product as it is while the frame is worked on, for what reads it beside the rays.
-  const Uses has = key ? Uses{} : Uses{{Light, Read}, {OpenA, Read}, {OpenB, Read}, {Rest, Read}};
-  const Uses lent = key ? Uses{} : Uses{{Light, Read}, {Rest, Read}};  // of it what tells an edge
+  const Uses knots = form == Form::Frame ? Uses{{Knots, Read}} : Uses{};
+  const Uses has = key ? Uses{} : with(Uses{{Light, Read}, {OpenA, Read}, {OpenB, Read}, {Rest, Read}}, knots);
+  const Uses lent = key ? Uses{} : with(Uses{{Light, Read}, {Rest, Read}}, knots);  // of it what tells an edge
   const Uses opens{{OpenA, Write}, {OpenB, Write}};
   std::vector<Step> out;
   const auto clear = [&] {
@@ -107,7 +112,7 @@ std::vector<Step> make(Form form) {
     out.push_back({"down", down, Module::Rays, kEdge, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
   };
   const auto settle = [&] {
-    out.push_back({"settle", "csSettle", Module::Rays, kAsk, with(with(seen, opens), {{Tiles, Read, true}, {Work, Read}, {Light, ReadWrite}, {Rest, ReadWrite}})});
+    out.push_back({"settle", "csSettle", Module::Rays, kAsk, with(with(with(seen, opens), knots), {{Tiles, Read, true}, {Work, Read}, {Light, ReadWrite}, {Rest, ReadWrite}})});
   };
   clear();
   if (key) {
@@ -123,9 +128,9 @@ std::vector<Step> make(Form form) {
     ask("ask", "csAskMoved", "csAlone", "csOwnMoved", "csAcross", "csDown", {{Scene, Read}, {Of::Moving, Read}, {Still, Read}});
   } else {
     const Uses from{{Table, Read}, {KeyViews, Read}, {Of::Now, Read}, {Of::Copies, Read}}, written{{Light, ReadWrite}, {OpenA, ReadWrite}, {OpenB, ReadWrite}};
-    out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, Write}})});
-    out.push_back({"fill", "csFill", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Table, Read}})});
-    out.push_back({"missing", "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, Read}})});
+    out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, Write}, {Knots, Write}})});
+    out.push_back({"fill", "csFill", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Knots, ReadWrite}, {Table, Read}})});
+    out.push_back({"missing", "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, Read}, {Knots, Read}})});
     ask("ask", "csAskFresh", "csAlone", "csOwnFresh", "csAcross", "csDown", {{Scene, Read}});
   }
   settle();
@@ -166,6 +171,7 @@ SlotRef slot(Of what, bool key) {
     case Of::OpenA: return SlotRef::output(graph::Port::Main, key ? U(KeyA) : U(view3d::AroundA));
     case Of::OpenB: return SlotRef::output(graph::Port::Main, key ? U(KeyB) : U(view3d::AroundB));
     case Of::Rest: return SlotRef::output(graph::Port::Main, view3d::AroundRest);
+    case Of::Knots: return SlotRef::output(graph::Port::Main, view3d::AroundKnots);
     case Of::KeptK: return SlotRef::output(graph::Port::Main, KeyK);
     case Of::KeptRest: return SlotRef::output(graph::Port::Main, KeyRest);
     default: return SlotRef::own(U(what));
@@ -238,7 +244,9 @@ A key_pixels(const void* frame, const Node& n) { return A(key_size(frame, n)[0])
 A places(const SizeContext& c) { return (A(c.width) * c.height + 3) / 4 * 4; }
 std::vector<std::vector<A>> outputs(const SizeContext& c) {
   if (form_of(*c.nodes[0]) == Form::Key) return {{0, 0, 0, 0, (places(c) + kKeptWords * rest_room(c)) * 4}};
-  return {{0, 0, 0, rest_room(c) * view3d::kAroundBytes}};
+  std::vector<A> out{0, 0, 0, rest_room(c) * view3d::kAroundBytes};
+  if (form_of(*c.nodes[0]) == Form::Frame) out.push_back(view3d::knots_bytes(c.width, c.height));
+  return {out};
 }
 
 const view3d::FrameData& view_of(const void* frame) {
@@ -384,7 +392,7 @@ void record(RecordContext& c) {
       from.copies = address(SlotRef::input(Copied)), from.places = view3d::Copies::of_frame(c.frame, view_of(c.frame)).seen_at(n.params[kStep].u, then);
     }
     if (!row.bytes.empty()) std::memcpy(row.bytes.data(), &from, sizeof from);
-    p.take = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), row.address};
+    p.take = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), row.address, a(Of::Knots)};
     bytes = sizeof(PushTake);
   } else if (s.module == Module::Keep) {
     p.keep = {a(Of::Values), 0, 0, a(Of::Work), 0, a(Of::Others), 0, h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::KeptK), a(Of::KeptRest)};
@@ -393,6 +401,7 @@ void record(RecordContext& c) {
     p.rays = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::Scene), 0, 0};
     if (n.inputs[Scenes].size() > 1)
       p.rays.moving = handle(SlotRef::input(Scenes, first(Scenes, 1))), p.rays.still = handle(SlotRef::input(Scenes, first(Scenes, 2)));
+    if (form == Form::Frame) p.rays.still = a(Of::Knots);
     if (key) p.rays.light = p.rays.a = p.rays.b = p.rays.rest = 0;
     bytes = sizeof(Push);
   }
@@ -406,8 +415,7 @@ void record(RecordContext& c) {
       if (c.tmpl.uses[u].stages & gpu::kStageIndirect) sizes = c.uses[u].at(0);
     e->dispatchIndirect(pipeline, &p, bytes, sizes, s.over - kList);
   } else {
-    const U over = s.over == kKnots ? 8 * apart_of(n) : s.over;
-    e->dispatch(pipeline, &p, bytes, (c.width + over - 1) / over, (c.height + over - 1) / over);
+    e->dispatch(pipeline, &p, bytes, (c.width + s.over - 1) / s.over, (c.height + s.over - 1) / s.over);
   }
   e->end();
 }
@@ -460,7 +468,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
     return every(by, of, (of.width + by - 1) / by, (of.height + by - 1) / by);
   };
   if (form == Form::Moving) f.camera = less(f.camera), f.by = now_by(n), f.flags |= kParts;
-  if (form == Form::Frame) f.apart = apart_of(n);
+  if (form == Form::Frame) f.flags |= kKnotted, f.fine = fine_of();
   if (form == Form::Frame && !n.inputs[Now].empty()) f.now = place_of(less(camera(n.params[kFrom].u)));
   // A veil's light counts by its opacity, and so does what is wrong with it.
   const float opacity = form == Form::Key ? 1 : n.params[kOpacity].f[0];
@@ -755,7 +763,7 @@ void register_sky(Registry& r) {
       i.id = group_of(quality);
       i.classes = {gpu::DeviceClass::VulkanCore};
       i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-      i.forms = {key ? kKeyForm : view3d::kAroundForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}}};
+      i.forms = {key ? kKeyForm : form == Form::Frame ? view3d::kKnottedForm : view3d::kAroundForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}}};
       if (form == Form::Frame) i.forms.inputs.insert(i.forms.inputs.end(), {{kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kCopiesForm}});
       auto& x = i.exec;
       x.modules = modules;
