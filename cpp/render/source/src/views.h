@@ -7,6 +7,7 @@
 #include <memory>
 #include <vector>
 
+#include "palladion/render/regions/context.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::source {
@@ -24,5 +25,8 @@ PlacedViews place_views(std::shared_ptr<const scene::FrameDescription> frame, st
 
 /// The frame as a picture of a part of it: `size` of its units about `middle`, y up from its own middle.
 std::shared_ptr<const scene::FrameDescription> part_of(const scene::FrameDescription& frame, const scene::Vec2& middle, const scene::Vec2& size);
+
+/// A flat picture's context beside one of a frame in 3D: drawn by that one's settings, its shutter too, in its own size.
+std::shared_ptr<const regions::FrameContext> through_shutter(const std::shared_ptr<const regions::FrameContext>& flat, const schema::PresetSettingsT& settings);
 
 }  // namespace palladion::render::source

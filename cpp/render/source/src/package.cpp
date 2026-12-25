@@ -735,13 +735,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       std::vector<std::shared_ptr<const loop::ResidentSet>> all{result->residents};
       for (const auto& v : views) {
         for (const auto& c : v->contexts) {
-          if (c->settings.shutter_steps == settings.shutter_steps) {
-            result->contexts.push_back(c);
-            continue;
-          }
-          auto through = c->settings;
-          through.shutter_steps = settings.shutter_steps, through.shutter_angle = settings.shutter_angle;
-          result->contexts.push_back(std::make_shared<const regions::FrameContext>(c->description, through, c->resources, c->producers, regions::Footprint{}, true));
+          result->contexts.push_back(c->settings.shutter_steps == settings.shutter_steps ? c : through_shutter(c, settings));
         }
         result->others.insert(v->others.begin(), v->others.end());
         all.push_back(v->residents);

@@ -147,4 +147,10 @@ PlacedViews place_views(std::shared_ptr<const scene::FrameDescription> frame, st
   return out;
 }
 
+std::shared_ptr<const regions::FrameContext> through_shutter(const std::shared_ptr<const regions::FrameContext>& flat, const schema::PresetSettingsT& settings) {
+  auto through = settings;
+  through.output_width = flat->settings.output_width, through.output_height = flat->settings.output_height;
+  return std::make_shared<const regions::FrameContext>(flat->description, through, flat->resources, flat->producers, regions::Footprint{}, true);
+}
+
 }  // namespace palladion::render::source

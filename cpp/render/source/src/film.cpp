@@ -7,6 +7,7 @@
 #include "palladion/render/loop/mix.h"
 #include "palladion/render/regions/context.h"
 #include "planned.h"
+#include "views.h"
 
 namespace palladion::render::source {
 
@@ -190,7 +191,7 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, const std::
   graph::GraphBuilder b(*with_.registry);
   std::array<graph::Input, 2> pictures{graph::Input::absent(), graph::Input::absent()};
   std::vector<std::shared_ptr<const loop::ResidentSet>> residents;
-  std::array<bool, 2> flat{};  // by context: nothing of it is in 3D
+  std::vector<bool> flat;  // by context: nothing of it is in 3D
   for (const int side : {0, 1}) {
     const std::optional<Mix::Frame>& shown = side ? m.second : m.first;
     if (!shown) continue;
@@ -201,8 +202,8 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, const std::
       continue;  // the second is described all the same: its shot is let go of after its last frame
     }
     pictures[side] = graph::Input::of(b.graft(*frame->graph, std::uint32_t(out->contexts.size())));
-    flat[out->contexts.size()] = frame->preset != nullptr;
-    out->contexts.push_back(frame->contexts.at(0));
+    out->contexts.insert(out->contexts.end(), frame->contexts.begin(), frame->contexts.end());  // its own, and those of the views in it
+    flat.resize(out->contexts.size(), frame->preset != nullptr);
     // By the nodes' hashes, which a graft keeps; a node that both have is one, made from either's.
     out->others.insert(frame->others.begin(), frame->others.end());
     // Two pictures are sized as a pair. Their views are drawn in turn, and the pool of see-through layers is one memory for
@@ -227,9 +228,7 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, const std::
   const std::size_t shown = out->contexts.size();
   if (with_.flat && std::size_t(std::ranges::count(flat, true)) == shown) out->preset = with_.flat;
   for (std::size_t i = 0; i < shown && !out->preset; ++i)
-    if (const regions::FrameContext& c = *out->contexts[i]; flat[i])
-      out->contexts[i] = std::make_shared<const regions::FrameContext>(c.description, *with_.preset->table.settings, c.resources,
-                                                                       c.producers, regions::Footprint{}, true);
+    if (flat[i]) out->contexts[i] = through_shutter(out->contexts[i], *with_.preset->table.settings);
   out->refusal = plan_into(*out, b.build(), *plans_, out->preset ? *out->preset : *with_.preset, *with_.registry);
   if (!out->refusal.empty()) out->refusal = out->name + ": " + out->refusal;
   return out;
