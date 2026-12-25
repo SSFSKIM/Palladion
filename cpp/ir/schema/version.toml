@@ -55,4 +55,4 @@
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 # 61: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
 version = 61
-fingerprint = "5c01e6f5ed8507844ad946f8977fdbe1ae0b0fc6f400638c99f79791aa0c311d"
+fingerprint = "4edc672c2c670464325ad8a853adfb6a912c027492363fff5c685f3d1fd7320f"
