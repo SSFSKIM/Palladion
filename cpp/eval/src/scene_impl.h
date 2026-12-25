@@ -490,6 +490,8 @@ struct NodePrep : SourcePrep {
   };
   std::shared_ptr<const ColorByPrep> color_by;
   bool vertex_colors = false;  // its mesh has a colour at each vertex
+  /// Of a surface: it lets light through where its shader or a copy's row says so, which no ray asks, so it throws no shadow.
+  bool lets_through = false;
   /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
   struct LinesPrep {
     std::uint32_t u = 0, v = 0;

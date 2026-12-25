@@ -45,12 +45,16 @@ graph::Judgement judge(U views, std::span<const std::byte> report, bool samples 
 /// The pipelines: a mesh's and a card's fragments, the arguments', then a queue's each: four classes and the short lists.
 inline constexpr U kPipelines = 9;  // and last the films'
 using ExecPipeline = graph::PipelineDesc;
-std::vector<ExecPipeline> pipelines(bool lit = false);
-std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit = false);
+/// `materials`: of a lit layer whose surfaces may wear a package's material.
+std::vector<ExecPipeline> pipelines(bool lit = false, bool materials = false);
+std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit = false, bool materials = false);
 
 void record_clear(graph::RecordContext&), record_initialize(graph::RecordContext&), record_report(graph::RecordContext&);
 /// `meshes`: of pipelines()' first, `cards` the second.
 void record_build(graph::RecordContext&, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target&, bool blended, bool lit = false);
+/// All of a view's see-through surfaces, for a node with a raster of its own: what it pushes but for the table, and the pass's use
+/// that its surfaces begin at (the surfaces' products, once each). False where something cannot be pinned: the recording is refused.
+bool draw(graph::RecordContext&, gpu::PassEncoder&, const raster_step::Pipelines&, const abi::Raster&, U first, U step);
 /// With pipelines()' last.
 void record_films(graph::RecordContext&, const raster_step::Pipelines&, U view, U step, const raster_step::Target&, bool blended);
 void record_arguments(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view);

@@ -4,6 +4,7 @@
 #include "surfaces.slang"
 #include "light/lamps.slang"
 #include "shadows/arrives.slang"
+#include "through.slang"
 // VIEW_AROUND: a kernel of a frame with light from all round, which is apart so that another frame's pays nothing for it.
 #if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH) || defined(VIEW_PAINTED)
 #define VIEW_ALL_ROUND
@@ -30,6 +31,9 @@ struct Lit {
     uint materialRoom, pad0;  // records of the next
     uint4* materialRest;    // the records of the surfaces that wear a package's material, by Surface::index and by the pixel
     DescriptorHandle<Texture2D<uint4>> materialFirst;
+    uint* throughHeads;     // and those of the see-through fragments that wear one (through.slang): the pixels' heads, the lists'
+    ThroughEntry* throughEntries;  // entries and
+    uint4* throughLooks;    // a record for each
 };
 #ifdef VIEW_ALL_ROUND
 Round allArrives(float up) {
@@ -63,6 +67,9 @@ struct FrontLit {
 };
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
+// Before that, for the kernel that says what arrives at see-through painted surfaces alone: a Lit for each class, whose surfaces
+// and what arrives are the front's.
+Lit* litOfFront(Lit* lit, uint glass) { return (Lit*)frontOf(lit) - (2u - glass); }
 static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle;
 
 interface IArriving {

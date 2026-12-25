@@ -25,7 +25,7 @@ struct Draw {
     uint firstStep;   // its first Step
     Chunk chunk;      // the first one's, with all its triangles
     uint chunks;      // each copy's
-    uint own[4];      // of the first row, words in `values`: its colour, metalness, roughness, emission; kNone: it is the look's
+    uint own[5];      // of the first row, words in `values`: its colour, metalness, roughness, emission, opacity; kNone: it is the look's
     uint params, paramCount;  // what its shader is called with by the row, among the Params
     Look look;
 };
@@ -81,7 +81,7 @@ void rowOf(Draw d, uint step, uint row, out float4 r[3]) {
 // next frame, and is not drawn before.
 bool looked(Draw d, uint row) {
     bool all = true;
-    for (uint k = 0; k < 4; ++k)
+    for (uint k = 0; k < 5; ++k)
         for (uint j = 0; d.own[k] != kNone && j < (k % 3 == 0 ? 3 : 1); ++j)
             all = all && (asuint(d.values[d.own[k] + (k % 3 == 0 ? 3 * row + j : row)]) & 0x7F800000u) != 0x7F800000u;
     for (uint k = 0; k < d.paramCount; ++k) {
@@ -230,6 +230,7 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         }
         if (d.own[1] != kNone) look.params[0] = d.values[d.own[1] + row];
         if (d.own[2] != kNone) look.emission[3] = d.values[d.own[2] + row];
+        if (d.own[4] != kNone) look.base[3] *= saturate(d.values[d.own[4] + row]);
         ((Look*)(gPush.out + head.looksAt))[place] = look;
     }
     if (head.ownStride != 0) {

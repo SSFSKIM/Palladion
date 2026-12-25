@@ -85,6 +85,17 @@ struct Painter : IPaintedSurface {
         return good ? shown(p.ink) : shown(float3(1.0, 0.0, 1.0));
     }
 };
+struct Veil : ISurfaceMaterial {
+    struct Params { float3 base; float metal, rough, share; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(p.base, p.metal, p.rough).withOpacity(p.share); }
+};
+struct Flat : IPaintedSurface {
+    struct Params { float3 ink; float share; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.ink).withOpacity(p.share); }
+};
 struct Glows : IPaintedSurface {
     struct Params { float3 light; };
     static const uint reads = 0u;
@@ -152,6 +163,7 @@ struct Ask {
   U steps = 1, frames = 1;
   std::uint64_t dispatch_ns = 0;
   std::function<void(eval::test::Package&, U hills, U card)> more = {};
+  bool two_views = false;  // a frame of several steps is blurred from two views of it
 };
 
 std::vector<std::uint8_t> card_mesh() {
@@ -241,7 +253,7 @@ class Materials : public ::testing::Test {
     ASSERT_TRUE(scene);
     const auto workers = std::make_shared<SceneWorkers>(scene);
     Parts parts;
-    parts.rays = device->facts().rays.enabled;
+    parts.rays = device->facts().rays.enabled, parts.two_views = ask.two_views;
     auto registry = make_registry(device->deviceClass(), parts);
     if (workers->brought.shaders) registry = add_shaders(*registry, workers->brought.shaders);
     const auto preset = make_preset("preview", *registry, *device, [&](schema::PresetT& p) {
@@ -260,7 +272,7 @@ class Materials : public ::testing::Test {
     job.registry = registry, job.preset = preset;
     job.pipelines = begin_pipelines(*registry, *preset, *device);
     job.renderEpoch = render_epoch({}, *registry, *device);
-    const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents());
+    const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, ask.two_views});
     job.spec.id = 1;
     job.spec.streams.push_back({source->positions(), 0});
     job.source = source;
@@ -449,7 +461,8 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
 /// its own. `told`: of the material that holds every part of its point against those numbers, or of one of constants.
 struct Swarm : eval::test::Rows {
   static constexpr U kRows = 12;
-  bool copies = true, told = false, moves = false;
+  bool copies = true, told = false, moves = false, clear = false;  // clear: each as much as its row says
+  static double share(U k) { return 0.3 + 0.05 * k; }
   static double angle(U k) { return 0.5 * k; }
   static double size(U k) { return 0.2 + 0.01 * k; }
   static std::vector<double> at(U k) { return {-3.3 + 1.32 * (k % 6), k < 6 ? 0.8 : -0.8, 0.05 * k}; }
@@ -523,7 +536,14 @@ struct Swarm : eval::test::Rows {
         while (out.size() < 4) out.push_back(b.constant(0).id);
         return eval::test::expr(out);
       });
-      pkg->composition->nodes[card(n)]->kind.AsSurface()->shader = shader;
+      const U of = card(n);
+      pkg->composition->nodes[of]->kind.AsSurface()->shader = shader;
+      if (clear) {
+        std::vector<float> all;
+        for (U k = 0; k < kRows; ++k) all.push_back(float(share(k)));
+        constants(rows, "share", Kind::Number, 1, all);
+        base(of, P::Opacity, eval::test::expr({b.column(reads(rows, 7, 0)).id}));
+      }
     } else {
       const U all = group();
       drift(all);
@@ -537,6 +557,7 @@ struct Swarm : eval::test::Rows {
         pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
         base(n, P::Translation, constant(at(k))), base(n, P::Scale, constant({size(k), size(k), size(k)}));
         base(n, P::Rotation, constant({0, 0, std::sin(angle(k) / 2), std::cos(angle(k) / 2)}));
+        if (clear) base(n, P::Opacity, constant({share(k)})), pkg->composition->nodes[n]->kind.AsSurface()->casts_shadows = false;
       }
     }
     ir::Diagnostics d;
@@ -576,6 +597,20 @@ TEST_F(Materials, ACopyWearsTheMaterialWithItsRowsNumbers) {
     }
 }
 
+TEST_F(Materials, ACopyLetsAsMuchLightThroughAsItsRowSays) {
+  for (const bool moves : {false, true}) {
+    const Ask ask{.steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u, .two_views = moves};
+    Pictures copies, nodes, solid;
+    Swarm of_rows, of_nodes, opaque;
+    of_rows.clear = of_nodes.clear = true, of_rows.moves = of_nodes.moves = opaque.moves = moves, of_nodes.copies = false;
+    ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(ask.frames), ask, copies));
+    ASSERT_NO_FATAL_FAILURE(draw(of_nodes.open(ask.frames), ask, nodes));
+    ASSERT_NO_FATAL_FAILURE(draw(opaque.open(ask.frames), ask, solid));
+    expect_near(copies, nodes);
+    EXPECT_GT(apart(copies.at(0), solid.at(0)).second, copies.at(0).size() / 50);
+  }
+}
+
 TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfItsVertices) {
   const auto dress = [](const std::string& type) {
     return [=](eval::test::Package& s, U, U card) {
@@ -591,11 +626,106 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfItsVertices) {
   expect_alike(told, same);
 }
 
-TEST_F(Materials, ASurfaceThatLetsLightThroughIsRefusedByName) {
-  Pictures none;
-  std::string why;
-  ASSERT_NO_FATAL_FAILURE(draw({.by = By::Same, .more = [](eval::test::Package& s, U hills, U) { s.base(hills, P::Opacity, constant({0.5})); }}, none, &why));
-  EXPECT_NE(why.find("lets light through there (its opacity is 0.5)"), why.npos) << why;
+// ---- What lets light through -------------------------------------------------------------------------------------------
+
+/// The hills and the card in front of one another, both let light through: by the engine's own opacity over their own look or
+/// over a shader's, or by what the shader answers.
+enum class Clear { Own, Faded, Answered };
+Ask clear(Clear how, const Ask& like = {}) {
+  Ask ask = like;
+  ask.by = how == Clear::Own ? By::Own : By::Same;
+  ask.more = [how](eval::test::Package& s, U hills, U card) {
+    const auto& nodes = s.pkg->composition->nodes;
+    // Nearer, so that the card covers a part of the hills.
+    std::erase_if(nodes[card]->properties, [](const auto& p) { return p->id == P::Scale; });
+    s.base(card, P::Scale, constant({1.1, 1.1, 1.1}));
+    for (const U n : {hills, card}) {
+      if (how != Clear::Answered) {
+        s.base(n, P::Opacity, constant({0.5}));
+        continue;
+      }
+      auto& of = *nodes[nodes[n]->kind.AsSurface()->shader]->kind.AsShader();
+      of.type_name = "Veil";
+      s.shader_value(nodes[n]->kind.AsSurface()->shader, "share", {0.5});
+    }
+    for (const auto& n : nodes)
+      if (auto* light = n->kind.AsLight()) light->casts_shadows = false;  // one of the three throws none
+  };
+  return ask;
+}
+
+TEST_F(Materials, WhatLetsLightThroughIsTheEnginesOwn) {
+  for (const bool moves : {false, true})
+    for (const bool two_views : {false, true}) {
+      if (two_views && !moves) continue;
+      const Ask like{.moves = moves, .steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u, .two_views = two_views};
+      SCOPED_TRACE((moves ? "moving" : "still") + std::string(two_views ? ", from two views" : ""));
+      Pictures own, faded, answered, solid;
+      ASSERT_NO_FATAL_FAILURE(draw(clear(Clear::Own, like), own));
+      ASSERT_NO_FATAL_FAILURE(draw(clear(Clear::Faded, like), faded));
+      ASSERT_NO_FATAL_FAILURE(draw(clear(Clear::Answered, like), answered));
+      expect_alike(own, faded), expect_alike(own, answered);
+      ASSERT_NO_FATAL_FAILURE(draw({.by = By::Same, .moves = moves, .steps = like.steps, .frames = like.frames, .two_views = two_views}, solid));
+      EXPECT_GT(apart(own.at(0), solid.at(0)).second, 3000u);
+    }
+}
+
+TEST_F(Materials, AFadedPaintedSurfaceIsMixedAsAColour) {
+  // Over a floor of one shown colour: half of the paint's and half of its own.
+  const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
+  for (const bool two_views : {false, true}) {
+    Ask ask{.moves = two_views, .steps = two_views ? 4u : 1u, .frames = two_views ? 2u : 1u, .two_views = two_views};
+    ask.more = [&](eval::test::Package& s, U hills, U card) {
+      kPaint("Flat", Values{{"ink", {0.5, 0.1, 0.02}}, {"share", {0.5}}}, +none)(s, hills, card);
+      const U floor = s.shader(At::PaintedSurface, "Flat", kLook);
+      s.shader_value(floor, "ink", {0.02, 0.2, 0.6}), s.shader_value(floor, "share", {1});
+      for (const auto& n : s.pkg->composition->nodes)
+        if (auto* of = n->kind.AsSurface(); of && of->shader == 0xFFFFFFFFu) of->shader = floor;
+    };
+    Pictures out;
+    ASSERT_NO_FATAL_FAILURE(draw(ask, out));
+    // 0.26, 0.15 and 0.31 in linear light.
+    std::size_t mixed = 0;
+    for (std::size_t k = 0; k + 2 < out.at(0).size(); k += out[0].size() / (kWide * kHigh)) {
+      const std::uint8_t* c = out[0].data() + k;
+      mixed += std::abs(c[0] - 139) <= 2 && std::abs(c[1] - 108) <= 2 && std::abs(c[2] - 151) <= 2;
+    }
+    EXPECT_GT(mixed, 800u) << (two_views ? "from two views" : "sharp");
+  }
+}
+
+TEST_F(Materials, ManyLayersOverAPixelAreEachFound) {
+  // Forty panes over one another, half of them of the engine's own look: as many answers as fragments, each at its own depth.
+  const auto stack = [](bool worn) {
+    return Ask{.by = By::Same, .more = [worn](eval::test::Package& s, U, U card) {
+      s.base(card, P::Opacity, constant({0.9}));
+      for (int k = 0; k < 40; ++k) {
+        const U n = s.mesh(0);
+        s.resources.back() = card_mesh();
+        Surface& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
+        of.double_sided = true;
+        s.base(n, P::Translation, constant({0.05 * k - 1, 0, 0.5 + 0.02 * k}));
+        const std::vector<double> base{root10(100 + 20 * k), root10(900 - 20 * k), root10(400)};
+        if (!worn || k % 2) {
+          s.base(n, P::BaseColor, constant(base)), s.base(n, P::Metalness, constant({0})), s.base(n, P::Roughness, constant({153. / 255}));
+          s.base(n, P::Opacity, constant({0.1}));
+          continue;
+        }
+        of.shader = s.shader(At::SurfaceMaterial, "Veil", kLook);
+        s.shader_value(of.shader, "base", base), s.shader_value(of.shader, "metal", {0}), s.shader_value(of.shader, "rough", {153. / 255}), s.shader_value(of.shader, "share", {0.1});
+      }
+      for (const auto& n : s.pkg->composition->nodes)
+        if (auto* light = n->kind.AsLight()) light->casts_shadows = false;
+    }};
+  };
+  Pictures own, worn, parts;
+  ASSERT_NO_FATAL_FAILURE(draw(stack(false), own));
+  Ask ask = stack(true);
+  ASSERT_NO_FATAL_FAILURE(draw(ask, worn));
+  expect_alike(own, worn);
+  ask.dispatch_ns = 300'000;
+  ASSERT_NO_FATAL_FAILURE(draw(ask, parts));
+  EXPECT_EQ(worn, parts);
 }
 
 }  // namespace

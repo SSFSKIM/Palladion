@@ -64,11 +64,11 @@ struct CopyDraw {
   std::uint32_t first_step;
   Chunk chunk;  // with all of its triangles
   std::uint32_t chunks;
-  std::uint32_t own[4];  // words in `values` of the first row's colour, metalness, roughness and emission; UINT32_MAX: `look`'s
+  std::uint32_t own[5];  // words in `values` of the first row's colour, metalness, roughness, emission and opacity; UINT32_MAX: `look`'s
   std::uint32_t params, param_count;  // among the CopyParams after the steps
   Look look;             // which every copy has but for these
 };
-static_assert(sizeof(CopyDraw) == 176);
+static_assert(sizeof(CopyDraw) == 184);
 struct CopyStep {
   float clip[4][4];  // by columns
   float box[3][4];

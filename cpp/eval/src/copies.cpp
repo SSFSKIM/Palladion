@@ -44,7 +44,8 @@ void each_reached(const Graph& graph, std::span<const std::uint32_t> outputs, F&
 }  // namespace
 
 bool own_of_each_copy(S::PropertyId id) {
-  return id == S::PropertyId::BaseColor || id == S::PropertyId::Metalness || id == S::PropertyId::Roughness || id == S::PropertyId::Emission;
+  return id == S::PropertyId::BaseColor || id == S::PropertyId::Metalness || id == S::PropertyId::Roughness || id == S::PropertyId::Emission ||
+         id == S::PropertyId::Opacity;
 }
 
 bool of_the_row(const Graph& graph, std::span<const std::uint32_t> outputs) {
@@ -193,7 +194,7 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       of_table(i, property, outputs, std::uint32_t(over[i]));
       if (nodes->Get(i)->kind_type() != S::NodeKind::Surface || !own_of_each_copy(p.id()))
         refuse(ir::code("NOT_DRAWN_YET"), i, "has a " + property + " that each copy has its own of; only a surface's BaseColor, Metalness, "
-                                                 "Roughness and Emission can be so yet, and place, turn and size by the table's columns");
+                                                 "Roughness, Emission and Opacity can be so yet, and place, turn and size by the table's columns");
       else if (outputs.size() != property_info(p.id())->components)
         refuse(ir::code("COPIES_INVALID"), i, "has a " + property + " of " + std::to_string(outputs.size()) + " values, and it is " +
                                                   std::to_string(property_info(p.id())->components));
