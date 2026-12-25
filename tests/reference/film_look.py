@@ -1,6 +1,6 @@
 """The look `film-2` from its page alone (docs/doperpowers/specs/2026-12-25-c4-film-look.md), against the page's numbers.
 
-    python check.py [PAGE]        numpy alone; exit 1 where a number differs
+    python film_look.py [PAGE]        numpy alone; exit 1 where a number differs
 """
 import math, pathlib, re, sys
 import numpy as np
