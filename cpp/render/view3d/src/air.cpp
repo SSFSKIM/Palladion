@@ -324,6 +324,7 @@ double middle_of(std::span<const Marks> marks, const scene::FrameDescription& d,
 constexpr double kMostWide = 1.25, kMisplaced = .4, kMostMisplaced = .06, kPixel = 2. / 540;  // of a picture 2 high
 constexpr double kInside = .05, kGone = .1;  // of a body's size
 constexpr double kAlong = .97;               // the cosine of 14 degrees
+constexpr double kBeside = .5;               // of a body's size, from an eye in it
 constexpr double kHides = .03;               // of a picture 2 high
 constexpr U kMostSlabs = 8;
 struct Served {
@@ -350,6 +351,9 @@ struct Slabs {
 // corners, and for a body that goes past the picture's edges the places in it along nine lines of sight. The slabs' places lie no
 // farther apart than 1.5% of its height, or a dense part would hide from the walk what a step sees beside it; and the two views' lines run by
 // each other at less than 14 degrees, as a walk along one line tells how much there is along the other by the cosine.
+// The walk sees as much wider as is asked of it at the picture's edges. Of a body that the eye is in, what lies within half its size
+// of the eye may be asked for from farther out than it saw: then what it saw last goes on to the edge. There it is thin, wide and
+// soft, and the shutter smears it by as much as is missing.
 std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<const Density* const> of, U first, U last) {
   // Whatever the picture's size, since the graph asks before that is known.
   const AirPicture p{U(std::lround(4096. * d.view->frame_size[0] / d.view->frame_size[1])), 4096};
@@ -442,7 +446,8 @@ std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<
       for (int i = 0; i < 4; ++i) {
         const V3 q = way.at(std::clamp(i & 1 ? box.hi[0] : box.lo[0], -1., 1.), std::clamp(i & 2 ? box.hi[1] : box.lo[1], -1., 1.), at, a.perspective);
         if (!(q[2] > 0)) return {};
-        wide = std::max({wide, std::fabs(q[0]), std::fabs(q[1])});
+        const double asks = std::max(std::fabs(q[0]), std::fabs(q[1]));
+        wide = std::max(wide, inside && at < kBeside * size ? std::min(asks, kMostWide / 1.01) : asks);
       }
   }
   wide = wide < 1 + kPixel ? 1 : 1.01 * wide;
