@@ -127,6 +127,14 @@ Bytes bytes(const FrameData& f) {
          (lobes(f) ? light::lobe_table().size_bytes() : 0);
 }
 
+bool whole(const FrameData& f) { return needs_lit(*f.source->scene3); }
+WholeAt whole_at(const FrameData& f, Bytes records) {
+  WholeAt out;
+  out.lamps = U(records + sizeof(SurfaceCamera));
+  if (lobes(f)) out.lobes = U(records + bytes(f) - light::lobe_table().size_bytes());
+  return out;
+}
+
 void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   const auto& cameras = f.source->view->steps;
   const SurfaceCamera camera = surface_camera(cameras[std::min<std::size_t>(k, cameras.size() - 1)], f.width, f.height, (width - f.width) / 2);

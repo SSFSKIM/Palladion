@@ -47,7 +47,7 @@ enum PropertyId : ushort {
   Metalness = 13,     // 1
   Roughness = 14,     // 1
   Emission = 15,      // 3: scene-linear radiance
-  LightColor = 16,    // 3: linear; a Sky's overhead
+  LightColor = 16,    // 3: linear; a Sky's overhead; of a Density, the light it adds or covers with
   Illuminance = 17,   // 1: lux of a Directional light; of an Environment, a Sky and a Fill, what multiplies their colours
   VerticalFov = 18,   // 1: radians (perspective camera)
   OrthoHeight = 19,   // 1: metres (orthographic camera)
@@ -128,10 +128,11 @@ enum PropertyId : ushort {
   EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
   SampleTime = 61,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none
-  LampRadius = 62,    // 1: of a Ball, in metres. 0 is a point. Below 0 counts as 0
-  ConeAngle = 63,     // 1: of a Ball, the whole opening, rim to rim, of the cone that its light is held to, in radians, from 0,
+  Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
+  LampRadius = 63,    // 1: of a Ball, in metres. 0 is a point. Below 0 counts as 0
+  ConeAngle = 64,     // 1: of a Ball, the whole opening, rim to rim, of the cone that its light is held to, in radians, from 0,
                       // no light, to 2 pi, every way, and held to these. Base 2 pi
-  ConeSoftness = 64,  // 1: of a Ball, the share of that opening over which the light falls off to the rim, held to [0, 1]
+  ConeSoftness = 65,  // 1: of a Ball, the share of that opening over which the light falls off to the rim, held to [0, 1]
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -620,7 +621,12 @@ table SoftPicture {
   source:uint = 4294967295 (id: 0);
   tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours; its
                          // light is then the user's Brightness alone, where else the source's multiplies it
-  inverse:bool (id: 2);  // of a tinted one: one less that alpha (an inner shadow)
+  /// Of a tinted one: one less that alpha (an inner shadow). In it a paint counts as opaque however faint it is, for the
+  /// shadow inside a pane of glass is a card's: a colour, a FormPaint with a base, and a gradient that is clear nowhere; one
+  /// that is clear somewhere, as a halo, counts by its strongest stop, and an image by its own alpha. What comes or goes
+  /// (Opacity, LayerOpacity), a SoftPicture, a FieldPaint and light without a base count as they show; an Edge is as soft, and
+  /// its colours don't count.
+  inverse:bool (id: 2);
   /// The values whose weighted mean a blur takes: the sRGB-encoded ones, or the linear light they stand for.
   interpolation:Interpolation (id: 3);
 }
@@ -851,10 +857,12 @@ table RestMesh {
 /// outside, the outline in the middle, and 0 as any path's. Its EdgePlace children make it wider here and narrower there: at a
 /// point it is EdgeSoftness times the mean of their own, each counting by 1 / its distance squared. Across it the fill counts
 /// as much as the share of a round kernel as wide, (1 - r^2)^2, that lies inside the outline, whatever it is painted with.
+/// The kernel is round on the frame, where those distances are too: a length of the path's coordinates is there as long as
+/// the root of its map's area makes it, so that a stretched shape is as soft across as along.
 ///
 /// With stops, the fill is multiplied by their colour at the depth instead, which has a share of its own where they say so:
 /// their offset 0 stands for depth `from` and 1 for `to`, where the edge begins at depth -1/2, the outline is at 0 and 1/2 is
-/// its end, all of them as over a straight outline.
+/// its end, all of them as over a straight outline. Past the end nothing of it shows, whatever the last colour is.
 ///
 /// `grain`, an ImagePaint of which only the image and its sides count, breaks the edge up as strongly as Grain, 1 leaving
 /// nothing of it but grains: they lie as thick as the share was. Its unit is User; where the fill is one colour or lies at
@@ -1196,6 +1204,30 @@ table Light {
   stands_in:uint = 4294967295 (id: 11);
 }
 
+/// What lies in the air of a 3D scene and has no surface: light, which adds its LightColor to whatever is seen through it, or
+/// mist, which covers that in its colour. Each is a simple shape in its node's own space, whose sum along any line of sight a
+/// formula gives, so nothing of it is sampled:
+/// Ball: within the unit ball, (1 - r^2)^2 at the distance r from its middle. A soft glow, a puff of a cloud.
+/// Halo: there too, 1 / (r^2 + core^2) times ((1 - r^2) / (1 + core^2))^3: the light round a lamp of the radius `core`.
+/// Haze: everywhere. With a height, as thick at the node's place and below it, and thinning above along its local +Z, to
+/// 1 / e at that height.
+/// Cone and Shaft are light alone, which goes along the node's local +Z from 0 to 1 and ends there softly. Cone: round that axis,
+/// from the radius `core`, a lamp's, to 1, and as much weaker as it is wider; a beam where `core` is 1. Shaft: a window's, from
+/// -1 to 1 along +X and +Y, with sides that are soft over `core` of that.
+enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4 }
+
+/// It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
+/// Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
+/// mode Screen does. A mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
+/// were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
+/// It casts no shadow, nothing casts one on it, and no 2D content is under it.
+table Density {
+  kind:DensityKind (id: 0);
+  covers:bool (id: 1);     // a mist; a Haze always
+  core:double = 0.1 (id: 2);  // Halo: over 0; Cone and Shaft: up to 1 too
+  height:double (id: 3);   // Haze: metres, or 0: as thick everywhere
+}
+
 /// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
 /// they are to whoever reads them.
 enum ColumnKind : ubyte {
@@ -1316,6 +1348,7 @@ union NodeKind {
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
+  Density,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that

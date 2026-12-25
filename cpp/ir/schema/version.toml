@@ -52,7 +52,8 @@
 # 59: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
+# 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 # (number at the merge) a lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and Light.stands_in; in a
 #     snapshot LampValue's at, radius, angle and softness, and Lamp.stands_in.
-version = 59
-fingerprint = "9148e06725566353a0b4f70d10fd255b4bd933d58bed3d18bed29011e369314b"
+version = 60
+fingerprint = "5c01e6f5ed8507844ad946f8977fdbe1ae0b0fc6f400638c99f79791aa0c311d"
