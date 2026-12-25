@@ -198,7 +198,7 @@ struct Ask {
   std::function<void(eval::test::Package&, U hills, U card)> more = {};
   bool corners = false;  // card_mesh's
   bool two_views = false;  // a frame of several steps is blurred from two views of it
-  std::shared_ptr<const ir::Blobs> blobs = nullptr;  // of the points that are data over time
+  std::shared_ptr<const shapes::testing::Blobs> blobs = nullptr;  // of the points that are data over time
 };
 
 /// `corners`: with a colour and a value of each of its vertices, by which an engine's own surface is coloured too.
