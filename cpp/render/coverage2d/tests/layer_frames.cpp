@@ -8,9 +8,12 @@
 // PLD_N5_FRONT or PLD_N5_RECORDS names the member that reads, else the frame's own choice.
 // PLD_N5_FIGURE=K: layer K is not kept but its draws are the step's own, and stand still, as a figure does between the ground
 // and what is before it.
+// LAPS -1: by the CPU, without a device: how far each frame is from the same drawn without layers, of 255, and over all of
+// them, in order, how much that changes from frame to frame; and what the layers' parts take.
 // LAPS 0: the pixels alone, no times. Times mean something on a machine of its own with its clocks held and without
 // validation (tools/measure --hold-clocks, PALLADION_GPU_NO_VALIDATION=1).
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -21,7 +24,11 @@
 #include "layer_wires.h"
 #include "node_fixture.h"
 #include "palladion/gpu/testkit.h"
+#include "palladion/render/coverage2d/cpu.h"
 #include "palladion/render/coverage2d/layer.h"
+#include "palladion/render/coverage2d/soft.h"
+#include "palladion/render/coverage2d/transfer.h"
+#include "palladion/render/tier0/strips.h"
 
 using namespace palladion;
 using namespace render::coverage2d;
@@ -88,6 +95,60 @@ int main(int argc, char** argv) try {
     return db.finish();
   };
 
+  if (laps < 0) {
+    const auto cells = std::make_shared<LayerCells>(size_t(8) << 30);
+    SoftStore soft;
+    CpuExecutor by;
+    std::vector<float> last;
+    std::map<const void*, size_t> held;
+    for (const int f : frames) {
+      const auto d = describe(f);
+      const auto read = frame_layers(*d, W, H, resources, cells);
+      if (!read) throw std::runtime_error("a frame without layers");
+      const auto shown = [&](std::shared_ptr<const scene::FrameDescription> frame, std::shared_ptr<const std::vector<StepLayers>> of) {
+        return CpuFrame(std::move(frame), W, H, resources, render::tier0::kFlattenTolerance, Keys::Skip, nullptr, nullptr, &soft, std::move(of));
+      };
+      const CpuFrame runs = shown(read->drawn, {read, &read->read});
+      std::vector<Overlay> drawn;
+      for (size_t k = 0; k < read->read.size(); ++k) drawn.push_back(runs.sizes(k, by).finish());
+      std::vector<const Overlay*> at;
+      for (const Overlay& o : drawn) at.push_back(&o);
+      const auto& step = read->steps.at(0);
+      const CpuFrame anew = shown(d, nullptr);
+      const Overlay got = step.stack ? lay(*step.stack, at, W, H) : drawn.at(0), exact = anew.sizes(0, by).finish();
+      std::vector<float> off(3 * got.pixels.size());
+      double sum = 0, change = 0, most = 0;
+      std::array<size_t, 2> above{};
+      for (size_t i = 0; i < got.pixels.size(); ++i) {
+        float worst = 0;
+        for (size_t k = 0; k < 3; ++k) {
+          const auto value = [&](const Overlay& o) { return render::coverage2d::from_half(uint16_t(o.pixels[i][k / 2] >> (16 * (k % 2)))) * 255; };
+          float& e = off[3 * i + k];
+          e = value(got) - value(exact), sum += std::fabs(e), worst = std::max(worst, std::fabs(e));
+          if (!last.empty()) change += std::fabs(e - last[3 * i + k]);
+        }
+        above[0] += worst > 4, above[1] += worst > 12, most = std::max(most, double(worst));
+      }
+      const auto views = [&](const StepLayers& s) {
+        for (const auto& [draw, view] : s.views)
+          for (uint32_t k = 0; k < view->parts.size(); ++k)
+            if (view->parts[k].at.across) {
+              const auto words = view->words(k);
+              held[words.get()] = 4 * words->size();
+            }
+      };
+      for (const StepLayers& s : read->read) views(s);
+      views(step.laid);
+      size_t bytes = 0;
+      for (const auto& [words, n] : held) bytes += n;
+      const double n = double(got.pixels.size());
+      std::printf("{\"way\": \"%s\", \"height\": %d, \"frame\": %d, \"mean\": %.4f, \"over_4\": %.5f, \"over_12\": %.5f, \"most\": %.0f, \"changes\": %.4f, \"parts\": %zu, \"MB\": %.0f}\n",
+                  way.c_str(), H, f, sum / (3 * n), double(above[0]) / n, double(above[1]) / n, most, last.empty() ? 0. : change / (3 * n), read->parts(), double(bytes) / 1e6);
+      std::fflush(stdout);
+      last = std::move(off);
+    }
+    return 0;
+  }
   std::string why;
   const auto device = gpu::testkit::open(gpu::testkit::options(), &why);
   if (!device) throw std::runtime_error("no device: " + why);

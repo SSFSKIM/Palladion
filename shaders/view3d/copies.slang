@@ -221,11 +221,11 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             if (d.own[3] != kNone) look.emission[k] = d.values[d.own[3] + 3 * row + k];
         }
         const uint flags = look.meta[0];
-        if (d.own[0] != kNone && (flags & kShownAsIs) == 0u && !lookTurnsAtPixel(flags)) {
+        if (d.own[0] != kNone && (flags & LOOK_SHOWN) == 0u && !lookTurnsAtPixel(flags)) {
             const float3 light = toLight(float3(look.base[0], look.base[1], look.base[2]));
             for (uint k = 0; k < 3; ++k) look.base[k] = light[k];
         }
-        if (d.own[3] != kNone && (flags & kShownAsIs) == 0u && !emissionTurnsAtPixel(flags)) {
+        if (d.own[3] != kNone && (flags & LOOK_SHOWN) == 0u && !emissionTurnsAtPixel(flags)) {
             const float3 light = toLight(float3(look.emission[0], look.emission[1], look.emission[2]));
             for (uint k = 0; k < 3; ++k) look.emission[k] = light[k];
         }

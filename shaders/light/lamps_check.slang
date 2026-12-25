@@ -1,5 +1,6 @@
 // Runs lamps.slang on cases a test states (csLamps), on a picture (csPicture) and for its time (csCost).
 #include "../tier1/half16.slang"
+#include "palladion/light_colour.slang"
 #include "lamps.slang"
 
 struct Case {
@@ -61,6 +62,16 @@ void csLamps(uint3 t : SV_DispatchThreadID) {
     const Footprint f = { float3(0.0), float3(0.0), c.lamp.x, c.lamp.y };
     r.total = float4(widthInPixel(s.width, f), s.width, widthInPixel(s.width, normalsApart(f) + c.lamp.at.x, c.lamp.at.y), dot(towardsViewer(c.lamp.at, v), v));
     gCases.results[t.x] = r;
+}
+
+// A stated colour as light, light as a stated colour, and how bright it is.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csColours(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= gCases.count) return;
+    const float3 c = gCases.cases[t.x].base;
+    gCases.results[t.x].total = float4(toLight(c), lightLuminance(c));
+    gCases.results[t.x].bounces = float4(fromLight(c), 0.0);
 }
 
 // A pixel under one directional lamp, as a kernel built for that kind alone shades it.

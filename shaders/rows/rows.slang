@@ -44,6 +44,8 @@ float4 at(float* from, uint row, uint width) {
     for (uint k = 0; k < width; ++k) v[k] = from[row * width + k];
     return v;
 }
+// Written out: a driver may fuse inside an intrinsic, which no mark forbids (gpu.h noContract).
+float lengthOf(float4 v) { return sqrt(v.x * v.x + v.y * v.y + v.z * v.z + v.w * v.w); }
 // (w, 0) q / 2: the change per second of the turn q that goes round at w.
 float4 turning(float3 w, float4 q) {
     return float4(.5 * (w.x * q.w + w.y * q.z - w.z * q.y), .5 * (w.y * q.w + w.z * q.x - w.x * q.z),
@@ -78,7 +80,7 @@ void rowsMix(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     float4 x = at(m.x, (m.kind & kConstant) != 0 ? row : here, m.width);  // a constant is there for every row
     const float4 given = x;
     const bool turn = kind == Kind::Turn;
-    if (turn) x /= length(x);
+    if (turn) x /= lengthOf(x);
     const uint after = m.y == nullptr ? kNone : found(m.yPlaces, row);
     if (after != kNone) {
         float4 y = at(m.y, after, m.width), from = 0, to4 = 0;
@@ -88,7 +90,7 @@ void rowsMix(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         if (!(all(asuint(given) == asuint(y)) && all(from == 0) && all(to4 == 0))) {
             const float w = m.share;
             if (turn) {
-                y /= length(y);
+                y /= lengthOf(y);
                 if (dot(x, y) < 0) y = -y;
                 if (slopes) from = turning(from.xyz, x), to4 = turning(to4.xyz, y);
             }
@@ -101,7 +103,7 @@ void rowsMix(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             } else {
                 x += (y - x) * w;
             }
-            if (turn) x /= length(x);
+            if (turn) x /= lengthOf(x);
         }
     }
     x.xyz += float3(m.add0, m.add1, m.add2);
