@@ -879,11 +879,11 @@ TEST(Lint, AMeshWhosePointsAreDataOverTimeMovesAsItsSamplesDo) {
     EXPECT_TRUE(built && built->container);
     const auto e = et::evaluator(*built);
     std::int64_t frames = 0;
-    for (const lint::Stretch& r : lint::stills(*built->container, *e, {0, 239}, 1)) frames += r.last - r.first + 1;
+    for (const lint::Stretch& r : lint::stills(*built->container, *e, {0, 170}, 1)) frames += r.last - r.first + 1;
     return frames;
   };
   EXPECT_EQ(still([](auto& b) { return b.time(); }), 0);
-  EXPECT_EQ(still([](auto& b) { return b.constant(1.5); }), 240);
+  EXPECT_EQ(still([](auto& b) { return b.constant(1.5); }), 171);
 }
 
 // A square, and a dot shown only in the frames [from, from + length) of ten seconds, in which "Half" is

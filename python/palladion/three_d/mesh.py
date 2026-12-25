@@ -78,6 +78,8 @@ class Mesh(SurfaceHandle):
         corner of the faces (faces by 3 by 2), where an image has a seam. The rest is `Mesh`'s. Its place and size are asked at
         the first moment."""
         what = f"{cls.__name__}.from_samples"
+        if material is not None and vertex_colors is not None:
+            refuse_beside(what, "vertex_colors", material)
         step = Fraction(fps).limit_denominator(1001)
         if not step > 0:
             raise ValueError(f"{what}({fps!r}, ...): how many moments there are a second, above 0")
@@ -117,16 +119,6 @@ class Mesh(SurfaceHandle):
                        uvs=None if held.uvs is None else held.uvs.reshape(-1).astype(float), double_sided=double_sided, casts_shadows=casts_shadows, key=key, type_name="Mesh")
         node.shape, node.colors = shape, None if held.colors is None else held.colors.reshape(-1)
         node.sample_time = X.time() if time is None else time
-        if isinstance(color_by, str) and color_by in names:
-            node.shape_value, node.values = color_by, np.zeros(0)
-            color_range = shape.value_range(color_by) if color_range is None else color_range
-        elif color_by is not None and color_by not in ("height", "x", "y", "z"):
-            shapes.refuse(f"{what}(color_by={color_by!r}): " + ("one of its values, " + ", ".join(map(repr, names)) + ", or " if names else "") + '"height", "x" or "y"')
-        elif color_range is None and (color_by is not None or palette is not None):
-            axis = {"x": 0, "y": 1}.get(color_by, 2)
-            color_range = min(s.low[axis] for s in shape.samples), max(s.high[axis] for s in shape.samples)
-        if color_range is not None and not isinstance(color_range, str) and len(color_range) == 2 and color_range[0] == color_range[1]:
-            color_range = color_range[0] - .5, color_range[1] + .5
         surface_look(node, what, material=material, color=color, default=BLUE if colors is None else WHITE, color_by=color_by, palette=palette,
                      color_range=color_range, metalness=metalness, roughness=roughness, occlusion=occlusion)
         if opacity is not None:
@@ -195,6 +187,8 @@ def _moments(what: str, samples):
                 shapes.refuse(f"{what}: {name} at moment {k}, point {at}, is {a[at].tolist()}, which is not finite")
             out[name] = a.astype(np.float64) if wide else a.copy()  # whoever gives it may go on in the same array
         names = [n for n in out if n not in _OWN]
+        if (taken := [n for n in names if n in ("height", "x", "y", "z")]):
+            shapes.refuse(f"{what}: a value is named {taken[0]}, which color_by= has for the surface's own: give it another name")
         if len(names) > shapes.MOST_VALUES:
             shapes.refuse(f"{what}: {len(names)} values at each point ({', '.join(names)}); there can be {shapes.MOST_VALUES}")
         if count == 0:
