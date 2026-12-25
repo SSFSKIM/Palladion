@@ -682,12 +682,40 @@ void frame(std::string scene, std::int64_t f) {
 }
 void label(std::string fields) { state.label = std::move(fields); }
 void bound(std::optional<std::pair<std::uint64_t, std::uint64_t>> b) { state.bound = b; }
+static std::shared_ptr<const Timing> now_timed;
+static std::map<std::string, std::map<std::string, std::uint64_t>> needed;
+void timing(std::shared_ptr<const Timing> t) {
+  const std::lock_guard l(drawn_m);
+  now_timed = std::move(t);
+}
+static std::shared_ptr<const Timing> timing_now() {
+  const std::lock_guard l(drawn_m);
+  return now_timed;
+}
+std::map<std::string, std::uint64_t> last_needs(const std::string& implementation) {
+  const std::lock_guard l(drawn_m);
+  auto all = needed[implementation];
+  for (const auto& [role, demand] : needed[""]) all[role] = demand;
+  return all;
+}
+void need(const std::string& role, std::uint64_t demand) {
+  const std::lock_guard l(drawn_m);
+  needed[""][role] = demand;
+}
 }  // namespace survey
 
 namespace {
 class Build {
  public:
   Build(const InstanceContext& c, const Carry* carry) : ctx_(c), carry_(carry) {}
+  const std::shared_ptr<const survey::Timing> timing_ = survey::timing_now();  // THROWAWAY
+  // Of an axis of that length alone: a neighbouring frame, drawn to keep the GPU at work, is cut as the rule says.
+  bool bounds_for(const PassTemplate& p, std::uint64_t extent) const {
+    return timing_ && !timing_->bounds.empty() && timing_->pass == p.name && timing_->bounds.back() == extent;
+  }
+  bool keeps_bracket(const PassSite& s) const {
+    return !timing_ || !timing_->timed || timing_->timed(I_.works[s.work].fragment->passes[s.tmpl], s);
+  }
 
   Instantiated run() {
     if (!ctx_.graph || !ctx_.canonical || !ctx_.plan || !ctx_.registry || !ctx_.preset || !ctx_.resolver)
@@ -3153,6 +3181,7 @@ class Build {
       const auto chunks_of = [&](std::size_t t) -> std::uint64_t {
         if (work.cuts[t].axis != PassCut::Axis::Own) return 1;
         const PassCut& c = work.cuts[t];
+        if (bounds_for(f.passes[t], c.extent)) return timing_->bounds.size() - 1;
         return c.extent / c.most + (c.extent % c.most != 0);  // no wrap near 2^64
       };
       if (std::string e = zero_chunks(w, chunks_of, count_of); !e.empty()) {
@@ -3198,7 +3227,8 @@ class Build {
               const std::vector<SlotRef>* kept = set && set_written[*set][rep] ? &f.complements[*set].slots : nullptr;
               for (std::uint64_t k = 0; k < n; ++k) {
                 const std::uint64_t begin = k * c.most;  // below the extent for every chunk: n is the fewest
-                const Chunk ch{begin, begin + std::min(c.most, c.extent - begin), std::uint32_t(k), std::uint32_t(n)};
+                Chunk ch{begin, begin + std::min(c.most, c.extent - begin), std::uint32_t(k), std::uint32_t(n)};
+                if (bounds_for(f.passes[t], c.extent)) ch.begin = timing_->bounds[k], ch.end = timing_->bounds[k + 1];
                 emit(w, t, rep, count, whole, -1, 0, nullptr, ch, k > 0, kept);
                 if (!a.error.empty()) return;  // refused: walk no further repetition or chunk
               }
@@ -3757,14 +3787,14 @@ class Build {
         seq.push_back(std::move(t));
       };
       if (each) {
-        const bool dispatch = chosen && prog[i].decl.kind != gpu::PassKind::Copy && prog[i].decl.kind != gpu::PassKind::Fill;
+        const bool dispatch = chosen && prog[i].decl.kind != gpu::PassKind::Copy && prog[i].decl.kind != gpu::PassKind::Fill && keeps_bracket(prog[i].site);
         if (dispatch) stamp();
         seq.push_back(std::move(prog[i]));
         if (dispatch) stamp();
         continue;
       }
       if (per_pass) {
-        const bool dispatch = chosen && dispatch_pass(i);
+        const bool dispatch = chosen && dispatch_pass(i) && keeps_bracket(prog[i].site);
         const bool opens = dispatch && (k == 0 || !same_template(order[k - 1], i));
         const bool closes = dispatch && (k + 1 == order.size() || !same_template(order[k + 1], i));
         if (opens) stamp();
@@ -5453,6 +5483,12 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
     const std::size_t n = std::min<std::size_t>(j.readbacks.size(), words.size());
     for (std::size_t k = 0; k < n; ++k) words[k] = rec.readback(j.readbacks[k]);
     const Judgement r = w.exec->judge(j.point, std::span<const std::span<const std::byte>>(words.data(), n));
+    {
+      const std::lock_guard l(survey::drawn_m);
+      auto& to = survey::needed[w.implementation];
+      for (std::size_t k = 0; k < r.needed_count; ++k)
+        if (r.needs[k].capacity < w.capacities.size()) to[inst.capacities[w.capacities[r.needs[k].capacity]].role] = r.needs[k].demand;
+    }
     static const bool told = std::getenv("PLD_CAPS_OUT") != nullptr;
     if (told) {  // N2's list of the cuts: what a frame needed of each capacity
       std::string o;
