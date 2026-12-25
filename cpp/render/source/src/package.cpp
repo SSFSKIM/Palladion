@@ -430,7 +430,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (pictures) std::ranges::transform(pictures->layers.names, std::back_inserter(card_parts), coverage2d::layer_params);
     if (pictures && pictures->drawn) drawn = pictures->drawn->params();
   } catch (const std::exception& e) {
-    return refuse(std::string("frame preparation failed: ") + e.what());
+    return failed(e);
   }
   // Its shaders' pictures are asked for with its meshes, and after them what the tables of its copies hold.
   const auto& shaders = brought.shaders;
