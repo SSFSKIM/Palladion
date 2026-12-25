@@ -361,7 +361,7 @@ struct World {
         for (const SegmentOutcome& s : u)
           for (U k = 0; k < s.verdict.count; ++k) capacities.learn(made.capacities[s.verdict.demands[k].first], s.verdict.demands[k].second);
       times.clear();
-      inst = retry(made, outcomes, ctx);
+      inst = instantiate(ctx);  // a retry would keep what the first attempt made, which lies in a frame that is gone here
     }
     const std::size_t n = ask->places.size(), lamps = casting_lamps(*desc->scene3).size();
     for (std::size_t i = 0; i < n; ++i) {
