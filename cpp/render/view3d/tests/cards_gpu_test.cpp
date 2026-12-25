@@ -42,6 +42,7 @@ struct Shot {
   bool crowd = false;         // more on it in one tile than the front passes take
   float sight = 100;          // as far as the camera sees
   double spins = 0;    // evenly, so far within the shutter, those cards that go
+  double within = 1e9;  // its rms from the long exposure, where the paths' own says too little
 };
 
 scene::Draw2 shape(const std::vector<std::vector<scene::Vec2>>& loops, scene::Vec4 colour, float opacity = 1) {
@@ -385,7 +386,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
                                 {"under overlays, at rest", {.steps = 8, .way = .001f, .overlay = true}},
                                 {"a floor under a dolly", {.which = Shot::Kept, .cards = 2, .what = Shot::Floor, .steps = 16, .way = 3, .dolly = true, .spin = 25}},
                                 {"beside one that leans", {.cards = 5, .what = Shot::Plane, .way = 7, .lean = 60, .spin = 20}},
-                                {"fast behind what stands, beside one that leans", {.cards = 9, .what = Shot::Plane, .steps = 32, .way = 60, .lean = 60, .spin = 20}},
+                                {"fast behind what stands, beside one that leans", {.cards = 9, .what = Shot::Plane, .steps = 32, .way = 60, .lean = 60, .spin = 20, .within = 1.7}},
                                 {"that cross, under a dolly", {.which = Shot::Kept, .cards = 3, .what = Shot::Crossing, .steps = 16, .way = 3, .dolly = true, .lean = 50, .spin = 5}},
                                 {"glass just before one that leans", {.cards = 0, .surfaces = false, .what = Shot::Plane, .steps = 16, .way = 3, .dolly = true, .pane = true, .lean = 60, .spin = 20}},
                                 {"starting to turn", {.cards = 4, .what = Shot::Turning, .steps = 16, .way = 3}}}) {
@@ -442,6 +443,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
       }
     // Beside glass that they go through cards are drawn from their paths, and an instant's frame reads them as pictures.
     // Before the pane a line thinner than a pixel lies in a picture that each instant reads at another part of a cell.
+    EXPECT_LE(now.rms, s.within);
     EXPECT_LE(now.rms, today.rms + (s.glass ? .6 : s.pane || s.what == Shot::Pane ? .2 : .1));
     EXPECT_LE(now.most, today.most + 20);
   }
