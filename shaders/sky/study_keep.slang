@@ -44,7 +44,7 @@ bool same(Keep* f, uint key, uint2 kk, int2 q, float3 at, float3 flat, float sid
 }
 // What key `key` shows at the surface: its colour, and how much of the four texels about it is that surface.
 float4 readKey(Keep* f, uint key, DescriptorHandle<Texture2D<float4>> colour, DescriptorHandle<Texture2D<uint2>> plane, uint draw, float3 point, float3 normal) {
-    const float4* m = (float4*)((uint*)f + f->matricesAt) + 3u * (key * (f->draws + 1u) + draw);
+    float4* m = (float4*)((uint*)f + f->matricesAt) + 3u * (key * (f->draws + 1u) + draw);
     if (all(m[0] == 0.0)) return 0.0;
     const float4 one = float4(point, 1.0);
     const float3 at = float3(dot(m[0], one), dot(m[1], one), dot(m[2], one));
@@ -83,7 +83,7 @@ float4 readKey(Keep* f, uint key, DescriptorHandle<Texture2D<float4>> colour, De
             const float4 c = colour.Load(int3(q, 0));
             if (c.a < .5 || !same(f, key, plane.Load(int3(q, 0)), q, at, flat, side)) return sum;
             more += a[0][x] * a[1][y] * c.rgb;
-            if (x - 1u < 2u && y - 1u < 2u) low = min(low, c.rgb), high = max(high, c.rgb);
+            if (x - 1u < 2u && y - 1u < 2u) { low = min(low, c.rgb); high = max(high, c.rgb); }
         }
     return float4(clamp(more, low, high), 1.0);  // no brighter and no darker than the four about it
 }
@@ -182,6 +182,7 @@ void csMerge(uint3 id : SV_DispatchThreadID) {
     n.outEdge.Store(p, edge);
 }
 
+float2 halves(uint w) { return f16tof32(uint2(w & 0xffffu, w >> 16)); }
 struct CarryPush {
     uint4* bytes;     // a pixel: the colour in halves, its alpha 1 where the pixel is one lit surface; then its plane
     DescriptorHandle<Texture2D<uint2>> k;
@@ -208,7 +209,7 @@ void csTake(uint3 id : SV_DispatchThreadID) {
 void csStore(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= uint2(c.width, c.height))) return;
     const uint4 w = c.bytes[id.y * c.width + id.x];
-    c.colour.Store(int2(id.xy), float4(unpackHalf2x16(w.x), unpackHalf2x16(w.y)));
+    c.colour.Store(int2(id.xy), float4(halves(w.x), halves(w.y)));
     c.plane.Store(int2(id.xy), w.zw);
 }
 
