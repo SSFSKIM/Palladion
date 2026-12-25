@@ -259,8 +259,8 @@ void register_layers2d(graph::Registry& r, const Options& options) {
   k.params.push_back(p);
   PortDecl in;
   in.name = "layers", in.domain = Domain::Data, in.structure = Structure::Records, in.coverage = graph::Coverage::None, in.list = in.optional = true;
-  PortDecl paints;  // what shaders of the package make for the pictures' draws
-  paints.name = "paints", paints.list = paints.optional = true;
+  PortDecl paints = in;  // what shaders of the package make for the pictures' draws
+  paints.name = "paints";
   k.inputs = {in, paints};
   k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.reuse = Reuse::Frame;
