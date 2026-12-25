@@ -381,20 +381,29 @@ struct Stack {
     Blend blend = Blend::Normal;  // Normal, Plus or Multiply
     Means means = Means::Layer;
     std::array<double, 2> fades{0, 0};  // as Plane has them (world.h)
-    double left(double nearness) const {  // of its opacity
-      if (!(nearness > 0)) return 0;
+    std::optional<Row> nearness;        // 1 / distance on the frame, by which it fades; nothing where that is asked for elsewhere
+    double left(double nearness) const {  // of its opacity; in a cell whose middle lies past its horizon all that is drawn is far away
+      if (!(nearness > 0)) return 1;
       const double z = 1 / nearness;
       return z <= fades[0] ? 0 : z >= fades[1] ? 1 : (z - fades[0]) / (fades[1] - fades[0]);
     }
   };
   std::vector<Sheet> sheets;  // by piece of their Ready
-  std::optional<Row> nearness;  // 1 / distance, by which they fade; nothing where it is asked for elsewhere
+  /// What a sheet makes of what is behind it.
+  struct Turn {
+    std::array<double, 3> c{0, 0, 0}, t{1, 1, 1};
+  };
+  /// Of sheets that don't lie in one plane: the light at a place `q` of the cell about `middle`, both on the frame, where each
+  /// does what `of` says of it, by piece. The same all over each part of a cell that `divides`, 0 on their lines, leave whole, as
+  /// long as the sheets do the same there. In place of `through` and of the order of the pieces.
+  std::function<Rgba(P2 middle, P2 q, const std::vector<Turn>& of)> by_ray;
+  std::vector<Row> divides;
   bool through = false;       // the three t are asked for, with 1 as alpha; or else c, and one less t, which is then one for all
   bool fades(P2 low, P2 high) const {
-    double most = -INFINITY, last = 0;
-    for (int k = 0; nearness && k < 4; ++k) most = std::max(most, at(*nearness, {k & 1 ? high.x : low.x, k >> 1 ? high.y : low.y}));
-    for (const Sheet& s : sheets) last = std::max(last, s.fades[1]);
-    return most * last > 1;
+    double most = -INFINITY;
+    for (const Sheet& s : sheets)
+      for (int k = 0; s.nearness && k < 4; ++k) most = std::max(most, s.fades[1] * at(*s.nearness, {k & 1 ? high.x : low.x, k >> 1 ? high.y : low.y}));
+    return most > 1;
   }
 };
 
@@ -511,6 +520,8 @@ struct Window {
     std::vector<mix::Shader::Line> lines;
     std::vector<mix::Shader::Circle> circles;
     std::vector<std::pair<P2, P2>> chords;
+    P2 middle{0, 0};                       // of the cell, on the frame
+    std::vector<Stack::Turn> turns;        // by piece
   };
 
   // The cells of a blurred picture are many to a sigma, and their Gaussian mean is what counts.
@@ -661,6 +672,10 @@ struct Window {
       std::erase_if(w.cell, seam_cut);
       for (std::uint32_t d : w.candidates)
         if (!shaders[d].constant() && std::none_of(w.detail.begin(), w.detail.end(), [&](const auto& k) { return k.first == d; })) w.detail.emplace_back(d, 2);
+    }
+    if (stack != nullptr && stack->by_ray) {
+      for (const Row& l : stack->divides) w.lines.push_back({l[0], l[1], -l[2]});
+      seam_lines(w, i, j, nullptr);
     }
   }
   // The lines in w.lines, of the coordinates that `back` leads to from the frame, or of the window's own.
@@ -843,6 +858,7 @@ struct Window {
   // What the sheets that cover a point do together there.
   Rgba stacked(Work& w, double x, double y, int level) const {
     std::array<double, 3> c{0, 0, 0}, t{1, 1, 1};
+    if (stack->by_ray) w.turns.assign(stack->sheets.size(), {});
     for (std::size_t k = 0; k < w.covering.size();) {
       const std::uint32_t n = piece(w.covering[k]), first = ready->first.empty() ? 0 : ready->first[n];
       w.own.clear();
@@ -851,12 +867,15 @@ struct Window {
       const P2 p = place(x, y, n);
       const Rgba v = meant(w.mixers[n](w.own, p.x, p.y, false, painted(level)), s.means);
       const double some = s.opacity * w.left[n], left = 1 - some * v.a, color[3] = {some * s.brightness * v.r, some * s.brightness * v.g, some * s.brightness * v.b};
+      if (stack->by_ray) c = {0, 0, 0}, t = {1, 1, 1};
       for (std::size_t q = 0; q < 3; ++q) {
         const double by = s.blend == Blend::Plus ? 1 : s.blend == Blend::Multiply ? left + color[q] : left;
         c[q] = by * c[q] + (s.blend == Blend::Multiply ? 0 : color[q]);
         t[q] *= by;
       }
+      if (stack->by_ray) w.turns[n] = {c, t};
     }
+    if (stack->by_ray) return stack->by_ray(w.middle, corner + P2{x * cell_size.x, y * cell_size.y}, w.turns);
     return stack->through ? Rgba{t[0], t[1], t[2], 1} : Rgba{c[0], c[1], c[2], 1 - t[0]};
   }
 
@@ -931,7 +950,7 @@ struct Window {
             const bool known = periods <= kMostPeriods;
             if (!known) w.unresolved = true, periods = 2;  // its value need not take long
             const bool squares = known && std::any_of(w.covering.begin(), w.covering.end(), [&](std::uint32_t d) { return shaders[d].squares(); });
-            sum = sum + (constant(w.covering) ? t.area() * mix(0, 0)
+            sum = sum + (constant(w.covering) ? t.area() * mix(0.25 * (t.l0 + t.l1 + t.r0 + t.r1), 0.5 * (s0 + s1))
                          : squares            ? by_squares(w, t, level, mix, periods, least)
                                               : integral(t, level, mix, periods, points(level), periods > 0 && stack != nullptr ? 20 * enough : w.near ? 5 * enough : enough, least));
           }
@@ -1009,10 +1028,13 @@ struct Window {
           return plain;
         },
         [&](int i, bool edges) {
-          plain = constant(w.candidates);
+          const bool rays = stack != nullptr && stack->by_ray;  // what is behind a cell is then its own
+          plain = !rays && constant(w.candidates);
           w.detail.clear();
+          w.middle = corner + P2{(i + 0.5) * cell_size.x, (j + 0.5) * cell_size.y};
           if (fading)
-            for (std::size_t n = 0; n < w.left.size(); ++n) w.left[n] = stack->sheets[n].left(at(*stack->nearness, corner + P2{(i + 0.5) * cell_size.x, (j + 0.5) * cell_size.y}));
+            for (std::size_t n = 0; n < w.left.size(); ++n)
+              if (const auto& s = stack->sheets[n]; s.nearness) w.left[n] = s.left(at(*s.nearness, w.middle));
           if (!plain) {
             for (std::size_t n = 0; n < w.boxes.size(); ++n) w.boxes[n] = box(i, j, n);
             std::erase_if(w.candidates, [&](std::uint32_t d) {

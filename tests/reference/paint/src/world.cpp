@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <numeric>
 #include <optional>
 
 #include "area.h"
 #include "cells.h"
 #include "order.h"
+#include "rays.h"
 #include "slant.h"
 
 namespace palladion::reference {
@@ -225,6 +227,7 @@ struct Layer {
   // Of one that stands still, at this level: its pixels, and which are there.
   std::vector<Rgba> kept;
   std::vector<std::uint8_t> there;
+  std::vector<Slant::Even> even;  // and of one on a plane whether all of a pixel is the same
 };
 
 }  // namespace
@@ -289,11 +292,16 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
     planes = true;
     layers.push_back(std::move(l));
   };
+  std::vector<std::optional<Slant::Sheet>> each(world.layers.size());  // for the rays, with all that each does by itself
+  const auto alone = [&](const WorldLayer& of, Slant::Sheet sheet) {
+    sheet.opacity = of.opacity, sheet.brightness = of.brightness, sheet.blend = of.blend;
+    each[std::size_t(&of - world.layers.data())] = std::move(sheet);
+  };
   for (std::size_t d = 0; d < by_plane.size(); ++d) {
     std::vector<Slant::Sheet> sheets;
     std::vector<const WorldLayer*> of;
     for (const std::size_t k : by_plane[d])
-      if (const WorldLayer& layer = world.layers[k]; !empty(layer)) of.push_back(&layer), sheets.push_back(sheet(layer));
+      if (const WorldLayer& layer = world.layers[k]; !empty(layer)) of.push_back(&layer), sheets.push_back(sheet(layer)), alone(layer, sheets.back());
     if (of.empty()) continue;
     const auto one = [&](bool through) {
       Layer l;
@@ -310,7 +318,9 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
     l.of = &of;
     l.index = std::size_t(&of - world.layers.data());
     if (of.plane) {
-      lean({sheet(of)}, std::move(l));
+      const Slant::Sheet on = sheet(of);
+      alone(of, on);
+      lean({on}, std::move(l));
       continue;
     }
     const auto back = inverse(of.seen[1]);
@@ -322,6 +332,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
     l.plus = adds_light(*of.picture);
     l.blurred = blurred_part(of.blur);
     l.ready = std::make_shared<const Ready>(*of.picture, area::chord_tolerance(0) / std::max(1.0, stretch(of.seen[1])));
+    alone(of, {l.ready, {}, 1, 1, Blend::Normal, l.plus});
     if (l.moves)
       for (int k = 0; k < 4; ++k) {
         const P2 q = on(*back, {k & 1 ? double(width) : 0.0, k >> 1 ? double(height) : 0.0});
@@ -369,14 +380,19 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
   int first = 1;
   for (const Layer& l : layers) first = std::max(first, l.moments);
   const bool moves = std::any_of(layers.begin(), layers.end(), [](const Layer& l) { return l.moves; });
-  out.meet.assign(planes ? pixels : 0, 0);
+  std::optional<Rays> by_ray;
+  if (planes) by_ray.emplace(world, by_plane, std::move(each));
+  // The pixels that took rays of their own, at any moment.
+  std::vector<std::uint8_t> took(planes ? pixels : 0, 0);
   std::vector<double> off(planes ? pixels : 0, 0);  // of a pixel's order, what no halving takes away
 
-  // Three things are halved, each on its own: the time between moments, the cells and chords, and the distance of the
-  // points of a pixel that a disc is taken about. The light of the pixels in `wanted`, so many times halved:
-  using Halved = std::array<int, 3>;  // Time, Cells, Points
-  enum { Time, Cells, Points };
-  Halved kept{-1, -1, -1};
+  // Four things are halved, each on its own: the time between moments, the cells and chords, the distance of the points of a
+  // pixel that a disc is taken about, and what the places of the lens stand for that Rays looks through. The light of the
+  // pixels in `wanted`, so many times halved:
+  constexpr std::size_t kThings = 4;
+  using Halved = std::array<int, kThings>;
+  enum { Time, Cells, Points, Places };
+  Halved kept{-1, -1, -1, -1};
   const auto render = [&](const Halved& h) {
     const int moments = moves ? first << h[Time] : 1;
     std::vector<double> light(pixels * 3, 0);
@@ -385,6 +401,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
     for (Layer& l : layers) {
       if (l.moves || !again) continue;
       l.kept.resize(pixels);
+      if (l.slant) l.even.resize(pixels);
       l.there.assign(pixels, 0);
     }
     std::vector<std::unique_ptr<Laid>> laid(layers.size());
@@ -414,6 +431,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
         backs[std::size_t(k)] = *back;
         if (l.blurred < 1) laid[std::size_t(k)] = std::make_unique<Laid>(l.ready, to, *back, width, height, h[Cells]);
       });
+      std::vector<std::vector<Rays::Pixel>> asked(planes ? std::size_t(height) : 0);  // by row
       area::parallel_for_rows(height, options.threads, [&](int j) {
         const std::size_t at = std::size_t(j) * std::size_t(width), w = std::size_t(width);
         std::vector<std::uint8_t> open(wanted.begin() + std::ptrdiff_t(at), wanted.begin() + std::ptrdiff_t(at + w));
@@ -422,6 +440,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
         std::vector<std::array<double, 3>> sum(w, {0, 0, 0}), left(w, {1, 1, 1});
         std::vector<std::uint8_t> need;
         std::vector<Rgba> all(planes ? layers.size() * w : 0);  // of the row, by layer
+        std::vector<Slant::Even> even(all.size(), {true, true});
         for (std::size_t k = layers.size(); k-- > 0;) {
           Layer& l = layers[k];
           Rgba* v = line.data();
@@ -445,7 +464,8 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
               if (need[i] == 0) continue;
               Rgba c;
               if (l.slant) {
-                if (slants[k]) c = l.slant->mean(*slants[k], int(i), j, h[Cells]);
+                if (slants[k]) c = l.slant->mean(*slants[k], int(i), j, h[Cells], &even[k * w + i]);
+                if (!l.moves) l.even[at + i] = even[k * w + i];
               } else if (l.blurred < 1) {
                 c = (1 - l.blurred) * area::layer_light(sharp[i], l.plus);
               }
@@ -456,6 +476,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
           }
           if (planes) {
             std::copy_n(v, w, &all[k * w]);
+            if (l.slant && !l.moves) std::copy_n(&l.even[at], w, &even[k * w]);
             continue;
           }
           for (std::size_t i = 0; i < w; ++i) {
@@ -472,6 +493,8 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
         }
         if (planes) {
           std::vector<Shown> of(world.layers.size() + by_plane.size());
+          std::vector<Slant::Even> alike(of.size());
+          std::vector<std::size_t> passed;
           for (std::size_t i = 0; i < w; ++i) {
             if (open[i] == 0) continue;
             for (std::size_t k = 0; k < layers.size(); ++k) {
@@ -480,47 +503,72 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
               Shown& is = of[l.index];
               const std::array<double, 3> color{c.r, c.g, c.b};
               const Blend blend = l.alone ? l.of->blend : Blend::Normal;
+              const Slant::Even& same = even[k * w + i];
+              if (!l.through) alike[l.index] = same;
+              if (blend == Blend::Multiply) alike[l.index].cover = same.light && same.cover;
               if (l.through) {  // it comes after the light of the same; without an alpha there is nothing of it now
-                if (c.a > 0) is.through = color;
+                if (c.a > 0) is.through = color, alike[l.index].cover = same.light;
               } else if (blend == Blend::Multiply) {
                 for (std::size_t q = 0; q < 3; ++q) is.light[q] = 0, is.through[q] = 1 - c.a + color[q];
               } else {
                 is.light = color, is.through.fill(blend == Blend::Plus ? 1 : 1 - c.a);
               }
             }
-            sum[i] = order->light(int(i), j, of, behind, rays[at + i], out.meet[at + i]);
             left[i] = {0, 0, 0};
+            if (order->by_rays(int(i), j, of, alike, passed)) {
+              asked[std::size_t(j)].push_back({at + i, of, passed});
+              took[at + i] = 1;
+            } else {
+              sum[i] = order->light(int(i), j, of, behind, rays[at + i]);
+            }
           }
         }
         for (std::size_t i = 0; i < w; ++i)
           for (std::size_t q = 0; q < 3; ++q) light[(at + i) * 3 + q] += (sum[i][q] + left[i][q] * behind[q]) / moments;
       });
+      std::vector<Rays::Pixel> all;
+      for (auto& row : asked) std::move(row.begin(), row.end(), std::back_inserter(all));
+      if (all.empty()) continue;
+      const std::vector<double> met = by_ray->light(*order, stances, s, moment, moments, all, behind, h[Cells], h[Places], options.threads);
+      for (std::size_t k = 0; k < all.size(); ++k)
+        for (std::size_t q = 0; q < 3; ++q) light[all[k].at * 3 + q] += met[k * 3 + q] / moments;
     }
     for (std::size_t p = 0; p < off.size(); ++p) off[p] = std::max(off[p], rays[p] / moments);
     return light;
   };
 
-  // A pixel's value is as if all three were halved once more than at `at`, by what each of them alone changes; its error is
+  // A pixel's value is as if all of them were halved once more than at `at`, by what each of them alone changes; its error is
   // the sum of those changes, each the largest in it and the pixels beside it: a change goes from too light to too dark
   // somewhere, and is 0 there without being right. What still changes too much is halved for good, for the pixels where any does.
   const bool lens = std::any_of(layers.begin(), layers.end(), [](const Layer& l) { return l.blurred > 0; });
-  const std::array<bool, 3> counts{moves, true, lens};
-  Halved at{0, 0, 0};
+  const bool looks_through = std::any_of(world.layers.begin(), world.layers.end(), [](const WorldLayer& l) { return l.leans() && l.plane->lens > 0; });
+  const std::array<bool, kThings> counts{moves, true, lens, looks_through};
+  Halved at{0, 0, 0, 0};
   std::vector<double> base = render(at);
-  std::array<std::vector<double>, 3> next;       // with each halved once more
-  std::array<std::vector<double>, 3> change;     // what that changes, of each pixel as it was last seen
+  std::array<std::vector<double>, kThings> next;       // with each halved once more
+  std::array<std::vector<double>, kThings> change;     // what that changes, of each pixel as it was last seen
   struct Codes {
     double most = 0;
     int halved = 0;  // so often when it was seen
   };
-  std::array<std::vector<Codes>, 3> codes;
-  std::array<bool, 3> stale = counts;
+  std::array<std::vector<Codes>, kThings> codes;
+  std::array<bool, kThings> stale = counts;
   while (true) {
-    for (std::size_t n = 0; n < 3; ++n) {
+    for (std::size_t n = 0; n < kThings; ++n) {
       if (!stale[n]) continue;
       Halved h = at;
       ++h[n];
-      next[n] = render(h);
+      if (n == Places) {  // nothing else changes by them
+        std::vector<std::uint8_t> asked = wanted;
+        for (std::size_t p = 0; p < pixels; ++p) asked[p] = asked[p] != 0 && took[p] != 0;
+        std::swap(wanted, asked);
+        next[n] = std::any_of(wanted.begin(), wanted.end(), [](std::uint8_t v) { return v != 0; }) ? render(h) : base;
+        std::swap(wanted, asked);
+        for (std::size_t p = 0; p < pixels; ++p)
+          if (took[p] == 0) std::copy_n(&base[p * 3], 3, &next[n][p * 3]);
+      } else {
+        next[n] = render(h);
+      }
       change[n].resize(pixels * 3);
       codes[n].resize(pixels);
       for (std::size_t p = 0; p < pixels; ++p) {
@@ -535,18 +583,18 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
     }
     if (only != nullptr)
       for (std::size_t p = 0; p < pixels; ++p) wanted[p] = wanted[p] != 0 && only[p] != 0;
-    std::array<bool, 3> halve{false, false, false};
+    std::array<bool, kThings> halve{};
     bool more = false;
     for (std::size_t p = 0; p < pixels; ++p) {
       if (wanted[p] == 0) continue;
-      std::array<double, 3> most{0, 0, 0};
-      for (std::size_t n = 0; n < 3; ++n)
+      std::array<double, kThings> most{};
+      for (std::size_t n = 0; n < kThings; ++n)
         if (counts[n])  // one beside it that is no longer halved with it changes by half as much each time, or less
           beside(p, [&](std::size_t q) { most[n] = std::max(most[n], std::ldexp(codes[n][q].most, codes[n][q].halved - at[n])); });
-      const double worst = std::min(most[0] + most[1] + most[2], 255.0);
+      const double worst = std::min(std::accumulate(most.begin(), most.end(), 0.0), 255.0);
       for (std::size_t v = p * 3; v < p * 3 + 3; ++v) {
         double is = base[v];
-        for (std::size_t n = 0; n < 3; ++n)
+        for (std::size_t n = 0; n < kThings; ++n)
           if (counts[n]) is += change[n][v];
         out.light[v] = std::max(is, 0.0);
         out.error[v] = unsure[p] == 0 ? float(worst + (planes ? off[p] : 0)) : 255.0F;
@@ -557,12 +605,12 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
         continue;
       }
       more = true;
-      for (std::size_t n = 0; n < 3; ++n) halve[n] = halve[n] || most[n] > options.tolerance_codes / 4;
+      for (std::size_t n = 0; n < kThings; ++n) halve[n] = halve[n] || most[n] > options.tolerance_codes / 4;
     }
-    for (std::size_t n = 0; n < 3; ++n) halve[n] = halve[n] && at[n] + 1 < std::max(1, options.max_level);
+    for (std::size_t n = 0; n < kThings; ++n) halve[n] = halve[n] && at[n] + 1 < std::max(1, options.max_level);
     const auto many = std::count(halve.begin(), halve.end(), true);
     if (!more || many == 0) break;
-    for (std::size_t n = 0; n < 3; ++n) at[n] += halve[n];
+    for (std::size_t n = 0; n < kThings; ++n) at[n] += halve[n];
     if (many == 1)
       base = std::move(next[std::size_t(std::find(halve.begin(), halve.end(), true) - halve.begin())]);
     else
@@ -570,6 +618,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
     stale = halve;
   }
   if (moves) out.moments = first << (at[Time] + 1);
+  out.by_ray = std::move(took);
   return out;
 }
 

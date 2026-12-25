@@ -18,8 +18,6 @@ struct FlatFrame {
   std::vector<float> error;  // the same shape: the largest change when chords and integrals were halved, in codes
   int instants = 1;          // different pictures drawn; with layers in the world, the most moments of them in a pixel
   int layers = 0;            // in the world
-  int meet = 0;              // the pixels in which layers in the world change places, drawings on planes among them: a known
-                             // fault (world.h), so their error is said to be 255
   /// How many nodes are chords of a traced curve that the evaluator made, and how far those may lie from it, in pixels
   /// (0 where there are none). `error` doesn't hold it: at a sharp edge it is as many times 255 codes, times the contrast.
   int traced = 0;

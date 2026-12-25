@@ -70,9 +70,8 @@ struct WorldImage {
   std::vector<double> light;               // three a pixel, linear, not cut at white
   std::vector<float> error;                // the same shape: in codes of that light encoded, by a curve carried on above white
   std::vector<std::uint8_t> level;
-  /// Not zero where a drawing on a plane changes places with another or with an upright layer within the pixel: there the
-  /// page has each ray meet each with its own cover, and here each has its mean of the pixel. Empty without planes.
-  std::vector<std::uint8_t> meet;
+  /// Not zero where, at some moment, each ray has to meet each drawing on a plane at its own place (rays.h). Empty without planes.
+  std::vector<std::uint8_t> by_ray;
   int moments = 1;                         // the most that a pixel is the mean of
 };
 

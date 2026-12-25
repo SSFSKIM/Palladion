@@ -82,13 +82,13 @@ int main(int argc, char** argv) {
     j.kv("scene", scene.empty() ? std::filesystem::path(package).stem().string() : scene);
     j.key("shutter").obj().kv("steps", int(shutter.steps));
     if (shutter.steps > 1) j.kv("angle", int(shutter.angle)).kv("instants", f.instants);
-    j.end().kv("renderer", "exact-2d/7").kv("tolerance", tolerance);
+    j.end().kv("renderer", "exact-2d/8").kv("tolerance", tolerance);
     j.kv("error_mean", sum / double(sorted.size())).kv("error_p999", double(sorted[std::size_t(double(sorted.size() - 1) * 0.999)]));
     j.kv("error_max", double(sorted.back())).kv("values_over_tolerance", (long long)over);
     if (f.layers > 0) {
       double most = 0;
       for (float v : f.rgb) most = std::max(most, std::isfinite(v) ? double(v) : 0.0);
-      j.kv("layers", f.layers).kv("pixels_where_planes_meet", f.meet).kv("brightest", most);  // encoded
+      j.kv("layers", f.layers).kv("brightest", most);  // encoded
     }
     j.kv("traced_curves", f.traced).kv("traced_departure_pixels", f.traced_departure);
     j.kv("seconds", seconds).kv("threads", threads).end();

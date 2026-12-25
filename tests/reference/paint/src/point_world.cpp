@@ -237,6 +237,22 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
       on[n].push_back(k);
       if (!l.ground && l.painted < w.layers[first[n]].painted) first[n] = k;
     }
+    // Rays through all of the pixel and the lens, the same for all: each in a small square of the one, and in one of the other.
+    struct OneRay {
+      P2 q, w;
+    };
+    std::vector<OneRay> cast;
+    if (planes) {
+      std::vector<int> turn(static_cast<std::size_t>(points));
+      for (int n = 0; n < points; ++n) turn[std::size_t(n)] = n;
+      for (int n = points; n-- > 1;) std::swap(turn[std::size_t(n)], turn[std::size_t(std::min(n, int(random() * (n + 1))))]);
+      for (int n = 0; n < points; ++n) {
+        const double r = std::sqrt((n % side + random()) / side), at = 2 * M_PI * (n / side + random()) / side;
+        const int m = turn[std::size_t(n)];
+        cast.push_back({{i + (m % side + random()) / side, j + (m / side + random()) / side}, {r * std::cos(at), r * std::sin(at)}});
+      }
+    }
+    std::vector<std::vector<Turned>> met(on.size());  // by plane: what each ray meets
     for (std::size_t n = 0; n < on.size(); ++n) {
       // By when they are painted: what has something beneath it that is painted later comes after that, and among those who do by
       // the latest of what is between.
@@ -253,23 +269,18 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
         by.push_back({waits, k});
       }
       std::sort(by.begin(), by.end());
-      Turned sum;
-      for (double& t : sum.t) t = 0;
-      for (int b = 0; b < side; ++b)
-        for (int a = 0; a < side; ++a) {
-          // They are laid on one another where the ray meets them.
-          const double r = std::sqrt((a + random()) / side), turn = 2 * M_PI * (b + random()) / side;
-          const P2 p = rays[first[n]]->source({i + random(), j + random()}, {r * std::cos(turn), r * std::sin(turn)});
-          Turned here;
-          for (const auto& [waits, k] : by) {
-            Light v = rays[k]->light(*w.layers[k].picture, p, plus[k], random, draws);
-            for (double& c : v.c) c *= w.layers[k].opacity * w.layers[k].brightness;
-            v.a *= w.layers[k].opacity;
-            here.lay(v, w.layers[k].blend);
-          }
-          for (int q = 0; q < 3; ++q) sum.c[q] += here.c[q] / points, sum.t[q] += here.t[q] / points;
+      // They are laid on one another where the ray meets them.
+      for (const OneRay& ray : cast) {
+        const P2 p = rays[first[n]]->source(ray.q, ray.w);
+        Turned here;
+        for (const auto& [waits, k] : by) {
+          Light v = rays[k]->light(*w.layers[k].picture, p, plus[k], random, draws);
+          for (double& c : v.c) c *= w.layers[k].opacity * w.layers[k].brightness;
+          v.a *= w.layers[k].opacity;
+          here.lay(v, w.layers[k].blend);
         }
-      own.push_back(sum);
+        met[n].push_back(here);
+      }
     }
     for (std::size_t k = 0; k < w.layers.size(); ++k) {  // from the back
       const WorldLayer& l = w.layers[k];
@@ -335,28 +346,66 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
       }
     }
     if (planes) {
-      // The order by rays of its own, one more time through the pixel and the lens.
+      // Ray by ray: what it meets of each plane, laid in the order in which it meets it.
       for (double& v : light) v = 0;
-      std::vector<std::size_t> order;
-      std::vector<double> z(own.size());
+      std::vector<double> z(w.layers.size() + on.size());
+      for (std::size_t k = 0; k < w.layers.size(); ++k) {
+        const WorldLayer& l = w.layers[k];
+        const double ab = l.z[0] + (l.z[1] - l.z[0]) * 2 * s, bc = l.z[1] + (l.z[2] - l.z[1]) * (2 * s - 1);
+        z[k] = 1 / (ab + (bc - ab) * s);
+      }
       const auto painted = [&](std::size_t k) { return w.layers[k < w.layers.size() ? k : first[k - w.layers.size()]].painted; };
-      const int many = std::max(1, side / 2) * std::max(1, side / 2);
-      for (int n = 0; n < many; ++n) {
-        const P2 q{i + random(), j + random()};
-        const double r = std::sqrt(random()), turn = 2 * M_PI * random();
+      // An upright layer that a plane passes here, but for the one it stands on, is asked by the ray too: where some rays meet
+      // that plane before it and others behind it, and there is something drawn on the plane.
+      std::vector<bool> passed(w.layers.size(), false);
+      for (std::size_t n = 0; n < on.size(); ++n) {
+        const auto nothing = [](const Turned& v) { return v.c[0] == 0 && v.c[1] == 0 && v.c[2] == 0 && v.t[0] == 1 && v.t[1] == 1 && v.t[2] == 1; };
+        if (std::all_of(met[n].begin(), met[n].end(), nothing)) continue;
+        const Ray& ray = *rays[first[n]];
+        const double o = ray.nearness({0, 0});
+        const P2 slope{ray.nearness({1, 0}) - o, ray.nearness({0, 1}) - o};
+        const double steep = std::hypot(slope.x, slope.y);
+        double least = INFINITY, most = -INFINITY;
+        for (int c = 0; c < 8 && steep > 0; ++c) {  // it is the nearest and the farthest at a corner, through the lens's rim up or down the slope
+          const double v = ray.nearness(ray.source({double(i + c % 2), double(j + c / 2 % 2)}, ((c < 4 ? 1 : -1) / steep) * slope));
+          least = std::fmin(least, v), most = std::fmax(most, v);
+        }
+        for (std::size_t k = 0; k < w.layers.size(); ++k) {
+          const WorldLayer& l = w.layers[k];
+          if (l.leans() || (l.ground && plane[*l.ground] == n)) continue;
+          const double same = 1e-6 * std::fmax(z[k], std::fmax(std::fabs(least), std::fabs(most)));
+          if (least < z[k] - same && most > z[k] + same) passed[k] = true;
+        }
+      }
+      std::vector<std::size_t> order;
+      for (std::size_t n = 0; n < cast.size(); ++n) {
+        std::vector<Turned> here = own;
         order.clear();
         for (std::size_t k = 0; k < w.layers.size(); ++k) {
           const WorldLayer& l = w.layers[k];
           if (l.leans()) continue;
           order.push_back(k);
-          const double ab = l.z[0] + (l.z[1] - l.z[0]) * 2 * s, bc = l.z[1] + (l.z[2] - l.z[1]) * (2 * s - 1);
-          z[k] = 1 / (ab + (bc - ab) * s);
+          if (!passed[k]) continue;
+          Light v;
+          if (l.plane) {
+            v = rays[k]->light(*l.picture, rays[k]->source(cast[n].q, cast[n].w), plus[k], random, draws);
+          } else {
+            // Its disc is even, and lies as those of the planes do: what is before the focus is turned over.
+            const double r = (1 / w.layers[first[0]].plane->focus < z[k] ? -0.5 : 0.5) * l.blur;
+            v = light_of(at_point(*l.picture, from(at_moment(l, s), cast[n].q - r * cast[n].w), false, &random, false, draws), plus[k]);
+          }
+          for (double& c : v.c) c *= l.opacity * l.brightness;
+          v.a *= l.opacity;
+          here[k] = {};
+          here[k].lay(v, l.blend);
         }
         // The planes, the farthest first, each directly behind the first that is nearer.
         std::vector<std::size_t> grounds;
-        for (std::size_t k = w.layers.size(); k < own.size(); ++k) {
-          const Ray& ray = *rays[first[k - w.layers.size()]];
-          z[k] = ray.nearness(ray.source(q, {r * std::cos(turn), r * std::sin(turn)})), grounds.push_back(k);
+        for (std::size_t k = 0; k < on.size(); ++k) {
+          const Ray& ray = *rays[first[k]];
+          here.push_back(met[k][n]);
+          z[w.layers.size() + k] = ray.nearness(ray.source(cast[n].q, cast[n].w));
+          grounds.push_back(w.layers.size() + k);
         }
         const auto behind = [&](std::size_t a, std::size_t b) {  // at one distance, what is painted first
           return std::fabs(z[a] - z[b]) <= 1e-6 * std::fmax(std::fabs(z[a]), std::fabs(z[b])) ? painted(a) < painted(b) : z[a] < z[b];
@@ -367,9 +416,9 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
           while (at < order.size() && (order[at] >= w.layers.size() || !behind(g, order[at]))) ++at;
           order.insert(order.begin() + std::ptrdiff_t(at), g);
         }
-        const Laying laying{w, own, plane, order, {lit(w.background[0]), lit(w.background[1]), lit(w.background[2])}};
-        const Three v = laying(std::vector<int>(own.size(), 1), std::vector<bool>(own.size(), false));
-        for (std::size_t c = 0; c < 3; ++c) light[c] += v[c] / many;
+        const Laying laying{w, here, plane, order, {lit(w.background[0]), lit(w.background[1]), lit(w.background[2])}};
+        const Three v = laying(std::vector<int>(here.size(), 1), std::vector<bool>(here.size(), false));
+        for (std::size_t c = 0; c < 3; ++c) light[c] += v[c] / double(cast.size());
       }
     }
     for (std::size_t q = 0; q < 3; ++q) mean[q] += light[q] / moments;

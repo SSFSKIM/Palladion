@@ -77,7 +77,7 @@ struct Divide {
 };
 // Where the linear function `l` of the frame is 0 at the point that a ray takes from the plane: q - y r, r the disc's radius
 // there, which is r(q) / (1 + y . its slope), held to `most`.
-void divides(std::vector<Divide>& out, const Row& l, const Stance& s, P2 middle) {
+void dividing(std::vector<Divide>& out, const Row& l, const Stance& s, P2 middle) {
   const double l0 = at(l, middle), r0 = at(s.radius, middle), rx = s.radius[0], ry = s.radius[1], steep = s.steep();
   const auto add = [&](const Divide& d) {
     if (d.there()) out.push_back(d);
@@ -258,7 +258,103 @@ std::array<double, 3> Order::laid(const Sequence& order, const std::vector<Shown
   }
 }
 
-std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, const std::array<double, 3>& behind, double& off, std::uint8_t& meet) const {
+bool Order::by_rays(int i, int j, const std::vector<Shown>& of, const std::vector<Slant::Even>& even, std::vector<std::size_t>& passed) const {
+  passed.clear();
+  const P2 q{i + 0.5, j + 0.5};
+  const auto there = [&](std::size_t l) { return !(of[l] == Shown{}); };
+  struct Seen {
+    const Ground* ground;
+    double low, here, high;
+    bool even;
+  };
+  std::vector<Seen> seen;
+  bool changes = false, all_even = true, figures = false;
+  for (const Upright& u : uprights_) figures = figures || (there(u.layer) && u.ground != kNone);
+  for (std::size_t g = 0; g < grounds_.size(); ++g) {
+    const Ground& ground = grounds_[g];
+    if (!there(ground.item)) continue;
+    const Row& n = ground.stance->nearness;
+    Seen one{&ground, INFINITY, at(n, ground.stance->source(q, {0, 0})), -INFINITY, even[ground.item].light && even[ground.item].cover};
+    // The nearest and the farthest that a ray meets it are at a corner of the pixel, by the lens's rim up or down its slope.
+    if (const double slope = std::hypot(n[0], n[1]); slope > 0)
+      for (int k = 0; k < 8; ++k) {
+        const double v = at(n, ground.stance->source({double(i + (k & 1)), double(j + (k >> 1 & 1))}, ((k & 4 ? -1 : 1) / slope) * P2{n[0], n[1]}));
+        one.low = std::min(one.low, v), one.high = std::max(one.high, v);
+      }
+    else
+      one.low = one.high = one.here;
+    all_even = all_even && one.even;
+    for (std::size_t u = 0; u < uprights_.size(); ++u) {
+      const double by = kSame * std::max(ground.scale, uprights_[u].nearness);
+      if (!(one.low < uprights_[u].nearness - by && one.high > uprights_[u].nearness + by) || uprights_[u].ground == g || !there(uprights_[u].layer)) continue;
+      if (std::find(passed.begin(), passed.end(), u) == passed.end()) passed.push_back(u);
+    }
+    seen.push_back(one);
+  }
+  if (!passed.empty()) return true;
+  if (all_even) return false;
+  for (std::size_t a = 0; a < seen.size() && !changes; ++a)
+    for (std::size_t b = 0; b < a && !changes; ++b) changes = !(seen[a].high < seen[b].low || seen[b].high < seen[a].low) && !alike(*seen[a].ground, *seen[b].ground);
+  if (changes) return true;
+  // In one order for all, a mean of products is the product of the means but for two of which one shows more of the other here
+  // and less there, where that one isn't the same all over.
+  for (const Seen& front : seen) {
+    if (even[front.ground->item].cover) continue;
+    for (const Seen& back : seen) {
+      if (&back == &front || back.even || !(back.here < front.here)) continue;
+      bool hidden = false;
+      const auto shuts = [&](std::size_t l) { return of[l].through == std::array<double, 3>{0, 0, 0}; };
+      for (const Seen& over : seen) hidden = hidden || (over.here > back.here && even[over.ground->item].cover && shuts(over.ground->item));
+      for (const Upright& u : uprights_) hidden = hidden || (before(u, back.here, *back.ground) && shuts(u.layer));
+      if (!hidden || figures) return true;
+    }
+  }
+  return false;
+}
+
+std::array<double, 3> Order::by_ray(const std::vector<Shown>& of, const std::vector<double>& near, const std::array<double, 3>& behind) const {
+  std::vector<std::uint8_t> there(of.size());
+  for (std::size_t k = 0; k < of.size(); ++k) there[k] = !(of[k] == Shown{});
+  std::vector<std::size_t> grounds;
+  for (std::size_t g = 0; g < grounds_.size(); ++g)
+    if (there[grounds_[g].item] != 0) grounds.push_back(g);
+  const auto distance = [&](std::size_t g) { return near[grounds_[g].item - world_.layers.size()]; };
+  std::sort(grounds.begin(), grounds.end(), [&](std::size_t a, std::size_t b) {
+    const Ground &x = grounds_[a], &y = grounds_[b];
+    if (std::fabs(distance(a) - distance(b)) <= kSame * std::max(x.scale, y.scale)) return x.painted < y.painted;
+    return distance(a) < distance(b);
+  });
+  Sequence order;
+  std::size_t next = 0;
+  const auto slot = [&](std::size_t g) {
+    std::size_t k = 0;
+    while (k < uprights_.size() && !before(uprights_[k], distance(g), grounds_[g])) ++k;
+    return k;
+  };
+  for (std::size_t k = 0; k <= uprights_.size(); ++k) {
+    for (; next < grounds.size() && slot(grounds[next]) <= k; ++next) order.push_back(uprights_.size() + grounds[next]);
+    if (k < uprights_.size() && there[uprights_[k].layer] != 0) order.push_back(k);
+  }
+  return laid(order, of, there, behind);
+}
+
+std::vector<Row> Order::divides(const std::vector<std::pair<std::size_t, Row>>& near) const {
+  std::vector<Row> out;
+  for (std::size_t a = 0; a < near.size(); ++a) {
+    const Row& m = near[a].second;
+    for (const Upright& u : uprights_) out.push_back({m[0], m[1], m[2] - u.nearness});
+    for (std::size_t b = 0; b < a; ++b)
+      if (const Row& n = near[b].second; near[a].first != near[b].first) out.push_back({m[0] - n[0], m[1] - n[1], m[2] - n[2]});
+  }
+  return out;
+}
+
+bool Order::alike(const Ground& a, const Ground& b) const {
+  const Row &m = a.stance->nearness, &n = b.stance->nearness;
+  return std::fabs(m[0] - n[0]) * world_.width + std::fabs(m[1] - n[1]) * world_.height + std::fabs(m[2] - n[2]) <= kSame * std::max(a.scale, b.scale);
+}
+
+std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, const std::array<double, 3>& behind, double& off) const {
   std::vector<std::uint8_t> there(of.size());
   for (std::size_t k = 0; k < of.size(); ++k) there[k] = !(of[k] == Shown{});
   const P2 q{i + 0.5, j + 0.5};
@@ -337,10 +433,7 @@ std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, c
         return std::any_of(seen[b].places.begin(), seen[b].places.end(), [&](const auto& o) { return o.first == p.first; });
       });
       if (!meet || seen[a].high < seen[b].low || seen[b].high < seen[a].low) continue;
-      const Row &m = grounds_[seen[a].ground].stance->nearness, &n = grounds_[seen[b].ground].stance->nearness;
-      const double scale = std::max(grounds_[seen[a].ground].scale, grounds_[seen[b].ground].scale);
-      const bool same = std::fabs(m[0] - n[0]) * world_.width + std::fabs(m[1] - n[1]) * world_.height + std::fabs(m[2] - n[2]) <= kSame * scale;
-      cross = !same;
+      cross = !alike(grounds_[seen[a].ground], grounds_[seen[b].ground]);
     }
   std::vector<std::size_t> rank(seen.size()), places(seen.size());
   if (!cross) {
@@ -349,9 +442,6 @@ std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, c
       return farther_ground(a, 0.5 * (seen[a].low + seen[a].high), b, 0.5 * (seen[b].low + seen[b].high));
     });
     if (open_grounds == 0) return laid(order_of(places, rank), of, there, behind);
-    // One that stands on it is never cut by it: past him alone it changes nothing.
-    for (std::size_t k = seen[one_open].places.front().first; k < seen[one_open].places.back().first; ++k)
-      if (uprights_[open[k]].ground != seen[one_open].ground) meet = 1;
     std::array<double, 3> sum{0, 0, 0};
     for (const auto& [k, part] : seen[one_open].places) {
       places[one_open] = k;
@@ -363,17 +453,6 @@ std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, c
 
   // Which order a ray sees, and the light that it has.
   std::map<Sequence, std::array<double, 3>> orders;
-  // Whether a ground is before something in one of them and behind it in another, but for who stands on it.
-  const auto meets = [&] {
-    const auto before_in = [](const Sequence& order, std::size_t a, std::size_t b) { return std::find(order.begin(), order.end(), a) < std::find(order.begin(), order.end(), b); };
-    const Sequence& first = orders.begin()->first;
-    for (const std::size_t g : first)
-      for (const std::size_t o : first)
-        if (g >= uprights_.size() && o != g && !(o < uprights_.size() && uprights_[o].ground == g - uprights_.size()))
-          for (const auto& [order, v] : orders)
-            if (before_in(order, g, o) != before_in(first, g, o)) return true;
-    return false;
-  };
   std::vector<double> nearness(seen.size());
   const auto by_ray = [&](P2 p, P2 w) -> const std::array<double, 3>& {
     for (std::size_t k = 0; k < seen.size(); ++k) {
@@ -398,12 +477,12 @@ std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, c
     wide = std::max(wide, std::min(std::fabs(at(s.radius, q)), s.most));
     for (std::size_t k = 0; k < open.size(); ++k)
       if ((k == 0 || nearest[k] > nearest[k - 1]) && nearest[k] > seen[a].low && nearest[k] < seen[a].high)
-        divides(all, {s.nearness[0], s.nearness[1], s.nearness[2] - nearest[k]}, s, q);
+        dividing(all, {s.nearness[0], s.nearness[1], s.nearness[2] - nearest[k]}, s, q);
     for (std::size_t b = 0; b < a; ++b) {
       if (seen[a].high < seen[b].low || seen[b].high < seen[a].low) continue;
       const Ground& y = grounds_[seen[b].ground];
       const Row &m = s.nearness, &n = y.stance->nearness;
-      divides(all, {m[0] - n[0], m[1] - n[1], m[2] - n[2]}, s, q);
+      dividing(all, {m[0] - n[0], m[1] - n[1], m[2] - n[2]}, s, q);
       const Plane &one = *x.plane, &other = *y.plane;
       even = even && s.part == y.stance->part && one.lens == other.lens && one.focus == other.focus && one.most == other.most;
     }
@@ -452,7 +531,6 @@ std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, c
           weights += weight;
         }
       for (double& v : sum) v /= weights;
-      if (meet == 0 && meets()) meet = 1;
       if (all.empty() || (over_lens && wide < 1e-7)) return sum;
       const double change = codes(sum, last);
       if (parts > 1 && (change <= (parts == 2 ? 0.005 : 0.02) || parts == 16)) {
@@ -482,7 +560,6 @@ std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, c
       const double a = 2 * std::numbers::pi * (k / 4) / 16;
       by_ray({i + double(k & 1), j + double((k >> 1) & 1)}, {std::cos(a), std::sin(a)});
     }
-    if (meet == 0 && meets()) meet = 1;
     std::array<double, 3> is, may;
     double worst = 0;
     for (std::size_t c = 0; c < 3; ++c) is[c] = total[c] / double(n);

@@ -168,6 +168,49 @@ Slant::Slant(std::vector<Sheet> sheets, int width, int height, bool through) : s
   if (std::all_of(parts_.begin(), parts_.end(), [](const auto& p) { return p == nullptr; })) parts_.clear();
 }
 
+double Slant::largest(const Plane& plane, const Stance& stance, int width, int height) { return largest_of(plane, stance, looked_at(plane, width, height)); }
+
+area::Stack::Sheet Slant::on_frame(const Sheet& of, const Stance& stance, const Stance& first, double large, P2 w, Disc disc) {
+  area::Stack::Sheet sheet;
+  // Where the lens's place lays a point p of the frame that its middle sees: p + w r(p), which is linear in p.
+  const Row& r = first.radius;
+  const double held = disc == Disc::Largest ? first.most : -first.most;
+  const Nine lens = disc == Disc::Sloped ? Nine{1 + w.x * r[0], w.x * r[1], w.x * r[2], w.y * r[0], 1 + w.y * r[1], w.y * r[2], 0, 0, 1}
+                                         : Nine{1, 0, w.x * held, 0, 1, w.y * held, 0, 0, 1};
+  const Nine undo = *inverse(lens), laid = stance.laid();
+  sheet.forth = product(lens, laid);
+  sheet.back = product(*stance.from, undo);
+  sheet.nearness = product(first.nearness, undo);
+  sheet.large = 1.5 * (large == 0 ? 1 : large) * (1 + first.steep());
+  sheet.opacity = of.opacity, sheet.brightness = of.brightness, sheet.blend = of.blend, sheet.fades = of.plane.fades;
+  sheet.means = of.plus ? area::Means::LayerWithPlus : area::Means::Layer;
+  const double clip = 0.4 * of.plane.fades[0];
+  const Row shown = row_of(stance.drawing, 2), distance = row_of(laid, 2);
+  const Row ahead{distance[0] - clip * shown[0], distance[1] - clip * shown[1], distance[2] - clip * shown[2]};
+  // Nor farther off the frame than any disc reaches: where a drawing ends short of what its rays never meet it goes on for ever.
+  constexpr double kFar = 1e6;
+  std::array<Row, 4> sides;
+  for (std::size_t k = 0; k < 4; ++k)
+    for (std::size_t c = 0; c < 3; ++c) sides[k][c] = kFar * laid[6 + c] + (k & 1 ? 1 : -1) * laid[3 * (k >> 1) + c];
+  std::vector<Row> disc_ends;  // on the frame
+  if (std::isfinite(first.most) && (w.x != 0 || w.y != 0)) {
+    if (disc != Disc::Least) disc_ends.push_back(disc == Disc::Largest ? Row{r[0], r[1], r[2] - first.most} : Row{-r[0], -r[1], first.most - r[2]});
+    if (disc != Disc::Largest) disc_ends.push_back(disc == Disc::Least ? Row{-r[0], -r[1], -first.most - r[2]} : Row{r[0], r[1], r[2] + first.most});
+  }
+  sheet.lay = [shown, ahead, laid, sides, disc_ends, lens](std::vector<P2>& q) {
+    const auto keep = [&](const Row& side) {
+      if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(side, p) >= 0; })) cut(q, side);
+    };
+    if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(shown, p) > 0; })) cut(q, shown);
+    keep(ahead);
+    for (const Row& side : sides) keep(side);
+    for (P2& p : q) p = on(laid, p);
+    for (const Row& side : disc_ends) keep(side);
+    for (P2& p : q) p = on(lens, p);
+  };
+  return sheet;
+}
+
 std::shared_ptr<Slant::Part> Slant::part(double s, bool own) const {
   auto out = std::make_shared<Part>();
   auto stack = std::make_shared<area::Stack>();
@@ -183,30 +226,8 @@ std::shared_ptr<Slant::Part> Slant::part(double s, bool own) const {
       continue;
     }
     any = true;
-    sheet.forth = stance->laid();
-    sheet.back = *stance->from;
-    double large = largest_of(of.plane, *stance, grid_);
-    if (large == 0) large = 1;
-    sheet.large = 1.5 * large;
-    sheet.opacity = of.opacity, sheet.brightness = of.brightness, sheet.blend = of.blend, sheet.fades = of.plane.fades;
-    sheet.means = of.plus ? area::Means::LayerWithPlus : area::Means::Layer;
-    if (own && sheets_.size() > 1) stack->nearness = stance->nearness;
-    const double clip = 0.4 * of.plane.fades[0];
-    const Row shown = row_of(stance->drawing, 2), distance = row_of(sheet.forth, 2);
-    const Row ahead{distance[0] - clip * shown[0], distance[1] - clip * shown[1], distance[2] - clip * shown[2]};
-    const Nine forth = sheet.forth;
-    // Nor farther off the frame than any disc reaches: where a drawing ends short of what its rays never meet it goes on for ever.
-    constexpr double kFar = 1e6;
-    std::array<Row, 4> sides;
-    for (std::size_t k = 0; k < 4; ++k)
-      for (std::size_t c = 0; c < 3; ++c) sides[k][c] = kFar * forth[6 + c] + (k & 1 ? 1 : -1) * forth[3 * (k >> 1) + c];
-    sheet.lay = [shown, ahead, forth, sides](std::vector<P2>& q) {
-      if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(shown, p) > 0; })) cut(q, shown);
-      if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(ahead, p) >= 0; })) cut(q, ahead);
-      for (const Row& side : sides)
-        if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(side, p) >= 0; })) cut(q, side);
-      for (P2& p : q) p = on(forth, p);
-    };
+    sheet = on_frame(of, *stance, *stance, largest_of(of.plane, *stance, grid_), {0, 0}, Disc::Sloped);
+    if (!own || sheets_.size() == 1) sheet.nearness = std::nullopt;
   }
   if (!any) return nullptr;
   static std::atomic<std::int64_t> serial{0};
@@ -335,7 +356,8 @@ double share_of_cell(P2 d, double r, P2 slope, double cell) {
 
 }  // namespace
 
-Rgba Slant::mean(const Now& moment, int i, int j, int halved) const {
+Rgba Slant::mean(const Now& moment, int i, int j, int halved, Even* even) const {
+  if (even != nullptr) *even = {true, true};
   const Stance& now = moment.stance;
   const P2 middle{i + 0.5, j + 0.5};
   const double steep = now.steep(), here = std::fabs(reference::at(now.radius, middle));
@@ -404,6 +426,8 @@ Rgba Slant::mean(const Now& moment, int i, int j, int halved) const {
 
   Rgba sum;
   double weights = 0;
+  std::optional<Rgba> met;  // the first cell
+  if (even != nullptr && fading) *even = {false, false};
   const P2 slope{now.radius[0], now.radius[1]};
   const double blunt = same ? 0 : size * size / std::numbers::pi;  // a cell that lies askew counts as a disc of its area
   const auto first_x = std::int64_t(std::floor(low.x)), last_x = std::int64_t(std::floor(high.x));
@@ -437,6 +461,12 @@ Rgba Slant::mean(const Now& moment, int i, int j, int halved) const {
         weights += w;
         if (fading && alone) w *= left_at(reference::at(now.nearness, p));
         const Rgba& c = line == nullptr ? tile.same : line[x - tx * kSide];
+        if (even != nullptr) {
+          if (!met) met = c;
+          const auto off = [](double a, double b) { return std::fabs(a - b) > 1e-7; };
+          if (off(c.a, met->a)) even->cover = false;
+          if (off(c.r, met->r) || off(c.g, met->g) || off(c.b, met->b)) even->light = false;
+        }
         sum.r += w * c.r, sum.g += w * c.g, sum.b += w * c.b, sum.a += w * c.a;
       }
     }

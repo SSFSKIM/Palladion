@@ -48,6 +48,8 @@ class Slant {
   Slant(std::vector<Sheet> sheets, int width, int height, bool through = false);
   /// How large a drawing on the plane is on the frame at most, where it is in sight, over the shutter; 1 at least.
   static double largest(const Plane& plane, int width, int height);
+  /// The same at one moment; 0 where none of it is in sight.
+  static double largest(const Plane& plane, const Stance& stance, int width, int height);
   bool moves() const { return moves_; }
   /// How many moments the shutter takes at first, for what moves fastest in the frame.
   int moments() const { return moves_ ? std::max(2, int(std::ceil(std::min(steps_, 4096.0)))) : 1; }
@@ -59,8 +61,18 @@ class Slant {
     Nine to{}, from{};  // this moment's frame to that of the shared ones, and back
   };
   std::optional<Now> at(double s) const;
+  /// Whether all that comes to a pixel has one light, and one cover.
+  struct Even {
+    bool light, cover;
+  };
   /// The mean over pixel (i, j) at such a moment, with cells halved so many times.
-  Rgba mean(const Now& now, int i, int j, int halved) const;
+  Rgba mean(const Now& now, int i, int j, int halved, Even* even = nullptr) const;
+  /// Which part of a plane is meant: that where the disc's radius (Stance::radius) goes by its slope, or those where it is held
+  /// to its most, on either side of the line of focus.
+  enum class Disc { Sloped, Largest, Least };
+  /// `of` on the frame as the lens's place `w` shows it, at the moment of `stance`, which has a `from`; `first` is that of what
+  /// lies first in the plane, by which the lens goes. `large`: `largest` then.
+  static area::Stack::Sheet on_frame(const Sheet& of, const Stance& stance, const Stance& first, double large, P2 w, Disc disc);
   /// Whether the drawing is in sight at all.
   bool seen() const { return !parts_.empty(); }
 

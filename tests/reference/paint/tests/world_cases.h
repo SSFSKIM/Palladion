@@ -30,8 +30,9 @@ struct Random {
   bool one_in(int n) { return unit() * n < 1; }
 };
 
-/// Frames of 24 by 16 pixels, by their seeds; `pixels` of each. `long_points`: a point takes long, so fewer of them.
-inline void agree(const std::function<World(std::uint64_t, bool)>& random_world, std::uint64_t first, int count, bool moves, int pixels, bool long_points = false) {
+/// Frames of 24 by 16 pixels, by their seeds; `pixels` of each. `long_points`: a point takes long, so fewer of them. `meeting`:
+/// pixels in which drawings on planes meet others, where there are any.
+inline void agree(const std::function<World(std::uint64_t, bool)>& random_world, std::uint64_t first, int count, bool moves, int pixels, bool long_points = false, bool meeting = false) {
   count = (count + kShare - 1) / kShare;
   if (const char* more = std::getenv("PALLADION_EXACT_CASES")) count = std::atoi(more);
   if (const char* one = std::getenv("PALLADION_EXACT_SEED")) first = std::uint64_t(std::atoll(one));
@@ -43,7 +44,7 @@ inline void agree(const std::function<World(std::uint64_t, bool)>& random_world,
   double z2 = 0, worst = 0;
   long n = 0;
   int failed = 0;
-  std::atomic<int> next{0}, refused{0};
+  std::atomic<int> next{0}, refused{0}, met{0};
   std::vector<std::thread> pool;
   for (unsigned t = 0; t < std::max(1u, std::thread::hardware_concurrency() / 8); ++t)
     pool.emplace_back([&] {
@@ -69,9 +70,18 @@ inline void agree(const std::function<World(std::uint64_t, bool)>& random_world,
         Random r{seed};
         std::vector<std::uint8_t> only(24 * 16, 0);
         std::vector<int> chosen;
-        for (int k = 0; k < pixels; ++k) chosen.push_back(int(r.unit() * 24 * 16)), only[std::size_t(chosen.back())] = 1;
         WorldImage image;
         try {
+          std::vector<int> all;
+          if (meeting) {
+            OverlayOptions rough;
+            rough.threads = 1, rough.max_level = 1, rough.tolerance_codes = 255;
+            const WorldImage first_look = draw_layers(w, rough);
+            for (std::size_t p = 0; p < first_look.by_ray.size(); ++p)
+              if (first_look.by_ray[p] != 0) all.push_back(int(p));
+          }
+          for (int k = 0; k < pixels; ++k) chosen.push_back(all.empty() ? int(r.unit() * 24 * 16) : all[std::size_t(r.unit() * double(all.size()))]), only[std::size_t(chosen.back())] = 1;
+          met += all.empty() ? 0 : 1;
           image = draw_layers(w, options, only.data());
         } catch (const Refused& why) {
           std::printf("seed %llu refused: %s\n", static_cast<unsigned long long>(seed), why.what());
@@ -118,6 +128,10 @@ inline void agree(const std::function<World(std::uint64_t, bool)>& random_world,
   for (auto& t : pool) t.join();
   std::printf("%d worlds, %ld values: spread %.3f of the points' own error (1.07 expected), worst %.2f of the bound, %d failed\n", count, n,
               std::sqrt(z2 / double(std::max(n, 1L))), worst, failed);
+  if (meeting) {
+    std::printf("in %d of them drawings meet\n", met.load());
+    EXPECT_GE(met, count / 2);
+  }
   EXPECT_GT(n, 0);
   EXPECT_LE(refused, 1 + count / 8);
   EXPECT_LT(std::sqrt(z2 / double(std::max(n, 1L))), most_spread(n));
