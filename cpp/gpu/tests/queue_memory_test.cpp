@@ -160,7 +160,7 @@ TEST(QueueMemory, FramesInFlightUseTheSameBytesInTurn) {
     auto ra = f.record(a, g), rb = f.record(b, g);
     ASSERT_EQ(rb->state(), RecordingState::Recording) << rb->refusal();
     const auto pa = f.places(f.submit(ra)), pb = f.places(f.submit(rb));
-    for (size_t s = 0; s < pa.size(); ++s) EXPECT_EQ(pa[s].buffer, pb[s].buffer), EXPECT_EQ(pa[s].offset, pb[s].offset);
+    for (size_t s = 0; s < pa.size(); ++s) EXPECT_TRUE(pa[s].buffer == pb[s].buffer && pa[s].offset == pb[s].offset) << s;
     EXPECT_EQ(f.t->textures().made, 1u) << "a frame made the image that another has at the same place";
     a->release(), b->release(), ra.reset(), rb.reset();
     f.t->complete();

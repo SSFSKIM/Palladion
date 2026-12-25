@@ -88,6 +88,7 @@ TEST(SplitFrame, AnAccumulationOverKPassesIsTheSameInOneSubmissionInKSegmentsAnd
                 cut.lists.clear(), cut.segments.clear();
                 for (uint32_t p = 0; p <= K; ++p) cut.lists.push_back({p, 1});
                 for (uint32_t s = 0; s < K; ++s) cut.segments.push_back({s, s + 1 == K ? 2u : 1u});
+                cut.pieces = true;
             }
             ASSERT_EQ(validate(cut), "");
             auto f = testkit::admit(*d, cut);

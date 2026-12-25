@@ -748,8 +748,8 @@ TEST(Budget, AGrantedGrowthChargesItsGrowChargeAndItsNewChunkNothingMore) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-// A graph recorded alone in a frame admitted for need() of it is charged exactly its frameCharge: every slot finds
-// room in its kind's chunk. A region placed past its kind's part while the total still fits is charged its new chunk,
+// A graph recorded alone in a frame admitted for need() of it is charged exactly its frameCharge, and its share of the
+// queue's memory what queueCharge says: every slot finds room in its kind's chunk. A region placed past its kind's part while the total still fits is charged its new chunk,
 // with no grow (gpu.h, Device::frameCharge).
 TEST(Budget, AGraphInAFrameAdmittedForItsNeedIsChargedItsFrameChargeAndARegionPastItsPartMore) {
     PLD_GPU_OPEN(d, budgetOptions());
@@ -765,13 +765,13 @@ TEST(Budget, AGraphInAFrameAdmittedForItsNeedIsChargedItsFrameChargeAndARegionPa
         bl.copy(S, RB);
         const PassGraph g = bl.build();
         const Reservation r = d->need(g);
-        const uint64_t figure = d->frameCharge(r);
+        const uint64_t own = d->frameCharge(r), figure = own + d->queueCharge(r)[0] + d->queueCharge(r)[1];
         Budget& b = *d->frameBudget().child("graph", figure);
         Admission a = d->admit(b, r);
         ASSERT_TRUE(a.frame) << a.what;
         auto rec = d->record(a.frame, g);
         ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
-        EXPECT_EQ(a.frame->reserved(), figure);
+        EXPECT_EQ(a.frame->reserved(), own);
         EXPECT_EQ(b.used(), figure);
         rec->drop();
         rec.reset();

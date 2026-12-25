@@ -1015,13 +1015,14 @@ public:
         boundKept();
     }
     // The queue's memory (gpu.h): what joining `c` at `charge` adds along the chain, whether that fits beside `bytes`, and
-    // the join and the leave themselves. The leave answers whether bytes came back to the root.
+    // the join and the leave themselves. A commit undone (`undone`) returns what it charged and brings no room back, as
+    // rollBack does: a gated call's own is no credit to it.
     using Joins = std::span<const std::pair<const QueueChunk*, uint64_t>>;
     uint64_t addedHere(Joins) const;    // to this budget
     uint64_t addedAtMost(Joins) const;  // the most to one on its chain
     bool fitsBeside(uint64_t bytes, Joins) const;
     void join(QueueChunk& c, uint64_t charge);
-    void leave(QueueChunk& c, uint64_t charge);
+    void leave(QueueChunk& c, uint64_t charge, bool undone);
     // A root's: what was charged to it of KeptMemory. Never more than its limit leaves beside what is charged now, so
     // that what a full budget lets go is kept for what takes its place: whatever a charge, a credit or a lowered limit
     // puts past that goes to its free, the longest kept first.
@@ -2245,7 +2246,7 @@ public:
     uint64_t queueImage(QueueChunk& c, uint64_t offset, const TextureDesc& d);
     void queueImageDone(QueueChunk& c, uint64_t offset, uint64_t texture);
     // Frame `f` lets its share `i` go: the last holder's chunk goes idle, its images kept with it.
-    void dropShare(FrameImpl& f, int i);
+    void dropShare(FrameImpl& f, int i, bool undone = false);
     // A placed recording's heads (RecordingImpl::queueHeads).
     static void queueHeadsOf(RecordingImpl& r);
 
@@ -3620,7 +3621,7 @@ void BudgetImpl::join(QueueChunk& c, uint64_t charge) {
     boundKept();
 }
 
-void BudgetImpl::leave(QueueChunk& c, uint64_t charge) {
+void BudgetImpl::leave(QueueChunk& c, uint64_t charge, bool undone) {
     const auto it = std::ranges::find_if(c.holders, [&](const QueueChunk::Holder& h) { return h.budget == this && h.charge == charge; });
     assert(it != c.holders.end() && "a frame leaves a chunk of the queue's that it does not hold");
     c.holders.erase(it);
@@ -3631,7 +3632,8 @@ void BudgetImpl::leave(QueueChunk& c, uint64_t charge) {
         b->used_ -= std::min(back, b->used_);
     }
     // A mark either way: a child's credit, or the last frame but one to hold it, which its last may wait for.
-    if (back) ++tlCredits, roomCameBack();
+    if (back) ++tlCredits;
+    if (back && !undone) roomCameBack();
     else marked();
     boundKept();
 }
@@ -6340,11 +6342,13 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
         }
     const size_t from = commands.size();
     lowerPass(commands, *r.derived, pass, r.dev->opts_.sync, r.dev->opts_.mutation, r.seeds);
+    const bool resuming = kind == PassKind::Render && next == 0 && r.resumesAt(index);
     const RecordingImpl::QueueHead* head = nullptr;  // where the recording begins to use the queue's memory
     for (const RecordingImpl::QueueHead& h : r.queueHeads)
         if (h.pass == pass) head = &h;
-    if (head || (r.dev->api_ == Api::Metal && r.encoderInQueue(pass))) lowerQueueHead(commands, from, r.dev->api_, r.dev->opts_.mutation);
-    const bool resuming = kind == PassKind::Render && next == 0 && r.resumesAt(index);
+    // A resumed pass goes on behind what its suspended part waited for.
+    if (head || (r.dev->api_ == Api::Metal && !resuming && r.encoderInQueue(pass)))
+        lowerQueueHead(commands, from, r.dev->api_, r.dev->opts_.mutation);
     const bool suspending = kind == PassKind::Render && next + 1 == g.lists[index].passCount && r.resumesAt(index + 1);
     if (resuming) {
         // Nothing may be recorded between a suspended pass and its resumption. What the instance orders itself (the
@@ -7564,11 +7568,11 @@ void DeviceImpl::queueImageDone(QueueChunk& c, uint64_t offset, uint64_t texture
     assert(false && "an image of the queue's memory let go that its chunk does not have");
 }
 
-void DeviceImpl::dropShare(FrameImpl& f, int i) {
+void DeviceImpl::dropShare(FrameImpl& f, int i, bool undone) {
     const FrameImpl::Share s = std::exchange(f.queue_[i], {});
     if (!s.chunk) return;
     BudgetImpl* const root = f.budget_->root();
-    f.budget_->leave(*s.chunk, s.charge);
+    f.budget_->leave(*s.chunk, s.charge, undone);
     if (!s.chunk->holders.empty()) return;
     FramePool::OfQueue& q = root->pool.queue[i];
     if (q.stands == s.chunk) q.stands.reset();
@@ -7748,7 +7752,7 @@ void DeviceImpl::rollBackCommit(BudgetImpl* b, Commit& c, uint64_t& spec, size_t
     p.growing -= c.growing, c.growing = 0;
     for (int i = 0; i < QueueChunk::kKinds; ++i) {
         if (c.step[4 + i] == needplan::Step::Fresh) p.queue[i].making = false;
-        dropShare(f, i);
+        dropShare(f, i, true);
     }
     bool surfaceBack = false;
     for (auto& s : f.surfaces) {
