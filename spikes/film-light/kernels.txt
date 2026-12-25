@@ -46,6 +46,11 @@ film csMoves
 one csStands
 one csView -DEXACT=1
 one csView
+one csView -DEXACT=1 -DFOURS=1
+one csView -DFOURS=1
+one csRest -DFOURS=1
+one csOneJoin -DFOURS=1
+one csLook -DCLOSED=1 -DFOURS=1
 one csRest
 one csShift
 one csShift -DCHAIN=1

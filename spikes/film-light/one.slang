@@ -328,6 +328,10 @@ float3 guided(Glosses g, Surface q, Vis v, float2 u, uint many, bool makes, inou
 
 // ---- rays that a pixel's neighbours use too, as the engine's (shaders/view3d/mirror.slang) ----------------------------------------------------------------
 // The ray along a lobe also says whether the lamps on its way are seen: a lamp's light on what mirrors is the closed form's, times the share of the rays towards it that arrive.
+// FOURS: of what is mirrored the lamps' part, which is in closed form and so has no noise, is kept for each quarter of a pixel: a lamp's image on chrome is as thin as that, and what is averaged
+// before the look can't be brought back after it. The rest is one mean for all four.
+uint quarterOf(float2 within) { return (within.x >= 0.5 ? 1u : 0u) + (within.y >= 0.5 ? 2u : 0u); }
+struct Fours { float4 of[4]; };  // w: 1: there
 struct Sent { uint way; float far, density; H3 light; H pad; };   // where it went; how far to what it met; how thickly its surface's ways lie there (under 0: no ray); what comes along it but the lamps' own light
 // foot, cone: as alongClosed's, whole; rays: how many share them
 float3 wayBrings(Cells c, Surface q, float3 way, uint instant, inout Rng rng, out float far, float foot, float cone, float rays) {
@@ -378,7 +382,7 @@ void csOneRays(uint3 t : SV_DispatchThreadID) {
         o[k] = s;
     }
 }
-// What a pixel's rays and those of the pixels about it say. a, b, c, h as csOneRays'; e: Light out: matte: the lamps' on what is matte; mirrored: all that is mirrored, colours out; x: how far the pixels lie whose rays are used
+// What a pixel's rays and those of the pixels about it say. a, b, c, h as csOneRays'; f: Fours out (FOURS), colours out; e: Light out: matte: the lamps' on what is matte; mirrored: all that is mirrored, colours out; x: how far the pixels lie whose rays are used
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csOneJoin(uint3 t : SV_DispatchThreadID) {
@@ -413,12 +417,22 @@ void csOneJoin(uint3 t : SV_DispatchThreadID) {
         float seen[kLamps], asked[kLamps], asks[kLamps];
         float3 brings[kLamps];
         [loop] for (uint k = 0; k < n; ++k) seen[k] = 0.0, asked[k] = 0.0, asks[k] = 0.0, brings[k] = 0.0;
+#ifdef FOURS
+        float3 parts[kLamps * 4u];
+        float4 fallen = 0.0;
+        [loop] for (uint k = 0; k < n * 4u; ++k) parts[k] = 0.0;
+#endif
         const float turns = (*(Cells*)p.d).blurs * bendOf(instant, v.body, v.prim) * 0.5 * pixel / sqrt(float(set.places));
         float3 lamps = 0.0, matte = 0.0;
         [loop] for (uint at = 0; at < set.places; ++at) {
             Surface r = q;
+            const float2 within = evenly(alongZ(t.xy) * set.places + at, 0x2f1u);
+#ifdef FOURS
+            const uint part = quarterOf(within);
+            fallen[part] += 1.0;
+#endif
             if (set.places > 1u) {
-                const Eye e = eyeOf(c, float2(t.xy) + evenly(alongZ(t.xy) * set.places + at, 0x2f1u), float2(0.0));
+                const Eye e = eyeOf(c, float2(t.xy) + within, float2(0.0));
                 const float size = length(e.way);
                 const Hit h = closest(S, p.slot, instant, p.moment, e.from, e.way / size, c.near * size, 1e30, true, rng);
                 if (h.body == v.body) { const Surface x = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size); if (dot(x.n, q.n) > 0.7) r = x; }
@@ -432,6 +446,9 @@ void csOneJoin(uint3 t : SV_DispatchThreadID) {
             [loop] for (uint k = 0; k < n; ++k) {
                 const Lamp l = S->lamps[instant * S->nlamps + k];
                 brings[k] += without(g.mirrored[k], r.s.mirrored);
+#ifdef FOURS
+                parts[k * 4u + part] += without(g.mirrored[k], r.s.mirrored);
+#endif
                 if (any(g.matte[k] > 1e-3 * g.whole)) matte += without(g.matte[k], r.s.matte) * seesLamp(l, r, pointOf(l, r, r.s.width, false, evenly(alongZ(t.xy) * set.places + at, pcg(k)), rng), p.slot, instant, p.moment);
                 if (luminance(g.mirrored[k]) <= 1e-3 * g.whole) continue;
                 if (asks[k] == 0.0) asks[k] = clamp(ceil(float(set.shades) * luminance(g.mirrored[k]) / g.whole), 1.0, float(set.places));
@@ -494,6 +511,15 @@ void csOneJoin(uint3 t : SV_DispatchThreadID) {
         }
         [loop] for (uint k = 0; k < n; ++k) if (asked[k] > 0.0) lamps += brings[k] * (seen[k] / asked[k]);
         lamps /= float(set.places), matte /= float(set.places);
+#ifdef FOURS
+        Fours apart;
+        [ForceUnroll] for (uint j = 0; j < 4u; ++j) {
+            float3 l = 0.0;
+            [loop] for (uint k = 0; k < n; ++k) if (asked[k] > 0.0) l += parts[k * 4u + j] * (seen[k] / asked[k]);
+            apart.of[j] = fallen[j] > 0.0 ? float4(min(l * c.exposure / fallen[j], 6e4), 1.0) : float4(min(lamps * c.exposure, 6e4), 1.0);
+        }
+        ((Fours*)p.f)[i] = apart;
+#endif
         const float3 mirrored = (by_kept && set.owns != 0u ? kept_.lamps : lamps) * c.exposure + sum / max(whole, 1e-9);
         o.matte = H3(min(matte * c.exposure, 6e4)), o.mirrored = H3(min(mirrored, 6e4)), o.near = H(min(near, 6e4));
         const float worth = max(weights * weights / max(squares, 1e-9), 1.0), mean = light / max(weights, 1e-9);
@@ -553,20 +579,25 @@ void csBehind(uint3 t : SV_DispatchThreadID) {
         if (apart > S->height / 1080.0 && length(float2(x, y)) <= apart + 3.0 + float(by)) { ((uint*)p.b)[i] |= 2u; InterlockedAdd(((uint*)p.f)[0], 1u); return; }
     }
 }
-struct Part { float4 near, far, discs, mirror, paint; };  // paint: the near part's colours, for a denoiser
-// A place's light, exposed, and the mirrored part of it.
-float3 lightThere(Hit h, Eye e, float size, uint instant, uint k, uint2 px, inout Rng rng, bool shown, out float3 mirror, out float3 paint) {
+struct Part {
+    float4 near, far, discs, mirror, paint;  // paint: the near part's colours, for a denoiser
+#ifdef FOURS
+    float4 lamps[4];                         // the near part's in each quarter of the pixel: what is mirrored of the lamps
+#endif
+};
+// A place's light, exposed, and the mirrored part of it; lamp: how much of that is the lamps' own (FOURS), as its quarter of the pixel has it.
+float3 lightThere(Hit h, Eye e, float size, uint instant, uint k, uint2 px, uint quarter, inout Rng rng, bool shown, out float3 mirror, out float3 paint, out float3 lamp) {
     const Camera c = S->cameras[instant];
-    mirror = 0.0, paint = 0.0;
+    mirror = 0.0, paint = 0.0, lamp = 0.0;
     if (!h.any()) return S->skies[instant].background.rgb;
     const Surface q = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size);
     paint = q.clear > 0.0 ? 1.0 : saturate(q.s.matte + q.s.mirrored);
     if (q.unlit) return q.base;
 #ifdef EXACT
     const Parts o = pathFrom(q, p.slot, instant, p.moment, S->bounces, rng);
-    if (q.clear <= 0.0) mirror = (o.lampMirrored + o.roundMirrored) * c.exposure;
+    if (q.clear <= 0.0) mirror = (o.lampMirrored + o.roundMirrored) * c.exposure, lamp = o.lampMirrored * c.exposure;
     const float3 l = (q.emitted + o.lampMatte + o.lampMirrored + o.roundMatte + o.roundMirrored) * c.exposure;
-    if (!all(l < 1e9)) { mirror = 0.0; return 0.0; }
+    if (!all(l < 1e9)) { mirror = lamp = 0.0; return 0.0; }
     return l;
 #else
     const Cells cells = *(Cells*)p.d;
@@ -604,7 +635,14 @@ float3 lightThere(Hit h, Eye e, float size, uint instant, uint k, uint2 px, inou
             if (alike > best) best = alike, most = j;
         }
     }
-    if (mine) matte = float3(lit_.light[own].matte), mirrored = float3(lit_.light[own].mirrored);
+    if (mine) {
+        matte = float3(lit_.light[own].matte), mirrored = float3(lit_.light[own].mirrored);
+#ifdef FOURS
+        const Fours f = ((Fours*)p.e)[own];
+        const float3 l = f.of[quarter].rgb;
+        mirrored += l - 0.25 * (f.of[0].rgb + f.of[1].rgb + f.of[2].rgb + f.of[3].rgb), lamp = l * q.s.mirrored;
+#endif
+    }
     else if (!hard && shown && s.sum > 0.0) matte = s.matte / s.sum, mirrored = s.mirrored / s.sum;
     else if (most != ~0u) matte = float3(lit_.light[most].matte), mirrored = float3(lit_.light[most].mirrored);
     else {
@@ -639,7 +677,7 @@ float3 lightThere(Hit h, Eye e, float size, uint instant, uint k, uint2 px, inou
     return q.emitted * c.exposure + (matte + round) * q.s.matte + mirror;
 #endif
 }
-// a: csStands'; b: Part, added to; n rays a pixel. c: Frame[2]: the light from all round, csOneJoin's; d: Cells; f: csStands' other; h: One
+// a: csStands'; b: Part, added to; n rays a pixel. c: Frame[2]: the light from all round, csOneJoin's; d: Cells; f: csStands' other; e: csOneJoin's Fours (FOURS); h: One
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csView(uint3 t : SV_DispatchThreadID) {
@@ -651,7 +689,9 @@ void csView(uint3 t : SV_DispatchThreadID) {
     [loop] for (uint k = 0; k < p.n; ++k) {
         const uint at = p.seed + k;
         Rng rng = rngOf(t.xy, at, p.frame ^ 0x3d1u);
-        const Eye e = eyeOf(cam, float2(t.xy) + evenly(at, pcg(i)), float2(0.0));
+        const float2 within = evenly(at, pcg(i));
+        const uint quarter = quarterOf(within);
+        const Eye e = eyeOf(cam, float2(t.xy) + within, float2(0.0));
         const float size = length(e.way);
         const Hit h = closest(S, p.slot, instant, p.moment, e.from, e.way / size, cam.near * size, 1e30, true, rng);
         const float c = discOf(cam, h.any() ? h.t / size : kAway);
@@ -673,16 +713,23 @@ void csView(uint3 t : SV_DispatchThreadID) {
                 }
                 d = discOf(cam, found_ ? from / size : kAway);
             }
-            float3 mirror = 0.0, paint = 0.0;
-            const float3 l = found_ ? lightThere(b, e, size, instant, at, t.xy, rng, turn == 0u, mirror, paint) : S->skies[instant].background.rgb;
-            if (turn == 0u && c > cut) o.near += float4(l, 1.0), o.mirror += float4(mirror, 1.0), o.paint += float4(paint, 1.0), o.discs.xy += float2(c, 1.0);
-            else o.far += float4(l, 1.0), o.discs.zw += float2(d, 1.0);
+            float3 mirror = 0.0, paint = 0.0, lamp = 0.0;
+            const float3 l = found_ ? lightThere(b, e, size, instant, at, t.xy, quarter, rng, turn == 0u, mirror, paint, lamp) : S->skies[instant].background.rgb;
+            if (turn == 0u && c > cut) {
+                o.near += float4(l, 1.0), o.mirror += float4(mirror, 1.0), o.paint += float4(paint, 1.0), o.discs.xy += float2(c, 1.0);
+#ifdef FOURS
+                o.lamps[quarter] += float4(lamp, 1.0);
+#endif
+            } else o.far += float4(l, 1.0), o.discs.zw += float2(d, 1.0);
         }
     }
     Part* to = (Part*)p.b + i;
     to.near += o.near, to.far += o.far, to.discs += o.discs, to.mirror += o.mirror, to.paint += o.paint;
+#ifdef FOURS
+    [ForceUnroll] for (uint j = 0; j < 4u; ++j) to.lamps[j] += o.lamps[j];
+#endif
 }
-// a: csStands'; b: Part; e: float4 out, eight pictures one after another: near, far, discs, mirror, shift, own, under, paint
+// a: csStands'; b: Part; e: float4 out, eight pictures one after another: near, far, discs, mirror, shift, own, under, paint; and four more (FOURS), the quarters' lamps, mirrored, with how many samples
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csRest(uint3 t : SV_DispatchThreadID) {
@@ -693,6 +740,9 @@ void csRest(uint3 t : SV_DispatchThreadID) {
     const float n = whole ? s.near.w : s.near.w + s.far.w;
     float4* o = (float4*)p.e;
     o[i] = s.near / n, o[all + i] = float4(s.far.rgb / max(s.far.w, 1.0), 1.0), o[2u * all + i] = float4(s.discs.x / max(s.discs.y, 1.0), s.discs.w > 0.0 ? s.discs.z / s.discs.w : -1e6, 0.0, 0.0), o[3u * all + i] = s.mirror / n, o[7u * all + i] = s.paint / max(s.paint.w, 1.0);
+#ifdef FOURS
+    [ForceUnroll] for (uint j = 0; j < 4u; ++j) o[(8u + j) * all + i] = float4(s.lamps[j].rgb / max(s.lamps[j].w, 1.0), s.lamps[j].w);
+#endif
 }
 // How a surface's normal turns with a move over it.
 float3 turnOf(uint instant, Hit h, float3 n, float3 by) {
@@ -1026,7 +1076,7 @@ void csLook(uint3 t : SV_DispatchThreadID) {
             // A lobe wider than that sees the same: what it mirrors stays with the surface.
             const float width = widthOf(h.body, mid);
             of *= smoothstep(0.25, 1.0, length(moved) / (2.0 * width));
-            float3 mirror = 0.0;
+            float3 mirror = 0.0, lamp_mean = 0.0;
             float got = 0.0;
             // The place that this point of the lens sees there: one whose own matrix leads to it. Where none does, nothing that the view shows is seen.
             float2 to = q.xy + D.xy * of.x + D.zw * of.y;
@@ -1058,7 +1108,32 @@ void csLook(uint3 t : SV_DispatchThreadID) {
                     if (dot(own.yzw, n0) < 0.5) continue;
                     const float w = ((s & 1u) != 0u ? r.x : 1.0 - r.x) * ((s >> 1) != 0u ? r.y : 1.0 - r.y) + 1e-4;
                     mirror += view[3u * plane + j].rgb / near.w * w, got += w;
+#ifdef FOURS
+                    float4 four = 0.0;
+                    [ForceUnroll] for (uint m = 0; m < 4u; ++m) { const float4 x = view[(8u + m) * plane + j]; four += float4(x.rgb, 1.0) * x.w; }
+                    lamp_mean += four.rgb / max(four.w, 1.0) * w;
+#endif
                 }
+#ifdef FOURS
+                // The lamps' part once more, from the quarters about that place, in the stead of the mean over whole pixels.
+                if (got > 0.0) {
+                    const float2 g2 = to * 2.0 - 0.5;
+                    const int2 l2 = int2(floor(g2));
+                    const float2 r2 = g2 - float2(l2);
+                    float3 fine = 0.0;
+                    float has = 0.0;
+                    [ForceUnroll] for (uint s = 0; s < 4u; ++s) {
+                        const int2 at4 = l2 + int2(int(s & 1u), int(s >> 1)), xy = at4 >> 1;
+                        if (any(xy < 0) || any(xy >= int2(S->width, S->height))) continue;
+                        const uint j = pixelOf(uint2(xy));
+                        const float4 own = view[5u * plane + j], x = view[(8u + uint(at4.x & 1) + 2u * uint(at4.y & 1)) * plane + j];
+                        if (uint(own.x) != h.body + 1u || !(x.w > 0.0) || dot(own.yzw, n0) < 0.5) continue;
+                        const float w = ((s & 1u) != 0u ? r2.x : 1.0 - r2.x) * ((s >> 1) != 0u ? r2.y : 1.0 - r2.y) + 1e-4;
+                        fine += x.rgb * w, has += w;
+                    }
+                    if (has > 0.0) mirror += (fine / has - lamp_mean / got) * got;
+                }
+#endif
                 if (got > 0.0) break;
             }
             if (turn >= 2u) ++outside;
@@ -1069,7 +1144,7 @@ void csLook(uint3 t : SV_DispatchThreadID) {
                 if (at.clear <= 0.0 && all(l < 1e9)) light += l * (on_near / whole);
             }
         }
-        if (all(light == light)) sum[0] += float4(light, 1.0);
+        if (all(light == light)) sum[0] += float4(max(light, 0.0), 1.0);
         sum[1].w += 1.0;
     }
     InterlockedAdd(((uint*)p.f)[0], p.n), InterlockedAdd(((uint*)p.f)[1], missed), InterlockedAdd(((uint*)p.f)[2], outside);
