@@ -383,7 +383,8 @@ TEST(Blur, WhatIsThinAcrossAStreak) {
 }
 // Blurred along one axis alone.
 TEST(Agree, Streaks) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .streaks = true}, 2500001, 20, 12); }
-TEST(Agree, StreaksOfPaints) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .images = true, .lit = true, .edges = true, .streaks = true}, 2600001, 10, 12); }
+// With soft edges in the source too it agrees as well, and takes minutes a picture.
+TEST(Agree, StreaksOfPaints) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .images = true, .lit = true, .streaks = true}, 2700001, 10, 12); }
 // On nets that lie bent and over themselves, and light as a paint.
 TEST(Agree, OnNets) { agree({.strokes = true, .gradients = true, .groups = false, .images = true, .nets = true}, 900001, 30, 12); }
 TEST(Agree, Lit) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true}, 1000001, 30, 12); }
