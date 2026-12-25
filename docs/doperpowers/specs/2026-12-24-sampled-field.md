@@ -116,7 +116,7 @@ P.ShaderTexture("absorption.slang", spectrum=gas["heat"])
 - **Over a surface** a field isn't read from point to point yet, nor by the rows that place copies: the build refuses both by name. So the `land` above is, today, the same heights as a mesh, `P.Mesh(points, faces, normals="smooth", color_by=heights)` with `relief(x, y)` at `np.meshgrid` of the places; `P.Field`'s docstring has the lines. A formula that reads one place for the whole surface is drawn.
 - **`from_samples(fps, samples, ..., time=)`** is as in `P.Rows`: moments come first in each array, and `velocity` says what happens between them. Here it is the record's `flow`; its numbers are along x, y, z, whatever the order of the axes.
 - **`source=` and `unit=`** say where the numbers are from and what they are counted in, as in `P.Rows`: `unit="m"` of one column, `unit=dict(heat="K")` of several. The storyboard lists them ([what a film claims](2026-12-25-what-a-film-claims.md)), and `scene.claim(..., about=gas["heat"])` names a column.
-- **In a layer that keeps time of its own** a field is read at that layer's time, as every value outside it is: a gas behind a `P.Layer(..., delay=.4)` is .4 s late.
+- **In a layer that keeps time of its own** a field is read at that layer's time, as every value outside it is: a gas that a `P.Layer(..., delay=.4)` shows is .4 s late.
 - A value that isn't finite is refused at the author's line, which names a second column for the holes.
 
 ## Refusals

@@ -156,13 +156,14 @@ def test_rows_and_fields_that_a_layer_shows_are_where_its_time_has_them(pld_ir) 
     moments = 10 * np.arange(4.)
     birds = P.Rows.from_samples(2, dict(place=moments[:, None, None] * np.ones((4, 2, 3))))
     gas = P.Field.from_samples(2, moments[:, None] * np.ones(3), x=(0, 1), time=0)
-    s = scene(P.Layer(P.Dot(key="row").move_to(birds[1].place), P.Dot(key="field").move_to((gas.live(.3), 0, 0)),
-                      P.Copies(P.Cube(1), birds), delay=.4), P.Dot(key="film").move_to((gas.live(.3), birds[1].place[1], 0)))
+    s = scene(P.Layer(P.Dot(key="row").move_to(birds[1].place), P.Dot(key="field").move_to((gas.live(.3), 0, 0)), delay=.4),
+              P.Dot(key="film").move_to((gas.live(.3), birds[1].place[1], 0)))
     s.play(gas.animate(rate_func=P.linear).set(time=1.5))
     s.wait(1)
+    assert gas(.3) == 30  # which stands outside, at this line of the script
     late = np.maximum(T - .4, 0)
     assert near(places(pld_ir, s, "row"), 20 * np.minimum(late, 1.5)) and near(places(pld_ir, s, "field"), 30 * np.minimum(late, 1))
-    assert near(places(pld_ir, s, "film"), 30 * np.minimum(T, 1)) and gas(.3) == 30
+    assert near(places(pld_ir, s, "film"), 30 * np.minimum(T, 1))
 
 
 def test_a_layer_on_ones_in_one_on_twos(pld_ir) -> None:
@@ -501,9 +502,10 @@ def test_one_frame_alone_is_the_films(pld_ir) -> None:
     k = P.ValueTracker(0)
     arm = P.Square(.5, key="arm").shift(P.RIGHT)
     hand = P.Dot().shift(P.UP * X.time())
-    s = scene(w := P.Layer(hand, arm, runner("in", frames_held=2), loop=1., drawings=5), k, late := runner("late", delay=k.value))
+    birds, gas = P.Rows.from_samples(2, dict(place=np.arange(9.)[:, None, None] * np.ones((9, 2, 3)))), P.Field.from_samples(2, np.eye(9), x=(0, 1), time=0)
+    s = scene(w := P.Layer(hand, arm, P.Dot().move_to((gas.live(.3), birds[1].place[1], 0)), runner("in", frames_held=2), loop=1., drawings=5), k, late := runner("late", delay=k.value))
     s.add(P.Dot().shift(P.RIGHT * X.ago(hand.live.get_center()[1], .3)))
-    s.play(arm.animate.rotate(1.), k.animate.set_value(.5))
+    s.play(arm.animate.rotate(1.), k.animate.set_value(.5), gas.animate.set(time=2))
     s.play(w.animate.shift(P.UP), late.animate.set(frames_held=3))
     w.set(speed=.5)
     s.wait(1)
