@@ -466,12 +466,14 @@ def test_ten_thousand_are_written_as_ten_are() -> None:
     import time
 
     def made(n: int) -> tuple[float, int]:
-        since = time.perf_counter()
-        s = scene(P.Flow(ball(.01), along=P.Circle(3), count=n), wait=2)
-        size = len(s.to_wire())
-        return time.perf_counter() - since, size
+        took = []
+        for _ in range(3):  # of this process alone, whatever else the machine does
+            since = time.process_time()
+            s = scene(P.Flow(ball(.01), along=P.Circle(3), count=n), wait=2)
+            size = len(s.to_wire())
+            took.append(time.process_time() - since)
+        return min(took), size
 
-    made(10)
     (few, small), (many, large) = made(10), made(10_000)
     assert many < few + .5 and large < small + 300_000
 
