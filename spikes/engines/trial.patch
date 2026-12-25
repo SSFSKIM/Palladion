@@ -1,5 +1,29 @@
+diff --git a/cpp/media/src/cell_fit.h b/cpp/media/src/cell_fit.h
+index a318c3d9a8..fb1e68227f 100644
+--- a/cpp/media/src/cell_fit.h
++++ b/cpp/media/src/cell_fit.h
+@@ -7,6 +7,7 @@
+ #include "palladion/render/loop/row_hashes.h"
+ 
+ #include <cstdint>
++#include <cstdlib>
+ #include <span>
+ #include <vector>
+ 
+@@ -14,7 +15,10 @@ namespace palladion::media {
+ 
+ // What a picture costs an encoder engine, in pixels: its own and a fixed share. Measured on the L4 from 256x64 to
+ // 3840x2160: 0.076 ms beside 2.09 million pixels a millisecond.
+-constexpr uint64_t encodingCost(uint32_t width, uint32_t height) { return 160000 + uint64_t(width) * height; }
++inline uint64_t encodingCost(uint32_t width, uint32_t height) {
++    static const uint64_t own = std::getenv("PLD_CELL_COST") ? std::atoi(std::getenv("PLD_CELL_COST")) : 160000;
++    return own + uint64_t(width) * height;
++}
+ 
+ // What a picture changes in the one before it: for each row of blocks, a bit for each place of row_hashes.h from the left.
+ using Moved = std::vector<uint64_t>;
 diff --git a/cpp/media/src/loop_nvenc.cpp b/cpp/media/src/loop_nvenc.cpp
-index c894ca963d..75393f9327 100644
+index c894ca963d..0d06295145 100644
 --- a/cpp/media/src/loop_nvenc.cpp
 +++ b/cpp/media/src/loop_nvenc.cpp
 @@ -20,6 +20,8 @@
@@ -172,7 +196,15 @@ index c894ca963d..75393f9327 100644
                  if (!queue_.empty()) q = queue_.front();
                  else if (!failure_.empty() || !stats_.coded) break;
                  else q.count = 0;
-@@ -1128,6 +1166,7 @@ private:
+@@ -1099,6 +1137,7 @@ private:
+                 freed_.notify_all();
+                 if (!good) continue;
+                 const auto t = Clock::now();
++                if (kNoEncode) continue;
+                 bool ok = repeats_.more(q.count);
+                 if (ok && q.ends) ok = repeats_.endPart(), open = false;
+                 if (ok && q.ends) partWritten();
+@@ -1128,6 +1167,7 @@ private:
              freed_.notify_all();
              if (!write) continue;
              t = Clock::now();
@@ -180,7 +212,7 @@ index c894ca963d..75393f9327 100644
              std::span<const uint8_t> whole = cells_ ? joined(q, parts) : std::span<const uint8_t>(parts[0]);
              if (withDisplayMessages(encoder_->format().output, whole, told)) whole = told;
              bool ok = !cells_ || !whole.empty();
-@@ -1215,6 +1254,8 @@ private:
+@@ -1215,6 +1255,8 @@ private:
      std::optional<CellRule<Queued>> rule_;
      std::vector<CellRule<Queued>::Planned> planned_;
      std::shared_ptr<const Seats> seats_;
