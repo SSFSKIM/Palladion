@@ -63,10 +63,10 @@ float3 cloudWay(Cloud c, float3 way) { return float3(dot(c.own[0].xyz, way), dot
 // added up on the first surface instead stand beside each other like the teeth of a saw.
 static const uint CLOUD_TILE = 128u, CLOUD_TILES_ACROSS = 16u, CLOUD_RIM = CLOUD_TILE + 2u, CLOUD_ROWS = CLOUD_RIM * (CLOUD_TILE / CLOUD_TILES_ACROSS), CLOUD_HEADS = 6u;
 static const float2 kCloudNoiseTexel = 1.0 / float2(float(CLOUD_RIM * CLOUD_TILES_ACROSS), float(2u * CLOUD_ROWS));
-static const float kHigh = 1.0, kLower = 0.8;  // how high the largest heads may stand, for their size; and each smaller size, of that
+static const float kHigh = 1.0, kLower = 0.88;  // how high the largest heads may stand, for their size; and each smaller size, of that
 static const float kHeadsMean = 0.51;  // of that, on the mean
 static const float kTornSoft = 8.0, kDownSoft = 2.2;  // over how much more depth it comes to its whole thickness where it is torn, and where it faces down
-static const float kFray = 0.15;       // in billows: how far the last unevenness goes, and five times as far in threads
+static const float kFray = 0.22;       // in billows: how far the last unevenness goes, and five times as far in threads
 static const float kDownFray = 0.3;    // of that, and of the small heads, where it faces down
 static const float kFrayed = 3.0;      // the billows a tile of that is long
 static const float kFine = 0.05;       // in billows: there is nothing smaller
