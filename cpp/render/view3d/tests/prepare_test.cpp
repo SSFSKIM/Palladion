@@ -117,6 +117,7 @@ TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
     for (float& e : c.view_from_world) e /= scale;
     c.view_from_world[15] = 1;
     if (perspective) c.projection = schema::Projection::Perspective, c.vertical_fov = .7f;
+    if (margin) c.shift = {.125f, -.25f};
     scene::DescriptionBuilder b;
     b.view(view);
     b.draw3(scene::Draw3{.model = {identity}, .material = {{0.5f, 0.25f, 1, 1}}});
@@ -139,6 +140,13 @@ TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
       EXPECT_NEAR(clip[2] / clip[3], perspective ? (9 / (depth / scale) - 1) / 8 : (9 - depth / scale) / 8, 1e-5);
     }
     EXPECT_NEAR(s.pixel, perspective ? 2 * std::tan(.35) / 100 : .03 * scale, 1e-6);
+    // The axis is seen an eighth of the picture's height to the right of its middle, and a quarter below it.
+    if (margin && perspective)
+      for (int r = 0; r < 2; ++r) {
+        float across = 0;
+        for (int a = 0; a < 3; ++a) across += c.view_from_world[4 * a + r] * (s.ahead[a] + s.across[a] * (112.5f + margin) + s.down[a] * (75.f + margin));
+        EXPECT_NEAR(across, 0, 1e-5);
+      }
   }
 }
 

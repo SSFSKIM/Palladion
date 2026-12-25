@@ -330,7 +330,7 @@ struct Checker {
     static constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     return c.view_from_world() != nullptr && std::memcmp(c.view_from_world(), kIdentity, sizeof kIdentity) == 0 &&
            c.projection() == S::Projection::Perspective && zero_bits(c.vertical_fov()) &&
-           zero_bits(c.ortho_height()) && zero_bits(c.near()) && zero_bits(c.far());
+           zero_bits(c.ortho_height()) && zero_bits(c.near()) && zero_bits(c.far()) && !c.shift() && !c.aperture() && !c.focus();
   }
 
   /// `tier1_empty`: the Tier-1 section is present with no draws and no cards, so
@@ -367,6 +367,16 @@ struct Checker {
       const bool perspective = c.projection() == S::Projection::Perspective;
       if (!zero_bits(perspective ? c.ortho_height() : c.vertical_fov()))
         fail(step(perspective ? ".ortho_height" : ".vertical_fov"), "set on a camera that does not use it; it holds zero");
+      if (const S::Vec2f* shift = c.shift()) {
+        const float v[2] = {shift->x(), shift->y()};
+        finite(step(".shift"), v, 2);
+        if (v[0] == 0 && v[1] == 0) fail(step(".shift"), "no shift of the lens; it is then absent");
+      }
+      const auto above = [](flatbuffers::Optional<float> v) { return !v || (*v > 0 && std::isfinite(*v)); };
+      if (!above(c.aperture())) fail(step(".aperture"), "not finite and above 0; a camera without a lens has none");
+      if (!perspective && c.aperture()) fail(step(".aperture"), "present on an Orthographic camera, whose rays are parallel");
+      if (!above(c.focus()) || c.focus().has_value() != c.aperture().has_value())
+        fail(step(".focus"), "not finite and above 0, or present without an aperture or absent beside one");
     }
   }
 

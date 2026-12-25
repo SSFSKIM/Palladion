@@ -14612,8 +14612,36 @@ class CameraStep(object):
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
         return 0.0
 
+    # By how much the lens moves the picture, to the right and up, in heights of the picture (package.fbs LensShift).
+    # Absent where both are 0.
+    # CameraStep
+    def Shift(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec2f()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # The lens's diameter in units of the scene, over 0, of a Perspective camera; absent for none, and then `focus` is too.
+    # CameraStep
+    def Aperture(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return None
+
+    # How far ahead of the eye it focuses, along the axis: over 0, and no nearer than `near`.
+    # CameraStep
+    def Focus(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return None
+
 def CameraStepStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(9)
 
 def CameraStepAddViewFromWorld(builder, viewFromWorld):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(viewFromWorld), 0)
@@ -14632,6 +14660,15 @@ def CameraStepAddNear(builder, near):
 
 def CameraStepAddFar(builder, far):
     builder.PrependFloat32Slot(5, far, 0.0)
+
+def CameraStepAddShift(builder, shift):
+    builder.PrependStructSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(shift), 0)
+
+def CameraStepAddAperture(builder, aperture):
+    builder.PrependFloat32Slot(7, aperture, None)
+
+def CameraStepAddFocus(builder, focus):
+    builder.PrependFloat32Slot(8, focus, None)
 
 def CameraStepEnd(builder):
     return builder.EndObject()

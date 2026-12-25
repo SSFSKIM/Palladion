@@ -30,6 +30,7 @@
 #include "palladion/scene/rest.h"
 #include "compare.h"
 #include "layers.h"
+#include "lens.h"
 #include "still.h"
 
 namespace palladion::scene::detail {
@@ -420,6 +421,8 @@ void Writer::sections_at(const Scene& sc) {
       step.ortho_height = f32(n[P::OrthoHeight][0]);
     step.near = f32(n[P::NearClip][0]);
     step.far = f32(n[P::FarClip][0]);
+    const eval::Lens lens = eval::lens_of(p.projection, n, e_.frame_size[1]);
+    step.shift = lens.shift, step.aperture = lens.aperture, step.focus = lens.focus;
     camera_steps_.push_back(step);
     light_->add(origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
                 [&](std::uint32_t i) -> const eval::Mat4& { return world(at(sc, i), Reader::W9); });
@@ -3493,7 +3496,8 @@ std::shared_ptr<const View> Writer::view(const Scene3& scene3) const {
   auto equal = [](const CameraStep& a, const CameraStep& b) {
     return same_bits(a.view_from_world, b.view_from_world) && a.projection == b.projection &&
            same_bits(a.vertical_fov, b.vertical_fov) && same_bits(a.ortho_height, b.ortho_height) &&
-           same_bits(a.near, b.near) && same_bits(a.far, b.far);
+           same_bits(a.near, b.near) && same_bits(a.far, b.far) && same_bits(a.shift, b.shift) &&
+           same_bits(a.aperture, b.aperture) && same_bits(a.focus, b.focus);
   };
   if (std::all_of(v->steps.begin(), v->steps.end(), [&](const CameraStep& s) { return equal(s, v->steps[0]); }))
     v->steps.resize(1);

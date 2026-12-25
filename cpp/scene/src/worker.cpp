@@ -1093,7 +1093,8 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       // Every transform and every light finite, every panel's sides at right angles (validate_snapshot's rules); where one is not, the snapshot's own
       // check names it, with its message.
       bool ok = true;
-      for (const CameraStep& c : d->view->steps) ok = ok && finite(c.view_from_world);
+      for (const CameraStep& c : d->view->steps)
+        ok = ok && finite(c.view_from_world) && finite(c.shift) && std::isfinite(c.aperture) && std::isfinite(c.focus);
       double far = 0;  // the origin's largest coordinate: within float32 of every place in a run, which then is finite
       for (const double x : d->scene3->origin) far = std::max(far, std::fabs(x));
       for (const Scene3::Placed& p : d->scene3->runs)

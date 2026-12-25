@@ -515,6 +515,11 @@ struct CameraStep {
   Mat4 view_from_world{};
   schema::Projection projection = schema::Projection::Perspective;
   float vertical_fov = 0, ortho_height = 0, near = 0, far = 0;
+  std::array<float, 2> shift{};  // by how much the lens moves the picture, to the right and up, in heights of the picture
+  float aperture = 0;            // the lens's diameter in units of the scene, of a Perspective camera; 0: none, and no focus
+  float focus = 0;               // how far ahead of the eye it focuses, along the axis; no nearer than `near`
+  /// Whether it has a lens of its own: what has none keeps the hash from before there was one.
+  bool lens() const { return shift[0] != 0 || shift[1] != 0 || aperture != 0; }
 };
 
 /// The view section (ViewSection).

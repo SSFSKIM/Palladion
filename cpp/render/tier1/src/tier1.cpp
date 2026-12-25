@@ -116,6 +116,7 @@ M4 projection(const S::CameraStep& c, double aspect) {
     p.at(2, 2) = n / (f - n);
     p.at(2, 3) = n * f / (f - n);
     p.at(3, 2) = -1;
+    if (c.shift()) p.at(0, 2) = -2 * c.shift()->x() / aspect, p.at(1, 2) = -2. * c.shift()->y();  // of w, the distance ahead
   } else {
     const double h = c.ortho_height();
     p.at(0, 0) = 2.0 / (h * aspect);
@@ -123,6 +124,7 @@ M4 projection(const S::CameraStep& c, double aspect) {
     p.at(2, 2) = 1.0 / (f - n);
     p.at(2, 3) = f / (f - n);
     p.at(3, 3) = 1;
+    if (c.shift()) p.at(0, 3) = 2 * c.shift()->x() / aspect, p.at(1, 3) = 2. * c.shift()->y();
   }
   return p;
 }

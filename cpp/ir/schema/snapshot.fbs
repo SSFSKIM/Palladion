@@ -86,6 +86,13 @@ table CameraStep {
   ortho_height:float (id: 3);
   near:float (id: 4);
   far:float (id: 5);
+  /// By how much the lens moves the picture, to the right and up, in heights of the picture (package.fbs LensShift).
+  /// Absent where both are 0.
+  shift:Vec2f (id: 6);
+  /// The lens's diameter in units of the scene, over 0, of a Perspective camera; absent for none, and then `focus` is too.
+  aperture:float = null (id: 7);
+  /// How far ahead of the eye it focuses, along the axis: over 0, and no nearer than `near`.
+  focus:float = null (id: 8);
 }
 
 /// The view section. It carries the background and nothing about where the

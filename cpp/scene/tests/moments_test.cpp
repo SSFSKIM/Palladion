@@ -249,5 +249,16 @@ TEST(Between, AMiddleStepHasWhatLiesBetween) {
   EXPECT_NE(three->digest, two->digest);
 }
 
+TEST(Between, ALensMovesAsTheCameraDoes) {
+  CameraStep a{.vertical_fov = .5f, .near = 1, .far = 100}, b = a;
+  a.view_from_world = b.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  a.shift = {-.5f, 0}, b.shift = {.5f, 0};
+  b.aperture = .25f, b.focus = 6;
+  const CameraStep middle = EyeBetween({a, b}).lens(8);
+  EXPECT_EQ(middle.shift, Vec2{});
+  EXPECT_EQ(middle.aperture, .125f);
+  EXPECT_EQ(middle.focus, 6) << "one without a lens has no focus";
+}
+
 }  // namespace
 }  // namespace palladion::scene
