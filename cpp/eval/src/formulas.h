@@ -14,7 +14,8 @@
 //
 // A step runs at its node's time (own_time.h), so each domain has instants of its own: every `t` below is one of the
 // step's domain. A formula is taken here where all it reads lies in its own domain or in the scene's, both seen at that
-// same instant; one that reads a node of a third domain is the interpreter's.
+// same instant; one that reads a node of a third domain, or something of the scene's that takes anything of a node with
+// time of its own, is the interpreter's.
 #pragma once
 #include <cstdint>
 #include <memory>
