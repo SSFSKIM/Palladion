@@ -399,8 +399,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// The light in the air is developed by the view where nothing or a thing without light is behind it, and by the composite where a
-// lit solid is: before a black background it is what it is before a black wall, by every look.
+// Scene light in the air goes to the composite as light, whatever is behind it: before a black background it is what it is before a black wall, by every look.
 TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
