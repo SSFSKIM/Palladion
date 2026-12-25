@@ -9,11 +9,11 @@ from __future__ import annotations
 import warnings
 from typing import Callable, Mapping
 
-import numpy as np
-
 from palladion.rig.face import EXPRESSIONS
 from palladion.rig.pose import Controls, Pose, _number, _told
 from palladion.rig.skeleton import SIDES, _near
+
+from .tape import np
 
 #: The face controls that have two sides: `mouthSmile` is both, `mouthSmileLeft` one. Those of ARKit first, ours after them.
 SIDED = ("eyeBlink", "eyeWide", "eyeSquint", "eyeLookUp", "eyeLookDown", "eyeLookIn", "eyeLookOut", "cheekSquint", "browDown", "browOuterUp", "noseSneer",

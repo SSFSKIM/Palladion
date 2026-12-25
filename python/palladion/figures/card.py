@@ -12,8 +12,7 @@ import re
 import tomllib
 from pathlib import Path
 
-import numpy as np
-
+from .tape import np
 from .words import FACE, HANDS, SIDED
 
 _LINE = re.compile(r"^(?P<bone>\S+)\s+(?P<flip>~?)(?P<what>move|turn|scale)\.(?P<axis>[xyz])\s+(?P<much>[-+.\deE]+)$|^(?P<owner>\S+)\s+prop:(?P<prop>\S+)\s+(?P<value>[-+.\deE]+)$")

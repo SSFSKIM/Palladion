@@ -100,6 +100,15 @@ table SkinData {
 }
 ```
 
+The three things in `package.fbs` are settled with the schema's owner (2026-12-25), with four sentences that go into their comments:
+
+- *Whose space.* A skinned surface's points lie in the surface's own space, as the rig gives them. Under the rig it stands where the figure stands; anywhere else it is the same pose at another place, a statue of her.
+- *The inputs are the only way in.* No step reads time, a node, a column or a field; what does is refused in a program. So what a bone waits for, what a frame's hash holds and what a crowd shares follow from the inputs alone.
+- *A crowd.* Below a `Copies`, `values` may read the copy's row, a phase or a height of its own: one program, a set of inputs a copy. Until the engine works that out it is refused by name.
+- *`boxes` never say too little.* They hold with every stage at its most, keys, lattice, smoothing and thickness included, since culling and shadows believe them.
+
+A program and a skin lie in the package as a mesh does. Should a figure's come to more than some 10 MB, they go into the store as blobs, as samples do: an edit of a scene must not carry them again.
+
 **A bone waits only for what its own steps read.** She looks at the letter in her hand, and the letter stands in the hand by `Bone`: for the rig as a whole that is a circle, and in truth it is none, since the hand's steps don't read the head's inputs. The steps say it by themselves: going back from a bone gives its inputs, a read of a bone has edges to those alone, and the evaluator works out that part and goes on. So a rig has a step of evaluation for each bone that is read and for each skin.
 
 **Nothing is kept by the figure alone.** What was worked out belongs to one evaluation, since a view may give a tracker another value: one figure, two poses at one moment.
@@ -110,7 +119,7 @@ table SkinData {
 
 **Points can be had without a frame.** Cloth over her asks for her points at its own moments, a few hundred a second, and before the first moment for the way from rest to it, over a time that the bake names. So no stage knows of a frame, a camera or a shutter. The cage is what is posed; making it finer is the renderer's. Until that stands, a fixed table divides it, as the artist set it.
 
-**Where:** steps on the processor, in doubles, in one pass over the list (`cpp/eval/rig.h`; 1.6 ms for Rain with 674 controls told and the joints of all her meshes, measured 2026-12-25 on a busy machine, .36 µm at most from the plain form; goal: under 1 ms); stages on the card, once a frame. The stages have a plain form on the processor too, which the card's are held against.
+**Where:** steps on the processor, in doubles, in one pass over the list (`cpp/eval/rig.h`; goal: under 1 ms); stages on the card, once a frame. The stages have a plain form on the processor too, which the card's are held against. Measured 2026-12-25 with an act of eight seconds, words included (`tools/figures/waiting.py`; hands to her chin and in a wave, looks, a laugh, breath): Rain 78,538 steps with 65 inputs that move, 1.26 ms a moment, 2.6 MB, .16 µm at most from the plain form; Seed-san 1,666 steps, .013 ms, 65 kB. From one frame to the next 95 of 100 steps come out new, since breath and unrest reach nearly every bone: working out only what changed is no gain while a figure is alive. What is left to gain: the ends of bent bones' pieces and the mixing of two matrices (a third of the time), and places used again, since the row is 4 MB.
 
 ## From an artist's file to the record
 

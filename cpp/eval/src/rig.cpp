@@ -75,7 +75,8 @@ void two_eulers(const M3& r, int order, V3& a, V3& b) {
   const double cy = std::hypot(r(i, i), r(j, i));
   if (cy > 16 * kHalf) {
     at(a, i) = std::atan2(r(k, j), r(k, k)), at(a, j) = std::atan2(-r(k, i), cy), at(a, k) = std::atan2(r(j, i), r(i, i));
-    at(b, i) = std::atan2(-r(k, j), -r(k, k)), at(b, j) = std::atan2(-r(k, i), -cy), at(b, k) = std::atan2(-r(j, i), -r(i, i));
+    const auto other = [](double v) { return v > 0 ? v - std::numbers::pi : v + std::numbers::pi; };  // of the opposite direction
+    at(b, i) = other(at(a, i)), at(b, j) = (r(k, i) > 0 ? -1 : 1) * std::numbers::pi - at(a, j), at(b, k) = other(at(a, k));
   } else {
     at(a, i) = std::atan2(-r(j, k), r(j, j)), at(a, j) = std::atan2(-r(k, i), cy), at(a, k) = 0;
     b = a;
@@ -178,7 +179,7 @@ void polar(const M3& m, M3& r, M3& p) {
     for (const auto [i, j] : {std::pair{0, 1}, {0, 2}, {1, 2}}) {
       const V3 x = column(a, i), y = column(a, j);
       const double xx = dot(x, x), yy = dot(y, y), xy = dot(x, y);
-      if (std::abs(xy) <= 1e-17 * std::sqrt(xx * yy)) continue;
+      if (std::abs(xy) <= 4e-16 * std::sqrt(xx * yy)) continue;  // most bones' are at right angles already
       off = std::max(off, std::abs(xy) / std::max(std::sqrt(xx * yy), kEps));
       const double z = (yy - xx) / (2 * xy), t = (z >= 0 ? 1 : -1) / (std::abs(z) + std::sqrt(1 + z * z)), c = 1 / std::sqrt(1 + t * t), s = c * t;
       const V3 p0 = column(v, i), q0 = column(v, j);
@@ -217,6 +218,10 @@ Quat slerp(const Quat& a, Quat b, double t) {
   return out;
 }
 void between(const double* a, const double* b, double t, double* to) {
+  if (t == 0 || t == 1) {
+    std::copy_n(t == 0 ? a : b, 12, to);
+    return;
+  }
   M3 ra, pa, rb, pb;
   polar(m3(a), ra, pa), polar(m3(b), rb, pb);
   M3 p;
