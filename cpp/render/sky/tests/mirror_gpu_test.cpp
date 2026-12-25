@@ -148,7 +148,9 @@ TEST(MirrorGpu, FewRaysShowWhatManyDo) {
   for (const auto& [how, quality, fine, patch, worst] : {std::tuple{"a film's", 0, 1.5, .4, 4.}, {"a still picture's", 1, 1.2, .3, 3.}, {"a quick look's", 2, 2.5, .8, 8.}}) {
     const auto [f, p, w] = off(picture(*dev, scene, mirror_group(kMirrorQualities[quality])));
     std::printf("[mirror] %-18s %.2f codes by the pixel, %.2f by 8 x 8, %.2f at worst\n", how, f, p, w);
-    EXPECT_LE(f, fine) << how, EXPECT_LE(p, patch) << how, EXPECT_LE(w, worst) << how;
+    EXPECT_LE(f, fine) << how;
+    EXPECT_LE(p, patch) << how;
+    EXPECT_LE(w, worst) << how;
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
