@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "opened_packages.h"
+#include "palladion/graph/today.h"
 #include "palladion/ir/light.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/eval/reads.h"
@@ -128,16 +129,31 @@ std::string scene_name(const std::filesystem::path& package) {
   return package.string();
 }
 
+namespace {
+
+// A frame, or a view that it shows, is true of `is`.
+template <class F>
+bool any_of(const scene::FrameDescription& d, const F& is) {
+  if (is(d)) return true;
+  for (const auto& step : d.overlay)
+    if (graph::shows_views(*step))
+      for (const scene::Draw2* x : step->draws)
+        if (x->picture && x->picture->view && any_of(*x->picture->view->frame, is)) return true;
+  return false;
+}
+
+}  // namespace
+
 Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d) {
   ir::Hash key = scene::sections_digest(d);
   // What the engine that built the package wrote round its shaders (package.fbs, ShaderBuild): the picture does not say it.
-  if (!d.effects.empty() || (d.scene3 && std::ranges::any_of(d.scene3->runs, [](const auto& p) { return p.run->shaded; }))) {
+  if (any_of(d, [](const auto& x) { return !x.effects.empty() || (x.scene3 && std::ranges::any_of(x.scene3->runs, [](const auto& p) { return p.run->shaded; })); })) {
     const auto* generator = scene.container().package()->baked()->shader_build()->generator()->bytes();
     std::vector<std::uint8_t> both(key.bytes.begin(), key.bytes.end());
     both.insert(both.end(), generator->begin(), generator->end());
     key = ir::blake3(both);
   }
-  return {key, render::source::has_3d(d)};
+  return {key, any_of(d, render::source::has_3d)};
 }
 
 // Shared out among threads in blocks, since a shot's frames cost many times another's; a worker describes a frame by what
