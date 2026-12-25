@@ -16,6 +16,7 @@ from palladion.ir import schema_fb as fb
 from . import meshes
 
 GROUP = 64
+stored = False  # whether this process has put samples into the blob store
 MOST_VALUES = 4
 HEAD = np.dtype([("magic", "S24"), ("points", "<u4"), ("values", "<u4"), ("places", "<u4"), ("speeds", "<u4"), ("normals", "<u4"),
                  ("value_form", "<u4"), ("low", "<f4", 3), ("high", "<f4", 3), ("value_low", "<f4", 4), ("value_high", "<f4", 4),
@@ -310,7 +311,8 @@ def write_blocks(moments, c: Constant, seconds: float, *, exact: bool) -> list[W
     import hashlib
     from concurrent.futures import ThreadPoolExecutor  # which brings `queue`: not before a script asks for this (test_preview.py)
 
-    where = store()
+    global stored
+    where, stored = store(), True
 
     def one(m: dict, before, after) -> Written:
         speed = m.get("velocity")
