@@ -443,7 +443,7 @@ struct Uneven {
     add_product(runs, vx, vx), add_product(runs, vy, vy), add_product(runs, grows, grows, -1);
     add_product(slows, vx, slope(vx)), add_product(slows, vy, slope(vy));
     Row times{0, 1};
-    for (const Row& some : {runs, slows, r})
+    for (const Row& some : {runs, slows, grows, r})
       for (double t : crossings(some)) times.push_back(t);
     constexpr int parts = 8;  // so that no inflection or turn is stepped over
     for (int k = 1; k < parts; ++k) times.push_back(double(k) / parts);
@@ -464,13 +464,22 @@ struct Uneven {
     const Station last{q.s.end(), end_direction(q.start, q.s, true), q.r[std::size_t(n)], held(growth(q, true))};
     Station from = first;
     bool nested = false;  // in a stretch of circles that lie in one another
+    P2 went{0, 0};        // the velocity and the growth in the middle of the stretch before
+    double grew = 0;
     for (std::size_t i = 0; i + 1 < times.size(); ++i) {
       const double t0 = times[i], t1 = times[i + 1];
       const Station to = t1 == 1 ? last : station(t1, from);
       const double middle = 0.5 * (t0 + t1);
-      const bool here = length(velocity(q.start, q.s, middle)) < std::fabs(widens(middle));
-      if (here != nested) disc(from.p, from.r);
+      const P2 goes = velocity(q.start, q.s, middle);
+      const double more = widens(middle);
+      const bool here = length(goes) < std::fabs(more);
+      // The line turns round at a standstill, where its radii may lie nearly alike on either way; or the largest of the nested
+      // circles is an inner one, which it is where that happens too.
+      const bool back = dot(went, goes) < 0 && length(velocity(q.start, q.s, t0)) <= 1e-9 * std::max(length(went), length(goes));
+      if (here != nested || back || (here && (grew < 0) != (more < 0))) disc(from.p, from.r);
       nested = here;
+      went = goes;
+      grew = more;
       if (!here) between(station, t0, from, t1, to, 0);
       from = to;
     }
@@ -511,6 +520,16 @@ struct Uneven {
   void join(P2 p, double r, P2 d0, double a0, P2 d1, double a1, Join kind, double limit) {
     if (!(r > 0)) return;
     if (std::fabs(a0) >= 1 || std::fabs(a1) >= 1) return disc(p, r);
+    if (dot(d0, d1) < 0 && std::fabs(cross(d0, d1)) < 1e-9) {
+      // Straight back: neither side is the outer one. What is ahead of both pairs of radii, up to a straight line at most.
+      const double a = std::max(-a0, a1);  // the pair that leans farther ahead, seen from d0
+      const P2 u0 = radius(d0, -a, 1), u1 = radius(d0, -a, -1);
+      if (kind == Join::Round)
+        sector(p, r, u0, -2 * std::acos(a));
+      else if (a > 0)
+        out.add({p, p + r * u1, p + r * u0});
+      return;
+    }
     const double turn = std::atan2(cross(d0, d1), dot(d0, d1)), more = std::acos(-a1) - std::acos(-a0);
     for (double side : {1.0, -1.0}) {
       const double opens = -side * turn - more;

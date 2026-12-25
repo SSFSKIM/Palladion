@@ -244,6 +244,12 @@ bool in_join_of(const Region& r, P2 q, double h, P2 d0, double g0, P2 d1, double
   const double far = std::hypot(q.x, q.y);
   if (std::fabs(g0) >= 1 || std::fabs(g1) >= 1) return far <= h;
   if (far > h * std::fmax(r.miter_limit, 1)) return false;
+  if (dot(d0, d1) < 0 && std::fabs(cross(d0, d1)) < 1e-9) {
+    // Straight back: the places ahead of the radii that lead there and of those that lead away.
+    const double ahead = dot(q, d0), cosine = std::fmax(-g0, g1);
+    if (far > h || ahead < cosine * far) return false;
+    return r.join == Join::Round || (cosine > 0 && ahead <= cosine * h);
+  }
   for (const double side : {1.0, -1.0}) {
     // Seen so that the side is on the left of the line, y up: the angles of the radii, the second as far on as the line turns.
     const auto seen = [&](P2 v) { return P2{dot(v, d0), side * cross(d0, v)}; };

@@ -82,6 +82,30 @@ TEST(Widths, ACorner) {
   EXPECT_NEAR(grown(Join::Miter) - grown(Join::Bevel), 2, 2e-3);
   EXPECT_NEAR(grown(Join::Round) - grown(Join::Bevel), kPi - 2, 2e-3);
 }
+// A straight curve that turns round where it is widest: its largest circle is an inner one, whether the circles lie in one
+// another (growth 4) or all but do (0.98), and a line drawn there and back has no other.
+TEST(Widths, WidestWhereItTurnsRound) {
+  const double r = 5.1, a = 0.98, s = std::sqrt(1 - a * a);
+  EXPECT_NEAR(area(picture({{{20, 15}, {{2, {P2{22, 15}, P2{20, 15}}}}, false, {0.5, 4.5, 0.5}}}, Join::Miter, Cap::Butt)), 25 * kPi, 1e-2);
+  // Ahead of the disc's own radii back to the start, two tangents: each a triangle of r by its way to where they'd meet, less the
+  // same at the start's circle, whose butt end is the line between its own radii's ends.
+  const double way = r / a * s, first = 0.2, begins = first / a * s, half = std::acos(a);
+  const double whole = r * way - first * begins + r * r * (kPi - half) + first * first * a * s;
+  EXPECT_NEAR(area(picture({{{15, 15}, {{2, {P2{25, 15}, P2{15, 15}}}}, false, {0.1, 5, 0.1}}}, Join::Miter, Cap::Butt)), whole, 1e-2);
+}
+// Straight back: the same on either side, whichever way the line lies.
+TEST(Widths, StraightBack) {
+  for (const P2 way : {P2{10, 0}, P2{-7.3, 6.1}, P2{3.7, -9.1}}) {
+    const P2 from{20, 15}, tip = from + way;
+    const auto back = [&](Join join) {
+      return area(picture({{from, {{1, {tip}}, {1, {from}}}, false, {2, 1, 0.5}}}, join, Cap::Butt));
+    };
+    // The way there falls by 0.2 a pixel and the way back by 0.1: ahead of the first's radii, which lie the nearer to one another.
+    const double l = std::hypot(way.x, way.y), a = 2 / l, half = std::acos(a);
+    EXPECT_NEAR(back(Join::Round) - back(Join::Bevel), 4 * half - 4 * a * std::sin(half), 5e-3);
+    EXPECT_NEAR(back(Join::Miter), back(Join::Bevel), 1e-9);
+  }
+}
 // A line whose shares are all 1 is the even line.
 TEST(Widths, AllOne) {
   for (std::uint64_t seed = 1; seed <= 30 / testing::kShare; ++seed) {
