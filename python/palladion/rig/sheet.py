@@ -72,9 +72,9 @@ class Nets:
     def __init__(self):
         self._of: dict = {}
 
-    def under(self, name, outlines: Sequence[np.ndarray], make: Callable[[], Net]) -> Net:
-        """The net under these outlines, bent in the way `name`; `make` gives the first."""
-        key = name, *map(id, outlines)
+    def under(self, name, outlines: Sequence[np.ndarray], make: Callable[[], Net], lit: bool = False) -> Net:
+        """The net under these outlines, bent in the way `name`; `make` gives the first. `lit`: light lies on it."""
+        key = name, lit, *map(id, outlines)
         if key not in self._of:
             self._of[key] = make(), tuple(outlines)  # kept, or another could come to have the id of one of them
         return self._of[key][0]
@@ -226,8 +226,51 @@ def _nets(by) -> dict:
     for name, them in paths.items():
         sheet, outlines = by._sheet(name), [h.node.terms[0][0] for h in them]
         lines = ((h.node.verbs, p @ h._bent.M.T + h._bent.t) for h, p in zip(them, outlines))  # for a new net alone
-        out[name] = by._nets.under(name, outlines, lambda: net(list(lines), sheet.way, moves=sheet.poses, over=sheet.over)), sheet
+        lit, rim = any(h.node.__dict__.get("lit") is not None for h in them), any(_picture(h) is not None for h in them)
+        out[name] = by._nets.under(name, outlines, lambda: net(list(lines), sheet.way, moves=sheet.poses, over=sheet.over, seen=sheet.over and _seen(them),
+                                                               rim=rim, lit=lit), lit), sheet
     return out
+
+
+def _picture(path):
+    """The use of the picture that a path is, None of another."""
+    use = path.node.fill_paint
+    return use if use is not None and use.unit == "user" and isinstance(use.node, ImagePaint) and isinstance(use.place, tuple) else None
+
+
+def _seen(paths: list) -> Callable:
+    """How much is painted at places at rest of what these paths are, 0 to 1."""
+    from .light import covered
+
+    pictures, plain = [], []
+    for h in paths:
+        use, b = _picture(h), h._bent
+        if use is not None:
+            m, x, y = np.reshape(use.place[:4], (2, 2)) @ b.M.T, *(b.M @ use.place[4:] + b.t)
+            pictures.append((np.linalg.inv(m), np.array([x, y]), use.node.pixels[:, :, 3]))
+        else:
+            plain.append((h.node.verbs, np.asarray(h.node.terms[0][0]) @ b.M.T + b.t))
+    if plain:
+        p = np.concatenate([q for _, q in plain])
+        low, size = p.min(0), float(np.ptp(p, axis=0).max()) or 1.0
+        cell = size / 1000  # with a rim about it that is empty
+        whole = covered(plain, (*(low - 12 * cell), *(low + size + 12 * cell)), (1024, 1024))
+        pictures.append((np.eye(2) / (1024 * cell), low - 12 * cell, np.rint(whole * 255)))
+
+    def seen(points: np.ndarray) -> np.ndarray:
+        out = np.zeros(len(points))
+        for m, at, alpha in pictures:
+            h, w = alpha.shape
+            q = (points - at) @ m
+            on = np.flatnonzero((q > 0).all(1) & (q < 1).all(1))
+            x, y = q[on, 0] * w - .5, (1 - q[on, 1]) * h - .5  # smooth between the middles of pixels
+            i, j = np.floor(y).astype(int), np.floor(x).astype(int)
+            u, v = x - j, y - i
+            a = [alpha[(i + k).clip(0, h - 1), (j + l).clip(0, w - 1)] for k in (0, 1) for l in (0, 1)]
+            out[on] = np.maximum(out[on], ((a[0] * (1 - u) + a[1] * u) * (1 - v) + (a[2] * (1 - u) + a[3] * u) * v) / 255)
+        return out
+
+    return seen
 
 
 def settle(core, made: dict) -> None:

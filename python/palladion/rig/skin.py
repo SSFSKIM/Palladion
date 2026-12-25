@@ -123,6 +123,11 @@ class Added:
     def moved(self, first, second) -> np.ndarray:
         return np.concatenate([_moved(self.first, first), _moved(self.second, second)])
 
+    @property
+    def crossing(self):
+        """As a chain has it (`chain.Chain.crossing`), None where the first of them has none."""
+        return getattr(self.first, "crossing", None)
+
     def weights(self, points) -> np.ndarray:
         return np.c_[self.first.weights(points), self.second.weights(points)]
 

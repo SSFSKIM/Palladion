@@ -41,6 +41,8 @@ from .spring import Spring
 _V = fb.PathVerb
 #: What a set of drawings is called in its own poses.
 ALONE = "drawing"
+#: The drawing of a hand that a walk with closed hands shows.
+FIST = "fist"
 
 
 class One(Owner):
@@ -112,9 +114,10 @@ class Drawings(Posed):
         # Each drawing's weight: what the author says of it, or what follows from that.
         self._weights = {}
         for n in self.names:
-            said = self._said.get((ALONE, ("drawing", n)))
+            said = None if n == FIST else self._said.get((ALONE, ("drawing", n)))
             self._weights[n] = self._own(ValueTracker(float(n == self.names[0]))) if said is None else said
         self._shown = None
+        self._closes: ValueTracker | None = None  # of a figure's hand: by how much a walk has it closed
         for d in given.values():
             _out_of_its_picture(d)
         #: Why they change places and don't blend; None where they blend.
@@ -199,6 +202,11 @@ class Drawings(Posed):
         self._before_edit(self)
         self._seen(self, self._value((ALONE, what))).set_value(value)
 
+    def _closes_by(self, much: ValueTracker) -> None:
+        """Has a hand of several drawings closed by a walk: its fist takes so much of what the first has, so another that a pose says stays."""
+        if self._closes is None and self._row is None and FIST in self.names[1:]:
+            self._closes, self._unsettled = much, True
+
     def _calls(self, name: str) -> str:
         """What a figure's poses call `name` of it, in its own."""
         return ALONE
@@ -231,6 +239,9 @@ class Drawings(Posed):
             for t, v in zip(w.values(), along(read(self._said[ALONE, ("along", name)]), list(places.values()))):
                 write(t.node, "value", (v, 0.0))
         elif len(w) > 1:
+            if FIST in self.names[1:]:
+                said = {n: read(self._said[ALONE, ("drawing", n)]) for n in self.names[1:]}
+                write(w[FIST].node, "value", (said[FIST] if self._closes is None else said[FIST] + read(self._closes) * X.maximum(1.0 - sum(said.values()), 0.0), 0.0))
             write(w[first].node, "value", (1.0 - sum(read(w[n]) for n in self.names[1:]), 0.0))
         if self._shown is not None:
             now_on = largest([read(t) for t in w.values()])
@@ -279,7 +290,7 @@ class Drawings(Posed):
             for (h, _, verbs, pts, M, t, widths), shape in zip(mine, shapes):
                 bend(h, h._bent, shape, shape.weights, sheet.values, put=write)
                 if widths is not None:
-                    write(h.node, "widths", widths_cut(verbs, pts, widths, shape.pieces))
+                    write(h.node, "widths", widths_cut(verbs, pts, widths, shape))
 
     def _loose_sets(self, loose: Mapping) -> list:
         out = []
