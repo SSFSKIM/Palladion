@@ -39,7 +39,7 @@ SHAPES: dict[str, tuple[dict, tuple]] = {
     "AA": ({"ah": 1.0}, (2.6, .7, 1.0, 1.0)), "AE": ({"eh": .75, "ah": .45}, (2.4, .9, 1.0, 1.0)), "AH": ({"uh": 1.0}, (1.6, .3, .8, 1.0)), "AO": ({"aw": 1.0}, (2.2, 1.6, 1.0, 1.0)),
     "EH": ({"eh": 1.0}, (2.2, .8, 1.0, 1.0)), "ER": ({"er": 1.0}, (1.4, 1.1, .8, 1.0)), "IH": ({"ee": .5, "eh": .4}, (1.0, .7, .9, 1.0)), "IY": ({"ee": 1.0}, (1.2, 1.3, 1.0, 1.0)),
     "UH": ({"oo": .5, "uh": .5}, (1.0, 1.1, .8, 1.0)), "UW": ({"oo": 1.0}, (1.3, 2.0, 1.0, 1.0)), "UE": ({"oo": .9}, (1.3, 2.0, 1.0, 1.0)),
-    **dict.fromkeys(("M", "B", "P"), ({"mm": 1.0}, (2.5, .15, 3.0, 14.0))), **dict.fromkeys(("F", "V"), ({"ff": 1.0}, (1.8, .25, 3.0, 8.0))),
+    **dict.fromkeys(("M", "B", "P"), ({"mm": 1.0}, (24.0, .15, 6.0, 14.0))), **dict.fromkeys(("F", "V"), ({"ff": 1.0}, (1.8, .25, 3.0, 8.0))),
     **dict.fromkeys(("S", "Z"), ({"ss": 1.0}, (2.2, .45, 1.0, 1.0))), **dict.fromkeys(("T", "D", "N"), ({"ss": .5, "ll": .4}, (1.0, .15, .5, .8))),
     **dict.fromkeys(("SH", "ZH", "CH", "JH"), ({"sh": 1.0}, (2.2, 1.8, 1.2, 1.0))), **dict.fromkeys(("TH", "DH"), ({"th": 1.0}, (1.3, .25, 1.0, 1.0))),
     "L": ({"ll": 1.0}, (.8, .2, .6, .8)), "R": ({"er": .9}, (.8, 1.0, .5, .8)), "W": ({"oo": 1.0}, (1.3, 2.4, 1.0, 1.0)), "Y": ({"ee": .7}, (.9, .7, .5, .6)),
@@ -115,7 +115,8 @@ def lips(sounds: Sequence, level, shapes: Mapping[str, Mapping[str, float]], t, 
             a, b = a + .25 * (b - a), b - .35 * (b - a)
         elif b - a < .045:
             a, b = (a + b) / 2 - .0225, (a + b) / 2 + .0225
-        near = {k: h * _near(t, a, b, *REACH[k]) for k, h in zip(("jaw", "width", "lips", "seal"), hold)}
+        closes = s.name in ("M", "B", "P")  # the last word over what is beside it, and at once: lips that don't meet are what an eye misses first
+        near = {k: h * _near(t, a, b, *(REACH["seal"] if closes and k != "width" else REACH[k])) for k, h in zip(("jaw", "width", "lips", "seal"), hold)}
         for k, v in near.items():
             under[k] += v
         far = (.42 + .62 * s.loud) * (1.08 if s.stress == 1 else .95) if s.vowel else .75 + .25 * min(s.loud, 1.0) if s.name not in ("M", "B", "P", "F", "V") else 1.0
@@ -222,11 +223,12 @@ class Says(Animation):
     """A figure says a line of the scene's voice: `self.play(line, P.Says(girl, line), P.Act(girl, {...}))`, with `line = self.narrate(...)`. It goes with the
     voice wherever that is played. Lips and jaw go by its sounds, and the body by its phrases, over what the poses say of both: a smile stays in what is
     said. `push`: how far the mouth goes, above 1 for one that speaks out, below for one that mumbles. `beats`: how much of it is in head, brows, breath
-    and lids; 0 leaves these to the poses. `english=False` for a line in Latin letters that is written as it is spoken, if it isn't seen from the text."""
+    and lids; 0 leaves these to the poses. `english=False` for a line in Latin letters that is written as it is spoken, if it isn't seen from the text.
+    `ahead`: how many seconds before the voice it begins, for the breath that is drawn first: .5, in a play in which the voice waits so long."""
 
     _HEARS = False
 
-    def __init__(self, figure, line, *, push: float = 1.0, beats: float = 1.0, english: bool | None = None, key: str | None = None):
+    def __init__(self, figure, line, *, push: float = 1.0, beats: float = 1.0, ahead: float = 0.0, english: bool | None = None, key: str | None = None):
         from palladion.narration.narration import Narration
 
         word = type(self).__name__
@@ -237,10 +239,13 @@ class Says(Animation):
         self._line, self._figure = line, figure
         self._track = figure._spoken(line, push=float(push), beats=float(beats), english=english, hears=self._HEARS)
         self._values = figure._speech(self._HEARS, self._track.names)
-        seconds = len(self._track.rows) / Spoken.RATE - Spoken.BEFORE
+        if not 0 <= ahead <= Spoken.BEFORE:
+            raise ValueError(f"P.{word}(ahead=): from 0 to {Spoken.BEFORE} seconds before the voice, not {ahead!r}")
+        self._ahead = float(ahead)
+        seconds = (len(self._track.rows) - 1) / Spoken.RATE - Spoken.BEFORE + self._ahead
         super().__init__(figure, run_time=seconds, rate_func=linear, key=key)
         self.suspend_mobject_updating = False
-        self.at(line.start)
+        self.at(line.start - self._ahead if ahead else line.start)
 
     def _handles(self) -> list:
         return [self.mobjects[0], *self._values]
@@ -249,7 +254,7 @@ class Says(Animation):
         return list(self._values)
 
     def changes(self) -> list[Change]:
-        rows, first = self._track.rows, round(Spoken.BEFORE * Spoken.RATE)
+        rows, first = self._track.rows, round((Spoken.BEFORE - self._ahead) * Spoken.RATE)
         rows = np.concatenate([np.zeros((1, rows.shape[1])), rows[first + 1:]])  # it begins with the voice
         table, long = X.SampledTable(0.0, (len(rows) - 1) / Spoken.RATE, rows), self.length[1]
         return [Change(v.node, "value", lambda p, cur, i=i: (X.sampled(table, self.alpha(p) * long, i), 0.0), destination=(0.0, 0.0)) for i, v in enumerate(self._values)]

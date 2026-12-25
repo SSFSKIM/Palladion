@@ -182,7 +182,8 @@ def _laid(word: str, said: Sequence[str]) -> list[tuple[str, int, int]]:
         mine = [k for k in range(n) if owner[k] == j]
         if own[j] is None:  # it shares the letter of the sound before it, or of the one after it
             near = next((own[k] for k in range(j - 1, -1, -1) if own[k] is not None), None)
-            mine = [near if near is not None else next((own[k] for k in range(j, m) if own[k] is not None), 0)]
+            near = near if near is not None else next((own[k] for k in range(j, m) if own[k] is not None), 0)
+            mine = [k for k in range(n) if owner[k] == owner[near]]
         out.append((s, min(mine), max(mine) + 1))
     return out
 
@@ -339,7 +340,7 @@ def heard(sounds: list[Sound], level) -> list[Sound]:
                 first -= 1
             while last + 1 < len(part) and shut[last + 1]:
                 last += 1
-            start, end = max((a + first) / RATE, (a + last) / RATE - .12), (a + last + 1) / RATE  # it opens as the voice comes back
+            start, end = max((a + first) / RATE - .01, (a + last) / RATE - .12), (a + last + 1) / RATE + .01  # it opens as the voice comes back
             start = min(start, end - .045)
             if start > before.start + .01 and end < after.end - .01:
                 out[i - 1], out[i], out[i + 1] = replace(before, end=start), replace(s, start=start, end=end), replace(after, start=end)
