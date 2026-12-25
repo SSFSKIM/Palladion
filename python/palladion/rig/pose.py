@@ -396,7 +396,8 @@ BACK, PAST, WIND, SETTLE, LONG = .13, .10, .24, .36, .55
 
 
 def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str, float] = 0.06, push: float = 0.0,
-        about: Mapping[str, tuple] | None = None, arc: float = 1.0) -> dict:
+        about: Mapping[str, tuple] | None = None, arc: float = 1.0, within: float | Mapping[str, float] | None = None,
+        begins: Mapping[float, float] | None = None) -> dict:
     """Each control's `Way` through the poses at their seconds, from `start`, which says at 0 all that the keys speak of. A
     control goes through the poses that name it. What stands further out on a limb comes later, by `overlap` seconds a joint:
     a wave runs through the arm, and the act ends when its last joint has come. As a dict `overlap` names chains, for so
@@ -407,7 +408,10 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     those it turns back at, are as they were given. 1 is the usual amount.
 
     A hand that a pose has at a place is there on the moment, whatever the overlap, and goes from place to place in an arc round its
-    shoulder, `about` by the hand's name; `arc` 0 is straight."""
+    shoulder, `about` by the hand's name; `arc` 0 is straight.
+
+    `within`: how long a change takes at most. Before it the control stands where it was, so that what isn't moving is still; as a dict by
+    joint, chain or part, and `...` for all others. `begins`: for a pose's moment, when the way to it begins, which goes before `within`."""
     if not keys:
         raise ValueError("an act has at least one pose at a moment")
     if not (isinstance(push, (int, float)) and math.isfinite(push) and push >= 0):
@@ -425,9 +429,12 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
         alone = {part: v for n, v in overlap.items() if n not in chains for part in of.named(n)}
         # Of a stretch of another chain, a forearm, it is so much more or less for the joints there.
         more = {j: v - chains.get(late[j][0], 0.0) for n, v in chains.items() if not of.skeleton.own[n] for j in of.skeleton.find(n)}
+    at_most = {part: v for n, v in within.items() if n is not ... for part in of.named(n)} if isinstance(within, _Mapping) else {}
+    others = within.get(...) if isinstance(within, _Mapping) else within
     out = {}
     for c in dict.fromkeys(c for t in moments for c in keys[t]):
         x, y = [0.0], [start.get(c, of.value_at_rest(c))]
+        longest = at_most.get(c[0], others)
         behind = 0.0
         chain, k = ("", 0) if is_place(c[1]) else late.get(c[0], ("", 0))
         if isinstance(overlap, _Mapping):
@@ -439,7 +446,11 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                 if t == 0:
                     y[0] = keys[t][c]
                 else:
-                    x.append(t + behind), y.append(keys[t][c])
+                    v = keys[t][c]
+                    leaves = begins[t] + behind if begins and t in begins else None if longest is None else t + behind - longest
+                    if leaves is not None and leaves > x[-1] + 1e-6 and v != y[-1]:
+                        x.append(leaves), y.append(y[-1])
+                    x.append(max(t + behind, x[-1] + 1e-3)), y.append(v)
                 if t in (to := jumps.get(c, {})):
                     x.append(t + behind + AT_ONCE), y.append(to[t])
         if push and c[1] != "reach" and c[1][0] != "on":

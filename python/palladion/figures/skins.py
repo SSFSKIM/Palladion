@@ -6,9 +6,9 @@ import json
 
 import numpy as np
 
-import turns as T
-from divide import Division
-from rig_eval import _piece
+from . import turns as T
+from .divide import Division
+from .bones import _piece
 
 
 class Mesh:

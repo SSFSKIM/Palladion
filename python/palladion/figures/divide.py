@@ -27,6 +27,7 @@ class Division:
     def __init__(self, sizes, corners, levels, sharp=None, corners_stay=False, n=None):
         sizes, corners = np.asarray(sizes, int), np.asarray(corners, int)
         n = int(corners.max()) + 1 if n is None else n
+        self._made, self._levels = (sizes, corners, sharp, corners_stay, n), levels
         pairs, how = (np.zeros((0, 2), int), np.zeros(0)) if sharp is None else (np.asarray(sharp[0], int), np.asarray(sharp[1], float))
         how = np.where(how > 6, np.inf, how)
         pinned = np.bincount(corners, minlength=n) == 1 if corners_stay else np.zeros(n, bool)
@@ -39,6 +40,10 @@ class Division:
                 self.sizes, self.corners, self.n = z, c, n
             sizes, corners = z, c
         self.tables.append(_limit(sizes, corners, n, pairs, how, pinned))
+
+    def but(self, levels):
+        """The same surface with its points of so many levels alone, the limit still found through all: for fewer triangles."""
+        return Division(*self._made[:2], levels, *self._made[2:]) if levels != self._levels else self
 
     def __call__(self, P):
         for t in self.tables:

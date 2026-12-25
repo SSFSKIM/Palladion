@@ -1,6 +1,6 @@
 """An artist's rig worked out for many moments at once: bones, constraints, drivers, actions, curved bones, as Blender means them.
 
-`Rig(data)` takes what `blend_rig.py` wrote, `rig(pose, n)` a pose: `{"bone|location": array of n x 3 or 3, "bone|rotation_euler": ...,
+`Rig(data)` takes what `tools/figures/blend_rig.py` wrote, `rig(pose, n)` a pose: `{"bone|location": array of n x 3 or 3, "bone|rotation_euler": ...,
 "bone|prop:name": ...}`. What comes back has `matrix[bone]` (n x 4 x 4 in the rig's space), `pieces[bone]` of a curved bone, and the
 numbers that drivers gave. This is the slow, plain form: what the engine's own evaluator is held against."""
 import ast
@@ -9,7 +9,7 @@ import re
 
 import numpy as np
 
-import turns as T
+from . import turns as T
 
 AXES = {"X": 0, "Y": 1, "Z": 2}
 FULL, CHANNELS = "FULL", {"location": 3, "rotation_euler": 3, "rotation_quaternion": 4, "scale": 3}
@@ -248,6 +248,8 @@ class State:
 
     # -- a bone's own channels -----------------------------------------------------------
     def mode(self, b):
+        if (b, "rotation_quaternion") in self.said:
+            return "QUATERNION"
         m = self.driven(f'pose.bones["{b}"].rotation_mode')
         return self.rig.bones[b]["mode"] if m is None else ("QUATERNION", "XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX", "AXIS_ANGLE")[int(m[0])]
 

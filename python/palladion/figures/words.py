@@ -1,0 +1,249 @@
+"""What a pose may say of a solid figure, in the drawn figures' words, and what each of a face's words is made of.
+
+Four layers, each defined by the one below: expressions (`rig.face.EXPRESSIONS`, one table for drawn and solid faces); the shapes of a feature
+(`EYES`, `BROWS`, `MOUTHS`, here as poses of the layer below); face controls (`FACE`, the 52 names of ARKit and what they lack); and the figure's
+own controls, which its card names. A figure's card may give its own shapes and expressions."""
+
+from __future__ import annotations
+
+from typing import Callable, Mapping
+
+import numpy as np
+
+from palladion.rig.face import EXPRESSIONS
+from palladion.rig.pose import Controls, Pose, _number, _told
+from palladion.rig.skeleton import SIDES, _near
+
+#: The face controls that have two sides: `mouthSmile` is both, `mouthSmileLeft` one. Those of ARKit first, ours after them.
+SIDED = ("eyeBlink", "eyeWide", "eyeSquint", "eyeLookUp", "eyeLookDown", "eyeLookIn", "eyeLookOut", "cheekSquint", "browDown", "browOuterUp", "noseSneer",
+         "mouthSmile", "mouthFrown", "mouthDimple", "mouthStretch", "mouthPress", "mouthUpperUp", "mouthLowerDown",
+         # the upper lid's line and the lower one's, falling to the outside; the brow drawn in, its outer end down, its inner end up alone;
+         # a cheek alone; the corner of the mouth drawn in
+         "eyeLidFall", "eyeLidLowFall", "browIn", "browOuterDown", "browInnerLift", "cheekPuffOne", "mouthNarrow")
+WHOLE = ("browInnerUp", "cheekPuff", "jawOpen", "jawForward", "jawLeft", "jawRight", "mouthClose", "mouthFunnel", "mouthPucker", "mouthLeft", "mouthRight",
+         "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper", "tongueOut",
+         # the lips rolled out; the mouth turned as a whole, up at her left; pupils wide (1) or small (-1)
+         "mouthRollOut", "mouthTurn", "pupil")
+FACE = tuple(n + s for n in SIDED for s in ("Left", "Right")) + WHOLE
+#: Controls of the lids that a blink takes the place of.
+LIDS = ("eyeWide", "eyeSquint", "eyeLookUp", "eyeLookDown", "eyeLidFall", "eyeLidLowFall")
+
+EYES: dict[str, dict] = {
+    "rest": {}, "wide": {"eyeWide": 1.0}, "smile": {"eyeSquint": .7, "cheekSquint": .5}, "glad": {"eyeBlink": .72, "eyeSquint": 1.5, "cheekSquint": 1.0},
+    "shut": {"eyeBlink": 1.0}, "low": {"eyeBlink": .45}, "narrow": {"eyeBlink": .28, "eyeSquint": .9},
+    "angry": {"eyeLidFall": -.8, "eyeSquint": .4, "eyeBlink": .10}, "sad": {"eyeLidFall": .8, "eyeBlink": .14, "eyeSquint": .15},
+}
+BROWS: dict[str, dict] = {
+    "rest": {}, "up": {"browInnerLift": .9, "browOuterUp": 1.0}, "glad": {"browInnerLift": .35, "browOuterUp": .45},
+    "lazy": {"browInnerLift": .5, "browOuterUp": .15}, "sad": {"browInnerLift": 1.0, "browOuterDown": .5, "browIn": .5},
+    "afraid": {"browInnerLift": 1.2, "browOuterUp": .35, "browIn": .8}, "angry": {"browDown": 1.0, "browIn": .9, "browOuterUp": .35},
+    "low": {"browDown": .8, "browIn": .5},
+}
+MOUTHS: dict[str, dict] = {
+    "rest": {}, "smile": {"mouthSmile": .7, "mouthDimple": .2}, "grin": {"mouthSmile": .95, "mouthUpperUp": .55, "jawOpen": .16, "mouthLowerDown": .2},
+    "laugh": {"mouthSmile": 1.0, "mouthUpperUp": .5, "jawOpen": .62, "mouthLowerDown": .2}, "frown": {"mouthFrown": .8, "mouthShrugLower": .4},
+    "smirk": {"mouthSmileLeft": .35, "mouthFrownRight": .35, "mouthPress": .5, "mouthLeft": .3}, "sly": {"mouthSmileLeft": .85, "mouthDimpleLeft": .4, "mouthPressRight": .3},
+    "pout": {"mouthShrugLower": 1.0, "mouthRollOut": .6, "mouthNarrow": .4, "mouthFrown": .25},
+    "sneer": {"noseSneerLeft": 1.0, "noseSneerRight": .3, "mouthUpperUpLeft": 1.0, "mouthUpperUpRight": .3, "mouthFrown": .3},
+    "press": {"mouthPress": 1.0, "mouthRollUpper": .5, "mouthRollLower": .5},
+    "snarl": {"noseSneer": 1.0, "mouthUpperUp": 1.0, "mouthLowerDown": .8, "mouthStretch": .4, "jawOpen": .05},
+    "oh": {"jawOpen": .45, "mouthFunnel": .9}, "wail": {"jawOpen": .45, "mouthFrown": .9, "mouthStretch": .8, "mouthLowerDown": .5, "mouthUpperUp": .3},
+    "yawn": {"jawOpen": 1.0, "mouthFunnel": .5, "mouthUpperUp": .2},
+}
+
+#: How a hand is held: the curl of each finger's three joints in radians, from the palm out, and how far the thumb lies across the palm and
+#: how it curls. `spread`: the fingers apart, in radians each.
+HANDS: dict[str, dict] = {
+    "relaxed": dict(index=(.22, .30, .18), middle=(.30, .36, .22), ring=(.38, .42, .25), pinky=(.44, .46, .28), thumb=(.25, .15, .15), spread=.02),
+    "flat": dict(index=(0, 0, 0), middle=(0, 0, 0), ring=(0, 0, 0), pinky=(0, 0, 0), thumb=(.05, 0, 0), spread=0.0),
+    "open": dict(index=(-.12, .05, .03), middle=(-.08, .05, .03), ring=(-.08, .06, .04), pinky=(-.10, .08, .05), thumb=(-.25, -.05, -.05), spread=.16),
+    "fist": dict(index=(1.35, 1.55, .95), middle=(1.40, 1.60, .95), ring=(1.42, 1.60, .95), pinky=(1.42, 1.55, .95), thumb=(.75, .55, .75), spread=-.02),
+    "point": dict(index=(.02, .05, .04), middle=(1.25, 1.50, .9), ring=(1.35, 1.55, .9), pinky=(1.38, 1.50, .9), thumb=(.65, .45, .55), spread=0.0),
+    "pinch": dict(index=(.58, .72, .40), middle=(.55, .62, .35), ring=(.50, .55, .32), pinky=(.42, .50, .30), thumb=(.62, .25, .45), spread=.03),
+    "hold": dict(index=(.62, .78, .45), middle=(.70, .82, .48), ring=(.74, .85, .50), pinky=(.76, .85, .50), thumb=(.70, .20, .35), spread=.02),
+}
+
+#: The numbers of a joint of the body: turned to its left, raised, tilted to its right, and out of its place to its left, forward and up.
+JOINT = ("turn", "nod", "tilt", "x", "y", "z")
+BODY = ("hips", "chest", "neck", "head")
+#: Ways that a hand's fingers and palm may point, in the body's own directions; "in" is to the middle, "out" away from it.
+WAYS = ("forward", "back", "up", "down", "in", "out")
+DOWN_FOR = {"blink": 0.0, "look x": 0.0, "look y": 0.0, "breath": 0.0}
+
+
+class Goal:
+    """A place that a hand goes to or a gaze: a name of the figure's own (`"mouth"`), a point of the scene, or what gives one for seconds."""
+
+    def __init__(self, at):
+        if not isinstance(at, str) and not callable(at):
+            at = at.get_center() if hasattr(at, "get_center") else at
+            at = tuple(float(v) for v in at)
+            if len(at) != 3:
+                raise ValueError(f"a place is a point (x, y, z) or a name of the figure's own, not {at!r}")
+        self.at = at
+
+    def __eq__(self, other):
+        return isinstance(other, Goal) and (self.at is other.at or not callable(self.at) and self.at == other.at)
+
+    def __hash__(self):
+        return hash(id(self.at) if callable(self.at) else self.at)
+
+    def __repr__(self):
+        return repr(self.at) if not callable(self.at) else "what moves"
+
+
+def _way(name: str, v, side: str | None):
+    """A direction as three numbers in the body's own ways: to its left, forward, up."""
+    out = 1.0 if side == "left" else -1.0
+    named = {"forward": (0, 1, 0), "back": (0, -1, 0), "up": (0, 0, 1), "down": (0, 0, -1), "in": (-out, 0, 0), "out": (out, 0, 0)}
+    if isinstance(v, str):
+        if v not in named:
+            raise ValueError(f"{name}: a way is one of {', '.join(WAYS)}, several with how much of each, or (left, forward, up), not {v!r}")
+        return np.array(named[v], float)
+    v = sum(float(m) * np.array(named[k], float) for k, m in v.items()) if isinstance(v, Mapping) else np.array(v, float)
+    if v.shape != (3,) or not np.linalg.norm(v) > 1e-9:
+        raise ValueError(f"{name}: a way is (left, forward, up), not all of them 0")
+    return v / np.linalg.norm(v)
+
+
+class SolidControls(Controls):
+    """What the poses of a solid figure may speak of. `own`: the names of the rig's own controls, for the last correction."""
+
+    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=()):
+        shapes = shapes or {}
+        self.shapes = {"eyes": {**EYES, **shapes.get("eyes", {})}, "brows": {**BROWS, **shapes.get("brows", {})}, "mouth": {**MOUTHS, **shapes.get("mouth", {})}}
+        eyes, brows = ({f"{s} {p}": tuple(self.shapes[p + "s"]) for s in SIDES} for p in ("eye", "brow"))
+        self.hands, self.feet, self.places, self.own = tuple(f"{s} hand" for s in hands), tuple(feet), set(places), set(own)
+        held = {h: tuple(HANDS) for h in self.hands}
+        face = {**eyes, **brows, "mouth": tuple(self.shapes["mouth"])}
+        super().__init__(None, face, pairs={"eyes": tuple(eyes), "brows": tuple(brows)}, whole={"face": {**EXPRESSIONS, **(expressions or {})}}, alone="face",
+                         numbers={"face": {**DOWN_FOR, **dict.fromkeys(FACE, 0.0)}})
+        self.drawings |= held
+        if held:
+            self.pairs["hands"] = self.hands
+        #: Limbs that are put somewhere.
+        self.limbs = (*self.hands, *self.feet)
+
+    def names(self):
+        n = self.numbers["face"]
+        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, "gaze", *(k for k in n if " " not in k), *SIDED, "look"]
+
+    def named(self, name):
+        if name in ("face", "gaze"):
+            return (*self.parts["face"], "face") if name == "face" else (name,)
+        if name in self.pairs or name in self.drawings:
+            return self.pairs.get(name, (name,))
+        return (name,) if name in BODY or name in self.limbs or name.split(" ")[-1] in ("shoulder", "elbow") or name in self.own else self._none(name)
+
+    def _none(self, name):
+        raise KeyError(f"a pose of this figure can't speak of {name!r}: {_near(name, (*self.names(), *self.own))}")
+
+    def told(self, says: Mapping[str, object], number: Callable = _number, figure=None) -> dict:
+        face, out = {}, {}
+        known = {*self.whole["face"], *self.parts["face"], "eyes", "brows", *(n for n in self.numbers["face"] if " " not in n), "look"}
+        for name, v in says.items():
+            if name == "face":
+                face |= _told(v)
+            elif name in known:
+                face[name] = v
+            elif name in SIDED:
+                face |= {name + "Left": v, name + "Right": v}
+            elif name in ("turn", "nod", "tilt"):
+                out["head", name] = number(name, v)
+            elif name == "gaze":
+                out["gaze", "at"] = self._gaze(v)
+            elif name in self.limbs or name == "hands":
+                for h in self.pairs.get(name, (name,)):
+                    out |= self._limb(h, v, number)
+            elif name in BODY:
+                out |= self._joint(name, v, number)
+            elif name.endswith(" shoulder"):
+                self._parts(name, v, ("up", "forward"))
+                out |= {(name, k): number(name, x) for k, x in v.items()}
+            elif name.endswith(" elbow"):
+                out |= {(name, k): x for k, x in zip(("x", "y", "z"), _way(name, v, name.split(" ")[0]))}
+            elif name in self.own:
+                out |= self._control(name, v, number)
+            else:
+                self._none(name)
+        return super().told(face, number, figure) | out if face else out
+
+    @staticmethod
+    def _parts(name, v, among):
+        if not isinstance(v, Mapping) or (odd := [k for k in v if k not in among]):
+            raise ValueError(f"{name!r}: a pose says {', '.join(among)} of it, {{{among[0]!r}: ...}}, not {odd[0] if isinstance(v, Mapping) else v!r}")
+
+    def _joint(self, name, v, number):
+        self._parts(name, v, ("turn", "nod", "tilt", "shift"))
+        out = {(name, k): number(name, x) for k, x in v.items() if k != "shift"}
+        return out | ({(name, k): number(name, x) for k, x in zip("xyz", v["shift"], strict=True)} if "shift" in v else {})
+
+    def _control(self, name, v, number):
+        self._parts(name, v, ("shift", "turn", "scale"))
+        return {(name, (k, i)): number(name, x) for k, xs in v.items() for i, x in enumerate(xs)}
+
+    def _gaze(self, v):
+        if v is None or not isinstance(v, Mapping):
+            v = {"at": v}
+        self._parts("gaze", v, ("at", "head", "blink"))
+        return (None if v.get("at") is None else Goal(v["at"]), float(v.get("head", .45)), bool(v.get("blink", True)))
+
+    def _limb(self, name, v, number):
+        out = {}
+        if isinstance(v, str):
+            return self._drawing(name, v, number)
+        v = dict(v)
+        for k in ("fingers", "palm"):
+            if k in v:
+                out |= {(name, (k, i)): x for i, x in enumerate(_way(f"{name}: {k}", v.pop(k), name.split(" ")[0]))}
+        by = v.pop("by", None)
+        if "at" in v:
+            goal = Goal(v.pop("at"))
+            if isinstance(goal.at, str) and goal.at not in self.places:
+                raise KeyError(f"{name!r} is put on {goal.at!r}, which is no place of this figure: {_near(goal.at, self.places)}")
+            out |= {(name, ("on", goal)): 1.0} | {(name, ("by", goal, i)): number(name, x) for i, x in enumerate(by or (0.0, 0.0, 0.0))}
+        for k in ("turn", "nod", "tilt"):
+            if k in v:
+                out[name, k] = number(name, v.pop(k))
+        return out | (self._drawing(name, v, number) if v else {})
+
+    def value_at_rest(self, control):
+        name, what = control
+        if isinstance(what, tuple) and what[0] in ("drawing", "number"):
+            return super().value_at_rest(control)
+        return 1.0 if isinstance(what, tuple) and what[0] == "scale" else 0.0
+
+    def pose(self, says=None, figure=None, /, **more):
+        return Pose(self.told({**(says or {}), **more}), self, figure)
+
+
+def face_of(values: Mapping, controls: SolidControls) -> dict:
+    """The face controls that the features' shapes and a pose's own come to: numbers or arrays, by the names of `FACE`."""
+    out = {}
+
+    def add(name, v):
+        out[name] = out[name] + v if name in out else v
+
+    for (part, what), v in values.items():
+        if part == "face" and what[0] == "number" and what[1] in _FACE:
+            add(what[1], v)
+        elif part in ("mouth",) or part.split(" ")[-1] in ("eye", "brow"):
+            side = part.split(" ")[0].title() if part != "mouth" else None
+            for name, w in controls.shapes["mouth" if side is None else part.split(" ")[-1] + "s"][what[1]].items():
+                if name in SIDED:
+                    for s in (side,) if side else ("Left", "Right"):
+                        add(name + s, w * v)
+                else:
+                    add(name, w * v * (.5 if side and name in WHOLE else 1.0))
+    blink = values.get(("face", ("number", "blink")), 0.0)
+    for s in ("Left", "Right"):
+        b = 1 - (1 - np.clip(out.get("eyeBlink" + s, 0.0), 0, 1.2)) * (1 - blink)
+        out["eyeBlink" + s] = b
+        for n in LIDS:
+            if n + s in out:
+                out[n + s] = out[n + s] * (1 - .92 * np.clip(blink, 0, 1))
+    return out
+
+
+_FACE = set(FACE)
+__all__ = ["BROWS", "EYES", "FACE", "Goal", "HANDS", "MOUTHS", "SolidControls", "face_of"]
