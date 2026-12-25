@@ -54,7 +54,7 @@ constexpr U kOwnCount = 4, kOwnRest = 5;     // words of the latter
 constexpr U kKeptWords = 6;                  // of one of a key view's other surfaces
 
 // The nodes' own slots, in this order, and what else a pass uses.
-enum class Of : U { Values, Tiles, Own, Work, Edge, Report, Table, K, S, More, Others, Scene, Light, OpenA, OpenB, Rest, KeptK, KeptRest, KeyViews, Now, Copies };
+enum class Of : U { Values, Tiles, Own, Work, Edge, Report, Table, Doubts, K, S, More, Others, Scene, Light, OpenA, OpenB, Rest, KeptK, KeptRest, KeyViews, Now, Copies };
 struct Used {
   Of what;
   gpu::Access access;
@@ -124,10 +124,15 @@ std::vector<Step> make(Form form) {
     ask("ask", "csAskFront", "csAlone", "csOwnFront", "csAcross", "csDown", {{Scene, Read}});
   } else {
     const Uses from{{Table, Read}, {KeyViews, Read}, {Of::Now, Read}, {Of::Copies, Read}}, written{{Light, ReadWrite}, {OpenA, ReadWrite}, {OpenB, ReadWrite}};
+    const auto uneven = [&] {
+      out.push_back({"uneven", "csUneven", Module::Take, kList, with(with(with(seen, from), written), {{Doubts, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, ReadWrite}})});
+    };
     out.push_back({"clear", "", {}, 0, {{Doubts, Write}}, gpu::PassKind::Fill});
-    out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, Write}})});
-    out.push_back({"fill", "csFill", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Table, Read}})});
-    out.push_back({"missing", "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, Read}})});
+    out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, Write}, {Doubts, ReadWrite}})});
+    uneven();
+    out.push_back({"fill", "csFill", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Table, Read}, {Doubts, Write}})});
+    out.push_back({"missing", "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, ReadWrite}, {Doubts, ReadWrite}})});
+    uneven();
     ask("ask", "csAskFresh", "csAlone", "csOwnFresh", "csAcross", "csDown", {{Scene, Read}});
   }
   settle();
@@ -179,7 +184,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   Fragment f;
   f.cpu = true;
   f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles"}, {"own"}, {"work"}, {"edge"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
-  if (form == Form::Frame) f.slots.push_back({"from", gpu::SlotKind::Bytes, gpu::Memory::Stream});
+  if (form == Form::Frame) f.slots.insert(f.slots.end(), {{"from", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"doubts"}});
   for (const Step& s : steps(form)) {
     PassTemplate p;
     p.name = std::string(name_of(form)) + s.name, p.kind = s.kind;
