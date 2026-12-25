@@ -718,6 +718,8 @@ void ownRays<let behind : bool>() {
 #endif
             ask<Asks::Both, false>(g.scene, g.glass, f, j, spot, a, o);
             ++asked;
+            // Behind glass a surface that had no light isn't settled by four rays, which would leave dark pixels where it sees its lamp
+            // past an edge; and what the share of the light was rounded by is allowed for.
             if (asked < asks && settledBy(asked, o, behind ? light[j] / lets[j] + 2e-3 : light[j], all != asks)) asked = asks;
             if (asked == asks && o.arrived == 0.0) asked = all;  // nothing for the glass to take from
             if (asked < all) continue;
