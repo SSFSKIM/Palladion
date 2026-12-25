@@ -61,4 +61,4 @@
 # 64: the lens of a frame's camera (CameraStep.shift, aperture, focus); drawings on planes (LayerPlane, OnLayer,
 #     WorldLayer.plane, on, on_as; PlaneTurn).
 version = 64
-fingerprint = "ed6f0015894ac5f34f498fa62a4178e1c9746bc094d4bc9cf235d4e40d0cf89f"
+fingerprint = "5f8f3f5b0ee99c65b1203e91f12af5530e2a6e0923d950fde105122783893da5"
