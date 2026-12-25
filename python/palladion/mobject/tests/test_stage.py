@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion.core import Light
 from palladion.animation.tests.golden import Evaluated
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -55,7 +56,7 @@ def test_a_set_in_3d_beside_a_flat_scene(pld_ir):
 
 def test_each_has_its_own_light(pld_ir):
     s = P.Scene(fps=60)
-    lit, plain = P.Stage(P.Box(1, 1, 1), P.PointLight((2, 2, 2)) if hasattr(P, "PointLight") else P.Sun()), P.Stage(P.Box(1, 1, 1))
+    lit, plain = P.Stage(P.Box(1, 1, 1), P.Mobject(Light(kind="directional"))), P.Stage(P.Box(1, 1, 1))
     s.add(P.Box(1, 1, 1), P.View(lit, width=4).to_edge(P.LEFT), P.View(plain, width=4).to_edge(P.RIGHT))
     s.wait(1)
     comp = composition(s)

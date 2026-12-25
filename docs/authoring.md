@@ -652,7 +652,7 @@ P.run(scene)
 - **A set beside the scene:** what stands on a `P.Stage` is in no picture but its views', with its own light, sky and background. It is for the inside of a thing, a second case, the same machine by night:
 
   ```python
-  cell = P.Stage(membrane, pores, P.Sun(), background="#101a24")
+  cell = P.Stage(membrane, pores, background="#101a24")
   inside = P.View(cell, width=5).to_corner(P.UR)
   scene.add(leaf, inside, P.Line(leaf, inside))
   scene.play(pores.animate.shift(P.UP), cell.camera.animate.orbit(40 * P.DEGREES))
