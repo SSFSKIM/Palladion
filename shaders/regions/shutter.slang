@@ -312,7 +312,7 @@ void hide(uint2 xy) { list(g.counts, xy); }  // where the counts were
 
 // ---------------------------------------------------------------- the lookup
 // With ONE_LIGHT defined (shutter_one.slang) no surface is display-referred: `ow` holds a pixel's radiance and the coverage of what has it, `s` is not
-// bound, and the rest of the pixel is background. With NO_LIGHT every surface is: `ow` holds what is shown, `s` is not bound, and shutter_shown.slang has
+// bound, and the rest of the pixel is background. With NO_LIGHT every surface is: `ow` holds what is shown, `s` is not bound, and shutter_no_light.slang has
 // the picture's kernels.
 #if defined(ONE_LIGHT) || defined(NO_LIGHT)
 static const bool kTwoLights = false;
@@ -1253,7 +1253,7 @@ void codes(uint2 tile, uint i) {
 void leave(uint2 out, float3 linear) { g.picture[out] = roundHalf4(float4(linear, 1)); }
 #endif
 #ifdef NO_LIGHT
-#include "shutter_shown.slang"
+#include "shutter_no_light.slang"
 #else
 void readAlong<let whole : bool>(ViewRef r, DescriptorHandle<SamplerState> between, float2 on, out float4 c, out float3 d) {
     d = float3(0);
