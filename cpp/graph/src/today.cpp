@@ -160,7 +160,7 @@ bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   if (!roots.two_views || roots.ids || (s3.runs.empty() && s3.cards.empty() && !scene::lit(s3))) return false;
   const std::size_t steps = scene::scene3_steps(d);
   const std::size_t over = d.overlay.size();
-  return (steps == 2 || steps == 3 || (steps >= 4 && steps % 4 == 0)) && scene::moving_steps(d) > 1 && (over < 3 || over == 4 || over == 8);
+  return (steps == 2 || steps == 3 || (steps >= 4 && steps % 4 == 0)) && (scene::moving_steps(d) > 1 || (roots.behind && steps == 3)) && (over < 3 || over == 4 || over == 8);
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
@@ -346,11 +346,21 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     // All of the first view; by what it shows the second one, in the tiles where it is wanted.
     Params all = what(steps);
     all.push_back(Value::u32(ov.size() > 1 ? std::uint32_t(ov.size()) : 0));
+    const bool behind = steps == 3 && roots.behind;
     const NodeRef one = b.add("engine.surfaces.wide", what(first), {surfaces, {}});
     const Input light = lit(one, first, &taken);
     layer(light, first, {});
-    const Input need = Input::of(b.add("engine.shutter.need", all, {surfaces, {Input::of(one)}, glass}));
+    Params needs = all;
+    needs.push_back(Value::u32(behind));
+    const Input need = Input::of(b.add("engine.shutter.need", std::move(needs), {surfaces, {Input::of(one)}, glass}));
     std::vector<Input> moved{need}, lights{light}, below;
+    if (behind) {
+      Params past = what(first);
+      past.push_back(Value::f32(*roots.behind));
+      const NodeRef next = b.add("engine.surfaces.behind.wide", std::move(past), {surfaces, {need}, {need}});
+      below.push_back(Input::of(next));
+      lights.push_back(lit(next, first));
+    }
     if (steps != 3) {
       const NodeRef two = b.add("engine.surfaces.wide", what(second), {surfaces, {need}});
       lights.push_back(lit(two, second, &taken));

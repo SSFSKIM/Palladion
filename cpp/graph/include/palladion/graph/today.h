@@ -74,6 +74,10 @@ struct TodayRoots {
   /// (view3d::ShutterData, made with `wide`): engine.shutter.lookup draws the frame then, `lit` or not, over
   /// engine.lit3d.wide's views. Zeros: engine.shutter draws them itself.
   std::array<std::uint32_t, 2> wide{};
+  /// With `wide`, of a frame that is described with the middle of its shutter: the next surface behind each pixel's nearest
+  /// one is drawn and lit too, in the tiles where something may be seen past an edge (engine.surfaces.behind.wide). How much
+  /// farther it lies at the least, in the raster's depth. Such a frame may hold still.
+  std::optional<float> behind{};
   /// Where `lit`: adds, for the view over `surfaces`, an engine.surfaces, the nodes that say how much of each lamp arrives
   /// there (cpp/render/shadows), in the order engine.lit3d reads them. The view is that of a step of the 3D section, and
   /// what arrives is of that step alone or, `whole`, the mean over all of them: where only lamps change, and for `wide`,

@@ -21,12 +21,23 @@ IdOut vsId(uint vid : SV_VertexID) {
     o.faces = thingOf(corner.chunk.draw, corner.chunk.place) << 2 | culledFaces(corner.chunk, place);
     return o;
 }
+#if defined(VIEW_BEHIND)
+// Whether a fragment is of the pixel's nearest surface, or before what comes after it. That one goes on through the pixel, as
+// steeply as the fragment: what lies no farther behind it than its own depth changes there is taken for it.
+bool leftOut(IdOut i) {
+    const float slope = abs(ddx(i.pos.z)) + abs(ddy(i.pos.z)), nearest = asfloat(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).x);
+    return i.pos.z + slope + max(gScene.apart.x, 4e-7 * nearest) >= nearest;
+}
+#elif defined(VIEW_UNDER)
+bool leftOut(IdOut i) { return gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y == (i.faces >> 2) + 1u; }
+#endif
 [shader("fragment")]
 uint fsId(IdOut i, bool front : SV_IsFrontFace) : SV_Target0 {
-    if ((i.faces & (front ? 1u : 2u)) != 0u) discard;
 #ifdef VIEW_UNDER
-    if (gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y == (i.faces >> 2) + 1u) discard;
+    const bool out = leftOut(i);
+    if (out) discard;
 #endif
+    if ((i.faces & (front ? 1u : 2u)) != 0u) discard;
     return i.id;
 }
 // Of a draw that an image cuts holes into.
@@ -39,9 +50,9 @@ IdCut fsIdCut(IdOut i, bool front : SV_IsFrontFace) {
     IdCut o;
     o.id = i.id;
     o.cover = (i.faces & (front ? 1u : 2u)) != 0u ? 0u : coverAt(i.id - 1u, i.pos);
-    if (o.cover == 0u) discard;
 #ifdef VIEW_UNDER
-    if (gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y == (i.faces >> 2) + 1u) discard;
+    if (leftOut(i)) o.cover = 0u;
 #endif
+    if (o.cover == 0u) discard;
     return o;
 }

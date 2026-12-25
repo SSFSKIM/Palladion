@@ -133,6 +133,7 @@ struct PosedMoved {
   Address posed, chunks, rest, own, ways;
   float depth[2];
   U flags, count;
+  Address tiles;  // csMovedUnder's
   Address k, s, more, near, motion, shapes = 0, deep = 0;
 };
 // shutter_pose.slang's PosedRef, of a given view.
