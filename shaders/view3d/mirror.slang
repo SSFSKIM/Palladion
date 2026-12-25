@@ -47,7 +47,8 @@ struct MirrorFrame {
     float dulls;       // how much of the lobe before, by the square, widens what a met thing mirrors of the lamps
     uint set;          // of the row of rays' numbers, which another frame's has another place in
     uint picks;
-    uint pad0, pad1, pad2;
+    uint alone;        // 1: a surface's further rays are its own, and shared as means alone
+    uint pad0, pad1;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -443,12 +444,13 @@ float3 fillOf(AroundLight c, float3 normal) { return c.fill.rgb * max(1.0 + dot(
 // What a ray that `h` ends brings, of which the asking surface mirrors `share`, with what that thing mirrors followed for as long
 // as the things it meets are polished and what comes by them would be seen, no more than `steps` of them. After the last a lobe
 // finds the sky where that is open, and of a fill what the nearness of things leaves.
-float3 sentBy(Hit h, float3 from, float3 way, float wide, float3 share, uint moment, inout Numbers u) {
+// `width`: the lobe's that the way was taken from.
+float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint moment, inout Numbers u) {
     const AroundLight c = *sky();
     float3 light = 0.0, part = h.before;
     const float first = max(share.r, max(share.g, share.b));
     for (uint step = 1u;; ++step) {
-        const Met m = metAt(h, from, way, wide);
+        const Met m = metAt(h, from, way, h.far * width);
         Lobe lobe = lobeOf(m.s);
         shapeLobe(lobe, m.s, lobes());
         light += part * m.s.emitted;
@@ -458,7 +460,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float wide, float3 share, uint mom
         // What a lamp gives is met on one way of all that the lobe before takes: it is as wide as the two lobes are together, so that
         // a small bright one is not left to a few rays.
         Scattering dull = m.s;
-        dull.width = min(sqrt(dull.width * dull.width + g.frame->dulls * (wide / h.far) * (wide / h.far)), 1.0);
+        dull.width = min(sqrt(dull.width * dull.width + g.frame->dulls * width * width), 1.0);
         Lobe wider = lobeOf(dull);
         shapeLobe(wider, dull, lobes());
         // Its lamps: as they arrive in the view; else one of them, drawn by how much it gives, is asked by a ray.
@@ -519,7 +521,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float wide, float3 share, uint mom
         light += round * share * (skyAlong(c, to) * next.through + fill * lerp(next.fill, next.through, on));
         if (on <= 0.0) return light;
         part = left * on;
-        wide = next.far * m.s.width, from = m.from, way = to, h = next;
+        width = dull.width, from = m.from, way = to, h = next;
     }
 }
 
@@ -557,7 +559,7 @@ Ray rayFor(Asking v, Mirrors m, AroundLight c, uint2 p, uint i) {
     }
     const float3 from = v.at + v.across * place.x + v.down * place.y;
     const Hit hit = hitOf(from, way, moment, v.s.width);
-    if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, hit.far * v.s.width, share, moment, u);
+    if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, v.s.width, share, moment, u);
     o.way = octahedral(way, 16), o.far = f32tof16(min(hit.far, 6e4)) | f32tof16(hit.through) << 16;
     o.sent = sharedExponent(sent);
     return o;
@@ -801,6 +803,27 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
     uint time;
     if (!listedAt(id.x, p, f, time) || time != 0u) return;
     const Asking v = askingOf(p, f);
+    if (g.frame->alone != 0u && f.index == kFirstSurface) {
+        // What the surface's further rays have heard, with what it shared before as the first of them: csOver shares both on.
+        const uint here = p.y * size().x + p.x, word = g.listed[here];
+        const uint first = ((word & (1u << kTimes) - 1u) - 1u) * g.frame->own, rays = ((word >> kTimes) + 1u) * g.frame->own;
+        const Mirrors m = mirrorsOf(v.s, v.flat);
+        const AroundLight c = *sky();
+        const float3 fill = fillOf(c, v.s.normal);
+        Heard h = (Heard)0;
+        for (uint i = first; i < first + rays; ++i) take(h, v, m, c, fill, g.more[i], v.s.position, 1.0);
+        if (h.weight <= 0.0) return;
+        const Kept had = g.kept[here];
+        const float4 sent = fromHalves(had.sent), open = fromHalves(had.open);
+        const float whole = max(h.fill / 3.0, 1e-9), mean = h.light / h.weight, by = h.weight / whole, n = float(g.frame->first), all = 1.0 / (n + h.weight);
+        const float differs = max(h.lights / h.weight - mean * mean, 0.0) * by * by, e = f16tof32(had.off & 0xffffu), was = e * e * f16tof32(had.off >> 16);
+        Kept o;
+        o.open = halves((open * n + sharesOf(h, v.told) * h.weight) * all);
+        o.sent = halves((sent * n + float4(h.sent / max(h.whole, 1e-9), mean * by) * h.weight) * all);
+        o.off = halves(float4(sqrt((was * n + differs * h.weight) * all * all), n + h.weight, 0.0, 0.0)).x, o.near = had.near;
+        g.kept[here] = o;
+        return;
+    }
     const Heard h = gather(p, f, v, mirrorsOf(v.s, v.flat), true);
     if (h.weight > 0.0) keep(p, f.index, v, h);
 }
