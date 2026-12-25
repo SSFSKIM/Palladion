@@ -223,28 +223,29 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
     const uint stop = PLANES ? planes.hides() : 0u;
     // The planes that are left behind the last layer are a turn of their own of the same loop: a compiler writes all of what lays
     // a plane into each place that asks for it.
-    for (int k = int(g.layers) - 1;; --k) {
-        const bool last = k < int(stop);
-        if (!PLANES && last) break;
-        const uint top = uint(k), flags = last ? 0u : flagsOf(top);
-        uint is = 0u, mask = 0u;
+    const uint also = PLANES ? 1u : 0u;
+    for (uint n = g.layers + also; n-- > 0u;) {
+        const bool last = PLANES && n <= stop;
+        const uint top = last ? 0u : n - also, flags = last ? 0u : flagsOf(top);
+        uint k = top, is = 0u, mask = 0u;
         if (!last) {
-            const uint word = found[top / 8u];
+            const uint word = found[k / 8u];
             if (word == 0u) {  // nothing of these eight
-                k = int(top / 8u * 8u);
+                n = k / 8u * 8u + also;
                 continue;
             }
-            is = word >> (4u * (top % 8u)), mask = (is & SEEN_SHOWS) != 0u ? 1u : 0u;
-            while ((flagsOf(uint(k)) & WORLD_IS_WITH) != 0u && (is & SEEN_HIDES) == 0u) {
+            is = word >> (4u * (k % 8u)), mask = (is & SEEN_SHOWS) != 0u ? 1u : 0u;
+            while ((flagsOf(k) & WORLD_IS_WITH) != 0u && (is & SEEN_HIDES) == 0u) {
                 --k;
-                const uint next = found[uint(k) / 8u] >> (4u * (uint(k) % 8u));
-                if ((next & SEEN_SHOWS) != 0u) mask |= 1u << (top - uint(k)), is |= next;
+                const uint next = found[k / 8u] >> (4u * (k % 8u));
+                if ((next & SEEN_SHOWS) != 0u) mask |= 1u << (top - k), is |= next;
             }
+            n = k + also;
             if (mask == 0u) continue;
         }
         if (PLANES) planes.ready<TURNS, BLURS, SMEARS>(s, last ? -1 : int(top), corner, lane);
         const bool open = any(s.left > 0.0f) && s.mean > 0.0f, multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
-        uint4* L = layerOf(last ? 0u : top);
+        uint4* L = layerOf(top);
         float4 mean = float4(0.0f);  // the layer's over the shutter,
         bool apart = false;          // or it is laid part by part
         uint reads = 0u;
@@ -305,7 +306,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
             }
             s.close(multiplies, factors);
         }
-        if (PLANES) planes.passed<TURNS, BLURS, SMEARS>(s, uint(k));
+        if (PLANES) planes.passed<TURNS, BLURS, SMEARS>(s, k);
         if ((is & SEEN_HIDES) != 0u) {
             s.left = float3(0.0f);
             break;
