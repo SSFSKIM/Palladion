@@ -306,6 +306,15 @@ TEST(ScenePictures, ContentsThatShowTheSameAreOnePicture) {
   dyed.form = make_form_use(form);
   EXPECT_EQ(soft({dyed}, true).picture->hash, soft({plain}, true).picture->hash);
   EXPECT_FALSE(soft({cloth}, true).picture->content->draws[0].gradient);
+  for (const double apart : {0.5, 3.0}) {  // two circles: one in the other, or side by side with nothing beside the two
+    Draw2 light = cloth;
+    auto g = std::make_shared<Gradient>(*cloth.gradient);
+    light.paint = PaintKind::Radial, g->from = {0, 0}, g->to = {apart, 0}, g->from_radius = 0, g->to_radius = 1;
+    light.gradient = g;
+    for (const bool inside : {false, true})
+      EXPECT_EQ(bool(make_soft_picture(make_picture_content({light}), {1, 1}, S::Interpolation::Linear, true, inside).picture->content->draws[0].gradient), apart > 1)
+          << apart << inside;
+  }
   // To an inverse what is painted is there, however faint its paint; but a halo keeps its shape, and what fades its fade.
   const auto inverse = [](std::vector<Draw2> draws) {
     return make_soft_picture(make_picture_content(std::move(draws)), {1, 1}, S::Interpolation::Linear, true, true).picture->hash;
