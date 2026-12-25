@@ -187,7 +187,7 @@ TEST(Resolve, OcioViewTransform) {
 
 // The page's own numbers, both displays'.
 TEST(Resolve, FilmIsWhatItsPageSays) {
-  std::ifstream page(std::filesystem::path(__FILE__).parent_path() / "../../../../docs/doperpowers/specs/2026-12-25-c4-film-look.md");
+  std::ifstream page(PLD_FILM_LOOK_PAGE);
   ASSERT_TRUE(page);
   int rows = 0;
   for (std::string line; std::getline(page, line);) {
