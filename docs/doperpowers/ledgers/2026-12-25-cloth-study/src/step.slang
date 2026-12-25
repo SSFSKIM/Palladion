@@ -26,7 +26,7 @@ void move(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
         const float lu = max(length(Fu), 1e-9), lv = max(length(Fv), 1e-9); const float3 nu = Fu / lu, nv = Fv / lv;
         const float eu = lu - 1, ev = lv - 1, sh = dot(nu, nv);
         const float ku = eu < 0 ? G.kWarp * G.squeeze : G.kWarp, kv = ev < 0 ? G.kWeft * G.squeeze : G.kWeft;
-        const float3 pu = nu * (ku * eu + G.kWarp * G.damp * dot(nu, Gu)), pv = nv * (kv * ev + G.kWeft * G.damp * dot(nv, Gv));
+        const float3 pu = nu * ku * (eu + G.damp * dot(nu, Gu)), pv = nv * kv * (ev + G.damp * dot(nv, Gv));
         const float ss = G.kShear * (sh + G.damp * (dot(Gu, nv) + dot(Gv, nu)));
         const float3 Pu = pu + ss * (nv - sh * nu), Pv = pv + ss * (nu - sh * nv);
         gf[2 * i] = -f.area * (Pu * f.inv.x + Pv * f.inv.y); gf[2 * i + 1] = -f.area * (Pu * f.inv.z + Pv * f.inv.w);
@@ -38,7 +38,7 @@ void move(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     if (l >= t.own) return;
-    const uint v = t.own0 + l; State s = S[v]; const float w = G.w[v];
+    const uint v = t.own0 + l; State s = S[v]; const float w = G.w[v]; if (P.sub == 0) s.v *= G.turn[v];
     if (w > 0) {
         float3 f = 0; const uint e0 = G.off[t.off0 + l], e = min(G.off[t.off0 + l + 1], e0 + 256);
         for (uint j = e0; j < e; j++) {
@@ -47,7 +47,8 @@ void move(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
             else f += k == 0 ? -(gf[2 * i] + gf[2 * i + 1]) : gf[2 * i + k - 1];
         }
         const float3 c = float3(G.F[4 * v], G.F[4 * v + 1], G.F[4 * v + 2]) * G.quantum;
-        s.v += G.dt * (w * (f + c) + G.push[v]);
+        float3 a = w * (f + c) + G.push[v]; const float3 n = G.face1[v]; a -= n * dot(n, a);      // a sheet can't move across its face without the air on both sides
+        s.v += G.dt * a;
     }
     if (G.calm > 0) { const float a = length(s.v); if (a > G.calm && w > 0) s.v *= G.calm / a; }
     // no point goes further in a step than .45 of the way to the nearest thing: two sides that come together so never meet

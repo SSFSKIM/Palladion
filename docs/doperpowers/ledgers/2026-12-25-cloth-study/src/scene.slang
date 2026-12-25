@@ -5,11 +5,12 @@ struct Fold { float4 c; };                                 // a hinge's four wei
 struct Face { float4 inv; float area; };                   // of the pattern: rows of its inverse; m2
 struct Box { float3 lo0, hi0, lo1, hi1; float3 axis; float cone; float loose; };
 struct Lump { float3 n; float3 c; float r; };                // a body's piece from afar: its area times its normals, its middle, how far it reaches
+struct Stir { float3 q; float3 c; };                       // a piece of the sheet as the air meets it: how much air it pushes, m3/s along its face's way; its middle
 struct Contact { uint a, b, c, d; float3 rub; };           // bit 31 of a: edges; of b: the side, of c: that a side is known. rub: how far it was dragged along since it stuck, metres
 struct Scene {
     uint* away;                                            // of a body's point, 1: its skin has folded into itself there, no obstacle (from G.base on)
     float3* X; State* S0; State* S1; int* F;               // F: contact's push and how many gave it, four whole numbers a point, so that no order shows
-    float* w; float* m; float3* push;                      // 1 / mass; what a period keeps: gravity, air, a pull
+    float* w; float* air; float3* push;                    // 1 / mass; of its mass and the air's that it takes along across its face, the air's share; what a period keeps: gravity, air, a pull
     Tile* tiles; uint* rim; uint* tri; uint* hin; uint16_t* off; uint16_t* gat; uint* otri; uint16_t* oedge; uint* near;
     Face* face; Fold* fold; uint* faces;                   // faces: the cloth's and then the bodies', three points each
     uint* fgat; uint* foff;                                // of each point its faces
@@ -21,11 +22,15 @@ struct Scene {
     Lump* lumps;
     Contact* before; uint* table;                          // the pairs of the last period (the two lists take turns), and where each lies: a hash of its four points gives its number + 1
     float3* way;                                           // each cloth point's mean speed over the last period, which `find` takes it to go on with: the momentary one quivers
+    float3* stirs; float3* slip; float3* flow; Stir* stir;   // of each cloth point the air it pushes (m3/s, across its face) and the air's speed along it; the potential's jump there, how fast that changes, 1 once it is known; the same of each piece
+    float* turn;                                           // what a cloth point's speed is multiplied by at the period's start, see `feel`
+    float3* face1;                                         // each cloth point's way across the cloth, times the root of the air's share: |f|^2 is what the air takes of a push that way
     uint tableN; uint points, cloth, tileN, clothTiles, faceN, edgeN, bodies, maxPairs, maxHits, base;
     float kWarp, kWeft, kShear, squeeze, damp, foldDamp;   // N/m; how much less it resists being pressed; seconds
     float dt; uint subs;                                   // steps a period
+    uint run, stirN;                                       // how many points a piece of the sheet has for the air, and how many pieces there are
     float gap, slack, mu, hard, soak;                      // contact: metres kept, looked ahead, friction, stiffness and damping as shares
-    float3 gravity; float airN, airT;                      // air: rho / 2 times the plate's numbers
+    float3 gravity; float airN, airT, thick, calmer;       // calmer: how much of the air's whole speed counts for what drags a wave that moves little; air: rho / 2 times a plate's numbers; metres of air near a sheet that go along with it whatever the wave's length
     float3 wind; float gust, gustSize; float quantum; float calm;      // calm: the fastest a point may go, 0 no limit: for a start that is under strain
 };
 struct Push { Scene* g; uint flip; uint sub; float t; float4 a, b, c; uint4 i; };

@@ -42,12 +42,12 @@ def cut(P, F, inside):
 
 
 def order(P, n=64):
-    """The points' new order: halves along the longer side, down to runs of n."""
+    """The points' new order: halves along the longer side, down to runs of n, and inside those down to 4."""
     out = []; todo = [np.arange(len(P))]
     while todo:
         i = todo.pop()
-        if len(i) <= n: out.append(i); continue
-        q = P[i]; ax = np.argmax(q.max(0) - q.min(0)); m = (len(i) + n - 1) // n; k = (m // 2) * n; j = i[np.argsort(q[:, ax], kind='stable')]; todo += [j[k:], j[:k]]
+        if len(i) <= 4: out.append(i); continue
+        q = P[i]; ax = np.argmax(q.max(0) - q.min(0)); m = (len(i) + n - 1) // n; k = (m // 2) * n if len(i) > n else 1 << (len(i) - 1).bit_length() - 1; j = i[np.argsort(q[:, ax], kind='stable')]; todo += [j[k:], j[:k]]
     return np.concatenate(out)
 
 

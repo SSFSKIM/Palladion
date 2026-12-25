@@ -4,7 +4,7 @@ import mesh
 def still(P): return lambda t: P
 def scene(name, s, kind='free', **o):
     if name == 'flag':
-        P, F = mesh.lattice(3, 2, s, kind); X = np.stack([P[:, 0] * .96, .03 * np.sin(4 * P[:, 0]) * P[:, 0], P[:, 1] + 3], 1); r = dict(fabric='nylon', held=np.where(P[:, 0] < 1e-6)[0], wind=(7, 0, 0), gust=.6, gust_size=1.5); v = dict(eye=(-.6, -6.8, 3.2), at=(1.45, 0, 3.75), fov=32, reach=2.6)
+        P, F = mesh.lattice(3, 2, s, kind); X = np.stack([P[:, 0] * .96, .03 * np.sin(4 * P[:, 0]) * P[:, 0], P[:, 1] + 3], 1); r = dict(fabric='nylon', held=np.where(P[:, 0] < 1e-6)[0], wind=(7, 0, 0), gust=.6, gust_size=1.5); v = dict(eye=(5.6, -5.2, 2.6), at=(1.5, 0, 3.8), fov=30, reach=2.6)
     elif name == 'drape':
         P, F = mesh.lattice(1.8, 1.8, s, kind); X = np.stack([P[:, 0] - .9, P[:, 1] - .9, np.full(len(P), .80)], 1); a = .13; X[:, :2] = X[:, :2] @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]]); T = mesh.table(.5, .04, max(s, .02), .75); G = mesh.floor(4, max(4 * s, .1)); r = dict(fabric='linen', bodies=[(*T, still(T[0])), (*G, still(G[0]))]); v = dict(eye=(2.2, -2.6, 1.55), at=(0, 0, .42), fov=33, reach=1.6, color=(.80, .76, .66))
     elif name == 'disc':                      # the laboratories' drape test: 30 cm of cloth over 18
