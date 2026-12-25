@@ -183,7 +183,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "lit", "lamps_of", "lit_through", "whole_lamps", "corners", "images", "surface_image", "find_materials"):
+    for name in ("surfaces", "find_surfaces", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "lit", "lamps_of", "lit_through", "whole_lamps", "corners", "shares", "images", "surface_image", "find_materials"):
         emit(name, (here / f"{name}.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     opaque = replace(opaque, *worn)
@@ -210,7 +210,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     coded = replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;")
     coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
     coded = replace(replace(coded, "    uint draw : SV_Target1;\n", ""), "    o.draw = c.draw;\n", "")
-    coded = replace(coded, "    o.draw = i.draw + 1u;\n", "    o.color.a = drawCode(i.draw, (d.meta.x & kFlagDisplay) != 0);\n")
+    coded = replace(coded, "    o.draw = i.draw + 1u;\n", "    o.color.a = drawCode(i.draw, (d.meta.x & (kFlagDisplay | kFlagGlass)) == kFlagDisplay);\n")
     emit("view_coded", coded + '\n#include "draw_code.slang"\n')
     # The surfaces under each pixel's nearest one.
     under = replace(coded, "    OpaqueOut o;", "    if (drawOf(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y) == i.draw) discard;\n    OpaqueOut o;")
@@ -227,6 +227,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
     emit("moves", (here / "moves.slang").read_text())
+    emit("way_of", (here / "way_of.slang").read_text())
     emit("view_motion", (here / "motion.slang").read_text())
     emit("view_moved", (here / "moved.slang").read_text())
     emit("view_shape", (here / "shape.slang").read_text())

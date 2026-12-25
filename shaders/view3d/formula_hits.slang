@@ -21,7 +21,7 @@ struct Hits {
     uint* moved;
     uint lists_count, room;
     uint asks, list;     // the kernel's number, and whose tiles it takes
-    DescriptorHandle<RWTexture2D<uint2>> k;
+    DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<RWTexture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
 };
@@ -49,16 +49,16 @@ float bendOf(Corners t, Placed place) {
 
 // Whether the normals that a pixel's samples see on the triangles are some two degrees apart, or more: their mean, which was
 // drawn, is then off the one at the surface's point.
-bool parted(Surface f, Corners t, Placed stand, float3 shares) {
+bool parted(Surface f, Corners t, Placed stand, bool back, float3 shares) {
     float3 w = max(shares, 0.0);
     w /= max(w.x + w.y + w.z, 1e-30);
-    const float3 off = f.normal - normalize(stand.normal(t.normal(w))) * (t.front == stand.mirrored ? -1.0 : 1.0);
+    const float3 off = f.normal - normalize(stand.normal(t.normal(w))) * (back ? -1.0 : 1.0);
     return dot(off, off) > 1e-3;
 }
 
 float2 gridPlace(FormulaRange* of, uint corner) { return float2(corner % of->across, corner / of->across); }
 
-void moveOnto(int2 p, inout uint2 k, inout uint2 s, uint index, uint moved) {
+void moveOnto(int2 p, uint2 k, inout uint2 s, uint index, uint moved) {
     const Surface f = unpackSurface(k, s, index);
     const Chunk chunk = chunkOf(g.shaded, f.triangle);
     FormulaRange* of = g.table.of(chunk);
@@ -78,7 +78,8 @@ void moveOnto(int2 p, inout uint2 k, inout uint2 s, uint index, uint moved) {
     const float2 uv = clamp(of->range.xy + (a + b * shares.y + c * shares.z) * cell, min(of->range.xy, of->range.zw), max(of->range.xy, of->range.zw));
     const float pixel = surfacePixel(camera, f);
     // Its normals are cross(u, v) and are turned to the camera with the corners' (find_surfaces.slang, normalOf).
-    const float side = (t.front == stand.mirrored ? -1.0 : 1.0) * stand.side;
+    const bool back = dot(stand.normal(cross(t.pb - t.pa, t.pc - t.pa)), f.flat) < 0.0;
+    const float side = back ? -stand.side : stand.side;
     MayMove may;
     may.low = min(of->range.xy, of->range.zw), may.high = max(of->range.xy, of->range.zw);
     // As far as its triangle is long, or a hundredth of the way to it.
@@ -91,7 +92,7 @@ void moveOnto(int2 p, inout uint2 k, inout uint2 s, uint index, uint moved) {
     const float off = max(bendOf(t, stand), abs(dot(sight.way, f.flat) * (hit.t - f.depth)));
     float3 normal = normalize(hit.normal * (side / max(max(abs(hit.normal.x), abs(hit.normal.y)), max(abs(hit.normal.z), 1e-30))));
 #ifndef FORMULA_TAPE  // which a preview draws by, for speed
-    if (parted(f, t, stand, shares)) {
+    if (parted(f, t, stand, back, shares)) {
         float3 sum = normal;
         // The surface turns by some degrees inside the pixel: the mean of its normals at the middle and at the highest and the
         // lowest sample, as the drawn one is the mean of the samples' own, or what is smaller than a pixel would flicker.
@@ -105,7 +106,6 @@ void moveOnto(int2 p, inout uint2 k, inout uint2 s, uint index, uint moved) {
         if (dot(sum, sum) > .01) normal = normalize(sum);
     }
 #endif
-    if (hit.what == HitIs::Moved && hit.t < f.depth) k.x = asuint(hit.t);
     s.x = withNormal(s.x, normal, liftFor(off / pixel));
     if (of->follows == 0u) return;
     const float2 to = (hit.uv - of->range.xy) / cell - a;
@@ -122,24 +122,22 @@ void csFormulaHits(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     const uint2 xy = uint2(tile & 0xffffu, tile >> 16) * 8u + lane.xy, size = uint2(pictureSize());
     if (any(xy >= size)) return;
     const int2 p = int2(xy);
-    uint2 k = g.k.Load(p), s = g.s.Load(p);
+    const uint2 k = g.k.Load(int3(p, 0));
+    uint2 s = g.s.Load(p);
     const uint count = k.y >> 28;
     if (count == 0u) return;
     const uint2 had = s;
-    const uint depth = k.x;
     const uint first = count > 1u ? g.more.Load(int3(p, 0)) : 0u;
     for (uint i = 0u; i < count; ++i) {
         if (i == 0u) {
             moveOnto(p, k, s, kFirstSurface, xy.y * size.x + xy.x);
             if (any(s != had)) g.s.Store(p, s);
-            if (k.x != depth) g.k.Store(p, k);
             continue;
         }
         const uint index = first + i - 1u;
-        uint4 r = g.rest[index];
-        uint2 rk = r.xy, rs = r.zw;
-        moveOnto(p, rk, rs, index, size.x * size.y + index);
-        if (rk.x != r.x) g.rest[index].x = rk.x;
+        const uint4 r = g.rest[index];
+        uint2 rs = r.zw;
+        moveOnto(p, r.xy, rs, index, size.x * size.y + index);
         if (any(rs != r.zw)) g.rest[index].zw = rs;  // or it is another kernel's, which writes it now
     }
 }

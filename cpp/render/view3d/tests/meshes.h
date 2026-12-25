@@ -5,11 +5,13 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/ir/blobs.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/schema.h"
 
@@ -28,6 +30,7 @@ struct Meshes {
   ir::Hash sampled_ring;
   std::vector<U> sampled_outputs;
   ir::Hash pattern;  // an image without two texels alike
+  std::shared_ptr<const ir::Blobs> blobs;  // where the points of those that change them lie
   Meshes() {
     std::vector<double> p, n;
     std::vector<U> at;

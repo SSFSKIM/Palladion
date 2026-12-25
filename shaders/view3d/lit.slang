@@ -71,7 +71,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     bool leans;
     float open;
     const Scattering s = scatteringOf(lit, f, p, d, leans, open);
-    if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
+    if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
     const Arriving arriving = { lit->shares, f, p, leans };
     return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, open, arriving)), 1.0);
 }

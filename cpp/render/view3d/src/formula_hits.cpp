@@ -101,7 +101,7 @@ FormulaHits::Work FormulaHits::work(const void* frame, U step) const {
     r.asks = kKeepsCorners;
     const scene::Draw3& draw = f.source->scene3->draw(at.draw);
     const scene::Kernel& k = draw.kernel;
-    const exprnodes::Surface* const s = package ? package->find(k.kernel, k.outputs) : nullptr;
+    const exprnodes::Surface* const s = package && draw.kind == scene::Draw3::Kind::Kernel ? package->find(k.kernel, k.outputs) : nullptr;
     const auto by = s ? answers(*s) : std::nullopt;
     const U moments = exprnodes::leaf_steps(k);
     if (by && s->leaf_count == k.leaf_count && k.params.size() == std::size_t(moments) * k.leaf_count) {
@@ -131,7 +131,7 @@ void FormulaHits::plan(Fragment& f, const NodeShape& n, U slot) {
   PassTemplate move = tiles;
   move.name = "formula hits";
   move.uses[0] = {own(Lists), Read, cs | gpu::kStageIndirect};
-  for (const U k : {2u, 3u, 4u, 5u}) move.uses[k].access = ReadWrite;
+  for (const U k : {2u, 3u, 5u}) move.uses[k].access = ReadWrite;
   for (const auto& use : id_step::uses(n)) tiles.uses.push_back(use), move.uses.push_back(use);
   // Provisional: the tiles as engine.surfaces' own finding; the hits by what a formula of 300 operations took an L4 for each.
   tiles.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(200'000)}}};
