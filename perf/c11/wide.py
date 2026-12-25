@@ -1,7 +1,9 @@
 """The wide set: is what our authors can make as good as the films people watch, in every field? See wide.md.
 
     python3 -B -m perf.c11.wide pool TITLES                        # once: from each channel's list of films, FIELD.CHANNEL.tsv: id, seconds, views, title
-    python3 -B -m perf.c11.wide pairs ROUND_DIRECTORY OURS JUDGES    # OURS/FIELD-{1,2,3}.png are a quarter, half and three quarters through each author's shot
+    python3 -B -m perf.c11.wide moments READINGS OURS              # from the finished files, READINGS/**/FIELD/master.mp4: OURS/FIELD-{1,2,3}.png, a quarter, half and three quarters through
+                                                                  # each author's shot, and OURS/strips/FIELD-{1,2}.jpg, eight neighbouring frames where the picture changes most
+    python3 -B -m perf.c11.wide pairs ROUND_DIRECTORY OURS JUDGES    # what the judges of pictures see
     python3 -B -m perf.c11.wide draw TREE DIRECTORY --hosts HOST ... [--count 12] [--kept ROUND]    # the films of a round, and a directory for each author
 
 A round lies in wide/ROUND/ once it is read: round.json, and for each film its author's script and report. Until then nobody who builds hears its films."""
@@ -134,6 +136,35 @@ Look at every picture (open each with Read, all six of a pair before you write a
 - "A_best", "B_best": the best thing in each. Half a sentence.
 Be as strict as with a film that has your name on it. Read nothing else on this machine, start no other agents, and message nobody. Your last message: "done"."""
 
+MOVEMENT = """You finish films for a living: the last pass over every shot, frame by frame, before it goes out. Below {dir} are strips of {count} short shots, SUBJECT-1.jpg and SUBJECT-2.jpg of each. A strip is eight neighbouring frames of a finished video at 60 frames a second, in reading order (two across, four down), at half size: the eight in which the picture changes most in the shot's first half, and in its second. The shutter is open for half of each frame's time, so what moves is meant to be smeared a little.
+
+Open each with Read, and compare each frame with the one before it, place by place; cut a strip up and enlarge parts with ffmpeg or Python if it helps (into a directory of your own, {dir}-notes). Then write {out}, a JSON list with one object for each shot:
+- "shot": its subject
+- "ship": true if you would let the movement go out as it is
+- "first": the first thing about its movement that you would send back: what, where in the frame, in which of the eight frames. For example something that jumps, flickers, pops in, slides, stands still where it should move, separate steps where there should be a smear, a line that crawls. "" if nothing.
+- "others": a list of further ones, at most three, each one sentence.
+- "good": what in its movement works. Half a sentence.
+Say only what you can point at in these frames, and say when you can't tell from eight. Read nothing else on this machine, start no other agents, and message nobody. Your last message: "done"."""
+
+
+def moments(readings, ours):
+    """What the judges see of each finished video: three pictures, and two strips where it moves most."""
+    import numpy as np
+    ff = lambda *c, **k: subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *map(str, c)], check=True, **k)
+    rgb = "scale=in_color_matrix=bt709:in_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=rgb24"
+    (ours/"strips").mkdir(parents=True, exist_ok=True)
+    for movie in sorted(readings.glob("**/master.mp4")):
+        name = movie.parent.name
+        small = np.frombuffer(ff("-i", movie, "-vf", "scale=160:90,format=gray", "-f", "rawvideo", "-", stdout=subprocess.PIPE).stdout, "u1").reshape(-1, 90, 160).astype(float)
+        for k in (1, 2, 3):
+            ff("-i", movie, "-vf", f"select=eq(n\\,{len(small)*k//4}),{rgb}", "-frames:v", "1", ours/f"{name}-{k}.png")
+        run = np.convolve(np.abs(np.diff(small, axis=0)).mean((1, 2)), np.ones(8), "valid")
+        half = len(run)//2
+        starts = int(run[:half].argmax()), half+int(run[half:].argmax())
+        for k, n in enumerate(starts, 1):
+            ff("-i", movie, "-vf", f"select=between(n\\,{n}\\,{n+7}),{rgb},scale=960:-2:flags=area,tile=2x4:padding=6", "-frames:v", "1", "-q:v", "2", ours/"strips"/f"{name}-{k}.jpg")
+        print(name, len(small), "frames, strips from", *starts, flush=True)
+
 
 def real(film, to):
     """Three moments of a public film, as its page has them: a quarter, half and three quarters through."""
@@ -192,6 +223,9 @@ if __name__ == "__main__":
     j = do.add_parser("pairs")
     for name in ("directory", "ours", "judges"):
         j.add_argument(name, type=Path)
+    m = do.add_parser("moments")
+    for name in ("readings", "ours"):
+        m.add_argument(name, type=Path)
     d = do.add_parser("draw")
     d.add_argument("tree")
     d.add_argument("directory", type=Path)
@@ -204,6 +238,8 @@ if __name__ == "__main__":
         pool = films(a.titles)
         (HERE/"pool.json").write_text(json.dumps(pool, indent=0, ensure_ascii=False)+"\n")
         print(*(f"{f}: {len(r)}" for f, r in pool.items()), sep="\n")
+    elif a.do == "moments":
+        moments(a.readings, a.ours)
     elif a.do == "pairs":
         print(len(pairs(a.directory, a.ours, a.judges)), "pairs")
     else:
