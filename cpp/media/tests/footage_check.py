@@ -61,7 +61,7 @@ from pathlib import Path
 import numpy as np
 import palladion as P
 from palladion import expr as X
-from palladion.core import Footage
+from palladion.core import Footage, Light
 from palladion.core.scene import ClipMedia
 
 here = Path(__file__).resolve().parent
@@ -89,7 +89,8 @@ if PLACE == "shader":
     s.camera.add_effects(look)
     s.wait(16/60)
 else:
-    s.camera.set(look_at=(0, 0, 0), distance=5, azimuth=-70 * P.DEGREES, elevation=12 * P.DEGREES)
+    s.add(Light(kind="environment", illuminance=8000))
+    s.camera.set(look_at=(0, 0, 0), distance=8, azimuth=-70 * P.DEGREES, elevation=12 * P.DEGREES)
     turned = angle.animate(run_time=16/60, rate_func=P.linear).set_value(1)
     if PLACE == "still":
         boards = [board(STILLS[4 + k]) for k in range(8)]
