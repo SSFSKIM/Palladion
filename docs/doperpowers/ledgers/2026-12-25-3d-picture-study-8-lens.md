@@ -110,7 +110,7 @@ They found four faults that the clock had not shown:
 | of it: tiles asked at every pixel | 4.2 | 3.6 | 2.5 | 18.2 |
 | of it: small bright things | 3.7 | 2.0 | 1.0 | 10.3 |
 
-**This is still far over the aim** (1 ms in an average frame, 3 where all is soft), and the longer lists of motions have made it dearer: with 4 and 7 of them clock 100 took 7.6 ms. Where the time can go, in order: the longer list only in tiles that need it; true rays instead of the walk where more than about ten motions meet, since the walk's price grows with their number and a ray's doesn't; bright things from light without grain, which here is a third to a half of them; the nine passes beside the walk, 2.5 ms together, over half-size textures. Rays where the view can't tell cost 1.2 ms inside the walk's kernel for 1 place in 100; as a pass of their own, over a list, about 0.2 is likely, not measured.
+**This is still far over the aim** (1 ms in an average frame, 3 where all is soft), and the longer lists of motions have made it dearer: with 4 and 7 of them clock 100 took 7.6 ms. Where the time can go, in order: the longer list only in tiles that need it; true rays instead of the walk where more than about ten motions meet, since the walk's price grows with their number and a ray's doesn't; bright things from light without grain, which here is a third to a half of them; the sorting of tiles, the smaller copies and the last pass, 2 ms together in clock 100. Rays where the view can't tell cost 1.2 ms inside the walk's kernel for 1 place in 100; as a pass of their own, over a list, about 0.2 is likely, not measured.
 
 ## What it changes in the design
 
