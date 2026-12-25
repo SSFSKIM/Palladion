@@ -100,6 +100,7 @@ def test_a_scene_is_handed_over_twice_alike():
     (lambda: Sea(ground=lambda x, y: x), "size"),
     (lambda: Sea().add_wave(-2), "above 0"),
     (lambda: pl.Sphere().float_on(pl.Sphere()), "P.Sea"),
+    (lambda: pl.Sphere().animate.float_on(Sea()), "from that line on"),
 ])
 def test_what_is_refused(make, says):
     with pytest.raises((ValueError, TypeError), match=says):
@@ -114,7 +115,8 @@ def test_what_floats_rides_a_wave_asked_for_to_its_top() -> None:
     k = np.maximum(np.hypot(kx, ky), 1e-9)
     waves = afloat.Waves.of_tile(tile, way, [c], 1.0, 1e5, in_step=True).carried(afloat.Body())
     for y in (-40.0, -15.0, 0.0, 20.0):
-        got = [float(_Start().at_start(v)) for v in afloat.carried([(waves, [(1.0, 0.0)])], 0.0, y)][:3]
+        move = lambda x, y: afloat.moved([(waves, [(1.0, 0.0)])], x, y)  # noqa: E731
+        got = [float(_Start().at_start(v)) for v in move(*afloat.rest(move, 0.0, y))]
         rest = np.array([0.0, y])
         for _ in range(80):  # the water that has come there
             v = c * np.exp(1j * (kx * rest[0] + ky * rest[1]))
@@ -130,3 +132,83 @@ def test_a_sea_that_says_nothing_about_light_has_a_sky_and_one_that_does_keeps_i
         s.wait(.2)
         first = s.to_wire()
         assert isinstance(s.sky, pl.ClearSky) != bool(lamps) and s.to_wire() == first
+
+
+def numbers(of) -> list[float]:
+    return [float(_Start().at_start(pl.expr.lift(v))) for v in of]
+
+
+@pytest.mark.parametrize("more", [{}, {"shape_by": lambda x, y: (.3 * pl.expr.sin(y / 5), 0.0, .6 * pl.expr.cos(x / 6))}, {"current": (1.5, -.5)}])
+def test_what_floats_stays_on_the_surface(more):
+    sea = Sea(9, fetch=4e4, **more)
+    for drifts in (True, False):
+        for x, y in ((3.0, -2.0), (-11.0, 5.0)):
+            dx, dy, up, *_ = numbers(sea._carries(x, y, afloat.Body(), drifts, 0.0))
+            if not drifts:
+                dx = dy = 0.0
+            groups = sea._groups(afloat.Body())
+            there = numbers(sea._moves(groups, lean=True)(*afloat.rest(sea._moves(groups), x + dx, y + dy)))[2]
+            assert up == pytest.approx(there, abs=.04)
+
+
+def test_what_drifts_is_carried_by_the_current_and_an_anchor_holds():
+    sea = Sea(3, current=(2.0, 0.0))
+    body = afloat.Body()
+    went = numbers(sea._carries(0.0, 0.0, body, True, 10.0))
+    assert went[0] == pytest.approx(20, abs=.6)
+    held = numbers(sea._carries(0.0, 0.0, body, False, 10.0))
+    assert abs(held[0]) < .6
+
+
+def test_a_light_body_neither_sinks_into_a_wave_nor_leaps_from_it():
+    rows = np.array([[k, 0.0, W.frequency(k), 1.0, 0.0] for k in np.geomspace(.02, 30, 60)])
+    got = afloat.Waves(rows, 1.0, math.inf, in_step=True).carried(afloat.Body((.0, .0), .3)).rows
+    apart = np.abs(got[:, 3] + 1j * got[:, 4] - 1)
+    long = got[:, 0] < .8  # of what is longer than ten times its breadth it leaves out nothing
+    assert apart[long].max() < .25 and apart.max() < 1.6
+
+
+def test_whatever_a_script_does_with_a_thing_it_does_on_still_water():
+    """The waves are a node above the thing's own, in the package alone."""
+    sea = Sea(4, size=(60, 60))
+    lamp = pl.Mobject(Light(kind="rectangle", size=(.3, .3)))
+    boat = pl.Group(pl.Box(3, 1, 1), pl.Sphere((0, 0, 1), radius=.3), lamp).shift((2, 1, 0)).always.float_on(sea)
+    late, cart = pl.Sphere(radius=.5).shift((-3, 3, 3)), pl.Box(1, 1, .2).always.float_on(lambda x, y: .3 * pl.expr.sin(x))
+    s = scene(sea, boat, late, cart)
+    s.play(boat.animate(run_time=1).shift((5, 0, 0)))
+    s.play(boat.animate.rotate(1.0), late.animate.shift((0, 0, -3)))
+    late.always.float_on(sea)
+    s.wait(1)
+    wire = s.to_wire()
+    assert wire.count(b"Afloat") >= 1 and s.to_wire() == wire
+    assert all(m.node.parent is s.core.root for m in (*boat, late, cart))
+    assert boat[0].get_center() == pytest.approx((7, 1, 0))
+
+
+@pytest.mark.parametrize("material", [
+    lambda: pl.PaintedMaterial(["#14284f", "#285a92", "#fbf6e6"], edges=[.3, .6]), lambda: pl.PaintedMaterial("#6b8f86"), lambda: pl.PaintedMaterial(),
+])
+def test_a_sea_wears_what_it_is_given_before_or_after(material):
+    first, second = Sea(5, material=material()), Sea(5)
+    second.material = material()
+    for sea in (first, second):
+        said = sea.material
+        s = scene(sea)
+        s.to_wire()
+        assert sea.material is said, "what a film makes of it is not left on it"
+
+
+def test_a_colour_said_later_is_the_waters():
+    plain, red = Sea(5), Sea(5)
+    red.set_color("#803020")
+    wires = [scene(sea).to_wire() for sea in (plain, red)]
+    assert wires[0] != wires[1]
+
+
+def test_a_stated_background_stays_behind_a_sea_that_brings_its_own_light():
+    for background, seen in ((None, True), ("#efe0bd", False)):
+        s = pl.Scene(fps=10, background=background)
+        s.add(Sea(4))
+        s.wait(.2)
+        s.to_wire()
+        assert s.sky.node.unseen != seen

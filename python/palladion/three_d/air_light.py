@@ -16,8 +16,9 @@ GROUND, TOP = 6360.0, 6460.0
 GAS = np.array((5.802e-3, 13.558e-3, 33.1e-3))  # scattered per km at the ground, by colour
 OZONE = np.array((0.650e-3, 1.881e-3, 0.085e-3))  # taken per km at 25 km
 HAZE, HAZE_TAKES = 3.996e-3, 0.44e-3
-ALBEDO = 0.15
-FORWARD = 0.80  # how far haze sends light on in its own direction
+ALBEDO = 0.25
+FORWARD = 0.77  # how far haze sends light on in its own direction
+EVEN = 0.28  # what share of it haze sends all round instead: large and wet grains do, and so a hazy horizon is pale all round
 SUN_HALF = math.radians(0.2665)
 EYE = 0.05  # how high one stands
 
@@ -160,7 +161,7 @@ class View:
         up = np.maximum(up, 0)
         facing = np.cos(up) * np.cos(aside) * math.cos(self.elevation) + np.sin(up) * math.sin(self.elevation)
         gas_way = (3 / (16 * math.pi) * (1 + facing**2))[..., None]
-        return read(self.got[0]) * gas_way + read(self.got[1]) * onwards(facing, FORWARD)[..., None] + read(self.got[2]), read(self.passes)
+        return read(self.got[0]) * gas_way + read(self.got[1]) * ((1 - EVEN) * onwards(facing, FORWARD) + EVEN / (4 * math.pi))[..., None] + read(self.got[2]), read(self.passes)
 
 
 def onwards(facing, g: float):

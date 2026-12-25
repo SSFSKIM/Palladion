@@ -237,7 +237,7 @@ struct Water : ISurfaceMaterial {
         float4 looks, rows, within;
         float2 within_turn;
         // Light
-        [Color] float3 body;
+        float3 body;        // what comes back out of the deep
         [Color] float3 through;
         float3 sun, sun_light;
         float top;          // about how high the highest crests are
@@ -254,6 +254,11 @@ struct Water : ISurfaceMaterial {
         [Color] Tex2D bed;
         Sampler even;
         float3 clear;       // how much of each colour a metre of the water takes away; the first below 0: no ground is seen
+        // The colours of one that is painted (PaintedWater), the deepest first and foam's last.
+        [Color] float3 colors[8];
+        float edges[8];
+        float softness;
+        int count;
     };
     static const uint reads = kReadsUv;
 
@@ -343,7 +348,8 @@ struct Water : ISurfaceMaterial {
         const float4 round = p.lace.SampleLevel(p.smooth, q / size, levels.x);
         const float4 drawn_out = p.lace.SampleLevel(p.smooth, q / (size * float2(3.6, 1.2)) + 0.13, levels.x);
         const float4 lace = lerp(round, drawn_out, 0.7 * p.streaks * smoothstep(0.75, 0.2, covered));
-        return 0.92 * covered - (0.5 * lace.x + 0.3 * lace.y + 0.17 * lace.z + 0.12 * (lace.w - 0.5));
+        const float grit = lerp(1.0, 0.3, smoothstep(0.35, 0.8, covered));  // fresh foam is whole: its holes are few, and large
+        return 0.92 * covered - (0.5 * lace.x + 0.3 * lace.y + grit * (0.17 * lace.z + 0.12 * (lace.w - 0.5)));
     }
 
     // Rings that drops leave: the slopes at a place, of drops that fall one in a cell and a turn, at a place and a moment of its own.
@@ -360,7 +366,8 @@ struct Water : ISurfaceMaterial {
             const float age = (since - float(n)) * turn;
             const float2 d = (at - float2(c) - 0.15 - 0.7 * float2(random(seed, 44u, int3(c, n)), random(seed, 45u, int3(c, n)))) * cell;
             const float r = length(d), far = r - 0.26 * age;
-            up += d / max(r, 1e-4) * (0.55 * cos(330.0 * far) * exp(-900.0 * far * far - 5.0 * age) * smoothstep(0.0, 0.02, age));
+            up += d / max(r, 1e-4) * (0.55 * cos(330.0 * far) * exp(-900.0 * far * far - 5.0 * age) * smoothstep(0.0, 0.06, age));
+            up += d * (90.0 * sin(70.0 * age) * exp(-9000.0 * r * r - 22.0 * age));  // where it fell the water goes down, and up again
         }
         return up;
     }
@@ -382,19 +389,27 @@ struct Water : ISurfaceMaterial {
         // Where the slopes draw together the light through them does: brighter there, darker between.
         const float e = max(0.12 + 0.06 * down, length(right) + length(below));
         float gathers = 0.0;
-        for (int i = 0; i < 4; ++i) {
-            const float L = p.lengths[i];
+        for (int j = 0; j < 16; ++j) {  // in one loop, since each place where a field is read makes the program longer
+            const int i = j >> 2, k = j & 1;
+            const float L = p.lengths[i], to = (j & 2) != 0 ? -1.0 : 1.0;
             if (L <= 0.0 || e > 0.25 * L) continue;
-            const float2 turn = p.turns[i], q = into(at - p.adrift, turn);
-            gathers += slopesOf(p, i).mean(q + float2(e, 0.0), e).x - slopesOf(p, i).mean(q - float2(e, 0.0), e).x
-                     + slopesOf(p, i).mean(q + float2(0.0, e), e).y - slopesOf(p, i).mean(q - float2(0.0, e), e).y;
+            gathers += to * slopesOf(p, i).mean(into(at - p.adrift, p.turns[i]) + to * e * float2(1 - k, k), e)[k];
         }
         const float net = 1.0 / clamp(1.0 + 0.25 * down * gathers / (2.0 * e), 0.35, 2.5);
         const float3 way = exp(-p.clear * down * (1.0 / steep + 1.15));
         return lerp(deep, bed * lerp(1.0, net, saturate(down * 2.0)), way);
     }
 
-    static Material eval(Params p, MaterialPoint at) {
+    // What the water is at a place, whatever it is then drawn as.
+    struct Here {
+        float3 n;        // which way it faces, foam and all
+        float fine;      // the mean square of the slopes that are not seen
+        float3 deep;     // what comes up from under it
+        float high;      // 0 in a deep trough, 1 on a high crest
+        float2 foam;     // how much of the place it covers, and how thick it lies
+        float2 covered;  // before it is drawn as lace, and how young
+    };
+    static Here here(Params p, MaterialPoint at) {
         Sheet sheet;
         sheet.foot = p.foot; sheet.ahead = p.ahead; sheet.looks = p.looks; sheet.rows = p.rows; sheet.within = p.within; sheet.turn = p.within_turn;
         const float2 stands = sheet.place(at.uv), right = sheet.place(at.uv + at.uvX) - stands, below = sheet.place(at.uv + at.uvY) - stands;
@@ -413,12 +428,13 @@ struct Water : ISurfaceMaterial {
         }
         float2 up = seen.up;
         const float3 squeeze = seen.squeeze, lift = seen.lift;
-        float fine = seen.fine + p.under;
+        Here o;
+        o.fine = seen.fine + p.under;
         const float narrow = min(length(right), length(below)), wide = max(length(right), length(below));
         if (p.rain.x > 0.0) {
             const float sharp = resolved(0.02, sqrt(narrow * wide));
             if (sharp > 0.0) up += rings(p, stands, 7u) * sharp;
-            fine += 0.02 * p.rain.x * (1.0 - sharp * sharp);
+            o.fine += 0.02 * p.rain.x * (1.0 - sharp * sharp);
         }
         if (p.shaped != 0) {
             const float3 m = at.normal * (at.normal.z < 0.0 ? -1.0 : 1.0);
@@ -429,37 +445,72 @@ struct Water : ISurfaceMaterial {
         n = n.z > 0.02 * length(n) ? normalize(n) : normalize(float3(n.xy, 0.02 * length(n)));
         const float facing = dot(n, at.toEye);
         if (facing < 0.02) n = normalize(n + at.toEye * (0.02 - facing));  // a slope turned away isn't seen
-
-        // Light that comes through a crest before the sun.
-        const float high = saturate(0.5 + 0.5 * lift.z / p.top);
-        const float against = saturate(dot(-at.toEye, normalize(float3(p.sun.xy, p.sun.z * 0.3))));
-        const float3 lit = p.through * p.sun_light * (0.09 * against * against * against * high * high * high * saturate(0.4 + 1.5 * length(n.xy)));
+        o.n = n;
+        o.high = saturate(0.5 + 0.5 * lift.z / p.top);
+        o.deep = p.clear.x < 0.0 ? p.body : bedSeen(p, stands, n, at.toEye, right, below, p.body);
 
         // Foam.
-        float2 covered = p.foam.w > 0.0 ? foamed(p, x, max(narrow, 0.35 * wide)) : float2(0.0);
-        const float3 deep_ = p.body, body_ = p.clear.x < 0.0 ? deep_ : bedSeen(p, stands, n, at.toEye, right, below, deep_);
-        const Material water = metalRough(body_, 0.0, 0.05);
+        o.foam = 0.0;
+        o.covered = p.foam.w > 0.0 ? foamed(p, x, max(narrow, 0.35 * wide)) : float2(0.0);
         const float2 q = float2(dot(x, p.wind), dot(x, float2(-p.wind.y, p.wind.x)));
         const float texel = p.foam.w * 8.0 / 2048.0;
         if (p.foam.w > 0.0) {  // what a storm has drawn out along itself, and no foam is the same all over
             const float level = log2(max(narrow / (4.5 * texel), 1.0));
             const float4 rows = p.lace.SampleLevel(p.smooth, q / (p.foam.w * float2(190.0, 14.0)) + 0.61, level), spots = p.lace.SampleLevel(p.smooth, q / (p.foam.w * 37.0) + 0.37, level);
-            covered.x = max(covered.x * (1.12 - 0.5 * spots.y), 0.3 * p.streaks * smoothstep(0.3, 0.0, rows.x) * smoothstep(0.0, 0.5, spots.x) * (0.6 + 0.8 * spots.w));
+            o.covered.x = max(o.covered.x * (1.12 - 0.5 * spots.y), 0.3 * p.streaks * smoothstep(0.3, 0.0, rows.x) * smoothstep(0.0, 0.5, spots.x) * (0.6 + 0.8 * spots.w));
+            if (p.clear.x >= 0.0 && p.within.z > 0.0 && p.foam.x > -5.0) {  // where the ground comes up a wave has no water left to stand in
+                const float under = lift.z - p.ground.mean(into(stands - p.within.xy, p.within_turn), narrow + wide);
+                // Whole along the edge and on what comes in, behind them lace.
+                const float breaks = smoothstep(0.35, 1.0, (max(lift.z, 0.0) + 0.06 * p.top) / max(under, 0.01 * p.top)) * (0.25 + 0.5 * o.high * o.high);
+                const float surf = (max(breaks, 0.8 * smoothstep(0.1 * p.top, 0.0, under))) * (0.7 + 0.6 * spots.w - 0.4 * spots.y);
+                if (surf > o.covered.x) o.covered = float2(surf, 0.4 + 0.6 * o.high);
+            }
         }
-        if (covered.x < 0.004) return water.withNormal(n, fine).emitting(lit);
+        if (o.covered.x < 0.004) return o;
         const float2 levels = float2(log2(max(narrow / texel, 1.0)), 0.0);
         const float e = max(1.5 * narrow, 0.03 * p.foam.w);
         float3 deep = 0.0;
-        for (int i = 0; i < 3; ++i) deep[i] = thick(p, q + float2(i == 1 ? e : 0.0, i == 2 ? e : 0.0), covered.x, levels);
+        for (int i = 0; i < 3; ++i) deep[i] = thick(p, q + float2(i == 1 ? e : 0.0, i == 2 ? e : 0.0), o.covered.x, levels);
         const float t = deep.x;
         const float2 rise = deep.yz - t;
         const float detail = saturate(1.0 - log2(max(narrow / p.foam.w * 8.0, 1.0)) / 4.0);  // from far away its mean
-        const float share = lerp(covered.x * sqrt(covered.x), smoothstep(-0.01, 0.13, t), detail), body = smoothstep(0.0, 0.5, t) * detail;
-        const float2 lean = (rise.x * p.wind + rise.y * float2(-p.wind.y, p.wind.x)) * (detail * 0.16 * p.foam.w / e);
-        const float3 bumped = normalize(n + float3(-lean, 0.0) * share);
+        const float share = lerp(o.covered.x * sqrt(o.covered.x), smoothstep(-0.01, 0.13, t), detail);
+        const float2 lean = (rise.x * p.wind + rise.y * float2(-p.wind.y, p.wind.x)) * (detail * 0.16 * p.foam.w * min(0.3 + p.foam.w, 1.0) / e);
+        o.n = normalize(n + float3(-lean, 0.0) * share);
+        o.fine = lerp(o.fine, 0.25, share);
+        o.foam = float2(share, smoothstep(0.0, 0.5, t) * detail);
+        return o;
+    }
+
+    static Material eval(Params p, MaterialPoint at) {
+        const Here w = here(p, at);
+        // Light that comes through a crest before the sun.
+        const float against = saturate(dot(-at.toEye, normalize(float3(p.sun.xy, p.sun.z * 0.3))));
+        const float3 lit = p.through * p.sun_light * (0.09 * against * against * against * w.high * w.high * w.high * saturate(0.4 + 1.5 * length(w.n.xy)));
+        if (w.covered.x < 0.004) return metalRough(w.deep, 0.0, 0.05).withNormal(w.n, w.fine).emitting(lit);
         // What the crest took down with it: milk under and round the foam.
-        const float3 under = lerp(body_, p.through * 0.42, saturate(1.3 * covered.x) * (0.3 + 0.5 * covered.y));
-        const float3 colour = lerp(under, lerp(float3(0.34, 0.40, 0.41), 0.68, body), share * (0.72 + 0.28 * body));
-        return metalRough(colour, 0.0, lerp(0.05, 0.85, share)).withNormal(bumped, lerp(fine, 0.25, share)).emitting(lit * (1.0 - share));
+        const float3 under = lerp(w.deep, p.through * 0.42, saturate(1.3 * w.covered.x) * (0.3 + 0.5 * w.covered.y));
+        const float3 colour = lerp(under, lerp(float3(0.34, 0.40, 0.41), 0.68, w.foam.y), w.foam.x * (0.72 + 0.28 * w.foam.y));
+        return metalRough(colour, 0.0, lerp(0.05, 0.85, w.foam.x)).withNormal(w.n, w.fine).emitting(lit * (1.0 - w.foam.x));
+    }
+};
+
+// Water as a painter has it: his darkest colour where one looks into it, the lighter ones where it mirrors the sky or stands
+// before the light, and the last for foam.
+struct PaintedWater : IPaintedSurface {
+    typealias Params = Water.Params;
+    static const uint reads = kReadsUv;
+    static const uint lamps = 0u;
+    static float3 mixed(float3 a, float3 b, float t) { return linear(lerp(encoded(max(a, 0.0)), encoded(max(b, 0.0)), t)); }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const Water.Here w = Water.here(p, at);
+        const int n = clamp(p.count, 2, 8);
+        const float into_ = 1.0 - saturate(dot(w.n, at.toEye)), mirrors = into_ * into_;
+        const float s = 0.05 + 0.6 * mirrors + 0.2 * (w.high - 0.5) + 0.3 * saturate(light.together.value) * light.open.value;
+        const float width = p.softness + 0.8 * sqrt(max(w.fine, 0.0)) * into_;
+        float3 c = p.colors[0];
+        for (int k = 1; k < 8; ++k)
+            if (k < n - 1) c = mixed(c, p.colors[k], smoothstep(p.edges[k - 1] - 0.5 * width, p.edges[k - 1] + 0.5 * width, s));
+        return shown(mixed(c, p.colors[n - 1], smoothstep(0.35 - 0.5 * p.softness, 0.65 + 0.5 * p.softness, w.foam.x + 0.25 * w.foam.y)));
     }
 };

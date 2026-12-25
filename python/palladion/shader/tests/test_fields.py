@@ -59,3 +59,9 @@ def test_what_is_refused(more, says):
 def test_no_label_reads_what_only_the_frame_knows():
     with pytest.raises(ValueError, match="made by a shader"):
         float(rings(seconds=1.0)(0, 0))
+
+
+def test_a_field_that_only_a_formula_reads_and_that_stands_still_is_on_the_scene_with_its_shader():
+    z = rings(seconds=1.0)
+    got = scene_of(pl.ParametricSurface(lambda u, v: (u, v, z(u, v)), u_range=(-3, 3), v_range=(-3, 3), color=pl.RED))
+    assert got.count(fb.NodeKind.SampledField) == 1 and got.count(fb.NodeKind.Shader) == 1

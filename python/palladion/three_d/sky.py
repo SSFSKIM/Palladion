@@ -220,7 +220,7 @@ class ClearSky(SkyPicture):
     `strength=.2` leaves it dark. The other words are `SkyPicture`'s."""
 
     def __init__(self, elevation=25 * math.pi / 180, *, from_camera=None, azimuth=None, haze: float = 1.0, clouds: float = 0.0, seed: int = 3,
-                 ground="#5d5a50", strength=1.0, color=None, seen: bool = True, resolution: int | None = None, key: str | None = None):
+                 ground="#4d555a", strength=1.0, color=None, seen: bool = True, resolution: int | None = None, key: str | None = None):
         from . import air_light as air
 
         for name, value, low, high in (("elevation", elevation, -.35, math.pi / 2), ("haze", haze, 0.0, 20.0), ("clouds", clouds, 0.0, 1.0)):
@@ -228,7 +228,7 @@ class ClearSky(SkyPicture):
                 raise ValueError(f"ClearSky({name}={value!r}): a number from {low:g} to {high:.3g}" + (", in radians: 20*P.DEGREES" if name == "elevation" else ""))
         if from_camera is not None and azimuth is not None:
             raise ValueError("ClearSky(): the sun stands at an azimuth or so far round from the camera, not both")
-        elevation, haze = float(elevation), max(float(haze), 1e-3)
+        elevation, haze = float(elevation), max(float(haze), 1e-3) ** 1.35  # so that 20 is a day on which one sees little
         width = int(resolution) if resolution is not None else 3072 if clouds and seen else 1024
         high = width // 2
         # In the picture the sun stands in the middle; `turn` brings it round.

@@ -200,6 +200,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             if "lens" in compiler.__dict__:
                 compiler.lens.close()
             _REPLACEMENTS.reset(replaced)
+        whole.done(scene)
         scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
 

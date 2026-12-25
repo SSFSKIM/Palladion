@@ -27,11 +27,12 @@ from palladion.expr import trace
 from palladion.mobject.membership import reachable
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr, point
-from palladion.shader import ShaderField, ShaderMaterial, ShaderSampler, ShaderTexture
+from palladion.shader import PaintedMaterial, ShaderField, ShaderMaterial, ShaderSampler, ShaderTexture
 from palladion.shader.source import PICTURES
 from palladion.theme.colors import color as _color
 from palladion.three_d.sky import ClearSky
 from palladion.three_d.coloring import SurfaceHandle, surface_look
+from palladion.three_d.materials import worn_material
 
 from . import afloat
 from . import spectrum as W
@@ -136,7 +137,8 @@ class Sea(SurfaceHandle):
     own that all waves ride on, a height or (dx, dy, dz). `current=(vx, vy)` carries the waves along and what drifts on them, a river's or a
     tide's, in m/s. `rain`, 0 to 1, leaves its rings. `ground`: what lies under clear water that has a size, a function f(x, y) of arrays giving
     how high it is, below 0 where it is under water; `ground_color` a colour or a picture of it from above, and `clear` how many
-    metres down one sees. `material`: another look than water's. `sun=(direction, light)`:
+    metres down one sees. `material`: another look than water's; a `P.PaintedMaterial` of several colours paints the water by how
+    it leans and what is before the light, its last colour being foam. `sun=(direction, light)`:
     what shines through the crests, unless it is the scene's own sun.
 
     `sea.animate(run_time=20).set(wind=22)` lets the wind rise, and the same waves grow. `sea.add_wave(...)` asks for one."""
@@ -154,14 +156,14 @@ class Sea(SurfaceHandle):
         half = (50.0, 50.0) if size is None else (size[0] / 2, size[1] / 2)
         node = Surface(lambda u, v: (at[0] + (2 * u - 1) * half[0], at[1] + (2 * v - 1) * half[1], 0.0), samples=(resolution[0] + 1, resolution[1] + 1),
                        double_sided=True, casts_shadows=False, key=key, type_name="Sea")
-        surface_look(node, "Sea", material=None, color=color, default="height")
+        surface_look(node, "Sea", material=material, color=color, default="height")
         super().__init__(node)
         if ground is not None and size is None:
             raise ValueError("Sea(ground=...): the ground is known over a rectangle: give the sea a size=(width, length)")
         self.__dict__.update(
             _current=tuple(float(v) for v in tuple(current)[:2]), _rain=rain, _ground=ground, _ground_color=ground_color, _clear=float(clear),
             _story=_Story([State(speed, way, fetch, depth, float(swell), float(foam), spectrum)]), _size=size, _at=tuple(map(float, at)),
-            _chop=float(chop), _shape_by=shape_by, _material_given=material, _sun_given=sun, _colour=color, _resolution=resolution,
+            _chop=float(chop), _shape_by=shape_by, _sun_given=sun, _resolution=resolution,
             _seed=int(seed), _going=ValueTracker(0.0))
         _ALL.add(self)
 
@@ -298,11 +300,17 @@ class Sea(SurfaceHandle):
         while root.parent is not None:
             root = root.parent
         if root is scene.core.root:
-            sun = self._sun(scene)
-            drawn = story.once(("drawn", len(states), len(story.asked), sun), lambda: self._drawn(scene, tiles, seas, asked, depth, now, sun))
+            sun, given = self._sun(scene), worn_material(self.node)
+            drawn = story.once(("drawn", len(states), len(story.asked), sun, id(given)), lambda: self._drawn(scene, tiles, seas, asked, depth, now, sun, given))
+            self.__dict__["_as_said"] = self.node.components, self.node.shader
             self.node.components, self.node.shader = drawn
 
-    def _drawn(self, scene, tiles, seas, asked, depth, now, sun) -> tuple:
+    def _taken_away(self) -> None:
+        """What was made of it for a film goes again, and what a script has said of it stands."""
+        if (said := self.__dict__.pop("_as_said", None)) is not None:
+            self.node.components, self.node.shader = said
+
+    def _drawn(self, scene, tiles, seas, asked, depth, now, sun, given) -> tuple:
         """The sheet's formula, and what it looks like."""
         story, chop, states = self._story, self._chop, self._story.states
 
@@ -359,8 +367,7 @@ class Sea(SurfaceHandle):
                 p = [p[0] + c * m[0] - z * m[1], p[1] + z * m[0] + c * m[1], p[2] + m[2]]
             return tuple(p)
 
-        look = self._material_given
-        if look is None:
+        if given is None or isinstance(given, PaintedMaterial):
             ways = [s.way for s in states]
             slopes = [max(.5 * story.once(("waves of", s), s.waves).slopes - .5 * sum(W.slope_all(c, l) for c, l in zip(sea, tiles.lengths)), .0012)
                       for s, sea in zip(states, seas)]
@@ -368,23 +375,21 @@ class Sea(SurfaceHandle):
             squeeze = story.once(("squeeze", len(states), len(story.asked)), lambda: np.stack([
                 *(np.max([W.slope_lost(W.small(cs[i]), tiles.lengths[i], 8) for cs in folds], axis=0) for i in range(3)),
                 np.max([W.slope_lost(W.small(c), asked[0], 8) for c in asked[2]], axis=0) if asked else np.zeros(8)]) * chop**2 / 2)
-            look = ShaderMaterial(SHADERS, "Water", smooth=ShaderSampler(wrap="repeat"), past=past, lace=story.once("lace", lambda: ShaderTexture(
+            self._look = look = ShaderMaterial(SHADERS, "Water" if given is None else "PaintedWater", smooth=ShaderSampler(wrap="repeat"), past=past, lace=story.once("lace", lambda: ShaderTexture(
                 SHADERS, "Lace", size=(2048, 2048), cells=8)), values=dict(
                 **{f"{name}{i}": fields[i if i < len(fields) else 0][j] for i in range(5) for j, name in enumerate(("moved", "slopes"))},
                 turns=[(math.cos(k[1]), math.sin(k[1])) for k in spare], lengths=[k[0] for k in spare],
                 slope_lost=[tuple(map(float, r)) for r in lost.reshape(-1, 4)],
                 squeeze_lost=[tuple(map(float, r)) for r in squeeze.T], adrift=tuple(v * X.time() for v in self._current),
                 rain=(self._rain, X.time()), **self._bed(),
-                under=mixed(slopes), body=self._colour, through="#2f8f86", sun=sun[0], sun_light=sun[1], top=top,
+                under=mixed(slopes), body=tuple(self.node.read("base_color", k) for k in range(3)), through="#2f8f86", sun=sun[0], sun_light=sun[1], top=top,
                 foam=(mixed([b[0] for b in begins]), mixed([b[1] for b in begins]), 5.0, mixed([float(np.clip(.1 * math.sqrt(p), .12, 1.6)) for p in peaks])),
                 clock=(t - moment * every, every), wind=(mixed([math.cos(a) for a in ways]), mixed([math.sin(a) for a in ways])),
                 streaks=mixed([float(np.clip((s.speed - 9) / 11, 0, 1)) * min(s.foam, 1.0) for s in states]), shaped=self._shape_by is not None,
-                cells=(1.0 / nu, 1.0 / nv), **lay))
+                cells=(1.0 / nu, 1.0 / nv), **_inks(given), **lay))
         self.__dict__["report"] = (f"peak {np.round(peaks, 1)} m, tiles {np.round([k[0] for k in kinds], 2)}, top {top:.2f} m, every {every:.2f} s, "
                                    f"fold {np.round(begins, 3).tolist()}")
-        self.node.shader = None
-        surface_look(self.node, "Sea", material=look, color=None, default="height")
-        return trace(surface, 2), self.node.shader
+        return trace(surface, 2), (self.node.shader if given is not None and not isinstance(given, PaintedMaterial) else look.node)
 
     def _bed(self) -> dict:
         """What the water's shader is told of the ground."""
@@ -456,6 +461,23 @@ def _fold(s: State, waves: list, tiles: W.Tiles, chop: float) -> tuple[float, fl
     return float(np.quantile(narrow, cover)), max(.3 * float(narrow.std()), 1e-3)
 
 
+def _inks(given: PaintedMaterial | None) -> dict:
+    """The colours of water that is painted: a material of several has them, and from one the others follow."""
+    if given is None:
+        return dict(colors=[(0.0, 0.0, 0.0)] * 8, edges=[1.0] * 8, softness=.1, count=0)
+    many = given._many
+    if many:
+        colors, edges, count = given.value("colors"), given.value("edges"), many
+    else:
+        one = given.value("colors")[0][:3] if not given._own else (.1, .3, .4)
+        lighter = [tuple(v + (1.0 - v) * k for v in one) for k in (.4, .92)]
+        colors, edges, count = [tuple(v * .5 for v in one), one, *lighter], [.22, .5], 4
+    colors = [tuple(c[:3]) for c in colors[:count]]
+    if count > 2:  # as many edges as lie between the colours of the water itself
+        edges = list(edges[:count - 2]) if many else edges
+    return dict(colors=colors + [colors[-1]] * (8 - count), edges=[*edges, *[1.0] * 8][:8], softness=given.value("softness"), count=count)
+
+
 def _held(v, low, high):
     return X.minimum(X.maximum(v, low), high)
 
@@ -517,10 +539,16 @@ def begin(scene) -> None:
         scene._handles[:] = [m for m in scene._handles if m is not ours]
         scene.sky = None
     elif not lit and ours is None:
-        scene.sky = here[0]._story.once("sky", lambda: ClearSky(clouds=.35, haze=1.5))
+        # A background that the script has said stays what one sees behind the water.
+        scene.sky = here[0]._story.once("sky", lambda: ClearSky(clouds=.35, haze=1.5, seen=not scene._own_background))
 
 
 def place(scene) -> None:
     """Makes what is asked of the seas of `scene`, as it is handed over."""
     for sea in list(_ALL):
         sea._place(scene)
+
+
+def done(scene) -> None:
+    for sea in list(_ALL):
+        sea._taken_away()

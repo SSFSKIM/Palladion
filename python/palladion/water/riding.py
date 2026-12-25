@@ -63,11 +63,11 @@ def body_of(thing, draught: float | None) -> Body:
 
 def ride(thing, water, draught, drifts: bool) -> None:
     from palladion.mobject import at_line
-    from palladion.mobject.handle import is_view
+    from palladion.mobject.handle import Mobject, is_view
 
     if is_view(thing):
         raise TypeError("x.always.float_on(water): it floats from that line on, no animation of it")
-    if not hasattr(water, "_carries") and not callable(water):
+    if not hasattr(type(water), "_carries") and (isinstance(water, Mobject) or not callable(water)):
         raise TypeError(f"float_on({water!r}): what it floats on is a P.Sea, or a function f(x, y) that gives how high it is there")
     since = None
     if (state := at_line.script()) is not None and state.holds(thing) is not None:
@@ -133,6 +133,7 @@ def _carry(thing, how: Ride) -> None:
     tops = [n for n in tops if n.parent is parent]
     held = {id(n) for n in tops}
     waves = N.Group(type_name="Afloat")
+    waves.site = tops[0].site  # what is said of it is said of the author's line
     at = next(i for i, c in enumerate(parent.children) if id(c) in held)
     parent.children = [c for c in parent.children if id(c) not in held]
     for n in tops:
@@ -149,7 +150,7 @@ def _carry(thing, how: Ride) -> None:
     box = [X.read(N.ReadTarget(hull, "points_box", 0, k, False, waves)) for k in (0, 1, 3, 4)]
     x, y = .5 * (box[0] + box[2]), .5 * (box[1] + box[3])
     seconds = X.time() if how.since is None else X.maximum(X.time(since=how.since), 0.0)
-    water = how.water if hasattr(how.water, "_carries") else _Formula(how.water)
+    water = how.water if hasattr(type(how.water), "_carries") else _Formula(how.water)
     along, across, up, lean_x, lean_y = water._carries(x, y, how.body, how.drifts, seconds)
     if not how.drifts:
         along = across = 0.0
