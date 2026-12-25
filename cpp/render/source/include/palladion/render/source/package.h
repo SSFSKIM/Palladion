@@ -61,6 +61,7 @@ Brought join(std::span<const Brought> all);
 // described at two moments only, a quarter and three quarters into the shutter, and the overlay is placed at as many as it
 // needs (scene/moments.h). `lit`: so are those whose light is drawn. Which frames these are follows from the frame alone.
 // `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there.
+// `cards`: the preset has what reads cards as pictures, so a card says whether it stands still (scene::Card::still).
 enum class Kept : std::uint8_t {
   None,
   Worlds,  // those that may have layers in the world, which are read from such pictures (add_world)
@@ -73,10 +74,14 @@ struct Blur {
   std::array<std::uint32_t, 2> size{};
   bool lit = false;
   bool middle = false;
+  bool cards = false;
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
+// Whether a preset's frames read kept pictures of what stands still on the overlay, wherever a scene has it; and whether it
+// has the nodes for any kept picture, a card's or a layer's in the world.
 bool keeps_layers(const graph::ResolvedPreset&);
+bool reads_layers(const graph::ResolvedPreset&);
 // How a job describes its frames; `two_views`: they may have two.
 Blur blur_of(const graph::ResolvedPreset&, const graph::RegistrySnapshot&, bool only_3d, Kept kept, bool two_views);
 
@@ -174,7 +179,7 @@ class FrameMaker final {
   std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
   std::shared_ptr<view3d::DrawSets> draw_sets_;
   std::shared_ptr<coverage2d::SoftStore> soft_;
-  std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class draws no kept layers
+  std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures
   std::shared_ptr<coverage2d::PictureHistory> pictures_;
 };
 

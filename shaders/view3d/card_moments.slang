@@ -103,8 +103,9 @@ struct RankPush {
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
     DescriptorHandle<Texture2D<float2>> layer;  // with `glass`: how near the view's transparent layer is, no more than 0 where there is none
-    DescriptorHandle<WTexture2D<uint2>> ranks;
+    DescriptorHandle<WTexture2D<uint>> ranks;
     DescriptorHandle<WTexture2D<float4>> front;
+    DescriptorHandle<WTexture2D<uint>> behind;  // the cards that lean behind the two things, a half each; only where some lean
 };
 [[vk::push_constant]] ConstantBuffer<RankPush> g;
 
@@ -146,8 +147,8 @@ uint4 rankPixel(int2 xy, uint view, bool split) {
     }
     uint other = first, underOther = under;
     if (!split && count < 2u) other = second, underOther = underSecond;
-    if (split) g.ranks.Store(xy, uint2(first | second << kRankBits | count << (2u * kRankBits), under | underSecond << 16u));
-    else g.ranks.Store(xy, uint2(other | other << kRankBits | 4u << (2u * kRankBits), underOther | underOther << 16u));
+    g.ranks.Store(xy, split ? first | second << kRankBits | count << (2u * kRankBits) : other | other << kRankBits | 4u << (2u * kRankBits));
+    if (g.cards->leaningCount != 0u) g.behind.Store(xy, split ? under | underSecond << 16u : underOther | underOther << 16u);
     return uint4(first, last, under, underLast);
 }
 [shader("compute")]

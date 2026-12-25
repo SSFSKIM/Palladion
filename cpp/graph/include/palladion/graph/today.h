@@ -97,8 +97,9 @@ struct TodayRoots {
   /// reader of the frame's surfaces reads it after them.
   std::function<NodeRef(GraphBuilder&)> copies{};
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
-  /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
-  bool cards = false;
+  /// not drawn from their paths there, where the registry has the nodes for it. The caller gives build_today what they are
+  /// made by.
+  bool cards = true;
 };
 
 /// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids, of `ids` where that

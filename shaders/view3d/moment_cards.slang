@@ -8,12 +8,18 @@
 //
 // A card at an angle to the picture has another depth at each pixel. It has its place in the order of the others too, which
 // holds wherever two of them lie over one another in both views (those that go through one another are no pictures), but
-// a rank says nothing of it: beside the ranks a pixel keeps a bit for each such card that lies behind what it shows.
+// a rank says nothing of it: beside the ranks a pixel keeps a bit for each such card that lies behind what it shows. With
+// UPRIGHT defined none leans.
 #pragma once
 #include "card_cells.slang"
 #include "draw_code.slang"
 
 static const uint kMoments = 8u;  // at (k + 0.5) / 8 of the shutter
+#ifdef UPRIGHT
+static const bool kMayLean = false;
+#else
+static const bool kMayLean = true;
+#endif
 struct MomentCard {
     float4 turn[kMoments];  // cells gained by a pixel of the picture along x, then along y
     float2 from[kMoments];  // cells at the middle of pixel 0
@@ -31,15 +37,16 @@ struct MomentPlace {
     bool leans;
     float2 at(float2 pixel) {
         const float2 q = turn.xy * pixel.x + turn.zw * pixel.y + from;
-        return leans ? q / (1.0 + dot(bend, pixel)) : q;
+        return kMayLean && leans ? q / (1.0 + dot(bend, pixel)) : q;
     }
     __init(MomentCard* card, float t) {
         const float s = t * float(kMoments) - 0.5;
         const uint j = uint(clamp(s, 0.0, float(kMoments) - 1.5));
         const float f = s - float(j);
         turn = lerp(card->turn[j], card->turn[j + 1u], f), from = lerp(card->from[j], card->from[j + 1u], f);
-        leans = card->leans != 0u, bend = float2(0);
-        if (leans) bend = lerp(card->bend[j], card->bend[j + 1u], f);
+        leans = false, bend = float2(0);
+        if (kMayLean) leans = card->leans != 0u;
+        if (kMayLean && leans) bend = lerp(card->bend[j], card->bend[j + 1u], f);
     }
 };
 MomentPlace cardMoment(MomentCard* card, uint j) { return MomentPlace(card, (float(j) + 0.5) / float(kMoments)); }
@@ -82,6 +89,7 @@ uint cardRank(Cards* cards, uint view, float z) {
 // Which of those that lean lie behind it, at a pixel of the view.
 uint cardsBehind(Cards* cards, uint view, float2 pixel, float z) {
     uint behind = 0u;
+    if (!kMayLean) return behind;
     for (uint j = 0; j < cards->leaningCount; ++j) behind |= dot(cards->leaning[j].depth[view].xyz, float3(pixel, 1.0)) < z ? 1u << j : 0u;
     return behind;
 }

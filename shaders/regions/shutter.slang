@@ -14,6 +14,8 @@
 //   csSearch, csCount, csOpen   (MOTION, engine.shutter.motion's and engine.shutter.need's) which tiles want what lies under the nearest surfaces, before
 //             any light is asked for, and their list
 //
+// UPRIGHT: csCovered and the kernels among cards alone, for a frame whose cards are all parallel to the picture.
+//
 // GIVEN: the views are products of other nodes (view3d/shutter.h's engine.shutter.lookup): their light in the stored view's
 // form, and each pixel's surfaces, from which their motion and nearness come. MOTION: the part that needs no light.
 //
@@ -162,10 +164,16 @@ struct CardsRef {
     // Where the views' things lie among the cards, for each of `views`: a pixel's ranks, and the light of its nearer thing
     // where it has two, which the layer under the nearest surfaces does without.
     struct View {
-        DescriptorHandle<Texture2D<uint2>> ranks;
+        DescriptorHandle<Texture2D<uint>> ranks;
         DescriptorHandle<Texture2D<float4>> front;
     };
     View views[3];
+    // And which of the cards that lean lie behind them; only where some do.
+    struct Behind {
+        DescriptorHandle<Texture2D<uint>> of;
+        uint2 pad;
+    };
+    Behind behind[3];
 };
 CardsRef* cardsRef() { return (CardsRef*)((uint4*)((OverlayRef*)(g.views + 3) + kOverlays) + 1); }  // behind the Filter
 Cards* cardsOf() { return cardsRef()->cards; }
@@ -1310,6 +1318,7 @@ void shadeTile<let kind : uint>(uint3 gid, uint3 lid, uint i) {
 #endif
 }
 #ifndef MOTION
+#ifndef UPRIGHT
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<STILL>(gid, lid, i); }
@@ -1338,6 +1347,7 @@ void csGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_G
 [numthreads(16, 16, 1)]
 void csPlain(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<PLAIN>(gid, lid, i); }
 #endif
+#endif
 #ifndef BARE
 void shadeListed<let kind : uint, let again : bool>(uint* from, uint i) {
     if (i >= from[3]) return;
@@ -1347,12 +1357,14 @@ void shadeListed<let kind : uint, let again : bool>(uint* from, uint i) {
     else shadeOver<kind, kAgain>(tile, xy);
 }
 #ifndef GIVEN
+#ifndef UPRIGHT
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csHidden(uint3 id : SV_DispatchThreadID) { shadeListed<GENERAL, true>(g.counts, id.x); }
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csHiddenGlass(uint3 id : SV_DispatchThreadID) { shadeListed<GLASS, true>(g.counts, id.x); }
+#endif
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csCovered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<COVERED>(gid, lid, i); }
@@ -1378,12 +1390,14 @@ void csHiddenOverCards(uint3 id : SV_DispatchThreadID) {
 [numthreads(256, 1, 1)]
 void csOverCards(uint3 id : SV_DispatchThreadID) { shadeListed<AMONG_CARDS, false>(g.varied, id.x); }
 #endif
+#ifndef UPRIGHT
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csOver(uint3 id : SV_DispatchThreadID) { shadeListed<GENERAL, false>(g.varied, id.x); }
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csOverGlass(uint3 id : SV_DispatchThreadID) { shadeListed<GLASS, false>(g.varied, id.x); }
+#endif
 #endif
 #else  // MOTION
 

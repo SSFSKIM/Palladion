@@ -43,14 +43,17 @@ std::vector<graph::SlotTemplate> slots() {
   const auto texture = [](const char* role, gpu::Format format) { return graph::SlotTemplate{role, gpu::SlotKind::Texture, gpu::Memory::Scratch, format, gpu::kTexSampled | gpu::kTexStorage}; };
   std::vector<graph::SlotTemplate> out{{"cards", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"cards.addresses"}, {"cards.bins"}, {"cards.tiles"}, {"cards.light"}, {"cards.spans"}};
   for (int v = 0; v < 2; ++v) {
-    out.push_back(texture("cards.ranks", gpu::Format::RG32Uint));
+    out.push_back(texture("cards.ranks", gpu::Format::R32Uint));
     if (v) out.back().usage |= gpu::kTexColorTarget;  // cleared as one: the second view is drawn in some tiles
     out.push_back(texture("cards.front", gpu::Format::RGBA16Float));
   }
-  out.push_back(texture("cards.ranks.under", gpu::Format::RG32Uint));
+  out.push_back(texture("cards.ranks.under", gpu::Format::R32Uint));
+  for (const char* role : {"cards.behind", "cards.behind", "cards.behind.under"}) out.push_back(texture(role, gpu::Format::R32Uint));
   out.push_back({"cards.table", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   return out;
 }
+
+bool leans(const CardPictures& p) { return leaning(p) != 0; }
 
 U rank_of_nothing(const CardPictures& p) { return U(p.cards.size()) << 11 | U(p.cards.size()); }  // moment_cards.slang's kRankBits
 
@@ -69,6 +72,7 @@ void sizes(const CardPictures& p, const Shape& s, U base, graph::Sizes& to) {
   to.slots[base + Light] = Bytes(s.width) * s.height * 16;
   to.slots[base + Spans] = Bytes(2) * s.tiles() * 2 * sizeof(U);
   for (U t : {Ranks, Front, Ranks1, Front1, RanksUnder}) to.extents[base + t] = {s.room_width, s.room_height};
+  for (U v = 0; v < 3; ++v) to.extents[base + behind(v)] = {leans(p) ? s.room_width : 1, leans(p) ? s.room_height : 1};
 }
 
 void upload(const CardPictures& p, const Shape& s, std::span<std::byte> to) {
