@@ -1092,7 +1092,8 @@ void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sin
       const Paint& paint = paints[e & kIndexMask];
       const bool opaque = paint.opaque();
       even &= paint.kind() == PAINT_SOLID;
-      if ((paint.plain() && paint.color[3] == 0) || (!(e & kEdged) && bool(e & kOpaqueSolid) != opaque))
+      const bool some = paint.kind() == PAINT_IMAGE && paint.blend() == BLEND_NORMAL;  // it can be opaque all over a tile (paint_tiles.h)
+      if ((paint.plain() && paint.color[3] == 0) || (!(e & kEdged) && bool(e & kOpaqueSolid) != opaque && !(some && !opaque)))
         throw std::invalid_argument("coverage2d: stale visibility or opaque cut");
       if (e & kEdged) {
         cmd.rows = read;
