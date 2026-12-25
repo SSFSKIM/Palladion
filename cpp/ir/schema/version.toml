@@ -58,4 +58,4 @@
 # (number at the merge) what a lamp's light reaches and what stands in its way: Things, Light.lights and Light.casts; in a snapshot
 #     DrawLamps, Tier1Section.draw_lamps, Tier1Draw.lamps and InWorldCard.lamps.
 version = 60
-fingerprint = "0"
+fingerprint = "0a682b4c1eb70fbdfe73eaa04d7494afe52beef912512b3cf11e7e3f1ba271ff"

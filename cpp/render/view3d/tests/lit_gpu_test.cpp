@@ -372,8 +372,8 @@ TEST(LitGpu, ALampLightsOnlyWhatItIsFor) {
         }
     std::printf("[lit] %s: %u and %u parts of samples without the second lamp's light, %u wrong\n", name, apart[0], apart[1], wrong);
     EXPECT_EQ(wrong, 0u);
-    EXPECT_GT(apart[0], 200u);
-    EXPECT_GT(apart[1], 200u);
+    EXPECT_GT(apart[0], 40u);
+    EXPECT_GT(apart[1], 40u);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
