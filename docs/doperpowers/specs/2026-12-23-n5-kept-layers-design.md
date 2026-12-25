@@ -208,11 +208,25 @@ The preset decides, and nothing of the job.
 
 | preset | layers | why |
 |---|---|---|
-| `master-1080p` | on, once the rows of whole files say that none is slower | a video is as fast or faster, and takes 0.7 GB for its frames; a still of it goes through `engine.parts2d` and has the film's bytes |
+| `master-1080p` | on, once the two reasons below are gone | a video is as fast or faster, and takes up to 3.5 GiB more; a still of it goes through `engine.parts2d` and has the film's bytes |
 | `master-4k` | off | a video is slower (6.1 s for 5.0) and takes 6 to 8 GB. On when the frame loop makes parts ahead of the frames, or under a bound on what a frame may make with which no shot is slower |
 | `preview` | off | a picture drawn without layers takes 7 to 10 ms for 19 to 24, an engine's first at 4K 25 for 125, and it is the exact drawing. Its difference from the film, 5 codes in 0.08% of the pixels, is none that an author sees |
 
-**The rows that decide,** as delivered files on an L4 at held clocks, seconds and the most memory taken, with layers and without: `orbits`, a pan over many layers with figures drawn anew, and two scenes of which the rule keeps little or nothing (`illustration`, `raindrop`). None may be slower beyond the scatter of its runs.
+**The rows that decide** (2026-12-25, f7e8816d68): delivered files at 1080p on an L4, five runs each, 13 threads and a window of 16 as the daemon has them, layers off to on. Seconds are the median and the range. `pan` is fourteen drawn layers with three walking figures between them, `painted` twelve layers of washes and forms with soft edges and grain.
+
+| film | keeps | seconds, off | seconds, on | most memory, GiB | processor, s |
+|---|---|---|---|---|---|
+| `pan` | nothing | 1.309 (1.302 to 1.315) | 1.312 (1.307 to 1.323) | 2.2 to 2.2 | 5.8 to 6.0 |
+| `orbits` | 3 layers | 1.062 (1.054 to 1.067) | 1.013 (0.984 to 1.016) | 2.3 to 5.5 | 2.9 to 3.5 |
+| `illustration` | nothing | 0.372 (0.368 to 0.375) | 0.379 (0.371 to 0.388) | 1.5 to 1.4 | 2.2 to 2.7 |
+| `raindrop` | nothing | 0.850 (0.848 to 0.856) | 0.856 (0.831 to 0.869) | 1.3 to 1.3 | 8.1 to 8.5 |
+| `painted` | all 12 layers | 1.522 (1.507 to 1.538) | 1.113 (1.098 to 1.217) | 1.8 to 3.2 | 18.6 to 3.7 |
+
+The clocks were held for `raindrop` alone; elsewhere they fell to 1485 to 2025 MHz at times, in runs that took turns. By the rule before this one, which counted area, `pan` took 1.9 s for 1.27 and 11 GiB, and `illustration` 0.46 for 0.37.
+
+**So the switch is still off,** for two reasons:
+- **`illustration` keeps nothing and is about 7 ms slower,** in the median of runs that spread by as much: choosing takes 0.4 s of the processor's time over its 360 frames.
+- **Layers of forms under a light stall a film's start.** Each part writes the pictures of heights that its forms are made from into memory of its own, 13 to 35 MB a part and up to 0.17 s on one thread, and the first two frames both do it: 6.4 s for a film that takes 1.1 without layers. Frames drawn as usual read those pictures from the device's resident memory, once for all. The parts have to as well.
 
 ## What is worth keeping (2026-12-25)
 
