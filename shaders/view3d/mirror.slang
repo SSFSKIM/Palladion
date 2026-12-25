@@ -67,8 +67,12 @@ struct MirrorFrame {
     float turns;       // csOver takes a neighbour whose normal differs by less than this much of the lobe's width
     float found;       // csFind a pixel of a record, whose way differs by less than so much of it
     float bent, dulls; // how much a lamp's highlight on a thing met is widened: by the thing's own bend, and by the lobes before
-    float bends;       // csOver takes a pixel's own bend for so much of its lobe
-    float4 trying;
+    float chance;      // csOver takes a neighbour that looks elsewhere too where what it has heard differs by no more than so many
+                       // times what both may be off by,
+    float far;         // unless it looks elsewhere so much further
+    float slack;       // two records may say how far off a thing stands by so much of it apart
+    uint patches;      // the first passes of csOver, in which what neighbours are off by is one and the same: they share rays
+    float pad;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -822,7 +826,7 @@ bool asideAt(SurfaceCamera v, Told* of, int2 q, Sought s, out float3 aside, out 
     const float3 at = placeOf(v, q, o.depth), eye = normalize(v.perspective != 0.0 ? v.origin - at : -v.ahead), normal = fromOctahedral(o.normal, 16);
     const float its = unpackHalf2(o.heard.near).x, near = s.near < 0.0 ? its : s.near;
     aside = (at - s.position) * near + (2.0 * dot(eye, normal) * normal - eye) - s.way;
-    apart = length(at - s.position) * max(abs(its - near) - g.frame->trying.w * max(its, near), 0.0);
+    apart = length(at - s.position) * max(abs(its - near) - g.frame->slack * max(its, near), 0.0);
     return true;
 }
 // What it changes by to the next pixel that way, as the side has it where it changes less: on the other an edge may lie.
@@ -930,19 +934,6 @@ void csFind(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
 
 // Over the picture: a pixel's mean with those of its surface about it, as far as a lobe looks the same way from there. After
 // the study of light by paths for film (its csShineOver).
-// The square of how much the normal turns to the next pixel of the same thing, on the side where it does less.
-float turnsTo(Side side, float3 normal, int2 p, int2 by) {
-    const int2 all = int2(size());
-    float least = 4.0;
-    for (int k = -1; k <= 1; k += 2) {
-        const int2 q = p + by * k;
-        if (any(q < 0) || any(q >= all)) continue;
-        const Side s = g.sides[uint(q.y * all.x + q.x)];
-        const float3 lean = fromOctahedral(s.normal, 16) - normal;
-        if (s.draw == side.draw) least = min(least, dot(lean, lean));
-    }
-    return least < 4.0 ? least : 0.0;
-}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
@@ -960,10 +951,8 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         const float pixel = v.perspective != 0.0 ? v.pixel * side.depth : v.pixel, lobe = g.frame->turns * own.y;
         const float3 at = placeOf(v, int2(p), side.depth), normal = fromOctahedral(side.normal, 16);
         float about, nearest;
-        // How much the surface turns from one pixel to the next, which a pixel shows all of.
-        const float turns = max(turnsTo(side, normal, int2(p), int2(1, 0)), turnsTo(side, normal, int2(p), int2(0, 1)));
         const float2 off2 = offAbout(from, int2(p), side.draw, apart, about, nearest);
-        const float grey = g.pass < 3u ? about : unpackHalf2(o.other.y).y, unsure = g.frame->trying.x * g.frame->trying.x * (off2.x + off2.y) + 1e-12;
+        const float grey = g.pass < g.frame->patches ? about : unpackHalf2(o.other.y).y, unsure = g.frame->chance * g.frame->chance * (off2.x + off2.y) + 1e-12;
         float4 other = 0.0;
         float2 near = 0.0;
         float sum = 0.0, squares = 0.0, errors = 0.0, together = 0.0;
@@ -978,18 +967,15 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                 const float3 way = placeOf(v, q, s.depth) - at, lean = fromOctahedral(s.normal, 16) - normal;
                 const float turned = dot(lean, lean), off = length(way) * nearest;
                 const Kept k = from[j];
-                float unlike = (4.0 * turned + off * off) / (lobe * lobe + g.frame->bends * turns);
-                if (g.frame->trying.x > 0.0) {
-                    const float d = unpackHalf2(k.other.y).y - grey;
-                    unlike = min(unlike, max(d * d / unsure, unlike * g.frame->trying.y));
-                }
+                const float elsewhere = (4.0 * turned + off * off) / (lobe * lobe);
+                const float d = unpackHalf2(k.other.y).y - grey, unlike = min(elsewhere, max(d * d / unsure, elsewhere * g.frame->far));
                 const float base = spread[abs(x)] * spread[abs(y)] * exp(-abs(dot(way, normal)) / (pixel * (.5 + .5 * float(apart)) + 1e-6) - unlike);
                 if (base < 1e-4) continue;
                 const float count = unpackHalf2(k.off).y, e = unpackHalf2(k.off).x, w = base * count;
                 other += fromHalves(k.other) * w, near += unpackHalf2(k.near) * w;
                 errors += e * e * w * w, together += e * e * w, sum += w, squares += w * w / max(count, 1e-3);
             }
-        if (sum > 0.0) o.other = halves(other / sum), o.near = packHalf2(near.x / sum, near.y / sum), o.off = packHalf2(sqrt(float(g.pass) < g.frame->trying.z ? together / sum : errors / (sum * sum)), sum * sum / squares);
+        if (sum > 0.0) o.other = halves(other / sum), o.near = packHalf2(near.x / sum, near.y / sum), o.off = packHalf2(sqrt(g.pass < g.frame->patches ? together / sum : errors / (sum * sum)), sum * sum / squares);
     }
     if (g.pass != 4u) (g.kept + (g.pass + 1u & 1u) * all.x * all.y)[here] = o;
     else keep(p, kFirstSurface, float4(fromHalves(o.other).xyz, own.x)), table()->near.Store(int2(p), unpackHalf2(o.near).y);
