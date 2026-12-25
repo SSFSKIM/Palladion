@@ -222,6 +222,35 @@ void csFinish(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finished<f
 [numthreads(16, 16, 1)]
 void csFinishOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finished<true>(gid.x, lid.xy); }
 
+// The same of a view that other nodes drew (shutter_lookup.cpp), into a picture of its own: the lit view's pixels, and
+// whole ones where its transparent layer has something. Of one light it is the radiance and the coverage alone, in `outS`.
+struct FinishGivenPush {
+    uint* tiles;
+    uint2 size;
+    DescriptorHandle<Texture2D<float2>> near;
+    DescriptorHandle<Texture2D<float4>> ow;
+    DescriptorHandle<Texture2D<float4>> s;
+    DescriptorHandle<Texture2D<float4>> wholeOw;
+    DescriptorHandle<Texture2D<float4>> wholeS;
+    DescriptorHandle<WTexture2D<float4>> outOw;
+    DescriptorHandle<WTexture2D<float4>> outS;
+};
+[[vk::push_constant]] ConstantBuffer<FinishGivenPush> given;
+void finishedGiven<let one : bool>(uint group, uint2 place) {
+    const uint2 xy = tileOf(given.tiles, 0u, group) * 16u + place;
+    if (any(xy >= given.size)) return;
+    const int3 on = int3(xy, 0);
+    const bool whole = given.near.Load(on).y != 0.0;
+    given.outS.Store(xy, whole ? given.wholeS.Load(on) : given.s.Load(on));
+    if (!one) given.outOw.Store(xy, whole ? given.wholeOw.Load(on) : given.ow.Load(on));
+}
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFinishGiven(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finishedGiven<false>(gid.x, lid.xy); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFinishGivenOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finishedGiven<true>(gid.x, lid.xy); }
+
 // The layer under the nearest surfaces, in the tiles that it was drawn in; its motions are listed nowhere.
 void under<let one : bool>(uint group, uint2 place) {
     const uint at = ((uint*)g.own)[group];

@@ -95,6 +95,7 @@ std::optional<SampledTable> sampled_table(std::span<const std::uint8_t> bytes) {
   t.dims = f->dims();
   t.values.assign(f->values()->begin(), f->values()->end());
   t.corners = f->corners();
+  t.find_ranges();
   return t;
 }
 
@@ -301,7 +302,7 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
     } else if (const S::Rig* rig = n.kind_as_Rig()) {
       check(rig->program(), "program", rig_program_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
-      check(image->data(), "image", image_data_problem);
+      if (image->footage() == 0xFFFFFFFFu) check(image->data(), "image", image_data_problem);
     } else if (const S::Light* light = n.kind_as_Light(); light && light->picture()) {
       const std::uint32_t at = light->picture()->index();
       if (const std::string p = at < count ? sky_picture_problem(resource(at)) : "is out of range";

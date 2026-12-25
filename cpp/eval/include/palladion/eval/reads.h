@@ -308,8 +308,10 @@ inline constexpr schema::PropertyId kEdgePlaceProps[] = {schema::PropertyId::Tra
 inline bool is_form(schema::NodeKind k) {
   return k == schema::NodeKind::Form || k == schema::NodeKind::FormLamp || k == schema::NodeKind::FormPaint || k == schema::NodeKind::FormLight;
 }
-/// What gives a shader its fields: a ShaderValue its numbers, a SampledField the moment along its samples.
-inline schema::PropertyId given_by(schema::NodeKind k) { return k == schema::NodeKind::SampledField ? schema::PropertyId::SampleTime : schema::PropertyId::ShaderElement; }
+/// Of a Footage, for whoever shows it.
+inline constexpr schema::PropertyId kFootageProps[] = {schema::PropertyId::SampleTime};
+/// What gives a shader its fields: a ShaderValue its numbers, a SampledField the moment along its samples, a Footage that along it.
+inline schema::PropertyId given_by(schema::NodeKind k) { return k == schema::NodeKind::SampledField || k == schema::NodeKind::Footage ? schema::PropertyId::SampleTime : schema::PropertyId::ShaderElement; }
 inline constexpr schema::PropertyId kShaderProps[] = {schema::PropertyId::ShaderElement, schema::PropertyId::SampleTime};
 /// A shader of the package, or what gives one a field (package.fbs Shader).
 inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue || k == schema::NodeKind::SampledField; }
@@ -318,7 +320,7 @@ inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
          k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
           k == schema::NodeKind::FieldPaint || k == schema::NodeKind::FieldSet || k == schema::NodeKind::Table || k == schema::NodeKind::Rig || k == schema::NodeKind::RestMesh || k == schema::NodeKind::Edge || k == schema::NodeKind::EdgePlace ||
-         is_shader(k) || is_form(k);
+         k == schema::NodeKind::Footage || is_shader(k) || is_form(k);
 }
 /// Whether a node stands before the camera in ways of its own (package.fbs Node.world): a layer.
 inline bool has_layers(const schema::Node& n) { return n.world() && n.world()->size() > 0; }

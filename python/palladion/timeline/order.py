@@ -186,6 +186,14 @@ class Order:
         """Whether `a`'s start (or its `edge`) is at least one frame before `b` starts."""
         return self._least_after((id(a), edge), (id(b), "start"), self.core.frame)
 
+    def at_least(self, item) -> tuple[int, int]:
+        """How many flicks after the whole `item` starts, and how many it lasts, at the least."""
+        def least(a: tuple, b: tuple) -> int:
+            self._least_after(a, b, T.INT64_MAX)
+            return max(0, self._reach[a][0].get(b, 0))
+
+        return least((id(self._play), "start"), (id(item), "start")), least((id(item), "start"), (id(item), "end"))
+
     def lasts(self, item) -> bool:
         """Whether `item` is on for a frame or more, however its length is rounded."""
         if not isinstance(item, Animation):

@@ -893,8 +893,10 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::RestMesh:
     case S::NodeKind::Edge:
     case S::NodeKind::EdgePlace:
+    case S::NodeKind::FrameFinish:
     case S::NodeKind::Table:
     case S::NodeKind::SampledField:
+    case S::NodeKind::Footage:
     case S::NodeKind::Rig:
     case S::NodeKind::Copies:
     case S::NodeKind::Camera:
@@ -1732,13 +1734,13 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::ShaderElement:
     case S::PropertyId::ShaderReach:
     case S::PropertyId::SampleTime:
+    case S::PropertyId::Strength:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
     case S::PropertyId::FormMelt:
     case S::PropertyId::LampReach:
     case S::PropertyId::LightGain:
-    case S::PropertyId::Strength:
     case S::PropertyId::LightAt:
     case S::PropertyId::LightSoftness:
     case S::PropertyId::WorldChoice:
@@ -1750,6 +1752,16 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::EdgeSoftness:
     case S::PropertyId::Grain:
     case S::PropertyId::Shade:
+    case S::PropertyId::Bloom:
+    case S::PropertyId::BloomFrom:
+    case S::PropertyId::Halation:
+    case S::PropertyId::Contrast:
+    case S::PropertyId::ContrastAround:
+    case S::PropertyId::Saturation:
+    case S::PropertyId::TintDarks:
+    case S::PropertyId::TintLights:
+    case S::PropertyId::FilmGrain:
+    case S::PropertyId::Exposure:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -1974,6 +1986,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::generic(std::uint32_t node, S::Proper
   const PropertyInfo& info = *property_info(id);
   const std::string what = n.name + "." + std::string(info.name);
   const Source& base = n.base[std::size_t(id)];
+  if (n.kind == S::NodeKind::Footage) return unsupported(d, node, what + ": where a video stands is not enclosed"), std::nullopt;
   const std::int32_t t = n.track[std::size_t(id)];
   if (t < 0) return source(base, info.components, node, what, a, b, d);
   // track_value: cut where a clip starts or ends, so each piece selects one way.
@@ -2061,13 +2074,13 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::ShaderElement:
     case S::PropertyId::ShaderReach:
     case S::PropertyId::SampleTime:
+    case S::PropertyId::Strength:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
     case S::PropertyId::FormMelt:
     case S::PropertyId::LampReach:
     case S::PropertyId::LightGain:
-    case S::PropertyId::Strength:
     case S::PropertyId::LightAt:
     case S::PropertyId::LightSoftness:
     case S::PropertyId::WorldChoice:
@@ -2079,6 +2092,16 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::EdgeSoftness:
     case S::PropertyId::Grain:
     case S::PropertyId::Shade:
+    case S::PropertyId::Bloom:
+    case S::PropertyId::BloomFrom:
+    case S::PropertyId::Halation:
+    case S::PropertyId::Contrast:
+    case S::PropertyId::ContrastAround:
+    case S::PropertyId::Saturation:
+    case S::PropertyId::TintDarks:
+    case S::PropertyId::TintLights:
+    case S::PropertyId::FilmGrain:
+    case S::PropertyId::Exposure:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:

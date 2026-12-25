@@ -43,6 +43,7 @@ from fractions import Fraction
 from functools import cached_property, cmp_to_key
 
 from palladion import expr as X
+from palladion.claims import nodes_of
 from palladion.core import FROM_CURRENT, Node, Shader
 from palladion.core.nodes import ExprPath, FromCurrent, Path, Prop, deferring
 from palladion.core.properties import LINEAR, PLACING, linear_part, unit_quaternion
@@ -189,6 +190,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             gather(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
             tokens.settle(scene, compiler)
+            core._claims = [(c, tuple((n, *of) for x, *of in about for n in nodes_of(x))) for c, about in scene._claims]
             out = core.to_wire()
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
             compiler.__dict__["_compiled"] = True  # the table is rolled back from here: no solve to read
@@ -1988,6 +1990,10 @@ class Compiler(PresenceMixin):
         if _draws_nothing(node):
             return
         self._touch(node)
+        if c.prop in TRANSFORM and (c := mapped.left_to(
+                c, c.by or (self.current,), Node.base, self.held, self.lens.box_drawings if "lens" in vars(self) else None,
+                self.__dict__.setdefault("_outlines", {}) if self.s._script is None else self.s._script.outlines)) is None:
+            return
         # A scale about a captured centre can write translation even for an
         # accent that never asked to move the object. Apply only the displacement
         # from the captured pose to the live binding. Do this after group

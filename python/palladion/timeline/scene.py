@@ -29,7 +29,7 @@ from pathlib import Path
 from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
-from palladion.core.invocation import named, scene_scope, scene_script
+from palladion.core.invocation import named, scene_scope, scene_script, script_frames
 from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
@@ -117,6 +117,7 @@ class Scene:
         self._script = None
         self._early = None  # what starts `--at`'s frame once the plays reach it (`runner/early.py`)
         self._made_site = call_site()
+        self.made_in = script_frames()
         _drop_script(self)  # a new scene is a new script: another scene's script state answers none of it
         theme = asked_for(theme)
         given = theme is not None
@@ -157,6 +158,7 @@ class Scene:
         self.narrations: list = _ScoreList()
         self.generated: list = _ScoreList()  # images and videos (`image`, `video`), in declaration order
         self._sounds: list = _ScoreList()  # `add_sound`, in script order
+        self._claims: list = _ScoreList()  # `claim`, in script order
         self._declared: list = []  # narrations and generated assets, in declaration order
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
         # Manim's own lists and the members its replace edits (`_ManimLists`), kept apart from
@@ -871,6 +873,34 @@ class Scene:
             at = TimePoint(self._plays[-1], "end")
         self.blob_store  # selected here, as by a narration, so the run looks for the file where this puts it
         self._sounds.append(Sound(path, at, time_offset, float(gain), call_site()))
+
+    def claim(self, says: str, kind: str, *, about=None, source=None, model=None, valid_for=None, outside=None, value=None,
+              unit=None, checked=None, changed=None) -> None:
+        """Something that a viewer will take as true, and how it is known:
+        `scene.claim("The aurora stands on this oval tonight.", "computed", model="T96, IGRF-14", about=oval, changed="height x 2.5")`.
+
+        `kind` is "measured", "computed", "interpolated" (staged between two measured ends), "staged", "not established" or
+        "left out" (really there, and not shown), as the thing is before what the film changes. `source`: a name or a
+        `P.Source`, or a list of them. `model`: what computed it, `valid_for` the range in which that is good and `outside`
+        where this film leaves that range. `value` and its `unit`; `checked`, the check that was made and its figure.
+        `changed`: what the film alters on purpose, and by how much, one or a list. `about` is what shows it: something of
+        the scene, a list, or `rows["depth"]`. One thing may stand on two grounds, its place computed and its look staged:
+        two claims about it.
+
+        The storyboard lists the claims, a measured or a computed one without a source or a model first. Nothing drawn
+        depends on them, and nobody but a reviewer judges them."""
+        from palladion import claims
+
+        _guard_score("Scene.claim")
+        claims.claim(self, says, kind, about=about, source=source, model=model, valid_for=valid_for, outside=outside,
+                     value=value, unit=unit, checked=checked, changed=changed)
+
+    def sources(self) -> list:
+        """The `P.Source`s of what has been claimed and of the data and pictures made so far, each once, for the film's credits:
+        `P.Text("\n".join(s.name for s in scene.sources()))`."""
+        from palladion import claims
+
+        return claims.sources(self)
 
     def _unique(self, asset_id: str) -> None:
         """Asset ids are unique across every kind of request in a scene: a second one is C6's

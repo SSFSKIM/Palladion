@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "palladion/ir/resource_fn.h"
 #include "palladion/render/regions/composite.h"
 
 namespace palladion::render {
@@ -25,7 +26,7 @@ namespace regions {
 
 // The opened package must stay pinned while the function or its result is
 // used. A description built by the scene worker already pins its package.
-using ResourceFn = std::function<std::span<const std::uint8_t>(const ir::Hash&)>;
+using ResourceFn = ir::ResourceFn;
 
 // Each producer defines its own prepared state. An absent node needs none.
 // No recording addresses or borrowed worker scratch live in a frame.
