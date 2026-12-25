@@ -210,3 +210,68 @@ def test_what_hangs_comes_after_and_stands_still_again(file, pld_ir, tmp_path): 
     assert np.abs(leans(loose={"bell": P.Spring(8, .6)})).max() < .5 * np.abs(a).max()
     with pytest.raises(KeyError, match="bell"):
         P.Figure(str(d), loose={"tail": P.Spring()})
+
+
+def world(rows, name) -> np.ndarray:
+    return np.array([[float.fromhex(v) for v in r[name]["world"]] for r in rows]).reshape(-1, 4, 4)
+
+
+def test_what_is_taken_on_its_way_or_by_one_who_turns_never_jumps(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    boy.rotate(np.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift((-.2, -1.15, 0))
+    ball, cup = P.Sphere(radius=.03, key="ball").move_to((-.2, -.8, 1.3)), P.Box(.04, .04, .08, key="cup").move_to((.2, -.3, 1.15))
+    s.add(girl, boy, ball, cup)
+    s.play(P.Act(girl, {.8: {"right hand": {"at": ball, "with": "wrist", "holds": ball}}, 1.6: {"right hand": {"at": (-.2, -.4, 1.35)}}}), ball.animate(run_time=.8).shift((0, .45, -.15)))
+    s.play(P.Act(girl, {.6: {"left hand": {"at": cup, "with": "wrist", "holds": cup}}}), girl.animate(run_time=1).rotate(.5, axis=(0, 0, 1), about_point=(0, 0, 0)))
+    s.play(P.Act(girl, {.8: {"right hand": {"at": (-.2, -.58, 1.2)}}}))  # as far as the arm goes, and the body after it
+    s.play(P.Act(boy, {.6: {"right hand": {"at": ball, "with": "wrist", "holds": ball}}}))
+    s.play(P.Act(boy, {.5: {"right hand": {"at": (-.2, -.75, 1.3)}}}))
+    rows = values(s, tmp_path, pld_ir)
+    ball, cup = world(rows, "ball"), world(rows, "cup")
+    assert np.linalg.norm(np.diff(ball[:, 3, :3], 2, axis=0), axis=1).max() < .035
+    assert np.linalg.norm(np.diff(cup[:, 3, :3], axis=0), axis=1).max() < .03 and np.abs(np.diff(cup[:, :3, :3], axis=0)).max() < .06
+    assert np.allclose(ball[round(1.8 * FPS), 3, :3], (-.2, -.4, 1.35), atol=.01) and np.linalg.norm(cup[-1, 3, :3] - (.2, -.3, 1.15)) < .02
+
+
+def test_what_is_held_far_out_is_where_the_script_reads_it(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    cup = P.Box(.04, .04, .08, key="cup").move_to((-.2, -.35, 1.15))
+    s.add(girl, cup)
+    s.play(P.Act(girl, {.6: {"right hand": {"at": cup, "with": "wrist", "holds": cup}, "gaze": cup}, 1.4: {"right hand": {"at": (-.2, -.6, 1.2)}}}))  # chest and shoulder go after it
+    read = cup.get_center()
+    s.wait(.1)
+    assert np.allclose(read, world(values(s, tmp_path, pld_ir), "cup")[-1, 3, :3], atol=2e-3)
+
+
+def test_a_line_after_two_look_at_each_other(file):
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    boy.rotate(np.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift((.4, -1, 0))
+    s.add(girl, boy)
+    s.play(P.Act(girl, {.5: {"gaze": boy["head"]}}), P.Act(boy, {.5: {"gaze": girl["head"]}}))
+    assert np.isfinite(girl["head"].get_center()).all()
+    s.play(P.Act(girl, {.5: {"gaze": (0, -1, 1)}}))
+    s.to_wire()
+
+
+def test_a_figure_without_eyes_or_stretched_says_what_it_cannot(file, tmp_path):
+    d = tmp_path / "small"
+    shutil.copytree(file, d)
+    card = next(d.glob("*.card.toml"))
+    text = card.read_text()
+    a, b = text.index("[eyes]"), text.index("[", text.index("[eyes]") + 6)
+    while text[b - 1] != "\n":
+        b = text.index("[", b + 1)
+    card.write_text(text[:a] + text[b:])
+    s, girl = P.Scene(fps=FPS), P.Figure(str(d))
+    s.add(girl)
+    s.play(P.Act(girl, {.5: {"head": {"turn": .3}}}))
+    s.to_wire()
+    with pytest.raises(ValueError, match="no eyes"):
+        P.Act(girl, {.5: {"gaze": (0, -1, 1)}})
+    s, girl, cup = P.Scene(fps=FPS), P.Figure(file), P.Sphere(radius=.03).move_to((-.2, -.35, 1.15))
+    girl.stretch(1.2, 2)
+    s.add(girl, cup)
+    with pytest.raises(NotImplementedError, match="stretched"):
+        s.play(P.Act(girl, {.5: {"right hand": {"at": cup, "holds": cup}}}))
+    with pytest.raises(TypeError, match="loose"):
+        P.Figure(file, loose=True)

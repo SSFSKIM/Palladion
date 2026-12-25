@@ -47,6 +47,9 @@ class Card:
         self.breath = [r for x in data.get("breath", ()) for r in self._both(x)]
         self.always = {self._line(x, "left")[0]: self._line(x, "left")[2] for x in data.get("always", ())}
         self.body, self.eyes = data.get("body", {}), data.get("eyes", {})
+        for limb, needs in (("hand", ("arm", "forearm", "chest")), ("foot", ("leg", "shin", "hips"))):
+            if limb in self.body and (without := [n for n in needs if n not in self.body]):
+                raise KeyError(f"the card's [body] has a {limb} and no {' and no '.join(without)}: what carries it is needed to put it somewhere")
         self.fingers = data.get("fingers", {})
         self.hidden, self.clear = tuple(data.get("hidden", ())), tuple(data.get("clear", ()))
         self.places, self.hangs = data.get("places", {}), data.get("hangs", {})

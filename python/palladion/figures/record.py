@@ -196,7 +196,7 @@ def of_part(M):
 
 class Recording:
     """The program of a figure for some scene. `inputs`: names and values at rest of what a scene tells; `make(told)` gives the rig's state for
-    them; `meshes`: which are drawn; `bones`: those whose places something reads, by name, or `{name: (bone, a 4 x 4, whether as it is in `still`)}` for a frame that goes with one.
+    them; `meshes`: which are drawn; `bones`: those whose places something reads, by name, or `{name: (bone, a 4 x 4, as which of `still` it is, or False)}` for a frame that goes with one.
     `more`: what else is read, numbers by a name of their own, there once the state is made."""
 
     def __init__(self, figure, inputs, make, meshes, bones=(), still=None, more=None):
@@ -224,10 +224,10 @@ class Recording:
                 o = numpy.empty((1, len(numbers)), object)
                 o[0] = [x if type(x) is int else float(x) for x in numbers]
                 tape.output((name, "numbers"), V(o))
-            other = still(told) if isinstance(bones, dict) and any(b[2] for b in bones.values()) else None
+            others = {w: still[w](told) for w in dict.fromkeys(b[2] for b in bones.values()) if w} if isinstance(bones, dict) else {}
             for b in bones:
                 of, at, apart = bones[b] if isinstance(bones, dict) else (b, None, False)
-                M = (other if apart else S).matrix(of)
+                M = (others[apart] if apart else S).matrix(of)
                 tape.output(("bone", b), of_part(M if at is None else M @ at))
             for k, v in (more or {}).items():
                 tape.output(("bone", k), v)

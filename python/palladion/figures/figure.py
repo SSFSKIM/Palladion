@@ -51,11 +51,12 @@ class Figure:
         self.card = Card.read(self.file.card, self.rig.bones)
         c = self.card
         self.reach = [v * _D for v in c.eyes.get("reach", REACH)]
+        self.sees = "head" in c.body and ("bone" in c.eyes or {"left", "right"} <= set(c.eyes))
         self.seed = zlib.crc32(self.name.encode())
         self.own_places = {**{n: self._place(v) for n, v in c.places.items()}, **self._sides()}
         self._controls = SolidControls(expressions=c.data.get("expressions"), shapes=c.data.get("shapes"), hands=("right", "left") if "hand" in c.body else (), feet=("right foot", "left foot") if "foot" in c.body else (),
             places=self.own_places, own=self.rig.bones,
-            words=c.own, has=c.face, key_sides=tuple(c.key_sides.values()))
+            words=c.own, has=c.face, sees=self.sees, key_sides=tuple(c.key_sides.values()))
         self.stands = self._controls.pose(c.data.get("stands", {}))
         self._standing(turned(facing, 0, 0)[0], place)
 
@@ -136,6 +137,7 @@ class Figure:
         head = np.stack([get("head", k) for k in ("turn", "nod", "tilt")], 1)
         if leans is not None:  # its head stays up as well as it can
             head = head - .7 * np.stack([leans[:, 2], -leans[:, 0], -leans[:, 1]], 1)
+        looks = looks and self.sees
         if looks:
             head = self._follows(out, head, values, n)
             if goes and "chest" in c.body:  # far round, the shoulders come along

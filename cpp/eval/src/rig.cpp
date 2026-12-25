@@ -378,6 +378,7 @@ std::string lay_out(RigProgram& p) {
     if (arg + n > p.args.size()) return wrong("has fewer operands than it reads");
     for (std::uint32_t i = 0; i < n; ++i) {
       const std::uint32_t a = p.args[arg + i];
+      if (s.op > kBlocks && (a & kOne)) return wrong("takes one number for all of a block's");
       const std::uint32_t wide = a & kOne ? 1 : rig_width(s, i);
       if (std::uint64_t(a & ~kOne) + wide > at) return wrong("reads what comes after it");
     }

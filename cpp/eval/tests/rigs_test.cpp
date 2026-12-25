@@ -78,6 +78,7 @@ TEST(Rigs, WhatIsWrongIsRefusedByName) {
       {"names no mesh", "", {}, {}, [](BentSheet& s) { s.bent().mesh = nullptr; }},
       {"has no number 9", "RIG_INVALID", {}, {}, [](BentSheet& s) { s.base(s.group(0), P::Angle, expr({s.number(9).id})); }},
       {"does not run", "PACKAGE_INVALID", [](S::RigProgramT& p) { p.args[0] = 99; }},
+      {"takes one number for all of a block's", "PACKAGE_INVALID", [](S::RigProgramT& p) { p.args[13] |= 1u << 31; }},
       {"a number that is not finite", "PACKAGE_INVALID", [](S::RigProgramT& p) { p.numbers[0] = NAN; }},
       {"gives a skin what there is not", "PACKAGE_INVALID", [](S::RigProgramT& p) { p.parts[0]->joints[1] = 30; }},
       {"has other joints than its rig's part 0", "", {}, [](S::SkinDataT& s) { s.boxes.resize(6), s.stages.pop_back(); }},

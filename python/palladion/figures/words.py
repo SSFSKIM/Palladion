@@ -169,7 +169,7 @@ class SolidControls(Controls):
     the face that this figure alone has. `has`: the face controls that its card gives a meaning, if not all: a pose that says another of them, or
     a shape made of others alone, shows nothing, and a warning says so."""
 
-    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, key_sides=("L", "R")):
+    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, key_sides=("L", "R"), sees: bool = True):
         shapes = shapes or {}
         self.shapes = {"eyes": {**EYES, **shapes.get("eyes", {})}, "brows": {**BROWS, **shapes.get("brows", {})}, "mouth": {**MOUTHS, **shapes.get("mouth", {})}}
         eyes, brows = ({f"{s} {p}": tuple(self.shapes[p + "s"]) for s in SIDES} for p in ("eye", "brow"))
@@ -182,12 +182,13 @@ class SolidControls(Controls):
         self.drawings |= held
         if held:
             self.pairs["hands"] = self.hands
+        self.sees = sees  # whether it has eyes and a head to look with
         #: Limbs that are put somewhere.
         self.limbs = (*self.hands, *self.feet)
 
     def names(self):
         n = self.numbers["face"]
-        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, "gaze", *(k for k in n if " " not in k), *SIDED, "look"]
+        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, *["gaze"] * self.sees, *(k for k in n if " " not in k), *SIDED, "look"]
 
     def named(self, name):
         if name in ("face", "gaze"):
@@ -270,6 +271,8 @@ class SolidControls(Controls):
         return {(name, (k, i)): number(name, x) for k, xs in v.items() for i, x in enumerate(xs)}
 
     def _gaze(self, v):
+        if not self.sees:
+            raise ValueError("gaze: this figure has no eyes that its card names ([eyes]: a `bone`, or `left` and `right`), so it looks at nothing; turn its head")
         if v is None or not isinstance(v, Mapping):
             v = {"at": v}
         self._parts("gaze", v, ("at", "head", "blink"))
