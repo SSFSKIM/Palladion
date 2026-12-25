@@ -829,43 +829,50 @@ public struct InsidePoint {
 // opaque, unless the body states a way.
 public struct Matter {
     internal float3 ofColor, ofWay, ofLight;
-    internal uint said;  // bits of kSays*
+    // Which of them the type says: apart, so that the build finds out which it can say at all.
+    internal bool colorSaid, waySaid, lightSaid;
 
     // What a thick piece of it sends back of even light, by channel, 0 to 1. It alone says how much of the light goes on at each
     // meeting: 0 is glass, which only swallows, and near 1 is milk.
     public property float3 color {
         get { return ofColor; }
-        set { ofColor = newValue; said |= kSaysColor; }
+        set { ofColor = newValue; colorSaid = true; }
     }
     // How far light goes in it before it meets something, by channel, in metres of the body at rest: 0 is opaque, and there is no end
     // to it where there is nothing, as in 1.0 / density.
     public property float3 way {
         get { return ofWay; }
-        set { ofWay = newValue; said |= kSaysWay; }
+        set { ofWay = newValue; waySaid = true; }
     }
     // Light that it sends itself: of what is opaque in cd/m2 from its face, of what has a way so much from each metre of it.
     public property float3 light {
         get { return ofLight; }
-        set { ofLight = newValue; said |= kSaysLight; }
+        set { ofLight = newValue; lightSaid = true; }
     }
 
-    public __init() { ofColor = ofWay = ofLight = 0.0, said = 0u; }
-    public __init(float3 color) { ofColor = color, ofWay = ofLight = 0.0, said = kSaysColor; }
-    public __init(float3 color, float3 way) { ofColor = color, ofWay = way, ofLight = 0.0, said = kSaysColor | kSaysWay; }
-    public __init(float3 color, float3 way, float3 light) { ofColor = color, ofWay = way, ofLight = light, said = kSaysColor | kSaysWay | kSaysLight; }
+    public __init() {
+        ofColor = ofWay = ofLight = 0.0;
+        colorSaid = waySaid = lightSaid = false;
+    }
+    public __init(float3 color) {
+        ofColor = color, ofWay = ofLight = 0.0;
+        colorSaid = true, waySaid = lightSaid = false;
+    }
+    public __init(float3 color, float3 way) {
+        ofColor = color, ofWay = way, ofLight = 0.0;
+        colorSaid = waySaid = true, lightSaid = false;
+    }
+    public __init(float3 color, float3 way, float3 light) {
+        ofColor = color, ofWay = way, ofLight = light;
+        colorSaid = waySaid = lightSaid = true;
+    }
 
     // For the engine: with what is stated for the whole body where the type says nothing, and all of it held to what it can be.
     public Matter over(float3 color, float3 way, float3 light) {
-        Matter m;
-        m.ofColor = saturate((said & kSaysColor) != 0u ? ofColor : color);
-        m.ofWay = min((said & kSaysWay) != 0u ? ofWay : way, kNoEnd);
-        m.ofLight = (said & kSaysLight) != 0u ? ofLight : light;
-        m.said = said | kSaysColor | kSaysWay | kSaysLight;
-        return m;
+        return Matter(saturate(colorSaid ? ofColor : color), min(waySaid ? ofWay : way, kNoEnd), lightSaid ? ofLight : light);
     }
-    public property bool saysWay { get { return (said & kSaysWay) != 0u; } }
+    public property bool saysWay { get { return waySaid; } }
 }
-static const uint kSaysColor = 1u, kSaysWay = 2u, kSaysLight = 4u;
 static const float kNoEnd = 1e30;
 
 public interface IMatter {

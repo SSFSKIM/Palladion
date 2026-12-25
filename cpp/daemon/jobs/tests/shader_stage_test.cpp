@@ -188,6 +188,42 @@ TEST(ShaderStage, EachUseIsTriedWithItsOwnTextures) {
   EXPECT_NE(refused(std::move(i)).find("from a division"), std::string::npos);
 }
 
+TEST(ShaderStage, WhatABodyIsMadeOfIsTriedInTheBody) {
+  // `more` is what it says beside its colour.
+  const auto carved = [](const std::string& says, const std::string& more = "") {
+    Film f;
+    et::Package& s = f.s;
+    s.camera();
+    const std::uint32_t ball = s.mesh(0), of = s.shader(At::Matter, "Rust", "import palladion.shader;\nstruct Rust : IMatter {\n    struct Params { float deep; };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n        return Matter(" + says + more + ");\n    }\n};\n");
+    s.shader_value(of, "deep", {0.1});
+    s.shader_value(of, "at.seconds", {3});  // which counts for nothing where the type doesn't look at it
+    s.pkg->composition->nodes[ball]->kind.AsSurface()->shader = of;
+    f.grade = of;
+    return f;
+  };
+  Film plain = carved("saturate(at.depth / p.deep)");
+  ir::Diagnostics d;
+  const auto built = build(plain, d);
+  ASSERT_TRUE(built) << said(d);
+  const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c) << said(d);
+  const S::BakedShader& row = *c->package()->baked()->shaders()->Get(0);
+  EXPECT_EQ(row.point(), At::Matter);
+  EXPECT_EQ(row.reads(), 1u << 5);
+  std::string fields;
+  for (const auto* x : *row.fields()) fields += x->name()->str() + " ";
+  EXPECT_EQ(fields, "deep inside.way inside.light ");
+  ASSERT_EQ(row.codes()->size(), 2u);
+  EXPECT_EQ(row.codes()->Get(0)->kernel()->str(), "matter_face.v1");
+  // The mesh lies between 0 and 1, and no place outside is asked for.
+  Film within = carved("sqrt(1.001 - abs(at.place))"), beyond = carved("sqrt(0.5 - abs(at.place))"), late = carved("sqrt(2.0 - at.seconds)");
+  ir::Diagnostics none;
+  EXPECT_TRUE(build(within, none)) << said(none);
+  EXPECT_NE(refused(std::move(beyond)).find("the square root of a negative number"), std::string::npos);
+  EXPECT_NE(refused(std::move(late)).find("after 3 s"), std::string::npos);
+  EXPECT_NE(refused(carved("at.depth", ", 0.004")).find("NOT_DRAWN_YET"), std::string::npos);
+}
+
 TEST(ShaderStage, AFaultIsToldWhereItIs) {
   const auto holds = [](const std::string& s, const std::string& what) { EXPECT_NE(s.find(what), s.npos) << "wanted: " << what << "\nsaid: " << s; };
   // The five parts of the checker, each at the shader's line.

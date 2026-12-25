@@ -40,7 +40,7 @@ def wear_material(node, what: str, material, color=None) -> None:
         node.shader = None
         return
     if not isinstance(material, (ShaderMaterial, ShaderMatter)) or is_view(material):
-        raise TypeError(f"{what}: a material is a P.ShaderMaterial, or a P.ShaderMatter that it was carved out of, not {type(material).__name__}")
+        raise TypeError(f"{what}: a material is a P.ShaderMaterial, not {type(material).__name__}; or a P.ShaderMatter, what the surface was carved out of")
     from .images import tidy
 
     node.color_by, node.maps, node.cut, node.lines = None, (), 0.0, None

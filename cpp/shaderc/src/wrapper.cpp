@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdio>
+#include <map>
 
 namespace palladion::shaderc {
 namespace {
@@ -113,6 +114,11 @@ std::string surface_point(const std::string& words) {
          "    const MaterialLook look = pldPush.looks[pldFrom[1] & 0x7fffffffu];\n"
          "    PldValues* pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n";
 }
+/// And that hand its record on.
+constexpr const char* kStoresRecord =
+    "    const uint pldTo = pldFrom[0];\n"
+    "    if ((pldTo & kOfRest) != 0u) pldPush.rest[pldTo & ~kOfRest] = record;\n"
+    "    else pldPush.first[uint2(pldTo & 32767u, pldTo >> 15)] = record;\n";
 /// What the author's code answers to the light at a point; and once more where a shadow goes past in the shutter and the light has a
 /// second record (material_points.slang). In a loop, so that a kernel has that code once.
 std::string painted_answers(const Kernel& k) {
@@ -138,11 +144,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" + surface_point(words) +
          "    " + k.type_name + ".Params p;\n" + fill +
          "    const float pldExposure = pldPush.view[0].exposure;\n"
-         "    const MaterialPoint at = readMaterialPoint(pldFrom, " + k.type_name + "::reads, pldPush.view, look);\n" + (painted ? painted_answers(k) : "    const uint4 record = " + k.type_name + "::eval(p, at).packed(pldExposure);\n") +
-         "    const uint pldTo = pldFrom[0];\n"
-         "    if ((pldTo & kOfRest) != 0u) pldPush.rest[pldTo & ~kOfRest] = record;\n"
-         "    else pldPush.first[uint2(pldTo & 32767u, pldTo >> 15)] = record;\n"
-         "}\n";
+         "    const MaterialPoint at = readMaterialPoint(pldFrom, " + k.type_name + "::reads, pldPush.view, look);\n" + (painted ? painted_answers(k) : "    const uint4 record = " + k.type_name + "::eval(p, at).packed(pldExposure);\n") + kStoresRecord + "}\n";
 }
 
 /// Where a surface's light is asked, on one point. All of what is said is looked at, or nobody would see what is no number.
@@ -221,10 +223,11 @@ std::string head(const Kernel& k) { return "import palladion.shader;\nimport pal
 /// What of a block holds the values and the handles, and the statements that fill Params from it.
 struct Filling {
   std::string values, pushed, fill;
+  std::map<std::string, std::string> engines;  // of kInsideFields, each one's value
 };
 Filling filling(const Block& b, const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool far, bool surface) {
   Filling o;
-  auto& [values, pushed, fill] = o;
+  auto& [values, pushed, fill, engines_] = o;
   if (b.words) values += "uint pldWords[" + std::to_string(b.words) + "]; ";
   const std::string from = !far ? "pldPush." : surface ? "pldValues->" : "pldPush.pldValues->";
   std::uint32_t at = 0, handle = 0, grid = plain_words(fields);
@@ -246,7 +249,8 @@ Filling filling(const Block& b, const std::vector<std::unique_ptr<wire::FieldT>>
       fill += "    p." + f->name + " = " + (beside ? "pldPush." : from) + h + ";\n";
       continue;
     }
-    fill += filled(*f, from + "pldWords", at);
+    if (engines(*f)) engines_[f->name] = value(*f, from + "pldWords", at), at += f->size;
+    else fill += filled(*f, from + "pldWords", at);
   }
   return o;
 }
@@ -255,14 +259,14 @@ Filling filling(const Block& b, const std::vector<std::unique_ptr<wire::FieldT>>
 
 Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool repeats, std::uint8_t point) {
   Block b;
-  b.repeats = repeats, b.surface = on_surface(point), b.painted = point == kPainted, b.space = point == kAlongRay;
+  b.repeats = repeats, b.surface = on_surface(point), b.painted = point == kPainted, b.space = point == kAlongRay, b.inside = point == kMatter;
   for (const auto& f : fields) {
     if (numbers(f->type)) b.words += std::uint32_t(f->size) * f->elements;
     else if (grid_axes(f->type)) b.words += grid_words(f->type), b.handles += kGridTextures;
     else ++b.handles, b.textures += f->type != kSampler;
   }
   b.words += b.words & 1;  // a handle lies on 8 bytes
-  b.far = b.surface || b.space || 4 * b.words + 8 * b.handles > b.most_bytes();
+  b.far = b.surface || b.space || b.inside || 4 * b.words + 8 * b.handles > b.most_bytes();
   return b;
 }
 
@@ -270,6 +274,7 @@ const char* kernel_name(Point p, Format f, bool repeats) {
   if (p == kMaterial) return "surface_material.v1";  // material_points.slang's layout
   if (p == kPainted) return "painted_surface.v2";
   if (p == kAlongRay) return "along_ray.v1";
+  if (p == kMatter) return kAskers[0].kernel;
   if (repeats) return p != kDataTexel ? "frame_passes" : f <= kHalf4 ? "data_passes.half" : "data_passes";
   return p == kFrameEffect ? "frame_effect" : p == kFrameFilter ? "frame_filter" : f <= kHalf4 ? "data_texel.half" : "data_texel";
 }
@@ -278,7 +283,7 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
   static const char* const texels[] = {"float", "float2", "float4", "float", "float2", "float4", "uint", "uint2", "uint4"};
   const bool surface = on_surface(k.point);
   const Block b = block_of(fields, k.repeats, k.point);
-  const auto [values, pushed, fill] = filling(b, fields, far, surface);
+  const auto [values, pushed, fill, _] = filling(b, fields, far, surface);
   if (surface) return head(k) + "import palladion.graph.material_points;\n" + (far ? shipped_surface(k, values, fill) : examined_surface(k, values, fill));
   if (b.space) return head(k) + "import palladion.graph.space_rays;\n" + (far ? shipped_ray(k, values, pushed, fill) : examined_ray(k, values, fill));
   const std::string texel = k.point == kDataTexel ? texels[k.format] : "float4";
@@ -316,8 +321,43 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
 }
 
 std::string place_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool far) {
-  const auto [values, pushed, fill] = filling(block_of(fields, false, k.point), fields, far, true);
+  const auto [values, pushed, fill, _] = filling(block_of(fields, false, k.point), fields, far, true);
   return head(k) + "import palladion.graph.material_points;\n" + (far ? shipped_place(k, values, fill) : examined_place(k, values, fill));
+}
+
+std::string matter_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields) {
+  const auto [values, pushed, fill, _] = filling(block_of(fields, false, k.point), fields, false, true);
+  const auto told = [](std::uint32_t at, std::uint8_t size) {
+    wire::FieldT f;
+    f.type = kFloat, f.size = size;
+    return value(f, "pldPush.pldPoint", at);
+  };
+  return head(k) + "struct PldPush { uint pldPoint[" + std::to_string(std::uint32_t(kInsideWords)) + "]; " + values +
+         "DescriptorHandle<RWTexture2D<uint4>> output; Tex2D input; };\n"
+         "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
+         "[shader(\"compute\")] [numthreads(1, 1, 1)]\n"
+         "void " + kEntry + "(uint3 t : SV_DispatchThreadID) {\n"
+         "    " + k.type_name + ".Params p;\n" + fill +
+         "    InsidePoint at;\n    at.place = " + told(kInPlace, 3) + ";\n    at.width = " + told(kInWidth, 1) + ";\n    at.seconds = " + told(kInSeconds, 1) + ";\n    at.depth = " + told(kInDepth, 1) + ";\n"
+         "    const Matter said = " + k.type_name + "::at(p, at, " + std::to_string(k.seed) + "u);\n"
+         "    const uint3 color = givenWords(said.color), light = givenWords(said.light);\n"  // before they are held to what they can be
+         "    const Matter m = said.over(0.0, " + told(kInWay, 3) + ", " + told(kInLight, 3) + ");\n"
+         "    const uint3 more = givenWords(m.light);\n"
+         "    pldPush.output[t.xy] = uint4(asuint(min(m.way.x, min(m.way.y, m.way.z))), color.x ^ color.y ^ color.z ^ light.x ^ light.y ^ light.z, more.x ^ more.y ^ more.z, 0u);\n"
+         "    if (said.saysWay && pldPush.pldPoint[" + std::to_string(std::uint32_t(kInOne)) + "] == 0u) pldPush.output[t.xy] = 0u;\n}\n";
+}
+
+std::string matter_face(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields) {
+  const auto [values, pushed, fill, told] = filling(block_of(fields, false, k.point), fields, true, true);
+  const auto of = [&](const char* name, const char* none) { const auto at = told.find(name); return at == told.end() ? std::string(none) : at->second; };
+  const std::string reads = std::to_string(k.reads & kReadsDepth) + "u";
+  return head(k) + "import palladion.graph.material_points;\nstruct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + kSurfacePush +
+         "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
+         "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" + surface_point("materialPointWords(" + reads + ")") +
+         "    " + k.type_name + ".Params p;\n" + fill +
+         "    const InsidePoint at = readInsidePoint(pldFrom, " + reads + ", pldPush.view, look, " + of("at.seconds", "0.0") + ");\n"
+         "    const Matter said = " + k.type_name + "::at(p, at, " + std::to_string(k.seed) + "u);\n"
+         "    const uint4 record = faceOf(said, look, " + of("inside.way", "0.0") + ", " + of("inside.light", "0.0") + ").packed(pldPush.view[0].exposure);\n" + kStoresRecord + "}\n";
 }
 
 std::string passes_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields) {

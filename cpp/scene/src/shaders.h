@@ -49,8 +49,8 @@ struct ShaderPrep {
     S::ShaderFieldType type = S::ShaderFieldType::Float;
     std::uint8_t size = 1;
     bool held = false;  // to [low, high]
-    enum : std::uint8_t { Scene, Way, Light } from = Scene;  // or of what whoever asks a Matter states of the body (Stated)
     double low = 0, high = 0;
+    enum From : std::uint8_t { Scene, Way, Light } from = Scene;  // or what whoever asks a Matter states of the body (Stated)
   };
   std::vector<Value> values;
   std::vector<std::int32_t> made;  // per texture, the place in ShaderPlan::shaders of what makes it, or -1

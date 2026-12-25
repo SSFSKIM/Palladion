@@ -993,6 +993,30 @@ scene.play(marble.animate.set(grain=.3))
 - **`at.base` is the surface's own `color=`**, so one material goes on many things, each in its colour: `P.Sphere(color=P.RED, material=clay)`, and `ball.animate.set_color(...)` moves it.
 - It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. Where it does not read `at.base`, a `color=` beside it is the one colour of the light it throws on its neighbours. It cannot move the surface. It is drawn on Linux so far.
 
+### What a thing is made of inside
+
+A log has rings and the ground has layers, and both go on below what is seen. A shader says that place by place: it is told a place in the body, not on its skin.
+
+```slang
+struct Rust : IMatter {
+    struct Params { [Color] float3 iron, rust; [Range(0.001, 1)] float deep; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        const float edge = p.deep * (0.6 + 0.8 * noise(seed, 20.0 * at.place, 20.0 * at.width, 4));
+        return Matter(lerp(p.rust, p.iron, smoothstep(0.8 * edge, 1.2 * edge, at.depth)));
+    }
+};
+```
+
+```python
+marble = P.ShaderMatter("stone.slang", "Veins", vein="#39424f")
+scene.add(P.Box(4, 2, 1, material=marble, roughness=.2))   # a block that was cut out of it
+```
+
+- **`at.place`** is the place in the body at rest, so what it is made of goes along as the body moves, turns and bends. `at.width` is how wide what is asked for is there: a pattern finer than that fades, as `noise(seed, k * at.place, k * at.width, 5)` does by itself. `at.depth` is how deep it lies below the skin, worked out only for a type that reads it. `at.seconds` is the time, for what runs through a body.
+- **Return `Matter(colour)`** for what is opaque. `Matter m; m.color = ...; m.light = ...;` says light of its own too. What a type never says is as the body states it: its `color=`.
+- How it shines is the surface's: `roughness=` and `metalness=` go beside it.
+- As a surface's `material=` it is what the thing was carved out of. `m.way`, how far light goes in it, is for what is seen into, and isn't drawn yet: it is refused by name.
+
 ### A surface that is painted
 
 A painter chooses the colour of the shade as freely as that of the light. `P.PaintedMaterial` gives a 3D surface such colours, each going over into the next at an edge, and the light and shadow of the scene say where:
@@ -1145,6 +1169,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | draw on twos, repeat a walk, slow a thing down, let it go on later | `P.Layer(..., frames_held=2)`, `loop=1.2, drawings=12`, `speed=.5`, `delay=.4`: [above](#on-twos-round-and-round-slower) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
+| say what a thing is made of all through: rings of wood, layers of rock, rust from the rim | `P.Box(material=P.ShaderMatter("rust.slang", "Rust", deep=.03))`: [above](#what-a-thing-is-made-of-inside) |
 | fill a part of space by a rule of your own: a nebula, a flame, an electron's cloud | `P.ShaderVolume("space.slang", "Nebula", size=2, density=2)`: [above](#something-in-space-of-your-own) |
 | paint a 3D thing in chosen colours of shade and light | `P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun))`, `P.PaintedMaterial(["#6a5c90", "#c79db4", "#ffeec4"])`: [above](#a-surface-that-is-painted) |
 | **On screen** | |

@@ -146,7 +146,7 @@ TEST(PackageShader, ASurfaceWearsAMaterialThatFitsIt) {
   const Case cases[] = {
       {[](Package&, Surface& m, Surface&, U) { m.shader = 0; }, "is no Shader"},
       {[](Package&, Surface& m, Surface&, U) { m.shader = 99; }, "does not have"},
-      {[](Package& s, Surface& m, Surface&, U) { m.shader = s.shader(At::DataTexel, "Paper", "paper"); }, "is no ISurfaceMaterial and no IPaintedSurface"},
+      {[](Package& s, Surface& m, Surface&, U) { m.shader = s.shader(At::DataTexel, "Paper", "paper"); }, "is no ISurfaceMaterial, no IPaintedSurface and no IMatter"},
       {[](Package& s, Surface&, Surface&, U of) { s.pkg->composition->effects = {of}; }, "is a surface's material; an effect is"},
       {[](Package& s, Surface&, Surface&, U of) { s.base(of, P::ShaderReach, constant({1})); }, "states a reach, and is no effect"},
       {[](Package&, Surface& m, Surface&, U) { m.color_by = std::make_unique<S::ColorByT>(); }, "a shader's material and a colour by value"},
@@ -162,6 +162,28 @@ TEST(PackageShader, ASurfaceWearsAMaterialThatFitsIt) {
     if (*c.says) EXPECT_NE(said.find(c.says), std::string::npos) << "wanted: " << c.says << "\nsaid: " << said;
     else EXPECT_EQ(said, "");
   }
+}
+
+TEST(PackageShader, AThingIsCarvedOutOfWhatIsOpaque) {
+  const auto matter = [](Package& s, S::SurfaceT&, S::SurfaceT&, std::uint32_t of) { s.shader_of(of).point = At::Matter; };
+  EXPECT_EQ(worn(matter, kReadsDepth), "");
+  const std::string deep = worn(matter, kGivesWay);
+  EXPECT_NE(deep.find("NOT_DRAWN_YET"), std::string::npos) << deep;
+  EXPECT_NE(deep.find("leave `way` out"), std::string::npos) << deep;
+  // Time is given to a type that reads it and one that doesn't: the build says which of them it is.
+  EXPECT_EQ(worn([&](Package& s, S::SurfaceT& m, S::SurfaceT& f, std::uint32_t of) {
+              matter(s, m, f, of);
+              s.shader_value(of, kSecondsField, {1});
+            }),
+            "");
+  // Which is the engine's own field, and no other point's.
+  const std::string other = worn([](Package& s, S::SurfaceT&, S::SurfaceT&, std::uint32_t of) { s.shader_value(of, kSecondsField, {1}); });
+  EXPECT_NE(other.find("does not have as one"), std::string::npos) << other;
+  const std::string effect = worn([&](Package& s, S::SurfaceT& m, S::SurfaceT& f, std::uint32_t of) {
+    matter(s, m, f, of);
+    s.pkg->composition->effects = {of};
+  });
+  EXPECT_NE(effect.find("is what a body is made of"), std::string::npos) << effect;
 }
 
 TEST(PackageShader, WhatDrawsInSpaceIsADensitysAlone) {

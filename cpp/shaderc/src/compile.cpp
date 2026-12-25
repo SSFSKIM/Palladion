@@ -217,6 +217,10 @@ class Job {
       point_ = kAlongRay;
       return is("IAlongRay") || say(q_.type_name + " is no IAlongRay, which something in space is: import palladion.space;");
     }
+    if (q_.matter) {
+      point_ = kMatter;
+      return is("IMatter") || say(q_.type_name + " is no IMatter, which what a body is made of is");
+    }
     const int of = is("IFrameEffect") + is("IFrameFilter") + (repeats_ = is("IFramePasses"));
     sized_ = is("IPassSize");
     point_ = is("IFrameEffect") ? kFrameEffect : kFrameFilter;
@@ -329,13 +333,13 @@ class Job {
   }
 
   /// The wrapper round the type, linked. Null after its message.
-  enum class Of { Near, Far, Passes, Place, PlaceFar };
-  ComPtr<slang::IComponentType> linked(Of of) {
-    const Kernel kernel{point_, format_, main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_};
+  enum class Of { Near, Far, Passes, Place, PlaceFar, Asker };
+  ComPtr<slang::IComponentType> linked(Of of, std::size_t asker = 0) {
+    const Kernel kernel{point_, format_, main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_, q_.seed, out_->reads};
     const bool place = of == Of::Place || of == Of::PlaceFar;
-    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields) : place ? place_wrapper(kernel, out_->fields, of == Of::PlaceFar) : wrapper(kernel, out_->fields, of == Of::Far);
-    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far"};
-    const std::string name = names[int(of)];
+    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields) : point_ == kMatter ? matter_wrapper(kernel, out_->fields) : place ? place_wrapper(kernel, out_->fields, of == Of::PlaceFar) : wrapper(kernel, out_->fields, of == Of::Far);
+    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker"};
+    const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "");
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
     take(d);
@@ -424,6 +428,7 @@ class Job {
   }
 
   void code() {
+    if (point_ == kMatter) return matter();
     const Block block = block_of(out_->fields, repeats_, point_);
     if (block.far && !block.surface && block.textures > block.most_textures()) {
       say("reads " + std::to_string(block.textures) + " textures; one that has more than " + std::to_string(block.most_bytes()) + " bytes of Params, a texture or a sampler 8 of them, reads " +
@@ -484,6 +489,55 @@ class Job {
     if (metal) {
       if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
       else push(true, "#pragma METAL fp contract(off)\n" + text);
+    }
+  }
+
+  /// What a body is made of: it is asked at one place, held to what every shader is, and what it looks at is found out; then each kernel
+  /// that asks it is made, with that and no more.
+  void matter() {
+    const auto pushed = linked(Of::Near);
+    if (!pushed) return;
+    Beside plain(*this, pushed, kPlain);
+    const std::string spirv = emit(pushed, kShipped);
+    Fault why;
+    const auto m = parse(words_of(spirv), why);
+    if (!m) return fault(why);
+    const Given with = given(block_of(out_->fields, false, kMatter));
+    const std::vector<Fault> faults = scan(*m, with);
+    for (const Fault& f : faults) fault(f);
+    if (!faults.empty()) return;
+    const auto loops = parse(words_of(plain.get()), why, true);
+    if (!loops) return fault(why);
+    const Work all = work(*loops, with);
+    for (const Fault& f : all.faults) fault(f);
+    for (const Fault& f : all.advice) fault(f, false);
+    out_->operations = all.operations, out_->texture_reads = all.reads;
+    if (!all.faults.empty()) return;
+    const std::vector<bool> used = pushed_leaves_read(*m, with);
+    out_->reads = (used[kInDepth] ? kReadsDepth : 0) | (used[kInOne] ? kGivesWay : 0);
+    for (const auto& f : kInsideFields) {
+      if (std::none_of(used.begin() + f.word, used.begin() + f.word + f.size, [](bool b) { return b; })) continue;
+      out_->fields.push_back(std::make_unique<wire::FieldT>());
+      out_->fields.back()->name = f.name, out_->fields.back()->type = kFloat, out_->fields.back()->size = std::uint8_t(f.size);
+    }
+    out_->examined.assign(spirv.begin(), spirv.end());
+    out_->kernel = kAskers[0].kernel;
+    for (std::size_t a = 0; a < std::size(kAskers); ++a) {
+      if (!(q_.asks >> a & 1u)) continue;
+      const auto shipping = linked(Of::Asker, a);
+      if (!shipping) return;
+      std::optional<Beside> metal;
+      if (q_.metal) metal.emplace(*this, shipping, kMetal);
+      const auto push = [&](bool metal_code, std::string_view code) {
+        auto c = std::make_unique<wire::CodeT>();
+        c->metal = metal_code, c->entry = kEntry, c->kernel = kAskers[a].kernel, c->code.assign(code.begin(), code.end());
+        out_->codes.push_back(std::move(c));
+      };
+      if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p, true)));
+      if (metal) {
+        if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
+        else push(true, "#pragma METAL fp contract(off)\n" + text);
+      }
     }
   }
 
@@ -609,7 +663,7 @@ class Job {
     Given g{b.handles_from(), b.leaves(), {}, {}};  // with the output and the frame
     for (const EngineModule& m : modules()) g.engine_files.emplace_back(m.path);
     // The wrapper's words but the seed are pixels, or passes; and two extents in one word, which are unpacked to 16 bits.
-    for (std::uint32_t k = 0; !b.surface && !b.space && k < b.wrapper_words(); ++k) {
+    for (std::uint32_t k = 0; !b.surface && !b.space && !b.inside && k < b.wrapper_words(); ++k) {
       if (k == 6 || (b.repeats && k >= kOwnExtent && k <= kBeforeExtent)) continue;
       const bool pass = b.repeats && k >= kPassIndex;
       g.held.push_back({k, Type::Int, pass, k == kPassCount && pass ? 1.0 : 0.0, pass ? double(kMostPasses) : Given::kMostExtent});
@@ -617,6 +671,7 @@ class Job {
     if (b.space)
       for (const auto& [k, low] : {std::pair{kRayNear, 0.0}, {kRayFar, 0.0}, {kRayWidth, 0.0}, {kRaySpread, 0.0}, {kRayOpening, 0.0}, {kRaySharp, 1e-6}, {kRayFirst, 0.0}})
         g.held.push_back({k, Type::Float, false, low, k == kRayFirst ? 1.0 : 1e38});
+    if (b.inside) g.held.push_back({kInWidth, Type::Float, false, 0, 1e38});
     ranges(g, b.wrapper_words());
     return g;
   }
