@@ -216,11 +216,10 @@ Rain's eight seconds are the first proof, not the measure, and the lamp shows th
 
 1. Where strap and scarf part as an arm reaches, one sees into the shirt; a shoulder that reaches far is lumpy.
 2. A face from above or lit from below: a brow that is up reads as a frown, and folds at the cheeks are hard.
-3. Turned solids (`SolidOfRevolution`) show their facets in a close-up.
+3. Turned solids (`SolidOfRevolution`) and other small round things show their facets in a close-up: `three_d/shapes.py`, `sides_for`, counts for a picture eight units high. C5-3d-content has it.
 4. Two spots of light in one eye: the lamp's own image beside ours.
 5. What nothing but the fill reaches, the inside of a hand, is nearly black: light thrown back by what is near.
-6. `girl.get_center()` is the middle of the figure as it was made, not of where its walk has brought its body.
-7. A hand's gesture before the face covers the mouth ("chin", "cheek"): places beside the mouth.
+6. A palm over the mouth reaches up to an eye. (At chin and cheeks it is the fingers now, which leave the mouth free.)
 
 - In a timeline written as one (`scene.timeline = ...`, no plays) an act after another ends up to 5 mm from its last pose: it doesn't know how the one before leaned (`figures/tests/test_ways_to_act.py`, the one way that is expected to fail). Acts that are played are exact.
 - What a figure keeps off (`girl.keep_off(table)`, `round_box`) is a box as it stands at the act's line, for its hands alone: a lower arm may still go through an edge.

@@ -52,6 +52,8 @@ STEPS, ROUND, STEP_UP, OVER_IT = (.22, .20), (.80, .60), .20, 1.1
 LEANS_TO = .09, .07, .05, .8
 #: How one stands with its weight on one leg: how far the hips are over it and how much lower, in lengths of a leg, and how they and the chest tilt, in radians.
 RESTS = .050, .010, .072, -.095
+#: Places that a hand is at with its fingers and not with its palm, unless a pose says with what: the palm would cover mouth or eye.
+BY_FINGERS = "chin", "left cheek", "right cheek"
 #: How much further the small jumps of resting eyes go for each radian that half of what is looked at is wide.
 ROAMS = 50.0
 
@@ -553,7 +555,8 @@ class Figure:
                 shape = self._held(values, limb, n) or {k: np.atleast_2d(np.asarray(v, float)) for k, v in HANDS["relaxed"].items()}
                 part = sum((v * np.ones(n))[:, None] * hand.grip(k, shape) for k, v in by_with) if by_with else np.zeros(3)
                 rest = 1 - sum(v for _, v in by_with) if by_with else 1.0
-                part = np.broadcast_to(part, (n, 3)) + (rest * np.ones(n))[:, None] * hand.grip("palm", shape)
+                by_tips = sum((share for (g, _), (share, _, _) in zip(goals, places) if g.at in BY_FINGERS), 0.0 * np.ones(n))[:, None]
+                part = np.broadcast_to(part, (n, 3)) + (rest * np.ones(n))[:, None] * (hand.grip("palm", shape) * (1 - by_tips) + hand.grip("fingers", shape) * by_tips)
                 if np.ndim(held):
                     part = part * (1.0 - along_with) + held @ hand.frame
 
