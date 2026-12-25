@@ -834,9 +834,10 @@ uint2* missing() {
 uint2* doubted() { return missing() + size().x * size().y + g.frame->room; }
 // What a group is in doubt about, in one stretch of the list: what csUneven's groups ask about is then near one another, and so
 // are the movers near any of it. A pixel; and its surface, four bits, whether it is a knot, and Stood's `second` and `apart`,
-// 13 bits each.
+// 13 bits each. Knots, which are in doubt together, have one of its groups for each of theirs, with kNoPlace where one isn't.
+static const uint kNoPlace = 0xffffffffu;
 groupshared uint groupDoubts, groupDoubtsAt;
-void doubt(uint lane, bool any, uint2 px, uint surface, bool knot, Stood s) {
+void doubt<let Knot : bool>(uint lane, bool any, uint2 px, uint surface, Stood s) {
     if (lane == 0u) groupDoubts = 0u;
     GroupMemoryBarrierWithGroupSync();
     uint its = 0u;
@@ -844,15 +845,17 @@ void doubt(uint lane, bool any, uint2 px, uint surface, bool knot, Stood s) {
     if (any) InterlockedAdd(groupDoubts, 1u, its);
     GroupMemoryBarrierWithGroupSync();
     if (lane == 0u && groupDoubts != 0u) {
+        const uint takes = Knot ? 64u : groupDoubts;
         uint o;
-        InterlockedAdd(g.doubts[3], groupDoubts, o);
-        InterlockedMax(g.doubts[0], (o + groupDoubts + 63u) / 64u);
+        InterlockedAdd(g.doubts[3], takes, o);
+        InterlockedMax(g.doubts[0], (o + takes + 63u) / 64u);
         groupDoubtsAt = o;
     }
     GroupMemoryBarrierWithGroupSync();
+    if (Knot && groupDoubts != 0u && lane >= groupDoubts) doubted()[groupDoubtsAt + lane] = kNoPlace;
     if (!any) return;
     const uint second = uint(s.second * 8190.0 + .5), apart = uint(saturate(s.apart) * 8191.0 + .5);
-    doubted()[groupDoubtsAt + its] = uint2(px.x | px.y << 16, surface | (knot ? 16u : 0u) | second << 5 | apart << 18);
+    doubted()[groupDoubtsAt + its] = uint2(px.x | px.y << 16, surface | (Knot ? 16u : 0u) | second << 5 | apart << 18);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -871,7 +874,7 @@ void csKnots(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
         to[1] = uint4(x.first, t.light.x < 0.0 ? 0u : kKnot, stood.draw);
         if (t.light.x >= 0.0) to[0] = uint4(packAround(t.light), packOpens(t.opens));
     }
-    doubt(lane, t.light.x >= 0.0, p, 0u, true, stood);
+    doubt<true>(lane, t.light.x >= 0.0, p, 0u, stood);
 }
 // Its tile asks. The first to say so lists it, by a mark in one of its edges, which the asking writes.
 void waits(uint2 px, uint index) {
@@ -884,8 +887,9 @@ void waits(uint2 px, uint index) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csUneven(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
-    const bool here = id.x < g.doubts[3];
-    const uint2 what = here ? doubted()[id.x] : 0u, px = uint2(what.x & 0xffffu, what.x >> 16);
+    const uint2 what = id.x < g.doubts[3] ? doubted()[id.x] : kNoPlace;
+    const bool here = what.x != kNoPlace;
+    const uint2 px = uint2(what.x & 0xffffu, what.x >> 16);
     Stood stood = (Stood)0;
     stood.second = -1.0;
     uint index = 0u;
@@ -1005,7 +1009,7 @@ void csMissing(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
         else setProduct(int2(px), s.index, t.light, t.opens);
         asks = says == 0u;
     }
-    doubt(lane, asks, px, what.y, false, stood);
+    doubt<false>(lane, asks, px, what.y, stood);
 }
 #else
 
