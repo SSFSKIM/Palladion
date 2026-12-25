@@ -3332,7 +3332,8 @@ void set_layout(SceneEvaluator& scene, std::uint32_t node,
   e.forget_instants();
 }
 
-bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& d, bool all) const {
+bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& d, bool all,
+                                         std::span<const std::uint32_t> placed) const {
   const auto* nodes = pkg->composition()->nodes();
   auto name = [&](std::uint32_t i) {
     const S::Node& n = *nodes->Get(i);
@@ -3341,7 +3342,7 @@ bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir
     return s + " (node " + std::to_string(i) + ")";
   };
   bool ok = true;
-  const std::optional<NodeReach::Chains> chains = all ? std::nullopt : std::optional(reach->chains(from));
+  const std::optional<NodeReach::Chains> chains = all ? std::nullopt : std::optional(reach->chains(from, placed));
   for (const Unbaked& u : unbaked) {
     const std::vector<std::uint32_t> chain = chains ? chains->to(u.node) : std::vector<std::uint32_t>{u.node};
     if (chain.empty()) continue;

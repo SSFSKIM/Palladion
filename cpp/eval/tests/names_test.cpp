@@ -99,6 +99,18 @@ std::array<double, 2> value(const EvaluatedScene& s, std::uint32_t node) { retur
 
 const std::vector<std::array<double, 3>> kPoints{{0, 0, 2}, {1, 1, 2}, {0, 0, -2}, {2, .5, 0}, {-2, -1, 1}, {1.9, 1.9, 2}};
 
+/// Whether a side of the cube that the point lies on, or as near to as the cube's own skin is, faces the camera in a frame
+/// within `near_by` of `f` of a turn in 300.
+bool faces(const std::array<double, 3>& p, double f, int near_by) {
+  for (int d = -near_by; d <= near_by; ++d) {
+    const double a = 2 * std::numbers::pi * (f + d) / 300;
+    const std::array<double, 3> eye{-20 * std::sin(a), 0, 20 * std::cos(a)};
+    for (int c = 0; c < 3; ++c)
+      if (std::fabs(p[c]) > 1.85 && eye[c] * p[c] > 2 * std::fabs(p[c])) return true;
+  }
+  return false;
+}
+
 TEST(Names, StandClearAndGoWithTheirPlaces) {
   Turning s(300, kPoints);
   const auto b = build(s);
@@ -122,14 +134,14 @@ TEST(Names, StandClearAndGoWithTheirPlaces) {
       for (const auto& other : boxes)
         if (other[0] * x > 0) EXPECT_GE(std::fabs(other[1] - y), .34) << "two names touch in frame " << f;
       boxes.push_back({x, y, show});
-      // Its leader ends where the point is, and that faces the camera, or did a moment ago.
+      // Its leader ends where the point is, and that faces the camera, or does within a few frames.
       const double a = 2 * std::numbers::pi * double(f) / 300;
       const auto& p = kPoints[k];
       const double qx = p[0] * std::cos(a) + p[2] * std::sin(a), qz = -p[0] * std::sin(a) + p[2] * std::cos(a);
       const double lens = 4 / std::tan(std::numbers::pi / 8) / (20 - qz);
       EXPECT_NEAR(px, qx * lens, 1e-6);
       EXPECT_NEAR(py, p[1] * lens, 1e-6);
-      EXPECT_GT(qz, -.7) << "of name " << k << " in frame " << f;
+      EXPECT_TRUE(faces(p, double(f), 10)) << "name " << k << " in frame " << f;
     }
   }
   EXPECT_GT(shown, 600);

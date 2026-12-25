@@ -977,7 +977,7 @@ struct SceneEvaluator::Impl {
   /// For each unbaked spring or morph one of `from` reaches, BAKE_INPUT_UNAVAILABLE
   /// naming the chain (one traversal); with `all`, `from` is every node and each is
   /// reached from its own. True when none is reached.
-  bool missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& diagnostics, bool all = false) const;
+  bool missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& diagnostics, bool all = false, std::span<const std::uint32_t> placed = {}) const;
 
   // Reads (C3 AD6, reads.h): the steps in order, what each read reads, and which
   // reads share a box (one subtree walk serves them all).

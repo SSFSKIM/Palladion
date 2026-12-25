@@ -146,14 +146,16 @@ class NamesBake {
 
   /// Whether the eye and every place are known without what is written here.
   bool follow_nothing() const {
-    std::vector<std::uint32_t> from;
+    std::vector<std::uint32_t> from, placed;
     if (e_.camera >= 0) from.push_back(std::uint32_t(e_.camera));
     for (const S::Names* g : *comp_.names())
       for (const S::Name* n : *g->names())
-        for (const S::NamePlace* p : *n->places())
-          for (const std::uint32_t x : {p->node(), p->at(), p->there()})
+        for (const S::NamePlace* p : *n->places()) {
+          if (p->node() != kNode) placed.push_back(p->node());
+          for (const std::uint32_t x : {p->at(), p->there()})
             if (x != kNode) from.push_back(x);
-    return e_.missing_bakes(from, d_);
+        }
+    return e_.missing_bakes(from, d_, false, placed);
   }
 
   template <class F>

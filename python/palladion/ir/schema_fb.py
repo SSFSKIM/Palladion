@@ -10663,8 +10663,8 @@ def NameEnd(builder):
 # hidden goes in time and comes back after it, but for one so short that it would only flash. What hides a place is the
 # scene's surfaces, each by its opacity then: not what a shader draws in space, nor 2D content on a card.
 #
-# The plan sees every value that it writes at 1. So the opacity of a surface may follow one; a camera, a place or a
-# Tracker of a place that does is refused.
+# The plan sees every value that it writes at 1. So the opacity of a surface may follow one; a camera, where a
+# named node stands or a Tracker of a place that does is refused.
 class Names(object):
     __slots__ = ['_tab']
 
