@@ -66,7 +66,10 @@ Hash form_use_hash(const FormUse& f, Bytes* preimage) {
   if (f.surface) e.hash(draw2_hash(surface_draw(*f.surface, {}))).u8(f.surface->at_rest).raw(f.shade.data(), sizeof f.shade), real(f.shade_sheen);
   if (!f.casters.empty()) {
     e.count(f.casters);
-    for (const FormCaster& c : f.casters) e.hash(c.form ? c.form->hash : Hash{}).raw(c.place.data(), sizeof c.place), real(c.rise), real(c.alpha);
+    for (const FormCaster& c : f.casters) {
+      e.hash(c.form ? c.form->hash : Hash{}).raw(c.place.data(), sizeof c.place), real(c.rise), real(c.alpha);
+      if (c.picture) e.hash(c.picture->soft->hash).raw(c.picture->place.data(), sizeof c.picture->place).u8(c.lies);
+    }
     real(f.shadow_reach), real(f.shadow_softness), real(f.shadow_lift), real(f.shadow_spread);
     for (const FormLight& l : f.lights) real(l.shadowed);
   }

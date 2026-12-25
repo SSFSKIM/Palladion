@@ -539,9 +539,16 @@ class Integrity {
     for (std::size_t k = 0; k < f.casters.size(); ++k) {
       const FormCaster& c = f.casters[k];
       const std::string in = at + ".casters[" + std::to_string(k) + "]";
-      if (!c.form || c.form->pieces.empty()) return fail(in + ".form", "absent or empty");
+      if (!c.picture == (!c.form || c.form->pieces.empty())) return fail(in + ".form", "absent or empty, or beside a picture");
       if (!finite(c.place) || !std::isfinite(c.rise) || c.place[0] * c.place[3] == c.place[1] * c.place[2]) fail(in, "a place without an area, or a number that is not finite");
       if (!(c.alpha > 0 && c.alpha <= 1)) fail(in + ".alpha", "outside (0, 1]");
+      if (c.picture) {
+        Draw2 by;
+        by.paint = PaintKind::Picture, by.picture = c.picture, by.color = {0, 0, 0, 1};
+        if (!c.picture->soft || !c.picture->tinted || c.picture->inverse) return fail(in + ".picture", "no blurred picture made to be tinted");
+        picture(in, by);
+        continue;
+      }
       for (const FormPiece& p : c.form->pieces)
         if (p.shape != FormPiece::Shape::Capsule || !(p.flat > 0) || !finite(p.from) || !finite(p.to) || !(p.from[3] >= 0) || !(p.to[3] >= 0)) fail(in + ".form", "a piece that is no capsule, or whose numbers make none");
       check(in + ".form", c.form->hash, form_hash(*c.form), "hash");

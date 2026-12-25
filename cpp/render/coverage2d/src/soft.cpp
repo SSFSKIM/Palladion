@@ -23,6 +23,7 @@
 #include "palladion/scene/hashes.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/scene/rest.h"
+#include "form.h"
 #include "path_input.h"
 
 namespace palladion::render::coverage2d {
@@ -736,6 +737,25 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   p.gradient = uint32_t(pictures.size());
   pictures.push_back(std::move(at));
   return p;
+}
+
+std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const Affine2d& into, const CpuResources& resources, SoftStore& store) {
+  const scene::SoftPicture& soft = *use.soft;
+  const auto box = store.box(*soft.content, resources);
+  const auto back = inverse(use.place);
+  if (!box || !back) return std::nullopt;
+  constexpr double kMost = 1024;  // cells a side: one with less of a blur is as sharp as these are
+  const double least = std::max((*box)[2] - (*box)[0], (*box)[3] - (*box)[1]) / kMost;
+  if (!(least > 0) || !std::isfinite(least)) return std::nullopt;
+  const double u = std::max(soft.sigma[0] / ir::kSoftCells, least), v = std::max(soft.sigma[1] / ir::kSoftCells, least);
+  constexpr double kAround = ir::kSoftTaps + kEmptyAround;
+  const Box cells{std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround, std::ceil((*box)[2] / u) + kAround, std::ceil(-(*box)[1] / v) + kAround};
+  CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(cells[2] - cells[0]), uint32_t(cells[3] - cells[1]), {false, false, 0}, kept_pass(false, false), kept_pass(true, false), true};
+  PlacedCoverage out;
+  out.picture.place[PICTURE_SIZE] = job.width | job.height << 16, out.picture.place[PICTURE_READS] = 1, out.picture.place[PICTURE_SHARE] = real(1);
+  out.picture.kept = store.later(std::move(job), resources);
+  out.to = after(after(Affine2d{1 / u, 0, 0, -1 / v, -cells[0] - 1, -cells[1] - 1}, *back), into);
+  return out;
 }
 
 std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size_t step, int width, int height,

@@ -301,7 +301,9 @@ struct PaintPrep {
     std::int32_t common = -1;  // the nearest node that is it or the user or above, and holds the other; -1 for none
     bool apart = false, placed = false;  // as a LightPrep's, and as below
     bool filled = false;                 // its fill's opacity counts
-    bool lies = false;                   // on `ground`
+    bool lies = false;                   // on `ground`; a picture's, over each place
+    std::shared_ptr<const PaintPrep> picture;  // in place of a form, a SoftPicture of `node`
+    double height = 0;
   };
   std::vector<CasterPrep> casters;
   std::shared_ptr<const Ground> ground;  // where one of them lies on it
@@ -689,12 +691,15 @@ struct NodePrep : SourcePrep {
   bool uses_paint() const {
     return shader >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
   }
-  /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it too.
+  /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it and the pictures
+  /// that shade it too.
   template <class F>
   void each_paint(F&& f) const {
     const auto of = [&](const PaintPrep& use) {
       f(use);
       if (use.base) f(*use.base);
+      for (const PaintPrep::CasterPrep& c : use.casters)
+        if (c.picture) f(*c.picture);
     };
     if (fill_paint) of(*fill_paint);
     if (stroke_paint) of(*stroke_paint);
@@ -837,6 +842,10 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
       lies(c.node, c.apart ? -1 : c.common, c.apart);
       for (std::int32_t m = std::int32_t(c.node); m != c.common && !c.placed; m = nodes[std::size_t(m)].parent) values(std::uint32_t(m), Ids(fades));
       values(c.node, Ids(choice));
+      if (c.picture) {
+        each_taken(nodes, user, *c.picture, values, points, place);
+        continue;
+      }
       if (c.lies) points(use.ground->form);
       if (c.pieces) points(c.form);
       else nodes[c.node].any_source([&](const SourcePrep& s) {

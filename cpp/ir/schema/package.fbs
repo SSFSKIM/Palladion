@@ -815,12 +815,18 @@ table FormPaint {
 /// that FormPaint.ground stands within a mark's radius of it, 0 where it is lower or none. Each capsule is lifted at both its
 /// marks by as much more as the ground stands over the line between its heights at the two, so that one that lies on the rim at
 /// both ends does not go through the middle.
+/// What is as flat as paper takes it by what it covers: `picture`, the SoftPicture of `node`, tinted and no inverse, whose blur is how soft
+/// its shadow's edge is. It lies `height` over the node's plane, in the node's units, or where it `lies` that high over each place that it
+/// shades, as hair does over a brow. A place takes what the picture has where the way from there to the lamp goes through it, less towards
+/// the shadow's reach, and nothing where the lamp is no higher. A leaf, a railing, a fringe.
 table FormCaster {
   node:uint = 4294967295 (id: 0);  // a node of 2D
   form:uint = 4294967295 (id: 1);  // a Form in that node's coordinates; none: that of the fill that the node now draws
   raise:double (id: 2);            // added to its marks' heights, in the units of the form that it casts on
   filled:bool (id: 3);             // it is there as far as its fill is: times its FillOpacity. Only of a Path
   lies:bool (id: 4);
+  picture:uint = 4294967295 (id: 5);  // in place of `form`
+  height:double (id: 6);
 }
 
 /// A light of the FormPaint it lies under.

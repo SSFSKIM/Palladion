@@ -133,6 +133,27 @@ struct FormReader {
             all_ = all_ + takes;
             whole = whole + takes * rest[CAST_ALPHA % 4];
         }
+        uint4* flats = (uint4*)(w + w[FORM_FLATS]);
+        const uint flat_count = w[FORM_FLAT_COUNT];
+        [loop] for (uint k = 0u; k < flat_count; ++k) {
+            uint4* c = flats + (FLAT_WORDS / 4u) * k;
+            const float4 turn = asfloat(c[0]), from_ = asfloat(c[FLAT_FROM / 4]);
+            const uint4 more = c[FLAT_ALPHA / 4];
+            const float high = from_[FLAT_HIGH % 4] - from_[FLAT_STANDS % 4] * p.z;  // over the place
+            if (!(high > 0.0f && v.z > high * asfloat(0x39800000u))) continue;  // 2^-12
+            const float t = high * inverse(v.z);
+            const float2 to = p.xy + t * v.xy, at = (turn.xy * to.x + turn.zw * to.y) + from_.xy, first = floor(at);
+            const float free = far ? 1.0f : clamp((v.z - high) * inverse(high), 0.0f, 1.0f);  // less where the lamp comes down to it
+            uint4* place = places + more[FLAT_PICTURE % 4];
+            const uint size = place[PICTURE_SIZE / 4][PICTURE_SIZE % 4];
+            const Cells cells = Cells(place[0].xy, size & 0xFFFFu, false);
+            const float seen = clamp(cells.alphaMean(uint2(clamp(first, float2(0.0f), float2(float((size & 0xFFFFu) - 3u), float((size >> 16) - 3u)))), Weights(at - first, float3(0.0f))) * kWhole, 0.0f, 1.0f);
+            const float alpha = asfloat(more[FLAT_ALPHA % 4]);
+            const float takes = alpha * ((seen * free) * clamp(asfloat(w[FORM_CAST + 1]) - (t * across) * asfloat(w[FORM_CAST + 2]), 0.0f, 1.0f));
+            left_of = left_of * (1.0f - takes);
+            all_ = all_ + takes;
+            whole = whole + takes * alpha;
+        }
         const float taken = 1.0f - left_of;
         there = max(all_ > 0.0f ? whole * inverse(all_) : 1.0f, taken);
         return taken;

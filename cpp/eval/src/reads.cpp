@@ -941,28 +941,32 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       auto uses = paint_uses(*comp->nodes()->Get(i));
       for (std::size_t k = 0, own = uses.size(); k < own; ++k)  // and what lies under a form's lights
         if (const S::FormPaint* lit = uses[k]->node() < count ? comp->nodes()->Get(uses[k]->node())->kind_as_FormPaint() : nullptr; lit && lit->base()) uses.push_back(lit->base());
+      // The picture of a node, as `i` paints with it or is shaded by it.
+      const auto shows = [&](std::uint32_t at, const S::SoftPicture& soft) {
+        const std::size_t s = gradient(i);
+        const std::uint32_t source = soft.source();
+        for (S::PropertyId p : kImageProps) waits_for(s, prop(at, p));
+        waits_for(s, prop(at, S::PropertyId::BlurSigma));
+        waits_for(s, shown(source));
+        picture(source);
+        const std::int32_t common = common_above(i, source, up);
+        for (std::int32_t m = std::int32_t(i); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+        constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity,
+                                           S::PropertyId::Brightness};
+        for (std::int32_t m = std::int32_t(source); m != common; m = up(std::uint32_t(m)))
+          wait_place(s, std::uint32_t(m)), wait(s, std::uint32_t(m), fades);
+        layers(s, i, source);
+      };
       for (const S::PaintUse* use : uses) {
         if (use->node() >= count) continue;  // validation refuses it
-        if (comp->nodes()->Get(use->node())->kind_as_ImagePaint() || comp->nodes()->Get(use->node())->kind_as_SoftPicture())
+        if (const S::SoftPicture* soft = comp->nodes()->Get(use->node())->kind_as_SoftPicture()) {
+          if (soft->source() < count) shows(use->node(), *soft);
+        } else if (comp->nodes()->Get(use->node())->kind_as_ImagePaint())
           for (S::PropertyId p : kImageProps) waits_for(gradient(i), prop(use->node(), p));
         else
           for (S::PropertyId p : kGradientProps) waits_for(gradient(i), prop(use->node(), p));
         if (const S::ImagePaint* image = comp->nodes()->Get(use->node())->kind_as_ImagePaint(); image && image->footage() < count)
           waits_for(gradient(i), prop(image->footage(), S::PropertyId::SampleTime));
-        if (const S::SoftPicture* soft = comp->nodes()->Get(use->node())->kind_as_SoftPicture(); soft && soft->source() < count) {
-          const std::size_t s = gradient(i);
-          const std::uint32_t source = soft->source();
-          waits_for(s, prop(use->node(), S::PropertyId::BlurSigma));
-          waits_for(s, shown(source));
-          picture(source);
-          const std::int32_t common = common_above(i, source, up);
-          for (std::int32_t m = std::int32_t(i); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
-          constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity,
-                                             S::PropertyId::Brightness};
-          for (std::int32_t m = std::int32_t(source); m != common; m = up(std::uint32_t(m)))
-            wait_place(s, std::uint32_t(m)), wait(s, std::uint32_t(m), fades);
-          layers(s, i, source);
-        }
         if (comp->nodes()->Get(use->node())->kind_type() == S::NodeKind::FieldPaint) {
           for (S::PropertyId p : kFieldProps) waits_for(gradient(i), prop(use->node(), p));
           for (std::uint32_t c : children[use->node()])
@@ -996,6 +1000,10 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             if (c.filled()) waits_for(s, prop(c.node(), S::PropertyId::FillOpacity));
             const S::Node& caster = *comp->nodes()->Get(c.node());
             if (is_slot(caster)) waits_for(s, prop(c.node(), S::PropertyId::Choice));
+            if (c.picture() < count) {
+              if (const S::SoftPicture* soft = comp->nodes()->Get(c.picture())->kind_as_SoftPicture(); soft && soft->source() < count) shows(c.picture(), *soft);
+              continue;
+            }
             if (c.form() < count) {
               waits_for(s, geometry(c.form()));
               continue;

@@ -1146,6 +1146,16 @@ bool Preparer::paints(std::uint32_t i) {
       for (std::int32_t a = std::int32_t(from); a >= 0; a = e_.nodes[std::size_t(a)].parent) any = any || e_.nodes[std::size_t(a)].ordered;
     return any;
   };
+  const auto shows = [&](NodePrep::PaintPrep& out, const S::SoftPicture& g) {
+    out.soft = true;
+    out.source = g.source();
+    out.common = common_above(i, g.source(), [&](std::uint32_t m) { return e_.nodes[m].parent; });
+    out.placed = placed(g.source());
+    out.tinted = g.tinted();
+    out.inverse = g.inverse();
+    out.interpolation = g.interpolation();
+    e_.nodes[g.source()].pictured = true;
+  };
   // `rest`: the net of the drawing that paints with it.
   const auto of = [&](this const auto& self, const S::PaintUse* use, std::uint32_t rest = kNone) -> std::shared_ptr<const NodePrep::PaintPrep> {
     if (!use) return nullptr;
@@ -1164,16 +1174,7 @@ bool Preparer::paints(std::uint32_t i) {
     };
     if (const auto* g = def.kind_as_LinearGradient()) take(*g);
     if (const auto* g = def.kind_as_RadialGradient()) take(*g), out->radial = true;
-    if (const auto* g = def.kind_as_SoftPicture()) {
-      out->soft = true;
-      out->source = g->source();
-      out->common = common_above(i, g->source(), [&](std::uint32_t m) { return e_.nodes[m].parent; });
-      out->placed = placed(g->source());
-      out->tinted = g->tinted();
-      out->inverse = g->inverse();
-      out->interpolation = g->interpolation();
-      e_.nodes[g->source()].pictured = true;
-    }
+    if (const auto* g = def.kind_as_SoftPicture()) shows(*out, *g);
     // The image or the numbers that node `at` names, by what `problem` finds in them.
     const auto held = [&](const S::ResourceRef* ref, std::uint32_t at, ir::Hash* hash, auto&& problem) -> const S::ImageData* {
       const auto* data = resource<S::ImageData>(ref, "image", at, hash);
@@ -1251,13 +1252,20 @@ bool Preparer::paints(std::uint32_t i) {
         one.node = c.node(), one.form = c.form(), one.raise = c.raise(), one.filled = c.filled(), one.lies = c.lies();
         one.common = common_above(i, c.node(), [&](std::uint32_t m) { return e_.nodes[m].parent; });
         one.apart = lie_apart(*comp_, i, c.node()), one.placed = placed(c.node());
+        if (c.picture() != kNone) {
+          auto by = std::make_shared<NodePrep::PaintPrep>();
+          by->node = c.picture();
+          shows(*by, *comp_->nodes()->Get(c.picture())->kind_as_SoftPicture());
+          one.picture = std::move(by), one.height = c.height();
+          continue;
+        }
         if (c.form() == kNone) continue;
         auto own = std::make_shared<std::vector<EvaluatedPaint::FormPiece>>();
         for (const S::FormPiece* q : *comp_->nodes()->Get(c.form())->kind_as_Form()->pieces())
           if (q->shape() == S::FormShape::Capsule) own->push_back({.from = q->from(), .to = q->to(), .flat = q->flat()});
         one.pieces = std::move(own);
       }
-      if (std::ranges::any_of(out->casters, &NodePrep::PaintPrep::CasterPrep::lies)) {
+      if (std::ranges::any_of(out->casters, [](const auto& c) { return c.lies && !c.picture; })) {
         const std::uint32_t form = g->ground() == kNone ? g->form() : g->ground();
         auto pieces = pieces_of(form);
         if (!pieces) return nullptr;
@@ -3063,15 +3071,25 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
   if (!(out.alpha > 0)) return std::nullopt;
   std::uint32_t form = c.form;
   std::array<double, 6> own{1, 0, 0, 1, 0, 0};
-  if (c.pieces) {
+  if (c.picture) {
+    const EvaluatedNode& def = scene.node(c.picture->node);
+    EvaluatedPaint by;
+    by.kind = EvaluatedPaint::Kind::Soft, by.source = c.node, by.tinted = true;
+    for (std::size_t k = 0; k < 2; ++k) by.sigma[k] = std::max(def[S::PropertyId::BlurSigma][k], 0.);
+    own = own_then_place(*c.picture, def);
+    if (!std::isfinite(by.sigma[0]) || !std::isfinite(by.sigma[1])) return std::nullopt;
+    out.picture = std::make_shared<const EvaluatedPaint>(std::move(by)), out.lies = c.lies;
+  } else if (c.pieces) {
     out.pieces = c.pieces;
   } else {
     const auto& fill = p.drawn(scene.node(c.node)).fill_paint;
     if (!fill || fill->form == 0xFFFFFFFFu || fill->form == use.form) return std::nullopt;
     form = fill->form, own = fill->place, out.pieces = fill->lit.pieces;
   }
-  out.marks = scene.node(form).geometry.path;
-  if (!out.marks) return std::nullopt;
+  if (!c.picture) {
+    out.marks = scene.node(form).geometry.path;
+    if (!out.marks) return std::nullopt;
+  }
   const auto in = e.caster_in(c.node, user, c.apart ? std::nullopt : std::optional(c.common), scene);
   // Its form's space to its own, to the user's, and back through the paint's place to that of the form it shades.
   const auto &to = use.place, &m = in.place;
@@ -3086,6 +3104,10 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
   if (!(area > 0) || !std::isfinite(area) || !std::isfinite(out.rise)) return std::nullopt;
   for (const double v : out.place)
     if (!std::isfinite(v)) return std::nullopt;
+  if (c.picture) {
+    out.rise += c.height * std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2])) * shrink;
+    return std::isfinite(out.rise) ? std::optional(std::move(out)) : std::nullopt;
+  }
   const auto& marks = out.marks->points;
   bool any = false;
   for (const EvaluatedPaint::FormPiece& q : *out.pieces) {
