@@ -1082,13 +1082,13 @@ struct Tinted : ISurfaceMaterial {
 
 ```python
 ripples = P.ShaderField("pond.slang", "Ripples", x=(-4, 4), y=(-4, 4), cells=(512, 512), range=(-.15, .15), seconds=P.time())
-pond = P.ParametricSurface(lambda u, v: (u, v, ripples.at(u, v)), u_range=(-4, 4), v_range=(-4, 4), resolution=300,
+pond = P.ParametricSurface(lambda u, v: (u, v, ripples(u, v)), u_range=(-4, 4), v_range=(-4, 4), resolution=300,
                            material=P.ShaderMaterial("pond.slang", "Tinted", height=ripples, low="#0b3a55", high="#9fe3e0"))
 ```
 
 - `x=` and `y=` are its first place and its last in units of your own, with a third word for what lies past them: `(-4, 4, "repeat")`, `"mirror"`, or `"edge"`, the last value going on. `cells=` is how many places there are along each. With `x=` alone it is a line.
 - `range=(least, greatest)` is what the values lie between, a tuple of one for each component where there are several: the engine knows by it where the surface can be, and holds the values to it.
-- `field.at(x, y)` is the value in a surface's formula, `component=1` the second of several. Where the surface's points stand further apart than the field's cells, `field.mean(x, y, width=)` takes the mean over that width and does not flicker.
+- `field(x, y)` is the value in a surface's formula, `field(x, y)[1]` the second of several components. Where the surface's points stand further apart than the field's cells, `field(x, y, width=.1)` takes the mean over that width and does not flicker.
 - A shader that takes several passes (`IDataPasses`) makes one just as well: a sum by Fourier's transform, a flood of distances.
 - The values are the card's alone: no script, label or plot can ask one. What such a thing needs is a formula in Python.
 

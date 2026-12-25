@@ -29,7 +29,7 @@ def scene_of(*things) -> list:
 def test_a_surface_and_its_material_read_one_field_that_is_made_once():
     z = rings()
     look = pl.ShaderMaterial(POND, "Tinted", rings=z, low=pl.BLUE, high=pl.WHITE)
-    got = scene_of(pl.ParametricSurface(lambda u, v: (u, v, z.at(u, v)), u_range=(-3, 3), v_range=(-3, 3), material=look))
+    got = scene_of(pl.ParametricSurface(lambda u, v: (u, v, z(u, v)), u_range=(-3, 3), v_range=(-3, 3), material=look))
     assert got.count(fb.NodeKind.SampledField) == 1 and got.count(fb.NodeKind.Shader) == 2
 
 
@@ -58,4 +58,4 @@ def test_what_is_refused(more, says):
 
 def test_no_label_reads_what_only_the_frame_knows():
     with pytest.raises(ValueError, match="made by a shader"):
-        float(rings(seconds=1.0).at(0, 0))
+        float(rings(seconds=1.0)(0, 0))

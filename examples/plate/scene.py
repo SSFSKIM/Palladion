@@ -21,7 +21,7 @@ def build():
     pitch = P.ValueTracker(17)
     side = (-HALF, HALF)
     swing = P.ShaderField(LOOK, "Swing", x=side, y=side, cells=(512, 512), range=((-1, 0), (1, 1)), pitch=pitch.value, turn=1.7 * X.time())
-    plate = P.ParametricSurface(lambda u, v: (u, v, .16 * swing.at(u, v)), u_range=side, v_range=side, resolution=360,
+    plate = P.ParametricSurface(lambda u, v: (u, v, .16 * swing(u, v)[0]), u_range=side, v_range=side, resolution=360,
                                 material=P.ShaderMaterial(LOOK, "Sanded", swing=swing, steel="#33526b", sand="#f1d9a6"))
     s.camera.set(look_at=(0, 0, -.2), distance=11, azimuth=-62 * P.DEGREES, elevation=38 * P.DEGREES, fov=36 * P.DEGREES)
     tone = P.VGroup(P.Text("tone", font_size=30), P.DecimalNumber(pitch.value, num_decimal_places=0, font_size=44)).arrange(P.RIGHT, buff=.25)

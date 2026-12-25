@@ -219,7 +219,7 @@ class ShaderField(ShaderTexture):
     it, a material and any other shader read it, and none of the three needs to know of the others.
 
         ripples = P.ShaderField("pond.slang", "Ripples", x=(-4, 4), y=(-4, 4), cells=(512, 512), range=(-.2, .2), t=P.expr.time())
-        water = P.ParametricSurface(lambda u, v: (u, v, ripples.at(u, v)), u_range=(-4, 4), v_range=(-4, 4),
+        water = P.ParametricSurface(lambda u, v: (u, v, ripples(u, v)), u_range=(-4, 4), v_range=(-4, 4),
                           material=P.ShaderMaterial("pond.slang", "Water", ripples=ripples))
 
     `x` and `y`: the first place and the last, in units of your own, and with a third word what lies past them: "edge" (the
@@ -228,9 +228,9 @@ class ShaderField(ShaderTexture):
     what the values lie between, a number or a tuple of one for each component; the engine holds them to it, and knows by it
     where a surface that is moved by them can be. In Slang a field that takes it is a `Field1<T>` or a `Field2<T>`.
 
-    `at(x, y)` is the value in a formula, mixed between the places and smooth to the light; `mean(x, y, width=)` the mean over
-    a width, for a surface whose points stand further apart than the cells do. `component=` is which number of several. Only
-    the frame's own shaders and surfaces know the values: no script can ask one."""
+    `ripples(x, y)` is the value in a formula, mixed between the places and smooth to the light; one of several components is
+    `swing(x, y)[1]`. `ripples(x, y, width=.3)` is the mean over a width about the place, for a surface whose points stand further
+    apart than the cells do. Only the frame's own shaders and surfaces know the values: no script can ask one."""
 
     def __init__(self, file, type_name: str, *, x, y=None, cells, range, values=None, key: str | None = None, **fields):
         many = tuple(np.atleast_1d(np.asarray(cells, dtype=object)))
@@ -257,13 +257,11 @@ class ShaderField(ShaderTexture):
         grid.made("value", self.node, low, high)
         self.__dict__["column"] = grid.column("value")  # as a shader's field takes it
 
-    def at(self, *place, component: int = 0) -> Expr:
-        """The value at a place, for a formula."""
-        return self.column.at(*place, component=component)
-
-    def mean(self, *place, width, component: int = 0) -> Expr:
-        """The mean over `width` about a place."""
-        return self.column.mean(*place, width=width, component=component)
+    def __call__(self, *place, width=None):
+        """The value at a place for a formula, or its mean over `width` about it: a number, or a tuple of one for each component."""
+        c = self.column
+        got = tuple(c.at(*place, component=k) if width is None else c.mean(*place, width=width, component=k) for k in range(c.width))
+        return got if len(got) > 1 else got[0]
 
     def copy(self):
         new = super().copy()

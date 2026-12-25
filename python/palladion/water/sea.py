@@ -340,7 +340,7 @@ class Sea(SurfaceHandle):
             x, y = x - self._current[0] * X.time(), y - self._current[1] * X.time()
             for (moved, _), (_, a, *_) in zip(fields, kinds):
                 c, z = math.cos(a), math.sin(a)
-                m = [moved.mean(c * x + z * y, -z * x + c * y, width=cell, component=k) for k in range(3)]
+                m = moved(c * x + z * y, -z * x + c * y, width=cell)
                 p = [p[0] + c * m[0] - z * m[1], p[1] + z * m[0] + c * m[1], p[2] + m[2]]
             return tuple(p)
 
