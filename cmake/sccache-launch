@@ -20,19 +20,22 @@ case "${PALLADION_SCCACHE_NICE:-}" in
     unset SCCACHE_SERVER_UDS  # it would take precedence over the port
     ;;
 esac
-# With PALLADION_SCCACHE_SHARED (cmake/Palladion.cmake) checkouts share compiled files: a C, C++ or Objective-C++ compile hears of this checkout and its build directory
-# only by paths relative to the build directory it runs in (../../cpp/x.h, ./cpp/ir/generated/y.h). Then neither the
-# cache's key nor the object nor the dependency file names the checkout, and what one stored is right in every other:
-# the recorded dependencies lead each to its own headers. A path the program itself is to see (-D) stays as it is, and
-# that compile is shared with nobody. rustc is left alone (pld_rust_staticlib shares whole crates by itself).
+# With PALLADION_SHARED_OBJECTS (cmake/Palladion.cmake) checkouts share compiled files. A C, C++ or Objective-C++
+# compile then has two steps. The first writes the source with everything it includes into one file beside the object
+# (macros and conditions as they stand: -frewrite-includes) and the dependency file. The second compiles that file,
+# and it alone is what the cache sees: the key and the object come from one reading of the headers, so an edit, a sync
+# or a checkout meanwhile cannot file one text's object under another's key. Both hear of this checkout and its build
+# directory only by paths relative to the build directory (../../cpp/x.h, ./cpp/ir/generated/y.h), so neither the key
+# nor the object nor the dependency file names the checkout. A path the program itself is to see (-D) stays as it is,
+# and that compile is shared with nobody. rustc is left alone (pld_rust_staticlib shares whole crates by itself).
 S=${PALLADION_SOURCE_DIR:-} B=${PALLADION_BINARY_DIR:-} U=${PALLADION_SOURCE_FROM_BINARY:-}
 case "${1##*/}" in *clang* | cc | c++ | gcc* | g++*) ;; *) S= ;; esac
+text=
 if [ -n "$S" ] && [ -n "$B" ] && [ -n "$U" ] && [ "$PWD" -ef "$B" ]; then
-  args=()
+  read_=() compile=() src='' out='' next=''
   for a; do
     o=
     case $a in
-      -D* | -U*) args+=("$a"); continue ;;
       -I/* | -F/*) o=${a:0:2} ;;
       -f*-prefix-map=/*) o=${a%%=*}= ;;
     esac
@@ -41,9 +44,28 @@ if [ -n "$S" ] && [ -n "$B" ] && [ -n "$U" ] && [ "$PWD" -ef "$B" ]; then
       "$B" | "$B"/*) p=.${p#"$B"} ;;
       "$S" | "$S"/*) p=$U${p#"$S"} ;;
     esac
-    args+=("$o$p")
+    a=$o$p
+    case $next in
+      -o) out=$a next='' ; continue ;;
+      -c) src=$a next='' ; continue ;;
+      -MT | -MF | -MQ) read_+=("$a") next='' ; continue ;;
+    esac
+    case $a in
+      -o | -c) next=$a ;;
+      -MD | -MMD) read_+=("$a") ;;
+      -MT | -MF | -MQ) read_+=("$a") next=$a ;;
+      *) read_+=("$a") compile+=("$a") ;;
+    esac
   done
-  set -- "${args[@]}"
+  case $src in
+    -* | '') ;;  # not one compile of one source as CMake writes it: as it came, shared with nobody
+    *.*) [ -z "$out" ] || text=$out.text.${src##*.} ;;
+  esac
+fi
+if [ -n "$text" ]; then
+  # -w: the compile says the warnings.
+  "${read_[@]}" -w -E -frewrite-includes -o "$text" "$src" || { r=$?; rm -f "$text"; exit $r; }
+  set -- "${compile[@]}" -o "$out" -c "$text"
 fi
 # The server keeps the TMPDIR of whichever compile starts it, for every later
 # compile from every checkout, so a caller's own temporary directory, removed when
@@ -53,4 +75,8 @@ fi
 TMPDIR="${SCCACHE_DIR}-tmp"
 [ -d "$TMPDIR" ] || mkdir -p "$TMPDIR"
 export TMPDIR
-exec "$PALLADION_SCCACHE_BIN" "$@"
+[ -n "$text" ] || exec "$PALLADION_SCCACHE_BIN" "$@"
+"$PALLADION_SCCACHE_BIN" "$@"
+r=$?
+rm -f "$text"
+exit $r

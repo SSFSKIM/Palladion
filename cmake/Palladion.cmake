@@ -37,7 +37,7 @@ add_compile_options(
 
 # The build epoch. Raise it when objects or cache entries made earlier cannot be
 # trusted (2: depfiles that named other checkouts; 3: objects filed under another
-# text's key, PALLADION_SCCACHE_SHARED below). It is part of every C/C++
+# text's key, PALLADION_SHARED_OBJECTS below). It is part of every C/C++
 # and Rust compile command, so every existing build directory recompiles all of
 # its objects in place on its next build and every compiler-cache entry made
 # before misses; and a build directory's Cargo target directory from another
@@ -83,7 +83,7 @@ if(DEFINED CACHE{PALLADION_CONFIGURED_INSTALL} AND NOT PALLADION_CONFIGURED_INST
   # and this project's options stay.
   get_cmake_property(_pld_cache_vars CACHE_VARIABLES)
   foreach(v IN LISTS _pld_cache_vars)
-    if(NOT v MATCHES "^CMAKE_" AND NOT v MATCHES "^PALLADION_(SANITIZE|THREAD_SANITIZE|INSTALL|COMPILER|TEST_TIMEOUT|SCCACHE_SHARED)$")
+    if(NOT v MATCHES "^CMAKE_" AND NOT v MATCHES "^PALLADION_(SANITIZE|THREAD_SANITIZE|INSTALL|COMPILER|TEST_TIMEOUT|SHARED_OBJECTS)$")
       unset(${v} CACHE)
     endif()
   endforeach()
@@ -94,12 +94,10 @@ set(PALLADION_CONFIGURED_INSTALL "${PALLADION_INSTALL}" CACHE INTERNAL "")
 # Compiler cache (sccache): one server and cache per machine. SCCACHE_BASEDIRS stays empty: it would share by the key
 # alone and return the storing checkout's dependency file, whose absolute paths leave a later change here unbuilt.
 #
-# PALLADION_SCCACHE_SHARED lets checkouts share what they compile: cmake/sccache-launch then makes the paths of a
-# compile relative to the build directory, so that a hit's dependency file leads to this checkout's own headers. Off
-# for now: sccache reads the headers for its key and the compiler reads them again later, so a header that changes in
-# between (a checkout, a sync) files the new text's object under the old text's key. By absolute paths only the
-# checkout it happened in can meet that object.
-option(PALLADION_SCCACHE_SHARED "Checkouts share compiled objects" OFF)
+# PALLADION_SHARED_OBJECTS lets checkouts share what they compile. sccache reads the headers for its key, and the
+# compiler would read them again later: a header that changes in between (a checkout, a sync) would file the new text's
+# object under the old text's key, for every checkout to meet. So cmake/sccache-launch hands it one self-contained text.
+option(PALLADION_SHARED_OBJECTS "Checkouts share compiled objects" ON)
 # Compiles reach sccache through cmake/sccache-launch, which sends a niced gate
 # job's compiles to a niced server of their own.
 set(PALLADION_SCCACHE "${PALLADION_INSTALL_BIN}/sccache")
@@ -114,7 +112,7 @@ endif()
 file(RELATIVE_PATH _pld_source_from_binary "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}")
 string(REGEX REPLACE "/$" "" _pld_source_from_binary "${_pld_source_from_binary}")
 set(_pld_sccache_shared "")
-if(PALLADION_SCCACHE_SHARED)
+if(PALLADION_SHARED_OBJECTS)
   set(_pld_sccache_shared
     "PALLADION_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
     "PALLADION_BINARY_DIR=${CMAKE_BINARY_DIR}"
