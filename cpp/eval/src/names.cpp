@@ -102,11 +102,12 @@ class NamesBake {
       return;
     }
     std::atomic<std::size_t> next{0};
-    std::vector<std::jthread> pool;
+    std::vector<std::thread> pool;
     for (std::size_t w = 0; w < workers; ++w)
       pool.emplace_back([&] {
         for (std::size_t i; (i = next.fetch_add(1)) < count;) f(i);
       });
+    for (std::thread& t : pool) t.join();
   }
 
   /// When each name of entry `n` is needed, and so its shots: names whose times touch belong to one.

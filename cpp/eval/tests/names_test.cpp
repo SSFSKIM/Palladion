@@ -258,6 +258,35 @@ TEST(Names, ALeaderEndsOnTheFaceOfWhatIsCut) {
   EXPECT_EQ(shown(s), std::vector<bool>{true});
 }
 
+TEST(Names, ACutFaceIsThatOfTheSmallestBodyThere) {
+  // A cube in a cube, both cut through their middles: the leader of the outer one ends on the frame that is left to it.
+  Turning s(60, {{0, 0, 0}, {0, 0, 0}}, 0);
+  const std::uint32_t inner = s.box(0, 1.2);
+  s.entry().names[1]->places[0]->node = inner;
+  S::NodeKindUnion c;
+  c.Set(S::CutterT{});
+  const std::uint32_t cutter = s.add(std::move(c), 0, "HalfSpace");
+  for (const std::uint32_t n : {s.cube, inner}) {
+    s.pkg->composition->nodes[n]->cut_by = {cutter};
+    s.pkg->composition->nodes[n]->kind.AsSurface()->body = true;
+  }
+  for (const auto& n : s.entry().names) n->places[0]->point = nullptr;
+  const auto b = build(s);
+  ASSERT_TRUE(b && b->container);
+  const auto e = evaluator(*b);
+  const EvaluatedScene now = e->evaluate(e->grid().frame_start(30));
+  const double unit = 9.65 / 20;  // of the plane that they are cut in, in the frame
+  const auto reach = [&](std::size_t n) {
+    const auto [x, y] = value(now, s.names[n].end);
+    return std::max(std::fabs(x), std::fabs(y)) / unit;
+  };
+  EXPECT_EQ(value(now, s.names[0].show)[1], 1);
+  EXPECT_EQ(value(now, s.names[1].show)[1], 1);
+  EXPECT_GT(reach(0), 1.2);
+  EXPECT_LT(reach(0), 2.01);
+  EXPECT_LT(reach(1), 1.2);
+}
+
 TEST(Names, CopiesHideAndAreNamed) {
   Turning s(60, {{0, 0, 2}, {0, 0, 2}, {0, 0, 2}, {0, 0, 2}}, 0);
   s.base(s.cube, P::Visible, constant({0}));

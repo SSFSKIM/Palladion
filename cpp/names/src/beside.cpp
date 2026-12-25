@@ -18,7 +18,8 @@ constexpr double kPast = 20;        // a unit past the area
 constexpr double kTouch = 40;       // a square unit of another's words, and as much again for any touch
 constexpr double kCross = 3;        // a leader over another
 constexpr double kThrough = 4;      // a leader through another's words
-constexpr double kMark = 2;         // words over another's place, or a leader as good as through it
+constexpr double kMark = 2;         // words over another's place
+constexpr double kPointsAt = 3.5;   // a leader as good as through another's place: it seems to be that one's, and no name is better
 constexpr double kByMark = .16;     // that near
 constexpr double kGlide = 1.2;      // from seat to seat on one side no farther than this a name moves over, in sight
 constexpr double kSmall = 3;        // Stand::On: words past their circle, by their half diagonal over its radius
@@ -164,10 +165,14 @@ void beside(const Take& take, Pieces& out) {
               if (through(p, turn, q.words)) c += kThrough;
               if (q.leads && through(q.from, q.turn, box)) c += kThrough;
             }
-            for (std::size_t o = 0; o < n; ++o)
-              if (o != w && shot.words[o].places.size() && (in(box, at[o][t], .06) || (!on && from_line(at[o][t], p, turn) < kByMark && std::hypot(at[o][t][0] - p[0], at[o][t][1] - p[1]) > kByMark)))
-                for (const auto& [a, b] : take.on[o])
-                  if (t >= a && t < b) c += kMark;
+            for (std::size_t o = 0; o < n; ++o) {
+              if (o == w || shot.words[o].places.empty()) continue;
+              const Vec2& x = at[o][t];
+              const bool under = in(box, x, .06), by = !on && from_line(x, p, turn) < kByMark && std::hypot(x[0] - p[0], x[1] - p[1]) > kByMark;
+              if (!under && !by) continue;
+              for (const auto& [a, b] : take.on[o])
+                if (t >= a && t < b) c += by ? kPointsAt : kMark;
+            }
             costs.push_back(c * dt);
           }
           costs.push_back(kNone * dt);

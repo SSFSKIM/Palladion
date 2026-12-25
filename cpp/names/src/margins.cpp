@@ -168,8 +168,9 @@ class Column {
         for (const std::size_t word : {p.a, p.b}) {
           const std::size_t i = stay_of(word, p.at);
           if (i == stays_.size()) continue;
-          const std::size_t rest = std::min(p.at - stays_[i].first, stays_[i].last - p.at);
-          if (rest < least) continue;
+          const std::size_t before = p.at - stays_[i].first, after = stays_[i].last - p.at, rest = std::min(before, after);
+          // At an end of the shot less will do: what the picture stops on has to be right.
+          if (before < (stays_[i].first ? least : least / 2) || after < (stays_[i].last < take_.instants ? least : least / 2)) continue;
           std::size_t serves = 0;
           for (const Pass& q : passes)
             serves += (q.a == word || q.b == word) && std::max(q.at, p.at) - std::min(q.at, p.at) <= about;
