@@ -57,8 +57,8 @@ enum Flag : U { kLight = 1, kFilm = 2, kSpread = 4, kGrade = 8, kWide = 16 };
 constexpr U kBoth = kLight | kFilm;
 
 enum Port : U { kPicturePort, kSourcePort, kFixedPort };
-enum Param : U { kStages, kSpreads, kGrains, kValues, kSeed, kOutput, kVeils, kLook };
-enum Value_ : U { kBloom, kLevel, kHalation, kContrast, kPivot, kSaturation, kShadows, kLights = kShadows + 3, kGrain = kLights + 3, kDither, kExposure, kGlare, kHalfHeight, kValueCount };
+enum Param : U { kStages, kSpreads, kGrains, kValues, kSeed, kOutput, kVeils, kLook, kVeil };  // kVeil: its amount, and the camera's half height
+enum Value_ : U { kBloom, kLevel, kHalation, kContrast, kPivot, kSaturation, kShadows, kLights = kShadows + 3, kGrain = kLights + 3, kDither, kExposure, kValueCount };
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
 void require(bool ok, const std::string& why) {
@@ -404,8 +404,9 @@ void upload(const CpuContext& c, const Shape& s) {
     std::memcpy(c.stream[s.spread].data(), &d, sizeof d);
   }
   if (s.veils) {
-    abi::VeilBlock d = design_veil(c.width, c.height, v[kHalfHeight]);
-    d.amount = v[kGlare], d.look = c.nodes.front()->params[kLook].u;
+    const auto& veil = c.nodes.front()->params[kVeil].f;
+    abi::VeilBlock d = design_veil(c.width, c.height, veil[1]);
+    d.amount = veil[0], d.look = c.nodes.front()->params[kLook].u;
     std::memcpy(c.stream[s.veil_block].data(), &d, sizeof d);
   }
 }
@@ -599,7 +600,7 @@ void register_finish(Registry& r, const std::function<bool(FusedForm&)>& fit) {
               port("fixed", Domain::SrgbEncoded, Structure::PerPixel, Coverage::Overlay, true)};
   k.params = {param("stages", ParamType::U32), param("spreads", ParamType::Bool, true), param("grains", ParamType::Bool, true),
               param("values", ParamType::F32, false, kValueCount), param("seed", ParamType::U32), param("output", ParamType::U32),
-              param("veils", ParamType::Bool, true), param("look", ParamType::U32)};
+              param("veils", ParamType::Bool, true), param("look", ParamType::U32), param("veil", ParamType::F32, false, 2)};
   k.output = fixed(picture);
   k.reach = [](std::span<const Value> v) { return v[kSpreads].u || v[kVeils].u ? 16384u : 0u; };  // it follows from the frame's height, which no parameter holds
   k.entity = EntityRule::Keep;
@@ -629,7 +630,6 @@ NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source
     if (first) {
       v[kExposure] = f.exposure;
       v[kBloom] = f.bloom, v[kLevel] = f.bloom_from, v[kHalation] = f.halation;
-      if (veils) v[kGlare] = f.glare, v[kHalfHeight] = frame.half_height;
       v[kContrast] = f.contrast, v[kPivot] = f.pivot, v[kSaturation] = f.saturation;
       std::ranges::copy(f.shadows, v.begin() + kShadows);
       std::ranges::copy(f.lights, v.begin() + kLights);
@@ -638,7 +638,8 @@ NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source
     if (last && !f.none()) v[kGrain] = f.grain, v[kDither] = 0.9f / float((1u << frame.bits) - 1);
     return b.add(kFinish,
                  {Value::u32(stages), Value::boolean(spreads), Value::boolean(grains), Value::f32s(v), Value::u32(grains ? U(frame.grain_seed ^ frame.grain_seed >> 32) : 0),
-                  Value::u32(last ? U(frame.output) : 0), Value::boolean(veils), Value::u32(veils ? frame.look : 0)},
+                  Value::u32(last ? U(frame.output) : 0), Value::boolean(veils), Value::u32(veils ? frame.look : 0),
+                  Value::f32s(veils ? std::array{f.glare, frame.half_height} : std::array{0.f, 0.f})},
                  {{Input::of(over)}, {(spreads || veils) && source ? Input::of(*source) : Input::absent()}, {last && fixed ? Input::of(*fixed) : Input::absent()}});
   };
   if (!effects) return node(light, kBoth);
