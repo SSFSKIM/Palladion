@@ -220,6 +220,23 @@ def test_each_part_of_a_figure_takes_the_lamp_from_those_behind_it() -> None:
         said.set_light(P.Lamp((3, 3)), casts=said["hand"])  # a place
 
 
+def test_what_throws_a_shadow_lies_on_the_form_of_what_is_seen() -> None:
+    r = _holding()
+    coat = next(m for m in r.get_family() if m.node is not None and m.node.key == "coat")
+
+    def heights() -> list[float]:
+        """How high the coat's form is in its middle, and its ground."""
+        out = []
+        for form in (coat.node.fill_paint.node.form, coat.node.fill_paint.node.ground):
+            (q,), (rows, columns) = form.pieces, form.pieces[0].heights.shape
+            (a, _, _, d, x, y), (w, h) = q.place, q.size
+            out.append(q.low + (q.high - q.low) * q.heights[int((1 - (.8 - y) / (d * h)) * rows), int(-x / (a * w) * columns)] / 65535)
+        return out
+
+    form, ground = as_written(heights, r)
+    assert ground == pytest.approx(form, rel=.03) and ground > .3
+
+
 def test_what_throws_a_shadow_bends_with_the_limb_and_lies_on_what_it_is_moved_before() -> None:
     r = _holding()
     sleeve = next(m for m in r.get_family() if m.node is not None and m.node.key == "sleeve")

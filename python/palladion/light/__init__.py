@@ -481,8 +481,13 @@ class Body:
 
     @functools.cached_property
     def ground(self) -> tuple:
-        """The whole's swell, on which lies what stands before it."""
-        return self.grid, *_numbers(self.whole)
+        """The heights of what is seen of it, on which lies what stands before it."""
+        return self.grid, *_numbers(functools.reduce(self._drawn_on, (k for k, lines in enumerate(self.lines) if self.filled[k] and lines), self.whole))
+
+    def _drawn_on(self, top: np.ndarray, k: int) -> np.ndarray:
+        """Heights over the whole with the k-th shape's before them, where that is."""
+        (own, z, low, high), (x, y) = self.own(k), self.grid.middles()
+        return np.where(self.grid.inside(self.lines[k], self.evenodd[k]), own.seen(low + z * ((high - low) / 65535), x[None, :], y[:, None]), top)
 
     def limbs(self, order: tuple) -> list[list]:
         """For each shape the capsules that throw its shadow, over the drawing as it was lit and by the `order` in which it is painted:
@@ -494,7 +499,6 @@ class Body:
             return known
         out, below = [[] for _ in self.lines], np.zeros((self.grid.rows, self.grid.cols), bool)
         ids, top = [of for of, _ in self.objects], self.whole.astype(np.float64)
-        x, y = self.grid.middles()
         for k in order:
             lines, evenodd, filled, (of, named) = self.lines[k], self.evenodd[k], self.filled[k], self.objects[k]
             if filled and lines:
@@ -505,8 +509,7 @@ class Body:
                     out[k] = [[(a, b, F.DEPTH * max(float(self.grid.seen(floor, np.array(a), np.array(b))), 0), *up) for a, b, _, *up in way] for way in stands]
             if filled and lines:
                 below |= inside
-                own, z, low, high = self.own(k)
-                top = np.where(inside, own.seen(low + z * ((high - low) / 65535), x[None, :], y[:, None]), top)
+                top = self._drawn_on(top, k)
         self.cast[order] = out
         return out
 
@@ -920,7 +923,9 @@ def _cast(core, nodes: list) -> None:
             of, size, (goes, m) = body.thing or (id(body), body.objects[k][0]), _size_of(inner), _goes_with(node)
             m = _paint._through(m, inner)  # from the drawing as it was lit
             box = _box(body.lines[k], m)
-            if id(node) in lit and (others := [t for t in thrown if t.of != of and (t.goes is not goes or _near(box, t.box, (SHADOW_REACH + 1) * t.beside))]):
+            others = [t for t in thrown if t.of != of] if id(node) in lit else []
+            most = SHADOW_REACH * max((t.thick for t in others), default=0)
+            if others := [t for t in others if t.goes is not goes or _near(box, t.box, (most / t.thick + 1) * t.beside)]:
                 paint, reach = node.fill_paint.node, SHADOW_REACH * max(t.thick for t in others) / body.scale * size
                 paint.casters = tuple(t.caster(lies=body.thing is not None or t.of[0] != id(body)) for t in others)
                 paint.shadow = reach, reach * SHADOW_SOFT, reach * SHADOW_LIFT, SHADOW_SPREAD
