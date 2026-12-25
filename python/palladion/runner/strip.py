@@ -77,6 +77,14 @@ def even(first: int, last: int) -> list[int]:
     return [first + (0 if n == 1 else round(k * (last - first) / (n - 1))) for k in range(n)]
 
 
+def drawn_at(size: tuple[int, int]) -> tuple[int, int]:
+    """The size a strip's frames are drawn at: of the output's (none asked for: a preset's, each 16 by 9), the smallest
+    whole part that has the pixels of 960 by 540. A cell is 480 wide, and four times the pixels took three times as long."""
+    w, h = size if all(size) else (1920, 1080)
+    part = max((k for k in range(1, max(w, h) // 480 + 1) if w % k == h % k == 0 and w * h >= k * k * 960 * 540), default=1)
+    return w // part, h // part
+
+
 def caption(frame: int, rate: Fraction, speed: float, before: str = "") -> str:
     tenths = int(frame * 10 / rate)
     moving = f"  {speed:.2f} widths a s" if speed >= .005 else ""  # the picture's face has no slash
@@ -120,7 +128,7 @@ def make(runner, package: Path, out: Path, preset: str, size: tuple[int, int], r
         return False
     frames = even(first, last)
     moves, now = motion.moves(), [caption(f, rate, motion.at(f), f"#{k}  ") for k, f in enumerate(frames, 1)]
-    picture = out / f"{package.stem}.strip.png"
+    picture, size = out / f"{package.stem}.strip.png", drawn_at(size)
     if not runner.sheet_of_parts([(package, runner.package_hash, frames, now)], picture, preset, size, cache=cache):
         return False
     kept, said = out / f"{package.stem}.strip.pldn", out / f"{package.stem}.strip.json"

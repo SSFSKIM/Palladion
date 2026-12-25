@@ -52,6 +52,13 @@ def test_what_stands_under_a_picture():
     assert strip.caption(0, Fraction(60), NAN) == "f0  0:00.0" == strip.caption(0, Fraction(60), .001)
 
 
+def test_a_strip_is_drawn_no_larger_than_its_cells_need():
+    assert strip.drawn_at((0, 0)) == strip.drawn_at((1920, 1080)) == strip.drawn_at((3840, 2160)) == (960, 540)
+    assert strip.drawn_at((1080, 1920)) == (540, 960)
+    assert strip.drawn_at((640, 360)) == (640, 360)  # never larger than was asked for
+    assert strip.drawn_at((1919, 1079)) == (1919, 1079)  # has no part of the same shape
+
+
 class Fake:
     """A runner whose daemon draws everything and says how `motion` goes."""
 
@@ -65,6 +72,7 @@ class Fake:
 
     def sheet_of_parts(self, parts, out, preset, size, *, cache, columns=4, rows=False):
         assert rows == out.name.endswith(".both.png")
+        assert size == (960, 540)
         self.sheets.append((out.name, columns, [(p.name, h, f, labels[0].split("  ")[0]) for p, h, f, labels in parts]))
         out.write_text("")
         return True
