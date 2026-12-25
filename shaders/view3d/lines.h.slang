@@ -13,6 +13,8 @@ struct LinesHead {
     float2 middle;       // of the view, px
     uint perspective, moves;  // `moves`: the camera is not where it was at another step
     float2 size;         // of the view, px
+    uint lies, liesAt;   // how many points, at one step, are looked at for what they lie on, and which those are
+    uint pad[2];
 };
 struct LineCamera {
     float4 view[3], back[3];  // from the scene, from its origin on, to what the camera sees (x to the right, y down, z ahead), and back
@@ -32,6 +34,7 @@ struct LineDraw {
     float width;      // px, or units of its space
     float most, blur;
     uint shown;       // 1: shown as it is, else light
+    uint lies, pad[3];  // where its points begin among those that are looked at for what they lie on; kNone: they aren't
 };
 struct LineStep {
     float4 space[3];    // from where its rows are counted from to what the camera sees; of copies from where their matrices lead to

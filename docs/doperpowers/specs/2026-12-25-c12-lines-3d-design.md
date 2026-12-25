@@ -21,7 +21,8 @@ enum LineWidth : ubyte {
 /// column's kind mixes two samples: a Color in the encoded values, a Light in linear light; the node's own multiplies after.
 /// One narrower than a pixel is a pixel wide, its light and its cover spread over that (root I4).
 /// Where two cross, the nearer piece lies over the farther by where the middles of the two are, so a long straight line that
-/// others pass behind and before takes several rows.
+/// others pass behind and before takes several rows. Where the two touch in space, as lines of one plane
+/// do, the later in the scene lies over the earlier; of one node, the later row.
 ///
 /// DisplayReferred, it is a drawing: StrokeColor times StrokeOpacity is what is shown, no light, look or haze on it. Else it is
 /// light of its own, Emission; with a BaseColor over 0 it is lit too, as a round thread. StrokeWidth, Opacity, TrimStart to
@@ -76,6 +77,8 @@ Each piece is drawn once for a shutter step's whole part of the shutter, as one 
 - **What a line is thinner than a pixel**, light has less of at each place, as a lens spreads it before the film; what is shown has fewer places.
 
 **Evenly in space.** Between two rows a share of the line, a colour and a light go evenly in space and not in the picture, which shows the farther half of a line shorter: so a line's tip stands where a thing at the same share stands, two rows are enough for a straight line behind and before solids, and only lines that pass before and behind each other need more. What of a piece lies behind the camera counts for nothing of its length.
+
+**Which lies over which.** The pieces are drawn from the farthest to the nearest, by their middles. That says nothing of lines that touch: axes, their ticks and a grid on one plane, a curve drawn on it. There the later in the scene lies over the earlier, as in a flat drawing: a piece that lies on one of an earlier line, or crosses it at the same depth as far as a pixel can tell, counts as no farther than that piece, and of two that count the same the later is drawn later (`linesLying`, `linesOver`). It is looked at three times, so a curve may lie on a tick that lies on an axis that lies on a grid; for 4,096 points a step, of the nodes with the fewest rows; in a crowd of more nobody sees it.
 
 **Places far from 0** are kept from where their table counts them (`RowAsk::counted`), so a line a million units away has the same bits after the point as one at 0.
 

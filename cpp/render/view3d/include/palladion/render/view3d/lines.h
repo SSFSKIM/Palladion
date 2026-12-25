@@ -25,6 +25,9 @@ namespace palladion::render::view3d {
 inline constexpr char kLines[] = "engine.lines", kLinesForm[] = "lines.v1";
 /// The most points that one frame's lines may have, a step.
 inline constexpr std::uint32_t kMostLinePoints = 1u << 20;
+/// Of two lines that lie on each other or cross at one depth the later in the scene lies over the earlier. That is looked at for
+/// the pieces of so many points a step, of the nodes with the fewest; the others go by how far away their middles are.
+inline constexpr std::uint32_t kMostLyingPoints = 4096;
 
 namespace abi {
 struct LinesHead {
@@ -33,6 +36,7 @@ struct LinesHead {
   float middle[2];
   std::uint32_t perspective, moves;
   float size[2];
+  std::uint32_t lies, lies_at, pad[2];
 };
 struct LineCamera {
   float view[3][4], back[3][4];
@@ -46,7 +50,7 @@ struct LineDraw {
   std::uint32_t first, count, rows, flags;
   float color[4];
   float width, most, blur;
-  std::uint32_t shown;
+  std::uint32_t shown, lies, pad[3];
 };
 struct LineStep {
   float space[3][4], below[3][4];
@@ -58,11 +62,11 @@ struct LinesPush {
   std::uint32_t base, end, level, words;
 };
 struct LinesSort {
-  std::uint64_t head, from, to, counts;
+  std::uint64_t head, from, to, counts, lying;
   std::uint32_t base, end, level, round;
 };
-static_assert(sizeof(LinesSort) == 48);
-static_assert(sizeof(LinesHead) == 64 && sizeof(LineCamera) == 112 && sizeof(LineDraw) == 144 && sizeof(LineStep) == 112 && sizeof(LinesPush) == 48);
+static_assert(sizeof(LinesSort) == 56);
+static_assert(sizeof(LinesHead) == 80 && sizeof(LineCamera) == 112 && sizeof(LineDraw) == 160 && sizeof(LineStep) == 112 && sizeof(LinesPush) == 48);
 inline constexpr std::uint32_t kLinePointWords = 18, kLineSlidWords = 10;  // LinePoint, LineSlid
 inline constexpr std::uint32_t kLineDots = 1, kLineClosed = 2, kLineCovers = 4, kLineSpace = 8, kLineLit = 16, kLineEncoded = 32, kLineAlpha = 64, kLineCapFrom = 8;
 /// lines_draw.slang's.
@@ -87,6 +91,7 @@ struct ViewLines {
   };
   std::vector<Draw> draws;               // in the scene's order
   std::vector<abi::LineStep> places;     // draw after draw, each at every step
+  std::vector<std::uint32_t> lies;       // the points that are looked at for what they lie on, in the scene's order
   std::vector<std::shared_ptr<const eval::RowWork>> works;  // each once
   std::uint32_t points() const { return head.points * head.steps; }
   std::uint32_t words() const { return head.points_at; }  // what the processor says of them, before the points

@@ -8399,7 +8399,8 @@ def CopiesEnd(builder):
 # column's kind mixes two samples: a Color in the encoded values, a Light in linear light; the node's own multiplies after.
 # One narrower than a pixel is a pixel wide, its light and its cover spread over that (root I4).
 # Where two cross, the nearer piece lies over the farther by where the middles of the two are, so a long straight line that
-# others pass behind and before takes several rows.
+# others pass behind and before takes several rows. Where the two touch in space, as lines of one plane
+# do, the later in the scene lies over the earlier; of one node, the later row.
 #
 # DisplayReferred, it is a drawing: StrokeColor times StrokeOpacity is what is shown, no light, look or haze on it. Else it is
 # light of its own, Emission; with a BaseColor over 0 it is lit too, as a round thread. StrokeWidth, Opacity, TrimStart to

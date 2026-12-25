@@ -6,7 +6,8 @@
 // together. linesSlide: a line that runs along itself shows at one place of the picture one stretch of itself after another,
 // so each point looks where its line stands on the point's cross-section at the opening and at the close.
 //
-// linesCount, linesTotal and linesPlace, twice: the pieces in the order that they are drawn in, what is farther first.
+// linesLying and linesOver: how near each piece counts as, where it lies on an earlier line. linesCount, linesTotal and
+// linesPlace, twice: the pieces in the order that they are drawn in, what is farther first.
 #include "../tier1/half16.slang"
 #include "lines.h.slang"
 struct Sum { uint arc[2], first, last; };  // `first`: one more than the last point so far that begins a line; `last`: the next that ends one
@@ -18,13 +19,16 @@ struct Push {
     uint base, end;   // of groups
     uint level, words;
 };
+// A piece in the picture, and which line it is of; kNone where there is none.
+struct Lying { float a[2], b[2]; float za, zb, half; uint line; };
 struct SortPush {
     LinesHead* head;
     uint2* from;      // a key and a point of its step
     uint2* to;
     uint* counts;     // of each step, of each digit, of each block of keys; and the sums of blocks of those
+    Lying* lying;     // of each step; and then twice how near they count as
     uint base, end;
-    uint level;       // linesTotal's
+    uint level;       // linesTotal's; and how often linesOver has looked
     uint round;
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
@@ -396,6 +400,85 @@ void linesSlide(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     lineSlid(h)[i] = o;
 }
 
+// ---- the piece from a point on
+bool starts(LinesHead* h, uint i, out uint next) {
+    const LinePoint p = linePoints(h)[i];
+    const LineSlid s = lineSlid(h)[i];
+    next = p.last == p.first ? i : i < p.last ? i + 1u : p.first;
+    return !(p.width < 0.0 || s.whole[0] < 0.0 || (i == p.last && !lineRound(s) && p.last != p.first));
+}
+float middle(LinesHead* h, uint i, uint next) { return 0.5 * (linePoints(h)[i].pm[2] + linePoints(h)[next].pm[2]); }
+
+// ---- of two lines at one depth the later in the scene lies over the earlier
+// A piece that lies on an earlier line, or crosses it where both are as far away, counts as no farther than the piece of that
+// one: with the same key the later comes after it. Each time linesOver looks, it sees one more line that lies on another.
+float* counted(uint which) { return (float*)(gSort.lying + gSort.head->lies * gSort.head->steps) + which * gSort.head->lies * gSort.head->steps; }
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void linesLying(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    LinesHead* h = gSort.head;
+    const uint group = gSort.base + gid.y * kFold + gid.x, k = 64u * group + lane;
+    if (group >= gSort.end || k >= h->lies * h->steps) return;
+    const uint step = k / h->lies, i = step * h->points + ((uint*)h)[h->liesAt + k % h->lies];
+    Lying o = {{0.0, 0.0}, {0.0, 0.0}, 0.0, 0.0, 0.0, kNone};
+    float z = 1e30;
+    uint next;
+    if (starts(h, i, next)) {
+        const LinePoint p = linePoints(h)[i], q = linePoints(h)[next];
+        const float from = lineCameras(h)[step].near;
+        float3 a = v3(p.pm), b = v3(q.pm);
+        z = middle(h, i, next);
+        if (max(a.z, b.z) > from) {
+            if (a.z < from) a = lerp(b, a, (b.z - from) / (b.z - a.z));
+            if (b.z < from) b = lerp(a, b, (a.z - from) / (a.z - b.z));
+            const float2 A = pixelOf(h, a), B = pixelOf(h, b);
+            o = {{A.x, A.y}, {B.x, B.y}, a.z, b.z, 0.5 * max(max(p.width, q.width), 1.0), p.first};
+        }
+    }
+    gSort.lying[k] = o, counted(0u)[k] = z;
+}
+
+// Whether two pieces touch in space where they do in the picture: at the crossing, or where one of them ends.
+bool touch(LinesHead* h, Lying a, Lying b) {
+    const float reach = a.half + b.half + 0.5;
+    const float2 a0 = v2(a.a), a1 = v2(a.b), b0 = v2(b.a), b1 = v2(b.b);
+    if (any(max(a0, a1) + reach < min(b0, b1)) || any(max(b0, b1) + reach < min(a0, a1))) return false;
+    const float2 u = a1 - a0, v = b1 - b0, w = b0 - a0;
+    const float uu = max(dot(u, u), 1e-12), vv = max(dot(v, v), 1e-12), c = u.x * v.y - u.y * v.x;
+    const float slope = max(abs(a.zb - a.za) / max(sqrt(uu), 1.0), abs(b.zb - b.za) / max(sqrt(vv), 1.0));  // so much is told by a pixel
+    const float2 at[5] = {
+        abs(c) > 1e-6 * sqrt(uu * vv) ? saturate(float2(w.x * v.y - w.y * v.x, w.x * u.y - w.y * u.x) / c) : float2(0.0),
+        float2(0.0, saturate(dot(a0 - b0, v) / vv)), float2(1.0, saturate(dot(a1 - b0, v) / vv)),
+        float2(saturate(dot(b0 - a0, u) / uu), 0.0), float2(saturate(dot(b1 - a0, u) / uu), 1.0),
+    };
+    [ForceUnroll] for (uint k = 0; k < 5u; ++k) {
+        const float far = distance(a0 + at[k].x * u, b0 + at[k].y * v);
+        const float za = lerp(a.za, a.zb, inSpace(h, at[k].x, a.za, a.zb)), zb = lerp(b.za, b.zb, inSpace(h, at[k].y, b.za, b.zb));
+        if (far < reach && abs(za - zb) <= 1e-4 * za + far * slope) return true;
+    }
+    return false;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void linesOver(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    LinesHead* h = gSort.head;
+    const uint group = gSort.base + gid.y * kFold + gid.x, k = 64u * group + lane, n = h->lies;
+    if (group >= gSort.end || k >= n * h->steps) return;
+    const uint own = k % n, from = k - own;
+    float* was = counted(gSort.level & 1u);
+    const Lying b = gSort.lying[k];
+    float z = was[k];
+    if (b.line != kNone)
+        for (uint j = from; j < k; ++j) {
+            if (was[j] >= z) continue;  // it is drawn before this one already
+            const Lying a = gSort.lying[j];
+            if (a.line != kNone && a.line != b.line && touch(h, a, b)) z = was[j];
+        }
+    counted(1u - (gSort.level & 1u))[k] = z;
+}
+
 // ---- what is nearer lies over what is farther
 // Each step's pieces by how far away their middles are, those as far by their place, and what isn't there last: digits of 8 bits
 // from the lowest on, of which each block of keys counts its own, all counts are added up, and each key goes to its place.
@@ -403,12 +486,12 @@ static const uint kKeys = 512;  // of a block
 uint keyBlocks() { return (gSort.head->points + kKeys - 1u) / kKeys; }
 uint keyOf(uint i) {
     LinesHead* h = gSort.head;
-    const LinePoint p = linePoints(h)[i];
-    const LineSlid s = lineSlid(h)[i];
-    if (p.width < 0.0 || s.whole[0] < 0.0 || (i == p.last && !lineRound(s) && p.last != p.first)) return 0xFFFFu;
-    const uint next = p.last == p.first ? i : i < p.last ? i + 1u : p.first;
-    const float near = lineCameras(h)[i / h->points].near, z = 0.5 * (p.pm[2] + linePoints(h)[next].pm[2]);
-    return 0xFFFEu - min(z > near ? (asuint(z) - asuint(near)) >> 12 : 0u, 0xFFFEu);  // 2048 of them each time it is twice as far, up to 2^32 times the nearest
+    uint next;
+    if (!starts(h, i, next)) return 0xFFFFu;
+    const uint step = i / h->points, d = lineSlid(h)[i].draw & ~LINE_ROUND, lies = lineDraws(h)[d].lies;
+    const float from = lineCameras(h)[step].near;
+    const float z = lies == kNone ? middle(h, i, next) : counted(1u)[step * h->lies + lies + i % h->points - lineDraws(h)[d].first];
+    return 0xFFFEu - min(z > from ? (asuint(z) - asuint(from)) >> 12 : 0u, 0xFFFEu);  // 2048 of them each time it is twice as far, up to 2^32 times the nearest
 }
 groupshared uint digits[256];
 
