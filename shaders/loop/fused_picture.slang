@@ -94,7 +94,7 @@ struct ComposedWide : IPicture {
     float3 valueAt(uint2 xy) { return float3(0); }  // no conversion to 10 bits asks for it
     float3 encodedAt(uint2 xy) { return outputValue(output, composedAt(xy)); }
 };
-#ifdef FUSED_SHADED
+#if defined(FUSED_SHADED) || !defined(FUSED_RASTER)
 // Shading waits for memory again and again, and its cost differs from pixel to pixel: a thread for each pixel of a square
 // does it, where a thread for each block of the output would shade the block's texels one after another. The group keeps
 // what the conversion takes of the picture, valueAt for 8 bits or encodedAt for 10, and then packs the blocks.
@@ -113,6 +113,8 @@ struct ShadedPicture : IPicture {
     float3 valueAt(uint2 xy) { return kept(xy); }
     float3 encodedAt(uint2 xy) { return kept(xy); }
 };
+#endif
+#ifdef FUSED_SHADED
 // The square of a group, counted from the chunk's first row; `at` is the thread's place in it. No output reads past the
 // picture's own last column and row.
 ShadedPicture shadedSquare<let AS : int>(uint2 group, uint2 at) {
@@ -124,6 +126,46 @@ ShadedPicture shadedSquare<let AS : int>(uint2 group, uint2 at) {
     }
     GroupMemoryBarrierWithGroupSync();
     const ShadedPicture picture = { origin };
+    return picture;
+}
+#endif
+
+#ifndef FUSED_RASTER
+// The same over a stored view, whose pixels at the scene's edges take the look more than once (square_places.slang).
+#include "../regions/square_places.slang"
+struct StoredSquare<let AS : int> : ISquare {
+    uint2 origin;
+    View view() { const View v = { g.samples, g.records, g.flags & HAS_VIEW, g.ow, g.s, g.edge }; return v; }
+    OverlayRec over(uint2 at) {
+        uint4 overlay = uint4(0u);
+        if ((g.flags & HAS_OVERLAY) != 0u) overlay = overlayRecord(g.overlay, g.overlayTiles, origin + at, low(g.extent));
+        return unpackOverlay(overlay);
+    }
+    void keep(uint2 at, float3 linear) { groupPicture[SQUARE * at.y + at.x] = AS == TEN_BITS ? encodedValue(linear) : finalValue(linear); }
+    int pixel(uint2 at, out Parts light) {
+        light = { float4(0), float4(0) };
+        const uint2 xy = origin + at;
+        if (any(xy >= source()) || xy.y >= 2u * (low(g.chunk) + high(g.chunk))) return DONE;
+        const OverlayRec ov = over(at);
+        if (ov.a == 1.0) {
+            keep(at, srgbDecode(ov.o));
+            return DONE;
+        }
+        StoredPlaces stored;
+        const Mean mean = stepMean(view(), xy, sampleShares(ov), stored);
+        light = mean.p;
+        return nearEnough(mean, 1.0) ? ONE : APART;
+    }
+    Parts place(uint2 at, uint j, out float share) {
+        const StoredPlaces stored = { g.samples + 4u * (g.edge.Load(int3(origin + at, 0)) - 1u) };
+        return shareOf(stored, j, sampleShares(over(at)), share);
+    }
+    void join(uint2 at, float3 picture) { keep(at, underOverlay(picture, over(at))); }
+};
+ShadedPicture storedSquare<let AS : int>(uint2 group, uint2 at, uint i) {
+    const StoredSquare<AS> square = { uint2(SQUARE * group.x, 2u * low(g.chunk) + SQUARE * group.y) };
+    bySquare(square, at, i);
+    const ShadedPicture picture = { square.origin };
     return picture;
 }
 #endif

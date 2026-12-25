@@ -572,6 +572,7 @@ TEST(RegionsGpu, LightIsSeenAtTheCoverItWasSentAt) {
     EXPECT_FLOAT_EQ(red(plain, 5, 12), .75f);  // 2 (1 + 2 / 16) / (1 + 2)
     EXPECT_NEAR(red(kept, 5, 12), .5f, 1e-3f);  // half of 4 (1 + 4 / 16) / (1 + 4), by a C in halves
     EXPECT_EQ(plain.picture[9 * width + 5], kept.picture[9 * width + 5]);
+    EXPECT_NEAR(red(plain, 5, 9), .39394f, 1e-5f);  // .75 at four places, three of them alike, under a quarter of black
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }
