@@ -31,7 +31,7 @@ import numpy as np
 from palladion.core import meshes
 from palladion.core.properties import UNSET
 from palladion.core.timing import site_of
-from palladion.expr import Expr, Op, call_site, lift, maximum, param, read, trace
+from palladion.expr import Expr, Op, call_site, lift, maximum, param, read, reads_in, time, trace
 from palladion.ir import schema_fb as fb
 
 P = fb.PropertyId
@@ -420,6 +420,41 @@ class DeferredClip(Clip):
                     additive=self.additive, release=self.release, site=self.site, **fields)
 
 
+class OwnTime:
+    """`Node.shown_frame` or `Node.own_time`: one expression of the time around the node, or None. It is kept among the
+    node's own attributes by its name, so that what passes over the expressions a node holds meets it there."""
+
+    def __init__(self, of: Callable, what: str):
+        self.of, self.what = of, what  # what a function is given, and what that is
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, node, owner=None):
+        return self if node is None else vars(node).get(self.name)
+
+    def __set__(self, node, value):
+        what = f"{node.type_name}.{self.name}"
+        if value is None:
+            vars(node).pop(self.name, None)
+            return
+        if callable(value) and not isinstance(value, Expr):
+            value = value(self.of())
+        if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating, Expr)):
+            raise TypeError(f"{what} is a number, an expression, or a function of {self.what} that gives one, not "
+                            f"{type(value).__name__}")
+        e = lift(value)
+        if e.type != fb.ExprType.F64:
+            raise TypeError(f"{what} is a number, not a condition: `where(condition, 1, 0)` makes one of it")
+        if e.op == Op.Const and not math.isfinite(e.value):
+            raise ValueError(f"{what} is a finite number, not {e.value}")
+        for r in reads_in([e]):
+            if r.captured:
+                raise ValueError(f"{what} reads {r!r}, which is taken once, at the start of a clip: this is worked out at "
+                                 "every frame and no clip holds it. Read it as it is, without `captured=True`")
+        vars(node)[self.name] = e
+
+
 def _copied_value(v):
     """`v` with its containers and arrays new, nested ones included; anything else
     (an Expr, a number, a frozen style, a node it names) shared."""
@@ -627,6 +662,22 @@ class Node:
                 return k
         self.order_by = (*self.order_by, entry)
         return len(self.order_by)
+
+    # -- time of its own (package.fbs Node.shown_frame, Node.own_time) ----------------------
+    # The frame at whose moment the node and all it holds are worked out, of the number of the frame: a drawing on twos is
+    # `n.shown_frame = lambda k: 2 * floor(k / 2)`. It holds still through a shutter, and the camera moves past it.
+    shown_frame = OwnTime(param, "the number of the frame")
+    # The seconds at which they are, of the time around the node: `n.own_time = lambda t: t - .4` is .4 s late.
+    # It shows then what it would show at that time: its own place, turn, size, paint and presence too, its clips, and what
+    # it reads. What reads it from outside gets what is drawn. With both, the frame is taken first. In one another, the
+    # innermost `shown_frame` counts, and the `own_time`s go one through the other. A time that depends on itself the
+    # build refuses (`EXPR_READ_CYCLE`), and one that is no number (`OWN_TIME_INVALID`).
+    own_time = OwnTime(time, "the time in seconds")
+
+    def keeps_time(self) -> bool:
+        """Whether it has time of its own."""
+        own = vars(self)
+        return "own_time" in own or "shown_frame" in own
 
     # -- as an item of a layout container (C3 V8) ------------------------------------
     # What the node states as an item of its parent flex or grid container (package.fbs
@@ -1062,14 +1113,15 @@ class Dash:
 
 SPREADS = {"pad": fb.Spread.Pad, "reflect": fb.Spread.Reflect, "repeat": fb.Spread.Repeat}
 MIXES = {"oklab": fb.Interpolation.OkLab, "srgb": fb.Interpolation.Encoded, "linear": fb.Interpolation.Linear}
-UNITS = {"user": fb.PaintUnit.User, "box": fb.PaintUnit.Box}
+UNITS = {"user": fb.PaintUnit.User, "box": fb.PaintUnit.Box, "rest": fb.PaintUnit.Rest}
 
 
 @dataclass(frozen=True)
 class PaintUse:
     """A use of a gradient, a SoftPicture or an ImagePaint as a path's fill or stroke (package.fbs PaintUse): `node`
-    lies in the user's box (`unit="box"`: (0, 0) to (1, 1), from its lowest x and y) or in its own coordinates, after
-    `place`, six numbers as `Affine2d` has them, or a function of the user that gives them as the package is written."""
+    lies in the user's box (`unit="box"`: (0, 0) to (1, 1), from its lowest x and y), in its own coordinates, or in those of its
+    drawing at rest, bent with it (`unit="rest"`, by its `rest`), after `place`, six numbers as `Affine2d` has them, or a function
+    of the user that gives them as the package is written."""
 
     node: Node
     place: tuple[float, ...] | Callable | None = None
@@ -1079,7 +1131,7 @@ class PaintUse:
         if not isinstance(self.node, _Paint):
             raise TypeError(f"a paint is a gradient, a SoftPicture, an ImagePaint or a FormPaint, not {type(self.node).__name__}")
         if self.unit not in UNITS:
-            raise ValueError(f'unit is "user" or "box", not {self.unit!r}')
+            raise ValueError(f'unit is "user", "box" or "rest", not {self.unit!r}')
         if not (self.place is None or callable(self.place)):
             object.__setattr__(self, "place", self._six(self.place))
 
@@ -1156,7 +1208,7 @@ class _Gradient(_Paint):
 
     def named(self) -> list[Node]:
         stops = self.stop_list()
-        return [] if stops is None else [stops, *stops.children]
+        return [*(() if stops is None else (stops, *stops.children)), *(() if self.grain is None else (self.grain.node,))]
 
 
 class LinearGradient(_Gradient):
@@ -1186,14 +1238,21 @@ class SoftPicture(_Paint):
 class ImagePaint(_Paint):
     """An image as a paint, from (0, 0) to (1, 1) of its own space, upright: `pixels` is height by width by 4, 8 bits
     of encoded sRGB and straight alpha, the first row the top one. `wrap`: what lies past its edges across and along, two
-    of SPREADS; its translation, angle and scale move it before a use's place."""
+    of SPREADS; its translation, angle and scale move it before a use's place. `footage` (`core/footage.py`): the video
+    whose frame it shows instead of `pixels`, which are None then."""
 
     KIND = fb.NodeKind.ImagePaint
+    NAMES = ("footage",)
 
     def __init__(self, pixels, *children: Node, pixelated: bool = False, tinted: bool = False,
-                 wrap: tuple[str, str] = ("pad", "pad"), **kw):
+                 wrap: tuple[str, str] = ("pad", "pad"), footage: Node | None = None, **kw):
         super().__init__(*children, **kw)
-        self.wrap = tuple(SPREADS[w] for w in wrap)
+        self.wrap, self.footage = tuple(SPREADS[w] for w in wrap), footage
+        if footage is not None:
+            if pixels is not None:
+                raise ValueError("a paint shows an image or a video, one of the two")
+            self.pixels, self.pixelated, self.tinted = None, bool(pixelated), bool(tinted)
+            return
         pixels = np.asarray(pixels)
         if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 4 or not pixels.size:
             raise ValueError(f"an image is height by width by 4 bytes, not {pixels.shape} of {pixels.dtype}")
@@ -1281,6 +1340,10 @@ class FormLight(Node):
         self.on_base = on_base
         self.lamp, self.ends, self.cut, self.rim, self.grain, self.add_, self.mix = lamp, ends, cut, rim, grain, add, MIXES[mix]
 
+    def named(self) -> list[Node]:
+        """Its lamp and all its stops: one of no opacity is where the light ends."""
+        return [self.lamp, *(n for c in self.children if isinstance(c, StopList) for n in (c, *c.children))]
+
 
 class Edge(_Paint):
     """How a path's fill ends at its outline (package.fbs Edge): `soft` wide, by its EdgePlace children, its colours those of its
@@ -1295,12 +1358,53 @@ class Edge(_Paint):
         super().__init__(*children, **kw)
         self.grain, self.ends, self.mix = grain, ends, MIXES[mix]
 
+    def named(self) -> list[Node]:
+        """Its places, its colours, one of which may let all through, and its grain."""
+        return [*(m for c in self.children for m in (c, *c.children)), *super().named()]
+
 
 class EdgePlace(Node):
     """A place of the Edge it lies under: its translation, in the coordinates of the path, and `soft`, a share of the edge's."""
 
     KIND = fb.NodeKind.EdgePlace
     soft = Prop(P.EdgeSoftness, 1)
+
+
+def _term(k: int, rows: int, matrix, values, whose: str = "path", what: str = "points") -> tuple[np.ndarray, tuple[Expr, ...]]:
+    """One term of a sum (package.fbs LinearTerm): its matrix, a row for each of the `rows` points, and its values."""
+    m = np.asarray(matrix)
+    m = _array(m, np.float32 if m.dtype == np.float32 else np.float64, f"term {k}'s matrix")
+    if m.ndim != 2 or m.shape[0] != rows:
+        raise ValueError(f"term {k}'s matrix has shape {m.shape}; it has one row for each of the {whose}'s {rows} {what}")
+    if not np.all(np.isfinite(m)):
+        raise ValueError(f"term {k}'s matrix holds a number that is not finite")
+    pairs = [tuple(v) for v in values]
+    if len(pairs) != m.shape[1] or any(len(v) != 2 for v in pairs):
+        raise ValueError(f"term {k} has {m.shape[1]} columns: give it one (x, y) for each, not {len(pairs)}")
+    return m, tuple(lift(c) for v in pairs for c in v)
+
+
+class RestMesh(_Paint):
+    """Where a drawing's points lie at rest (package.fbs RestMesh), for paints whose unit is "rest": `places` the corners at rest
+    (n x 2) and `triangles`, three corners each, of which the later counts where two lie over one another; `terms` give the corners
+    now, in the coordinates of the paths that name it (`_Path2D.rest`), as a LinearPath's give its points."""
+
+    KIND = fb.NodeKind.RestMesh
+
+    def __init__(self, places, triangles, terms, *children: Node, **kw):
+        super().__init__(*children, **kw)
+        self.places = _array(places, np.float32, "places").reshape(-1, 2)
+        self.triangles = _array(triangles, np.uint32, "triangles").reshape(-1, 3)
+        if not len(self.triangles) or not np.all(np.isfinite(self.places)) or self.triangles.max() >= len(self.places):
+            raise ValueError("a net at rest is finite places and triangles between them, one at least")
+        self.terms = tuple(_term(k, len(self.places), *t, "net", "corners") for k, t in enumerate(terms))
+        if not self.terms:
+            raise ValueError("a net's corners are somewhere now: give the terms that say where")
+
+    @property
+    def points(self) -> tuple[Expr, ...]:
+        """The expressions its corners are computed from."""
+        return tuple(v for _, values in self.terms for v in values)
 
 
 class _Path2D(_Shape):
@@ -1312,10 +1416,12 @@ class _Path2D(_Shape):
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
     dash_offset = Prop(P.DashOffset, 1)
-    NAMES = ("fill_paint", "stroke_paint", "edge")
+    NAMES = ("fill_paint", "stroke_paint", "rest", "edge")
     # What paints it in place of its fill_color and its stroke_color.
     fill_paint: PaintUse | None = None
     stroke_paint: PaintUse | None = None
+    # Where its points lay before they were bent, for paints whose unit is "rest".
+    rest: RestMesh | None = None
     edge: Edge | None = None  # of its fill
 
     def __init__(self, *children: Node, fill_rule: str = "nonzero", join: str = "miter", cap: str = "butt",
@@ -1421,27 +1527,17 @@ class LinearPath(_Path2D):
     `pieces`, where the outline's curves were cut into shorter ones: how many each became, in drawing order, the pieces
     equal parts of the curve's parameter; what counts curves (a trim or a dash by proportion) counts the ones before."""
 
-    def __init__(self, verbs, terms, *children: Node, pieces: Sequence[int] | None = None, **kw):
+    widths: np.ndarray | None = None  # as a `Path`'s
+
+    def __init__(self, verbs, terms, *children: Node, pieces: Sequence[int] | None = None, widths=None, **kw):
         super().__init__(*children, **kw)
+        self.widths = None if widths is None else _array(widths, np.float32, "widths")
         self.verbs = _path_verbs(verbs)
         rows = _points_used(self.verbs)
-        self.terms = tuple(self._term(k, rows, *t) for k, t in enumerate(terms))
+        self.terms = tuple(_term(k, rows, *t) for k, t in enumerate(terms))
         if rows and not self.terms:
             raise ValueError(f"the verbs consume {rows} points, and no term gives them")
         self.pieces = None if pieces is None else self._cuts(pieces)
-
-    @staticmethod
-    def _term(k: int, rows: int, matrix, values) -> tuple[np.ndarray, tuple[Expr, ...]]:
-        m = np.asarray(matrix)
-        m = _array(m, np.float32 if m.dtype == np.float32 else np.float64, f"term {k}'s matrix")
-        if m.ndim != 2 or m.shape[0] != rows:
-            raise ValueError(f"term {k}'s matrix has shape {m.shape}; it has one row for each of the path's {rows} points")
-        if not np.all(np.isfinite(m)):
-            raise ValueError(f"term {k}'s matrix holds a number that is not finite")
-        pairs = [tuple(v) for v in values]
-        if len(pairs) != m.shape[1] or any(len(v) != 2 for v in pairs):
-            raise ValueError(f"term {k} has {m.shape[1]} columns: give it one (x, y) for each, not {len(pairs)}")
-        return m, tuple(lift(c) for v in pairs for c in v)
 
     def _cuts(self, pieces) -> np.ndarray:
         out = _array(pieces, np.uint32, "pieces").reshape(-1)

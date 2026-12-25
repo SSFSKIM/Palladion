@@ -200,6 +200,7 @@ struct Clock {
   std::uint64_t above_at = 0;  // the advance of the last Opacity or Visible step on the view group or above
   std::vector<std::uint64_t> local_at;  // by owned place (D6): the advance in which a property step of the node last ran
   std::vector<std::uint64_t> content_at;  // by picture_slot: the advance in which the node's Content step last ran
+  std::vector<ir::Hash> footage;  // by place in Impl::footage: the picture that the last frame showed
   std::vector<ir::Hash> identity;  // by geometry_slot: the geometry memo's key of the scene's current path, or zero
   /// By geometry_slot: the geometry step (its place in Impl::order, plus one) that the memo's gate last ran past, and
   /// the advance it ran in; 0 for none. Its path has no key while that step keeps running past the memo. Once the path
@@ -219,7 +220,7 @@ struct Clock {
 };
 
 /// The geometry memo's key of the step's path at instant t (worker.cpp), its live reads taken first by the caller.
-ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step, std::int64_t t);
+ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step);
 
 /// What the worker lends one frame's writer.
 struct FrameContext {
@@ -302,6 +303,8 @@ class Writer {
   bool cards_finite() const { return cards_finite_; }  // the same of the draws on cards
   /// Whether every value of an effect is a finite number.
   bool effects_finite() const { return effects_finite_; }
+  /// The name of a number of the scene's finish that is none at the frame's start, or nothing.
+  const std::string& finish_fault() const { return finish_fault_; }
 
  private:
   static constexpr std::size_t kResident = std::size_t(-1);  // a scene index: the resident scene
@@ -335,6 +338,9 @@ class Writer {
   template <class Emit, class Apart>
   void paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit, Apart&& apart) const;
   bool stands_apart(std::uint32_t i) const { return ctx_.stand && ctx_.stand->apart(i); }
+  /// Whether something may be fixed to the frame, and whether a draw of `entity` is: it may lie over the finish.
+  bool fixes() const { return !e_.fixed_entity.empty() || (ctx_.stand && !e_.fixes_entity.empty()); }
+  bool fixed(std::uint32_t entity) const { return ctx_.stand ? ctx_.stand->fixed(entity) : e_.fixed(entity); }
   /// Where each mover placed at this step goes (D6), in the order they are drawn: by segment and gap, then by key
   /// and node, as paint() sorts those side by side.
   struct Insert {
@@ -619,6 +625,7 @@ class Writer {
   std::vector<CameraStep> camera_steps_;
   bool shows3_ = false;  // a 3D draw, a card or a density
   float exposure_ = 0;
+  Vec3 background_{};  // the first step's, as the exposure is
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening
   bool effects_finite_ = true;
   struct Sky3 {
@@ -626,6 +633,17 @@ class Writer {
     Vec3d at;
   };
   std::vector<Sky3> sky3_;  // by step, of a frame whose camera sees one
+  std::optional<eval::FinishNumbers> finish_;  // at the opening
+  std::string finish_fault_;
+  std::vector<std::pair<std::uint32_t, Hash>> footage_;  // at the opening too: each Footage node, and its picture there
+  /// Has what shows a Footage written again where the picture of this opening is not the last frame's.
+  void footage_moved();
+  /// The image that `g` paints with: of one that is footage the picture of the frame's opening, whatever the step.
+  const Hash& shown(const eval::EvaluatedPaint& g) const {
+    for (const auto& [node, picture] : footage_)
+      if (node == g.footage) return picture;
+    return g.image;
+  }
   std::optional<eval::LightSteps> light_;  // a frame that shows3_: its light, step by step
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
   std::vector<std::uint32_t> chain_;  // exact_values' scratch: a node and its ancestors below the group
@@ -641,13 +659,16 @@ class Writer {
   /// them (stroke_shows on the width with the group's factor). `map`: the draw's scene map, and
   /// `relative` the view map it was narrowed from (view_map, made once by draws()), which the
   /// seams' decisions and a Written draw's scene map read.
-  /// `light`: what the node's Brightness and all above it give; `within_white`: one above 1 is 1.
+  /// What a draw's light may be: in a layer of the world anything, in the overlay what it is there (Impl::overlay_light), and
+  /// in a picture that a draw paints with, which holds no light above white, up to 1.
+  enum class LightOf { World, Overlay, Picture };
+  /// `light`: what the node's Brightness and all above it give.
   bool painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
-               const std::array<double, 2>* q0, double light, bool within_white = true);
+               const std::array<double, 2>* q0, double light, LightOf light_of = LightOf::Overlay);
   bool painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::array<double, 4>& own, std::uint32_t i, float alpha,
                   const std::array<double, 2>* q0);
   bool coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
-                const std::array<double, 2>* q0, double light, bool within_white);
+                const std::array<double, 2>* q0, double light, LightOf light_of);
   void edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<double, 2>* q0);
   /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
   void blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,
@@ -664,11 +685,11 @@ class Writer {
   /// All that `source` holds, drawn in its own space into `out`; its groups.
   std::vector<DrawGroup> content_drawn(std::uint32_t source, const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out);
   /// What goes down the tree to a node of a content: its place in the content's space, and what multiplies its alphas, its
-  /// light and its stroke's width. `held`: a light above 1 is 1.
+  /// light and its stroke's width. `light_of`: where a light above 1 goes.
   struct Passed {
     eval::Mat4 place;
     double opacity = 1, light = 1, scale = 1;
-    bool held = true;
+    LightOf light_of = LightOf::Picture;
   };
   /// The draws of `source` and all below it into `out`, in paint order, on the nodes' own values: `drawn(i, passed, count)`
   /// after node i's. `beside`: who stands beside whom in `sc`.

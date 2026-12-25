@@ -7,7 +7,7 @@ import palladion.shader;
 #endif
 #include "lamps_of.slang"
 
-struct Arriving : IArriving {
+struct ArrivesAt : IArriving {
     LampShares shares;
     Surface at;
     int2 p;
@@ -19,8 +19,9 @@ struct Arriving : IArriving {
 };
 
 // What the surface scatters at its point, by its draw and by what its images or its shader say there; whether one of them
-// leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour.
-Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans, out float open) {
+// leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour,
+// nor of one whose shader has said its picture, `alone`: that is d.emission, light or, with a w of 0, as it is shown.
+Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans, out float open, out bool alone) {
     const Chunk chunk = chunkOf(SHADED, f.triangle);
     d = lookOf(chunk);
     leans = leansBy(chunk.looks);
@@ -39,7 +40,7 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans,
         }
     }
     holdMaterial(d);
-    open = 1.0 - d.params.z;
+    open = 1.0 - d.params.z, alone = false;
     if (!f.lit) return (Scattering)0;
     const float3 at = surfacePoint(lit->camera, p, f);
     const float3 toEye = SHADED->step[0].camPos.w > 0.5 ? normalize(SHADED->step[0].camPos.xyz - at) : SHADED->step[0].camBack.xyz;
@@ -49,6 +50,10 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans,
         // Past the room for the others the frame is drawn again.
         const uint4 words = f.index == kFirstSurface ? lit->materialFirst.Load(int3(p, 0)) : f.index < lit->materialRoom ? lit->materialRest[f.index] : 0u;
         const MaterialRecord r = unpackMaterial(words, normal);
+        if (r.alone) {
+            d.emission = float4(r.emitted, r.shown ? 0.0 : 1.0), alone = true;
+            return (Scattering)0;
+        }
         d.base.rgb = r.base, d.params.x = r.metal, d.emission = float4(r.emitted, r.roughness);
         open = r.open, spread = r.spread;
         if (r.bent) normal = towardsViewer(r.normal, toEye), leans = true;
@@ -64,11 +69,14 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans,
 // Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
 float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     Look d;
-    bool leans;
+    bool leans, alone;
     float open;
-    const Scattering s = scatteringOf(lit, f, p, d, leans, open);
+    const Scattering s = scatteringOf(lit, f, p, d, leans, open, alone);
+#ifdef VIEW_MATERIALS
+    if (alone) return float4(roundHalf3(d.emission.rgb), d.emission.w);
+#endif
     if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
-    const Arriving arriving = { lit->shares, f, p, leans };
+    const ArrivesAt arriving = { lit->shares, f, p, leans };
     return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, open, arriving)), 1.0);
 }
 

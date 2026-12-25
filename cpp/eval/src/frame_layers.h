@@ -37,6 +37,14 @@ class FrameLayers {
   /// or flat but not as the view group places it.
   bool apart(std::uint32_t i) const { return any_ && e_.nodes[i].layered && stands_[layer(i)] != Way::Plain; }
 
+  /// Whether a draw of entity `entity` is fixed to the frame there: by what the finish names (package.fbs FrameFinish.over), or
+  /// because it is of a layer whose entry in force says so. Asked in a scene with a finish.
+  bool fixed(std::uint32_t entity) const {
+    if (e_.fixed(entity)) return true;
+    const std::uint32_t l = any_ && entity < e_.fixes_entity.size() ? e_.fixes_entity[entity] : 0;
+    return l > 0 && choice_[l - 1] > 0 && e_.layers[l - 1].entries[choice_[l - 1] - 1].stands == schema::Stands::Fixed;
+  }
+
   /// A layer that is flat in a way of its own at instant `t` of times(): what takes its node's space to the frame; what
   /// multiplies its strokes' widths but for its own StrokeScale; what multiplies its alphas and its light. Nothing for one
   /// in the world, and for one that is hidden.
@@ -83,6 +91,8 @@ class FrameLayers {
   std::vector<std::pair<std::uint32_t, std::string>> faults_;
 };
 
+/// Every instant that a frame may read of the scene, whatever stands in it.
+std::vector<std::int64_t> frame_instants(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter);
 /// The last instant that frame `frame` may read of the scene.
 std::int64_t last_instant(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter);
 

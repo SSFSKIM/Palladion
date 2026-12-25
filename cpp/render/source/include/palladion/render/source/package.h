@@ -50,6 +50,9 @@ struct Brought {
   std::shared_ptr<const package::Package> shaders;     // its shaders; null for none
   std::shared_ptr<const rows::Package> rows;           // the formulas of the tables that its copies read; null without copies
   bool world = false;                                  // whether a layer of it may stand in the world (add_world)
+  bool finish = false;                                 // whether a frame may have a finish: the engine's own (add_finish)
+  bool glows = false;                                  // whether the scene states one, whatever it holds
+  bool measured = false;                               // whether the job measures its frames (add_meter); no scene says so
 };
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
 // Of all of them, each once: for the one registry of a job over several scenes.
@@ -116,8 +119,12 @@ class SceneWorkers final {
   // `made`: brought_by() the same scene, by who has it already. `name`: what its frames are sized as (loop::Described),
   // the same for the scene before an edit and after; none: its bytes' hash. `ahead`: asked before a frame is described
   // here; it has them under the blur that describe() is asked for.
-  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {}, Ahead ahead = {});
+  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made = {}, std::string name = {}, Ahead ahead = {},
+                        std::shared_ptr<const ir::PictureSource> footage = {});
   const std::shared_ptr<const scene::OpenedScene> scene;
+  // The pictures of its videos (package.fbs Footage); null for a scene without, or who has no blob store: a frame that shows
+  // one then fails by name.
+  const std::shared_ptr<const ir::PictureSource> footage;
   const std::string name;
   // brought_by(scene), once.
   const Brought brought;

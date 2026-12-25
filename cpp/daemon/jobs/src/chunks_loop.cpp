@@ -14,6 +14,7 @@
 #include "chunk_path.h"
 #include "loop_request.h"
 #include "mixed.h"
+#include "palladion/media/footage.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
 #include "palladion/render/frame/view_transform.h"
@@ -109,6 +110,7 @@ class Listed final : public ChunkSupply {
 class LastScene {
  public:
   using Workers = std::shared_ptr<source::SceneWorkers>;
+  explicit LastScene(std::filesystem::path blobs) : blobs_(std::move(blobs)) {}
   Workers get(std::uint32_t package, const ChunkPackage& from,
               const source::Brought& brought, source::SceneWorkers::Ahead ahead) {
     std::promise<Workers> opened;
@@ -120,7 +122,9 @@ class LastScene {
       scene = scene_;
     }
     if (here) try {
-        opened.set_value(std::make_shared<source::SceneWorkers>(opened_scene(from.file), brought, scene_name(from.file.path), std::move(ahead)));
+        auto open = opened_scene(from.file);
+        auto footage = media::openFootage(*open->container().package(), blobs_);
+        opened.set_value(std::make_shared<source::SceneWorkers>(std::move(open), brought, scene_name(from.file.path), std::move(ahead), std::move(footage)));
       } catch (...) {
         opened.set_exception(std::current_exception());
       }
@@ -128,6 +132,7 @@ class LastScene {
   }
 
  private:
+  const std::filesystem::path blobs_;
   std::mutex m_;
   std::uint32_t package_ = 0;
   std::shared_future<Workers> scene_;
@@ -242,7 +247,7 @@ class LoopChunks final : public ChunkPath {
     constexpr std::uint32_t kStripsRing = 32;    // the least with which every host's strips are chosen alike
     media::LoopEncoderOptions o;
     o.format = m_.format;
-    o.ring = std::max(LoopRequest::window() + kEncoderDepth, kStripsRing);
+    o.ring = std::max(LoopRequest::widest_window() + kEncoderDepth, kStripsRing);
     o.strips = true;  // from 1080p up; a smaller picture stays whole
     o.host = g_.host;
     return o;
@@ -496,7 +501,7 @@ class LoopChunks final : public ChunkPath {
         return run.extend(s.id, had, {.positions = s.positions, .starts = std::move(starts)});
       }
       loop::EngineJob job = job_of(by, s.film, s.positions, s.sink);
-      job.spec.window = LoopRequest::window();
+      job.spec.window = by_.window();
       job.spec.streams[0].open = true;
       s.id = run.add(std::move(job));
     };
@@ -592,7 +597,7 @@ class LoopChunks final : public ChunkPath {
   const ChunkAsk a_;
   LoopRequest by_;
   LoopGpu& g_;
-  const std::shared_ptr<LastScene> scenes_ = std::make_shared<LastScene>();
+  const std::shared_ptr<LastScene> scenes_ = std::make_shared<LastScene>(a_.q.roots.blobs);
   ChunkMaker m_;
 };
 

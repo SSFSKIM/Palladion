@@ -89,7 +89,7 @@ def test_manim_s_camera_calls_are_told_in_their_own_numbers():
     text = said(lambda: scene.begin_ambient_camera_rotation(rate=0.2))
     remedy(text, "scene.play", scene=scene)
     assert "orbit(1)" in text and len(scene.to_wire())
-    assert "gamma has no counterpart" in said(lambda: scene.set_camera_orientation(phi=0, gamma=1))
+    assert "roll=57.2958*DEGREES" in said(lambda: scene.set_camera_orientation(phi=0, gamma=1))
     turned = P.ValueTracker(0)
     assert "azimuth=theta" in said(lambda: scene.set_camera_orientation(theta=turned.get_value()))
     assert "elevation=15*DEGREES" in (text := said(lambda: P.Scene().set_camera_orientation(phi=75 * P.DEGREES))) and "azimuth=-90*" in text
