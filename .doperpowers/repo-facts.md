@@ -15,13 +15,16 @@ requirements and never relaxes a plan.
   one install. Packages are built once per recipe under `<platform>/pkgs/`. A published
   install never changes, so a branch that changes the lock leaves every other install
   usable.
-- Builds keep the typesetting crate's outputs (its library and test executables) in
+- Builds keep the Rust crates' outputs (libraries, programs and test executables) in
   `~/.local/share/palladion-rust-store/`, one entry per content key, so a checkout whose crate
-  matches one already built links them and runs no Cargo. One entry is about 373 MB on macOS
-  and 461 MB on Linux; the store stays under 5 GB (`$PALLADION_RUST_STORE_GB`) by evicting
-  the least recently used entries. Deleting the directory whole is always safe: the next
-  build rebuilds in its tree. `$PALLADION_RUST_STORE` moves it; `PALLADION_NO_RUST_STORE=1`
-  turns it off (it is off under `CI`).
+  matches one already built links them and runs no Cargo. The store stays under 12 GB on Linux
+  and 5 GB on macOS (`$PALLADION_RUST_STORE_GB`) by evicting the least recently used entries;
+  one of the typesetting crate is 1.5 GB on Linux. Deleting the directory whole is always safe:
+  the next build rebuilds in its tree. `$PALLADION_RUST_STORE` moves it;
+  `PALLADION_NO_RUST_STORE=1` turns it off (it is off under `CI`).
+- What `pld_shaderc.py` makes of a shader module is kept the same way, by the content of every
+  file the module reads, in `~/.local/share/palladion-shader-store/` (4 GB,
+  `$PALLADION_SHADER_STORE_GB`; `$PALLADION_SHADER_STORE`; `PALLADION_NO_SHADER_STORE=1`).
 - A new dependency goes in your own fragment, `deps.d/<child>.lock`, in `deps.lock`'s
   format. Never edit `deps.lock` itself.
 - A system package only some machines need (a CPU Vulkan driver for the machines without a GPU)
