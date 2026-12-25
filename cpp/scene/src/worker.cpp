@@ -1123,7 +1123,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       for (const Card& c : d->scene3->cards)
         for (const Mat4& m4 : c.plane) ok = ok && finite(m4);
       for (const Density& a : d->scene3->densities) {
-        ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); });
+        ok = ok && std::isfinite(a.amount) && std::ranges::all_of(a.color, [](float v) { return std::isfinite(v); }) && (!a.shader || a.shader->finite);
         for (const Pose& place : a.pose) ok = ok && finite(seen_from(place, d->scene3->origin));
       }
       for (const Lamp& l : d->scene3->lamps)

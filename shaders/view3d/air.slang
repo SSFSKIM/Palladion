@@ -4,9 +4,13 @@
 // included, that is exact for any stack of them in any order, since what lies between two of them cancels out. So nothing
 // of the air has a place in the order of the surfaces, and none of their walks knows of it.
 //
-// The records come from air.cpp: a head, the layers, a row for each of them, and for each tile a bit for each of them.
+// The records come from air.cpp: a head, the layers, a row for each of them, and for each tile a bit for each of them. A
+// layer may also be a body that a kernel has walked through (body.slang): what of it lies before s is read. Whoever
+// includes this says where the view's table has them: `BodyAt* viewBodies()`.
 #pragma once
+#include "palladion/light_colour.slang"
 #include "developed.slang"
+#include "body.slang"
 struct AirHead {
     uint layers, covering;  // those that cover come first
     uint across, down;      // tiles in a row, and rows
@@ -16,10 +20,10 @@ struct AirHead {
     uint perspective;
     uint own;               // the number that stands for the air's own shown light among the draws
     uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is
-    uint pad0;
+    uint bodies;            // the word of the view's table from which on it has its bodies' products
 };
 struct AirLayer {
-    float3 colour;
+    float3 colour;  // light, but of an AIR_SHOWN one
     uint kind;      // and AIR_* above it
     float gain;     // from the sum over its shape to what it adds, or to its optical depth
     float a, b;
@@ -34,7 +38,18 @@ struct AirRow {
     float3 d; float pad1;
 };
 static const uint AIR_TILE = 16u, AIR_KIND = 255u, AIR_COVERS = 1u << 8, AIR_SHOWN = 1u << 9;
-static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u, AIR_CONE = 3u, AIR_SHAFT = 4u;  // from the cone on: light alone
+static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u, AIR_CONE = 3u, AIR_SHAFT = 4u, AIR_BODY = 5u;  // a cone and a shaft: light alone
+// Of a body the layer's numbers are others: `colour` the least distance, its range's step and where all of it ends, `gain` the
+// texels a pixel, and as words `a` which of the view's bodies it is, `b` its tiles in a row and in all, `start` its last texel.
+BodyTexels airBody(AirLayer l) {
+    const uint b = asuint(l.b), last = asuint(l.start);
+    BodyTexels o;
+    o.body = viewBodies()[asuint(l.a)];
+    o.scale = l.gain, o.across = b & 0xfffu, o.tiles = b >> 12, o.last = int2(last & 0xffffu, last >> 16);
+    o.range.least = l.colour.x, o.range.per = l.colour.y, o.far = l.colour.z;
+    return o;
+}
+float airDepthOf(float cover) { return min(-log(max(1.0 - cover, 1e-35)), 80.0); }
 
 // What a lit surface is seen through.
 struct Air {
@@ -208,7 +223,6 @@ uint airTile(AirHead* air, float2 place) {
 }
 uint* airBits(AirHead* air) { return (uint*)((AirRow*)((AirLayer*)(air + 1) + air->layers) + air->layers); }
 
-float airLuminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 // What lies there in all.
 struct AirSum {
     float3 light; float weight;  // of what covers: the scene light that it sends, and how much of the pixel that has;
@@ -247,16 +261,23 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             for (uint v = 0; v < coverWords; ++v) asks = asks || airOthers(bits, covering, v, k) != 0u;
             float amount, gone = 0.0;
             float2 at = float2(0);
-            if ((l.kind & AIR_KIND) >= AIR_CONE) {
+            float3 sent;  // its light, and of what covers as much as that
+            if ((l.kind & AIR_KIND) == AIR_BODY) {
+                const BodyTexels body = airBody(l);
+                const float4 grown = body.before(place, s);
+                if (!any(grown > 0.0)) continue;
+                gone = grown.a, sent = grown.rgb, amount = covers ? airDepthOf(gone) : 1.0;
+                if (asks) at = body.around(place, float2(0.2113249, 0.7886751) * bodySeen(grown));
+            } else if ((l.kind & AIR_KIND) >= AIR_CONE) {
                 AirLight r;
                 if (!airLight(l, line, q, s, r)) continue;
-                amount = r.amount, at = r.at;
+                amount = r.amount, at = r.at, sent = amount * l.colour;
             } else {
                 AirRun r;
                 if (!airRun(l, line, q, s, half_, r)) continue;
                 amount = min(r.run(s) - r.run(0.0), covers ? 80.0 : 1e30);
                 if (!(amount > 0.0)) continue;
-                gone = 1.0 - exp(-amount);
+                gone = 1.0 - exp(-amount), sent = (covers ? gone : amount) * l.colour;
                 if (asks)
                     at = covers ? float2(r.reach(0.0, -log(1.0 - 0.2113249 * gone)), r.reach(0.0, -log(1.0 - 0.7886751 * gone)))
                                 : float2(r.reach(0.0, 0.2113249 * amount), r.reach(0.0, 0.7886751 * amount));
@@ -265,10 +286,16 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             for (uint v = 0; v < coverWords; ++v)
                 for (uint others = airOthers(bits, covering, v, k); others != 0u; others &= others - 1u) {
                     const uint j = 32u * v + firstbitlow(others);
-                    AirRun c;
-                    if (!airRun(layer[j], row[j], q, s, half_, c)) continue;
-                    const float from = c.run(0.0);
-                    const float2 more = clamp(float2(c.run(at.x), c.run(at.y)) - from, 0.0, c.run(s) - from);
+                    float2 more;
+                    if ((layer[j].kind & AIR_KIND) == AIR_BODY) {
+                        const BodyTexels body = airBody(layer[j]);
+                        more = float2(airDepthOf(body.before(place, min(at.x, s)).a), airDepthOf(body.before(place, min(at.y, s)).a));
+                    } else {
+                        AirRun c;
+                        if (!airRun(layer[j], row[j], q, s, half_, c)) continue;
+                        const float from = c.run(0.0);
+                        more = clamp(float2(c.run(at.x), c.run(at.y)) - from, 0.0, c.run(s) - from);
+                    }
                     before += more;
                     if ((layer[j].kind & AIR_SHOWN) != 0u) plain += more;
                 }
@@ -277,14 +304,14 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             if (covers) {
                 const float share = gone * seen;
                 all += amount, sum += share;
-                if (shown) o.plain += share * l.colour;
-                else o.light += share * l.colour, lit += share, mistOpen += share * open * airLuminance(l.colour);
-            } else if (shown) o.hides *= 1.0 - saturate(amount * seen * l.colour);
-            else o.adds += amount * seen * l.colour, addsOpen += amount * seen * open * airLuminance(l.colour);
+                if (shown) o.plain += seen * sent;
+                else o.light += seen * sent, lit += share, mistOpen += seen * open * lightLuminance(sent);
+            } else if (shown) o.hides *= 1.0 - saturate(seen * sent);
+            else o.adds += seen * sent, addsOpen += seen * open * lightLuminance(sent);
         }
-    const float through = exp(-all), right = all > 0.0 ? (1.0 - through) / max(sum, 1e-20) : 0.0;
+    const float through = exp(-all), right = all > 1e-4 ? (1.0 - through) / max(sum, 1e-20) : 1.0;  // a body may shine and cover nothing
     o.light *= right, o.plain *= right, o.weight = right * lit, o.left = through;
-    o.open = saturate((right * mistOpen + addsOpen) / max(airLuminance(o.light + o.adds), 1e-20));
+    o.open = saturate((right * mistOpen + addsOpen) / max(lightLuminance(o.light + o.adds), 1e-20));
     return o;
 }
 // What a lit surface there is seen through.
@@ -300,7 +327,7 @@ Air airOver(AirSum a) {
         o.shown *= rest, o.leftWeight *= rest;
     }
     if (any(a.hides < 1.0)) {
-        const float rest = airLuminance(a.hides);  // a pixel's share is one number
+        const float rest = dot(a.hides, float3(0.2126, 0.7152, 0.0722));  // a pixel's share is one number, by how bright shown light is
         o.shown = 1.0 - (1.0 - o.shown) * a.hides;
         o.light *= a.hides, o.weight *= rest, o.left *= a.hides, o.leftWeight *= rest;
     }
@@ -350,7 +377,7 @@ bool airMixes(AirSum a) {
 }
 float3 airOnLit(AirHead* air, AirSum a, float3 light) {
     const float3 sent = a.light + a.adds, own = a.left * light;
-    const float W = a.left + a.weight, y = airLuminance(sent), mine = airLuminance(own);
+    const float W = a.left + a.weight, y = lightLuminance(sent), mine = lightLuminance(own);
     const AirMeets m = airMeets(air->look, own + sent, W, (a.open * y + W * mine) / max(y + mine, 1e-20));
     return 1.0 - (1.0 - m.over(a.plain)) * a.hides;
 }

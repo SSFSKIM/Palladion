@@ -253,6 +253,41 @@ TEST(SceneShaders, ASurfaceIsDrawnWithTheCallOfItsMaterial) {
   EXPECT_EQ(calls(0)[0]->seed, calls(39)[0]->seed);
 }
 
+TEST(SceneShaders, AThingInSpaceIsDrawnWithItsCallWhereItStands) {
+  Package s;
+  Spans span{s, {}};
+  const auto of = s.shader(At::AlongRay, "Blur", "gas");
+  const auto radius = s.shader_value(of, "radius", {1});
+  s.tween(radius, P::ShaderElement, span(10, 10), constant({1, 0, 0, 0}), constant({3, 0, 0, 0}));
+  const auto gas = s.density(S::DensityKind::Shader, true);
+  S::DensityT& d = *s.pkg->composition->nodes[gas]->kind.AsDensity();
+  d.shader = of, d.detail = .25, d.low = std::make_unique<S::Vec3>(-1, -2, -3), d.high = std::make_unique<S::Vec3>(1, 2, 3);
+  s.tween(gas, P::Translation, span(25, 5), constant({0, 0, 0}), constant({1, 0, 0}));
+  s.base(gas, P::Opacity, constant({0.5}));
+  s.camera();
+  span.finish(40);
+  const auto made = eval::test::build(s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, types()); });
+  ASSERT_TRUE(made);
+  expect_same("a shader in space", *made);
+  const auto at = frames(*made);
+  ASSERT_EQ(at.size(), 40u);
+  const auto thing = [&](std::size_t f) -> const Density& { return at[f]->scene3->densities.at(0); };
+  for (const std::size_t f : {0, 15, 39}) {
+    ASSERT_EQ(space_calls(*at[f]->scene3).size(), 1u) << f;
+    EXPECT_EQ(thing(f).kind, Density::Kind::Shader);
+    EXPECT_EQ(thing(f).shape[0], 4.0f);  // pixels to a line of sight
+    EXPECT_EQ(thing(f).amount, 0.5f);
+    EXPECT_TRUE(thing(f).boxed);
+    EXPECT_EQ(thing(f).high, (std::array<float, 3>{1, 2, 3}));
+  }
+  EXPECT_EQ(number(thing(0).shader->values.at(0)), 1.0f);
+  EXPECT_EQ(number(thing(25).shader->values.at(0)), 3.0f);
+  EXPECT_EQ(at[5]->digest, at[9]->digest);
+  EXPECT_NE(at[15]->digest, at[16]->digest);  // its fields
+  EXPECT_NE(at[27]->digest, at[28]->digest);  // its place
+  EXPECT_EQ(at[31]->digest, at[39]->digest);
+}
+
 TEST(SceneShaders, ASurfaceInALayerHasItsMaterialAtTheLayersTime) {
   // One material on a surface of the scene and on one in a layer that is late by fifteen frames, and outside both its value
   // and the numbers on a grid that it reads.

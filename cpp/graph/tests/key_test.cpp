@@ -334,12 +334,12 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
     EXPECT_EQ(std::string(pre.begin() + 8, pre.begin() + 8 + std::ptrdiff_t(kNodeDomain.size())), kNodeDomain);
   }
   EXPECT_EQ(by_kind, (std::map<std::string, std::string>{
-                         {"engine.composite", "d046d1bab627bb91630a0092f5347fe2587006123548e7811bafa337bd82c1c4"},
-                         {"engine.out.rgba8", "784353d688d690b44d730786563f28adb4eb051ba00d214c69af4dd6462129fb"},
+                         {"engine.composite", "a4ddc0958d127387945b97e9537614d1d9fb7bc4c66b6c76dd543e25dea0f9c9"},
+                         {"engine.out.rgba8", "d81619bba95b5427b2fc9ed263d28c955353e20320ebcd8e558d03d2d332063e"},
                          {"engine.overlay2d", "4559648afc6a0bfbc5331ca50367f72805bdfe3187f4c212eb6e219a414b0a82"},
-                         {"engine.view3d", "75726481452ae34f6dab2ab0da3cefd02981aef0b3f2913b0e7265c0c5b4c100"},
+                         {"engine.view3d", "8098f09fda6afce08176e7f5d2ecc2572560f1462881eb61b6a7d1820ef2cdf3"},
                      }));
-  EXPECT_EQ(frame_key(g).hex(), "c8da6563c65737d109b13952e1b30bc173c4f7530c6ea01297a1275151ecf5d1");
+  EXPECT_EQ(frame_key(g).hex(), "254ead21f503440f7b14ba6b0b073bce28dbe2846a2d79dbcd277f37d14dffb0");
 
   // The overlay node's preimage, written out by hand from graph.h's definition: the domain, the kind as text,
   // vec(parameter) (the step's hash, frame_size as two f32), and vec(port): the lists of kept layers and of runs, with none.
@@ -486,41 +486,41 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
   EXPECT_EQ(keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
                 "engine.overlay2d 4559648afc6a0bfbc5331ca50367f72805bdfe3187f4c212eb6e219a414b0a82",
-                "engine.view3d 75726481452ae34f6dab2ab0da3cefd02981aef0b3f2913b0e7265c0c5b4c100",
-                "engine.view3d 7297ae496aa846e528a64399c2a9e7033b8151163caf6e3732ba92137aa1e381",
-                "engine.view3d a30aa4ebf65d17155fbebbcd2af423935d466649802b85ffdea1cb48e7ec4e52",
-                "engine.view3d de0b52dd49ab19835279626fa623bec8f4fa542949ede7f6e6e40fcf4c1b518e",
-                "engine.view3d 34059eb24890d011019e978789839222c95a8c7945b48cfabfd19f8a5e2fe4a0",
-                "engine.view3d 4022fb9ef75af1117dec5b74807b56115c5e643a30f034a548282385e51da81a",
-                "engine.view3d 46df63b4001034fce916688b650b2677dbb787e4aada3a892c7ec7dda2124817",
-                "engine.view3d 92895ae264878e4f1e1fd4bd4d54600acfe51a9dd2dab0212169c8d7e0dc75de",
-                "engine.composite 0740d2b479c8b3e8c389593bf0d510fdb25ebdf6179451b71b69663d05104dcb",
-                "engine.out.rgba8 f3dd4056d1f6802c0759fdac7b5198cadee72607a9cc2407ca2d7c5a005bc85d",
-                "frame cee018cbcd89af5597e6aaddccff5e1ed28c5a1dff84a6c243b6ad8d37f0bd0e",
+                "engine.view3d 8098f09fda6afce08176e7f5d2ecc2572560f1462881eb61b6a7d1820ef2cdf3",
+                "engine.view3d a4de8791d78c48281e1d24c28a84fb51a226dd4e075aa69f4ff71888905e233c",
+                "engine.view3d 00cfa061718a922d23e021a4159ad3fb39df2b4ce23dd7e5d52834fd60c4b6e7",
+                "engine.view3d 4915a83a5ce65d534b7326cfeccee75c14d280dae85f26bcf5cc4030e4a8af65",
+                "engine.view3d d3bd06740833f64477e08c43f2e895e9f703594649d3276947f5c6758e26de16",
+                "engine.view3d 736394fbf6bb4797b1b3a55dcf7244ac07e46b2e22f72bcbd1ee224a91b4a267",
+                "engine.view3d d10fdb7b3ed3aa80d4918356ebd526444edb6209e0f6d2778afd21f8456c77fc",
+                "engine.view3d 68895d5a5f931612972f93ecc5e4272e328099496783d84a8767bfc8b2ad2600",
+                "engine.composite 3b692b984dee6090e9c5c80983a147767697f34765103762e6430cae7e190360",
+                "engine.out.rgba8 ed804b258d7e721eaf7a1e87512be63b51991ba9833e7123c807d60ebc31fe4f",
+                "frame b7ee86e41f94b5b3e7c3d93b048c1e01613d0a7e99226243a2c3a98a1f714c8f",
                 "product fc9ab8611d7edba8249caaf160ba9107c360ec98f37c0c17f7c86891fe9f1e0d",
-                "product ef17039bfd0397c0f427c4d967daded929d0dd1a9130e5be3e020d82718a572a",
-                "product b354bac5eef87db86332686788a0c1b459887a193a56f4ddd45f182fcf6c40a9",
-                "product 84ef7e9d3f7b2316ab6c8c75762922c4b8fefdbc305dc253b1919446353ed2e1",
-                "product d85642652248087bbbb35bee8cbd3694b5f3912fd2d755cf7b2f348db43f4e5c",
-                "product f2a30c0b0380a118bb33fe72dfccca3a37b6aa1c20ea4dba6bc1e72410c391ca",
-                "product 89ff495ca014d958b5e74424aaf4ba76f8fd5f3119510c4c5f777ec65172f655",
-                "product e6eb7248423172a622fed1a3922cd13275c9e15422de23db0154c3ae023183b0",
-                "product 383247645e1f68e755dcf66419dc62e77e3d2e6d3e4fb66465532f54b279521f",
-                "product 45575d1d997a64be14c6e140e5f8ae9f1d4a327cef1e08e136cb2515e8919341",
-                "product 0526cf139571d01f95f55da84c6d3c2db8eea9188c538c89f33dc8f96d4973bb",
+                "product 24752b9bb214fbb139699b8eea66a129df6ccdac5a11be4d076493399421866b",
+                "product 7ae9a61bb9a8f6723205eff39aa9f28546c1bcf06e2b51974eafad1eeecb55fc",
+                "product c19c57946ac7b4cea10b03e33bc0488a5633a3333bf36a1061a732513363d306",
+                "product 525828ebf972f25333208a4ee96b9e01e786418c546d9cd00ac2a68a17818851",
+                "product 54f6c05005ffd66ac68bde0cd271121c17a8c537d56aa374d4f9684760f98acd",
+                "product 9fb64a4fea55c5e4a7dcf5d2685d004ff673caf9033b8270336bfe43bb5ec39f",
+                "product 74afa5a4331acaadbb66870d4462b2fe2b86ae10cae555a7934de59de9c251d0",
+                "product 5c3ed05daceb3eec860894567dc3b9bb8fc8a9789c5c9aa427edc4a3dd48ba21",
+                "product 09800702eca2825e8c20aed2e8e1259288c882b0a95182fd88f960a1c1b1ff52",
+                "product fd0648add7a61cfe8d125309ed1c77f0c098904cb8eff326cfb450222d521190",
             }));
   EXPECT_EQ(ids_keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
                 "engine.overlay2d 2b07a9eff2ac3dd635d0a7c9bd94e11e185316f5014873c940b674a78730680a",
-                "engine.view3d e98d6c0d89577de8db668d5d9db05c68f94905b5e82c1e6751c2e1264183ee4d",
-                "engine.view3d 6d26ad4af767f71df5573c0a704a0392b233a1b98e81d3ac7eed214a2f776659",
-                "engine.view3d 2973b6940a9e6c69371e5dc32adc255949954a12849c9f1c961cca7a12958a38",
-                "engine.view3d 309cfb1fb56762e962ffa6b8d00542a8d053b16b3d095590851802112dc176d9",
-                "engine.view3d 17430fdce2d4cbd7d30b2be256915edf30c120d2a88cda536f4310e532160816",
-                "engine.view3d deb59d82e40ec0404f77bce4f2408ae37cfb9750327691d4c4aae3b36ee61d42",
-                "engine.view3d 0ebd3457d987be4c4db21df46336d41f5a512ef80b3c3c14cd2ab9a8ee76d1f2",
-                "engine.view3d 6c185f6f213f5127b319db1bf07d5735d3d49e42a8bfef4b071867dd61f58a6a",
-                "engine.composite 35ca62596fc83851ef27b937f57307709ac9a9308024c75732daf7567b92ba2c",
+                "engine.view3d 4fe094899973fb8439d1bb164f5e34bada6420eb066672daeebf200a5eef0412",
+                "engine.view3d 55066e853317c154d487c1ead6cbf186f3b02a134744be3752b5e29a92007f9c",
+                "engine.view3d 19754028fb8128b0266da8a09e702e8c70e40cad553c36a066fc950810646b44",
+                "engine.view3d db79ea353905fcc29cc84da97179ded2af17b5d17d566c8b855a06e96882f6c7",
+                "engine.view3d 3f4eb79f266a2ac20d960fee820a9d8a334cbfe60a6455b141960ad4e3024c69",
+                "engine.view3d 0c7f0d99b79d86b6836b2490954780c98db211296b91d3359e81d59a067be801",
+                "engine.view3d cba7ea00485bb991912a47a175007a8da4cd611ddc93c30a03f05ed4cc209385",
+                "engine.view3d c4a53aafe6fc962f94a60a5a5d2f6436de9e66aa6216a3c20fccae170a5195cd",
+                "engine.composite 410569354e982a9fd8c11a4107dcd294e463fe04c90ca597f293bf2596ff246f",
             }));
 }
 
@@ -644,7 +644,7 @@ TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
   EXPECT_NE(hashes(a, "engine.view3d"), hashes(b, "engine.view3d"));
   for (const Node& n : a.nodes()) {
     if (n.kind->id != "engine.view3d") continue;
-    ASSERT_EQ(n.inputs.size(), 2u);  // and the pictures of cards, none here
+    ASSERT_EQ(n.inputs.size(), 3u);  // and the pictures of cards and the bodies, none here
     const auto& list = n.inputs[0];
     ASSERT_EQ(list.size(), 2u);
     EXPECT_NE(list[0].node, list[1].node);

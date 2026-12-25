@@ -20,9 +20,7 @@ So nothing in the air has a place in the order of surfaces. No walk cuts a ray, 
 
 **Which light** (root `I4`): each is scene light, which goes through the look, or shown light, whose colour is what one sees. Shown light lies over what is behind as `screen` does, so two glows never clip.
 
-**Where scene light meets what is shown as it is** (a bare background, a card, a thing without light) the root's "picture at a place of the pixel" holds: with `O` what is shown there, `S` the light that the air sends, `W` what its scene-lit mist covers and `o` what the shown mist before that light lets through (1 without one), one sees `O + (1 − k) · o · look(S / o) + k · W · look(S / W)`, `k = O / (1 − W)` between 0 and 1. Before black it is the light as the look develops it, before white only what mist takes away shows, and so a dark smoke covers a white page. Where the air holds nothing, that is the background itself, to the byte. The view does this itself, surface by surface, since the composite develops a pixel's light but once and doesn't know at which cover it was sent; `shaders/view3d/developed.slang` has the looks' formulas, and ACES, which has none, is taken for the default look there. A lit solid stays light until the composite, but where a shown mist and scene light both lie before it, or a shown light that takes more of one colour than of another: one number for its share of the pixel can say neither. A see-through lit surface keeps its light as well, and there scene light before a shown mist has a part of the pixel, `1 - exp(-m)`, `m` its brightest channel. So a view with scene light in its air is another under another look (`Scene3::air_look`).
-
-When the composite takes four parts from the backdrop, `(O, W, S, C)`, the view hands them on and develops nothing; then light in the air is averaged over the shutter and the lens too, as light.
+**Where scene light meets what is shown as it is** (a bare background, a card, a thing without light) the root's "picture at a place of the pixel" holds: with `O` what is shown there, `S` the light that the air sends, `W` what its scene-lit mist covers and `o` what the shown mist before that light lets through (1 without one), one sees `O + (1 − k) · o · look(S / o) + k · W · look(S / W)`, `k = O / (1 − W)` between 0 and 1. Before black it is the light as the look develops it, before white only what mist takes away shows, and so a dark smoke covers a white page. Where the air holds nothing, that is the background itself, to the byte. The view hands the composite these parts of each of a pixel's samples, `(O, W, S, C)`, `C` being `o` times the luminance of `S` summed over what sends it (`shaders/regions/place_picture.slang`), and develops nothing: so light in the air is averaged over the shutter and the lens as light, and an exposure acts on it. What shown light lies over still develops in the view, since `screen` needs the picture under it, and so does, as yet, scene light before a card or a see-through surface that is shown as it is. `shaders/view3d/developed.slang` has the looks' formulas for that, and ACES, which has none, is taken for the default look there; so a view with scene light in its air is another under another look (`Scene3::air_look`). A see-through lit surface keeps its light, and there scene light before a shown mist has a part of the pixel, `1 - exp(-m)`, `m` its brightest channel.
 
 ## The forms
 
@@ -37,6 +35,30 @@ Each has a space of its own in which it is simple, and an ordinary 3D transform 
 | Cloud | many balls of one colour with noise on their outlines | the balls' |
 
 How much shows is stated for a line of sight through the middle, whatever the size and stretch. A haze is stated by the distance at which half of a thing is gone.
+
+### Exactly
+
+What a renderer that sums by small steps has to draw (written 2026-12-25 for `exact-3d` and `C9-reference-hardening`; the engine's own shortcuts are at the end). `(x, y, z)` is a place in the node's own space, `a` the `core`, `smooth(u) = u² (3 − 2u)` for `u` held to 0..1.
+
+| | How much there is at a place | The line it is stated for, and the sum `M` along it |
+|---|---|---|
+| Ball | `(1 − r²)²`, `r < 1` | any through the middle; `16/15` |
+| Halo | `1 / (r² + a²) · ((1 − r²) / (1 + a²))³`, `r < 1` | any through the middle |
+| Cone | `(1 − v²)² / ρ² · (1 − z²)³`, `ρ = a + (1 − a) z`, `v = √(x² + y²) / ρ < 1`, `0 < z < 1` | across the axis at `z = 1/2`; `16/15 · 2 / (1 + a) · 27/64` |
+| Shaft | `smooth((1 − abs x) / a) · smooth((1 − abs y) / a) · (1 − z²)³`, `0 < z < 1` | along x or along y through the axis at `z = 1/2`; `(2 − a) · 27/64` |
+| Haze | 1; with a `height` `exp(−max(h, 0) / height)`, `h` the metres above the node's place along the direction of its local +Z | a metre |
+
+- *Its share* of a stretch of a line of sight is the sum over that stretch divided by `M`, with lengths measured in the node's own space. So every line through the middle of a flattened Ball gets the whole amount, from whichever side one looks. A Cone and a Shaft start hard at `z = 0`, where the lamp or the window is.
+- *A Haze's metres and its `height` are the world's,* however the node is scaled; only where it stands and which way is up are the node's.
+- *A mist's optical depth* is `share · Strength · −ln(1 − min(Opacity, .9999))`; a Haze's `Strength · Opacity` for each metre, so its Opacity is no cover. An Opacity of 1 is therefore a depth of 9.2 through the middle and not a wall.
+- *Mists at one place mix along the line:* each sends its colour by its own rate there, and all are dimmed by all that lies before that place. Light is dimmed at each place by the mist before it, and dims no mist and no scene light.
+- *Scene light and a scene-lit mist's colour* are light as any: times the camera's exposure, then the look. A mist's colour is the light it sends, by what it covers; no lamp lights it.
+- *Scene light* adds `colour · share · Strength · Opacity`.
+- *Shown light* has the part `c = colour · share · Strength · Opacity` before the thing that is seen, dimmed by the mist before each place and held to 1; over what is seen there, developed first if it is scene light, comes `1 − (1 − below) (1 − c)`, by channel and in linear values, for each such light in turn. The share is that of the whole way from the eye to the thing, and is not cut on the way: `c` is a definition for the eye and no matter in the air. The form that holds under cutting, `1 − (1 − c)^share`, was looked at and is not taken: a channel that is full, as red is in a plain red or orange, would then be full at every share, and a soft glow would be a disc with an edge.
+- *A stack of surfaces* is this page's first sentence: each, by its own opacity, is seen through all that lies before it. Of a shown light with the part `c` before it, what a surface gives (shown, scene light and its share of the pixel alike) is taken times `1 − c`, by channel, and `c` times the weight with which that surface counts in the picture is added to what is shown; so a pane of opacity 0 changes nothing, and several shown lights multiply their `1 − c`. A line of sight begins at the eye, not at the near distance, and over the bare background it ends at the camera's `far`, measured as depth is, along the view.
+- *What the air takes from.* It takes from what is seen, directly, in a mirror or through glass, and nothing from what lights a surface: no lamp's ray, no sky's light, no bounce between two matte walls. A mirrored or refracted ray that meets nothing goes the camera's `far` through the air, so that the mirrored horizon meets the real one, and then gets the sky, dimmed by that. There what is shown brings its colour as light, white being 1 after the exposure, and a shown light adds `c · max(1 − below, 0)`.
+
+*What the engine does more simply,* in codes of 255: the mist before a layer is asked at two places of it, exact for one density and .02 to .2 rms for up to six crossing ones (.7 at a depth of 5); everything is drawn as wide as itself and a pixel together, no thinner than 1.6 pixels, and a Cone and a Shaft begin over 1.6 pixels, which stands for the mean over the pixel; a lit thing behind a shown light of one hue, seen through glass, takes its luminance for all three channels. Mirrored rays leave densities out so far.
 
 **Several at one place.** Each asks, at two places of what is seen of it, how much mist lies before it. Light asks the mist alone, since light dims nothing. So lamps in a haze cost one question each, however many they are.
 
@@ -62,22 +84,41 @@ The same work once stood in the lookup between two views, which now goes (commit
 
 ## Bodies that are marched: clouds, gas, an author's shader in space
 
-*Settled 2026-12-25 with `C12-package-shaders`, the schema's owner and `Palladion-advisor`; nothing built yet.* What a formula can't sum (a cloud that holds up in a film, the gas of an explosion, [a function of the author's](2026-12-25-shader-in-space.md)) is walked through in steps, by a kernel of its own and before the view is resolved. The whole question is what that kernel leaves behind for those who ask.
+*Settled 2026-12-25 with `C12-package-shaders`, the schema's owner and `Palladion-advisor`; the place, its reading and the walk's helper stand since the same day (`c12/bodies`), with clouds of soft balls in it; noise and light come next.* What a formula can't sum (a cloud that holds up in a film, the gas of an explosion, [a function of the author's](2026-12-25-shader-in-space.md)) is walked through in steps, by a kernel of its own and before the view is resolved. The whole question is what that kernel leaves behind for those who ask.
 
-**It leaves the way the body fills up along each line of sight, and not one sum with one distance.** For each pixel, eight places along the ray, at equal shares of *cover and light together*, each counted as a part of its own end value, so that a body that only shines has places too. For each place: the distance, the cover so far, and the light so far. Then `D(s)` and `C(s)` are known at any distance, by a search among eight and a mix, and a marched body answers what a haze answers: to a solid's four samples, to panes, cards and labels, and to other layers that lie in it. So:
+**It leaves the way the body fills up along each line of sight, and not one sum with one distance.** For each pixel, eight places along the ray, where the line between their neighbours would miss the most, so that a body that only shines has places too. For each place: the distance, the cover so far, and the light so far. Then `D(s)` and `C(s)` are known at any distance, by a search among eight and a mix, and a marched body answers what a haze answers: to a solid's four samples, to panes, cards and labels, and to other layers that lie in it. So:
 
 - **Nothing jumps** when a pane, a plane or another cloud passes through a body. With one distance for the whole, it stands before the body in one frame and behind it in the next.
 - **No edges have to be laid back.** The kernel knows nothing of the solids, its answer has soft outlines, and each sample of the full picture asks it with its own depth. Half size costs no halo round a solid thing.
 - **One walk serves all ends,** so an author's function needs no form with several, and no `at`.
 - **What rests needs no second walk:** the answer depends on the body, the camera and the lamps alone.
 
-*How the eight are found.* The end value is known only at the end, so the walk keeps more places than eight as it goes (12, 16 or 24, to be measured: registers) and merges the least of the neighbours. The marching helper does that for authors too, by a variable of its module's own. Where nobody reported, a closed formula, the kernel asks for the whole first, then for eight pieces, then halves the piece that adds the most.
+*How the eight are found.* The walk has ten or twelve places in hand. With each step that brings something it takes one more in and lets that one go which is missed least: by how far the mix of its two neighbours is off at its distance, the light by its square root, since the eye sees dark differences first, times the root of how far apart those two are. The marching helper does that for authors too, by a variable of its module's own. Where nobody reported, a closed formula, the kernel asks for the whole first, then for eight pieces, then halves the piece that adds the most.
+
+*Between two places* a body is taken for an even mist: what it lets through falls as a power of the way, and its light grows with its cover.
+
+*Measured 2026-12-25* on 1,500 rays of five kinds, a thing at any distance inside, before black, grey and white, in codes of 255 (rms; and what 99 of 100 stay under):
+
+| | cloud | thin sheet in a haze | gap between two sheets | gas that shines | red, then blue |
+|---|---|---|---|---|---|
+| one place, as the first page had it | far over 40 | 65 | 62 | 52 | 43 |
+| 8 at equal shares, straight between | 7.9; 30 | 13; 53 | 12; 37 | 19; 84 | 7; 25 |
+| 8 by what is missed, 10 in hand, a mist between | 2.6; 12 | 2.7; 7 | 5.5; 24 | 4.9; 21 | 2.7; 8 |
+| the same, 12 in hand | 2.3; 11 | 2.7; 6 | 5.2; 24 | 4.0; 16 | 1.4; 5 |
+| 12 places, 16 in hand | 1.4; 6 | 2.5; 5 | 2.7; 8 | 2.4; 10 | .9; 4 |
+
+What lies behind the whole body, or the sky, gets the end value itself, which is exact. *Later, if things inside a body show it:* the walk is given the solids' depth, ends there and keeps a place there, which makes a solid inside exact too and leaves out what no one sees; nothing that is stored changes.
+
+*How it is stored:* a picture with the end values, RGBA16F, at the body's own size, which the sampler can mix; and 32 bytes a pixel for the eight places, their distances in 10 bits between the first and the last, the cover so far in 7 and the light so far, by its root, in 7, 7 and 6 as shares of the end's: this costs .1 of a code. The 32 bytes stand in a buffer, for the tiles of 8 x 8 alone that the body's box touches, which the processor knows and numbers. A thing before or in it asks the four nearest and mixes the answers; what lies behind it reads the picture once.
 
 *Sets.* All clouds of the engine are one walk and one set. Each body of an author's has its own set, and the reading joins them by distance, as it joins the air's layers.
 
-*Size.* An author's body is drawn at full size unless `detail=` says less, since a thread or a hard edge doesn't survive half; clouds at half. As halves the eight cost 82 MB at 1080p at full size and 21 at half, for each frame in flight, four times that at 4K. To be measured, whether the picture shows it: light with a shared exponent (8 bytes a place instead of 12 with cover and distance), distances between the body's near and far end in fewer bits, storage for the tiles of the box alone.
+*Size.* An author's body is drawn at full size unless `detail=` says less, since a thread or a hard edge doesn't survive half; clouds at half. That is 40 bytes a pixel of the body's own size: at half size 21 MB at 1080p and 83 at 4K for a body that fills the picture, for each frame in flight, and as much less as it is smaller. *Later:* only the tiles in which something stands before the body's far end need the eight, which the raster's depth can say.
 
-*Two cases to try before the form is fixed:* a thin bright sheet in a wide haze, and a gap between two sheets with a pane in it, through which no light may run.
+
+*Where it is in the code.* `shaders/package/palladion/body.slang` (an author's module of space includes it too): the form, `BodyTexels` that reads it, and `BodyWalk` for whoever walks (`begin` where the body begins, `met(s, grown)` with what has been met so far after each step that brought something, once more before a step that follows a gap, `end` writes the texel). `bodies.h`: the kinds, the form `bodies.v1` and the view's last port, "bodies", with a product for each body; `BodyArea` in `air.h` says where in the picture a body may show and between which distances, for the walk and for the reading alike. `TodayRoots::bodies` adds the nodes. To the air a body is one more kind of layer.
+
+*Checked* against many small steps, 160 by 90, clouds of six balls: over nothing, with cubes and panes inside, in a haze with a glow, in each other, with the eye inside: .09 to .12 of 255 rms. One line of sight for 2 by 2 pixels: .5 rms there, where a ball is thirty pixels wide.
 
 What it costs: the part of a body behind a wall is walked for nothing. A list of tiles that a solid shuts out, from the raster's depth, can leave that out later.
 
@@ -128,6 +169,8 @@ From `science-animation`'s shots, 2026-12-25. Times are an L40S's; an L4 takes t
 
 - **Balls of a molecule** (before the clouds): 4,516 atoms over 55 px across, 574 residues at 55 to 35, 160 balls at 35 to 25, 64 at 25 to 15; closer in, 16 balls and a skin never pass. Coarser sets come out 2 to 13% too bright, which one number for each corrects; a hard swap shows, one spread over four frames doesn't. Leaving out what is hidden matters more than fewer balls: of 4,552 placed, 385 are seen. By rays against boxes with the hit by formula .23 to .5 ms, mesh-shader squares with the depth by formula .5 to .7.
 - **Lines of light, stars and the aurora** are `C12-lines-3d`'s (2026-12-25).
+- **Gas in motion** (`s1` of theirs, judged blind): 256 cells a side, 36 moments and 8 bits can't be told from 512, if a coarser grid is made of the mean of the *light* in a cell and not of the density: the rule is steep, so the mean of the density loses the threads. Where the camera passes close, a small finer field inside the large one, with a soft change between them. Moments first, flow second: with 12 moments, carrying by the flow in one straight line looks worse than mixing in place, so leave room for two or three short steps along it.
+- **Mist** (`C5-cinematic-3d`, the storm and the candle room, by eye): it is missed for its shape and place, thicker in the trough and lit by the lantern beside it; its own shadow hardly. So light on mist from lamps near it comes before shadow in it.
 - **Gas from a grid** of 512: mixed once a frame into one of 256, and one reading a step, 4 ms at 1080p; 8 bits are enough, and a grid of 128 shows.
 
 ## An author's own

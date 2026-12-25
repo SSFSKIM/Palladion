@@ -213,13 +213,44 @@ bool usual_light(const Scene3& s) {
 
 }  // namespace
 
+Hash cloud_hash(const Cloud& c, Bytes* preimage) {
+  Encoder e(kCloudDomain, preimage);
+  e.count(c.balls);
+  for (const Cloud::Ball& b : c.balls) e.f32s(b.at).f32(b.radius);
+  return e.done();
+}
+namespace {
+void put_density(Encoder& e, const Density& d) {
+  e.u8(std::uint8_t(d.kind)).u8(d.covers).u8(std::uint8_t(d.domain)).f32s(d.color).f32(d.amount).f32s(d.shape).count(d.pose);
+  for (const Pose& p : d.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
+  if (d.cloud) e.hash(d.cloud->hash);
+  if (d.shader) e.hash(d.shader->hash).u8(d.boxed).f32s(d.low).f32s(d.high);
+}
+}  // namespace
+Hash clouds_hash(const Scene3& s) {
+  Encoder e(kCloudsDomain, nullptr);
+  e.raw(s.origin.data(), sizeof s.origin);
+  for (const Density& d : s.densities)
+    if (d.kind == Density::Kind::Cloud) put_density(e, d);
+  return e.done();
+}
+Hash density_hash(const Scene3& s, const Density& d) {
+  Encoder e(kDensityDomain, nullptr);
+  e.raw(s.origin.data(), sizeof s.origin);
+  put_density(e, d);
+  return e.done();
+}
+Hash cloud_shapes_hash(const Scene3& s) {
+  Encoder e(kCloudShapesDomain, nullptr);
+  for (const Density& d : s.densities)
+    if (d.kind == Density::Kind::Cloud) e.hash(d.cloud->hash);
+  return e.done();
+}
+
 Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* preimage) {
   Encoder e(kDensitiesDomain, preimage);
   e.u8(std::uint8_t(look)).count(all);
-  for (const Density& d : all) {
-    e.u8(std::uint8_t(d.kind)).u8(d.covers).u8(std::uint8_t(d.domain)).f32s(d.color).f32(d.amount).f32s(d.shape).count(d.pose);
-    for (const Pose& p : d.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
-  }
+  for (const Density& d : all) put_density(e, d);
   return e.done();
 }
 
@@ -243,6 +274,12 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage) {
     for (std::size_t k = 0; k < steps; ++k) e.hash(light_step_hash(s, k));
   }
   if (!s.densities.empty()) e.hash(densities_hash(s.densities, s.air_look));  // the lights before it say how many hashes are theirs
+  if (!s.lamps_of.empty()) {
+    Encoder of(kDrawLampsDomain);
+    of.count(s.draw_lamps);
+    for (const ir::DrawLamps& r : s.draw_lamps) of.u64(r.lights).u64(r.casts);
+    e.hash(of.count(s.lamps_of).raw(s.lamps_of.data(), s.lamps_of.size() * sizeof s.lamps_of[0]).done());
+  }
   return e.done();
 }
 
@@ -253,6 +290,9 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
     const LampValue& v = l.value.at(step);
     e.u8(std::uint8_t(l.kind)).f32(l.angular_size).f32(l.width).f32(l.height).u8(l.two_sided ? 1 : 0).u8(l.casts_shadows ? 1 : 0);
     e.f32s(v.direction).f32s(v.place).f32s(v.color).f32(v.strength);
+    if (l.kind != schema::LightKind::Ball) continue;
+    e.f32s(v.at).f32(v.radius).f32(v.angle).f32(v.softness).count(l.stands_in);
+    for (const std::uint32_t d : l.stands_in) e.u32(d);
   }
   const SkyValue& sky = s.sky.at(step);
   e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(s.fill.at(step).color);
