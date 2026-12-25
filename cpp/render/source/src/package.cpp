@@ -74,9 +74,17 @@ Brought join(std::span<const Brought> all) {
   return {exprnodes::Package::join(formulas), package::Package::join(shaders), tables.empty() ? nullptr : rows::Package::join(tables), world};
 }
 
+// What it was given, and what it was not: all but where its blobs lie follows from the scene.
+static Brought whole(Brought made, const std::shared_ptr<const scene::OpenedScene>& scene) {
+  if (made.formulas) return made;
+  Brought out = brought_by(scene);
+  out.blobs = std::move(made.blobs);
+  return out;
+}
+
 SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made, std::string named, Ahead ahead)
     : scene(std::move(opened)), name(!named.empty() || !scene ? std::move(named) : scene->container().package_hash.hex()),
-      brought(made.formulas ? std::move(made) : brought_by(scene)), ahead_(std::move(ahead)) {}
+      brought(whole(std::move(made), scene)), ahead_(std::move(ahead)) {}
 
 bool keeps_layers(const graph::ResolvedPreset& preset) {
   return preset.group("engine.overlay2d") == coverage2d::kGroup && preset.group(coverage2d::kLayerKind) == coverage2d::kGroup;

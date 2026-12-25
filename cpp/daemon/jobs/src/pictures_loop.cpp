@@ -83,8 +83,9 @@ class LoopPictures final : public PicturePath {
   const std::shared_ptr<source::SceneWorkers>& scene(std::uint32_t package = 0) {
     auto& [of, name, scene] = packages_[package];
     if (!scene) {
-      scene = std::make_shared<source::SceneWorkers>(opened_scene(*of), source::Brought{}, name);
-      scene->brought.blobs = blobs_;
+      source::Brought brings;
+      brings.blobs = blobs_;
+      scene = std::make_shared<source::SceneWorkers>(opened_scene(*of), std::move(brings), name);
     }
     return scene;
   }
