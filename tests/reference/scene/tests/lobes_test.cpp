@@ -618,6 +618,104 @@ TEST(ExactLobes, SmallThingsThatGlow) {
   for (const Vec& at : {Vec{0.3, 0.4, 0.6}, Vec{-0.2, 0.3, -0.7}}) lit(w, at, s.sent({0, 0, 1}, unit(at))[1], at.z > 0 ? "a thread" : "a thread before it");
 }
 
+/// The same thread as a formula, cut into `sides` that lie inside it.
+std::shared_ptr<const Shape> rolled(double r, double length, int sides) {
+  struct Roll : Formula {
+    double r;
+    explicit Roll(double radius) : r(radius) {}
+    At at(double u, double v) const override { return {{u, r * std::sin(v), r * std::cos(v)}, {0, std::sin(v), std::cos(v)}}; }
+    std::array<Vec, 3> moves(double u, double v) const override { return {at(u, v).point, {1, 0, 0}, {0, r * std::cos(v), -r * std::sin(v)}}; }
+  };
+  auto s = std::make_shared<Shape>();
+  s->formula = std::make_shared<Roll>(r), s->domain = {-length, length, 0, 2 * kPi};
+  for (int j = 0; j <= sides; ++j)
+    for (const double x : {-length, length}) s->places.push_back({x, 2 * kPi * j / sides}), s->points.push_back(s->formula->at(x, 2 * kPi * j / sides).point);
+  for (std::uint32_t j = 0; j < std::uint32_t(sides); ++j) s->triangles.push_back({2 * j, 2 * j + 1, 2 * j + 2}), s->triangles.push_back({2 * j + 1, 2 * j + 3, 2 * j + 2});
+  return s;
+}
+
+TEST(ExactLobes, LightThatGoesIntoAFormulasThread) {
+  // At every slant, through triangles that lie beside the formula where it goes in and where it comes out. And another thread of
+  // the same surface stands in its way.
+  const Strand s{{0.6, 0.35, 0.15}, 0.5, 0.035, 1};
+  const auto seen = [&](std::shared_ptr<const Shape> shape, double y, const Vec& to) {
+    World w;
+    w.look = "none", w.bodies = {{.name = "thread", .shape = std::move(shape), .color = s.color, .roughness = s.roughness}};
+    w.bodies[0].strand = true, w.bodies[0].scale_tilt = s.tilt, w.lamps = {{.to = to, .lux = 1}}, w.camera = looking({0, 0, 1}, 1e-9), w.camera.place.at = {0, y, 0.5};
+    return double(draw(Stage(w), Look("none", ""), {.width = 1, .height = 1, .least = 2, .most = 2, .threads = 1}).radiance[0]);
+  };
+  int wrong = 0;
+  for (const int sides : {16, 32, 64, 200})
+    for (int k = 0; k < 40; ++k) {
+      const double y = 0.0095 * std::sin(k * 2.4), turn = 2 * kPi * (k + 0.37) / 40, along = 0.2 * std::sin(k * 1.7);
+      const Vec to = unit(Vec{along, std::cos(turn), std::sin(turn)}), n = [&] {
+        // The formula's own place at a triangle's point is told by the share of its side.
+        const double step = 2 * kPi / sides, j = std::floor(std::asin(y / 0.01) / step), low = std::sin(j * step), high = std::sin((j + 1) * step);
+        double v = (j + (y / 0.01 - low) / (high - low)) * step;
+        if (const double i = y > 0 ? j + 1 : j - 1; y / 0.01 > std::max(low, high) || y / 0.01 < std::min(low, high)) v = i * step;
+        return Vec{0, std::sin(v), std::cos(v)};
+      }(), b = cross(n, {1, 0, 0});
+      const auto own = [&](const Vec& d) { return Vec{d.x, dot(d, b), dot(d, n)}; };
+      const double want = s.sent(own({0, 0, 1}), own(to))[1].x, got = seen(rolled(0.01, 3, sides), y, to);
+      if (!(std::fabs(got - want) < 1e-6 * want + 1e-9)) ++wrong, ADD_FAILURE() << sides << " sides, y " << y << ", " << to.y << ", " << to.z << ": " << got << " for " << want;
+      if (dot(to, n) < -0.2) {
+        auto two = std::make_shared<Shape>(*thread_shape(0.01, 3, 24));
+        const auto many = std::uint32_t(two->points.size());
+        for (std::uint32_t i = 0; i < many; ++i) two->points.push_back(two->points[i] + Vec{0, to.y, to.z} * 0.1), two->normals.push_back(two->normals[i]), two->tangents.push_back({1, 0, 0}), two->turns.push_back(1), two->uvs[0].push_back({});
+        for (std::size_t i = 0, end = two->triangles.size(); i < end; ++i) { const auto t = two->triangles[i]; two->triangles.push_back({t[0] + many, t[1] + many, t[2] + many}); }
+        if (to.z < 0) EXPECT_EQ(seen(two, y, to), 0) << "another thread of the same mesh";
+      }
+    }
+  EXPECT_EQ(wrong, 0);
+}
+
+TEST(ExactLobes, AThreadSeenFromWithin) {
+  // Out through its own wall no far side of it is ahead: the next thing is in the way, a thread of the same mesh too. Into
+  // it the far wall is its own.
+  auto two = std::make_shared<Shape>(*thread_shape(0.01, 3, 24, false));
+  const auto many = std::uint32_t(two->points.size());
+  for (std::uint32_t i = 0; i < many; ++i) two->points.push_back(two->points[i] + Vec{0, 0, -0.1}), two->normals.push_back(two->normals[i]), two->tangents.push_back({1, 0, 0}), two->turns.push_back(1), two->uvs[0].push_back({});
+  for (std::size_t i = 0, end = two->triangles.size(); i < end; ++i) { const auto t = two->triangles[i]; two->triangles.push_back({t[0] + many, t[1] + many, t[2] + many}); }
+  World w;
+  w.look = "none", w.bodies = {{.name = "threads", .shape = two, .color = {0.6, 0.6, 0.6}, .roughness = 0.5, .double_sided = true}}, w.bodies[0].strand = true;
+  w.camera = looking({0, 0, 1}, 1e-9), w.camera.place.at = {0, 0.001, 0};  // in the first, looking down at the inside of its wall
+  const auto by = [&](const Vec& to) {
+    w.lamps = {{.to = unit(to), .lux = 1}};
+    return draw(Stage(w), Look("none", ""), {.width = 1, .height = 1, .least = 2, .most = 2, .threads = 1}).radiance[0];
+  };
+  EXPECT_EQ(by({0, 0.005, -1}), 0);
+  EXPECT_GT(by({0, 0.9, -1}), 0);
+  EXPECT_GT(by({0, 0.1, 1}), 0);
+}
+
+TEST(ExactLobes, ACoatFromUnderItsNormal) {
+  // It keeps all of an even light there too.
+  Page p{.color = {1, 1, 1}, .metalness = 1, .roughness = 0.4, .coat = 1, .coat_roughness = 0.4};
+  for (const double q : {60.0, 80.0}) {
+    World w = world_of({"", p, true}, slanted(q, 2.7));
+    w.sky = {{0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}};
+    expect_everywhere(w, {0.5, 0.5, 0.5}, "from under the coat's normal", 0.03);
+  }
+}
+
+TEST(ExactLobes, WhatIsNoThreadIsRefused) {
+  World w;
+  w.bodies = {{.name = "thread", .shape = thread_shape(0.01, 1, 12)}};
+  w.bodies[0].strand = true;
+  EXPECT_NO_THROW(Stage{w});
+  w.surfaces = Surfaces::Matte;
+  EXPECT_THROW(Stage{w}, std::runtime_error);
+  w.surfaces = Surfaces::Defined;
+  auto turned = std::make_shared<Shape>(*w.bodies[0].shape);
+  for (auto& t : turned->triangles) std::swap(t[1], t[2]);
+  w.bodies[0].shape = turned;
+  EXPECT_THROW(Stage{w}, std::runtime_error);
+  auto bare = std::make_shared<Shape>(*thread_shape(0.01, 1, 12));
+  bare->tangents[3] = bare->normals[3];
+  w.bodies[0].shape = bare;
+  EXPECT_THROW(Stage{w}, std::runtime_error);
+}
+
 TEST(ExactLobes, AHeadOfWhiteHair) {
   // White threads lose nothing: in an even light a crowd of them can't be told from it, however often light goes from one to
   // the next. By all the light, and with a floor of white metal beneath.

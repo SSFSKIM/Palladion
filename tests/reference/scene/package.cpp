@@ -782,6 +782,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
         const bool layered = m[PropertyId::Coat][0] > 0 || m[PropertyId::Anisotropy][0] > 0 || largest(vec(m[PropertyId::Sheen])) > 0 || surface.strand();
+        if (surface.strand() && world.surfaces != Surfaces::Defined) not_drawn("hair, whose matte part and mirror are not drawn apart");
         if (layered && surface.shader() != UINT32_MAX) not_drawn("coat, sheen, drawn-out gloss or hair of a material that is a package's shader");
         if (!drawn) break;
         Body body{.name = name,

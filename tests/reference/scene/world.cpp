@@ -148,8 +148,21 @@ void check(const Body& body) {
   }
   if (body.written && (body.anisotropy > 0 || body.coat > 0 || largest(body.sheen) > 0 || body.strand))
     throw std::runtime_error(body.name + ": a coat, a sheen, gloss drawn out one way or a thread, of a material that is written as a shader");
-  if ((body.anisotropy > 0 || body.strand) && !s.formula && (s.tangents.size() != s.points.size() || s.turns.size() != s.points.size()))
-    throw std::runtime_error(body.name + (body.strand ? ": a thread" : ": gloss drawn out one way") + " on corners that have no tangents");
+  if ((body.anisotropy > 0 || body.strand) && !s.formula) {
+    const std::string what = body.name + (body.strand ? ": a thread" : ": gloss drawn out one way");
+    if (s.tangents.size() != s.points.size() || s.turns.size() != s.points.size()) throw std::runtime_error(what + " on corners that have no tangents");
+    for (const auto& t : s.triangles)
+      for (const std::uint32_t k : t) {
+        const Vec n = !s.normals.empty() && dot(s.normals[k], s.normals[k]) > 0 ? s.normals[k] : cross(s.points[t[1]] - s.points[t[0]], s.points[t[2]] - s.points[t[0]]), side = cross(s.tangents[k], n);
+        if (!(dot(side, side) > 1e-12 * dot(n, n) * dot(s.tangents[k], s.tangents[k]))) throw std::runtime_error(what + " on a corner whose tangent is no way in the surface");
+      }
+  }
+  if (body.strand) {
+    // What light goes into is told by the front. Around a thread, its ends open or not, the front looks out where this is over 0.
+    double out = 0;
+    for (const auto& t : s.triangles) out += dot(s.points[t[0]] - s.points[s.triangles[0][0]], cross(s.points[t[1]] - s.points[t[0]], s.points[t[2]] - s.points[t[0]]));
+    if (out < 0) throw std::runtime_error(body.name + ": a thread whose front looks inwards");
+  }
   for (const auto& t : s.triangles)
     for (const std::uint32_t k : t)
       if (k >= s.points.size() || !finite(body.place.point(s.points[k]))) throw std::runtime_error(body.name + ": a corner that is no point");
@@ -226,6 +239,7 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
   bool mapped = false;  // an image gives a roughness
   for (std::uint32_t b = 0; b < world_.bodies.size(); ++b) {
     const Body& body = world_.bodies[b];
+    if (body.strand && world_.surfaces != Surfaces::Defined) throw std::runtime_error(body.name + ": a thread has no matte part and no mirror to be drawn alone");
     if (body.node >= body_of_.size()) body_of_.resize(body.node + 1);
     body_of_[body.node] = b;
     if (rough_by_image(body)) mapped = true;
@@ -555,12 +569,11 @@ struct Stage::Spot {
   Vec color, emission;
   Eye eye;  // that sees it
 
-  /// A clear coat over all that is above: its own normal's frame, given in the spot's, and `v` in it.
+  /// A clear coat over all that is above: its own normal's frame, given in the spot's, and `v` in it, never under it.
   struct Coat {
     Frame in;
     Vec v;
     double nv;
-    Vec from;
     double much;       // its weight times its bounces
     double roughness;
     const Lobe* kept = nullptr;
@@ -621,12 +634,12 @@ struct Stage::Spot {
     for (; k < 2 && u >= chosen[k]; ++k) u -= chosen[k];
     while (!(chosen[k] > 0)) --k;
     p.a = std::clamp(u / chosen[k], 1e-15, 1 - 1e-15);
-    return k == 0 ? lobe().direction(from, p) : k == 1 ? coat->in.out(coat->lobe().direction(coat->from, p)) : cloth->direction(p);
+    return k == 0 ? lobe().direction(from, p) : k == 1 ? coat->in.out(coat->lobe().direction(coat->v, p)) : cloth->direction(p);
   }
   double density_mirrored(const Vec& l) const {
     if (hair) return hair->density_outside(l);
     if (!coat && !cloth) return lobe().density(from, l);
-    return (chosen[0] > 0 ? chosen[0] * lobe().density(from, l) : 0) + (chosen[1] > 0 ? chosen[1] * coat->lobe().density(coat->from, coat->in.in(l)) : 0) +
+    return (chosen[0] > 0 ? chosen[0] * lobe().density(from, l) : 0) + (chosen[1] > 0 ? chosen[1] * coat->lobe().density(coat->v, coat->in.in(l)) : 0) +
            (chosen[2] > 0 ? chosen[2] * cloth->density(l) : 0);
   }
   /// And as it is sent on evenly.
@@ -655,7 +668,7 @@ struct Stage::Spot {
     return (by > 0 ? by * density_mirrored(l) : 0) + (by < 1 ? (1 - by) * density_dull(l) : 0);
   }
   /// Seen from under a shading normal the lobe's own directions miss most of the light, and even ones share it.
-  bool odd() const { return !hair && (v.z < kLeastFacing || (coat && coat->v.z < kLeastFacing)); }
+  bool odd() const { return !hair && v.z < kLeastFacing; }
 
   /// The way in which what bars the light from `l` is looked for: along the triangle where `l` runs under it, but in through a
   /// thread.
@@ -664,9 +677,10 @@ struct Stage::Spot {
     const double under = dot(g, w);
     return under < 0 && !hair ? unit(w - g * under) : w;
   }
-  /// Whether `way` goes in under the surface, and where a ray along it starts.
-  bool in(const Vec& way) const { return hair && dot(g, way) < 0; }
-  Vec start(const Vec& way) const { return in(way) ? at - g * (2e-9 * (1 + largest(at))) : at; }
+  /// Whether `way` runs into a thread, from whichever side the place is seen; and where a ray along it starts.
+  bool in(const Vec& way) const { return hair && dot(g, way) * front < 0; }
+  bool under(const Vec& way) const { return hair && dot(g, way) < 0; }
+  Vec start(const Vec& way) const { return under(way) ? at - g * (2e-9 * (1 + largest(at))) : at; }
 
  private:
   Vec own_gloss(const Vec& l) const {  // F D V n·l times B
@@ -678,6 +692,13 @@ struct Stage::Spot {
   }
 };
 
+bool Stage::leaves(const Meeting& m, const Vec& way) const {
+  const Body& b = world_.bodies[m.body];
+  const auto& t = b.shape->triangles[m.triangle->index];
+  const auto& p = b.shape->points;
+  return dot(b.place.normal(cross(p[t[1]] - p[t[0]], p[t[2]] - p[t[0]])), way) > 0;
+}
+
 double Stage::far_side(const Spot& s, const Vec& way) const {
   if (!s.in(way)) return -1;
   ++rays();
@@ -686,13 +707,7 @@ double Stage::far_side(const Spot& s, const Vec& way) const {
   walk({s.start(way), way}, nearest, [&](const Meeting& m, double& r) {
     if (m.body != s.body || !(m.at < nearest) || own_grain(s, way, m)) return;
     nearest = m.at;
-    if (m.cutter >= 0) within = false;
-    else {
-      const Body& b = world_.bodies[m.body];
-      const auto& t = b.shape->triangles[m.triangle->index];
-      const auto& p = b.shape->points;
-      within = dot(b.place.normal(cross(p[t[1]] - p[t[0]], p[t[2]] - p[t[0]])), way) * s.front > 0;
-    }
+    within = m.cutter < 0 && leaves(m, way);
     r = std::min(r, nearest * (1 + 1e-12));
   });
   return within ? nearest : -1;
@@ -703,6 +718,11 @@ bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
   if (m.body != s.body || m.cutter >= 0 || !(m.at < grain_[s.body])) return false;
   // The formula met from there (Newton): another place on it, ahead, or the ray's own start. Where it is the start, the
   // other place may still be a little farther on, so the search begins there too.
+  // Into a thread the triangles stand before the way as well as behind it: it goes in through one of them after its start on the
+  // formula. There a second place is always ahead, the far side; such a triangle is another one's only where the formula nearest
+  // to it is gone into too.
+  const bool in = s.in(way);
+  if (in && leaves(m, way)) return false;
   const Body& body = world_.bodies[s.body];
   const Shape& shape = *body.shape;
   const auto& corner = shape.triangles[m.triangle->index];
@@ -720,9 +740,10 @@ bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
       const double dt = dot(side, off) / det;
       u -= dot(cross(off, dv), way) / det, v -= dot(cross(du, off), way) / det, t += dt;
       if (!(std::fabs(dt) < 1e-12 * (1 + largest(p)))) continue;
-      if (t > 1e-6 * grain_[s.body] && shape.formula->has(u, v)) return false;
+      if (t > 1e-6 * grain_[s.body] && shape.formula->has(u, v) && !(in && dot(body.place.normal(shape.formula->at(u, v).normal), way) > 0)) return false;
       break;
     }
+    if (in) break;
   }
   return true;
 }
@@ -1032,7 +1053,7 @@ bool Stage::aim(const Spot& s, Pair pick, Pair place, Vec& along, Vec& light, do
   m.b = root * (1 - place.b), m.c = root * place.b;
   Vec to = t.a * (1 - root) + t.b * m.b + t.c * m.c - s.at;
   const Vec normal = cross(t.b - t.a, t.c - t.a), start = s.start(to);
-  if (s.in(to)) to = to + s.at - start;
+  if (s.under(to)) to = to + s.at - start;
   m.at = length(to);
   if (!(m.at > 0)) return false;
   const Vec way = to / m.at;
@@ -1613,9 +1634,9 @@ void Stage::laid_over(Spot& s, const Layers& over, const Vec& v) const {
   if (const double w = std::clamp(over.coat, 0.0, 1.0); w > 0) {
     Spot::Coat c{.in = Frame(unit(s.frame.in(over.coat_normal))), .roughness = std::clamp(over.coat_roughness, 0.0, 1.0), .kept = coats_[s.body].get()};
     if (!c.kept) c.own.emplace(c.roughness, *widths_);
-    c.v = c.in.in(s.frame.in(v)), c.nv = std::max(c.v.z, kLeastFacing);
+    c.v = c.in.in(s.frame.in(v)), c.nv = std::max(c.v.z, kLeastFacing);  // from under its normal it is seen from there
     const double flat = std::hypot(c.v.x, c.v.y);
-    c.from = c.v.z >= kLeastFacing ? c.v : unit(flat > 0 ? Vec{c.v.x / flat, c.v.y / flat, kLeastFacing} : Vec{1, 0, kLeastFacing});
+    c.v = c.v.z >= kLeastFacing ? c.v : unit(flat > 0 ? Vec{c.v.x / flat, c.v.y / flat, kLeastFacing} : Vec{1, 0, kLeastFacing});
     const Lobe::Sent sent = c.lobe().sent(c.nv);
     const double root = std::sqrt(sent.all), bounce = 1 + 0.04 * (1 / sent.all - 1) * root / (1 - 0.04 * (1 - root));
     const double all = bounce * (0.04 * (sent.all - sent.edge) + sent.edge);

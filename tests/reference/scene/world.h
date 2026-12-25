@@ -387,6 +387,8 @@ class Stage {
   /// How far off a thread's own far side is, along a way that goes in under its surface at the spot; or -1. It is the
   /// first meeting with the same surface where that is met from within, and it stands in nobody's way.
   double far_side(const Spot& spot, const Vec& way) const;
+  /// Whether a way goes out through the front of what it meets.
+  bool leaves(const Meeting& meeting, const Vec& way) const;
   /// The rest of a spot that has its place, normals, colour and lobe.
   /// With `along` the lobe is drawn out along that way in the surface.
   void made_of(Spot& spot, const Vec& shading_normal, const Vec& v, double metalness, const Vec* along = nullptr) const;
