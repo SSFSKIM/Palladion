@@ -1,6 +1,7 @@
 #include "mix.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include "trace.h"
@@ -23,29 +24,69 @@ double blended(Blend mode, double s, double as, double b, double ab) {
     case Blend::Darken: return apart + std::min(s * ab, b * as);
     case Blend::Lighten: return apart + std::max(s * ab, b * as);
     case Blend::Atop: return s * ab + (1 - as) * b;
-    case Blend::Overlay:
-    case Blend::SoftLight: break;
+    case Blend::Difference: return apart + std::fabs(s * ab - b * as);
+    case Blend::Exclusion: return apart + s * ab + b * as - 2 * s * b;
+    default: break;
   }
   if (as <= 0 || ab <= 0) return apart;
   const double cs = held(s / as), cb = held(b / ab);
   if (mode == Blend::Overlay) return apart + as * ab * (2 * cb <= 1 ? 2 * cs * cb : 1 - 2 * (1 - cb) * (1 - cs));
+  if (mode == Blend::HardLight) return apart + as * ab * (2 * cs <= 1 ? 2 * cs * cb : 1 - 2 * (1 - cb) * (1 - cs));
+  if (mode == Blend::ColorDodge) return apart + as * ab * (cb == 0 ? 0 : cs >= 1 ? 1 : std::min(1.0, cb / (1 - cs)));
+  if (mode == Blend::ColorBurn) return apart + as * ab * (cb >= 1 ? 1 : cs == 0 ? 0 : 1 - std::min(1.0, (1 - cb) / cs));
   if (2 * cs <= 1) return apart + as * ab * (cb - (1 - 2 * cs) * cb * (1 - cb));
   const double d = 4 * cb <= 1 ? ((16 * cb - 12) * cb + 4) * cb : std::sqrt(cb);
   return apart + as * ab * (cb + (2 * cs - 1) * (d - cb));
 }
-// In a layer in the world a colour above its alpha counts in these three by what is within the alpha, and by its rest.
-double blended_above_white(Blend mode, double s, double as, double b, double ab) {
-  if (mode != Blend::Screen && mode != Blend::Overlay && mode != Blend::SoftLight) return blended(mode, s, as, b, ab);
+// The four modes that take a colour's channels together, of straight colours held to 0 to 1.
+bool together(Blend mode) { return mode >= Blend::Hue; }
+using C3 = std::array<double, 3>;
+double luminosity(const C3& c) { return .3 * c[0] + .59 * c[1] + .11 * c[2]; }
+double saturation(const C3& c) { return std::ranges::max(c) - std::ranges::min(c); }
+C3 with_luminosity(C3 c, double l) {
+  const double by = l - luminosity(c);
+  for (double& v : c) v += by;
+  const double now = luminosity(c), least = std::ranges::min(c), most = std::ranges::max(c);
+  if (least < 0)
+    for (double& v : c) v = now + (v - now) * now / (now - least);
+  if (most > 1)
+    for (double& v : c) v = now + (v - now) * (1 - now) / (most - now);
+  return c;
+}
+C3 with_saturation(C3 c, double s) {
+  const double least = std::ranges::min(c), width = saturation(c);
+  for (double& v : c) v = width > 0 ? (v - least) * s / width : 0;
+  return c;
+}
+C3 mixed_together(Blend mode, const C3& cb, const C3& cs) {
+  switch (mode) {
+    case Blend::Hue: return with_luminosity(with_saturation(cs, saturation(cb)), luminosity(cb));
+    case Blend::Saturation: return with_luminosity(with_saturation(cb, saturation(cs)), luminosity(cb));
+    case Blend::Color: return with_luminosity(cs, luminosity(cb));
+    default: return with_luminosity(cb, luminosity(cs));
+  }
+}
+// In a layer in the world a colour above its alpha counts in the modes that take quotients by what is within the alpha, and
+// by its rest. `of_all`: what mixed_together gave of the channel.
+double blended_above_white(Blend mode, double s, double as, double b, double ab, double of_all) {
+  const bool parts = mode == Blend::Screen || mode == Blend::Overlay || (mode >= Blend::SoftLight && mode != Blend::Atop && mode != Blend::Difference);
+  if (!parts) return blended(mode, s, as, b, ab);
   const double s0 = std::min(s, as), b0 = std::min(b, ab), rs = s - s0, rb = b - b0;
-  const double t = blended(mode, s0, as, b0, ab) - ((1 - ab) * s0 + (1 - as) * b0);
+  const double t = together(mode) ? of_all * as * ab : blended(mode, s0, as, b0, ab) - ((1 - ab) * s0 + (1 - as) * b0);
   return (1 - ab) * s + (1 - as) * b + t + rs * ab + rb * (mode == Blend::Screen ? as : s0);
 }
 void lay(Rgba& below, const Rgba& s, Blend mode, bool above_white) {
   const double ab = below.a;
-  const auto one = [&](double c, double b) { return above_white ? blended_above_white(mode, c, s.a, b, ab) : std::min(1.0, blended(mode, c, s.a, b, ab)); };
-  below.r = one(s.r, below.r);
-  below.g = one(s.g, below.g);
-  below.b = one(s.b, below.b);
+  C3 all{};
+  if (together(mode) && s.a > 0 && ab > 0)
+    all = mixed_together(mode, {held(below.r / ab), held(below.g / ab), held(below.b / ab)}, {held(s.r / s.a), held(s.g / s.a), held(s.b / s.a)});
+  const auto one = [&](double c, double b, double of_all) {
+    if (above_white) return blended_above_white(mode, c, s.a, b, ab, of_all);
+    return std::min(1.0, together(mode) ? (1 - ab) * c + (1 - s.a) * b + s.a * ab * of_all : blended(mode, c, s.a, b, ab));
+  };
+  below.r = one(s.r, below.r, all[0]);
+  below.g = one(s.g, below.g, all[1]);
+  below.b = one(s.b, below.b, all[2]);
   if (mode != Blend::Plus && mode != Blend::Atop) below.a = std::min(1.0, s.a + (1 - s.a) * ab);
 }
 
@@ -249,7 +290,7 @@ Rgba Shader::painted(Rgba v) const {
 }
 
 bool Shader::has_beside() const {
-  return lit_ && ((draw_->paint.image != nullptr && !draw_->paint.pointwise) || (base_ && (base_->shader.by_pixel() || base_->shader.has_beside())));
+  return lit_ && ((draw_->paint.image != nullptr && !draw_->paint.pointwise && !lit_->torn()) || (base_ && (base_->shader.by_pixel() || base_->shader.has_beside())));
 }
 bool Shader::known(P2 centre) const { return known(next(centre), centre); }
 bool Shader::known(const std::array<double, 6>& next, P2 centre) const {
@@ -269,7 +310,7 @@ lit::Beside Shader::beside(double i, double j, int level) const {
 }
 lit::Beside Shader::beside(const std::array<double, 6>& next, P2 centre, int level) const {
   lit::Beside out;
-  if (draw_->paint.image) out = lit_->of_pixel(centre.x, centre.y, after(draw_->paint.to_gradient, next), level);
+  if (draw_->paint.image && !lit_->torn()) out = lit_->of_pixel(centre.x, centre.y, after(draw_->paint.to_gradient, next), level);
   if (base_ && base_->shader.by_pixel()) out.base = base_->shader.of_pixel(next, centre, level);
   if (base_ && base_->shader.has_beside()) out.base_grain = base_->shader.beside(next, centre, level).grain;
   return out;
@@ -289,7 +330,7 @@ Rgba Shader::lit(double x, double y, const lit::Beside& beside, bool pixels, int
   } else {
     under = s.at(x, y, level);
   }
-  return painted(lit_->at(in_paint(x, y), beside, &under));
+  return painted(lit_->at(in_paint(x, y), pixels && lit_->torn() ? lit_->beside(in_paint(x, y)) : beside, &under));
 }
 
 Rgba Shader::edged(Rgba v, double x, double y, int level) const {
@@ -331,7 +372,7 @@ bool Shader::places(double lo, double hi, std::vector<double>& out) const {
 
 std::array<Shader::Lines, 2> Shader::between_squares() const {
   const Paint& p = draw_->paint;
-  const auto& m = to_own_;
+  const auto m = lit_ ? after(p.to_image, to_own_) : to_own_;
   const auto along = [&](int q, int size) {
     const bool ends = p.wrap[std::size_t(q)] == Paint::Spread::Pad;  // past them its edge's pixels go on
     const std::size_t k = std::size_t(q);
@@ -407,8 +448,10 @@ double Shader::paint_seams(P2 low, P2 high, int level, std::vector<Line>& lines,
       under = base_->shader.paint_seams(low, high, level, lines, circles, chords, beside != nullptr && base_->shader.has_beside() ? &own : nullptr);
       if (base_->shader.squares()) under = std::max(under, base_->shader.square_seams(low, high, lines));
     }
-    return std::max({under, shown.beyond ? 1.0 : 0.0, shown.edges.size() > kMostEdges ? std::sqrt(double(shown.edges.size())) : 0.0,
-                     lit_->detail(low, high, draw_->paint.to_gradient, level, beside, chords)});
+    std::vector<std::array<double, 3>> between;
+    const double own = lit_->detail(low, high, draw_->paint.to_gradient, level, beside, chords, between);
+    for (const auto& [a, b, c] : between) lines.push_back({a, b, c});
+    return std::max({under, own, shown.beyond ? 1.0 : 0.0, shown.edges.size() > kMostEdges ? std::sqrt(double(shown.edges.size())) : 0.0});
   }
   if (bent_) return seams_on_net(low, high, level, lines, circles, chords);
   if (streak_) {

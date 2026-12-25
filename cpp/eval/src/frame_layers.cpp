@@ -16,6 +16,12 @@ using P = S::PropertyId;
 double held(double v) { return v > 0 ? std::min(v, 1.0) : 0; }
 constexpr std::size_t kMostPlanes = 1024;  // the cards that a frame reads as pictures (scene/description.h)
 
+/// The middle of an open shutter.
+std::int64_t middle(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter) {
+  const std::int64_t opens = e.grid.frame_start(frame), length = e.grid.frame_start(frame + 1) - opens;
+  return opens + std::int64_t(__int128(shutter.angle) * length / 720);
+}
+
 }  // namespace
 
 FrameLayers::FrameLayers(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter, bool whole)
@@ -42,8 +48,7 @@ FrameLayers::FrameLayers(const SceneEvaluator::Impl& e, std::int64_t frame, cons
     planes_ = planes_ || (way == Way::Plane && n.visible);
   }
   if (world_ && shutter.steps > 1) {
-    const std::int64_t length = e.grid.frame_start(frame + 1) - opens_;
-    middle_ = opens_ + std::int64_t(__int128(shutter.angle) * length / 720);
+    middle_ = middle(e, frame, shutter);
     closes_ = last_instant(e, frame, shutter);
   }
   if (!world_) return;
@@ -444,6 +449,13 @@ std::vector<FrameLayers::Seer> FrameLayers::eyes() {
     for (std::size_t k = 0; k < 2; ++k) s.lens.shift[k] = float(eye.shift[k] / e_.frame_size[1]) + 0.f;
     out.push_back(s);
   }
+  return out;
+}
+
+std::vector<std::int64_t> frame_instants(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter) {
+  std::vector<std::int64_t> out{e.grid.frame_start(frame)};
+  for (std::uint32_t s = 0; s < shutter.steps; ++s) out.push_back(step_time(e.grid, frame, shutter, s));
+  if (e.in_world && shutter.steps > 1) out.push_back(middle(e, frame, shutter)), out.push_back(last_instant(e, frame, shutter));
   return out;
 }
 

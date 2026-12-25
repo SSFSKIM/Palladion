@@ -218,14 +218,42 @@ def share(own: float, whole: float) -> float:
 
 
 # -- brush marks --------------------------------------------------------------------------------------------------------
-def _along(height: np.ndarray, near: float) -> tuple[np.ndarray, np.ndarray]:
-    """Which way the lines of one height run."""
+#: How long and how wide the marks of a brush are, from the first laid to the last, of the size it was chosen for, and how often
+#: they cover the drawing: large ones, and smaller ones here and there over them.
+MARKS = (.105, .027, 2.2), (.072, .0185, 1.3), (.043, .013, .6)
+#: What is left of a mark between later ones is no narrower than twice this, of the same size.
+THIN = .0018
+#: Where nothing drawn says how marks run, a hand draws them so.
+HAND = math.radians(62)
+# By how much an outline counts at what distance, a share of the drawing's size: so much more the nearer it is that round the end of
+# a limb marks turn with it from half the limb's width on, for all that its two sides are longer.
+_NEAR = tuple((.05 * 1.7 ** (2 * k), .2 / 1.7 ** k) for k in range(6))
+
+
+def way(grid: Grid, outlines: Sequence[list]) -> tuple[np.ndarray, np.ndarray]:
+    """Which way brush marks run in each cell: along the outlines near by, and where these say little, as most of them do."""
     from scipy import ndimage
 
-    gy, gx = np.gradient(ndimage.gaussian_filter(height, near))
-    a, b, c = (ndimage.gaussian_filter(q, 1.5 * near) for q in (gx * gx, gy * gy, gx * gy))
-    way = .5 * np.arctan2(2 * c, a - b) + math.pi / 2
-    return np.cos(way), np.sin(way)
+    sums = np.zeros((3, grid.rows, grid.cols))
+    for lines in outlines:
+        for line in lines:
+            step = np.roll(line, -1, 0) - line
+            long = np.hypot(*step.T)
+            n = np.maximum(np.ceil(long / grid.cell), 1).astype(int)  # in pieces no longer than a cell
+            k = np.repeat(np.arange(len(line)), n)
+            at = line[k] + step[k] * ((np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n) + .5) / n[k])[:, None]
+            i = np.clip(((at[:, 0] - grid.x0) / grid.cell).astype(int), 0, grid.cols - 1)
+            j = np.clip(((grid.y0 + grid.size[1] - at[:, 1]) / grid.cell).astype(int), 0, grid.rows - 1)
+            u, v = step[k].T
+            for one, q in zip(sums, (u * u, v * v, u * v)):
+                np.add.at(one, (j, i), q / np.maximum(long[k] * n[k], 1e-300))
+    whole = sums.sum((1, 2)) / sums[0].size
+    far = max(grid.rows, grid.cols)
+    a, b, c = (sum(w * ndimage.gaussian_filter(q, s * far, mode="constant") for w, s in _NEAR)
+               + .25 * (m + .3 * (whole[0] + whole[1]) * h)
+               for q, m, h in zip(sums, whole, (math.cos(HAND) ** 2, math.sin(HAND) ** 2, math.cos(HAND) * math.sin(HAND))))
+    turn = .5 * np.arctan2(2 * c, a - b)
+    return np.cos(turn), np.sin(turn)
 
 
 def _hairs(cx: np.ndarray, cy: np.ndarray, rng, fine: float, doublings: int) -> np.ndarray:
@@ -247,46 +275,89 @@ def _hairs(cx: np.ndarray, cy: np.ndarray, rng, fine: float, doublings: int) -> 
             sign = np.where(ex * dx + ey * dy < 0, -1, 1)  # a way has no front: it goes on, and doesn't turn back
             step.append((dx + sign * ex, dy + sign * ey))
         ends = step
-    return np.clip(f / f.std() / 2.2, -1, 1)
+    return np.clip(f / max(f.std(), 1e-9) / 2.2, -1, 1)
 
 
-def strokes(grid: Grid, height: np.ndarray, pixels: int = 1024, seed: int = 1) -> tuple[np.ndarray, float]:
-    """An image of brush marks round a form (package.fbs FormPaint.strokes) over all of `grid`, and how far its numbers lead:
-    red and green are the way from a place to the middle of its mark, blue is the hairs."""
-    k = pixels / max(grid.cols, grid.rows)
-    h, w = round(grid.rows * k), round(grid.cols * k)
+def _bristles(rng, h: int = 64, w: int = 256) -> np.ndarray:
+    """What the hairs of a brush leave: noise from -1 to 1 drawn out along rows, there again past its edges."""
+    from scipy import ndimage
+
+    f = ndimage.gaussian_filter(rng.standard_normal((h, w)), (.7, 14), mode="wrap")
+    return np.clip(f / f.std() / 2, -1, 1).astype(np.float32)
+
+
+def strokes(grid: Grid, outlines: Sequence[list], inside: np.ndarray, brush: float, pixels: float, *, hairs: bool = False, seed: int = 1) -> tuple[np.ndarray, float]:
+    """An image of brush marks (package.fbs FormPaint.strokes) over all of `grid`, and how far its numbers lead: red and green are
+    the way from a place to the middle of its mark, blue is what a mark's border is broken up by. The marks run along the
+    `outlines`, and lie where cells are `inside`; `brush` is what they are sized by (`MARKS`), of which `pixels` pixels of the image
+    are as long. Each mark is of one blue, but for a little that its bristles leave; or the blue is `hairs`, fine ones, as a fur
+    has."""
+    from scipy import ndimage
+
+    h, w = (max(round(n * grid.cell / brush * pixels), 2) for n in (grid.rows, grid.cols))
     fine = Grid.__new__(Grid)
-    fine.cell, fine.cols, fine.rows, fine.x0, fine.y0 = grid.size[0] / w, w, h, grid.x0, grid.y0
-    fine.size = grid.size
-    x, y = fine.middles()
-    y0 = grid.y0 + grid.size[1] - (np.arange(h) + .5) * grid.size[1] / h
-    z = grid.seen(height, x[None, :], y0[:, None]) / fine.cell
-    cx, cy = _along(z, pixels / 64)
+    fine.cell, fine.cols, fine.rows, fine.x0, fine.y0, fine.size = grid.size[0] / w, w, h, grid.x0, grid.y0, grid.size
+    x, y = fine.middles()[0], grid.y0 + grid.size[1] - (np.arange(h) + .5) * grid.size[1] / h
+    cx, cy = (grid.seen(q, x[None, :], y[:, None]) for q in _doubled(way(grid, outlines)))
+    turn = .5 * np.arctan2(cy, cx)
     rng = np.random.default_rng(seed)
-    hairs = .5 + .5 * (.6 * _hairs(cx, cy, rng, 1.3, 5) + .4 * _hairs(cx, cy, rng, .8, 4))
-    dx, dy = np.zeros((h, w), np.float32), np.zeros((h, w), np.float32)
-    grain = hairs - .5
-    for long, wide in ((.085, .026), (.060, .018), (.039, .013)):
+    dx, dy, blue = np.zeros((h, w), np.float32), np.zeros((h, w), np.float32), np.full((h, w), .5, np.float32)
+    mark, laid = np.zeros((h, w), np.int32), 0  # which one lies there
+    fur = None
+    if hairs:
+        c, s = np.cos(turn), np.sin(turn)
+        blue = .5 + .5 * (.6 * _hairs(c, -s, rng, 1.3, 5) + .4 * _hairs(c, -s, rng, .8, 4))
+        fur = blue - .5
+    tuft = _bristles(rng)
+    out = ndimage.distance_transform_edt(~inside) * grid.cell / fine.cell  # how far from it each cell lies, in pixels
+    of = (np.minimum(np.arange(n) * m // n, m - 1) for n, m in ((h, grid.rows), (w, grid.cols)))
+    out = out[np.ix_(*of)]
+    for long, wide, often in MARKS:
         long, wide = long * pixels, wide * pixels
-        n = int(2.0 * h * w / (long * wide))
+        n = int(often * h * w / (long * wide))
         px, py = rng.random(n) * w, rng.random(n) * h
         i, j = px.astype(int), py.astype(int)
-        turn = np.arctan2(cy[j, i], cx[j, i]) + rng.normal(size=n) * .13
+        on = out[j, i] < long
+        px, py, i, j, n = px[on], py[on], i[on], j[on], int(on.sum())
+        lean = turn[j, i] + rng.normal(size=n) * .13
         halves = long / 2 * (.7 + .6 * rng.random(n)), wide / 2 * (.7 + .6 * rng.random(n))
+        tone, off = np.clip(rng.normal(size=n) / 2.2, -1, 1), rng.integers(0, 1 << 16, (2, n))
         for q in range(n):
-            c, s, a, b = math.cos(turn[q]), math.sin(turn[q]), halves[0][q], halves[1][q]
+            c, s, a, b = math.cos(lean[q]), math.sin(lean[q]), halves[0][q], halves[1][q]
             rx, ry = abs(c) * a + abs(s) * b, abs(s) * a + abs(c) * b
             x0, x1, y0, y1 = max(int(px[q] - rx), 0), min(int(px[q] + rx) + 2, w), max(int(py[q] - ry), 0), min(int(py[q] + ry) + 2, h)
-            u, v = np.arange(x0, x1)[None, :] - px[q], np.arange(y0, y1)[:, None] - py[q]
-            g = grain[y0:y1, x0:x1]
-            on = (np.abs(-s * u + c * v) / b + .7 * g < .92) & (np.abs(c * u + s * v) / a + 1.3 * g < .95)
+            u, v = np.arange(x0, x1, dtype=np.float32)[None, :] - px[q], np.arange(y0, y1, dtype=np.float32)[:, None] - py[q]
+            # The picture's y runs down: along the mark is (c, -s) there.
+            along, over = (c * u - s * v) / a, (s * u + c * v) / b
+            g = tuft[(over * 5 + off[0][q]).astype(int) % tuft.shape[0], (along * 12 + off[1][q]).astype(int) % tuft.shape[1]] if fur is None \
+                else fur[y0:y1, x0:x1]
+            on = (np.abs(over) + (.16 if fur is None else .7) * g < .92) & (np.abs(along) + (.10 if fur is None else 1.3) * g < .95)
+            laid += 1
+            mark[y0:y1, x0:x1][on] = laid
             np.copyto(dx[y0:y1, x0:x1], -u, where=on)
             np.copyto(dy[y0:y1, x0:x1], v, where=on)  # upwards
+            if fur is None:
+                np.copyto(blue[y0:y1, x0:x1], .5 + .3 * tone[q] + .12 * g, where=on)
+    # What later marks leave of one is a sliver here and there, whose middle lies far off: a line of another light. The marks beside
+    # it take its place; and again, for where three of them then meet.
+    for thin in (2 * int(THIN * pixels) + 1, 3) if fur is None and THIN * pixels >= 1 else ():
+        whole = ndimage.binary_dilation(ndimage.maximum_filter(mark, thin) == ndimage.minimum_filter(mark, thin), np.ones((thin, thin), bool))
+        if whole.any():
+            j, i = np.nonzero(~whole)
+            v, u = (k[j, i] for k in ndimage.distance_transform_edt(~whole, return_distances=False, return_indices=True))
+            on = mark[v, u] > 0  # else no mark lies there, which leads nowhere
+            dx[j, i], dy[j, i], blue[j, i], mark[j, i] = on * (dx[v, u] + (u - i)), on * (dy[v, u] - (v - j)), blue[v, u], mark[v, u]
     reach = float(max(np.abs(dx).max(), np.abs(dy).max(), 1))
     number = lambda a: np.clip(np.rint(128 + 127 * a / reach), 0, 255).astype(np.uint8)  # noqa: E731
-    out = np.dstack([number(dx), number(dy), np.clip(np.rint(255 * hairs), 0, 255).astype(np.uint8), np.full((h, w), 255, np.uint8)])
+    out = np.dstack([number(dx), number(dy), np.clip(np.rint(255 * blue), 0, 255).astype(np.uint8), np.full((h, w), 255, np.uint8)])
     out.setflags(write=False)  # shared by what is painted with it
     return out, reach * fine.cell
+
+
+def _doubled(way: tuple) -> tuple:
+    """A way at twice its angle, as which one and its opposite are the same, and which can be mixed."""
+    c, s = way
+    return c * c - s * s, 2 * c * s
 
 
 # -- colours -----------------------------------------------------------------------------------------------------------
@@ -294,8 +365,9 @@ def strokes(grid: Grid, height: np.ndarray, pixels: int = 1024, seed: int = 1) -
 #: little redder, "#ffcebe".
 LAMP, SHADE = "#ffd0a0", "#463e73"
 #: How a lamp shines on a colour (package.fbs FormLight strength, power, sheen): in the seam where light turns, in light, in hot
-#: light, and a second lamp's. The sheen lies on what is not nearly black: an eye stays the darkest thing there is.
-ON_BASE = {"seam": (.42, 2.06, .08), "light": (.9, 1.0, .08), "hot": (2.112, 1.7, .13636), "other": (.7, 1.0, .5)}
+#: light, and a second lamp's, whose thin edge (`rim`) is a little brighter. The sheen lies on what is not nearly black: an eye stays
+#: the darkest thing there is.
+ON_BASE = {"seam": (.42, 2.06, .08), "light": (.9, 1.0, .08), "hot": (2.112, 1.7, .13636), "other": (.7, 1.0, .5), "rim": (.98, .95, .54)}
 SHADE_SHEEN = .16
 
 

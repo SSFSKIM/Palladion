@@ -62,9 +62,10 @@ def refused(tmp_path, *nodes):
     return drawn(tmp_path, *nodes, status=3)
 
 
-def made(tmp_path, *nodes, view=None):
+def made(tmp_path, *nodes, view=None, ground=None):
     s = Scene(fps=10, background=GROUND, frame_height=H / U)
     s.add(*nodes)
+    s.background_of = ground
     if view is not None:
         s.view_group = view
     s.timeline = s.seq(s.beat(1))
@@ -80,8 +81,8 @@ def ran(*command, status=0):
     return p.stderr if status else p.stdout
 
 
-def drawn(tmp_path, *nodes, status=0, view=None):
-    frame = made(tmp_path, *nodes, view=view)
+def drawn(tmp_path, *nodes, status=0, view=None, ground=None):
+    frame = made(tmp_path, *nodes, view=view, ground=ground)
     said = ran(EXACT, *frame, "--threads", "2", "--out", tmp_path / "out", status=status)
     if status:
         return said
@@ -113,6 +114,14 @@ def test_places_order_and_opacity(tmp_path):
     close(at(image, .5, -.5), over((1, 0, 0), .25))
     close(at(image, 2.5, 1.5), over((0, 1, 0), .5))
     close(at(image, 1.5, .5), over((1, 0, 0), .25, over((0, 1, 0), .5)))
+
+
+def test_a_background_that_changes_is_what_its_node_is_filled_with(tmp_path):
+    ground = box(-1, -1, 1, 1, (.5, .1, .3))
+    ground.visible = False
+    image = drawn(tmp_path, ground, box(2, 0, 3, 1, (0, 0, 0), .5), ground=ground)
+    close(at(image, 0, 0), (.5, .1, .3))
+    close(at(image, 2.5, .5), over((0, 0, 0), .5, (.5, .1, .3)))
 
 
 def test_an_edge_covers_its_share_of_a_pixel(tmp_path):
@@ -697,6 +706,26 @@ def test_a_floor_and_who_stands_on_it(tmp_path, aperture):
     close(at(image, -4, -1.3), GROUND)  # it ends at z = 20
     close(at(image, 1.5, -.5), (0, 1, 0))
     close(at(image, 1.5, -3.2), (0, 1, 0))  # there the floor, 9.4 ahead, is nearer than he is
+
+
+def test_where_planes_meet_the_error_is_not_known(tmp_path):
+    """A floor whose far end passes under an upright wall 15.2 ahead: only there is the error said to be all."""
+    start = TimePoint(0)
+    floor, wall = N.Group(box(-6, -4, 6, 17, (1, 0, 0))), N.Group(box(-8, -4, 8, 4, (0, 0, 1)))
+    floor.world, floor.distance = (N.WorldLayer(start, plane="in_plan", anchor=(0, -3)),), 10.
+    floor.plane_turn = (-math.sqrt(.5), 0., 0., math.sqrt(.5))
+    wall.world, wall.distance = (N.WorldLayer(start),), 15.2
+    floor.world_choice = wall.world_choice = 1
+    camera = N.Camera()
+    camera.vertical_fov, camera.translation = 2 * math.atan(4.5 / 20), (0., 0., 20.)
+    view = N.Group(floor, wall)
+    ran(EXACT, *made(tmp_path, camera, view, view=view), "--threads", "2", "--out", tmp_path / "out")
+    record = json.loads((tmp_path / "out/record.json").read_text())
+    error = np.fromfile(tmp_path / "out/error.f32", dtype="<f4").reshape(H, W, 3)
+    # The floor is so far ahead where it is seen at -30 / 15.2, 64.7 rows down.
+    rows = np.unique(np.nonzero(error.max(2) > .25)[0])
+    assert record["pixels_where_planes_meet"] == (error.max(2) == 255).sum() > 0
+    assert rows.tolist() == [64]
 
 
 def test_a_node_painted_beside_another(tmp_path):

@@ -369,6 +369,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
   int first = 1;
   for (const Layer& l : layers) first = std::max(first, l.moments);
   const bool moves = std::any_of(layers.begin(), layers.end(), [](const Layer& l) { return l.moves; });
+  out.meet.assign(planes ? pixels : 0, 0);
   std::vector<double> off(planes ? pixels : 0, 0);  // of a pixel's order, what no halving takes away
 
   // Three things are halved, each on its own: the time between moments, the cells and chords, and the distance of the
@@ -487,7 +488,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
                 is.light = color, is.through.fill(blend == Blend::Plus ? 1 : 1 - c.a);
               }
             }
-            sum[i] = order->light(int(i), j, of, behind, rays[at + i]);
+            sum[i] = order->light(int(i), j, of, behind, rays[at + i], out.meet[at + i]);
             left[i] = {0, 0, 0};
           }
         }

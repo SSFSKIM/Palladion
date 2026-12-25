@@ -6,14 +6,16 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion import light
+from palladion import expr as X
+from palladion import light as module
 from palladion.core import nodes as N
 from palladion.expr import Expr
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
-from palladion.light import _made
+from palladion.light import STUFFS, Stuff, _made
 from palladion.light import form as F
 from palladion.mobject.frame import linear_of
+from palladion.rig.reads import as_it_begins
 
 
 def disc(n: int = 200) -> np.ndarray:
@@ -113,11 +115,69 @@ def test_the_colours_are_the_painters() -> None:
     assert max(max(eye[k]) for k in ("shade", "light")) < .19
 
 
-def test_strokes_lead_to_the_middle_of_their_marks() -> None:
-    grid = F.Grid((-1, -1, 1, 1), 64, 3)
-    image, reach = F.strokes(grid, F.swelled(grid, grid.inside([disc()], False), [([disc()], False)]), pixels=256)
-    assert image.shape == (256, 256, 4) and (image[..., 3] == 255).all()
-    assert .02 < reach < .2 and image[..., 2].std() > 20 and (image[..., :2] != 128).mean() > .8
+def test_brush_marks_run_along_the_outlines_each_of_one_tone() -> None:
+    c, d = np.cos(.5), np.sin(.5)
+    line = np.array([(-1, -.4), (1, -.4), (1, .4), (-1, .4)]) @ [(c, d), (-d, c)]
+    grid = F.Grid((*line.min(0), *line.max(0)), 64, 3)
+    inside = grid.inside([line], False)
+    x, y = F.way(grid, [[line]])
+    assert np.median(np.abs(x * c + y * d)[inside]) > .95
+    image, reach = F.strokes(grid, [[line]], inside, 2, 400)
+    size = 2 / 400  # of a pixel
+    assert image.shape == (round(grid.size[1] / size), round(grid.size[0] / size), 4) and (image[..., 3] == 255).all()
+    assert .5 < reach / (2 * F.MARKS[0][0] / 2) < 1.4
+    v, u = np.mgrid[:image.shape[0], :image.shape[1]]
+    to = (image[..., :2].astype(float) - 128) / 127 * reach / size
+    middles = np.rint(np.dstack([u + to[..., 0], v - to[..., 1]]) / 2).astype(int).reshape(-1, 2)  # of the marks, each its pixels'
+    _, of, many = np.unique(middles, axis=0, return_inverse=True, return_counts=True)
+    tone, along, over = image[..., 2].ravel().astype(float), (to @ (c, d)).ravel(), (to @ (-d, c)).ravel()
+    marks = [np.flatnonzero(of.ravel() == k) for k in np.flatnonzero(many > 60)]
+    assert len(marks) > 100
+    assert np.mean([tone[m].std() for m in marks]) < .6 * np.std([tone[m].mean() for m in marks])
+    assert np.median([np.abs(along[m]).mean() / np.abs(over[m]).mean() for m in marks]) > 1.8  # longer than wide, along the outline
+
+
+def test_no_mark_is_left_as_a_sliver(monkeypatch) -> None:
+    """A mark that later ones leave a hair's width of would draw a line there of the light at its far middle."""
+    line = np.array([(-1, -.4), (1, -.4), (1, .4), (-1, .4)])
+    grid = F.Grid((*line.min(0), *line.max(0)), 64, 3)
+    lonely = []
+    for thin in (F.THIN, 0):
+        monkeypatch.setattr(F, "THIN", thin)
+        image, reach = F.strokes(grid, [[line]], grid.inside([line], False), 2, 900)
+        v, u = np.mgrid[:image.shape[0], :image.shape[1]]
+        to = (image[..., :2].astype(float) - 128) / 127 * reach / (2 / 900)
+        x, y = u + to[..., 0], v - to[..., 1]  # each pixel's middle
+        across, down = (np.hypot(np.diff(x, axis=k), np.diff(y, axis=k)) > 3 for k in (1, 0))  # not the next pixel's
+        lonely.append(((across[1:-1, 1:] & across[1:-1, :-1]) | (down[1:, 1:-1] & down[:-1, 1:-1])).mean())
+        assert across.mean() > .02
+    assert lonely[0] < .25 * lonely[1], lonely
+
+
+def pictures(*roots, made: bool = True) -> list:
+    """The pictures of brush marks that the light of what is lit has, one of each."""
+    out = {}
+    for m in (m for h in roots for m in h.get_family() if m.node is not None and m.node.__dict__.get("lit") is not None):
+        if made:
+            _made(m.node)
+        out |= {id(c.pixels): c.pixels for c in m.node.children if isinstance(c, N.ImagePaint)}
+    return list(out.values())
+
+
+def lights(h) -> dict:
+    """The lights on a shape by what they are, in their order."""
+    paint, others = next(c for c in h.node.children if isinstance(c, N.FormPaint)), len(h.node.lit.lamps) - 1
+    names = [*["other"] * others, "seam", "light", "hot", *["rim"] * others]
+    return dict(zip(names, (c for c in paint.children if isinstance(c, N.FormLight)), strict=False))
+
+
+def test_a_picture_of_marks_is_as_large_as_a_frame_shows_it() -> None:
+    lamp, disc = P.Lamp((0, 0)), lambda r: P.Circle(r, fill_opacity=1)  # noqa: E731
+    small, large, huge = (max(pictures(disc(r).set_light(lamp))[0].shape) for r in (.1, .5, 40))
+    assert .9 < small / (.2 * 270) < 1.3 and 4.5 < large / small < 5.5 and 1400 <= huge < 1600
+    man = lambda **how: P.VGroup(disc(1), disc(.4), P.Square(.5, fill_opacity=1)).set_light(lamp, **how)  # noqa: E731
+    one = man()
+    assert len(pictures(one, one.copy())) == 1 and len(pictures(man(), man())) == 2 and not pictures(man(grain=0, brush=0))
 
 
 def test_a_lit_drawing_in_the_package() -> None:
@@ -132,7 +192,7 @@ def test_a_lit_drawing_in_the_package() -> None:
     scene.play(candle.animate.shift(P.LEFT), man.light.more.animate.set_value(.3), man[0].animate.set_color(P.GREEN))
     got = written(scene)
     K = fb.NodeKind
-    assert [len(got[k]) for k in (K.FormLamp, K.Form, K.FormPaint, K.FormLight)] == [2, 2, 2, 8]
+    assert [len(got[k]) for k in (K.FormLamp, K.Form, K.FormPaint, K.FormLight)] == [2, 2, 2, 10]
     assert man[0].node.fill_paint is None and lamp.node.parent is None  # what is written is not the script's
     assert scene.to_wire() == scene.to_wire()
 
@@ -151,6 +211,169 @@ def test_a_form_said_by_hand_follows_what_it_names() -> None:
     scene.add(face, eye)
     scene.play(eye.animate.shift(P.UP))
     assert scene.to_wire()
+
+
+def test_a_tiny_shape_has_a_small_picture_of_few_marks() -> None:
+    """Of two pixels it had more marks than any other, the smaller it was."""
+    lamp = P.Lamp((0, 0))
+    for r in (1e-3, 1e-4, 1e-6):
+        one, = pictures(P.Circle(1, fill_opacity=1).scale(r).set_light(lamp))
+        assert 16 <= max(one.shape) < 20
+
+
+def seen_as(play, make, light: bool = True) -> list[int]:
+    """How large the pictures of marks are in the package of a film that begins with what is made and lit."""
+    s, h, out = P.Scene(), make(), []
+    if light:
+        h.set_light(P.Lamp((2, 2)))
+    s.add(h)
+    play(s, h)
+    with pytest.MonkeyPatch.context() as at:
+        settle = module.settle
+        at.setattr(module, "settle", lambda *a: (settle(*a), out.extend(max(p.shape) for p in pictures(h, made=False))))
+        for how in ({}, {"at": 0}):  # one frame has the picture that the film has
+            s.to_wire(**how)
+    assert len(out) == 2 and out[0] == out[1]
+    return out[0]
+
+
+def test_a_picture_of_marks_is_as_fine_as_the_film_shows_it() -> None:
+    still, small, v = lambda s, h: s.wait(1), lambda: P.Circle(.1, fill_opacity=1), P.ValueTracker(1)  # noqa: E731
+    first = seen_as(still, small)
+    assert 50 < first < 60
+    for play in (lambda s, h: s.play(h.animate.scale(4)), lambda s, h: (s.play(h.animate.scale(4)), s.play(P.FadeOut(h))),
+                 lambda s, h: (s.play(s.camera.frame.animate.scale(.25)), s.play(s.camera.frame.animate.scale(4)))):
+        assert seen_as(play, small) == pytest.approx(4 * first, abs=2)
+    assert seen_as(still, lambda: small().set_light(P.Lamp((2, 2))).scale(4), light=False) == pytest.approx(4 * first, abs=2)
+    assert seen_as(lambda s, h: s.play(v.animate.set_value(4)), lambda: small().scale(v.value)) == pytest.approx(4 * first, abs=2)
+    assert 1400 <= seen_as(lambda s, h: s.play(h.animate.scale(100)), small) < 1600
+
+
+@pytest.mark.parametrize("grown, each_in_its_place", [
+    (lambda v: v, True), (lambda v: v + .01, True), (lambda v: v / 3, True), (lambda v: X.minimum(P.time() / 2, 1), True), (lambda v: X.sin(np.pi * v), False)])
+def test_what_grows_out_of_nothing_is_lit_as_what_it_grows_to(grown, each_in_its_place) -> None:
+    def two():
+        return P.VGroup(bar(), P.Circle(.5, fill_opacity=1).shift(2 * P.LEFT))
+
+    lamp = P.Lamp((2, 2))
+    whole, grows = two().set_light(lamp), two().scale(grown(P.ValueTracker(0).value)).set_light(lamp)
+    scene = P.Scene()
+    scene.add(grows)
+    assert len(written(scene)[fb.NodeKind.FormPaint]) == 2
+    if each_in_its_place:
+        assert np.allclose(grows[0].node.lit.body.grid.size, whole[0].node.lit.body.grid.size)
+        assert [max(p.shape) for p in pictures(grows)] == [max(p.shape) for p in pictures(whole)]
+
+
+def test_each_colour_of_a_body_is_of_a_stuff_of_its_own() -> None:
+    lamp, skin, robe = P.Lamp((2, 2)), "#c98a5a", P.Color("#8a3030")
+    man = P.VGroup(P.Circle(1, color=skin, fill_opacity=1), P.Square(.5, color="#8b3131", fill_opacity=1), P.Dot(color="#efe7d6"))
+    night = P.Palette("#111111", "#222222", "#333333", "#444444")
+    man.set_light(lamp, stuff={skin: "skin", robe: "fur"}, palette={skin: night}, form={robe: P.Form(P.Ball((0, 0), 1))}, brush=.5)
+    assert len(pictures(man)) == 2 and len({id(m.node.lit.body) for m in man}) == 1  # fur has one of its own
+    face, coat, eye = (m.node.lit for m in man)
+    assert [m.stuff for m in (face, coat, eye)] == [STUFFS["skin"], STUFFS["fur"], Stuff()] and face.brush == .5 * STUFFS["skin"].brush
+    assert np.allclose(face.palette.hot[:3], 4 / 15)
+    assert coat.palette is eye.palette is None and coat.form is not None and face.form is eye.form is None
+    soft, _, usual = (as_it_begins(lights(m)["light"].softness) for m in man)
+    assert soft == pytest.approx(STUFFS["skin"].edge * usual)
+    scene = P.Scene()
+    scene.add(man.copy())
+    assert scene.to_wire()
+    for wrong, match in (({"stuff": "silk"}, "'skin', 'hair', 'cloth', 'fur'"), ({"stuff": {"#00ff00": "skin"}}, "#00ff00, and nothing here .* #8b3131"),
+                         ({"stuff": {skin: 3}}, "stuff= is one of")):
+        with pytest.raises(ValueError, match=match):
+            man.copy().set_light(lamp, **wrong)
+    with pytest.warns(UserWarning, match="stuff= is said of #00ff00, and nothing here .* #8b3131"):  # the others are taken
+        assert man.copy().set_light(lamp, stuff={skin: "skin", "#00ff00": "hair"})[0].node.lit.stuff == STUFFS["skin"]
+    for wrong in ({"palette": {skin: "#111111"}}, {"form": {skin: P.Ball((0, 0), 1)}}):
+        with pytest.raises(TypeError, match="one for each colour"):
+            man.copy().set_light(lamp, **wrong)
+
+
+def test_borders_are_torn_as_much_as_each_stuff_has_them() -> None:
+    lamp, moon = P.Lamp((2, 2)), P.Lamp(direction=(-1, .5, .3), color="#5989ff")
+    assert STUFFS["skin"].torn < STUFFS["cloth"].torn == STUFFS["hair"].torn == STUFFS["fur"].torn < 1 and STUFFS["skin"].seam > STUFFS["cloth"].seam
+    paint = lambda a: next(c for c in a.node.children if isinstance(c, N.FormPaint))  # noqa: E731
+    for stuff in (None, *STUFFS):
+        of, a, twice, smooth = Stuff() if stuff is None else STUFFS[stuff], *(bar().set_light(lamp, moon, stuff=stuff, **how) for how in ({}, {"torn": 2}, {"torn": 0}))
+        for m in (a, twice, smooth):
+            _made(m.node)
+        assert [paint(m).torn for m in (a, twice, smooth)] == [of.torn, min(2 * of.torn, 1), 0]
+        rough = lights(a)["light"].grain / lights(smooth)["light"].grain
+        assert rough == pytest.approx(1 + module._TEARS * of.torn)
+        for m in (a, smooth):  # the seam shows between where it begins and where the light over it does
+            at = {name: as_it_begins(lights(m)[name].at) for name in ("seam", "light", "hot")}
+            assert at["light"] - at["seam"] == pytest.approx(of.seam) and at["light"] < at["hot"]
+    clean = bar().set_light(lamp, torn=1, grain=0, brush=0)
+    _made(clean.node)
+    assert paint(clean).torn == 0 and paint(clean).strokes is None  # no marks, so nothing to end in
+    for wrong in ({"torn": -.1}, {"torn": "much"}, {"torn": float("nan")}):
+        with pytest.raises((ValueError, TypeError), match="torn"):
+            bar().set_light(lamp, **wrong)
+
+
+def test_torn_borders_are_in_the_package() -> None:
+    def film(**how):
+        a, scene = bar().set_light(P.Lamp((2, 2)), stuff="cloth", **how), P.Scene()
+        b = a.copy().shift(3 * P.LEFT)
+        scene.add(a, b)
+        scene.play(a.animate.shift(P.UP), a.light.edge.animate.set_value(2))
+        return scene
+
+    def torn(scene, **how) -> list[float]:
+        comp, out = fb.ScenePackage.GetRootAs(container.read(scene.to_wire(**how)).ir, 0).Composition(), []
+        for i in range(comp.NodesLength()):
+            if (n := comp.Nodes(i)).KindType() == fb.NodeKind.FormPaint:
+                paint = fb.FormPaint()
+                paint.Init(n.Kind().Bytes, n.Kind().Pos)
+                out.append(paint.Torn())
+        return out
+
+    assert torn(film()) == torn(film(), at=.5) == [STUFFS["cloth"].torn] * 2  # a copy's too, and a frame's of its own
+    assert torn(film(torn=0)) == [0, 0] and film(torn=0).to_wire() == film(torn=0).to_wire() != film().to_wire()
+
+
+def test_folds_take_the_marks_of_what_they_lie_on() -> None:
+    lamp = P.Lamp((2, 2))
+    coat, fold = P.Rectangle(width=2, height=3, color="#f8e1c0", fill_opacity=1), P.Triangle(color="#cdb48c", fill_opacity=1).scale(.3)
+    man = P.VGroup(coat, fold).set_light(lamp, stuff={"#f8e1c0": "cloth", "#cdb48c": "cloth"})
+    assert len(pictures(man)) == 1
+    one, other = (next(c for c in m.node.children if isinstance(c, N.FormPaint)) for m in man)
+    assert one.torn == other.torn == STUFFS["cloth"].torn and one.reach == other.reach
+
+
+def test_marks_turn_round_the_end_of_a_limb() -> None:
+    """From half the limb's width on they run with its end, and before that along its sides, on a body as large as you like."""
+    t = np.linspace(0, np.pi, 60)
+    limb = np.vstack([np.stack([np.cos(t), 4 + np.sin(t)], 1), np.stack([-np.cos(t), -np.sin(t)], 1)])
+    body = np.array([(-6., -6), (6, -6), (6, 8), (-6, 8)])
+    for outlines in ([[limb]], [[limb], [body]]):
+        p = np.vstack([line for lines in outlines for line in lines])
+        grid = F.Grid((*p.min(0), *p.max(0)), 128, 4)
+        c, s = F.way(grid, outlines)
+        up = lambda y: float(grid.seen(np.abs(s), np.array(0.), np.array(y)))  # noqa: E731
+        for deep in (.15, .3, .45):
+            assert up(5 - deep) < .5 and up(-1 + deep) < .5, deep
+        for y in (1, 2, 3):
+            assert up(y) > .95
+
+
+def test_a_second_lamp_that_is_far_gives_a_cold_edge() -> None:
+    near, moon = P.Lamp((2, 2)), P.Lamp(direction=(-1, .5, .3), color="#5989ff")
+    for lamps, has in (((near, moon), True), ((moon, near), False), ((moon,), False)):
+        a = bar().set_light(*lamps)
+        _made(a.node)
+        assert ("rim" in lights(a)) == has and "seam" in lights(a)
+    blue = np.array([89, 137, 255]) / 255
+    for base in ("#e8935f", "#333f7b", "#2a1c22"):  # a little brighter than the lamp's other light
+        got = colours([int(base[k:k + 2], 16) / 255 for k in (1, 3, 5)], blue, (1, 1, 1))
+        assert .01 < (got["rim"] - got["other"]).min() and (got["rim"] - got["other"]).max() < .15
+    one, two = (bar().set_light(near, moon, palette=P.Palette("#111111", "#222222", "#333333", "#444444", other)) for other in ("#404040", None))
+    for a in (one, two):
+        _made(a.node)
+    assert lights(one)["rim"].on_base is None and lights(one)["rim"].children[0].children[0].fill_color == pytest.approx([1.12 * 64 / 255 + .05] * 3)
+    assert lights(two)["rim"].on_base == F.ON_BASE["rim"]  # the shape's own colour, as the package is written
 
 
 def test_what_has_no_light_is_said() -> None:
@@ -217,18 +440,26 @@ def test_another_lamp_shines_on_the_shapes_own_colour_under_a_palette(monkeypatc
     scene.add(face, turns)
     scene.play(turns.animate.set_color(P.BLUE))
 
-    def seen(core) -> None:  # the nodes as they are written
-        settle(core)
+    def seen(core, nets) -> None:  # the nodes as they are written
+        settle(core, nets)
         for m in (face, turns):
-            other = m.node.fill_paint.node.children[0]
+            other = lights(m)["other"]
             made.append((other.on_base, other.children[0].children[0].base("fill_color")))
 
-    settle = light.settle
-    monkeypatch.setattr(light, "settle", seen)
+    settle = module.settle
+    monkeypatch.setattr(module, "settle", seen)
     scene.to_wire()
     (_, still), (_, moves) = made
     assert [round(255 * v) for v in still] == [85, 104, 175] and made[0][0] is None
     assert not isinstance(still[0], Expr) and isinstance(moves[0], Expr)
+
+
+def form_paints(scene) -> list:
+    out = []
+    for node in written(scene)[fb.NodeKind.FormPaint]:
+        out.append(fb.FormPaint())
+        out[-1].Init(node.Kind().Bytes, node.Kind().Pos)
+    return out
 
 
 def test_the_parts_of_a_drawing_take_the_lamp_from_one_another() -> None:
@@ -243,19 +474,13 @@ def test_the_parts_of_a_drawing_take_the_lamp_from_one_another() -> None:
         """How many throw a shadow on each part, and how far the farthest reaches."""
         scene = P.Scene()
         scene.add(*(m.copy() for m in shown))
-        comp = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir, 0).Composition()
-        paints = []
-        for i in range(comp.NodesLength()):
-            if comp.Nodes(i).KindType() == fb.NodeKind.FormPaint:
-                t = comp.Nodes(i).Kind()
-                paints.append(fb.FormPaint())
-                paints[-1].Init(t.Bytes, t.Pos)
+        paints = form_paints(scene)
         return sorted(p.CastersLength() for p in paints), max(p.ShadowReach() for p in paints)
 
     figure = drawn().set_light(*lamps, shadow=.9)
     limbs = figure[0].node.lit.body.limbs((0, 1, 2, 3))
     assert [bool(v) for v in limbs] == [True, False, True, True]  # the spot lies on the body: it is a marking
-    assert all(z > 0 for way in limbs[2] for _, _, z, _ in way)  # they stand on the drawing's swell
+    assert all(on > 0 < up for way in limbs[2] for _, _, on, up, _ in way)  # they stand on the drawing's swell
     counts, reach = cast(figure)
     assert counts == [0, 0, 2, 2] and reach == pytest.approx(3 * .35, abs=.2)
     assert cast(figure, figure)[0] == [0, 0, 0, 0, 2, 2, 2, 2]  # each copy's own parts
@@ -264,8 +489,11 @@ def test_the_parts_of_a_drawing_take_the_lamp_from_one_another() -> None:
     assert cast(figure.set_light(*lamps, shadow=.9, casts=figure[1]))[0] == [0, 0, 0, 1]
     assert cast(figure.set_light(*lamps))[0] == [0, 0, 2, 2]
     assert cast(figure.set_light(*lamps, shadow=0)) == ([0, 0, 0, 0], 0)
-    with pytest.raises(ValueError, match="is none"):
-        figure.set_light(*lamps, shadow=1, casts=[P.Circle()])
+    with pytest.raises(ValueError, match="has no shapes"):
+        figure.set_light(*lamps, shadow=1, casts=[P.VGroup()])
+    before, behind = (P.Circle(.4, fill_opacity=1) for _ in "ab")  # what isn't lit with it throws one on what stands behind it
+    figure.set_light(*lamps, shadow=1, casts=[before, behind])
+    assert cast(P.VGroup(behind, figure, before))[0] == [1, 1, 1, 1] and cast(figure)[0] == [0, 0, 0, 0]
 
     assert cast(drawn().set_light(lamps[1])) == ([0, 0, 0, 0], 0)  # a lamp far away throws none
     far = P.VGroup(*(P.Circle(.2, fill_opacity=1).shift(3*k*P.RIGHT) for k in range(4)))
@@ -281,6 +509,33 @@ def test_the_parts_of_a_drawing_take_the_lamp_from_one_another() -> None:
     dots = [P.ParametricFunction(lambda u, k=k: (k + t.value * np.cos(u), t.value * np.sin(u), 0), t_range=(0, 6.28, .5), fill_opacity=1) for k in (0, 1)]
     scene.add(t, P.VGroup(*dots).set_light(*lamps, form=P.Form(P.Ball((0, 0, 0), 1))))
     scene.to_wire()  # no outline to find a body in
+
+
+def test_a_part_takes_the_lamp_from_what_comes_near_it_and_no_other() -> None:
+    def shaded(change=lambda s, h: None, far=8) -> int:
+        two, scene = P.VGroup(P.Circle(1, fill_opacity=1), P.Rectangle(width=.4, height=2, fill_opacity=1).shift(far * P.RIGHT)), P.Scene()
+        scene.add(two.set_light(P.Lamp((2, 2))))
+        change(scene, two)
+        return sum(p.CastersLength() for p in form_paints(scene))
+
+    assert shaded(far=.5) == 1 and shaded() == 0
+    for change in (lambda s, h: s.play(h[1].animate.shift(8 * P.LEFT)), lambda s, h: s.play(P.Rotate(h[1], P.PI, about_point=4.5 * P.RIGHT)),
+                   lambda s, h: h[1].shift(7.5 * P.LEFT), lambda s, h: s.play(h[0].animate.scale(9))):
+        assert shaded(change) == 1
+    assert shaded(lambda s, h: h[1].shift(20 * P.RIGHT), far=.5) == 0
+
+
+def test_what_all_shapes_say_alike_is_in_the_package_once() -> None:
+    def nodes(count: int, **how) -> dict:
+        scene = P.Scene()
+        scene.add(P.VGroup(*(P.Circle(.5, fill_opacity=1).shift(k * P.RIGHT) for k in range(count))).set_light(P.Lamp((2, 2)), P.Lamp(direction=(-1, .5, .3)), **how))
+        return {k: len(v) for k, v in written(scene).items()}
+
+    few, many = nodes(2), nodes(9)
+    for kind in (fb.NodeKind.StopList, fb.NodeKind.GradientStop, fb.NodeKind.ImagePaint):
+        assert few[kind] == many[kind], kind
+    assert many[fb.NodeKind.FormLight] == 9 / 2 * few[fb.NodeKind.FormLight] and many[fb.NodeKind.Form] > 9  # each swells by itself
+    assert nodes(9, form=P.Form(P.Ball((4, 0), 5)), shadow=0)[fb.NodeKind.Form] == 1
 
 
 def spread(h) -> np.ndarray:
@@ -325,7 +580,7 @@ def test_brush_marks_turn_with_the_shape() -> None:
     c = a.copy().scale(3)
     for m in (a, b, c):
         _made(m.node)
-    assert next(n for n in c.node.children if isinstance(n, N.ImagePaint)).pixels is a.node.lit.body.image[0]
+    assert next(n for n in c.node.children if isinstance(n, N.ImagePaint)).pixels is a.node.lit.body.image()[0]
     ways, turned = pixels(a)[..., :2] - 128, pixels(b)[..., :2] - 128  # a quarter turn: (x, y) is (-y, x)
     assert np.abs(turned[..., 0] + ways[..., 1]).max() <= 1 and np.abs(turned[..., 1] - ways[..., 0]).max() <= 1
 
@@ -355,6 +610,29 @@ def test_a_shape_that_is_filled_later_is_a_body_of_its_own() -> None:
     scene.add(P.Circle(1).set_light(lamp))
     with pytest.warns(UserWarning, match="never has a fill"):
         scene.to_wire()
+
+
+@pytest.mark.parametrize("at", [(0, 0, 0), (-3.42818519, -.88488889, 0)])
+def test_what_draws_nothing_takes_no_light(at) -> None:
+    lamp, man, point = P.Lamp((2, 2)), bar(), P.VectorizedPoint(at)
+    P.VGroup(man, point).set_light(lamp)
+    P.VGroup(dot := P.Dot(at, radius=1e-3), P.Rectangle(width=9, height=.2, fill_opacity=1)).set_light(lamp)
+    scene = P.Scene()
+    scene.add(man, point, dot)
+    assert len(written(scene)[fb.NodeKind.FormPaint]) == 2 and "lit" not in vars(point.node)
+
+
+def test_what_follows_a_value_is_lit_as_that_begins() -> None:
+    lamp, still, by = P.Lamp((2, 2)), bar().scale(2), P.ValueTracker(2)
+    still.set_light(lamp)
+    goes = bar()
+    goes.scale(by.value).shift(by.value * P.UP)
+    goes.set_light(lamp)
+    assert np.allclose(goes.node.lit.body.grid.size, still.node.lit.body.grid.size)
+    scene = P.Scene()
+    scene.add(by, goes)
+    scene.play(by.animate.set_value(1))
+    assert scene.to_wire()
 
 
 def test_what_holds_a_lamp_comes_on_as_ever() -> None:

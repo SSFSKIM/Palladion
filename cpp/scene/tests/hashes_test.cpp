@@ -433,7 +433,7 @@ Pre draw2_pre(const Draw2& d) {
   else
     p.f32s(d.transform);
   if (d.place == Place::Own) p.f32s(*d.scene_map);
-  p.u8(std::uint8_t(std::uint8_t(d.fill_rule) + (d.rest ? 128 : 0)));  // bit 7 of a paint at rest
+  p.u8(std::uint8_t(std::uint8_t(d.fill_rule) + 32 * (std::uint8_t(d.blend) / 16) + (d.rest ? 128 : 0)));  // bit 7 of a paint at rest
   if (d.stroke) {
     p.u8(1);
     if (d.place == Place::InView)
@@ -445,8 +445,8 @@ Pre draw2_pre(const Draw2& d) {
     p.u8(0);
   }
   // The paint kind (0 solid, 1 linear, 2 radial, 3 picture, 4 field, 5 form), 8 where a brightness follows, the blend
-  // mode in the high four bits (0 Normal).
-  p.u8(std::uint8_t(std::uint8_t(d.paint) + 8 * (d.brightness != 1) + 16 * std::uint8_t(d.blend))).f32s(d.color).f32(d.opacity);
+  // mode in the high four bits (0 Normal), what it has beyond 15 above the fill rule.
+  p.u8(std::uint8_t(std::uint8_t(d.paint) + 8 * (d.brightness != 1) + 16 * (std::uint8_t(d.blend) % 16))).f32s(d.color).f32(d.opacity);
   if (d.brightness != 1) p.f32(d.brightness);
   if (d.gradient) {
     const Gradient& g = *d.gradient;
@@ -843,6 +843,13 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
       {"horizon", [](Scene3& s) { s.sky.values[0].horizon = {1, 1, 1}; }},
       {"ground", [](Scene3& s) { s.sky.values[0].ground = {1, 1, 1}; }},
       {"fill", [](Scene3& s) { s.fill.values = {{1, 1, 1}}; }},
+      {"a picture", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"another", [](Scene3& s) { s.picture = SkyPicture{filled(4), true, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"unseen", [](Scene3& s) { s.picture = SkyPicture{filled(3), false, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"turned", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {}, {{{{1, 1, 1}, {0, 1, 0, -1, 0, 0, 0, 0, 1}}}, {}}}; }},
+      {"dimmed", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {}, {{{{0, 0, 0}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"with a cap", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {{{0, 0, 1}, .1f, 2}}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"of another level", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {{{0, 0, 1}, .1f, 1}}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
       {"a second value", [](Scene3& s) {
          s.lamps[0].value.values.push_back({{0, 1, 0}, {}, {1, 0.9f, 0.8f}, 1000});
          s.lamps[0].value.steps = {0, 1, 1};

@@ -95,7 +95,8 @@ void judge(std::uint64_t seed, const Wants& wants, int pixels, Tally& tally) {
     const float* stated = &image.error[(std::size_t(j) * std::size_t(f.width) + std::size_t(i)) * 4];
     // A sliver of the area of a few points can be missed by all of them: a pixel that is off is taken again with many
     // times the points before it counts.
-    const int few = wants.edges ? 8 : 16, many = wants.edges ? 32 : 128;  // a point of a soft edge takes long
+    int few = wants.edges ? 8 : 16, many = wants.edges ? 32 : 128;  // a point of a soft edge takes long
+    if (const char* more = std::getenv("PALLADION_EXACT_POINTS")) few = std::atoi(more), many = std::max(few, many);
     for (int side : {few, many}) {
       const Points p = points(f, i, j, side, ground, unit);
       double worst = 0;
@@ -396,6 +397,99 @@ TEST(Agree, LitPaintsOnNets) { agree({.strokes = false, .gradients = false, .gro
 // What takes the lamps from a form.
 TEST(Agree, Shadows) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true, .cast = true}, 1900001, 30, 12); }
 TEST(Agree, ShadowsOnNets) { agree({.strokes = false, .gradients = false, .groups = false, .nets = true, .lit = true, .based = true, .cast = true}, 2000001, 20, 12); }
+TEST(Agree, Torn) { agree({.strokes = false, .gradients = false, .groups = false, .lit = true, .cast = true, .torn = true}, 2800001, 16, 12); }
+TEST(Agree, TornOnNets) { agree({.strokes = false, .gradients = false, .groups = false, .nets = true, .lit = true, .based = true, .cast = true, .torn = true}, 2900061, 12, 12); }
+// Each place reads the strokes' own pixel that it lies in, so one of the frame's is the mean of two by their parts of it.
+TEST(Torn, StrokesAreReadUnsmoothed) {
+  Picture f;
+  f.width = f.height = 8;
+  f.regions.push_back({{{{0, 0}, {{1, {P2{8, 0}}}, {1, {P2{8, 8}}}, {1, {P2{0, 8}}}}, true}}});
+  auto form = std::make_shared<Paint::Form>();
+  Paint::Form::Light light;
+  light.stops = {{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}};
+  light.far = true, light.lamp = {0, 0, 1}, light.at = 1, light.softness = 1, light.grain = 0.05;  // t is 0.05 h
+  form->lights.push_back(light);
+  form->torn = 0.5, form->stroke_reach = 1;
+  auto strokes = std::make_shared<Pixels>();
+  strokes->width = 2, strokes->height = 1;
+  strokes->rgba = {128, 128, 0, 255, 128, 128, 255, 255};
+  Draw d;
+  d.paint.kind = Paint::Kind::Form;
+  d.paint.color = {0, 0, 0, 1};
+  d.paint.form = form, d.paint.image = strokes;
+  d.paint.to_image = {0.1, 0, 0, 0.1, 1 - 0.43, 0};  // the two meet at x = 4.3
+  f.draws.push_back(d);
+  const OverlayImage drawn = Overlay(f).draw(Ground::Nothing);
+  const double low = 0.5 - 0.025 / 0.55, high = 0.5 + 0.025 / 0.55;
+  for (int i = 0; i < 8; ++i) {
+    const double share = std::clamp(4.3 - i, 0.0, 1.0);
+    EXPECT_NEAR(drawn.rgba[std::size_t(24 + i) * 4], share * low + (1 - share) * high, 5e-5) << i;
+  }
+}
+
+TEST(Agree, TornStreaks) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .lit = true, .cast = true, .streaks = true, .torn = true}, 3000018, 12, 12); }
+// A stroke of 256 of its image's pixels to one of the frame's, each of which shows the same small part of the form: a hard border
+// at a tenth of that from its side is in none of a few points, in all of them alike.
+TEST(Torn, WhatEveryCellShowsAlike) {
+  constexpr double cell = 1.0 / 16;
+  Picture f;
+  f.width = f.height = 2;
+  f.regions.push_back({{{{0, 0}, {{1, {P2{2, 0}}}, {1, {P2{2, 2}}}, {1, {P2{0, 2}}}}, true}}});
+  auto form = std::make_shared<Paint::Form>();
+  Paint::Form::Piece ball;
+  const P2 middle{15.5 * cell, 15.5 * cell};
+  ball.from = ball.to = {middle.x, middle.y, 0, 5};
+  form->pieces.push_back(ball);
+  Paint::Form::Light light;
+  light.stops = {{0, {1, 1, 1, 1}}, {1, {0, 0, 0, 1}}};
+  light.far = true, light.lamp = {1, 0, 0}, light.at = 0.4 * cell / 5;
+  form->lights.push_back(light);
+  form->torn = 1, form->stroke_reach = 127 * cell;
+  auto strokes = std::make_shared<Pixels>();
+  strokes->width = strokes->height = 32;
+  for (int y = 0; y < 32; ++y)
+    for (int x = 0; x < 32; ++x)
+      for (const int c : {128 + 15 - x, 128 + 15 - y, 128, 255}) strokes->rgba.push_back(std::uint8_t(c));
+  Draw d;
+  d.paint.kind = Paint::Kind::Form;
+  d.paint.color = {0, 0, 0, 1};
+  d.paint.form = form, d.paint.image = strokes;
+  d.paint.to_image = {16, 0, 0, 16, 0, 0};
+  f.draws.push_back(d);
+  const OverlayImage drawn = Overlay(f).draw(Ground::Nothing);
+  for (std::size_t k = 0; k < 4; ++k) {
+    EXPECT_NEAR(255 * drawn.rgba[4 * k], 25.5, 0.25) << k;
+    EXPECT_LE(drawn.error[4 * k], 0.25F) << k;
+  }
+}
+
+// The edge of a shadow that widens with the way begins narrow, and a small ball far beside it is no nearer for that.
+TEST(Shadows, NoneBesideASmallBallWhoseEdgeWidens) {
+  Picture f;
+  f.width = f.height = 10;
+  f.regions.push_back({{{{0, 0}, {{1, {P2{10, 0}}}, {1, {P2{10, 10}}}, {1, {P2{0, 10}}}}, true}}});
+  auto form = std::make_shared<Paint::Form>();
+  Paint::Form::Light light;
+  light.stops = {{0, {1, 1, 1, 1}}, {1, {1, 1, 1, 1}}};
+  light.far = true, light.lamp = {1, 0, 0}, light.shadowed = 1;
+  form->lights.push_back(light);
+  Paint::Form::Caster by;
+  Paint::Form::Piece ball;
+  ball.from = ball.to = {5.3, 25, 0, 0.1};
+  by.capsules.push_back(ball);
+  form->casters.push_back(by);
+  form->shadow_softness = 0.05, form->shadow_spread = 0.5;
+  Draw d;
+  d.paint.kind = Paint::Kind::Form;
+  d.paint.color = {0, 0, 0, 1};
+  d.paint.form = form;
+  f.draws.push_back(d);
+  const OverlayImage drawn = Overlay(f).draw(Ground::Nothing);
+  for (std::size_t k = 0; k < drawn.rgba.size(); ++k) {
+    EXPECT_NEAR(drawn.rgba[k], 1, 1e-9) << k;
+    EXPECT_LE(drawn.error[k], 0.25F) << k;
+  }
+}
 // Shadows that all of a pixel's first points miss: a limb whose edge shows by a sliver beside the shape's, and a ball pressed
 // flat that the light leaves within the reach though its middle lies past it.
 TEST(Shadows, ThatNoFirstPointSees) {

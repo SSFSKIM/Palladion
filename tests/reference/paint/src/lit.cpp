@@ -48,6 +48,9 @@ Read spline(const Numbers& n, int channel, P2 p) {
 // A slope over what `m` gives, as one over what it is given.
 P2 back_through(const double* m, P2 s) { return {m[0] * s.x + m[1] * s.y, m[2] * s.x + m[3] * s.y}; }
 
+// Where the strokes tear what goes over at 0 of t: `wide` is what is left of its width.
+double turned_over(double t, double strength, double g, double wide) { return (t + strength * (g - 0.5) * std::max(1 - 4 * t * t, 0.0)) / wide; }
+double left_of(double torn) { return 1 - 0.9 * torn; }
 double shifted(double t, double strength, double g) { return std::fabs(t) < 0.5 ? t + strength * (g - 0.5) * (1 - 4 * t * t) : t; }
 
 Affine inverse(const Affine& m) {
@@ -70,6 +73,7 @@ Reader::Reader(const Paint& paint) : paint_(paint), back_(inverse(paint.from_res
     ramp(paint.stops, paint.space, paint.premultiplied);
   } else {
     const Paint::Form& f = *paint.form;
+    share_ = f.stroke_share + f.torn * (1 - f.stroke_share);
     for (const auto& l : f.lights) ramp(l.stops, l.space, l.premultiplied);
     for (const auto& c : f.casters) {
       const double scale = std::sqrt(std::fabs(c.place[0] * c.place[3] - c.place[1] * c.place[2]));
@@ -174,6 +178,10 @@ std::array<double, 3> Reader::normal(const Where& w) const {
 }
 
 // ---- the image beside it -------------------------------------------------------------------------------
+P2 Reader::way_of(const Rgba& c) const {
+  const auto one = [&](double v) { return paint_.form->stroke_reach * (255 * v - 128) / 127; };
+  return {one(c.r), one(c.g)};
+}
 Beside Reader::from(const Rgba& c, std::uint32_t k, P2 p) const {
   Beside out;
   if (paint_.kind == Paint::Kind::Field) {
@@ -182,13 +190,12 @@ Beside Reader::from(const Rgba& c, std::uint32_t k, P2 p) const {
   }
   out.grain = c.b;
   const Paint::Form& f = *paint_.form;
-  if (f.stroke_share == 0 && shaded_.empty()) return out;
-  const auto one = [&](double v) { return f.stroke_reach * (255 * v - 128) / 127; };
-  const P2 way{one(c.r), one(c.g)};
+  if (share_ == 0) return out;
+  const P2 way = way_of(c);
   const Where middle = where(k, p + (net_ ? net_->way_now(k, way) : way), rest(k, p) + way);
   out.middle = normal(middle);
   out.stroke = middle.now, out.stroke_height = height(middle).h;
-  for (double& v : out.middle) v *= f.stroke_share;
+  for (double& v : out.middle) v *= share_;
   return out;
 }
 Affine Reader::to_image(P2 p, const Affine& m) const {
@@ -198,7 +205,7 @@ Beside Reader::beside(P2 p) const {
   if (!paint_.image) return {};
   const std::uint32_t k = triangle(p);
   const P2 lies = paint_.kind == Paint::Kind::Form ? rest(k, p) : p;
-  return from(image::Reader(*paint_.image, paint_.wrap, false, paint_.to_image).at(on(paint_.to_image, lies)), k, p);
+  return from(image::Reader(*paint_.image, paint_.wrap, torn(), paint_.to_image).at(on(paint_.to_image, lies)), k, p);
 }
 Beside Reader::of_pixel(double x, double y, const Affine& m, int level) const {
   const P2 p = on(m, {x, y});
@@ -206,7 +213,7 @@ Beside Reader::of_pixel(double x, double y, const Affine& m, int level) const {
   return from(image::Reader(*paint_.image, paint_.wrap, false, to).of_pixel(on(to, {x, y}), level), triangle(p), p);
 }
 bool Reader::known(P2 centre, const Affine& m) const {
-  return !paint_.image || image::Reader(*paint_.image, paint_.wrap, false, to_image(on(m, centre), m)).known();
+  return !paint_.image || torn() || image::Reader(*paint_.image, paint_.wrap, false, to_image(on(m, centre), m)).known();
 }
 
 // ---- at a point ----------------------------------------------------------------------------------------
@@ -232,7 +239,7 @@ double Reader::field(P2 p, const Beside& beside) const {
 }
 
 // ---- the shadow of one part on another -------------------------------------------------------------------
-double Reader::Ball::shadow() const { return held(in) * held(wide) * held(on) * held(near); }
+double Reader::Ball::shadow() const { return held(in) * held(wide) * held(on) * held(near) * held(off); }
 
 // On the way from a place to the light's lamp.
 void Reader::balls(const std::array<double, 3>& p, const Paint::Form::Light& light, std::vector<Ball>& out) const {
@@ -241,14 +248,13 @@ void Reader::balls(const std::array<double, 3>& p, const Paint::Form::Light& lig
   const auto dot3 = [](const V& a, const V& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
   const auto going = [](const V& a, double t, const V& v) { return V{a[0] + t * v[0], a[1] + t * v[1], a[2] + t * v[2]}; };
   const V way = light.far ? light.lamp : going(light.lamp, -1, p);
-  const double w = std::max(f.shadow_softness, kLeast);
   for (const Round& c : rounds_) {
     const P2 q = on(c.across, {p[0], p[1]});
     const V from{q.x, q.y, (p[2] - c.rise) / c.flat};
     V to{c.across[0] * way[0] + c.across[2] * way[1], c.across[1] * way[0] + c.across[3] * way[1], way[2] / c.flat};
     const double length = std::sqrt(dot3(to, to));
     if (!(length > 0)) {  // the lamp is here, or nowhere
-      out.insert(out.end(), 3, Ball{0, 0, 0, 0});
+      out.insert(out.end(), 3, Ball{0, 0, 0, 0, 0});
       continue;
     }
     for (double& v : to) v /= length;
@@ -258,8 +264,11 @@ void Reader::balls(const std::array<double, 3>& p, const Paint::Form::Light& lig
       const double along = std::min(dot3(off, to), light.far ? INFINITY : length), at = std::max(along, 0.0);
       const V miss = going(off, -at, to);
       const double d2 = dot3(miss, miss), far = (at - std::sqrt(std::max(r * r - d2, 0.0))) * over;
-      out.push_back({(r - std::sqrt(d2)) / w + 0.5, along / w, f.shadow_reach > 0 ? (f.shadow_reach - far) / (0.6 * f.shadow_reach) : 1, 2 * r / w,
-                     f.shadow_reach > 0 ? r * over / (0.6 * f.shadow_reach) : 0});
+      const double w = std::max(f.shadow_softness + f.shadow_spread * at * over, kLeast);
+      const V left = going(off, -length, to);  // from the lamp, if it isn't far
+      out.push_back({(r - std::sqrt(d2)) / w + 0.5, along / std::max(f.shadow_softness, kLeast), f.shadow_reach > 0 ? (f.shadow_reach - far) / (0.6 * f.shadow_reach) : 1, 2 * r / w,
+                     light.far || !(r > 0) ? 1 : (dot3(left, left) / (r * r) - 1) / 8,
+                     f.shadow_reach > 0 ? r * over / (0.6 * f.shadow_reach) : 0, r - std::sqrt(d2), w});
     };
     ball(c.a, c.ra);
     ball(c.b, c.rb);
@@ -282,18 +291,29 @@ void Reader::states(P2 p, const Beside& beside, States& all) const {
   const std::uint32_t k = triangle(p);
   const Where w = where(k, p, rest(k, p));
   const Height h = height(w);
-  const double own = (paint_.image ? 1 - f.stroke_share : 1) / std::sqrt(1 + dot(h.slope, h.slope));
+  const double own = (paint_.image ? 1 - share_ : 1) / std::sqrt(1 + dot(h.slope, h.slope));
   const std::array<double, 3> n{beside.middle[0] - own * h.slope.x, beside.middle[1] - own * h.slope.y, beside.middle[2] + own};
-  std::vector<double> shadows;
+  struct Taken {
+    double all, there;  // what the casters take together, and how much of them there is, by what each takes
+  };
+  std::vector<Taken> shadows;
   if (!shaded_.empty()) {
     std::array<double, 3> from{w.now.x, w.now.y, h.h};
-    if (paint_.image) from = {0.5 * (from[0] + beside.stroke.x), 0.5 * (from[1] + beside.stroke.y), 0.5 * (from[2] + beside.stroke_height)};
+    if (paint_.image && share_ > 0) {
+      const auto part = [&](double here, double there) { return here + share_ * (there - here); };
+      from = {part(from[0], beside.stroke.x), part(from[1], beside.stroke.y), part(from[2], beside.stroke_height)};
+    }
     from[2] += f.shadow_lift;
     for (const std::size_t l : shaded_) {
       const std::size_t first = all.balls.size();
       balls(from, f.lights[l], all.balls);
-      double& most = shadows.emplace_back(0);
-      for (std::size_t k = first; k < all.balls.size(); ++k) most = std::max(most, rounds_[(k - first) / 3].alpha * all.balls[k].shadow());
+      double left = 1, sum = 0, squares = 0;
+      for (std::size_t c = 0; c < rounds_.size(); ++c) {
+        const Ball* b = &all.balls[first + 3 * c];
+        const double alpha = rounds_[c].alpha, takes = alpha * std::max({b[0].shadow(), b[1].shadow(), b[2].shadow()});
+        left *= 1 - takes, sum += takes, squares += alpha * takes;
+      }
+      shadows.push_back({1 - left, sum > 0 ? std::max(1 - left, squares / sum) : 1});
     }
   }
   for (std::size_t k = 0; k < f.lights.size(); ++k) {
@@ -307,10 +327,19 @@ void Reader::states(P2 p, const Beside& beside, States& all) const {
       for (double& v : to) v = far > 0 ? v / far : 0;
     }
     const double q = n[0] * to[0] + n[1] * to[1] + n[2] * to[2];
-    const double t = shifted((l.at - q) / std::max(l.softness, kLeast), l.grain, beside.grain);
+    const double in = (l.at - q) / std::max(l.softness, kLeast), wide = left_of(f.torn);
+    const double t = f.torn > 0 ? turned_over(in, l.grain, beside.grain, wide) : shifted(in, l.grain, beside.grain);
+    double taken = 0, turn = 0;
+    if (shades_[k] >= 0) {
+      const auto [all_of_it, there] = shadows[std::size_t(shades_[k])];
+      taken = all_of_it;
+      if (f.torn > 0) {
+        turn = turned_over(std::min(taken / there - 0.5, 0.5), f.torn * l.grain, beside.grain, wide) + 0.5;
+        taken = there * held(turn);
+      }
+    }
     out.push_back({(t - l.from) / (l.to - l.from), l.gain * fall - l.cut,
-                   l.rim_from == 0 && l.rim_to == 0 ? 1 : (1 - n[2] - l.rim_from) / (l.rim_to - l.rim_from),
-                   shades_[k] < 0 ? 0 : l.shadowed * shadows[std::size_t(shades_[k])]});
+                   l.rim_from == 0 && l.rim_to == 0 ? 1 : (1 - n[2] - l.rim_from) / (l.rim_to - l.rim_from), l.shadowed * taken, turn});
   }
 }
 
@@ -413,9 +442,7 @@ void Reader::outline_small(P2 low, P2 high, const Affine& m, int level, std::vec
   }
 }
 
-double Reader::detail(P2 low, P2 high, const Affine& m, int level, const Beside* given, std::vector<std::pair<P2, P2>>& chords) const {
-  const P2 centre = on(m, 0.5 * (low + high));
-  const auto look = [&](P2 p, States& out) { states(p, given != nullptr ? *given : beside(p), out); };
+double Reader::bends(P2 low, P2 high, const Affine& m, int level, const std::function<void(P2, States&)>& look, std::vector<std::pair<P2, P2>>& chords) const {
   const auto place = [&](double u, double v) { return P2{low.x + u * (high.x - low.x), low.y + v * (high.y - low.y)}; };
   using Grid = std::vector<States>;
   const auto grid_of = [&](std::size_t n) {
@@ -435,7 +462,6 @@ double Reader::detail(P2 low, P2 high, const Affine& m, int level, const Beside*
   };
   std::vector<Bend> bends;
   double many = 0;
-  if (paint_.form && !paint_.form->lights.empty()) outline_small(low, high, m, level, chords, many);
   for (std::size_t l = 0; l < nine[0].lights.size(); ++l) {
     bool uneven = false;
     const auto range = [&](double State::*of, double much) {
@@ -461,6 +487,11 @@ double Reader::detail(P2 low, P2 high, const Affine& m, int level, const Beside*
       if (within(rim, v) && !slow(rim)) bends.push_back({l, &State::rim, v});
     }
     constexpr double kStep = 1e4;  // of all its stops: so much narrower than the box it is a step
+    if (torn() && shades_[l] >= 0) {
+      const auto turn = range(&State::turn, INFINITY);
+      for (const double v : {0.0, 1.0})
+        if (within(turn, v) && !slow(turn)) bends.push_back({l, &State::turn, v});
+    }
     if (stops.second - stops.first > kStep * (at.back() - at.front())) {
       if (stops.second > at.front() && stops.first < at.back()) bends.push_back({l, &State::place, 0.5 * (at.front() + at.back())});
     } else {
@@ -480,19 +511,28 @@ double Reader::detail(P2 low, P2 high, const Affine& m, int level, const Beside*
       return std::pair(lo, hi);
     };
     // Between the points one that is small may be all that it is at its middle.
-    auto in = range(&Ball::in), near = range(&Ball::near);
-    const auto way = range(&Ball::on), size = range(&Ball::wide);
-    const double wide = in.second - in.first;
-    in.second += wide;
+    auto near = range(&Ball::near), in = range(&Ball::in);
+    const auto depth = range(&Ball::depth), edge = range(&Ball::edge);
+    const auto way = range(&Ball::on), size = range(&Ball::wide), off = range(&Ball::off);
+    const double wide = depth.second - depth.first;
+    in.second += in.second - in.first;
     near.second += range(&Ball::nearer).second;
     const auto none = [](std::pair<double, double> r) { return !(r.second + 0.1 * (r.second - r.first) > 0); };
-    if (none(way) || none(near) || none(size) || !(in.second > 0)) continue;
-    if (const double times = wide / (size.second + 1); times > 2) many = std::max(many, times > 20 ? INFINITY : times / 2);
+    if (none(way) || none(near) || none(size) || none(off) || !(depth.second + wide + 0.5 * edge.second > 0)) continue;
+    const double across = 2 * std::max(c.ra, c.rb) + edge.first;
+    if (const double times = across > 0 ? wide / across : 0; times > 2) many = std::max(many, times > 20 ? INFINITY : times / 2);
     constexpr double kSlow = 0.2, kStep = 1e4;
-    for (const auto& [r, of] : {std::pair(in, &Ball::in), std::pair(way, &Ball::on), std::pair(near, &Ball::near)}) {
+    struct One {
+      std::pair<double, double> r;
+      double Ball::*of;
+      bool step;  // whether it goes over in no way at all
+    };
+    const auto is_step = [](std::pair<double, double> r) { return r.second - r.first > kStep; };
+    for (const auto& [r, of, step] : {One{in, &Ball::in, wide > kStep * edge.second}, One{way, &Ball::on, is_step(way)}, One{near, &Ball::near, is_step(near)}, One{size, &Ball::wide, false},
+                                      One{off, &Ball::off, false}}) {
       const double change = r.second - r.first, lo = r.first - 0.1 * change, hi = r.second + 0.1 * change;
       if (change < kSlow) continue;
-      if (change > kStep) {
+      if (step) {
         if (lo < 0.5 && hi > 0.5) bends.push_back({b, nullptr, 0.5, of});
         continue;
       }
@@ -521,6 +561,88 @@ double Reader::detail(P2 low, P2 high, const Affine& m, int level, const Beside*
       }, chords);
     }
   }
+  return many;
+}
+
+// Of a torn one, for each pixel of the strokes' image that lies in the box: one and its triangle say how all goes on there.
+double Reader::bends_by_stroke(P2 low, P2 high, const Affine& m, int level, std::vector<std::pair<P2, P2>>& chords, std::vector<std::array<double, 3>>& lines) const {
+  // Of more cells in a box the integral takes many points in each (area.h); in one that is a line each is named.
+  const std::size_t kMostCells = low.x == high.x || low.y == high.y ? 256 : 12;
+  constexpr double kMostLines = 16, kMostAcross = 64;
+  const std::vector<std::uint32_t> shown = [&] {
+    if (!net_) return std::vector<std::uint32_t>{0};
+    NetReader::Shown s = net_->shown(low, high, m);
+    if (s.beyond) s.triangles.push_back(net_->triangle(on(m, 0.5 * (low + high))));
+    return s.triangles;
+  }();
+  struct Cell {
+    std::uint32_t k;
+    P2 pixel, low, high;
+  };
+  std::vector<Cell> cells;
+  double many = 0;
+  const std::array<int, 2> size{paint_.image->width, paint_.image->height};
+  for (const std::uint32_t k : shown) {
+    const Affine to = after(paint_.to_image, net_ ? after(net_->map(k), m) : m), back = inverse(to);
+    std::array<double, 2> lo, hi;
+    for (std::size_t q = 0; q < 2; ++q) {
+      const double middle = 0.5 * (to[q] * (low.x + high.x) + to[q + 2] * (low.y + high.y)) + to[q + 4];
+      const double half = 0.5 * (std::fabs(to[q]) * (high.x - low.x) + std::fabs(to[q + 2]) * (high.y - low.y));
+      lo[q] = middle - half, hi[q] = middle + half;
+      if (!(2 * half < kMostAcross)) return INFINITY;
+      if (!net_) continue;
+      if (2 * half > kMostLines) {
+        many = std::max(many, half);
+        continue;
+      }
+      const bool ends = paint_.wrap[q] == Paint::Spread::Pad;  // past them its edge's pixels go on
+      for (double n = ends ? std::max(1.0, std::ceil(lo[q])) : std::ceil(lo[q]); n <= (ends ? std::min(size[q] - 1.0, hi[q]) : hi[q]); ++n) lines.push_back({to[q], to[q + 2], n - to[q + 4]});
+    }
+    if (cells.size() > kMostCells) continue;
+    const auto range = [&](std::size_t q) {
+      const bool ends = paint_.wrap[q] == Paint::Spread::Pad;
+      const double last = size[q] - 1;
+      return ends ? std::pair(std::clamp(std::floor(lo[q]), 0.0, last), std::clamp(std::floor(hi[q]), 0.0, last)) : std::pair(std::floor(lo[q]), std::floor(hi[q]));
+    };
+    const auto [u0, u1] = range(0);
+    const auto [v0, v1] = range(1);
+    if ((u1 - u0 + 1) * (v1 - v0 + 1) + double(cells.size()) > double(kMostCells)) {
+      cells.resize(kMostCells + 1);
+      continue;
+    }
+    for (double v = v0; v <= v1; ++v)
+      for (double u = u0; u <= u1; ++u) {
+        // What of the box may lie in it.
+        P2 least{INFINITY, INFINITY}, most{-INFINITY, -INFINITY};
+        for (int c = 0; c < 4; ++c) {
+          const P2 p = on(back, {(c & 1) != 0 ? (u == u1 ? hi[0] : u + 1) : (u == u0 ? lo[0] : u), (c & 2) != 0 ? (v == v1 ? hi[1] : v + 1) : (v == v0 ? lo[1] : v)});
+          least = {std::min(least.x, p.x), std::min(least.y, p.y)}, most = {std::max(most.x, p.x), std::max(most.y, p.y)};
+        }
+        least = {std::max(least.x, low.x), std::max(least.y, low.y)}, most = {std::min(most.x, high.x), std::min(most.y, high.y)};
+        if ((least.x < most.x || low.x == high.x) && (least.y < most.y || low.y == high.y) && least.x <= most.x && least.y <= most.y) cells.push_back({k, {u + 0.5, v + 0.5}, least, most});
+      }
+  }
+  outline_small(low, high, m, level, chords, many);
+  if (cells.size() > kMostCells) return std::max(many, 1.0);
+  const image::Reader image(*paint_.image, paint_.wrap, true, paint_.to_image);
+  for (const Cell& c : cells) {
+    const Rgba stroke = image.at(c.pixel);
+    const P2 way = way_of(stroke), now = net_ ? net_->way_now(c.k, way) : way;
+    if (share_ > 0 && !(way == P2{})) outline_small(c.low, c.high, {m[0], m[1], m[2], m[3], m[4] + now.x, m[5] + now.y}, level, chords, many);
+    many = std::max(many, bends(c.low, c.high, m, level, [&](P2 p, States& out) { states(p, from(stroke, c.k, p), out); }, chords));
+  }
+  return many;
+}
+
+double Reader::detail(P2 low, P2 high, const Affine& m, int level, const Beside* given, std::vector<std::pair<P2, P2>>& chords, std::vector<std::array<double, 3>>& lines) const {
+  const P2 centre = on(m, 0.5 * (low + high));
+  double many = 0;
+  if (torn() && !paint_.form->lights.empty()) {
+    many = bends_by_stroke(low, high, m, level, chords, lines);
+  } else {
+    if (paint_.form && !paint_.form->lights.empty()) outline_small(low, high, m, level, chords, many);
+    many = std::max(many, bends(low, high, m, level, [&](P2 p, States& out) { states(p, given != nullptr ? *given : beside(p), out); }, chords));
+  }
   // A picture's cells that are smaller than the box.
   const Affine to = after(paint_.from_rest, net_ ? after(net_->map(triangle(centre)), m) : m);
   const auto cells = [&](const Affine& c) {
@@ -534,7 +656,7 @@ double Reader::detail(P2 low, P2 high, const Affine& m, int level, const Beside*
     for (const Piece& c : paint_.form->pieces)
       if (c.shape == Piece::Shape::Picture) cells(c.to_picture);
   // The image that each point reads for itself, as a smoothed one: two and a half of its pixels are a period.
-  if (paint_.image && given == nullptr) {
+  if (paint_.image && given == nullptr && !torn()) {
     const Affine a = to_image(centre, m);
     const double half = 0.5 * std::max(std::fabs(a[0]) * (high.x - low.x) + std::fabs(a[2]) * (high.y - low.y), std::fabs(a[1]) * (high.x - low.x) + std::fabs(a[3]) * (high.y - low.y));
     if (half > 0.5) many = std::max(many, half / 1.25);

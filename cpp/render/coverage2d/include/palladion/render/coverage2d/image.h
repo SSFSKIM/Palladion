@@ -74,5 +74,12 @@ std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated
 C4 image_at(const PlacedPicture& image, const std::array<float, 4>& tint, float x, float y);
 // The means over that pixel of red, green, blue, blue's square, and the squares of red and green together, as numbers.
 std::array<float, 5> image_spread(const PlacedPicture& image, float x, float y);
+// The two strokes whose middles lie the farthest from one another in the same pixel, in three numbers each, and how much of it
+// the first takes.
+struct TwoStrokes {
+  std::array<float, 3> first, second;
+  float share;
+};
+TwoStrokes image_two(const PlacedPicture& image, float x, float y);
 
 }  // namespace palladion::render::coverage2d

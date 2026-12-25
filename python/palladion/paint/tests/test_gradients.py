@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.core import nodes as N
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -132,6 +133,28 @@ def test_a_place_in_the_scene_is_where_things_stand_before_the_timeline() -> Non
     assert line.node.stroke_paint.node.start[:] == (-1.0, 0.0, 0.0)
 
 
+@pytest.mark.parametrize("camera", [False, True])
+@pytest.mark.parametrize("follow, stands", [
+    (lambda m, v, dot: m, (0, 0)), (lambda m, v, dot: m.shift(X.time() * P.RIGHT), (0, 0)), (lambda m, v, dot: m.shift(v.value * P.RIGHT), (3, 0)),
+    (lambda m, v, dot: m.shift(dot.live.get_center()), (1, 1)), (lambda m, v, dot: m.always.move_to(dot), (1, 1))])
+def test_a_place_in_the_scene_on_what_follows_a_value_is_where_that_begins(camera, follow, stands, monkeypatch) -> None:
+    """And whatever part of the scene the camera shows."""
+    seen, placed = [], N.PaintUse.placed
+    monkeypatch.setattr(N.PaintUse, "placed", lambda use, node: seen.append(placed(use, node)) or seen[-1])
+    scene, v, dot = P.Scene(fps=10), P.ValueTracker(3), P.Dot((1, 1, 0))
+    follow(sun := P.Square(1, fill_opacity=1, fill_color=RadialGradient(P.RED, P.BLUE, at=(2, 0), radius=1)), v, dot)
+    follow(row := P.Square(1, fill_opacity=1), v, dot)
+    row.set_fill(LinearGradient(P.RED, P.BLUE, across=row))
+    if camera:
+        scene.camera.frame.set(width=7).move_to(P.RIGHT)
+    scene.add(v, dot, sun, row)
+    scene.play(v.animate.set_value(1), dot.animate.shift(P.UP))
+    for at in ({}, {"at": .3}):
+        scene.to_wire(**at)
+        assert np.allclose(seen, [(1, 0, 0, 1, -stands[0], -stands[1]), (.5, 0, 0, .5, 0, 0)])
+        seen.clear()
+
+
 def test_a_colour_turns_into_a_gradient_and_one_into_another() -> None:
     day, dusk = LinearGradient("#3d8bd4", "#bfe3f5"), LinearGradient("#1b1546", "#d8467e", "#ffb45e")
     sky = P.Square(fill_opacity=1)
@@ -220,6 +243,9 @@ def test_a_blend_mode() -> None:
     assert [m.node.blend for m in P.VGroup(P.Square(), P.Circle()).set_blend("multiply")] == [fb.BlendMode.Multiply] * 2
     with pytest.raises(ValueError, match='"soft-light"|soft-light'):
         a.set_blend("burn")
+    for name, mode in (("hard-light", "HardLight"), ("color-dodge", "ColorDodge"), ("color-burn", "ColorBurn"), ("difference", "Difference"),
+                       ("exclusion", "Exclusion"), ("hue", "Hue"), ("saturation", "Saturation"), ("color", "Color"), ("luminosity", "Luminosity")):
+        assert P.Circle(blend=name).node.blend == getattr(fb.BlendMode, mode)
     with pytest.raises(NotImplementedError, match="does not change during the scene"):
         a.animate.set_blend("plus")
     scene = P.Scene()

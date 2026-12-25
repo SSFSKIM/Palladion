@@ -258,7 +258,7 @@ std::array<double, 3> Order::laid(const Sequence& order, const std::vector<Shown
   }
 }
 
-std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, const std::array<double, 3>& behind, double& off) const {
+std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, const std::array<double, 3>& behind, double& off, std::uint8_t& meet) const {
   std::vector<std::uint8_t> there(of.size());
   for (std::size_t k = 0; k < of.size(); ++k) there[k] = !(of[k] == Shown{});
   const P2 q{i + 0.5, j + 0.5};
@@ -349,6 +349,9 @@ std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, c
       return farther_ground(a, 0.5 * (seen[a].low + seen[a].high), b, 0.5 * (seen[b].low + seen[b].high));
     });
     if (open_grounds == 0) return laid(order_of(places, rank), of, there, behind);
+    // One that stands on it is never cut by it: past him alone it changes nothing.
+    for (std::size_t k = seen[one_open].places.front().first; k < seen[one_open].places.back().first; ++k)
+      if (uprights_[open[k]].ground != seen[one_open].ground) meet = 1;
     std::array<double, 3> sum{0, 0, 0};
     for (const auto& [k, part] : seen[one_open].places) {
       places[one_open] = k;
@@ -360,6 +363,17 @@ std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, c
 
   // Which order a ray sees, and the light that it has.
   std::map<Sequence, std::array<double, 3>> orders;
+  // Whether a ground is before something in one of them and behind it in another, but for who stands on it.
+  const auto meets = [&] {
+    const auto before_in = [](const Sequence& order, std::size_t a, std::size_t b) { return std::find(order.begin(), order.end(), a) < std::find(order.begin(), order.end(), b); };
+    const Sequence& first = orders.begin()->first;
+    for (const std::size_t g : first)
+      for (const std::size_t o : first)
+        if (g >= uprights_.size() && o != g && !(o < uprights_.size() && uprights_[o].ground == g - uprights_.size()))
+          for (const auto& [order, v] : orders)
+            if (before_in(order, g, o) != before_in(first, g, o)) return true;
+    return false;
+  };
   std::vector<double> nearness(seen.size());
   const auto by_ray = [&](P2 p, P2 w) -> const std::array<double, 3>& {
     for (std::size_t k = 0; k < seen.size(); ++k) {
@@ -438,6 +452,7 @@ std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, c
           weights += weight;
         }
       for (double& v : sum) v /= weights;
+      if (meet == 0 && meets()) meet = 1;
       if (all.empty() || (over_lens && wide < 1e-7)) return sum;
       const double change = codes(sum, last);
       if (parts > 1 && (change <= (parts == 2 ? 0.005 : 0.02) || parts == 16)) {
@@ -467,6 +482,7 @@ std::array<double, 3> Order::light(int i, int j, const std::vector<Shown>& of, c
       const double a = 2 * std::numbers::pi * (k / 4) / 16;
       by_ray({i + double(k & 1), j + double((k >> 1) & 1)}, {std::cos(a), std::sin(a)});
     }
+    if (meet == 0 && meets()) meet = 1;
     std::array<double, 3> is, may;
     double worst = 0;
     for (std::size_t c = 0; c < 3; ++c) is[c] = total[c] / double(n);

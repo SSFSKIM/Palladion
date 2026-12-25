@@ -964,6 +964,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           for (S::PropertyId p : kImageProps) waits_for(gradient(i), prop(use->node(), p));
         else
           for (S::PropertyId p : kGradientProps) waits_for(gradient(i), prop(use->node(), p));
+        if (const S::ImagePaint* image = comp->nodes()->Get(use->node())->kind_as_ImagePaint(); image && image->footage() < count)
+          waits_for(gradient(i), prop(image->footage(), S::PropertyId::SampleTime));
         if (const S::SoftPicture* soft = comp->nodes()->Get(use->node())->kind_as_SoftPicture(); soft && soft->source() < count) {
           const std::size_t s = gradient(i);
           const std::uint32_t source = soft->source();
@@ -1004,6 +1006,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             if (c.node() >= count || c.node() == i) continue;
             const std::int32_t common = common_above(i, c.node(), up);
             lies(s, c.node(), i, common);
+            if (const std::uint32_t ground = lit->ground(); c.lies() && ground < count) waits_for(s, geometry(ground));
             constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity};
             for (std::int32_t m = std::int32_t(c.node()); m != common; m = up(std::uint32_t(m))) wait(s, std::uint32_t(m), fades);
             layers(s, i, c.node());

@@ -227,7 +227,8 @@ inline Seen check_streams(const CpuStep& step) {
     const auto some = [&](auto&& is) {
       return std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), [&](uint32_t e) { return e < kBorder && is(draws[e & kIndexMask].what); });
     };
-    const bool rare = some([](uint32_t what) { return (what & PAINT_RARE) != 0; }), drawn = some([](uint32_t what) { return PAINT_DRAWN(what); });
+    const bool rare = some([](uint32_t what) { return (what & PAINT_RARE) != 0; }), drawn = some([](uint32_t what) { return PAINT_DRAWN(what); }) ||
+        std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), [&](uint32_t e) { return e >= (kBorder | 2u << kBorderShift) && BLEND_FURTHER(draws.groups->ends[e & kEndMask].blend); });
     hold(kind == (drawn || draws.above ? 3 : rare || levels > 2 ? 2 : levels - 1), "a tile in the list of other levels");
     const auto w = plain_work(v.tile(t));
     const auto entries = v.tile(t).subspan(2, w.any_edged ? 0 : v.tile(t)[0]);
@@ -250,7 +251,7 @@ inline Seen check_streams(const CpuStep& step) {
     for (size_t k = 0; k < draws.groups->ends.size(); ++k) {
       const LevelEnd& e = draws.groups->ends[k];
       const auto w = std::span(paints).subspan(lists.ends + k * kEndWords, kEndWords);
-      hold(w[0] == uint32_t(tier0::to_fixed(e.opacity)) && std::bit_cast<float>(w[1]) == e.opacity && w[2] == (e.blend | uint32_t(e.mask) << 4),
+      hold(w[0] == uint32_t(tier0::to_fixed(e.opacity)) && std::bit_cast<float>(w[1]) == e.opacity && w[2] == (e.blend | uint32_t(e.mask) << 8),
            "a group's end differs");
     }
   hold(n.paints == (size_t(lists.ends) + (draws.groups ? draws.groups->ends.size() * kEndWords : 0) + lists.paints.picture_words()) * 4, "the paints' size differs");

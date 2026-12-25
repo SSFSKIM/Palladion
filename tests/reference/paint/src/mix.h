@@ -40,12 +40,15 @@ class Shader {
   bool has_beside() const;
   lit::Beside beside(double i, double j, int level) const;
   Rgba at(double x, double y, const lit::Beside& beside, int level) const;
-  /// Of an image whose pixels are squares, the lines between them: a x + b y + c is `first`, one more, and so on to
+  /// Of an image whose pixels are squares, as those of strokes that tear a Form's borders are, the lines between them: a x + b y + c is `first`, one more, and so on to
   /// `last`, within its ends. They are not among the seams.
   struct Lines {
     double a, b, c, first, last;
   };
-  bool squares() const { return image_ && draw_->paint.pixelated; }  // not on a net: there they are seams
+  bool squares() const { return (image_ && draw_->paint.pixelated) || (lit_ && lit_->torn() && !lit_->net()); }  // not on a net: there they are seams
+  /// Whether, where its seams come back with detail, it is of cells in each of which more is to be found by many points alone.
+  bool torn() const { return lit_ && lit_->torn(); }
+  bool even_squares() const { return image_ != nullptr; }  // each has one colour, but for a soft edge
   std::array<Lines, 2> between_squares() const;
 
   /// Curves of the rectangle from `lo` to `hi` along which the colour jumps or bends: lines

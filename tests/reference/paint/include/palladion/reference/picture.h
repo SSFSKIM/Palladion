@@ -174,6 +174,8 @@ struct Paint {
     double shade_sheen = 0;
     std::vector<Caster> casters;
     double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0;  // a reach of 0 has no end, a softness of 0 a hard edge
+    double shadow_spread = 0;  // what each unit of the way to what throws it adds to that softness
+    double torn = 0;           // 0 to 1: how far the strokes have the borders; above 0 each point reads the image's pixel it lies in
     bool operator==(const Form&) const = default;
   };
   Kind kind = Kind::Solid;
@@ -200,7 +202,7 @@ struct Paint {
   // and `to_image` to the image from the rest, or from the drawing's coordinates without a net.
   double grain = 0;
   // A Field's grain and a Form's strokes, if any: `image`, all of whose alpha is 1, read smoothed, once for a picture's own
-  // pixel at its centre. This leads to its pixels from the drawing's coordinates, a Form's from the rest.
+  // pixel at its centre, but for a Form's that tear its borders. This leads to its pixels from the drawing's coordinates, a Form's from the rest.
   std::array<double, 6> to_image{1, 0, 0, 1, 0, 0};
   // A Soft: the picture `source`, whose coordinates `to_gradient` gives, spread by a Gaussian. `space` says which values
   // are averaged, Encoded or Linear.
@@ -219,7 +221,8 @@ struct Paint {
   bool operator==(const Paint& o) const;
 };
 
-enum class Blend : std::uint8_t { Normal, Plus, Screen, Multiply, Darken, Lighten, Overlay, SoftLight, Atop };
+enum class Blend : std::uint8_t { Normal, Plus, Screen, Multiply, Darken, Lighten, Overlay, SoftLight, Atop,
+                                  ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation, Color, Luminosity };
 
 /// What is composited alone, on nothing, and then laid down as one picture. Group 0 is the frame.
 struct Group {

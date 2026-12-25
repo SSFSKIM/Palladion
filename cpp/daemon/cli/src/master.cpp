@@ -160,9 +160,6 @@ bool add_shot(const MasterOptions& o, std::size_t index, Plan& p, std::vector<Sp
       const auto* at = solved->Get(c->interval());
       const std::int64_t from = std::max(std::int64_t(at->start()), shot.first), to = std::min(std::int64_t(at->end()), shot.end);
       if (from >= to) continue;  // cut away
-      // No renderer draws a clip yet (C7 M4): said, since the video is whole without it.
-      std::fprintf(stderr, "palladion: warning: the picture of %s is not in the video: the engine does not draw generated clips yet%s\n",
-                   name.c_str(), c->file() && c->file()->sound() ? "; its sound is" : "");
       if (!c->file() || !c->file()->sound()) continue;
       media::Stem s;
       s.name = name;
@@ -713,7 +710,8 @@ bool master(Client& client, const MasterOptions& o) {
          "], \"bits\": " + n(p.bits) + ", \"bits_refused\": " + (p.bits_refused.empty() ? "null" : escape(p.bits_refused)) +
          ", \"bitstream_bytes\": " + n(p.bitstream_bytes) + ", \"frame_bytes_read_on_cpu\": " +
          n(p.frame_bytes_read_on_cpu) + ", \"host_barriers\": " + n(p.host_barriers) + ", \"readbacks\": " +
-         n(p.readbacks) + ", \"cache_readback_bytes\": " + n(p.cache_readback_bytes) + ", \"device\": " +
+         n(p.readbacks) + ", \"cache_readback_bytes\": " + n(p.cache_readback_bytes) + ", \"processor_frames\": " + n(p.processor_frames) +
+         ", \"processor_draws\": " + n(p.processor_draws) + ", \"processor_why\": " + (p.processor_why.empty() ? "null" : escape(p.processor_why)) + ", \"device\": " +
          escape(p.device) + ", \"renderer\": " + escape(p.renderer) + ", \"loop_refused\": " +
          (p.loop_refused.empty() ? "null" : escape(p.loop_refused)) + ", \"typeset_calls\": " + n(p.typeset_calls) + ", \"backend_errors\": " +
          n(p.backend_errors) + ", \"plan_seconds\": " + number(p.plan_seconds) + ", \"job_seconds\": " +
