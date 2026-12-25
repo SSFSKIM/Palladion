@@ -6,7 +6,7 @@
 namespace palladion::render::view3d::raster_test {
 namespace {
 namespace tk = gpu::testkit;
-constexpr char kRead[] = "check.crowd", kWords[] = "check.crowd.words", kPane[] = "check.crowd.pane";
+constexpr char kRead[] = "check.crowd", kWords[] = "check.crowd.words", kPane[] = "check.crowd.pane", kThen[] = "check.crowd.then";
 constexpr U kMargin = 16;
 
 /// Its products read back as one picture: the list's two, the slabs one after another, the coarse layer's sums.
@@ -24,6 +24,8 @@ struct Layout {
 struct Asked {
   CrowdPlan plan;
   float pane = 0;  // its depth
+  std::vector<std::array<float, 2>> then, about;  // what hides in each slice
+  std::array<U, 2> then_size{};
 } asked;
 
 void register_reader(Registry& r) {
@@ -88,8 +90,43 @@ void register_reader(Registry& r) {
       t.raster.grid = Grid::extent(a.params[0].u, a.params[1].u);
       return t;
     };
+    NodeKind then = k;
     ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
+    then.id = kThen;
+    ASSERT_TRUE(r.add_kind(std::move(then), &why)) << why;
   }
+  // What engine.crowd.hides makes of a frame's own things, here as the test has it.
+  Implementation t;
+  t.kind = t.id = t.group = kThen;
+  t.classes = {gpu::DeviceClass::VulkanCore};
+  t.forms = {kCrowdHidesForm, "", {}};
+  t.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    f.cpu = true;
+    f.slots = {{"then", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"about", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+    for (U k = 0; k < 2; ++k) {
+      PassTemplate p;
+      p.name = k ? "about" : "then", p.kind = gpu::PassKind::Copy;
+      p.uses = {{SlotRef::own(k), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(Port::Main, k), gpu::Access::Write, gpu::kStageCopy}};
+      f.passes.push_back(std::move(p));
+    }
+    return f;
+  };
+  t.exec.sizes = [](const SizeContext&) {
+    Sizes s;
+    s.slots = {asked.then.size() * 8, asked.about.size() * 8};
+    return s;
+  };
+  t.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<A>>{{0, asked.about.size() * 8}}; };
+  t.exec.cpu = [](const CpuContext& c) {
+    std::memcpy(c.stream[0].data(), asked.then.data(), asked.then.size() * 8), std::memcpy(c.stream[1].data(), asked.about.data(), asked.about.size() * 8);
+  };
+  t.exec.record = [](RecordContext& c) {
+    if (c.template_index) c.list.copy(c.pass, 0, 0, asked.about.size() * 8);
+    else c.list.copy(c.pass, 0, 0, asked.then.size() * 8, 0, asked.then_size[0] * 8);
+  };
+  ASSERT_TRUE(r.add_implementation(t, &why)) << why;
+  ASSERT_TRUE(r.prefer(kThen, gpu::DeviceClass::VulkanCore, {kThen}, &why)) << why;
   Implementation p;
   p.kind = p.id = p.group = kPane;
   p.classes = {gpu::DeviceClass::VulkanCore};
@@ -208,7 +245,7 @@ class CrowdOnTheGpu : public ::testing::Test {
             if (!(q > 0)) continue;
             const double z = 1 / q, u = dot(ray, ra) / det * z, v = dot(ray, rb) / det * z;
             if (u < 0 || u > 1 || v < 0 || v > 1) continue;
-            if (s.solid > 0 && px < cx && z > s.solid) continue;
+            if (s.solid > 0 && px < cx + s.slide * (when - .5) && z > s.solid) continue;
             D4 c = s.picture.read(u, 1 - v);
             for (int j = 0; j < 3; ++j) c[j] *= s.opacity * (lights ? kGives[j] : tint[row][j]);
             c[3] *= s.opacity;
@@ -227,6 +264,26 @@ class CrowdOnTheGpu : public ::testing::Test {
         for (int c = 0; c < 4; ++c) before[i / (m * m)][c] += sum[0][c] * weight, under[i / (m * m)][c] += sum[1][c] * weight;
       }
     }
+  }
+
+  /// The panel and the pane as engine.crowd.hides has them: of each half of a slice the depth in its middle, at one of the pixel's places.
+  static void hide(const Shot& s, const abi::CrowdHead& head) {
+    static constexpr double kPlaces[4] = {.375, .875, .125, .625};
+    const U w = s.width, h = s.height, across = (w + 7) / 8, down = (h + 7) / 8;
+    asked.then_size = {2 * w, (s.pane > 0 ? 3 : 2) * h};
+    asked.then.assign(std::size_t(asked.then_size[0]) * asked.then_size[1], {asked.pane, asked.pane});
+    asked.about.assign(std::size_t(4) * across * down, {2, 0});
+    const float solid = s.solid > 0 ? float(head.depth[0] + head.depth[1] / s.solid) : 0;
+    for (U slice = 0; slice < 4; ++slice)
+      for (U y = 0; y < h; ++y)
+        for (U x = 0; x < w; ++x)
+          for (U half = 0; half < 2; ++half) {
+            const double when = (slice + .5 * half + .25) / 4, px = x + kPlaces[slice % 2 ? 1 + half : 3 * half];
+            const float depth = px < w / 2. + s.slide * (when - .5) ? solid : 0;
+            asked.then[std::size_t(y + h * (slice / 2)) * 2 * w + x + w * (slice % 2)][half] = depth;
+            auto& about = asked.about[(slice * down + y / 8) * across + x / 8];
+            about = {std::min(about[0], depth), std::max(about[1], depth)};
+          }
   }
 
   // ---- the shot drawn
@@ -290,7 +347,7 @@ class CrowdOnTheGpu : public ::testing::Test {
     producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store);
     CrowdView hides;
     hides.step = steps / 2;
-    if (s.solid > 0 || s.pane > 0) hides.size = {s.width + 2 * kMargin, s.height + 2 * kMargin}, hides.margin = kMargin;
+    hides.margin = kMargin;
     auto crowd = std::make_shared<Crowd>(*Crowd::of(producers.view, hides));
     if (s.everywhere) crowd->head.dense = 1e9f;
     producers.crowd = crowd;
@@ -302,9 +359,15 @@ class CrowdOnTheGpu : public ::testing::Test {
     asked.pane = s.pane > 0 ? float(crowd->head.depth[0] + crowd->head.depth[1] / s.pane) : 0;
     GraphBuilder b(*reg);
     std::optional<NodeRef> solids, pane;
-    if (s.solid > 0)
-      solids = b.add(kWideDrawnSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(hides.step), Value::u32(hides.size[0]), Value::u32(hides.size[1])}, {{}, {}});
-    if (s.pane > 0) pane = b.add(kPane, {Value::u32(hides.size[0]), Value::u32(hides.size[1])}, {});
+    const std::array<Value, 2> size{Value::u32(s.width + 2 * kMargin), Value::u32(s.height + 2 * kMargin)};
+    if (s.moves && (s.solid > 0 || s.pane > 0)) {
+      hide(s, crowd->head);
+      solids = b.add(kThen, {Value::u32(asked.then_size[0]), Value::u32(asked.then_size[1])}, {});
+      if (s.pane > 0) pane = solids;
+    } else {
+      if (s.solid > 0) solids = b.add(kWideDrawnSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(hides.step), size[0], size[1]}, {{}, {}});
+      if (s.pane > 0) pane = b.add(kPane, {size[0], size[1]}, {});
+    }
     const CrowdNodes nodes = add_crowd(b, *desc, s.width, s.height, hides, solids, pane);
     b.picture(b.add(kRead, {}, {{Input::of(nodes.list)}, {Input::of(nodes.crowd)}, nodes.low ? std::vector{Input::of(*nodes.low)} : std::vector<Input>{}}));
     f.built = b.build();
@@ -500,7 +563,15 @@ TEST_F(CrowdOnTheGpu, LeavesThatGoAndTurn) {
 
 TEST_F(CrowdOnTheGpu, SolidThingsHideThem) {
   Shot s;
-  s.solid = 7;
+  s.moves = false, s.solid = 7;
+  Slabs got;
+  ASSERT_NO_FATAL_FAILURE(draw(s, got));
+  against_truth(s, got, 3.5, 60, 3.5);
+}
+
+TEST_F(CrowdOnTheGpu, ASolidThingThatGoesHidesThem) {
+  Shot s;
+  s.solid = 7, s.slide = 16;
   Slabs got;
   ASSERT_NO_FATAL_FAILURE(draw(s, got));
   against_truth(s, got, 4.5, 80, 3.5);
@@ -512,6 +583,14 @@ TEST_F(CrowdOnTheGpu, UnderACameraThatGoes) {
   Slabs got;
   ASSERT_NO_FATAL_FAILURE(draw(s, got));
   against_truth(s, got, 5, 80, 3.5);
+}
+
+TEST_F(CrowdOnTheGpu, AStillPaneParts) {
+  Shot s;
+  s.moves = false, s.pane = 8;
+  Slabs got;
+  ASSERT_NO_FATAL_FAILURE(draw(s, got));
+  against_truth(s, got, 3.5, 60, 3.5);
 }
 
 TEST_F(CrowdOnTheGpu, APaneParts) {

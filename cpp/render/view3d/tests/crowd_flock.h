@@ -74,6 +74,7 @@ struct Shot {
   double opacity = .9;
   std::array<float, 2> camera{};                 // how far it goes to the side and ahead in the shutter
   double solid = 0;                              // a panel over the picture's left half, so far away; 0: none
+  double slide = 0;                              // px that its edge goes to the right in the shutter
   double pane = 0;                               // the crowd is parted there
   bool shown = true, light = false;              // as they are; or light: of a draw each where both, the second one beside the first
   double gives = 1;                              // times kGives, what a copy of light gives off

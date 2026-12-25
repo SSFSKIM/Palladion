@@ -20,16 +20,14 @@ struct CrowdHead {
     float focal, near;                 // px: x / z times it, from `middle`
     float2 middle;
     float2 depth;                      // of what hides: x + y / z is the raster's depth at a distance
-    uint2 solids;                      // its picture's size, and that of what parts the copies
-    uint2 margin;                      // where the frame begins in it
+    uint2 margin;                      // where the frame begins in the picture that has it where nothing moves
     uint coarse, units;                // px a side of a texel of the coarse layer; 0: no copy goes there
     uint2 low, lowBeside;              // that layer's size, and its levels beside one another
     float dense;                       // so many screens they cover before they are drawn in parts
     uint holds;                        // kHolds...
     float own;                         // the opacity of those of light, about
-    uint empty;
+    uint empty, pad, pad2;
     float4 scene[3];                   // the camera's space in the middle of the shutter to the scene's (StepUniforms)
-    float4 toMiddle[kCrowdPoses * 3];  // the camera's space at a pose to that in the middle
     DescriptorHandle<SamplerState> between, unused;
 };
 static const uint kHoldsLight = 1u, kHoldsShown = 2u, kHoldsSecond = 4u;  // copies of either kind of light; a second slab
@@ -74,6 +72,9 @@ static const uint kCrowdNone = 0xFFFFFFFFu;
 CrowdFound* crowdFound(CrowdHead* head) { return (CrowdFound*)(head + 1); }
 CrowdWear* crowdWears(CrowdHead* head) { return (CrowdWear*)(crowdFound(head) + 1); }
 float distanceOf(uint key) { return asfloat((key & 0x3FFFFFFFu) << 1); }
+// What hides copies, of each 8 x 8 pixels of the frame the least and the most depth, for a slice after another.
+uint2 crowdSquares(CrowdHead* head) { return (head->size + 7u) / 8u; }
+uint crowdSquare(CrowdHead* head, uint2 square, uint slice) { const uint2 n = crowdSquares(head); return (slice * n.y + square.y) * n.x + square.x; }
 uint crowdStride(uint poses) { return 9 * poses + kCrowdLook; }
 
 float3 float3At(float* at) { return float3(at[0], at[1], at[2]); }

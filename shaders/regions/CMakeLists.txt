@@ -74,6 +74,8 @@ foreach(_name shutter shutter_one shutter_shown shutter_given shutter_given_one 
     list(APPEND _codes "${_gen}/${_name}_codes${_bits}.slang")
   endforeach()
 endforeach()
+file(CONFIGURE OUTPUT "${_gen}/shutter_posed_hides.slang" CONTENT
+  "#define HIDES\n#define POSED\n#define MOTION\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 file(CONFIGURE OUTPUT "${_gen}/shutter_motion.slang" CONTENT
   "#define MOTION\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
@@ -82,6 +84,6 @@ pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions:
           "${_gen}/shutter_given_one_bare.slang" ${_codes} shutter_tiles.slang
           "${_gen}/shutter_posed.slang" "${_gen}/shutter_posed_one.slang" "${_gen}/shutter_posed_bare.slang" "${_gen}/shutter_posed_one_bare.slang" "${_gen}/shutter_posed_shown.slang" "${_gen}/shutter_posed_shown_bare.slang" "${_gen}/shutter_tiles_posed.slang"
           "${_gen}/shutter_given_posed.slang" "${_gen}/shutter_given_posed_one.slang" "${_gen}/shutter_given_posed_bare.slang" "${_gen}/shutter_given_posed_one_bare.slang"
-          "${_gen}/shutter_given_posed_crowd.slang" "${_gen}/shutter_given_posed_one_crowd.slang"
+          "${_gen}/shutter_given_posed_crowd.slang" "${_gen}/shutter_given_posed_one_crowd.slang" "${_gen}/shutter_posed_hides.slang"
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/tier1" "${CMAKE_SOURCE_DIR}/shaders/coverage2d" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_shutter_shaders pld_motion_shaders)

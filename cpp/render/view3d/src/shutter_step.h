@@ -252,4 +252,6 @@ void register_shutter_motion(graph::Registry&, const ShutterOptions&);
 // engine.shutter.lookup's members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
 graph::Executable lookup_executable(bool shapes, bool middle, const ShutterOptions&, std::uint32_t bits = 0);
 const char* lookup_id(bool shapes, bool middle);
+// engine.crowd.hides' implementation (crowd_hides.cpp), register_crowd's first part.
+void register_crowd_hides(graph::Registry&);
 }  // namespace palladion::render::view3d

@@ -5,25 +5,29 @@
 //   engine.crowd.list  the copies that the frame shows, each once, in the order of their distances, with their places at the
 //                      opening and the close of every slice of the shutter and with their light.
 //                      Input `rows`: the products of engine.rows (rows.v1), in rows::works_of's order.
-//                      Parameters, values: `view`, `scene3`, their hashes; and of the picture that hides copies: `width`,
-//                      `height`, its margin in them, and `step`, the one of the description that it shows.
+//                      Parameters, values: `view`, `scene3`, their hashes; and of the views that hide copies `margin`, theirs, and
+//                      `step`, the one of the description that they show.
 //                      Output, form crowd_list.v1: `head`, crowd.h.slang's CrowdHead, CrowdFound and a CrowdWear for each
 //                      draw; `copies`, crowdStride words each. Its handles are the frame's, so it is never kept for another.
 //   engine.crowd.low   the coarse layer: copies with nothing finer than its texels, which stay about where they are, in one
 //                      slice, a quarter of the size, by depths (crowdLow in crowd_over.slang reads it).
 //   engine.crowd       the others: a slab for each slice of the shutter, laid beside one another, with their light in linear
 //                      light times what they cover, and in a what comes through them. Four slices, or one where nothing moves.
-//                      Inputs: the list; the coarse layer or none; the solids that hide copies (kDrawnForm), or none. A
-//                      copy is hidden where the middle of the shutter, or whenever `step` is, has something nearer at its
-//                      own place in the world.
+//                      Inputs: the list; the coarse layer or none; the solids that hide copies, or none: where nothing moves the
+//                      view's surfaces (kDrawnForm), else what engine.crowd.hides makes of it.
 //   engine.crowd.more  the same with a second slab each, for the look (place_picture.slang), which takes what stands somewhere for a
 //                      part of the time otherwise than what is seen through: the light times the opacity of the copy that sent it.
 //                      Where nothing moves, in a how much of the pixel is not stood on: a spark that is white on a third of a
 //                      pixel is no grey pixel. And where copies of both kinds of light are, in place of both what is shown as it is.
 //
 //   ....parted         either with a slab, or two, more: `under`, of the copies that stand behind a pane of glass, a card or
-//                      whatever else lets them through at a pixel. Input `parts`, kGlassForm: its GlassNear, of the picture
-//                      that hides, says how near that one is there; of several the nearest.
+//                      whatever else lets them through at a pixel, of several the nearest. Input `parts`: where nothing moves the
+//                      view's transparent layer (kGlassForm), whose GlassNear says how near that is, else engine.crowd.hides'.
+//   engine.crowd.hides from one view in the middle of a shutter in which something moves, what stands before copies and what parts them
+//                      in each slice, by the things' own motion (shaders/regions/shutter_hides.slang). Inputs: the view's
+//                      engine.shutter.need, and its engine.shutter.glass or none. Output, form crowd_hides.v1: `then`, the frame's size for a
+//                      slice, two beside one another and two below: the depths in the middles of its halves; with glass another such
+//                      row, its depths in the slices' middles; and `about`, the least and the most depth in each 8 x 8 pixels.
 //
 // Whoever lays them over a pixel lays each slice's slab over what stood behind it in that slice, the coarse layer first:
 //   b' = b low.a + low.rgb, low = crowdLow(.., the solid's distance);  out = b' slab.a + slab.rgb
@@ -53,11 +57,13 @@
 namespace palladion::render::view3d {
 
 inline constexpr char kCrowdList[] = "engine.crowd.list", kCrowdLow[] = "engine.crowd.low", kCrowd[] = "engine.crowd";
-inline constexpr char kCrowdListForm[] = "crowd_list.v1", kCrowdLowForm[] = "crowd_low.v1";
+inline constexpr char kCrowdHides[] = "engine.crowd.hides";
+inline constexpr char kCrowdListForm[] = "crowd_list.v1", kCrowdLowForm[] = "crowd_low.v1", kCrowdHidesForm[] = "crowd_hides.v1";
 /// Of the slabs, one kind for each way of them: "engine.crowd", and what it has besides; the form of its product is likewise.
 std::string crowd_kind(bool more, bool parted);
 std::string crowd_form(bool more, bool parted);
 enum CrowdListComponent : std::uint32_t { CrowdListHead, CrowdListCopies };
+enum CrowdHidesComponent : std::uint32_t { HidesThen, HidesAbout };
 /// A slab's component of the product.
 constexpr std::uint32_t crowd_slab(bool more, bool under, bool second) { return (under ? (more ? 2 : 1) : 0) + (second ? 1 : 0); }
 
@@ -71,18 +77,17 @@ struct CrowdHead {
   std::uint32_t size[2], beside[2];
   float focal, near, middle[2];
   float depth[2];
-  std::uint32_t solids[2], margin[2];
+  std::uint32_t margin[2];
   std::uint32_t coarse, units;
   std::uint32_t low[2], low_beside[2];
   float dense;
   std::uint32_t holds;
   float own;
-  std::uint32_t empty;
+  std::uint32_t empty, pad[2];
   float scene[3][4];
-  float to_middle[kCrowdPoses * 3][4];
   std::uint64_t between, unused;
 };
-static_assert(sizeof(CrowdHead) == 416);
+static_assert(sizeof(CrowdHead) == 176);
 struct CrowdFound {
   std::uint32_t all[4], behind[kCrowdBatches][4], shut[kCrowdBatches][4], low[4];
   std::uint32_t fine, coarse, heavy, brightest;
@@ -132,9 +137,8 @@ class FlatPictures {
   std::map<ir::Hash, std::optional<Facts>> images_;  // none: an image that a texture is not made of
 };
 
-/// The picture that hides copies: its size, how far the frame begins in it, and which step of the description it shows.
+/// The view that hides copies: how far the frame begins in it, and which step of the description it shows.
 struct CrowdView {
-  std::array<std::uint32_t, 2> size{};
   std::uint32_t margin = 0, step = 0;
 };
 
@@ -164,6 +168,7 @@ struct Crowd {
 /// How the nodes are asked for: what of them a frame has.
 struct CrowdPlan {
   bool low = false, more = false, parted = false;
+  std::uint32_t slices = 1;
   std::array<std::uint32_t, 2> size{}, low_size{};  // of their targets
   /// Of a description that with_crowds gave.
   static CrowdPlan of(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, bool parted = false);
@@ -175,6 +180,9 @@ struct CrowdNodes {
 };
 CrowdNodes add_crowd(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, const CrowdView& hides,
                      std::optional<graph::NodeRef> solids, std::optional<graph::NodeRef> parts = {});
+/// The same behind one view of the whole shutter, by whatever the frame asks for: `need` is its engine.shutter.need.
+CrowdNodes add_crowd_on(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, const CrowdView&, graph::NodeRef surfaces,
+                        graph::NodeRef need, std::optional<graph::NodeRef> glass);
 bool has_crowd(const scene::FrameDescription&);
 
 /// The kinds and the forms; after register_surfaces_kind.

@@ -17,6 +17,8 @@
 // GIVEN: the views are products of other nodes (view3d/shutter.h's engine.shutter.lookup): their light in the stored view's
 // form, and each pixel's surfaces, from which their motion and nearness come. MOTION: the part that needs no light.
 //
+// HIDES (MOTION, POSED): what stands before a frame's copies of flat pictures at moments of its shutter (shutter_hides.slang).
+//
 // CROWD: for the tiles with copies of flat pictures, which are laid on each moment's light (shutter_crowd.slang).
 //
 // CODES, 8 or 10: a frame that nobody reads but an encoder ends in its samples of so many bits, and not in a picture first
@@ -132,6 +134,10 @@ struct LookupPush {
     DescriptorHandle<Texture2D<float4>> picture;  // csCodes'
 #else
     DescriptorHandle<RWTexture2D<float4>> picture;
+#endif
+#ifdef HIDES
+    float2* about;  // for a slice after another of each 8 x 8 pixels the least and the most depth
+    DescriptorHandle<RWTexture2D<float2>> then;  // two slices beside one another, and two below; then the glass'
 #endif
 };
 [[vk::push_constant]] ConstantBuffer<LookupPush> g;
@@ -1657,6 +1663,8 @@ void csOver(uint3 id : SV_DispatchThreadID) { shadeListed<GENERAL, false>(g.vari
 [numthreads(256, 1, 1)]
 void csOverGlass(uint3 id : SV_DispatchThreadID) { shadeListed<GLASS, false>(g.varied, id.x); }
 #endif
+#elif defined(HIDES)
+#include "shutter_hides.slang"
 #else  // MOTION
 
 // The pixels of a tile with several motions, as csGeneral will look them up, but without their light: place() marks the

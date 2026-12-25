@@ -1,6 +1,6 @@
 // Whole frames of a moving shutter with copies of flat pictures laid on one view in its middle (engine.shutter.lookup over
-// engine.crowd), against the frame of many plain steps in which each copy is drawn among everything else, and beside them
-// the eight steps that such a frame has otherwise.
+// engine.crowd), against the frame of many plain steps in which each copy is drawn among everything else, each step
+// from another place in the pixels, and beside them the eight steps that such a frame has otherwise.
 #include <future>
 
 #include "crowd_flock.h"
@@ -39,10 +39,12 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
     tk::drain(dev_);
   }
   enum class How { Steps, OneView };
-  void draw(const Case& c, How how, U steps, bool copies, std::vector<std::uint8_t>& out) {
+  /// `spread`: the steps look from places all over the pixel, or else as they are.
+  void draw(const Case& c, How how, U steps, bool copies, bool spread, std::vector<std::uint8_t>& out) {
     Shutter s = c.shutter;
     const bool still = !c.shot.moves;
-    s.steps = how == How::OneView ? still ? 1 : 2 : steps, s.overlays = 8;
+    if (spread) s.jitter = 2 * std::tan(kFov / 2) / float(c.shot.height);
+    s.steps = how == How::OneView ? still ? 1 : 2 : steps, s.overlays = how == How::OneView ? 8 : 0;
     if (copies)
       s.more = [&](scene::DescriptionBuilder& b, std::span<const float> times) {
         for (scene::Draw3& d : flocked_->draws(c.shot, times)) b.draw3(std::move(d));
@@ -53,7 +55,7 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
     if (how == How::OneView) {
       if (copies) desc = scene::with_crowds(*desc, [&](const scene::Draw3& d) { return flat.of(d, resources); });
       ASSERT_TRUE(desc);
-      desc = still ? scene::middle_of_still(*desc) : scene::with_middle(*desc);
+      desc = scene::scene3_steps(*desc) == 1 ? scene::middle_of_still(*desc) : scene::with_middle(*desc);
     }
     Ask ask{.width = c.shot.width, .height = c.shot.height, .steps = steps, .two_views = how == How::OneView, .wide = how == How::OneView, .lit = true};
     ask.pools = {{"nodes", A(c.shot.width) * c.shot.height * 64}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", 4 * A(c.shot.width) * c.shot.height}};
@@ -69,10 +71,10 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
         roots.copies = [this, d, c](GraphBuilder& b) { return add_copies(b, *d, c.shot.width, c.shot.height, 0); };
         return;
       }
-      const CrowdView hides{roots.wide, producers.shutter->margin, 1};
+      const CrowdView hides{producers.shutter->margin, 1};
       producers.crowd = Crowd::of(producers.view, hides);
-      roots.crowd = [this, d, c, hides](GraphBuilder& b, NodeRef surfaces, std::optional<NodeRef> glass) {
-        const CrowdNodes n = add_crowd(b, *d, c.shot.width, c.shot.height, hides, surfaces, glass);
+      roots.crowd = [this, d, c, hides](GraphBuilder& b, NodeRef surfaces, NodeRef need, std::optional<NodeRef> glass) {
+        const CrowdNodes n = add_crowd_on(b, *d, c.shot.width, c.shot.height, hides, surfaces, need, glass);
         TodayRoots::Crowd to{{Input::of(n.list)}, {Input::of(n.crowd)}, {}};
         if (n.low) to.coarse.push_back(Input::of(*n.low));
         return to;
@@ -140,11 +142,11 @@ TEST_P(CopiesOverAShutter, AreThePictureOfManySteps) {
   }
   const bool still = !c.shot.moves;
   std::vector<std::uint8_t> bare, exact, exact_bare, eight, one;
-  ASSERT_NO_FATAL_FAILURE(draw(c, How::OneView, 8, true, one));
-  ASSERT_NO_FATAL_FAILURE(draw(c, How::OneView, 8, false, bare));
-  ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, still ? 1 : 64, true, exact));
-  ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, still ? 1 : 64, false, exact_bare));
-  ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, still ? 1 : 8, true, eight));
+  ASSERT_NO_FATAL_FAILURE(draw(c, How::OneView, 8, true, false, one));
+  ASSERT_NO_FATAL_FAILURE(draw(c, How::OneView, 8, false, false, bare));
+  ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, 64, true, true, exact));
+  ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, 64, false, true, exact_bare));
+  ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, still ? 1 : 8, true, false, eight));
   for (const auto& [of, picture] : {std::pair{"one", &one}, {"exact", &exact}, {"eight", &eight}, {"bare", &bare}, {"exact_bare", &exact_bare}}) keep((std::string(c.name) + "-" + of).c_str(), c.shot, *picture);
   const Off mine = off(one, exact), room = off(bare, exact_bare), today = off(eight, exact), changed = off(exact, exact_bare);
   std::printf("%-22s one view %.2f, at most %.0f; without copies %.2f, at most %.0f; eight steps %.2f, at most %.0f; the copies change %.1f\n", c.name, mine.mean, mine.worst, room.mean, room.worst, today.mean, today.worst, changed.mean);

@@ -385,7 +385,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       lights.push_back(lit(under, first));
     }
     TodayRoots::Crowd laid;
-    if (crowd) laid = roots.crowd(b, one, layered ? std::optional(glass[0].node) : std::nullopt);
+    if (crowd) laid = roots.crowd(b, one, need.node, layered ? std::optional(glass[0].node) : std::nullopt);
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
                  {surfaces, std::move(moved), std::move(lights), std::move(below), std::move(overlay_in), std::move(glass), std::move(laid.copies), std::move(laid.slabs), std::move(laid.coarse)});
   } else if (pair) {

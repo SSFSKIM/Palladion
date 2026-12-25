@@ -34,7 +34,8 @@ struct Shutter {
   bool together = false;  // and the wall goes with them, but for 2 px: so near that they count as one motion, and too far to be read as one
   bool beside = false;    // a bright wall that goes right, from behind a dark still pane to beside it, and bars before both that go up
   bool haze = false;      // mist in the air
-  std::function<void(scene::DescriptionBuilder&, std::span<const float> times)> more{};  // of the room: what is drawn after it
+  std::function<void(scene::DescriptionBuilder&, std::span<const float> times)> more{};  // of the room: what is drawn after it, at the shutter's own times
+  float jitter = 0;       // radians that a pixel is wide: each step looks from another place in it, so that all together have its area
 };
 
 inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes& meshes, const Shutter& s, U width, U height) {
@@ -42,14 +43,26 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   scene::View v;
   v.background = {.13f, .27f, .41f};
   v.frame_size = {8.f * float(width) / float(height), 8.f};
-  std::vector<float> times;
+  std::vector<float> times, own;
   for (U k = 0; k < s.steps; ++k)
-    if (s.only < 0 || int(k) == s.only) times.push_back(s.way * (s.from + (s.to - s.from) * (float(k) + .5f) / float(s.steps)));
+    if (s.only < 0 || int(k) == s.only) own.push_back(s.from + (s.to - s.from) * (float(k) + .5f) / float(s.steps)), times.push_back(s.way * own.back());
   for (float t : s.pan ? times : std::vector{0.f}) {
     const float a = .12f * t;
     if (s.ortho) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, s.upward ? 0 : .6f * t, s.upward ? -.6f * t : 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 12000.f});
     else v.steps.push_back({{std::cos(a), 0, std::sin(a), 0, 0, 1, 0, 0, -std::sin(a), 0, std::cos(a), 0, 0, 0, -9, 1},
                             schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+  }
+  if (s.jitter > 0) {
+    if (v.steps.size() == 1) v.steps.resize(times.size(), v.steps[0]);
+    for (std::size_t k = 0; k < v.steps.size(); ++k) {
+      const auto part = [&](double by) { const double x = by * double(k + 1); return s.jitter * float(x - std::floor(x) - .5); };
+      const float x = part(.7548776662466927), y = part(.5698402909980532);
+      auto& m = v.steps[k].view;
+      for (std::size_t c = 0; c < 4; ++c) {
+        const float a = m[4 * c], e = m[4 * c + 1], z = m[4 * c + 2];
+        m[4 * c] = a - x * z, m[4 * c + 1] = e - y * z, m[4 * c + 2] = z + x * a + y * e;
+      }
+    }
   }
   b.view(v);
   if (s.haze) b.density({scene::Density::Kind::Haze, true, schema::RadiometricDomain::SceneReferred, {.4f, .5f, .7f}, .04f, {}, {{}}, {}});
@@ -228,7 +241,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     card([](float) { return -3.2f; });
     card([](float t) { return .6f + 1.2f * t; });
   }
-  if (s.more) s.more(b, times);
+  if (s.more) s.more(b, own);
   overlays();
   return b.finish();
 }
