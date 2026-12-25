@@ -17,6 +17,7 @@ from palladion.theme import constants as C
 
 from . import gltf
 from .motion import ModelMotion
+from .coloring import SpaceHandle
 from .solids import _Closed
 
 # What `without=` may name: what a file can have and is not drawn yet.
@@ -139,6 +140,8 @@ class ModelSurface(_Named, _Closed):
 
 class ModelPart(_Named, Owner):
     """Several parts and surfaces of a model that move as one."""
+
+    _made_at, point_at = SpaceHandle._made_at, SpaceHandle.point_at
 
     def _has_own_points(self) -> bool:
         return False
