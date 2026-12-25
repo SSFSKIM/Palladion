@@ -164,6 +164,49 @@ std::array<std::uint32_t, kArrivingWords> arriving(std::uint32_t k, std::uint32_
   put(kind == 0 ? 0 : kind == 1 ? 1 : 40 * r.unit() * r.unit()), slopes();
   return words;
 }
+/// A ray that something in space is asked for: from outside its box to a place in it, from inside, past it and along its sides;
+/// for the whole of its way in the box or a part; the pixel nothing or wide, the lens closed or open.
+struct RayAsked {
+  std::array<std::uint32_t, kRayWords> words{};
+  std::string where;
+};
+RayAsked ray_asked(std::uint32_t k, const std::vector<float>& box) {
+  Random r{hashed(k, 3, 17)};
+  const bool all = box.size() != 6;
+  std::array<float, 3> low{-10, -10, -10}, high{10, 10, 10}, from, to;
+  if (!all) std::copy_n(box.begin(), 3, low.begin()), std::copy_n(box.begin() + 3, 3, high.begin());
+  const bool within = k % 3 == 2;
+  for (std::size_t a = 0; a < 3; ++a) {
+    const float middle = low[a] + (high[a] - low[a]) / 2, wide = high[a] - low[a];
+    to[a] = k ? low[a] + wide * r.unit() : middle;
+    from[a] = within ? low[a] + wide * r.unit() : middle + wide * (4 * r.unit() - 2);
+  }
+  if (k % 7 == 3)  // along an axis
+    for (std::size_t a = 0; a < 3; ++a)
+      if (a != k % 3) from[a] = to[a];
+  std::array<float, 3> way;
+  float size = 0;
+  for (std::size_t a = 0; a < 3; ++a) way[a] = to[a] - from[a], size += way[a] * way[a];
+  size = std::sqrt(size);
+  if (!(size > 0)) way = {0, 0, 1}, size = 1;
+  float near = 0, far = INFINITY;
+  for (std::size_t a = 0; a < 3; ++a) {
+    way[a] /= size;
+    if (all || way[a] == 0) continue;
+    const float x = (low[a] - from[a]) / way[a], y = (high[a] - from[a]) / way[a];
+    near = std::max(near, std::min(x, y)), far = std::min(far, std::max(x, y));
+  }
+  if (k % 4 == 3) {  // what lies before a solid, or behind it
+    const float cut = near + (std::isfinite(far) ? far - near : 20.0f) * r.unit();
+    (k % 8 == 3 ? far : near) = cut;
+  }
+  RayAsked o;
+  const float pixel = k % 5 == 0 ? 0 : k % 5 == 1 ? 0.2f : 0.002f;
+  const float words[] = {from[0], from[1], from[2], way[0], way[1], way[2], near, std::max(near, far), k % 2 ? pixel : 0, k % 2 ? 0 : pixel, k % 6 == 5 ? 0.1f : 0, size, k % 4 ? r.unit() : 0.5f};
+  for (std::size_t i = 0; i < std::size(words); ++i) o.words[i] = bits(words[i]);
+  o.where = "along a ray from (" + shown(from[0]) + ", " + shown(from[1]) + ", " + shown(from[2]) + ") towards (" + shown(way[0]) + ", " + shown(way[1]) + ", " + shown(way[2]) + "), between the distances " + shown(words[6]) + " and " + shown(words[7]);
+  return o;
+}
 constexpr std::uint32_t kLeastFilm = 360;  // rows of the smallest film
 
 class Shader {
@@ -259,6 +302,10 @@ class Shader {
     if (block_.surface) {
       std::ranges::copy(surface_point(x, q_.reads).words, push.begin());
       if (block_.painted) std::ranges::copy(arriving(x, q_.lamps), push.begin() + kPointWords);
+      x = y = 0;
+    } else if (block_.space) {
+      std::ranges::copy(ray_asked(x, q_.box).words, push.begin());
+      push[kRaySeed] = q_.seed;
       x = y = 0;
     } else {
       push[2] = q_.width;  // the region: the whole
@@ -444,7 +491,7 @@ class Check {
     // The corners and the middle, then anywhere; each on another colour.
     std::vector<std::array<std::uint32_t, 2>> places = {{q_.width / 2, q_.height / 2}, {0, 0}, {q_.width - 1, q_.height - 1}, {q_.width - 1, 0}, {0, q_.height - 1}};
     while (places.size() < 40) places.push_back({random_.below(q_.width), random_.below(q_.height)});
-    if (on_surface(q_.point))
+    if (on_surface(q_.point) || space())
       for (std::uint32_t k = 0; k < places.size(); ++k) places[k] = {k, 0};
     const bool any = std::any_of(q_.fields.begin(), q_.fields.end(), [](const auto& f) { return f->ranged; });
     // Every moment at a few places before any at more, and the ranges have a part of the steps for themselves.
@@ -581,15 +628,18 @@ class Check {
     const Outcome o = shader_.at(words, reach, p[0], p[1], colour);
     out_->steps += o.steps;
     ++out_->runs;
-    const std::string where = on_surface(q_.point) ? surface_point(p[0], q_.reads).where + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
+    const std::string where = on_surface(q_.point) || space() ? (space() ? ray_asked(p[0], q_.box).where : surface_point(p[0], q_.reads).where) + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
                               std::to_string(q_.height) + (shader_.effect() && colour < kColours ? ", on the colour " + colour_text(p, colour) : "") + (with.empty() ? "" : ", with " + with);
     judge(o, where, shader_.effect());
   }
+  bool space() const { return q_.point == kAlongRay; }
   void judge(const Outcome& o, const std::string& where, bool colour) {
     if (o.fault) return say(*o.fault, where);
     for (const auto& odd : o.odd)
       if (odd) return say({odd->at, "returns what is no finite number, from " + odd->what}, where);
     if (!o.stored) return say({{}, "returns nothing"}, where);
+    if (const float share = real(o.bits[3]); space() && share < 0)
+      return say({{}, share < -1.5f ? "sends light below 0; what is dark lets less through" : "lets a share through that is not between 0, a wall, and 1, nothing there"}, where);
     if (const float alpha = real(o.bits[3]); colour && !(alpha >= -0.002f && alpha <= 1.002f))
       say({{}, "returns an alpha of " + shown(alpha) + "; it is 0 to 1"}, where);
   }

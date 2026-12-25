@@ -109,6 +109,7 @@ public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook
     at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);
     at.toEye = -normalize(way);
     at.frame = length(x) * view.high;
+    at.steps = 1.0;
     at.position += view.scene;
     at.base = float3(look.own[0].w, look.own[1].w, look.own[2].w);
     return at;

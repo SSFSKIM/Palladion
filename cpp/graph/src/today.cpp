@@ -7,6 +7,7 @@
 #include <span>
 
 #include "palladion/graph/preset.h"
+#include "palladion/scene/hashes.h"
 #include "palladion/render/exprnodes/groups.h"
 
 namespace palladion::graph {
@@ -68,7 +69,7 @@ void register_today_kinds(Registry& r) {
   view3d.id = "engine.view3d";
   view3d.stage = Stage::Scene;
   view3d.conversion = Conversion::View3d;
-  view3d.inputs = {port_of("surfaces", table(), true, false), port_of("pictures", table(), true, true)};
+  view3d.inputs = {port_of("surfaces", table(), true, false), port_of("pictures", table(), true, true), port_of("bodies", {Domain::Data, Structure::PerPixel, Coverage::None, {}}, true, true)};
   view3d.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("step", ParamType::U32)};
   view3d.output = fixed(triple());
   view3d.ids = true;
@@ -157,7 +158,7 @@ void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::o
 
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   const scene::Scene3& s3 = *d.scene3;
-  if (!roots.two_views || roots.ids || (s3.runs.empty() && s3.cards.empty() && !scene::lit(s3))) return false;
+  if (!roots.two_views || roots.ids || s3.bodies() || (s3.runs.empty() && s3.cards.empty() && !scene::lit(s3))) return false;
   const std::size_t steps = scene::scene3_steps(d);
   const std::size_t over = d.overlay.size();
   return (steps == 2 || (steps >= 4 && steps % 4 == 0)) && scene::moving_steps(d) > 1 && (over < 3 || over == 4 || over == 8);
@@ -264,11 +265,26 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     }
     return out;
   };
+  // What is walked through, as a step sees it: for the last port of its view.
+  const auto bodies = [&](std::uint32_t step) {
+    std::vector<Input> out;
+    if (!s3.bodies()) return out;
+    if (s3.clouds()) {
+      if (!roots.bodies) throw std::invalid_argument("clouds: who made this frame's graph draws none");
+      for (const NodeRef n : roots.bodies(b, step)) out.push_back(Input::of(n));
+    }
+    // What shaders draw comes after them, in the scene's order, as their areas do (view3d/air.h).
+    for (const scene::Density& a : s3.densities)
+      if (a.shader)
+        out.push_back(Input::of(b.add("engine.space", {Value::of(view.hash), Value::of(scene::density_hash(s3, a)), Value::of(a.shader->hash), Value::u32(step), Value::u32(std::uint32_t(out.size())), Value::u32(std::uint32_t(a.shape[0]))},
+                                      {made(*a.shader)})));
+    return out;
+  };
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
       if (!roots.lit) {
-        v3[k] = b.add("engine.view3d", what, {surfaces, cards});
+        v3[k] = b.add("engine.view3d", what, {surfaces, cards, bodies(what[2].u)});
         continue;
       }
       const NodeRef seen = b.add("engine.surfaces", what, {surfaces});
@@ -280,6 +296,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (!worn.empty()) made = materials(false, what, seen, shares, around, 0), clear = through(false, what, seen, front, 0);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front[0]), std::move(front[1]), std::move(front[2])};
       if (!worn.empty()) of.push_back(std::move(made)), of.push_back(std::move(clear));
+      of.push_back(bodies(what[2].u));
       v3[k] = b.add(worn.empty() ? "engine.lit3d" : "engine.lit3d.materials", what, std::move(of));
     }
 
