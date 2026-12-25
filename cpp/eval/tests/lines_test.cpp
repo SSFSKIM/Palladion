@@ -1,0 +1,197 @@
+// Lines in space and points of light (package.fbs Lines): what a package may state of them, who draws them, and what is worked
+// out for their rows.
+#include "palladion/eval/lines.h"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "palladion/eval/tables.h"
+#include "table_build.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+
+/// Lines of light through a table of four points, two to a line, with a column of each kind that they may take.
+struct Threads : Rows {
+  enum : std::uint32_t { kAt, kLine, kWide, kTint, kLit, kFlat };
+  std::uint32_t table, threads;
+  Threads() {
+    camera();
+    table = Rows::table(4);
+    constants(table, "at", Kind::Place, 3, {0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0});
+    constants(table, "line", Kind::Whole, 1, {0, 0, 1, 1});
+    constants(table, "wide", Kind::Number, 1, {1, 2, 3, 4});
+    constants(table, "tint", Kind::Color, 4, std::vector<float>(16, .5f));
+    constants(table, "lit", Kind::Light, 3, std::vector<float>(12, 2.f));
+    constants(table, "flat", Kind::Place, 2, std::vector<float>(8, 0.f));
+    threads = lines(table, kAt);
+    of_lines(threads).line = kLine;
+  }
+  S::LinesT& of() { return of_lines(threads); }
+  S::NodeT& node() { return *pkg->composition->nodes[threads]; }
+};
+
+std::string refusal(Package& s) {
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(s.wire(), d));
+  return messages(d);
+}
+bool has(const std::string& text, const std::string& code, const std::string& part) {
+  return text.find(code) != std::string::npos && text.find(part) != std::string::npos;
+}
+
+TEST(SpaceLines, WhatIsWrongIsRefusedWithTheNodeAndTheColumn) {
+  struct Case {
+    std::string what;
+    std::function<void(Threads&)> change;
+  };
+  const Case cases[] = {
+      {"which is no Table", [](Threads& s) { s.of().table = s.threads; }},
+      {"names no column of Table (node 2) as its place, a Place 3 wide", [](Threads& s) { s.of().place = kNone; }},
+      {"takes its place from the column \"flat\", a Place 2 wide, and it is a Place 3 wide", [](Threads& s) { s.of().place = Threads::kFlat; }},
+      {"takes its place from the column \"lit\", a Light 3 wide", [](Threads& s) { s.of().place = Threads::kLit; }},
+      {"takes its line from the column \"wide\", a Number 1 wide, and it is a Whole 1 wide", [](Threads& s) { s.of().line = Threads::kWide; }},
+      {"takes its width from the column \"line\", a Whole 1 wide, and it is a Number 1 wide", [](Threads& s) { s.of().width = Threads::kLine; }},
+      {"takes its color from the column \"at\", a Place 3 wide, and it is a Color or a Light 3 or 4 wide", [](Threads& s) { s.of().color = Threads::kAt; }},
+      {"takes its light from the column \"lit\", a Light 3 wide, and it is a Number 1 wide", [](Threads& s) { s.of().light = Threads::kLit; }},
+      {"takes its shown from the column \"at\"", [](Threads& s) { s.of().shown = Threads::kAt; }},
+      {"takes its start from the column \"line\"", [](Threads& s) { s.of().start = Threads::kLine; }},
+      {"takes its end from the column \"line\"", [](Threads& s) { s.of().end = Threads::kLine; }},
+      {"takes its along from column 9 of Table (node 2), which has 6", [](Threads& s) { s.of().along = 9; }},
+      {"is closed and has dots", [](Threads& s) { s.of().closed = s.of().dots = true; }},
+      {"has a most_smear of -1", [](Threads& s) { s.of().most_smear = -1; }},
+      {"has a most_smear of nan", [](Threads& s) { s.of().most_smear = std::nan(""); }},
+      {"has a most_smear of inf", [](Threads& s) { s.of().most_smear = INFINITY; }},
+      {"takes its light from the column \"wide\" and is DisplayReferred", [](Threads& s) {
+         s.of().light = Threads::kWide;
+         s.node().domain = S::RadiometricDomain::DisplayReferred;
+       }},
+      {"is DisplayReferred", [](Threads& s) {  // by what it is in
+         s.of().light = Threads::kWide;
+         s.pkg->composition->nodes[0]->domain = S::RadiometricDomain::DisplayReferred;
+       }},
+  };
+  for (const Case& c : cases) {
+    Threads s;
+    c.change(s);
+    const std::string text = refusal(s);
+    EXPECT_TRUE(has(text, "LINES_INVALID", c.what)) << c.what << "\n" << text;
+    EXPECT_NE(text.find("Lines (node 3)"), std::string::npos) << text;
+  }
+}
+
+TEST(SpaceLines, NoMoreRowsThanAreDrawn) {
+  // Sampled, none there: a table that long needs no bytes for it.
+  const auto made = [](std::uint32_t rows) {
+    Rows s;
+    s.camera();
+    const auto t = s.table(rows);
+    s.column(t, "at", Kind::Place, 3, S::ColumnSource::Sampled);
+    const std::vector<std::uint32_t> one{5};
+    s.samples(t, {{0, 0, 0}}, 1, &one);
+    s.lines(t, 0);
+    ir::Diagnostics d;
+    ir::build_package(s.wire(), d);
+    return messages(d);
+  };
+  EXPECT_EQ(made(kMostLineRows), "");
+  EXPECT_TRUE(has(made(kMostLineRows + 1), "LINES_INVALID", "for the 1048577 rows of")) << made(kMostLineRows + 1);
+}
+
+TEST(SpaceLines, WhatIsNotDrawnYetIsSaidByName) {
+  const auto why = [](auto&& change) {
+    Threads s;
+    change(s);
+    ir::Diagnostics d;
+    ir::build_package(s.wire(), d);
+    return messages(d);
+  };
+  EXPECT_EQ(why([](Threads&) {}), "") << "one that states no base colour is not lit";
+  EXPECT_TRUE(has(why([](Threads& s) { s.of().casts_shadows = true; }), "NOT_DRAWN_YET", "cast shadows"));
+  EXPECT_TRUE(has(why([](Threads& s) { s.base(s.threads, P::BaseColor, constant({0, .5, 0})); }), "NOT_DRAWN_YET", "base_color over 0"));
+  EXPECT_TRUE(has(why([](Threads& s) { s.tween(s.threads, P::BaseColor, s.t().root, constant({0, 0, 0}), constant({1, 1, 1})); }), "NOT_DRAWN_YET", "base_color over 0"));
+  EXPECT_EQ(why([](Threads& s) { s.base(s.threads, P::BaseColor, constant({0, 0, 0})); }), "");
+  EXPECT_EQ(why([](Threads& s) {
+              s.base(s.threads, P::BaseColor, constant({1, 1, 1}));
+              s.node().domain = S::RadiometricDomain::DisplayReferred;
+            }),
+            "")
+      << "no light is on a drawing";
+}
+
+TEST(SpaceLines, WhatIsTheirsIsOnNothingElse) {
+  Threads s;
+  s.base(s.mesh(0), P::MotionBlur, constant({.5}));
+  const std::string text = refusal(s);
+  EXPECT_TRUE(has(text, "PACKAGE_INVALID", "motion_blur")) << text;
+  Threads own;
+  own.base(own.threads, P::MotionBlur, constant({.5}));
+  own.base(own.threads, P::TrimEnd, constant({.5}));
+  EXPECT_TRUE(build(own));
+}
+
+TEST(SpaceLines, TheyNeedACameraAndTheFrameLoop) {
+  Rows without;
+  const auto t = without.table(2);
+  without.constants(t, "at", Kind::Place, 3, {0, 0, 0, 1, 0, 0});
+  without.lines(t, 0);
+  EXPECT_NE(refusal(without).find("no Camera"), std::string::npos);
+
+  Threads s;
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  EXPECT_TRUE(e->draws_3d());
+  ir::Diagnostics d;
+  EXPECT_FALSE(e->snapshot(0, 1, d));
+  EXPECT_TRUE(has(messages(d), "LINES_INVALID", "holds no Lines")) << messages(d);
+}
+
+TEST(SpaceLines, NoPictureOf2DContentHoldsThem) {
+  // A group that shows as one is a picture of what is in it, which has no place for them among solids.
+  Threads s;
+  const auto g = s.group();
+  s.base(g, P::LayerOpacity, constant({.5}));
+  s.lines(s.table, Threads::kAt, g);
+  const std::string text = refusal(s);
+  EXPECT_NE(text.find("holds 3D content, "), std::string::npos) << text;
+}
+
+TEST(SpaceLines, WhatIsKeptIsWhichThereAre) {
+  // Two instants at which a table has other rows keep other values, of a column that is the same at both and of a formula
+  // too: a row that is not there has none.
+  Threads s;
+  s.column(s.table, "seen", Kind::Number, 1, S::ColumnSource::Sampled);
+  s.formula(s.table, "way", {s.b.param(0), s.b.param(0), s.b.param(0)}, Kind::Place);
+  const std::vector<std::uint32_t> first{0, 1}, then{2, 3};
+  s.samples(s.table, {{1, 1}}, 1, &first);
+  s.samples(s.table, {{1, 1}}, 1, &then);
+  s.samples(s.table, {{0, 0}}, 1, &then);
+  const auto built = build(s);
+  ASSERT_TRUE(built && built->container);
+  const ir::Container& c = *built->container;
+  const PackageResources resources{[&c](std::uint32_t i) { return c.resource(i); }, std::uint32_t(c.resources.size())};
+  const Graph graph = package_graph(*c.package(), resources);
+  std::string error;
+  auto open = RowTables::open(*c.package(), graph, resources, error);
+  ASSERT_TRUE(open) << error;
+  const auto tables = std::make_shared<const RowTables>(std::move(*open));
+  const auto hash = [&](std::uint32_t column, std::int64_t sample) {
+    RowWorking w(tables, std::make_shared<const RowAsk>(tables->keeping(s.table, std::vector<std::uint32_t>{column})));
+    w.step({sample * kStep, {}});
+    return w.done().hash;
+  };
+  for (const std::uint32_t column : {std::uint32_t(Threads::kWide), 7u}) {
+    EXPECT_NE(hash(column, 0), hash(column, 1)) << column;
+    EXPECT_EQ(hash(column, 1), hash(column, 2)) << column << ": of the same rows, whatever another column has";
+  }
+}
+
+}  // namespace
+}  // namespace palladion::eval::test

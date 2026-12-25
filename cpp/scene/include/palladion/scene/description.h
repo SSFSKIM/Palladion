@@ -893,6 +893,7 @@ class DescriptionBuilder {
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
             std::uint32_t entity = 0, bool still = false);
   void density(Density d);
+  void lines(Lines l);
   /// The next layer in the world, from the back, with a content made before (one may stand in many frames).
   void world_layer(SeenLayer l);
   /// The same with its content given: draws that are Direct, in paint order, and their groups.

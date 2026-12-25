@@ -96,7 +96,7 @@ struct Roots {
 
   explicit Roots(const S::Composition& comp) {
     const auto* nodes = comp.nodes();
-    std::optional<Graph> graph;  // of one with copies
+    std::optional<Graph> graph;  // of one with copies or lines in space
     for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
       const S::Node& n = *nodes->Get(i);
       if (const auto* props = n.properties())
@@ -118,7 +118,7 @@ struct Roots {
       } else if (const S::RestMesh* net = n.kind_as_RestMesh(); net && net->terms()) {
         for (const S::LinearTerm* t : *net->terms()) append(g, t->values());
       }
-      if (n.kind_as_Copies()) {  // its rows
+      if (n.kind_as_Copies() || n.kind_as_Lines()) {  // its rows
         if (!graph) graph = from_schema(comp.expr());
         g = row_sources(comp, *graph, i).outputs;
       }

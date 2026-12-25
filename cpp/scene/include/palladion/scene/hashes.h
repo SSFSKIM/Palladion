@@ -49,6 +49,7 @@ inline constexpr std::string_view kViewDomain = "palladion.scene.view.v1";
 inline constexpr std::string_view kScene3Domain = "palladion.scene.scene3.v3";
 inline constexpr std::string_view kLightStepDomain = "palladion.scene.light-step.v1";
 inline constexpr std::string_view kDensitiesDomain = "palladion.scene.densities.v1";
+inline constexpr std::string_view kLinesDomain = "palladion.scene.lines.v1";
 inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list.v2";
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
 inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v3";
@@ -182,13 +183,19 @@ Hash view_hash(const View& v, Bytes* preimage = nullptr);
 ///   f32x3 environment, f64x3 origin, C("palladion.scene.draw3-list.v2", the draws' hashes),
 ///   L2("palladion.scene.card-list.v1", Card leaves)), from the hashes as stored. The lights
 ///   and the environment are those of the first step; where there is more to its light than suns of the
-///   usual kind and one even sky, all of them still, vec(light_step_hash) over the steps follows; and where there are
-///   densities, densities_hash.
+///   usual kind and one even sky, all of them still, vec(light_step_hash) over the steps follows; where there are
+///   densities, densities_hash; and where there are lines, lines_hash.
 Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.densities.v1", u8 Scene3::air_look, vec(u8 kind, u8 covers, u8 domain, f32x3 color, f32 amount, f32x2 shape, vec(f32x16
 ///   turn, f64x3 at))): light and mist in the air, in the scene's order.
 Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* preimage = nullptr);
+
+/// H("palladion.scene.lines.v1", u8 Scene3::air_look, vec(hash32 places, u8 whether it has looks, if so their hash32, u32x9 values,
+///   f64x3 origin, u8 color_width, u8 color_encoded, u32 rows, u8 dots, u8 closed, u8 covers, u8 in_space, u8 cap, u8 domain, f32x3 color,
+///   f32 opacity, f32 width, f32 most_smear, f32 blur, vec(f32x16 turn, f64x3 at), vec(f32x2 part), u8 whether it is copied, if so
+///   hash32 its places, u32 child, vec(f32x16 below))): lines in space, in the scene's order.
+Hash lines_hash(std::span<const Lines> all, schema::Look look, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.light-step.v1", vec(u8 kind, f32 angular_size, f32 width, f32 height, u8 two_sided, u8 casts_shadows, f32x3
 ///   direction, f32x16 place, f32x3 color, f32 strength), f32x9 sky, f32x3 fill, and f32x3 its lean where it has one): the light at one shutter step, by the
