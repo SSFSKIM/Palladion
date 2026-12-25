@@ -159,13 +159,14 @@ class Views : public ::testing::TestWithParam<const char*> {
     std::shared_ptr<const FrameMaker> maker;
     std::vector<Frame> frames;
     std::vector<Workers> of;
+    Brought brought;
     std::shared_ptr<const loop::Described> describe(U, U pos) override {
       return maker->make("frame " + std::to_string(pos), [&](ir::Diagnostics&) { return frames[pos]; },
                          {[of = of](const ir::Hash& id) {
                            for (const Workers& w : of)
                              if (const auto bytes = w->scene->evaluator().resource(id)) return *bytes;
                            return std::span<const std::uint8_t>{};
-                         }}, of[0]->brought);
+                         }}, brought);
     }
   };
 
@@ -185,6 +186,9 @@ class Views : public ::testing::TestWithParam<const char*> {
     auto source = std::make_shared<Given>();
     source->maker = std::make_shared<const FrameMaker>(registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false});
     source->of = of;
+    std::vector<Brought> all;
+    for (const Workers& w : of) all.push_back(w->brought);
+    source->brought = join(all);
     source->frames = frames(source->maker->blur());
     loop::EngineJob job;
     job.registry = registry, job.preset = preset;
