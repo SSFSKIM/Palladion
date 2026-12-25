@@ -8,18 +8,20 @@ import numpy as np
 
 from palladion.core import Density
 from palladion.expr import Expr
+from palladion.mobject import at_line
 from palladion.shader.effects import _Shader
 
 from .air import InTheAir, _share
 
 _DETAILS = (1, .5, .25)
+_COLOR = "color"  # the one name that every object has and a field takes over: a thing that its shader draws has no other colour
 
 
-class SpaceShader(_Shader):
-    """The shader of a `ShaderVolume`: its fields, `volume.shader.animate.set(density=1)`."""
+class _SpaceShader(_Shader):
+    """What a `ShaderVolume` is drawn by, which holds its fields."""
 
-    def __init__(self, file, type_name: str, *, values=None, key: str | None = None, **fields):
-        super().__init__(file, type_name, values, fields, key=key, space=True)
+    def __init__(self, file, type_name: str, *, values=None, **fields):
+        super().__init__(file, type_name, values, fields, key=None, space=True)
 
 
 class ShaderVolume(InTheAir):
@@ -27,17 +29,25 @@ class ShaderVolume(InTheAir):
     is found from the script's directory. It says for a ray, from one distance to another, what light comes along it and how much
     of what lies behind comes through. Camera, solids in front and behind, glass, exposure, look, bloom and blur are the engine's.
 
-        nebula = P.ShaderVolume("nebula.slang", "Nebula", size=(4, 4, 2), density=.3, glow="#ff9a5c")
-        nebula.move_to((0, 3, 1))
-        scene.play(nebula.shader.animate.set(density=1), FadeIn(nebula))
+        nebula = P.ShaderVolume("nebula.slang", "Nebula", size=(4, 4, 2), density=.3, glow="#ff9a5c").move_to((0, 3, 1))
+        scene.play(FadeIn(nebula))
+        scene.play(nebula.animate.shift(P.RIGHT).set(density=1))
 
     `size` is the box that it lies in, round the origin of its own space, one number for a cube; without one it is everywhere,
     which costs the whole picture. It is moved, turned, scaled and faded as any object. `unlit=True` shows its colours as they
     are written, as a drawing's; else they are light, in cd/m2 as a lit scene's. `detail=.5` draws it at half the picture's size,
-    at a third of the cost: right for whatever is smooth. The fields are given and animated as a `ShaderEffect`'s."""
+    at a third of the cost: right for whatever is smooth.
+
+    The fields of the type's `Params` are given as a `ShaderEffect`'s, and those of numbers are numbers of the object: read as
+    `nebula.density`, set and animated as its place is. A field `color` is its colour. One whose name the object has for
+    something else (`width`, `opacity`) is given in `values={"width": .1}`, read as `nebula.value("width")` and set by
+    `nebula.animate.set(values={"width": .2})`. A copy has fields of its own."""
 
     def __init__(self, file, type_name: str, *, size=None, unlit: bool = False, detail: float = 1, opacity=None, values=None, key: str | None = None, **fields):
         what = type(self).__name__
+        for name in fields:
+            if name != _COLOR and (name.startswith("_") or name == "node" or hasattr(type(self), name)):
+                raise ValueError(f"{what}: every object has a {name!r} of its own, so give that field in values={{{name!r}: ...}}, and read it as value({name!r})")
         box = None
         if size is not None:
             sides = (size,) * 3 if isinstance(size, (int, float)) and not isinstance(size, bool) else tuple(size)
@@ -46,16 +56,66 @@ class ShaderVolume(InTheAir):
             box = tuple(-float(v) / 2 for v in sides), tuple(float(v) / 2 for v in sides)
         if detail not in _DETAILS:
             raise ValueError(f"{what}(detail={detail!r}): 1, .5 or .25 of the picture's size")
-        shader = SpaceShader(file, type_name, values=values, **fields)
+        shader = _SpaceShader(file, type_name, values={**(values or {}), **fields})
         node = Density(kind="shader", shader=shader.node, box=box, detail=detail, key=key, type_name=what)
         if opacity is not None:
             node.opacity = _share(opacity, what, "opacity")
         super().__init__(node, None, unlit=unlit)
+        self.__dict__["_shader"] = shader
 
-    @property
-    def shader(self) -> SpaceShader:
-        """What it is drawn by, whose fields are set and animated: `volume.shader.animate.set(density=1)`."""
-        return self.node.shader._from
+    def __repr__(self) -> str:
+        shader = self.__dict__.get("_shader")
+        return super().__repr__() if shader is None else f"{type(getattr(self, '_real', self)).__name__}({shader.node.source[0][0]!r}, {shader.node.type_of!r})"
+
+    # Its fields, which its shader's node holds.
+    def _own_field(self, name: str) -> bool:
+        shader = self.__dict__.get("_shader")
+        return shader is not None and name in shader.fields and (name == _COLOR or not hasattr(type(self), name))
+
+    def _taken_with(self) -> list:
+        return [*super()._taken_with(), self._shader, *self._shader._taken_with()]
+
+    def _copied(self) -> None:
+        super()._copied()
+        own = self._shader
+        own.node._from, self.node.shader = own, own.node
+        own.__dict__["_reads"] = {name: own.node.textures[name]._from for name in own._reads}  # the very same textures
+
+    def value(self, name: str):
+        """The field `name` as it is at each instant, an expression."""
+        return self._shader.value(name)
+
+    def __getattr__(self, name: str):
+        if self._own_field(name):
+            return self._shader.value(name)
+        return super().__getattr__(name)
+
+    def __setattr__(self, name: str, value) -> None:
+        if not self._own_field(name):
+            super().__setattr__(name, value)
+        elif not at_line.plays(self, lambda: self.animate(run_time=0).set(**{name: value})):
+            self._shader._set_field(name, value)
+
+    def set(self, values=None, **fields):
+        """Gives fields, and whatever else the object has, other values: `nebula.set(density=.5)`."""
+        for name, value in (values or {}).items():
+            self._shader._set_field(name, value)
+        for name, value in fields.items():
+            if not self._own_field(name) and not hasattr(type(self), name):
+                self._shader._set_field(name, value)  # which refuses it by name
+            setattr(self, name, value)
+        return self
+
+    def set_color(self, color, family: bool = True):
+        if _COLOR not in self._shader.fields:
+            raise AttributeError(f"{self!r} has no colour but what its shader gives it: {', '.join(self._shader.fields) or 'no field'}", name=_COLOR, obj=self)
+        self._shader._set_field(_COLOR, color)
+        return self
+
+    def get_color(self):
+        if _COLOR not in self._shader.fields:
+            raise AttributeError(f"{self!r} has no colour but what its shader gives it: {', '.join(self._shader.fields) or 'no field'}", name=_COLOR, obj=self)
+        return self._shader.value(_COLOR)
 
     def _has_own_points(self) -> bool:
         return self.node.box is not None
