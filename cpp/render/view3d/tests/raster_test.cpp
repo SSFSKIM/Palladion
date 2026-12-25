@@ -127,25 +127,24 @@ TEST_P(RasterOutputs, OtherFramesGoAsBefore) {
   }
 }
 
-// A rectangle light is engine.lit3d's to draw: every member that draws layers refuses the frame, and none leaves it out.
+// A rectangle light is engine.lit3d's to draw, but for a Mac, whose members all light it whole: none leaves it out.
 TEST_P(RasterOutputs, ARectangleLightIsNotLeftOut) {
+  const bool apple = GetParam() == gpu::DeviceClass::AppleTile;
   const Ask ask{.fused = false};
-  auto desc = std::make_shared<scene::FrameDescription>(*describe(meshes, {.translucent = true}, ask.width, ask.height));
-  auto lit = std::make_shared<scene::Scene3>(*desc->scene3);
-  lit->lamps.front().kind = schema::LightKind::Rectangle;
-  desc->scene3 = lit;
+  const auto desc = panels_for(*describe(meshes, {.translucent = true}, ask.width, ask.height));
   const auto reg = registry(linear(ask.form), true);
   const auto pl = Pipelines::warm(*reg, trace->device(), nullptr);
   ASSERT_TRUE(pl);
   std::vector<std::string> members{view()};
-  if (GetParam() == gpu::DeviceClass::AppleTile) members.push_back(view() + ".tile");
+  if (apple) members.push_back(view() + ".tile");
   for (const std::string& member : members) {
     SCOPED_TRACE(member);
     Ask by = ask;
     by.view = member;
     Frame f;
     ASSERT_NO_FATAL_FAILURE(try_frame(trace->device(), reg, pl, desc, meshes, store, by, f));
-    EXPECT_FALSE(f.inst.instance);
+    EXPECT_EQ(bool(f.inst.instance), apple) << f.inst.error;
+    if (apple) continue;
     EXPECT_NE(f.inst.error.find("Rectangle light"), std::string::npos) << f.inst.error;
   }
 }

@@ -404,19 +404,22 @@ class Reference {
     const int x = int(i % gu_), y = int(i / gu_), gu = int(gu_), gv = int(gv_);
     if ((u && x + 2 >= gu) || (v && y + 2 >= gv)) return "";
     V3 sum{};
-    double all = 0;
+    double all = 0, sides = 0;
     for (int k = 0; k < 8; ++k) {
       const int ax = x + kRing[k][0], ay = y + kRing[k][1], bx = x + kRing[(k + 1) % 8][0], by = y + kRing[(k + 1) % 8][1];
       if (std::min({ax, ay, bx, by}) < 0 || std::max(ax, bx) >= gu || std::max(ay, by) >= gv) continue;
       const std::uint32_t a = std::uint32_t(ay * gu + ax), b = std::uint32_t(by * gu + bx);
       if (w.out(a) || w.out(b)) continue;
-      const V3 c = cross(sub(w.p(a), w.p(i)), sub(w.p(b), w.p(i)));
-      all += length(c);
+      const V3 to_a = sub(w.p(a), w.p(i)), to_b = sub(w.p(b), w.p(i)), c = cross(to_a, to_b);
+      all += length(c), sides += length(to_a) * length(to_b);
       for (int d = 0; d < 3; ++d) sum[d] += c[d];
     }
     if ((domain_[1] < domain_[0]) != (domain_[3] < domain_[2])) sum = {-sum[0], -sum[1], -sum[2]};
-    if (all == 0) return zero ? "" : "A: a fallback normal of no triangle";
-    if (length(sum) < 1e-2 * all) return "";  // the ring's faces cancel
+    if (sides == 0) return zero ? "" : "A: a fallback normal of no triangle";
+    // The ring's faces cancel, or have no area but what binary32 leaves of two products that are one: nothing without a
+    // fused multiply-add, and with one (Metal's compiler makes them) a rounding, up to 2^-22 of the sides, of any direction.
+    // No triangle there has a pixel, so its normal is seen by nobody.
+    if (length(sum) < std::max(1e-2 * all, 0x1p-15 * sides)) return "";
     ++out.fallbacks;
     if (zero) return "A: no fallback normal where its ring gives one";
     const double off = angle(sum, n);

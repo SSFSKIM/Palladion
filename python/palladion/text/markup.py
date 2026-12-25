@@ -278,7 +278,7 @@ class MarkupText(Text):
     def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font="", weight=NORMAL, slant=NORMAL,
                  line_spacing: float = -1, align: str | None = None, gradient=None, disable_ligatures: bool = False,
                  tab_width: int = 4, z_index: float = 0, key: str | None = None, glyph_trim_mode: str = "proportion",
-                 justify: bool = False, shadow=None, glow=None, blend: str = "normal", **manim):
+                 justify: bool = False, shadow=None, glow=None, blend: str = "normal", brightness=1, **manim):
         if justify:
             manim["justify"] = justify
         for name in ("t2c", "t2w", "t2s", "t2f", "t2g"):
@@ -291,4 +291,4 @@ class MarkupText(Text):
         paints = ([Paint(0, len(words), gradient=_gradient("gradient", gradient))] if gradient is not None and words else [])
         self._make(words, said.styles(), paints + said.paints(), said.marks(), font_size=font_size, color=color, font=font,
                    weight=weight, slant=slant, line_spacing=line_spacing, align=align, disable_ligatures=disable_ligatures,
-                   z_index=z_index, key=key, glyph_trim_mode=glyph_trim_mode, effects=(shadow, glow, blend), manim=manim)
+                   z_index=z_index, key=key, glyph_trim_mode=glyph_trim_mode, effects=(shadow, glow, blend, brightness), manim=manim)
