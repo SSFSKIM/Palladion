@@ -89,7 +89,7 @@ struct SkyFrame {
     float reach;      // metres: what stands further off takes nothing of a fill
     float weight;     // of the second key view
     uint through;     // as `draws`; 0: nothing is translucent
-    uint flags;       // kParts, kFront
+    uint flags;       // kParts, kFront, kLoose
     uint by;          // the view's surfaces are those of every `by`th pixel each way
     uint carry;       // as `draws`: three rows a draw, which take a point of its to where it was in the view that `now` is of;
                       // 0: nothing has moved since
@@ -170,7 +170,7 @@ struct Push {
     uint2 openA, openB;
 #ifdef TAKE
     uint64_t from;  // From
-    uint* doubts;   // csUneven's arguments
+    uint* doubts;   // csUneven's arguments, and how many it is to ask about
 #elif defined(KEEP)
     uint2 keptK;
     uint* keptRest;
@@ -660,6 +660,7 @@ struct Stood {
     float3 at[3], flat[3];
     float second;  // below 0: it has none from there
     float apart;   // how much the light differs from the one to the other
+    uint draw;
 };
 // What of the sky a surface got while it faced elsewhere, as it faces now: by the parts of the sky's three that got through.
 float3 refaced(float3 light, float then, float now) {
@@ -707,7 +708,7 @@ Taken takenAt(uint2 id, Surface s, out Stood stood) {
     if ((f->flags & kLoose) != 0u && stood.apart > kFar) return o;
     const float u = (1.0 - t) / max(a.found, 1e-6), v = t / max(b.found, 1e-6);
     o.light = a.light * u + b.light * v, o.opens = plus(times(a.opens, u), b.opens, v);
-    stood.at[0] = spot.at, stood.flat[0] = spot.flat, stood.second = t;
+    stood.at[0] = spot.at, stood.flat[0] = spot.flat, stood.second = t, stood.draw = draw;
     [ForceUnroll] for (uint k = 0; k < 2; ++k) stood.at[k + 1u] = there[k].at, stood.flat[k + 1u] = there[k].flat;
     return o;
 }
@@ -831,26 +832,27 @@ uint2* missing() {
     return (uint2*)(g.work + 2u * n.x * n.y);
 }
 uint2* doubted() { return missing() + size().x * size().y + g.frame->room; }
-// What a group is in doubt about, 64 places in the list, those it has first: a pixel; and its surface, four bits, whether it is a
-// knot, and Stood's last two, 13 bits each. They are near one another, and so are the movers near any of them.
-static const uint kNoPlace = 0xffffffffu;
+// What a group is in doubt about, in one stretch of the list: what csUneven's groups ask about is then near one another, and so
+// are the movers near any of it. A pixel; and its surface, four bits, whether it is a knot, and Stood's `second` and `apart`,
+// 13 bits each.
 groupshared uint groupDoubts, groupDoubtsAt;
 void doubt(uint lane, bool any, uint2 px, uint surface, bool knot, Stood s) {
     if (lane == 0u) groupDoubts = 0u;
     GroupMemoryBarrierWithGroupSync();
-    uint its = lane;
+    uint its = 0u;
     any = any && g.frame->boxes != 0u && s.second >= 0.0;
     if (any) InterlockedAdd(groupDoubts, 1u, its);
     GroupMemoryBarrierWithGroupSync();
     if (lane == 0u && groupDoubts != 0u) {
         uint o;
-        InterlockedAdd(g.doubts[0], 1u, o);
+        InterlockedAdd(g.doubts[3], groupDoubts, o);
+        InterlockedMax(g.doubts[0], (o + groupDoubts + 63u) / 64u);
         groupDoubtsAt = o;
     }
     GroupMemoryBarrierWithGroupSync();
+    if (!any) return;
     const uint second = uint(s.second * 8190.0 + .5), apart = uint(saturate(s.apart) * 8191.0 + .5);
-    if (any) doubted()[64u * groupDoubtsAt + its] = uint2(px.x | px.y << 16, surface | (knot ? 16u : 0u) | second << 5 | apart << 18);
-    if (groupDoubts != 0u && lane >= groupDoubts) doubted()[64u * groupDoubtsAt + lane] = kNoPlace;
+    doubted()[groupDoubtsAt + its] = uint2(px.x | px.y << 16, surface | (knot ? 16u : 0u) | second << 5 | apart << 18);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -866,7 +868,7 @@ void csKnots(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
             if (s.lit) t = takenAt(p, s, stood);
         }
         uint4* to = g.work + 2u * (id.y * n.x + id.x);
-        to[1] = uint4(x.first, t.light.x < 0.0 ? 0u : kKnot, 0u);
+        to[1] = uint4(x.first, t.light.x < 0.0 ? 0u : kKnot, stood.draw);
         if (t.light.x >= 0.0) to[0] = uint4(packAround(t.light), packOpens(t.opens));
     }
     doubt(lane, t.light.x >= 0.0, p, 0u, true, stood);
@@ -882,9 +884,8 @@ void waits(uint2 px, uint index) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csUneven(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
-    const uint2 what = doubted()[id.x];
-    const bool here = what.x != kNoPlace;
-    const uint2 px = uint2(what.x & 0xffffu, what.x >> 16);
+    const bool here = id.x < g.doubts[3];
+    const uint2 what = here ? doubted()[id.x] : 0u, px = uint2(what.x & 0xffffu, what.x >> 16);
     Stood stood = (Stood)0;
     stood.second = -1.0;
     uint index = 0u;
@@ -932,19 +933,21 @@ bool filled(uint2 id, Pixel x, Surface s, out Taken o) {
     }
     return true;
 }
-// What the first of the four knots about a pixel that is of the same surface is; 0: none is.
-uint besideKnot(uint2 id, uint2 key) {
+// What the four knots about a pixel say of its place: those of its draw that lie nearly as it does, not all in one plane. 0:
+// none does.
+uint besideKnot(uint2 id, uint2 key, uint draw) {
     const uint apart = g.frame->apart;
     const uint2 n = knots(), low = id / apart;
     float2 side;
     const Plane m = planeOf(id, key, side);
+    uint says = 0u;
     for (uint c = 0; c < 4; ++c) {
         const uint2 at = low + uint2(c & 1u, c >> 1);
         if (any(at >= n)) continue;
         const uint4 k = g.work[2u * (at.y * n.x + at.x) + 1u];
-        if (k.z != 0u && abs(along(m, float2(at * apart) + .5, asfloat(k.x)) - m.at) * m.tolerance <= 1.0 && dot(fromOctahedral(k.y, 14), m.flat) >= .98) return k.z;
+        if (k.z != 0u && k.w == draw && abs(along(m, float2(at * apart) + .5, asfloat(k.x)) - m.at) * m.tolerance <= 4.0 && dot(fromOctahedral(k.y, 14), m.flat) >= .8) says = max(says, k.z);
     }
-    return 0u;
+    return says;
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -954,7 +957,7 @@ void csFill(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
     if (all(id.xy == 0u)) {
         openLists();
         g.own[kMissing + 1u] = g.own[kMissing + 2u] = 1u;
-        g.doubts[0] = 0u;  // the knots' are answered
+        g.doubts[0] = g.doubts[3] = 0u;  // the knots' are answered
     }
     uint from = 0u, count = 0u, its = 0u;  // the first of the pixel's surfaces that look for themselves, and where the group lists them
     if (all(id.xy < size())) {
@@ -995,9 +998,9 @@ void csMissing(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
         const Pixel x = pixelAt(int2(px));
         const Surface s = surfaceIn(x, int2(px), what.y);
         const Taken t = takenAt(px, s, stood);
-        // A knot beside it that is of its surface has said already whether a mover is near.
+        // The knots about it have said already whether a mover is near.
         uint says = t.light.x < 0.0 ? kUnevenKnot : 0u;
-        if (says == 0u && g.frame->boxes != 0u && stood.second == g.frame->weight) says = besideKnot(px, keyIn(x, what.y));
+        if (says == 0u && g.frame->boxes != 0u && stood.second == g.frame->weight) says = besideKnot(px, keyIn(x, what.y), stood.draw);
         if (says == kUnevenKnot) waits(px, s.index);
         else setProduct(int2(px), s.index, t.light, t.opens);
         asks = says == 0u;
