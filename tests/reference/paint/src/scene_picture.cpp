@@ -1426,10 +1426,11 @@ struct Maker {
   }
 
   // The card of node i, or nothing where it shows nothing.
-  std::optional<Card> make_card(std::uint32_t i, double pixels_per_unit) {
+  std::optional<Card> make_card(std::uint32_t i, double pixels_per_unit, bool above_white) {
     if (!scene.nodes[i].visible) return std::nullopt;
     of = Of::Card;
     card = i;
+    out.above_white = above_white && !lit(i);
     unit = pixels_per_unit;
     frame = {unit, 0, 0, -unit, 0, 0};
     begin();
@@ -1499,9 +1500,10 @@ Picture picture_of(const ir::Container& package, const eval::SceneEvaluator& eva
 }
 
 Picture screen_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
-                       int width, int height) {
+                       int width, int height, bool above_white) {
   Maker m = maker(package, evaluator, scene);
   m.of = Of::Screen;
+  m.out.above_white = above_white;
   m.make(width, height);
   return std::move(m.out);
 }
@@ -1682,12 +1684,12 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
 }
 
 std::vector<Card> cards(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
-                        double pixels_per_unit) {
+                        double pixels_per_unit, bool above_white) {
   std::vector<Card> out;
   const auto& nodes = *package.package()->composition()->nodes();
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
     if (nodes.Get(i)->embedding() == S::Embedding::PlanarInWorld)
-      if (auto made = maker(package, evaluator, scene).make_card(i, pixels_per_unit)) out.push_back(std::move(*made));
+      if (auto made = maker(package, evaluator, scene).make_card(i, pixels_per_unit, above_white)) out.push_back(std::move(*made));
   return out;
 }
 
