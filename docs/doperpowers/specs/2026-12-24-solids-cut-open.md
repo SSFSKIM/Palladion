@@ -62,7 +62,8 @@ table Cutter { shape:CutterShape (id: 0); }      // a NodeKind
 The words are `C3`'s (2026-12-24).
 
 ```python
-heart.cut_by(P.HalfSpace(P.RIGHT), cut_color="#a33a3a")          # all to the right of its middle is gone
+heart = P.Sphere(inside="#a33a3a")
+heart.cut_by(P.HalfSpace(P.RIGHT))                               # all to the right of its middle is gone
 scene.play(heart.animate.rotate(90 * P.DEGREES, axis=P.OUT))     # an opened heart turns, and stays opened
 
 plane = P.HalfSpace(P.RIGHT, at=6 * P.RIGHT)
@@ -77,7 +78,7 @@ other = heart.copy().cut_by(P.HalfSpace(P.LEFT))                 # the half that
 - **What is given is the region that goes away:** an ordinary `P.Box`, `P.Cube`, `P.Sphere` or `P.Cylinder`, or `P.HalfSpace(direction, at=)`, all that lies on that side. So nobody has to remember which side of a plane is kept. It isn't drawn, as a layer's `clip` isn't, and is moved, turned and sized like any object. Without `at=` a half space begins in the middle of what it cuts.
 - **It goes along with what it cuts,** as a clip goes with its layer: a body that was opened stays so when it turns. `goes_along=False` leaves it standing in the scene. A `P.VGroup` has no place of its own, so there it stands in the scene, and moves with the others if it is put into the group.
 - **`leave=`** names parts that stay whole. The SDK writes the cut on the others.
-- **`cut_color`** is the body's own, in the constructor, `.set(...)` and `.animate` too.
+- **`inside=`** is the body's and not the cut's, in the constructor, `.set(...)` and `.animate`: a colour until [what is inside a body](2026-12-25-inside-a-body.md) is built, which takes the same word.
 - `x.cut_by(None)` makes it whole again. After a play the line acts at that moment.
 - `closed=True` or `False` says of a surface or a model's part whether it bounds a body, where the SDK's own answer is wrong.
 

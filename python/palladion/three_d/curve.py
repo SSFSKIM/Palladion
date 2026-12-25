@@ -57,7 +57,7 @@ class Curve3D(SurfaceHandle):
 
     def __init__(self, curve, t_range=(0, 1), thickness=0.02, color=PURE_YELLOW, *, closed: bool = False, smooth: bool = True,
                  samples: int | None = None, metalness: float = 0.0, roughness: float = 0.5, casts_shadows: bool = True,
-                 cut_color=None, key: str | None = None):
+                 inside=None, key: str | None = None):
         what = type(self).__name__
         r = _size(thickness, what, "thickness")
         if samples is not None and (isinstance(samples, bool) or not isinstance(samples, (int, np.integer)) or samples < 1):
@@ -73,8 +73,8 @@ class Curve3D(SurfaceHandle):
         surface_color(node, what, color=color, default=PURE_YELLOW, color_by=None, palette=None, color_range=None)
         node.metalness, node.roughness = metalness, roughness
         super().__init__(node)
-        if cut_color is not None:
-            self.cut_color = cut_color
+        if inside is not None:
+            self.inside = inside
 
     def _of_points(self, points, r, closed: bool, smooth: bool, look: dict, what: str):
         r = _number(r, what, "thickness", "the curve is a fixed shape; animate its colour or opacity, or give the curve as "
