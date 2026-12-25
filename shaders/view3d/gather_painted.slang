@@ -35,7 +35,7 @@ struct Gather {
     uint* fits;            // where in `points` each of its points is
     ThroughEntry* entries; // VIEW_THROUGH
     PlacedLight placed;    // where some of them state places
-    ShareChanges* changes; // of a blurred frame, else 0
+    uint* changes;         // ShareChanges, of a blurred frame, else 0
 };
 [[vk::push_constant]] ConstantBuffer<Gather> g;
 
@@ -58,11 +58,11 @@ bool gathered<let Longer : bool>(uint* from) {
     uint second = 0u;
 #else
     const Surface s = surfaceAt(lit->surfaces, ask.pixel, ask.surface);
-    if (Longer) varied = variedAt(lit, g.changes, ask.pixel, s, spot);
-    else fits = changes(g.changes, ask.pixel, s);
+    if (Longer) varied = variedAt(lit, (ShareChanges*)g.changes, ask.pixel, s, spot);
+    else fits = changes((ShareChanges*)g.changes, ask.pixel, s);
     const Arriving light = arrivingAt<Longer>(lit, ask.pixel, s, at, spot, told, look.lamps, to, lamps, varied, fits);
     uint second = 0u;
-    if (Longer) second = writeSecond(g.changes, g.points, to, light, varied, look.lamps, lamps);
+    if (Longer) second = writeSecond((ShareChanges*)g.changes, g.points, to, light, varied, look.lamps, lamps);
 #endif
     writeArriving(to, light, second);
     return fits;
