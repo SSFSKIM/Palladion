@@ -4,6 +4,7 @@ face_middle = [0.0, -0.10, 1.475]
 always = ["Properties_Character_Rain prop:Quality 2", "Properties_Face prop:sticky_eyelids .3", "Properties_Face prop:eye_target_parents 0"]
 hidden = ["GEO-rain-eye_dots"]                 # marks for whoever works in Blender
 clear = ["GEO-rain-eye_cornea"]                # nothing is seen of it but what it mirrors
+inside = ["GEO-rain-gums_upper", "GEO-rain-gums_lower", "GEO-rain-tongue"]   # what lies in her mouth, darker to the back
 breath = ["MSTR-Chest_Parent turn.x -.03", "MSTR-Chest_Parent move.y .012", "MSTR-Chest_Parent move.z .006", "MSTR-Clavicle.* ~turn.z .10"]
 
 [body]

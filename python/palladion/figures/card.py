@@ -71,7 +71,7 @@ class Card:
             if without:
                 raise KeyError(f"the card's [body] has a {limb} and no {' and no '.join(without)}: what carries it is needed to put it somewhere")
         self.fingers, self.limbs = data.get("fingers", {}), limbs.read(data.get("limbs", {}), bones, self.side)
-        self.hidden, self.clear = tuple(data.get("hidden", ())), tuple(data.get("clear", ()))
+        self.hidden, self.clear, self.inside = (tuple(data.get(k, ())) for k in ("hidden", "clear", "inside"))
         self.places, self.hangs = data.get("places", {}), data.get("hangs", {})
         self.swings = {n: Spring(*of.get("swings", (1.8, .28))) for n, of in self.hangs.items()}
 

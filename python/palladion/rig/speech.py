@@ -147,10 +147,10 @@ def _closes(t, at):
 
 
 def speaker(told: Sequence[Phrase], t, seed: int, beats: float) -> dict[str, np.ndarray]:
-    """What the line does in the body of who says it: `nod`, `turn`, `tilt` of the head in radians, `brow`, `blink`, `breath`; and
-    `lids`, how far its own blinks are put off meanwhile."""
+    """What the line does in the body of who says it: `nod`, `turn`, `tilt` of the head in radians, `brow`, `blink`, `breath`; `beat`, how
+    far a hand that it holds up in the air comes down with a word that counts; and `lids`, how far its own blinks are put off meanwhile."""
     rng = np.random.default_rng(seed + 31)
-    out = {k: np.zeros(len(t)) for k in ("nod", "turn", "tilt", "brow", "blink", "breath", "lids")}
+    out = {k: np.zeros(len(t)) for k in ("nod", "turn", "tilt", "brow", "blink", "breath", "beat", "lids")}
     at = (0.0, 0.0, 0.0)
     for i, p in enumerate(told):
         # A phrase is a thought: the head carries it a little otherwise than the one before.
@@ -166,6 +166,7 @@ def speaker(told: Sequence[Phrase], t, seed: int, beats: float) -> dict[str, np.
         top = max((a for _, a in p.accents), default=0.0)
         for when, a in p.accents:
             out["nod"] -= np.radians(3.0) * beats * a ** 2 * _pulse(t, when + .05, .20, .42)
+            out["beat"] += beats * a ** 2 * (_pulse(t, when + .04, .15, .40) - .35 * _pulse(t, when - .16, .16, .14))  # up a little first
             if a == top:
                 out["brow"] += .30 * beats * _pulse(t, when, .16, .55)
         if beats:

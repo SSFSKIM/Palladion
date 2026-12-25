@@ -180,7 +180,7 @@ class Figure(Posable, SpaceHandle):
             skin, own, rest, slots = _skins(F.file, mesh, levels)
             for i, slot in enumerate(slots):
                 s = rigs.BentSurface(rigs.Bent(self.rig, part, skin, own[i] if own else None, 0 if own else i), mesh=rest, uvs=np.zeros(2 * len(rest[0]) // 3), key=f"{mesh}/{slot}" if len(slots) > 1 else mesh, type_name="Mesh")
-                _look(F.file, s, mesh, slot, mesh in F.card.clear)
+                _look(F.file, s, mesh, slot, mesh in F.card.clear, F.card.inside)
                 self._drawn.append(s)
                 node.add(s)
         super().__init__(node)
@@ -433,9 +433,10 @@ class Figure(Posable, SpaceHandle):
         for t, says in plain.items():
             if ("gaze", "at") in says:
                 seen.append((float(t), says.pop(("gaze", "at"))))
-        stops = [t for t, _, _ in takes]
-        through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, there=self._there_here, stops=stops, off=self._kept_off())  # noqa: E731
-        steps = self._through_hands(plain, takes, start, through, overlap, when) if takes or self._in_hands(start, when) else {}
+        stops, has = [t for t, _, _ in takes], self._in_hands(start, when)
+        laden = lambda hand, t: next((of is not None for at, h, of in reversed(takes) if h == hand and at <= t + 1e-6), hand in has)  # noqa: E731
+        through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, there=self._there_here, stops=stops, off=self._kept_off(), laden=laden)  # noqa: E731
+        steps = self._through_hands(plain, takes, start, through, overlap, when) if takes or has else {}
         ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps
         if not seen and not blinks:
             return ways
@@ -961,7 +962,7 @@ def _unrest(seed: int) -> list:
     return [X.sampled(_table(seed), X.mod(X.time(), 61.0), i) for i in range(3)]
 
 
-def _look(file, node, name, slot, clear=False):
+def _look(file, node, name, slot, clear=False, inside=()):
     """As its file has it: a picture or a colour, how rough it is and how far a metal."""
     look = file.looks.get(name, {})
     of = list(look.get("materials", {}).values()) or [{}]
@@ -974,7 +975,7 @@ def _look(file, node, name, slot, clear=False):
     node.double_sided = bool(look.get("both", True))  # as Blender draws what says nothing else: one sees into an eye by its pupil
     rough = _rough(file, f"{name}/rough") if f"{name}/rough" in file.pictures else min(max(float(k.get("rough", .5)), .05), 1.0)
     encoded = lambda c: tuple(float(v) for v in np.where(np.asarray(c, float) <= .0031308, 12.92 * np.asarray(c, float), 1.055 * np.maximum(np.asarray(c, float), 0) ** (1 / 2.4) - .055))  # noqa: E731
-    color = _picture(file, own, look.get("alpha") is not None) if own in file.pictures else encoded(k.get("color", tint[:3]))
+    color = _picture(file, own, look.get("alpha") is not None, (name, inside) if name in inside else None) if own in file.pictures else encoded(k.get("color", tint[:3]))
     surface_look(node, "Figure", material=None, color=color, default=(.6, .6, .6), metalness=float(k.get("metal", 0.0)), roughness=rough)
     if "glows" in look:
         node.emission, node.casts_shadows = tuple(look["glows"]), False  # a lamp set in it is not shut in
@@ -1008,10 +1009,42 @@ def _rough(file, name):
     return ImagePaint(np.dstack([np.repeat((a[::-1, :, None] + .5).astype(np.uint8), 3, 2), np.full(a.shape, 255, np.uint8)]))
 
 
+def _shut_in(file, mesh, all_, high: int, wide: int):
+    """How much of the light there is reaches each place of the picture on a mesh that lies inside a mouth: teeth and a tongue get darker to the back, as
+    the lips and cheeks about them have it, which no lamp of a scene knows."""
+    front = min(float(file.skins.meshes[n].points[:, 1].min()) for n in all_)
+    m, look, n = file.skins.meshes[mesh], file.looks.get(mesh, {}), 256
+    uv = (m.uv - np.asarray(look.get("low", (0, 0)))) / np.asarray(look.get("tiles", (1, 1)))
+    start = np.cumsum(m.face_sizes) - m.face_sizes
+    total, count = np.zeros((n, n)), np.zeros((n, n))
+    grid = np.array([(i, j) for i in range(13) for j in range(13 - i)]) / 12
+    for i in range(1, int(m.face_sizes.max()) - 1):
+        f = start[m.face_sizes > i + 1]
+        three = np.stack([f, f + i, f + i + 1], 1)
+        w = np.stack([1 - grid.sum(1), *grid.T], 1)
+        at = np.clip((np.einsum("gk,fkc->fgc", w, uv[three]) * n).astype(int), 0, n - 1).reshape(-1, 2)
+        back = np.einsum("gk,fk->fg", w, m.points[m.corners[three], 1] - front).reshape(-1)
+        np.add.at(total, (at[:, 1], at[:, 0]), .06 + .94 * np.exp(-(back / .032) ** 2))
+        np.add.at(count, (at[:, 1], at[:, 0]), 1)
+    for _ in range(24):  # what lies beside the faces is what they are at their edges
+        near = lambda x: sum(np.roll(x, by, axis) for by, axis in ((1, 0), (-1, 0), (1, 1), (-1, 1)))  # noqa: E731
+        t, c = near(np.where(count > 0, total / np.maximum(count, 1), 0)), near((count > 0) * 1.0)
+        total, count = np.where(count > 0, total, t), np.where(count > 0, count, c)
+    lit = np.where(count > 0, total / np.maximum(count, 1), 1.0)
+    y, x = (np.clip((np.arange(k) + .5) / k * n - .5, 0, n - 1) for k in (high, wide))
+    j, i = np.minimum(y.astype(int), n - 2), np.minimum(x.astype(int), n - 2)
+    v, u = (y - j)[:, None], (x - i)[None]
+    return (lit[j][:, i] * (1 - u) + lit[j][:, i + 1] * u) * (1 - v) + (lit[j + 1][:, i] * (1 - u) + lit[j + 1][:, i + 1] * u) * v
+
+
 @functools.lru_cache(None)
-def _picture(file, name, through):
-    """A picture of the file, whose first row is its lowest, as an image paint has it; its alpha where that is said to let light `through`."""
-    a = file.pictures[name][::-1]
+def _picture(file, name, through, inside=None):
+    """A picture of the file, whose first row is its lowest, as an image paint has it; its alpha where that is said to let light `through`. `inside`: the
+    mesh and all that lie in the mouth with it, if it does."""
+    a = file.pictures[name]
+    if inside is not None:
+        a = np.concatenate([np.clip(a[..., :3] * _shut_in(file, *inside, *a.shape[:2])[..., None] ** (1 / 2.2) + .5, 0, 255).astype(np.uint8), a[..., 3:]], 2)
+    a = a[::-1]
     if a.ndim == 2:
         a = np.repeat(a[..., None], 3, 2)
     return ImagePaint(np.ascontiguousarray(a) if through and a.shape[2] == 4 else np.concatenate([a[..., :3], np.full((*a.shape[:2], 1), 255, np.uint8)], 2))

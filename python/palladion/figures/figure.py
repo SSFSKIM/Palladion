@@ -30,7 +30,7 @@ WITHIN = {"eyes": .16, "brows": .30, "mouth": .42, "face": .30, "head": .60, "ne
 OVERLAP = {"eyes": 0.0, "brows": .10, "mouth": .17, "head": .06, "neck": .06, "hands": .10}
 #: What gives a hand weight: by how many seconds the body is ahead of it, how much of its way shoulder and chest go along, how far it bows upward (seconds squared
 #: a metre, for the square of its pace) and how far it hangs back at the wrist (radians for each length of the arm a second).
-LEADS, GOES, LIFTS, TRAILS = .17, .05, .02, .13
+LEADS, GOES, LIFTS, TRAILS = .17, .08, .02, .13
 
 
 def turned(turn, nod, tilt, share=1.0):
@@ -321,9 +321,9 @@ class Figure:
                 if not isinstance(g.at, str):
                     total, to = total + v, to + v[:, None] * p
             to = to / np.where(np.abs(total) > 1e-6, total, 1.0)[:, None]
-            far = np.linalg.norm(to, axis=1) / long - .72
-            by = .28 * long * np.clip(total, 0.0, 1.0) * (far + np.sqrt(far * far + .012))
-            by = (by / np.sqrt(1 + (by / .15) ** 2))[:, None] * T.unit(to + 1e-9 * hangs) + GOES * long * goes
+            far = np.linalg.norm(to, axis=1) / long - .68
+            by = .33 * long * np.clip(total, 0.0, 1.0) * (far + np.sqrt(far * far + .012))
+            by = (by / np.sqrt(1 + (by / .17) ** 2))[:, None] * T.unit(to + 1e-9 * hangs) + GOES * long * goes
             if "shoulder" in c:  # as an arm is raised the shoulder goes up with it, and forward as it goes out before the body
                 at = np.einsum("nji,nj->ni", B, goes + all_[:, None] * hangs)
                 out_ = np.minimum((at * at).sum(-1), 1.0)
@@ -760,10 +760,11 @@ class Figure:
                     keys[t] = Pose({**{c: 0.0 for c in [*(g for g in goals if g not in mine), *usual]}, **p._says}, p.of)
 
     # -- acting ----------------------------------------------------------------------------
-    def ways(self, keys, start, *, within=None, overlap=None, push=0.0, begins=None, place=None, there=None, stops=(), off=(), **_more):
+    def ways(self, keys, start, *, within=None, overlap=None, push=0.0, begins=None, place=None, there=None, stops=(), off=(), laden=None, **_more):
         """Each control's way through poses at their seconds, from `start`; `keys` without their looks. `place`: where a goal is, in the figure's own space, and
         `there` where a point of that is in the scene.
-        `stops`: seconds at which a hand doesn't pass, since it takes something or lets go. `off`: boxes of the scene that hands go round (`round_box`)."""
+        `stops`: seconds at which a hand doesn't pass, since it takes something or lets go. `off`: boxes of the scene that hands go round (`round_box`).
+        `laden`: whether a hand holds something at a second; then it sets out no sooner than is usual, for another may be about to take that from it."""
         if off:
             keys = self._round(keys, start, begins or {}, place or self._place_now, there or self._to_scene, off)
         self.on_goals(keys, start)
@@ -774,7 +775,7 @@ class Figure:
         overlap = {n: v for n, v in _by_part(OVERLAP, overlap).items() if n != "hands" or hands}
         ways = act(keys, start, overlap=overlap, push=push, within=within, begins=begins) if any(len(p) for p in keys.values()) else {}
         place = place or self._place_now
-        ways = self._onward(ways if told else self._by_how_far(ways, begins or {}, place), place, stops)
+        ways = self._onward(ways if told else self._by_how_far(ways, begins or {}, place, laden), place, stops)
         return carried(ways, {*self._controls.limbs, *self.chains, "left elbow", "right elbow"}, hands)
 
     def _round(self, keys, start, begins, place, there, off):
@@ -807,7 +808,7 @@ class Figure:
                         if len(over := round_box(there(p), there(q), *box)):
                             way = numpy.array([there(p), *over, there(q)])
                             far = numpy.concatenate([[0.0], numpy.cumsum(numpy.linalg.norm(numpy.diff(way, axis=0), axis=1))])
-                            takes = min(t - begins[t] if t in begins else .30 + .30 * min(far[-1] / long, 2.0), t - was)
+                            takes = min(t - begins[t] if t in begins else .32 + .38 * min(far[-1] / long, 2.0), t - was)
                             for x, f in zip(over, far[1:-1] / far[-1]):
                                 at = t - takes * (1.0 - min(max(f, .3), .75))
                                 on_way = Goal(tuple(float(v) for v in x), hand)
@@ -860,9 +861,9 @@ class Figure:
                         out[k] = Way(w.times, w.values, slopes, w.first)
         return out
 
-    def _by_how_far(self, ways, begins, place):
+    def _by_how_far(self, ways, begins, place, laden=None):
         """The ways of an act in which a hand sets out the sooner the further it goes: a hand's breadth takes a third of a second, from over the head to the
-        side nearly one. What the hand does besides goes with it."""
+        side one. What the hand does besides goes with it."""
         out = dict(ways)
         for hand in self._controls.hands:
             side, on = hand.split(" ")[0], {c[1][1]: w for c, w in ways.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and type(w) is Way}
@@ -879,7 +880,8 @@ class Figure:
             sooner, them = {}, dict.fromkeys((float(a), float(b)) for c, w in ways.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] in ("on", "by") and type(w) is Way for a, b, *_ in w.parts())
             for a, b in them:
                 if b - a > .1 and not any(-1e-6 < b - (t[0] if isinstance(t, tuple) else t) < .11 for t in begins) and (p := at(a)) is not None and (q := at(b)) is not None:
-                    since = max(b - (.30 + .30 * min(float(numpy.linalg.norm(q - p)) / long, 2.0)), *(y for _, y in them if y <= a + 1e-9), 0.0)  # not before it is where it was going
+                    since = max(b - (.32 + .38 * min(float(numpy.linalg.norm(q - p)) / long, 2.0)), *(y for _, y in them if y <= a + 1e-9), 0.0)  # not before it is where it was going
+                    since = max(since, a) if laden is not None and laden(hand, a) else since
                     if abs(since - a) > 1e-9 and not any(abs(y - a) < 1e-9 for _, y in them):
                         sooner[a, b] = since
             for c, w in ways.items() if sooner else ():
@@ -1242,6 +1244,12 @@ def speaks(told: dict, line: Mapping, seen, said) -> None:
                 for s in ("Left", "Right"):
                     c = ("face", ("number", n + s))
                     told[c] = told.get(c, 0.0) + share * v
+            continue
+        if name == "beat":
+            for side in ("right", "left"):
+                for k, much in enumerate((0.0, -.02, -.055)):
+                    c = ("gaze", ("hand sway", side, k))
+                    told[c] = told.get(c, 0.0) + much * v
             continue
         c = {"breath": ("face", ("number", "breath")), "turn": ("gaze", ("sway", 0)), "nod": ("gaze", ("sway", 1)), "tilt": ("gaze", ("sway", 2))}.get(name, ("mouth", ("says", name)))
         told[c] = told.get(c, 0.0) + v
