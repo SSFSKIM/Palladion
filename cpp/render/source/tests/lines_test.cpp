@@ -45,6 +45,7 @@ D3 operator*(double s, D3 a) { return {s * a[0], s * a[1], s * a[2]}; }
 double dot(D3 a, D3 b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 D3 cross(D3 a, D3 b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
 D3 mix(D3 a, D3 b, double t) { return a + t * (b - a); }
+double luminance(D3 c) { return dot(c, {.2126, .7152, .0722}); }
 double srgb(double l) { return l <= .0031308 ? 12.92 * l : 1.055 * std::pow(l, 1 / 2.4) - .055; }
 double linear(double e) { return e <= .04045 ? e / 12.92 : std::pow((e + .055) / 1.055, 2.4); }
 
@@ -308,6 +309,7 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
         // all that lies before it, as the view develops them.
         struct Path {
           double share = 0, cover = 0;  // how much of the place ends at it; how much of that light covers
+          double sent = 0;              // the light's luminance, each part times the cover that it is sent at (root I4)
           D3 shown{}, light{}, open{1, 1, 1};
         };
         std::array<Path, 4> paths{};
@@ -354,20 +356,21 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
             if (u >= 0 && u <= 1 && v >= 0 && v <= 1) hits.push_back({z, kPanel + i, nullptr, p.colour, p.alpha});
           }
           std::ranges::sort(hits, {}, &Hit::z);
-          double left = 1, clear = 1. / instants, cover = 0;
+          double left = 1, clear = 1. / instants, cover = 0, sent = 0, open_full = 1;  // the last: past what covers, as if no line were thin
           D3 shown{}, light{}, open{1, 1, 1};
           std::size_t n = 0;
           const auto ends = [&](double a, D3 behind) {
             Path& p = paths.at(n++);
             const double w = clear * a;
-            p.share += w, p.cover += w * cover, p.light = p.light + w * light, p.shown = p.shown + w * (shown + left * behind);
+            p.share += w, p.cover += w * cover, p.sent += w * sent, p.light = p.light + w * light, p.shown = p.shown + w * (shown + left * behind);
             for (int i = 0; i < 3; ++i) p.open[i] -= w * (1 - open[i]);
             clear *= 1 - a;
           };
           double before = 0;
           const auto mist = [&](double z) {  // up to there
             const double part = left * (1 - std::exp(-s.mist * (z - before) * std::sqrt(dot(ray, ray))));
-            light = light + part * exposure * s.mist_colour, cover += part, left -= part, before = z;
+            const D3 own = part * exposure * s.mist_colour;
+            light = light + own, cover += part, left -= part, before = z, sent += luminance(own);  // one's light counts in full
           };
           for (const Hit& h : hits) {
             if (clear <= 0) break;
@@ -377,7 +380,12 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
               continue;
             }
             const bool adds = !h.of->covers;
-            if (h.of->light) light = light + (left * h.a) * h.c, cover += adds ? 0 : left * h.a;
+            if (h.of->light) {
+              const D3 own = (left * h.a) * h.c;
+              // A line's thinness spreads its light before the look; its opacity is a share of the picture, as a surface's is.
+              open_full *= adds ? 1 : 1 - h.of->opacity;
+              light = light + own, cover += adds ? 0 : left * h.a, sent += luminance(own) * (adds ? 1 : 1 - open_full);
+            }
             else if (adds)
               for (int i = 0; i < 3; ++i) open[i] *= 1 - std::min(1., left * h.a * h.c[i]);
             else shown = shown + (left * h.a) * h.c;
@@ -389,7 +397,9 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
           if (p.share <= 0) continue;
           // Light over what is shown, by how bright that is (root I4).
           const double cover = p.cover / p.share;
-          const D3 light = (1 / p.share) * p.light, black = film(light), white = cover > 1e-9 ? film((1 / cover) * light) : D3{};
+          const D3 light = (1 / p.share) * p.light;
+          const double y = luminance(light), o = y > 1e-12 ? std::min(p.sent / p.share / y, 1.) : 1;
+          const D3 black = o * film((1 / o) * light), white = cover > 1e-9 ? film((1 / cover) * light) : D3{};
           for (int i = 0; i < 3; ++i) {
             const double shown = p.shown[i] / p.share, k = std::clamp(shown / std::max(1 - cover, 1e-9), 0., 1.), open = 1 - (1 - p.open[i]) / p.share;
             sum[i] += p.share * (1 - (1 - (shown + (1 - k) * black[i] + k * cover * white[i])) * open) / kPlaces;

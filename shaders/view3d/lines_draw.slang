@@ -310,6 +310,8 @@ Out fsLine(Piece i) {
     }
     Out o;
     o.light = float4(min(c.rgb * a, 65024.0), hides ? a : 0.0);
-    o.more = float4(max(k.mean * c.a, 1e-3) * a, (g.head->steps > 1u ? k.most : max(k.most * c.a, 1e-3)) * a, min(z, 65024.0) * a, a);  // one that lets light through is as much less at each place
+    // The opacity of one that covers is a share of the picture, as a surface's is; of one that only adds it is a share of its light.
+    const float full = hides ? 1.0 : c.a;
+    o.more = float4(max(k.mean * full, 1e-3) * a, (g.head->steps > 1u ? k.most : max(k.most * full, 1e-3)) * a, min(z, 65024.0) * a, a);
     return o;
 }
