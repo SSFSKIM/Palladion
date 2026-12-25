@@ -1501,6 +1501,7 @@ public:
     uint64_t gen_ = 0;  // its room's generation, which a Frame ticket samples (roomChanged)
     bool ticketed_ = false;  // in the device's table of frames a ticket names (DeviceImpl::frames_) until it goes
     uint64_t reserved_ = 0, used_ = 0;
+    uint64_t sharedBytes_ = 0;  // TRIAL: the bytes of the shared chunks, which nobody is charged for
     uint64_t physical_ = 0;  // the bytes of its arenas: never more than reserved_ (the pool's bound rests on it)
     // Admitted without loans (Reservation::noLoan): for its whole life no chunk is lent to it, at its admission or
     // for a placement's chunk (DeviceImpl::takeChunk), so it holds no loan and never meets LoansEnd.
@@ -4007,7 +4008,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
         return nullptr;
     };
     reqChunk_ = {};  // none, until the request reaches a new chunk
-    if (used_ + size > reserved_) {
+    if (used_ + size > reserved_ + sharedBytes_) {
         // A real local deficit: a grow answers it (a Frame ticket on the frame's room), unless the frame could never
         // hold it (its grow is refused as larger than the budget could ever hold).
         if (!budget_->everFits(satAdd(used_, size))) {
@@ -4419,6 +4420,7 @@ Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> place
 FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint64_t reservedAt) const {
     std::vector<Arena> sim = arenas;  // a copy: the dry run takes its ranges from the copy's free lists
     uint64_t physical = physical_, used = used_, most = used_;
+    const auto charged = [&](uint64_t x) { return x > sharedBytes_ ? x - sharedBytes_ : 0; };
     PlaceTrial t;
     for (const Place& p : places) {
         const uint64_t size = alignUpSat(p.bytes);
@@ -4453,7 +4455,7 @@ FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint6
         sim.push_back(std::move(ar));
         returned();
     }
-    t.top = std::max(physical, most);
+    t.top = std::max(physical, charged(most));
     return t;
 }
 
@@ -7376,6 +7378,7 @@ std::shared_ptr<FrameImpl> DeviceImpl::finishCommit(Commit& c) {
             a.alloc = have;
             a.alloc.speculative = false;
             a.free[0] = have.bytes;
+            c.frame->sharedBytes_ += have.bytes;
             c.frame->arenas.push_back(std::move(a));
         }
     return std::move(c.frame);
