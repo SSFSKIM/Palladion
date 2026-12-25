@@ -30,8 +30,8 @@ inline constexpr char kImplementation[] = "shapes.posed";
 inline constexpr char kGroup[] = "shapes";
 inline constexpr char kBlockLayout[] = "shapes.block";
 
-/// Why a frame's shapes cannot be drawn yet, by name, or empty. `lit`: whether kernels ask rays of the scene.
-std::string refusal(const scene::FrameDescription&, bool blobs, bool lit);
+/// Why a frame's shapes cannot be drawn yet, by name, or empty.
+std::string refusal(const scene::FrameDescription&, bool blobs);
 
 /// What the node reads of the device's kept memory for some scenes that a frame draws or lights by: the faces of their
 /// meshes and the blocks, in one set. `rest`: their first samples too, for rays (groups.h, at_rest).

@@ -146,7 +146,7 @@ void record(RecordContext& c) {
 
 }  // namespace
 
-std::string refusal(const scene::FrameDescription& d, bool blobs, bool lit) {
+std::string refusal(const scene::FrameDescription& d, bool blobs) {
   if (!d.scene3) return {};
   for (const auto& placed : d.scene3->runs)
     for (std::size_t i = 0; placed.run->sampled && i < placed.run->draws.size(); ++i) {
@@ -158,8 +158,6 @@ std::string refusal(const scene::FrameDescription& d, bool blobs, bool lit) {
       for (const scene::SurfaceMap& m : w.maps) {
         if (m.kind == schema::SurfaceMapKind::Normal) return refuse("has an image that leans its normals, which needs tangents at every moment and is not drawn yet");
         if (m.uv_set) return refuse("has an image that lies by a second set of coordinates, which such a mesh does not bring");
-        if (lit && (m.kind == schema::SurfaceMapKind::Cut || (m.kind == schema::SurfaceMapKind::Color && m.alpha)))
-          return refuse("has an image that lets light through, which shadows do not follow yet; without shadows it is drawn");
       }
     }
   return {};

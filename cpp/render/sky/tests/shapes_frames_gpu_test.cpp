@@ -28,6 +28,7 @@ constexpr bool kLit = true;
 
 struct Film : eval::test::Package {
   std::shared_ptr<st::Blobs> blobs = std::make_shared<st::Blobs>();
+  std::uint32_t holes = 0;  // an image that cuts them into every body, by its u and v; 0: they have none
 
   std::uint32_t surface(S::SurfaceSourceUnion source, S::ValueUnion at, double size, std::array<double, 3> color) {
     S::SurfaceT s;
@@ -40,17 +41,27 @@ struct Film : eval::test::Package {
     base(n, P::BaseColor, constant({color[0], color[1], color[2]}));
     return n;
   }
-  std::uint32_t plain(const std::vector<double>& p, const std::vector<double>* normals, const std::vector<std::uint32_t>& t, S::ValueUnion at, double size, std::array<double, 3> color) {
+  std::uint32_t plain(const std::vector<double>& p, const std::vector<double>* normals, const std::vector<std::uint32_t>& t, S::ValueUnion at, double size, std::array<double, 3> color,
+                      const std::vector<double>* uvs = nullptr) {
     flatbuffers::FlatBufferBuilder fb;
-    fb.Finish(S::CreateMeshDataDirect(fb, &p, normals, nullptr, &t));
+    fb.Finish(S::CreateMeshDataDirect(fb, &p, normals, uvs, &t));
     S::MeshResourceT m;
     m.data = std::make_unique<S::ResourceRef>(ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
     S::SurfaceSourceUnion u;
     u.Set(std::move(m));
     return surface(std::move(u), std::move(at), size, color);
   }
-  /// A mesh with these samples: as itself, or as the plain mesh that it is at `at`.
   std::uint32_t body(bool shape, const st::Mesh& m, const std::vector<st::Sample>& samples, scene::Shape::At at, S::ValueUnion where, double size, std::array<double, 3> color) {
+    const auto n = bare(shape, m, samples, at, std::move(where), size, color);
+    if (!holes) return n;
+    auto map = std::make_unique<S::SurfaceMapT>();
+    map->kind = S::SurfaceMapKind::Cut, map->paint = std::make_unique<S::PaintUseT>(), map->paint->node = holes;
+    auto& s = *pkg->composition->nodes[n]->kind.AsSurface();
+    s.maps.push_back(std::move(map)), s.cut = .5;
+    return n;
+  }
+  /// A mesh with these samples: as itself, or as the plain mesh that it is at `at`.
+  std::uint32_t bare(bool shape, const st::Mesh& m, const std::vector<st::Sample>& samples, scene::Shape::At at, S::ValueUnion where, double size, std::array<double, 3> color) {
     scene::Shape is;
     S::SampledMeshT s;
     for (const st::Sample& k : samples) {
@@ -80,7 +91,8 @@ struct Film : eval::test::Package {
       for (const double x : v.place) p.push_back(float(x));
       n.insert(n.end(), v.normal.begin(), v.normal.end());
     }
-    return plain(p, &n, m.indices, std::move(where), size, color);
+    const std::vector<double> uvs(m.uvs.begin(), m.uvs.end());
+    return plain(p, &n, m.indices, std::move(where), size, color, uvs.empty() ? nullptr : &uvs);
   }
   static st::Sample wave(std::uint32_t across, std::uint32_t down, double at, double far) {
     st::Sample s;
@@ -107,7 +119,22 @@ struct Film : eval::test::Package {
           for (const auto& k : of->samples) k->points = std::uint32_t(std::ranges::find(now, was[k->points]) - now.begin());
   }
 
-  std::shared_ptr<const scene::OpenedScene> open(bool shapes) {
+  static st::Mesh sheet(std::uint32_t across, std::uint32_t down) {
+    st::Mesh m = st::grid(across, down);
+    for (std::uint32_t i = 0; i < m.points; ++i) m.uvs.push_back(float(i % (across + 1)) / float(across)), m.uvs.push_back(float(i / (across + 1)) / float(down));
+    return m;
+  }
+
+  std::shared_ptr<const scene::OpenedScene> open(bool shapes, bool cut = false) {
+    if (cut) {  // six by six texels, every other one a hole
+      std::vector<std::uint8_t> texels;
+      for (int i = 0; i < 36; ++i) texels.insert(texels.end(), {255, 255, 255, std::uint8_t((i % 6 + i / 6) % 2 ? 255 : 0)});
+      S::ImagePaintT i;
+      i.data = std::make_unique<S::ResourceRef>(ref(eval::test::image_data(6, 6, texels)));
+      S::NodeKindUnion q;
+      q.Set(std::move(i));
+      holes = add(std::move(q), 0, "ImagePaint");
+    }
     const auto eye = camera();
     base(eye, P::Translation, constant({-.3, 0, 9}));
     base(eye, P::ExposureEv100, constant({0}));
@@ -124,7 +151,7 @@ struct Film : eval::test::Package {
     plain({-8, -6, 0, 8, -6, 0, 8, 6, 0, -8, 6, 0}, nullptr, {0, 1, 2, 0, 2, 3}, constant({0, 0, 0}), 1, {.6, .6, .6});
     t().root = frames(kFrames);
     // One that is held between two samples, twice, and a large one whose points all go along x.
-    const st::Mesh small = st::grid(30, 30), large = st::grid(100, 60);
+    const st::Mesh small = sheet(30, 30), large = sheet(100, 60);
     const std::vector<st::Sample> held{wave(30, 30, 0, 0), wave(30, 30, 1, 0)};
     for (const double x : {-2.4, 1.1}) {
       const auto n = body(shapes, small, held, {0, 1, .4f}, constant({x, -1.2, .8}), .9, {.8, .4, .3});
@@ -144,9 +171,9 @@ struct Film : eval::test::Package {
   }
 };
 
-TEST(ShapesFrames, TheSameBytesWhoeverDrawsAndThePictureOfPlainMeshes) {
+void same_film(bool cut) {
   Film shaped, meshes;
-  const auto shapes = shaped.open(true), plains = meshes.open(false);
+  const auto shapes = shaped.open(true, cut), plains = meshes.open(false, cut);
   ASSERT_TRUE(shapes && plains);
   source::Brought brought = source::brought_by(shapes);
   brought.blobs = shaped.blobs;
@@ -180,11 +207,12 @@ TEST(ShapesFrames, TheSameBytesWhoeverDrawsAndThePictureOfPlainMeshes) {
   };
   for (const auto& [steps, film] : {std::pair{1u, false}, {8u, false}, {8u, true}}) {
     if (film && !kLit) continue;
+    if (cut && steps == 8 && !film) continue;
     std::vector<ir::Hash> want, other;
     Pictures posed, single;
     const gpu::DeviceOptions plain = tk::options();
     ASSERT_NO_FATAL_FAILURE(draw("in order", of_shapes, plain, all, 0, steps, film, want, &posed));
-    if (IsSkipped()) return;
+    if (::testing::Test::IsSkipped()) return;
     EXPECT_EQ(std::set<ir::Hash>(want.begin(), want.end()).size(), all.size());
     ASSERT_NO_FATAL_FAILURE(draw("one at a time", of_shapes, plain, all, 1, steps, film, want, nullptr));
     ASSERT_NO_FATAL_FAILURE(draw("backwards", of_shapes, plain, {all.rbegin(), all.rend()}, 0, steps, film, want, nullptr));
@@ -212,6 +240,10 @@ TEST(ShapesFrames, TheSameBytesWhoeverDrawsAndThePictureOfPlainMeshes) {
     }
   }
 }
+
+TEST(ShapesFrames, TheSameBytesWhoeverDrawsAndThePictureOfPlainMeshes) { same_film(false); }
+// The sun, the panel and the sky shine through the holes of an image.
+TEST(ShapesFrames, HolesByAnImageLetTheLightThrough) { same_film(true); }
 
 // Without the blobs a frame is refused by name.
 TEST(ShapesFrames, WithoutTheirSamplesTheyAreRefused) {

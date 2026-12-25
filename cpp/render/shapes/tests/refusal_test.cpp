@@ -9,7 +9,7 @@
 namespace palladion::render::shapes {
 namespace {
 
-std::string why(const std::function<void(scene::Draw3&)>& change, bool blobs = true, bool lit = true) {
+std::string why(const std::function<void(scene::Draw3&)>& change, bool blobs = true) {
   scene::DescriptionBuilder b;
   scene::View v;
   v.frame_size = {16, 9}, v.steps.assign(1, scene::CameraStep{});
@@ -21,7 +21,7 @@ std::string why(const std::function<void(scene::Draw3&)>& change, bool blobs = t
   d.model = {scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
   change(d);
   b.draw3(d);
-  return refusal(*b.finish(), blobs, lit);
+  return refusal(*b.finish(), blobs);
 }
 scene::SurfaceMap map(schema::SurfaceMapKind kind, bool alpha = false, std::uint8_t set = 0) {
   scene::SurfaceMap m;
@@ -36,9 +36,8 @@ TEST(ShapesRefused, NameWhatIsNotDrawnAndTheEntity) {
   EXPECT_TRUE(says(why([](auto&) {}, false), "blob store"));
   EXPECT_TRUE(says(why([](auto& d) { d.maps = {map(Normal)}; }), "leans its normals"));
   EXPECT_TRUE(says(why([](auto& d) { d.maps = {map(Color, false, 1)}; }), "second set"));
-  EXPECT_TRUE(says(why([](auto& d) { d.maps = {map(Cut)}; }), "lets light through"));
-  EXPECT_TRUE(says(why([](auto& d) { d.maps = {map(Color, true)}; }), "lets light through"));
-  EXPECT_EQ(why([](auto& d) { d.maps = {map(Cut)}; }, true, false), "");
+  EXPECT_EQ(why([](auto& d) { d.maps = {map(Cut)}; }), "");
+  EXPECT_EQ(why([](auto& d) { d.maps = {map(Color, true)}; }), "");
   EXPECT_EQ(why([](auto& d) { d.maps = {map(Color), map(MetalRoughness), map(Occlusion), map(Emission)}, d.vertex_colors = true; }), "");
   const auto copied = std::make_shared<scene::Copied>();
   copied->places = std::make_shared<const eval::RowWork>(), copied->below.resize(1);

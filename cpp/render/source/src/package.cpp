@@ -402,7 +402,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::shared_ptr<const shapes::Residents> samples;
   if (description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->sampled; })) {
     const bool asked = casters.opaque || casters.translucent || lit;
-    if (const std::string why = shapes::refusal(*description, brought.blobs != nullptr, asked); !why.empty()) return refuse("SHAPE_UNSUPPORTED: " + why);
+    if (const std::string why = shapes::refusal(*description, brought.blobs != nullptr); !why.empty()) return refuse("SHAPE_UNSUPPORTED: " + why);
     std::vector<const scene::Scene3*> scenes{description->scene3.get()};
     if (description->around)
       for (const scene::KeyView& k : description->around->keys) scenes.push_back(k.seen->scene3.get());
