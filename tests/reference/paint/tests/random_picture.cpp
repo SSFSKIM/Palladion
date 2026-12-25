@@ -296,6 +296,7 @@ void cast(Random& r, const Picture& f, Paint::Form& form) {
     if (l > 0 && r.one_in(2)) form.lights[l].far = form.lights[0].far, form.lights[l].lamp = form.lights[0].lamp;
     form.lights[l].shadowed = r.one_in(4) ? 0 : r.one_in(2) ? 1 : r.unit();
   }
+  if (!r.one_in(3)) form.shadow_spread = r.in(0, 1);
 }
 
 // The grain's image, some ten of its pixels to one of the picture's or one to ten of them.
@@ -433,6 +434,17 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
     if (wants.cast && d.paint.form) {
       auto made = std::make_shared<Paint::Form>(*d.paint.form);
       cast(r, f, *made);
+      d.paint.form = std::move(made);
+    }
+    if (wants.torn && d.paint.form) {
+      auto made = std::make_shared<Paint::Form>(*d.paint.form);
+      if (!d.paint.image) {
+        d.paint.image = strokes(r), d.paint.to_image = turned(r, r.one_in(5) ? 3 : 0.9);  // some with hundreds to a pixel
+        d.paint.wrap = {Paint::Spread(r.below(3)), Paint::Spread(r.below(3))};
+        made->stroke_reach = r.in(0.2, 4), made->stroke_share = r.one_in(3) ? 0 : r.unit();
+        for (auto& l : made->lights) l.grain = r.one_in(4) ? 0 : r.unit();
+      }
+      made->torn = r.one_in(3) ? 1 : r.unit();
       d.paint.form = std::move(made);
     }
     if (wants.edges) {

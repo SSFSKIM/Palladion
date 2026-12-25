@@ -249,7 +249,7 @@ Rgba Shader::painted(Rgba v) const {
 }
 
 bool Shader::has_beside() const {
-  return lit_ && ((draw_->paint.image != nullptr && !draw_->paint.pointwise) || (base_ && (base_->shader.by_pixel() || base_->shader.has_beside())));
+  return lit_ && ((draw_->paint.image != nullptr && !draw_->paint.pointwise && !lit_->torn()) || (base_ && (base_->shader.by_pixel() || base_->shader.has_beside())));
 }
 bool Shader::known(P2 centre) const { return known(next(centre), centre); }
 bool Shader::known(const std::array<double, 6>& next, P2 centre) const {
@@ -269,7 +269,7 @@ lit::Beside Shader::beside(double i, double j, int level) const {
 }
 lit::Beside Shader::beside(const std::array<double, 6>& next, P2 centre, int level) const {
   lit::Beside out;
-  if (draw_->paint.image) out = lit_->of_pixel(centre.x, centre.y, after(draw_->paint.to_gradient, next), level);
+  if (draw_->paint.image && !lit_->torn()) out = lit_->of_pixel(centre.x, centre.y, after(draw_->paint.to_gradient, next), level);
   if (base_ && base_->shader.by_pixel()) out.base = base_->shader.of_pixel(next, centre, level);
   if (base_ && base_->shader.has_beside()) out.base_grain = base_->shader.beside(next, centre, level).grain;
   return out;
@@ -289,7 +289,7 @@ Rgba Shader::lit(double x, double y, const lit::Beside& beside, bool pixels, int
   } else {
     under = s.at(x, y, level);
   }
-  return painted(lit_->at(in_paint(x, y), beside, &under));
+  return painted(lit_->at(in_paint(x, y), pixels && lit_->torn() ? lit_->beside(in_paint(x, y)) : beside, &under));
 }
 
 Rgba Shader::edged(Rgba v, double x, double y, int level) const {
@@ -331,7 +331,7 @@ bool Shader::places(double lo, double hi, std::vector<double>& out) const {
 
 std::array<Shader::Lines, 2> Shader::between_squares() const {
   const Paint& p = draw_->paint;
-  const auto& m = to_own_;
+  const auto m = lit_ ? after(p.to_image, to_own_) : to_own_;
   const auto along = [&](int q, int size) {
     const bool ends = p.wrap[std::size_t(q)] == Paint::Spread::Pad;  // past them its edge's pixels go on
     const std::size_t k = std::size_t(q);
@@ -407,8 +407,10 @@ double Shader::paint_seams(P2 low, P2 high, int level, std::vector<Line>& lines,
       under = base_->shader.paint_seams(low, high, level, lines, circles, chords, beside != nullptr && base_->shader.has_beside() ? &own : nullptr);
       if (base_->shader.squares()) under = std::max(under, base_->shader.square_seams(low, high, lines));
     }
-    return std::max({under, shown.beyond ? 1.0 : 0.0, shown.edges.size() > kMostEdges ? std::sqrt(double(shown.edges.size())) : 0.0,
-                     lit_->detail(low, high, draw_->paint.to_gradient, level, beside, chords)});
+    std::vector<std::array<double, 3>> between;
+    const double own = lit_->detail(low, high, draw_->paint.to_gradient, level, beside, chords, between);
+    for (const auto& [a, b, c] : between) lines.push_back({a, b, c});
+    return std::max({under, own, shown.beyond ? 1.0 : 0.0, shown.edges.size() > kMostEdges ? std::sqrt(double(shown.edges.size())) : 0.0});
   }
   if (bent_) return seams_on_net(low, high, level, lines, circles, chords);
   if (streak_) {

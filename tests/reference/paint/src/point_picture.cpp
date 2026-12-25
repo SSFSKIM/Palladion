@@ -832,15 +832,18 @@ double height(const Paint::Form& f, P2 p, P2 rest) {
   return h;
 }
 
-// What a form's casters take of a light at a place `from` with a height: the way to its lamp is from + s way, s from 0 to 1, or
-// without an end.
-double shadowed(const Paint::Form& f, const Paint::Form::Light& light, const std::array<double, 3>& from) {
+// What a form's casters take of a light at a place `from` with a height, by capsule, each with how much of it is there: the way
+// to its lamp is from + s way, s from 0 to 1, or without an end.
+struct Takes {
+  double share, there;
+};
+std::vector<Takes> shadowed(const Paint::Form& f, const Paint::Form::Light& light, const std::array<double, 3>& from) {
   std::array<double, 3> way = light.lamp;
   if (!light.far)
     for (std::size_t k = 0; k < 3; ++k) way[k] -= from[k];
-  if (way[0] == 0 && way[1] == 0 && way[2] == 0) return 0;
-  const double across = std::hypot(way[0], way[1]), w = std::fmax(f.shadow_softness, std::pow(2, -20));
-  double most = 0;
+  std::vector<Takes> all;
+  if (way[0] == 0 && way[1] == 0 && way[2] == 0) return all;
+  const double across = std::hypot(way[0], way[1]), hard = std::pow(2, -20);
   for (const auto& c : f.casters) {
     const double det = c.place[0] * c.place[3] - c.place[1] * c.place[2], scale = std::sqrt(std::fabs(det));
     for (const auto& q : c.capsules) {
@@ -863,6 +866,7 @@ double shadowed(const Paint::Form& f, const Paint::Form::Light& light, const std
         for (int k = 0; k < 3; ++k) v[k] -= o[k], a.o2 += o[k] * o[k], a.ov += o[k] * v[k], a.v2 += v[k] * v[k];
         return a;
       };
+      double most = 0;
       const auto ball = [&](double u) {
         const Along a = along(u);
         double s = std::fmax(-a.ov / a.v2, 0);
@@ -871,9 +875,15 @@ double shadowed(const Paint::Form& f, const Paint::Form::Light& light, const std
         seen(s, u, at);
         const double r = scale * (q.from[3] * (1 - u) + q.to[3] * u), d = std::hypot(at[0], at[1], at[2]), unit = std::sqrt(a.v2);
         const double inside = r > d ? std::sqrt((r - d) * (r + d)) : 0;
-        double much = clip((r - d) / w + 0.5) * clip(2 * r / w) * clip(s * unit / w);
+        const double w = std::fmax(f.shadow_softness + f.shadow_spread * s * across, hard);
+        double much = clip((r - d) / w + 0.5) * clip(2 * r / w) * clip(s * unit / std::fmax(f.shadow_softness, hard));
+        if (!light.far && much > 0) {
+          double lamp[3];
+          seen(1, u, lamp);
+          much *= clip((std::pow(std::hypot(lamp[0], lamp[1], lamp[2]) / r, 2) - 1) / 8);
+        }
         if (f.shadow_reach != 0) much *= clip((f.shadow_reach - (s - inside / unit) * across) / (0.6 * f.shadow_reach));
-        most = std::fmax(most, much * c.alpha);
+        most = std::fmax(most, much);
       };
       ball(0), ball(1);
       // The least distance to the whole line goes as a parabola of u, known by three of its values.
@@ -883,9 +893,24 @@ double shadowed(const Paint::Form& f, const Paint::Form::Light& light, const std
       };
       const double l0 = least(0), l1 = least(0.5), l2 = least(1), bend = 2 * (l0 - 2 * l1 + l2), fall = 4 * l1 - 3 * l0 - l2;
       if (bend > 0) ball(clip(-fall / (2 * bend)));
+      all.push_back({most, c.alpha});
     }
   }
-  return most;
+  return all;
+}
+// How much of the light that is, where the strokes have the borders or not; h is the stroke's blue less a half.
+double taken(const Paint::Form& f, double grain, double h, const std::vector<Takes>& all) {
+  double left = 1, weight = 0, there = 0;
+  for (const Takes& t : all) {
+    left -= left * t.there * t.share;
+    weight += t.there * t.share;
+    there += t.there * (t.there * t.share);
+  }
+  const double much = 1 - left;
+  if (f.torn == 0 || weight == 0) return much;
+  there = std::fmax(there / weight, much);
+  const double v = std::fmin(much / there - 0.5, 0.5);
+  return there * clip((v + f.torn * grain * h * (1 - 4 * v * v)) / (1 - 0.9 * f.torn) + 0.5);
 }
 
 Straight drawn_by(const Paint& g, P2 p, const std::function<double()>* random, bool pixels, int draws);
@@ -924,12 +949,20 @@ Straight formed(const Paint& g, P2 p, const std::function<double()>* random, boo
   };
   const Place own = place(user);
   double n[3], blue = 0.5;
+  const double stroke_share = f.stroke_share * (1 - f.torn) + f.torn;
   normal(own, n);
   const P2 here = through(g.from_rest, user);
   const double z = high(own, {0, 0});
   std::array<double, 3> lies{here.x, here.y, z};  // where the shadows are read, which the form's lift raises
   if (g.image) {
-    const Rgba c = beside(g, p, pixels);
+    Rgba c;
+    if (f.torn > 0) {  // the image's own pixel in which this place lies
+      pixels = false;
+      const P2 there = through(g.to_image, own.rest);
+      c = reference::own(g, long(std::floor(there.x)), long(std::floor(there.y)));
+    } else {
+      c = beside(g, p, pixels);
+    }
     blue = c.b;
     const Place centre = place(pixels ? through(g.to_gradient, centre_of(p)) : user);
     const P2 way{(c.r * 255 - 128) / 127 * f.stroke_reach, (c.g * 255 - 128) / 127 * f.stroke_reach};
@@ -942,8 +975,11 @@ Straight formed(const Paint& g, P2 p, const std::function<double()>* random, boo
     const Place there{now, centre.rest + way, centre.t};
     normal(there, middle);
     const P2 m = through(g.from_rest, now);
-    lies = {(here.x + m.x) / 2, (here.y + m.y) / 2, (z + high(there, {0, 0})) / 2};
-    for (int q = 0; q < 3; ++q) n[q] = (1 - f.stroke_share) * n[q] + f.stroke_share * middle[q];
+    const std::array<double, 3> at{m.x, m.y, high(there, {0, 0})};
+    for (std::size_t q = 0; q < 3; ++q) {
+      lies[q] = (1 - stroke_share) * lies[q] + stroke_share * at[q];
+      n[q] = (1 - stroke_share) * n[q] + stroke_share * middle[q];
+    }
   }
   lies[2] += f.shadow_lift;
   double alpha = clip(g.color[3]), c[3];
@@ -974,9 +1010,15 @@ Straight formed(const Paint& g, P2 p, const std::function<double()>* random, boo
       if (l.reach > 0) strength *= l.reach * l.reach / (l.reach * l.reach + far * far);
     }
     double share = clip(strength - l.cut);
-    if (l.shadowed != 0 && share > 0) share *= 1 - l.shadowed * shadowed(f, l, lies);
+    if (l.shadowed != 0 && share > 0) share *= 1 - l.shadowed * taken(f, l.grain, blue - 0.5, shadowed(f, l, lies));
     if (l.rim_from != 0 || l.rim_to != 0) share *= clip((1 - n[2] - l.rim_from) / (l.rim_to - l.rim_from));
-    const double t = grained((l.at - q) / std::fmax(l.softness, std::pow(2, -20)), l.grain, blue);
+    double t = (l.at - q) / std::fmax(l.softness, std::pow(2, -20));
+    if (f.torn > 0) {
+      if (std::fabs(t) < 0.5) t += l.grain * (blue - 0.5) * (1 - 4 * t * t);
+      t /= 1 - 0.9 * f.torn;
+    } else {
+      t = grained(t, l.grain, blue);
+    }
     Paint stops;
     stops.stops = l.stops;
     stops.space = l.space;

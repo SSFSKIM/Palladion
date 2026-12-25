@@ -765,10 +765,12 @@ struct Window {
     bool flat = true;  // each of the draws has one colour in a part
     for (std::uint32_t d : w.covering) {
       const Nine* back = back_of(d);
-      if (shaders[d].squares())
+      if (shaders[d].squares()) {
         for (const auto& l : shaders[d].between_squares()) lines.push_back({in_cells({l.a, l.b, l.c}, back), in_cells({0, 0, 1}, back), l.first, l.last});
-      else
+        flat = flat && shaders[d].even_squares();
+      } else {
         flat = flat && (shaders[d].constant() || (pixels && shaders[d].by_pixel()));
+      }
       flat = flat && !shaders[d].has_edge();
     }
     Rgba sum;

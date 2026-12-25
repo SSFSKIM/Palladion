@@ -519,6 +519,7 @@ struct Maker {
       out->lights.push_back(std::move(q));
     }
     out->shadow_reach = f.shadow_reach, out->shadow_softness = f.shadow_softness, out->shadow_lift = f.shadow_lift;
+    out->shadow_spread = f.shadow_spread, out->torn = f.torn;
     for (const auto& c : f.casters) {
       Paint::Form::Caster q;
       q.place = c.place, q.rise = c.rise, q.alpha = c.alpha;
@@ -533,7 +534,7 @@ struct Maker {
     }
     if (!f.strokes.is_zero()) {
       out->stroke_reach = f.stroke_reach, out->stroke_share = f.stroke_share;
-      if (p.net && (f.stroke_share != 0 || !f.casters.empty()))
+      if (p.net && (f.stroke_share != 0 || f.torn != 0))
         for (const Net::Triangle& t : p.net->triangles)
           if (cross(t.rest[1] - t.rest[0], t.rest[2] - t.rest[0]) == 0) refuse(i, "strokes on a net with a triangle that had no area at rest");
       p.wrap = {spread_of(f.strokes_u), spread_of(f.strokes_v)};
