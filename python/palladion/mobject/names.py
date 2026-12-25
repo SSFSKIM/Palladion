@@ -125,7 +125,7 @@ def selected(part, css: str | None, inside=None):
         found = [m for m in found if _within(m, area)]
         if not found:
             raise KeyError(f"{part!r}: nothing {'' if css is None else f'that fits {css!r} '}lies inside {inside!r}, which is "
-                           f"{_size(inside)}; it is {_size(part)}")
+                           f"{_Sizes()(inside)}; it is {_Sizes()(part)}")
     return VGroup(*dict.fromkeys(found))
 
 
