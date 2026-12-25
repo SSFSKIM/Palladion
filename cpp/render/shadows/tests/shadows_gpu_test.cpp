@@ -640,6 +640,7 @@ TEST(ShadowsGpu, LampsForSomeThingsAreNearWhatManyRaysFind) {
   EXPECT_GT(nodes.size(), 2u);
   World w(*dev);
   w.ask->width = 960, w.ask->height = 540, w.ask->exact = 512, w.ask->whole = true;
+  if (dev->deviceClass() == gpu::DeviceClass::AppleTile) w.ask->width = 640, w.ask->height = 360, w.ask->exact = 256;  // a Mac ends a frame that takes a second
   ASSERT_NO_FATAL_FAILURE(w.open(4));
   for (U n = 0; n < nodes.size(); ++n) {
     w.ask->node = n;
