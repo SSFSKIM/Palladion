@@ -66,7 +66,7 @@ void csCopiedMaterials(uint3 t : SV_DispatchThreadID) {
         o.values = g.values + place * g.stride;
         uint* to = words + o.values;
         for (uint k = 0u; k < w.words; ++k) to[k] = from[k];
-        const Field* fields = (Field*)(g.tables + g.wears + 4u * w.first);
+        Field* fields = (Field*)(g.tables + g.wears + 4u * w.first);
         for (uint k = 0u; k < w.count; ++k) to[fields[k].word] = bitsOf(fields[k], asfloat(own[1u + k]));
     }
     g.worn[g.first + place] = o;
