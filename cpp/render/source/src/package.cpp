@@ -27,6 +27,7 @@
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
@@ -470,6 +471,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   roots.copies = [&](graph::GraphBuilder& b) {
     return *(copied = view3d::add_copies(b, *description, settings.output_width, settings.output_height, margin));
   };
+  roots.bodies = [&](graph::GraphBuilder& b, std::uint32_t step) { return view3d::add_bodies(b, *description, step); };
   try {
     auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr, passes, in_world ? &*in_world : nullptr);
     if (!wrong.empty()) return refuse(wrong);

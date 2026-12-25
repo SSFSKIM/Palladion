@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -190,12 +191,20 @@ std::vector<const Density*> in_order(const scene::Scene3& s) {  // those that co
   std::vector<const Density*> out;
   for (const bool covers : {true, false})
     for (const Density& d : s.densities)
-      if (d.covers == covers) out.push_back(&d);
+      if (d.covers == covers && d.kind != Density::Kind::Cloud) out.push_back(&d);
   return out;
+}
+bool has_clouds(const scene::Scene3& s, schema::RadiometricDomain domain) {
+  return std::ranges::any_of(s.densities, [&](const Density& d) { return d.kind == Density::Kind::Cloud && d.domain == domain; });
+}
+constexpr std::array kDomains{schema::RadiometricDomain::SceneReferred, schema::RadiometricDomain::DisplayReferred};
+// The bodies, and then the rest.
+std::uint64_t layers_of(const scene::Scene3& s) {
+  return body_count(s) + std::uint64_t(std::ranges::count_if(s.densities, [](const Density& d) { return d.kind != Density::Kind::Cloud; }));
 }
 constexpr U tiles(U px) { return (px + abi::kAirTile - 1) / abi::kAirTile; }
 std::uint64_t bit_words(const scene::Scene3& s, const AirPicture& p) {
-  return std::uint64_t(s.densities.size() + 31) / 32 * tiles(p.width) * tiles(p.height);
+  return (layers_of(s) + 31) / 32 * tiles(p.width) * tiles(p.height);
 }
 // The tiles where a layer may show, half open; none: x0 == x1.
 struct Tiles {
@@ -223,7 +232,82 @@ Tiles tiles_of(const Density& a, const Map& m, const Sight& e, const AirPicture&
     }
   return tiles_of(box, p);
 }
+
+// Where a body of these clouds may show.
+BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U step, schema::RadiometricDomain domain) {
+  const Sight e = sight(at_step(d.view->steps, step), p);
+  const V3 ahead = 1 / dot(e.ahead, e.ahead) * e.ahead;
+  BodyArea a;
+  a.domain = domain, a.divide = 4;
+  for (const Density& c : d.scene3->densities)
+    if (c.kind == Density::Kind::Cloud && c.domain == domain) a.divide = std::min(a.divide, std::clamp(U(c.shape[0]), 1u, 4u));
+  a.width = (p.width + a.divide - 1) / a.divide, a.height = (p.height + a.divide - 1) / a.divide;
+  a.across = (a.width + kBodySide - 1) / kBodySide, a.tiles = a.across * ((a.height + kBodySide - 1) / kBodySide);
+  const U columns = tiles(p.width), rows = tiles(p.height);
+  a.shows.resize(std::size_t(columns) * rows);
+  double near = INFINITY, far = 0;
+  for (const Density& c : d.scene3->densities) {
+    if (c.kind != Density::Kind::Cloud || c.domain != domain) continue;
+    const Map m = placed(c, d.scene3->origin, step);
+    for (const auto& ball : c.cloud->balls) {
+      const Map b{ball.radius * m.x, ball.radius * m.y, ball.radius * m.z, m.turn({ball.at[0], ball.at[1], ball.at[2]}) + m.at};
+      const double s = dot(ahead, b.at - e.eye), reach = std::hypot(dot(ahead, b.x), dot(ahead, b.y), dot(ahead, b.z));
+      Box box;
+      ball_bounds(b, e, box);
+      if (!(box.lo[0] <= box.hi[0])) continue;
+      near = std::min(near, s - reach), far = std::max(far, s + reach);
+      for (int k = 0; k < 2; ++k) {  // a texel's light is mixed into the pixels round it
+        const double more = 3. * a.divide / (k ? p.height : p.width);
+        box.lo[k] -= more, box.hi[k] += more;
+      }
+      const Tiles t = tiles_of(box, p);
+      for (U y = t.y0; y < t.y1; ++y) std::fill_n(a.shows.begin() + std::ptrdiff_t(y * columns + t.x0), t.x1 - t.x0, true);
+    }
+  }
+  a.far = float(far > 0 ? far * (1 + 1e-6) : 1), a.near = float(std::max(near, 1e-5 * double(a.far)));
+  // A tile of the body's covers `divide` halves of the air's.
+  const U down = a.tiles / a.across;
+  std::vector<bool> walked(a.tiles);
+  const auto px = [&](U tile) { return tile * kBodySide * a.divide; };
+  for (U y = 0; y < down; ++y)
+    for (U x = 0; x < a.across; ++x) {
+      bool any = false;
+      for (U j = px(y) / abi::kAirTile; j <= std::min((px(y + 1) - 1) / abi::kAirTile, rows - 1); ++j)
+        for (U i = px(x) / abi::kAirTile; i <= std::min((px(x + 1) - 1) / abi::kAirTile, columns - 1); ++i) any = any || a.shows[std::size_t(j) * columns + i];
+      if (any) walked[std::size_t(y) * a.across + x] = true, a.list.push_back(y * a.across + x);
+    }
+  a.walked = U(a.list.size());
+  for (U y = 0; y < down && a.walked; ++y)
+    for (U x = 0; x < a.across; ++x) {
+      if (walked[std::size_t(y) * a.across + x]) continue;
+      bool beside = false;
+      for (U j = y ? y - 1 : 0; j <= std::min(y + 1, down - 1); ++j)
+        for (U i = x ? x - 1 : 0; i <= std::min(x + 1, a.across - 1); ++i) beside = beside || walked[std::size_t(j) * a.across + i];
+      if (beside) a.list.push_back(y * a.across + x);
+    }
+  return a;
+}
 }  // namespace
+
+AirSight air_sight(const scene::FrameDescription& d, const AirPicture& p, U step) {
+  const Sight e = sight(at_step(d.view->steps, step), p);
+  return {e.eye, e.across, e.up, e.ahead, e.perspective};
+}
+std::array<std::array<double, 4>, 3> air_inverse(const scene::FrameDescription& d, const Density& a, U step) {
+  std::array<std::array<double, 4>, 3> out{};
+  if (Map in; inverse(placed(a, d.scene3->origin, step), in))
+    for (std::size_t k = 0; k < 3; ++k) out[k] = {in.x[k], in.y[k], in.z[k], in.at[k]};
+  return out;
+}
+
+float BodyArea::octaves() const { return float(std::log2(double(far) / near) / 65535); }
+U body_count(const scene::Scene3& s) { return U(std::ranges::count_if(kDomains, [&](auto domain) { return has_clouds(s, domain); })); }
+std::vector<BodyArea> body_areas(const scene::FrameDescription& d, const AirPicture& p, U step) {
+  std::vector<BodyArea> out;
+  for (const auto domain : kDomains)
+    if (d.scene3 && has_clouds(*d.scene3, domain)) out.push_back(area_of(d, p, step, domain));
+  return out;
+}
 
 U air_look(const scene::FrameDescription& d, std::string_view asked) {
   if (!d.scene3->develops()) return 0;
@@ -232,39 +316,52 @@ U air_look(const scene::FrameDescription& d, std::string_view asked) {
 }
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {
-  const auto n = d.scene3 ? std::uint64_t(d.scene3->densities.size()) : 0;
+  const auto n = d.scene3 ? layers_of(*d.scene3) : 0;
   if (!n) return 0;
   return (sizeof(abi::AirHead) + n * (sizeof(abi::AirLayer) + sizeof(abi::AirRow)) + bit_words(*d.scene3, p) * sizeof(U) + 15) & ~std::uint64_t(15);
 }
 
-void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U own, U look, std::span<std::byte> to) {
+void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U own, U look, U table, std::span<std::byte> to) {
   if (!d.scene3 || d.scene3->densities.empty()) return;
   const scene::Scene3& s = *d.scene3;
   if (to.size() < air_bytes(d, p)) throw std::invalid_argument("view3d: no room for the air");
   const auto order = in_order(s);
-  const U n = U(order.size()), across = tiles(p.width), down = tiles(p.height), words = (n + 31) / 32;
+  const auto bodies = body_areas(d, p, step);
+  const U n = U(bodies.size() + order.size()), across = tiles(p.width), down = tiles(p.height), words = (n + 31) / 32;
   const scene::CameraStep& camera = at_step(d.view->steps, step);
   const Sight e = sight(camera, p);
   const auto depth = raster_depth(camera);
   const double half = std::tan(double(camera.vertical_fov) / 2);
-  abi::AirHead head{n, U(std::ranges::count_if(order, &Density::covers)), across, down,
+  abi::AirHead head{n, U(bodies.size() + std::size_t(std::ranges::count_if(order, &Density::covers))), across, down,
                     {float(2. / p.width), float(-2. / p.height)}, {-1, 1}, {depth[0], depth[1]}, {0, 0},
-                    e.perspective, own, look, 0};
+                    e.perspective, own, look, table};
   if (e.perspective) head.half[0] = float(half * p.width / (p.height - 2 * p.margin)), head.half[1] = float(half * p.height / (p.height - 2 * p.margin));
   std::byte* out = to.data();
   std::memcpy(out, &head, sizeof head), out += sizeof head;
   std::byte* rows = out + n * sizeof(abi::AirLayer);
   const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));  // prepare.cpp's
   std::vector<U> bits(std::size_t(words) * across * down);
-  for (U i = 0; i < n; ++i) {
-    Map m = placed(*order[i], s.origin, step);
-    const auto [a, gain, start] = resolved(*order[i], m, e, p);
+  const auto put_layer = [&](const abi::AirLayer& l, const abi::AirRow& r) {
+    std::memcpy(out, &l, sizeof l), out += sizeof l;
+    std::memcpy(rows, &r, sizeof r), rows += sizeof r;
+  };
+  for (U i = 0; i < bodies.size(); ++i) {  // air.slang, airBody
+    const BodyArea& a = bodies[i];
+    const auto word = [](U v) { return std::bit_cast<float>(v); };
+    put_layer({{a.near, a.octaves(), a.far}, 5u | (a.covers ? 1u << 8 : 0u) | (a.domain == schema::RadiometricDomain::DisplayReferred ? 1u << 9 : 0u),
+               1.f / float(a.divide), word(i), word(a.across | a.tiles << 12), word((a.width - 1) | (a.height - 1) << 16)}, {});
+    for (std::size_t t = 0; t < a.shows.size(); ++t)
+      if (a.shows[t]) bits[words * t + i / 32] |= 1u << (i % 32);
+  }
+  for (U i = U(bodies.size()); i < n; ++i) {
+    const Density& density = *order[i - bodies.size()];
+    Map m = placed(density, s.origin, step);
+    const auto [a, gain, start] = resolved(density, m, e, p);
     abi::AirLayer l{};
     const bool shown = a.domain == schema::RadiometricDomain::DisplayReferred;
     for (std::size_t c = 0; c < 3; ++c) l.colour[c] = float(a.color[c] * (shown ? 1. : exposure));
     l.kind = U(a.kind) | (a.covers ? 1u << 8 : 0u) | (shown ? 1u << 9 : 0u);
     l.gain = float(gain), l.a = a.shape[0], l.b = a.shape[1], l.start = float(start);
-    std::memcpy(out, &l, sizeof l), out += sizeof l;
     abi::AirRow r{};
     const auto put = [](float (&to)[3], const V3& v) { std::ranges::transform(v, to, [](double x) { return float(x); }); };
     if (a.kind == Density::Kind::Haze) {
@@ -285,7 +382,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
     } else {
       r.p[0] = 2, r.p[2] = 2;  // beside it, whatever the line of sight
     }
-    std::memcpy(rows, &r, sizeof r), rows += sizeof r;
+    put_layer(l, r);
     const Tiles t = tiles_of(a, m, e, p);
     for (U y = t.y0; y < t.y1; ++y)
       for (U x = t.x0; x < t.x1; ++x) bits[std::size_t(words) * (y * across + x) + i / 32] |= 1u << (i % 32);
@@ -297,7 +394,10 @@ AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, U step
   const U across = tiles(p.width), columns = (p.width + 7) / 8, rows = (p.height + 7) / 8;
   std::vector<bool> has(std::size_t(across) * tiles(p.height));
   const Sight e = sight(at_step(d.view->steps, step), p);
+  for (const BodyArea& a : body_areas(d, p, step))
+    for (std::size_t t = 0; t < has.size(); ++t) has[t] = has[t] || a.shows[t];
   for (const Density& a : d.scene3->densities) {
+    if (a.kind == Density::Kind::Cloud) continue;
     Map m = placed(a, d.scene3->origin, step);
     const Density wide = resolved(a, m, e, p).a;
     const Tiles t = tiles_of(wide, m, e, p);
