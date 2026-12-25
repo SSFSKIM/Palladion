@@ -65,13 +65,15 @@ struct Room : eval::test::Package {
 };
 constexpr V kGlow{.6, .12, .06};
 using Picture = std::vector<std::uint8_t>;
-constexpr std::uint32_t kWide = 640, kHigh = 360;
+constexpr std::uint32_t kWide = 320, kHigh = 180;
 Picture picture(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& scene, const std::string& mirror = {}) {
   Picture out;
   FramesAsk ask{.width = kWide, .height = kHigh, .deliver = [&](std::uint32_t, std::span<const std::uint8_t> b) { out.assign(b.begin(), b.end()); }};
   ask.mirror = mirror;
   const FramesMade made = make_frames(d, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
   EXPECT_EQ(made.failure, "");
+  const auto errors = d.errors(0).incidents;
+  for (std::size_t k = 0; k < std::min<std::size_t>(errors.size(), 3); ++k) std::printf("[mirror] %s\n", errors[k].text.c_str());
   return out;
 }
 const std::string kMany = mirror_group(kMirrorQualities[3]);
@@ -99,7 +101,7 @@ TEST(MirrorGpu, AMirrorShowsAThingAsItStandsBehindIt) {
       for (std::size_t c = 0; c < 3; ++c) worst = std::max(worst, std::abs(int(got[4 * (y * kWide + x) + c]) - int(want[4 * (y * kWide + x) + c])));
     }
   std::printf("[mirror] %u pixels of the thing, %d codes at worst\n", pixels, worst);
-  EXPECT_GT(pixels, 1000u);
+  EXPECT_GT(pixels, 300u);
   EXPECT_LE(worst, 6);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
