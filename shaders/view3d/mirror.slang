@@ -149,8 +149,14 @@ Asking askingOf(uint2 p, Surface f) {
     float open;
     const LitRound at = { t.roundRest, t.part, t.a, t.b, t.roundRoom, 0u };
     Round round = roundIn(at, int2(p), f, false, 0.0);  // which can't say that nothing stands in a narrow lobe's way
-    const Scattering s = scatteringOf(camera(), nullptr, f, int2(p), d, leans, open);
+    Scattering s = scatteringOf(camera(), nullptr, f, int2(p), d, leans, open);
     if (wearsShader(d)) return o;  // what a package's shader makes of it is not known here
+    if (!leans && s.width < .1) {  // the record's normal is told to a thousandth, which steps in what a polished bent thing mirrors
+        const Placed place = placeOf(chunk);
+        const Corners c = cornersOf(f.triangle, chunk, place);
+        const float3 w = max(c.shares(float2(p) + f.place, pictureSize()), 0.0), n = normalize(place.normal(c.normal(w)));
+        if (dot(n, n) > .5) s.normal = dot(n, s.normal) < 0.0 ? -n : n, s.nv = viewCosine(s.normal, s.toEye);
+    }
     const Lobe lobe = lobeOf(s);
     o.weight = polished(s, lobe);
     if (o.weight <= 0.0) return o;
@@ -852,7 +858,7 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     Kept o = from[here];
     const float2 own = unpackHalf2(side.weight);
     const int apart = 1 << g.pass;
-    if (own.y >= .02) {
+    {
         const SurfaceCamera v = *camera();
         const float pixel = v.perspective != 0.0 ? v.pixel * side.depth : v.pixel, lobe = kTurns * own.y;
         const float3 at = placeOf(int2(p), side.depth), normal = fromOctahedral(side.normal, 16);
@@ -872,8 +878,9 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                 const Side s = g.sides[j];
                 if (s.draw != side.draw) continue;
                 const float3 way = placeOf(q, s.depth) - at;
-                const float turned = max(1.0 - dot(fromOctahedral(s.normal, 16), normal), 0.0), off = length(way) * nearest;
-                const float base = spread[abs(x)] * spread[abs(y)] * exp(-abs(dot(way, normal)) / (pixel * (.5 + .5 * float(apart)) + 1e-6) - (8.0 * turned + off * off) / (lobe * lobe));
+                const float3 lean = fromOctahedral(s.normal, 16) - normal;
+                const float turned = dot(lean, lean), off = length(way) * nearest;
+                const float base = spread[abs(x)] * spread[abs(y)] * exp(-abs(dot(way, normal)) / (pixel * (.5 + .5 * float(apart)) + 1e-6) - (4.0 * turned + off * off) / (lobe * lobe));
                 if (base < 1e-4) continue;
                 const Kept k = from[j];
                 const float count = unpackHalf2(k.off).y, e = unpackHalf2(k.off).x;
