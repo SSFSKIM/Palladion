@@ -141,6 +141,24 @@ TEST(Plan, BesideNamesGoWithTheirPlaces) {
       }
 }
 
+TEST(Plan, BesideNamesMoveOverInSight) {
+  // One goes up past another on its right side, whose name has to leave its seat for one near it.
+  Shot s;
+  s.instants = 600, s.area = {-6.85, -3.75, 6.85, 3.75}, s.stand = Stand::Beside;
+  for (int w = 0; w < 2; ++w) {
+    Word word{1, .34, {{}}, {}};
+    for (std::size_t t = 0; t < 600; ++t)
+      word.places[0].at.push_back(w ? Vec2{2, 0} : Vec2{2.9, -2 + 2 * std::min(std::max(double(t) - 210, 0.) / 90, 1.)}), word.places[0].sight.push_back(Sight::Seen);
+    s.words.push_back(word);
+  }
+  s.reach.assign(600, {-3, -2, 3, 2});
+  const Planned p = plan(s);
+  holds(s, p, 3);
+  ASSERT_EQ(p.words[1].pieces.size(), 1u);
+  const Piece& q = p.words[1].pieces[0];
+  EXPECT_GT(std::hypot(q.at.back()[0] - q.at[0][0], q.at.back()[1] - q.at[0][1]), .3);
+}
+
 TEST(Plan, OnItsPlaceTheFirstNameStaysWhereTwoDoNotFit) {
   Shot s;
   s.instants = 90, s.area = {-6.85, -3.75, 6.85, 3.75}, s.stand = Stand::On;
