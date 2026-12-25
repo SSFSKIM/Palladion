@@ -742,6 +742,7 @@ struct Stage::Spot {
   bool dulls() const { return hair ? hair->inside_share() > 0 : largest(matte) > 0; }
   /// A direction as likely as light from it is mirrored, about, and with what density it is chosen.
   Vec toward_mirrored(Pair p) const {
+    if (puff) return {0, 0, 1};  // it has no such part
     if (hair) return hair->toward_outside(p);
     if (!coat && !cloth) return lobe().direction(from, p);
     std::size_t k = 0;
@@ -752,6 +753,7 @@ struct Stage::Spot {
     return k == 0 ? lobe().direction(from, p) : k == 1 ? coat->in.out(coat->lobe().direction(coat->v, p)) : cloth->direction(p);
   }
   double density_mirrored(const Vec& l) const {
+    if (puff) return 0;
     if (hair) return hair->density_outside(l);
     if (!coat && !cloth) return lobe().density(from, l);
     return (chosen[0] > 0 ? chosen[0] * lobe().density(from, l) : 0) + (chosen[1] > 0 ? chosen[1] * coat->lobe().density(coat->v, coat->in.in(l)) : 0) +
