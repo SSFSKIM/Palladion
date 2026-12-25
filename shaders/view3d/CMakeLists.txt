@@ -25,7 +25,7 @@ foreach(name opaque coded under see glass_see tile_draw shade_cards shaded_lists
              shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128)
   list(APPEND _modules "${_gen}/view_${name}_images.slang")
 endforeach()
-list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sort_cards.slang" "${_gen}/card_moments.slang" "${_gen}/find_materials.slang")
+list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sort_cards.slang" "${_gen}/card_moments.slang" "${_gen}/find_materials.slang" "${_gen}/find_painted.slang")
 foreach(name opaque build card_build resolve card card_map depth list scene geometry abuf)
   list(APPEND _sources "${_old}/tier1_${name}.slang")
 endforeach()
@@ -38,20 +38,19 @@ set(_poison "${_gen}/view_poison.slang")
 set(_poison_shade "${_gen}/view_poison_shade.slang")
 # What the kernels of pld_view3d_fused_shaders include: named, or a build that changes it compiles them only the next time.
 set(_shared "")
-foreach(name palladion/mirrored scene_types shade shading half16 surfaces lit lamps_of lit_through corners images surface_image places)
+foreach(name palladion/mirrored scene_types shade shading half16 surfaces lit lamps_of arriving lit_through corners images surface_image places painted_points)
   list(APPEND _shared "${_gen}/${name}.slang")
 endforeach()
 add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
   BYPRODUCTS ${_shared} "${_gen}/tile_draw.metal" "${_gen}/tile_fold.metal"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang left_over.slang lists.slang samples.slang resolve_pixel.slang
-          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang corners.slang images.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang lit.slang lamps_of.slang lit_through.slang air.slang developed.slang motion.slang moves.slang moved.slang draw_code.slang
+          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang corners.slang images.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang painted_points.slang lit.slang lamps_of.slang arriving.slang lit_through.slang air.slang developed.slang motion.slang moves.slang moved.slang draw_code.slang
           card_cells.slang card_picture.slang moment_cards.slang card_moments.slang flat_walk.slang card_tiles.slang sort_cards.slang ../coverage2d/coverage2d_layer.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h
           open.slang tile_draw.slang tile_fold.slang tile_draw.metal tile_fold.metal glass_pixel.slang glass_samples.slang shape.slang fragments.slang place_build.slang see_through.slang seen.slang ../regions/distinct.slang ../regions/overlay_record.slang VERBATIM)
-# Match the production compiler's contraction policy; no graph fusion of these modules but the opaque raster, which a
-# form may run as it is (graph::FusedForm).
-pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders SOURCES ${_modules} tail_args.slang copies.slang
+# NO_CONTRACT, as every module whose numbers reach a picture (tools/shaders/CMakeLists.txt says why).
+pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_modules} tail_args.slang copies.slang
   addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph")
 pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact})
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.
@@ -60,7 +59,7 @@ pld_gpu_shader_library(pld_view3d_fused_shaders NAMESPACE palladion::render::vie
   SOURCES shaded_bytes.slang shaded_planes.slang shaded_bytes_images.slang shaded_planes_images.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}" "${_gen}")
 add_dependencies(pld_view3d_fused_shaders pld_motion_shaders pld_view3d_shaders)
 
-pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check
+pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT
   SOURCES control.slang "${_poison}")
 pld_gpu_shader_library(pld_view3d_control_exact_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT
   SOURCES "${_poison_shade}")

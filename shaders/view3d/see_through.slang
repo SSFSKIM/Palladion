@@ -52,14 +52,18 @@ void see(VSOut i, bool front, uint coverage) {
     const uint m = buildMask(int2(i.pos.xy), i.draw, coverage, dp);
     if (m != 0u) keepSeen(i, seeColour(i, front, m), dp, m);
 }
-// Metal: once for each covered sample from its first atomic on, so the first of them alone keeps it (tier1_build.slang).
+// Metal: once for each covered sample from its first atomic on, so the first of them alone keeps it (tier1_build.slang). No depth
+// test comes before it there: one that left out just that sample would take the others' fragment with it.
 #ifdef VIEW_GATED
 [shader("fragment")]
 void fsSeeGated(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage, uint sid : SV_SampleIndex) {
     if (sid == firstCoveredSample(coverage)) see(i, front, coverage);
 }
 #else
+// The depth test, which leaves out what lies well behind (view.cpp's over_opaque), comes first: a shader that writes to memory
+// would otherwise run for every fragment.
 [shader("fragment")]
+[earlydepthstencil]
 void fsSee(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) { see(i, front, coverage); }
 #endif
 

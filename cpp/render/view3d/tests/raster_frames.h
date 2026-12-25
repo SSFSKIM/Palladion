@@ -133,16 +133,16 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   EXPECT_TRUE(r.add_implementation(surface(OutputKind::Surface10, true), &why)) << why;  // preset_of names it
   for (FusedOutput o : loop::kFusedOutputs) {
     if ((one_plane ? planar(o) : linear(o)) || beside.value_or(wide(o)) != wide(o)) continue;
-    const auto form = [&](FusedForm f, U link, U passes) {  // before the capture
+    const auto form = [&](FusedForm f, U link) {
       if (planar(o) || linear(o)) f.chain.back().group = surface(kind_of(o), wide(o)).id;
-      if (planar(o)) f.exec = loop::test::captured(std::move(f.exec), f.id, bits_of(o), link, passes);
+      if (planar(o)) f.exec = loop::test::captured(std::move(f.exec), f.id, bits_of(o), link);
       EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
     };
     FusedForm two = loop::fused_output(o);
     two.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-    form(std::move(two), 1, 1);
+    form(std::move(two), 1);
     for (auto cls : kClasses)
-      if (raster) form(raster_output(o, cls), 2, cls == gpu::DeviceClass::VulkanCore ? 3 : 2);
+      if (raster) form(raster_output(o, cls), 2);
   }
   if (codes)
     for (FusedForm& f : shutter_codes(r, with)) {
@@ -311,6 +311,7 @@ struct Ask {
   FusedOutput form = FusedOutput::Rgba8;
   U width = 128, height = 72, steps = 1;
   A dispatch_ns = 0;
+  A slot_bytes = 0;    // the most that a slot holds, where not the device's
   bool fused = true;  // off: every link by itself
   bool ids = false;
   bool two_views = false;  // a moving shutter by engine.shutter (shutter.h)
@@ -320,6 +321,7 @@ struct Ask {
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   std::string view;  // the member of engine.view3d to draw with, or the device's
   enum class Cards { Paths, Pictures, PicturesUnordered } cards = Cards::Paths;  // the last: each pixel puts them in order
+  FinishBy finish;  // with it, a glow starts from the frame's first view
   const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
 };
@@ -390,6 +392,7 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
     p->tuning->entries.push_back(std::move(t));
   };
   if (ask.dispatch_ns) tune("dispatch_ns", ask.dispatch_ns);
+  if (ask.slot_bytes) tune("slot_bytes_limit", ask.slot_bytes);
   tune("unfused", !ask.fused);
   for (auto& line : p->class_preferences)
     if (line->node == kShutter) line->implementations = {ask.shutter};
@@ -445,18 +448,19 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   }
   const auto drawn = producers.drawn ? std::optional(producers.drawn->params()) : std::nullopt;
   producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store, std::vector<loop::ResidentRequest>{}, pictures);
-  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide);
+  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide, bool(ask.finish));
   TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
   roots.lit = ask.lit;
   if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
-  f.built = build_today(*desc, *reg, roots, {}, kept, drawn ? &*drawn : nullptr);
+  f.built = build_today(*desc, *reg, roots, {}, kept, drawn ? &*drawn : nullptr, {}, nullptr, ask.finish);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
   learn_edges(d, ask, *f.preset, f.capacities);
 }
 
-inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl,
+/// `f.inst` says why where there is no instance.
+inline void try_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl,
                               const std::shared_ptr<const scene::FrameDescription>& desc, const Meshes& meshes, TestStore& store,
                               const Ask& ask, Frame& f) {
   ASSERT_NO_FATAL_FAILURE(build_frame(d, reg, desc, meshes, store, ask, f));
@@ -478,6 +482,11 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
   f.ctx.count_dispatches = true;
   if (!ask.view.empty()) f.pick.member = ask.view, f.ctx.chooser = &f.pick;
   f.inst = instantiate(f.ctx);
+}
+inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl,
+                              const std::shared_ptr<const scene::FrameDescription>& desc, const Meshes& meshes, TestStore& store,
+                              const Ask& ask, Frame& f) {
+  ASSERT_NO_FATAL_FAILURE(try_frame(d, reg, pl, desc, meshes, store, ask, f));
   ASSERT_TRUE(f.inst.instance) << f.inst.error;
 }
 

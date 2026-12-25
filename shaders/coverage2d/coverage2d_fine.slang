@@ -221,6 +221,9 @@ void solvePixel(uint s,uint pp,uint ntq,int64_t Kq,gc x,gc y,uint rule) {
   down.addAll(uint(max(-int(Kq),0)));
   const int2 origin = int2(int(x),int(y));
   const uint n = listed ? ntq : sCnt[s];
+#ifdef LIGHT
+  int64_t area = 0, corner = Kq;
+#endif
   for (uint i=0; i<n; ++i) {
     const uint slot = base+(listed ? sTL[pp*8u+i] : i);
     const int4 points = raw_at(slot);
@@ -228,11 +231,19 @@ void solvePixel(uint s,uint pp,uint ntq,int64_t Kq,gc x,gc y,uint rule) {
     const Pair r = pairAny(line_of(points-origin.xyxy),int2(0));
     if (r.negative) down.add(0u,r.mask);
     else up.add(0u,r.mask);
+#ifdef LIGHT
+    const Edge e = edge_of(points);
+    corner -= at_corner(e,x,y);
+    area += corr_area(e,x,y,y+G2_GRID)+part(e,x,y,x+G2_GRID,y+G2_GRID);
+#endif
   }
   uint2 mask = up.bits[0]^down.bits[0];
   if (rule==0u) for (uint b=1u; b<max(up.used,down.used); ++b) mask |= up.bits[b]^down.bits[b];
   QM[2u*pp]=mask.x;
   QM[2u*pp+1u]=mask.y;
+#ifdef LIGHT
+  QW[2u*pp]=coverOf(cov_of(area+corner*65536,rule),bitsOf(mask));
+#endif
   QW[2u*pp+1u]=0u;
 }
 
@@ -320,6 +331,9 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   const bool complex = sCx[lid]!=0u;
   uint4 sc=baseColor();
   Fragments fr;
+#ifdef LIGHT
+  Uneven uneven = {0u};
+#endif
   if (complex) fr.reset(sc);
   float4 tr = float4(baseKeep());
   uint entity=0u, buf=0u;
@@ -395,7 +409,11 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
         }
       }
       if (mask) {
+#ifdef LIGHT
+        cov = QW[2u * lid];
+#else
         cov = bitsOf(M) * 1024u;
+#endif
         bits = 0u;
         [ForceUnroll] for (uint j = 0u; j < 4u; ++j) {
           const uint k = positionBit(j);
@@ -411,9 +429,14 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       buf ^= 1u;
     }
     if (complex) {
-      if (mask) fr.apply(M,one);
-      else if (cov!=0u) fr.applyAll(one);
-    } else if (cov!=0u) sc=blend(one.mode,sc,scaled(one.color,cov));
+      if (mask) fr.apply<true>(M,one);
+      else if (cov!=0u) fr.applyAll<true>(one);
+#ifdef LIGHT
+      if (cov == 65536u && one.replaces()) uneven.sum = 0u;
+      else uneven.add(cov);
+      if (cov!=0u) sc=partly(one,sc,cov);
+#endif
+    } else if (cov!=0u) sc=partly(one,sc,cov);
     if ((bits&1u)!=0u) {
       entity=gDraws[db+15u];
       tr.x*=om;
@@ -422,7 +445,12 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     if ((bits&4u)!=0u) tr.z*=om;
     if ((bits&8u)!=0u) tr.w*=om;
   }
-  uint4 y5=recordOf(complex ? fr.mean() : sc,tr);
+#ifdef LIGHT
+  if (complex) sc=meanOf(fr,sc,uneven);
+#else
+  if (complex) sc=meanOf(fr);
+#endif
+  uint4 y5=recordOf(sc,tr);
   if (g.fault!=0u && touched && all(p==uint2(0u))) {
     if (g.fault==1u) return;
     y5.x ^= 4u;  // more than the one unit that the comparison allows KosmicKrisp
