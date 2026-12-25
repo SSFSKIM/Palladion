@@ -489,8 +489,8 @@ class Writer {
     std::shared_ptr<const eval::RowWork> looks;
   };
   Rows3 rows3(const Scene& sc, std::uint32_t copies) const;
-  /// Each table's seconds along its samples (RowTables::Instant).
-  std::vector<double> along_of(const Scene& sc) const;
+  /// `rows` at the scene's instant, each table where its node says it stands along its samples.
+  void step(eval::RowWorking& rows, const Scene& sc) const;
   /// Node i's transform in the space of `above`, one of its ancestors or itself: the locals between, never an inverse.
   eval::Mat4 below(const Scene& sc, std::uint32_t i, std::uint32_t above) const;
   std::shared_ptr<Copied> copied(std::uint32_t i, const Rows3& rows) const;  // without its places and matrices

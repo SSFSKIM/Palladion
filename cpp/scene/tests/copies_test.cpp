@@ -141,7 +141,7 @@ TEST(SceneCopies, WhereATableStandsIsFollowedToWhatItPlaces) {
     Worker back(o);  // and in any order
     for (std::int64_t f = 30; f-- > 0;) EXPECT_EQ(described(back, f)->scene3->hash, h[std::size_t(f)]) << f;
     EXPECT_EQ(described(w, 10, 4)->scene3->draw(0).copied->places->steps, 4u) << "each step of a shutter at its own moment";
-    EXPECT_EQ(o->runs(0, 30, {}).front().length, 7) << other;
+    EXPECT_EQ(o->runs(0, 30, {}).front().length, 6) << other;  // up to where the line begins
     expect_same("a table taken along its samples", *built);
   }
 }
