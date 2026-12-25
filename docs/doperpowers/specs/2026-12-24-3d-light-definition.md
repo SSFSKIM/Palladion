@@ -49,6 +49,46 @@ Light arrives once: no surface lights another *(for speed; the fill and the kept
 - In a line the ink lies on the surface and covers by itself *(choice: the lines of a see-through mathematical surface stand out)*. With `c = line opacity · fade`, `s` the opacity the surface is stated with at that point (an image's alpha included) and `b` its base colour after palette, corners and images, the point has the opacity `a = s + (1 − s) c` and the base colour `((1 − c) s b + c · line colour in linear light) / a`, before metalness and light. On an opaque surface that is `mix(b, line, c)`. What fades the thing as a whole (`FadeIn`, a group's opacity) multiplies `a` afterwards, so surface and lines go together. Everything else of the surface stays. Where the two families cross the ink counts once. A display-referred surface has the same, unlit. An automatic fill's mean colour does not count lines, and in the way of light the surface counts by its own opacity without them, since their width belongs to the picture and not to the world. (Engines up to the 50th mix the colour alone, so that a line is as see-through as its surface.)
 - *They fade before they run into each other (choice):* `fade = smoothstep(2, 6, a / max(w, 1))` for each family, `a` the distance between neighbouring lines and `w` their width at that point, both in pixels of the picture drawn: whole from six widths apart, none at two.
 
+### How much white gloss it has (`Specular`; coming, 52nd)
+
+- `s = max(Specular, 0)` with its image's alpha multiplied in. `f0 = min(0.04 s, 1) (1 − m) + c m` and, new, `f90 = min(s, 1) (1 − m) + m`; `F = f0 + (f90 − f0)(1 − v·h)⁵`. All else as before: `E(v)` is the integral of the mirrored part with this `F`, and the matte part gets `1 − E(v)`. So with `s = 0` a surface that is no metal has no gloss at any angle and is Lambert's with its whole colour; nothing is lost. A metal has no white gloss and doesn't change *(choice, as OpenPBR's `specular_weight` and glTF's `KHR_materials_specular` without a colour; that has `s` to 1 only)*.
+- `B(v)` stays the function of `f0`.
+
+### A clear coat (`Coat`, `CoatRoughness`, `CoatNormal`; coming, 53rd)
+
+- A thin layer of index 1.5 without a colour over whatever the surface is. `w = Coat` held to 0 to 1, `r_c = CoatRoughness`, `α_c = max(r_c², 0.002)`, `n_c` the surface's own normal before its `Normal` image leans it, or that which `CoatNormal` leans.
+- `f · (n·l) = w · mirrored_c · B_c · (n_c·l) + (1 − w · E_c(v)) · f_under · (n·l)`, with `mirrored_c` the GGX of the page with `n_c`, `α_c`, `f0 = 0.04` and `f90 = 1`, `B_c` its bounces and `E_c(v)` the integral of `mirrored_c · B_c · (n_c·l)` over the half sphere of `n_c`. The surface's emission is times `1 − w · E_c(v)` too.
+- *What it conserves:* for each `v`, over a base that sends back everything the whole sends back everything, and never more. *What it leaves out (choice, as glTF's `KHR_materials_clearcoat`):* light that goes back and forth between the coat and what is under it, which makes a coated paint a little darker and fuller; the coat's bending of the way under it, which widens the base's lobe; and it isn't reciprocal, since the base is dimmed by the coat's share towards the eye and not towards the light.
+
+### Gloss drawn out one way: brushed metal (`Anisotropy`, `AnisotropyTurn`; coming, 53rd)
+
+- `a = Anisotropy` held to 0 to 1, times its image's blue. The way `t` in the surface: the tangent (of the page's *normal image* frame, after the lean, made perpendicular to `n`), turned by `AnisotropyTurn` towards the third axis, and before that by the image's `(2r − 1, 2g − 1)`; `b = n × t` on the third axis's side.
+- `α_t = α + (1 − α) a²` along `t`, `α_b = α`. The mirrored part's `D = 1 / (π α_t α_b ((h·t)²/α_t² + (h·b)²/α_b² + (h·n)²)²)`, and in `V` each `√(nv² (1 − α²) + α²)`-like root becomes `√((v·t)² α_t² + (v·b)² α_b² + nv²)`, for `l` alike. `F`, `B(v)` and `E(v)` are as stated, with `W` and `E` the integrals of this lobe (they then hang on the way of `v` about `n` too).
+- `t` is the way in which the glint is drawn out. Brushed metal has its scratches along `b`. This is `KHR_materials_anisotropy`, number for number.
+
+### Cloth (`Sheen`, `SheenRoughness`; coming, 53rd)
+
+Fibres that stand off the surface: a rim that is bright and soft, and brightest where one looks along the surface or the light comes from behind.
+- `S = Sheen` times its image's colour, turned whole into light's primaries (as every stated colour) and then held to 0 to 1 in each; `r = SheenRoughness` times its image's alpha, held to 0.01 to 1; `x = n·v` held to 0 to 1. The layer is that of Zeltner, Burley and Chiang (*Practical Multiple-Scattering Sheen Using Linearly Transformed Cosines*, 2022), a thin cloud of fibres with every bounce in it, by the closed forms that MaterialX fitted to its table (`mx_zeltner_sheen_*` in `mx_microfacet_sheen.glsl`; read there 2026-12-25), which are the definition here, so that every renderer has the same numbers:
+  - what it sends back: `R(x, r) = exp(−½ ((x − m)/s)²) / (s √(2π)) + o`, `s = r (0.0206607 + 1.58491 r) / (0.0379424 + r (1.32227 + r))`, `m = r (−0.193854 + r (−1.14885 + r (1.7932 − 0.95943 r²))) / (0.046391 + r)`, `o = r (0.000654023 + r (−0.0207818 + 0.119681 r)) / (1.26264 + r (−1.92021 + r))`; held to 0 to 1.
+  - which way: with `X` the unit way of `v − n x`, `Y = n × X` (any pair where `v = n`), `w = (l·X, l·Y, l·n)`, `a = r (2.58126 x + 0.813703 r) / (1 + 0.310327 x² + 2.60994 x r)`, `b = √(1 − x) (r − 1) r³ / (0.0000254053 + 1.71228 x − 1.71506 x r + 1.34174 r²)`, `u = (a w_x + b w_z, a w_y, w_z)`: `g(l) = max(u_z, 0)/π · (a / |u|²)²`. Its integral over the half sphere of `n` is 1, being a cosine lobe moved by a matrix that leaves the horizon where it is.
+- `f · (n·l) = S R g(l) + (1 − max(S) R) · f_under · (n·l)`, `f_under` all the rest of the surface, its coat with it; its emission is times `1 − max(S) R` too. `n` is the surface's normal as its image leans it.
+- *What it conserves:* over a base that sends back everything the whole sends back `1 − (max(S) − S) R`: everything where the sheen is a grey, and never more. *What it leaves out (choice):* it isn't reciprocal (the base is dimmed by the eye's side alone, as in the paper); a coloured sheen darkens the base alike in all colours, so that the base doesn't take the opposite tint; no light goes back and forth between the fibres and the base.
+- *Order (choice, as OpenPBR's fuzz):* it lies over a coat, as fibres and dust lie on things. glTF has it under a clear coat; the two together are rare.
+- *Closed under a lamp:* the lobe is a linearly transformed cosine, so a panel, a ball and a cone's ball have it as exactly as they have the matte part.
+
+### Hair and fibres (`Surface.strand`, `scale_tilt`; coming, 53rd)
+
+The model of Chiang, Bitterli, Tappan and Burley (*A Practical and Controllable Hair and Fur Model for Production Path Tracing*, 2016), as `HairBxDF` of pbrt-v4 has it with `pMax = 3`; so an exact picture is pbrt's, number for number.
+- A thread along `t`, the unit way in which its `u` grows, from the root to the tip: the tangent of the page's *normal image* frame. Angles: `θ` of a direction is its angle from the plane across `t` (`sin θ = d·t`), `φ` its angle about `t`. `h` in −1 to 1 is where across the thread, seen by the eye, the place lies: `h = n · (t × e)`, `e` the unit way of `v` with its part along `t` taken out *(sign: with `n` turned a quarter about `t` it is the sine of `γ_o`)*. A thread so thin that its sides aren't told apart (narrower than a pixel) has the mean over `h`.
+- `η = 1.55`. What it takes away inside, for each colour: `σ = (ln c / (5.969 − 0.215 q + 2.532 q² − 10.73 q³ + 5.574 q⁴ + 0.245 q⁵))²` with `c` the surface's `BaseColor` with its images, turned whole into light's primaries before it is held to 0.001 to 1 and before the logarithm, and `q` the width about the thread below: so a full head of it is seen in the colour that its author wrote. `Metalness`, `Coat`, `Anisotropy` and `Sheen` aren't read.
+- Widths: along the thread `β_m = Roughness`, about it `q = β_n = Roughness` *(choice: one number for both, as an author has one `Roughness`; 0.3 is pbrt's own for both)*. `α = scale_tilt`, 2 degrees unless stated: the outside's glint leans towards the root by `2α`, the light that goes through towards the tip by `α`, and the second glint by `4α`.
+- `f · |cos θ_i| = Σ_p M_p(θ_o, θ_i) · A_p(θ_o, h) · N_p(φ, h)`, `p` = 0 (off the outside, without colour), 1 (through it), 2 (through, off the far wall, and out: the coloured second glint), and all the rest together evenly about it. `M`, `N`, `A`, `v`, `s` as pbrt-v4's `bxdfs.cpp` has them.
+- `Specular = s` (as stated for the other surfaces) multiplies the share off the outside: `A_0 = min(s F, 1)`, and what isn't mirrored goes in: `1 − A_0` where the model has `1 − F`.
+- *What it conserves:* `Σ A_p = 1` where nothing is taken away, and `M` and `N` each have the integral 1: a white thread sends back all that falls on it.
+- *What it means for a renderer:* `f` is for the whole round of directions, and what goes in at a place comes out at the same place (the thread is thin): the thread's own far side stands in nobody's way there. Light that reaches the thread from behind lights it.
+- *Light in a head of hair* is this function and nothing else, over every bounce from thread to thread. The engine's faster form for that (its part 7) is an estimate of it, and says there what it leaves out.
+
 ## The lights
 
 - **Directional:** illuminance `Illuminance` on what faces it, evenly spread over a disc of directions `angular_size` wide (a radiance of `E / (π sin²(angular_size / 2))`); with 0, one direction. It comes from its local +Z.
@@ -71,11 +111,22 @@ Light arrives once: no surface lights another *(for speed; the fill and the kept
 - **An automatic fill leans against the lamps** *(choice; stands for what lit surfaces throw back)*: on a surface of shading normal `n` its radiance is that times `max(0, 1 + g (n·t))`, one number for all directions, `g = 0.5`. `t = Σ w_i · to_i / Σ w_i` over the lamps that give light: `to_i` the way that lamp's light travels (its local −Z; zero for a two-sided rectangle, whose weight still counts), `w_i` the luminance of its part of `falls`: of its colour times its lux / 4 for a sun, times its lumens · `lands` for a rectangle. Beside a stated sky or environment, whose half does not lean, `g` is 0.5 times the automatic part's share of the whole fill's luminance. A fill whose colour the author states does not lean. (On `c5/fill-way` from 2026-12-24; engines before it have `g = 0`.)
 - No lamp is seen, and none is in the way of light.
 
+**What a lamp is for** (`Light.lights`, `Light.casts`, `Things`; from the 52nd).
+- *Things.* A list of nodes means those nodes with all below them. `Things {only, but}` is `only`'s, or everything where it is absent, without `but`'s.
+- *What a lamp lights (choice).* On a surface that isn't among a lamp's `lights` the lamp's whole term is 0: matte, mirrored, coat, sheen, hair. This is no light that exists: it is a lighter's word. What such a surface sends on is then less by that lamp's light, for everything that it lights itself.
+- *What throws a lamp's shadow (choice).* In `open(x, l)` for that lamp count only the surfaces among its `casts`; where that isn't stated, those among its `lights`: what the lamp doesn't light stands in nobody's way of it. `casts` without members: everything. What a lamp `stands_in` never counts, whatever `casts` says. A surface with `casts_shadows` false counts for no light at all.
+- Seen in a mirror a thing is lit as it is seen straight: by the lamps that are for it.
+- With all the light: a lamp for some things alone sends its light to those only, and what they send on goes to everything. The glow of what a lamp `stands_in` isn't counted for the things that the lamp isn't for either, or the lamp would reach them by another way.
+
+**What of a light is matte and what glints** (`LightDiffuse`, `LightSpecular`; coming, 52nd).
+- On a surface that a light reaches straight, the matte part of the term is times `LightDiffuse`, the mirrored part (with a coat's and a sheen's, and of hair what the thread's outside mirrors) times `LightSpecular`; what has gone into a hair and comes out again counts as its matte part; both 1 unless stated, below 0 counts as 0 *(choice: a lighter's word; 1 and 1 is the light there is)*. For a sky, a picture as the sky and an environment likewise: its light by the matte part and its image in what mirrors.
+- What of the light a surface sends on to others is what it was given: the lamp's term with these factors in it. A light with `LightDiffuse` 0 that is seen (a sky) is seen as it is.
+
 ## What is in the way
 
 `open(x, l)` is the product, over every surface that the way from `x` to the light meets, of one less its opacity: from either side, and once for each surface crossed, so a receiver between two layers is dimmed only by what lies between it and the light.
 
-- Of a lamp's light: scene-referred surfaces with `casts_shadows`. A lamp without `casts_shadows` is open everywhere.
+- Of a lamp's light: scene-referred surfaces with `casts_shadows` that are among its `casts` ("What a lamp is for", above). A lamp without `casts_shadows` is open everywhere.
 - Of the sky's and the fill's: every opaque scene-referred surface but a card, whatever its `casts_shadows` says, and see-through ones that cast.
 - A surface whose image gives it an alpha is judged point by point: where opacity times alpha is 1 it is opaque, in a hole that a limit cuts there is nothing, elsewhere it is see-through.
 - Display-referred surfaces are in no light's way.
