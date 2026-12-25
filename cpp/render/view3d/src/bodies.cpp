@@ -102,13 +102,17 @@ struct CloudRecord {
   float own[3][4];
   float colour[3], thick;
   U cells[3], per_row, at[2];
-  float tile;
+  float billows;
   U moods;
   float seed[3], level;
   U lit[3], lit_per_row, lit_at[2], suns, lit_rows;
+  float soft;
+  U pad[3];
 };
-static_assert(sizeof(CloudRecord) == 144);
+static_assert(sizeof(CloudRecord) == 160);
 constexpr U kSuns = 2, kPanels = 4;
+constexpr double kHeads = 6;  // cloud.slang's CLOUD_HEADS
+constexpr float kSoft = .1f;  // and kSoft
 struct Lamps {
   float overhead[3];
   U suns;
@@ -221,10 +225,10 @@ CloudRecord record_of(const Density& d, const CloudAtlas::Grid& g, const std::ar
   for (std::size_t k = 0; k < 3; ++k) {
     for (std::size_t j = 0; j < 4; ++j) r.own[k][j] = float((in[k][j] - (j == 3 ? g.low[k] : 0)) / g.cell);
     r.colour[k] = float(colour[k]), r.cells[k] = g.cells[k], r.seed[k] = g.cloud->seed[k];
-    if (g.cloud->billow > 0) r.seed[k] = float(r.seed[k] + g.low[k] / (4. * g.cloud->billow));  // the noise stands in the cloud's space, not in its grid
+    if (g.cloud->billow > 0) r.seed[k] = float(kHeads * r.seed[k] + g.low[k] / g.cloud->billow);  // the noise stands in the cloud's space, not in its grid
   }
   r.thick = d.amount, r.per_row = g.per_row, r.at[0] = g.x, r.at[1] = g.y;
-  if (g.cloud->billow > 0) r.tile = float(g.cell / (4. * g.cloud->billow)), r.moods = g.cloud->torn > 0 || std::ranges::any_of(g.cloud->balls, [](const auto& b) { return b.torn > 0 || b.thin < 1; }), r.moods |= 2 * g.comes;
+  if (g.cloud->billow > 0) r.billows = float(g.cell / g.cloud->billow), r.soft = std::max(g.cloud->soft / g.cloud->billow, kSoft), r.moods = g.cloud->torn > 0 || std::ranges::any_of(g.cloud->balls, [](const auto& b) { return b.torn > 0 || b.thin < 1; }), r.moods |= 2 * g.comes;
   if (lit) {
     std::ranges::copy(lit->cells, r.lit), r.moods |= 4 * lit->across;
     r.lit_per_row = lit->per_row, r.lit_at[0] = lit->x, r.lit_at[1] = lit->y, r.suns = all.suns, r.lit_rows = all.rows, r.level = 1;
@@ -388,7 +392,7 @@ struct WalkPush {
 };
 static_assert(sizeof(WalkPush) == shaders::push::bodies::g::size);
 
-enum Param : U { View, Clouds, Step, Set, Divide, Light };
+enum Param : U { View, Clouds, Step, Set, Divide, Light, Shown };
 enum WalkPort : U { Shapes, Noise, Sent, InClouds };
 AirPicture picture_of(const FrameData& f) { return {f.width, f.height, 0}; }
 template <class Context>
@@ -444,7 +448,8 @@ void walk_cpu(const CpuContext& c) {
   const auto clouds = clouds_of(scene, a.domain);
   h.wide = float(2. * a.divide / f.width * std::hypot(e.across[0], e.across[1], e.across[2])), h.shown = a.shown;
   h.sky = scene.picture && scene.picture->seen;
-  for (std::size_t k = 0; k < 3; ++k) h.plain[k] = f.view3d.steps.front().background[k];
+  const auto& shown = f.view3d.steps.front().background;
+  std::ranges::copy(light_shown_as(f.view3d.air_look, {shown[0], shown[1], shown[2]}), h.plain);
   h.clouds = U(clouds.size()), h.clouds_at = U((sizeof h + listed(a.list.size())) / sizeof(U));
   std::byte* to = c.stream[0].data();
   std::memcpy(to, &h, sizeof h), to += sizeof h;
@@ -528,7 +533,7 @@ CloudAtlas cloud_atlas(const scene::Scene3& s) {
     if (d.cloud->billow > 0) {
       if (lump > 0) g.blend = .1 * lump;
       else for (const auto& b : d.cloud->balls) g.blend += .1 * b.radius / double(d.cloud->balls.size());
-      const double rim = lump > 0 ? .45 * lump : g.blend;
+      const double rim = lump > 0 ? .6 * lump : g.blend;
       for (std::size_t k = 0; k < 3; ++k) lo[k] -= rim, hi[k] += rim;
       lo[2] = std::min(std::max(lo[2], double(d.cloud->floor) - .15 * lump), hi[2] - g.blend);
     }
@@ -606,7 +611,7 @@ std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& 
     in = Input::of(b.add(kCloudLight, {Value::of(lit), Value::u32(step), Value::u32(all.width), Value::u32(all.height())}, {{shapes}, {noise}}));
   }
   for (U k = 0; k < areas.size() && !areas[k].shader; ++k)
-    out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(step), Value::u32(k), Value::u32(areas[k].divide), Value::of(lit)}, {{shapes}, {noise}, {sent}, {in}}));
+    out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(step), Value::u32(k), Value::u32(areas[k].divide), Value::of(lit), Value::u32(air_look(d, {}))}, {{shapes}, {noise}, {sent}, {in}}));
   return out;
 }
 
@@ -700,7 +705,7 @@ void register_bodies(Registry& r) {
     };
     add(r, std::move(of), std::move(m));
   };
-  once(kCloudNoise, kCloudNoiseForm, "csCloudNoise", 130 * 16, 130 * 8);  // cloud.slang's
+  once(kCloudNoise, kCloudNoiseForm, "csCloudNoise", 130 * 16, 2 * 130 * 8);  // cloud.slang's
   once(kCloudSent, kCloudSentForm, "csCloudSent", 256, 160);
 
   PortDecl shape_port;
@@ -743,7 +748,7 @@ void register_bodies(Registry& r) {
   PortDecl sent_port, light_port;
   sent_port.name = "sent", light_port.name = "light", light_port.optional = true;
   walk.inputs = {shape_port, noise_port, sent_port, light_port};
-  walk.params = {param("view", ParamType::Hash), param("clouds", ParamType::Hash), param("step", ParamType::U32), param("set", ParamType::U32), param("divide", ParamType::U32, true), param("light", ParamType::Hash)};
+  walk.params = {param("view", ParamType::Hash), param("clouds", ParamType::Hash), param("step", ParamType::U32), param("set", ParamType::U32), param("divide", ParamType::U32, true), param("light", ParamType::Hash), param("look", ParamType::U32)};
   walk.output = [data](const TypeArgs& a) { return data(Grid::frame(1, a.params[Divide].u)); };
   Implementation w;
   w.id = "clouds.walk";

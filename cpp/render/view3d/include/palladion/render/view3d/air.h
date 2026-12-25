@@ -39,6 +39,8 @@ struct AirPicture {
 /// developed.slang's number, 0 where the air holds none. `asked`: the preset's view transform. One that has no formula there
 /// (ACES) is taken for the default look.
 std::uint32_t air_look(const scene::FrameDescription&, std::string_view asked);
+/// The light that this look shows as `shown`, a display-linear colour; or about it, where none does.
+std::array<float, 3> light_shown_as(std::uint32_t look, std::array<float, 3> shown);
 inline constexpr std::uint32_t kBodySide = 8;  // texels of a tile
 inline constexpr std::uint64_t kBodyTileBytes = kBodySide * kBodySide * 32;
 /// Where in the picture of a view a body may show, and between which distances: the same for whoever walks through it and for

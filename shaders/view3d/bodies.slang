@@ -15,7 +15,7 @@ struct WalkHead {
     uint cloudsAt;               // words from here, to the clouds and then the lamps
     float wide;                  // a texel, as wide as it is at the distance 1, or everywhere where lines of sight are parallel
     float shown;                 // how much of all this there is to see
-    float3 plain; uint sky;      // what is seen behind everything: one colour, or, with `sky`, the lamps' sky
+    float3 plain; uint sky;      // the light behind everything: what is shown as the page's colour, or, with `sky`, the lamps' sky
 };
 struct Push {
     WalkHead* head;
@@ -31,7 +31,8 @@ struct Push {
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 static const uint kPerRow = 64u;  // groups in a row; bodies.cpp
-static const float kSteps = 3.0;  // a step, in what is as small as one sees or as the noise goes
+static const float kSteps = 3.0;    // a step, in what is as small as one sees or as the noise goes
+static const float kNothing = 1e9;  // cells: so wide that no head is seen
 
 // A line of sight: at the distance s along the view it is at from + s * way.
 struct Sight { float3 from, way; float metres; };
@@ -49,7 +50,7 @@ Sight sightOf(WalkHead* h, uint2 texel) {
 // Light in a cloud: what a droplet at the place p of its grid sends toward the eye, for each optical depth there, `gone` of which
 // lie before it.
 static const float kClose = 0.75;  // cells: how far one look toward a sun goes, for the billows' furrows; from there on `reach` has it
-float3 sunsAt(Cloud c, CloudLamps* lamps, CloudShapes shapes, float3 p, float gone, float fine, bool close, float2 angle) {
+float3 sunsAt(Cloud c, CloudLamps* lamps, CloudShapes shapes, float3 p, float gone, float wide, bool close, float2 angle) {
     float3 sum = float3(0);
     [loop] for (uint s = 0u; s < c.suns; ++s) {
         const float3 cells = cloudWay(c, lamps->sunAt[s].xyz);
@@ -57,8 +58,8 @@ float3 sunsAt(Cloud c, CloudLamps* lamps, CloudShapes shapes, float3 p, float go
         const float3 way = cells * metres;
         float depth = 0.0;
         float3 from = p;
-        if (close && c.tile != 0.0)
-            depth = kClose * shapes.look(c, p + way * (0.5 * kClose), min(fine, cloudFine(c, kClose))).x * metres * c.thick, from += way * kClose;
+        if (close && c.billows != 0.0)
+            depth = kClose * shapes.look(c, p + way * (0.5 * kClose), max(wide, kClose)).x * metres * c.thick, from += way * kClose;
         float t;
         const float2 place = lightGrid(c).place(lightPlace(c, from), t), v = g.reach.SampleLevel(g.linear, (place + float2(0.0, float(s * c.litRows))) * g.lit, 0.0);
         const float all = depth + lerp(v.x, v.y, t) + gone;
@@ -125,8 +126,8 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
         for (uint todo = met; todo != 0u; todo &= todo - 1u) {
             if (!alone) c = clouds[firstbitlow(todo)];
             const float cell = 1.0 / length(cloudWay(c, sight.way));  // how far a cell is, along the view
-            const float2 there = shapes.look(c, cloudPlace(c, sight.from + s * sight.way), inner ? 0.0 : cloudFine(c, foot / cell));
-            stride = min(stride, inner ? max(foot, 1.4 * cell) : cell * (c.tile != 0.0 ? min(kSteps * max(foot / cell, 1.0 / (c.tile * kFiner * 32.0)), 1.0) : 1.0));
+            const float2 there = shapes.look(c, cloudPlace(c, sight.from + s * sight.way), inner ? kNothing : foot / cell);
+            stride = min(stride, inner ? max(foot, 1.4 * cell) : cell * (c.billows != 0.0 ? min(kSteps * max(foot / cell, kFine / c.billows), 1.0) : 1.0));
             on = min(on, there.y * cell), now += c.thick * there.x;
         }
         if (!(now > 0.0) && !(before > 0.0)) {
@@ -147,10 +148,10 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
         for (uint todo = met; todo != 0u; todo &= todo - 1u) {
             if (!alone) c = clouds[firstbitlow(todo)];
             const float3 p = cloudPlace(c, sight.from + 0.5 * (from + s) * sight.way);
-            const float fine = inner ? 0.0 : cloudFine(c, foot * length(cloudWay(c, sight.way)));
+            const float wide = inner ? kNothing : foot * length(cloudWay(c, sight.way));
             float part = 1.0;
             if (!alone) {
-                const float2 there = shapes.look(c, p, fine);
+                const float2 there = shapes.look(c, p, wide);
                 if (there.y > 1.0 && there.x == 0.0) continue;
                 part = c.thick * (there.x + 1e-12 / pow(1e-2 + there.y, 4.0));  // where none is, the nearest's
             }
@@ -161,7 +162,7 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
             }
             const float3 k = cloudTaken(c), share = depth * k;
             const float3 on1 = select(share < 1e-3, 1.0 - 0.5 * share, (1.0 - exp(-share)) / max(share, 1e-20));
-            light += part * c.level * (sunsAt(c, lamps, shapes, p, gone + 0.5 * depth, fine, !inner, angle)
+            light += part * c.level * (sunsAt(c, lamps, shapes, p, gone + 0.5 * depth, wide, !inner, angle)
                                        + exp(-deep) * on1 * c.colour * ((1.0 - kThrown) / (4.0 * 3.14159265)) * thrownAt(c, p));
             lose += part * k, behind = c.level;
         }

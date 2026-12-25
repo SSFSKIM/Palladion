@@ -1,5 +1,5 @@
-// What is the same for every cloud and every frame: the noise that eats billows into them, a tile of 128 a side that goes on
-// at its ends (cloud.slang), and how much of a sun's light a place in a cloud sends toward the eye.
+// What is the same for every cloud and every frame: the noise that their heads and their edges are made of, in tiles of 128 a
+// side that go on at their ends (cloud.slang), and how much of a sun's light a place in a cloud sends toward the eye.
 #include "cloud.slang"
 struct Push {
     DescriptorHandle<WTexture2D<float4>> noise;
@@ -50,13 +50,29 @@ float2 billows(uint3 at) {
     const float torn = 1.0 - (lumps(q, 6, 7) + 0.5 * lumps(q, 12, 8) + 0.25 * lumps(q, 24, 9)) / 1.75;
     return saturate((float2(round, torn) - float2(0.343, 0.069)) / float2(0.588, 0.577));  // from the least to the most that comes about
 }
+// A head for each cell, some smaller than others: how high it stands, one at a cell's point and falling as a parabola, where
+// it is higher than all others; and the way to that point, in cells.
+float4 heads(uint3 at) {
+    const float3 q = (float3(at) + 0.5) * (float(CLOUD_HEADS) / float(CLOUD_TILE));
+    const int3 of = int3(floor(q));
+    float4 best = float4(0);
+    for (int n = 0; n < 27; ++n) {
+        const int3 k = of + int3(n % 3, n / 3 % 3, n / 9) - 1;
+        const uint3 w = uint3((k + int(CLOUD_HEADS)) % int(CLOUD_HEADS));
+        const float3 d = float3(k) + float3(unit(hash(w, 31u)), unit(hash(w, 108u)), unit(hash(w, 1022u))) - q;
+        const float high = 1.0 - 0.45 * unit(hash(w, 555u)) - dot(d, d);
+        if (high > best.x) best = float4(high, d);
+    }
+    return float4(best.x, best.yzw * 0.5 + 0.5);
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csCloudNoise(uint3 t : SV_DispatchThreadID) {
-    const uint2 slice = t.xy / CLOUD_RIM, in = (t.xy % CLOUD_RIM + CLOUD_TILE - 1u) % CLOUD_TILE;
+    const bool second = t.y >= CLOUD_ROWS;
+    const uint2 from = uint2(t.x, second ? t.y - CLOUD_ROWS : t.y), slice = from / CLOUD_RIM, in = (from % CLOUD_RIM + CLOUD_TILE - 1u) % CLOUD_TILE;
     const uint z = slice.y * CLOUD_TILES_ACROSS + slice.x;
     if (slice.x >= CLOUD_TILES_ACROSS || z >= CLOUD_TILE) return;
-    g.noise.Store(t.xy, float4(billows(uint3(in, z)), billows(uint3(in, (z + 1u) % CLOUD_TILE))));
+    g.noise.Store(t.xy, second ? heads(uint3(in, z)) : float4(billows(uint3(in, z)), billows(uint3(in, (z + 1u) % CLOUD_TILE))));
 }
 
 // What the light of a sun sends toward the eye from a place, for each unit of optical depth there: having come through so much

@@ -809,7 +809,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (a.cloud && (a.cloud->balls.empty() || !std::ranges::all_of(a.cloud->balls, [](const Cloud::Ball& b) { return b.radius > 0 && std::isfinite(b.radius) && std::isfinite(b.at[0] + b.at[1] + b.at[2]); })))
         in.fail(at + ".cloud", "a cloud is made of balls that have a size");
       const auto share = [](float x) { return x >= 0 && x <= 1; };
-      if (a.cloud && !(a.cloud->billow >= 0 && std::isfinite(a.cloud->billow) && a.cloud->lump >= 0 && std::isfinite(a.cloud->lump) && (a.cloud->lump == 0 || a.cloud->billow > 0) && share(a.cloud->torn) &&
+      if (a.cloud && !(a.cloud->billow >= 0 && std::isfinite(a.cloud->billow) && a.cloud->lump >= 0 && std::isfinite(a.cloud->lump) && (a.cloud->lump == 0 || a.cloud->billow > 0) && a.cloud->soft >= 0 && std::isfinite(a.cloud->soft) && share(a.cloud->torn) &&
                        std::ranges::all_of(a.cloud->balls, [&](const Cloud::Ball& b) { return b.flat > 0 && std::isfinite(b.flat) && share(b.torn) && share(b.thin) && share(b.sheet) && b.lumps >= 0 && std::isfinite(b.lumps); })))
         in.fail(at + ".cloud", "its billows or lumps are of no size, or a share of a ball's is outside 0 to 1");
       if (a.cloud && !((a.shape[0] == 1 || a.shape[0] == 2 || a.shape[0] == 4) && a.shape[1] > 0 && a.shape[1] <= 1)) in.fail(at + ".shape", "each line of sight stands for 1, 2 or 4 pixels a side, and it shows by a share above 0 and up to 1");

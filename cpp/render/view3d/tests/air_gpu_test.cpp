@@ -539,6 +539,7 @@ struct CloudShot {
   scene::Vec3 sun{}, overhead{}, horizon{}, ground{}, background{};
   U width = 160, height = 90;
   float divide = 1;
+  bool light = false;  // it sends light, which the look develops, and is no colour as shown
 };
 std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
   const auto unit = [](D3 v) { return 1 / std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * v; };
@@ -560,7 +561,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
   auto cloud = std::make_shared<scene::Cloud>(s.cloud);
   cloud->hash = scene::cloud_hash(*cloud);
   scene::Pose at = placed({}, {1, 1, 1});
-  scene::Density d = density(Kind::Cloud, true, kShown, s.colour, s.amount, at, s.divide);
+  scene::Density d = density(Kind::Cloud, true, s.light ? kScene : kShown, s.colour, s.amount, at, s.divide);
   d.cloud = cloud, d.lit = true;
   b.density(d);
   b.origin({s.eye[0], s.eye[1], s.eye[2]});
@@ -608,6 +609,33 @@ TEST(AirGpu, NobodySeesAWhiteCloudInAnEvenSky) {
   }
   std::printf("[air] a white cloud in an even sky: rms %.2f of 255, at most %.1f\n", std::sqrt(sum / double(got.size() / 4)), most);
   EXPECT_LT(std::sqrt(sum / double(got.size() / 4)), 1.5);
+  EXPECT_LT(most, 8);
+}
+// The page behind a cloud is a colour as it is shown, and what of it is thrown forward through the cloud goes through the look
+// with the cloud's own light: under a sky of the light that the look shows as the page's colour nobody sees the cloud either.
+TEST(AirGpu, ThroughACloudsEdgeThePageKeepsItsColour) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.cloud.balls = {{{0, 0, .1f}, 1}, {{-1.15f, .1f, -.1f}, .75f}, {{1.1f, -.1f, -.05f}, .8f}, {{.35f, -.3f, .75f}, .7f}};
+  s.cloud.billow = .45f, s.cloud.floor = -.55f, s.amount = 6, s.light = true;
+  s.eye = {0, -9, .3}, s.look = {0, 0, .2}, s.fov = .45;
+  const std::array<int, 3> page{0x5b, 0x86, 0xbb};
+  scene::Vec3 shown{};
+  for (std::size_t c = 0; c < 3; ++c) s.background[c] = float(page[c]) / 255, shown[c] = float(linear(page[c] / 255.));
+  s.overhead = s.horizon = s.ground = light_shown_as(3, shown);
+  std::vector<std::uint8_t> got;
+  ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height, .transform = {}}, got));
+  double sum = 0, most = 0;
+  for (std::size_t i = 0; i < got.size(); i += 4)
+    for (std::size_t c = 0; c < 3; ++c) {
+      const double off = got[i + c] - page[c];
+      sum += off * off, most = std::max(most, std::fabs(off));
+    }
+  std::printf("[air] a cloud before a page of its sky's colour: rms %.2f of 255, at most %.1f\n", std::sqrt(sum / double(3 * got.size() / 4)), most);
+  EXPECT_LT(std::sqrt(sum / double(3 * got.size() / 4)), 1.5);
   EXPECT_LT(most, 8);
 }
 // Scenes of the study (docs/doperpowers/ledgers/2026-12-25-clouds), for a look and its numbers: PLD_CLOUD_SCENES names their files.

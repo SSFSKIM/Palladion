@@ -1,8 +1,8 @@
 // The forms of a frame's clouds (cloud.slang), from the balls that they are made of: a dispatch for each cloud, a group for each
 // block of 8 x 8 x 8 cells, which first finds the balls that say anything about it.
 //
-// The surface is the balls' common one, moved in and out by lumps whose sizes go on from the balls' to the billows' (the noise's
-// first look, a few times larger than the walk's); less where it faces down and where it has stopped growing, which the same
+// The surface is the balls' common one with heads on it (cloudGrow), the largest a lump wide, on those others half as wide, and
+// so on down to twice a billow, from where the walk goes on; lower where it faces down and where it has stopped growing, which
 // noise says, larger still; and cut at one height, a little ragged, with a round rim.
 #include "cloud.slang"
 
@@ -35,7 +35,7 @@ struct Push {
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
-static const float kOut = 0.12, kMove = 1.3, kNear = 0.3;  // of a lump: how far out, how much in all; and over what way balls share a place
+static const float kNear = 0.3, kRise = 0.5, kTear = 1.3;  // over what part of a lump balls share a place; of a head's height, where the surface was; and how deep it is torn, in lumps
 static const uint kBlock = 8u, kThreads = kBlock * kBlock * kBlock, kMost = 1024u;
 groupshared uint gsCount;
 groupshared uint gsList[kMost];
@@ -110,11 +110,9 @@ Cell soft(float3 p, uint many) {  // a cloud of soft balls, which fill each othe
 Cell made(Form h, float3 p, Said o, float3 moved) {
     float under = -o.common, torn = o.lumpsTorn.y, base = p.z - h.floor;
     if (h.lump > 0.0) {
-        if (under > -0.2 * h.lump) {  // else no lump comes as far
+        if (under > -h.lump) {  // else no head comes as far
             const float tile = 0.25 / h.lump, high = saturate(base / h.high);
-            // Lumps stand on the balls' surface: a place asks for the one that is over it, or below, there. So each goes straight
-            // in as deep as its furrows are, and none comes off.
-            const float3 at = p + h.low - moved + o.out * (clamp(under, -h.lump, 1.5 * h.lump) * (1.0 - torn)), q = at * tile + h.seed;
+            const float3 at = p + h.low - moved, q = at * tile + h.seed;
             const float2 wide = cloudBillows(g.noise, g.linear, q * 0.21 + float3(0.3, 0.6, 0.1));
             const float grows = saturate(1.5 * wide.x - 0.3 + 0.5 * (high - 0.5) + 0.3 * o.out.z);
             torn = saturate(torn + h.torn * smoothstep(0.65, 0.2, grows) * smoothstep(0.75, 0.25, high) * (1.0 - o.sheet));
@@ -124,7 +122,12 @@ Cell made(Form h, float3 p, Said o, float3 moved) {
                 a = lerp(a, cloudBillows(g.noise, g.linear, drawn * (1.6 * tile) + float3(0.4, 0.2, 0.9) + h.seed), o.sheet);
             }
             const float much = o.lumpsTorn.x * lerp(0.35, 1.0, smoothstep(-0.6, 0.2, o.out.z)) * lerp(0.6, 1.1, grows);
-            under += (kOut - lerp(1.0 - a.x, a.y, torn)) * kMove * h.lump * much;
+            const float3 drawn = float3(h.wind, 0.0) * sqrt(0.85 * o.sheet);
+            float3 out = normalize(o.out);
+            float size = h.lump;
+            for (uint k = 0u; size > 1.5 * h.billow; ++k, size *= 0.5)
+                cloudGrow(g.noise, g.linear, at + h.seed * (size * float(CLOUD_HEADS)), under, out, size, kHigh * much * (1.0 - torn), kRise, 1.0, drawn, k);
+            under += 0.5 * h.billow - a.y * torn * kTear * h.lump * much;  // the walk's heads take away
             const float rim = 0.35 * h.lump;
             base = 1.4 * base + ((a.y - 0.5) + (wide.y - 0.5)) * 0.5 * h.lump;
             const float meet = max(rim - abs(under - base), 0.0) / rim;
@@ -133,8 +136,8 @@ Cell made(Form h, float3 p, Said o, float3 moved) {
     } else {
         under = min(under, base);
     }
-    // Outside, a way that is safe to go: between two lumps they are nearer than their tops are high.
-    if (under <= 0.0) under = min(0.4 * under, -(o.away - 0.45 * h.lump - 1.0) / kFree);
+    // Outside, a way that is safe to go: between two heads they are nearer than their tops are high.
+    if (under <= 0.0) under = min(0.4 * under, -(o.away - 0.75 * h.lump - 1.0) / kFree);
     return {under / h.billow, uint(saturate(torn) * 65535.0 + 0.5) | uint(sqrt(saturate(o.thin)) * 65535.0 + 0.5) << 16u};
 }
 Came cameAt(uint n, float3 f) {

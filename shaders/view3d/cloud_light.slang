@@ -102,14 +102,14 @@ float3 skyAt(float3 d) { return g.head->lamps.sky(d); }
 void csThick(uint3 t : SV_DispatchThreadID) {
     const Cloud c = clouds()[g.cloud];
     if (any(t >= c.lit)) return;
-    const float wide = litCell(c), fine = cloudFine(c, 0.5 * wide);
-    const float2 middle = shapes().look(c, shapePlace(c, float3(t) + 0.5), fine);
+    const float wide = litCell(c);
+    const float2 middle = shapes().look(c, shapePlace(c, float3(t) + 0.5), 0.5 * wide);
     float sum = 8.0 * middle.x;
     if (middle.y < 0.87 * wide) {
         sum = 0.0;
         for (uint k = 0u; k < 8u; ++k) {
             const float3 at = shapePlace(c, float3(t) + 0.25 + 0.5 * float3(uint3(k & 1u, k >> 1u & 1u, k >> 2u)));
-            if (all(at > 0.0) && all(at < float3(c.cells))) sum += shapes().look(c, at, fine).x;
+            if (all(at > 0.0) && all(at < float3(c.cells))) sum += shapes().look(c, at, 0.5 * wide).x;
         }
     }
     g.work[cell(c.lit, t)] = sum / 8.0;

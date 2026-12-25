@@ -356,6 +356,55 @@ U air_look(const scene::FrameDescription& d, std::string_view asked) {
   return look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3;
 }
 
+namespace {
+V3 developed(U by, V3 c) {  // developed.slang's, of linear sRGB
+  for (double& x : c) x = std::max(x, 0.);
+  if (by == 1) {
+    const double x = std::min({c[0], c[1], c[2]}), off = x < .08 ? x - 6.25 * x * x : .04;
+    for (double& v : c) v -= off;
+    const double peak = std::max({c[0], c[1], c[2]}), start = .8 - .04, d = 1 - start;
+    if (peak >= start) {
+      const double shown = 1 - d * d / (peak + d - start), grey = 1 - 1 / (.15 * (peak - shown) + 1);
+      for (double& v : c) v = std::lerp(v * (shown / peak), shown, grey);
+    }
+    return c;
+  }
+  using M = std::array<double, 9>;
+  constexpr M kIn{.544814746, .373787398, .0813978551, .140416948, .754137555, .105445497, .0888104196, .178871756, .732317824},
+      kOut{1.12710058, -.110606643, -.0164939387, -.141329763, 1.1578237, -.0164939387, -.141329763, -.110606643, 1.25193641},
+      kFilmOut{1.29171069, -.259251839, -.0324588477, -.205037121, 1.23749597, -.0324588477, -.205037121, -.259251839, 1.46428896},
+      kBack{1.660491, -.587641139, -.0728498633, -.124550475, 1.1328999, -.0083494226, -.0181507634, -.100578898, 1.11872966};
+  const auto through = [](const M& m, const V3& v) { return V3{m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]}; };
+  const bool film = by == 3;
+  c = through(kIn, c);
+  for (double& v : c) {
+    const double x = std::clamp((std::log2(std::max(v, 1e-10)) - (film ? -12.969008 : -12.47393)) / 16.499999, 0., 1.);
+    double y = 0;
+    for (const double k : {-17.86, 78.01, -126.7, 92.06, -28.72, 4.361, -.1718, .002857}) y = y * x + k;
+    v = film ? std::pow(std::max(y, 0.), 1.2) : y;
+  }
+  c = through(film ? kFilmOut : kOut, c);
+  for (double& v : c) v = std::pow(std::max(v, 0.), 2.2);
+  c = through(kBack, c);
+  for (double& v : c) v = std::clamp(v, 0., 1.);
+  return c;
+}
+}  // namespace
+std::array<float, 3> light_shown_as(U look, std::array<float, 3> shown) {
+  V3 c{shown[0], shown[1], shown[2]};
+  if (look) {
+    // Some of it, more where too little of a colour comes out, and less where too much. A colour that no light gives, as a
+    // saturated red after AgX, gets the nearest that this finds.
+    for (double& v : c) v = std::max(v, 1e-4);
+    for (int k = 0; k < 40; ++k) {
+      const V3 now = developed(look, c);
+      for (std::size_t n = 0; n < 3; ++n) c[n] *= std::clamp(std::pow((shown[n] + 1e-3) / (now[n] + 1e-3), .8), .25, 4.);
+    }
+  }
+  c = ir::to_light(c);
+  return {float(c[0]), float(c[1]), float(c[2])};
+}
+
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {
   const auto n = d.scene3 ? layers_of(*d.scene3) : 0;
   if (!n) return 0;

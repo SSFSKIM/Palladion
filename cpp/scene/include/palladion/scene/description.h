@@ -545,24 +545,26 @@ struct Card {
 };
 
 /// What a cloud is made of, in a space of its own: balls. Without billows each is (1 - r^2)^2 thick, and they add up to no
-/// more than one where they lie in each other. With them the balls give the cloud's common surface alone. Lumps, whose
-/// sizes go on from the balls' to the billows', move that in and out, once for its form (shaders/view3d/cloud_shape.slang),
-/// and billows are eaten into it where it is seen (cloud.slang): a cloud needs every size between its own and a droplet's.
+/// more than one where they lie in each other. With them the balls give the cloud's common surface alone. Round heads stand
+/// on that, the largest a lump wide, on those others half as wide, and so on: down to twice a billow once for its form
+/// (shaders/view3d/cloud_shape.slang), and from a billow on where it is seen (cloud.slang). A cloud needs every size between
+/// its own and a droplet's.
 struct Cloud {
   struct Ball {
     std::array<float, 3> at{};
     float radius = 0;
     float flat = 1;   // how high it is, of how wide
-    float lumps = 1;  // how much of the lumps moves its surface
+    float lumps = 1;  // how high the heads on it are, of as high as they may be
     float torn = 0;   // 0: round heads, 1: torn threads
     float thin = 1;   // how thick its mist is, of `Density::amount`
-    float sheet = 0;  // 1: its lumps are drawn out along the wind
-    std::array<float, 3> moved{};  // with `ages`: how far it is from where the full-grown cloud has it. Its lumps and billows come with it
+    float sheet = 0;  // 1: its heads are drawn out along the wind
+    std::array<float, 3> moved{};  // with `ages`: how far it is from where the full-grown cloud has it. Its heads come with it
     bool operator==(const Ball&) const = default;
   };
   std::vector<Ball> balls;
-  float billow = 0;  // how large the largest billows are, in that space; 0: none
-  float lump = 0;    // and the largest lumps of its form, about five times as large; 0: none, its form is the balls' own
+  float billow = 0;  // how wide the largest heads are that its form hasn't, in that space; 0: it has none, nor a surface
+  float lump = 0;    // and the largest heads of its form, as many times twice as wide as wanted; 0: none, its form is the balls' own
+  float soft = 0;    // over what depth it comes to its whole thickness, with billows; the least is a tenth of a billow
   float torn = 0;    // how much of what has stopped growing, low on its sides, is torn; with lumps
   float floor = -std::numeric_limits<float>::infinity();  // where all of it ends below, with billows
   std::array<float, 2> wind{1, 0};  // where it blows to, level, a unit long
@@ -573,9 +575,9 @@ struct Cloud {
   std::array<float, 3> low{}, high{};
   Hash hash;  // cloud_hash's
   /// How far from a ball's middle, level and up, there may be anything of the cloud for its sake: where balls meet they run
-  /// into each other, and lumps move the surface out.
+  /// into each other, and heads stand out.
   std::array<double, 2> reach(const Ball& b) const {
-    const double more = lump > 0 ? (.45 + .25 * (1 - b.sheet)) * lump : billow > 0 ? .1 * b.radius : 0;
+    const double more = lump > 0 ? (.6 + .25 * (1 - b.sheet)) * lump : billow > 0 ? .1 * b.radius : 0;
     return {b.radius + more, b.radius * double(b.flat) + more};
   }
 };

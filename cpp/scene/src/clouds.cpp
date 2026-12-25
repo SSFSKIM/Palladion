@@ -82,14 +82,14 @@ struct Builder {
     return Life::of(age, born, full, frays, frays + lasts);
   }
 
-  /// A stack of balls that rises from `at` to `top`, and leans, with bulges on it; widest above its middle, and round at its top. Younger, it is as far
-  /// below as its head still has to come, and stands in the base; older, it is drawn out.
+  /// A stack of balls that rises from `at` to `top`, and leans, with bulges on it; its head is round and a little wider than what bears it.
+  /// Younger, it is as far below as its head still has to come, and stands in the base; older, it is drawn out.
   void turret(V at, float radius, float top, V lean, int bulges, float least, const Life& l) {
     const auto up = [&](float z) { return (l.high - 1) * top * (l.high < 1 ? 1 : (z - at.z) / std::max(top - at.z, 1e-6f)); };
     float z = at.z + .25f * radius;
     V side{};
     for (bool last = false; !last;) {
-      const float k = unit((z - at.z) / std::max(top - at.z, 1e-6f)), now = radius * (.85f + .3f * std::sin(2.6f * k) - .3f * smooth(.6f, 1, k)) * lot(.85f, 1.1f);
+      const float k = unit((z - at.z) / std::max(top - at.z, 1e-6f)), now = radius * (.9f + .1f * std::sin(5 * k) + .2f * smooth(.5f, .9f, k)) * lot(.85f, 1.1f);
       last = z + now >= top * .97f;
       if (last) z = std::max(at.z + .1f * now, top - now);
       const V middle = V{at.x, at.y, z} + side + lean * (z - at.z), moved = (V{0, 0, 1} + lean) * up(z), stands = V{at.x, at.y, z} + side * l.wide + lean * (z - at.z) + moved;
@@ -124,16 +124,21 @@ void fair(Builder& b, float wide, float high) {
 Life towering(Builder& b, float wide, float high, V lean, float slim) {
   b.turn(b.lot(.6f, .9f));
   lean = lean + V{b.lot(-.12f, .12f), b.lot(-.08f, .08f), 0};
-  constexpr int kTurrets = 13, kFeet = 16;
+  constexpr int kTowers = 3, kTurrets = 14, kFeet = 14;
   const Life tallest = b.life(.1f, .15f);
-  for (int k = 0; k < kTurrets; ++k) {  // the tallest about its middle
-    const float angle = 2.39996f * float(k) + b.lot(0, .7f), far = std::sqrt(float(k) / float(kTurrets)) * b.lot(.85f, 1.1f);
-    const float radius = wide * mix(.23f, .11f, far) * b.lot(.85f, 1.15f), top = high * (k == 0 ? 1 : b.lot(.6f, .97f) * (1 - .7f * std::pow(far, 1.3f)));
+  // Three towers, each lower than the one before and apart from it, out of a crowd of turrets that comes half as high.
+  const float first = b.lot(0, 2 * kPi), hand = b.lot(0, 1) < .5f ? -1.f : 1.f;
+  for (int k = 0; k < kTurrets; ++k) {
+    const float among = float(k - kTowers) / float(kTurrets - kTowers), by_lot = b.lot(-1, 1);
+    const float angle = k < kTowers ? first + hand * (2.2f * float(k) + .4f * by_lot) : 2.39996f * float(k) + .35f * by_lot;
+    const float far = k == 0 ? b.lot(.1f, .3f) : k < kTowers ? b.lot(.5f, .8f) : std::sqrt(among) * b.lot(.85f, 1.1f);
+    const float radius = wide * (k < kTowers ? .2f - .02f * float(k) : mix(.19f, .11f, far)) * b.lot(.88f, 1.14f);
+    const float top = high * (k == 0 ? 1 : k == 1 ? b.lot(.62f, .88f) : k == 2 ? b.lot(.45f, .72f) : b.lot(.3f, .62f) * (1 - .45f * far * far));
     b.turret(b.round(angle, far * slim * (.5f * wide - .8f * radius)), std::min(radius, .7f * top), top, lean, 8, .2f, k == 0 ? tallest : b.life(0, .5f));
   }
-  for (int k = 0; k < kFeet; ++k) {  // a foot wider than what stands on it: low, flat, ragged at its rim
-    const float angle = 2 * kPi * (float(k) + b.lot(0, .8f)) / float(kFeet), far = b.lot(.26f, .46f), radius = wide * b.lot(.09f, .15f) * (1.25f - far);
-    const float up = .05f * high * b.lot(.2f, .6f), flat = b.lot(.4f, .7f), torn = b.lot(0, .55f);
+  for (int k = 0; k < kFeet; ++k) {  // its foot is flat, and ragged at the rim
+    const float angle = 2 * kPi * (float(k) + b.lot(0, .8f)) / float(kFeet), far = b.lot(.2f, .4f), radius = wide * b.lot(.09f, .14f);
+    const float up = .05f * high * b.lot(.2f, 1), flat = b.lot(.5f, .8f), torn = b.lot(0, .55f);
     b.ball(b.life(0, .4f), b.round(angle, far * wide) + V{0, 0, up}, radius, flat, 1, torn);
   }
   return tallest;
@@ -152,10 +157,10 @@ void storm(Builder& b, float wide, float high, std::array<float, 2> way) {
     b.ball(tower, head + V{x * wide, y * wide, high * up - .6f * radius} + risen, radius, 1, 1, 0, 1, 0, risen);
   }
   const float length = wide * lot(1.3f, 1.9f), fan = lot(.3f, .5f), wave = lot(0, 2 * kPi);
-  constexpr int kRim = 34, kSheet = 170, kBags = 24;
-  // Half as thick as this at each place down the wind: a wedge, as thick at the tower as that is wide, flat above.
-  const float deep = high * lot(.07f, .11f);
-  const auto half = [&](float on) { return mix(deep, .012f * high, std::pow(on, .65f)); };
+  constexpr int kRim = 34, kSheet = 170;
+  // Half as thick as this at each place down the wind: a wedge, thickest at the tower, flat above.
+  const float deep = high * lot(.11f, .16f);
+  const auto half = [&](float on) { return mix(deep, .012f * high, std::pow(on, .7f)); };
   constexpr float kTop = .975f;
   for (int k = 0; k < 2 * kRim; ++k) {  // against the wind and to its sides the sheet has a thick, lumpy rim
     const float t = kPi * (.45f + 1.1f * (float(k / 2) + lot(0, 1)) / float(kRim)), far = wide * lot(.24f, .42f) * (1 + .15f * std::sin(3 * t + wave));
@@ -172,12 +177,6 @@ void storm(Builder& b, float wide, float high, std::array<float, 2> way) {
     b.ball(ice, head + out * on_way + wind * (-.1f * wide) + V{0, 0, up}, radius, tall / radius, mix(.6f, .25f, unit(3 * on)), mix(0, .9f, unit(1.4f * on + .5f * (std::abs(over) - .6f))),
            mix(.8f, .06f, thick), unit(4 * on), out * (on_way - 1));
   }
-  const bool bags = lot(0, 1) < .3f;
-  for (int k = 0; k < kBags && bags; ++k) {  // under some hang bags
-    const float on = lot(.1f, .55f), over = lot(-.7f, .7f), radius = wide * lot(.025f, .05f) * (1 - .5f * on);
-    const V out = wind * (length * on) + side * (over * wide * (.3f + fan * on));
-    b.ball(ice, head + out * on_way + V{0, 0, high * kTop - 2 * half(on) * (1 - .5f * over * over)}, radius, .7f, .4f, .1f, mix(.6f, .15f, on), 0, out * (on_way - 1));
-  }
 }
 }  // namespace
 
@@ -189,11 +188,11 @@ NamedCloud made(const CloudWords& w, float age) {
   Builder b{c, Lot(which), Lot(which ^ 0x6c69766573ull), age};
   c.floor = 0, c.torn = .8f, c.wind = w.wind;
   for (float& x : c.seed) x = b.lot(0, 1);
-  // Of its width; and of a billow, an optical depth. The denser, the harder and whiter are the smallest heads: light goes in
-  // for about six before it is thrown any way, and what is thinner than that it goes through.
+  // Of its width. Through a droplet's cloud one sees some twenty metres: that is much of a heap a kilometre wide, whose edges
+  // are soft and whose small heads the light goes through, and nothing of a mountain of cloud, which looks hard and white.
   const bool fair_one = w.kind == CloudWords::Kind::Cumulus;
-  c.lump = (fair_one ? .16f : .1f) * w.width, c.billow = c.lump / 5;
-  out.amount = (fair_one ? 48.f : w.kind == CloudWords::Kind::Congestus ? 36.f : 28.f) / c.billow;
+  c.lump = (fair_one ? .16f : .1f) * w.width, c.billow = c.lump / 8, c.soft = (fair_one ? .12f : .06f) * c.lump;
+  out.amount = (fair_one ? 250.f : w.kind == CloudWords::Kind::Congestus ? 1000.f : 1400.f) / w.width;
   switch (w.kind) {
     case CloudWords::Kind::Cumulus: fair(b, w.width, w.height); break;
     case CloudWords::Kind::Congestus: towering(b, w.width, w.height, {}, 1); break;
