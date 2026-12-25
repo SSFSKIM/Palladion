@@ -701,7 +701,7 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
         if (!again) {
             openAround(at - gone * farther);
             from = 2u;
-        } else if (lookUnder(at, gone, farther, under)) {
+        } else if (lookUnder(at, gone, farther, under) && !(comes && behind(under.near, near))) {  // a thing that hides a part of itself isn't there at all
             from = 2u;
             return under;
         }

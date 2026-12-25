@@ -36,12 +36,12 @@ void pick(uint i, bool ours, float value) {
 // Whether the pixel is in a row or a column of a few that move together, with others at both ends that go elsewhere: part of
 // a wire, a blade or a small thing, or of a gap between two. A lookup at moments that lie `most` px apart passes over some of
 // those altogether, one that is wider is seen at one of them at least. What goes on past the tile's border is taken for one
-// where the tile has no more than a pixel of it.
+// where the tile has no more than a pixel of it, two rows or columns on as well: a slanting edge has that at its corner.
 bool narrow(uint i, float most, float tolerance) {
     const float2 v = unpacked(sharedMotion[i]);
     const int far = int(most) + 1;
     for (uint axis = 0; axis < 2u; ++axis) {
-        const int at = int(axis == 0u ? i & 15u : i >> 4u), stride = axis == 0u ? 1 : 16;
+        const int at = int(axis == 0u ? i & 15u : i >> 4u), stride = axis == 0u ? 1 : 16, row = int(axis == 0u ? i >> 4u : i & 15u);
         int ends = 0, wide = -1;
         bool past = false;
         for (int side = -1; side <= 1; side += 2) {
@@ -51,7 +51,14 @@ bool narrow(uint i, float most, float tolerance) {
             ++ends, wide += k;
             past = past || at + side * k < 0 || at + side * k >= 16;
         }
-        if (ends == 2 && float(wide) <= (past ? 1.0 : most)) return true;
+        if (ends != 2 || float(wide) > (past ? 1.0 : most)) continue;
+        bool goesOn = true;
+        for (int side = -2; past && side <= 2; side += 4)
+            if (row + side >= 0 && row + side < 16) {
+                const int on = int(i) + side * (17 - stride);
+                goesOn = goesOn && distance(v, unpacked(sharedMotion[on])) <= tolerance && distance(v, unpacked(sharedMotion[on + (at == 0 ? stride : -stride)])) > tolerance;
+            }
+        if (goesOn) return true;
     }
     return false;
 }
