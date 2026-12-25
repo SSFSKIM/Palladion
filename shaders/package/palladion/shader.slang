@@ -486,6 +486,11 @@ public struct MaterialPoint {
 }
 static const float kRoundingOfMap = 0.014;
 
+// For the engine: whether code that has run gave an opacity. Code that never does leaves nothing of this behind, and so the build
+// finds out which materials can let light through.
+static bool gGaveOpacity = false;
+public bool gaveOpacity() { return gGaveOpacity; }
+
 // How a surface scatters light and what it emits. Made by metalRough and changed by the functions of its own, whose
 // arguments are held to what each can mean; what it holds is the engine's.
 public struct Material {
@@ -532,6 +537,7 @@ public struct Material {
     public Material withOpacity(float share) {
         Material m = this;
         m.share = saturate(share);
+        gGaveOpacity = true;
         return m;
     }
 
@@ -543,15 +549,14 @@ public struct Material {
         return m;
     }
 
-    // For the engine: the 16 bytes a surface's material is handed on in, `exposure` times its radiance. `one` is 1, and the
-    // compiler can drop it where no opacity below 1 can come: so the build finds out which materials let light through.
-    public uint4 packed(float exposure, uint one = 1u) {
-        if (alone) return packedLight(radiance * exposure, share, one);
+    // For the engine: the 16 bytes a surface's material is handed on in, `exposure` times its radiance.
+    public uint4 packed(float exposure) {
+        if (alone) return packedLight(radiance * exposure, share);
         const uint3 b = uint3(sqrt(base) * 1023.0 + 0.5);
         const uint4 u = uint4(float4(metal, roughness, bends ? sqrt(saturate(bent.spread)) : 0.0, open) * 255.0 + 0.5);
         const uint flags = bends ? kBends : 0u;
         uint last = bends ? octahedral(bent.direction, kHalfFine) : 0u;
-        if (share < 1.0) last = one << 31 | (bends ? octahedral(bent.direction, kHalfCoarse) | uint(share * 127.0 + 0.5) << 24 : uint(share * 65535.0 + 0.5));
+        if (share < 1.0) last = 1u << 31 | (bends ? octahedral(bent.direction, kHalfCoarse) | uint(share * 127.0 + 0.5) << 24 : uint(share * 65535.0 + 0.5));
         return uint4(b.x | b.y << 10 | b.z << 20 | flags << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24, sharedExponent(radiance * exposure), last);
     }
 }
@@ -668,12 +673,13 @@ public struct Answer {
     public Answer withOpacity(float share) {
         Answer a = this;
         a.share = saturate(share);
+        gGaveOpacity = true;
         return a;
     }
 
-    // For the engine: the 16 bytes that it is handed on in; `one` as for a Material.
-    public uint4 packed(float exposure, uint one = 1u) {
-        return light ? packedLight(colour * exposure, share, one) : packedShown(colour, share, one);
+    // For the engine: the 16 bytes that it is handed on in.
+    public uint4 packed(float exposure) {
+        return light ? packedLight(colour * exposure, share) : packedShown(colour, share);
     }
 }
 // A linear colour as the picture is to show it: no look and no exposure changes it, as they change none of a drawing. Brighter
@@ -712,15 +718,15 @@ public interface IPaintedSurface {
 static const uint kBends = 1u, kAlone = 2u, kShown = 3u;
 static const float kHalfFine = 16382.0, kHalfCoarse = 4094.0;  // even counts of steps, so that an axis is exact
 // A record of light alone, pre-exposed: the shared exponent of the others has too few steps for a dark part beside a bright one.
-uint4 packedAlone(uint kind, float3 v, float share, uint one) {
+uint4 packedAlone(uint kind, float3 v, float share) {
     const float3 held = clamp(v, 0.0, 65504.0);
     uint first = kind << 30;
-    if (share < 1.0) first |= one << 29 | uint(share * 65535.0 + 0.5);
+    if (share < 1.0) first |= 1u << 29 | uint(share * 65535.0 + 0.5);
     return uint4(first, asuint(held.r), asuint(held.g), asuint(held.b));
 }
-uint4 packedLight(float3 light, float share, uint one) { return packedAlone(kAlone, light, share, one); }
+uint4 packedLight(float3 light, float share) { return packedAlone(kAlone, light, share); }
 // And of a display-linear colour that no look touches.
-uint4 packedShown(float3 colour, float share, uint one) { return packedAlone(kShown, colour, share, one); }
+uint4 packedShown(float3 colour, float share) { return packedAlone(kShown, colour, share); }
 public struct MaterialRecord {
     public float3 base;
     public float metal, roughness;

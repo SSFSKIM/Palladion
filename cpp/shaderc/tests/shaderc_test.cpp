@@ -718,7 +718,7 @@ TEST(Shaderc, TheBuildFindsWhichMaterialsLetLightThrough) {
   };
   EXPECT_EQ(of(painted("return shown(p.x);", "0")), 0u);
   EXPECT_EQ(of(painted("Answer a = shown(p.x); if (at.front) a = asLight(light.together.value); return a;", "0")), 0u);
-  EXPECT_EQ(of(painted("return shown(p.x).withOpacity(1.0);", "0")), 0u);
+  EXPECT_EQ(of(painted("Answer a = shown(0.0); for (uint k = 0u; k < 4u; ++k) if (at.own.x > float(k)) a = shown(p.x); return a;", "0")), 0u);
   EXPECT_EQ(of(painted("return shown(p.x).withOpacity(p.x);", "0")), kLets);
   EXPECT_EQ(of(painted("Answer a = shown(p.x); if (at.front) a = a.withOpacity(0.5); return a;", "0")), kLets);
 }

@@ -62,6 +62,8 @@ std::uint32_t plain_words(const std::vector<std::unique_ptr<wire::FieldT>>& fiel
   return n;
 }
 
+/// In a kernel that has run a surface's shader: only one whose code can give an opacity looks at that word.
+const std::string kAsksOpacity = "    if (gaveOpacity() && pldPush.pldPoint[" + std::to_string(std::uint32_t(kPointOne)) + "] == 0u) pldPush.output[t.xy] = 0u;\n";
 /// A surface's shader on one point.
 std::string examined_surface(const Kernel& k, const std::string& values, const std::string& fill) {
   const bool painted = k.point == kPainted;
@@ -82,7 +84,7 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
     s += std::string("    at.") + part.name + " = " + value(f, "pldPush.pldPoint", at) + ";\n";
     at += part.size;
   }
-  if (!painted) return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at).packed(1.0, pldPush.pldPoint[" + std::to_string(std::uint32_t(kPointOne)) + "]);\n}\n";
+  if (!painted) return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at).packed(1.0);\n" + kAsksOpacity + "}\n";
   s += "    Arriving light;\n";
   at = kPointWords;
   const auto part = [&](const std::string& to, const auto& x) {
@@ -95,7 +97,7 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
   for (std::uint32_t l = 0; l < kMostLamps; ++l)
     for (const auto& x : kLampParts) part("lamps[" + std::to_string(l) + "].", x);
   for (const auto& x : kArrivingParts) part("", x);
-  return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at, light).packed(1.0, pldPush.pldPoint[" + std::to_string(std::uint32_t(kPointOne)) + "]);\n}\n";
+  return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at, light).packed(1.0);\n" + kAsksOpacity + "}\n";
 }
 
 /// And on the points of one slab (find_materials.slang), a run of them to a group: `slab` is the slab's record, which is its own
