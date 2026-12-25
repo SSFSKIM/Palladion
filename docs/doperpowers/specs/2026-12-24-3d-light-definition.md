@@ -2,11 +2,13 @@
 
 > The definition that the exact renderer draws ([its plan](../plans/2026-12-24-p1-c9-exact-renderer.md)) and that the engine approximates. Root `I4` states the domains, the pixel, the overlays and the looks; [the 3D light design](2026-12-23-c5-3d-light-design.md) states what an author gets. This page states the integral between them, which until 2026-12-24 stood only in code. Written by `C9`, confirmed and corrected by `3d-light` on 2026-12-24, who owns its content. A line marked *(choice)* is Palladion's and has no outside authority; the rest is standard.
 
-At a point `x` of a surface with shading normal `n`, seen from the direction `v`, the radiance is
+**What defines and what stands in for it (the owner, 2026-12-25).** 3D light is *all the light*: what surfaces, lamps and skies throw on one another, followed to its end (["All the light"](#all-the-light)). (That section leaves the air out so far: there a haze dims nothing and a glow lights nothing on a matte way. Whether it comes in is `3d-light`'s and `C9`'s to settle.) Everything else on this page is a rule by which the engine draws a level in less time: light that arrives once, the fill, the end of a mirrored chain. Each such rule is an approximation of all the light, says what it leaves out, and is judged by how far it lies from it. A rule that is there for the look and not for speed is a *(choice)* and says so. What a new kind of thing does (glass, skin, hair, a cloud) is stated for all the light first, and then for the levels that draw it faster.
+
+**The engine's rule for surfaces.** At a point `x` of a surface with shading normal `n`, seen from the direction `v`, the radiance is
 
 `L(x, v) = emission + Σ lamps and the sky ∫ f(v, l) · light(x, l) · open(x, l) · max(n·l, 0) dl + the fill's part, below`
 
-Light arrives once: no surface lights another *(choice)*. All light is multiplied by the camera's `1 / (1.2 · 2^EV100)` before the look. Everything is in linear light over sRGB's primaries, channel by channel. Camera, surface, blocker and lamp are taken at one instant, and the picture is the mean over the shutter: a moving thing's shadow on a still floor is blurred over all of it.
+Light arrives once: no surface lights another *(for speed; the fill and the kept light of a room stand in for the rest)*. All light is multiplied by the camera's `1 / (1.2 · 2^EV100)` before the look. Everything is in linear light over sRGB's primaries, channel by channel. Camera, surface, blocker and lamp are taken at one instant, and the picture is the mean over the shutter: a moving thing's shadow on a still floor is blurred over all of it.
 
 ## The surface
 

@@ -221,7 +221,7 @@ Per the Frontier rule, this root divides one level into seven children: Phases 1
 
 ### P1: Phase 1 — Studio Visual Core — `decomposing`
 
-- **Purpose:** Deliver the production engine for the daily workload: agent-authored, narrated videos combining Manim-vocabulary mathematics, 2D animation to a cinematic bar, Tier-1 PBR 3D with 2D-in-3D, and conditioned generative cuts, with a fast edit loop and 4K60 masters on macOS Apple Silicon and Linux GPU.
+- **Purpose:** Deliver the production engine for the daily workload: agent-authored, narrated videos combining Manim-vocabulary mathematics, 2D animation to a cinematic bar, 3D to a cinematic and photoreal bar by every form that draws a film in minutes, with 2D-in-3D, and conditioned generative cuts, with a fast edit loop and 4K60 masters on macOS Apple Silicon and Linux GPU.
 - **Acceptance:** the Phase 1 composite's `A1`–`A5`, then promotion of `X1`–`X6`.
 - **Edges:** `blocked-by: —`; `blocks: P2, P3, PC`.
 - **Contracts:** establishes `X1`–`X6` and publishes their first version at Phase 1 close.
@@ -229,8 +229,9 @@ Per the Frontier rule, this root divides one level into seven children: Phases 1
 - **Required:** required for parent acceptance.
 - **Status:** `in-flight` (decomposed in the Phase 1 composite). On 2026-12-11 the owner approved the below-package design (`docs/doperpowers/specs/2026-12-11-below-package-design.md`): Phase 1's unbuilt children are built on its foundation, which enters the Phase 1 composite as a child of its own, `C12`, whose cut the owner approved the same day.
 
-### P2: Phase 2 — Cinematic 3D, Full Audio and Generative Post — `decomposing`
+### P2: Phase 2 — Path-Traced Light, Film-Scale Assets, Full Audio and Generative Post — `decomposing`
 
+- **Where the line to Phase 1 runs** (the owner, 2026-12-25). The phases are divided by what a picture costs and by the size of its assets, not by what it can show. Photoreal and cinematic expression is Phase 1's aim: soft shadows, many lamps, mirrors, water and glass, light thrown back by a room, air, materials, the lens and the finish. This phase has the level where light is followed to its end, which takes hours for a film on one L4 ([study 11](../ledgers/2026-12-25-film-light-study.md)), and assets of film scale. So where the purpose below names something that Phase 1 draws in a faster form, what is meant here is its path-traced or film-scale form. A thin path tracer comes already in Phase 1, to prove that the core carries this level (below-package design, 4.13).
 - **Purpose:** Add Tier-1.5 hybrid ray tracing and Tier-2 wavefront path tracing (ray query, MaterialX OpenPBR code generation, volumes, subsurface, denoising) with the native backends they need, at film scale and with RenderMan XPU as the floor (instancing kept as instancing, compression, texture paging, displacement; hair curves and volumes as primitives; many-light sampling; outputs by light group and class of light path; a denoiser reading declared neighbouring frames), under the quality presets of H4; look and compositing with Nuke and stylized features as the floor (a deterministic compositing graph in the package over render outputs, within `I4`'s products and conversions; non-physical shading and a per-sample hook; lines and strokes as geometry; time stepped per element; plate integration for generated video); lights and cameras as inspectable parameters, with evaluated scene data exposed and cheap variants (H2); VFX asset and modelling pipelines (OpenUSD ingest beyond import of meshes, Alembic, OpenVDB, splats, subdivision, CSG, instancing, attributed geometry and procedural operators in code, generated and pre-authored 3D assets pinned by their bytes, rendering deformed geometry and importing skeletons; rig evaluation and deformation are `PC`'s, so that there is one implementation); the full audio engine (mixing, music and effects beyond Phase 1's, ducking, multi-track sync; Phase 1 has a film's music and sound effects placed at events of a scene); post-generation perception passes (matting, monocular depth, optical-flow retiming); baked recurrences, for state carried from frame to frame (fluids, reaction-diffusion, pixel-space trails, GPU physics): state(n) = f(state(n−1), values at step n), produced in order by a daemon job and stored, read by a frame as any stored product, with the product disk cache they need; and zero-copy video I/O if profiling justifies it.
 - **Acceptance:** coarse, refined at dispatch: an agent-authored cinematic 3D, narrated, conditioned scene renders in Tier 2 with crisp in-world math and mixes voice, music and effects natively without breaking Phase 1 packages; and its part of the parent's check 3, the reference shots that turn on rendering, look and assets (the dressed interior and the natural exterior in both treatments, light in participating media, the 3D object locked into a generated cut, the film-scale public set as a check of scale), held to H1–H4 at the presets each backend must reach.
 - **Edges:** `blocked-by: P1`; `blocks: P4`.
@@ -308,7 +309,7 @@ During Phase 1, interfaces evolve on trunk under `I1`–`I6`. At Phase 1 Recompo
 ## Ordering & Dependency Map
 
 ```
-[P1: Studio Visual Core] ──(publishes X1–X6 v1)──────┬──► [P2: Cinematic 3D, Audio, Generative Post] ──► [P4: Frontier Geometry & Optics]
+[P1: Studio Visual Core] ──(publishes X1–X6 v1)──────┬──► [P2: Path-Traced Light, Film Assets, Audio, Post] ──► [P4: Frontier Geometry & Optics]
                                                      ├──► [P3: Physics & Continuum Solvers]
                                                      └──► [PC: Characters] ──► [PA: Acting]
 
