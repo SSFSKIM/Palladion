@@ -23,7 +23,9 @@ A pixel's triangle says roughly where on the surface it looks. From there **the 
 
 **Where.** In `engine.surfaces` (`shaders/view3d/find_surfaces.slang`), which turns the numbers of a pixel's triangles into its surfaces, each with one point and one normal, and stores them for light and shading. So it is asked once for each surface of a pixel, not for each triangle or sample, and what reads u and v (pictures, colours) reads the moved ones. It belongs to the one view in the middle of the shutter (`c12/one-view`), as two views pay twice. How a changing surface moves over the shutter is then the formula at its two ends at the same (u, v), in place of drawing the shape again.
 
-**When it says no.** The line of sight runs along the surface, the place leaves the range, or the hit would move by over a hundredth of its distance. Then the drawn point stays, with the formula's normal at its (u, v). Where two folds lie close the hit may land on the wrong one: 1 to 4 pixels in a thousand, along crests.
+**When it says no.** The line of sight runs along the surface, the place leaves the range or the triangle's neighbourhood in (u, v), the second step doesn't bring it nearer, or the hit would move by over a hundredth of its distance. Then the drawn point stays, with the formula's normal at its (u, v). Where two folds lie close the hit may land on the wrong one: 1 to 4 pixels in a thousand, along crests.
+
+**What a mirrored ray hits** gets the same two steps along that ray, or a sea mirrored in a hull would flicker where the sea itself doesn't.
 
 **Outlines stay the triangles' own,** and so does what hides what. That is why part two still needs a tolerance.
 
