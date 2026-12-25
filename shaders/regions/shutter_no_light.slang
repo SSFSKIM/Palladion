@@ -204,11 +204,7 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
 }
 
 // The picture of a run of steps from their mean, under the overlay: closeRun without a look.
-float3 closeShown(float3 shown, OverlayRec ov) {
-    if (ov.a == 1.0) return srgbDecode(ov.o);
-    if (ov.a == 0.0 && all(ov.o == 0.0)) return shown;
-    return overlayOver(ov.o, ov.a, shown);
-}
+float3 closeShown(float3 shown, OverlayRec ov) { return ov.a == 1.0 ? srgbDecode(ov.o) : underOverlay(shown, ov); }
 float3 shownUnder(Samples c, OverlayRec ov) {
     const float4 q = sampleShares(ov);
     float3 sum = float3(0);
@@ -236,7 +232,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         for (uint k = 1; k < overlays(); ++k) varies = varies || any(overlayOf(k * kOverlays / overlays(), out, extent.x) != raw);
         if (varies) {
             if (!again) list(g.varied, xy);
-            else if (kind != AMONG_CARDS && kind != AMONG_STILL) shadeOver<kind, true>(tile, xy);  // among cards those are csHiddenOverCards'
+            else shadeOver<kind, true>(tile, xy);
             return;
         }
     } else if (g.overlay != nullptr) raw = overlayRecord(g.overlay, (uint4*)g.over, out, extent.x);
