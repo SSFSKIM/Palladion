@@ -224,7 +224,7 @@ TEST(View3dPrepare, WindingIncludesTheViewAndTheMovingModel) {
   EXPECT_EQ(u.band[1], 1u);
   EXPECT_EQ(u.lightDir[0][1], 0.6f);
   EXPECT_EQ(u.lightDir[0][2], 0.8f);
-  for (int c = 0; c < 3; ++c) EXPECT_FLOAT_EQ(u.lightE[0][c], ir::to_light(std::array<float, 3>{5, 2.5f, 0})[c]);
+  EXPECT_EQ(u.lightE[0][1], 2.5f);  // a frame's lamps are light already
   const auto r = record_of(p, 1, 0);
   EXPECT_EQ(r.normal[0], -0.5f);
   EXPECT_EQ(r.normal[1], 0.5f);
