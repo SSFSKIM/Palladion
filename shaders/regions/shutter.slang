@@ -837,15 +837,22 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
     const float2 beside = motionAt<layer>(r, hit.at);
     hit.motion = beside;
     if (layer == 1u) hit.near = nearOf(r, at, hit.at);
+    if (layer == 1u) return hit;
+    // What is seen here goes behind something there, in both views, and at `t` it has come out. It isn't what hides it: its
+    // light is that of the view under it, else its own as it is seen here.
+    const float near = nearAt<layer>(r, at), there = nearAt<layer>(r, hit.at);
+    const bool comes = behind(near, there);
+    if (comes) hit = {at, near, here};
     // More of the object that hides it, which is turning; or what lies behind it, which the layer under it has at the place
     // itself, and which is as far from there as the two have moved apart.
-    Hit under;
-    if (layer == 0u && underThere(again) && abs(f) * distance(beside, here) > g.p->tolerance && behind(nearAt<layer>(r, hit.at), nearAt<layer>(r, at))) {
+    if (underThere(again) && abs(f) * distance(beside, here) > g.p->tolerance && (comes || behind(there, near))) {
+        const float2 farther = comes ? here : beside;
         const float gone = past(g.views[0], t);
+        Hit under;
         if (!again) {
-            openAround(at - gone * beside);
+            openAround(at - gone * farther);
             from = 2u;
-        } else if (lookUnder(at, gone, beside, under)) {
+        } else if (lookUnder(at, gone, farther, under) && !(comes && behind(under.near, near))) {  // a thing that hides a part of itself isn't there at all
             from = 2u;
             return under;
         }
