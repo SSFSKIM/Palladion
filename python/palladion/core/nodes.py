@@ -2167,6 +2167,9 @@ class Surface(Node):
     ("flat" is what a mesh without any is). A mesh keeps its shape: what should bend or grow over time is a
     function that reads time() or a tracker.
 
+    `double_sided`: both its sides are drawn, else the front of its triangles alone. `closed`: they shut a space in, facing
+    out, so where that isn't set, a frame whose camera is in the box round it draws both sides.
+
     `casts_shadows` False: it throws no shadow.
 
     `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
@@ -2189,6 +2192,7 @@ class Surface(Node):
     maps: tuple[SurfaceMap, ...] = ()
     shader: Node | None = None
     cut = 0.0
+    sides_stated = False  # the author said how many sides it has: no look of it changes that
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
     base_color = Prop(P.BaseColor, 3)
@@ -2201,7 +2205,7 @@ class Surface(Node):
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
-                 mesh: tuple | None = None, double_sided: bool = False, color_by: ColorBy | None = None,
+                 mesh: tuple | None = None, double_sided: bool = False, closed: bool = False, color_by: ColorBy | None = None,
                  lines: SurfaceLines | None = None, casts_shadows: bool = True, resolution=None, uvs=None, uvs2=None,
                  tangents=None, values=None, colors=None, **kw):
         if resolution is not None:
@@ -2211,7 +2215,7 @@ class Surface(Node):
             samples = resolution
             _warn_resolution_keyword(f"Surface(resolution={resolution!r})")
         super().__init__(*children, **kw)
-        self.double_sided = bool(double_sided)
+        self.double_sided, self.closed = bool(double_sided), bool(closed)
         self.color_by = color_by
         self.lines = lines
         self.casts_shadows = bool(casts_shadows)

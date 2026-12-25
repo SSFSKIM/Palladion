@@ -463,7 +463,7 @@ struct Draw3 {
   bool vertex_colors = false;    // its mesh has a colour at each vertex, which multiplies base_color; no FrameSnapshot holds one
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
-  bool double_sided = false;
+  bool double_sided = false;     // stated, or the camera is in it (package.fbs Surface.closed)
   bool casts_shadows = false;  // it throws a shadow; never a display-referred draw
   bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
   std::uint32_t entity = 0;
@@ -490,7 +490,8 @@ struct LeafStretch {
 /// Draws that follow one another in a frame, one at least, with what a reader would otherwise walk them
 /// for. It never changes once it is made. Where nothing of its draws changes over a stretch of time,
 /// every frame there has the same run, whatever its camera does (the plan's D21), so what a reader makes
-/// of one can be kept by its hash. Where something does, it is the frame's own. Which objects go
+/// of one can be kept by its hash; but where the camera is in what shuts a space in (package.fbs Surface.closed), one with
+/// that drawn from both sides, the same in every frame with the camera in the same things. Where something does, it is the frame's own. Which objects go
 /// together follows from the package alone and never from the frame: one that starts or stops moving,
 /// or shows or hides, changes its own run and no other. No frame's hash tells how its draws stand in
 /// runs (hashes.h, C).

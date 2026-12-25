@@ -1160,6 +1160,11 @@ table Surface {
   /// colour that a Fill sees. Not on display-referred
   /// content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
   shader:uint = 4294967295 (id: 8);
+  /// Its triangles shut a space in, facing out. A frame whose camera is in the box round it draws both its sides, as if
+  /// double_sided were set: some of what the camera sees from, its place and its near plane, is in the box in the surface's
+  /// own space at some shutter step. From outside, an opaque one looks the same either way. Nothing where double_sided is
+  /// set, nor for the copies of a surface below a Copies, which show their outsides alone.
+  closed:bool (id: 9);
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }

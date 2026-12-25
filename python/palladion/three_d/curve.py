@@ -99,7 +99,7 @@ class Curve3D(SurfaceHandle):
             line, at = tubes.bent(line, closed, shapes.OUTLINE_ERROR / shapes.PIXELS_PER_UNIT)
             shares = np.interp(np.append(at, len(apart)) if closed else at, np.arange(len(shares)), shares)
         self._line = line, r, shapes.sides_for(r), closed, shares
-        return Surface(mesh=tubes.tube(*self._line[:4]).mesh, **look)
+        return Surface(mesh=tubes.tube(*self._line[:4]).mesh, closed=True, **look)
 
     def _of_function(self, fn, t_range, r, samples, look: dict, what: str):
         try:
@@ -140,7 +140,7 @@ class Curve3D(SurfaceHandle):
         slope = _slope(traced, None if ts is None else ts[0] + (ts[-1] - ts[0]) * np.linspace(0, 1, n + 1))
         self._formula = lambda start, end: _tube(traced, slope, at, r, n, away, start, end)
         return Surface(self._formula(0.0, 1.0), u_range=(0, 1), v_range=(0, 1), samples=(n + 2 * _ENDS + 1, sides + 1),
-                       double_sided=False, **look)
+                       closed=True, **look)
 
     def _part(self, start, end):
         return self._formula(start, end)
@@ -183,7 +183,7 @@ class Curve3D(SurfaceHandle):
                  (("base_color", 3), ("metalness", 1), ("roughness", 1))}
 
         def below(shape, key):
-            part = Surface(mesh=shape.mesh, casts_shadows=node.casts_shadows, key=key, type_name="Stretch")
+            part = Surface(mesh=shape.mesh, closed=True, casts_shadows=node.casts_shadows, key=key, type_name="Stretch")
             part.base_color, part.metalness, part.roughness = whole["base_color"], whole["metalness"][0], whole["roughness"][0]
             part.shader = node.shader
             node.add(part)

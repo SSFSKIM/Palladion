@@ -156,7 +156,7 @@ class Face(Solid):
             _refuse(f"{what}: the corners of face {number} do not lie in one plane: split it into triangles")
         super().__init__(Shape(p, _triangles(p, normal, what, number), np.tile(normal, (len(p), 1))), place=middle, key=f"face.{number}",
                          **look)
-        self.node.double_sided = True  # a body may be open, or see-through, and its faces listed either way round
+        self._show_both_sides()  # a body may be open, or see-through, and its faces listed either way round
 
 
 def _triangles(p: np.ndarray, normal: np.ndarray, what: str, number: int) -> np.ndarray:

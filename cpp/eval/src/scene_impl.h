@@ -737,7 +737,7 @@ struct NodePrep : SourcePrep {
   S::LineJoin join = S::LineJoin::Miter;
   S::LineCap cap = S::LineCap::Butt;
   double miter_limit = 4.0;
-  bool double_sided = false;
+  bool double_sided = false, closed = false;  // a Surface's; closed only where it is not double_sided (inside.h)
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
   bool casts_shadows = false;  // a Surface or a Light: package.fbs

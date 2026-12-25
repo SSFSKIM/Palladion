@@ -1232,6 +1232,8 @@ class _Emitter:
             fb.SurfaceAddSourceType(b, st)
             fb.SurfaceAddSource(b, src)
             fb.SurfaceAddDoubleSided(b, n.double_sided)
+            if n.closed and not n.double_sided:
+                fb.SurfaceAddClosed(b, True)
             if by is not None:
                 fb.SurfaceAddColorBy(b, by)
             if lines is not None:

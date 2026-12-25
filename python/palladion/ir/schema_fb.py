@@ -6763,8 +6763,19 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # Its triangles shut a space in, facing out. A frame whose camera is in the box round it draws both its sides, as if
+    # double_sided were set: some of what the camera sees from, its place and its near plane, is in the box in the surface's
+    # own space at some shutter step. From outside, an opaque one looks the same either way. Nothing where double_sided is
+    # set, nor for the copies of a surface below a Copies, which show their outsides alone.
+    # Surface
+    def Closed(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def SurfaceStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -6795,6 +6806,9 @@ def SurfaceAddCut(builder, cut):
 
 def SurfaceAddShader(builder, shader):
     builder.PrependUint32Slot(8, shader, 4294967295)
+
+def SurfaceAddClosed(builder, closed):
+    builder.PrependBoolSlot(9, closed, 0)
 
 def SurfaceEnd(builder):
     return builder.EndObject()
@@ -16761,7 +16775,7 @@ class Tier1Draw(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
-    # Draw back faces too (Surface.double_sided); otherwise back faces are culled.
+    # Draw back faces too (Surface.double_sided, or closed and with the camera in it); otherwise back faces are culled.
     # Tier1Draw
     def DoubleSided(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
