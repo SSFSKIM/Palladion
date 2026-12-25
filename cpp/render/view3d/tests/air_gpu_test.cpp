@@ -622,14 +622,28 @@ TEST(AirGpu, CloudsOfTheStudy) {
     std::ifstream in(name);
     CloudShot s;
     const auto v3 = [&](auto& v) { in >> v[0] >> v[1] >> v[2]; };
-    in >> s.fov >> s.amount >> s.cloud.billow >> s.cloud.lump >> s.cloud.torn >> s.cloud.floor >> s.cloud.wind[0] >> s.cloud.wind[1];
-    v3(s.cloud.seed);
+    std::string first;
+    in >> first;
+    const bool words = first == "words";  // a kind's number, a seed, an age, a height and the wind; or all that the cloud is made of
+    if (words) {
+      int kind = 0;
+      double age = 1;
+      scene::CloudWords w;
+      in >> kind >> w.seed >> age >> w.height >> w.wind[0] >> w.wind[1] >> s.fov;
+      w.kind = scene::CloudWords::Kind(kind);
+      auto made = age == 1 ? scene::named_cloud(w) : scene::named_cloud(w, age, scene::cloud_box(w));
+      s.cloud = std::move(made.cloud), s.amount = made.amount;
+    } else {
+      s.fov = std::stof(first), in >> s.amount >> s.cloud.billow >> s.cloud.lump >> s.cloud.torn >> s.cloud.floor >> s.cloud.wind[0] >> s.cloud.wind[1];
+      v3(s.cloud.seed);
+    }
     v3(s.eye), v3(s.look), v3(s.colour), v3(s.sun_at), v3(s.sun), v3(s.overhead), v3(s.horizon), v3(s.ground);
     std::size_t n = 0;
-    in >> n;
-    ASSERT_TRUE(in && n) << name;
-    s.cloud.balls.resize(n);
-    for (auto& b : s.cloud.balls) v3(b.at), in >> b.radius >> b.flat >> b.lumps >> b.torn >> b.thin >> b.sheet;
+    if (!words) in >> n;
+    ASSERT_TRUE(in && (n || words)) << name;
+    if (!words) s.cloud.balls.resize(n);
+    if (!words)
+      for (auto& b : s.cloud.balls) v3(b.at), in >> b.radius >> b.flat >> b.lumps >> b.torn >> b.thin >> b.sheet;
     constexpr float kDim = .25f;  // so that the brightest of it is no more than white
     for (auto* v : {&s.sun, &s.overhead, &s.horizon, &s.ground})
       for (float& c : *v) c *= kDim;

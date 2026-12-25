@@ -53,6 +53,32 @@ TEST(Densities, StrengthIsOfThemAlone) {
   EXPECT_NE(refusal(s).find("strength"), std::string::npos);
 }
 
+TEST(Densities, ACloudSaysWhatItIsAndGrowsAlone) {
+  const auto why = [](auto&& change, Kind kind = Kind::Cloud) {
+    Package s;
+    stage(s);
+    const auto i = s.density(kind, true);
+    auto& a = of(s, i);
+    if (kind == Kind::Cloud) a.cloud = std::make_unique<S::CloudWordsT>();
+    change(s, i, a);
+    return refusal(s);
+  };
+  const auto nan = std::nan("");
+  Package fine;
+  stage(fine);
+  const auto half = fine.density(Kind::Cloud, true);
+  of(fine, half).cloud = std::make_unique<S::CloudWordsT>(), of(fine, half).detail = .5;
+  fine.base(half, P::Age, constant({0.5}));
+  EXPECT_TRUE(build(fine));
+  EXPECT_NE(why([](auto&, auto, auto& a) { a.cloud.reset(); }).find("nothing says what it is like"), std::string::npos);
+  EXPECT_NE(why([](auto&, auto, auto& a) { a.covers = false; }).find("covers nothing"), std::string::npos);
+  EXPECT_NE(why([](auto&, auto, auto& a) { a.detail = .3; }).find("detail"), std::string::npos);
+  for (double height : {.01, 30., nan}) EXPECT_NE(why([&](auto&, auto, auto& a) { a.cloud->height = height; }).find("height"), std::string::npos) << height;
+  EXPECT_NE(why([&](auto&, auto, auto& a) { a.cloud->wind = nan; }).find("wind"), std::string::npos);
+  EXPECT_NE(why([](auto&, auto, auto& a) { a.cloud = std::make_unique<S::CloudWordsT>(); }, Kind::Haze).find("is none"), std::string::npos);
+  EXPECT_NE(why([](auto& s, auto i, auto&) { s.base(i, P::Age, constant({0.5})); }, Kind::Haze).find("age"), std::string::npos);
+}
+
 TEST(Densities, TheyNeedACameraAndTheFrameLoop) {
   Package without;
   without.density(Kind::Halo);

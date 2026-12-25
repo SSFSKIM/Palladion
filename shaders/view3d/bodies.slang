@@ -150,7 +150,7 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
             if (!alone) {
                 const float2 there = shapes.look(c, p, fine);
                 if (there.y > 1.0 && there.x == 0.0) continue;
-                part = c.thick * max(there.x, 1e-6);
+                part = c.thick * (there.x + 1e-12 / pow(1e-2 + there.y, 4.0));  // where none is, the nearest's
             }
             whole += part;
             if (c.level == 0.0) {

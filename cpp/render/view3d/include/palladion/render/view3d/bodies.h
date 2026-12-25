@@ -5,7 +5,7 @@
 //   engine.clouds.shape   of a frame's clouds alone: a grid for each, how far below its surface a place lies, or how far from
 //                         it, and how torn and thin it is there. It follows from
 //                         their shapes, so what only moves or is only seen from elsewhere makes none again
-//   engine.clouds.grown   the same of a frame in which one of them grows, with how far what is there has come
+//   engine.clouds.grown   the same of a frame in which one of them grows, with how far what is there has come, or is drawn out
 //   engine.clouds.light   the light in those that lamps light, a grid for each: it follows from where they stand to the
 //                         lamps and to each other, and not from the camera
 //   engine.bodies         a step of the shutter: all of the frame's clouds of one kind of light, walked through. For each line
@@ -31,7 +31,7 @@ namespace palladion::render::view3d {
 
 inline constexpr char kBodies[] = "engine.bodies", kCloudShapes[] = "engine.clouds.shape", kCloudsGrown[] = "engine.clouds.grown", kCloudNoise[] = "engine.clouds.noise", kCloudSent[] = "engine.clouds.sent",
                       kCloudLight[] = "engine.clouds.light", kSpace[] = "engine.space";
-inline constexpr char kBodiesForm[] = "bodies.v1", kCloudShapesForm[] = "clouds.shape.v5", kCloudsGrownForm[] = "clouds.grown.v1", kCloudNoiseForm[] = "clouds.noise.v2", kCloudSentForm[] = "clouds.sent.v1",
+inline constexpr char kBodiesForm[] = "bodies.v1", kCloudShapesForm[] = "clouds.shape.v5", kCloudsGrownForm[] = "clouds.grown.v1", kCloudNoiseForm[] = "clouds.noise.v3", kCloudSentForm[] = "clouds.sent.v1",
                       kCloudLightForm[] = "clouds.light.v2", kBodiesPort[] = "bodies";
 enum BodiesComponent : std::uint32_t { BodiesWhole, BodiesPlaces };
 
@@ -46,6 +46,7 @@ struct CloudAtlas {
     double blend;               // over which way the surfaces of its balls run into each other; 0 without billows
     double grown;               // by how much its balls are larger, since lumps are eaten into them
     double top;                 // of its highest ball
+    bool comes;                 // what the noise makes there is another place's: it grows, or its sheet is drawn out
   };
   std::vector<Grid> grids;       // of each shape once
   std::vector<std::uint32_t> of; // by the clouds' order in the frame

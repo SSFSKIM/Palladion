@@ -152,7 +152,11 @@ void storm(Builder& b, float wide, float high, std::array<float, 2> way) {
     b.ball(tower, head + V{x * wide, y * wide, high * up - .6f * radius} + risen, radius, 1, 1, 0, 1, 0, risen);
   }
   const float length = wide * lot(1.3f, 1.9f), fan = lot(.3f, .5f), wave = lot(0, 2 * kPi);
-  constexpr int kRim = 34, kSheet = 150, kBags = 46;
+  constexpr int kRim = 34, kSheet = 170, kBags = 24;
+  // Half as thick as this at each place down the wind: a wedge, as thick at the tower as that is wide, flat above.
+  const float deep = high * lot(.07f, .11f);
+  const auto half = [&](float on) { return mix(deep, .012f * high, std::pow(on, .65f)); };
+  constexpr float kTop = .975f;
   for (int k = 0; k < 2 * kRim; ++k) {  // against the wind and to its sides the sheet has a thick, lumpy rim
     const float t = kPi * (.45f + 1.1f * (float(k / 2) + lot(0, 1)) / float(kRim)), far = wide * lot(.24f, .42f) * (1 + .15f * std::sin(3 * t + wave));
     const float radius = wide * lot(.05f, .1f), up = lot(.9f, .945f), flat = lot(.4f, .65f);
@@ -161,17 +165,18 @@ void storm(Builder& b, float wide, float high, std::array<float, 2> way) {
   }
   for (int k = 0; k < kSheet; ++k) {  // down the wind it grows thinner and smoother, and ends in threads
     const float on = float(k) / float(kSheet - 1), over = 2 * std::fmod(float(k) * .618034f + lot(0, .1f), 1.f) - 1, thick = std::sqrt(on);
-    const float radius = wide * mix(.15f, .10f, on) * lot(.85f, 1.2f), tall = high * mix(.05f, .01f, thick) * lot(.8f, 1.15f);
+    const float radius = wide * mix(.17f, .12f, on) * lot(.85f, 1.2f), tall = half(on) * (1 - .5f * over * over) * lot(.85f, 1.1f);
     const float broad = wide * (.34f + fan * on) - .7f * radius, reach = 1 - .45f * over * over;
-    const float up = high * (.955f + .02f * on) - tall * lot(1, 1.1f);
+    const float up = high * (kTop + .01f * on) - tall * lot(1, 1.08f);
     const V out = wind * (length * on * reach) + side * (over * broad);
     b.ball(ice, head + out * on_way + wind * (-.1f * wide) + V{0, 0, up}, radius, tall / radius, mix(.6f, .25f, unit(3 * on)), mix(0, .9f, unit(1.4f * on + .5f * (std::abs(over) - .6f))),
            mix(.8f, .06f, thick), unit(4 * on), out * (on_way - 1));
   }
-  for (int k = 0; k < kBags; ++k) {  // under it hang bags
-    const float on = lot(.05f, .55f), over = lot(-.8f, .8f), radius = wide * lot(.025f, .05f) * (1 - .5f * on);
+  const bool bags = lot(0, 1) < .3f;
+  for (int k = 0; k < kBags && bags; ++k) {  // under some hang bags
+    const float on = lot(.1f, .55f), over = lot(-.7f, .7f), radius = wide * lot(.025f, .05f) * (1 - .5f * on);
     const V out = wind * (length * on) + side * (over * wide * (.3f + fan * on));
-    b.ball(ice, head + out * on_way + V{0, 0, high * (.955f - mix(.095f, .03f, std::sqrt(on)))}, radius, .9f, .4f, .1f, mix(.6f, .15f, on), 0, out * (on_way - 1));
+    b.ball(ice, head + out * on_way + V{0, 0, high * kTop - 2 * half(on) * (1 - .5f * over * over)}, radius, .7f, .4f, .1f, mix(.6f, .15f, on), 0, out * (on_way - 1));
   }
 }
 }  // namespace

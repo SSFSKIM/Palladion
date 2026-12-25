@@ -35,7 +35,7 @@ struct Push {
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
-static const float kOut = 0.12, kMove = 1.4, kNear = 0.3;  // of a lump: how far out, how much in all; and over what way balls share a place
+static const float kOut = 0.12, kMove = 1.3, kNear = 0.3;  // of a lump: how far out, how much in all; and over what way balls share a place
 static const uint kBlock = 8u, kThreads = kBlock * kBlock * kBlock, kMost = 1024u;
 groupshared uint gsCount;
 groupshared uint gsList[kMost];
@@ -51,9 +51,9 @@ static const uint kAcross = 5u, kSaid = kAcross * kAcross * (kAcross + 1u);
 groupshared Said gsSaid[kSaid];
 // Of a cloud that grows, how far its balls have come there: a way that is made of all of theirs, evenly, for the lumps, which then
 // go on without a break; and nearly that of the nearest alone for the billows, which would be drawn out between two that part.
-struct Came { float3 lumps, billows; };
+struct Came { float3 lumps, billows; float sheet; };
 groupshared Came gsCame[kSaid];
-Came mix(Came a, Came b, float t) { return {lerp(a.lumps, b.lumps, t), lerp(a.billows, b.billows, t)}; }
+Came mix(Came a, Came b, float t) { return {lerp(a.lumps, b.lumps, t), lerp(a.billows, b.billows, t), lerp(a.sheet, b.sheet, t)}; }
 Said mix(Said a, Said b, float t) {
     Said o;
     o.away = lerp(a.away, b.away, t), o.common = lerp(a.common, b.common, t), o.out = lerp(a.out, b.out, t), o.sheet = lerp(a.sheet, b.sheet, t);
@@ -86,7 +86,7 @@ Said said(Form h, float3 p, uint many, float width, float nearest) {
     return o;
 }
 Came came(float3 p, uint many, float width, float nearest) {
-    Came o = {float3(0), float3(0)};
+    Came o = {float3(0), float3(0), 0.0};
     float2 all = float2(0);
     [loop] for (uint n = 0u; n < many; ++n) {
         const Ball b = g.balls[gsList[n]];
@@ -170,7 +170,7 @@ void form<let kGrows : int>(uint3 group, uint3 t, uint i) {
     if (hard && i < kSaid) {
         const float3 p = float3(base) + 2.0 * float3(uint3(i % kAcross, i / kAcross % kAcross, i / (kAcross * kAcross)));
         gsSaid[i] = said(h, p, many, width, nearest);
-        if (kGrows != 0) gsCame[i] = came(p, many, width, nearest);
+        if (kGrows != 0) gsCame[i] = came(p, many, width, nearest), gsCame[i].sheet = gsSaid[i].sheet;
     }
     GroupMemoryBarrierWithGroupSync();
     for (uint k = i; k < kMade; k += kThreads) {
@@ -198,7 +198,10 @@ void form<let kGrows : int>(uint3 group, uint3 t, uint i) {
     g.mood.Store(to, float4(float2(a.mood & 0xffffu, a.mood >> 16u), float2(b.mood & 0xffffu, b.mood >> 16u)) / 65535.0);
     if (kGrows != 0) {
         const uint3 o = t / 2u;
-        g.moved.Store(to, float4(cameAt((o.z * kAcross + o.y) * kAcross + o.x, 0.5 * (float3(t) + 0.5) - float3(o)).billows, 0.0));
+        const Came came = cameAt((o.z * kAcross + o.y) * kAcross + o.x, 0.5 * (float3(t) + 0.5) - float3(o));
+        // A sheet's billows are drawn out along the wind into threads.
+        const float3 from = float3(at) + 0.5 + h.low - came.billows;
+        g.moved.Store(to, float4(came.billows + float3(h.wind, 0.0) * (0.85 * came.sheet * dot(from.xy, h.wind)), 0.0));
     }
 }
 [shader("compute")]

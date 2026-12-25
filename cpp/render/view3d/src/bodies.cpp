@@ -91,7 +91,7 @@ void shape_record(RecordContext& c) {
   ShapePush push{e->address(c.uses[0][0]), 0, e->handle(c.uses[2][0]), data_of(c.frame).smooth(), e->handle(c.uses[1][FormPicture]), e->handle(c.uses[1][MoodPicture]), c.uses[1].size() > MovedPicture ? e->handle(c.uses[1][MovedPicture]) : 0};
   push.balls = push.head + atlas.grids.size() * sizeof(FormRecord);
   for (const auto& g : atlas.grids) {
-    e->dispatch(c.pipelines[g.cloud->ages], &push, sizeof push, (g.cells[0] + kGroup - 1) / kGroup, (g.cells[1] + kGroup - 1) / kGroup, (g.cells[2] + kGroup - 1) / kGroup);
+    e->dispatch(c.pipelines[g.comes], &push, sizeof push, (g.cells[0] + kGroup - 1) / kGroup, (g.cells[1] + kGroup - 1) / kGroup, (g.cells[2] + kGroup - 1) / kGroup);
     push.head += sizeof(FormRecord), push.balls += g.cloud->balls.size() * sizeof(BallRecord);
   }
   e->end();
@@ -224,7 +224,7 @@ CloudRecord record_of(const Density& d, const CloudAtlas::Grid& g, const std::ar
     if (g.cloud->billow > 0) r.seed[k] = float(r.seed[k] + g.low[k] / (4. * g.cloud->billow));  // the noise stands in the cloud's space, not in its grid
   }
   r.thick = d.amount, r.per_row = g.per_row, r.at[0] = g.x, r.at[1] = g.y;
-  if (g.cloud->billow > 0) r.tile = float(g.cell / (4. * g.cloud->billow)), r.moods = g.cloud->torn > 0 || std::ranges::any_of(g.cloud->balls, [](const auto& b) { return b.torn > 0 || b.thin < 1; }), r.moods |= 2 * g.cloud->ages;
+  if (g.cloud->billow > 0) r.tile = float(g.cell / (4. * g.cloud->billow)), r.moods = g.cloud->torn > 0 || std::ranges::any_of(g.cloud->balls, [](const auto& b) { return b.torn > 0 || b.thin < 1; }), r.moods |= 2 * g.comes;
   if (lit) {
     std::ranges::copy(lit->cells, r.lit), r.moods |= 4 * lit->across;
     r.lit_per_row = lit->per_row, r.lit_at[0] = lit->x, r.lit_at[1] = lit->y, r.suns = all.suns, r.lit_rows = all.rows, r.level = 1;
@@ -510,6 +510,7 @@ CloudAtlas cloud_atlas(const scene::Scene3& s) {
     double least = INFINITY;
     CloudAtlas::Grid g{};
     g.cloud = d.cloud.get(), g.top = -INFINITY;
+    g.comes = d.cloud->ages || std::ranges::any_of(d.cloud->balls, [](const auto& b) { return b.sheet > 0; });
     const double lump = d.cloud->lump;
     g.grown = .25 * lump;
     for (const auto& b : d.cloud->balls) {
@@ -590,7 +591,7 @@ std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& 
   if (areas.empty() || areas[0].shader) return out;  // clouds come first
   const CloudAtlas atlas = cloud_atlas(s);
   const Input noise = Input::of(b.add(kCloudNoise, {}));
-  const bool grows = std::ranges::any_of(atlas.grids, [](const auto& g) { return g.cloud->ages; });
+  const bool grows = std::ranges::any_of(atlas.grids, &CloudAtlas::Grid::comes);
   const Input shapes = Input::of(b.add(grows ? kCloudsGrown : kCloudShapes, {Value::of(scene::cloud_shapes_hash(s)), Value::u32(atlas.width), Value::u32(atlas.height)}, {{noise}}));
   const Input sent = Input::of(b.add(kCloudSent, {}));
   Input in = Input::absent();
@@ -661,7 +662,7 @@ void register_bodies(Registry& r) {
   NodeKind grown = shape;
   Implementation grows = i;
   add(r, std::move(shape), std::move(i));
-  // The same of a frame in which one of them grows, with how far what is there has come.
+  // The same of a frame in which one of them grows, or has a sheet, with how far what is there has come.
   grown.id = kCloudsGrown, grows.id = "clouds.shape.grown", grows.forms.main = kCloudsGrownForm;
   grows.exec.pipelines.push_back(gpu::ComputePipelineDesc{shaders::cloud_shape(), "csCloudGrown", "clouds.shape.grown"});
   add(r, std::move(grown), std::move(grows));

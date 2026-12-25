@@ -59,7 +59,7 @@ static const uint CLOUD_TILE = 128u, CLOUD_TILES_ACROSS = 16u, CLOUD_RIM = CLOUD
 static const float2 kCloudNoiseTexel = 1.0 / float2(float(CLOUD_RIM * CLOUD_TILES_ACROSS), float(CLOUD_RIM * (CLOUD_TILE / CLOUD_TILES_ACROSS)));
 // In billows, of which a tile has four: how deep the large ones are eaten in, and the small ones after them; over what depth it
 // comes to its whole thickness; and how much finer the small ones are.
-static const float kEat = 1.4, kFray = 0.3, kSoft = 0.08, kTornSoft = 7.0, kFiner = 6.13;
+static const float kEat = 1.3, kFray = 0.25, kSoft = 0.08, kTornSoft = 7.0, kFiner = 6.13;
 static const float kFrayMean = 0.4;    // of the small ones, where they aren't seen
 static const float kFrayWide = 0.039;  // and how much softer an edge is without them
 static const float kFree = 0.35;       // of a way that the form or the noise says is far: how much of it is safe

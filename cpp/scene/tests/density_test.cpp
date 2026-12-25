@@ -100,5 +100,52 @@ TEST(SceneDensity, ItMovesFadesAndIsNamedByItsFrame) {
   EXPECT_TRUE(described(w, 17)->scene3->densities.empty());
 }
 
+// A cloud that grows is another shape at each moment of its life, in a box that stays; full grown it is the cloud its words name.
+TEST(SceneDensity, ACloudGrowsAndIsGone) {
+  Package s;
+  Spans span{s, {}};
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  const auto cloud = [&](S::CloudKind kind, double opacity) {
+    const auto i = s.density(Kind::Cloud, true);
+    S::CloudWordsT w;
+    w.kind = kind, w.seed = 5;
+    s.pkg->composition->nodes[i]->kind.AsDensity()->cloud = std::make_unique<S::CloudWordsT>(w);
+    s.base(i, P::Opacity, constant({opacity}));
+    return i;
+  };
+  s.tween(cloud(S::CloudKind::Congestus, 1), P::Age, span(0, 16), constant({0}), constant({2}));
+  cloud(S::CloudKind::Congestus, .5), cloud(S::CloudKind::Congestus, .25);
+  const Air a = air(s, span, 18);
+  ASSERT_TRUE(a.scene);
+  expect_same("a cloud that grows", *a.built);
+  Worker w(a.scene);
+  const auto at = [&](std::int64_t frame) { return described(w, frame)->scene3->densities; };
+  EXPECT_EQ(at(0).size(), 2u) << "nothing of it yet";
+  EXPECT_EQ(at(17).size(), 2u) << "gone";
+  const auto young = at(4), grown = at(8), old = at(13);
+  ASSERT_EQ(grown.size(), 3u);
+  EXPECT_EQ(grown[1].cloud, grown[2].cloud) << "the same words, one shape";
+  EXPECT_FALSE(grown[1].cloud->ages);
+  EXPECT_TRUE(std::ranges::equal(grown[0].cloud->balls, grown[1].cloud->balls)) << "as its words name it";
+  const auto top = [](const Density& d) {
+    double most = -1;
+    for (const auto& b : d.cloud->balls) most = std::max(most, b.at[2] + double(b.radius));
+    return most;
+  };
+  EXPECT_LT(top(young[0]), .8 * top(grown[0]));
+  double thick = 0, thin = 0;
+  for (const auto& b : grown[0].cloud->balls) thick += b.thin;
+  for (const auto& b : old[0].cloud->balls) thin += b.thin;
+  EXPECT_LT(thin, .5 * thick);
+  for (const auto& d : {young[0], grown[0], old[0]}) {
+    EXPECT_EQ(d.cloud->low, grown[0].cloud->low), EXPECT_EQ(d.cloud->high, grown[0].cloud->high);
+    for (const auto& b : d.cloud->balls)
+      for (std::size_t k = 0; k < 3; ++k) {
+        const double reach = d.cloud->reach(b)[k == 2], slack = .1 * d.cloud->lump;
+        EXPECT_GE(b.at[k] - reach, d.cloud->low[k] - slack), EXPECT_LE(b.at[k] + reach, d.cloud->high[k] + slack);
+      }
+  }
+}
+
 }  // namespace
 }  // namespace palladion::scene::test

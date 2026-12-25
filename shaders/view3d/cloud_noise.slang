@@ -46,9 +46,9 @@ float3 curl(float3 p) {
 }
 float2 billows(uint3 at) {
     const float3 p = (float3(at) + 0.5) / float(CLOUD_TILE), q = frac(p + curl(p) * 0.035);
-    const float round = (lumps(p, 4, 1) + 0.65 * lumps(p, 8, 2) + 0.4225 * lumps(p, 16, 3)) / 2.0725;
+    const float round = (lumps(p, 4, 1) + 0.5 * lumps(p, 8, 2) + 0.25 * lumps(p, 16, 3)) / 1.75;  // each as high for its width as the one before
     const float torn = 1.0 - (lumps(q, 6, 7) + 0.5 * lumps(q, 12, 8) + 0.25 * lumps(q, 24, 9)) / 1.75;
-    return saturate((float2(round, torn) - float2(0.368, 0.069)) / float2(0.557, 0.577));  // from the least to the most that comes about
+    return saturate((float2(round, torn) - float2(0.343, 0.069)) / float2(0.588, 0.577));  // from the least to the most that comes about
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
