@@ -661,8 +661,13 @@ def _simple(op, *a):
             return a[1] if a[0] else a[2]
         if _key(a[1]) == _key(a[2]):
             return a[1]
+    elif op in ("Lt", "Le") and any(type(x) is float and math.isinf(x) for x in a):  # what is worked out never is
+        return float((a[0] if type(a[0]) is float else 0.0) < (a[1] if type(a[1]) is float else 0.0))
     elif op in ("Min", "Max") and _key(a[0]) == _key(a[1]):
         return a[0]
+    elif op in ("Min", "Max") and any(type(x) is float and math.isinf(x) for x in a):
+        x, end = a if type(a[1]) is float else a[::-1]
+        return x if (end > 0) == (op == "Min") else end
     elif op == "And":
         for x, y in (a, a[::-1]):
             if type(x) is float and x == 0:

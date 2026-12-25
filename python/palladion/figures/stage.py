@@ -60,6 +60,7 @@ class OnStage(SpaceHandle):
         fixed = {k: v for k, v in first.items() if k not in live}
         meshes = [n for n in F.file.skins.meshes if n not in F.card.hidden]
         R = record.Recording(F, {k: first[k] for k in live}, lambda told: F.rig(F.said(fixed | told, 1), 1), meshes, bones)
+        self.recording = R
         fields, readings = R.fields()
         by = {repr(k): told[k] for k in live}
         self.program = record.program_bytes(fields)

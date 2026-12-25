@@ -62,4 +62,4 @@
 #     and a Surface's SampleTime.
 # 65: a figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages.
 version = 65
-fingerprint = "0"
+fingerprint = "320bae4a1aa0656c13cb3b1ce56fb8ef1b54d951ba006bfba7ba2c4f4152a6fc"

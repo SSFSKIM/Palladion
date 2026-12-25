@@ -55,9 +55,11 @@
 # N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
 frame_snapshot.cpp	c048874b658f0f15d1b9167de1e6e41d
 static_path.cpp	90b9eb16f56e03073b801620eb7646b3
-frame_snapshot.cpp	8753d7866054c4771374ad4f76d79017
-static_path.cpp	02fd46c9001ba77b988a2aec601b8252
-read_dependencies	91141994ac665c0e703df85f0e8bd462
+frame_snapshot.cpp	c048874b658f0f15d1b9167de1e6e41d
+static_path.cpp	4e2c7c67c41c5da1efbcadf4a55035a7
+# PC read (schema 65): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
+# its rig is told; varies.cpp takes such a read as one that varies always.
+read_dependencies	8b3264c22cbe511821b6f9d093927125
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
@@ -79,7 +81,7 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # same list (NodePrep::shader_values, given_by).
 # C2 read (light on a painted surface): a form's light waits for the paint under it as its user would (NodePrep::each_paint
 # has both).
-read_graph	8c4912b9e0814eff2bc4cdafeceb6d72
+read_graph	28eb2d5e18b889f3b9aa5c17ea19e1e8
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -104,6 +106,8 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 run_geometry	0c5665f0e428a7769da03d1ffd7d93f1
 # C5 read (schema 62): a mesh whose points are given over time stands where its SampleTime says, a geometry property here as
 # there (program.h); it goes through no memo, and what a frame says of it is writer.cpp's shape_at.
-run_geometry	949abb1cbfac91b1024ea6ba73dfa225
+# PC read (schema 65): a mesh that a rig bends takes its numbers from the rig's row, which follows from what the rig is told alone; it goes
+# through no memo, and what a frame says of it is writer.cpp's bent_at.
+run_geometry	d925dc9bb06d31cf9401cc62f37144bc
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8
