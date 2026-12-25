@@ -1,5 +1,5 @@
 // A drawing on a plane that stands anywhere before the camera (world.h's Plane): its light at a pixel, by the page
-// (docs/doperpowers/specs/2026-12-24-c4-leaning-layers-design.md, "The picture", 1 to 3).
+// (docs/doperpowers/specs/2026-12-24-c4-leaning-layers-design.md, "The picture", 1 to 4).
 //
 // Its outlines are laid on the frame of one moment, where a plane's lines are lines, and its light is worked out there by
 // exact area on small cells. A pixel at any moment is their sum, each by how much of the pixel lies within the disc that

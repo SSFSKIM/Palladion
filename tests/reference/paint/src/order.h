@@ -1,5 +1,5 @@
 // What covers what at a pixel, at one moment, where some layers lie on planes: a plane changes its place among the others
-// across the screen, by the ray (docs/doperpowers/specs/2026-12-24-c4-leaning-layers-design.md, "The picture", 4).
+// across the screen, by the ray (docs/doperpowers/specs/2026-12-24-c4-leaning-layers-design.md, "The picture", 5).
 #pragma once
 #include <array>
 #include <optional>
