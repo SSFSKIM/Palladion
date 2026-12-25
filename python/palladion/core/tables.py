@@ -180,6 +180,18 @@ class Table(Tracker):
         """Its columns with these formulas, one a column, None where it has none."""
         return tuple(c if f is c.formula else replace(c, formula=f) for c, f in zip(self.columns, formulas, strict=True))
 
+    def taken_over(self, first: Table, column: int) -> int:
+        """Where this copy of `first` has that column of it. One that came to `first` since (`SampledField.sums`: a play keeps a
+        table as it was then, and a copy is made of that) it takes over, with its numbers."""
+        if column >= len(first.columns):  # of a table without any: the row itself
+            return column
+        c = first.columns[column]
+        if all(x.name != c.name for x in self.columns):
+            self.columns = (*self.columns, c)
+            self.samples = tuple(replace(x, values={**x.values, c.name: y.values[c.name]}) if c.name in y.values else x
+                                 for x, y in zip(self.samples, first.samples, strict=True))
+        return next(i for i, x in enumerate(self.columns) if x.name == c.name)
+
     def copied(self, made: Mapping[int, Node]) -> None:
         """Of a copy: what its formulas read of a table that was copied with it (`made`, by the id of what it is a copy of) is
         of that table's copy."""
@@ -221,7 +233,7 @@ def of_copies(exprs, made: Mapping[int, Node]) -> tuple[Expr, ...]:
             continue
         args, owner = tuple(done[id(a)] for a in e.args), e.owner
         if e.op in (Op.Column, Op.Field) and (new := made.get(id(owner.table))) is not None:
-            owner = replace(owner, table=new)
+            owner = replace(owner, table=new, column=new.taken_over(owner.table, owner.column))
         same = owner is e.owner and all(a is b for a, b in zip(args, e.args, strict=True))
         done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, owner)
     return tuple(done[id(e)] for e in exprs)

@@ -343,6 +343,27 @@ def test_a_mean_goes_where_a_formula_does_and_with_a_copy(pld_ir, tmp_path):  # 
     subprocess.run([pld_ir, "build", tmp_path / "f.wire", "-o", tmp_path / "f.pldn"], check=True, capture_output=True)
 
 
+def test_a_mean_first_asked_for_after_a_play_goes_with_a_copy_too():
+    """The sums come to a field when they are first asked for, and a copy is made of the field as the play before left it."""
+    class Plot(P.Group):
+        def __init__(self):
+            super().__init__()
+            self.gas = P.Field.from_samples(1, dict(a=np.zeros((4, 3)), b=np.arange(4.)[:, None] * np.full(3, 10.)), x=(0, 2), time=0)
+            self.add(P.Dot([self.gas.time, 1, 0]))
+
+    one, s = Plot(), P.Scene(fps=10)
+    s.add(one)
+    s.play(one.gas.animate.set(time=3))
+    assert one.gas["a"].mean(0, 1) == 0
+    one.add(P.Dot([one.gas.live["b"].mean(0, 2) / 10, 0, 0]))
+    other = one.copy()
+    s.add(other)
+    s.play(other.gas.animate.set(time=1))
+    assert (one[1].get_x(), other[1].get_x(), other.gas["b"].mean(0, 1), other.gas["a"].mean(0, 2)) == (3, 1, 10, 0)
+    assert other.gas.columns() == ["a", "b"]
+    s.to_wire()
+
+
 def test_what_has_no_mean_says_what_to_write():
     with refuses("along one axis, and this one has x and y", "np.meshgrid"):
         P.Field(HEIGHTS, y=(-90, 90), x=(-180, 180), wrap="x").mean(0, 1)

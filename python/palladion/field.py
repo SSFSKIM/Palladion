@@ -409,10 +409,10 @@ class Column(FieldColumn):
         if live:
             moment = of._get_tracked()[0] if moves else 0.0 if at is None else at if isinstance(at, Expr) else float(at)
             v = [self._mean(X, a if isinstance(a, Expr) else float(a), b if isinstance(b, Expr) else float(b),
-                            lambda of, q, k=k: of.at(q, component=k, moment=moment)) for k in range(c.width)]
+                            lambda column, q, k=k: column.at(q, component=k, moment=moment)) for k in range(c.width)]
             return v[0] if c.width == 1 else point(v) if c.width == 3 else tuple(v)
         moment = 0.0 if c.values is not None else of._moment(self) if at is None else at
-        v = np.stack([self._mean(np, a, b, lambda of, q, k=k: node.values(of.index, [q], moment)[..., k]) for k in range(c.width)], -1)
+        v = np.stack([self._mean(np, a, b, lambda column, q, k=k: node.values(column.index, [q], moment)[..., k]) for k in range(c.width)], -1)
         v = v[..., 0] if c.width == 1 else v
         return v if np.ndim(v) else v.item()
 
@@ -514,9 +514,10 @@ class Field(AlongSamples):
             P.ShaderEffect("gas.slang", "Glow", heat=gas["heat"])
 
         `samples` is one array or a dict of them, and the axes, `wrap` and `smooth` are as in `Field`. Between two moments each
-        place goes evenly from one to the other, and a class stays until the next. A `velocity` among the samples says how fast what they show moves, along x, y and z
-        whatever the order of the axes, in their units a second: all columns are then carried along it from one moment to the
-        next, where a cloud would else fade out here and come up there. After the last moment it stays.
+        place goes evenly from one to the other, and a class stays until the next. A `velocity` among the samples says how fast
+        what they show moves, along x, y and z whatever the order of the axes, in their units a second: all columns are then
+        carried along it from one moment to the next, where a cloud would else fade out here and come up there. After the last
+        moment it stays.
 
         `time`: the seconds along the samples; left out, the scene's time up to the last of them. It is the field's own quantity:
         a number, a value (`time=.25*P.time()` for slow motion), `gas.set(time=2)`, `gas.animate.set(time=3)`, and `gas.time` for
