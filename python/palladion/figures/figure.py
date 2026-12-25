@@ -20,7 +20,7 @@ from . import draft, files, limbs, sheet
 from . import turns as T
 from .card import Card, add
 from .tape import np
-from .words import BODY, CURLS, HANDS, SIDED, WHOLE, Goal, SolidControls, face_of
+from .words import BODY, CURLS, HANDS, SIDED, WHOLE, Goal, SolidControls, face_of, look_anew
 
 _D = math.pi / 180
 #: How far an eye goes from straight ahead, in degrees, before the head has to help: aside, up, down. A card may say its own.
@@ -1092,10 +1092,10 @@ class Acting:
         self.figure, self.alive = figure, float(alive)
         self.lines = [(at, spoken(figure, line, hears=which)) for lines, which in ((says, False), (hears, True)) if lines is not None for at, line in (lines.items() if isinstance(lines, Mapping) else ((0.0, lines),))]
         c, keys, begins, gazes = figure._controls, {}, {}, []
-        for at, p in poses.items():
+        said = {at: dict((p if isinstance(p, Pose) else c.pose(p))._says) for at, p in poses.items()}
+        look_anew({at[1] if isinstance(at, tuple) else at: says for at, says in said.items()}, figure.stands)
+        for at, says in said.items():
             start, t = at if isinstance(at, tuple) else (None, at)
-            p = p if isinstance(p, Pose) else c.pose(p)
-            says = dict(p._says)
             if ("gaze", "at") in says:
                 gazes.append((float(t), says.pop(("gaze", "at"))))
             for held in [k for k in says if isinstance(k[1], tuple) and k[1][0] == "holds"]:

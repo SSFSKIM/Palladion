@@ -389,6 +389,17 @@ class SolidControls(Controls):
         return Pose(self.told({**(says or {}), **more}), self, figure)
 
 
+def look_anew(poses: Mapping[float, dict], start: Mapping) -> None:
+    """`look` beside a gaze is the correction of that look: the next gaze forgets it. `poses`: what each says at its seconds, which this adds to."""
+    for c in (("face", ("number", f"look {k}")) for k in "xy"):
+        stands = start.get(c, 0.0)
+        for t in sorted(poses):
+            says = poses[t]
+            if stands and ("gaze", "at") in says:
+                says.setdefault(c, 0.0)
+            stands = says.get(c, stands)
+
+
 def face_of(values: Mapping, controls: SolidControls) -> dict:
     """The face controls that the features' shapes and a pose's own come to: numbers or arrays, by the names of `FACE`."""
     out = {}
@@ -427,4 +438,4 @@ def face_of(values: Mapping, controls: SolidControls) -> dict:
 
 
 _FACE = set(FACE)
-__all__ = ["BROWS", "EYES", "FACE", "Goal", "HANDS", "MOUTHS", "SolidControls", "face_of"]
+__all__ = ["BROWS", "EYES", "FACE", "Goal", "HANDS", "MOUTHS", "SolidControls", "face_of", "look_anew"]

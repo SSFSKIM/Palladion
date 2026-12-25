@@ -370,3 +370,13 @@ right = ["rightHand", %r, %r, %r]
 def test_a_sheet_looks_where_its_poses_look(figure):
     a, b = (figure.sheet({"": {"gaze": {"at": at, "head": 1}}}, of="body", size=60) for at in ((-1, -1, 1.5), (1, -1, 1.5)))
     assert np.abs(a.astype(int) - b).max() > 20
+
+
+def test_a_look_beside_a_gaze_is_of_that_gaze_alone(figure):
+    from palladion.figures.words import look_anew
+
+    c = figure._controls
+    x, y = (("face", ("number", f"look {k}")) for k in "xy")
+    said = {t: dict(c.pose(p)._says) for t, p in {0: {"gaze": (0, -1, 1)}, 1: {"gaze": (1, -1, 1), "look": (.3, 0)}, 2: {"brows": "up"}, 3: {"gaze": (0, -1, 1)}, 4: {"gaze": (0, -2, 1)}}.items()}
+    look_anew(said, figure.stands)
+    assert [s.get(x) for s in said.values()] == [None, .3, None, 0, None] and [s.get(y) for s in said.values()] == [None, 0, None, None, None]

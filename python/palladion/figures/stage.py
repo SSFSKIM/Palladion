@@ -35,7 +35,7 @@ from . import holding, record
 from . import turns as T
 from .figure import OVERLAP, WITHIN, Gazes, breathes, darting, darts, shifts, speaks, spoken, sways, turned, went
 from .figure import Figure as Plain
-from .words import Follows, Goal
+from .words import Follows, Goal, look_anew
 
 
 def _kept(what: str, by: tuple, make):
@@ -390,6 +390,7 @@ class Figure(Posable, SpaceHandle):
     def _ways_through(self, keys, start: Pose, *, blinks=(), begins=None, within=None, overlap=None, push=0.0, when=None, **_round) -> dict:
         F, c, seen = self.plain, self._controls, []
         plain, takes = self._takes_apart(keys)
+        look_anew(plain, start)
         for t, says in plain.items():
             if ("gaze", "at") in says:
                 seen.append((float(t), says.pop(("gaze", "at"))))
