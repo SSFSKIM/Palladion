@@ -25,7 +25,7 @@ struct One {
     uint4* lobes;        // the engine's table of lobes
     uint rays;           // along the lobe, a pixel
     uint steps;          // so many things are followed, the last one's mirrored part an even light
-    uint still;          // 1: the same numbers in every frame
+    uint still;          // 1: the same numbers in every frame; 2: each pixel's by themselves, not spread over the pixels about
     float unit;          // px of the picture for a unit of slope
     uint held;           // 1: what a wide lobe mirrors stays with its surface
     uint places;         // of a pixel, at which the lamps' closed forms are taken: a small bright mirror image has edges
@@ -43,7 +43,7 @@ struct One {
 };
 One* one_() { return (One*)p.h; }
 
-float4 numbers(uint2 px, uint i, uint salt) { const uint f = one_().still != 0u ? 0u : p.frame; const uint at = alongZ(px) * max(one_().rays, 1u) + i; return float4(evenly(at, pcg(f ^ salt)), evenly(at, pcg(f ^ salt ^ 0x5bd1u))); }
+float4 numbers(uint2 px, uint i, uint salt) { const uint f = (one_().still & 1u) != 0u ? 0u : p.frame; if ((one_().still & 2u) != 0u) { const uint own = pcg(px.x + pcg(px.y + pcg(f ^ salt))); return float4(evenly(i, own), evenly(i, own ^ 0x5bd1u)); } const uint at = alongZ(px) * max(one_().rays, 1u) + i; return float4(evenly(at, pcg(f ^ salt)), evenly(at, pcg(f ^ salt ^ 0x5bd1u))); }
 
 // ---- light kept by the way it arrives -------------------------------------------------------------------------------------------------------------------------
 // It doesn't depend on the eye. An entry is a cell of places, a side and a bin of ways that lead away from there; its light is a mean of what comes along them but for the
@@ -354,7 +354,7 @@ void csOneRays(uint3 t : SV_DispatchThreadID) {
     const Surface mid = seenAt(v, instant);
     const float foot = footOf(c, ((Geo*)p.b)[i]), as_wide = widthFor(mid, v, instant, foot);
     [loop] for (uint k = 0; k < set.rays; ++k) {
-        Rng rng = rngOf(t.xy, p.seed + k, (set.still != 0u ? 0u : p.frame) ^ 0x11c1b3c6u);
+        Rng rng = rngOf(t.xy, p.seed + k, ((set.still & 1u) != 0u ? 0u : p.frame) ^ 0x11c1b3c6u);
         const float4 u = numbers(t.xy, k, 0x55u);
         Surface q = mid;
         const Eye e = eyeOf(c, float2(t.xy) + u.zw, float2(0.0));
@@ -392,7 +392,7 @@ void csOneJoin(uint3 t : SV_DispatchThreadID) {
         const Camera c = S->cameras[instant];
         Surface q = seenAt(v, instant);
         q.s.gloss = 1.0;
-        Rng rng = rngOf(t.xy, p.seed, (set.still != 0u ? 0u : p.frame) ^ 0x71c1b3c6u);
+        Rng rng = rngOf(t.xy, p.seed, ((set.still & 1u) != 0u ? 0u : p.frame) ^ 0x71c1b3c6u);
         const float pixel = length(c.down) / float(S->height) * own.z;
         // How far off things are, by the rays about: the further aside a pixel lies beside that, the less its rays say here.
         float near = 0.0, some = 0.0;
@@ -407,8 +407,46 @@ void csOneJoin(uint3 t : SV_DispatchThreadID) {
         near /= max(some, 1.0);
         float3 sum = 0.0, whole = 0.0;
         float weights = 0.0, squares = 0.0, light = 0.0, lights = 0.0;
-        float met[kLamps], arrives[kLamps], ways[kLamps];
-        [loop] for (uint k = 0; k < n; ++k) met[k] = 0.0, arrives[k] = 0.0, ways[k] = 0.0;
+        // Of each lamp's light the share that arrives: by ways along the lobe that meet it, its own rays' among them, and by points spread over it, the more of these the more it brings.
+        // Each is weighed by what it would bring over how thickly both together lie there; so half a lamp that is hidden counts by its light and not by its size.
+        const float lobes = float(set.rays + set.places);
+        float seen[kLamps], asked[kLamps], asks[kLamps];
+        float3 brings[kLamps];
+        [loop] for (uint k = 0; k < n; ++k) seen[k] = 0.0, asked[k] = 0.0, asks[k] = 0.0, brings[k] = 0.0;
+        const float turns = (*(Cells*)p.d).blurs * bendOf(instant, v.body, v.prim) * 0.5 * pixel / sqrt(float(set.places));
+        float3 lamps = 0.0, matte = 0.0;
+        [loop] for (uint at = 0; at < set.places; ++at) {
+            Surface r = q;
+            if (set.places > 1u) {
+                const Eye e = eyeOf(c, float2(t.xy) + evenly(alongZ(t.xy) * set.places + at, 0x2f1u), float2(0.0));
+                const float size = length(e.way);
+                const Hit h = closest(S, p.slot, instant, p.moment, e.from, e.way / size, c.near * size, 1e30, true, rng);
+                if (h.body == v.body) { const Surface x = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size); if (dot(x.n, q.n) > 0.7) r = x; }
+            }
+            r.s.gloss = 1.0;
+            // Each of the places stands for a part of the pixel, over which a thing that bends turns.
+            Gives g;
+            lampsGive(one_().lobes, r, min(sqrt(r.s.width * r.s.width + turns * turns), 1.0), instant, g);
+            const float3 way = directionFrom(r, 0.0, rng.two());
+            const Answer lobe = answerOf(r, way);
+            [loop] for (uint k = 0; k < n; ++k) {
+                const Lamp l = S->lamps[instant * S->nlamps + k];
+                brings[k] += without(g.mirrored[k], r.s.mirrored);
+                if (any(g.matte[k] > 1e-3 * g.whole)) matte += without(g.matte[k], r.s.matte) * seesLamp(l, r, pointOf(l, r, r.s.width, false, evenly(alongZ(t.xy) * set.places + at, pcg(k)), rng), p.slot, instant, p.moment);
+                if (luminance(g.mirrored[k]) <= 1e-3 * g.whole) continue;
+                if (asks[k] == 0.0) asks[k] = clamp(ceil(float(set.shades) * luminance(g.mirrored[k]) / g.whole), 1.0, float(set.places));
+                [loop] for (uint by = 0; by < 2u; ++by) {
+                    Towards x;
+                    Answer a = lobe;
+                    if (by == 0u) { if (!(a.density > 0.0) || !meetsLamp(l, r.at, way, x)) continue; }
+                    else { if (float(at) >= asks[k] && asked[k] > 0.0) continue; x = towardsLamp(l, r.at, evenly(alongZ(t.xy) * set.places + at, pcg(k + 77u))), a = answerOf(r, x.way); }
+                    const float w = luminance(a.mirrored) / (lobes * a.density + asks[k] * x.density);
+                    if (!(w > 0.0)) continue;
+                    const float gl = dot(x.way, r.g);
+                    asked[k] += w, seen[k] += w * open(S, p.slot, instant, p.moment, leaving(r, r.g), gl > 0.0 ? x.way : normalize(x.way - r.g * (gl - 1e-4)), x.reach * 0.9999);
+                }
+            }
+        }
         [loop] for (int y = -reach; y <= reach; ++y)
             [loop] for (int x = -reach; x <= reach; ++x) {
                 const int2 xy = int2(t.xy) + int2(x, y);
@@ -436,7 +474,14 @@ void csOneJoin(uint3 t : SV_DispatchThreadID) {
                     whole += share, sum += share * float3(s.light), weights += w, squares += w * w;
                     const float b = luminance(float3(s.light));
                     light += b * w, lights += b * b * w;
-                    [loop] for (uint m = 0; m < n; ++m) { Towards l; if (meetsLamp(S->lamps[instant * S->nlamps + m], q.at, way, l)) { const float x_ = luminance(share); met[m] += x_, ways[m] += 1.0, arrives[m] += l.reach <= far * 1.001 ? x_ : 0.0; } }
+                    // Of each lamp on its way: what it brings over how thickly the lobe's rays and the points of the lamp together lie there.
+                    const float thick = mine ? s.density : a.density, gives = luminance(share) * thick;
+                    [loop] for (uint m = 0; m < n; ++m) {
+                        Towards l;
+                        if (!meetsLamp(S->lamps[instant * S->nlamps + m], q.at, way, l)) continue;
+                        const float x_ = gives / (lobes * thick + asks[m] * l.density);
+                        asked[m] += x_, seen[m] += l.reach <= far * 1.001 ? x_ : 0.0;
+                    }
                 }
             }
         const float as_wide = widthFor(q, v, instant, footOf(c, own));
@@ -446,32 +491,6 @@ void csOneJoin(uint3 t : SV_DispatchThreadID) {
             kept_ = lobeRead(*set.gloss, q, as_wide, v, 1.0 / max(near, 1e-6), alongZ(t.xy) * set.gloss.looks, 0x3a1u, p.slot, instant, p.moment, p.y != 0u, set.owns != 0u, rng, set.gloss.looks);
             by_kept = kept_.n > 0.0;
             if (by_kept) whole = 1.0, sum = kept_.light * c.exposure, weights = squares = kept_.n, light = luminance(sum) * weights, lights = kept_.square * c.exposure * c.exposure * weights;
-        }
-        // Of each lamp's light the share that arrives: by the lobe's rays that go its way, and by points of it taken by what they bring, the more of them the more it brings and the
-        // fewer such rays there are. Both say the same on the mean, so their counts are added.
-        float seen[kLamps], asked[kLamps], asks[kLamps];
-        float3 brings[kLamps];
-        [loop] for (uint k = 0; k < n; ++k) asked[k] = min(ways[k], 1e3), seen[k] = met[k] > 0.0 ? asked[k] * arrives[k] / met[k] : 0.0, asks[k] = 0.0, brings[k] = 0.0;
-        const float turns = (*(Cells*)p.d).blurs * bendOf(instant, v.body, v.prim) * 0.5 * pixel / sqrt(float(set.places));
-        float3 lamps = 0.0, matte = 0.0;
-        [loop] for (uint at = 0; at < set.places; ++at) {
-            Surface r = q;
-            if (set.places > 1u) {
-                const Eye e = eyeOf(c, float2(t.xy) + evenly(alongZ(t.xy) * set.places + at, 0x2f1u), float2(0.0));
-                const float size = length(e.way);
-                const Hit h = closest(S, p.slot, instant, p.moment, e.from, e.way / size, c.near * size, 1e30, true, rng);
-                if (h.body == v.body) { const Surface x = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size); if (dot(x.n, q.n) > 0.7) r = x; }
-            }
-            // Each of the places stands for a part of the pixel, over which a thing that bends turns.
-            Gives g;
-            lampsGive(one_().lobes, r, min(sqrt(r.s.width * r.s.width + turns * turns), 1.0), instant, g);
-            [loop] for (uint k = 0; k < n; ++k) {
-                const Lamp l = S->lamps[instant * S->nlamps + k];
-                if (at == 0u && luminance(g.mirrored[k]) > 1e-3 * g.whole) asks[k] = clamp(ceil(float(set.shades) * luminance(g.mirrored[k]) / g.whole - asked[k]), asked[k] > 0.0 ? 0.0 : 1.0, float(set.places));
-                if (float(at) < asks[k] || (asked[k] <= 0.0 && luminance(g.mirrored[k]) > 1e-3 * g.whole)) seen[k] += seesLamp(l, r, pointOf(l, r, r.s.width, true, rng), p.slot, instant, p.moment), asked[k] += 1.0;
-                brings[k] += without(g.mirrored[k], r.s.mirrored);
-                if (any(g.matte[k] > 1e-3 * g.whole)) matte += without(g.matte[k], r.s.matte) * seesLamp(l, r, evenly(alongZ(t.xy) * set.places + at, pcg(k)), p.slot, instant, p.moment);
-            }
         }
         [loop] for (uint k = 0; k < n; ++k) if (asked[k] > 0.0) lamps += brings[k] * (seen[k] / asked[k]);
         lamps /= float(set.places), matte /= float(set.places);
@@ -593,7 +612,7 @@ float3 lightThere(Hit h, Eye e, float size, uint instant, uint k, uint2 px, inou
         Gives g;
         lampsGive(one_().lobes, q, q.s.width, instant, g);
         matte = 0.0;
-        [loop] for (uint j = 0; j < min(S->nlamps, kLamps); ++j) if (any(g.matte[j] > 1e-3 * g.whole)) matte += without(g.matte[j], q.s.matte) * seesLamp(S->lamps[instant * S->nlamps + j], q, evenly(k, pcg(own + j)), p.slot, instant, p.moment);
+        [loop] for (uint j = 0; j < min(S->nlamps, kLamps); ++j) if (any(g.matte[j] > 1e-3 * g.whole)) matte += without(g.matte[j], q.s.matte) * seesLamp(S->lamps[instant * S->nlamps + j], q, pointOf(S->lamps[instant * S->nlamps + j], q, q.s.width, false, evenly(k, pcg(own + j)), rng), p.slot, instant, p.moment);
         const float foot = 0.5 * h.t / size / set.unit, wide = widthFor(q, v, instant, foot);
         if (set.gloss != nullptr && wide >= set.gloss.least) {
             const Lobed o = lobeRead(*set.gloss, q, wide, v, h.t * 0.1, k * 4u, pcg(own), p.slot, instant, p.moment, true, true, rng, 4u);
