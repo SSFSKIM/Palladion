@@ -7,6 +7,7 @@
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
+#include "../src/lives.h"
 #include "builder.h"
 #include "sync_model.h"
 
@@ -271,6 +272,7 @@ private:
     }
     void deaths(std::vector<sc::Command>& out, const detail::SegmentRec& seg, bool dropped, int passId);
     void begins(std::vector<sc::Command>& out, const detail::SegmentRec& seg, const detail::Dep& dep, uint32_t pass, int passId);
+    void takenOver(const detail::SegmentRec& seg);
     // Whether texture slot `s` begins in a pass's own barrier (Derivation::begins).
     static bool beginsLater(const detail::SegmentRec& seg, uint32_t s) { return std::ranges::count(seg.derived->begins, s) != 0; }
     bool chance(int percent) { return allRun_ || int(std::uniform_int_distribution<int>(0, 99)(rng_)) < percent; }
@@ -472,6 +474,30 @@ inline void Harness::begins(std::vector<sc::Command>& out, const detail::Segment
     if (c.barrier.dstStages) out.push_back(c);
 }
 
+// A texture whose memory another slot of its graph had before begins behind that one's passes, in a pass's barrier: set up at
+// the head of a submission or of the recording, it would be written over before its first use.
+inline void Harness::takenOver(const detail::SegmentRec& seg) {
+    const PassGraph& g = *seg.graph;
+    std::vector<int> first(g.slots.size(), -1), last(g.slots.size(), -1);
+    for (uint32_t p = 0; p < g.passes.size(); ++p)
+        for (uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) {
+            const uint32_t s = g.uses[i].slot;
+            if (first[s] < 0) first[s] = int(p);
+            last[s] = int(p);
+        }
+    std::map<int, int> usedLast;  // resource -> the last pass of the slot that is over soonest there
+    for (uint32_t s = 0; s < g.slots.size(); ++s)
+        if (last[s] >= 0 && detail::shares(g.slots[s]))
+            for (int r : resourcesOf(seg, s)) {
+                const auto [it, fresh] = usedLast.emplace(r, last[s]);
+                if (!fresh) it->second = std::min(it->second, last[s]);
+            }
+    for (uint32_t s = 0; s < g.slots.size(); ++s) {
+        if (last[s] < 0 || g.slots[s].kind != SlotKind::Texture || !detail::shares(g.slots[s]) || beginsLater(seg, s)) continue;
+        for (int r : resourcesOf(seg, s)) EXPECT_GE(usedLast[r], first[s]) << "texture slot " << s << " is set up before another has its memory";
+    }
+}
+
 // The Readback slots whose last write lies in a segment of submission `serial`: what the host reads in that segment's
 // hook once it has seen the submission complete.
 inline std::vector<int> Harness::hostReads(Serial serial) {
@@ -565,6 +591,7 @@ inline sc::Program Harness::program() {
         };
         lay(rec->head, nullptr);
         for (const detail::SegmentRec& seg : rec->segments) {
+            if (cfg_.share && cfg_.api == sc::Api::Vulkan) takenOver(seg);
             for (const auto& list : seg.lists) lay(list, &seg);
             lay(seg.end, &seg);
         }

@@ -7573,6 +7573,19 @@ static void probeLives(const PassGraph& g, BackendImpl& backend, DeviceClass cls
                  g.segments.size(), g.lists.size(), g.passes.size(), g.slots.size(), b.slots, MB(b.apart), MB(b.bytes), MB(b.live), t.slots, MB(t.apart), MB(t.bytes),
                  MB(t.live), MB(pack(both).live), MB(kept), MB(structures), base->step.empty() ? 0 : base->step.back(), at->waitsApart, at->waits, at->derived->begins.size(),
                  images, places.size(), ms);
+    if (std::getenv("PALLADION_GPU_LIVES_LOG")[0] != '2') return;
+    for (size_t s = 0; s < g.slots.size(); ++s) {
+        const SlotDecl& sd = g.slots[s];
+        if (at->of[s] == LifeClass::Apart && !(sd.own == Ownership::FrameLocal && sd.memory == Memory::Scratch)) continue;
+        const bool t = sd.kind == SlotKind::Texture;
+        const uint64_t bytes = t ? textureBytes(sd.texture) : sd.bytes;
+        if (bytes < 1000000) continue;
+        const int f = base->slots[s].firstPass, l = base->slots[s].lastPass;
+        std::fprintf(stderr, "SLOT %zu %s %.1f MB passes %d-%d steps %u-%u at %.1f%s", s, t ? "texture" : "bytes", MB(bytes), f, l, f < 0 ? 0 : base->step[f],
+                     l < 0 ? 0 : base->step[l], at->offset[s] == kApart ? -1. : MB(at->offset[s]), sd.kept ? " kept" : "");
+        if (t) std::fprintf(stderr, " %ux%u samples %u format %u", sd.texture.width, sd.texture.height, sd.texture.samples, unsigned(sd.texture.format));
+        std::fprintf(stderr, "\n");
+    }
 }
 
 std::shared_ptr<const Layout> DeviceImpl::layoutFor(const PassGraph& g) {
