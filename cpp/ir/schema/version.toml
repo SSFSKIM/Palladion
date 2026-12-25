@@ -52,6 +52,7 @@
 # 59: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
-# 60: footage: Footage, ImagePaint.footage, a shader's texture that is one, SampleTime of it.
-version = 60
-fingerprint = "663509df37fa862082e00699c4327f51d2c37756285070ee51525df658f3da4d"
+# 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
+# 61: footage: Footage, ImagePaint.footage, a shader's texture that is one, SampleTime of it.
+version = 61
+fingerprint = "547ac174696fe958bccb40512cf79dd3e6ccd830d5a75cff8de02bd05df78ad6"

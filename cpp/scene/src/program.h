@@ -34,6 +34,9 @@ using eval::EvalStep;
 using eval::EvaluatedNode;
 using eval::EvaluatedScene;
 using eval::PropertySet;
+using eval::holds_over;
+using eval::TimeChange;
+using eval::TimeChanges;
 /// The scene the steps and the writer read: a whole EvaluatedScene (the resident one), or a
 /// worker's, which owns only the nodes with a step that can vary over the resident scene's nodes
 /// (D6; entry 15's view, cpp/eval/src/scene_impl.h).
@@ -570,11 +573,12 @@ struct OpenedScene::Impl {
   detail::EvaluatedScene resident;
   std::int64_t resident_time = 0;
 
-  // Tier 1's nodes, each in node order: the Surfaces in their parts, the cards' roots (a node may be both), and lights.
+  // Tier 1's nodes, each in node order: the Surfaces in their parts, the cards' roots (a node may be both), lights, and Densities.
   detail::Parts3 parts3;
   std::vector<std::uint32_t> card_roots;
   std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
   std::vector<std::uint32_t> lights;
+  std::vector<std::uint32_t> densities;
   /// The Footage nodes, each with what is made again where its picture is another: by draw_slot and picture_slot, all that
   /// a step which follows it writes. A frame shows the picture of its opening at every step, and what is kept of a
   /// step may have been written after the picture had changed already, so no step that runs tells when it is to be written again.
