@@ -215,8 +215,36 @@ def _compare(told: _Told, kept, now) -> None:
 _stores: dict[Path, object] = {}
 
 
-def _store(f):
-    """The store of the project the script is in; None under `--no-cache`, or where it may hold nothing."""
+def by_content(name: str, key: str, make):
+    """What `make()` gives, which follows from what `key` is a digest of and from nothing else: read from the store where
+    a run before this one made it. For the SDK's own slow steps, as `cached` is for a script's."""
+    from .store import Packed
+
+    with _hushed():
+        store = _store()
+        if store is None:
+            return make()
+        path = store.path(name, key)
+        found = store.load(path)
+        if found and os.environ.get("PALLADION_CACHED") != "check":
+            with contextlib.suppress(Exception):
+                return found[1].result()
+    began = time.perf_counter()
+    result = make()
+    seconds = time.perf_counter() - began
+    with _hushed(), contextlib.suppress(Refused):  # of a store that can't be written to: then it is made each time
+        packed = Packed.of(result, None)
+        if found and packed.arrays != found[1].arrays:
+            raise ResultDiffers(f"{name} made again from the same bytes gives another result than the one kept, {path}")
+        if not found:
+            store.save(path, packed, {}, seconds, [])
+        result = packed.result()
+    return result
+
+
+def _store(f=None):
+    """The store of the project the script is in; None under `--no-cache`, or where it may hold nothing. `f`: a function
+    whose file stands for the script where none runs."""
     from palladion.client import Roots
     from palladion.core.invocation import scene_script
     from palladion.runner import FlagError, _project_root, main_flags
@@ -232,6 +260,8 @@ def _store(f):
                 return None
         except FlagError:  # the run will say so
             pass
+    if script is None and f is None:
+        return None
     home = (script or Path(f.__code__.co_filename).resolve()).parent
     if home not in _stores:
         _stores[home] = Store(Roots.for_project(_project_root(home)).cache / "results")

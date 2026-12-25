@@ -83,7 +83,7 @@ class Packed:
     @classmethod
     def of(cls, result, inputs) -> Packed:
         body = io.BytesIO()
-        pickler = _Pickler(body, inputs.seen)
+        pickler = _Pickler(body, inputs.seen if inputs else {})
         try:
             pickler.dump(result)
         except Refused:

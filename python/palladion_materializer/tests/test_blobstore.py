@@ -92,3 +92,22 @@ def test_missing_blob(tmp_path):
 def test_bad_blob_ids(tmp_path, bad):
     with pytest.raises(ValueError):
         BlobStore(tmp_path).path(bad)
+
+
+def test_a_file_that_is_here_and_whole_is_not_written_again(tmp_path, monkeypatch):
+    from palladion_materializer.blobstore import local
+
+    store, src = BlobStore(tmp_path / "store"), tmp_path / "it"
+    src.write_bytes(b"0123456789")
+    path = store.path(blob_id := store.put_file(src))
+    inode = path.stat().st_ino
+    assert store.put_file(src) == blob_id and path.stat().st_ino != inode  # just made: its writer may not have flushed it
+    monkeypatch.setattr(local, "_FLUSHED", -1)
+    inode = path.stat().st_ino
+    assert store.put_file(src) == blob_id and store.put_file(src, expect=blob_id) == blob_id and path.stat().st_ino == inode
+    with pytest.raises(MaterializerError) as e:
+        store.put_file(src, expect="sha256:" + "0" * 64)
+    assert e.value.code == LOCK_BLOB_MISMATCH
+    os.chmod(path, 0o644)
+    path.write_bytes(b"0123456780")
+    assert store.put_file(src) == blob_id and store.verify(blob_id) and path.stat().st_ino != inode
