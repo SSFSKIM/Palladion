@@ -35,7 +35,10 @@ TEST(LightColour, IsTheSameLightByOtherPrimaries) {
   const auto srgb = xyz_of({{{.64, .33}, {.30, .60}, {.15, .06}}}), rec2020 = xyz_of({{{.708, .292}, {.170, .797}, {.131, .046}}});
   for (const D3& c : kColours) {
     const D3 light = to_light(c), want = seen(srgb, c), have = seen(rec2020, light), back = from_light(light);
-    for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(have[k], want[k], 1e-9), EXPECT_NEAR(back[k], c[k], 1e-12);
+    for (std::size_t k = 0; k < 3; ++k) {
+      EXPECT_NEAR(have[k], want[k], 1e-9);
+      EXPECT_NEAR(back[k], c[k], 1e-12);
+    }
     EXPECT_NEAR(light_luminance(light), want[1], 2e-3);
   }
 }
@@ -50,13 +53,19 @@ TEST(LightColour, AGreyIsTheSameBits) {
 
 TEST(LightColour, NoColourOfSrgbHasAChannelBelowNone) {
   for (int k = 0; k < 8; ++k)
-    for (const double v : to_light(D3{double(k & 1), double(k >> 1 & 1), double(k >> 2 & 1)})) EXPECT_GE(v, 0), EXPECT_LE(v, 1);
+    for (const double v : to_light(D3{double(k & 1), double(k >> 1 & 1), double(k >> 2 & 1)})) {
+      EXPECT_GE(v, 0);
+      EXPECT_LE(v, 1);
+    }
 }
 
 TEST(LightColour, WhatFollowsAColourStays) {
   float v[4] = {1, 0, 0, .25f};
   turn_to_light(v);
-  EXPECT_FLOAT_EQ(v[0], .627403896f), EXPECT_FLOAT_EQ(v[1], .069097289f), EXPECT_FLOAT_EQ(v[2], .016391439f), EXPECT_EQ(v[3], .25f);
+  EXPECT_FLOAT_EQ(v[0], .627403896f);
+  EXPECT_FLOAT_EQ(v[1], .069097289f);
+  EXPECT_FLOAT_EQ(v[2], .016391439f);
+  EXPECT_EQ(v[3], .25f);
 }
 
 }  // namespace

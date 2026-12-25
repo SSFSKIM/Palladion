@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "palladion/ir/look.h"
+#include "palladion/ir/output_transform.h"
 #include "palladion/render/view3d/prepare.h"
 
 namespace palladion::render::view3d {

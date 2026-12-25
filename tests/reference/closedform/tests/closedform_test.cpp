@@ -204,7 +204,10 @@ TEST(Resolve, FilmIsWhatItsPageSays) {
     if (!light || !ordinary || !pq) continue;
     ++rows;
     const Rgb a = film2(*light, 1, false), b = film2(*light, 1000. / 203, true);
-    for (int i = 0; i < 3; ++i) EXPECT_NEAR(a[i], (*ordinary)[i], 6e-7) << cells[1], EXPECT_NEAR(b[i], (*pq)[i], 6e-7) << cells[1];
+    for (int i = 0; i < 3; ++i) {
+      EXPECT_NEAR(a[i], (*ordinary)[i], 6e-7) << cells[1];
+      EXPECT_NEAR(b[i], (*pq)[i], 6e-7) << cells[1];
+    }
   }
   EXPECT_EQ(rows, 28);
 }
