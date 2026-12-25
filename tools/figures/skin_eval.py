@@ -32,39 +32,44 @@ class Skins:
             self._bind(m)
 
     def _bind(self, m):
-        """Weights over plain joints: a place along a curved bone lies between two of its pieces, which is settled at rest."""
-        joints, rows = {}, []
+        """The weights by bone, and the joints: one of a plain bone, one for each piece of a curved one."""
+        m.joints, rows = [], []
         for g, name in enumerate(m.meta["groups"]):
             b, at = self.rig.bones.get(name), np.nonzero(m.weight_group == g)[0]
             if b is None or not b["deform"] or not len(at):
                 continue
-            p, w = m.weight_point[at], m.weight[at]
-            if "curved" not in b:
-                rows.append((p, np.full(len(p), joints.setdefault((name, None), len(joints))), w))
-                continue
-            y = m.points[p] @ b["back"][1, :3] + b["back"][1, 3]
-            i, f = _piece(y / b["length"], b["curved"]["segments"])
-            for k, part in ((i, w * (1 - f)), (i + 1, w * f)):
-                on = part > 0
-                rows.append((p[on], np.array([joints.setdefault((name, int(q)), len(joints)) for q in k[on]], int), part[on]))
-        m.joints = list(joints)
-        P, J, W = (np.concatenate(x) if rows else np.zeros(0) for x in zip(*rows))
-        order = np.lexsort((J, P))
-        m.p, m.j, m.w = P[order].astype(int), J[order].astype(int), W[order]
+            k = b["curved"]["segments"] if "curved" in b else 0
+            rows.append((m.weight_point[at], np.full(len(at), len(m.joints)), np.full(len(at), k), np.repeat((b["back"][1] / b["length"])[None], len(at), 0), m.weight[at]))
+            m.joints += [(name, i if k else None) for i in range(k + 1)]
+        m.p, m.first, m.pieces, m.along, m.w = (np.concatenate(x) for x in zip(*rows))
         total = np.bincount(m.p, m.w, m.n)
         m.w, m.loose = m.w / np.maximum(total, 1e-30)[m.p], total <= 1e-4
+        X = np.array(m.meta["matrix"], float)
+        m.own = None if np.abs(X - np.eye(4)).max() < 1e-7 else (X, np.linalg.inv(X))
+
+    @staticmethod
+    def _joints(m, P):
+        """Which joints pull each point of one moment. Where a point lies along a curved bone goes by its shape keys too, so it is
+        found at every moment."""
+        y = np.einsum("ij,ij->i", m.along[:, :3], P[m.p]) + m.along[:, 3]
+        curved = m.pieces > 0
+        i, f = _piece(y, np.maximum(m.pieces, 1))
+        i, f = np.where(curved, i, 0), np.where(curved, f, 0.)
+        on = f > 0
+        return np.r_[m.p, m.p[on]], np.r_[m.first + i, (m.first + i + 1)[on]], np.r_[m.w * (1 - f), (m.w * f)[on]]
 
     def palette(self, m, state):
-        out = np.zeros((state.n, len(m.joints), 4, 4))
-        rest = {}
+        out, seen = np.zeros((state.n, len(m.joints), 4, 4)), {}
         for i, (b, piece) in enumerate(m.joints):
-            K = state.matrix(b)
-            if piece is not None:
-                if b not in rest:
-                    rest[b] = np.linalg.inv(state.rest_pieces(b)[0] if state.rest_pieces(b).ndim == 4 else state.rest_pieces(b))
-                K = K @ state.pieces(b)[:, piece] @ rest[b][piece]
-            out[:, i] = K @ self.rig.bones[b]["back"]
+            if b not in seen:
+                M, back = state.matrix(b), self.rig.bones[b]["back"]
+                seen[b] = (M @ back)[:, None] if piece is None else M[:, None] @ state.pieces(b) @ np.linalg.inv(state.rest_pieces(b))[None] @ back
+            out[:, i] = seen[b][:, piece or 0]
         return out
+
+    @staticmethod
+    def _moved(X, P):
+        return P if X is None else P @ X[:3, :3].T + X[:3, 3]
 
     def key_values(self, m, state):
         out = []
@@ -79,14 +84,15 @@ class Skins:
         for (_, _, _, _, at, by), v in zip(m.keys, self.key_values(m, state)):
             if v.any():
                 P[:, at] += by[None] * v[:, None, None]
+        to, back = m.own or (None, None)  # from the mesh's own space to the rig's
         for s in m.meta["stages"]:
             kind = s["kind"]
             if kind == "skin":
-                P = self._skin(m, P, self.palette(m, state), s["volume"])
+                P = self._moved(back, self._skin(m, self._moved(to, P), self.palette(m, state), s["volume"]))
                 if until == "skin":
                     return P[:, ~m.hidden] if any(q["kind"] == "mask" for q in m.meta["stages"][:m.meta["stages"].index(s)]) else P
             elif kind == "lattice":
-                P = self._lattice(s, P, state)
+                P = self._moved(back, self._lattice(s, self._moved(to, P), state))
             elif kind == "smooth":
                 P = self._smooth(m, s, P)
             elif kind == "solidify":
@@ -103,9 +109,10 @@ class Skins:
             return self._by_dual(m, P, K)
         out = np.empty_like(P)
         for t in range(n):
-            q = np.einsum("ijk,ik->ij", K[t][m.j][:, :3, :3], P[t][m.p]) + K[t][m.j][:, :3, 3]
+            p, j, w = self._joints(m, P[t])
+            q = np.einsum("ijk,ik->ij", K[t][j][:, :3, :3], P[t][p]) + K[t][j][:, :3, 3]
             for c in range(3):
-                out[t, :, c] = np.bincount(m.p, q[:, c] * m.w, m.n)
+                out[t, :, c] = np.bincount(p, q[:, c] * w, m.n)
         out[:, m.loose] = P[:, m.loose]
         return out
 
@@ -121,12 +128,13 @@ class Skins:
             w, x, y, z = q.T
             a, b, c = tr.T
             d = .5 * np.stack([-a * x - b * y - c * z, a * w + b * z - c * y, -a * z + b * w + c * x, a * y - b * x + c * w], 1)
+            pt, j, by = self._joints(m, P[t])
             first = np.zeros(m.n, int)
-            first[m.p[::-1]] = m.j[::-1]
-            sign = np.where((q[m.j] * q[first[m.p]]).sum(1) < 0, -1., 1.) * m.w
-            add = lambda X, W: np.stack([np.bincount(m.p, X[:, i] * W, m.n) for i in range(X.shape[1])], 1)  # noqa: E731
-            Q, D = add(q[m.j], sign), add(d[m.j], sign)
-            p = add(np.einsum("ijk,ik->ij", S[m.j], P[t][m.p]), m.w)
+            first[pt[::-1]] = j[::-1]
+            sign = np.where((q[j] * q[first[pt]]).sum(1) < 0, -1., 1.) * by
+            add = lambda X, W: np.stack([np.bincount(pt, X[:, i] * W, m.n) for i in range(X.shape[1])], 1)  # noqa: E731
+            Q, D = add(q[j], sign), add(d[j], sign)
+            p = add(np.einsum("ijk,ik->ij", S[j], P[t][pt]), by)
             l = np.linalg.norm(Q, axis=1, keepdims=True)
             l[l == 0] = 1
             Q, D = Q / l, D / l

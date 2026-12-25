@@ -22,6 +22,7 @@ def main(path, collection, out, prefix="GEO-"):
         d.collections = [collection]
     c = bpy.data.collections[collection]
     bpy.context.scene.collection.children.link(c)
+    bpy.context.view_layer.update()
     A, meta = {}, {}
     for o in c.all_objects:
         if o.type != "MESH" or not o.name.startswith(prefix) or o.hide_render:
@@ -62,30 +63,33 @@ def main(path, collection, out, prefix="GEO-"):
             if list(mirror.use_axis) != [True, False, False] or mirror.mirror_object or stack[0] != mirror:
                 raise ValueError(f"{o.name}: a mirror that isn't known")
             mid = np.abs(P[:, 0]) * 2 <= mirror.merge_threshold if mirror.use_mirror_merge else np.zeros(n, bool)
-            to = np.where(mid, np.arange(n), n + np.cumsum(~mid) - 1)
+            # Blender takes the points in the middle out of the first half, so they are those of the mirrored one, weights too.
+            m1 = int((~mid).sum())
+            one, to = np.where(mid, m1 + np.arange(n), np.cumsum(~mid) - 1), m1 + np.arange(n)
             flip = lambda X: X * np.array([-1., 1, 1])  # noqa: E731
             if mirror.use_clip or mirror.use_mirror_merge:
                 P[mid, 0] = 0
-            P = np.concatenate([P, flip(P[~mid])])
+            P = np.concatenate([P[~mid], flip(P)])
             half = []
             for name, v, lo, hi, D in keys:
-                half.append((name, v, lo, hi, np.concatenate([D, flip(D[~mid])])))
+                half.append((name, v, lo, hi, np.concatenate([D[~mid], flip(D)])))
             keys = half
             swap = np.array([names.index(q) if (q := other_side(x)) in names else i for i, x in enumerate(names)] or [0])
-            keep = ~mid[W[:, 0].astype(int)]
-            W2 = W[keep].copy()
+            W2 = W.copy()
             W2[:, 0], W2[:, 1] = to[W2[:, 0].astype(int)], swap[W2[:, 1].astype(int)]
+            W = W[~mid[W[:, 0].astype(int)]]
+            W[:, 0] = one[W[:, 0].astype(int)]
             W = np.concatenate([W, W2])
             at = np.concatenate([[0], np.cumsum(starts)])
             back = np.concatenate([np.r_[at[i], np.arange(at[i + 1] - 1, at[i], -1)] for i in range(len(starts))])  # the same first corner, the other way round
             u2 = uv[back].copy()
             if mirror.use_mirror_u:
                 u2[:, 0] = 1 - u2[:, 0]
-            verts, uv = np.concatenate([verts, to[verts[back]]]), np.concatenate([uv, u2])
+            verts, uv = np.concatenate([one[verts], to[verts[back]]]), np.concatenate([uv, u2])
             starts, slot, smooth = np.tile(starts, 2), np.tile(slot, 2), np.tile(smooth, 2)
             e2 = to[edges]
             new = ~(mid[edges[:, 0]] & mid[edges[:, 1]])
-            edges, crease, sharp = np.concatenate([edges, e2[new]]), np.concatenate([crease, crease[new]]), np.concatenate([sharp, sharp[new]])
+            edges, crease, sharp = np.concatenate([one[edges], e2[new]]), np.concatenate([crease, crease[new]]), np.concatenate([sharp, sharp[new]])
             n = len(P)
         group = lambda name: (w := np.zeros(n), at := W[W[:, 1] == names.index(name)], w.__setitem__(at[:, 0].astype(int), at[:, 2]))[0]  # noqa: E731
         hidden = np.zeros(n, bool)

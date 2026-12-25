@@ -612,7 +612,7 @@ class State:
         L1, L2 = np.linalg.norm(A[:, :3, 1], axis=1) * rig.bones[a]["length"], np.linalg.norm(C[:, :3, 1], axis=1) * rig.bones[c]["length"]
         root, goal, pole = A[:, :3, 3], self.matrix(k["targets"][0][0])[:, :3, 3], self.matrix(k["pole_subtarget"])[:, :3, 3]
         v = goal - root
-        d = np.clip(np.linalg.norm(v, axis=1), np.abs(L1 - L2) * (1 + 1e-9) + 1e-12, (L1 + L2) * (1 - 1e-12))
+        d = np.clip(np.linalg.norm(v, axis=1), np.abs(L1 - L2) * (1 + 1e-9) + 1e-12, (L1 + L2) * (1 - 3.28e-6))  # Blender's own solve stops so far short of straight
         u, dot = T.unit(v), lambda x, y: (x * y).sum(1, keepdims=True)
         # It bends in the plane in which it was bent before, which is fixed in the first bone's own frame; the pole then turns the
         # whole about the line to the goal, until the first bone's axis at `pole_angle` leans toward the pole.
