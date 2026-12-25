@@ -640,7 +640,11 @@ TEST(SceneWorld, AnOrderHoldsBetweenLayersAtOneDistance) {
   for (const std::uint32_t l : {a, b, c}) w.square(l);
   w.node(a).order_by.emplace_back(b, S::OrderSide::InFront);
   w.node(a).order_by.emplace_back(flat, S::OrderSide::InFront);
-  const auto step = [&](std::int64_t f, double order) { w.s.tween(a, P::Order, w.span(f, 0), constant({order}), constant({order})); };
+  const auto step = [&](std::int64_t f, double order) {
+    const auto at = w.s.frames(0);
+    w.span.roots.push_back(w.s.seq({w.s.frames(f), at}));
+    w.s.tween(a, P::Order, at, constant({order}), constant({order}));
+  };
   step(4, 1), step(8, 0), step(12, 1), step(16, 2), step(20, 0);
   for (const std::uint32_t l : {a, b}) w.s.tween(l, P::Distance, w.span(12, 0), constant({5}), constant({5}));
   w.s.tween(a, P::Distance, w.span(14, 0), constant({4}), constant({4}));

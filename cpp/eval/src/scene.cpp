@@ -817,9 +817,11 @@ void Preparer::layers() {
     take(l.node, K::Paint);  // with it the StrokeScale of all above
   }
   // Where each lies among the others (frame_layers.cpp): the keys of it, of those above it, and of what one of them may
-  // stand beside.
+  // stand beside; and which nodes may stand beside one.
   std::vector<std::uint32_t> places;
   for (const LayerPrep& l : e_.layers) places.push_back(l.node);
+  for (const Ordered& o : e_.ordered)
+    if (std::ranges::any_of(o.by, [&](const Ordered::Entry& e) { return e_.nodes[e.node].layered; })) places.push_back(o.node), take(o.node, K::Paint);
   std::vector<char> known(e_.nodes.size(), 0);
   while (!places.empty()) {
     const std::uint32_t m = places.back();
