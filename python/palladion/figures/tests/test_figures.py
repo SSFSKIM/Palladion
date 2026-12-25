@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from palladion.figures import vrm
+from palladion.figures.card import Card
 from palladion.figures.figure import Figure
 from palladion.figures.divide import Division
 
@@ -163,3 +164,16 @@ def test_a_files_own_springs_are_drafted(tmp_path):
     s.springs, s.loose = {}, dict(boneGroups=[dict(comment="", bones=chain[:1], stiffiness=1, gravityPower=0, dragForce=.4)])  # as VRM 0 has it
     got = tomllib.loads("\n".join(vrm._hanging(s)))
     assert [g["bones"] for g in got.values()] == [["leftIndexProximal", "leftIndexIntermediate"]]
+
+
+def test_a_limb_that_its_rig_bends_needs_no_forearm_said():
+    """A hand that is the rig's own control is put, and the arm comes after it; one that hangs from its arm is only reached by bending that."""
+    body = {"arm": "arm.*", "hand": "hand.*", "chest": "chest"}
+    bones = {"chest": {"parent": None}, "arm.L": {"parent": "chest"}, "hand.L": {"parent": None}}
+    Card({"body": body}, bones)
+    bones["fore.L"], bones["hand.L"] = {"parent": "arm.L"}, {"parent": "fore.L"}
+    with pytest.raises(KeyError, match="no forearm"):
+        Card({"body": body}, bones)
+    Card({"body": body | {"forearm": "fore.*"}}, bones)
+    with pytest.raises(KeyError, match="no arm"):
+        Card({"body": {"hand": "hand.*", "chest": "chest"}}, bones)

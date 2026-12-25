@@ -48,7 +48,10 @@ class Card:
         self.always = {self._line(x, "left")[0]: self._line(x, "left")[2] for x in data.get("always", ())}
         self.body, self.eyes = data.get("body", {}), data.get("eyes", {})
         for limb, needs in (("hand", ("arm", "forearm", "chest")), ("foot", ("leg", "shin", "hips"))):
-            if limb in self.body and (without := [n for n in needs if n not in self.body]):
+            without = [n for n in needs if n not in self.body] if limb in self.body else []
+            if without == [needs[1]] and not self._hangs_from(self.body[limb], self.body[needs[0]]):
+                continue  # the rig's own control: its limb comes after it
+            if without:
                 raise KeyError(f"the card's [body] has a {limb} and no {' and no '.join(without)}: what carries it is needed to put it somewhere")
         self.fingers = data.get("fingers", {})
         self.hidden, self.clear = tuple(data.get("hidden", ())), tuple(data.get("clear", ()))
@@ -58,6 +61,12 @@ class Card:
     @classmethod
     def read(cls, path, bones):
         return cls(tomllib.loads(Path(path).read_text()), bones)
+
+    def _hangs_from(self, bone, top) -> bool:
+        bone, top = self.side(bone, "left"), self.side(top, "left")
+        while bone in self.bones and bone != top:
+            bone = self.bones[bone].get("parent")
+        return bone == top
 
     def side(self, bone: str, side: str) -> str:
         return bone.replace("*", self.sides[side])
