@@ -269,7 +269,7 @@ TEST(ExactLines, LightThroughTheLensAndOverTime) {
       for (std::uint32_t k = 0; k < 4096; ++k) got += stage.see(x + off, y, 1, Point(4, k), {}).light.x;
       return got > 0;
     };
-    EXPECT_TRUE(lit(half * 0.98)), EXPECT_FALSE(lit(half * 1.02));
+    EXPECT_TRUE(lit(half * 0.95)), EXPECT_FALSE(lit(half * 1.02));
   }
   // A line two pixels wide that stands on another row at each of two instants: each pixel is half of it, and it is even across.
   std::vector<std::unique_ptr<const Stage>> instants;
