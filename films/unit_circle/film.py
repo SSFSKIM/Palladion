@@ -265,8 +265,8 @@ def calculator():
     scene.play(v, P.Add(asked[0][0]), P.LaggedStart(*(P.FadeIn(asked[0][i], run_time=.3) for i in range(1, 5)), lag_ratio=.9),
                P.FadeIn(asked[0][5], run_time=.5).at(v.cue("one half")),
                P.FadeIn(ground, slant, wall, square, run_time=.9).at(v.cue("Fair")),
-               P.FadeIn(bend, angle, run_time=.6).at(v.cue("corner")),
-               P.FadeIn(one, run_time=.5).at(v.cue("side")), P.FadeIn(two, run_time=.5).at(v.cue("longest")))
+               P.FadeIn(bend, angle, run_time=.6).at(v.cue("corner", 1)),
+               P.FadeIn(one, run_time=.5).at(v.cue("side", 1)), P.FadeIn(two, run_time=.5).at(v.cue("longest")))
     scene.wait(.4)
 
     v = say(scene, "calc/more", "Now ask for the sine of a hundred and twenty degrees. Open the corner that far, and the "
@@ -352,7 +352,7 @@ def triangle():
     scene.play(v, P.FadeIn(base, height, hyp, run_time=.8),
                P.FadeIn(bend, theta, run_time=.5).at(v.cue("angle")),
                P.FadeIn(defs[0], run_time=.7).at(v.cue("sine")), P.FadeIn(names[0], run_time=.5).at(v.cue("opposite")),
-               P.FadeIn(names[2], run_time=.5).at(v.cue("hypotenuse")),
+               P.FadeIn(names[2], run_time=.5).at(v.cue("hypotenuse", 1)),
                P.FadeIn(defs[1], run_time=.7).at(v.cue("cosine")), P.FadeIn(names[1], run_time=.5).at(v.cue("adjacent")))
     scene.wait(.4)
 
@@ -394,7 +394,7 @@ def triangle():
             "the centre, so the path it draws is part of a circle. And when the angle reaches ninety degrees, the base has "
             "shrunk to nothing, and there is no triangle left. The ratios end here. But look at that point. Nothing is "
             "holding it back.")
-    scene.play(v, P.FadeIn(tip, run_time=.4), P.Add(trail), P.FadeIn(turned, run_time=.5).at(v.cue("angle")),
+    scene.play(v, P.FadeIn(tip, run_time=.4), P.Add(trail), P.FadeIn(turned, run_time=.5).at(v.cue("angle", 1)),
                P.Sequential(P.Hold(), a.animate(run_time=(2, 5)).set_value(START).at(v.cue("change")).until(v.cue("It always")),
                             a.animate(run_time=(4, 12)).set_value(90).until(v.cue("ninety"))),
                P.FadeOut(theta, run_time=.5).at(v.cue("draws")), P.FadeOut(bend, one, run_time=.5).at(v.cue("shrunk")),
@@ -564,7 +564,7 @@ def wrap():
             "length of half a circle whose radius is one. A quarter turn is half of pi, about one point five seven. And a full "
             "turn is two pi, about six point two eight. These aren't strange names for angles. They are distances you could walk.")
     scene.play(v, P.FadeOut(*sector, *ones, radian, *first, run_time=.6), P.FadeIn(*walked, walker, run_time=.4),
-               P.Sequential(P.Hold(), d.animate(run_time=(.5, 2)).set_value(2).at(v.cue("Two")).until(v.cue("Three")),
+               P.Sequential(P.Hold(), d.animate(run_time=(.5, 2)).set_value(2).at(v.cue("Two", 1)).until(v.cue("Three", 1)),
                             d.animate(run_time=(.5, 2)).set_value(3).until(v.cue("just")),
                             d.animate(run_time=(.5, 3)).set_value(PI).until(v.cue("is pi")),
                             P.Parallel(P.FadeIn(*facts[PI], spots[PI], run_time=.6), marks[3].animate(run_time=.6).shift(.3 * P.UP)),
@@ -613,8 +613,8 @@ def address():
     two = rim.mark(2, "2")
     v = say(scene, "addr/two", "Take t equals two. That is a little further than the quarter turn, so we are high up, and slightly "
             "to the left. The cosine of two is minus zero point four two, and the sine of two is zero point nine one.")
-    scene.play(v, P.FadeIn(two, run_time=.5).at(v.cue("two")),
-               P.Sequential(P.Hold(), d.animate(run_time=(1.5, 4)).set_value(2).at(v.cue("two")).until(v.cue("so we"))),
+    scene.play(v, P.FadeIn(two, run_time=.5).at(v.cue("two", 1)),
+               P.Sequential(P.Hold(), d.animate(run_time=(1.5, 4)).set_value(2).at(v.cue("two", 1)).until(v.cue("so we"))),
                P.Indicate(v1, scale_factor=1.1, color=BLUE).at(v.cue("minus")), P.Indicate(v2, scale_factor=1.1, color=CORAL).at(v.cue("zero point nine")),
                P.Indicate(up, scale_factor=1.08, color=CORAL).at(v.cue("high up")), P.Indicate(across, scale_factor=1.15, color=BLUE).at(v.cue("slightly")))
     scene.wait(.4)
@@ -664,7 +664,7 @@ def again():
             "one full turn, and about zero point seven two more.")
     scene.play(v, P.FadeIn(*old.values(), run_time=.6), P.FadeIn(free, *ticks.values(), marks[7], run_time=.8).at(v.cue("doesn't")),
                P.FadeIn(marks[8], run_time=.4).at(v.cue("seven lands")),
-               P.Indicate(marks[7], scale_factor=1.5, color=GOLD).at(v.cue("seven")),
+               P.Indicate(marks[7], scale_factor=1.5, color=GOLD).at(v.cue("seven", 1)),
                P.FadeOut(*old.values(), run_time=.8).at(v.cue("wrapping")),
                P.Sequential(P.Hold(), P.Add(laid), w.animate(run_time=(2, 8), rate_func=P.ease_in_out_sine).set_value(7.1).at(v.cue("So we")).until(v.cue("here"))),
                P.FadeIn(seven, run_time=.4).at(v.cue("here")),
@@ -752,7 +752,7 @@ def below():
                P.ReplacementTransform(marks[1], names[1], run_time=.6).at(v.cue("every pair")),
                P.Sequential(d.animate(run_time=2.4).set_value(2.3).at(v.cue("every pair") + .7), d.animate(run_time=2.2).set_value(.5),
                             d.animate(run_time=1.4).set_value(1.1)),
-               P.FadeIn(same, run_time=.7).at(v.cue("the cosine")), P.FadeIn(flip, run_time=.7).at(v.cue("the sine")))
+               P.FadeIn(same, run_time=.7).at(v.cue("the cosine", 1)), P.FadeIn(flip, run_time=.7).at(v.cue("the sine")))
     scene.wait(.4)
 
     z = P.ValueTracker(TAU)
@@ -826,7 +826,7 @@ def graph():
     steady = dict(rate_func=P.linear)
     scene.play(v, P.Sequential(
         P.Hold(), d.animate(run_time=(1.2, 5), **steady).set_value(PI / 2).at(v.cue("walk")).until(v.cue("turn")),
-        d.animate(run_time=(1.2, 5), **steady).set_value(PI).until(v.cue("pi")),
+        d.animate(run_time=(1.2, 5), **steady).set_value(PI).until(v.cue("pi", 1)),
         d.animate(run_time=(1.2, 5), **steady).set_value(3 * PI / 2).until(v.cue("minus one") + .4),
         d.animate(run_time=(1.2, 5), **steady).set_value(TAU).until(v.cue("two pi")),
         d.animate(run_time=(1.5, 8), **steady).set_value(last).until(v.cue("because"))))
@@ -855,7 +855,7 @@ def graph():
             "and turn it a quarter turn to the left. What pointed across, now points up.")
     scene.play(v, P.FadeOut(up, level, pen, *says, run_time=.5), rim.ty.animate(run_time=1.6).set_value(high),
                d.animate(run_time=1.6).set_value(.6),
-               P.FadeIn(across, run_time=.6).at(v.cue("across")),
+               P.FadeIn(across, run_time=.6).at(v.cue("across", 1)),
                P.Add(*copy).at(v.cue("So take")), P.FadeOut(across, run_time=.4).at(v.cue("So take")),
                P.Sequential(P.Hold(), second.ty.animate(run_time=(1, 3)).set_value(low).at(v.cue("So take")).until(v.cue("and turn")),
                             turn.animate(run_time=(1.5, 4)).set_value(PI / 2).until(v.cue("What"))),
@@ -926,9 +926,9 @@ def ruler():
             "eight four. Now make the walk shorter, and move in closer, so that it looks just as long. At one half, the height is "
             "zero point four eight. And at one tenth, it is zero point zero nine nine eight. The arc and its height have almost "
             "become one line.")
-    scene.play(v, P.FadeIn(zero, dot, run_time=.6), P.Add(walked), P.FadeIn(n0, v0, run_time=.6).at(v.cue("Walk")),
-               P.FadeIn(height, n1, v1, run_time=.6).at(v.cue("The height")),
-               P.Sequential(P.Hold(), part.animate(run_time=(1, 3)).set_value(1).at(v.cue("Walk")).until(v.cue("The height")),
+    scene.play(v, P.FadeIn(zero, dot, run_time=.6), P.Add(walked), P.FadeIn(n0, v0, run_time=.6).at(v.cue("Walk", 1)),
+               P.FadeIn(height, n1, v1, run_time=.6).at(v.cue("The height", 1)),
+               P.Sequential(P.Hold(), part.animate(run_time=(1, 3)).set_value(1).at(v.cue("Walk", 1)).until(v.cue("The height", 1)),
                             log.animate(run_time=(2, 5)).set_value(math.log(.5)).at(v.cue("shorter")).until(v.cue("At one half")),
                             log.animate(run_time=(1.3, 5)).set_value(math.log(.1)).at(v.cue("four eight") + .4).until(v.cue("it is"))),
                P.Indicate(v1, scale_factor=1.1, color=CORAL).at(v.cue("zero point eight")))
