@@ -502,8 +502,17 @@ pub unsafe extern "C" fn pld_typeset_add_font(sha256: *const u8, bytes: *const u
         Err(_) => (PLD_TS_ERR_INTERNAL, "a fault inside the library while the font was read".to_string()),
     };
     if !why.is_null() {
-        // Few fonts are refused in a process, and each says a line: it is never freed.
-        let said: &'static str = said.leak();
+        // It stays readable while the process lives; each reason is kept once.
+        static SAID: std::sync::Mutex<std::collections::BTreeSet<&'static str>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+        let mut kept = SAID.lock().unwrap_or_else(|p| p.into_inner());
+        let said: &'static str = match kept.get(said.as_str()) {
+            Some(before) => before,
+            None => {
+                let said: &'static str = said.leak();
+                kept.insert(said);
+                said
+            }
+        };
         unsafe { *why = PldTsStr { ptr: said.as_ptr().cast(), len: said.len() } };
     }
     status

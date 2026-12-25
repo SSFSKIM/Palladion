@@ -6,6 +6,9 @@
 #define FOLDS 0
 #endif
 #include "coverage2d_paint.slang"
+#ifdef LIGHT
+#include "coverage2d_light.slang"
+#endif
 #include "coverage2d_bin_float.slang"
 #include "overlay_record.slang"
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/bin_layout.h"
@@ -86,6 +89,57 @@ float baseKeep() { return FOLDS != 0 && cU(C_BASE+3) != 0u ? 0.0f : 1.0f; }
 // Whether all of a tile is opaque, whose shown entries begin with `solid`: a draw that covers it, or none.
 bool opaqueTile(uint draw, bool solid) {
   return FOLDS != 0 && (cU(C_BASE+3) != 0u || (solid && (gDraws[draw*G2_DRAW_WORDS+10u]&2u) != 0u));
+}
+// How much of a pixel a shape covers of which only the places are for sure.
+uint placesOrArea(uint cov, uint places) {
+#ifdef LIGHT
+  return coverOf(cov,places);
+#else
+  return places*1024u;
+#endif
+}
+// What a drawing covers of a pixel in part mixes what was there with itself, laid over all of it; and a pixel is the mean
+// of its fragments. Both of encoded values as in a flat drawing, or with LIGHT of light.
+uint4 partly(Drawn d, uint4 below, uint cov) {
+#ifdef LIGHT
+  const uint4 above = blend<true>(d.mode,below,d.color);
+  return cov >= 65536u ? above : cov == 0u ? below : fixedOfLight(lerp(lightOfFixed(below),lightOfFixed(above),float(cov)*(1.0f/65536.0f)));
+#else
+  return blend<true>(d.mode,below,scaled(d.color,cov));
+#endif
+}
+#ifdef LIGHT
+// Which of a pixel's 64 places a shape covers says how several lie to one another in it, but how much it covers only to a
+// place: a floor's thin lines sparkle far away. So the area is kept too, where the places bear it out, which they don't
+// where a path covers itself; and what covers little of a pixel in all, or leaves little of it free, is laid by areas, each
+// as if by chance over the others, which is off by less than half of the square of that little.
+uint coverOf(uint cov, uint places) {
+  // As far as 64 places by chance would stray from it: three times their deviation, and one.
+  const float part = float(cov)*(1.0f/65536.0f), off = part-float(places)*(1.0f/64.0f);
+  return abs(off) <= 0.375f*sqrt(part*(1.0f-part))+1.0f/64.0f ? cov : places*1024u;
+}
+struct Uneven {
+  uint sum;
+  [mutating] void add(uint cov) { sum += min(cov,65536u-cov); }
+  float byPlaces() { return smoothstep(0.15f,0.35f,float(sum)*(1.0f/65536.0f)); }
+};
+uint4 meanOf(Fragments of, uint4 byAreas, Uneven uneven) {
+  const float k = uneven.byPlaces();
+  return k == 0.0f ? byAreas : k == 1.0f ? meanOf(of) : fixedOfLight(lerp(lightOfFixed(byAreas),lightOfFixed(meanOf(of)),k));
+}
+#endif
+uint4 meanOf(Fragments of) {
+#ifdef LIGHT
+  float4 sum = float4(0.0f);
+  [ForceUnroll] for (uint f=0u; f<kFragments; ++f) {
+    const uint n = bitsOf(of.mask[f]);
+    if (n == 64u) return of.color[f];
+    if (n != 0u) sum += float(n)*lightOfFixed(of.color[f]);
+  }
+  return fixedOfLight(sum*(1.0f/64.0f));
+#else
+  return of.mean();
+#endif
 }
 uint whatOf(uint db) { return PAINTS != 0 ? gDraws[db+10u]>>8 : 0u; }  // PAINT_WHAT's word
 // Four raw premultiplied channels. Add the rounding bit only after

@@ -4,6 +4,8 @@
 //
 // A unit is 64 rows of one draw. Its passes: copiesTest, one unit a group; the counts of all units before each one, in
 // blocks of 256 (copiesBlocks, copiesStarts, copiesBefore); copiesWrite, one unit a group; copiesArguments.
+#include "../common/palladion/light_colour.slang"
+#include "surface_image.slang"
 static const uint kFold = 32768;  // workgroups along x
 static const uint kNone = 0xFFFFFFFFu, kBlock = 256;
 static const uint kRunFrom = 12;  // of Chunk::looks and places
@@ -217,6 +219,15 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         for (uint k = 0; k < 3; ++k) {
             if (d.own[0] != kNone) look.base[k] = d.values[d.own[0] + 3 * row + k];
             if (d.own[3] != kNone) look.emission[k] = d.values[d.own[3] + 3 * row + k];
+        }
+        const uint flags = look.meta[0];
+        if (d.own[0] != kNone && (flags & LOOK_SHOWN) == 0u && !lookTurnsAtPixel(flags)) {
+            const float3 light = toLight(float3(look.base[0], look.base[1], look.base[2]));
+            for (uint k = 0; k < 3; ++k) look.base[k] = light[k];
+        }
+        if (d.own[3] != kNone && (flags & LOOK_SHOWN) == 0u && !emissionTurnsAtPixel(flags)) {
+            const float3 light = toLight(float3(look.emission[0], look.emission[1], look.emission[2]));
+            for (uint k = 0; k < 3; ++k) look.emission[k] = light[k];
         }
         if (d.own[1] != kNone) look.params[0] = d.values[d.own[1] + row];
         if (d.own[2] != kNone) look.emission[3] = d.values[d.own[2] + row];
