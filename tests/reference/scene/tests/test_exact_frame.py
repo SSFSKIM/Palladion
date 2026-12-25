@@ -13,6 +13,7 @@ import pytest
 from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
 from palladion.core import Camera, ColorBy, Density, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
 from palladion.core.nodes import SurfaceMap
+from palladion.core.tables import Copies, Table
 from palladion.ir import schema_fb as fb
 
 SHEET = dict(positions=[(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], indices=[(0, 1, 2), (0, 2, 3)])
@@ -39,7 +40,7 @@ def sheet(key="sheet", **kw):
 
 def draw(tmp_path, *content, options=(), size=(8, 4)):
     scene = Scene(fps=60, background=(0.0, 0.0, 0.0))
-    scene.add(*(c if not isinstance(c, (Surface, Light, Camera)) else Mobject(c) for c in content))
+    scene.add(*(c if not isinstance(c, (Surface, Light, Camera, Copies)) else Mobject(c) for c in content))
     scene.timeline = Wait(1.0, key="length")
     wire, package, out = tmp_path / "a.wire", tmp_path / "a.pldn", tmp_path / "out"
     wire.write_bytes(scene.to_wire())
@@ -497,3 +498,38 @@ def test_where_the_look_is_applied(tmp_path):
     beside = np.fromfile(tmp_path / "out" / "picture_pixel.f32", "f4").reshape(5, 5, 3)[2, 2, 0]
     assert math.isclose(by_place, encoded(0.75 * neutral(light)), abs_tol=2e-3)
     assert math.isclose(beside, encoded(neutral(0.75 * light)), abs_tol=2e-3) and math.isclose(edge("pixel"), beside, abs_tol=2e-3)
+
+
+def test_copies_by_the_rows_of_a_table(tmp_path):
+    # Each row's copy is the child it names, sized, turned and put at its place in the space of the copies, with a colour of its
+    # own: the same as so many sheets whose corners are worked out here.
+    rng = np.random.default_rng(4)
+    n, corners = 7, np.array([[-.3, -.2, 0], [.3, -.2, 0], [.3, .2, 0], [-.3, .2, 0]])
+    place, size = rng.uniform(-1, 1, (n, 3)) * (.8, .5, .1), rng.uniform(.5, 1.5, (n, 3))
+    turn = rng.normal(size=(n, 4)) * (.15, .15, 1, 1)
+    turn /= np.linalg.norm(turn, axis=1, keepdims=True)
+    color, which, shown = rng.uniform(.1, .9, (n, 3)), [0, 1, 0, 1, 1, 2, 0], [1, 1, 1, 0, 1, 1, 1]
+
+    def turned(q, v):
+        return v + 2 * np.cross(q[:3], np.cross(q[:3], v) + q[3] * v)
+
+    def child(points, color, key):
+        s = Surface(positions=[tuple(map(float, p)) for p in points], indices=SHEET["indices"], key=key, double_sided=True)
+        s.base_color, s.roughness = color, 1.0
+        return s
+
+    table = Table(n)
+    for name, values, kind in (("place", place, "place"), ("size", size, "number"), ("turn", turn, "turn"), ("color", color, "light"), ("which", which, "whole"), ("shown", shown, "whole")):
+        table.constant(name, values, kind)
+    own = tuple(table.read("color", k) for k in range(3))
+    copies = Copies(table, child(corners, own, "small"), child(corners * (.5, 2, 1), own, "tall"), place="place", size="size", turn="turn", which="which", shown="shown")
+    copies.translation, copies.scale = (0.1, -0.1, 0.2), 1.2
+    run, picture, record = draw(tmp_path, copies, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
+    assert picture is not None, run.stderr
+    sheets = []
+    for k in range(n):
+        if which[k] < 2 and shown[k]:
+            points = corners * ((.5, 2, 1) if which[k] else 1) * size[k]
+            sheets.append(child([(turned(turn[k], p) + place[k]) * 1.2 + (0.1, -0.1, 0.2) for p in points], tuple(map(float, color[k])), f"row {k}"))
+    _, want, _ = draw(tmp_path, *sheets, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
+    assert np.count_nonzero(want.sum(2)) > 400 and np.abs(picture - want).max() < 6 / 255 and np.abs(picture - want).mean() < .2 / 255
