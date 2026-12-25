@@ -401,9 +401,9 @@ class Figure(Posable, SpaceHandle):
         says = dict(keys[0.0]._says)
         if look is not None:
             goal, share, _ = look
-            says |= {c: 0.0 for c in said if c[0] == "gaze" and isinstance(c[1], tuple) and not (share is None and c[1][0] == "head")}
+            says |= {c: 0.0 for c in said if c[0] == "gaze" and isinstance(c[1], tuple) and not (share is None and c[1][0] in ("head", "body"))}
             if goal is not None:
-                says |= {("gaze", ("eyes", goal)): 1.0} | ({} if share is None else {("gaze", ("head", goal, share)): 1.0})
+                says |= {("gaze", ("eyes", goal)): 1.0} | ({} if share is None else {("gaze", (part, goal, share)): 1.0 for part in ("head", "body")})
         return Pose(says | {c: w.values[-1] for c, w in steps.items()}, self._controls, self._itself)
 
     # -- a line that it says or hears (`rig.speech`) --------------------------------------------
@@ -472,7 +472,7 @@ class Figure(Posable, SpaceHandle):
         values = {w: np.broadcast_to(v, t.shape) for w, v in start.items() if w[0] != "gaze"} | {w: way(t) for w, way in ways.items()}
         values, over = self._numbered(values, [g for _, (g, _, _) in gazes.looks])
         Gazes.measured(swap := Gazes([(s, (over.get(g, g), h, b)) for s, (g, h, b) in gazes.looks]), F, values)
-        gazes.timed = swap.timed
+        gazes.timed, gazes.sides = swap.timed, swap.sides
         shown = [w for w in gazes.values(t) if w != _LIDS and w[1][1] is not None] if seen else []
         old = [w for w in start if seen and w[0] == "gaze" and isinstance(w[1], tuple) and start[w] > 1e-9 and w not in shown]
         return ways | {w: _Looking(gazes, w, blinks, start.get(w, 0.0)) for w in (*shown, *old, _LIDS)}
@@ -899,7 +899,7 @@ class Part(Owner):
 def _looks_ahead(told: dict) -> bool:
     """What of its look is on none of the things that it looks at some time is straight ahead. Whether it looks at any."""
     any_ = False
-    for which, ahead in (("eyes", ("eyes", None)), ("head", ("head", None, 0.0))):
+    for which, ahead in (("eyes", ("eyes", None)), ("head", ("head", None, 0.0)), ("body", ("body", None, 0.0))):
         shares = [v for (n, w), v in told.items() if n == "gaze" and isinstance(w, tuple) and w[0] == which and w != ahead]
         if shares:
             told["gaze", ahead], any_ = 1.0 - sum(shares), True
@@ -948,7 +948,7 @@ def _moves(value: ValueTracker) -> bool:
 
 def _goals(controls) -> list:
     """The things that controls are about being on, or looking at."""
-    return [w[1] for _, w in controls if isinstance(w, tuple) and w[0] in ("on", "by", "half", "held", "eyes", "head") and isinstance(w[1], Goal)]
+    return [w[1] for _, w in controls if isinstance(w, tuple) and w[0] in ("on", "by", "half", "held", "eyes", "head", "body") and isinstance(w[1], Goal)]
 
 
 def _along(ways, half) -> list:

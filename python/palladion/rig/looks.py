@@ -46,15 +46,29 @@ class Look:
     @property
     def head_begins(self) -> float:
         """The head sets out after the eyes; on a large turn nearly with them."""
-        return self.begins + .09 - .06 * float(smooth((self.turn / _D - 25) / 40))
+        return self.begins + .09 - .02 * float(smooth((self.turn / _D - 25) / 40))
 
     @property
     def head_takes(self) -> float:
         return min(.30 + .055 * math.sqrt(max(self.head / _D, 0.0)), .95)
 
     @property
+    def _comes(self) -> float:
+        """How much of the trunk comes along for the look, 0 to 1: it does for one that is far round."""
+        return float(smooth((self.head - .3) / .4))
+
+    @property
+    def body_begins(self) -> float:
+        """What of the trunk comes along sets out after the head, and takes longer."""
+        return self.head_begins + .30 * self._comes * self.head_takes
+
+    @property
+    def body_takes(self) -> float:
+        return (1 + .25 * self._comes) * self.head_takes
+
+    @property
     def ends(self) -> float:
-        return max(self.at, self.head_begins + self.head_takes if self.head else self.at)
+        return max(self.at, self.body_begins + self.body_takes if self.head else self.at)
 
     @property
     def deep(self) -> float:
@@ -68,6 +82,10 @@ class Look:
     def heads(self, t):
         """The share of its way that the head has gone."""
         return lands((t - self.head_begins) / self.head_takes)
+
+    def bodies(self, t):
+        """The share of its way that the trunk has gone."""
+        return lands((t - self.body_begins) / self.body_takes)
 
     def lids(self, t):
         """How far the lids are down by it."""

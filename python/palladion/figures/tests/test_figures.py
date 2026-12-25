@@ -508,3 +508,38 @@ def test_a_hand_goes_round_its_own_head(figure):
     S = A.state(np.array([1.0]))
     head = S.matrix(last)[0, :3, :3] @ figure.rig.bones[last]["rest"][:3, :3].T
     assert np.linalg.norm(head.T @ (figure.wants["right hand"][0] - figure._goes(S, last, middle)[0]) / half) > .8
+
+
+def _yaw(figure, S, bone):
+    d = S.matrix(bone)[:, :3, :3] @ figure.rig.bones[bone]["rest"][:3, :3].T @ np.array([0.0, -1.0, 0.0])
+    return np.unwrap(np.arctan2(d[:, 0], -d[:, 1]))
+
+
+@pytest.mark.parametrize("angle", [1.2, 2.2, -2.7, np.pi])
+def test_a_look_far_round_takes_chest_and_then_hips_along(figure, angle):
+    """It gets there, however far round; the head sets out first, the chest after it, and nothing jumps."""
+    c, at = figure.card, (3 * np.sin(angle), -3 * np.cos(angle), 1.5)
+    act = figure.act({0: {"gaze": (0, -3, 1.5)}, .4: {"gaze": {"at": at, "head": .9}, "blink": False}}, alive=0, seconds=3)
+    t = np.arange(0, 3, 1 / 60)
+    S = act.state(t)
+    head, chest, hips = (_yaw(figure, S, b) for b in (c.body["head"][-1][0], c.body["chest"], c.body["hips"]))
+    assert abs(abs(head[-1]) - abs(angle)) < .62 and head[-1] * angle > 0  # the eyes do the rest
+    assert abs(head[-1] - chest[-1]) < 1.35 and max(np.abs(np.diff(v)).max() for v in (head, chest, hips)) < .22
+    assert abs(hips[-1]) < .1 if abs(angle) < 1.5 else .15 < abs(hips[-1]) < abs(chest[-1]) < abs(head[-1])
+    k = [int(np.argmax(np.abs(v) > .5 * abs(v[-1]))) for v in (head, chest)]
+    assert k[0] < k[1]
+
+
+def test_a_foot_turns_on_its_ball_as_its_hips_go_round(figure):
+    """The one that is behind turns more, and its heel comes up; the balls of both stay where they are."""
+    act = figure.act({0: {"gaze": {"at": (1.5, 3, 1.4), "head": 1}}}, alive=0)
+    S, still = act.state([1.0]), figure.act({0: {}}, alive=0).state([1.0])
+    turned_ = {}
+    for leg in figure.legs:
+        b = figure.card.side(figure.card.body["foot"], leg.name.split(" ")[0])
+        ball = np.array([leg.end[0], leg.end[1] - leg.ball, leg.low])
+        assert np.allclose(figure._goes(S, b, ball), figure._goes(still, b, ball), atol=.012)
+        turned_[leg.side] = float(_yaw(figure, S, b)[0]), float((S.matrix(b) - still.matrix(b))[0, 2, 3])
+    assert turned_[1][0] > turned_[0][0] > -.01 and turned_[1][1] > .003 and turned_[1][0] > .1
+    sits = figure.act({0: {"gaze": {"at": (3, 1.5, 1.4), "head": 1}, "hips": {"at": (0, .1, .42)}}}, alive=0).state([1.0])
+    assert abs(_yaw(figure, sits, figure.card.body["hips"])[0]) < .02 < .3 < _yaw(figure, sits, figure.card.body["chest"])[0]

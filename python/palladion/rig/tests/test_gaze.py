@@ -61,7 +61,7 @@ def test_a_look_in_an_act_is_held_until_another_pose_says_one(kind, pld_ir, tmp_
     seen.film(tmp_path, pld_ir)
     there, k = seen.aside.max(), round(.6 * FPS)
     assert there > .02 * f.width and np.allclose(seen.aside[:k - 6], 0, atol=1e-9) and np.allclose(seen.turned[:k - 4], 0, atol=1e-9)
-    assert seen.aside[k] > .9 * there and seen.turned[k] < .25 * seen.turned.max()
+    assert seen.aside[k] > .88 * there and seen.turned[k] < .25 * seen.turned.max()
     held = slice(round(1.3 * FPS), round(2.2 * FPS))
     assert np.ptp(seen.aside[held]) < 1e-9 and np.ptp(seen.turned[held]) < 1e-9 and seen.turned[held].min() > .02 * f.width
     assert seen.aside[held][0] < there - 1e-4  # they have turned back in the head as it came after
