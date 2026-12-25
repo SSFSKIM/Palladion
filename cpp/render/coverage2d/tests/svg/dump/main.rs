@@ -146,10 +146,7 @@ impl Draws<'_> {
             Blend::Saturation => "saturation",
             Blend::Color => "color",
             Blend::Luminosity => "luminosity",
-            Blend::PlusLighter => {
-                self.notes.push("outside: the blend mode plus-lighter".into());
-                "normal"
-            }
+            Blend::PlusLighter => "plus-lighter",
         };
         let mut open = |all: &mut Vec<Item>, opacity: f64, blend: &str, isolate: bool, clip: Option<Item>, mask: &str| {
             let (isolate, clipped) = (if isolate { "isolated" } else { "plain" }, if clip.is_some() { "clipped" } else { "open" });

@@ -27,6 +27,9 @@ Drawn solidOf(uint4 v, float keep, uint what) {
     return r;
 }
 
+// What a point still lets through, `below`, once a draw is laid on it that itself lets `k` through.
+float lets(uint mode, float below, float k) { return PAINTS != 0 && BLEND_SUMS(mode) ? max(below - (1.0f - k), 0.0f) : below * k; }
+
 // Is the mean of blends the blend of the means (paint.h)? Under any other a tile's pixels are complex from one edge on.
 bool linearBlend(uint mode) { return PAINTS == 0 || BLEND_LINEAR(mode); }
 
@@ -522,7 +525,8 @@ uint4 blend<let ABOVE : bool>(uint named, uint4 d, uint4 s) {
     if (mode == BLEND_ATOP) return uint4(min(mulFixed4(s, d.w).xyz + mulFixed4(d, kOne - s.w).xyz, kOne), d.w);
     const uint as_ = s.w, ab = d.w, both = mulFixed(as_, ab);
     uint3 more = uint3(0u);
-    if (ABOVE && BLEND_FURTHER(mode) && mode != BLEND_DIFFERENCE && mode != BLEND_EXCLUSION) {
+    const bool adds = ABOVE && mode == BLEND_PLUS_LIGHTER;
+    if (ABOVE && BLEND_FURTHER(mode) && mode != BLEND_DIFFERENCE && mode != BLEND_EXCLUSION && !adds) {
         const uint up = above ? ABOVE_BITS : 0u, step_ = above ? 1u << ABOVE_BITS : 0u;  // within a step of its alpha: white
         const uint3 in3 = d.xyz << up, own3 = s.xyz << up;
         more = further(mode, select(in3 + step_ >= ab, uint3(ab), in3), ab, select(own3 + step_ >= as_, uint3(as_), own3), as_);
@@ -537,7 +541,7 @@ uint4 blend<let ABOVE : bool>(uint named, uint4 d, uint4 s) {
             const uint even = ~((1u << ABOVE_BITS) - 1u);  // so that what paints nothing leaves the colour below as it is
             cs = min(over_ << ABOVE_BITS, as_ & even), cb = min(under << ABOVE_BITS, ab & even);
             const uint left = under - (cb >> ABOVE_BITS);
-            rest = over_ - (cs >> ABOVE_BITS) + (mode == BLEND_SCREEN ? left : mulFixed(left, kOne - as_ + cs));
+            rest = over_ - (cs >> ABOVE_BITS) + (mode == BLEND_SCREEN || adds ? left : mulFixed(left, kOne - as_ + cs));
         }
         const uint in_ = min(cb, ab), own = min(cs, as_), a = mulFixed(cs, ab), b = mulFixed(cb, as_);
         uint t = 0u;
@@ -563,14 +567,14 @@ uint4 blend<let ABOVE : bool>(uint named, uint4 d, uint4 s) {
             }
             t = mulFixed(t, ab);
         }
-        t = t + mulFixed(cs, kOne - ab) + mulFixed(cb, kOne - as_);
+        t = adds ? min(cs + cb, kOne) : t + mulFixed(cs, kOne - ab) + mulFixed(cb, kOne - as_);
         if (split) t = ((t + (1u << ABOVE_BITS >> 1)) >> ABOVE_BITS) + rest;
         t = min(t, kOne);
         if (k == 0u) r.x = t;
         else if (k == 1u) r.y = t;
         else r.z = t;
     }
-    r.w = as_ + mulFixed(kOne - as_, ab);
+    r.w = adds ? min(as_ + ab, kOne) : as_ + mulFixed(kOne - as_, ab);
     return r;
 }
 

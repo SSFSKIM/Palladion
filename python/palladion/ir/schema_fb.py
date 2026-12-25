@@ -54,7 +54,8 @@ class Interpolation(object):
 
 # How a 2D draw meets what lies below it, in sRGB-encoded values: over it (Normal); its light added, the alpha below
 # kept (Plus); on it alone, as far as it covers, its alpha kept (Atop: a shadow inside a shape, whose outline then counts
-# once); or the W3C compositing document's mode of that name. A step's sum saturates at white.
+# once); or the W3C compositing document's mode of that name, of which PlusLighter adds the alphas as well as the colours,
+# up to one: over nothing it is Normal, over what is opaque Plus. A step's sum saturates at white.
 class BlendMode(object):
     Normal = 0
     Plus = 1
@@ -74,6 +75,7 @@ class BlendMode(object):
     Saturation = 15
     Color = 16
     Luminosity = 17
+    PlusLighter = 18
 
 
 # What a group's picture is multiplied by: its mask's alpha, or its mask's luminance times its alpha, the luminance
@@ -4260,6 +4262,10 @@ def FormPaintEnd(builder):
 # that FormPaint.ground stands within a mark's radius of it, 0 where it is lower or none. Each capsule is lifted at both its
 # marks by as much more as the ground stands over the line between its heights at the two, so that one that lies on the rim at
 # both ends does not go through the middle.
+# What is as flat as paper takes it by what it covers: `picture`, the SoftPicture of `node`, tinted and no inverse, whose blur is how soft
+# its shadow's edge is. It lies `height` over the node's plane, in the node's units, or where it `lies` that high over each place that it
+# shades, as hair does over a brow. A place takes what the picture has where the way from there to the lamp goes through it, less towards
+# the shadow's reach, and nothing where the lamp is no higher. A leaf, a railing, a fringe.
 class FormCaster(object):
     __slots__ = ['_tab']
 
@@ -4317,8 +4323,22 @@ class FormCaster(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # FormCaster
+    def Picture(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # FormCaster
+    def Height(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def FormCasterStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(7)
 
 def FormCasterAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 4294967295)
@@ -4334,6 +4354,12 @@ def FormCasterAddFilled(builder, filled):
 
 def FormCasterAddLies(builder, lies):
     builder.PrependBoolSlot(4, lies, 0)
+
+def FormCasterAddPicture(builder, picture):
+    builder.PrependUint32Slot(5, picture, 4294967295)
+
+def FormCasterAddHeight(builder, height):
+    builder.PrependFloat64Slot(6, height, 0.0)
 
 def FormCasterEnd(builder):
     return builder.EndObject()

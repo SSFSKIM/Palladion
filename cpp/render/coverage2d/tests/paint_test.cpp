@@ -378,12 +378,12 @@ TEST(CoveragePaint, Blends) {
       const D3 mixed = straight_blend(mode, cb, cs);
       const double tight = mode == BLEND_SOFT_LIGHT && ab < .01 ? 1e-4 : 2e-6;
       for (size_t k = 0; k < 3; ++k) {
-        const double want = mode == BLEND_PLUS   ? std::min(1., cb[k] * ab + cs[k] * as)
+        const double want = mode == BLEND_PLUS || mode == BLEND_PLUS_LIGHTER ? std::min(1., cb[k] * ab + cs[k] * as)
                             : mode == BLEND_ATOP ? cs[k] * as * ab + cb[k] * ab * (1 - as)
                                                : cs[k] * as * (1 - ab) + cb[k] * ab * (1 - as) + as * ab * mixed[k];
         ASSERT_NEAR(got[k] * 0x1p-24, want, tight) << "mode " << mode << " below " << cb[k] << "," << ab << " top " << cs[k] << "," << as;
       }
-      ASSERT_NEAR(got[3] * 0x1p-24, BLEND_KEEPS(mode) ? ab : as + ab - as * ab, 1e-6);
+      ASSERT_NEAR(got[3] * 0x1p-24, BLEND_KEEPS(mode) ? ab : mode == BLEND_PLUS_LIGHTER ? std::min(1., as + ab) : as + ab - as * ab, 1e-6);
     }
 }
 
@@ -425,6 +425,7 @@ TEST(CoveragePaint, BlendsAboveWhite) {
         switch (mode) {
           case BLEND_NORMAL: want = cs[k] + cb[k] * (1 - as); break;
           case BLEND_PLUS: want = cs[k] + cb[k]; break;
+          case BLEND_PLUS_LIGHTER: want = std::min(s0 + b0, 1.) + rs + rb; break;
           case BLEND_ATOP: want = cs[k] * ab + cb[k] * (1 - as); break;
           case BLEND_MULTIPLY: want = cs[k] * (1 - ab) + cb[k] * (1 - as) + cs[k] * cb[k]; break;
           case BLEND_DARKEN: want = cs[k] * (1 - ab) + cb[k] * (1 - as) + std::min(cs[k] * ab, cb[k] * as); break;

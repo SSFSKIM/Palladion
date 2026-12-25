@@ -1089,6 +1089,7 @@ struct Maker {
       case S::BlendMode::Saturation: return Blend::Saturation;
       case S::BlendMode::Color: return Blend::Color;
       case S::BlendMode::Luminosity: return Blend::Luminosity;
+      case S::BlendMode::PlusLighter: return Blend::PlusLighter;
     }
     throw Refused("a blend mode without a name");
   }
