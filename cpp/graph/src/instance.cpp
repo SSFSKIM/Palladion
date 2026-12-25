@@ -669,6 +669,12 @@ void write(const std::string& line, bool capacities = false) {
   if (to) std::fwrite(line.data(), 1, line.size(), to), std::fflush(to);
 }
 }  // namespace
+static std::mutex drawn_m;
+static std::string drawn;
+void frame(std::string scene, std::int64_t f) {
+  const std::lock_guard l(drawn_m);
+  drawn = quoted(scene) + ",\"frame\":" + std::to_string(f);
+}
 void label(std::string fields) { state.label = std::move(fields); }
 void bound(std::optional<std::pair<std::uint64_t, std::uint64_t>> b) { state.bound = b; }
 }  // namespace survey
@@ -5431,7 +5437,12 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
     const Judgement r = w.exec->judge(j.point, std::span<const std::span<const std::byte>>(words.data(), n));
     static const bool told = std::getenv("PLD_CAPS_OUT") != nullptr;
     if (told) {  // N2's list of the cuts: what a frame needed of each capacity
-      std::string o = "{\"impl\":" + survey::quoted(w.implementation) + ",\"node\":" + survey::quoted(w.nodes.back()->hash.hex().substr(0, 12)) + ",\"w\":" + std::to_string(w.width) + ",\"h\":" + std::to_string(w.height);
+      std::string o;
+      {
+        const std::lock_guard l(survey::drawn_m);
+        o = "{\"scene\":" + survey::drawn + ",";
+      }
+      o += "\"impl\":" + survey::quoted(w.implementation) + ",\"node\":" + survey::quoted(w.nodes.back()->hash.hex().substr(0, 12)) + ",\"w\":" + std::to_string(w.width) + ",\"h\":" + std::to_string(w.height);
       for (const bool over : {true, false}) {
         o += over ? ",\"over\":{" : ",\"needs\":{";
         const auto& of = over ? r.overflows : r.needs;

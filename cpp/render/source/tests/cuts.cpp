@@ -7,6 +7,8 @@
 //   out=rgba8|nv12|surface|surface10|none  transform=<name>  ids=0|1|alone  measured=1  tiles=1  film=1  unfused=1
 //   every=N most=N frames=a,b refine=1     the frames; refine: also those around the dearest
 //   caps=role:n/role:n | full        what the capacity table answers
+//   lavapipe=1                       draws the frames on the CPU driver instead, by the nodes that a Mac's kinds have, so that
+//                                    PLD_CAPS_OUT gets what each frame needed of its capacities
 #include <cstdlib>
 #include <iostream>
 #include <map>
@@ -19,6 +21,7 @@
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/key.h"
+#include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/package.h"
 #include "palladion/render/loop/engine.h"
@@ -71,7 +74,63 @@ std::shared_ptr<gpu::Surface> surface_of(gpu::trace::TraceDevice& td, U w, U h, 
   return a.surface;
 }
 
+std::set<std::int64_t> frames_of(const Config& c, std::int64_t end) {
+  std::set<std::int64_t> frames;
+  if (c.v.contains("frames")) {
+    for (const auto& f : split(c.v.at("frames"), ',')) frames.insert(std::min<std::int64_t>(std::stoll(f), end - 1));
+  } else {
+    const std::int64_t every = std::max<std::int64_t>({1, c.num("every", 10), c.v.contains("most") ? (end + c.num("most", 1) - 1) / c.num("most", 1) : 1});
+    for (std::int64_t f = 0; f < end; f += every) frames.insert(f);
+    frames.insert(end - 1);
+  }
+  return frames;
+}
+
+int draw_on_cpu(const std::shared_ptr<const scene::OpenedScene>& scene, const std::string& name, const Config& c) {
+  std::string why;
+  gpu::DeviceOptions options;
+  options.adapter = "llvmpipe";
+  const auto device = gpu::Device::create(options, &why);
+  if (!device) throw std::runtime_error(why);
+  const auto brought = source::brought_by(scene);
+  source::Parts parts;
+  parts.overlay = c.of("overlay", coverage2d::kGroup);
+  parts.lit = parts.cards = false;
+  auto registry = source::make_registry(gpu::DeviceClass::VulkanCore, parts);
+  if (brought.finish) registry = source::add_finish(*registry);
+  if (brought.shaders) registry = source::add_shaders(*registry, brought.shaders);
+  if (brought.rows) registry = source::add_rows(*registry, brought.rows);
+  const auto preset = source::make_preset("preview", *registry, *device, [&](schema::PresetT& p) {
+    p.settings->output_width = c.num("w", 1920), p.settings->output_height = c.num("h", 1080);
+  });
+  const auto pipelines = source::warm_pipelines(*registry, *preset, *device);
+  loop::EngineOptions eo;
+  loop::Engine engine(*device, eo);
+  const auto frames = frames_of(c, scene->duration());
+  const auto workers = std::make_shared<source::SceneWorkers>(scene, brought);
+  int failed = 0;
+  loop::JobId id = 0;
+  for (const std::int64_t f : frames) {  // a job each, so that every one says its own
+    loop::EngineJob job;
+    job.registry = registry, job.preset = preset, job.pipelines = pipelines;
+    job.source = std::make_shared<source::PackageSource>(workers, std::vector<std::int64_t>{f}, registry, preset, engine.residents());
+    media::LoopRawSinkOptions raw;
+    raw.format.width = preset->table.settings->output_width, raw.format.height = preset->table.settings->output_height;
+    raw.deliver = [](U, auto) { return true; };
+    job.sinks.push_back(media::createLoopRawSink(raw, &why));
+    job.spec.id = ++id;
+    job.spec.streams.push_back({1, 0});
+    graph::survey::frame(name, f);
+    engine.add(std::move(job));
+    if (!engine.settle(std::chrono::seconds(1200))) throw std::runtime_error("did not settle");
+    if (engine.failure(id) != loop::Failure::None) ++failed, std::cout << name << " frame " << f << ": " << engine.failureText(id).substr(0, 400) << std::endl;
+  }
+  std::cout << name << " on lavapipe: " << frames.size() << " frames, " << failed << " failed" << std::endl;
+  return failed;
+}
+
 int run(const std::shared_ptr<const scene::OpenedScene>& scene, const std::string& name, const Config& c) {
+  if (c.num("lavapipe", 0)) return draw_on_cpu(scene, name, c);
   gpu::DeviceOptions options;
   options.budgets = {std::uint64_t(1) << 42, std::uint64_t(1) << 42, std::uint64_t(1) << 42, std::uint64_t(1) << 42};
   const auto td = gpu::trace::TraceDevice::create(kClass, options);
@@ -116,14 +175,7 @@ int run(const std::shared_ptr<const scene::OpenedScene>& scene, const std::strin
   const bool film = c.num("film", 0), publish = c.of("store", "keep") == "publish";
 
   const std::int64_t end = scene->duration();
-  std::set<std::int64_t> frames;
-  if (c.v.contains("frames")) {
-    for (const auto& f : split(c.v.at("frames"), ',')) frames.insert(std::min<std::int64_t>(std::stoll(f), end - 1));
-  } else {
-    const std::int64_t every = std::max<std::int64_t>({1, c.num("every", 10), c.v.contains("most") ? (end + c.num("most", 1) - 1) / c.num("most", 1) : 1});
-    for (std::int64_t f = 0; f < end; f += every) frames.insert(f);
-    frames.insert(end - 1);
-  }
+  std::set<std::int64_t> frames = frames_of(c, end);
 
   Caps caps;
   const std::string asked = c.of("caps", "");

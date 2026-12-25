@@ -828,6 +828,8 @@ Instantiated instantiate(const InstanceContext& ctx);
 /// ceiling in place of the device's, in picoseconds (none: the device's).
 namespace survey {
 void label(std::string fields);
+/// What the lines of PLD_CAPS_OUT are of (one job at a time).
+void frame(std::string scene, std::int64_t frame);
 void bound(std::optional<std::pair<std::uint64_t, std::uint64_t>> bound_and_ceiling);
 }  // namespace survey
 

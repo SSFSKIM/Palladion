@@ -73,7 +73,7 @@ target_link_libraries(pld-source-spare PRIVATE pld_package_source pld_loop_engin
 add_executable(pld-source-cut tests/cut.cpp)
 target_link_libraries(pld-source-cut PRIVATE pld_package_source pld_loop_engine pld_loop_outputs pld_loop_sinks pld_ir_build pld_coverage2d_cpu)
 add_executable(pld-source-cuts tests/cuts.cpp)
-target_link_libraries(pld-source-cuts PRIVATE pld_package_source pld_exprnodes pld_coverage2d_node pld_loop_engine pld_loop_outputs pld_gpu_trace)
+target_link_libraries(pld-source-cuts PRIVATE pld_package_source pld_exprnodes pld_coverage2d_node pld_loop_engine pld_loop_outputs pld_loop_sinks pld_gpu_trace)
 add_executable(pld-source-legacy tests/legacy.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-source-legacy PRIVATE pld_render_delegate pld_media ${CMAKE_DL_LIBS})
 # driver_memory.cpp stands in front of two loader entry points, also for a shared library's calls.
