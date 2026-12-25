@@ -769,6 +769,28 @@ std::uint32_t defaultWindow(std::uint32_t threads, std::size_t streams) {
   return std::max(4u, frames / std::uint32_t(std::max<std::size_t>(1, streams)));
 }
 
+// One builder of 2D coverage with a thread for each processor, for an edit's frame, whose tiles would otherwise be cut one
+// after another while the pool's other threads have nothing to do. A second edit at the same moment does not wait for it: it
+// draws with its thread's own, and so does a video. What a builder makes does not depend on its threads.
+struct Engine::Wide {
+  std::mutex m;
+  std::unique_ptr<coverage2d::CpuExecutor> coverage;
+  bool refused = false;  // the system had no threads for it
+
+  std::unique_lock<std::mutex> lend(Class cls) {
+    constexpr std::uint32_t kMost = 16;  // more of them wait for one another longer than they save
+    std::unique_lock l(m, std::defer_lock);
+    if (cls != Class::Edit || !l.try_lock()) return l;
+    if (!coverage && !refused) try {
+        coverage = std::make_unique<coverage2d::CpuExecutor>(int(std::min(usableCpus(), kMost)));
+      } catch (const std::exception&) {
+        refused = true;
+      }
+    if (!coverage) l.unlock();
+    return l;
+  }
+};
+
 Engine::Engine(gpu::Device& device, EngineOptions options) : Engine(device, std::move(options), nullptr) {}
 
 Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
@@ -2559,28 +2581,6 @@ struct Engine::InSource {
       ended = job->ended;
     }
     if (ended) engine.reapDue();
-  }
-};
-
-// One builder of 2D coverage with a thread for each processor, for an edit's frame, whose tiles would otherwise be cut one
-// after another while the pool's other threads have nothing to do. A second edit at the same moment does not wait for it: it
-// draws with its thread's own, and so does a video. What a builder makes does not depend on its threads.
-struct Engine::Wide {
-  std::mutex m;
-  std::unique_ptr<coverage2d::CpuExecutor> coverage;
-  bool refused = false;  // the system had no threads for it
-
-  std::unique_lock<std::mutex> lend(Class cls) {
-    constexpr std::uint32_t kMost = 16;  // more of them wait for one another longer than they save
-    std::unique_lock l(m, std::defer_lock);
-    if (cls != Class::Edit || !l.try_lock()) return l;
-    if (!coverage && !refused) try {
-        coverage = std::make_unique<coverage2d::CpuExecutor>(int(std::min(usableCpus(), kMost)));
-      } catch (const std::exception&) {
-        refused = true;
-      }
-    if (!coverage) l.unlock();
-    return l;
   }
 };
 

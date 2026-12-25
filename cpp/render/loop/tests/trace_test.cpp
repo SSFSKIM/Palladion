@@ -1560,9 +1560,9 @@ TEST(TraceLoop, EachThreadLeasesItsOwnBuilders) {
   }
 }
 
-// Two frames of an edit are sized at the same moment: one has the engine's wide builder of coverage, and the other does not
+// Two edits' frames are sized at the same moment: one has the engine's wide builder of coverage, and the other does not
 // wait for it but has its thread's own, as every other call has.
-TEST(TraceLoop, OneFrameOfAnEditHasTheWideBuilder) {
+TEST(TraceLoop, OneEditHasTheWideBuilder) {
   using Call = LeaseLog::Call;
   LeaseLog log;
   log.want = log.want_sizing = 2;
@@ -1571,10 +1571,16 @@ TEST(TraceLoop, OneFrameOfAnEditHasTheWideBuilder) {
   r.reopen([](EngineOptions& o) { o.poolThreads = 2, o.narrowStart = false; });  // the two wait for each other
   r.sink = std::make_shared<TestSink>(0, Consumer::Eager);
   r.gpu->start();
-  r.engine->add(r.job(kJob, Class::Edit, StreamSpec{2, 0}, 2, r.sink));
+  for (const JobId id : {kJob + 1, kJob}) {
+    EngineJob j = r.job(id, Class::Edit, StreamSpec{1, 0}, 1, id == kJob ? r.sink : std::make_shared<TestSink>(0, Consumer::Eager));
+    j.renderEpoch = ir::blake3(std::span(reinterpret_cast<const std::uint8_t*>(&id), sizeof id));  // neither has the other's products
+    r.engine->add(std::move(j));
+  }
   ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  ASSERT_TRUE(r.engine->wait(kJob + 1, 10s));
+  EXPECT_EQ(r.engine->failure(kJob + 1), Failure::None) << r.engine->failureText(kJob + 1);
   ASSERT_TRUE(r.engine->settle(10s));
-  checkCommitted(r, 2);
+  checkCommitted(r, 1);
   EXPECT_EQ(log.want_sizing, 2u) << "the two were never sized together";
   std::map<std::thread::id, const void*> own;
   for (const LeaseLog::Seen& s : log.seen)
