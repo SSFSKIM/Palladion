@@ -111,6 +111,19 @@ def test_a_floor_and_what_lies_and_stands_on_it(pld_ir, tmp_path) -> None:
         s.to_wire()
 
 
+def test_a_copy_lies_on_the_copy_of_its_ground() -> None:
+    town, floor, cover, boy = Group(), Group(), Group(), Group()
+    town.add(floor, cover, boy)
+    floor.world = (WorldLayer(START, plane="in_plan"),)
+    cover.world = (WorldLayer(START, plane="in_plan", on=floor, lies=True), WorldLayer(START, on=floor))
+    boy.world = (WorldLayer(START, on=cover),)
+    ground, on_it, standing = town.copy().children
+    assert [entry.on for entry in (*on_it.world, *standing.world)] == [ground, ground, on_it]
+    assert [entry.lies for entry in on_it.world] == [True, False]
+    assert [entry.on for entry in cover.world] == [floor, floor]
+    assert boy.copy().world[0].on is cover  # its ground is not copied with it
+
+
 def test_what_is_not_on_the_scene_is_named() -> None:
     s = scene()
     s.view_group.children[0].children[0].angle = s.view_group.read_place(0, Group(key="nowhere"))

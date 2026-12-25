@@ -553,7 +553,7 @@ class Node:
             else:
                 parent.children.append(c)
             made[id(n)] = c
-            if c.NAMES or c.order_by:
+            if c.NAMES or c.order_by or any(entry.on is not None for entry in c.world):
                 naming.append(c)
             if c.READS:
                 readers.append(c)
@@ -571,6 +571,8 @@ class Node:
                     setattr(c, name, new)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
+            if any(id(entry.on) in made for entry in c.world):  # on the copy of its ground
+                c.world = tuple(replace(entry, on=made.get(id(entry.on), entry.on)) for entry in c.world)
         for c in readers:
             c.copied(made)
         return out
