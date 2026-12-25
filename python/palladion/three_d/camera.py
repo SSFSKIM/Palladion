@@ -31,7 +31,6 @@ from palladion.plot.camera import CameraFrame
 from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 from palladion.timeline.animation import Animation, Change
-from palladion.timeline.order import as_they_start, may_overlap
 
 from . import finish
 from . import place as L
@@ -777,7 +776,7 @@ class Camera(FrameCamera, Mobject):
         now = {id(t): None if is_expr(v) else v for t, v in zip(
             [*self._values.values(), *self._target], [*values.values(), *starts], strict=True)}
         came = 0.0
-        moves, order = as_they_start(moves, self._scene.timeline, self._scene.core)
+        moves, order = _as_they_start(moves, self._scene)
         for i, m in enumerate(moves):
             if order is not None and any(not by and any(k._moves(t) and not order.ends_by(k, m) for k in moves[:i])
                                          for t, (_, by) in m._ends.items()):
@@ -827,7 +826,7 @@ class Camera(FrameCamera, Mobject):
 
     def _came_to(self, moves) -> float | None:
         """`_came_by` of one."""
-        moves, order = as_they_start(moves, self._scene.timeline, self._scene.core)
+        moves, order = _as_they_start(moves, self._scene)
         if order is not None and any(not order.ends_by(k, m) for i, m in enumerate(moves) for k in moves[:i]):
             return None
         first = self._pose(self._levelled_base)
@@ -904,7 +903,7 @@ class Camera(FrameCamera, Mobject):
                 m._shares = {}
             own.add(id(m._shares))
             m._held, m._kept = [], {}
-        moves, order = as_they_start(moves, self._scene.timeline, self._scene.core)
+        moves, order = _as_they_start(moves, self._scene)
         if placed := self._is_placed(moves):
             self._go_by_course(moves, order)
         far, nearing = self._values["distance"], {}  # by the move: how it brings the camera nearer (`place.nearing`)
@@ -975,6 +974,8 @@ class Camera(FrameCamera, Mobject):
         return None if placed else [*went.values()]
 
     def _overlap(self, moves) -> bool:
+        from palladion.timeline.order import may_overlap
+
         return may_overlap(moves, self._scene.timeline)
 
     def _without_layers(self, root) -> None:
@@ -1078,6 +1079,12 @@ class Camera(FrameCamera, Mobject):
 
         words.always.next_to(self._sight(p, edge), np.array([*side, 0.0]), buff=buff)
         return words
+
+
+def _as_they_start(moves, scene) -> tuple:
+    from palladion.timeline.order import as_they_start  # with it comes the narration, which only a scene handed over needs
+
+    return as_they_start(moves, scene.timeline, scene.core)
 
 
 def _all(it) -> list:

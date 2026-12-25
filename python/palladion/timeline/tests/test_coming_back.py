@@ -193,9 +193,8 @@ def test_a_frame_begins_to_follow_after_a_play_and_comes_back(engine, tmp_path) 
     home = s.camera.frame.copy()
     s.camera.frame.add_updater(lambda m: m.move_to(x).set(height=8 / v.get_value()))
     s.play(x.animate.shift(pld.RIGHT), v.animate.set_value(2))
-    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
-        s.play(s.camera.frame.animate.shift(pld.UP))
-        s.camera.frame.get_center()
+    s.play(s.camera.frame.animate.shift(pld.UP))  # beside x now, and as large as v says
+    assert not isinstance(s.camera.frame.height, float) and not isinstance(s.camera.frame.get_y(), float)
     s.play(pld.Transform(s.camera.frame, home))
     s.wait(.1)
     assert (list(s.camera.frame.get_center()[:2]), s.camera.frame.height) == ([0, 0], 8)
