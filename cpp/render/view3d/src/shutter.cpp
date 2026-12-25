@@ -529,7 +529,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       }
       case ReportGlass: return glass_step::report(o);
       case Views: {
-        auto p = compute({own(Refs, v ? ReadWrite : Write, cs)}, (v ? 1 : 2 + U(overlays.size())) + (pictures.empty() ? 0 : v ? 1 : 2), 0);
+        auto p = compute({own(Refs, v ? ReadWrite : Write, cs)}, (v ? 1 : 2 + U(overlays.size())) + (pictures.empty() ? 0 : v ? 2 : 3), 0);
         seen(p.uses, v);
         if (!pictures.empty() && !v) p.uses.push_back(own(cards + moment_step::Ref, Read, cs)), p.uses.push_back(own(slot(v, Depth), Read, cs));
         if (!v) overlay_uses(p);
@@ -639,7 +639,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
         return p;
       }
       case ViewUnder: {
-        auto p = compute({own(Refs, ReadWrite, cs)}, 1 + !pictures.empty(), 0);
+        auto p = compute({own(Refs, ReadWrite, cs)}, pictures.empty() ? 1 : 3, 0);
         p.uses.insert(p.uses.end(), layer.begin(), layer.end());
         if (!pictures.empty()) for (U s : {moment_step::RanksUnder, moment_step::BehindUnder}) p.uses.push_back(own(cards + s, Read, cs));
         return p;
