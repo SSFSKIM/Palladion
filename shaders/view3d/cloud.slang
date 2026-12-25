@@ -16,10 +16,10 @@ struct Cloud {
     uint perRow;      // slices beside each other in the picture that holds the grid
     uint2 at;         // where they begin there
     float tile;       // tiles of the noise that a cell is long; 0: a cloud of soft balls
-    uint moods;       // 1: `mood` has something to say
+    uint moods;       // 1: `mood` has something to say; and doubled, how many cells of its shape a side are one of its light
     float3 seed;
     float level;      // what light's 1 stands for; 0: no lamp lights it
-    uint3 lit;        // the cells of its light's grid, each two of its shape's a side
+    uint3 lit;        // the cells of its light's grid
     uint litPerRow;
     uint2 litAt;
     uint suns;        // reach: as many grids below each other, litRows apart
@@ -47,7 +47,9 @@ struct SliceGrid {
 };
 SliceGrid shapeGrid(Cloud c) { return {c.cells, c.perRow, c.at}; }
 SliceGrid lightGrid(Cloud c) { return {c.lit, c.litPerRow, c.litAt}; }
-float3 lightPlace(Cloud c, float3 g) { return 0.5 * (g + float3(c.lit)) - 0.25 * float3(c.cells); }  // both grids have one middle
+float litCell(Cloud c) { return float(c.moods >> 1u); }
+float3 lightPlace(Cloud c, float3 g) { return (g - 0.5 * float3(c.cells)) / litCell(c) + 0.5 * float3(c.lit); }  // both grids have one middle
+float3 shapePlace(Cloud c, float3 l) { return (l - 0.5 * float3(c.lit)) * litCell(c) + 0.5 * float3(c.cells); }
 float3 cloudPlace(Cloud c, float3 world) { const float4 p = float4(world, 1.0); return float3(dot(c.own[0], p), dot(c.own[1], p), dot(c.own[2], p)); }
 float3 cloudWay(Cloud c, float3 way) { return float3(dot(c.own[0].xyz, way), dot(c.own[1].xyz, way), dot(c.own[2].xyz, way)); }
 
@@ -73,6 +75,11 @@ struct CloudShapes {
     DescriptorHandle<Texture2D<float2>> form;
     DescriptorHandle<Texture2D<float4>> mood, noise;
     DescriptorHandle<SamplerState> linear;
+    float free(Cloud c, float3 g) {  // on how many cells from there nothing begins; 0: something may
+        float t;
+        const float2 v = form.SampleLevel(linear, shapeGrid(c).place(g, t) * one, 0.0);
+        return max(-lerp(v.x, v.y, t), 0.0) * kFree * (c.tile != 0.0 ? 0.25 / c.tile : 1.0);
+    }
     float2 billows(float3 p) { return cloudBillows(noise, linear, p); }
     // At the place g: how thick it is, 0 to 1; and on how many cells from there that stays so, about. `fine`, 0 to 1: how much of
     // the small billows is seen from as far as one looks.
@@ -83,7 +90,7 @@ struct CloudShapes {
         if (!(q > 0.0)) return float2(0.0, -q * kFree * billow);
         if (c.tile == 0.0) return float2(q, 0.0);
         float torn = 0.0, thin = 1.0;
-        if (c.moods != 0u) {
+        if ((c.moods & 1u) != 0u) {
             const float4 m = mood.SampleLevel(linear, at, 0.0);
             torn = lerp(m.x, m.z, t), thin = lerp(m.y, m.w, t);
         }

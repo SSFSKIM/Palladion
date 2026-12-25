@@ -28,7 +28,7 @@ namespace palladion::render::view3d {
 
 inline constexpr char kBodies[] = "engine.bodies", kCloudShapes[] = "engine.clouds.shape", kCloudNoise[] = "engine.clouds.noise", kCloudSent[] = "engine.clouds.sent",
                       kCloudLight[] = "engine.clouds.light";
-inline constexpr char kBodiesForm[] = "bodies.v1", kCloudShapesForm[] = "clouds.shape.v3", kCloudNoiseForm[] = "clouds.noise.v1", kCloudSentForm[] = "clouds.sent.v1",
+inline constexpr char kBodiesForm[] = "bodies.v1", kCloudShapesForm[] = "clouds.shape.v4", kCloudNoiseForm[] = "clouds.noise.v1", kCloudSentForm[] = "clouds.sent.v1",
                       kCloudLightForm[] = "clouds.light.v1", kBodiesPort[] = "bodies";
 enum BodiesComponent : std::uint32_t { BodiesWhole, BodiesPlaces };
 
@@ -56,6 +56,7 @@ struct CloudLights {
     std::uint32_t density;  // which of the frame's densities
     std::array<std::uint32_t, 3> cells;
     std::uint32_t per_row, x, y;
+    std::uint32_t across;   // cells of its shape that one of these is long
     std::uint64_t work;     // floats, from where its cells' numbers begin while it is worked out
   };
   std::vector<Grid> grids;

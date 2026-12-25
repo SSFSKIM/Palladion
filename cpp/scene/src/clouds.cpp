@@ -79,7 +79,7 @@ void fair(Builder& b, float wide, float high) {
   }
   for (int k = 0; k < 5; ++k) {  // torn bits beside it
     const float angle = b.lot(0, 2 * kPi), radius = wide * b.lot(.03f, .07f), far = .5f * wide * b.lot(.95f, 1.15f), up = high * b.lot(.1f, .4f);
-    b.ball(b.round(angle, far) + V{0, 0, up}, radius, .6f, 1, 1, .35f);
+    b.ball(b.round(angle, far) + V{0, 0, up}, radius, .6f, 1, 1, .1f);
   }
 }
 
@@ -136,11 +136,13 @@ NamedCloud named_cloud(const CloudWords& w) {
   Builder b{c, Lot(std::uint64_t(w.seed) * 16 + std::uint64_t(w.kind))};
   c.floor = 0, c.torn = .8f, c.wind = w.wind;
   for (float& x : c.seed) x = b.lot(0, 1);
-  float lump = .1f, depth = 12;  // of its width; and of a billow
+  // Of its width; and of a billow, an optical depth. The denser, the harder and whiter are the smallest heads: light goes in
+  // for about six before it is thrown any way, and what is thinner than that it goes through.
+  float lump = .1f, depth = 25;
   switch (w.kind) {
-    case CloudWords::Kind::Fair: fair(b, w.width, w.height), lump = .16f, depth = 8; break;
+    case CloudWords::Kind::Fair: fair(b, w.width, w.height), lump = .16f, depth = 32; break;
     case CloudWords::Kind::Towering: towering(b, w.width, w.height, {}, 1); break;
-    case CloudWords::Kind::Storm: storm(b, w.width, w.height, w.wind), depth = 9; break;
+    case CloudWords::Kind::Storm: storm(b, w.width, w.height, w.wind), depth = 20; break;
   }
   c.lump = lump * w.width, c.billow = c.lump / 5, out.amount = depth / c.billow;
   c.hash = cloud_hash(c);

@@ -77,7 +77,9 @@ void shape_cpu(const CpuContext& c) {
   for (const auto& g : atlas.grids)
     for (const auto& b : g.cloud->balls) {
       const auto in = [&](std::size_t k) { return float((double(b.at[k]) - g.low[k]) / g.cell); };
-      const BallRecord r{{in(0), in(1), in(2)}, float((b.radius + g.grown * (1 - b.sheet)) / g.cell), b.flat, b.lumps, b.torn, b.thin, b.sheet, {}};
+      const double radius = b.radius + g.grown * (1 - b.sheet), lump = g.cloud->lump;
+      const float lumps = b.lumps * (lump > 0 ? float(std::min(radius / lump, 1.)) : 1.f);  // a small ball has small ones, or it would fall to bits
+      const BallRecord r{{in(0), in(1), in(2)}, float(radius / g.cell), b.flat, lumps, b.torn, b.thin, b.sheet, {}};
       std::memcpy(to, &r, sizeof r), to += sizeof r;
     }
 }
@@ -215,7 +217,7 @@ CloudRecord record_of(const Density& d, const CloudAtlas::Grid& g, const std::ar
   r.thick = d.amount, r.per_row = g.per_row, r.at[0] = g.x, r.at[1] = g.y;
   if (g.cloud->billow > 0) r.tile = float(g.cell / (4. * g.cloud->billow)), r.moods = g.cloud->torn > 0 || std::ranges::any_of(g.cloud->balls, [](const auto& b) { return b.torn > 0 || b.thin < 1; });
   if (lit) {
-    std::ranges::copy(lit->cells, r.lit);
+    std::ranges::copy(lit->cells, r.lit), r.moods |= 2 * lit->across;
     r.lit_per_row = lit->per_row, r.lit_at[0] = lit->x, r.lit_at[1] = lit->y, r.suns = all.suns, r.lit_rows = all.rows, r.level = 1;
   }
   return r;
@@ -223,7 +225,9 @@ CloudRecord record_of(const Density& d, const CloudAtlas::Grid& g, const std::ar
 
 // ---- engine.clouds.light ----
 constexpr U kGroup3 = 4;
-constexpr std::array kSpreads{12, 6, 6};  // over the blocks, half of them of either kind; between these what goes through the air
+constexpr U kGrids = 3;                         // each half as fine as the one before
+constexpr std::array kSpreads{4, 6, 6};         // over the finest's blocks, half of them of either kind; between these what goes through the air
+constexpr std::array<U, kGrids> kFirst{0, 6, 8};  // and over the coarser ones', before
 struct LightHead {
   Lamps lamps;
   U clouds, pad[3];
@@ -236,8 +240,8 @@ struct LightPush {
   Bytes form, mood, noise, from, density, linear, to, pairs;
 };
 static_assert(sizeof(LightPush) == shaders::push::cloud_light::g::size);
-enum LightEntry : U { Thick, Pairs, Reach, Coarse, Spread, Cross, First, Look };
-constexpr const char* kLightEntries[] = {"csThick", "csPairs", "csReach", "csCoarse", "csSpread", "csCross", "csFirst", "csLook"};
+enum LightEntry : U { Thick, Pairs, Reach, Coarse, Up, Down, Spread, Cross, First, Look };
+constexpr const char* kLightEntries[] = {"csThick", "csPairs", "csReach", "csCoarse", "csUp", "csDown", "csSpread", "csCross", "csFirst", "csLook"};
 enum LightSlot : U { LightStream, Work, DensityPairs, PictureA, PictureB };
 enum LightPart : U { LightPicture, ReachPicture };
 struct LightStep {
@@ -249,9 +253,15 @@ struct LightStep {
 const std::vector<LightStep>& light_steps() {
   static const std::vector<LightStep> all = [] {
     std::vector<LightStep> out{{"clouds.thick", Thick, {}, {}}, {"clouds.density", Pairs, {}, {}}, {"clouds.reach", Reach, {}, {}}, {"clouds.reach.pairs", Pairs, {}, {}, 1}, {"clouds.coarse", Coarse, {}, {}}};
+    for (U grid = 1; grid < kGrids; ++grid) out.push_back({"clouds.up", Up, {}, {}, grid});
+    for (U grid = kGrids - 1; grid > 0; --grid) {
+      for (U k = 0; k < kFirst[grid]; ++k) out.push_back({"clouds.spread", Spread, {}, {}, 4 * grid + 2 + (k & 1)});
+      out.push_back({"clouds.down", Down, {}, {}, grid - 1});
+    }
     for (const int spreads : kSpreads) {
-      if (out.back().entry == Spread) out.push_back({"clouds.cross", Cross, {}, {}});
-      for (int k = 0; k < spreads; ++k) out.push_back({"clouds.spread", Spread, {}, {}, U(k & 1)});
+      const bool first = out.back().entry != Spread;
+      if (!first) out.push_back({"clouds.cross", Cross, {}, {}});
+      for (int k = 0; k < spreads; ++k) out.push_back({"clouds.spread", Spread, {}, {}, U(k & 1) + (first ? 2 : 0)});
     }
     out.insert(out.end(), {{"clouds.first", First, {}, PictureA}, {"clouds.look", Look, PictureA, PictureB}, {"clouds.look", Look, PictureB, {}, 1}});
     return out;
@@ -312,7 +322,7 @@ void light_record(RecordContext& c) {
   std::size_t use = 2;
   const auto handle = [&](Bytes& to) { to = e->handle(c.uses[use++][0]); };
   if (s.entry == Thick) p.form = e->handle(c.uses[use][FormPicture]), p.mood = e->handle(c.uses[use++][MoodPicture]), handle(p.noise);
-  if (s.entry == Reach || s.entry == Coarse || s.entry == Cross || s.entry == Look) handle(p.density);
+  if (s.entry == Reach || s.entry == Coarse || s.entry == Cross || s.entry == Look) handle(p.density), p.form = e->handle(c.uses[use++][FormPicture]);
   if (s.entry == Look) handle(p.from);
   if (s.entry == Pairs) handle(p.pairs);
   if (s.entry == First || s.entry == Look) handle(p.to);
@@ -320,8 +330,10 @@ void light_record(RecordContext& c) {
     const auto& g = lights.grids[k];
     p.cloud = k, p.work = work + g.work * sizeof(float);
     std::array<U, 3> n = g.cells;
-    if (s.entry == Coarse || s.entry == Spread || s.entry == Cross)
-      for (U& x : n) x = (x + 1) / 2;
+    if (s.entry == Coarse || s.entry == Cross || s.entry == Up || s.entry == Down || s.entry == Spread) {
+      const U grid = s.entry == Spread ? s.colour >> 2 : s.entry == Up || s.entry == Down ? s.colour : 0;
+      for (U& x : n) x = (x + (2u << grid) - 1) >> (grid + 1);
+    }
     if (s.entry == Spread)
       for (std::size_t a = 0; a < 3; ++a) n[a] = (n[a] + (a ? 7 : 15)) / (a ? 8 : 16);
     else
@@ -521,9 +533,17 @@ CloudAtlas cloud_atlas(const scene::Scene3& s) {
 
 CloudLights cloud_lights(const scene::Scene3& s, const CloudAtlas& atlas, U step) {
   constexpr U kWide = 4096, kMostSide = 16384;
+  constexpr double kFine = 1.2e7;  // cells of all of them, up to which light is as fine as the forms
   CloudLights out;
   std::size_t at = 0;
   if (!lights(s)) return out;
+  double cells = 0;
+  for (const Density& d : s.densities)
+    if (d.kind == Density::Kind::Cloud) {
+      const auto& of = atlas.grids[atlas.of[at++]];
+      if (d.lit) cells += double(of.cells[0]) * of.cells[1] * of.cells[2];
+    }
+  at = 0;
   const Chosen lamps = chosen(s, step);
   out.suns = U(lamps.suns.size()), out.panels = U(lamps.panels.size());
   for (U k = 0; k < s.densities.size(); ++k) {
@@ -532,13 +552,17 @@ CloudLights cloud_lights(const scene::Scene3& s, const CloudAtlas& atlas, U step
     const auto& of = atlas.grids[atlas.of[at++]];
     if (!d.lit) continue;
     CloudLights::Grid g{};
-    g.density = k;
-    for (std::size_t a = 0; a < 3; ++a) g.cells[a] = of.cells[a] / 2 + 2;
+    g.density = k, g.across = cells <= kFine ? 1 : 2;
+    for (std::size_t a = 0; a < 3; ++a) g.cells[a] = g.across == 1 ? of.cells[a] : of.cells[a] / 2 + 2;
     g.per_row = std::clamp(kWide / g.cells[0], 1u, g.cells[2]);
     g.y = out.rows, g.work = out.floats;
     out.width = std::max(out.width, g.per_row * g.cells[0]), out.rows += (g.cells[2] + g.per_row - 1) / g.per_row * g.cells[1];
-    const Bytes n = Bytes(g.cells[0]) * g.cells[1] * g.cells[2], half = Bytes((g.cells[0] + 1) / 2) * ((g.cells[1] + 1) / 2) * ((g.cells[2] + 1) / 2);
-    out.floats += ((n * (1 + out.suns + (out.panels ? 3 : 0)) + 3) / 4 * 4 + 16 * half + 63) / 64 * 64;
+    const Bytes n = Bytes(g.cells[0]) * g.cells[1] * g.cells[2], all = [&] {
+      Bytes sum = 0;
+      for (U grid = 0; grid < kGrids; ++grid) sum += Bytes((g.cells[0] + (2u << grid) - 1) >> (grid + 1)) * ((g.cells[1] + (2u << grid) - 1) >> (grid + 1)) * ((g.cells[2] + (2u << grid) - 1) >> (grid + 1));
+      return sum;
+    }();
+    out.floats += ((n * (1 + out.suns + (out.panels ? 3 : 0)) + 3) / 4 * 4 + 20 * all + 63) / 64 * 64;
     out.grids.push_back(g);
   }
   if (out.height() > kMostSide) throw std::invalid_argument("the clouds of one frame that are lit are more than there is room for");
@@ -673,7 +697,7 @@ void register_bodies(Registry& r) {
       const bool reads = s.entry == Pairs || s.entry == First || s.entry == Look;
       p.uses = {{SlotRef::own(LightStream), Read, cs}, {SlotRef::own(Work), s.entry == Thick ? Write : reads ? Read : ReadWrite, cs}};
       if (s.entry == Thick) p.uses.push_back({SlotRef::input(0), Read, cs}), p.uses.push_back({SlotRef::input(1), Read, cs});
-      if (s.entry == Reach || s.entry == Coarse || s.entry == Cross || s.entry == Look) p.uses.push_back({SlotRef::own(DensityPairs), Read, cs});
+      if (s.entry == Reach || s.entry == Coarse || s.entry == Cross || s.entry == Look) p.uses.push_back({SlotRef::own(DensityPairs), Read, cs}), p.uses.push_back({SlotRef::input(0), Read, cs});
       if (s.from) p.uses.push_back({SlotRef::own(*s.from), Read, cs});
       if (s.entry == Pairs) p.uses.push_back({s.colour ? SlotRef::output(graph::Port::Main, ReachPicture) : SlotRef::own(DensityPairs), Write, cs});
       if (s.entry == First || s.entry == Look) p.uses.push_back({s.to ? SlotRef::own(*s.to) : SlotRef::output(graph::Port::Main, LightPicture), Write, cs});
