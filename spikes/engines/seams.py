@@ -50,7 +50,7 @@ def main():
             parts = {}
             for arm, asked in (("lossless", {"PLD_LOSSLESS": "1"}), ("whole", {"PLD_NO_CELLS": "1"}), ("cells", {"PLD_SAY_CELLS": "1"})):
                 env = {**os.environ, "PALLADION_RUNTIME_DIR": str(at / arm), "PALLADION_CACHE_DIR": str(at / "cache"), "PALLADION_DAEMON": str(BIN / "palladiond"), **asked}
-                (at / arm).mkdir()
+                (at / arm).mkdir(mode=0o700)
                 p = subprocess.run([BIN / "palladion", "master", package, "--preset", "master-1080p", "--size", SIZE, "--no-cache", "--bits", "10", "--json", "--out", at / f"{arm}.mp4"],
                                    env=env, capture_output=True, text=True)
                 subprocess.run([BIN / "palladion", "daemon", "stop"], env=env, capture_output=True)
