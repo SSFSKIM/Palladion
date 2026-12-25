@@ -145,16 +145,16 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
 
 public uint arrivingWords(uint lamps) { return 9u + 4u * lamps; }
 // `at`'s lights as the frame has them, exposed; the lamps' `facing` is not written.
-public void writeArriving(uint* to, uint lamps, Arriving at) {
+// All but the lamps that a shader names, each of which is written as it is found: a kernel would keep a list in its slowest memory.
+public void writeArriving(uint* to, Arriving at) {
     to[0] = halves(at.together.value, at.together.slope.x), to[1] = halves(at.together.slope.y, at.open.value), to[2] = halves(at.open.slope.x, at.open.slope.y);
     to[3] = sharedExponent(at.around), to[4] = sharedExponent(at.rest), to[5] = sharedExponent(at.highlight);
     to[6] = sharedExponent(at.unshaded), to[7] = halves(at.shine.value, at.shine.slope.x), to[8] = halves(at.shine.slope.y, 0.0);
-    for (uint k = 0u; k < lamps; ++k) {
-        uint* l = to + (9u + 4u * k);
-        const ArrivingLamp lamp = at.lamps[k];
-        l[0] = halves(lamp.arrives.value, lamp.arrives.slope.x), l[1] = halves(lamp.arrives.slope.y, 0.0);
-        l[2] = sharedExponent(lamp.light), l[3] = octahedral(lamp.toLamp);
-    }
+}
+public void writeArrivingLamp(uint* to, uint k, Amount arrives, float3 light, float3 toLamp) {
+    uint* l = to + (9u + 4u * k);
+    l[0] = halves(arrives.value, arrives.slope.x), l[1] = halves(arrives.slope.y, 0.0);
+    l[2] = sharedExponent(light), l[3] = octahedral(toLamp);
 }
 public struct MaterialNormals { public float3 normal, x, y; };
 public MaterialNormals fromMaterialNormals(uint* point) {

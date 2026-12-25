@@ -133,15 +133,15 @@ Surface throughSurface(ThroughEntry e, uint index) {
     return s;
 }
 // What arrives at it: as much as at its pixel's nearest of its class, where it is on that; and else all.
-Arriving throughArriving(int2 p, Surface s, MaterialPoint at, uint uses, uint named) {
+Arriving throughArriving(int2 p, Surface s, MaterialPoint at, uint uses, uint named, uint* to, uint lamps) {
     Lit* lit = litOf(g.shaded);
     const Chunk chunk = chunkOf(SHADED, s.triangle);
     const uint glass = (chunk.looks & kFlagGlass) != 0u ? 1u : 0u;
     Surface found;
     const TrianglesOf whose = {};
     if ((lit->kinds & kFrontLit << glass) != 0u && frontSurface(frontOf(lit)->surfaces[glass], lit->camera, whose, p, chunk.draw, s.samples, at.position, found))
-        return arrivingAt(litOfFront(lit, glass), p, found, at, uses, named);
-    return arrivingAt(lit, p, s, at, uses, named);
+        return arrivingAt(litOfFront(lit, glass), p, found, at, uses, named, to, lamps);
+    return arrivingAt(lit, p, s, at, uses, named, to, lamps);
 }
 static const uint kAcross = 32768u;  // groups in a row
 #endif
@@ -236,9 +236,9 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             const uint worn = isCopy(SHADED, s.triangle) ? g.tables[4] + chunkOf(SHADED, s.triangle).place : look[k] - 1u;
             writeMaterialPoint(to, reads, target, worn, at);
 #ifdef VIEW_THROUGH
-            if (painted) writeArriving(to + own, lamps, throughArriving(p, s, at, c.reads, g.tables[g.tables[1] + g.looks + look[k] - 1u]));
+            if (painted) writeArriving(to + own, throughArriving(p, s, at, c.reads, g.tables[g.tables[1] + g.looks + look[k] - 1u], to + own, lamps));
 #elif defined(VIEW_PAINTED)
-            if (painted) writeArriving(to + own, lamps, arrivingAt(litOf(g.shaded), p, s, at, c.reads, g.tables[g.tables[1] + g.looks + look[k] - 1u]));
+            if (painted) writeArriving(to + own, arrivingAt(litOf(g.shaded), p, s, at, c.reads, g.tables[g.tables[1] + g.looks + look[k] - 1u], to + own, lamps));
 #endif
         }
         GroupMemoryBarrierWithGroupSync();
