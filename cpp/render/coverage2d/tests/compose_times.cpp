@@ -13,7 +13,8 @@
 // the same frame in solid colours.
 //
 // FILE.wire may end in :1080 or :2160 for that height alone, and in :gradients or :pictures for a frame that has plain
-// colours in their place, or in :shaded for one whose forms are shaded by a limb before each.
+// colours in their place, or in :shaded for one whose forms are shaded by a limb before each,
+// and :torn for one whose borders of light run along its strokes.
 //
 // A line per file, scale and arm: least, median and p90 of LAPS, over the
 // whole node and over each of its passes, in microseconds; before them the frame's
@@ -237,9 +238,10 @@ int main(int argc, char** argv) try {
       const std::string how = file.substr(end + 5);
       const auto has = [&](const char* word) { return how.find(word) != std::string::npos; };
       const auto wire = palladion::render::coverage2d::testing::read_wire(file.substr(0, end + 5));
-      const auto frame = has(":gradients") || has(":pictures")
+      auto frame = has(":gradients") || has(":pictures")
                              ? palladion::render::coverage2d::testing::plainer(*wire.frame, has(":gradients"), has(":pictures"))
                          : has(":shaded")                       ? palladion::render::coverage2d::testing::shaded(*wire.frame) : wire.frame;
+      if (has(":torn")) frame = palladion::render::coverage2d::testing::torn(*frame);
       for (const auto size : kSizes)
         if ((!has(":1080") && !has(":2160")) || has((":" + std::to_string(size.height)).c_str()))
           measure(file.substr(file.rfind('/') + 1), frame, {uint32_t(wire.width(int(size.height))), size.height}, wire.resources());
