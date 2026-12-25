@@ -159,7 +159,7 @@ struct Push {
     uint* own;      // kOwnHead words, then the surfaces that ask for themselves, two words each
     uint4* work;    // Found by pixel and then by Surface::index; as much again between the filter's two passes; and as much as
                     // that for their Opens. csKnots says what a frame's first three have in it
-    uint* edge;     // by 4 x 4: how far off what is in the way stands, metres, two halves: for the sky, for a fill. Less than
+    uint* edge;     // to the *Own*, which band they are; else by 4 x 4: how far off what is in the way stands, metres, two halves: for the sky, for a fill. Less than
                     // 0 where the rays agree; 0 where nothing is in the way
     uint4* others;  // Surfaces::rest
     uint4* rest;    // the product's
@@ -204,7 +204,12 @@ Opens times(Opens x, float share) {
     return x;
 }
 
-static const uint kHead = 16u, kOwnHead = 16u;         // words
+// Those that ask for themselves do so by bands, a dispatch each: nothing else can have the GPU until a dispatch with rays
+// ends, and all of a key view's in one may be a tenth of a second. A band is 67 million rays, and the last has all the rest.
+// node.cpp's.
+static const uint kBands = 16u, kFrameBands = 4u, kBand = 1u << 18, kFrameBand = 1u << 21;  // surfaces
+static const uint kBandSizes = 16u;                    // of `own`: the bands' arguments, 4 words each
+static const uint kHead = 16u, kOwnHead = kBandSizes + 4u * kBands;  // words
 static const uint kKeptWords = 6u;                     // of one of a key view's other surfaces: k, light and Opens
 static const uint kAsk = 0u, kEdge = 1u, kNear = 2u;   // the lists of tiles, their dispatches' arguments 4 words each
 static const uint kOwnCount = 4u, kOwnRest = 5u, kOwnGiven = 6u;  // of `own`, after its dispatch's arguments
@@ -216,7 +221,7 @@ uint2 tilesOf() { return (size() + 7u) / 8u; }
 uint tileList(uint which) { return kHead + which * tilesOf().x * tilesOf().y; }
 void openLists() {
     [ForceUnroll] for (uint k = 0; k < 3; ++k) g.lists[4u * k + 1u] = g.lists[4u * k + 2u] = 1u;
-    g.own[1] = g.own[2] = 1u;
+    for (uint k = 0; k < kBands; ++k) g.own[kBandSizes + 4u * k + 1u] = g.own[kBandSizes + 4u * k + 2u] = 1u;
     g.own[kOwnGiven] = g.frame->list, g.own[kOwnGiven + 1u] = g.frame->room;
 }
 void list(uint which, uint2 tile) {
@@ -1353,7 +1358,7 @@ void alone(bool all, uint2 id) {
         uint o;
         InterlockedAdd(g.own[kOwnCount], 1u, o);
         if (o >= g.frame->list) continue;
-        if ((o & 63u) == 0u) InterlockedAdd(g.own[0], 1u);
+        if ((o & 63u) == 0u) InterlockedAdd(g.own[kBandSizes + 4u * min(o / (all ? kBand : kFrameBand), (all ? kBands : kFrameBands) - 1u)], 1u);
         g.own[kOwnHead + 2u * o] = id.x | id.y << 16;
         g.own[kOwnHead + 2u * o + 1u] = k | (row ? 1u : column ? 2u : 3u) << 2;
     }
@@ -1367,6 +1372,7 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { alone(fa
 
 // Those that share on hold four sets of directions between them, the others all the same one: others would leave a pattern.
 void own<let W : Ask>(uint id) {
+    id += uint(uint64_t(g.edge)) * (W == Ask::All ? kBand : kFrameBand);
     if (id >= min(g.own[kOwnCount], g.frame->list)) return;
     const uint at = g.own[kOwnHead + 2u * id], what = g.own[kOwnHead + 2u * id + 1u];
     const uint2 px = uint2(at & 0xffffu, at >> 16);
