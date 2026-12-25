@@ -43,6 +43,7 @@ float3 toneMap(float3 x) {
     if (!ofFinish(EXPOSED)) return viewTransform(x);
     return viewTransform(x * g.tables[3]) / g.tables[3];
 }
+float exposureOfLook() { return ofFinish(EXPOSED) ? g.tables[3] : 1.0; }
 #endif
 
 struct OverlayRec {
@@ -77,12 +78,28 @@ float4 sampleShares(OverlayRec ov) {
 // sum then stops at the brighter of white and what is below it. Without such light no sum is above that, so the bound is
 // only taken there.
 float3 closeRun(Places p, float m, OverlayRec ov) {
+    const Held places = { p };
+    return closeRun(places, m, ov, p.apart ? meanOf(places, sampleShares(ov), m) : onlyOf(p.at[0]));
+}
+float3 closeRun<P : IPlaces>(P p, float m, OverlayRec ov, Mean mean) {
     if (ov.a == 1.0) return srgbDecode(ov.o);
-    const float3 B = pixelPicture(p, sampleShares(ov), m);
+    return underOverlay(pixelPicture(p, sampleShares(ov), m, mean), ov);
+}
+// The overlay over the backdrop's picture, where it isn't opaque.
+float3 underOverlay(float3 B, OverlayRec ov) {
     if (ov.a == 0.0 && all(ov.o == 0.0)) return B;
     return overlayOver(ov.o, ov.a, B, ofFinish(OVERLAY_ABOVE));
 }
 
+// The samples that a view keeps of a pixel.
+struct StoredPlaces : IPlaces {
+    uint4* samples;
+    Parts place(uint j) {
+        const uint4 v = samples[j];
+        const float2 sbc = unpackHalf2(v.w);
+        return placeWith(float4(unpackHalf2(v.x), unpackHalf2(v.y)), float3(unpackHalf2(v.z), sbc.x), sbc.y);
+    }
+};
 // What a view has at a pixel. A float4 prefix before the LUT supplies the linear background when there is no view.
 Places contribution(View view, uint2 xy) {
     if (view.present == 0u) return everywhere({ float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0) });
@@ -96,17 +113,28 @@ Places contribution(View view, uint2 xy) {
     }
     Places p;
     p.apart = true;
-    [ForceUnroll] for (uint j = 0; j < 4; ++j) {
-        uint4 v = view.samples[(edge - 1u) * 4u + j];
-        const float2 sbc = unpackHalf2(v.w);
-        p.at[j] = placeWith(float4(unpackHalf2(v.x), unpackHalf2(v.y)), float3(unpackHalf2(v.z), sbc.x), sbc.y);
-    }
+    const StoredPlaces stored = { view.samples + 4u * (edge - 1u) };
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) p.at[j] = stored.place(j);
     return p;
 }
 
+// The same of a one-step exposure for a kernel that looks at the places one by one: its light as one, and where it keeps its samples.
+Mean stepMean(View view, uint2 xy, float4 shares, out StoredPlaces stored) {
+    stored.samples = view.samples;
+    if (view.present == 0u) return onlyOf({ float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0) });
+    const uint edge = view.edge.Load(int3(xy, 0));
+    if (edge - 1u < view.records) {
+        stored.samples = view.samples + 4u * (edge - 1u);
+        return meanOf(stored, shares, 1.0);
+    }
+    const float4 s = view.s.Load(int3(xy, 0));
+    return onlyOf(placeWith(view.ow.Load(int3(xy, 0)), s.xyz, -s.w));
+}
 // The picture of a one-step exposure at a pixel, from its view and its overlay record (zeros where it has none).
 float3 oneStep(View view, uint2 xy, uint4 overlay) {
     const OverlayRec ov = unpackOverlay(overlay);
     if (ov.a == 1.0) return srgbDecode(ov.o);
-    return closeRun(contribution(view, xy), 1.0, ov);
+    StoredPlaces stored;
+    const Mean mean = stepMean(view, xy, sampleShares(ov), stored);
+    return closeRun(stored, 1.0, ov, mean);
 }
