@@ -24,6 +24,7 @@ struct Paper {
   Vec color;
   double metalness, roughness;
   int rings = 1200, sectors = 1200;
+  double white = 1;  // times the white gloss
 
   double lobe(const Vec& v, const Vec& l) const {  // D V n·l
     const double a = std::max(roughness * roughness, 0.002), a2 = a * a;
@@ -46,6 +47,7 @@ struct Paper {
   }
   struct Answer {  // at one v: what f times n·l is
     Vec f0, matte, bounce;
+    double f90 = 1;
   };
   Answer answer(const Vec& v) const {
     double w = 0, edge = 0;
@@ -53,13 +55,14 @@ struct Paper {
       const double s = lobe(v, l) * solid;
       w += s, edge += s * std::pow(1 - dot(v, unit(v + l)), 5);
     });
-    const Vec one{1, 1, 1}, f0 = one * (0.04 * (1 - metalness)) + color * metalness, e = f0 * (w - edge) + one * edge;
+    const double f90 = std::min(white, 1.0) * (1 - metalness) + metalness;
+    const Vec one{1, 1, 1}, f0 = one * (std::min(0.04 * white, 1.0) * (1 - metalness)) + color * metalness, e = f0 * (w - edge) + one * (f90 * edge);
     const auto b = [&](double f) { return 1 + f * (1 / w - 1) * std::sqrt(w) / (1 - f * (1 - std::sqrt(w))); };
-    return {f0, color * (1 - metalness) * (one - e), {b(f0.x), b(f0.y), b(f0.z)}};
+    return {f0, color * (1 - metalness) * (one - e), {b(f0.x), b(f0.y), b(f0.z)}, f90};
   }
   Vec sent(const Answer& a, const Vec& v, const Vec& l) const {
     const Vec one{1, 1, 1};
-    const Vec f = a.f0 + (one - a.f0) * std::pow(1 - dot(v, unit(v + l)), 5);
+    const Vec f = a.f0 + (one * a.f90 - a.f0) * std::pow(1 - dot(v, unit(v + l)), 5);
     return f * a.bounce * lobe(v, l) + a.matte * (l.z / kPi);
   }
   Vec under(const Vec& v, const std::function<Vec(const Vec&)>& in) const {
@@ -78,7 +81,7 @@ Body quad(const std::string& name, const Vec& middle, const Vec& right, const Ve
 }
 Body floor_of(const Paper& p) {
   Body b = quad("floor", {}, {50, 0, 0}, {0, 50, 0});
-  b.color = p.color, b.metalness = p.metalness, b.roughness = p.roughness;
+  b.color = p.color, b.metalness = p.metalness, b.roughness = p.roughness, b.specular = p.white;
   return b;
 }
 /// Looks at the origin along -v from near by, orthographic, and sees `size` metres.
@@ -935,6 +938,15 @@ TEST(ExactScene, AnAutomaticFill) {
   check(panel, 100 * 0.4 / (4 * kPi * 25), {}, "of two sides");
   panel.two_sided = false;
   EXPECT_EQ(automatic_fill({panel}, scene, 1, 0.5).radiance, Vec{}) << "far off, from behind";
+  panel.way = {0, 0.6, -0.8}, panel.diffuse = 0.25, panel.specular = 7;
+  check(panel, 100 * 0.8 / (4 * kPi * 25) * 0.25, {0, 0.6, -0.8}, "a quarter of it for what is matte");
+  Lamp ball{.kind = Lamp::Kind::Ball, .middle = {1, 1, 1}, .way = {0, 0, -1}, .lumens = 100};
+  check(ball, 2, {}, "a ball among them");
+  ball.angle = 2, ball.softness = 0.5;
+  check(ball, 2 * (2 - std::cos(1) - std::cos(0.5)) / 4, {}, "its cone");
+  ball.middle = {1, 3, 4};  // the middle of the scene lies three quarters of a right angle's half off its way
+  const double off = (0.8 - std::cos(1)) / (std::cos(0.5) - std::cos(1));
+  check(ball, 100 * off * off * (3 - 2 * off) / (16 * kPi * 25), {}, "far off, by its cone");
 }
 
 TEST(ExactScene, ColoursAndOpacitiesOfCorners) {
@@ -965,6 +977,13 @@ TEST(ExactScene, WhatASkySendsOn) {
   same(sky.overhead, up - sent), same(sky.horizon, low - sent), same(sky.ground, {0, 0, 0.2875});
   same(fill.radiance, Vec{0.1, 0.1, 0.1} + sent);
   same(fill.lean, {0, 0, 0.05 / (0.1 + luminance(sent))});
+  // Of what is mirrored it takes and gives the same, for the matte part's light is what is sent on.
+  Sky dim{up * 0.5, low * 0.5, ground * 0.5}, bright{up * 3, low * 3, ground * 3};
+  Fill none;
+  Vec mirrored{0.2, 0, 0};
+  send_on(dim, none, 0.5, Primaries::Srgb, &bright, &mirrored);
+  same(none.radiance, sent * 0.5), same(mirrored, Vec{0.2, 0, 0} + sent * 0.5);
+  same(dim.overhead, (up - sent) * 0.5), same(bright.horizon, low * 3 - sent * 0.5), same(bright.ground, {0.0075, 0.23125, 1.39375});
   // An even sky in the open is what it was; in a closed white box it is the half that it sends on, less what stands near.
   World w;
   w.sky = {even, even, even};
@@ -977,6 +996,157 @@ TEST(ExactScene, WhatASkySendsOn) {
   w.bodies[1] = pane(0.6, {}, 1);
   w.bodies[0].roughness = 0, w.camera = looking({0, 0, 1}, 1e-6);
   expect_code(one_code(w), even * 0.5 * (0.6 / 2.4), "under a lid at half the reach", 0.2);
+}
+
+TEST(ExactScene, WhiteGlossByItsShare) {
+  const Vec to = slanted(50, 2.5), v = slanted(65);
+  for (const double white : {0.0, 0.3, 1.0, 4.0, 40.0})
+    for (Paper p : {kGloss, kMixed}) {
+      p.white = white;
+      const auto a = p.answer(v);
+      World w;
+      w.bodies = {floor_of(p)}, w.camera = looking(v, 1e-6);
+      w.lamps = {{.to = to, .lux = 1}};
+      const std::string what = std::to_string(white) + ", metalness " + std::to_string(p.metalness);
+      const Vec want = p.sent(a, v, to);
+      expect_code(one_code(w), want, what, 0.01);
+      if (white == 0 && p.metalness == 0) expect_code(one_code(w), p.color * (to.z / kPi), "none at all", 1e-3);
+      w.lamps.clear(), w.sky = {{0.3, 0.3, 0.3}, {0.3, 0.3, 0.3}, {0.3, 0.3, 0.3}};
+      if (white != 1) expect_everywhere(w, p.under(v, [](const Vec&) { return Vec{0.3, 0.3, 0.3}; }), what + ", an even sky", 0.03);
+    }
+  // An image's alpha multiplies it.
+  World w;
+  Paper p{{0.6, 0.5, 0.2}, 0, 0.5};
+  p.white = 2.5 * 102 / 255;
+  w.bodies = {imaged({.kind = SurfaceImage::Kind::Specular, .image = texels(1, 1, {9, 9, 9, 102})})};
+  w.bodies[0].color = p.color, w.bodies[0].roughness = p.roughness, w.bodies[0].specular = 2.5;
+  w.lamps = {{.to = slanted(40), .lux = 1}}, w.camera = looking(v, 1e-7);
+  expect_code(one_code(w), p.sent(p.answer(v), v, slanted(40)), "by an image", 0.01);
+}
+
+TEST(ExactScene, WhatOfALightIsMatteAndWhatGlints) {
+  const double matte = 0.4, glint = 2.5;
+  const Vec v = slanted(40);
+  for (const Paper& p : {kGloss, kMixed}) {
+    const auto a = p.answer(v);
+    auto dull = a, gloss = a;
+    dull.bounce = {}, gloss.matte = {};
+    const auto by_part = [&](const Vec& l) { return p.sent(dull, v, l) * matte + p.sent(gloss, v, l) * glint; };
+    World w;
+    w.bodies = {floor_of(p)}, w.camera = looking(v, 1e-6);
+    // A point, and each lamp that has a size.
+    const Vec to = slanted(30, 3.2);
+    w.lamps = {{.diffuse = matte, .specular = glint, .to = to, .lux = 0.6}};
+    expect_code(one_code(w), by_part(to) * 0.6, "a point", 0.01);
+    const auto parted = [&](Lamp l, const std::string& what) {
+      const auto drawn = [&](double d, double s) {
+        l.diffuse = d, l.specular = s, w.lamps = {l};
+        const Picture q = draw(Stage(w, kThreads), Look("none", ""), {.width = 12, .height = 12, .tolerance = 0.1, .threads = kThreads});
+        Vec mean;
+        for (std::size_t k = 0; k < 144; ++k) mean += Vec{double(q.radiance[k * 3]), double(q.radiance[k * 3 + 1]), double(q.radiance[k * 3 + 2])} / 144;
+        return mean;
+      };
+      const Vec m = drawn(1, 0), g = drawn(0, 1), both = drawn(matte, glint);
+      EXPECT_GT(m.y, 0.01) << what;
+      EXPECT_GT(g.y, 0.001) << what;
+      for (int k = 0; k < 3; ++k) EXPECT_NEAR(both[k], m[k] * matte + g[k] * glint, 1e-3 * both[k] + 1e-5) << what;
+      // The matte part is what a surface of the same matte colour and no gloss gives.
+      World flat = w;
+      flat.surfaces = Surfaces::Matte, flat.bodies[0].color = {1, 1, 1}, flat.lamps[0].diffuse = 1;
+      const Picture q = draw(Stage(flat, kThreads), Look("none", ""), {.width = 12, .height = 12, .tolerance = 0.1, .threads = kThreads});
+      double mean = 0;
+      for (std::size_t k = 0; k < 144; ++k) mean += double(q.radiance[k * 3 + 1]) / 144;
+      EXPECT_NEAR(m.y, a.matte.y * mean, 2e-3 * m.y + 1e-5) << what;
+    };
+    parted({.to = to, .lux = 0.6, .across = 0.4}, "a wide sun");
+    parted({.kind = Lamp::Kind::Panel, .middle = to, .right = {0.8, 0, 0}, .up = {0, 0.6, 0}, .way = {0, 0, -1}, .lumens = 3}, "a panel");
+    parted({.kind = Lamp::Kind::Ball, .middle = to, .lumens = 8, .radius = 0.2}, "a ball");
+    // From all round, by each of the ways in which that is gathered; the fill's the other way about.
+    w.lamps.clear();
+    const Sky sky{{0.1, 0.2, 0.3}, {0.3, 0.2, 0.1}, {}};
+    const auto times = [](const Sky& s, double k) { return Sky{s.overhead * k, s.horizon * k, s.ground * k}; };
+    w.sky = times(sky, matte), w.sky_mirrored = times(sky, glint);
+    w.fill.radiance = {0.05, 0.1, 0.02}, w.fill_mirrored = Vec{0.01, 0.01, 0.1};
+    for (const int way : {0, 1, 2}) {
+      w.steps = way == 1, w.all_light = way == 2;
+      Vec want;
+      p.around([&](const Vec& l, double solid) {
+        const Vec from = sky.from(l), fill = way == 2 ? Vec{} : w.fill.radiance, mirrored = way == 2 ? Vec{} : *w.fill_mirrored;
+        want += (p.sent(dull, v, l) * (from * matte + fill) + p.sent(gloss, v, l) * (from * glint + mirrored)) * solid;
+      });
+      expect_everywhere(w, want, "from all round, " + std::to_string(way), 0.04);
+    }
+  }
+}
+
+TEST(ExactScene, WhatALampIsFor) {
+  // A small sheet over a floor, in the way of a sun; the floor's place is in its shadow, and the sheet's top in the light.
+  const Vec to = slanted(30, 0), v{0, 0, 1};
+  World w;
+  w.bodies = {floor_of({{0.5, 0.4, 0.3}, 0, 0.8}), quad("sheet", to * 0.5, {0.1, 0, 0}, {0, 0.1, 0})};
+  w.bodies[1].color = {0.2, 0.7, 0.7}, w.bodies[1].roughness = 0.8;
+  w.lamps = {{.to = to, .lux = 1}};
+  const auto on = [&](const Vec& at) {
+    w.camera = looking(v, 1e-6), w.camera.place.at += at;
+    return one_code(w);
+  };
+  const Paper floor{{0.5, 0.4, 0.3}, 0, 0.8}, sheet{{0.2, 0.7, 0.7}, 0, 0.8};
+  const Vec lit = floor.sent(floor.answer(v), v, to), top = sheet.sent(sheet.answer(v), v, to), over = to * 0.5;
+  Lamp& l = w.lamps[0];
+  expect_code(on({}), {}, "in the shadow"), expect_code(on(over), top, "over it");
+  l.lights = l.casts = {.all = false, .bodies = {0}};
+  expect_code(on({}), lit, "what it does not light is in nobody's way", 0.01), expect_code(on(over), {}, "nor lit");
+  l.casts = {};
+  expect_code(on({}), {}, "unless it is said to be"), expect_code(on(over), {}, "and is not lit then either");
+  l.lights = {}, l.casts = {.all = false, .bodies = {0}};
+  expect_code(on({}), lit, "lit, and without a shadow", 0.01), expect_code(on(over), top, "lit as ever", 0.01);
+  l.casts = {.all = false, .bodies = {0, 1}}, l.stands_in = {1};
+  expect_code(on({}), lit, "what it stands in is never in its way", 0.01);
+  // A card is one of those things too.
+  l = {.lights = {.all = false, .bodies = {0, 1}}, .to = to, .lux = 1};
+  w.cards = {{.name = "card", .sheet = std::make_shared<Halves>(Paint{{1, 1, 1}, 1}, Paint{{1, 1, 1}, 1}), .box = {-1, -1, 1, 1}}};
+  w.cards[0].place.at = {0, 0, 0.02};
+  expect_code(on({0.01, 0, 0}), {}, "a card that it does not light");
+  l.lights.cards = {0};
+  const Paper paper{{1, 1, 1}, 0, 1};
+  expect_code(on({0.01, 0, 0}), paper.sent(paper.answer(v), v, to), "and one that it does", 0.01);
+  // The glow of a globe about a lamp, in a floor that mirrors: the lamp's own where it lights the floor, and else nobody's.
+  World m;
+  m.bodies = {floor_of({{0.9, 0.9, 0.9}, 1, 0.1}), quad("square", {0, 0, 1}, {0.2, 0, 0}, {0, 0.2, 0})};
+  m.bodies[1].color = {}, m.bodies[1].specular = 0, m.bodies[1].emission = {0.5, 0.5, 0.5};
+  m.lamps = {{.kind = Lamp::Kind::Ball, .lights = {.all = false, .bodies = {1}}, .middle = {0, 0, 1}, .way = {0, 0, 1}, .lumens = 1, .radius = 0.3, .angle = 1, .stands_in = {1}}};
+  m.steps = 1, m.camera = looking(slanted(1), 1e-6);
+  expect_everywhere(m, {}, "a glow that is a lamp's for others");
+  m.lamps[0].lights = {};  // its cone looks up, so that the floor has nothing of it and mirrors the globe
+  const Picture shown = draw(Stage(m, kThreads), Look("none", ""), {.width = 4, .height = 4, .threads = kThreads});
+  EXPECT_GT(double(shown.radiance[0]), 0.4);
+}
+
+TEST(ExactScene, WhatAThingThrowsBesideWhatItShows) {
+  // Under a ceiling that glows, which goes on for ever: a matte part has k times what is seen of it, a polished one what is seen,
+  // and between them it goes over from a roughness of .1 to one of .4.
+  const double glow = 0.12;
+  const Vec v = slanted(35);
+  for (const double k : {0.0, 3.0})
+    for (const double r : {0.1, 0.25, 0.6}) {
+      const Paper p{{0.6, 0.5, 0.3}, 0.3, r};
+      const auto a = p.answer(v);
+      auto dull = a, gloss = a;
+      dull.bounce = {}, gloss.matte = {};
+      const double t = std::clamp((r - 0.1) / 0.3, 0.0, 1.0), much = 1 + (k - 1) * t * t * (3 - 2 * t);
+      Vec matte, mirrored;
+      p.around([&](const Vec& l, double solid) { matte += p.sent(dull, v, l) * (glow * solid), mirrored += p.sent(gloss, v, l) * (glow * solid); });
+      World w;
+      w.bodies = {floor_of(p), quad("ceiling", {0, 0, 1}, {1e4, 0, 0}, {0, 1e4, 0})};
+      w.bodies[1].color = {}, w.bodies[1].specular = 0, w.bodies[1].emission = {glow, glow, glow}, w.bodies[1].lights_others = k;
+      const std::string what = std::to_string(k) + " times, roughness " + std::to_string(r);
+      w.camera = looking(v, 1e-6), w.all_light = true;
+      expect_everywhere(w, matte * k + mirrored * much, what, 0.05);
+      w.all_light = false, w.steps = 1;
+      expect_everywhere(w, mirrored * much, what + ", in a mirror", 0.05);
+      w.camera = looking({0, 0, -1}, 1e-6), w.camera.place.at.z = 0.5, w.all_light = true;
+      expect_code(one_code(w), {glow, glow, glow}, what + ", as it is seen");
+    }
 }
 
 TEST(ExactScene, AGlowingRoomInWhatStandsInIt) {

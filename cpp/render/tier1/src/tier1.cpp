@@ -1172,7 +1172,8 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   const uint32_t nlights = t1.lamps() ? t1.lamps()->size() : 0;
   for (uint32_t l = 0; l < nlights; ++l)
     if (t1.lamps()->Get(l)->kind() != S::LightKind::Directional)
-      refuse(ir::code("NOT_DRAWN_YET"), "tier1.lamps[" + std::to_string(l) + "]: a Rectangle light");
+      refuse(ir::code("NOT_DRAWN_YET"), "tier1.lamps[" + std::to_string(l) + "]: a " + S::EnumNameLightKind(t1.lamps()->Get(l)->kind()) + " light");
+  if (t1.draw_lamps() && t1.draw_lamps()->size()) refuse(ir::code("NOT_DRAWN_YET"), "tier1.draw_lamps: a lamp for some things and not for others");
   if (nlights > kMaxLights)
     refuse(ir::code("TIER1_LIGHTS_EXCEEDED"), "tier1.lamps: " + std::to_string(nlights) + " lamps, at most " + std::to_string(kMaxLights));
   const uint32_t ndraws = t1.draws() ? t1.draws()->size() : 0;

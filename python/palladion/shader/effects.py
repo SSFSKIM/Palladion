@@ -94,15 +94,14 @@ class _Shader(Mobject):
                                  f"values={{{name!r}: ...}}, and read it as value({name!r})")
         fields = {**(values or {}), **fields}
         site = call_site()[0]
-        directory = Path(site).absolute().parent if os.path.exists(site) else Path.cwd()
-        made = source.closure(source.found(file, f"{cls}'s first argument", directory))
+        made = source.closure(source.found(file, f"{cls}'s first argument", site))
         kinds, rows, reads, textures, samplers = {}, {}, {}, {}, {}
         for name, value in fields.items():
             what = f"{cls}({name}=...)"
             if isinstance(value, ShaderTexture):
                 reads[name], textures[name] = value, value.node
             elif isinstance(value, os.PathLike) or isinstance(value, str) and Path(value).suffix.lower() in source.PICTURES:
-                textures[name] = source.pixels(source.found(value, what, directory), what)
+                textures[name] = source.pixels(source.found(value, what, site), what)
             elif isinstance(value, np.ndarray) and value.ndim == 3:
                 textures[name] = source.checked(value, what)
             elif isinstance(value, FieldColumn):
@@ -285,7 +284,7 @@ class ShaderMaterial(_Shader):
     The surface keeps its shape and its shadow, and is opaque.
 
     An IPaintedSurface in its place answers the light itself: it is told how much arrives at each point, and says what the
-    picture shows there. `lamps=` names those that it is told of apart, suns and rectangles, one or a list of up to four:
+    picture shows there. `lamps=` names those that it is told of apart, suns, rectangles and balls, one or a list of up to four:
 
         wall = P.ShaderMaterial("bay.slang", "Wall", lamps=sun, shade="#463e73")
 
@@ -295,8 +294,8 @@ class ShaderMaterial(_Shader):
         cls = type(self).__name__
         lamps = [n.node if isinstance(n, Mobject) else n for n in ([lamps] if isinstance(lamps, (Light, Mobject)) else lamps)]
         for lamp in lamps:
-            if not isinstance(lamp, Light) or lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle):
-                raise TypeError(f"{cls}(lamps=...): a sun or a rectangle, `Light(kind=\"directional\")`, not " + (
+            if not isinstance(lamp, Light) or lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball):
+                raise TypeError(f"{cls}(lamps=...): a sun, a rectangle or a ball, `Light(kind=\"directional\")`, not " + (
                     "a light from all round" if isinstance(lamp, Light) else type(lamp).__name__))
         if len(lamps) > 4 or len({id(lamp) for lamp in lamps}) != len(lamps):
             raise ValueError(f"{cls}(lamps=...): up to four lamps, each once")

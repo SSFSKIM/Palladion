@@ -5,6 +5,7 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "node_parts.h"
 #include "palladion/ir/hash.h"
@@ -26,6 +27,42 @@ LayerPlace drawn_place(const std::array<double, 4>& box, const std::array<double
   return p;
 }
 
+std::optional<DrawnCard> plane_card(const scene::PictureContent& content, const PlaneMap& map, int width, int height, const CpuResources& resources) {
+  constexpr double kAround = 2 * LAYER_TILE;  // for the borders of the tiles at the picture's edge
+  constexpr maps::Affine2d kSame{1, 0, 0, 1, 0, 0};
+  const std::array<double, 4> window{-kAround, -kAround, width + kAround, height + kAround};
+  DrawnCard out;
+  out.to = kSame, out.light = true, out.strips = plane_strips(content, map, window, resources);
+  const PlaneStrips& s = out.strips;
+  const auto rest = plane_drawing(content, s.rest(map), window, resources);
+  if (!rest) return std::nullopt;
+  out.content = rest->content;
+  std::optional<maps::Box> all;
+  if (rest->box[0] < rest->box[2]) all = rest->box;
+  for (size_t i = 0; i < s.all.size(); ++i) {
+    const auto row = plane_drawing(content, s.of(map, i), {window[s.turned], 0, window[2 + s.turned], s.cells_down(i)}, resources);
+    DrawnCard::Strip strip{row->content, {}};
+    if (const auto& b = row->box; b[0] < b[2] && b[1] < b[3]) {
+      LayerPlace& p = strip.place;
+      p.x = int32_t(std::floor(b[0] / LAYER_TILE)), p.y = int32_t(std::floor(b[1] / LAYER_TILE));
+      p.drawn_across = uint32_t(int32_t(std::floor(b[2] / LAYER_TILE)) + 1 - p.x), p.drawn_down = uint32_t(int32_t(std::floor(b[3] / LAYER_TILE)) + 1 - p.y);
+      for (const double x : {b[0], b[2]})
+        for (const double v : {b[1], b[3]}) {
+          const double y = s.first(i) + v / s.all[i].cells + s.slope * x;
+          maps::join(all, s.turned ? maps::Box{y, x, y, x} : maps::Box{x, y, x, y});
+        }
+    }
+    out.rows.push_back(std::move(strip));
+  }
+  if (all) out.place = drawn_place(*all, kSame, width, height);
+  return out;
+}
+size_t DrawnCards::drawings() const {
+  size_t n = 0;
+  for (const DrawnCard& c : cards_) n += 1 + c.rows.size();
+  return n;
+}
+
 graph::Params DrawnCards::params() const {
   std::vector<uint8_t> all;
   const auto put = [&](const auto& v) {
@@ -36,8 +73,9 @@ graph::Params DrawnCards::params() const {
     put(c.content->hash);
     for (const double v : c.to) put(v);
     put(c.place);
+    for (const auto& row : c.rows) put(row.content->hash), put(row.place);  // the names hold the map and what of it a strip has
   }
-  return {graph::Value::of(ir::blake3({all.data(), all.size()})), graph::Value::u32(uint32_t(std::bit_ceil(cards_.size())))};
+  return {graph::Value::of(ir::blake3({all.data(), all.size()})), graph::Value::u32(uint32_t(std::bit_ceil(drawings())))};
 }
 
 DrawnCards::Input DrawnCards::lay(const DrawnCard& c, const CpuResources& resources, bin::PathStore* paths, SoftStore* soft) {
@@ -47,7 +85,32 @@ DrawnCards::Input DrawnCards::lay(const DrawnCard& c, const CpuResources& resour
   Input in;
   in.upload = bin::build(*cells_frame(job, resources), 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance, paths, true, soft);
   if (!in.upload) return in;
-  const uint32_t tiles = p.tiles(), edges = std::min(tiles, in.upload.bounds.edge_tiles + in.upload.bounds.shaded_tiles);
+  uint32_t tiles = p.tiles(), edges = in.upload.bounds.edge_tiles + in.upload.bounds.shaded_tiles;
+  for (const auto& row : c.rows) {
+    if (!row.place.drawn_across) {
+      in.rows.emplace_back();
+      continue;
+    }
+    if (std::max(row.place.drawn_across, row.place.drawn_down) > uint32_t(kGridLimit) / LAYER_TILE) {
+      in.upload.refusal = "a strip larger than the front passes' grid";
+      return in;
+    }
+    CellsJob of{row.content, {1, 0, 0, 1, -double(LAYER_TILE) * row.place.x, -double(LAYER_TILE) * row.place.y}, LAYER_TILE * row.place.drawn_across, LAYER_TILE * row.place.drawn_down, {true, false, 0}, {}, {}};
+    in.rows.push_back(bin::build(*cells_frame(of, resources), 0, int(of.width), int(of.height), resources, tier0::kFlattenTolerance, paths, true, soft));
+    if (!in.rows.back() || in.rows.back().folds) {
+      in.upload.refusal = in.rows.back() ? "a strip that folds" : in.rows.back().refusal;
+      return in;
+    }
+  }
+  if (const PlaneStrips& s = c.strips; !s.all.empty()) {  // every tile that one of them comes near may be full
+    const double reach = s.all[0].to + (.5 * LAYER_TILE + LAYER_BORDER) * (1 + std::fabs(s.slope));
+    for (uint32_t j = 0; j < p.down; ++j)
+      for (uint32_t i = 0; i < p.across; ++i) {
+        const double x = (p.x + int32_t(i) + .5) * LAYER_TILE, y = (p.y + int32_t(j) + .5) * LAYER_TILE;
+        edges += s.side * ((s.turned ? x - s.slope * y : y - s.slope * x) - s.at) < reach;
+      }
+  }
+  edges = std::min(edges, tiles);
   in.words = edges * LAYER_FULL_WORDS + (tiles - edges) * LAYER_ONE_WORDS;
   return in;
 }

@@ -7,10 +7,13 @@ from pathlib import Path
 import sys
 
 
+# engine.lit3d's for the pixels that show one surface: with lists or without, with light from all round or none, of any lamps or
+# of suns alone, and with a package's materials; and for the pixels that those leave.
+LIT = [form + "lit" + around + suns for form in ("", "opaque_") for around in ("", "_around") for suns in ("", "_suns")]
+LIT += [form + "_materials" + around for form in ("lit", "opaque_lit", "lit_left") for around in ("", "_around")] + ["lit_left", "lit_left_around"]
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", "shade_cards", "opaque_shade", "shaded_lists",
-          "lit", "opaque_lit", "lit_around", "opaque_lit_around", "lit_materials", "opaque_lit_materials",
-          "lit_materials_around", "opaque_lit_materials_around", "lit_see",
+          *LIT, "lit_see",
           "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "opaque_shade_air",
           "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air",
           "lit_materials_air", "opaque_lit_materials_air", "lit_materials_around_air", "opaque_lit_materials_around_air",
@@ -53,7 +56,7 @@ def generate(old, out):
     uint more;                   // whose chunks are so many words after `draws`
     uint copied;                 // the first chunk of a copy's
     uint whole, lobes;           // bytes from `draws` to the view's lamps and to the table of lobes (whole_lamps.slang); 0: none
-    uint pad;
+    uint reach;                  // the same of the table of which lamps light what (light/reach.slang); 0: every one all
 """)
 
     # The GPU tool's include path is shaders/gpu only. Keep the relative includes
@@ -76,6 +79,8 @@ def generate(old, out):
     card = read("card")
     glyph = card[card.index("struct CardGlyph {"):card.index("struct CardParams {")]
     card = section(card, "struct CardGlyph {", "ParameterBlock<CardParams> gCard;")
+    card = replace(card, "    r.look.base = float4(g.color.rgb, 1.0);\n",
+                   "    r.look.base = float4(g.color.rgb, 1.0);\n#ifdef VIEW_LIT_THROUGH\n    shadingCard(g.meta.x);\n#elif defined(VIEW_WHOLE_LAMPS)\n    shadingThing(g.meta.x);\n#endif\n")
     emit("tier1_card", replace(card, "cardVertex(vid);", "cardVertex(gScene.first + vid);"))
     bindings = """
 import palladion.gpu.bump;
@@ -138,6 +143,9 @@ PER_PIXEL Look lookAt(VSOut i) {
     const Chunk chunk = chunkAt(i.triangle);
     Look d = lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step);
     d.meta.y = (i.faces & kFacesMirrored) != 0u ? 1u : 0u;
+#ifdef VIEW_WHOLE_LAMPS
+    shadingThing(i.draw);
+#endif
     return d;
 }
 // Whether a face is one of those that are left out (raster.slang's culledFaces).
@@ -178,6 +186,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// Where a triangle's corners are")]
     emit("shading", "#pragma once\n#include \"palladion/mirrored.slang\"\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
+    emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
     for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "images", "surface_image", "find_materials", "painted_points"):
         emit(name, (here / f"{name}.slang").read_text())
@@ -207,7 +216,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     coded = replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;")
     coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
     coded = replace(replace(coded, "    uint draw : SV_Target1;\n", ""), "    o.draw = c.draw;\n", "")
-    coded = replace(coded, "    o.draw = i.draw + 1u;\n", "    o.color.a = drawCode(i.draw, (d.meta.x & kFlagDisplay) != 0);\n")
+    coded = replace(coded, "    o.draw = i.draw + 1u;\n", "    o.color.a = drawCode(i.draw, (d.meta.x & (kFlagDisplay | kFlagGlass)) == kFlagDisplay);\n")
     emit("view_coded", coded + '\n#include "draw_code.slang"\n')
     # The surfaces under each pixel's nearest one.
     under = replace(coded, "    OpaqueOut o;", "    if (drawOf(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y) == i.draw) discard;\n    OpaqueOut o;")
@@ -278,8 +287,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
 #else
     uint od = loadMS(gBuild.opaqueDraw, p, s);
 #endif
-    if (od == 0u) return true;
     float zo = loadMS(gBuild.opaqueDepth, p, s);
+    if (od == 0u) return zo == 0.0;  // elsewhere the view is not drawn: engine.surfaces.wide's `open`
 #ifdef VIEW_IDS
     return zs > zo || (zs == zo && draw > drawn(od));
 #else
@@ -292,7 +301,6 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
 #include "place_build.slang"
 #ifdef VIEW_AIR
 #include "air.slang"
-BodyAt* viewBodies() { return (BodyAt*)((uint64_t*)gScene.meshes + ((AirHead*)(gScene.step + 1))->bodies); }
 #endif
 void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     uint alpha = f2h(c.a);
@@ -338,7 +346,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)
     for name in ("tail_order", "fours_order", "tail_route", "tail_enqueue", "resolve_pixel", "resolve_store",
-                 "pixels", "lists", "samples"):
+                 "pixels", "lists", "samples", "left_over"):
         emit(name, (here / f"{name}.slang").read_text())
     shallow = resolve[:resolve.index("// A 32-lane group")] + '#include "pixels.slang"\n'
     shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
@@ -352,7 +360,6 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shade_cards", ids + "#define VIEW_CARDS\n#define VIEW_RESOLVE\n" + shallow)
     # The same of frames whose air holds light or mist (air.slang).
     emit("air", (here / "air.slang").read_text())
-    emit("body", (here.parent / "package" / "palladion" / "body.slang").read_text())
     emit("developed", (here / "developed.slang").read_text())
     airy = ids + "#define VIEW_AIR\n#define VIEW_RESOLVE\n"
     emit("view_shade_air", airy + shallow)
@@ -374,19 +381,15 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("sort_cards", (here / "sort_cards.slang").read_text())
     tiles = (here / "card_tiles.slang").read_text()
     emit("view_card_ids", tiles)
-    # The same two over a view's surfaces and lamps' light (lit.slang).
-    emit("view_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n" + shallow)
-    emit("view_opaque_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
-    # And with light from all round, which reads the table of lobes: apart, so that a frame without it pays nothing.
-    emit("view_lit_around", ids + "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_RESOLVE\n" + shallow)
-    emit("view_opaque_lit_around", ids + "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
-    # And with the materials of a package's shaders, which engine.materials has worked out.
-    for around in ("", "_around"):
-        for air in ("", "_air"):
-            head = ids + "#define VIEW_LIT\n#define VIEW_MATERIALS\n#define VIEW_RESOLVE\n" + ("#define VIEW_AROUND\n" if around else "")
-            head += "#define VIEW_AIR\n" if air else ""
-            emit("view_lit_materials" + around + air, head + shallow)
-            emit("view_opaque_lit_materials" + around + air, head + "#define VIEW_OPAQUE_ONLY\n" + shallow)
+    # The same two over a view's surfaces and lamps' light (lit.slang). Light from all round reads the table of lobes, and so
+    # does a rectangle: apart, so that a frame without them pays nothing; and so are the materials of a package's shaders,
+    # which engine.materials has worked out.
+    lit = ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n"
+    parts = (("opaque_", "OPAQUE_ONLY"), ("_left", "LEFT"), ("_materials", "MATERIALS"), ("_around", "AROUND"), ("_suns", "SUNS"))
+    # Those with materials that ask the air too.
+    parts += (("_air", "AIR"),)
+    for name in [*LIT, *(f"{form}lit_materials{around}_air" for form in ("", "opaque_") for around in ("", "_around"))]:
+        emit(f"view_{name}", lit + "".join(f"#define VIEW_{on}\n" for at, on in parts if at in name) + shallow)
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)

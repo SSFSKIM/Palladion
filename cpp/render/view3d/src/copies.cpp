@@ -1,5 +1,4 @@
 #include "palladion/render/view3d/copies.h"
-#include "palladion/render/view3d/bodies.h"
 
 #include <algorithm>
 #include <cstring>
@@ -240,7 +239,7 @@ void register_copies_kind(Registry& r) {
 
 std::vector<std::string> surface_forms() { return {exprnodes::kForm, kCopiesForm}; }
 void ensure_surface_forms(Registry& r) {
-  exprnodes::ensure_streams_form(r), ensure_bodies_form(r);
+  exprnodes::ensure_streams_form(r);
   if (r.form(kCopiesForm)) return;
   Component bytes;
   bytes.name = "copies";

@@ -30,7 +30,7 @@ WIDTH, HEIGHT = 240, 136
 EYE, LOOK, FOV = (5.2, -6.4, 4.6), (0.1, 0.3, 0.35), math.radians(36)
 GREY = {"floor": .6, "tall": .8, "low": .35, "plate": .7, "post": .5}
 ROUGH = {"floor": .5, "tall": .35, "low": .7, "plate": .25, "post": .5}
-LAMPS = ("panel", "panel_two_sided", "sky", "sun", "sharp_sun")
+LAMPS = ("panel", "panel_two_sided", "sky", "sun", "sharp_sun", "ball")
 SURFACES = ("matte", "mirror")
 RUNS, SAMPLES = 8, 4096
 BOUNCES = 200  # of light on its way, with --all: 0.8 to the 200th is nothing, and metal that takes nothing is soon left
@@ -44,6 +44,7 @@ SKY = dict(over=(.35, .55, 1.0), horizon=(.9, .8, .7), ground=(.2, .15, .1))
 SUNS = {"sun": .25, "sharp_sun": .0093}  # radians across
 SUN_FROM = (-.45, -.35, .82)  # towards it, made unit below
 SUN_LUX = 3.0
+BALL = dict(at=(-1.6, -.4, 2.6), radius=.3, power=300.0)
 
 
 def turned(points, angle, axis, at):
@@ -110,6 +111,9 @@ def package(lamp, path):
         light = Light(kind="rectangle", size=PANEL["size"], two_sided=lamp == "panel_two_sided", key="lamp", casts_shadows=True)
         light.color, light.power, light.translation = (1.0, 1.0, 1.0), PANEL["power"], PANEL["at"]
         light.rotation = (math.sin(PANEL["turn"] / 2), 0.0, 0.0, math.cos(PANEL["turn"] / 2))
+    elif lamp == "ball":
+        light = Light(kind="ball", radius=BALL["radius"], key="lamp", casts_shadows=True)
+        light.color, light.power, light.translation = (1.0, 1.0, 1.0), BALL["power"], BALL["at"]
     elif lamp == "sky":
         light = Light(kind="sky", color=SKY["over"], horizon=SKY["horizon"], ground=SKY["ground"], key="lamp", casts_shadows=True)
         light.illuminance = 1.0
@@ -180,6 +184,10 @@ def lamp_text(lamp, directory):
         if not (directory / "sky.pfm").exists():
             sky_map(directory / "sky.pfm")
         return 'LightSource "infinite" "string filename" "sky.pfm"\n'
+    if lamp == "ball":
+        light = BALL["power"] / (2 * math.pi * BALL["radius"]) ** 2
+        return (f'AttributeBegin\n{BLACK}Translate {numbers(BALL["at"])}\nAreaLightSource "diffuse" "rgb L" [{numbers([light] * 3)}]\n'
+                f'Shape "sphere" "float radius" {BALL["radius"]!r}\nAttributeEnd\n')
     # A disc of the sun's width so far off that every point sees it alike: 1e6 m.
     d, half = 1e6, SUNS[lamp] / 2
     m = facing(SUN_FROM)
@@ -263,13 +271,17 @@ def theirs(directory, lamp, surface, every):
 
 
 def lamp_seen(lamp):
-    """The pixels in which pbrt's camera sees the panel: ours never does, a lamp being no thing in the scene."""
+    """The pixels in which pbrt's camera sees the panel or the ball: ours never does, a lamp being no thing in the scene."""
     seen = np.zeros((HEIGHT, WIDTH), bool)
-    if not lamp.startswith("panel"):
+    if lamp == "ball":
+        u, v = np.meshgrid(np.linspace(0, math.pi, 400), np.linspace(0, 2 * math.pi, 800))
+        p = BALL["radius"] * np.stack([np.sin(u) * np.cos(v), np.sin(u) * np.sin(v), np.cos(u)], -1).reshape(-1, 3) + BALL["at"] - EYE
+    elif lamp.startswith("panel"):
+        w, h = PANEL["size"]
+        u, v = np.meshgrid(np.linspace(-w / 2, w / 2, 400), np.linspace(-h / 2, h / 2, 400))
+        p = turned(np.stack([u, v, 0 * u], -1).reshape(-1, 3), PANEL["turn"], "x", PANEL["at"]) - EYE
+    else:
         return seen
-    w, h = PANEL["size"]
-    u, v = np.meshgrid(np.linspace(-w / 2, w / 2, 400), np.linspace(-h / 2, h / 2, 400))
-    p = turned(np.stack([u, v, 0 * u], -1).reshape(-1, 3), PANEL["turn"], "x", PANEL["at"]) - EYE
     p = p @ facing(np.subtract(EYE, LOOK))
     scale = HEIGHT / 2 / math.tan(FOV / 2) / -p[:, 2]
     x, y = np.floor(WIDTH / 2 + p[:, 0] * scale).astype(int), np.floor(HEIGHT / 2 - p[:, 1] * scale).astype(int)

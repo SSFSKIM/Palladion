@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
-from palladion.core import Camera, ColorBy, Density, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
+from palladion.core import Camera, ColorBy, Density, Group, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
 from palladion.core.nodes import SurfaceMap
 from palladion.core.tables import Copies, Table
 from palladion.ir import schema_fb as fb
@@ -279,6 +279,50 @@ def test_all_the_light(tmp_path):
     assert record["cards"] == 1 and record["cards_mirror"]
 
 
+def test_a_lamp_that_is_a_ball(tmp_path):
+    # A metre above the sheet, turned down and held to a cone, in a shade that is a group of its own: that shade takes a sun's
+    # light and none of the lamp's. Its size and its glow come through the group's transform.
+    def lamp(**kw):
+        shade = sheet("shade")
+        shade.translation, shade.emission = (0, 0, 0.25), (5.0, 5.0, 5.0)
+        housing = Group(shade)
+        light = Light(kind="ball", key="lamp", radius=0.05, cone=0.5, softness=0.5, stands_in=housing, casts_shadows=True, **kw)
+        light.color, light.power, light.translation = (1.0, 0.5, 0.25), 20.0, (0, 0, 0.5)
+        group = Group(light, housing)
+        group.scale = 2
+        return Mobject(group)
+
+    def seen_from_below(*content):  # the camera stands between the shade and the sheet
+        c = camera()
+        c.translation = (0, 0, 0.4)
+        return draw(tmp_path, sheet(), *content, c, size=(8, 8), options=("--tolerance", ".2"))[1][3, 3]
+
+    lit = np.array([1.0, .5, .25]) * 20 / (4 * math.pi) * .5 / math.pi
+    assert np.allclose(seen_from_below(lamp()), [encoded(min(v, 1)) for v in lit], atol=4e-3)
+    assert np.allclose(seen_from_below(lamp(), sun()), [encoded(min(v, 1)) for v in lit], atol=4e-3)
+
+
+def test_a_lamp_for_some_things(tmp_path):
+    # Seen from above: a small sheet over the middle of a large one, by a sun from straight over them that lights the one, the
+    # other or both, whose shadows are of what it lights unless it says otherwise.
+    def picture(**words):
+        low, high = sheet("low"), sheet("high", positions=[(-.5, -.5, .5), (.5, -.5, .5), (.5, .5, .5), (-.5, .5, .5)])
+        group = Group(high)
+        only = Light(kind="directional", key="only", angular_size=0.0, **{k: v if v == "all" else [low if n == "low" else group for n in v] for k, v in words.items()})
+        only.color, only.illuminance = (1.0, 1.0, 1.0), 2.0
+        c = camera()
+        c.translation = (0, 0, .25)  # between the two, over the shadow
+        c.vertical_fov = 2 * math.atan(4)
+        under = draw(tmp_path, low, Mobject(group), only, c, size=(9, 9), options=("--unchecked",))[1]
+        return under[4, 4, 0], under[0, 0, 0]
+
+    lit = encoded(1 / math.pi)
+    for words, shadow, open_ in ((dict(), 0, lit), (dict(only=["low"]), lit, lit), (dict(only=["low"], casts_shadows="all"), 0, lit), (dict(exclude=["low"]), 0, 0),
+                                 (dict(exclude=["high"]), lit, lit), (dict(casts_shadows=["low"]), lit, lit), (dict(casts_shadows=["high"]), 0, lit)):
+        got = picture(**words)
+        assert np.allclose(got, (shadow, open_), atol=1e-3), (words, got)
+
+
 def test_light_and_mist_in_the_air(tmp_path):
     # A metre of the haze lets exp(-.1) through whatever its node's size, and the camera is three above the sheet. The ball is
     # pressed flat, half as wide as the picture's corner is off, and what is behind its middle gets the whole of its light.
@@ -505,6 +549,41 @@ def test_where_the_look_is_applied(tmp_path):
     assert math.isclose(beside, encoded(neutral(0.75 * light)), abs_tol=2e-3) and math.isclose(edge("pixel"), beside, abs_tol=2e-3)
 
 
+def test_copies_by_the_rows_of_a_table(tmp_path):
+    # Each row's copy is the child it names, sized, turned and put at its place in the space of the copies, with a colour of its
+    # own: the same as so many sheets whose corners are worked out here.
+    rng = np.random.default_rng(4)
+    n, corners = 7, np.array([[-.3, -.2, 0], [.3, -.2, 0], [.3, .2, 0], [-.3, .2, 0]])
+    place, size = rng.uniform(-1, 1, (n, 3)) * (.8, .5, .1), rng.uniform(.5, 1.5, (n, 3))
+    turn = rng.normal(size=(n, 4)) * (.15, .15, 1, 1)
+    turn /= np.linalg.norm(turn, axis=1, keepdims=True)
+    color, which, shown = rng.uniform(.1, .9, (n, 3)), [0, 1, 0, 1, 1, 2, 0], [1, 1, 1, 0, 1, 1, 1]
+
+    def turned(q, v):
+        return v + 2 * np.cross(q[:3], np.cross(q[:3], v) + q[3] * v)
+
+    def child(points, color, key):
+        s = Surface(positions=[tuple(map(float, p)) for p in points], indices=SHEET["indices"], key=key, double_sided=True)
+        s.base_color, s.roughness = color, 1.0
+        return s
+
+    table = Table(n)
+    for name, values, kind in (("place", place, "place"), ("size", size, "number"), ("turn", turn, "turn"), ("color", color, "light"), ("which", which, "whole"), ("shown", shown, "whole")):
+        table.constant(name, values, kind)
+    own = tuple(table.read("color", k) for k in range(3))
+    copies = Copies(table, child(corners, own, "small"), child(corners * (.5, 2, 1), own, "tall"), place="place", size="size", turn="turn", which="which", shown="shown")
+    copies.translation, copies.scale = (0.1, -0.1, 0.2), 1.2
+    run, picture, record = draw(tmp_path, copies, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
+    assert picture is not None, run.stderr
+    sheets = []
+    for k in range(n):
+        if which[k] < 2 and shown[k]:
+            points = corners * ((.5, 2, 1) if which[k] else 1) * size[k]
+            sheets.append(child([(turned(turn[k], p) + place[k]) * 1.2 + (0.1, -0.1, 0.2) for p in points], tuple(map(float, color[k])), f"row {k}"))
+    _, want, _ = draw(tmp_path, *sheets, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
+    assert np.count_nonzero(want.sum(2)) > 400 and np.abs(picture - want).max() < 6 / 255 and np.abs(picture - want).mean() < .2 / 255
+
+
 @pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
 def test_a_surface_that_wears_a_shader(tmp_path):
     # Stripes along x of two colours, of which every other pair is darker. (No package of the engine's holds an opacity yet.)
@@ -559,37 +638,3 @@ P.run(scene)
     assert record["shaders"]["shared"] == ""
     run, _, _ = drawn("--light", "all")
     assert run.returncode == 3 and "shader" in run.stderr
-
-def test_copies_by_the_rows_of_a_table(tmp_path):
-    # Each row's copy is the child it names, sized, turned and put at its place in the space of the copies, with a colour of its
-    # own: the same as so many sheets whose corners are worked out here.
-    rng = np.random.default_rng(4)
-    n, corners = 7, np.array([[-.3, -.2, 0], [.3, -.2, 0], [.3, .2, 0], [-.3, .2, 0]])
-    place, size = rng.uniform(-1, 1, (n, 3)) * (.8, .5, .1), rng.uniform(.5, 1.5, (n, 3))
-    turn = rng.normal(size=(n, 4)) * (.15, .15, 1, 1)
-    turn /= np.linalg.norm(turn, axis=1, keepdims=True)
-    color, which, shown = rng.uniform(.1, .9, (n, 3)), [0, 1, 0, 1, 1, 2, 0], [1, 1, 1, 0, 1, 1, 1]
-
-    def turned(q, v):
-        return v + 2 * np.cross(q[:3], np.cross(q[:3], v) + q[3] * v)
-
-    def child(points, color, key):
-        s = Surface(positions=[tuple(map(float, p)) for p in points], indices=SHEET["indices"], key=key, double_sided=True)
-        s.base_color, s.roughness = color, 1.0
-        return s
-
-    table = Table(n)
-    for name, values, kind in (("place", place, "place"), ("size", size, "number"), ("turn", turn, "turn"), ("color", color, "light"), ("which", which, "whole"), ("shown", shown, "whole")):
-        table.constant(name, values, kind)
-    own = tuple(table.read("color", k) for k in range(3))
-    copies = Copies(table, child(corners, own, "small"), child(corners * (.5, 2, 1), own, "tall"), place="place", size="size", turn="turn", which="which", shown="shown")
-    copies.translation, copies.scale = (0.1, -0.1, 0.2), 1.2
-    run, picture, record = draw(tmp_path, copies, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
-    assert picture is not None, run.stderr
-    sheets = []
-    for k in range(n):
-        if which[k] < 2 and shown[k]:
-            points = corners * ((.5, 2, 1) if which[k] else 1) * size[k]
-            sheets.append(child([(turned(turn[k], p) + place[k]) * 1.2 + (0.1, -0.1, 0.2) for p in points], tuple(map(float, color[k])), f"row {k}"))
-    _, want, _ = draw(tmp_path, *sheets, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
-    assert np.count_nonzero(want.sum(2)) > 400 and np.abs(picture - want).max() < 6 / 255 and np.abs(picture - want).mean() < .2 / 255
