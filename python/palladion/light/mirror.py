@@ -130,7 +130,7 @@ def _where(thing, at) -> tuple:
             k = np.cross(s, u)
             y = (k @ way) / det
             t = (v * k).sum(1) / det
-        hit = np.flatnonzero((np.abs(det) > 1e-14) & (x >= -1e-9) & (y >= -1e-9) & (x + y <= 1 + 1e-9) & (t > 1e-9))
+            hit = np.flatnonzero((np.abs(det) > 1e-14) & (x >= -1e-9) & (y >= -1e-9) & (x + y <= 1 + 1e-9) & (t > 1e-9))
         if not len(hit):
             continue
         i = hit[t[hit].argmax()]
