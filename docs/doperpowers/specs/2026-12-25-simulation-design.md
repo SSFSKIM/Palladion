@@ -66,11 +66,62 @@ The words are `C3-Manim-Advisor`'s (2026-12-25).
 scene.add(P.Wind((7, 0, 0), gusts=.5))                                  # metres a second; blows on all that gives way
 
 flag   = P.Cloth(width=3, height=2, fabric="nylon", pinned=P.LEFT)
-spread = P.Cloth(width=1.8, height=1.8, fabric="linen", touches=[table, floor]).move_to((0, 0, 1))
+spread = P.Cloth(width=1.8, depth=1.8, fabric="linen", touches=[table, floor]).move_to((0, 0, 1))
 sail   = P.Cloth(outline, fabric="canvas", pinned=P.UP)                 # any closed 2D shape, or a mesh, as the cut
 sail.pin(corner, to=yard, slack=.02)
 shirt  = P.Cloth(pattern, fabric="cotton", worn_by=girl, settle=2)      # two seconds to fall into place before the film
 ```
+
+The first slice's three scenes, whole, as a new author would write them from the guide alone. What each leaves out, the engine has to choose well: spacing, steps, contact, light, the start.
+
+```python
+import palladion as P
+
+scene = P.Scene(sky="noon.hdr")                                         # a flag in the wind
+pole = P.Cylinder(radius=.03, height=6, color=P.GREY_B)
+flag = P.Cloth(width=3, height=2, fabric="nylon", pinned={P.LEFT: pole}, color=P.ImagePaint("flag.png"))
+flag.next_to(pole, P.RIGHT, buff=0, aligned_edge=P.OUT)
+scene.add(P.Wind((7, 0, 0), gusts=.5), pole, flag)
+scene.camera.set(look_at=flag, distance=7)
+scene.wait(6)
+P.run(scene)
+```
+
+```python
+import palladion as P
+
+scene = P.Scene()                                                       # a cloth falls over a table
+floor = P.Box(6, 6, .1, color=P.GREY_D).shift(.05 * P.IN)
+table = P.Cylinder(radius=.5, height=.75, bevel=.02, color="#6b4a2f").next_to(floor, P.OUT, buff=0)
+cloth = P.Cloth(width=1.8, depth=1.8, fabric="linen", touches=[table, floor], color="#d9cfb8")
+cloth.next_to(table, P.OUT, buff=.3)
+scene.add(floor, table, cloth)
+scene.wait(3)
+P.run(scene)
+```
+
+```python
+import palladion as P
+
+scene = P.Scene(sky="noon.hdr")                                         # a sail: it fills, the wind turns, a corner tears loose
+mast, boom = P.Cylinder(radius=.05, height=6), P.Cylinder(radius=.04, height=3, direction=P.RIGHT)
+sail = P.Cloth(P.Polygon((0, 0, 0), (2.8, 0, 0), (0, 0, 5.4)), fabric="canvas", pinned={P.LEFT: mast})
+boom.next_to(mast, P.RIGHT, buff=0, aligned_edge=P.IN)
+clew = sail.pin((2.8, 0, 0), to=boom, slack=.05)
+wind = P.Wind((3, 6, 0), gusts=.3)
+scene.add(wind, mast, boom, sail)
+scene.wait(3)
+scene.play(wind.animate.set(velocity=(-2, 8, 0)), run_time=2)
+sail.release(clew)
+scene.wait(3)
+P.run(scene)
+```
+
+Ruled by `C3-Manim-Advisor` (2026-12-25) after these scripts:
+
+- **How a cloth stands is said by its measures,** the kit's own: `width` along x, `depth` along y, `height` along z. `width, height` stands with its front to the viewer, `width, depth` lies; one or three are refused. A shape or a mesh as the cut stands where its own points say. `pinned=` says nothing about it, for a hammock or a sheet held at four corners would lie the wrong way.
+- **`pinned={P.LEFT: pole}`** holds that edge to the pole and goes along with it; `pinned=P.LEFT` alone holds it to the group it is in; a list pins several places.
+- **`pin` gives back the pin.** `release` takes a pin, a corner or place, or nothing for all; `clew.animate.set(slack=.3)` and `clew.to` belong to it. `P.Do` is for a cue inside a play.
 
 And what a director says next, each a line:
 
@@ -111,6 +162,18 @@ What a viewer sees first is the size of the folds, life in the small ones, and n
 1. *Flag:* 3 x 2 m of nylon in 7 m/s with gusts.
 2. *Drape:* 1.8 m of linen falls onto a round table and lies on itself and on the floor.
 3. *Sleeve:* a tight sleeve on an arm that bends to 140 degrees, twists and straightens, so that cloth is caught in the bend of the elbow, where there is no room for it. Then a figure's own shirt.
+
+**What films ask that none of the three scenes shows.** The scenes are there to find errors by and to choose with; they aren't the aim (the owner, 2026-12-25). The method that is taken has to leave room for these, and for each it is said what that room is:
+
+| | What it asks of the method |
+|---|---|
+| a dress in a dance | layers over layers in quick turns, cloth driven by a body at several metres a second, seams and gathers in the cut |
+| a tent in a storm, a sail that bursts | stiff cloth under great load, ropes and poles in the same run, a tear: faces that part while it runs |
+| a knot, a scarf that is wound | contact under pull that holds for seconds, rubbing that sticks and doesn't creep |
+| a bag, a balloon, a cushion that fills | pressure from a closed volume, shared by all its faces |
+| paper, foil, leather that keeps its crease | a bend that stays once it was bent too far; nearly no stretch at all |
+| knitted things, fur-lined, quilted | another answer to stretch than woven cloth, more than one layer sewn together |
+| a cloth that somebody grips and pulls | a hand as a body and as a pin, by turns |
 
 **What is measured:**
 
