@@ -61,8 +61,9 @@ constexpr std::uint32_t kLetsThrough = 1u << 24;
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 21;
 /// Where parts begin among a point's words; then a word with a 1 where the kernel is to store what the shader reads, and one that is
 /// always 1, which only code that can give an opacity looks at.
-enum PaintWord : std::uint32_t { kPaintSeed = 12, kPaintAsks = 13, kPaintWords = 14 };  // after position, box and what they change by to x and y
 enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 50, kPointTangent = 51, kPointBase = 55, kPointFrame = 58, kPointAsks = 59, kPointOne = 60, kPointWords = 61 };
+/// Of a shape's paint: the place, its share of the box, and what each changes by to the next pixel in x and y; then these.
+enum PaintWord : std::uint32_t { kPaintSeed = 12, kPaintAsks = 13, kPaintWords = 14 };
 
 struct Block {
   bool repeats = false, surface = false, painted = false, paint = false;
