@@ -1768,8 +1768,8 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   if (impl_->densities) {
     diagnostics.add(ir::code("DENSITY_INVALID"),
                     "a FrameSnapshot holds no Density; the frame program (cpp/scene) describes this package's frames");
-      return std::nullopt;
-    }
+    return std::nullopt;
+  }
   if (impl_->planes) {
     diagnostics.add(ir::code("LAYER_UNSUPPORTED"),
                     "a FrameSnapshot holds no layer on a plane (WorldLayer.plane); the frame program (cpp/scene) describes this package's frames");
