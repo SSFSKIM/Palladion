@@ -104,7 +104,7 @@ Points with place and normal, and indices, as today ([posed points](2026-12-25-s
 
 | | What | What it must show |
 |---|---|---|
-| 1 | **The moved hit,** for formula surfaces with the grids they have, in the one view | the four conditions of part one; the storm's formula with half its rows and columns no worse than today's in full |
+| 1 | **The moved hit,** for formula surfaces with the grids they have, in the one view | the conditions at the end of part one; the storm's formula with half its rows and columns no worse than today's in full |
 | 2 | **The bound,** in the evaluator beside its ranges, for every operation, and through a chain. Of use at once: the build says where a stated grid is too coarse for its camera, and by how much | no error above it on the trial's surfaces but for the stretch of a slid triangle (1.4 times at worst); its time for 4,225 tiles (compiled, 1 to 2 ms of one core; above half a millisecond a frame it takes only the widths it needs, more workers, or the card) |
 | 3 | **Table, patches, slide,** bounded and closed ranges: `resolution="auto"` in the core. `C5-water`'s sheet and three films' surfaces as scenes | the trial's errors and counts; no crack to the bit; a flight, a zoom and a morph beside the exact surface |
 | 4 | **Large ranges:** whole numbers for u and v, what lies outside the picture, speeds, stretches of a shot, the choice of an even grid | the sea to the horizon; a stretch's change that nobody sees |
